@@ -51,7 +51,7 @@ func (f serviceFixture) seedTaskNative(t *testing.T, bundleID, path string) {
 	_, err := f.client.Cypher(t.Context(), "seed_board_task",
 		"CREATE (c:Concept {key: $key, bundle: $slug, bundle_id: $id, path: $path, type: 'Task', status: 'open', "+
 			"version: 1, created_at: timestamp(), rank: timestamp(), content: $content, body: 'work\n'})",
-		map[string]any{"key": f.slug + "/" + path, "slug": f.slug, "id": bundleID, "path": path,
+		map[string]any{fixtureKey: f.slug + "/" + path, "slug": f.slug, "id": bundleID, "path": path,
 			"content": "---\ntype: Task\ntitle: " + path + "\nstatus: open\n---\nwork\n"})
 	require.NoError(t, err)
 }
@@ -70,7 +70,7 @@ func (f serviceFixture) rankedNative(t *testing.T, path string, rank int64) {
 	t.Helper()
 	_, err := f.client.Cypher(t.Context(), "seed_board_rank",
 		"MATCH (c:Concept {key: $key}) SET c.rank = $rank",
-		map[string]any{"key": f.slug + "/" + path, "rank": rank})
+		map[string]any{fixtureKey: f.slug + "/" + path, "rank": rank})
 	require.NoError(t, err)
 }
 

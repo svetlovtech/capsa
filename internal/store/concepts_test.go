@@ -356,66 +356,14 @@ func seedEpisode(t *testing.T, r *Repo, b *Bundle, seq int64) int64 {
 	return seq
 }
 
-// A skill's files travel with the write: the same set writes nothing, a
-// different set is the files alone (no version), its row before the skill's
-// own; the citations are replaced with the write; an Extra that does not
-// marshal refuses the write before anything is sent.
-func TestTheFilesLaneAndTheCitations(t *testing.T) {
+// The citations: the episodes a write cites are replaced with the write.
+// The seqs are chosen apart from the engine's node ids on purpose: the
+// lane binds by bundle and seq, so a seq that only resembles an id must
+// still find its episode.
+func TestTheCitationsAreReplacedWithTheWrite(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
-	skill := concept(b.ID, pathSkillsX, "the skill")
-	skill.Type = "Skill"
-	files := func(paths ...string) *SkillFileSet {
-		set := &SkillFileSet{}
-		for _, path := range paths {
-			set.Files = append(set.Files, SkillFileInput{Path: path, MediaType: mimeTextPlain, Content: path + " content"})
-		}
-		return set
-	}
-	audit := AuditRow{Actor: actorAgent, Action: actionSkillPut}
-	res, err := r.UpsertConceptIf(ctx, skill, actorAgent, WriteOptions{Files: files("SKILL.md", "run.sh"), Audit: &audit})
-	require.NoError(t, err)
-	assert.True(t, res.Created)
-	assert.Equal(t, &SkillsAudit{Written: 2}, res.Files)
-	assert.Equal(t, int64(2), countNodes(ctx, t, r, helixdb.LabelSkillFile))
-
-	// The same set again: no file is written; the skill's row says no change.
-	res, err = r.UpsertConceptIf(ctx, skill, actorAgent, WriteOptions{Files: files("SKILL.md", "run.sh"), Audit: &audit})
-	require.NoError(t, err)
-	assert.Equal(t, &SkillsAudit{Written: 0}, res.Files)
-	assert.Equal(t, int64(2), countNodes(ctx, t, r, helixdb.LabelSkillFile))
-	rows, err := r.RecentAudit(ctx, 10)
-	require.NoError(t, err)
-	require.Len(t, rows, 3, "the files' row, then the skill's; then the no-op's")
-	assert.Equal(t, actionSkillPut, rows[0].Action)
-	assert.Equal(t, false, auditDetail(t, &rows[0])[extraChanged])
-
-	// Another set: the files alone — no version — and the row of the files
-	// is written before the skill's own.
-	res, err = r.UpsertConceptIf(ctx, skill, actorAgent, WriteOptions{Files: files("SKILL.md", "notes.md", "extra.md"), Audit: &audit})
-	require.NoError(t, err)
-	assert.False(t, res.Changed)
-	assert.Equal(t, 1, res.Version, "no version for the files alone")
-	assert.Equal(t, &SkillsAudit{Written: 3, Removed: []string{"run.sh"}}, res.Files)
-	assert.Equal(t, int64(3), countNodes(ctx, t, r, helixdb.LabelSkillFile))
-	assert.Equal(t, int64(1), countNodes(ctx, t, r, helixdb.LabelVersion))
-	rows, err = r.RecentAudit(ctx, 10)
-	require.NoError(t, err)
-	require.Len(t, rows, 5)
-	actions := make([]string, len(rows))
-	for i := range rows {
-		actions[i] = rows[i].Action
-	}
-	assert.Equal(t, []string{actionSkillPut, actionSkillReplaceFiles, actionSkillPut, actionSkillPut, actionSkillReplaceFiles}, actions,
-		"newest first: the skill's row after the files', each time")
-	assert.Equal(t, true, auditDetail(t, &rows[1])[extraChanged], "the files changed")
-	assert.Equal(t, false, auditDetail(t, &rows[0])[extraChanged], "the skill's text did not")
-
-	// The citations: the episodes a write cites, replaced by the next write.
-	// The seqs are chosen apart from the engine's node ids on purpose: the
-	// lane binds by bundle and seq, so a seq that only resembles an id must
-	// still find its episode.
 	one, two := seedEpisode(t, r, b, 101), seedEpisode(t, r, b, 202)
 	cited := func(ids ...int64) map[int64][]string {
 		t.Helper()
@@ -423,7 +371,7 @@ func TestTheFilesLaneAndTheCitations(t *testing.T) {
 		require.NoError(t, err)
 		return got
 	}
-	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "c", "cites one"), actorAgent, WriteOptions{DerivedFrom: []int64{one, 9999}})
+	_, err := r.UpsertConceptIf(ctx, concept(b.ID, "c", "cites one"), actorAgent, WriteOptions{DerivedFrom: []int64{one, 9999}})
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), countEdges(ctx, t, r, helixdb.EdgeCites), "an episode that is not there is no edge, and no dangling one")
 	assert.Equal(t, map[int64][]string{one: {"c"}}, cited(one, two, 9999))

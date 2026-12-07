@@ -297,7 +297,7 @@ func tokenIDs(tokens []Token) []string {
 // a token's JSON.
 func TestScopesAreWhatTheBearerGateChecks(t *testing.T) {
 	tok := &Token{Scopes: []string{ScopeRead, ScopeWrite}}
-	for scope, has := range map[string]bool{ScopeRead: true, ScopeWrite: true, ScopeAdmin: false, ScopeSkills: false, "root": false} {
+	for scope, has := range map[string]bool{ScopeRead: true, ScopeWrite: true, ScopeAdmin: false, "root": false} {
 		assert.Equal(t, has, tok.HasScope(scope), scope)
 	}
 	assert.Empty(t, (&Token{}).Scopes, "no scope given: none carried, the gate refuses")

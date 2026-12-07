@@ -159,10 +159,15 @@ func TestListConceptsReadPastOnePage(t *testing.T) {
 	assert.Equal(t, []string{"p/1006"}, listed(page))
 }
 
-// The listing of one type keeps the task and skill listings' contract: path
-// order, every status unless some are named, the prefix and the keyset
-// cursor — and a limit of zero or less is every concept of the type, where
-// the old store's default of 50 capped the skill listing.
+// skillType is the type a Skill concept keeps in a graph that has one: the
+// feature left capsa, and the stored type is an ordinary one — a listing by
+// type finds it like any other.
+const skillType = "Skill"
+
+// The listing of one type keeps the task listing's contract: path order,
+// every status unless some are named, the prefix and the keyset cursor — and
+// a limit of zero or less is every concept of the type, where the old
+// store's default of 50 capped the listing.
 func TestListConceptsByTypeListsEveryStatusOfAType(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
@@ -205,12 +210,13 @@ func TestListConceptsByTypeListsEveryStatusOfAType(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{pathTasks}, typedPaths(notes), "and kept for its own type, whatever its status")
 
-	skills, err := r.ListConceptsByType(ctx, "kb", skillType, TypedQuery{})
+	// A stored Skill concept is listed by its type like any other.
+	stored, err := r.ListConceptsByType(ctx, "kb", skillType, TypedQuery{})
 	require.NoError(t, err)
-	require.Len(t, skills, 1)
-	assert.Equal(t, "deploy", skills[0].Title)
-	assert.Equal(t, "when deploying", skills[0].Description)
-	assert.JSONEq(t, `{"type": "Skill", "name": "deploy"}`, string(skills[0].Frontmatter))
+	require.Len(t, stored, 1)
+	assert.Equal(t, "deploy", stored[0].Title)
+	assert.Equal(t, "when deploying", stored[0].Description)
+	assert.JSONEq(t, `{"type": "Skill", "name": "deploy"}`, string(stored[0].Frontmatter))
 	allNotes, err := r.ListConceptsByType(ctx, "kb", typeNote, TypedQuery{})
 	require.NoError(t, err)
 	assert.Len(t, allNotes, 61, "no default of 50: a listing that asks for nothing gets every concept")
@@ -223,14 +229,13 @@ func TestListConceptsByTypeListsEveryStatusOfAType(t *testing.T) {
 }
 
 // The whole files of a bundle — every type, every status, in path order —
-// are what the service parses the links from; the Skill ones alone are what
-// an export of skills writes back.
-func TestListConceptContentsAndSkills(t *testing.T) {
+// are what the service parses the links from.
+func TestListConceptContents(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
 	seedBundle(t, r, "zz")
-	x := seedFull(t, r, kb, &conceptSpec{path: pathSkillsX, typ: skillType, status: okf.StatusDeprecated, content: skillContentStub})
+	seedFull(t, r, kb, &conceptSpec{path: pathSkillsX, typ: skillType, status: okf.StatusDeprecated, content: skillContentStub})
 	a := seedFull(t, r, kb, &conceptSpec{path: "a", typ: typeNote, content: "---\ntype: Note\n---\na\n"})
 	seedFull(t, r, kb, &conceptSpec{path: pathTasksT, typ: okf.TaskType, status: okf.TaskDone, content: "---\ntype: Task\n---\nt\n"})
 	seedFull(t, r, kb, &conceptSpec{path: "skills/y", typ: skillType, content: "---\ntype: Skill\n---\ny\n"})
@@ -247,13 +252,4 @@ func TestListConceptContentsAndSkills(t *testing.T) {
 	}(), "every type and every status, in path order")
 	assert.Equal(t, ConceptContent{ID: a, Path: "a", Content: "---\ntype: Note\n---\na\n"}, files[0], "the whole file, as stored")
 	assert.Equal(t, "---\ntype: Task\n---\nt\n", files[3].Content)
-
-	skills, err := r.ListSkillConcepts(ctx, "kb")
-	require.NoError(t, err)
-	require.Len(t, skills, 2)
-	assert.Equal(t, SkillConcept{ID: x, Path: pathSkillsX, Content: skillContentStub}, skills[0], "any status: a deprecated skill is stored still")
-	assert.Equal(t, "skills/y", skills[1].Path)
-	none, err := r.ListSkillConcepts(ctx, pathNowhere)
-	require.NoError(t, err)
-	assert.Empty(t, none)
 }

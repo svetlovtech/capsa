@@ -16,6 +16,8 @@ import (
 // maxBody is the body limit of ReadJSON.
 const maxBody = 4 << 20
 
+const msgInvalidBody = "invalid body"
+
 // sized is a JSON object of exactly maxBody+n bytes.
 func sized(n int) string {
 	return `{"k":"` + strings.Repeat("x", maxBody-8+n) + `"}`
@@ -41,11 +43,11 @@ type body struct {
 func TestStatusErrorUnwrap(t *testing.T) {
 	tooLarge := &StatusError{Code: http.StatusRequestEntityTooLarge, Message: ErrBodyTooLarge.Error(), cause: ErrBodyTooLarge}
 	assert.Equal(t, "request body too large", tooLarge.Error())
-	assert.ErrorIs(t, tooLarge, ErrBodyTooLarge, "the sentinel stays reachable through the chain")
+	require.ErrorIs(t, tooLarge, ErrBodyTooLarge, "the sentinel stays reachable through the chain")
 
-	malformed := &StatusError{Code: http.StatusUnprocessableEntity, Message: "invalid body"}
-	assert.Equal(t, "invalid body", malformed.Error())
-	assert.Nil(t, errors.Unwrap(malformed), "a malformed body stands for no sentinel")
+	malformed := &StatusError{Code: http.StatusUnprocessableEntity, Message: msgInvalidBody}
+	assert.Equal(t, msgInvalidBody, malformed.Error())
+	require.NoError(t, errors.Unwrap(malformed), "a malformed body stands for no sentinel")
 }
 
 func TestStatusCodeOf(t *testing.T) {
@@ -133,10 +135,10 @@ func TestReadJSON(t *testing.T) {
 		want    int
 		message string
 	}{
-		{"an empty body", "", http.StatusUnprocessableEntity, "invalid body"},
-		{"whitespace only", " \n", http.StatusUnprocessableEntity, "invalid body"},
-		{"a malformed body", `{"n":`, http.StatusUnprocessableEntity, "invalid body"},
-		{"a number where text is", `{"s": 7}`, http.StatusUnprocessableEntity, "invalid body"},
+		{"an empty body", "", http.StatusUnprocessableEntity, msgInvalidBody},
+		{"whitespace only", " \n", http.StatusUnprocessableEntity, msgInvalidBody},
+		{"a malformed body", `{"n":`, http.StatusUnprocessableEntity, msgInvalidBody},
+		{"a number where text is", `{"s": 7}`, http.StatusUnprocessableEntity, msgInvalidBody},
 		{"one byte over the limit", sized(1), http.StatusRequestEntityTooLarge, ErrBodyTooLarge.Error()},
 		{"far over the limit", sized(1 << 20), http.StatusRequestEntityTooLarge, ErrBodyTooLarge.Error()},
 	}

@@ -14,7 +14,7 @@ import (
 // Page is one native read (doc.go, rule 1): the nodes of one label that pass
 // one range predicate on the sort property and the filters beside it, in
 // index order, cut to a limit, with the asked properties. It is built with
-// NewPage and sent by Repo.Rows — or by PageOf, into a slice of structs.
+// NewPage and sent by Repo.Rows, one Row an object.
 //
 //	page := NewPage(helixdb.LabelConcept).
 //		After("key", slug+"/"+after).            // one bound: the cursor's
@@ -224,24 +224,6 @@ func (r *Repo) Rows(ctx context.Context, p *Page) ([]Row, error) {
 	}
 	rows, err := Rows(out["rows"])
 	if err != nil {
-		return nil, fmt.Errorf("the page of %s: %w", p.label, err)
-	}
-	return rows, nil
-}
-
-// PageOf is Rows into a slice of structs (Decode): for a page whose
-// properties are a struct's fields, `$id` among them by its tag.
-func PageOf[T any](ctx context.Context, r *Repo, p *Page) ([]T, error) {
-	req, err := p.request()
-	if err != nil {
-		return nil, err
-	}
-	var out map[string]json.RawMessage
-	if err := r.client.Exec(ctx, req, &out); err != nil {
-		return nil, mapErr(err)
-	}
-	var rows []T
-	if err := Decode(out["rows"], &rows); err != nil {
 		return nil, fmt.Errorf("the page of %s: %w", p.label, err)
 	}
 	return rows, nil

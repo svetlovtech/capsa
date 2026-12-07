@@ -46,7 +46,7 @@ var neverJSON = map[string]string{
 	"store.TaskLease":      "a lease row; LeaseView and ClaimedTask are what a caller sees",
 	"store.ClaimedTaskRow": "the queue's lease and path, for the service to finish the claim",
 	"store.StaleTask":      "what the janitor writes back",
-	"store.TypedConcept":   "a row of the task and skill listings; TaskView and SkillSummary are the answers",
+	"store.TypedConcept":   "a row of the task listing; TaskView is the answer",
 	"store.DependencyEdge": "a depends_on edge with its status; ListTasks folds it into TaskView",
 	"store.ChunkInput":     "a chunk to store, built by the service: its text goes to the embedding provider",
 	"store.ChunkKey":       "where a pass over the pending chunks resumes: a chunk's place, built by the service",
@@ -278,7 +278,7 @@ func TestJSONShapeRule(t *testing.T) {
 	pkgs := map[string]*pkgSource{"shape": src}
 
 	assertShape := require.New(t)
-	assertShape.ElementsMatch([]string{"shape.Row", "shape.Param", "shape.Embedded"}, jsonTypes(pkgs),
+	assertShape.ElementsMatch([]string{fixtureShapeRow, "shape.Param", fixtureShapeEmbedded}, jsonTypes(pkgs),
 		"every parameter and result, and the structs embedded in them; io.Reader is another package's, Unreached is nobody's")
 	assertShape.Equal([]string{
 		"shape.Param.Q: json tag \"\", want a snake_case key",
@@ -288,8 +288,8 @@ func TestJSONShapeRule(t *testing.T) {
 		"shape.Embedded.Public: json tag \"\", want a snake_case key",
 	}, shapeProblems(pkgs, map[string]string{}), "OK, Spare and Hidden pass; inner and the embedded field are not named")
 	assertShape.Equal([]string{"shape.Param.Q: json tag \"\", want a snake_case key"},
-		shapeProblems(pkgs, map[string]string{"shape.Row": "opted out", "shape.Embedded": "opted out"}))
-	assertShape.Empty(shapeProblems(pkgs, map[string]string{"shape.Row": "out", "shape.Embedded": "out", "shape.Param": "out"}))
+		shapeProblems(pkgs, map[string]string{fixtureShapeRow: "opted out", fixtureShapeEmbedded: "opted out"}))
+	assertShape.Empty(shapeProblems(pkgs, map[string]string{fixtureShapeRow: fixtureOut, fixtureShapeEmbedded: fixtureOut, "shape.Param": fixtureOut}))
 }
 
 // The input types read what a transport hands them. TaskInput without tags
@@ -298,14 +298,14 @@ func TestJSONShapeRule(t *testing.T) {
 func TestInputTypesReadJSON(t *testing.T) {
 	var in TaskInput
 	require.NoError(t, json.Unmarshal([]byte(`{"title":"x","path":"tasks/x","depends_on":["tasks/a","tasks/b"],"body":"b"}`), &in))
-	assert.Equal(t, TaskInput{Path: "tasks/x", Title: "x", DependsOn: []string{"tasks/a", "tasks/b"}, Body: "b"}, in)
+	assert.Equal(t, TaskInput{Path: "tasks/x", Title: "x", DependsOn: []string{taskPathA, taskPathB}, Body: "b"}, in)
 	var q Query
 	require.NoError(t, json.Unmarshal([]byte(`{"text":"q","bundle":"b","type":"Note","tags":["a"],"include_deprecated":true,"limit":3}`), &q))
 	assert.Equal(t, Query{Text: "q", Bundle: "b", Type: "Note", Tags: []string{"a"}, IncludeNotCurrent: true, Limit: 3}, q)
 	var f TaskFilter
 	require.NoError(t, json.Unmarshal([]byte(`{"status":"open","prefix":"tasks","limit":2,"cursor":"tasks/a"}`), &f))
-	assert.Equal(t, TaskFilter{Status: "open", Prefix: "tasks", Limit: 2, Cursor: "tasks/a"}, f)
+	assert.Equal(t, TaskFilter{Status: "open", Prefix: tasksDir, Limit: 2, Cursor: taskPathA}, f)
 	var e Edit
 	require.NoError(t, json.Unmarshal([]byte(`{"section":"Notes","content":"x","append":true,"rename":"r"}`), &e))
-	assert.Equal(t, Edit{Section: "Notes", Content: "x", Append: true, Rename: "r"}, e)
+	assert.Equal(t, Edit{Section: fixtureNotes, Content: "x", Append: true, Rename: "r"}, e)
 }

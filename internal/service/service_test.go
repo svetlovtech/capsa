@@ -90,19 +90,19 @@ func token(t *testing.T, svc *Service, scopes ...string) *store.Token {
 func TestImportExportRoundTrip(t *testing.T) {
 	svc, _ := newService(t, nil)
 	root := writeFiles(t, map[string]string{
-		"index.md":         "---\nokf_version: \"0.3\"\ntitle: Ops\n---\n# Ops\n",
-		"log.md":           "# Log\n",
+		fileNameIndex:      "---\nokf_version: \"0.3\"\ntitle: Ops\n---\n# Ops\n",
+		fileNameLog:        "# Log\n",
 		"README.md":        "not a concept\n",
 		"services/chat.md": chatFile,
 		"services/joy.md":  joyFile,
 		"images/diag.png":  "png",
 	})
 
-	st, err := svc.ImportBundle(t.Context(), "import", root, "ops", false, false)
+	st, err := svc.ImportBundle(t.Context(), "import", root, fixtureOps, false, false)
 	require.NoError(t, err)
 	assert.Equal(t, ImportStats{Concepts: 2, Created: 2, Pending: 2, Edges: 1, Complete: true}, *st, "two concepts with one chunk each, one edge chat -> joy")
 
-	b, err := svc.bundle(t.Context(), "ops")
+	b, err := svc.bundle(t.Context(), fixtureOps)
 	require.NoError(t, err)
 	assert.Equal(t, "Ops", b.Title)
 	assert.Equal(t, "0.3", b.OKFVersion)
@@ -110,7 +110,7 @@ func TestImportExportRoundTrip(t *testing.T) {
 	require.NoError(t, json.Unmarshal(b.Settings, &settings))
 	assert.Equal(t, "none", settings["embedding"].(map[string]any)["provider"], "no provider: recorded in the bundle settings")
 
-	c, err := svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), "ops", "services/chat")
+	c, err := svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), fixtureOps, "services/chat")
 	require.NoError(t, err)
 	assert.Equal(t, chatFile, c.Content, "stored verbatim")
 	assert.Equal(t, "human-reviewed", c.TrustTier)
@@ -120,47 +120,47 @@ func TestImportExportRoundTrip(t *testing.T) {
 	assert.Equal(t, "services/joy", c.Neighbors[0].Path)
 
 	// Re-import: nothing changes.
-	st, err = svc.ImportBundle(t.Context(), "import", root, "ops", true, false)
+	st, err = svc.ImportBundle(t.Context(), "import", root, fixtureOps, true, false)
 	require.NoError(t, err)
 	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 2, Edges: 1, Pending: 2, Complete: true}, *st, "nothing changes; the chunks still wait for a provider")
 
 	// A changed file becomes version 2; a removed file is pruned only on request.
 	require.NoError(t, os.WriteFile(filepath.Join(root, "services", "joy.md"), []byte(strings.Replace(joyFile, "8110", "8111", 1)), 0o600))
 	require.NoError(t, os.Remove(filepath.Join(root, "services", "chat.md")))
-	st, err = svc.ImportBundle(t.Context(), "import", root, "ops", false, false)
+	st, err = svc.ImportBundle(t.Context(), "import", root, fixtureOps, false, false)
 	require.NoError(t, err)
 	assert.Equal(t, ImportStats{Concepts: 1, Updated: 1, Edges: 1, Pending: 2, Complete: true}, *st,
 		"the new chunk waits, and so does chat's (no provider); the relink is the stored bundle's, so chat's link to joy stays until the prune takes chat")
-	_, err = svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), "ops", "services/chat")
+	_, err = svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), fixtureOps, "services/chat")
 	require.NoError(t, err, "still there without prune")
-	st, err = svc.ImportBundle(t.Context(), "import", root, "ops", true, false)
+	st, err = svc.ImportBundle(t.Context(), "import", root, fixtureOps, true, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, st.Removed)
-	_, err = svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), "ops", "services/chat")
-	assert.ErrorIs(t, err, store.ErrNotFound)
-	c, err = svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), "ops", "services/joy")
+	_, err = svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), fixtureOps, "services/chat")
+	require.ErrorIs(t, err, store.ErrNotFound)
+	c, err = svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), fixtureOps, "services/joy")
 	require.NoError(t, err)
 	assert.Equal(t, 2, c.Version)
 
 	// Export reproduces the files byte for byte and regenerates index.md.
 	out := t.TempDir()
-	n, err := svc.ExportBundle(t.Context(), "ops", out, false)
+	n, err := svc.ExportBundle(t.Context(), fixtureOps, out, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 	raw, err := os.ReadFile(filepath.Join(out, "services", "joy.md"))
 	require.NoError(t, err)
 	assert.Equal(t, strings.Replace(joyFile, "8110", "8111", 1), string(raw))
-	idx, err := os.ReadFile(filepath.Join(out, "index.md"))
+	idx, err := os.ReadFile(filepath.Join(out, fileNameIndex))
 	require.NoError(t, err)
 	assert.Contains(t, string(idx), "okf_version")
 	assert.Contains(t, string(idx), "(services/joy.md)")
 
 	_, err = svc.ExportBundle(t.Context(), "nope", out, false)
-	assert.ErrorIs(t, err, ErrNoBundle)
-	_, err = svc.ImportBundle(t.Context(), "import", filepath.Join(root, "missing"), "ops", false, false)
-	assert.Error(t, err)
+	require.ErrorIs(t, err, ErrNoBundle)
+	_, err = svc.ImportBundle(t.Context(), "import", filepath.Join(root, "missing"), fixtureOps, false, false)
+	require.Error(t, err)
 	_, err = svc.ImportBundle(t.Context(), "import", root, "Bad Slug", false, false)
-	assert.ErrorIs(t, err, ErrInvalidPath)
+	require.ErrorIs(t, err, ErrInvalidPath)
 
 	// wrap: the README without a type becomes a concept with synthesized
 	// frontmatter; a re-import of the same file is not a new version (the
@@ -185,7 +185,7 @@ func TestImportExportRoundTrip(t *testing.T) {
 }
 
 // `capsa import` is a write path, and the lease invariant holds on it
-// (docs/tasks-skills.md §3). The import writes with no token, so it holds no
+// (docs/tasks.md §3). The import writes with no token, so it holds no
 // lease, and a task a live lease sits on is left alone: a file that differs
 // from it is not written — no version, no row — the bundle's graph takes
 // the stored file for it and not the directory's, and prune does not delete
@@ -273,11 +273,11 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 
 	// The rows: the import's own, carrying the count; none for the task,
 	// since nothing of it changed.
-	audit := mustAudit(t, repo, "bundle.import", root)
+	audit := mustAudit(t, repo, auditBundleImport, root)
 	assert.EqualValues(t, 1, mustKey(t, audit.Detail, "claimed_left"))
 	page, err := svc.Changes(t.Context(), holder, new(since.Next), "", 0)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"bundle.import"}, kinds(page), "a left task is no change: no row, in the feed or the log")
+	assert.Equal(t, []string{auditBundleImport}, kinds(page), "a left task is no change: no row, in the feed or the log")
 	assert.Contains(t, logs.String(), "import left claimed tasks alone")
 	assert.Contains(t, logs.String(), "count=1")
 	assert.Contains(t, logs.String(), "paths=[tasks/held]")
@@ -294,14 +294,14 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	assert.Equal(t, 1, st.ClaimedLeft, "the held task, kept though the directory lost it")
 	assert.Equal(t, 2, st.Edges, "its edges stay, as its row does")
 	_, err = svc.GetConcept(t.Context(), holder, "kb", "notes/gone")
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	require.ErrorIs(t, err, store.ErrNotFound)
 	got = f.get(t, "tasks/held")
 	assert.Equal(t, held.Version, got.Version)
 	assert.Equal(t, held.Content, got.Content)
 	nb, err = repo.ListNeighbors(t.Context(), held.ID)
 	require.NoError(t, err)
 	assert.Len(t, nb, 2, "fact ↔ held still")
-	audit = mustAudit(t, repo, "bundle.import", root)
+	audit = mustAudit(t, repo, auditBundleImport, root)
 	assert.EqualValues(t, 1, mustKey(t, audit.Detail, "claimed_left"))
 	assert.NotNil(t, auditOf(auditEntries(t, repo), "concept.delete", "notes/gone"))
 	assert.Nil(t, auditOf(auditEntries(t, repo), "concept.delete", "tasks/held"), "no delete row for a task that was not deleted")
@@ -361,10 +361,10 @@ func TestPutAndIndex(t *testing.T) {
 	svc, repo := newService(t, fake)
 	tok := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), tok, "kb", "howto/vectors", "---\ntitle: no type\n---\nbody")
-	assert.ErrorIs(t, err, ErrInvalidConcept)
-	for _, bad := range []string{"", "/abs", "../x", "a/../../b", "index", "sub/log"} {
+	require.ErrorIs(t, err, ErrInvalidConcept)
+	for _, bad := range []string{"", "/abs", fixtureDotDotX, "a/../../b", "index", "sub/log"} {
 		_, _, err := svc.PutConcept(t.Context(), tok, "kb", bad, "---\ntype: x\n---\n")
-		assert.ErrorIs(t, err, ErrInvalidPath, bad)
+		require.ErrorIs(t, err, ErrInvalidPath, bad)
 	}
 
 	v, created, err := svc.PutConcept(t.Context(), tok, "kb", "howto/runet-ip.md", `---
@@ -401,7 +401,7 @@ title: runet-ip
 	// Vector search through the fake embedder finds the concept by its words.
 	res, err := svc.Search(t.Context(), tok, &Query{Text: "какой порт у контейнера runet-ip", Bundle: "kb"})
 	require.NoError(t, err)
-	assert.Equal(t, "vector", res.Mode)
+	assert.Equal(t, ModeVector, res.Mode)
 	require.Len(t, res.Hits, 1)
 	assert.Equal(t, "howto/runet-ip", res.Hits[0].Path)
 	assert.Contains(t, res.Hits[0].Text, "8116")
@@ -411,13 +411,13 @@ title: runet-ip
 	queries, err := repo.RecentQueries(t.Context(), 10)
 	require.NoError(t, err)
 	require.Len(t, queries, 1)
-	assert.Equal(t, "vector", queries[0].Mode)
+	assert.Equal(t, ModeVector, queries[0].Mode)
 	assert.Equal(t, int64(1), int64(queries[0].Results))
 
 	// Deprecate: status and superseded_by land in the frontmatter of a new version.
 	v, err = svc.DeprecateConcept(t.Context(), tok, "kb", "howto/runet-ip", "howto/memory")
 	require.NoError(t, err)
-	assert.Equal(t, "deprecated", v.Status)
+	assert.Equal(t, okf.StatusDeprecated, v.Status)
 	assert.Equal(t, "/howto/memory.md", v.SupersededBy)
 	assert.Equal(t, 3, v.Version)
 	assert.Contains(t, v.Content, "status: deprecated\n")
@@ -438,44 +438,44 @@ title: runet-ip
 	for _, a := range audit {
 		actions = append(actions, a.Action)
 	}
-	assert.Contains(t, actions, "concept.put")
+	assert.Contains(t, actions, auditConceptPut)
 	assert.Contains(t, actions, "token.create")
 }
 
 func TestSetFrontmatterKeys(t *testing.T) {
-	got, err := setFrontmatterKeys("---\ntype: x\ntitle: t\nstatus: stable\n---\nbody\n", map[string]string{"status": "deprecated", "superseded_by": "/new.md"})
+	got, err := setFrontmatterKeys("---\ntype: x\ntitle: t\nstatus: stable\n---\nbody\n", map[string]string{fixtureStatus: okf.StatusDeprecated, fixtureSupersededBy: fixturePathNewMd})
 	require.NoError(t, err)
 	assert.Equal(t, "---\ntype: x\nsuperseded_by: /new.md\ntitle: t\nstatus: deprecated\n---\nbody\n", got, "new keys go right after type")
-	got, err = setFrontmatterKeys("---\ntype: x\nsuperseded_by: /old.md\n---\nbody", map[string]string{"superseded_by": ""})
+	got, err = setFrontmatterKeys("---\ntype: x\nsuperseded_by: /old.md\n---\nbody", map[string]string{fixtureSupersededBy: ""})
 	require.NoError(t, err)
 	assert.Equal(t, "---\ntype: x\n---\nbody", got, "an empty value removes the key")
 	_, err = setFrontmatterKeys("no frontmatter", nil)
-	assert.ErrorIs(t, err, ErrInvalidConcept)
+	require.ErrorIs(t, err, ErrInvalidConcept)
 	_, err = setFrontmatterKeys("---\ntype: x\n", nil)
-	assert.ErrorIs(t, err, ErrInvalidConcept, "a block that never closes")
+	require.ErrorIs(t, err, ErrInvalidConcept, "a block that never closes")
 
 	// A CRLF file keeps every line break, a byte order mark stays in front,
 	// and a new line takes the file's own break.
-	got, err = setFrontmatterKeys("\ufeff---\r\ntype: x\r\nstatus: stable\r\n---\r\n\r\nbody\r\n", map[string]string{"status": "deprecated", "superseded_by": "/new.md"})
+	got, err = setFrontmatterKeys("\ufeff---\r\ntype: x\r\nstatus: stable\r\n---\r\n\r\nbody\r\n", map[string]string{fixtureStatus: okf.StatusDeprecated, fixtureSupersededBy: fixturePathNewMd})
 	require.NoError(t, err)
 	assert.Equal(t, "\ufeff---\r\ntype: x\r\nsuperseded_by: /new.md\r\nstatus: deprecated\r\n---\r\n\r\nbody\r\n", got)
-	got, err = setFrontmatterKeys("---\r\ntype: x\r\nsuperseded_by: /old.md\r\n---\r\nbody\r\n", map[string]string{"superseded_by": ""})
+	got, err = setFrontmatterKeys("---\r\ntype: x\r\nsuperseded_by: /old.md\r\n---\r\nbody\r\n", map[string]string{fixtureSupersededBy: ""})
 	require.NoError(t, err)
 	assert.Equal(t, "---\r\ntype: x\r\n---\r\nbody\r\n", got, "a removed line takes its line break with it")
 
 	// What is not changed stays byte for byte: the blank line after the block
 	// used to be dropped, and the body's own indentation is kept.
-	got, err = setFrontmatterKeys("---\ntype: x\n---\n\n  indented body\n", map[string]string{"status": "deprecated"})
+	got, err = setFrontmatterKeys("---\ntype: x\n---\n\n  indented body\n", map[string]string{fixtureStatus: okf.StatusDeprecated})
 	require.NoError(t, err)
 	assert.Equal(t, "---\ntype: x\nstatus: deprecated\n---\n\n  indented body\n", got)
 	got, err = setFrontmatterKeys("---\r\n---\r\n\r\nbody\r\n", map[string]string{"type": "Note"})
 	require.NoError(t, err)
 	assert.Equal(t, "---\r\ntype: Note\r\n---\r\n\r\nbody\r\n", got, "an empty block takes the key with the file's line break")
-	got, err = setFrontmatterKeys("---\ntype: x\n---", map[string]string{"status": "deprecated"})
+	got, err = setFrontmatterKeys("---\ntype: x\n---", map[string]string{fixtureStatus: okf.StatusDeprecated})
 	require.NoError(t, err)
 	assert.Equal(t, "---\ntype: x\nstatus: deprecated\n---", got, "a file that ends with the delimiter")
 	// Several new keys land in a fixed order whatever the map's iteration.
-	got, err = setFrontmatterKeys("---\ntype: x\n---\n", map[string]string{"status": "deprecated", "superseded_by": "/new.md"})
+	got, err = setFrontmatterKeys("---\ntype: x\n---\n", map[string]string{fixtureStatus: okf.StatusDeprecated, fixtureSupersededBy: fixturePathNewMd})
 	require.NoError(t, err)
 	assert.Equal(t, "---\ntype: x\nstatus: deprecated\nsuperseded_by: /new.md\n---\n", got)
 }
@@ -488,7 +488,7 @@ func TestSearchFallbackAndScope(t *testing.T) {
 	// The service checks the write scope itself, whatever the transport did.
 	const host = "---\ntype: Host\n---\nПорт 8115 занят сервисом runet-ip, контейнер backend_runet_ip.\n"
 	_, _, err := svc.PutConcept(t.Context(), tok, "kb", "hosts/contabo-main", host)
-	assert.ErrorIs(t, err, ErrForbidden, "a read token does not write")
+	require.ErrorIs(t, err, ErrForbidden, "a read token does not write")
 	assert.Contains(t, err.Error(), `"write" scope`)
 	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "hosts/contabo-main", host)
 	require.NoError(t, err)
@@ -496,7 +496,7 @@ func TestSearchFallbackAndScope(t *testing.T) {
 	fake.Err = errors.New("provider down")
 	res, err := svc.Search(t.Context(), tok, &Query{Text: "какой сервис на порту 8115", Bundle: "kb"})
 	require.NoError(t, err)
-	assert.Equal(t, "fts", res.Mode)
+	assert.Equal(t, ftsMode, res.Mode)
 	assert.Contains(t, res.Fallback, "embedding provider failed")
 	assert.Contains(t, res.Fallback, "provider down")
 	require.Len(t, res.Hits, 1)
@@ -505,9 +505,9 @@ func TestSearchFallbackAndScope(t *testing.T) {
 
 	fake.Err = nil
 	_, err = svc.Search(t.Context(), tok, &Query{Text: "проверка доступа к бандлу", Bundle: "nope"})
-	assert.ErrorIs(t, err, ErrNoBundle)
+	require.ErrorIs(t, err, ErrNoBundle)
 	_, err = svc.Search(t.Context(), tok, &Query{Text: "   "})
-	assert.ErrorIs(t, err, ErrInvalidQuery)
+	require.ErrorIs(t, err, ErrInvalidQuery)
 
 	// No provider at all: full-text from the start.
 	plain, _ := newService(t, nil)
@@ -516,7 +516,7 @@ func TestSearchFallbackAndScope(t *testing.T) {
 	require.NoError(t, err, "a put without a provider still stores the concept")
 	res, err = plain.Search(t.Context(), ptok, &Query{Text: "локальная проверка", Bundle: "kb"})
 	require.NoError(t, err)
-	assert.Equal(t, "fts", res.Mode)
+	assert.Equal(t, ftsMode, res.Mode)
 	assert.Equal(t, "no embedding provider configured", res.Fallback)
 	_, err = plain.IndexPending(t.Context(), 10)
 	assert.ErrorIs(t, err, ErrNoEmbeddings)
@@ -524,15 +524,15 @@ func TestSearchFallbackAndScope(t *testing.T) {
 
 func TestTokenScopesAndBundles(t *testing.T) {
 	svc, _ := newService(t, nil)
-	_, err := svc.CreateBundle(t.Context(), "admin", "ops", "Operations", "runbooks")
+	_, err := svc.CreateBundle(t.Context(), "admin", fixtureOps, "Operations", "runbooks")
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", "Bad Slug", "", "")
-	assert.ErrorIs(t, err, ErrInvalidPath)
-	_, err = svc.CreateBundle(t.Context(), "admin", "ops", "", "")
-	assert.ErrorIs(t, err, ErrExists, "a slug is unique")
+	require.ErrorIs(t, err, ErrInvalidPath)
+	_, err = svc.CreateBundle(t.Context(), "admin", fixtureOps, "", "")
+	require.ErrorIs(t, err, ErrExists, "a slug is unique")
 
 	// Bundle restriction: the token may touch ops, not another bundle.
-	plaintext, tok, err := svc.CreateToken(t.Context(), "admin", "reader", []string{store.ScopeRead, store.ScopeWrite}, []string{"ops"})
+	plaintext, tok, err := svc.CreateToken(t.Context(), "admin", "reader", []string{store.ScopeRead, store.ScopeWrite}, []string{fixtureOps})
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(plaintext, "mem_"))
 	assert.Len(t, plaintext, 36)
@@ -543,39 +543,44 @@ func TestTokenScopesAndBundles(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tok.ID, got.ID)
 	_, err = svc.Authenticate(t.Context(), plaintext+"x")
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	require.ErrorIs(t, err, store.ErrNotFound)
 
 	_, _, err = svc.CreateToken(t.Context(), "admin", "r", []string{"root"}, nil)
-	assert.ErrorIs(t, err, ErrInvalidScope)
+	require.ErrorIs(t, err, ErrInvalidScope)
+	// The scope that left with Skills is refused by name, as removed.
+	_, _, err = svc.CreateToken(t.Context(), "admin", "r", []string{"write", "skills"}, nil)
+	require.ErrorIs(t, err, ErrInvalidScope)
+	require.ErrorContains(t, err, `unknown scope: "skills"`)
+	require.ErrorContains(t, err, "removed")
 	_, _, err = svc.CreateToken(t.Context(), "admin", "r", nil, []string{"ghost"})
-	assert.ErrorIs(t, err, ErrNoBundle)
+	require.ErrorIs(t, err, ErrNoBundle)
 	_, _, err = svc.CreateToken(t.Context(), "admin", " ", nil, nil)
-	assert.Error(t, err)
+	require.Error(t, err)
 	_, _, err = svc.CreateToken(t.Context(), "admin", "default", nil, nil)
 	require.NoError(t, err, "no scopes means read, no bundles means all")
 
 	// Bundle restriction: the token may touch ops, not another bundle.
-	_, _, err = svc.PutConcept(t.Context(), tok, "ops", "a", "---\ntype: x\n---\n")
+	_, _, err = svc.PutConcept(t.Context(), tok, fixtureOps, "a", "---\ntype: x\n---\n")
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", "kb", "", "")
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), tok, "kb", "a", "---\ntype: x\n---\n")
-	assert.ErrorIs(t, err, ErrForbidden)
+	require.ErrorIs(t, err, ErrForbidden)
 	_, err = svc.Remember(t.Context(), tok, "kb", "note")
-	assert.ErrorIs(t, err, ErrForbidden)
-	id, err := svc.Remember(t.Context(), tok, "ops", "tried X, failed because of Y")
+	require.ErrorIs(t, err, ErrForbidden)
+	id, err := svc.Remember(t.Context(), tok, fixtureOps, "tried X, failed because of Y")
 	require.NoError(t, err)
-	assert.Greater(t, id, int64(0))
-	_, err = svc.Remember(t.Context(), tok, "ops", "  ")
-	assert.Error(t, err)
+	assert.Positive(t, id)
+	_, err = svc.Remember(t.Context(), tok, fixtureOps, "  ")
+	require.Error(t, err)
 
 	require.NoError(t, svc.RevokeToken(t.Context(), "admin", tok.ID))
 	_, err = svc.Authenticate(t.Context(), plaintext)
-	assert.ErrorIs(t, err, ErrForbidden)
+	require.ErrorIs(t, err, ErrForbidden)
 	list, err := svc.ListTokens(t.Context())
 	require.NoError(t, err)
 	assert.Len(t, list, 2)
-	assert.ErrorIs(t, svc.RevokeToken(t.Context(), "admin", "00000000-0000-0000-0000-000000000000"), store.ErrNotFound)
+	require.ErrorIs(t, svc.RevokeToken(t.Context(), "admin", "00000000-0000-0000-0000-000000000000"), store.ErrNotFound)
 
 	st, err := svc.Stats(t.Context())
 	require.NoError(t, err)
@@ -588,8 +593,8 @@ func TestIndexPendingAndStats(t *testing.T) {
 	fake.Err = errors.New("down at import time")
 	svc, repo := newService(t, fake)
 	root := writeFiles(t, map[string]string{
-		"a.md": "---\ntype: x\n---\n" + strings.Repeat("alpha beta gamma delta epsilon zeta eta theta\n\n", 60),
-		"b.md": "---\ntype: y\n---\ndelta\n",
+		fileNameA: "---\ntype: x\n---\n" + strings.Repeat("alpha beta gamma delta epsilon zeta eta theta\n\n", 60),
+		fileNameB: "---\ntype: y\n---\ndelta\n",
 	})
 	st, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err)
@@ -632,27 +637,27 @@ func TestTerms(t *testing.T) {
 func TestSearchAcrossBundlesAndFilters(t *testing.T) {
 	svc, _ := newService(t, embed.NewFake(store.VectorDim))
 	tok := token(t, svc, store.ScopeRead, store.ScopeWrite)
-	for _, slug := range []string{"kb", "ops"} {
-		_, _, err := svc.PutConcept(t.Context(), tok, slug, "deploy", "---\ntype: Playbook\ntags: [prod]\n---\nДеплой через ansible playbook\n")
+	for _, slug := range []string{"kb", fixtureOps} {
+		_, _, err := svc.PutConcept(t.Context(), tok, slug, fixtureDeploy, "---\ntype: Playbook\ntags: [prod]\n---\nДеплой через ansible playbook\n")
 		require.NoError(t, err)
 	}
 	_, _, err := svc.PutConcept(t.Context(), tok, "kb", "hosts", "---\ntype: Host\ntags: [dev]\n---\nХост dev-lab для деплоя\n")
 	require.NoError(t, err)
 
-	res, err := svc.Search(t.Context(), tok, &Query{Text: "деплой ansible"})
+	res, err := svc.Search(t.Context(), tok, &Query{Text: fixtureDeployAnsibleRu})
 	require.NoError(t, err)
 	assert.Len(t, res.Hits, 3, "every bundle the token may read (the host chunk shares the stem депло-)")
-	res, err = svc.Search(t.Context(), tok, &Query{Text: "деплой", Type: "Host"})
+	res, err = svc.Search(t.Context(), tok, &Query{Text: fixtureDeployRu, Type: "Host"})
 	require.NoError(t, err)
 	require.Len(t, res.Hits, 1)
 	assert.Equal(t, "hosts", res.Hits[0].Path)
-	res, err = svc.Search(t.Context(), tok, &Query{Text: "деплой", Tags: []string{"prod"}})
+	res, err = svc.Search(t.Context(), tok, &Query{Text: fixtureDeployRu, Tags: []string{"prod"}})
 	require.NoError(t, err)
 	assert.Len(t, res.Hits, 2)
-	res, err = svc.Search(t.Context(), tok, &Query{Text: "деплой", Bundle: "ops"})
+	res, err = svc.Search(t.Context(), tok, &Query{Text: fixtureDeployRu, Bundle: fixtureOps})
 	require.NoError(t, err)
 	require.Len(t, res.Hits, 1)
-	assert.Equal(t, "ops", res.Hits[0].Bundle)
+	assert.Equal(t, fixtureOps, res.Hits[0].Bundle)
 	assert.Greater(t, res.Hits[0].Score, float32(0))
 
 	// Key boost: a chunk with the literal term beats an equal neighbour.
@@ -693,16 +698,16 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	writer := token(t, svc, store.ScopeWrite)
 	var err error
 	for slug, text := range map[string]string{
-		"alpha": "Альфа-деплой идёт через ansible на contabo-main",
-		"beta":  "Бета-деплой идёт через docker compose на rpi8gb",
+		fixtureAlpha: "Альфа-деплой идёт через ansible на contabo-main",
+		fixtureBeta:  "Бета-деплой идёт через docker compose на rpi8gb",
 	} {
-		_, _, err := svc.PutConcept(t.Context(), writer, slug, "deploy", "---\ntype: Playbook\n---\n"+text+"\n")
+		_, _, err := svc.PutConcept(t.Context(), writer, slug, fixtureDeploy, "---\ntype: Playbook\n---\n"+text+"\n")
 		require.NoError(t, err)
 	}
 	_, err = svc.IndexPending(t.Context(), 10)
 	require.NoError(t, err)
 	// The same restriction on a write: the token reads and writes alpha only.
-	_, reader, err := svc.CreateToken(t.Context(), "admin", "alpha-only", []string{store.ScopeRead, store.ScopeWrite}, []string{"alpha"})
+	_, reader, err := svc.CreateToken(t.Context(), "admin", "alpha-only", []string{store.ScopeRead, store.ScopeWrite}, []string{fixtureAlpha})
 	require.NoError(t, err)
 
 	only := func(res *Result) []string {
@@ -715,86 +720,86 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	for name, tc := range map[string]struct {
 		down bool
 	}{
-		"vector": {down: false},
-		"fts":    {down: true},
+		ModeVector: {down: false},
+		ftsMode:    {down: true},
 	} {
 		fake.Err = nil
 		if tc.down {
 			fake.Err = errors.New("provider down")
 		}
-		res, err := svc.Search(t.Context(), reader, &Query{Text: "деплой"})
+		res, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu})
 		require.NoError(t, err, name)
 		require.NotEmpty(t, res.Hits, name)
 		assert.Equal(t, name, res.Mode, "the mode the case is named after")
-		assert.NotContains(t, only(res), "beta", "%s: no bundle named, still only the token's bundle", name)
+		assert.NotContains(t, only(res), fixtureBeta, "%s: no bundle named, still only the token's bundle", name)
 
-		_, err = svc.Search(t.Context(), reader, &Query{Text: "деплой", Bundle: "beta"})
-		assert.ErrorIs(t, err, ErrNoBundle, "%s: a foreign bundle reads as not found, like an unknown one", name)
+		_, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Bundle: fixtureBeta})
+		require.ErrorIs(t, err, ErrNoBundle, "%s: a foreign bundle reads as not found, like an unknown one", name)
 
-		res, err = svc.Search(t.Context(), reader, &Query{Text: "деплой", Bundle: "alpha"})
+		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Bundle: fixtureAlpha})
 		require.NoError(t, err, name)
 		require.Len(t, res.Hits, 1, name)
 	}
 
-	_, _, err = svc.PutConcept(t.Context(), reader, "beta", "x", "---\ntype: x\n---\nзапись\n")
-	assert.ErrorIs(t, err, ErrForbidden, "a write into a foreign bundle is forbidden: the restriction holds on writes too")
-	_, _, err = svc.PutConcept(t.Context(), reader, "alpha", "x", "---\ntype: x\n---\nзапись\n")
+	_, _, err = svc.PutConcept(t.Context(), reader, fixtureBeta, "x", "---\ntype: x\n---\nзапись\n")
+	require.ErrorIs(t, err, ErrForbidden, "a write into a foreign bundle is forbidden: the restriction holds on writes too")
+	_, _, err = svc.PutConcept(t.Context(), reader, fixtureAlpha, "x", "---\ntype: x\n---\nзапись\n")
 	require.NoError(t, err, "and the token's own bundle is open to its writes")
 
 	// The literal search (memory_grep) holds the same restriction: a line of
 	// the other bundle never shows, and a foreign bundle reads as not found.
 	// Its needle's bounds are refused before any request.
-	found, err := svc.Grep(t.Context(), reader, "alpha", &GrepQuery{Needle: "деплой"})
+	found, err := svc.Grep(t.Context(), reader, fixtureAlpha, &GrepQuery{Needle: fixtureDeployRu})
 	require.NoError(t, err)
 	require.NotEmpty(t, found.Matches)
 	for _, m := range found.Matches {
-		assert.Equal(t, "deploy", m.Path, "a line of the token's bundle alone")
+		assert.Equal(t, fixtureDeploy, m.Path, "a line of the token's bundle alone")
 	}
-	_, err = svc.Grep(t.Context(), reader, "beta", &GrepQuery{Needle: "деплой"})
-	assert.ErrorIs(t, err, ErrNoBundle, "a foreign bundle reads as not found, like an unknown one")
+	_, err = svc.Grep(t.Context(), reader, fixtureBeta, &GrepQuery{Needle: fixtureDeployRu})
+	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle reads as not found, like an unknown one")
 	for _, needle := range []string{"", "ab\ncd", strings.Repeat("x", MaxNeedle+1)} {
-		_, err = svc.Grep(t.Context(), reader, "alpha", &GrepQuery{Needle: needle})
-		assert.ErrorIs(t, err, ErrInvalidNeedle, "a needle of %d characters with a control character among them is refused", len(needle))
+		_, err = svc.Grep(t.Context(), reader, fixtureAlpha, &GrepQuery{Needle: needle})
+		require.ErrorIs(t, err, ErrInvalidNeedle, "a needle of %d characters with a control character among them is refused", len(needle))
 	}
-	_, err = svc.Grep(t.Context(), reader, "alpha", &GrepQuery{Needle: "деплой", Context: MaxGrepContext + 1})
-	assert.ErrorIs(t, err, ErrInvalidContext)
-	_, err = svc.Grep(t.Context(), reader, "no-such-bundle", &GrepQuery{Needle: "деплой"})
-	assert.ErrorIs(t, err, ErrNoBundle)
+	_, err = svc.Grep(t.Context(), reader, fixtureAlpha, &GrepQuery{Needle: fixtureDeployRu, Context: MaxGrepContext + 1})
+	require.ErrorIs(t, err, ErrInvalidContext)
+	_, err = svc.Grep(t.Context(), reader, "no-such-bundle", &GrepQuery{Needle: fixtureDeployRu})
+	require.ErrorIs(t, err, ErrNoBundle)
 
 	// The same with the reranker on, in both modes: the candidates come from
 	// the filtered pool, so the reranker never sees — and never scores — a
 	// chunk of the other bundle. Every other filter applies beside the
 	// restriction: a type, tags, and deprecated concepts on request.
 	rr := &fakeReranker{order: []int{0, 1, 2, 3, 4}}
-	_, _, err = svc.PutConcept(t.Context(), writer, "beta", "tagged", "---\ntype: Playbook\ntags: [prod]\nstatus: deprecated\n---\nБета-деплой\n")
+	_, _, err = svc.PutConcept(t.Context(), writer, fixtureBeta, "tagged", "---\ntype: Playbook\ntags: [prod]\nstatus: deprecated\n---\nБета-деплой\n")
 	require.NoError(t, err)
-	_, _, err = svc.PutConcept(t.Context(), writer, "alpha", "tagged", "---\ntype: Playbook\ntags: [prod]\nstatus: deprecated\n---\nАльфа-деплой\n")
+	_, _, err = svc.PutConcept(t.Context(), writer, fixtureAlpha, "tagged", "---\ntype: Playbook\ntags: [prod]\nstatus: deprecated\n---\nАльфа-деплой\n")
 	require.NoError(t, err)
 	fake.Err = nil
 	_, err = svc.IndexPending(t.Context(), 10)
 	require.NoError(t, err)
 	withRerank := New(svc.repo, fake, svc.logger, Config{Reranker: rr, RerankCandidates: 20})
-	for name, down := range map[string]bool{"vector+rerank": false, "fts+rerank": true} {
+	for name, down := range map[string]bool{modeVectorRerank: false, "fts+rerank": true} {
 		fake.Err = nil
 		if down {
 			fake.Err = errors.New("provider down")
 		}
 		base, _, _ := strings.Cut(name, "+")
-		res, err := withRerank.Search(t.Context(), reader, &Query{Text: "деплой", Limit: 50, IncludeNotCurrent: true, Type: "Playbook", Tags: []string{"prod"}})
+		res, err := withRerank.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Limit: 50, IncludeNotCurrent: true, Type: "Playbook", Tags: []string{"prod"}})
 		require.NoError(t, err, name)
 		assert.True(t, strings.HasPrefix(res.Mode, base), "%s: got %s", name, res.Mode)
 		assert.NotEmpty(t, only(res), "%s: the token's own deprecated, tagged Playbook is there", name)
-		assert.NotContains(t, only(res), "beta", "%s: the other bundle's never appears", name)
-		_, err = withRerank.Search(t.Context(), reader, &Query{Text: "деплой", Bundle: "beta", IncludeNotCurrent: true})
-		assert.ErrorIs(t, err, ErrNoBundle, "%s: a foreign bundle named is not found", name)
+		assert.NotContains(t, only(res), fixtureBeta, "%s: the other bundle's never appears", name)
+		_, err = withRerank.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Bundle: fixtureBeta, IncludeNotCurrent: true})
+		require.ErrorIs(t, err, ErrNoBundle, "%s: a foreign bundle named is not found", name)
 		// The unrestricted writer sees both bundles' Playbooks, deprecated
 		// or not — and with four candidates the reranker does run, on a
 		// pool that was filtered before it.
-		res, err = withRerank.Search(t.Context(), writer, &Query{Text: "деплой", Limit: 50, IncludeNotCurrent: true, Type: "Playbook"})
+		res, err = withRerank.Search(t.Context(), writer, &Query{Text: fixtureDeployRu, Limit: 50, IncludeNotCurrent: true, Type: "Playbook"})
 		require.NoError(t, err, name)
 		assert.Equal(t, name, res.Mode, "the reranker ran")
 		assert.Len(t, res.Hits, 4, name)
-		assert.ElementsMatch(t, []string{"alpha", "alpha", "beta", "beta"}, only(res))
+		assert.ElementsMatch(t, []string{fixtureAlpha, fixtureAlpha, fixtureBeta, fixtureBeta}, only(res))
 	}
 
 	// The feed is a read like the others: with no bundle named the
@@ -804,42 +809,42 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, feed.Changes, "the token's own writes are changes")
 	for _, c := range feed.Changes {
-		assert.Equal(t, "alpha", c.Bundle, "no bundle named, still only the token's bundle")
+		assert.Equal(t, fixtureAlpha, c.Bundle, "no bundle named, still only the token's bundle")
 	}
-	_, err = svc.Changes(t.Context(), reader, new(int64(0)), "beta", 0)
-	assert.ErrorIs(t, err, ErrNoBundle, "a foreign bundle named reads as not found, like an unknown one")
-	feed, err = svc.Changes(t.Context(), reader, new(int64(0)), "alpha", 0)
+	_, err = svc.Changes(t.Context(), reader, new(int64(0)), fixtureBeta, 0)
+	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle named reads as not found, like an unknown one")
+	feed, err = svc.Changes(t.Context(), reader, new(int64(0)), fixtureAlpha, 0)
 	require.NoError(t, err)
 	require.NotEmpty(t, feed.Changes)
 	for _, c := range feed.Changes {
-		assert.Equal(t, "alpha", c.Bundle)
+		assert.Equal(t, fixtureAlpha, c.Bundle)
 	}
 
 	// The inbox is the search over the waiting episodes, and the restriction
 	// holds on it as on every search: the token sees no episode of the
 	// other bundle, a foreign bundle named is not found, and the candidates
 	// of its own page are its own bundle's — a task is never one.
-	alphaNote := remember(t, svc, writer, "alpha", "Альфа-деплой идёт через ansible на contabo-main")
-	remember(t, svc, writer, "beta", "Бета-деплой идёт через docker compose на rpi8gb")
-	_, err = svc.TaskCreate(t.Context(), writer, "alpha", TaskInput{Title: "deploy", Body: "Альфа-деплой идёт через ansible на contabo-main"})
+	alphaNote := remember(t, svc, writer, fixtureAlpha, "Альфа-деплой идёт через ansible на contabo-main")
+	remember(t, svc, writer, fixtureBeta, "Бета-деплой идёт через docker compose на rpi8gb")
+	_, err = svc.TaskCreate(t.Context(), writer, fixtureAlpha, TaskInput{Title: fixtureDeploy, Body: "Альфа-деплой идёт через ansible на contabo-main"})
 	require.NoError(t, err)
 	fake.Err = nil
 	_, err = svc.IndexPending(t.Context(), 10)
 	require.NoError(t, err)
-	page, err := svc.Inbox(t.Context(), reader, "alpha", 0, 0)
+	page, err := svc.Inbox(t.Context(), reader, fixtureAlpha, 0, 0)
 	require.NoError(t, err)
 	require.Len(t, page.Episodes, 1, "only the token's own episode")
 	assert.Equal(t, alphaNote, page.Episodes[0].ID)
 	require.Len(t, page.Clusters, 1)
 	require.NotEmpty(t, page.Clusters[0].Candidates)
-	assert.Equal(t, "deploy", page.Clusters[0].Candidates[0], "its own concept")
+	assert.Equal(t, fixtureDeploy, page.Clusters[0].Candidates[0], "its own concept")
 	for _, c := range page.Candidates {
 		assert.NotEqual(t, "Task", c.Type, "a task is never a candidate")
-		assert.Equal(t, "alpha", mustGet(t, svc, reader, "alpha", c.Path).Bundle, "no concept of the other bundle")
+		assert.Equal(t, fixtureAlpha, mustGet(t, svc, reader, fixtureAlpha, c.Path).Bundle, "no concept of the other bundle")
 	}
-	_, err = svc.Inbox(t.Context(), reader, "beta", 0, 0)
-	assert.ErrorIs(t, err, ErrNoBundle, "a foreign bundle's queue is not found, like an unknown one")
-	_, err = svc.InboxEpisode(t.Context(), reader, "beta", alphaNote, 0, 0)
+	_, err = svc.Inbox(t.Context(), reader, fixtureBeta, 0, 0)
+	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle's queue is not found, like an unknown one")
+	_, err = svc.InboxEpisode(t.Context(), reader, fixtureBeta, alphaNote, 0, 0)
 	assert.ErrorIs(t, err, ErrNoBundle)
 	fake.Err = nil
 }
@@ -864,7 +869,7 @@ func TestExportRefusesASymlinkOutOfTheDirectory(t *testing.T) {
 	// (overwrite off). With overwrite on, the link is still refused — never
 	// followed — by the root every file is written through.
 	_, err = svc.ExportBundle(t.Context(), "kb", out, false)
-	assert.ErrorIs(t, err, ErrDirNotEmpty)
+	require.ErrorIs(t, err, ErrDirNotEmpty)
 	_, err = svc.ExportBundle(t.Context(), "kb", out, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "path escapes", "the link out of the directory is refused, not followed")
@@ -908,17 +913,17 @@ func TestSearchWithReranker(t *testing.T) {
 	svc := New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Config{Reranker: rr, RerankCandidates: 20})
 	writer := token(t, svc, store.ScopeWrite)
-	for path, text := range map[string]string{"a": "alpha", "b": "beta", "c": "gamma"} {
+	for path, text := range map[string]string{"a": fixtureAlpha, "b": fixtureBeta, "c": "gamma"} {
 		_, _, err := svc.PutConcept(t.Context(), writer, "kb", path, "---\ntype: Note\n---\n"+text+"\n")
 		require.NoError(t, err)
 	}
-	res, err := svc.Search(t.Context(), writer, &Query{Text: "alpha beta gamma", Bundle: "kb", Limit: 5})
+	res, err := svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
 	require.NoError(t, err)
-	assert.Equal(t, "vector+rerank", res.Mode)
+	assert.Equal(t, modeVectorRerank, res.Mode)
 	assert.Equal(t, "fake-reranker", res.Reranker)
 	assert.False(t, res.LowConfidence)
 	require.Len(t, res.Hits, 3)
-	assert.Equal(t, rr.seen, 3, "the reranker saw every candidate")
+	assert.Equal(t, 3, rr.seen, "the reranker saw every candidate")
 	for i := 1; i < len(res.Hits); i++ {
 		assert.GreaterOrEqual(t, res.Hits[i-1].Score, res.Hits[i].Score, "scores are the reranker's and descend")
 	}
@@ -928,9 +933,9 @@ func TestSearchWithReranker(t *testing.T) {
 	// the lexical pass, and the reason in the answer.
 	down := &fakeReranker{err: errors.New("provider down")}
 	svc = New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: down})
-	res, err = svc.Search(t.Context(), writer, &Query{Text: "alpha beta gamma", Bundle: "kb", Limit: 5})
+	res, err = svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
 	require.NoError(t, err)
-	assert.Equal(t, "vector", res.Mode)
+	assert.Equal(t, ModeVector, res.Mode)
 	assert.Contains(t, res.Fallback, "reranker failed")
 	assert.Contains(t, res.Fallback, "provider down")
 	require.Len(t, res.Hits, 3)
@@ -938,14 +943,14 @@ func TestSearchWithReranker(t *testing.T) {
 	// A floor drops what the reranker deems barely relevant.
 	floored := New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Config{Reranker: &fakeReranker{order: []int{0, 1, 2}}, RerankMinScore: 0.85})
-	res, err = floored.Search(t.Context(), writer, &Query{Text: "alpha beta gamma", Bundle: "kb", Limit: 5})
+	res, err = floored.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
 	require.NoError(t, err)
 	require.Len(t, res.Hits, 1, "only the 0.9 survives the 0.85 floor")
 
 	// Full-text mode gets reranked too.
 	fake.Err = errors.New("embeddings down")
 	svc = New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: &fakeReranker{order: []int{1, 0, 2}}})
-	res, err = svc.Search(t.Context(), writer, &Query{Text: "alpha beta gamma", Bundle: "kb", Limit: 5})
+	res, err = svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
 	require.NoError(t, err)
 	require.Len(t, res.Hits, 3, "full-text finds all three, then the reranker orders them")
 	assert.Equal(t, "fts+rerank", res.Mode)
@@ -967,15 +972,15 @@ func TestAPutReplacesItsOwnLinks(t *testing.T) {
 	assert.Empty(t, a.Neighbors, "nothing to link to yet")
 
 	// b lands: a's link to it is written with b's own put.
-	_, _, err = svc.PutConcept(ctx, writer, "kb", "notes/b", "---\ntype: Note\n---\n# B\n\nB.\n")
+	_, _, err = svc.PutConcept(ctx, writer, "kb", notePathB, "---\ntype: Note\n---\n# B\n\nB.\n")
 	require.NoError(t, err)
 	a = mustGet(t, svc, writer, "kb", "notes/a")
 	require.Len(t, a.Neighbors, 1)
-	assert.Equal(t, "notes/b", a.Neighbors[0].Path)
+	assert.Equal(t, notePathB, a.Neighbors[0].Path)
 	assert.True(t, a.Neighbors[0].Out)
 
 	// b changes: the edge stands once.
-	_, _, err = svc.PutConcept(ctx, writer, "kb", "notes/b", "---\ntype: Note\n---\n# B\n\nB, changed.\n")
+	_, _, err = svc.PutConcept(ctx, writer, "kb", notePathB, "---\ntype: Note\n---\n# B\n\nB, changed.\n")
 	require.NoError(t, err)
 	a = mustGet(t, svc, writer, "kb", "notes/a")
 	require.Len(t, a.Neighbors, 1, "one edge, however many writes of b")

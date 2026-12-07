@@ -1,6 +1,8 @@
 package bearer
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -17,6 +19,11 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
+)
+
+const (
+	detailMissingAuth  = "Missing or invalid Authorization header"
+	detailInvalidToken = "Invalid or inactive bearer token"
 )
 
 // credential is a token and its plaintext, as CreateToken hands them out: the
@@ -85,14 +92,14 @@ func TestWrapRejects(t *testing.T) {
 		wantStatus int
 		wantDetail string
 	}{
-		{"no header", store.ScopeWrite, "", http.StatusUnauthorized, "Missing or invalid Authorization header"},
-		{"another scheme", store.ScopeWrite, "Basic dXNlcjpwYXNzd29yZA==", http.StatusUnauthorized, "Missing or invalid Authorization header"},
-		{"bearer without the space", store.ScopeWrite, "Bearer" + reader.plaintext, http.StatusUnauthorized, "Missing or invalid Authorization header"},
-		{"bearer without a token", store.ScopeWrite, "Bearer ", http.StatusForbidden, "Invalid or inactive bearer token"},
-		{"unknown token", store.ScopeWrite, "Bearer mem_never-issued", http.StatusForbidden, "Invalid or inactive bearer token"},
-		{"revoked token", store.ScopeWrite, "Bearer " + revoked.plaintext, http.StatusForbidden, "Invalid or inactive bearer token"},
-		{"revoked token, no scope asked", "", "Bearer " + revoked.plaintext, http.StatusForbidden, "Invalid or inactive bearer token"},
-		{"unknown token, no scope asked", "", "Bearer mem_never-issued", http.StatusForbidden, "Invalid or inactive bearer token"},
+		{"no header", store.ScopeWrite, "", http.StatusUnauthorized, detailMissingAuth},
+		{"another scheme", store.ScopeWrite, "Basic dXNlcjpwYXNzd29yZA==", http.StatusUnauthorized, detailMissingAuth},
+		{"bearer without the space", store.ScopeWrite, "Bearer" + reader.plaintext, http.StatusUnauthorized, detailMissingAuth},
+		{"bearer without a token", store.ScopeWrite, "Bearer ", http.StatusForbidden, detailInvalidToken},
+		{"unknown token", store.ScopeWrite, "Bearer mem_never-issued", http.StatusForbidden, detailInvalidToken},
+		{"revoked token", store.ScopeWrite, "Bearer " + revoked.plaintext, http.StatusForbidden, detailInvalidToken},
+		{"revoked token, no scope asked", "", "Bearer " + revoked.plaintext, http.StatusForbidden, detailInvalidToken},
+		{"unknown token, no scope asked", "", "Bearer mem_never-issued", http.StatusForbidden, detailInvalidToken},
 		{"token without the scope", store.ScopeWrite, "Bearer " + reader.plaintext, http.StatusForbidden, `this token (reader) has no "write" scope`},
 	}
 	for _, tt := range tests {
@@ -140,6 +147,38 @@ func TestWrapAccepts(t *testing.T) {
 	}
 }
 
+// A token is never locked out by a removed scope (Skills left capsa,
+// CHANGELOG, «Removed»): the token of a past build whose stored scopes carry
+// `skills` still authenticates, and its other scopes hold — the gate asks of
+// a token a scope that exists, and a name that matches none is never asked
+// for. A scope the token never had is refused as before.
+func TestWrapIgnoresAScopeThatNoLongerExists(t *testing.T) {
+	client := testdb.New(t)
+	r := store.New(client)
+	svc := service.New(r, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
+	const plaintext = "mem_legacy0000000000000000000000"
+	sum := sha256.Sum256([]byte(plaintext))
+	tok, err := r.CreateToken(t.Context(), "legacy", hex.EncodeToString(sum[:]), plaintext[:12],
+		[]string{store.ScopeRead, store.ScopeWrite, "skills"}, nil, nil)
+	require.NoError(t, err)
+	got, err := svc.Authenticate(t.Context(), plaintext)
+	require.NoError(t, err, "a stored scope that no longer exists refuses nothing")
+	assert.Equal(t, tok.ID, got.ID)
+	assert.Equal(t, []string{store.ScopeRead, store.ScopeWrite, "skills"}, got.Scopes, "the scopes as they were stored")
+
+	var through *store.Token
+	h := Wrap(svc, store.ScopeWrite, http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+		through = From(req.Context())
+	}))
+	rec := call(t, h, "Bearer "+plaintext)
+	require.NotNil(t, through, "its other scopes hold")
+	assert.Equal(t, http.StatusOK, rec.Code)
+	none := Wrap(svc, store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("a scope the token never had is refused")
+	}))
+	assertRefusal(t, call(t, none, "Bearer "+plaintext), http.StatusForbidden, `this token (legacy) has no "admin" scope`)
+}
+
 // A token store that fails answers 503, not 403: "invalid token" made agents
 // re-issue tokens that were perfectly good. The store fails behind a client
 // of a server nothing runs: a closed client would still answer.
@@ -166,11 +205,4 @@ func closedClient(t *testing.T) *helixdb.Client {
 	require.NoError(t, l.Close())
 	t.Cleanup(func() { _ = c.Close() })
 	return c
-}
-
-func TestWithTokenFrom(t *testing.T) {
-	tok := &store.Token{ID: "t1", Name: "agent"}
-	assert.Same(t, tok, From(WithToken(t.Context(), tok)))
-	assert.Nil(t, From(t.Context()), "a context that carries no token")
-	assert.Nil(t, From(WithToken(t.Context(), nil)), "a nil token is no token")
 }

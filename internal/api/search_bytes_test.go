@@ -35,7 +35,7 @@ import (
 func TestSearchAnswerBytes(t *testing.T) {
 	repo := store.New(testdb.New(t))
 	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}, RerankCandidates: 20})
-	admin, _, err := svc.CreateToken(t.Context(), "test", "admin", []string{store.ScopeRead, store.ScopeAdmin}, nil)
+	admin, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeRead, store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	tok, err := svc.Authenticate(t.Context(), admin)
 	require.NoError(t, err)
@@ -56,14 +56,14 @@ func TestSearchAnswerBytes(t *testing.T) {
 	// sends it: the hit count and the bytes of the text an agent's client
 	// hands the model — with the structured form and the whole body logged
 	// beside.
-	mcpServer := httptest.NewServer(mcp.New(svc, mcp.Options{Version: "test"}).Handler())
+	mcpServer := httptest.NewServer(mcp.New(svc, mcp.Options{Version: nameTest}).Handler())
 	t.Cleanup(mcpServer.Close)
 	agent := func(name, args string) (n, text int, answer string) {
 		var params map[string]any
 		require.NoError(t, json.Unmarshal([]byte(args), &params))
 		params["_meta"] = map[string]any{
 			"io.modelcontextprotocol/protocolVersion":    "2026-07-28",
-			"io.modelcontextprotocol/clientInfo":         map[string]string{"name": "test", "version": "0"},
+			"io.modelcontextprotocol/clientInfo":         map[string]string{"name": nameTest, "version": "0"},
 			"io.modelcontextprotocol/clientCapabilities": map[string]any{},
 		}
 		payload, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
@@ -106,7 +106,7 @@ func TestSearchAnswerBytes(t *testing.T) {
 	// own is the body without the agent's copy of the answer: what the
 	// explanation costs beside what the agent gets.
 	screen := func(name, query string) (n, own int, agentCopy string) {
-		r := call(t, h, "GET", "/api/admin/search?"+query, admin, "")
+		r := call(t, h, methodGET, "/api/admin/search?"+query, admin, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		assert.NotContains(t, r.raw, `"embedding"`, "never a vector in the answer")
 		var res struct {
@@ -139,7 +139,7 @@ func TestSearchAnswerBytes(t *testing.T) {
 	// document and its length. The two differ the day the budget cuts the
 	// tool's — this answer is under it.
 	assert.JSONEq(t, toolText, agentCopy, "agent_answer is memory_search's answer")
-	assert.Equal(t, len(toolText), len(agentCopy), "and the same count of bytes")
+	assert.Len(t, agentCopy, len(toolText), "and the same count of bytes")
 	_, wide, vectorCopy := screen("/search mode=vector", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=vector")
 	assert.JSONEq(t, toolText, vectorCopy, "a vector leg with the reranker on is the server's choice")
 	screen("/search mode=vector rerank=off", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=vector&rerank=off")

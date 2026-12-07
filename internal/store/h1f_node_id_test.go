@@ -39,8 +39,8 @@ func TestOneByID(t *testing.T) {
 }
 
 // The prune's paths a test can reach, and the engine's diagnostics: a linked
-// concept deleted, a skill deleted with its file, two tasks kept under live
-// leases — and `missing_indexes` names no `Concept.$id` (H1f: a concept is
+// concept deleted, two tasks kept under live leases — and `missing_indexes`
+// names no `Concept.$id` (H1f: a concept is
 // read back by its node id; a page on `$id` walks the label). The delete's
 // retry branch — the concept moved on since the page — has no deterministic
 // trigger without concurrency (a version bump between the page and the
@@ -70,28 +70,17 @@ func TestPruneLeavesNoConceptIDScan(t *testing.T) {
 	lease(t, r, held, claimantHolder, 60_000)
 	lease(t, r, free, claimantHolder, 60_000)
 
-	// A skill with a file: the skills twin of the prune deletes it whole.
-	droppedSkill, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/drop", "drop"), actorImport, fileSet("c.md"), WriteOptions{})
-	require.NoError(t, err)
-
 	audit := AuditRow{TokenID: tokenTok, Actor: "importer", Action: actionConceptDelete}
-	// skills/drop is a concept too: named, so the skills twin deletes it.
-	gone, keptCount, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{pathKept, pathTasksHeld, "skills/drop"}, &audit)
+	gone, keptCount, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{pathKept, pathTasksHeld}, &audit)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), gone, "a went; the free task is held by its lease")
 	assert.Equal(t, int64(1), keptCount, "tasks/free stays")
-	gone, err = r.DeleteSkillsNotIn(ctx, b.ID, []string{pathKept, pathTasksHeld}, &audit)
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), gone, "the skill went, with its file")
 	gone, keptCount, err = r.DeleteConceptsNotIn(ctx, b.ID, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), gone, "kept goes now")
 	assert.Equal(t, int64(2), keptCount, "both tasks stay under their leases")
 	_, err = r.GetConcept(ctx, b.ID, pathTasksHeld)
 	require.NoError(t, err)
-	list, err := r.ListSkillFiles(ctx, droppedSkill.ID)
-	require.NoError(t, err)
-	assert.Empty(t, list, "the deleted skill's file went with it")
 
 	var missing *helixdb.Check
 	checks, err := c.Diagnostics(ctx)

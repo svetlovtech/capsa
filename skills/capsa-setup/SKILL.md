@@ -1,6 +1,6 @@
 ---
 name: capsa-setup
-description: Install and configure capsa — a memory and knowledge base for AI agents — as an MCP server for this user. Use when the user asks to set up capsa, install capsa, add persistent memory to an agent (Claude Code, Cursor, Cline, OpenCode, Claude Desktop), connect capsa MCP, import an OKF knowledge bundle or a directory of skills into capsa, use one capsa database from another machine, or troubleshoot a capsa server.
+description: Install and configure capsa — a memory and knowledge base for AI agents — as an MCP server for this user. Use when the user asks to set up capsa, install capsa, add persistent memory to an agent (Claude Code, Cursor, Cline, OpenCode, Claude Desktop), connect capsa MCP, import an OKF knowledge bundle into capsa, use one capsa database from another machine, or troubleshoot a capsa server.
 ---
 
 # capsa setup
@@ -9,7 +9,7 @@ capsa keeps an agent's memory and knowledge base — OKF markdown bundles — in
 one HelixDB server — a graph database with a vector index and BM25 over the
 chunks' text — and serves them over MCP: search by meaning and by
 words, whole-file reads, writes under a version check, a queue of remembered
-notes an agent consolidates, tasks with a lease, skills with their files. It
+notes an agent consolidates, tasks with a lease. It
 stores plaintext in the database — there is no encryption setting and no key.
 Nothing is hosted but the
 server: one binary, or one `docker compose up`. When this skill ends the
@@ -338,7 +338,7 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_RERANK_CANDIDATES` / `CAPSA_RERANK_MIN_SCORE` | no | 20 / 0 |
 | `CAPSA_INDEX_INTERVAL_SECONDS` | no | 120 — how often the worker embeds what a write left pending and returns expired task leases |
 | `CAPSA_TASK_LEASE_SECONDS` | no | 900 — how long a claim holds a task; an agent that goes silent loses it once the lease runs out |
-| `CAPSA_TOOLS` | no | empty = all five tool groups — `memory`, `consolidate`, `tasks`, `skills`, `lint` — or `core`, the five tools every agent needs; `memory` is always on unless `core` narrows it, an unknown name is refused at start, and a token sees the enabled groups its scopes allow, met with the token's own (`token create --tools`) when it has any. `CAPSA_TOOLS=memory` makes a memory server that is only a memory |
+| `CAPSA_TOOLS` | no | empty = all four tool groups — `memory`, `consolidate`, `tasks`, `lint` — or `core`, the five tools every agent needs; `memory` is always on unless `core` narrows it, an unknown name is refused at start, and a token sees the enabled groups its scopes allow, met with the token's own (`token create --tools`) when it has any. `CAPSA_TOOLS=memory` makes a memory server that is only a memory |
 | `CAPSA_MCP_MAX_RESULT_BYTES` | no | 32768 — no MCP answer is larger as JSON; a longer one is cut and says so (`truncated`, `next_offset`, `next_cursor`); at least 1024 |
 | `CAPSA_INSTRUCTIONS_FILE` | no | empty = the built-in instructions every client reads; a file must hold something (at most 16 KiB) |
 
@@ -432,7 +432,8 @@ curl -s http://127.0.0.1:8116/healthz
 ```
 
 Routes: MCP at `/mcp` and over stdio (`capsa mcp`), admin API at
-`/api/admin`, the admin console at `/admin/`, health at `/healthz` and
+`/api/admin`, the HTTP API for automations at `/api/v1` (a `read,write` token;
+`docs/api.md`), the admin console at `/admin/`, health at `/healthz` and
 `/readyz`. Everything but health and the
 console's static page needs a bearer token. The console works by task — a
 status strip (health, version, how the stored content sits, vector search, pending
@@ -440,8 +441,8 @@ chunks, the episodes waiting), browsing and editing concepts, a search
 preview, the episode queue with its mark, tokens, the query
 log and the audit log — and takes the admin token in the browser tab; a
 bundle-restricted admin token gets Browse and Search only. The admin API
-also has the lint, task and skill routes (`docs/lint.md`,
-`docs/tasks-skills.md` §5), which the console does not show yet. For a
+also has the lint and task routes (`docs/lint.md`,
+`docs/tasks.md` §5), which the console does not show yet. For a
 long-lived install without Docker, use the service unit from Path C; compose
 has `restart: unless-stopped`.
 
@@ -469,7 +470,7 @@ capsa token create --name <client>-core --scopes read,write --tools core  # only
 ```
 
 `--tools a,b` (or `-g`) gives the token tool groups of its own — `core`,
-`memory`, `consolidate`, `tasks`, `skills`, `lint` — and the catalog it is
+`memory`, `consolidate`, `tasks`, `lint` — and the catalog it is
 shown is these met with the server's `CAPSA_TOOLS` and its scopes: `core`
 is `memory_search`, `memory_get`, `memory_store`, `memory_edit` and
 `memory_whoami`, 4 089 B for a `read` token and 7 212 B for `read,write`
@@ -489,10 +490,10 @@ Optional `--bundles kb,ops` limits a token to those bundles. The slugs must
 exist already — capsa resolves them to bundle ids at creation and answers
 `capsa: bundle not found` otherwise — so a restricted token is minted after
 step 7 (the import), or after the bundle is created in the admin console.
-Scopes are `read`, `write`, `skills`, `admin`; an MCP client needs
-`read,write` to remember things, and `skills` (a separate scope — `write`
-does not imply it, and neither does `admin`) only for a client that may
-change the skills it runs under. Hand each secret to the user through the channel they choose
+Scopes are `read`, `write`, `admin`; an MCP client needs
+`read,write` to remember things. (`skills` left with the Skill feature on
+2026-12-06 — a token asked for it is refused; see the troubleshooting table.)
+Hand each secret to the user through the channel they choose
 (a password manager, the client's config file) — never into a repository, a
 commit, a shared chat log, or a file other users can read. Do not reuse the
 admin token in an MCP client.
@@ -634,10 +635,6 @@ tools the user will see:
 | `task_claim` | take the lease of a task by `path` (again, to renew it), or of the next ready one — the board's order, the lowest `rank` first — with `next: true` and `prefix?` | write |
 | `task_update` | `action: complete`, `fail`, `cancel` or `release` on a task the token holds (`reason?` with `fail`); `cancel` on an open task and `reopen` on a closed one (`done`, `failed`, `cancelled`) by any writer | write |
 | `task_note` | a note in the task's journal — where a worker says where it stopped; a node behind the task — the owner's choice was open; this is the default taken; `bundle`, `path`, `text` (1–2 000 characters after trimming); the lease rule holds: the holder notes freely, another token's lease refuses, a task with no lease takes a note from any token; `capsa export` writes none and `capsa import` prunes nothing for them | write |
-| `skill_list` | the current skills of a bundle, by name | read |
-| `skill_get` | one skill by `name` — `content` is its `SKILL.md` and `files` its other files; with `file`, that file's text, windowed | read |
-| `skill_put` | store or update a skill under `skills/<name>`: `name`, `description`, `body`, `files` (the whole set of its files — omitted leaves them, `[]` removes them), `expected_version?`; one transaction | skills |
-| `skill_deprecate` | retire a skill, optionally `superseded_by` | skills |
 
 When several agents write to the same memory, tell the client's agent what
 holds today — nothing is pushed, it is all pull (`docs/mcp.md` §6a):
@@ -667,21 +664,17 @@ without frontmatter can be imported too with `--wrap`, which synthesizes the
 frontmatter. Through compose, `import --dir` runs on the host against
 `127.0.0.1:6969` (Path A): the container sees none of the host's
 directories, and `docker compose exec capsa /capsa import --dir ~/notes/kb`
-fails with `open bundle root: ... no such file or directory`. Two types mean
+fails with `open bundle root: ... no such file or directory`. One type means
 more: `type: Task` (a lifecycle in `status`:
 open, in_progress, done, failed, cancelled; dependencies in
 `x-capsa-depends-on`; `x-capsa-rank` — an integer — is its place in the
 board's order, the order `task_claim next` follows; a task without one takes
 its creation time, and only the admin route `POST …/tasks/reorder` moves a
-task (`rank`, or `before` another task's path)) and `type: Skill` (`name`, `description`; the body is
-the instruction text). A skill is a folder: `<name>/SKILL.md` and the files
-it needs travel together (UTF-8 text, at most 64 KiB a file and 64 files a
-skill) — so `capsa import --dir <skills-root> --slug SLUG --skills` brings a
-directory of Agent Skills in, and `capsa export --slug SLUG --dir DIR
---skills` writes the folders back (`docs/skills.md`).
+task (`rank`, or `before` another task's path)). A file of any other type
+— a stored `type: Skill` concept among them — is an ordinary concept.
 
 ```bash
-capsa lint --dir ~/notes/kb                       # 47 rules against OKF v0.3; an error means not conformant
+capsa lint --dir ~/notes/kb                       # 45 rules against OKF v0.3; an error means not conformant
 capsa import --dir ~/notes/kb --slug kb            # --prune drops concepts deleted from the directory
 capsa stats                                       # concepts stored; pending = chunks still waiting for an embedding
 capsa index                                       # embeds pending chunks (needs an embeddings endpoint)
@@ -724,15 +717,9 @@ reading the queue, writing a draft, an edit or a review task, and marking
 the notes handled — with the skill `skills/capsa-consolidate/SKILL.md`. Two
 things make it happen:
 
-- Give the skill to the agent that will do the work. It is in the
-  repository's `skills/` directory, and `capsa import` stores it as a Skill
-  of the bundle (it takes the `skills` scope to write, so no consolidator
-  can rewrite it):
-
-  ```bash
-  capsa import --dir ~/capsa/skills --slug kb --skills      # capsa-setup and capsa-consolidate, as skills/<name>
-  capsa stats                                               # the bundle's skills are concepts
-  ```
+- Give the skill to the agent that will do the work: it is the repository's
+  `skills/capsa-consolidate/SKILL.md`, a file the agent reads — Skills are
+  no feature of capsa since 2026-12-06, so there is nothing to import.
 
 - Poll the queue on a schedule: an OpenCode automation reads
   `memory_inbox` with `limit: 1` — one small read, `remaining` and
@@ -740,7 +727,7 @@ things make it happen:
   script is in `docs/mcp.md` §6b). Without a scheduler, consolidation
   happens when the user asks for it.
 
-The token for the pass is `read,write`, never `skills`.
+The token for the pass is `read,write`.
 
 ## 8. Hand over
 
@@ -772,6 +759,7 @@ names that machine's env file.
 | `401` from `/mcp` | no or malformed `Authorization` header | `Authorization: Bearer <token>` exactly |
 | `403` from `/mcp` | token revoked, unknown, or lacking the scope the tool needs | `capsa token create ... --scopes read,write` |
 | `403` from `/api/admin` | the token has no `admin` scope | use the admin token |
+| `403` from `/api/v1` | the token lacks the route's scope: a read takes `read`, a write `write` | `capsa token create --name automation --scopes read,write`; `GET /api/v1` lists what a token may call |
 | `403` from `/api/admin/status`, `/stats`, `/queries`, `/audit`, `/tokens` | the admin token is restricted with `--bundles`: the routes of the whole installation need an unrestricted one | by design; mint `capsa token create --name admin --scopes admin` without `--bundles` for the whole installation |
 | any command exits 1: `... CAPSA_HELIX_URL is required (http://host:6969, the HelixDB server)` | no server is named | set `CAPSA_HELIX_URL` in the environment or the env file, then the command again |
 | doctor: `users`, `"status": "warn"`, `no user: nobody can sign in to the console` | no user was made yet — agents reach `/mcp` without one; a person cannot open a session | `capsa user add --login NAME`; `ready` stays true |
@@ -797,13 +785,13 @@ names that machine's env file.
 | the endpoint answers `model not found` under Docker Compose | the model name does not reach the container, or the host's Ollama is not reachable from it | in the `.env` next to the compose file: `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` and `CAPSA_EMBEDDINGS_MODEL=<model>`; both pass through the compose file |
 | search answers `"mode": "vector"` though a reranker is configured, with a `fallback_reason` | the reranker failed (key, model name, endpoint down) | read the reason; `curl -X POST $CAPSA_RERANK_BASE_URL/rerank ...` by hand |
 | `embeddings API returned N dimensions, want 1024` (or another width) | the endpoint answers with the model's own width and ignores `dimensions` (Ollama's `/v1/embeddings` is not verified to honour it) | before anything is stored, set `CAPSA_EMBEDDINGS_DIM` to the model's width (`1024` for `bge-m3` and `qwen3-embedding:0.6b`); on a graph that holds vectors another width takes the two vector indexes dropped and every vector made again — a person's decision, not a setup step |
-| `capsa export` exits 1: `directory is not empty: ... holds N entries and nothing was written` | the output directory is not empty — the plain export, `--since` and `--skills` alike refuse to overwrite silently | an empty directory, or `--yes` to write into it (replacing the files of the same name) |
+| `capsa export` exits 1: `directory is not empty: ... holds N entries and nothing was written` | the output directory is not empty — the plain export and `--since` alike refuse to overwrite silently | an empty directory, or `--yes` to write into it (replacing the files of the same name) |
 | `capsa export --since` exits 2: `--since is a cursor: ...` | the value is not the non-negative integer an earlier export printed as `cursor` | pass that `cursor`; a whole export prints one |
 | `capsa lint --fix` exits 1 | a dry run found something to change; nothing was written | `capsa lint --fix --yes` to write it |
 | `capsa lint --fix --yes`, `okf_lint` with `fix: apply` or the admin lint route stop with `fix <path>: the task is held by another token: <path> is held by <holder> until …` | a task of the bundle is claimed: a claimed task is its holder's to write, and the fix writes as a token — or, from the CLI, with none, which holds no lease | by design; the fixes before it stand. The fix lands when the lease ends or is released, or run it as the holder |
 | `capsa import` logs `import left claimed tasks alone` and its document shows `"claimed_left": N` | N tasks of the bundle are claimed and the directory's files for them differ — a claim rewrites the status, so an unchanged directory counts too | by design; everything else was imported and the exit is 0. Import again once the tasks are free |
 | `capsa lint` prints `error [OKF-E…]` | the bundle is not conformant to OKF v0.3 | read `path:line`; `capsa lint --rules` says what each rule means; `docs/lint.md` has the table |
-| `memory_store` answers `writing a Skill needs the "skills" scope` | the token has `write` but not `skills` | by design; `capsa token create ... --scopes read,write,skills` for a client that may change skills |
+| `capsa token create` answers `unknown scope: "skills" (the skills scope was removed ...)`, or the server refuses to start on `CAPSA_TOOLS` naming `skills` | the Skill feature left capsa on 2026-12-06: the scope and the tool group are refused by name | drop the name; a token minted before that still carries its other scopes, and nothing is locked out |
 | `memory_store` answers `... exists, at version N; memory_get it, then memory_store it with expected_version N — or another path` | `expected_version: 0` (create only) on a path that is taken | `memory_get` it and put with its version, or choose another path |
 | `memory_store` or `memory_edit` answers `... is at version 4, not 3` | a version conflict: the concept moved on since it was read | `memory_get` it, re-apply the change, write with the new version; nothing was changed |
 | `memory_store` answers `the task is held by another token: <path> is held by <holder> until …` | the path is a task another token has claimed: while a lease is live, no write changes the task but its holder's | wait for the lease (`CAPSA_TASK_LEASE_SECONDS`, 900 s), or claim it yourself when it is free |
@@ -838,7 +826,7 @@ names that machine's env file.
 
 - Default to loopback and to least privilege: a `read,write` token for the
   client, the `admin` token only for administration, `-bundles` when the user
-  names one knowledge base, `skills` only for a client that must change them.
+  names one knowledge base.
 - Say whether the backups are encrypted: an unencrypted backup is the whole
   knowledge base in the clear — a copy of the server's data directory is the
   knowledge base itself.

@@ -2,8 +2,6 @@ package store
 
 import (
 	"encoding/json"
-	"math"
-	"strings"
 	"testing"
 	"time"
 
@@ -109,64 +107,4 @@ func TestRowsOfNoAnswer(t *testing.T) {
 	require.Error(t, err)
 	_, err = Rows(json.RawMessage(`not json`))
 	require.Error(t, err)
-}
-
-// tokenNode is what a test reads of a node: one field per property.
-type tokenNode struct {
-	ID     string   `json:"id"`
-	N      int64    `json:"n"`
-	Count  int      `json:"count"`
-	At     int64    `json:"at"`
-	Scopes []string `json:"scopes"`
-	Active bool     `json:"active"`
-	Model  string   `json:"embedding_model"`
-}
-
-// Decode fills a slice of structs from a value_map: by the json tag, `$id`
-// included; a number the server computed lands in an integer field; what a
-// struct does not name is dropped, and what the node lacks stays zero.
-func TestDecodeIntoStructs(t *testing.T) {
-	var nodes []tokenNode
-	err := Decode(json.RawMessage(`[
-		{"$id":145348,"id":"a","n":20.0,"count":3,"at":1796417049447,"scopes":["read"],"active":true,"embedding_model":"bge-m3","extra":"dropped"},
-		{"$id":2,"id":"b","n":21,"count":4}]`), &nodes)
-	require.NoError(t, err)
-	require.Len(t, nodes, 2)
-	assert.Equal(t, tokenNode{ID: "a", N: 20, Count: 3, At: 1796417049447, Scopes: []string{ScopeRead}, Active: true, Model: "bge-m3"}, nodes[0])
-	assert.Equal(t, tokenNode{ID: "b", N: 21, Count: 4}, nodes[1], "the node's missing properties are zero values")
-
-	for _, raw := range []string{"", "null", "[]"} {
-		require.NoError(t, Decode(json.RawMessage(raw), &nodes))
-	}
-	err = Decode(json.RawMessage(`[{"n":"twenty"}]`), &nodes)
-	require.Error(t, err, "a string where an integer is")
-}
-
-// wholeNumbers rewrites a number that is whole whatever its spelling —
-// `20.0`, `2e3` — as the integer it is, and leaves a fraction, a number
-// beyond the exact and a string alone.
-func TestWholeNumbers(t *testing.T) {
-	var value any
-	dec := json.NewDecoder(strings.NewReader(`{"a":20.0,"b":[2e3,2.5],"c":"20.0","d":1e300,"e":9007199254740993}`))
-	dec.UseNumber()
-	require.NoError(t, dec.Decode(&value))
-	out, err := json.Marshal(wholeNumbers(value))
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"a":20,"b":[2000,2.5],"c":"20.0","d":1e300,"e":9007199254740993}`, string(out))
-}
-
-// Millis and TimeAt are one instant's two forms: an i64 of milliseconds and
-// a time at millisecond precision, UTC.
-func TestMillisAndTimeAt(t *testing.T) {
-	at := time.Date(2026, 12, 4, 12, 34, 56, 789_000_000, time.FixedZone("MSK", 3*3600))
-	ms := Millis(at)
-	assert.Equal(t, at.UnixMilli(), ms)
-	back := TimeAt(ms)
-	assert.Equal(t, time.UTC, back.Location())
-	assert.Zero(t, back.Nanosecond()%int(time.Millisecond), "no finer than a millisecond")
-	assert.Equal(t, time.Date(2026, 12, 4, 9, 34, 56, 789_000_000, time.UTC), back)
-	assert.Equal(t, ms, Millis(back), "the round trip loses nothing the graph keeps")
-
-	assert.True(t, TimeAt(0).Equal(time.Unix(0, 0).UTC()))
-	assert.Equal(t, int64(math.MinInt64+796), Millis(time.UnixMilli(math.MinInt64+796)), "the whole range of the i64")
 }

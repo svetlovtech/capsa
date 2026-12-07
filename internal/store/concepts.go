@@ -2,15 +2,12 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	helix "github.com/helixdb/helix-db/sdks/go"
@@ -21,10 +18,10 @@ import (
 
 // The concept write: read–decide–write in one request (doc.go, rule 5).
 //
-// The READ sees the concept and its skill's files, in one snapshot — and not
-// the chunks: no vector crosses the wire to decide anything. The client
-// decides on it: the version the lanes are guarded by, whether the files
-// differ. The WRITE is one request whose lanes are judged inside it, on what
+// The READ sees the concept, in one snapshot — and not the chunks: no
+// vector crosses the wire to decide anything. The client decides on it:
+// the version the lanes are guarded by. The WRITE is one request whose
+// lanes are judged inside it, on what
 // stands when it runs — the key, the version the read saw, the lease rule of
 // journal 021, and the chunks: each chunk row takes ONE stored chunk of the
 // lane's with its heading and text — kept as it stands, vector, model and
@@ -43,7 +40,6 @@ import (
 //	usame the rows of u with the sent hash at the expected version: no-op
 //	upast the rows of u with the sent hash past the expected version: the
 //	     retried write whose answer was lost — a no-op with the stored version
-//	uf   the rows of u whose skill's files differ: the files alone, no version
 //
 // What hangs under the concept is dropped through the relationship streams of
 // the lane's node, never by ids from the read: a re-send converges. The
@@ -65,18 +61,12 @@ type storedChunk struct {
 	pending       bool
 }
 
-// storedFile is a skill's file as the read saw it: its fingerprint.
-type storedFile struct {
-	path, sha256 string
-}
-
 // conceptRead is what one read answered for a concept.
 type conceptRead struct {
 	found   bool
 	version int
 	hash    string
 	chunks  []storedChunk
-	files   []storedFile
 	// createdAt is the node's when it carries one: a concept rewritten
 	// into a Task takes it as its default rank (tasks.go, P3g).
 	createdAt *time.Time
@@ -86,15 +76,19 @@ var conceptProps = []string{"$id", "bundle_id", "path", "type", "title", "descri
 	"stale_malformed", "superseded_by", "trust_tier", "frontmatter", "body", "content", "content_hash",
 	"version", "created_by", "created_at", "updated_at", taskRank}
 
-// readConcept is the concept under the key with its chunks and its files, in
-// one snapshot: the read a writer that checks the chunks sends after its
-// write. A concept that is not there is a zero read, not an error.
-func (r *Repo) readConcept(ctx context.Context, key string) (conceptRead, error) { //nolint:unparam // read by the tests alone, each of one concept
+// readConcept is the concept under the key with its chunks — their vectors
+// and the models that made them, in one snapshot: a seam for
+// the tests alone (chunks_test.go and concepts_test.go read what a write
+// stored per chunk). The product reads a concept's chunks without their
+// vectors (readConceptOf): 4.2 KB a chunk each way, and no read of the
+// product sends a vector back. A concept that is not there is a zero read,
+// not an error.
+func (r *Repo) readConcept(ctx context.Context, key string) (conceptRead, error) { //nolint:unparam // a seam for the tests alone
 	return r.readConceptAs(ctx, key, "ord", "heading", "text", "embedding", "embedding_model", "pending")
 }
 
-// readConceptOf is readConcept as a write sends it: the concept, its files
-// and its chunks without their vectors — each chunk's ordinal, heading and
+// readConceptOf is readConcept as a write sends it: the concept and its
+// chunks without their vectors — each chunk's ordinal, heading and
 // text, what the plan sets the new chunking against. The read asked for
 // every vector to send it back: 4.2 KB a chunk each way. When the chunking
 // is the stored one the request carries no row at all; otherwise a row
@@ -111,9 +105,8 @@ func (r *Repo) readConceptAs(ctx context.Context, key string, chunkProps ...stri
 	q := helix.ReadQuery("concept_read")
 	q.VarAs("cn", at().ValueMap("$id", "version", "content_hash", "created_at"))
 	q.VarAs("k", at().Out(helixdb.EdgeHasChunk).ValueMap(chunkProps...))
-	q.VarAs("sf", at().Out(helixdb.EdgeHasFile).ValueMap("path", "sha256"))
 	var out map[string]json.RawMessage
-	if err = r.read(ctx, q.Returning("cn", "k", "sf"), &out); err != nil {
+	if err = r.read(ctx, q.Returning("cn", "k"), &out); err != nil {
 		return rd, opErr("get concept", err)
 	}
 	rows, err := Rows(out["cn"])
@@ -142,13 +135,6 @@ func (r *Repo) readConceptAs(ctx context.Context, key string, chunkProps ...stri
 			ord: chunks[i].Int("ord"), heading: chunks[i].Str("heading"), text: chunks[i].Str("text"),
 			vector: chunks[i].Vec("embedding"), model: chunks[i].Str("embedding_model"), pending: chunks[i].Bool("pending"),
 		})
-	}
-	files, err := Rows(out["sf"])
-	if err != nil {
-		return rd, fmt.Errorf("get concept: %w", err)
-	}
-	for i := range files {
-		rd.files = append(rd.files, storedFile{path: files[i].Str("path"), sha256: files[i].Str("sha256")})
 	}
 	return rd, nil
 }
@@ -219,7 +205,6 @@ type conceptPlan struct {
 	tags         []map[string]any
 	cites        []map[string]any
 	linkPaths    []string // the distinct targets of its links, sorted
-	files        *filePlan
 	// normalise is the repository's own (Repo.SetNormalisedWords): with the
 	// word search's opt-in normalisation on, every chunk row carries its
 	// `text_norm` (fts_norm.go).
@@ -229,19 +214,7 @@ type conceptPlan struct {
 	createdAt *time.Time
 }
 
-// filePlan is a write's skill files: the rows the request writes and whether
-// they differ from what the read saw. olds are the stored paths the read
-// saw — the row's `removed` is taken from them.
-type filePlan struct {
-	rows   []map[string]any
-	prints []map[string]string // path and sha256, for the row
-	olds   []string
-	differ bool
-}
-
-// plan decides, for a write of c under o, what the request carries. It is
-// refused here — before anything is sent — for a set of files that is not
-// one path per file.
+// plan decides, for a write of c under o, what the request carries.
 //
 // plan is what one write of the concept will ask: read beside the stored
 // concept. normalise is the repository's setting of the word search
@@ -329,11 +302,6 @@ func plan(c *Concept, o WriteOptions, rd conceptRead, slug string, normalise boo
 	for _, id := range o.DerivedFrom {
 		p.cites = append(p.cites, map[string]any{"ids": []int64{id}})
 	}
-	fp, err := planFiles(o, rd)
-	if err != nil {
-		return nil, err
-	}
-	p.files = fp
 	return p, nil
 }
 
@@ -448,69 +416,6 @@ func (r *Repo) writeConcept(ctx context.Context, c *Concept, b *Bundle, draft bo
 func isRace(err error) bool {
 	taken, ok := errors.AsType[*UniqueViolationError](mapErr(err))
 	return ok && (taken.Index == helixdb.IdxConceptKey || taken.Index == helixdb.IdxBundleSlug || taken.Index == helixdb.IdxTagName)
-}
-
-// fileRows is what a for_each writes a skill's files from — the size and the
-// sha256 are the store's, from the content — and the fingerprints the files'
-// audit row carries, in path order. Two files of one path are refused here,
-// before anything is sent.
-func fileRows(files []SkillFileInput) (rows []map[string]any, prints []map[string]string, err error) {
-	seen := map[string]bool{}
-	for _, f := range files {
-		if seen[f.Path] {
-			return nil, nil, fmt.Errorf("the files of %s name %s twice", "the skill", f.Path)
-		}
-		seen[f.Path] = true
-		sum := sha256.Sum256([]byte(f.Content))
-		digest := hex.EncodeToString(sum[:])
-		prints = append(prints, map[string]string{"path": f.Path, "sha256": digest})
-		rows = append(rows, map[string]any{"path": f.Path, "media_type": f.MediaType, "size": int64(len(f.Content)), "sha256": digest, "content": f.Content})
-	}
-	slices.SortFunc(prints, func(a, b map[string]string) int { return strings.Compare(a["path"], b["path"]) })
-	return rows, prints, nil
-}
-
-// planFiles decides whether the write's files differ from what the read saw:
-// nothing to write when the set is the same, by sha256.
-//
-//nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
-func planFiles(o WriteOptions, rd conceptRead) (*filePlan, error) {
-	if o.Files == nil {
-		return nil, nil
-	}
-	rows, prints, err := fileRows(o.Files.Files)
-	if err != nil {
-		return nil, err
-	}
-	fp := &filePlan{rows: rows, prints: prints}
-	stored := map[string]string{}
-	for _, f := range rd.files {
-		stored[f.path] = f.sha256
-		fp.olds = append(fp.olds, f.path)
-	}
-	slices.Sort(fp.olds)
-	fp.differ = len(stored) != len(prints)
-	for _, pr := range prints {
-		if stored[pr["path"]] != pr["sha256"] {
-			fp.differ = true
-		}
-	}
-	return fp, nil
-}
-
-// removed is the paths the read saw and the new set does not name.
-func (fp *filePlan) removed() []string {
-	var out []string
-	kept := map[string]bool{}
-	for _, pr := range fp.prints {
-		kept[pr["path"]] = true
-	}
-	for _, path := range fp.olds {
-		if !kept[path] {
-			out = append(out, path)
-		}
-	}
-	return out
 }
 
 // conceptWrite is the one request of a content write: the bundle, the
@@ -656,16 +561,6 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 				Where(helix.PredEq("ord", untaken)).Drop())
 		}
 	}
-	filesUnder := func(lane string) {
-		w.Each("file_rows", func(bd *writeBody) {
-			bd.Bind("_child", helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelSkillFile, helix.Props{
-				helix.Prop("path", helix.ExprParam("path")), helix.Prop("media_type", helix.ExprParam("media_type")),
-				helix.Prop("size", helix.ExprParam("size")), helix.Prop("sha256", helix.ExprParam("sha256")),
-				helix.Prop("content", helix.ExprParam("content")), helix.Prop("created_at", helix.ExprTimestamp()),
-			}))
-			bd.Bind("_edge", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeHasFile, helix.NodeVar("_child"), nil))
-		})
-	}
 	detail := func(created, changed bool, version int) map[string]any {
 		d := make(map[string]any, 5)
 		if o.Audit != nil {
@@ -674,18 +569,6 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		d["created"], d["changed"], d["version"], d["hash"] = created, changed, version, c.ContentHash
 		return d
 	}
-	filesRow := func(lane string, removed []string) {
-		if o.Audit == nil {
-			return
-		}
-		d := map[string]any{"changed": true, "files": orEmpty(p.files.prints)} // an emptied set is [], never null
-		if len(removed) > 0 {
-			d["removed"] = removed
-		}
-		w.CounterIf(lane, helixdb.AuditCounter)
-		w.AuditIf(lane, AuditRow{TokenID: o.Audit.TokenID, Actor: o.Audit.Actor, Action: "skill.replace_files"}, b, c.Path, d)
-	}
-
 	// The arrays the for_each bodies walk, each declared once.
 	obj := func(fields map[string]helix.QueryParamType) helix.QueryParamType {
 		return helix.ParamTypeObjectFields(fields)
@@ -701,11 +584,6 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	w.Rows("link_rows", p.links, obj(map[string]helix.QueryParamType{"key": helix.ParamTypeString(), "kind": helix.ParamTypeString()}))
 	w.Rows("tag_rows", p.tags, obj(map[string]helix.QueryParamType{"name": helix.ParamTypeString()}))
 	w.Rows("cite_rows", p.cites, obj(map[string]helix.QueryParamType{"ids": helix.ParamTypeArray(helix.ParamTypeI64())}))
-	if p.files != nil {
-		w.Rows("file_rows", p.files.rows, obj(map[string]helix.QueryParamType{
-			"path": helix.ParamTypeString(), "media_type": helix.ParamTypeString(), "size": helix.ParamTypeI64(),
-			"sha256": helix.ParamTypeString(), "content": helix.ParamTypeString()}))
-	}
 
 	// The tag nodes, one per tag, before anything hangs from them: a tag
 	// that stands is looked up, a new one is created by its lane. Two first
@@ -742,10 +620,6 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		props = append(props, taskRankProps(c, w, true)...) // a Task's rank (tasks.go, P3g)
 		w.When("n", "cx", helix.G().AddN(helixdb.LabelConcept, props))
 		w.Edge("ce", "n", "cx", helixdb.EdgeHasConcept, "n", nil)
-		if p.files != nil && p.files.differ {
-			filesUnder("n")
-			filesRow("n", nil)
-		}
 		under("n", false)
 		if o.Audit != nil {
 			w.CounterIf("n", helixdb.AuditCounter)
@@ -761,27 +635,6 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	same := []helix.Predicate{helix.PredEq("content_hash", hash)}
 	if expected != nil {
 		same = append(same, helix.PredEq("version", *expected))
-	}
-	// The skill's files: a lane of their own, for a skill whose text did not
-	// change. The row is the files', before the concept's own. The lane is
-	// guarded as the write's answer is: a stale expected version must not
-	// replace the files, and a CHANGED write's files go by its lease rule —
-	// an unchanged write's files are never refused by a lease (the hash's arm).
-	if p.files != nil && p.files.differ {
-		filesGuard := []helix.Predicate{}
-		if expected != nil {
-			filesGuard = append(filesGuard, helix.PredEq("version", *expected))
-		}
-		if rule, ok := leaseGuard(o); ok {
-			filesGuard = append(filesGuard, helix.PredOr(helix.PredEq("content_hash", hash), rule))
-		}
-		w.When("uf", "u", Of("u", filesGuard...))
-		// The paths of the files that are there, read before they go: the
-		// row's `removed` is taken from them.
-		w.Bind("old_files", helix.G().N(helix.NodeVar("uf")).Out(helixdb.EdgeHasFile).ValueMap("path"))
-		w.DropChildren("old_file_nodes", "uf", "uf", helixdb.EdgeHasFile)
-		filesUnder("uf")
-		filesRow("uf", p.files.removed())
 	}
 	// Unchanged at the expected version: nothing but the row.
 	w.When("usame", "u", Of("u", same...))
@@ -852,25 +705,9 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func interpret(ans *Answer, c *Concept, o WriteOptions, p *conceptPlan) (res UpsertConceptResult, err error, again bool) {
-	if o.Files != nil {
-		res.Files = &SkillsAudit{}
-	}
 	id := func(lane string) int64 {
 		v, _ := ans.ID(lane)
 		return v
-	}
-	filesOf := func() {
-		if old, err := ans.Rows("old_files"); err == nil {
-			kept := map[string]bool{}
-			for _, pr := range p.files.prints {
-				kept[pr["path"]] = true
-			}
-			for i := range old {
-				if path := old[i].Str("path"); !kept[path] {
-					res.Files.Removed = append(res.Files.Removed, path)
-				}
-			}
-		}
 	}
 	switch {
 	case ans.Has("n"):
@@ -908,17 +745,6 @@ func interpret(ans *Answer, c *Concept, o WriteOptions, p *conceptPlan) (res Ups
 			return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Stored: stored, Expected: o.ExpectedVersion}, false
 		}
 		return UpsertConceptResult{}, ErrLeaseHeld, false // everything else passed: the lease rule refused
-	}
-	if o.Files != nil {
-		res.Files = &SkillsAudit{} // the lanes above answer without it
-	}
-	if ans.Has("uf") || (ans.Has("n") && p.files != nil && p.files.differ) {
-		if o.Files != nil {
-			res.Files.Written = len(p.files.rows)
-			if ans.Has("uf") {
-				filesOf()
-			}
-		}
 	}
 	return res, nil, false
 }
@@ -1012,7 +838,7 @@ func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths [
 // deleteConceptWrite is one concept's delete: the concept by `$id`, its
 // version read for the answer, and the lane — the concept at the version the
 // read saw, with no live lease on it. Under the lane: what hangs under the
-// concept (its chunks, versions and files) with its relationships — the
+// concept (its chunks, versions and notes) with its relationships — the
 // LINKS and CITES edges go with the node — the node, then the counter and
 // the row.
 func deleteConceptWrite(b *Bundle, id int64, version int, path string, audit *AuditRow) *writeBatch {
@@ -1022,7 +848,6 @@ func deleteConceptWrite(b *Bundle, id int64, version int, path string, audit *Au
 	w.When("k", "cn", Of("cn", helix.PredEq("version", w.I64("read_version", int64(version))), leaseFree()))
 	w.DropChildren("chunks", "k", "k", helixdb.EdgeHasChunk)
 	w.DropChildren("versions", "k", "k", helixdb.EdgeHasVersion)
-	w.DropChildren("files", "k", "k", helixdb.EdgeHasFile)
 	// A task's journal goes with it: its notes hang behind HAS_NOTE.
 	w.DropChildren("notes", "k", "k", helixdb.EdgeHasNote)
 	if audit != nil {

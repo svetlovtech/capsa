@@ -110,7 +110,8 @@ func TestARowInsideAWrite(t *testing.T) {
 	assert.False(t, ans.Has("_first"))
 	assert.Equal(t, []int64{1, 2}, seqs(t, r))
 
-	// Two rows in one request — a skill's files, then the skill: consecutive.
+	// Two rows in one request: consecutive. (The two actions are of a past
+	// build — names the feed still reads — used here as any two names.)
 	w = newWrite(textTwo)
 	w.Lookup("c", helixdb.LabelConcept, conceptKeyProp, helix.ExprVal("kb/c"))
 	w.Create("n", "c", helixdb.LabelConcept, helix.Props{helix.Prop(conceptKeyProp, helix.ExprVal("kb/c")), helix.Prop(extraVersion, helix.ExprVal(int64(1)))})

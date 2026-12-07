@@ -1,0 +1,9 @@
+{
+ "schema": 1,
+ "name": "the fusion arm maxmin-03+cut-05 on the benchmark corpus",
+ "set": "agentops-okf",
+ "metric": "R@5",
+ "arm": "vector+maxmin-03+cut-05",
+ "max_drop_questions": 1,
+ "decision": "the HY1 gate of the fusion arms on the benchmark corpus (docs/eval/arms_fusion.md, written before its run): an arm is not below the vector leg at R@5 by more than one question of 70, nor at R@1 by more than two — this file judges R@5 over the 70 answerable questions of the whole set, the set having no split; R@1 is read from the paired counts of the comparison, a line the file's schema does not carry; a fusion ahead of each leg alone is the owner's question (#165): one in the search is his word, and nothing changes here"
+}
