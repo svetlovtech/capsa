@@ -204,26 +204,42 @@ func (c *Client) Retry(ctx context.Context, p RetryPolicy, fn func() error) erro
 		if !IsConflict(err) {
 			return err
 		}
-		if (p.Attempts > 0 && attempt >= p.Attempts) || (p.Budget > 0 && time.Since(start) >= p.Budget) {
+		if retryOver(p, attempt, start) {
 			return err
 		}
-		pause := Pause(p, p.Seed, attempt)
-		if p.Budget > 0 && pause > p.Budget-time.Since(start) {
-			// The pause waits no longer than the budget has left.
-			if pause = p.Budget - time.Since(start); pause <= 0 {
-				return err
-			}
-		}
-		if err := sleep(ctx, pause); err != nil {
-			return err
-		}
-		// The budget is read again before the next send: a conflict answered
-		// just before its end starts no request after it. A send in flight
-		// keeps its answer — the budget bounds when a send starts.
-		if p.Budget > 0 && time.Since(start) >= p.Budget {
-			return err
+		if stop := betweenSends(ctx, p, start, attempt, err); stop != nil {
+			return stop
 		}
 	}
+}
+
+// retryOver says whether the bounds end the sends after the attempt-th
+// conflict: the count of sends, or the budget run out since the first.
+func retryOver(p RetryPolicy, attempt int, start time.Time) bool {
+	return (p.Attempts > 0 && attempt >= p.Attempts) || (p.Budget > 0 && time.Since(start) >= p.Budget)
+}
+
+// betweenSends is the wait before the next send: the pause of the attempt,
+// waiting no longer than the budget has left, under the context — and the
+// budget read again once it is over, for a conflict answered just before
+// its end starts no request after it (a send in flight keeps its answer:
+// the budget bounds when a send starts). It answers nil when the next send
+// may start; else the error to return: the context's, or the conflict given.
+func betweenSends(ctx context.Context, p RetryPolicy, start time.Time, attempt int, conflict error) error {
+	pause := Pause(p, p.Seed, attempt)
+	if p.Budget > 0 && pause > p.Budget-time.Since(start) {
+		// The pause waits no longer than the budget has left.
+		if pause = p.Budget - time.Since(start); pause <= 0 {
+			return conflict
+		}
+	}
+	if err := sleep(ctx, pause); err != nil {
+		return err
+	}
+	if p.Budget > 0 && time.Since(start) >= p.Budget {
+		return conflict
+	}
+	return nil
 }
 
 // Pause is the wait after the attempt-th conflict of a request sent under

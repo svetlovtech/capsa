@@ -129,6 +129,14 @@ func fullContext(ctx context.Context, svc *service.Service, slug string, window 
 	if _, err = svc.ExportBundle(ctx, slug, dir, false); err != nil {
 		return nil, c, fmt.Errorf("the full-context arm: %w", err)
 	}
+	return fillWindow(dir, window)
+}
+
+// fillWindow is the window over an export: its concepts, longest first, from
+// the first — the first that does not fit ends the window. Nothing of the
+// export reaches a log, an error or the report.
+func fillWindow(dir string, window int) ([]string, Context, error) {
+	c := Context{Tokens: window}
 	// Every read below is the root's own, never a path opened again: the
 	// export is read back only through it.
 	root, err := os.OpenRoot(dir)
@@ -136,38 +144,11 @@ func fullContext(ctx context.Context, svc *service.Service, slug string, window 
 		return nil, c, fmt.Errorf("the full-context arm's directory: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	type concept struct {
-		path         string
-		tokens, size int
-	}
-	var all []concept
-	// index.md is the export's own — a listing it regenerates, not a stored
-	// concept: it is not the corpus. A path of the walk is slash-separated
-	// and relative to the root.
-	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
-			return err
-		case d.IsDir() || p == "index.md":
-			return nil
-		}
-		content, err := root.ReadFile(p)
-		if err != nil {
-			return fmt.Errorf("the export read back: %w", err)
-		}
-		// As the tool spells a concept: its path without ".md".
-		all = append(all, concept{path: strings.TrimSuffix(p, ".md"), tokens: EstimateTokens(string(content)), size: len(content)})
-		return nil
-	})
+	all, err := exportedConcepts(root)
 	if err != nil {
-		return nil, c, fmt.Errorf("the full-context arm: %w", err)
+		return nil, c, err
 	}
-	slices.SortFunc(all, func(a, b concept) int {
-		if c := cmp.Compare(b.tokens, a.tokens); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.path, b.path)
-	})
+	slices.SortFunc(all, longestFirst)
 	paths := make([]string, 0, len(all))
 	c.Of = len(all)
 	for _, k := range all {
@@ -182,6 +163,49 @@ func fullContext(ctx context.Context, svc *service.Service, slug string, window 
 	return paths, c, nil
 }
 
+// exported is a concept of the export: its path as the tool spells it, its
+// estimated tokens and its bytes.
+type exported struct {
+	path         string
+	tokens, size int
+}
+
+// exportedConcepts walks the export's directory through its root. index.md is
+// the export's own — a listing it regenerates, not a stored concept: it is
+// not the corpus. A path of the walk is slash-separated and relative to the
+// root.
+func exportedConcepts(root *os.Root) ([]exported, error) {
+	var all []exported
+	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir() || p == "index.md":
+			return nil
+		}
+		content, err := root.ReadFile(p)
+		if err != nil {
+			return fmt.Errorf("the export read back: %w", err)
+		}
+		// As the tool spells a concept: its path without ".md".
+		all = append(all, exported{path: strings.TrimSuffix(p, ".md"), tokens: EstimateTokens(string(content)), size: len(content)})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("the full-context arm: %w", err)
+	}
+	return all, nil
+}
+
+// longestFirst orders the export's concepts: the most estimated tokens
+// before, then by path.
+func longestFirst(a, b exported) int {
+	if c := cmp.Compare(b.tokens, a.tokens); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.path, b.path)
+}
+
 // baselineFigures is what a baseline's one answer means over a question set:
 // the share of the answerable questions whose gold is in it — one concept of
 // the question's, and every one — overall and by category, in the scorer's
@@ -191,54 +215,83 @@ func baselineFigures(name string, qs []Question, window *Context, paths []string
 	for _, p := range paths {
 		in[p] = struct{}{}
 	}
-	type tally struct{ n, any, all int }
-	by := map[string]*tally{}
-	var tot tally
+	tot, by := fitCounts(qs, in)
+	f := &BaselineFigures{Name: name, Window: window, Fits: percent(tot.any, tot.n), FitsAll: percent(tot.all, tot.n),
+		ByCategory: fitsByCategory(by)}
+	if window != nil {
+		f.AnswerTokens = window.EstimatedTokens
+	}
+	return f
+}
+
+// fit is one count over questions: how many were asked, how many of them the
+// answer holds a concept of the gold (any), and how many the whole gold (all).
+type fit struct{ n, any, all int }
+
+// add counts one question: asked; its gold in the answer by a concept (any),
+// or whole (all).
+func (t *fit) add(found, gold int) {
+	t.n++
+	if found > 0 {
+		t.any++
+	}
+	if found == gold {
+		t.all++
+	}
+}
+
+// fitCounts counts over the question set, on the whole and by category, the
+// questions whose gold is among the paths. A question without gold is not
+// asked.
+func fitCounts(qs []Question, in map[string]struct{}) (tot fit, by map[string]*fit) {
+	by = map[string]*fit{}
 	for _, q := range qs {
 		if len(q.Gold) == 0 {
 			continue
 		}
-		found := 0
-		for _, g := range q.Gold {
-			// As the scorer matches a gold file: the bundle dropped, ".md"
-			// removed.
-			_, rest, _ := strings.Cut(g, "/")
-			if _, ok := in[strings.TrimSuffix(rest, ".md")]; ok {
-				found++
-			}
-		}
-		add := func(t *tally) {
-			t.n++
-			if found > 0 {
-				t.any++
-			}
-			if found == len(q.Gold) {
-				t.all++
-			}
-		}
-		add(&tot)
+		found := goldIn(q.Gold, in)
+		tot.add(found, len(q.Gold))
 		if q.Category != "" {
 			if by[q.Category] == nil {
-				by[q.Category] = &tally{}
+				by[q.Category] = &fit{}
 			}
-			add(by[q.Category])
+			by[q.Category].add(found, len(q.Gold))
 		}
 	}
-	f := &BaselineFigures{Name: name, Window: window, Fits: percent(tot.any, tot.n), FitsAll: percent(tot.all, tot.n)}
+	return tot, by
+}
+
+// goldIn is how many of a question's gold files are among the paths — as the
+// scorer matches a gold file: the bundle dropped, ".md" removed.
+func goldIn(gold []string, in map[string]struct{}) int {
+	found := 0
+	for _, g := range gold {
+		// As the scorer matches a gold file: the bundle dropped, ".md"
+		// removed.
+		_, rest, _ := strings.Cut(g, "/")
+		if _, ok := in[strings.TrimSuffix(rest, ".md")]; ok {
+			found++
+		}
+	}
+	return found
+}
+
+// fitsByCategory is the count by category in the scorer's order: Categories
+// first, each with its share and its count; a category the scorer does not
+// name after them, by name.
+func fitsByCategory(by map[string]*fit) []FitScore {
+	var out []FitScore
 	for _, c := range Categories {
 		if s := by[c]; s != nil {
-			f.ByCategory = append(f.ByCategory, FitScore{Category: c, Fits: percent(s.any, s.n), N: s.n})
+			out = append(out, FitScore{Category: c, Fits: percent(s.any, s.n), N: s.n})
 			delete(by, c)
 		}
 	}
 	for _, c := range slices.Sorted(maps.Keys(by)) {
 		s := by[c]
-		f.ByCategory = append(f.ByCategory, FitScore{Category: c, Fits: percent(s.any, s.n), N: s.n})
+		out = append(out, FitScore{Category: c, Fits: percent(s.any, s.n), N: s.n})
 	}
-	if window != nil {
-		f.AnswerTokens = window.EstimatedTokens
-	}
-	return f
+	return out
 }
 
 // percent is k of n in per cent, to one decimal; 0 of nothing.

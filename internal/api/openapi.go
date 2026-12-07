@@ -29,6 +29,21 @@ const openAPIRevision = "3.1.0"
 // DocumentPath is the document in the repository, from a test's directory.
 const DocumentPath = "../../docs/api/openapi.yaml"
 
+// The document's own vocabulary: the key of a node's type, its one security
+// scheme, the MIME type of every body, the type of a parameter or of a
+// schema, and the two places a parameter has.
+const (
+	keyType        = "type"
+	securityScheme = "bearerAuth"
+	mimeJSON       = "application/json"
+	typeString     = "string"
+	typeInteger    = "integer"
+	keyContent     = "content"
+	keySchema      = "schema"
+	paramInPath    = "path"
+	paramInQuery   = "query"
+)
+
 // opDoc is what the document says of one operation of the table: its
 // summary, the resource it is of (the document's tag), the query parameters
 // the handler reads, and the Go types of its body and its answer — nil for
@@ -60,7 +75,7 @@ func openAPIDocument(routes []route) (*yaml.Node, error) {
 		}
 		if !seen[rt.doc.kind] {
 			seen[rt.doc.kind] = true
-			kinds.Content = append(kinds.Content, ymap(nodePair{"name", ystr(rt.doc.kind)}))
+			kinds.Content = append(kinds.Content, ymap(nodePair{keyName, ystr(rt.doc.kind)}))
 		}
 		op, err := operation(rt)
 		if err != nil {
@@ -71,15 +86,15 @@ func openAPIDocument(routes []route) (*yaml.Node, error) {
 	return ymap(
 		nodePair{"openapi", ystr(openAPIRevision)},
 		nodePair{"info", ymap(
-			nodePair{"title", ystr("capsa — the HTTP API for automations")},
-			nodePair{"version", ystr(APIVersion)},
-			nodePair{"description", ystr(documentIntro)},
+			nodePair{keyTitle, ystr("capsa — the HTTP API for automations")},
+			nodePair{keyVersion, ystr(APIVersion)},
+			nodePair{keyDescription, ystr(documentIntro)},
 		)},
-		nodePair{"security", yseq(ymap(nodePair{"bearerAuth", yseq()}))},
+		nodePair{"security", yseq(ymap(nodePair{securityScheme, yseq()}))},
 		nodePair{"tags", kinds},
 		nodePair{"paths", paths},
-		nodePair{"components", ymap(nodePair{"securitySchemes", ymap(nodePair{"bearerAuth",
-			ymap(nodePair{"type", ystr("http")}, nodePair{"scheme", ystr("bearer")})})})},
+		nodePair{"components", ymap(nodePair{"securitySchemes", ymap(nodePair{securityScheme,
+			ymap(nodePair{keyType, ystr("http")}, nodePair{"scheme", ystr("bearer")})})})},
 	), nil
 }
 
@@ -90,13 +105,15 @@ const documentIntro = "The routes of /api/v1, each behind the least scope that f
 	"Not in v1: CORS (a bearer token has no place in a browser), rate limits beyond the login's, webhooks, and the " +
 	"console's session cookie. A route marked planned is in this document and on no server yet."
 
-// operation is one operation of the document, from its line of the table.
+// operation is one operation of the document, from its line of the table:
+// its id, summary, tag and security; the parameters of its pattern and of
+// its query; then — a planned line has no more — its body and its answers.
 func operation(rt route) (*yaml.Node, error) {
 	op := ymap(
 		nodePair{"operationId", ystr(operationID(rt))},
 		nodePair{"summary", ystr(rt.doc.summary)},
 		nodePair{"tags", yseq(ystr(rt.doc.kind))},
-		nodePair{"security", yseq(ymap(nodePair{"bearerAuth", yseq()}))},
+		nodePair{"security", yseq(ymap(nodePair{securityScheme, yseq()}))},
 	)
 	if rt.scope != "" {
 		put(op, "x-scope", ystr(rt.scope))
@@ -104,33 +121,69 @@ func operation(rt route) (*yaml.Node, error) {
 	if rt.planned {
 		put(op, "x-planned", ystr("not on a server yet"))
 	}
-	params := yseq()
-	for _, name := range pathParams(rt.pattern) {
-		typ := "string"
-		if name == "id" || name == "n" {
-			typ = "integer"
-		}
-		params.Content = append(params.Content, parameter(name, "path", typ, paramDoc(name)))
-	}
-	for _, q := range rt.doc.query {
-		params.Content = append(params.Content, parameter(q.name, "query", q.typ, q.description))
-	}
-	if len(params.Content) > 0 {
+	if params := operationParameters(rt); len(params.Content) > 0 {
 		put(op, "parameters", params)
 	}
 	if rt.planned {
 		return op, nil
 	}
-	if rt.doc.body != nil {
-		schema, err := schemaOf(rt.doc.body)
-		if err != nil {
-			return nil, err
-		}
-		put(op, "requestBody", ymap(
-			nodePair{"required", ybool(true)},
-			nodePair{"content", ymap(nodePair{"application/json", ymap(nodePair{"schema", schema})})},
-		))
+	body, err := operationBody(rt)
+	if err != nil {
+		return nil, err
 	}
+	if body != nil {
+		put(op, "requestBody", body)
+	}
+	responses, err := operationResponses(rt)
+	if err != nil {
+		return nil, err
+	}
+	put(op, "responses", responses)
+	return op, nil
+}
+
+// operationParameters is the operation's parameters: the {names} of its
+// pattern, then the query parameters its handler reads.
+func operationParameters(rt route) *yaml.Node {
+	params := yseq()
+	for _, name := range pathParams(rt.pattern) {
+		params.Content = append(params.Content, parameter(name, paramInPath, pathParamType(name), paramDoc(name)))
+	}
+	for _, q := range rt.doc.query {
+		params.Content = append(params.Content, parameter(q.name, paramInQuery, q.typ, q.description))
+	}
+	return params
+}
+
+// pathParamType is a path parameter's type in the document: an integer for
+// an episode's id or a version's number, a string for the rest.
+func pathParamType(name string) string {
+	if name == "id" || name == "n" {
+		return typeInteger
+	}
+	return typeString
+}
+
+// operationBody is the operation's requestBody — the handler's type as a
+// JSON Schema under application/json — and nil for a line with no body.
+func operationBody(rt route) (*yaml.Node, error) {
+	if rt.doc.body == nil {
+		return nil, nil
+	}
+	schema, err := schemaOf(rt.doc.body)
+	if err != nil {
+		return nil, err
+	}
+	return ymap(
+		nodePair{"required", ybool(true)},
+		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, schema})})},
+	), nil
+}
+
+// operationResponses is the operation's answers: the line's status (200
+// when it names none) with the answer's type as a JSON Schema, and the
+// default — the body of every error.
+func operationResponses(rt route) (*yaml.Node, error) {
 	if rt.doc.answer == nil {
 		return nil, errors.New("the document needs the answer's type")
 	}
@@ -143,15 +196,14 @@ func operation(rt route) (*yaml.Node, error) {
 		status = 200
 	}
 	responses := ymap(nodePair{strconv.Itoa(status), ymap(
-		nodePair{"description", ystr(rt.doc.summary)},
-		nodePair{"content", ymap(nodePair{"application/json", ymap(nodePair{"schema", schema})})},
+		nodePair{keyDescription, ystr(rt.doc.summary)},
+		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, schema})})},
 	)})
 	put(responses, "default", ymap(
-		nodePair{"description", ystr("An error with {\"detail\": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.")},
-		nodePair{"content", ymap(nodePair{"application/json", ymap(nodePair{"schema", errorSchema()})})},
+		nodePair{keyDescription, ystr("An error with {\"detail\": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.")},
+		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, errorSchema()})})},
 	))
-	put(op, "responses", responses)
-	return op, nil
+	return responses, nil
 }
 
 // operationID is the operation's id in the document: the method and the
@@ -171,7 +223,7 @@ func paramDoc(name string) string {
 	switch name {
 	case "slug":
 		return "the bundle's slug"
-	case "path":
+	case keyPath:
 		return "the concept's path under the bundle"
 	case "id":
 		return "the episode's id"
@@ -194,17 +246,17 @@ func pathParams(pattern string) []string {
 }
 
 func parameter(name, in, typ, description string) *yaml.Node {
-	required := in == "path" || (name == "path" && in == "query")
+	required := in == paramInPath || (name == keyPath && in == paramInQuery)
 	return ymap(
-		nodePair{"name", ystr(name)}, nodePair{"in", ystr(in)}, nodePair{"required", ybool(required)},
-		nodePair{"description", ystr(description)}, nodePair{"schema", ymap(nodePair{"type", ystr(typ)})},
+		nodePair{keyName, ystr(name)}, nodePair{"in", ystr(in)}, nodePair{"required", ybool(required)},
+		nodePair{keyDescription, ystr(description)}, nodePair{keySchema, ymap(nodePair{keyType, ystr(typ)})},
 	)
 }
 
 // errorSchema is the body of every error: {"detail": …}.
 func errorSchema() *yaml.Node {
-	return ymap(nodePair{"type", ystr("object")}, nodePair{"properties",
-		ymap(nodePair{"detail", ymap(nodePair{"type", ystr("string")})})})
+	return ymap(nodePair{keyType, ystr("object")}, nodePair{"properties",
+		ymap(nodePair{"detail", ymap(nodePair{keyType, ystr("string")})})})
 }
 
 // schemaOf is the JSON Schema of a handler's type, as the document's node:
@@ -281,35 +333,9 @@ func jsonValue(dec *json.Decoder) (*yaml.Node, error) {
 	switch t := tok.(type) {
 	case json.Delim:
 		if t == '{' {
-			m := ymap()
-			for dec.More() {
-				key, err := dec.Token()
-				if err != nil {
-					return nil, fmt.Errorf("a JSON key: %w", err)
-				}
-				v, err := jsonValue(dec)
-				if err != nil {
-					return nil, fmt.Errorf("a JSON value: %w", err)
-				}
-				m.Content = append(m.Content, ystr(key.(string)), v)
-			}
-			if _, err = dec.Token(); err != nil { // }
-				return nil, fmt.Errorf("closing a JSON object: %w", err)
-			}
-			return m, nil
+			return jsonObject(dec)
 		}
-		s := yseq()
-		for dec.More() {
-			v, err := jsonValue(dec)
-			if err != nil {
-				return nil, fmt.Errorf("a JSON value: %w", err)
-			}
-			s.Content = append(s.Content, v)
-		}
-		if _, err = dec.Token(); err != nil { // ]
-			return nil, fmt.Errorf("closing a JSON array: %w", err)
-		}
-		return s, nil
+		return jsonArray(dec)
 	case string:
 		return ystr(t), nil
 	case json.Number:
@@ -319,6 +345,43 @@ func jsonValue(dec *json.Decoder) (*yaml.Node, error) {
 	default: // null
 		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}, nil
 	}
+}
+
+// jsonObject reads an object's members up to its closing brace: the keys in
+// their order.
+func jsonObject(dec *json.Decoder) (*yaml.Node, error) {
+	m := ymap()
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("a JSON key: %w", err)
+		}
+		v, err := jsonValue(dec)
+		if err != nil {
+			return nil, fmt.Errorf("a JSON value: %w", err)
+		}
+		m.Content = append(m.Content, ystr(key.(string)), v)
+	}
+	if _, err := dec.Token(); err != nil { // }
+		return nil, fmt.Errorf("closing a JSON object: %w", err)
+	}
+	return m, nil
+}
+
+// jsonArray reads an array's items up to its closing bracket.
+func jsonArray(dec *json.Decoder) (*yaml.Node, error) {
+	s := yseq()
+	for dec.More() {
+		v, err := jsonValue(dec)
+		if err != nil {
+			return nil, fmt.Errorf("a JSON value: %w", err)
+		}
+		s.Content = append(s.Content, v)
+	}
+	if _, err := dec.Token(); err != nil { // ]
+		return nil, fmt.Errorf("closing a JSON array: %w", err)
+	}
+	return s, nil
 }
 
 // The YAML nodes the document is built of.

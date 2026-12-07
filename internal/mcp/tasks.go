@@ -258,14 +258,9 @@ func (s *Server) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in task
 	if res != nil {
 		return res, out, nil
 	}
-	after := ""
-	if in.Cursor != "" {
-		c, err := decodeCursor(in.Cursor)
-		same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == in.Status
-		if !same {
-			return invalid("task_list", "the cursor belongs to another listing (another bundle, status or prefix); start again without it"), out, nil
-		}
-		after = c.After
+	after, res := taskListAfter(&in)
+	if res != nil {
+		return res, out, nil
 	}
 	rows, next, err := s.svc.ListTasks(ctx, tok, in.Bundle, service.TaskFilter{
 		Status: in.Status, Prefix: in.Prefix, Limit: in.Limit, Cursor: after,
@@ -275,15 +270,8 @@ func (s *Server) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in task
 	}
 	// The service pages by the limit; the byte budget may cut the page
 	// shorter, and the cursor follows the last row kept.
-	pageOf := func(rows []service.TaskView) *taskListOutput {
-		o := taskListOutput{Tasks: rows}
-		if len(rows) > 0 {
-			o.NextCursor = encodeCursor(&cursor{Bundle: in.Bundle, Prefix: in.Prefix, Status: in.Status, After: rows[len(rows)-1].Path})
-		}
-		return &o
-	}
-	kept := fitRows(s, rows, func(rows []service.TaskView) any { return pageOf(rows) })
-	out = *pageOf(kept)
+	kept := fitRows(s, rows, func(rows []service.TaskView) any { return taskListPage(&in, rows) })
+	out = *taskListPage(&in, kept)
 	if out.Tasks == nil {
 		out.Tasks = []service.TaskView{}
 	}
@@ -291,6 +279,30 @@ func (s *Server) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in task
 		out.NextCursor = ""
 	}
 	return nil, out, nil
+}
+
+// taskListAfter is where the page starts: after the row its cursor names. A
+// cursor of another listing — another bundle, status or prefix — is refused,
+// not continued.
+func taskListAfter(in *taskListInput) (string, *gomcp.CallToolResult) {
+	if in.Cursor == "" {
+		return "", nil
+	}
+	c, err := decodeCursor(in.Cursor)
+	if err != nil || c.Bundle != in.Bundle || c.Prefix != in.Prefix || c.Status != in.Status {
+		return "", invalid("task_list", "the cursor belongs to another listing (another bundle, status or prefix); start again without it")
+	}
+	return c.After, nil
+}
+
+// taskListPage is a page as answered: its rows, and the cursor of the last
+// one kept.
+func taskListPage(in *taskListInput, rows []service.TaskView) *taskListOutput {
+	o := taskListOutput{Tasks: rows}
+	if len(rows) > 0 {
+		o.NextCursor = encodeCursor(&cursor{Bundle: in.Bundle, Prefix: in.Prefix, Status: in.Status, After: rows[len(rows)-1].Path})
+	}
+	return &o
 }
 
 func (s *Server) taskClaim(ctx context.Context, req *gomcp.CallToolRequest, in taskClaimInput) (*gomcp.CallToolResult, taskClaimOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
@@ -375,6 +387,17 @@ func (s *Server) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in ta
 	if res != nil {
 		return res, out, nil
 	}
+	v, res := s.taskTransition(ctx, tok, in)
+	if res != nil {
+		return res, out, nil
+	}
+	out = taskUpdateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version}
+	return nil, out, nil
+}
+
+// taskTransition makes the task's transition and answers with the task as it
+// stands; a refusal or a failure is the answer instead.
+func (s *Server) taskTransition(ctx context.Context, tok *store.Token, in taskUpdateInput) (*service.ConceptView, *gomcp.CallToolResult) {
 	var (
 		v   *service.ConceptView
 		err error
@@ -391,19 +414,25 @@ func (s *Server) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in ta
 	case "reopen":
 		v, err = s.svc.ReopenTask(ctx, tok, in.Bundle, in.Path, "")
 	default:
-		return invalid("task_update", "unknown action %q", in.Action), out, nil
+		return nil, invalid("task_update", "unknown action %q", in.Action)
 	}
 	if err != nil {
-		switch {
-		case errors.Is(err, service.ErrTaskNotClaimed):
-			// No lease of this token is on the task — never claimed, or
-			// released: the way in is the claim.
-			return fail("task_update", fmt.Errorf("%s/%s is not claimed by this token; task_claim it first", in.Bundle, in.Path)), out, nil
-		case errors.Is(err, store.ErrNotFound):
-			return notFound("task_update", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err), out, nil
-		}
-		return fail("task_update", err), out, nil
+		return nil, taskUpdateFailure(in, err)
 	}
-	out = taskUpdateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version}
-	return nil, out, nil
+	return v, nil
+}
+
+// taskUpdateFailure is a transition's failure as the tool answers it: a task
+// no lease of this token holds names the way in, a missing task is not found
+// — and the service's own error is the answer for the rest.
+func taskUpdateFailure(in taskUpdateInput, err error) *gomcp.CallToolResult {
+	switch {
+	case errors.Is(err, service.ErrTaskNotClaimed):
+		// No lease of this token is on the task — never claimed, or
+		// released: the way in is the claim.
+		return fail("task_update", fmt.Errorf("%s/%s is not claimed by this token; task_claim it first", in.Bundle, in.Path))
+	case errors.Is(err, store.ErrNotFound):
+		return notFound("task_update", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err)
+	}
+	return fail("task_update", err)
 }
