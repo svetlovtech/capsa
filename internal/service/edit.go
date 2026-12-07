@@ -329,13 +329,25 @@ func editedContent(c *store.Concept, e *Edit, by string) (content string, info e
 	if err != nil {
 		return "", info, false, err
 	}
-	changed = content != c.Content
-	if changed {
-		if content, err = renewGenerated(content, by); err != nil {
-			return "", info, false, err
-		}
+	content, changed, err = renewIfChanged(c.Content, content, by)
+	if err != nil {
+		return "", info, false, err
 	}
 	return content, info, changed, nil
+}
+
+// renewIfChanged is the file as edited with a new generation when it differs
+// from the stored one — capsa changed the body, as on a section edit — and
+// as edited when it does not; changed says which.
+func renewIfChanged(stored, content, by string) (edited string, changed bool, err error) {
+	if content == stored {
+		return content, false, nil
+	}
+	edited, err = renewGenerated(content, by)
+	if err != nil {
+		return "", false, err
+	}
+	return edited, true, nil
 }
 
 // editDetail is what the audit row of a section edit says: the operation and
