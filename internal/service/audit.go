@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/svetlovtech/capsa/internal/store"
+
 	"github.com/svetlovtech/capsa/internal/helixdb"
 )
 
@@ -45,4 +47,10 @@ func auditFailure(err error) string {
 		return "code=" + code
 	}
 	return shortErr(err)
+}
+
+// RecentAudit returns the newest audit rows.
+func (s *Service) RecentAudit(ctx context.Context, limit int) ([]store.AuditEntry, error) {
+	audit, err := s.repo.RecentAudit(ctx, min(max(limit, 1), 1000))
+	return audit, wrap("recent audit", err)
 }
