@@ -15,7 +15,7 @@ import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { browseTo } from './reader.jsx'
-import { Failure, Loading, View } from './ui.jsx'
+import { Failure, Loading, View, When } from './ui.jsx'
 import './logs.css'
 
 const enc = encodeURIComponent
@@ -44,12 +44,6 @@ function since(ms) {
   if (s < 45) return `${s} s ago`
   if (s < 3600) return `${Math.round(s / 60)} min ago`
   return `${Math.round(s / 3600)} h ago`
-}
-
-// when is a time of the API as a line: ISO, UTC, to the second.
-function when(t) {
-  const d = new Date(t)
-  return Number.isNaN(d.getTime()) ? String(t ?? '—') : d.toISOString().slice(0, 19).replace('T', ' ') + ' UTC'
 }
 
 // merge puts the fresh rows (newest first) over the old ones, once each, and
@@ -114,7 +108,9 @@ function ChangeRow({ change }) {
   const group = KINDS.find((g) => change.kind.startsWith(g.prefix))
   return (
     <tr>
-      <td className="nowrap">{when(change.at)}</td>
+      <td className="nowrap">
+        <When at={change.at} />
+      </td>
       <td>
         <span className="chip">{group ? group.group.slice(0, -1) : 'Other'}</span> <span className="mono">{change.kind}</span>
       </td>
@@ -167,7 +163,9 @@ function AuditRow({ row }) {
   return (
     <tr>
       <td className="num">{count(row.id)}</td>
-      <td className="nowrap">{when(row.created_at)}</td>
+      <td className="nowrap">
+        <When at={row.created_at} />
+      </td>
       <td className="mono">{row.actor || '—'}</td>
       <td className="mono">{row.action}</td>
       <td className="logs-path">{row.path || '—'}</td>
@@ -314,7 +312,9 @@ function QueryLog({ refresh = 0 }) {
             <tbody>
               {rows.map((row) => (
                 <tr key={row.id}>
-                  <td className="nowrap">{when(row.created_at)}</td>
+                  <td className="nowrap">
+                    <When at={row.created_at} />
+                  </td>
                   <td className="mono">{row.tool}</td>
                   <td className="mono">{row.mode}</td>
                   <td className="num">{row.latency_ms}</td>
