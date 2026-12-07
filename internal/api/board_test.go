@@ -83,7 +83,7 @@ func TestAdminTaskBoard(t *testing.T) {
 	}
 	b := cardOf(t, open, pathTaskB)
 	assert.Equal(t, false, b["ready"])
-	assert.Equal(t, []any{map[string]any{"path": pathTaskA, "title": "First"}}, b["waits_for"], "what it waits for, by the name")
+	assert.Equal(t, []any{map[string]any{"path": pathTaskA, "title": titleFirst}}, b["waits_for"], "what it waits for, by the name")
 	assert.InDelta(t, float64(0), b["notes"], 0)
 	assert.InDelta(t, float64(1), cardOf(t, open, pathTaskC)["rank"], 0)
 	assert.Equal(t, true, cardOf(t, open, pathTaskC)["ready"])
@@ -383,7 +383,7 @@ func TestAdminTaskEdit(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, r.status, r.raw)
 	assert.Contains(t, r.obj()["detail"], "held by another token (worker)")
 	r = call(t, h, methodGET, "/api/admin/bundles/ops/tasks/edit?path=tasks/a", admin, "")
-	assert.Equal(t, "First", r.obj()["title"])
+	assert.Equal(t, titleFirst, r.obj()["title"])
 
 	for name, c := range map[string]struct {
 		path, body, detail string

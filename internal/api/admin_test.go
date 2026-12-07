@@ -666,7 +666,7 @@ func TestAdminTaskNotes(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"beta"}`).status)
-	for _, title := range []string{"First", "Second"} {
+	for _, title := range []string{titleFirst, "Second"} {
 		require.Equal(t, http.StatusCreated, call(t, h, methodPOST, urlTasks, admin, fmt.Sprintf(`{"title":%q}`, title)).status)
 	}
 	long := strings.Repeat("x", store.MaxTaskNoteText+1)
@@ -786,7 +786,7 @@ func TestAdminReorderTaskByRank(t *testing.T) {
 	adminTok, err := svc.Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
-	for _, body := range []string{`{"title":"First"}`, `{"title":"Second","path":"tasks/second"}`} {
+	for _, body := range []string{`{"title":"First"}`, bodyTaskSecond} {
 		require.Equal(t, http.StatusCreated, call(t, h, methodPOST, urlTasks, admin, body).status, body)
 	}
 	before, _, err := svc.ListTasks(t.Context(), adminTok, slugOps, service.TaskFilter{Status: statusAll})
@@ -838,7 +838,7 @@ func TestAdminReorderTaskBefore(t *testing.T) {
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
 	for _, body := range []string{
 		`{"title":"First","path":"tasks/first"}`,
-		`{"title":"Second","path":"tasks/second"}`,
+		bodyTaskSecond,
 		`{"title":"Third","path":"tasks/third"}`,
 	} {
 		require.Equal(t, http.StatusCreated, call(t, h, methodPOST, urlTasks, admin, body).status, body)
