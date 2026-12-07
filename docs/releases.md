@@ -27,6 +27,8 @@ A release starts with a tag `vX.Y.Z` on `main`. `.github/workflows/release.yml` 
 
 `THIRD-PARTY.md` is generated for the tree it is built from ([`scripts/thirdparty.sh`](../scripts/thirdparty.sh) `--notices`): the licence of every module the binary bundles and every `NOTICE` file in full. The same script exits non-zero on a licence it does not know or a `NOTICE` file left unreproduced, so a release cannot ship one unnoticed ([`docs/licenses/`](licenses/README.md)).
 
+**What 0.3.0 ships, on 2026-12-07:** every row of the table above — the same assets as 0.2.0: the six archives with `checksums.txt` and an SBOM an archive, the six Linux packages, `capsa.json` and `Casks/capsa.rb` written back to `main`, the image `:0.3.0`, `:0.3`, `:latest`, the registry entry. It is the first release cut since Skills left and since the registry's package was fixed: the entry's version is in the image's tag alone. The release notes are the curated text of `.goreleaser.yml` (the end of this page).
+
 **What 0.2.0 ships, on 2026-12-06:** every row of the table above — the first release cut from this configuration. The six archives hold `capsa`, `LICENSE`, `README.md`, `THIRD-PARTY.md` and the reproduced `NOTICE` files, with `checksums.txt` and an SBOM an archive; the six Linux packages; `capsa.json` and `Casks/capsa.rb` written back to `main`; the image `:0.2.0`, `:0.2`, `:latest`; the registry entry. The release notes are the curated text of `.goreleaser.yml` (the end of this page).
 
 **What 0.1.0 shipped, on 2026-12-02:** the six archives, an SBOM per archive and `checksums.txt` — thirteen assets, each archive holding `capsa`, `LICENSE` and `README.md`. The Linux packages, the Scoop manifest, the Homebrew cask, the install script's first use and `THIRD-PARTY.md` are built by the release chain that landed the next day: the first release cut from this configuration is the first to carry them.
@@ -66,7 +68,9 @@ git push origin main vX.Y.Z
 #    the registry job failed and its cause is fixed on main: gh workflow run release.yml --ref main -f tag=vX.Y.Z
 gh run watch --workflow Release
 # 5. verify like a user: the script, a package, the image, the registry entry
-curl "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.svetlovtech/capsa"
+#    (the server's name is one path segment, so its slash is %2F — the path as the
+#    registry's OpenAPI document lists it, read on 2026-12-07)
+curl "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.svetlovtech%2Fcapsa/versions/X.Y.Z"
 # and an install by module: the build info says the tag, `capsa version` prints it without its v
 go install github.com/svetlovtech/capsa/cmd/capsa@X.Y.Z && capsa version
 ```
