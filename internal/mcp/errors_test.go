@@ -76,7 +76,7 @@ func TestBoundLimitSaysDefaultAndRange(t *testing.T) {
 		limit, ok := properties[tool]["limit"].(map[string]any)
 		require.True(t, ok, "%s takes a limit", tool)
 		description, _ := limit["description"].(string)
-		assert.Equal(t, float64(1), limit["minimum"], tool)
+		assert.EqualValues(t, 1, limit["minimum"], tool)
 		assert.Contains(t, description, "1 to "+top, "%s's limit says its range", tool)
 		assert.Contains(t, description, "default", "%s's limit says its default", tool)
 	}

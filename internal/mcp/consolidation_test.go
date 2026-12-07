@@ -62,7 +62,7 @@ func TestMemoryInbox(t *testing.T) {
 
 	page := e.must("memory_inbox", `{"bundle":"ops"}`)
 	assert.Equal(t, "ops", page["bundle"])
-	assert.Equal(t, float64(3), page["remaining"], "what waits")
+	assert.EqualValues(t, 3, page["remaining"], "what waits")
 	assert.Equal(t, "vector", page["mode"])
 	assert.NotEmpty(t, page["oldest_at"], "the oldest episode's time: the trigger's age")
 	assert.NotContains(t, page, "next_cursor", "a whole page")
@@ -151,13 +151,13 @@ func TestMemoryInbox(t *testing.T) {
 	const rollbackText = "The rollback script needs the row counts verified after it runs."
 	one := e.must("memory_inbox", `{"bundle":"ops","episode":`+id(rollback1)+`}`)["episode"].(map[string]any)
 	assert.Equal(t, rollbackText, one["text"])
-	assert.Equal(t, float64(rollback1), one["id"])
+	assert.EqualValues(t, rollback1, one["id"])
 	assert.Equal(t, "ops", one["bundle"])
 	assert.NotContains(t, one, "truncated", "a short episode is whole")
 	win := e.must("memory_inbox", `{"bundle":"ops","episode":`+id(rollback1)+`,"offset":10,"limit_bytes":5}`)["episode"].(map[string]any)
 	assert.Equal(t, rollbackText[10:15], win["text"])
-	assert.Equal(t, float64(10), win["offset"])
-	assert.Equal(t, float64(15), win["next_offset"])
+	assert.EqualValues(t, 10, win["offset"])
+	assert.EqualValues(t, 15, win["next_offset"])
 	assert.Equal(t, true, win["truncated"])
 	for args, want := range map[string]string{
 		`{"bundle":"ops","offset":10}`:                                  "offset and limit_bytes go with episode",
@@ -273,18 +273,18 @@ func TestMemoryConsolidate(t *testing.T) {
 	assert.Equal(t, "ops", r["bundle"])
 	assert.Equal(t, []any{float64(first)}, r["marked"])
 	assert.Empty(t, r["already"])
-	assert.Equal(t, float64(1), r["remaining"])
+	assert.EqualValues(t, 1, r["remaining"])
 	assert.NotEmpty(t, r["oldest_at"])
 	assert.Equal(t, []int64{second}, episodeIDs(t, w.must("memory_inbox", `{"bundle":"ops"}`)), "the marked episode is out of the queue")
 	// A retried mark is safe: already, nothing marked.
 	r = w.must("memory_consolidate", `{"bundle":"ops","episodes":[`+id(first)+`],"outcome":"applied","paths":["notes/a"]}`)
 	assert.Empty(t, r["marked"])
 	assert.Equal(t, []any{float64(first)}, r["already"])
-	assert.Equal(t, float64(1), r["remaining"])
+	assert.EqualValues(t, 1, r["remaining"])
 	// Noop: nothing written.
 	r = w.must("memory_consolidate", `{"bundle":"ops","episodes":[`+id(second)+`],"outcome":"noop"}`)
 	assert.Equal(t, []any{float64(second)}, r["marked"])
-	assert.Equal(t, float64(0), r["remaining"])
+	assert.EqualValues(t, 0, r["remaining"])
 	// Review names a task of the bundle.
 	w.must("task_create", `{"bundle":"ops","title":"Check the note","body":"1. Read it.\n"}`)
 	third := f.remember(t, "ops", "The third note contradicts a verified concept.")
@@ -292,7 +292,7 @@ func TestMemoryConsolidate(t *testing.T) {
 	assert.Equal(t, []any{float64(third)}, r["marked"])
 	fourth := f.remember(t, "ops", "The fourth note.")
 	assert.Contains(t, w.fails("memory_consolidate", `{"bundle":"ops","episodes":[`+id(fourth)+`],"outcome":"review","task":"ghost"}`), "Error: memory_consolidate:")
-	assert.Equal(t, float64(1), w.must("memory_inbox", `{"bundle":"ops"}`)["remaining"], "a refused task marks nothing")
+	assert.EqualValues(t, 1, w.must("memory_inbox", `{"bundle":"ops"}`)["remaining"], "a refused task marks nothing")
 
 	// The cross-field rules: applied names what was written, review names
 	// the task, noop names neither, one call carries one outcome.
@@ -322,13 +322,13 @@ func TestMemoryConsolidate(t *testing.T) {
 	// A foreign id refuses the call, and nothing is marked: not in this
 	// bundle, and the foreign episode still waits in its own.
 	assert.Contains(t, w.fails("memory_consolidate", `{"bundle":"ops","episodes":[`+id(foreign)+`],"outcome":"noop"}`), "Error: memory_consolidate:")
-	assert.Equal(t, float64(1), w.must("memory_inbox", `{"bundle":"ops"}`)["remaining"])
+	assert.EqualValues(t, 1, w.must("memory_inbox", `{"bundle":"ops"}`)["remaining"])
 	assert.Equal(t, []int64{foreign}, episodeIDs(t, w.must("memory_inbox", `{"bundle":"beta"}`)))
 	assert.Contains(t, w.fails("memory_consolidate", `{"bundle":"ghost","episodes":[`+id(fourth)+`],"outcome":"noop"}`), "bundle not found: ghost")
 	// A token without write is refused, with the scope it needs.
 	assert.Contains(t, e.fails("memory_consolidate", `{"bundle":"ops","episodes":[`+id(fourth)+`],"outcome":"noop"}`), `this token (reader) has no "write" scope`)
 	// Nothing is a concept's: a mark changes no version.
-	assert.Equal(t, float64(1), w.must("memory_get", `{"bundle":"ops","path":"notes/a"}`)["version"])
+	assert.EqualValues(t, 1, w.must("memory_get", `{"bundle":"ops","path":"notes/a"}`)["version"])
 }
 
 // The two tools are a group of their own, after memory's and before the
@@ -389,7 +389,7 @@ func TestDerivedFrom(t *testing.T) {
 	second := f.remember(t, "ops", "A note that cites the same concept later.")
 	file := "---\ntype: How-to\ntitle: Rollback\n---\n# Rollback\n\nRun the rollback script.\n"
 	r := e.must("memory_store", `{"bundle":"ops","path":"runbooks/rollback","content":`+js(file)+`,"expected_version":0,"derived_from":[`+id(first)+`]}`)
-	assert.Equal(t, float64(1), r["version"])
+	assert.EqualValues(t, 1, r["version"])
 	content := e.must("memory_get", `{"bundle":"ops","path":"runbooks/rollback"}`)["content"].(string)
 	assert.Contains(t, content, "x-capsa-derived-from: ["+id(first)+"]", "the key in the file")
 	// The episode is cited while it waits; an edit adds the second id, the
@@ -402,7 +402,7 @@ func TestDerivedFrom(t *testing.T) {
 		}
 	}
 	r = e.must("memory_edit", `{"bundle":"ops","path":"runbooks/rollback","section":"Rollback","content":"Run the rollback script, then verify the row counts.","derived_from":[`+id(second)+`]}`)
-	assert.Equal(t, float64(2), r["version"])
+	assert.EqualValues(t, 2, r["version"])
 	content = e.must("memory_get", `{"bundle":"ops","path":"runbooks/rollback"}`)["content"].(string)
 	assert.Contains(t, content, "x-capsa-derived-from: ["+id(first)+", "+id(second)+"]", "merged, in order")
 	// A foreign id refuses the write and nothing is stored; the schema
@@ -514,12 +514,12 @@ func TestMemoryInboxFoldsEqualEpisodes(t *testing.T) {
 	everyone := []int64{a1, b, a2, c, a3, d1, d2}
 
 	page := e.must("memory_inbox", `{"bundle":"ops"}`)
-	assert.Equal(t, float64(7), page["remaining"], "what waits counts episodes, not rows")
+	assert.EqualValues(t, 7, page["remaining"], "what waits counts episodes, not rows")
 	assert.Equal(t, []int64{a1, b, c, d1, d2}, episodeIDs(t, page), "the three equal notes are one row, the first of them; the two windows stay apart")
 	rows := page["episodes"].([]any)
 	require.Len(t, rows, 5)
 	first := rows[0].(map[string]any)
-	assert.Equal(t, float64(2), first["duplicates"])
+	assert.EqualValues(t, 2, first["duplicates"])
 	assert.Equal(t, []any{float64(a2), float64(a3)}, first["duplicate_ids"])
 	for _, r := range rows[1:] {
 		m := r.(map[string]any)
@@ -593,12 +593,12 @@ func TestMemoryInboxFoldsEqualEpisodes(t *testing.T) {
 	// A row's id with its duplicate_ids: one mark takes them all.
 	r := e.must("memory_consolidate", fmt.Sprintf(`{"bundle":"ops","episodes":[%s,%s,%s],"outcome":"applied","paths":["notes/a"]}`, id(a1), id(a2), id(a3)))
 	assert.Equal(t, []any{float64(a1), float64(a2), float64(a3)}, r["marked"])
-	assert.Equal(t, float64(4), r["remaining"])
+	assert.EqualValues(t, 4, r["remaining"])
 	for _, x := range []int64{b, c, d1, d2} {
 		r = e.must("memory_consolidate", fmt.Sprintf(`{"bundle":"ops","episodes":[%s],"outcome":"noop"}`, id(x)))
 		assert.Equal(t, []any{float64(x)}, r["marked"])
 	}
-	assert.Equal(t, float64(0), r["remaining"], "no episode is lost")
+	assert.EqualValues(t, 0, r["remaining"], "no episode is lost")
 }
 
 // memory_inbox with q is the inbox found by words: the waiting episodes the
@@ -613,7 +613,7 @@ func TestMemoryInboxByWords(t *testing.T) {
 
 	page := e.must("memory_inbox", `{"bundle":"ops","q":"lighthouse"}`)
 	assert.Equal(t, []int64{lamp}, episodeIDs(t, page), "the episode that says the word, and it alone")
-	assert.Equal(t, float64(2), page["remaining"], "what waits in the bundle, found or not")
+	assert.EqualValues(t, 2, page["remaining"], "what waits in the bundle, found or not")
 	assert.NotContains(t, page, "next_cursor", "the words' page has no cursor")
 	assert.NotContains(t, page, "truncated")
 	row := page["episodes"].([]any)[0].(map[string]any)
@@ -653,10 +653,10 @@ func TestMemoryInboxByWordsIsAPageAsTheListing(t *testing.T) {
 	assert.Contains(t, banner, "memory_inbox", "its tag: a line quoted out of its page names where it came from")
 	assert.Equal(t, []int64{a1}, episodeIDs(t, page), "three equal notes the words find are one row, the first of them")
 	row := page["episodes"].([]any)[0].(map[string]any)
-	assert.Equal(t, float64(2), row["duplicates"])
+	assert.EqualValues(t, 2, row["duplicates"])
 	assert.Equal(t, []any{float64(a2), float64(a3)}, row["duplicate_ids"])
 	assert.Positive(t, row["score"], "the row carries the first's score")
-	assert.Equal(t, float64(4), page["remaining"], "what waits counts episodes, not rows")
+	assert.EqualValues(t, 4, page["remaining"], "what waits counts episodes, not rows")
 	assert.NotContains(t, page, "next_cursor", "no cursor by words")
 	inCluster := map[int64]bool{}
 	for _, cl := range page["clusters"].([]any) {

@@ -234,10 +234,10 @@ func TestFormerNameAnswersWithTheHint(t *testing.T) {
 	require.Len(t, env.Result.Content, 2, "the answer and the hint")
 	stored := mustJSON(t, env.Result.Content[0]["text"].(string))
 	assert.Equal(t, "notes/beacon", stored["path"])
-	assert.Equal(t, float64(1), stored["version"])
+	assert.EqualValues(t, 1, stored["version"])
 	assert.Equal(t, "memory_put is now memory_store and is removed in the next release: call memory_store.", env.Result.Content[1]["text"])
 	// The write is the tool's own: a write under its name finds the version.
-	assert.Equal(t, float64(2), e.must("memory_store", `{"bundle":"ops","path":"notes/beacon","content":`+js(file+"More.\n")+`}`)["version"])
+	assert.EqualValues(t, 2, e.must("memory_store", `{"bundle":"ops","path":"notes/beacon","content":`+js(file+"More.\n")+`}`)["version"])
 	// And the scope rule is the tool's: a reader is refused as by the name.
 	assert.Contains(t, reader.fails("memory_put", `{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}`), `this token (reader) has no "write" scope`)
 }
@@ -364,11 +364,11 @@ func TestSchemas(t *testing.T) {
 		prop := s["properties"].(map[string]any)["expected_version"].(map[string]any)
 		assert.Equal(t, "integer", prop["type"], name)
 		assert.NotEmpty(t, prop["description"], name)
-		minimum := float64(1)
+		minimum := 1
 		if name == "put" {
 			minimum = 0
 		}
-		assert.Equal(t, minimum, prop["minimum"], name)
+		assert.EqualValues(t, minimum, prop["minimum"], name)
 	}
 	assert.Contains(t, putSchema, strings.TrimPrefix(expectedVersion, ","), "the put's property is the pinned one")
 	// The consolidation schemas: the three forms of the inbox (a page, the
@@ -378,23 +378,23 @@ func TestSchemas(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(inboxSchema), &inbox))
 	assert.ElementsMatch(t, []string{"bundle", "limit", "cursor", "episode", "offset", "limit_bytes", "q"}, keysOf(inbox["properties"].(map[string]any)))
 	assert.Equal(t, []any{"bundle"}, inbox["required"], "every other argument is optional: the page, the words and the episode form share the schema")
-	assert.Equal(t, float64(100), inbox["properties"].(map[string]any)["limit"].(map[string]any)["maximum"])
-	assert.Equal(t, float64(1), inbox["properties"].(map[string]any)["q"].(map[string]any)["minLength"], "q is 1 to 200 characters")
-	assert.Equal(t, float64(200), inbox["properties"].(map[string]any)["q"].(map[string]any)["maxLength"], "q is 1 to 200 characters")
+	assert.EqualValues(t, 100, inbox["properties"].(map[string]any)["limit"].(map[string]any)["maximum"])
+	assert.EqualValues(t, 1, inbox["properties"].(map[string]any)["q"].(map[string]any)["minLength"], "q is 1 to 200 characters")
+	assert.EqualValues(t, 200, inbox["properties"].(map[string]any)["q"].(map[string]any)["maxLength"], "q is 1 to 200 characters")
 	var mark map[string]any
 	require.NoError(t, json.Unmarshal([]byte(consolidateSchema), &mark))
 	props := mark["properties"].(map[string]any)
 	assert.ElementsMatch(t, []string{"bundle", "episodes", "outcome", "paths", "task"}, keysOf(props))
 	assert.ElementsMatch(t, []any{"applied", "noop", "review"}, props["outcome"].(map[string]any)["enum"])
-	assert.Equal(t, float64(1), props["episodes"].(map[string]any)["minItems"], "at least one id")
+	assert.EqualValues(t, 1, props["episodes"].(map[string]any)["minItems"], "at least one id")
 	for _, list := range []string{"episodes", "paths"} {
 		prop := props[list].(map[string]any)
-		assert.Equal(t, float64(200), prop["maxItems"], list)
+		assert.EqualValues(t, 200, prop["maxItems"], list)
 		assert.Equal(t, true, prop["uniqueItems"], list)
 	}
-	assert.Equal(t, float64(1), props["episodes"].(map[string]any)["items"].(map[string]any)["minimum"], "an id is 1 or more")
-	assert.Equal(t, float64(1), props["paths"].(map[string]any)["items"].(map[string]any)["minLength"], "a path is never empty")
-	assert.Equal(t, float64(1), props["task"].(map[string]any)["minLength"])
+	assert.EqualValues(t, 1, props["episodes"].(map[string]any)["items"].(map[string]any)["minimum"], "an id is 1 or more")
+	assert.EqualValues(t, 1, props["paths"].(map[string]any)["items"].(map[string]any)["minLength"], "a path is never empty")
+	assert.EqualValues(t, 1, props["task"].(map[string]any)["minLength"])
 	// No free text: the audit row carries identifiers, an outcome word and
 	// paths — a note would be content in the log.
 	assert.NotContains(t, props, "note")
@@ -406,9 +406,9 @@ func TestSchemas(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte("{"+strings.TrimPrefix(derivedFromProperty, ",")+"}"), &derived))
 	prop := derived["derived_from"].(map[string]any)
 	assert.Equal(t, "array", prop["type"])
-	assert.Equal(t, float64(1), prop["items"].(map[string]any)["minimum"])
-	assert.Equal(t, float64(1), prop["minItems"])
-	assert.Equal(t, float64(200), prop["maxItems"])
+	assert.EqualValues(t, 1, prop["items"].(map[string]any)["minimum"])
+	assert.EqualValues(t, 1, prop["minItems"])
+	assert.EqualValues(t, 200, prop["maxItems"])
 	assert.Contains(t, prop["description"], "x-capsa-derived-from")
 	assert.Equal(t, "memory_edit", editTool.Name)
 	assert.JSONEq(t, editSchema, string(editTool.InputSchema.(json.RawMessage)))
@@ -442,7 +442,7 @@ func TestMemoryTools(t *testing.T) {
 	put := e.must("memory_store", `{"bundle":"ops","path":"hosts/contabo-main","content":`+js(conceptFile)+`}`)
 	assert.Equal(t, true, put["created"])
 	assert.Equal(t, "hosts/contabo-main", put["path"])
-	assert.Equal(t, float64(1), put["version"])
+	assert.EqualValues(t, 1, put["version"])
 	assert.Equal(t, "stable", put["status"])
 	// Unchanged content is a no-op: the same answer, created false.
 	again := e.must("memory_store", `{"bundle":"ops","path":"hosts/contabo-main","content":`+js(conceptFile)+`}`)
@@ -484,7 +484,7 @@ func TestMemoryTools(t *testing.T) {
 	dep := e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/contabo-main","superseded_by":"hosts/other"}`)
 	assert.Equal(t, "deprecated", dep["status"])
 	assert.Equal(t, "/hosts/other.md", dep["superseded_by"])
-	assert.Equal(t, float64(2), dep["version"])
+	assert.EqualValues(t, 2, dep["version"])
 
 	who := e.must("memory_whoami", `{}`)
 	assert.Equal(t, "writer", who["name"])
@@ -880,7 +880,7 @@ func TestByteBudget(t *testing.T) {
 			assert.NotContains(t, get, "next_offset")
 			break
 		}
-		assert.Equal(t, float64(len(content)), get["content_bytes"])
+		assert.EqualValues(t, len(content), get["content_bytes"])
 		offset = int(get["next_offset"].(float64))
 		assert.Positive(t, offset)
 	}
@@ -892,7 +892,7 @@ func TestByteBudget(t *testing.T) {
 	short := e.must("memory_get", `{"bundle":"ops","path":"notes/long","limit":10}`)
 	assert.Len(t, short["content"].(string), 10)
 	assert.Equal(t, true, short["truncated"])
-	assert.Equal(t, float64(10), short["next_offset"])
+	assert.EqualValues(t, 10, short["next_offset"])
 
 	for i := range 30 {
 		f.put(t, "ops", "notes/page-"+pad(i), "---\ntype: Note\ntitle: p"+pad(i)+"\n---\n"+strings.Repeat("x", 60)+"\n")
@@ -987,10 +987,10 @@ func TestLintTool(t *testing.T) {
 	// A draft: one file's rules, with the fixes it could take.
 	draft := e.must("okf_lint", `{"path":"howto/deploy","content":`+js("---\ntype: How-to\n---\nDeploy it.\n")+`}`)
 	assert.Equal(t, "content", draft["source"])
-	assert.Equal(t, float64(1), draft["files"])
+	assert.EqualValues(t, 1, draft["files"])
 	findings := draft["findings"].([]any)
 	require.NotEmpty(t, findings)
-	assert.Equal(t, float64(len(findings)), draft["errors"].(float64)+draft["warnings"].(float64)+draft["infos"].(float64))
+	assert.EqualValues(t, len(findings), draft["errors"].(float64)+draft["warnings"].(float64)+draft["infos"].(float64))
 	assert.ElementsMatch(t, []any{"OKF-I001", "OKF-I002", "OKF-I003", "OKF-I012"}, rules(findings))
 
 	// A stored bundle, then one concept of it.
@@ -999,25 +999,25 @@ func TestLintTool(t *testing.T) {
 	bundle := e.must("okf_lint", `{"bundle":"ops"}`)
 	assert.Equal(t, "stored", bundle["source"])
 	assert.Equal(t, "0.3", bundle["okf_version"])
-	assert.Equal(t, float64(2), bundle["files"])
+	assert.EqualValues(t, 2, bundle["files"])
 	one := e.must("okf_lint", `{"bundle":"ops","path":"howto/clean.md"}`)
-	assert.Equal(t, float64(1), one["files"])
+	assert.EqualValues(t, 1, one["files"])
 	assert.Empty(t, one["findings"], "a concept with a title and a description lints to nothing")
-	assert.Equal(t, float64(0), one["errors"])
+	assert.EqualValues(t, 0, one["errors"])
 
 	// dry_run says what apply would change and writes nothing.
 	dry := e.must("okf_lint", `{"bundle":"ops","fix":"dry_run"}`)
 	fixed := dry["fixes"].([]any)
 	require.Len(t, fixed, 1)
 	assert.Equal(t, "howto/deploy", fixed[0].(map[string]any)["path"])
-	assert.Equal(t, float64(0), fixed[0].(map[string]any)["version"], "a dry run writes no version")
+	assert.EqualValues(t, 0, fixed[0].(map[string]any)["version"], "a dry run writes no version")
 	get := e.must("memory_get", `{"bundle":"ops","path":"howto/deploy"}`)
 	assert.Equal(t, "---\ntype: How-to\n---\nDeploy it.\n", get["content"])
 
 	applied := e.must("okf_lint", `{"bundle":"ops","fix":"apply"}`)
 	fixed = applied["fixes"].([]any)
 	require.Len(t, fixed, 1)
-	assert.Equal(t, float64(2), fixed[0].(map[string]any)["version"])
+	assert.EqualValues(t, 2, fixed[0].(map[string]any)["version"])
 	assert.Zero(t, applied["warnings"], "the report is the one after the run")
 	get = e.must("memory_get", `{"bundle":"ops","path":"howto/deploy"}`)
 	assert.Equal(t, "---\ntype: How-to\ntitle: deploy\ndescription: Deploy it.\n---\nDeploy it.\n", get["content"],
@@ -1046,7 +1046,7 @@ func TestTaskTools(t *testing.T) {
 	first := e.must("task_create", `{"bundle":"ops","title":"Write the changelog","body":"1. List the changes\n"}`)
 	assert.Equal(t, "tasks/write-the-changelog", first["path"])
 	assert.Equal(t, "open", first["status"])
-	assert.Equal(t, float64(1), first["version"])
+	assert.EqualValues(t, 1, first["version"])
 	second := e.must("task_create", `{"bundle":"ops","title":"Deploy the release","path":"tasks/deploy","depends_on":["tasks/write-the-changelog"],"description":"Ship it"}`)
 	assert.Equal(t, "tasks/deploy", second["path"])
 	assert.Contains(t, e.fails("task_create", `{"bundle":"ops","title":"Again","path":"tasks/deploy"}`), "Error: task_create: capsa: bundle already exists: tasks/deploy")
@@ -1083,7 +1083,7 @@ func TestTaskTools(t *testing.T) {
 	assert.Contains(t, e.fails("task_claim", `{"bundle":"ops","path":"tasks/deploy"}`), "task is not ready")
 	renewed := e.must("task_claim", `{"bundle":"ops","path":"tasks/write-the-changelog"}`)
 	assert.Equal(t, true, renewed["renewed"])
-	assert.Equal(t, float64(2), renewed["task"].(map[string]any)["version"], "a renewal writes no version")
+	assert.EqualValues(t, 2, renewed["task"].(map[string]any)["version"], "a renewal writes no version")
 
 	// The default listing is the open work: a claimed task is in_progress and
 	// leaves it until its status is asked for.
@@ -1101,7 +1101,7 @@ func TestTaskTools(t *testing.T) {
 
 	done := e.must("task_update", `{"bundle":"ops","path":"tasks/write-the-changelog","action":"complete"}`)
 	assert.Equal(t, "done", done["status"])
-	assert.Equal(t, float64(3), done["version"])
+	assert.EqualValues(t, 3, done["version"])
 	assert.Contains(t, e.fails("task_update", `{"bundle":"ops","path":"tasks/write-the-changelog","action":"complete"}`), "not claimed by this token")
 	// The dependency done, the second task is ready; claimed and failed.
 	list = e.must("task_list", `{"bundle":"ops","status":"open"}`)
@@ -1134,11 +1134,11 @@ func TestTaskTools(t *testing.T) {
 	// reopens a closed one — a new version each; the reader does neither.
 	cancelled := e.must("task_update", `{"bundle":"ops","path":"tasks/third","action":"cancel"}`)
 	assert.Equal(t, "cancelled", cancelled["status"])
-	assert.Equal(t, float64(released["version"].(float64)+1), cancelled["version"])
+	assert.EqualValues(t, released["version"].(float64)+1, cancelled["version"])
 	assert.Contains(t, reader.fails("task_update", `{"bundle":"ops","path":"tasks/third","action":"reopen"}`), `no "write" scope`)
 	reopened := e.must("task_update", `{"bundle":"ops","path":"tasks/third","action":"reopen"}`)
 	assert.Equal(t, "open", reopened["status"])
-	assert.Equal(t, float64(released["version"].(float64)+2), reopened["version"])
+	assert.EqualValues(t, released["version"].(float64)+2, reopened["version"])
 
 	// The journal (P3b): a note is a node behind the task; the holder's
 	// lands, a fresh claim's answer carries the newest back, a read-scope
@@ -1182,9 +1182,9 @@ func TestTaskTools(t *testing.T) {
 	for _, row := range listed {
 		task := row.(map[string]any)
 		if task["path"] == "tasks/third" {
-			assert.Equal(t, float64(13), task["notes"], "twelve notes and the last word")
+			assert.EqualValues(t, 13, task["notes"], "twelve notes and the last word")
 		} else {
-			assert.Equal(t, float64(0), task["notes"], "%s has no journal", task["path"])
+			assert.EqualValues(t, 0, task["notes"], "%s has no journal", task["path"])
 		}
 	}
 
@@ -1317,24 +1317,24 @@ func TestMemoryEdit(t *testing.T) {
 	assert.Contains(t, content(), "## Rollback\n\nRun the rollback script, then verify.\n\n### Notes", "a replace keeps the subsections")
 
 	r = edit(`"section":"Verify","append":true,"content":"Check the row counts."`)
-	assert.Equal(t, float64(3), r["version"])
+	assert.EqualValues(t, 3, r["version"])
 	assert.Equal(t, "append", r["op"])
 	assert.True(t, strings.HasSuffix(content(), "## Verify\n\nCheck the row counts.\n"), "appended at the end of the body: %q", content())
 
 	r = edit(`"section":"Notes","rename":"Caveats"`)
 	assert.Equal(t, "rename", r["op"])
-	assert.Equal(t, float64(4), r["version"])
+	assert.EqualValues(t, 4, r["version"])
 	assert.Contains(t, content(), "### Caveats\n\nSlow on large sets.", "a rename keeps the text")
 
 	// An edit that lands the text already there changes nothing and writes
 	// no version.
 	r = edit(`"section":"Verify","content":"Check the row counts."`)
 	assert.Equal(t, false, r["changed"])
-	assert.Equal(t, float64(4), r["version"])
+	assert.EqualValues(t, 4, r["version"])
 
 	r = edit(`"section":"Rollback","delete":true`)
 	assert.Equal(t, "delete", r["op"])
-	assert.Equal(t, float64(5), r["version"])
+	assert.EqualValues(t, 5, r["version"])
 	assert.NotContains(t, content(), "Rollback")
 	assert.NotContains(t, content(), "Caveats", "a delete takes the subsections with it")
 	assert.Contains(t, content(), "## Backup\n\nTake the backup first.", "the rest stays")
@@ -1344,7 +1344,7 @@ func TestMemoryEdit(t *testing.T) {
 	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore","section":"Verify","content":"x","expected_version":3}`), "is at version 5, not 3")
 	assert.Equal(t, before, content())
 	r = edit(`"section":"Verify","content":"Check the row counts, twice.","expected_version":5`)
-	assert.Equal(t, float64(6), r["version"])
+	assert.EqualValues(t, 6, r["version"])
 	assert.Equal(t, true, r["changed"])
 
 	// The combinations the schema cannot refuse.
@@ -1391,10 +1391,10 @@ func TestDeprecateExpectedVersion(t *testing.T) {
 	assert.Contains(t, e.fails("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":0}`), "expected_version")
 	dep := e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":1}`)
 	assert.Equal(t, "deprecated", dep["status"])
-	assert.Equal(t, float64(2), dep["version"])
+	assert.EqualValues(t, 2, dep["version"])
 	// Repeated with the new version: the same content, no new version.
 	dep = e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":2}`)
-	assert.Equal(t, float64(2), dep["version"])
+	assert.EqualValues(t, 2, dep["version"])
 }
 
 // memory_changes is the feed over the audit log: a baseline at the head when
@@ -1417,7 +1417,7 @@ func TestMemoryChanges(t *testing.T) {
 	assert.Greater(t, head, float64(0), "the head of the log, after the write above")
 	nothing := e.must("memory_changes", `{"since":`+jsonNumber(head)+`}`)
 	assert.Empty(t, nothing["changes"])
-	assert.Equal(t, head, nothing["next_cursor"])
+	assert.EqualValues(t, head, nothing["next_cursor"])
 
 	// Writes through other tools: a put, an edit, a deprecation, a task.
 	e.must("memory_store", `{"bundle":"ops","path":"hosts/b","content":"---\ntype: Host\n---\n# B\n\nB.\n"}`)
@@ -1447,10 +1447,10 @@ func TestMemoryChanges(t *testing.T) {
 	}
 	assert.Equal(t, []string{"concept.put", "concept.edit", "task.create", "concept.deprecate"}, kinds)
 	assert.Equal(t, "hosts/b", rows[0].(map[string]any)["path"])
-	assert.Equal(t, float64(1), rows[0].(map[string]any)["version"])
-	assert.Equal(t, float64(2), rows[1].(map[string]any)["version"], "the version after the edit")
+	assert.EqualValues(t, 1, rows[0].(map[string]any)["version"])
+	assert.EqualValues(t, 2, rows[1].(map[string]any)["version"], "the version after the edit")
 	assert.Equal(t, "tasks/check", rows[2].(map[string]any)["path"])
-	assert.Equal(t, last, page["next_cursor"], "the last page ends at its last row — or at the head, which is past it")
+	assert.EqualValues(t, last, page["next_cursor"], "the last page ends at its last row — or at the head, which is past it")
 
 	// Pages: a limit cuts, has_more says so, and the cursor resumes right
 	// after the last row shown.
@@ -1546,19 +1546,19 @@ func TestPutExpectedVersion(t *testing.T) {
 	r := e.must("memory_store", `{"bundle":"ops","path":"notes/n","content":`+js(file)+`,"expected_version":0}`)
 	assert.Equal(t, true, r["created"])
 	assert.Equal(t, true, r["changed"], "always said")
-	assert.Equal(t, float64(1), r["version"])
+	assert.EqualValues(t, 1, r["version"])
 	assert.Equal(t, "Error: memory_store: notes/n exists, at version 1; memory_get it, then memory_store it with expected_version 1 — or another path",
 		e.fails("memory_store", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nOther.\n","expected_version":0}`))
 	// An existing path is left as it was.
 	get := e.must("memory_get", `{"bundle":"ops","path":"notes/n"}`)
-	assert.Equal(t, float64(1), get["version"])
+	assert.EqualValues(t, 1, get["version"])
 
 	// A retry of the same content is a no-op success, not a conflict — the
 	// write the caller meant is stored, at or past the version it read.
 	for _, ev := range []string{`,"expected_version":1`, ``} {
 		r = e.must("memory_store", `{"bundle":"ops","path":"notes/n","content":`+js(file)+ev+`}`)
 		assert.Equal(t, false, r["changed"], ev)
-		assert.Equal(t, float64(1), r["version"], ev)
+		assert.EqualValues(t, 1, r["version"], ev)
 	}
 	// Create-only is the one refusal a retry does not soften: the concept
 	// exists, identical or not.
@@ -1569,13 +1569,13 @@ func TestPutExpectedVersion(t *testing.T) {
 	// n that matches lands as a new version.
 	r = e.must("memory_store", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nTwo.\n","expected_version":1}`)
 	assert.Equal(t, true, r["changed"])
-	assert.Equal(t, float64(2), r["version"])
+	assert.EqualValues(t, 2, r["version"])
 	// A missing concept with n: refused, and told how to create.
 	assert.Equal(t, "Error: memory_store: notes/missing does not exist; expected version 2 — put without expected_version, or 0, to create it",
 		e.fails("memory_store", `{"bundle":"ops","path":"notes/missing","content":"---\ntype: Note\n---\nX.\n","expected_version":2}`))
 	// Absent is no check: a plain put over a changed concept lands.
 	r = e.must("memory_store", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nThree.\n"}`)
-	assert.Equal(t, float64(3), r["version"])
+	assert.EqualValues(t, 3, r["version"])
 	// The schema refuses a negative; the mapping refuses it too.
 	assert.Contains(t, e.fails("memory_store", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nX.\n","expected_version":-1}`), "expected_version")
 	negative := -1
@@ -1601,10 +1601,10 @@ func TestDeprecateChanged(t *testing.T) {
 	f.put(t, "ops", "hosts/old", "---\ntype: Host\n---\nOld.\n")
 	d := e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/old"}`)
 	assert.Equal(t, true, d["changed"])
-	assert.Equal(t, float64(2), d["version"])
+	assert.EqualValues(t, 2, d["version"])
 	d = e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":2}`)
 	assert.Equal(t, false, d["changed"])
-	assert.Equal(t, float64(2), d["version"])
+	assert.EqualValues(t, 2, d["version"])
 }
 
 // ---------------------------------------------------------------------------
