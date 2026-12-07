@@ -29,8 +29,11 @@
 // is no Refresh: a write of a board is followed by its own read, which
 // settles the poll past its row. A card is edited in its menu: the title, the
 // description, the dependencies and the body, through the route that changes
-// the four and nothing else. No websocket. Every string of the API is a text
-// node.
+// the four and nothing else. Under 760px the board is a list by a status
+// (`shown`, the select): one column's cards as rows, full width — the lease
+// line whole, the row growing with it — and the arrows still take a card to
+// the next column, which is the one shown then. No websocket. Every string of
+// the API is a text node.
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { Link } from './router.jsx'
@@ -101,6 +104,14 @@ function pathsOf(data) {
 // answerOf is what a board's read tells the page: the moment of the read,
 // the cards it shows and the bundle's size.
 const answerOf = (data) => ({ at: Date.now(), shown: pathsOf(data), total: data?.total ?? 0 })
+
+// shownColumn is the column the narrow screen lists: the one chosen, or
+// until then the first with a card — Open when none has one.
+function shownColumn(board, chosen) {
+  const cols = board?.columns ?? []
+  if (chosen !== null && cols[chosen]) return chosen
+  return Math.max(0, cols.findIndex((col) => col.cards?.length > 0))
+}
 
 // summary is a board's line: how many tasks, and how many are closed, how.
 function summary(board) {
@@ -286,6 +297,12 @@ function Board({ slug, limit, lead, live, heading = 'h2', missing, reload, onRea
   const [dialog, setDialog] = useState(null) // { kind, card }
   const [over, setOver] = useState(null) // what a drag is over: a path or a column
   const [revision, setRevision] = useState(0)
+  // shown is the column the narrow screen lists (under 760px, board.css):
+  // chosen in the select, the first one with a card until then, and the one
+  // a write leaves the card in. Over 760px every column is drawn whatever it
+  // says.
+  const [shown, setShown] = useState(null)
+  const statusId = useId()
 
   // The first read, and the retry after a failed one: the board starts over.
   useEffect(() => {
@@ -333,13 +350,19 @@ function Board({ slug, limit, lead, live, heading = 'h2', missing, reload, onRea
   }, [reload, read])
 
   // A moved card is another node once the board is read again (it changed
-  // list): the focus follows it after that render, not before.
+  // list): the focus follows it after that render, not before. The narrow
+  // list follows it too — its column is shown first, and the effect runs
+  // again on that render to give it the focus.
   useEffect(() => {
     if (!board || !pendingFocus.current) return
     const { path, ci } = pendingFocus.current
+    if (ci !== shownColumn(board, shown)) {
+      setShown(ci)
+      return
+    }
     pendingFocus.current = null
     focusCard(path, ci)
-  }, [board])
+  }, [board, shown])
 
   function focusCard(path, ci) {
     const root = rootRef.current
@@ -516,11 +539,26 @@ function Board({ slug, limit, lead, live, heading = 'h2', missing, reload, onRea
   }
   const H = heading
   const total = board.total ?? 0
+  const shownCi = shownColumn(board, shown)
   return (
     <>
       <div className="board-head">
         {lead(board)}
         <div className="board-toolbar">
+          {total > 0 && (
+            <div className="board-status">
+              <label className="board-vh" htmlFor={statusId}>
+                The column shown
+              </label>
+              <select id={statusId} value={shownCi} onChange={(event) => setShown(Number(event.target.value))}>
+                {board.columns.map((col, ci) => (
+                  <option key={col.status} value={ci}>
+                    {labelOf(col.status)} · {count(col.count)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <button type="button" className="btn btn-primary" onClick={() => setDialog({ kind: 'create' })}>
             New task
           </button>
@@ -563,7 +601,7 @@ function Board({ slug, limit, lead, live, heading = 'h2', missing, reload, onRea
             {board.columns.map((col, ci) => (
               <li
                 key={col.status}
-                className={`column${over === col.status ? ' is-over' : ''}`}
+                className={`column${over === col.status ? ' is-over' : ''}${ci === shownCi ? ' is-shown' : ''}`}
                 data-column={ci}
                 onDragOver={(event) => {
                   event.preventDefault()

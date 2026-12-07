@@ -260,6 +260,12 @@ code {
   font-weight: 600;
 }
 
+/* The narrow screen's one control (shell.jsx): not drawn while the rail shows
+   the sections; under 760px the bar's row holds it (below). */
+.rail .rail-menu {
+  display: none;
+}
+
 .rail-foot {
   display: grid;
   gap: var(--space-2);
@@ -574,35 +580,65 @@ code {
   }
 }
 
-/* The rail becomes a bar: the sections wrap, nothing scrolls sideways. */
+/* The rail is one control: the bar takes one row — the brand, the control
+   named for the current section, Sign out — and the seven sections are a list
+   under it while the control says open (aria-expanded, `.menu-open` on the
+   rail). The bar's row hugs its content (the view's takes the rest: a grid's
+   auto rows share the free space, and the bar grew on a short page); the
+   brand's «admin» and the buttons' padding give the row its room on a phone.
+   Nothing scrolls sideways. */
 @media (max-width: 760px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
   }
 
   .rail {
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2) var(--space-4);
+    gap: var(--space-2);
     border-right: 0;
     border-bottom: 1px solid var(--color-border);
   }
 
-  .nav {
-    flex-direction: row;
-    flex-wrap: wrap;
+  .rail .wordmark-sub {
+    display: none;
+  }
+
+  .rail .rail-menu {
+    display: inline-flex;
+  }
+
+  .rail .rail-nav {
+    display: none;
+    flex: 0 0 100%;
+    order: 3;
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--color-border);
+  }
+
+  .rail.menu-open .rail-nav {
+    display: block;
   }
 
   .rail-foot {
+    display: flex;
     flex-direction: row;
     align-items: center;
+    order: 2;
     margin-top: 0;
     margin-left: auto;
   }
 
   .rail-foot .who {
     display: none;
+  }
+
+  .rail-foot .btn,
+  .rail .rail-menu {
+    padding-right: var(--space-2);
+    padding-left: var(--space-2);
   }
 
   .main {
@@ -850,6 +886,23 @@ code {
 
 .table-wrap {
   overflow-x: auto;
+  /* A table's first column stays while the rest scrolls inside the wrapper
+     (the narrow screen, and a wide table anywhere): the cell is sticky at the
+     wrapper's left edge, opaque on the page's own surface (the tables sit on
+     it alone). The wrapper's cut edge is a rule of the strong border while
+     more is to the right: a cover the colour of the page, scrolling with the
+     content, hides it where the table ends — a table that fits draws none. */
+  background:
+    linear-gradient(to left, var(--color-bg) 48px, transparent 48px) right 0 / 48px 100% no-repeat local,
+    linear-gradient(to left, var(--color-border-strong) 2px, transparent 2px) right 0 / 2px 100% no-repeat scroll;
+}
+
+.table th:first-child,
+.table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--color-bg);
 }
 
 .table {
@@ -880,6 +933,18 @@ code {
 .query-cell {
   min-width: 16rem;
   overflow-wrap: anywhere;
+}
+
+/* Under 760px a cell's side padding is the small one: a column of five
+   numbers — the hours of the latency — is whole on a 360 phone, where the
+   large one cut the table by a pixel and the edge said so. (After the cells'
+   rule: the same weight, the later one wins.) */
+@media (max-width: 760px) {
+  .table th,
+  .table td {
+    padding-right: var(--space-2);
+    padding-left: var(--space-2);
+  }
 }
 
 @media (max-width: 480px) {

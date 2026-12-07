@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- **adminui** — Under 760px the rail is one control: «Menu · <the current section>» in the bar's one row, with the brand and Sign out, opening the seven sections as a list under it — Escape and a choice close it, the focus returns to the control or goes to the screen's heading — where the links wrapped to two and three rows and took half of a phone's first screen. The board under it is a list by a status: a select with the columns' names and counts, one column's cards as full-width rows with the lease line whole. A table's first column stays while the rest scrolls inside its wrapper, whose cut edge is a rule of the strong border, a cell's side padding the small one. The timeline's last label is whole at every width: anchored to the axis's right end, the labels before it giving it room.
+
 ## [0.3.1] - 2026-12-07
 
 The query log's retention, the console by its seven tasks, a fix at the door, and the repository without its

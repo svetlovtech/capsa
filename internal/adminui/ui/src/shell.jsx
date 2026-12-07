@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
@@ -22,6 +22,12 @@ import { ACTIVITY_SCREENS, MEMORY_SCREENS, SYSTEM_SCREENS } from './switcher.jsx
 // `screens`, the rail marks the section on either, and the screen's switcher
 // names the two (switcher.jsx). No path moved and no bookmark broke. The page
 // as it was before — one page at /admin/legacy/ behind a pasted token — is gone.
+//
+// Under 760px the rail is one control (styles.css): «Menu · <the current
+// section>» in the bar's one row, opening these seven as a list under it; over
+// it the control is not drawn and the rail shows the list. Escape closes the
+// list and returns the focus to the control; a choice closes it, and the focus
+// goes to the screen's heading. The control's aria-expanded says the state.
 export const SECTIONS = [
   { path: '/', label: 'Today', task: 'What happened since I was here.' },
   { path: '/search', label: 'Search', task: 'Is the search any good for Y; what the agent gets.' },
@@ -73,10 +79,37 @@ function NotFound({ route }) {
 export function Shell({ login, onSignOut, route }) {
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState(null)
+  // menuOpen: the narrow screen's list of sections, opened by its one control.
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuControl = useRef(null)
   const section = sectionOf(route)
   // The screen is the route's own: /map is Memory's second screen.
   const screen = section && screensOf(section).find((s) => isScreen(route, s.path))
   const Screen = screen && SCREENS[screen.path]
+
+  // A route change closes the list: a choice made, the back button, a link of
+  // the screen — the bar is one row again.
+  useEffect(() => setMenuOpen(false), [route])
+
+  // escape closes the list from a link in it, and the focus returns to the
+  // control — the browser's own for a menu.
+  function escape(event) {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    setMenuOpen(false)
+    menuControl.current.focus()
+  }
+
+  // chose: a click on a link of the list closes it. The focus was on that
+  // link, which is not drawn now; a route's change moves it to the view's
+  // heading (View in ui.jsx) and the screen already open gets it there.
+  function chose(event) {
+    if (!event.target.closest('a')) return
+    setMenuOpen(false)
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) document.getElementById('view-title')?.focus()
+    })
+  }
 
   async function signOut() {
     setAsking(false)
@@ -100,12 +133,22 @@ export function Shell({ login, onSignOut, route }) {
 
   return (
     <div className="shell">
-      <aside className="rail">
+      <aside className={menuOpen ? 'rail menu-open' : 'rail'}>
         <p className="wordmark">
           {icon('caps')}
           capsa<span className="wordmark-sub">admin</span>
         </p>
-        <nav aria-label="Sections">
+        <button
+          type="button"
+          className="btn btn-quiet rail-menu"
+          aria-expanded={menuOpen}
+          aria-controls="sections"
+          ref={menuControl}
+          onClick={() => setMenuOpen((open) => !open)}
+        >
+          {section ? `Menu · ${section.label}` : 'Menu'}
+        </button>
+        <nav id="sections" className="rail-nav" aria-label="Sections" onKeyDown={escape} onClick={chose}>
           <ul className="nav">
             {SECTIONS.map((s) => (
               <li key={s.path}>

@@ -144,13 +144,25 @@ const shortDay = (day) => day.slice(5)
 export function Timeline({ counts, day, onDay }) {
   const lanes = counts.kinds.map((kind) => ({ kind, total: counts.days.reduce((sum, d) => sum + (d.kinds[kind] || 0), 0) }))
   const peak = Math.max(1, ...counts.days.map((d) => Math.max(0, ...Object.values(d.kinds))))
+  const last = counts.days.length - 1
+  // The last label is anchored to the axis's right end, so it is whole at
+  // every width — the timeline's edge cut it: «12-0…» at 960, «12» at 390
+  // (2026-12-07). It takes the room before it: a five-day label within five
+  // columns of the last is not drawn under 960, and in a window of more
+  // than 60 days at every width (close); on a narrow page — the cells 119px
+  // wide at 360, a column of 30 days 4px — a label whose left edge is within
+  // two labels' width of it is not drawn either (near; pulse.css).
+  const LABEL_WIDTH = 36
+  const NARROW_CELLS = 119
+  const close = (i) => i !== last && last - i < 6
+  const near = (i) => i !== last && ((last - i + 1) * NARROW_CELLS) / counts.days.length < 2 * LABEL_WIDTH
   return (
-    <div className="pulse-timeline" role="img" aria-label={`Changes a day over ${counts.days.length} days: ${counts.rows} in all`}>
+    <div className={`pulse-timeline${counts.days.length > 60 ? ' pulse-timeline-long' : ''}`} role="img" aria-label={`Changes a day over ${counts.days.length} days: ${counts.rows} in all`}>
       <div className="pulse-lane pulse-lane-head" aria-hidden="true">
         <span className="pulse-lane-label" />
         <div className="pulse-cells">
           {counts.days.map((d, i) => (
-            <span key={d.day} className={`pulse-axis ${i % 10 === 0 ? 'pulse-axis-major' : ''} ${i === counts.days.length - 1 ? 'pulse-axis-last' : ''} ${i % 5 === 0 ? '' : 'pulse-axis-quiet'}`}>
+            <span key={d.day} className={`pulse-axis ${i % 10 === 0 ? 'pulse-axis-major' : ''} ${i === last ? 'pulse-axis-last' : ''} ${i % 5 === 0 ? '' : 'pulse-axis-quiet'} ${close(i) ? 'pulse-axis-near-last' : ''} ${near(i) ? 'pulse-axis-near-narrow' : ''}`}>
               {i % 5 === 0 || i === counts.days.length - 1 ? shortDay(d.day) : ''}
             </span>
           ))}
