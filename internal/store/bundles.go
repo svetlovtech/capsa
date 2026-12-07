@@ -198,14 +198,21 @@ func (r *Repo) GetBundle(ctx context.Context, slug string) (*Bundle, error) {
 // id over the wire — and the waiting episodes by the episode's `bundle_id`. A bundle nothing hangs under has no object: zero. model
 // is the configured embedding identity, "" without a provider — then only a
 // missing vector is pending, as in CountPendingChunks, which the status of
-// one bundle still asks alone.
+// one bundle still asks alone. Every entry starts from the label under the
+// honest bound (listing.go) — the engine names a read of a whole label an
+// unbounded scan, and is quiet under a limit; more than maxListing bundles
+// is ErrListingBounded, never a cut listing.
 func (r *Repo) ListBundles(ctx context.Context, model string) ([]BundleWithCount, error) {
 	const op = "list bundles"
 	q := helix.ReadQuery("list_bundles")
-	q.VarAs("bundles", helix.G().NWithLabel(helixdb.LabelBundle).OrderBy("slug", helix.OrderAsc).
+	// The limit stands before the order: the engine is quiet under a limit
+	// that bounds what it reads (measured 2026-12-07), and an order first
+	// reads the whole label to sort it. The first listingLimit nodes of a
+	// label within the bound are the whole label, so the order is today's.
+	q.VarAs("bundles", helix.G().NWithLabel(helixdb.LabelBundle).Limit(listingLimit).OrderBy("slug", helix.OrderAsc).
 		ValueMap("id", "slug", propTitle, propDescription, "okf_version", "settings", propCreatedAt, propUpdatedAt))
 	under := func() *helix.Traversal {
-		return helix.G().NWithLabel(helixdb.LabelBundle).Out(helixdb.EdgeHasConcept)
+		return helix.G().NWithLabel(helixdb.LabelBundle).Limit(listingLimit).Out(helixdb.EdgeHasConcept)
 	}
 	q.VarAs("concepts", under().GroupCount("bundle_id"))
 	chunksOf := func() *helix.Traversal {
@@ -233,6 +240,10 @@ func (r *Repo) ListBundles(ctx context.Context, model string) ([]BundleWithCount
 	rows, err := Rows(out["bundles"])
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	rows, err = bounded(op, helixdb.LabelBundle, rows)
+	if err != nil {
+		return nil, err
 	}
 	concepts, err := grouped(out["concepts"])
 	if err != nil {
