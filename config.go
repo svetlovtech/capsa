@@ -201,8 +201,31 @@ func LoadConfig(envFile string) (Config, error) {
 			return Config{}, fmt.Errorf("env file %s: %w", envFile, err)
 		}
 	}
+	cfg := defaultConfig()
+	// The reads keep the settings' order: with two settings invalid at once,
+	// the first is the one the error names, as it always has.
+	for _, read := range []func(*Config) error{
+		(*Config).readMCP,
+		(*Config).readEmbeddings,
+		(*Config).readSearch,
+		(*Config).readWorker,
+		(*Config).readRerank,
+	} {
+		if err := read(&cfg); err != nil {
+			return cfg, err
+		}
+	}
+	if err := cfg.Validate(); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
+}
+
+// defaultConfig is the configuration before the per-setting reads: every
+// default the environment may override, with the ones it names read into it.
+func defaultConfig() Config {
 	model := envOr("CAPSA_EMBEDDINGS_MODEL", defaultEmbeddingsModel)
-	cfg := Config{
+	return Config{
 		HelixURL:                   strings.TrimSpace(os.Getenv("CAPSA_HELIX_URL")),
 		HelixAPIKey:                strings.TrimSpace(os.Getenv("CAPSA_HELIX_API_KEY")),
 		HTTPAddr:                   envOr("CAPSA_HTTP_ADDR", defaultHTTPAddr),
@@ -229,15 +252,27 @@ func LoadConfig(envFile string) (Config, error) {
 		InstructionsFile:           strings.TrimSpace(os.Getenv("CAPSA_INSTRUCTIONS_FILE")),
 		MaxResultBytes:             mcp.DefaultMaxResultBytes,
 	}
+}
+
+// readMCP reads the MCP answers' settings: the byte budget and the tool
+// groups.
+func (c *Config) readMCP() error {
 	var err error
-	if cfg.MaxResultBytes, err = intEnv("CAPSA_MCP_MAX_RESULT_BYTES", mcp.DefaultMaxResultBytes); err != nil {
-		return cfg, err
+	if c.MaxResultBytes, err = intEnv("CAPSA_MCP_MAX_RESULT_BYTES", mcp.DefaultMaxResultBytes); err != nil {
+		return err
 	}
-	if cfg.Tools, err = mcp.ParseGroups(os.Getenv("CAPSA_TOOLS")); err != nil {
-		return cfg, fmt.Errorf("CAPSA_TOOLS: %w", err)
+	if c.Tools, err = mcp.ParseGroups(os.Getenv("CAPSA_TOOLS")); err != nil {
+		return fmt.Errorf("CAPSA_TOOLS: %w", err)
 	}
-	if cfg.EmbeddingsDim, err = intEnv("CAPSA_EMBEDDINGS_DIM", VectorDim); err != nil {
-		return cfg, err
+	return nil
+}
+
+// readEmbeddings reads the provider's settings: the vectors' width, how long
+// one request gets, and the input_type flag.
+func (c *Config) readEmbeddings() error {
+	var err error
+	if c.EmbeddingsDim, err = intEnv("CAPSA_EMBEDDINGS_DIM", VectorDim); err != nil {
+		return err
 	}
 	// A request's time is a length, like the task lease: zero or a negative
 	// one is not a default but a mistake, and is refused as such. A Config
@@ -245,56 +280,73 @@ func LoadConfig(envFile string) (Config, error) {
 	// default then.
 	timeout, err := intEnv("CAPSA_EMBEDDINGS_TIMEOUT_SECONDS", int(embed.DefaultTimeout.Seconds()))
 	if err != nil {
-		return cfg, err
+		return err
 	}
 	switch {
 	case timeout < 1:
-		return cfg, fmt.Errorf("CAPSA_EMBEDDINGS_TIMEOUT_SECONDS must be at least 1, got %d", timeout)
+		return fmt.Errorf("CAPSA_EMBEDDINGS_TIMEOUT_SECONDS must be at least 1, got %d", timeout)
 	case int64(timeout) > maxTimeoutSeconds:
-		return cfg, fmt.Errorf("CAPSA_EMBEDDINGS_TIMEOUT_SECONDS must be at most %d, got %d", maxTimeoutSeconds, timeout)
+		return fmt.Errorf("CAPSA_EMBEDDINGS_TIMEOUT_SECONDS must be at most %d, got %d", maxTimeoutSeconds, timeout)
 	}
-	cfg.EmbeddingsTimeout = time.Duration(timeout) * time.Second
+	c.EmbeddingsTimeout = time.Duration(timeout) * time.Second
 	if v := os.Getenv("CAPSA_EMBEDDINGS_INPUT_TYPE"); v != "" {
-		if cfg.EmbeddingsInputType, err = strconv.ParseBool(v); err != nil {
-			return cfg, fmt.Errorf("CAPSA_EMBEDDINGS_INPUT_TYPE must be a boolean, got %q", v)
+		if c.EmbeddingsInputType, err = strconv.ParseBool(v); err != nil {
+			return fmt.Errorf("CAPSA_EMBEDDINGS_INPUT_TYPE must be a boolean, got %q", v)
 		}
 	}
+	return nil
+}
+
+// readSearch reads the word search's opt-in normalisation.
+func (c *Config) readSearch() error {
 	if v := os.Getenv("CAPSA_FTS_NORM"); v != "" {
-		if cfg.FTSNorm, err = strconv.ParseBool(v); err != nil {
-			return cfg, fmt.Errorf("CAPSA_FTS_NORM must be a boolean, got %q", v)
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("CAPSA_FTS_NORM must be a boolean, got %q", v)
 		}
+		c.FTSNorm = b
 	}
-	if cfg.IndexInterval, err = durationEnv("CAPSA_INDEX_INTERVAL_SECONDS", defaultIndexInterval); err != nil {
-		return cfg, err
+	return nil
+}
+
+// readWorker reads the settings of the worker's passes: the interval and,
+// like the request time, a lease that is a length or a mistake.
+func (c *Config) readWorker() error {
+	var err error
+	if c.IndexInterval, err = durationEnv("CAPSA_INDEX_INTERVAL_SECONDS", defaultIndexInterval); err != nil {
+		return err
 	}
 	// A lease is a length: zero or a negative one is not a default but a
 	// mistake, and it is refused as such (unlike the interval's).
 	lease, err := intEnv("CAPSA_TASK_LEASE_SECONDS", int(defaultTaskLease.Seconds()))
 	if err != nil {
-		return cfg, err
+		return err
 	}
 	if lease <= 0 {
-		return cfg, fmt.Errorf("CAPSA_TASK_LEASE_SECONDS must be greater than 0, got %d", lease)
+		return fmt.Errorf("CAPSA_TASK_LEASE_SECONDS must be greater than 0, got %d", lease)
 	}
-	cfg.TaskLease = time.Duration(lease) * time.Second
+	c.TaskLease = time.Duration(lease) * time.Second
+	return nil
+}
+
+// readRerank reads the reranker's settings: the candidates it sees and the
+// floor under which a reranked hit is dropped.
+func (c *Config) readRerank() error {
 	candidates, err := intEnv("CAPSA_RERANK_CANDIDATES", defaultRerankCandidates)
 	if err != nil {
-		return cfg, err
+		return err
 	}
 	if candidates > 0 {
-		cfg.RerankCandidates = candidates
+		c.RerankCandidates = candidates
 	}
 	if v := strings.TrimSpace(os.Getenv("CAPSA_RERANK_MIN_SCORE")); v != "" {
 		f, err := strconv.ParseFloat(v, 32)
 		if err != nil || f < 0 || f > 1 {
-			return cfg, fmt.Errorf("CAPSA_RERANK_MIN_SCORE must be a number from 0 to 1, got %q", v)
+			return fmt.Errorf("CAPSA_RERANK_MIN_SCORE must be a number from 0 to 1, got %q", v)
 		}
-		cfg.RerankMinScore = float32(f)
+		c.RerankMinScore = float32(f)
 	}
-	if err := cfg.Validate(); err != nil {
-		return cfg, err
-	}
-	return cfg, nil
+	return nil
 }
 
 // durationEnv reads a setting in seconds: zero or a negative value keeps
@@ -312,6 +364,31 @@ func durationEnv(name string, fallback time.Duration) (time.Duration, error) {
 
 // Validate refuses a configuration the server cannot run with.
 func (c *Config) Validate() error {
+	if err := c.validateDatabase(); err != nil {
+		return err
+	}
+	if err := c.validateEmbeddings(); err != nil {
+		return err
+	}
+	if err := c.validateLogLevel(); err != nil {
+		return err
+	}
+	if err := c.validateLogFormat(); err != nil {
+		return err
+	}
+	if err := c.validateLease(); err != nil {
+		return err
+	}
+	if err := c.validateMCP(); err != nil {
+		return err
+	}
+	_, err := c.NewReranker()
+	return err
+}
+
+// validateDatabase: the graph's address is required and must be an http(s)
+// URL with a host, and the vectors' width is in the range a provider takes.
+func (c *Config) validateDatabase() error {
 	if c.HelixURL == "" {
 		return errors.New("CAPSA_HELIX_URL is required (http://host:6969, the HelixDB server)")
 	}
@@ -321,6 +398,25 @@ func (c *Config) Validate() error {
 	if c.EmbeddingsDim != 0 && (c.EmbeddingsDim < minEmbeddingsDim || c.EmbeddingsDim > maxEmbeddingsDim) {
 		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be from %d to %d, got %d", minEmbeddingsDim, maxEmbeddingsDim, c.EmbeddingsDim)
 	}
+	return nil
+}
+
+// validateEmbeddings: the first endpoint and its fallback, and the recipe a
+// chunk's vector is made by.
+func (c *Config) validateEmbeddings() error {
+	if err := c.validateEmbeddingsEndpoint(); err != nil {
+		return err
+	}
+	if err := c.validateRecipe(); err != nil {
+		return err
+	}
+	return c.validateFallback()
+}
+
+// validateEmbeddingsEndpoint: the endpoint is an http(s) URL, a key asks for
+// a model, data_collection is deny or nothing, and a request's time is a
+// length.
+func (c *Config) validateEmbeddingsEndpoint() error {
 	if c.EmbeddingsBaseURL != "" {
 		if err := httpURL(c.EmbeddingsBaseURL); err != nil {
 			return fmt.Errorf("CAPSA_EMBEDDINGS_BASE_URL must be an http(s) URL, got %q", c.EmbeddingsBaseURL)
@@ -336,35 +432,67 @@ func (c *Config) Validate() error {
 	if c.EmbeddingsTimeout < 0 {
 		return fmt.Errorf("CAPSA_EMBEDDINGS_TIMEOUT_SECONDS must be at least 1, got %d", int(c.EmbeddingsTimeout.Seconds()))
 	}
+	return nil
+}
+
+// validateRecipe: the recipe a chunk is embedded as is one of the two.
+func (c *Config) validateRecipe() error {
 	if c.EmbeddingsRecipe != "" && c.EmbeddingsRecipe != service.RecipeV1 && c.EmbeddingsRecipe != service.RecipeV2 {
 		return fmt.Errorf("CAPSA_EMBEDDINGS_RECIPE must be %q or %q, got %q", service.RecipeV1, service.RecipeV2, c.EmbeddingsRecipe)
 	}
-	if c.EmbeddingsFallbackURL != "" || c.EmbeddingsFallbackAPIKey != "" {
-		if c.EmbeddingsBaseURL == "" {
-			return errors.New("CAPSA_EMBEDDINGS_FALLBACK_URL is set but CAPSA_EMBEDDINGS_BASE_URL is not: a fallback needs a first endpoint")
-		}
-		if c.EmbeddingsFallbackURL == "" {
-			return errors.New("CAPSA_EMBEDDINGS_FALLBACK_API_KEY is set but CAPSA_EMBEDDINGS_FALLBACK_URL is not")
-		}
-		if err := httpURL(c.EmbeddingsFallbackURL); err != nil {
-			return fmt.Errorf("CAPSA_EMBEDDINGS_FALLBACK_URL must be an http(s) URL, got %q", c.EmbeddingsFallbackURL)
-		}
+	return nil
+}
+
+// validateFallback: a fallback needs a first endpoint, its own address and
+// that address as an http(s) URL.
+func (c *Config) validateFallback() error {
+	if c.EmbeddingsFallbackURL == "" && c.EmbeddingsFallbackAPIKey == "" {
+		return nil
 	}
-	// Empty means the default: a Config built by hand needs neither.
+	if c.EmbeddingsBaseURL == "" {
+		return errors.New("CAPSA_EMBEDDINGS_FALLBACK_URL is set but CAPSA_EMBEDDINGS_BASE_URL is not: a fallback needs a first endpoint")
+	}
+	if c.EmbeddingsFallbackURL == "" {
+		return errors.New("CAPSA_EMBEDDINGS_FALLBACK_API_KEY is set but CAPSA_EMBEDDINGS_FALLBACK_URL is not")
+	}
+	if err := httpURL(c.EmbeddingsFallbackURL); err != nil {
+		return fmt.Errorf("CAPSA_EMBEDDINGS_FALLBACK_URL must be an http(s) URL, got %q", c.EmbeddingsFallbackURL)
+	}
+	return nil
+}
+
+// validateLogLevel: empty is the default.
+func (c *Config) validateLogLevel() error {
 	switch c.LogLevel {
 	case "", "debug", "info", "warn", "error":
+		return nil
 	default:
 		return fmt.Errorf("CAPSA_LOG_LEVEL must be debug, info, warn or error, got %q", c.LogLevel)
 	}
+}
+
+// validateLogFormat: empty is the default.
+func (c *Config) validateLogFormat() error {
 	switch c.LogFormat {
 	case "", "text", "json":
+		return nil
 	default:
 		return fmt.Errorf("CAPSA_LOG_FORMAT must be text or json, got %q", c.LogFormat)
 	}
-	// Empty means the default: a Config built by hand needs neither.
+}
+
+// validateLease: a lease is a length; empty or zero is the default a Config
+// built by hand needs.
+func (c *Config) validateLease() error {
 	if c.TaskLease < 0 {
 		return fmt.Errorf("CAPSA_TASK_LEASE_SECONDS must be greater than 0, got %d", int(c.TaskLease.Seconds()))
 	}
+	return nil
+}
+
+// validateMCP: the answers' byte budget, the instructions file, and the tool
+// groups a Config built by hand names too.
+func (c *Config) validateMCP() error {
 	// Empty or zero is the default: a Config built by hand needs neither.
 	if c.MaxResultBytes != 0 && c.MaxResultBytes < minMaxResultBytes {
 		return fmt.Errorf("CAPSA_MCP_MAX_RESULT_BYTES must be at least %d, got %d", minMaxResultBytes, c.MaxResultBytes)
@@ -372,12 +500,10 @@ func (c *Config) Validate() error {
 	if _, err := c.InstructionsText(); err != nil {
 		return err
 	}
-	// A Config built by hand names groups too; nothing means all of them.
 	if _, err := mcp.ParseGroups(strings.Join(c.Tools, ",")); err != nil {
 		return fmt.Errorf("CAPSA_TOOLS: %w", err)
 	}
-	_, err := c.NewReranker()
-	return err
+	return nil
 }
 
 // InstructionsText is the MCP server's instructions: the file named by
