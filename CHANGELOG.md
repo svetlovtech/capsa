@@ -6,6 +6,9 @@
   it — `read` for a read, `write` for a write — with the token's bundle restriction on every route, an index at `GET /api/v1` naming the
   routes the calling token may call, and a contract that is one document, [`docs/api/openapi.yaml`](docs/api/openapi.yaml), generated from
   the handlers' own types and kept true by a test ([`docs/api.md`](docs/api.md), [`docs/journal/043`](docs/journal/043-2026-12-07-the-automations-door-is-a-contract-generated-from-the-code.md)).
+- **api** — The three lines `/api/v1` planned are built, behind `write`: `POST /bundles/{slug}/episodes` (`memory_remember`, 201 with the episode's id),
+  `PATCH /bundles/{slug}/concepts/{path}` (`memory_edit`: a section replaced, appended, deleted or renamed) and `DELETE …/concepts/{path}`
+  (`memory_deprecate`, its two parameters in the query); `expected_version` means what it means everywhere, and the document and the index follow.
 
 ### Changed
 
