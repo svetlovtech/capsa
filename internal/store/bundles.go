@@ -296,7 +296,7 @@ func (r *Repo) DeleteBundle(ctx context.Context, slug string, audit *AuditRow) e
 	// What hangs under the bundle goes by what exists when the entry runs:
 	// the children of its concepts first, then the concepts, then the episodes.
 	for _, e := range []struct{ name, edge string }{
-		{"chunks", helixdb.EdgeHasChunk}, {"versions", helixdb.EdgeHasVersion}, {"files", helixdb.EdgeHasFile},
+		{"chunks", helixdb.EdgeHasChunk}, {"versions", helixdb.EdgeHasVersion},
 	} {
 		w.When(e.name, "b", helix.G().N(helix.NodeVar("b")).Out(helixdb.EdgeHasConcept).Out(e.edge).Drop())
 	}

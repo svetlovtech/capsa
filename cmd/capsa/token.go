@@ -92,7 +92,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 		},
 	}
 	create.Flags().StringVarP(&tokenName, "name", "n", "", "token name (shown in logs)")
-	create.Flags().StringVarP(&tokenScopes, "scopes", "s", "read", "comma-separated scopes: read,write,admin,skills (skills writes Skill concepts; write alone does not)")
+	create.Flags().StringVarP(&tokenScopes, "scopes", "s", "read", "comma-separated scopes: read,write,admin")
 	create.Flags().StringVarP(&tokenBundles, "bundles", "b", "", "comma-separated bundle slugs the token may touch (empty = all)")
 	create.Flags().StringVarP(&tokenTools, "tools", "g", "", "comma-separated tool groups of the token's own: "+strings.Join(service.TokenGroups, ", ")+
 		" (core is the tools every agent needs; empty = the server's CAPSA_TOOLS)")

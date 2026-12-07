@@ -168,7 +168,7 @@ const (
 
 // SearchLiteral answers the lines of one bundle's concepts that hold the
 // needle as written — at most limit, with their context — current or not,
-// a Task or a Skill alike: a literal match has no status. The token's
+// a Task alike: a literal match has no status. The token's
 // restriction holds as in every search: the bundle asked for is searched
 // only inside it, through Filter.BundleIDs (allowedBundles), and no request
 // is made for one outside.

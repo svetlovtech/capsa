@@ -14,21 +14,17 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 )
 
-// newImportCmd is `capsa import`: store an OKF bundle directory — or, with
-// --skills, a directory of Agent Skills — as a bundle.
+// newImportCmd is `capsa import`: store an OKF bundle directory as a bundle.
 func newImportCmd(c *cli) *cobra.Command {
 	var dir, slug string
-	var prune, index, wrap, skills bool
+	var prune, index, wrap bool
 	cmd := &cobra.Command{
 		Use:   "import",
-		Short: "Store an OKF bundle directory, or a directory of skills, in the database",
+		Short: "Store an OKF bundle directory in the database",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if dir == "" || slug == "" {
 				return usagef("import needs --dir and --slug")
-			}
-			if skills && wrap {
-				return usagef("import takes --skills or --wrap, not both: a skills directory has no plain markdown to wrap")
 			}
 			svc, err := c.service()
 			if err != nil {
@@ -40,23 +36,6 @@ func newImportCmd(c *cli) *cobra.Command {
 			// An import is not atomic: a run that fails leaves what it wrote,
 			// and its stats come back with the error — printed here, with the
 			// error, as one document; the next run finishes the work.
-			if skills {
-				st, err := svc.ImportSkills(cmd.Context(), "cli", dir, slug, prune)
-				if err != nil {
-					if st != nil {
-						printJSON(skillsImportReport{SkillImportStats: *st, Error: err.Error()})
-					}
-					return fmt.Errorf("import: %w", err)
-				}
-				report := skillsImportReport{SkillImportStats: *st}
-				if index {
-					if report.IndexResult, report.Pending, err = embedAfterImport(cmd, svc, slug); err != nil {
-						return fmt.Errorf("import: %w", err)
-					}
-				}
-				printJSON(report)
-				return nil
-			}
 			st, err := svc.ImportBundle(cmd.Context(), "cli", dir, slug, prune, wrap)
 			if err != nil {
 				if st != nil {
@@ -74,12 +53,11 @@ func newImportCmd(c *cli) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&dir, "dir", "d", "", "bundle directory (OKF markdown tree), or a directory of skills with --skills")
+	cmd.Flags().StringVarP(&dir, "dir", "d", "", "bundle directory (OKF markdown tree)")
 	cmd.Flags().StringVarP(&slug, "slug", "s", "", "bundle slug")
-	cmd.Flags().BoolVarP(&prune, "prune", "p", false, "remove concepts of the bundle that the directory no longer holds; with --skills, the skills it no longer holds")
+	cmd.Flags().BoolVarP(&prune, "prune", "p", false, "remove concepts of the bundle that the directory no longer holds")
 	cmd.Flags().BoolVarP(&index, "index", "i", true, "embed the chunks left pending after the import")
 	cmd.Flags().BoolVarP(&wrap, "wrap", "w", false, "also import the plain markdown files (no OKF type) as concepts with synthesized frontmatter")
-	cmd.Flags().BoolVarP(&skills, "skills", "k", false, "the directory is one of Agent Skills: every subdirectory with a SKILL.md becomes a skill, stored with its files")
 	return cmd
 }
 
@@ -91,14 +69,6 @@ type importReport struct {
 	service.IndexResult
 	// Error is set when the run stopped: what was stored stands, and the
 	// stats say how far it came.
-	Error string `json:"error,omitempty"`
-}
-
-// skillsImportReport is importReport for `capsa import --skills`.
-type skillsImportReport struct {
-	service.SkillImportStats
-	service.IndexResult
-	// Error is set when the run stopped: what was stored stands.
 	Error string `json:"error,omitempty"`
 }
 
@@ -131,17 +101,16 @@ func noteRefused(w io.Writer, r service.IndexResult) {
 	}
 }
 
-// newExportCmd is `capsa export`: write a bundle back as an OKF directory,
-// or, with --skills, its skills as folders. With --since CURSOR — the
-// `cursor` of an earlier export — it writes only what the change feed
-// changed since, into the directory of that export, and prints the cursor to
-// continue from.
+// newExportCmd is `capsa export`: write a bundle back as an OKF directory.
+// With --since CURSOR — the `cursor` of an earlier export — it writes only
+// what the change feed changed since, into the directory of that export,
+// and prints the cursor to continue from.
 func newExportCmd(c *cli) *cobra.Command {
 	var dir, slug, since string
-	var skills, yes bool
+	var yes bool
 	cmd := &cobra.Command{
 		Use:   "export",
-		Short: "Write a bundle back as an OKF directory, or its skills as folders",
+		Short: "Write a bundle back as an OKF directory",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if dir == "" || slug == "" {
@@ -155,60 +124,45 @@ func newExportCmd(c *cli) *cobra.Command {
 				if err != nil || n < 0 {
 					return usagef("--since is a cursor: the non-negative integer an earlier export printed as \"cursor\"")
 				}
-				if skills {
-					return usagef("export takes --since or --skills, not both: the feed names concepts, and a skill is its files")
-				}
 				from = n
 			}
 			svc, err := c.service()
 			if err != nil {
 				return err
 			}
-			if !skills {
-				if since != "" {
-					d, err := svc.ExportBundleSince(cmd.Context(), slug, dir, from, yes)
-					if err != nil {
-						if errors.Is(err, service.ErrDirNotEmpty) {
-							return fmt.Errorf("export: %w; rerun with --yes to write into it", err)
-						}
-						return fmt.Errorf("export: %w", err)
-					}
-					printJSON(map[string]any{"slug": slug, "since": d.Since, "cursor": d.Cursor, "changed": d.Changed, "written": d.Written, "removed": d.Removed, "whole_bundle": d.Whole, "dir": dir})
-					return nil
-				}
-				// The head is read before the files: it is the cursor the
-				// next --since starts from, and nothing committed while the
-				// files are written is missed (service.FeedHead).
-				cursor, err := svc.FeedHead(cmd.Context())
-				if err != nil {
-					return fmt.Errorf("export: %w", err)
-				}
-				n, err := svc.ExportBundle(cmd.Context(), slug, dir, yes)
+			if since != "" {
+				d, err := svc.ExportBundleSince(cmd.Context(), slug, dir, from, yes)
 				if err != nil {
 					if errors.Is(err, service.ErrDirNotEmpty) {
 						return fmt.Errorf("export: %w; rerun with --yes to write into it", err)
 					}
 					return fmt.Errorf("export: %w", err)
 				}
-				printJSON(map[string]any{"slug": slug, "concepts": n, "cursor": cursor, "dir": dir})
+				printJSON(map[string]any{"slug": slug, "since": d.Since, "cursor": d.Cursor, "changed": d.Changed, "written": d.Written, "removed": d.Removed, "whole_bundle": d.Whole, "dir": dir})
 				return nil
 			}
-			n, files, err := svc.ExportSkills(cmd.Context(), slug, dir, yes)
+			// The head is read before the files: it is the cursor the
+			// next --since starts from, and nothing committed while the
+			// files are written is missed (service.FeedHead).
+			cursor, err := svc.FeedHead(cmd.Context())
+			if err != nil {
+				return fmt.Errorf("export: %w", err)
+			}
+			n, err := svc.ExportBundle(cmd.Context(), slug, dir, yes)
 			if err != nil {
 				if errors.Is(err, service.ErrDirNotEmpty) {
 					return fmt.Errorf("export: %w; rerun with --yes to write into it", err)
 				}
 				return fmt.Errorf("export: %w", err)
 			}
-			printJSON(map[string]any{"slug": slug, "skills": n, "files": files, "dir": dir})
+			printJSON(map[string]any{"slug": slug, "concepts": n, "cursor": cursor, "dir": dir})
 			return nil
 		},
 	}
 	cmd.Flags().StringVarP(&slug, "slug", "s", "", "bundle slug")
 	cmd.Flags().StringVarP(&dir, "dir", "d", "", "output directory (empty, or not yet there, unless --yes)")
-	cmd.Flags().BoolVarP(&skills, "skills", "k", false, "write the bundle's skills back as folders: <name>/SKILL.md and its files, byte for byte")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "write into a directory that is not empty, replacing the files of the same name")
-	cmd.Flags().StringVarP(&since, "since", "c", "", "cursor of an earlier export: write only what the change feed changed since, into that directory (not with --skills)")
+	cmd.Flags().StringVarP(&since, "since", "c", "", "cursor of an earlier export: write only what the change feed changed since, into that directory")
 	return cmd
 }
 
