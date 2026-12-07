@@ -93,6 +93,13 @@ func countOf(raw json.RawMessage) (int64, error) {
 	if err := dec.Decode(&v); err != nil {
 		return 0, fmt.Errorf("a count's answer: %w", err)
 	}
+	return countWithin(v)
+}
+
+// countWithin reads the one value a count's answer holds through what the
+// wire wrapped it in: the first of a list, the one value of an object. An
+// empty one is no count; a value of another type is an error.
+func countWithin(v any) (int64, error) {
 	for {
 		switch x := v.(type) {
 		case json.Number:
