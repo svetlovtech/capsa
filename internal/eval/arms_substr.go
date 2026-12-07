@@ -21,7 +21,7 @@ import (
 // answered as the word search answers it, in its own mode: the arm costs
 // such a question nothing by construction, and the measurement says whether
 // an ordinary question's tokens are taken for identifiers. Nothing here
-// changes a search, a default or a tool ([docs/eval/arms_substr.md]).
+// changes a search, a default or a tool.
 
 const (
 	// ArmSubstring is the name `--arm` takes.

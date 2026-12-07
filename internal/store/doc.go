@@ -24,7 +24,7 @@
 // # The twelve rules
 //
 // Every file of this package follows them. Each was measured on the engine
-// (docs/helixdb.md §3–6, journals 028 and 029).
+// (docs/helixdb.md §3–6).
 //
 //  1. A page is a native read: a label-scoped source with the range
 //     predicate on ONE sort property, then `order_by`, `limit`, `value_map`
@@ -102,7 +102,7 @@
 //     write sender (repo.go) resends on `transaction_conflict` — 409, a
 //     bounded number of times with backoff, thirty-two sends; a claim by
 //     time instead, while the context allows and 30 s has not run out
-//     (journal 037) — and answers `ErrConflict` when the server keeps
+//     — and answers `ErrConflict` when the server keeps
 //     saying it: nothing was written, and the same request can be sent
 //     again. Nothing else is sent again: a
 //     `unique_constraint_violation` is an unguarded create, a caller's bug
@@ -148,7 +148,7 @@
 // with any awaited write of any caller before it. What reads it is
 // statistics (`QueryStats`, the console's listings); no tool and no write
 // path does. A sequence's knowledge is durable before its caller is told
-// so, as before (journal 028).
+// so, as before.
 //
 // # The size of one request
 //
@@ -165,7 +165,7 @@
 // `lease_holder`, `lease_claimed_at`, `lease_until` — absent when nobody
 // holds it. Its predicates have one home, lease.go, in two pairs that must
 // not be confused: a claim's view (is the task free, is a lease live, is it
-// another token's) and journal 021's pair for the lane of a CHANGED write (a
+// another token's) and the lease rule's pair for the lane of a CHANGED write (a
 // token's write is refused by a lease of another token, ran out or not; a
 // writer with no token of its own is refused only by a live lease). An
 // unchanged write is never refused by a lease.
@@ -176,7 +176,6 @@
 // querylog, tokens, tasks, episodes) and the core they share:
 // repo.go (`Repo`, the errors, the senders, `mapErr`, `opErr`), write.go
 // (`writeBatch`, the lanes, `CounterIf`, `AuditIf`), page.go (`Page`), and
-// decode.go (`Row`, `Decode`). types.go is frozen for the port's parallel
-// round. A new write path records its audit row last, in its own request,
+// decode.go (`Row`, `Decode`). types.go is frozen. A new write path records its audit row last, in its own request,
 // under its own lane (AGENTS.md §4).
 package store

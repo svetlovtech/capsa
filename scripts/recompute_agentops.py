@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""docs/eval/recompute_agentops.py — the file-level metrics of docs/eval over
+"""scripts/recompute_agentops.py — the file-level metrics of `capsa eval` over
 hit lists an experiment left behind, so that every arm of one corpus can be
-put in one table with the same arithmetic.
+put in one table with the same arithmetic (the definitions, as a document
+gives them: docs/benchmark.md, "The method").
 
 A hit is a gold file among the first k distinct files, in answer order; MRR
 counts ranks 1 to 10; a question with no gold file (a negative) is left out
@@ -18,7 +19,7 @@ tree. Two shapes are read:
     {question id: {"paths": ["<path>", ...], "mode": "fts"}}} — a path
     without the bundle and without ".md", as the tool answers.
 
-usage: recompute_agentops.py QUESTIONS.json HITS.json [HITS.json ...]
+usage: python3 scripts/recompute_agentops.py QUESTIONS.json HITS.json [HITS.json ...]
 """
 
 import collections

@@ -13,12 +13,12 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// The board of a bundle's tasks (journal 027, 4): one read, every column.
-// A card is a task of the listing in the board's order (P3g: by rank, a tie
+// The board of a bundle's tasks: one read, every column.
+// A card is a task of the listing in the board's order (by rank, a tie
 // in path order); no move is made here — a move is the transition an agent
 // would make, through the service's own methods, under the same lease,
 // version and audit row. The task journal is a default taken, not a
-// decision: a note is a separate node behind the task (P3b).
+// decision: a note is a separate node behind the task.
 
 // boardStatuses are the columns, in the order the board shows them.
 var boardStatuses = []string{okf.TaskOpen, okf.TaskInProgress, okf.TaskDone, okf.TaskFailed, okf.TaskCancelled}
@@ -315,7 +315,7 @@ func (s *Service) TaskForm(ctx context.Context, tok *store.Token, slug, conceptP
 	return f, nil
 }
 
-// TaskEdit is the card's editor on the board (journal 027, 4): what a person
+// TaskEdit is the card's editor on the board: what a person
 // changes on a card. Each field given replaces the stored one and an absent
 // field stays as it is; the path is not among them — a task's path is its id,
 // and agents hold it by that.
@@ -339,7 +339,7 @@ type TaskEdit struct {
 // the type, the status, the rank and every other key stay as written, and the
 // write is the one every concept takes (PutConcept) — a new version, the
 // chunks and the edges made again, and one audit row, `concept.edit`, with
-// the names of the fields and never their text. Under journal 021's rule a
+// the names of the fields and never their text. Under the lease rule a
 // claimed task is its holder's to write: the write is refused under another
 // token's lease, and the answer names the holder. `concept.edit` is the kind
 // every person's edit of a concept has in the change feed: a kind of its own

@@ -28,7 +28,7 @@ and what was left out.
 - **No answer is larger than the page the service answers.** The document's `limit` is the
   page's size; `0` is the default page. Nothing here is the MCP byte budget's: a client of
   this door reads JSON, not a context.
-- **capsa stores plaintext** and no setting takes a key (journal 020): what a token may read
+- **capsa stores plaintext** and no setting takes a key: what a token may read
   through `/api/v1` it may read through `/mcp` with the same scopes. The door adds nothing to
   what a token's scopes already allow.
 

@@ -10,7 +10,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// A claim names who holds it (P3c): what the transport put in the context,
+// A claim names who holds it: what the transport put in the context,
 // sieved by the lease's grammar — a value outside it is unknown, never a
 // refused claim — on the claim, on the listing, on the audit row; a renewal
 // keeps the three, and a release clears them.

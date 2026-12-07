@@ -8,7 +8,7 @@ import "sync/atomic"
 // stats` run as a command reports that command's writes, and the admin API's
 // `stats` the server's. A resend is invisible in the graph — the request that
 // was sent again whole is the one that committed — so this is the only place
-// it is counted (step H1j).
+// it is counted.
 type ResendStats struct {
 	// Writes is the requests Repo.Send took: one per call, whatever became
 	// of it — committed at the first send or at the ninth, refused, or

@@ -1,7 +1,7 @@
 package store
 
 // Episodes: the consolidation queue and the provenance of a write
-// (journal 016). memory_remember appends an episode; from here an agent
+// memory_remember appends an episode; from here an agent
 // consolidates — the queue is listed with each episode's backlog vector, a
 // write cites the episodes it was written from (CITES, written by the
 // concept's own write: WriteOptions.DerivedFrom), and a mark takes the

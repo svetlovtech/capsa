@@ -12,7 +12,7 @@ import (
 )
 
 // The reorder is one guarded set: the rank moves, the version does not, and
-// the row of the feed names the task and the rank alone (P3g).
+// the row of the feed names the task and the rank alone.
 func TestSetTaskRank(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()

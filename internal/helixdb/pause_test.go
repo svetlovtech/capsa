@@ -9,8 +9,8 @@ import (
 
 // A pause is derived — from the policy, the seed and the attempt — never
 // drawn: the same three give the same wait, two seeds give two sequences,
-// and the wait is the doubling pause and at most its quarter more (journal
-// 037: a claim's jitter comes from the token's id, not from a generator).
+// and the wait is the doubling pause and at most its quarter more (a claim's
+// jitter comes from the token's id, not from a generator).
 func TestPauseIsDerivedFromTheSeedAndTheAttempt(t *testing.T) {
 	p := RetryPolicy{Base: time.Millisecond, Max: 10 * time.Millisecond}
 	for attempt := 1; attempt <= 6; attempt++ {

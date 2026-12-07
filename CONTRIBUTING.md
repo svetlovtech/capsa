@@ -1,6 +1,6 @@
 # Contributing to capsa
 
-Thanks for your interest. This guide gets you from a clone to a passing PR in under ten minutes. For how the pieces fit, read [docs/design.md](docs/design.md); for why they are that way, the [journal](docs/journal/); for the agent-facing rules of the repo, [AGENTS.md](AGENTS.md) says the same things for a coding agent.
+Thanks for your interest. This guide gets you from a clone to a passing PR in under ten minutes. For how the pieces fit and why they are that way, read [docs/design.md](docs/design.md); for the agent-facing rules of the repo, [AGENTS.md](AGENTS.md) says the same things for a coding agent.
 
 ## Prerequisites
 
@@ -70,15 +70,15 @@ git worktree add ../capsa-memory-edit -b feat/memory-edit main
 
 The rule that keeps parallel branches mergeable is ownership: the plan (or the brief, for an agent) names, for every branch, the files it owns and the files it must not touch. A file every branch needs — `CHANGELOG.md`, `cmd/capsa/root.go`, `internal/service/service.go`, `config.go` — gets one owner, or edits confined to the lines the others will not touch. Commit in small Conventional Commits: a merge can then drop the one commit that does not belong.
 
-Whoever merges does it with `git merge`, one branch at a time, resolves the conflicts in the shared files (the `[Unreleased]` list of the CHANGELOG first of all), and then — [journal 013](docs/journal/013-2026-12-03-what-five-clean-branches-did-to-each-other.md):
+Whoever merges does it with `git merge`, one branch at a time, resolves the conflicts in the shared files (the `[Unreleased]` list of the CHANGELOG first of all), and then:
 
 - **Builds and vets before anything else.** Git reports a conflict when two branches change the same lines; it reports nothing when two branches add a function of the same name to two files of one package, and that is a compile error.
 - **Runs every gate after each merge** — build, vet, fmt, lint, the suite with a server, smoke — and calls a merge done only when they are green on the merged tree, not when its last conflict is resolved.
 - **Removes a worktree only when its agent's run has ended**: its final report is in, or the session list says it is idle. A clean tree proves nothing about a running agent.
 
-## The journal
+## Why things are the way they are
 
-[docs/journal/](docs/journal/) is the record of the decisions behind capsa and the cases that taught something — what was done, how, and what was the case. Write an entry when a decision is worth re-reading later: a direction taken or rejected, a rule added after an incident, a bug whose root cause the fix does not show. A refactor that changes nothing observable is a commit, not an entry. The format, the numbering (next free number, never renumbered) and the index are in [docs/journal/README.md](docs/journal/README.md).
+A decision worth re-reading later — a direction taken or rejected, a rule added after an incident, a bug whose root cause the fix does not show — is said where it was made: the commit that took it names the why, [docs/design.md](docs/design.md) states the design and what was measured and rejected, and the test pins what a rule protects. A refactor that changes nothing observable is a commit, and its message says so.
 
 ## Conventions
 
@@ -98,7 +98,7 @@ These are the rules the tests enforce. Breaking one of them is a bug even when t
 2. **All content reads and writes go through `internal/store`.** It is the only package that reads or writes a node's content — a concept's body, a chunk's text, an episode; the service asks it and never speaks to the graph itself.
 3. **Every search mode applies the token's bundle restriction.** `store.Filter.BundleIDs` is the one filter both the vector and the full-text search share; `TestTokenBundleRestrictionHoldsInEverySearchMode` fails when a mode forgets it.
 4. **Destructive mass operations default to a dry run or require `--yes`.** `capsa lint --fix` is the model: without `--yes` nothing is written and a file that would change makes it exit 1; `capsa export` refuses a non-empty directory without `--yes`.
-5. **capsa stores plaintext, and no write seals anything.** A property that holds content is stored as it came; there is no key and no setting that takes one (journal 020). Say so wherever a text first mentions storage, and never log a body, a chunk text or a query.
+5. **capsa stores plaintext, and no write seals anything.** A property that holds content is stored as it came; there is no key and no setting that takes one. Say so wherever a text first mentions storage, and never log a body, a chunk text or a query.
 6. **A new dependency passes `scripts/thirdparty.sh`.** The script reads the licence at the module's root and fails on one it does not know or on a `NOTICE` file not carried under `docs/licenses/notices/`; a licence it has never seen gets a signature in the script, and the module's notice travels in the release's `THIRD-PARTY.md`.
 7. **The change feed is the audit log.** A write commits with its audit row or not at all: a write whose audit row is dropped is a change no agent can see, since the change feed (`memory_changes`) is built on that log.
 

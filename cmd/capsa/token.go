@@ -506,7 +506,7 @@ func httpURL(s string) bool {
 // starts the server from its own working directory. The settings travel by
 // reference so that no secret is printed into the client's file, and so
 // that the entry never lists "what a stdio server needs" — a list that
-// rots (journal 015).
+// rots.
 func stdioEnvFile() (string, error) {
 	path := strings.TrimSpace(os.Getenv("ENV_FILE"))
 	if path == "" {

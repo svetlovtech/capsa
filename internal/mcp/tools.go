@@ -324,7 +324,7 @@ type listOutput struct {
 // page whole and then narrowed. So the page keeps its 100 rows and, called
 // with neither limit nor fields, a page of more than slimAbove rows carries
 // slimKeys a row and says so: slim. A short page, and every page asked for
-// by limit or fields, is what it was (journal 034).
+// by limit or fields, is what it was.
 const slimAbove = 50
 
 // slimKeys are a slim row's keys.

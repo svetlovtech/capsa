@@ -11,9 +11,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The episodes' page after a model switch, at size (queue step H1k; the
-// numbers are the queue's report H1k.md). A benchmark is not a test: nothing
-// here asserts a time, and the suite runs none of it — only `-bench` does.
+// The episodes' page after a model switch, at size. A benchmark is not a test: nothing here asserts a time, and the suite runs none of it — only `-bench` does.
 // It is run alone: a server whose graph holds 20,000 episodes cannot be
 // emptied by one statement.
 //
