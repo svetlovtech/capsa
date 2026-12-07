@@ -1091,10 +1091,11 @@ failures; every check of the old page's drives has its home here.
 
 **The login and the shell.** Against a stub of the login's three routes: the
 form first, the focus and the keyboard order, a wrong password (one answer,
-the focus back on the password), the shell and its nine sections, the route
-is the URL, `aria-current`, the focus on the view's heading, one primary
-button, a reload keeps the route, an unknown route has a way home, no link to
-the old page (every section has its screen), the sign-out asks once in the
+the focus back on the password), the shell and its sections (nine on the day
+of these counts, seven since), the route is the URL, `aria-current`, the focus
+on the view's heading, one primary button, a reload keeps the route, an
+unknown route has a way home, no link to the old page (every section has its
+screen), the sign-out asks once in the
 dialog, a 401 on a route returns to the form; without JavaScript the page is
 one notice and 390 is not wider than the viewport. The same against a live
 instance, the browser sent to the binary itself, and three more: the cookie is
