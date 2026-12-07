@@ -476,7 +476,8 @@ func lastLine(out []byte) string {
 // spawn starts the server binary as a child process, in memory, on the two
 // ports given.
 func spawn(ctx context.Context, bin string, p ports, cfg settings) (*server, error) {
-	info, err := os.Stat(bin) //nolint:gosec // G703: the path is HELIX_BIN's or the cache's, the operator's own setting
+	// The path is HELIX_BIN's or the cache's — the operator's own setting.
+	info, err := os.Stat(bin)
 	if err != nil || info.IsDir() {
 		return nil, fmt.Errorf("%w (the server binary %s is not a file)", errNoServer, bin)
 	}
@@ -486,8 +487,10 @@ func spawn(ctx context.Context, bin string, p ports, cfg settings) (*server, err
 	}
 	t := newTail(40)
 	// The server lives as long as the test binary, never as a context: the
-	// context only names the moment of the start.
-	cmd := exec.CommandContext(context.WithoutCancel(ctx), bin) //nolint:gosec // G204, G702: the server binary HELIX_BIN names, or the one copied out of the image; no argument comes from outside
+	// context only names the moment of the start. The binary is HELIX_BIN's
+	// or one copied out of the pinned image — the operator's own setting; no
+	// argument comes from outside.
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), bin)
 	cmd.Env = cfg.environment(p)
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = t, t
