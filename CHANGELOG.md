@@ -37,6 +37,10 @@
 
 ### Fixed
 
+- **admin** — A token minted under a name another token has answers **409** with its reason — the name is taken — where the name's unique index
+  refused the write with 500 and the engine's message; the console's mint form says it beside the name field, and no second token is listed
+  ([#167](https://github.com/svetlovtech/capsa/issues/167)). Nothing else is taken for it: a hash that is taken, a conflict that outlived
+  its sends and a server that did not answer stay the errors they were.
 - **docs** — `scripts/readme_figures.py` reads `docs/eval/models.md` and journal 040 beside its seven reports and names the figures of
   «Quality and cost» that no page of the tree measured: it exits 0 again, where fifteen figures were carried by none of its reports since
   the default changed.
