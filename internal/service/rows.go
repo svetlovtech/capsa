@@ -48,7 +48,7 @@ func chunkInputs(body string) []store.ChunkInput {
 // empty set, never nil, when it cites none. A write replaces the CITES
 // edges with what the file says now — a put that drops the key empties
 // them, as ReplaceEpisodeSources once did. The service hands the set; the
-// store (concepts.go, the cites lane) drops the old edges under a non-empty
+// store (concepts_write.go, the cites lane) drops the old edges under a non-empty
 // one only today, so an empty one leaves them until that guard is widened.
 func citedEpisodes(c *okf.Concept) []int64 {
 	if ids := derivedFromOf(c.Frontmatter); ids != nil {
