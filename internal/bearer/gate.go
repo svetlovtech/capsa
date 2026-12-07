@@ -113,11 +113,15 @@ func Peer(r *http.Request) string {
 // LoopbackOnly answers 404 to a peer that is not loopback, before next runs:
 // the console, its files and the routes of the login are nobody's from
 // outside. capsa binds loopback by default; bound wider by mistake, these
-// are still not reached.
+// are still not reached. The answer is the mux's own not-found — the same
+// status, body and Content-Type an unknown path gets — so a peer from
+// outside cannot tell a hidden route from one that is not there. The route
+// is mounted with MountLoopbackOnly, whose twin puts the other methods
+// behind this gate too.
 func LoopbackOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !Loopback(r) {
-			http.Error(w, "not found", http.StatusNotFound)
+			http.NotFound(w, r)
 			return
 		}
 		next.ServeHTTP(w, r)
