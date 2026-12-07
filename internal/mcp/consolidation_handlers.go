@@ -190,41 +190,14 @@ func (s *Server) inbox(ctx context.Context, _ *gomcp.CallToolRequest, in inboxIn
 	if res != nil {
 		return res, out, nil
 	}
-	switch {
-	case in.Episode > 0 && in.Cursor != "":
-		return invalid("memory_inbox", "episode reads one episode and cursor continues a listing: one of the two"), out, nil
-	case in.Episode == 0 && (in.Offset > 0 || in.LimitBytes > 0):
-		return invalid("memory_inbox", "offset and limit_bytes go with episode (an id from a listing)"), out, nil
-	case in.Q != "" && (in.Cursor != "" || in.Episode > 0 || in.Offset > 0 || in.LimitBytes > 0):
-		return invalid("memory_inbox", "q finds one page by words and has no cursor; cursor, episode, offset and limit_bytes go with the listing: one form a call"), out, nil
+	if res := inboxForm(&in); res != nil {
+		return res, out, nil
 	}
 	if in.Episode > 0 {
-		e, err := s.svc.InboxEpisode(ctx, tok, in.Bundle, in.Episode, in.Offset, in.LimitBytes)
-		if err != nil {
-			return fail("memory_inbox", err), out, nil
-		}
-		// The banner is on this answer too (inboxBanner): the one episode is
-		// the form a long note takes, and fitEpisode measures the window
-		// with the line in it.
-		out.Banner = inboxBanner
-		out.Episode = s.fitEpisode(e, &in)
-		return nil, out, nil
+		return s.inboxEpisode(ctx, tok, &in)
 	}
 	if in.Q != "" {
-		// The words' page is one page of the best hits, best first, and has
-		// no cursor: its order moves with every write. The budget cuts it
-		// from its worst hit; truncated says so. It is a page as the listing
-		// is: it opens with the banner, and equal episodes fold into one
-		// row — the fold's key is the text whole and its length, so it needs
-		// no vector, and the best hit (the first by score) is the row.
-		page, err := s.svc.InboxWords(ctx, tok, in.Bundle, in.Q, in.Limit)
-		if err != nil {
-			return fail("memory_inbox", err), out, nil
-		}
-		out = inboxOutput{Banner: inboxBanner, inboxPage: ownPage(page)}
-		s.fitInbox(&out, in.Bundle)
-		out.NextCursor = "" // the fit names a cursor for a cut page; the words' page has none
-		return nil, out, nil
+		return s.inboxWords(ctx, tok, &in)
 	}
 	after := int64(0)
 	if in.Cursor != "" {
@@ -238,6 +211,59 @@ func (s *Server) inbox(ctx context.Context, _ *gomcp.CallToolRequest, in inboxIn
 	}
 	out = inboxOutput{Banner: inboxBanner, inboxPage: ownPage(page)}
 	s.fitInbox(&out, in.Bundle)
+	return nil, out, nil
+}
+
+// inboxForm refuses a call that mixes the tool's forms: episode reads one
+// episode and cursor continues a listing, and offset and limit_bytes go with
+// episode alone. A call by words is asked about too; nil when it is one form.
+func inboxForm(in *inboxInput) *gomcp.CallToolResult {
+	switch {
+	case in.Episode > 0 && in.Cursor != "":
+		return invalid("memory_inbox", "episode reads one episode and cursor continues a listing: one of the two")
+	case in.Episode == 0 && (in.Offset > 0 || in.LimitBytes > 0):
+		return invalid("memory_inbox", "offset and limit_bytes go with episode (an id from a listing)")
+	case in.Q != "" && inboxNamesListing(in):
+		return invalid("memory_inbox", "q finds one page by words and has no cursor; cursor, episode, offset and limit_bytes go with the listing: one form a call")
+	}
+	return nil
+}
+
+// inboxNamesListing says whether a call names an argument of the listing or of
+// one episode: a cursor, an episode, an offset, a window's size.
+func inboxNamesListing(in *inboxInput) bool {
+	return in.Cursor != "" || in.Episode > 0 || in.Offset > 0 || in.LimitBytes > 0
+}
+
+// inboxEpisode answers with one episode's text in a window. The banner is on
+// this answer too: the one episode is the form a long note takes, and
+// fitEpisode measures the window with the line in it.
+func (s *Server) inboxEpisode(ctx context.Context, tok *store.Token, in *inboxInput) (*gomcp.CallToolResult, inboxOutput, error) {
+	var out inboxOutput
+	e, err := s.svc.InboxEpisode(ctx, tok, in.Bundle, in.Episode, in.Offset, in.LimitBytes)
+	if err != nil {
+		return fail("memory_inbox", err), out, nil
+	}
+	out.Banner = inboxBanner
+	out.Episode = s.fitEpisode(e, in)
+	return nil, out, nil
+}
+
+// inboxWords answers with the page of the best hits by words, best first, and
+// without a cursor: its order moves with every write. The budget cuts it from
+// its worst hit; truncated says so. It is a page as the listing is: it opens
+// with the banner, and equal episodes fold into one row — the fold's key is
+// the text whole and its length, so it needs no vector, and the best hit (the
+// first by score) is the row.
+func (s *Server) inboxWords(ctx context.Context, tok *store.Token, in *inboxInput) (*gomcp.CallToolResult, inboxOutput, error) {
+	var out inboxOutput
+	page, err := s.svc.InboxWords(ctx, tok, in.Bundle, in.Q, in.Limit)
+	if err != nil {
+		return fail("memory_inbox", err), out, nil
+	}
+	out = inboxOutput{Banner: inboxBanner, inboxPage: ownPage(page)}
+	s.fitInbox(&out, in.Bundle)
+	out.NextCursor = "" // the fit names a cursor for a cut page; the words' page has none
 	return nil, out, nil
 }
 
@@ -268,12 +294,6 @@ func (s *Server) fitEpisode(e *service.InboxEpisode, in *inboxInput) *service.In
 // rest through the episode form.
 func (s *Server) fitInbox(out *inboxOutput, bundle string) {
 	page := out.inboxPage
-	cursorOf := func(k int) string {
-		if k == 0 || k > len(page.Episodes) {
-			return ""
-		}
-		return encodeCursor(&cursor{Bundle: bundle, After: strconv.FormatInt(page.Episodes[k-1].ID, 10), Listing: listingEpisodes})
-	}
 	if s.fits(out) {
 		// Whole. When the service cut the page itself, the next page starts
 		// after the last episode it kept.
@@ -281,65 +301,51 @@ func (s *Server) fitInbox(out *inboxOutput, bundle string) {
 		// the service kept, and a folded row stands for more than one.
 		next := ""
 		if page.Truncated {
-			next = cursorOf(len(page.Episodes))
+			next = inboxCursor(bundle, page, len(page.Episodes))
 		}
 		foldRows(out.inboxPage, len(page.Episodes))
 		out.NextCursor = next
 		return
 	}
-	prefix := func(k int) *inboxPage {
-		p := *page // a shallow copy: the service's slices are read, never written
-		p.Episodes, p.Truncated = page.Episodes[:k:k], true
-		inPage := make(map[int64]bool, k)
-		for i := range p.Episodes {
-			inPage[p.Episodes[i].ID] = true
-		}
-		named := map[string]bool{}
-		clusters := make([]service.EpisodeCluster, 0, len(page.Clusters))
-		for _, c := range page.Clusters {
-			ids := make([]int64, 0, len(c.Episodes))
-			for _, id := range c.Episodes {
-				if inPage[id] {
-					ids = append(ids, id)
-				}
-			}
-			if len(ids) == 0 {
-				continue
-			}
-			for _, path := range c.Candidates {
-				named[path] = true
-			}
-			c.Episodes = ids // c is a copy of the cluster
-			clusters = append(clusters, c)
-		}
-		p.Clusters = clusters
-		candidates := make([]service.InboxCandidate, 0, len(page.Candidates))
-		for i := range page.Candidates {
-			if named[page.Candidates[i].Path] {
-				candidates = append(candidates, page.Candidates[i])
-			}
-		}
-		p.Candidates = candidates
-		foldRows(&p, k)
-		return &p
+	if k := s.inboxFittingPrefix(page, bundle); k > 0 {
+		out.inboxPage, out.NextCursor = inboxPrefix(page, k), inboxCursor(bundle, page, k)
+		return
 	}
-	// The longest prefix that fits: the answer only grows with the episode count.
+	// Not one episode whole: the first stays, its text cut to what the
+	// budget leaves, with no candidates; the cursor follows it.
+	out.inboxPage, out.NextCursor = s.inboxFirstCut(page, bundle), inboxCursor(bundle, page, 1)
+}
+
+// inboxCursor is the cursor after the page's k-th episode: empty before the
+// first and after the last.
+func inboxCursor(bundle string, page *inboxPage, k int) string {
+	if k == 0 || k > len(page.Episodes) {
+		return ""
+	}
+	return encodeCursor(&cursor{Bundle: bundle, After: strconv.FormatInt(page.Episodes[k-1].ID, 10), Listing: listingEpisodes})
+}
+
+// inboxFittingPrefix is how many of the page's episodes, in id order, fit the
+// byte budget: the longest prefix whose answer fits, 0 when not one does. The
+// range is halved: the answer only grows with the episode count.
+func (s *Server) inboxFittingPrefix(page *inboxPage, bundle string) int {
 	lo, hi := 0, len(page.Episodes)
 	for lo < hi {
 		mid := (lo + hi + 1) / 2
-		if s.fits(&inboxOutput{Banner: inboxBanner, inboxPage: prefix(mid), NextCursor: cursorOf(mid)}) {
+		if s.fits(&inboxOutput{Banner: inboxBanner, inboxPage: inboxPrefix(page, mid), NextCursor: inboxCursor(bundle, page, mid)}) {
 			lo = mid
 		} else {
 			hi = mid - 1
 		}
 	}
-	if lo > 0 {
-		out.inboxPage, out.NextCursor = prefix(lo), cursorOf(lo)
-		return
-	}
-	// Not one episode whole: the first stays, its text cut to what the
-	// budget leaves, with no candidates; the cursor follows it.
-	p := prefix(1)
+	return lo
+}
+
+// inboxFirstCut is the page of not one whole episode: the first stays, its
+// text cut to what the budget leaves, with no candidates; the rest through
+// the episode form.
+func (s *Server) inboxFirstCut(page *inboxPage, bundle string) *inboxPage {
+	p := inboxPrefix(page, 1)
 	for i := range p.Clusters {
 		p.Clusters[i].Candidates = nil
 	}
@@ -347,10 +353,50 @@ func (s *Server) fitInbox(out *inboxOutput, bundle string) {
 	first := p.Episodes[0] // a copy of the row
 	first.Text, first.Truncated, first.NextOffset = "", true, 1<<30
 	p.Episodes = []inboxRow{first}
-	w := s.cut(page.Episodes[0].Text, 0, 0, s.opts.MaxResultBytes-jsonBytes(&inboxOutput{Banner: inboxBanner, inboxPage: p, NextCursor: cursorOf(1)}))
+	w := s.cut(page.Episodes[0].Text, 0, 0, s.opts.MaxResultBytes-jsonBytes(&inboxOutput{Banner: inboxBanner, inboxPage: p, NextCursor: inboxCursor(bundle, page, 1)}))
 	first.Text, first.NextOffset = w.part, w.next
 	p.Episodes[0] = first
-	out.inboxPage, out.NextCursor = p, cursorOf(1)
+	return p
+}
+
+// inboxPrefix is the page of the first k episodes, cut — truncated says so: a
+// cluster keeps the episodes of that prefix and goes when it has none, and
+// the candidates are those a kept cluster names.
+func inboxPrefix(page *inboxPage, k int) *inboxPage {
+	p := *page // a shallow copy: the service's slices are read, never written
+	p.Episodes, p.Truncated = page.Episodes[:k:k], true
+	inPage := make(map[int64]bool, k)
+	for i := range p.Episodes {
+		inPage[p.Episodes[i].ID] = true
+	}
+	named := map[string]bool{}
+	clusters := make([]service.EpisodeCluster, 0, len(page.Clusters))
+	for _, c := range page.Clusters {
+		ids := make([]int64, 0, len(c.Episodes))
+		for _, id := range c.Episodes {
+			if inPage[id] {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		for _, path := range c.Candidates {
+			named[path] = true
+		}
+		c.Episodes = ids // c is a copy of the cluster
+		clusters = append(clusters, c)
+	}
+	p.Clusters = clusters
+	candidates := make([]service.InboxCandidate, 0, len(page.Candidates))
+	for i := range page.Candidates {
+		if named[page.Candidates[i].Path] {
+			candidates = append(candidates, page.Candidates[i])
+		}
+	}
+	p.Candidates = candidates
+	foldRows(&p, k)
+	return &p
 }
 
 // consolidate marks episodes consolidated. The cross-field rules the schema
