@@ -542,7 +542,7 @@ or in `dependabot.yml` passes the `Workflows` workflow too (actionlint, zizmor).
 Details and measurements behind each item: `docs/design.md` ("Phases", "Decisions").
 
 **Done** means on `main`; a reader of the README and design.md is right about it.
-Nothing is in flight on 2026-12-03 at the end of the documentation pass for 0.2.0 —
+Nothing is in flight on 2026-12-07, at the release of 0.3.0 —
 what follows the release is listed as *next*.
 
 1. **The reranker's candidates** — done: the cross-encoder judges the best chunk of
@@ -601,10 +601,10 @@ what follows the release is listed as *next*.
 10. **Consolidation** — done, the first slice: the agent decides and capsa proposes
     (`memory_remember` → `memory_inbox` → a write with `derived_from` →
     `memory_consolidate`; `internal/service/consolidate.go`,
-    journal 016); capsa calls no model. v0.3 holds the second slice: the restore
-    route and reopening an episode (`memory_restore` — no tool restores a version
-    today), and the built-in worker behind an opt-in `CAPSA_LLM_BASE_URL` — a
-    second caller of the same service methods, and a write path that puts a generative
+    journal 016); capsa calls no model. The second slice is not in 0.3.0 and has no
+    version of its own yet: the restore route and reopening an episode
+    (`memory_restore` — no tool restores a version today), and the built-in worker
+    behind an opt-in `CAPSA_LLM_BASE_URL` — a second caller of the same service methods, and a write path that puts a generative
     model on the plaintext boundary: its paragraph goes into design.md §5,
     SECURITY.md and §0 **before any of its code**.
 11. **No encryption** (journal 020).
@@ -615,7 +615,7 @@ what follows the release is listed as *next*.
     [journal 018](docs/journal/018-2026-12-03-the-plaintext-mode-is-the-main-path.md),
     and a return of the requirement for text closed to a DBA is a design with
     its own journal.
-12. **v0.3, native loading**: Skills over MCP (`io.modelcontextprotocol/skills`) —
+12. **Native loading, after 0.3.0**: Skills over MCP (`io.modelcontextprotocol/skills`) —
     if anyone asks for them ([journal 042](docs/journal/042-2026-12-07-skills-leave-capsa.md)) — with
     the thin resource layer it needs, and `capsa skill install` into `.agents/skills/`.
     design.md §7's rejection of MCP resources is reversed *for the Skills extension

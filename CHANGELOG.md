@@ -1,5 +1,29 @@
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
+The console rebuilt around the user's tasks, an HTTP API for automations, and Skills gone. **In short, by lane** — what
+a reader of the release looks for; the record of every line, written as it landed, follows below under Added, Changed,
+Fixed and Removed.
+
+- **adminui** — The console by the user's tasks: **Today** comes first (whether capsa is answering, and how the search
+  stands), **Notes** is the episode log's own screen with the mark on the row, **State** names one cause and one remedy —
+  an Issue line says why the embeddings provider did not embed, by class and never by a message — **Tokens** has a preset
+  above the scopes, `When` tells time one way on every screen, and a dotted route opens the concept: no dead end without a
+  way home (`internal/adminui/DESIGN.md`).
+- **api** — An HTTP API for automations under `/api/v1`: the admin API's handlers mounted a second time, each behind the
+  least scope that fits it, with the token's bundle restriction on every route, an index of the routes the calling token may
+  call, and one contract generated from the handlers' own types ([`docs/api.md`](docs/api.md)). `/status` carries the
+  provider's failure as a class, and the episode log takes its four filters on both doors.
+- **skills** — Skills leave capsa whole: the tools, the scope, the type, the files, the routes and the flags. A skill 0.2.0
+  stored stays in the graph as an ordinary concept; to keep its files, run 0.2.0's `capsa export --skills` before the
+  upgrade ([journal 042](docs/journal/042-2026-12-07-skills-leave-capsa.md)).
+- **fixes** — A token minted under a taken name is a 409 with its reason; `ErrExists` says what is taken; the OpenAPI
+  document keeps every method of a path; the README's figures are read from their reports; the registry entry's package
+  carries its version where the registry takes it.
+- **docs** — The present tense where the history of 0.1.0 had stood, one configuration offered — the shipped values — and
+  the fusion arms measured on the default model.
+
 ### Added
 
 - **adminui** — **State** (`/admin/state`): a provider that is set and still makes no vector gets its Issue under «Search» — a class a line, from `/status`'s `provider_error`: the key refused, nothing answering at the address, a request out of time, a request the endpoint will not take, the rest — each with its remedy, a setting named only where it can do it, and never a message. While a pass fails «Chunks with a vector» says «the same cause as Search» instead of «the worker makes them», and its own two issues wait (`internal/adminui/DESIGN.md`, "System — the state").
@@ -612,5 +636,6 @@ First public preview.
 The release `v0.1.0` was removed on 2026-12-05 with its tag — it ran on a store that is gone, and `go.mod` retracts
 it; the section above is kept as the record.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.0
 [0.2.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.2.0
