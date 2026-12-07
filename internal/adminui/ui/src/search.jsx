@@ -2,15 +2,18 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { BASE, Link } from './router.jsx'
-import { Failure, Loading, View, When } from './ui.jsx'
+import { Failure, Loading, View } from './ui.jsx'
 import { browseTo } from './reader.jsx'
 
 // The search playground: the query an agent sent, run leg by leg — the
 // vectors and the words — with every hit's score, its source and the search's
 // latency. The tables are never merged and never sorted across: the scores of
 // the legs are not comparable, and a hit in two legs keeps its place in each.
-// The query is content: it lives in this component's memory alone — never in
-// the URL, never in a storage.
+// The reranker is a control only while /status names one: an installation
+// without one shows nothing of it — no disabled select, no «On». The query
+// log lives in Activity alone; its «Run again» opens /search#again-<id>. The
+// query is content: it lives in this component's memory alone — never in the
+// URL, never in a storage.
 
 const LEGS = [
   { id: 'vector', label: 'Vector' },
@@ -115,107 +118,6 @@ function Leg({ leg, state, onMore }) {
   )
 }
 
-function History({ onRerun }) {
-  const [rows, setRows] = useState(null)
-  const [error, setError] = useState(null)
-  const [tool, setTool] = useState('')
-  const [mode, setMode] = useState('')
-  // The log is read once; the row's action is whatever the screen answers
-  // today, read through a ref so a typed query does not fetch the log again.
-  const latest = useRef(onRerun)
-  latest.current = onRerun
-
-  useEffect(() => {
-    let live = true
-    api
-      .get('/api/admin/queries?limit=100')
-      .then((data) => live && setRows(data.queries || []))
-      .catch((err) => live && setError(err))
-    return () => {
-      live = false
-    }
-  }, [])
-
-  if (error) return <Failure error={error} />
-  if (!rows) return <Loading what="the query log" />
-  const tools = [...new Set(rows.map((r) => r.tool))].sort()
-  const modes = [...new Set(rows.map((r) => r.mode))].sort()
-  const shown = rows.filter((r) => (!tool || r.tool === tool) && (!mode || r.mode === mode))
-  return (
-    <>
-      <div className="filters">
-        <label>
-          Tool
-          <select value={tool} onChange={(e) => setTool(e.target.value)}>
-            <option value="">Every tool</option>
-            {tools.map((t) => (
-              <option key={t}>{t}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Mode
-          <select value={mode} onChange={(e) => setMode(e.target.value)}>
-            <option value="">Every mode</option>
-            {modes.map((m) => (
-              <option key={m}>{m}</option>
-            ))}
-          </select>
-        </label>
-        <span className="help">
-          The newest {rows.length} searches. The log keeps no bundle.
-        </span>
-      </div>
-      {shown.length === 0 ? (
-        <p className="state">No search in the log matches.</p>
-      ) : (
-        <div className="table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th scope="col">When</th>
-                <th scope="col">Tool</th>
-                <th scope="col">Mode</th>
-                <th scope="col" className="num">
-                  ms
-                </th>
-                <th scope="col" className="num">
-                  hits
-                </th>
-                <th scope="col" className="num">
-                  top
-                </th>
-                <th scope="col">Query</th>
-                <th scope="col">Again</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((row) => (
-                <tr key={row.id}>
-                  <td className="nowrap">
-                    <When at={row.created_at} />
-                  </td>
-                  <td className="mono">{row.tool}</td>
-                  <td className="mono">{row.mode}</td>
-                  <td className="num">{row.latency_ms}</td>
-                  <td className="num">{row.results}</td>
-                  <td className="num">{number(row.top_score)}</td>
-                  <td className="query-cell">{row.query}</td>
-                  <td>
-                    <button type="button" className="btn btn-quiet btn-sm" onClick={() => latest.current(row.query)} aria-label="Run this query again">
-                      {icon('refresh')}Run again
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </>
-  )
-}
-
 export default function SearchScreen() {
   const [text, setText] = useState('')
   const [legs, setLegs] = useState(['vector'])
@@ -278,13 +180,14 @@ export default function SearchScreen() {
     if (query.trim()) run(query.trim(), chosen, withRerank)
   }
 
-  // A row of the log re-runs by its number: /search#again-<id>. The row is
-  // read by its id — the text travels in no URL — and runs in the leg and
-  // with the reranker it was logged with, that leg alone shown: the log
-  // names the word search `fts`. The fragment leaves the address. A search
-  // of the user's own while the row is read ends the replay, and so does an
-  // unmount; the read's failure is the screen's to show, beside a way
-  // forward — never an answer of a leg the screen may not show.
+  // A row of Activity's «What was asked» re-runs by its number:
+  // /search#again-<id>. The row is read by its id — the text travels in no
+  // URL — and runs in the leg and with the reranker it was logged with, that
+  // leg alone shown: the log names the word search `fts`. The fragment
+  // leaves the address. A search of the user's own while the row is read
+  // ends the replay, and so does an unmount; the read's failure is the
+  // screen's to show, beside a way forward — never an answer of a leg the
+  // screen may not show.
   async function lookup(id) {
     const mine = ++replay.current
     setReplayError(null)
@@ -347,13 +250,15 @@ export default function SearchScreen() {
           ))}
         </fieldset>
         <div className="fields-row">
-          <label>
-            Rerank
-            <select value={rerank} onChange={(e) => setRerank(e.target.value)} disabled={!server || !server.reranker}>
-              <option value="on">{server && server.reranker ? `On — ${server.reranker}` : 'On'}</option>
-              <option value="off">Off</option>
-            </select>
-          </label>
+          {server && server.reranker && (
+            <label>
+              Rerank
+              <select value={rerank} onChange={(e) => setRerank(e.target.value)}>
+                <option value="on">On — {server.reranker}</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
+          )}
           <label>
             Limit
             <select value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
@@ -376,10 +281,6 @@ export default function SearchScreen() {
           <Leg key={leg.id} leg={leg} state={answers[leg.id] || {}} onMore={again} />
         ))}
       </div>
-      <section className="history" aria-labelledby="history-title">
-        <h2 id="history-title">What was asked</h2>
-        <History onRerun={again} />
-      </section>
     </View>
   )
 }

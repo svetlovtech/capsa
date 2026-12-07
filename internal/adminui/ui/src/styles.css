@@ -822,15 +822,6 @@ code {
   font-size: var(--text-xs);
 }
 
-.history {
-  margin-top: var(--space-6);
-}
-
-.history h2 {
-  margin: 0 0 var(--space-3);
-  font-size: var(--text-lg);
-}
-
 .filters {
   display: flex;
   flex-wrap: wrap;
@@ -931,6 +922,17 @@ code {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--color-muted);
+}
+
+/* Each figure carries its own age beside its term — the time of the route it
+   was read from. The term is in capitals and the age is not: a time reads as
+   words. */
+.figure-age {
+  margin-left: var(--space-2);
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  font-variant-numeric: tabular-nums;
 }
 
 .figure dd {
