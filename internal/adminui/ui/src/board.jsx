@@ -20,7 +20,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { Link } from './router.jsx'
 import { browseTo } from './reader.jsx'
-import { Alert, Dialog, Failure, Loading, View } from './ui.jsx'
+import { Alert, Dialog, Failure, Loading, View, When } from './ui.jsx'
 import './board.css'
 
 const enc = (s) => encodeURIComponent(s)
@@ -61,12 +61,6 @@ function since(ms) {
   if (s < 45) return `${s} s ago`
   if (s < 3600) return `${Math.round(s / 60)} min ago`
   return `${Math.round(s / 3600)} h ago`
-}
-
-// when is a time of the API as a line: ISO, UTC, to the minute.
-function when(t) {
-  const d = new Date(t)
-  return Number.isNaN(d.getTime()) ? String(t ?? '—') : d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
 }
 
 // placeOf is where a task is on a board: its column's index, its place
@@ -483,7 +477,7 @@ function BundleBoard({ slug }) {
             <p>
               Held by {notice.card.lease.holder}
               {notice.card.lease.harness !== 'unknown' && `, ${notice.card.lease.harness}`}
-              {notice.card.lease.machine !== 'unknown' && `, ${notice.card.lease.machine}`} until {when(notice.card.lease.expires_at)}. It is the holder&apos;s until the lease runs out; the task is free to claim then.
+              {notice.card.lease.machine !== 'unknown' && `, ${notice.card.lease.machine}`} — the lease runs out <When at={notice.card.lease.expires_at} />. It is the holder&apos;s until the lease runs out; the task is free to claim then.
             </p>
           )}
         </Alert>
@@ -629,13 +623,18 @@ function Card({ card, col, ci, place, slug, isNext, moving, over, drag, onKey, o
           Held by {held.holder}
           {held.harness !== 'unknown' && `, ${held.harness}`}
           {held.machine !== 'unknown' && `, ${held.machine}`}
-          {held.session !== 'unknown' && `, session ${held.session}`} · since {when(held.claimed_at)} · until {when(held.expires_at)}
+          {held.session !== 'unknown' && `, session ${held.session}`} · since <When at={held.claimed_at} /> · free <When at={held.expires_at} />
         </span>
       )}
       {card.notes > 0 && (
         <span className="card-line">
           {count(card.notes)} note{card.notes === 1 ? '' : 's'}
-          {card.last_note && ` · newest ${when(card.last_note.at)}`}
+          {card.last_note && (
+            <>
+              {' · newest '}
+              <When at={card.last_note.at} />
+            </>
+          )}
         </span>
       )}
       {card.last_note && <span className="card-note">{card.last_note.text}</span>}

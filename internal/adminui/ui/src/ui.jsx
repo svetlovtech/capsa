@@ -98,17 +98,19 @@ const AGE_UNITS = [
 ]
 
 // ago is an age in words: «just now» under a minute, then the larger unit
-// rounded («2 min ago», «3 weeks ago»). A time ahead of the clock — a skew —
-// is «just now» too; an absent or an unparsable one is null, and When says the
+// rounded («2 min ago», «3 weeks ago»). A time ahead of the clock is «in N
+// min» — a lease's end — and under a minute ahead, a clock's skew, is «just
+// now» too; an absent or an unparsable time is null, and When says the
 // screen's own word.
 export function ago(at, now = Date.now()) {
   const t = at == null || at === '' ? NaN : new Date(at).getTime()
-  const ms = now - t
-  if (!Number.isFinite(ms)) return null
-  if (ms < 60000) return 'just now'
+  const span = Math.abs(now - t)
+  if (!Number.isFinite(span)) return null
+  if (span < 60000) return 'just now'
   for (const [size, one, many] of AGE_UNITS) {
-    if (ms >= size) {
-      const n = Math.round(ms / size)
+    if (span >= size) {
+      const n = Math.round(span / size)
+      if (now - t < 0) return `in ${n} ${n === 1 ? one : many}`
       return `${n} ${n === 1 ? one : many} ago`
     }
   }
