@@ -33,6 +33,22 @@ const PRESETS = [
   { name: 'custom', scopes: null },
 ]
 
+// The tool groups a token may hold as its own — the service's TokenGroups,
+// the screen's constant: no route lists the installation's groups. The API
+// answers them at the minting as `tools` and in the listing as `tool_groups`;
+// absent, the token has the server's own.
+const TOOL_GROUPS = ['memory', 'consolidate', 'tasks', 'lint', 'core', 'literal']
+
+// split reads a comma-separated field: trimmed, the empty names dropped.
+const split = (text) =>
+  text
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+// ownOrServer names a token's tool groups, or the server's when it has none.
+const ownOrServer = (groups) => (groups ?? []).join(', ') || 'the server’s own'
+
 const enc = encodeURIComponent
 
 const count = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : '—')
@@ -108,7 +124,8 @@ function Minted({ minted, slugs, onClose }) {
         </p>
       </div>
       <p className="help">
-        Scopes: {ordered(minted.scopes).join(', ') || 'read'}. Bundles: {bundles.length ? bundles.map((id) => slugs[id] ?? id).join(', ') : 'all'}.
+        Scopes: {ordered(minted.scopes).join(', ') || 'read'}. Bundles: {bundles.length ? bundles.map((id) => slugs[id] ?? id).join(', ') : 'all'}. Tool
+        groups: {ownOrServer(minted.tools)}.
       </p>
     </Dialog>
   )
@@ -120,40 +137,52 @@ function sameSet(a, b) {
 }
 
 // MintForm is the old page's form as it was — a name, the three scopes, and
-// the bundles the token may touch — with the presets above the scopes. None
-// checked means read. A name another token has is said beside the field —
-// from this route a 409 is that and nothing else — and the form keeps what
-// was typed: another name is one edit away, and no retry would help. The
-// alert is the Name field's own: described by it, the field invalid for as
-// long as it holds the rejected name, both gone when it is corrected.
+// the bundles the token may touch — with the presets above the scopes and
+// the tool groups of the token's own. None checked means read; an empty
+// groups field means the server's own, and the POST carries `tools` only
+// when the field names any. A name another token has is said beside the
+// field — from this route a 409 is that and nothing else — and so is a
+// name that is no group's, from the 400; the form keeps what was typed:
+// another name is one edit away, and no retry would help. Each alert is its
+// field's own: described by it, the field invalid for as long as it holds
+// the rejected name, both gone when it is corrected.
 function MintForm({ slugs, onMinted, onError }) {
   const [name, setName] = useState('')
   const [checked, setChecked] = useState(['read'])
   const [bundles, setBundles] = useState('')
+  const [tools, setTools] = useState('')
   const [busy, setBusy] = useState(false)
   const [taken, setTaken] = useState(null)
+  const [rejected, setRejected] = useState(null)
   const preset = PRESETS.find((p) => p.scopes && sameSet(checked, p.scopes))?.name ?? 'custom'
   const nameTaken = taken !== null && name.trim() === taken
+  const badGroup = rejected !== null && split(tools).includes(rejected) ? rejected : null
 
   async function submit(event) {
     event.preventDefault()
     setBusy(true)
     onError(null)
     setTaken(null)
+    setRejected(null)
+    const groups = split(tools)
     try {
       const out = await api.post('/api/admin/tokens', {
         name: name.trim(),
         scopes: SCOPES.filter((s) => checked.includes(s.name)).map((s) => s.name),
-        bundles: bundles
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean),
+        bundles: split(bundles),
+        ...(groups.length ? { tools: groups } : {}),
       })
       setName('')
       setBundles('')
+      setTools('')
       onMinted(out)
     } catch (err) {
+      // The 400 of a group that is no group's names the groups known; a 400
+      // of anything else, or a name this screen does not know as wrong, is
+      // the screen's error — in the server's words.
+      const unknown = groups.find((g) => !TOOL_GROUPS.includes(g))
       if (err.status === 409) setTaken(name.trim())
+      else if (err.status === 400 && unknown !== undefined && /invalid tool group/.test(err.detail ?? '')) setRejected(unknown)
       else onError(err, 'The token was not minted.')
     }
     setBusy(false)
@@ -234,6 +263,41 @@ function MintForm({ slugs, onMinted, onError }) {
           Comma-separated slugs the token may touch; empty means all of them.
         </p>
       </div>
+      <div className="field">
+        <label htmlFor="tokens-tools">Tool groups</label>
+        <input
+          id="tokens-tools"
+          type="text"
+          className="mono"
+          autoComplete="off"
+          spellCheck={false}
+          list="tokens-known-groups"
+          placeholder="core"
+          aria-invalid={badGroup || undefined}
+          aria-describedby={badGroup ? 'tokens-tools-help tokens-tools-bad' : 'tokens-tools-help'}
+          value={tools}
+          onChange={(e) => setTools(e.target.value)}
+        />
+        <datalist id="tokens-known-groups">
+          {TOOL_GROUPS.map((g) => (
+            <option key={g} value={g} />
+          ))}
+        </datalist>
+        <p className="help" id="tokens-tools-help">
+          Comma-separated tool groups of the token’s own: {TOOL_GROUPS.join(', ')}. The agent sees the server’s groups that are also
+          here; empty means the server’s own.
+        </p>
+      </div>
+      {badGroup && (
+        <div id="tokens-tools-bad">
+          <Alert tone="warn">
+            <p>
+              <strong>“{badGroup}” is no tool group.</strong> The groups are {TOOL_GROUPS.join(', ')} — choose among them and mint
+              again.
+            </p>
+          </Alert>
+        </div>
+      )}
       <button type="submit" className="btn btn-primary" disabled={busy || name.trim() === ''}>
         Mint token
       </button>
@@ -355,8 +419,10 @@ function NewBundle({ onCreated, onError }) {
   )
 }
 
-// TokensTable lists the tokens: what each may call and where, when it was
-// made and used last, and the revoke behind its question.
+// TokensTable lists the tokens: what each may call and where — the scopes
+// as chips, the tool groups of the token's own as a second line of the same
+// cell, «the server’s own» when it has none —, when it was made and used
+// last, and the revoke behind its question.
 function TokensTable({ tokens, slugs, onRevoke }) {
   if (tokens.length === 0) return <p className="state">No tokens yet. Mint one for an agent on the left.</p>
   return (
@@ -391,6 +457,7 @@ function TokensTable({ tokens, slugs, onRevoke }) {
                       </span>
                     ))}
                   </span>
+                  <span className="cell-note">Tool groups: {ownOrServer(t.tool_groups)}</span>
                 </td>
                 <td>
                   {ids.length === 0 ? (

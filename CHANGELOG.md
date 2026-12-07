@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **adminui** — The Tokens screen takes a token's tool groups: a field «Tool groups» after Bundles on the minting form (comma-separated, the groups known proposed, `core` the placeholder; empty means the server's own), a name that is no group's said beside the field with the form keeping what was typed, the minted dialog's line naming the groups, and a second line in a token's Scopes cell — the field the old page had, on the screen that replaced it.
+
 ## [0.3.0] - 2026-12-07
 
 The console rebuilt around the user's tasks, an HTTP API for automations, and Skills gone. **In short, by lane** — what
