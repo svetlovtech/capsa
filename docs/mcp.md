@@ -484,8 +484,8 @@ second net. This table is held to the file by `TestCatalogBytesDocument`:
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- | --- |
 | `all` | `read` | 8 | 13 478 | 13 478 |
-| `all` | `write` | 17 | 24 676 | 24 676 |
-| `all` | `all` | 17 | 24 676 | 24 676 |
+| `all` | `write` | 17 | 25 018 | 25 018 |
+| `all` | `all` | 17 | 25 018 | 25 018 |
 | `memory` | `read` | 5 | 6 803 | 6 803 |
 | `memory` | `write` | 9 | 11 378 | 11 378 |
 | `memory` | `all` | 9 | 11 378 | 11 378 |
@@ -496,8 +496,8 @@ second net. This table is held to the file by `TestCatalogBytesDocument`:
 | `memory+lint` | `write` | 10 | 13 059 | 13 059 |
 | `memory+lint` | `all` | 10 | 13 059 | 13 059 |
 | `memory+tasks` | `read` | 6 | 8 406 | 8 406 |
-| `memory+tasks` | `write` | 14 | 18 120 | 18 120 |
-| `memory+tasks` | `all` | 14 | 18 120 | 18 120 |
+| `memory+tasks` | `write` | 14 | 18 462 | 18 462 |
+| `memory+tasks` | `all` | 14 | 18 462 | 18 462 |
 | `core` | `read` | 3 | 4 089 | 4 089 |
 | `core` | `write` | 5 | 7 174 | 7 174 |
 | `core` | `all` | 5 | 7 174 | 7 174 |
@@ -668,7 +668,7 @@ an agent follows is §6b.
 | `task_create` | write | `bundle`, `title` (required), `description`, `path` (default `tasks/<slug of the title>`), `depends_on[]`, `body`, `derived_from[]` (1–200 episode ids the task comes from, cited on it as on any write) | `{bundle, path, title, status, version}`. Does not claim. |
 | `task_list` | read | `bundle` (required), `status` (default `open`: the work that waits; in_progress \| done \| failed \| cancelled \| `all`), `prefix`, `limit` (1–200), `cursor` | `{tasks[{path, title, status, version, rank, depends_on[], blocked_by[], ready, notes, lease?{holder, expires_at}}], next_cursor?}` — `rank` is the task's place in the board's order (an integer, the lowest first: the order `task_claim next` hands out — docs/tasks.md §1); `notes` on a task is the count of its journal |
 | `task_claim` | write | `bundle` (required), `path` or `next: true` (the next ready task in the board's order: the lowest `rank` first — docs/tasks.md §1), `prefix`, `holder`, `session`, `harness`, `machine` | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, session, harness, machine, claimed_at, lease_expires_at, notes?[]} \| null, renewed?}` — `content` is the task's file (the work), windowed like a concept's; `notes` is the newest notes of the task's journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal (the head of the journal is read back inside the claim's own request); `renewed: true` when `path` named a task this token already holds (no version written). `task: null` when the queue has nothing ready — not an error. |
-| `task_update` | write | `bundle`, `path`, `action`: `complete` \| `fail` \| `cancel` \| `release` \| `reopen`, `reason` (with `fail`) | `{bundle, path, status, version}`. A claimed task is closed, cancelled or released by its holder alone; an open task is cancelled — no lease involved — and a closed one (`done`, `failed`, `cancelled`) reopened by any token with `write`, as a new version. A lease another token left on the task refuses the write, as on every put. |
+| `task_update` | write | `bundle`, `path`, `action`: `complete` \| `fail` \| `cancel` \| `release` \| `reopen`, `reason` (with `fail`), `handoff` (with `release` alone; 1–2 000 characters after trimming — the bound of `task_note`; with another action it is invalid and nothing is written) | `{bundle, path, status, version, note?{id, at}}`. A claimed task is closed, cancelled or released by its holder alone; an open task is cancelled — no lease involved — and a closed one (`done`, `failed`, `cancelled`) reopened by any token with `write`, as a new version. A lease another token left on the task refuses the write, as on every put. A release's `handoff` is a note of the task's journal (docs/tasks.md §1), written **with the release's version in one request** — under the same guards, the version and the lease — so a refused release leaves no version, no note and no row, and a retry after another token claimed the task changes nothing; the answer's `note` names what was written, absent without a handoff and when the release changed nothing. `task_claim` answers it first among the notes. The audit row is the release's own (`task.release`), identifiers only — never the text. |
 | `task_note` | write | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming; longer is refused) | `{bundle, path, note: {id, at}}` — a note in the task's journal: where a worker says where it stopped. The lease rule: the holder of the task's lease notes freely; a lease of another token refuses the note, naming the holder and the end of the lease; a token that holds no lease notes an open task. The audit row is `task.note`, identifiers only — never the text. |
 
 `task_claim` always answers one shape: the task under `task`, or `null`.
