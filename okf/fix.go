@@ -305,17 +305,30 @@ func plainSafe(s string) bool {
 	if s == "" || s != strings.TrimSpace(s) || strings.ContainsAny(s, "\n\r\t") || !utf8.ValidString(s) {
 		return false
 	}
-	if strings.ContainsAny(s[:1], "-?:,[]{}#&*!|>'\"%@`+") || strings.Contains(s, ": ") || strings.Contains(s, " #") || strings.HasSuffix(s, ":") {
-		return false
+	return noIndicator(s) && notNumeric(s) && notKeyword(s)
+}
+
+// noIndicator reports whether s carries nothing a plain scalar reads as
+// structure: an indicator character at the start, ": " or " #" inside, or a
+// trailing colon.
+func noIndicator(s string) bool {
+	return !strings.ContainsAny(s[:1], "-?:,[]{}#&*!|>'\"%@`+") && !strings.Contains(s, ": ") && !strings.Contains(s, " #") && !strings.HasSuffix(s, ":")
+}
+
+// notNumeric reports whether s does not start as a number or a date does.
+func notNumeric(s string) bool {
+	return s[0] != '.' && (s[0] < '0' || s[0] > '9')
+}
+
+// notKeyword reports whether s is not one of the words a plain scalar reads
+// as a boolean or as null.
+func notKeyword(s string) bool {
+	if s[0] >= utf8.RuneSelf {
+		return true
 	}
-	if s[0] == '.' || s[0] >= '0' && s[0] <= '9' {
+	switch strings.ToLower(s) {
+	case "true", "false", "null", "~", "yes", "no", "on", "off":
 		return false
-	}
-	if s[0] < utf8.RuneSelf {
-		switch strings.ToLower(s) {
-		case "true", "false", "null", "~", "yes", "no", "on", "off":
-			return false
-		}
 	}
 	return true
 }

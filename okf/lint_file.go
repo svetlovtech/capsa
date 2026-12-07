@@ -61,6 +61,10 @@ func (l *linter) openDoc(p, dir string, raw []byte) *fileDoc {
 	return d
 }
 
+// tagNull is the YAML tag of a null node: a key set to null or to `~` reads
+// the same as an absent key (§11.2 rule 1).
+const tagNull = "!!null"
+
 var yamlLineRe = regexp.MustCompile(`line (\d+)`)
 
 // parse lints the frontmatter block (§4, §11.1) and reads it. It reports
@@ -84,7 +88,7 @@ func (l *linter) parse(d *fileDoc) bool {
 	}
 	root := doc.Content[0]
 	if root.Kind != yaml.MappingNode {
-		if root.Kind == yaml.ScalarNode && root.Tag == "!!null" {
+		if root.Kind == yaml.ScalarNode && root.Tag == tagNull {
 			return true // the same as an empty block
 		}
 		l.emitf("OKF-E001", d.path, d.fileLine(root), "the frontmatter is not a YAML mapping (§4)")
@@ -262,15 +266,30 @@ type fileLint struct {
 	ids map[string]bool // the sources[].id of the concept
 }
 
+// frontmatter lints the frontmatter of one concept, a rule group at a time
+// and in the order of the spec: the title and the description (§4.1), the
+// status and its successor (§5.4), the freshness (§5.5), the trust (§5.2,
+// §5.3), the provenance (§5.1), the tags (§4.1) and the keys of its type.
 func (f *fileLint) frontmatter() {
-	l, d, c, p := f.l, f.d, f.c, f.p
-	isTask := c.Type == "Task"
-	sc := f.sc
+	f.identifiers()
+	f.status()
+	f.successor()
+	f.freshness()
+	f.generated()
+	f.verified()
+	f.verificationCurrent()
+	f.provenance()
+	f.tags()
+	f.typeKeys()
+}
 
-	// Title and description (§4.1): recommended, and both have a fix.
+// identifiers lints the title and the description (§4.1): recommended, and
+// both have a fix.
+func (f *fileLint) identifiers() {
+	l, d, c, p := f.l, f.d, f.c, f.p
 	if c.Title == "" {
 		fix := "add title from the filename"
-		if len(sc.headings) > 0 {
+		if len(f.sc.headings) > 0 {
 			fix = "add title from the first heading"
 		}
 		l.emit("OKF-I001", p, d.typeLine(), "no title: capsa shows the filename in listings and search results (§4.1)", fix)
@@ -282,26 +301,36 @@ func (f *fileLint) frontmatter() {
 		}
 		l.emit("OKF-I002", p, d.typeLine(), "no description: search snippets and index entries have nothing to show (§4.1)", fix)
 	}
+}
 
-	// Status (§5.4). A Task has the statuses of the capsa Task model instead.
+// status lints the status (§5.4): a Task has the statuses of the capsa Task
+// model instead.
+func (f *fileLint) status() {
+	l, d, c, p := f.l, f.d, f.c, f.p
 	_, statusNode := d.key("status")
-	hasStatus := statusNode != nil && statusNode.Tag != "!!null" && strings.TrimSpace(statusNode.Value) != ""
-	if isTask {
+	hasStatus := statusNode != nil && statusNode.Tag != tagNull && strings.TrimSpace(statusNode.Value) != ""
+	if c.Type == TaskType {
 		if hasStatus && !IsTaskStatus(c.Status) {
 			l.emitf("CAPSA-W002", p, d.keyLine("status"), "task status %s is not one of open, in_progress, done, failed, cancelled", quoteValue(c.Status))
 		}
+		f.rank()
 	} else if c.Status != StatusStable && c.Status != StatusDraft && c.Status != StatusDeprecated {
 		l.emitf("OKF-W006", p, d.keyLine("status"), "status %s is not draft, stable or deprecated; capsa excludes the concept from current knowledge (§5.4)", quoteValue(c.Status))
 	}
+}
 
-	// Rank (x-capsa-rank). A Task's rank is an integer, the lowest first;
-	// any other value warns here, and the write leaves the stored rank alone.
-	if isTask {
-		if _, v := d.key(RankKey); v != nil && c.TaskRank() == nil {
-			l.emitf("CAPSA-W004", p, d.keyLine(RankKey), "task rank %s is not an integer", RankKey)
-		}
+// rank lints a Task's rank (x-capsa-rank): an integer, the lowest first;
+// any other value warns here, and the write leaves the stored rank alone.
+func (f *fileLint) rank() {
+	if _, v := f.d.key(RankKey); v != nil && f.c.TaskRank() == nil {
+		f.l.emitf("CAPSA-W004", f.p, f.d.keyLine(RankKey), "task rank %s is not an integer", RankKey)
 	}
+}
 
+// successor lints superseded_by (§5.4): a deprecated concept names one, and
+// it has a meaning only under that status.
+func (f *fileLint) successor() {
+	l, d, c, p := f.l, f.d, f.c, f.p
 	if c.Status == StatusDeprecated && c.SupersededBy == "" {
 		l.emit("OKF-I006", p, d.keyLine("status"), "deprecated without superseded_by: a consumer cannot offer a replacement (§5.4)", "")
 	}
@@ -311,8 +340,11 @@ func (f *fileLint) frontmatter() {
 		}
 		f.target(c.SupersededBy, "superseded_by", d.keyLine("superseded_by"), true)
 	}
+}
 
-	// Freshness (§5.5).
+// freshness lints stale_after (§5.5).
+func (f *fileLint) freshness() {
+	l, d, c, p := f.l, f.d, f.c, f.p
 	if _, v := d.key("stale_after"); v != nil {
 		switch {
 		case c.StaleMalformed:
@@ -321,8 +353,11 @@ func (f *fileLint) frontmatter() {
 			l.emit("OKF-I005", p, d.keyLine("stale_after"), "stale: now is past stale_after, so check the content again — stale does not mean false (§5.5)", "")
 		}
 	}
+}
 
-	// Trust (§5.2, §5.3).
+// generated lints the `generated` event (§5.2).
+func (f *fileLint) generated() {
+	l, d, p := f.l, f.d, f.p
 	gk, gv := d.key("generated")
 	if isNull(d.fm["generated"]) {
 		l.emit("OKF-I003", p, 1, "no generated: the concept is unverified by construction (§5.2, §5.3)", "")
@@ -332,6 +367,12 @@ func (f *fileLint) frontmatter() {
 		f.actor(gm["by"], "generated.by", sub(gv, "by"), d.fileLine(gk))
 		f.timestamp(gm["at"], "generated.at", sub(gv, "at"), d.fileLine(gk))
 	}
+}
+
+// verified lints every `verified` event (§5.2): an entry without both `by`
+// and `at` is ignored by a consumer (§11.2 rule 3).
+func (f *fileLint) verified() {
+	l, d, p := f.l, f.d, f.p
 	_, vv := d.key("verified")
 	events := mappingsOf(d.fm["verified"])
 	for i, item := range items(vv) {
@@ -343,17 +384,26 @@ func (f *fileLint) frontmatter() {
 		f.actor(m["by"], fmt.Sprintf("verified[%d].by", i), sub(item, "by"), d.fileLine(item))
 		f.timestamp(m["at"], fmt.Sprintf("verified[%d].at", i), sub(item, "at"), d.fileLine(item))
 	}
-	if len(c.Verified) > 0 && c.Generated != nil && c.Generated.HasAt {
-		current := false
-		for _, e := range c.Verified {
-			current = current || !e.At.Before(c.Generated.At)
-		}
-		if !current {
-			l.emit("OKF-I004", p, d.keyLine("verified"), "no verification is current: every verified event is older than generated.at, so capsa reads the concept as unverified (§5.3)", "")
+}
+
+// verificationCurrent reports a concept none of whose verification events
+// is current (§5.3): every one is older than generated.at.
+func (f *fileLint) verificationCurrent() {
+	l, d, c, p := f.l, f.d, f.c, f.p
+	if len(c.Verified) == 0 || c.Generated == nil || !c.Generated.HasAt {
+		return
+	}
+	for _, e := range c.Verified {
+		if !e.At.Before(c.Generated.At) {
+			return
 		}
 	}
+	l.emit("OKF-I004", p, d.keyLine("verified"), "no verification is current: every verified event is older than generated.at, so capsa reads the concept as unverified (§5.3)", "")
+}
 
-	// Provenance (§5.1).
+// provenance lints `sources` (§5.1) and a `resource` of the concept.
+func (f *fileLint) provenance() {
+	l, d, p := f.l, f.d, f.p
 	_, sv := d.key("sources")
 	f.ids = map[string]bool{}
 	sources := mappingsOf(d.fm["sources"])
@@ -363,33 +413,47 @@ func (f *fileLint) frontmatter() {
 			l.emitf("OKF-W004", p, d.fileLine(item), "sources[%d] needs `resource`; consumers ignore it (§5.1)", i)
 			continue
 		}
-		if id := str(m["id"]); id != "" {
-			if f.ids[id] {
-				l.emitf("OKF-W022", p, d.subLine(item, "id", d.fileLine(item)), "two sources entries share the id %q: a footnote cannot tell them apart (§5.1)", id)
-			}
-			f.ids[id] = true
-		}
-		if a := m["author"]; !isNull(a) && !actorOK(str(a)) {
-			l.emitf("OKF-W005", p, d.subLine(item, "author", d.fileLine(item)), "sources[%d].author is not an actor: write <scheme>:<id> (human:alice) or <tool>/<model> (§7)", i)
-		}
-		f.timestamp(m["last_modified"], fmt.Sprintf("sources[%d].last_modified", i), sub(item, "last_modified"), d.fileLine(item))
-		if looksLikePath(str(m["resource"])) {
-			f.target(str(m["resource"]), fmt.Sprintf("sources[%d].resource", i), d.subLine(item, "resource", d.fileLine(item)), false)
-		}
+		f.source(i, item, m)
 	}
 	if r := str(d.fm["resource"]); looksLikePath(r) {
 		f.target(r, "resource", d.keyLine("resource"), false)
 	}
+}
 
-	// Tags (§4.1, §11.2 rule 2).
-	if t, _ := d.fm["tags"].(string); strings.TrimSpace(t) != "" {
-		l.emit("OKF-W021", p, d.keyLine("tags"), "tags is a scalar, not a YAML list: capsa reads it as ONE tag and never splits it at commas (§4.1, §11.2)", "")
+// source lints one `sources` entry (§5.1) — item its node, m the decoded
+// mapping — and remembers its id for the footnotes of the body.
+func (f *fileLint) source(i int, item *yaml.Node, m map[string]any) {
+	l, d, p := f.l, f.d, f.p
+	if id := str(m["id"]); id != "" {
+		if f.ids[id] {
+			l.emitf("OKF-W022", p, d.subLine(item, "id", d.fileLine(item)), "two sources entries share the id %q: a footnote cannot tell them apart (§5.1)", id)
+		}
+		f.ids[id] = true
 	}
+	if a := m["author"]; !isNull(a) && !actorOK(str(a)) {
+		l.emitf("OKF-W005", p, d.subLine(item, "author", d.fileLine(item)), "sources[%d].author is not an actor: write <scheme>:<id> (human:alice) or <tool>/<model> (§7)", i)
+	}
+	f.timestamp(m["last_modified"], fmt.Sprintf("sources[%d].last_modified", i), sub(item, "last_modified"), d.fileLine(item))
+	if looksLikePath(str(m["resource"])) {
+		f.target(str(m["resource"]), fmt.Sprintf("sources[%d].resource", i), d.subLine(item, "resource", d.fileLine(item)), false)
+	}
+}
 
-	if c.Type == "Attested Computation" {
+// tags lints the `tags` key (§4.1, §11.2 rule 2).
+func (f *fileLint) tags() {
+	if t, _ := f.d.fm["tags"].(string); strings.TrimSpace(t) != "" {
+		f.l.emit("OKF-W021", f.p, f.d.keyLine("tags"), "tags is a scalar, not a YAML list: capsa reads it as ONE tag and never splits it at commas (§4.1, §11.2)", "")
+	}
+}
+
+// typeKeys lints the keys that only some types carry: an Attested
+// Computation's (§10), and a Task's dependencies.
+func (f *fileLint) typeKeys() {
+	d := f.d
+	if f.c.Type == "Attested Computation" {
 		f.computation()
 	}
-	if isTask {
+	if f.c.Type == TaskType {
 		if k, v := d.key(dependsOnKey); v != nil {
 			f.s.depends, f.s.dependsLine = strList(d.fm[dependsOnKey]), d.fileLine(k)
 		}
@@ -402,14 +466,7 @@ func (f *fileLint) computation() {
 	if str(d.fm["runtime"]) == "" {
 		l.emit("OKF-W017", p, d.typeLine(), "an Attested Computation without runtime is never attestable: capsa must not show its values as attested (§10.2)", "")
 	}
-	params := mappingsOf(d.fm["parameters"])
-	if _, pv := d.key("parameters"); pv != nil {
-		for i, item := range items(pv) {
-			if m := at(params, i); m == nil || str(m["name"]) == "" || str(m["type"]) == "" {
-				l.emitf("OKF-W004", p, d.fileLine(item), "parameters[%d] needs `name` and `type`; consumers ignore it (§10.2)", i)
-			}
-		}
-	}
+	f.parameters()
 	hasPath := false
 	if v := str(d.fm["computation"]); v != "" {
 		hasPath = true
@@ -423,6 +480,22 @@ func (f *fileLint) computation() {
 	}
 	if !hasPath && !f.sc.computationFence {
 		l.emit("OKF-W023", p, d.typeLine(), "an Attested Computation with neither a computation path nor a fenced block in its Computation section is not attestable (§10.3)", "")
+	}
+}
+
+// parameters lints the `parameters` of an Attested Computation (§10.2): an
+// entry without `name` and `type` is ignored by a consumer.
+func (f *fileLint) parameters() {
+	l, d, p := f.l, f.d, f.p
+	params := mappingsOf(d.fm["parameters"])
+	_, pv := d.key("parameters")
+	if pv == nil {
+		return
+	}
+	for i, item := range items(pv) {
+		if m := at(params, i); m == nil || str(m["name"]) == "" || str(m["type"]) == "" {
+			l.emitf("OKF-W004", p, d.fileLine(item), "parameters[%d] needs `name` and `type`; consumers ignore it (§10.2)", i)
+		}
 	}
 }
 
@@ -484,6 +557,9 @@ func (f *fileLint) target(value, key string, line int, concept bool) {
 	}
 }
 
+// body lints the body of one concept: an empty body, a body without a
+// heading, the headings (§4.2), a fence that never closes, the wikilinks
+// (§6.1), the footnotes (§5.1) and the links (§6).
 func (f *fileLint) body() {
 	l, d, p, sc := f.l, f.d, f.p, f.sc
 	if strings.TrimSpace(d.body()) == "" {
@@ -493,29 +569,41 @@ func (f *fileLint) body() {
 	if len(sc.headings) == 0 {
 		l.emit("OKF-I012", p, sc.firstLine, "the body has no heading: structure helps agents (§4.2)", "")
 	}
-	for _, h := range sc.headings {
-		if h.from > 0 && h.level > h.from+1 {
-			l.emitf("OKF-I011", p, h.line, "heading levels skip from %s to %s (§4.2: structure helps agents)", strings.Repeat("#", h.from), strings.Repeat("#", h.level))
-		}
-		if strings.EqualFold(h.text, "Citations") {
-			l.emit("OKF-W016", p, h.line, "a Citations section is the v0.1 form: attribute claims with a footnote whose label is a sources[].id (§4.2, Appendix B)", "")
-		}
-	}
+	f.headingRules()
 	if sc.openFence > 0 {
 		l.emit("OKF-W013", p, sc.openFence, "the code fence opened here is never closed: everything after it is code, with no headings (§4.2)", "")
 	}
 	for _, w := range sc.wikilinks {
 		l.emit("OKF-W009", p, w.line, wikilinkMessage, "")
 	}
-	seen := map[string]bool{}
-	for _, fn := range sc.footnotes {
-		if !f.ids[fn.target] && !seen[fn.target] {
-			seen[fn.target] = true
-			l.emitf("OKF-W012", p, fn.line, "the footnote [^%s] has no sources entry with that id (§5.1)", fn.target)
-		}
-	}
+	f.footnoteRules()
 	for _, ln := range sc.links {
 		f.target(ln.target, "", ln.line, false)
+	}
+}
+
+// headingRules lints every heading of the body (§4.2): a level that skips
+// the one before, and a Citations section, the v0.1 form.
+func (f *fileLint) headingRules() {
+	for _, h := range f.sc.headings {
+		if h.from > 0 && h.level > h.from+1 {
+			f.l.emitf("OKF-I011", f.p, h.line, "heading levels skip from %s to %s (§4.2: structure helps agents)", strings.Repeat("#", h.from), strings.Repeat("#", h.level))
+		}
+		if strings.EqualFold(h.text, "Citations") {
+			f.l.emit("OKF-W016", f.p, h.line, "a Citations section is the v0.1 form: attribute claims with a footnote whose label is a sources[].id (§4.2, Appendix B)", "")
+		}
+	}
+}
+
+// footnoteRules lints the footnotes of the body (§5.1): a label is the id of
+// a `sources` entry. Each missing one is reported once.
+func (f *fileLint) footnoteRules() {
+	seen := map[string]bool{}
+	for _, fn := range f.sc.footnotes {
+		if !f.ids[fn.target] && !seen[fn.target] {
+			seen[fn.target] = true
+			f.l.emitf("OKF-W012", f.p, fn.line, "the footnote [^%s] has no sources entry with that id (§5.1)", fn.target)
+		}
 	}
 }
 
@@ -565,69 +653,105 @@ var (
 // scanBody walks the lines of a body that start at file line first: a code
 // fence hides its lines from every rule, and so does indented code.
 func scanBody(lines []string, first int) *bodyScan {
-	sc := &bodyScan{}
-	var (
-		fenceChar        byte
-		fenceLen         int
-		openLine         int
-		prevLevel        int
-		inComputation    bool
-		computationLevel int
-	)
+	sc := &bodyScan{firstLine: firstNonBlank(lines, first)}
+	w := &bodyWalk{}
 	for i, raw := range lines {
 		n := first + i
-		if sc.firstLine == 0 && strings.TrimSpace(raw) != "" {
-			sc.firstLine = n
-		}
 		t := strings.TrimLeft(raw, " ")
 		indent := len(raw) - len(t)
-		if fenceLen > 0 {
-			if closesFence(t, fenceChar, fenceLen) {
-				fenceLen = 0
+		if w.fenceLen > 0 {
+			if closesFence(t, w.fenceChar, w.fenceLen) {
+				w.fenceLen = 0
 			}
 			continue
 		}
 		if indent <= 3 && opensFence(t) {
-			if inComputation {
-				sc.computationFence = true
-			}
-			if fenceLen == 0 {
-				fenceChar, fenceLen, openLine = t[0], fenceLength(t), n
-			}
+			w.openFence(t, n, sc)
 			continue
 		}
 		if level, text, ok := ATXHeading(raw); ok && indent <= 3 {
-			if inComputation && level <= computationLevel {
-				inComputation = false
-			}
-			if strings.EqualFold(text, "Computation") {
-				inComputation, computationLevel = true, level
-			}
-			sc.headings = append(sc.headings, bodyHeading{level: level, text: text, line: n, from: prevLevel})
-			prevLevel = level
+			w.heading(level, text, n, sc)
 		}
-		line := lintInlineCode.ReplaceAllString(raw, "")
-		for _, m := range lintWiki.FindAllStringSubmatch(line, -1) {
-			sc.wikilinks = append(sc.wikilinks, bodyLink{target: m[1], line: n})
-		}
-		for _, m := range lintFootnote.FindAllStringSubmatch(line, -1) {
-			sc.footnotes = append(sc.footnotes, bodyLink{target: m[1], line: n})
-		}
-		if indent >= 4 || strings.HasPrefix(raw, "\t") {
-			continue // indented code
-		}
-		for _, m := range lintInlineLink.FindAllStringSubmatchIndex(line, -1) {
-			target := strings.TrimSpace(line[m[2]:m[3]])
-			sc.links = append(sc.links, bodyLink{target: strings.Trim(target, "<>"), tail: line[m[1]:], line: n})
-		}
-		if m := lintRefDef.FindStringSubmatch(line); m != nil {
-			sc.links = append(sc.links, bodyLink{target: refTarget(m[2]), line: n})
-		}
+		sc.readLine(raw, indent, n)
 	}
-	if fenceLen > 0 {
-		sc.openFence = openLine
+	if w.fenceLen > 0 {
+		sc.openFence = w.openLine
 	}
 	return sc
+}
+
+// firstNonBlank is the file line of the first line that is not blank, the
+// first being at file line first; 0 when every line is blank.
+func firstNonBlank(lines []string, first int) int {
+	for i, raw := range lines {
+		if strings.TrimSpace(raw) != "" {
+			return first + i
+		}
+	}
+	return 0
+}
+
+// bodyWalk is the state of a walk through the lines of a body: the code
+// fence open at the line being read, the heading before it, and the
+// Computation section (§10.3) a fence may sit in.
+type bodyWalk struct {
+	fenceChar byte
+	fenceLen  int
+	// openLine is the file line of the fence that is open.
+	openLine int
+	// prevLevel is the level of the heading before the line, 0 before the first.
+	prevLevel int
+	// inComputation tells whether the line is under a Computation heading of
+	// level computationLevel.
+	inComputation    bool
+	computationLevel int
+}
+
+// openFence reads a line that opens a fence: inside the Computation section
+// it is the computation's fenced block. The walk is outside a fence here, so
+// this fence is the one a line never closes.
+func (w *bodyWalk) openFence(t string, n int, sc *bodyScan) {
+	if w.inComputation {
+		sc.computationFence = true
+	}
+	w.fenceChar, w.fenceLen, w.openLine = t[0], fenceLength(t), n
+}
+
+// heading reads a heading line: it closes the Computation section when it
+// does not nest under it, opens one when it is the Computation heading, and
+// is recorded with the level of the heading before it.
+func (w *bodyWalk) heading(level int, text string, n int, sc *bodyScan) {
+	if w.inComputation && level <= w.computationLevel {
+		w.inComputation = false
+	}
+	if strings.EqualFold(text, "Computation") {
+		w.inComputation, w.computationLevel = true, level
+	}
+	sc.headings = append(sc.headings, bodyHeading{level: level, text: text, line: n, from: w.prevLevel})
+	w.prevLevel = level
+}
+
+// readLine collects what one line outside a fence carries: the wikilinks and
+// the footnote references wherever on it, and the links unless the line is
+// indented code. Inline code is not read.
+func (sc *bodyScan) readLine(raw string, indent, n int) {
+	line := lintInlineCode.ReplaceAllString(raw, "")
+	for _, m := range lintWiki.FindAllStringSubmatch(line, -1) {
+		sc.wikilinks = append(sc.wikilinks, bodyLink{target: m[1], line: n})
+	}
+	for _, m := range lintFootnote.FindAllStringSubmatch(line, -1) {
+		sc.footnotes = append(sc.footnotes, bodyLink{target: m[1], line: n})
+	}
+	if indent >= 4 || strings.HasPrefix(raw, "\t") {
+		return // indented code
+	}
+	for _, m := range lintInlineLink.FindAllStringSubmatchIndex(line, -1) {
+		target := strings.TrimSpace(line[m[2]:m[3]])
+		sc.links = append(sc.links, bodyLink{target: strings.Trim(target, "<>"), tail: line[m[1]:], line: n})
+	}
+	if m := lintRefDef.FindStringSubmatch(line); m != nil {
+		sc.links = append(sc.links, bodyLink{target: refTarget(m[2]), line: n})
+	}
 }
 
 // refTarget is the destination of a reference definition, with its optional
