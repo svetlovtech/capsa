@@ -49,36 +49,22 @@ func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string,
 	if name == "" || len(name) > 100 {
 		return "", nil, fmt.Errorf("token name must be 1..100 characters, got %q", name)
 	}
-	if len(scopes) == 0 {
-		scopes = []string{store.ScopeRead}
-	}
-	slices.Sort(scopes)
-	scopes = slices.Compact(scopes)
-	for _, sc := range scopes {
-		if sc == removedScopeSkills {
-			return "", nil, fmt.Errorf("%w: %q (the skills scope was removed: Skills left capsa)", ErrInvalidScope, sc)
-		}
-		if !slices.Contains(allScopes, sc) {
-			return "", nil, fmt.Errorf("%w: %q", ErrInvalidScope, sc)
-		}
-	}
-	tools, err := normalizeToolGroups(tools)
+	scopes, err := tokenScopes(scopes)
 	if err != nil {
 		return "", nil, err
 	}
-	ids := make([]string, 0, len(bundles))
-	for _, slug := range bundles {
-		b, err := s.bundle(ctx, slug)
-		if err != nil {
-			return "", nil, err
-		}
-		ids = append(ids, b.ID)
+	tools, err = normalizeToolGroups(tools)
+	if err != nil {
+		return "", nil, err
 	}
-	raw := make([]byte, 24)
-	if _, err := rand.Read(raw); err != nil {
-		return "", nil, fmt.Errorf("token randomness: %w", err)
+	ids, err := s.tokenBundles(ctx, bundles)
+	if err != nil {
+		return "", nil, err
 	}
-	plaintext := "mem_" + base64.RawURLEncoding.EncodeToString(raw)
+	plaintext, err := mintToken()
+	if err != nil {
+		return "", nil, err
+	}
 	// The row is written in the token's transaction; the plaintext exists
 	// once, so a token that could not be recorded is not minted at all.
 	extra := map[string]any{"scopes": scopes, "bundles": ids}
@@ -91,6 +77,50 @@ func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string,
 		return "", nil, wrap("create token", err)
 	}
 	return plaintext, tok, nil
+}
+
+// tokenScopes is a token's scopes as stored: the read scope alone when none
+// was asked for, sorted and without a repeat. A name that is no scope's is
+// ErrInvalidScope — the removed one (`skills`) by name, saying so.
+func tokenScopes(scopes []string) ([]string, error) {
+	if len(scopes) == 0 {
+		scopes = []string{store.ScopeRead}
+	}
+	slices.Sort(scopes)
+	scopes = slices.Compact(scopes)
+	for _, sc := range scopes {
+		if sc == removedScopeSkills {
+			return nil, fmt.Errorf("%w: %q (the skills scope was removed: Skills left capsa)", ErrInvalidScope, sc)
+		}
+		if !slices.Contains(allScopes, sc) {
+			return nil, fmt.Errorf("%w: %q", ErrInvalidScope, sc)
+		}
+	}
+	return scopes, nil
+}
+
+// tokenBundles is the ids of the bundles a token is restricted to, each
+// looked up by its slug: an unknown one answers as any unknown bundle does.
+func (s *Service) tokenBundles(ctx context.Context, bundles []string) ([]string, error) {
+	ids := make([]string, 0, len(bundles))
+	for _, slug := range bundles {
+		b, err := s.bundle(ctx, slug)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, b.ID)
+	}
+	return ids, nil
+}
+
+// mintToken is a token's plaintext: `mem_` and 24 bytes of the system's
+// randomness, URL-safe — shown once, and stored as a hash.
+func mintToken() (string, error) {
+	raw := make([]byte, 24)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("token randomness: %w", err)
+	}
+	return "mem_" + base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
 // normalizeToolGroups reads a token's tool groups as given: trimmed, the
