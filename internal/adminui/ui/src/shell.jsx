@@ -22,7 +22,7 @@ export const SECTIONS = [
   { path: '/search', label: 'Search', task: 'Run the query an agent sent and read each hit: its score, its source, its latency.' },
   { path: '/browse', label: 'Browse', task: 'Is it healthy, what is in it: the bundles, a concept, its chunks and versions, the editor.' },
   { path: '/board', label: 'Board', task: 'Who holds which task, until when, and what is blocked by what.' },
-  { path: '/queue', label: 'Queue', task: 'What waits to be consolidated, and with which candidates.' },
+  { path: '/queue', label: 'Notes', task: 'What the agents remembered; what waits, and triage it.' },
   { path: '/map', label: 'Map', task: 'What is in a bundle at a glance: its concepts as stars, its links as lines, its islands.' },
   { path: '/pulse', label: 'Pulse', task: 'Is the memory alive: who writes, when, how much, and what the queries fail to find.' },
   { path: '/state', label: 'State', task: 'The figures of the instance and the state of its indexing.' },

@@ -35,8 +35,15 @@ const (
 	TrustHumanReviewed    = "human-reviewed"
 )
 
+// indexFile and logFile are the reserved filenames that are never concepts
+// (§3.1): the index of the bundle root (§8.1) or of a directory, and the log.
+const (
+	indexFile = "index.md"
+	logFile   = "log.md"
+)
+
 // reserved marks the filenames that are never concepts (§3.1).
-var reserved = map[string]bool{"index.md": true, "log.md": true}
+var reserved = map[string]bool{indexFile: true, logFile: true}
 
 // ErrNotConcept marks a Markdown file that is not a concept: no frontmatter
 // or no `type` (§3.2 rule 2). It is not a bundle error — the file is skipped.
@@ -309,10 +316,16 @@ func ResolvePath(fileDir, target string) (p string, inBundle bool) {
 	} else {
 		p = path.Clean(path.Join(fileDir, t))
 	}
-	if p == "" || p == "." || p == ".." || strings.HasPrefix(p, "../") {
+	if escapesRoot(p) {
 		return "", false
 	}
 	return p, true
+}
+
+// escapesRoot reports whether a cleaned bundle path is not a path inside the
+// bundle: empty, the root itself, or a path above it.
+func escapesRoot(p string) bool {
+	return p == "" || p == "." || p == ".." || strings.HasPrefix(p, "../")
 }
 
 // TrustTier derives the trust tier from the CURRENT verification events
@@ -326,7 +339,7 @@ func (c *Concept) TrustTier() string {
 	}
 	human, machine := false, false
 	for _, e := range c.Verified {
-		if !e.HasAt || (hasGenerated && e.At.Before(generated)) {
+		if !e.isCurrentAt(generated, hasGenerated) {
 			continue
 		}
 		if strings.HasPrefix(e.By, "human:") {
@@ -343,6 +356,13 @@ func (c *Concept) TrustTier() string {
 	default:
 		return TrustUnverified
 	}
+}
+
+// isCurrentAt reports whether a verification event is current (§5.3): it has
+// an `at`, and that is not before the generated time — when the concept has
+// one (hasGenerated).
+func (e Event) isCurrentAt(generated time.Time, hasGenerated bool) bool {
+	return e.HasAt && (!hasGenerated || !e.At.Before(generated))
 }
 
 // IsStale reports the staleness decision of §5.5: a concept is stale when
@@ -402,11 +422,11 @@ func firstProseLine(text string) string {
 	inFence := false
 	for line := range strings.SplitSeq(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		t := strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~"):
+		if isFenceLine(t) {
 			inFence = !inFence
 			continue
-		case inFence || t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "|") || strings.HasPrefix(t, "!["):
+		}
+		if inFence || !isProseLine(t) {
 			continue
 		}
 		t = strings.TrimLeft(t, ">-*0123456789. ")
@@ -420,6 +440,12 @@ func firstProseLine(text string) string {
 		return string(r)
 	}
 	return ""
+}
+
+// isProseLine reports whether a trimmed line is not blank and not a heading,
+// a table row or an image: what is left may be prose.
+func isProseLine(t string) bool {
+	return t != "" && !strings.HasPrefix(t, "#") && !strings.HasPrefix(t, "|") && !strings.HasPrefix(t, "![")
 }
 
 func linksOf(body string) []string {

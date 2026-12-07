@@ -92,19 +92,31 @@ func (s *Server) Start(ctx context.Context, client *helixdb.Client, logger *slog
 	if err := s.cfg.Validate(); err != nil {
 		return fmt.Errorf("capsa: configuration: %w", err)
 	}
+	provider, width, err := s.embeddings(logger)
+	if err != nil {
+		return err
+	}
+	return s.wire(ctx, client, provider, width, logger)
+}
+
+// embeddings resolves the server's embeddings provider: the injected one
+// (how the tests inject a fake), else the configured one — and the width
+// its vectors have, the indexes built at. The provider's vectors are the
+// configured width (CAPSA_EMBEDDINGS_DIM, the shipped 512 when unset): the
+// store takes it from the provider — the one a test injected too — and the
+// indexes are built at it. A nil provider searches by words only; the
+// server says so.
+func (s *Server) embeddings(logger *slog.Logger) (embed.Provider, uint, error) {
 	provider := s.providerOverride
 	if provider == nil {
 		var err error
 		if provider, err = s.cfg.NewProvider(); err != nil {
-			return err
+			return nil, 0, err
 		}
 	}
-	// The provider's vectors are the configured width (CAPSA_EMBEDDINGS_DIM,
-	// the shipped 512 when unset): the store takes it from the provider —
-	// the one a test injected too — and the indexes are built at it.
 	width := s.cfg.VectorWidth()
 	if provider != nil && provider.Dim() != s.cfg.width() {
-		return fmt.Errorf("embeddings provider %s has %d dimensions; the vector indexes have %d", provider.Name(), provider.Dim(), s.cfg.width())
+		return nil, 0, fmt.Errorf("embeddings provider %s has %d dimensions; the vector indexes have %d", provider.Name(), provider.Dim(), s.cfg.width())
 	}
 	if provider != nil {
 		width = uint(provider.Dim())
@@ -113,15 +125,20 @@ func (s *Server) Start(ctx context.Context, client *helixdb.Client, logger *slog
 		logger.Warn("capsa: CAPSA_EMBEDDINGS_BASE_URL is empty; searching by words only")
 	}
 	s.embed = provider
+	return provider, width, nil
+}
 
+// wire builds the repository (the indexes are its startup check), the
+// service, and mounts the routes. The service is the same construction as
+// the CLI's (Config.NewService): what `capsa serve` searches and claims
+// with is what `capsa mcp` does.
+func (s *Server) wire(ctx context.Context, client *helixdb.Client, provider embed.Provider, width uint, logger *slog.Logger) error {
 	repo, err := s.cfg.NewRepoAt(ctx, client, width)
 	if err != nil {
 		// The indexes are the server's to have: the error is the doctor's
 		// own message, as the CLI's is (cli.wire).
 		return fmt.Errorf("capsa: configuration: %w", err)
 	}
-	// The same construction as the CLI's service (Config.NewService): what
-	// `capsa serve` searches and claims with is what `capsa mcp` does.
 	svc, err := s.cfg.NewService(repo, provider, logger)
 	if err != nil {
 		return err
