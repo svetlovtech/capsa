@@ -1049,7 +1049,7 @@ func TestTaskTools(t *testing.T) {
 	assert.EqualValues(t, 1, first[keyVersion])
 	second := e.must(toolTaskCreate, `{"bundle":"ops","title":"Deploy the release","path":"tasks/deploy","depends_on":["tasks/write-the-changelog"],"description":"Ship it"}`)
 	assert.Equal(t, "tasks/deploy", second[keyPath])
-	assert.Contains(t, e.fails(toolTaskCreate, `{"bundle":"ops","title":"Again","path":"tasks/deploy"}`), "Error: task_create: capsa: bundle already exists: tasks/deploy")
+	assert.Contains(t, e.fails(toolTaskCreate, `{"bundle":"ops","title":"Again","path":"tasks/deploy"}`), "Error: task_create: capsa: already exists: path tasks/deploy")
 	assert.Contains(t, e.fails(toolTaskCreate, `{"bundle":"ops","title":"Bad","depends_on":["tasks/ghost"]}`), "not a task of the bundle")
 
 	list := e.must(toolTaskList, `{"bundle":"ops"}`)
