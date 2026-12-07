@@ -16,6 +16,15 @@ import (
 // harness's server dies with the binary on Linux, but its directory stays.
 func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }
 
+// Command names, the help header, and the `--name` flag of the usage tests.
+const (
+	usageHeader = "Usage:"
+	cmdToken    = "token"
+	cmdVersion  = "version"
+	cmdMCP      = "mcp"
+	cmdUser     = "user"
+)
+
 // Every way of invoking capsa wrongly is exit 2 with the usage hint; a
 // command that fails is exit 1; help and version are exit 0.
 func TestRunExitCodes(t *testing.T) {
@@ -27,32 +36,32 @@ func TestRunExitCodes(t *testing.T) {
 		wantOut  string // "" for no particular output
 		wantErr  string
 	}{
-		{name: "bare capsa prints help", wantCode: exitOK, wantOut: "Usage:"},
-		{name: "help", args: []string{"help"}, wantCode: exitOK, wantOut: "Usage:"},
-		{name: "--help", args: []string{"--help"}, wantCode: exitOK, wantOut: "Usage:"},
-		{name: "a command group without a subcommand prints help", args: []string{"token"}, wantCode: exitOK, wantOut: "Usage:"},
-		{name: "version", args: []string{"version"}, wantCode: exitOK, wantOut: buildVersion() + "\n"},
+		{name: "bare capsa prints help", wantCode: exitOK, wantOut: usageHeader},
+		{name: "help", args: []string{"help"}, wantCode: exitOK, wantOut: usageHeader},
+		{name: "--help", args: []string{"--help"}, wantCode: exitOK, wantOut: usageHeader},
+		{name: "a command group without a subcommand prints help", args: []string{cmdToken}, wantCode: exitOK, wantOut: usageHeader},
+		{name: cmdVersion, args: []string{cmdVersion}, wantCode: exitOK, wantOut: buildVersion() + "\n"},
 		{name: "--version", args: []string{"--version"}, wantCode: exitOK, wantOut: "capsa version " + buildVersion()},
 		{name: "an unknown command", args: []string{"nope"}, wantCode: exitUsage, wantErr: `unknown command "nope"`},
-		{name: "an unknown flag", args: []string{"version", "--bogus"}, wantCode: exitUsage, wantErr: "unknown flag: --bogus"},
-		{name: "an unknown shorthand flag", args: []string{"version", "-x"}, wantCode: exitUsage, wantErr: "unknown shorthand flag: 'x'"},
-		{name: "a stray argument", args: []string{"version", "extra"}, wantCode: exitUsage, wantErr: `unknown command "extra"`},
-		{name: "a stray argument on a subcommand", args: []string{"token", "revoke", "--name", "x", "extra"}, wantCode: exitUsage, wantErr: `unknown command "extra"`},
-		{name: "import without its flags", args: []string{"import"}, wantCode: exitUsage, wantErr: "import needs --dir and --slug"},
-		{name: "export without its flags", args: []string{"export"}, wantCode: exitUsage, wantErr: "export needs --dir and --slug"},
+		{name: "an unknown flag", args: []string{cmdVersion, "--bogus"}, wantCode: exitUsage, wantErr: "unknown flag: --bogus"},
+		{name: "an unknown shorthand flag", args: []string{cmdVersion, "-x"}, wantCode: exitUsage, wantErr: "unknown shorthand flag: 'x'"},
+		{name: "a stray argument", args: []string{cmdVersion, argExtra}, wantCode: exitUsage, wantErr: msgUnknownCommand},
+		{name: "a stray argument on a subcommand", args: []string{cmdToken, "revoke", flagName, "x", argExtra}, wantCode: exitUsage, wantErr: msgUnknownCommand},
+		{name: "import without its flags", args: []string{cmdImport}, wantCode: exitUsage, wantErr: "import needs --dir and --slug"},
+		{name: "export without its flags", args: []string{cmdExport}, wantCode: exitUsage, wantErr: "export needs --dir and --slug"},
 		{name: "a command without a server configured", args: []string{"stats"}, noURL: true, wantCode: exitFail, wantErr: "configuration: CAPSA_HELIX_URL is required"},
-		{name: "a subcommand without a server configured", args: []string{"token", "revoke", "--name", "x"}, noURL: true, wantCode: exitFail, wantErr: "configuration:"},
+		{name: "a subcommand without a server configured", args: []string{cmdToken, "revoke", flagName, "x"}, noURL: true, wantCode: exitFail, wantErr: "configuration:"},
 		{name: "a server that does not answer", args: []string{"stats"}, wantCode: exitFail, wantErr: "error: configuration:"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			clearSettings(t)
 			if tt.noURL {
-				t.Setenv("CAPSA_HELIX_URL", "")
+				t.Setenv(envHelixURL, "")
 			} else {
 				// The cases that reach the server are the ones that must
 				// fail on it: a closed port fails at once.
-				t.Setenv("CAPSA_HELIX_URL", refusingURL(t))
+				t.Setenv(envHelixURL, refusingURL(t))
 			}
 			code, out := runArgs(t, tt.args...)
 			assert.Equal(t, tt.wantCode, code)
@@ -85,7 +94,7 @@ func TestIsUsageError(t *testing.T) {
 	}
 
 	// usagef formats its message, and the cause stays reachable.
-	err := usagef("%s needs --dir", "import")
+	err := usagef("%s needs --dir", cmdImport)
 	assert.Equal(t, "import needs --dir", err.Error())
 	var ue *usageError
 	require.ErrorAs(t, err, &ue)

@@ -27,13 +27,13 @@ func writeBundle(t *testing.T, files map[string]string) string {
 
 func TestScanBundle(t *testing.T) {
 	root := writeBundle(t, map[string]string{
-		"index.md":              "---\nokf_version: \"0.3\"\ntitle: Ops\n---\n# Ops\n- [chat](./services/chat.md)\n",
-		"log.md":                "# Update Log\n",
-		"README.md":             "not a concept: no frontmatter\n",
+		indexName:               "---\nokf_version: \"0.3\"\ntitle: Ops\n---\n# Ops\n- [chat](./services/chat.md)\n",
+		logName:                 "# Update Log\n",
+		readmeName:              "not a concept: no frontmatter\n",
 		"NOTES.md":              "---\ntitle: no type either\n---\n",
-		".hidden/skip.md":       "---\ntype: x\n---\n",
+		".hidden/skip.md":       fmTypeXDoc,
 		"services/chat.md":      "---\ntype: Service\ntitle: chat\n---\nSee [joy](/services/joy.md) and [assets](/images/pic.png).\n",
-		"services/joy.md":       "---\ntype: Service\ntitle: joy\nstatus: deprecated\nsuperseded_by: /services/chat.md\n---\n",
+		joyPath:                 "---\ntype: Service\ntitle: joy\nstatus: deprecated\nsuperseded_by: /services/chat.md\n---\n",
 		"services/index.md":     "# Services\n",
 		"images/pic.png":        "png",
 		"references/run.sh":     "#!/bin/sh\n",
@@ -48,12 +48,12 @@ func TestScanBundle(t *testing.T) {
 	for _, c := range b.Concepts {
 		ids = append(ids, c.ID)
 	}
-	assert.Equal(t, []string{"conventions/layout", "services/chat", "services/joy"}, ids,
+	assert.Equal(t, []string{"conventions/layout", chatPath, joyLink}, ids,
 		"reserved files, dot-paths and .md files without a type are not concepts")
-	assert.Equal(t, "services", b.Concepts[1].Dir)
+	assert.Equal(t, servicesDir, b.Concepts[1].Dir)
 
 	// A malformed concept is a bundle error, not a skip.
-	broken := writeBundle(t, map[string]string{"bad.md": "---\ntype: [oops\n---\n"})
+	broken := writeBundle(t, map[string]string{"bad.md": fmBadType})
 	_, err = ScanBundle(broken)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "bad.md")
@@ -62,17 +62,17 @@ func TestScanBundle(t *testing.T) {
 func TestEdges(t *testing.T) {
 	root := writeBundle(t, map[string]string{
 		"services/chat.md": "---\ntype: Service\n---\n[joy](/services/joy.md), [missing](/nope.md), [asset](/pic.png), [ext](https://x.y)\n[ref]: ./joy.md\n",
-		"services/joy.md":  "---\ntype: Service\nstatus: deprecated\nsuperseded_by: /services/chat.md\n---\n",
+		joyPath:            "---\ntype: Service\nstatus: deprecated\nsuperseded_by: /services/chat.md\n---\n",
 		"ops/deploy.md":    "---\ntype: Playbook\nresource: /services/joy.md\nsources:\n  - resource: /services/chat.md\n  - resource: all queries in project X\n---\n",
 		"pic.png":          "png",
 	})
 	b, err := ScanBundle(root)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []Edge{
-		{From: "services/chat", To: "services/joy", Kind: EdgeLink},
-		{From: "services/joy", To: "services/chat", Kind: EdgeSupersededBy},
-		{From: "ops/deploy", To: "services/joy", Kind: EdgeResource},
-		{From: "ops/deploy", To: "services/chat", Kind: EdgeSource},
+		{From: chatPath, To: joyLink, Kind: EdgeLink},
+		{From: joyLink, To: chatPath, Kind: EdgeSupersededBy},
+		{From: "ops/deploy", To: joyLink, Kind: EdgeResource},
+		{From: "ops/deploy", To: chatPath, Kind: EdgeSource},
 	}, b.Edges(), "broken links, assets, URLs and scope descriptors are not edges")
 }
 
@@ -113,7 +113,7 @@ func TestRootIndexMetadata(t *testing.T) {
 		"malformed frontmatter": "---\ntitle: [Ops\n---\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			b, err := ScanBundle(writeBundle(t, map[string]string{"index.md": index, "a.md": "---\ntype: x\n---\n"}))
+			b, err := ScanBundle(writeBundle(t, map[string]string{indexName: index, aName: fmTypeXDoc}))
 			require.NoError(t, err)
 			assert.Empty(t, b.Title)
 			assert.Empty(t, b.Version)
@@ -121,7 +121,7 @@ func TestRootIndexMetadata(t *testing.T) {
 		})
 	}
 	// No index at all.
-	b, err := ScanBundle(writeBundle(t, map[string]string{"a.md": "---\ntype: x\n---\n"}))
+	b, err := ScanBundle(writeBundle(t, map[string]string{aName: fmTypeXDoc}))
 	require.NoError(t, err)
 	assert.Empty(t, b.Title)
 }
@@ -130,9 +130,9 @@ func TestRootIndexMetadata(t *testing.T) {
 // is not the bundle's index either.
 func TestNestedIndexIsNotTheRootIndex(t *testing.T) {
 	b, err := ScanBundle(writeBundle(t, map[string]string{
-		"index.md":     "---\ntitle: Root\n---\n",
+		indexName:      "---\ntitle: Root\n---\n",
 		"sub/index.md": "---\ntitle: Nested\n---\n",
-		"sub/a.md":     "---\ntype: x\n---\n",
+		"sub/a.md":     fmTypeXDoc,
 	}))
 	require.NoError(t, err)
 	assert.Equal(t, "Root", b.Title)
@@ -143,7 +143,7 @@ func TestNestedIndexIsNotTheRootIndex(t *testing.T) {
 // A file or a directory the process may not read is an error of the scan,
 // not a silently thinner bundle.
 func TestScanBundleRefusesWhatItCannotRead(t *testing.T) {
-	root := writeBundle(t, map[string]string{"a.md": "---\ntype: x\n---\n", "secret.md": "---\ntype: y\n---\n"})
+	root := writeBundle(t, map[string]string{aName: fmTypeXDoc, "secret.md": "---\ntype: y\n---\n"})
 	secret := filepath.Join(root, "secret.md")
 	require.NoError(t, os.Chmod(secret, 0))
 	t.Cleanup(func() { _ = os.Chmod(secret, 0o600) })
@@ -174,7 +174,7 @@ func TestScanBundleRefusesWhatItCannotRead(t *testing.T) {
 // and `capsa import --dir .` scanned nothing, with no error.)
 func TestScanBundleOfTheRootItself(t *testing.T) {
 	base := t.TempDir()
-	inner := writeBundle(t, map[string]string{"a.md": "---\ntype: x\n---\n", ".obsidian/x.md": "---\ntype: x\n---\n"})
+	inner := writeBundle(t, map[string]string{aName: fmTypeXDoc, ".obsidian/x.md": fmTypeXDoc})
 	t.Chdir(inner)
 	b, err := ScanBundle(".")
 	require.NoError(t, err)
@@ -183,7 +183,7 @@ func TestScanBundleOfTheRootItself(t *testing.T) {
 
 	dotted := filepath.Join(base, ".bundle")
 	require.NoError(t, os.MkdirAll(dotted, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dotted, "b.md"), []byte("---\ntype: x\n---\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dotted, bName), []byte(fmTypeXDoc), 0o644))
 	b, err = ScanBundle(dotted)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"b"}, conceptIDs(b), "a dot-name of the root itself is not a dot-path inside it")

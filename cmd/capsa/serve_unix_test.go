@@ -42,7 +42,7 @@ func TestServeRunsUntilASignal(t *testing.T) {
 	require.NoError(t, syscall.Kill(os.Getpid(), syscall.SIGTERM))
 	select {
 	case err := <-done:
-		assert.NoError(t, err, "a signal is a clean stop")
+		require.NoError(t, err, "a signal is a clean stop")
 	case <-time.After(10 * time.Second):
 		t.Fatal("serve did not stop on SIGTERM")
 	}

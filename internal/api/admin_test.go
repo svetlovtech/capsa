@@ -523,7 +523,7 @@ func TestAdminStatus(t *testing.T) {
 }
 
 // The task routes: create, list, claim (the next one and by path), renew,
-// complete, fail and release, with the statuses of docs/tasks-skills.md: a
+// complete, fail and release, with the statuses of docs/tasks.md: a
 // conflict is 409, a bad task or request 400, a missing one 404.
 func TestAdminTasks(t *testing.T) {
 	svc, h, admin := adminAPI(t)

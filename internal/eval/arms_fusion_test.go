@@ -1,7 +1,6 @@
 package eval
 
 import (
-	"errors"
 	"math"
 	"path/filepath"
 	"strings"
@@ -17,7 +16,7 @@ import (
 // legHit is a chunk of a leg's answer: its path and its leg's score. Every
 // hit carries a heading and a text, so the bytes of an answer can be read.
 func legHit(path string, score float32) service.Hit {
-	return service.Hit{Bundle: "b", Path: path, Ord: 7, Heading: "h " + path, Text: "text of " + path, Score: score, Source: "vector"}
+	return service.Hit{Bundle: "b", Path: path, Ord: 7, Heading: "h " + path, Text: "text of " + path, Score: score, Source: ModeVector}
 }
 
 // paths is the order of a list of hits.
@@ -41,7 +40,7 @@ func TestParseArm(t *testing.T) {
 		{given: "maxmin-03", want: Fusion{Fusion: ArmMaxMin03}},
 		{given: "rrf-60+cut-06", err: ErrUnknownArm},
 		{given: "rrf-60+cut-05+cut-05", err: ErrUnknownArm},
-		{given: "vector", err: ErrUnknownArm},
+		{given: ModeVector, err: ErrUnknownArm},
 		{given: "", err: ErrUnknownArm},
 	} {
 		got, err := ParseArm(tc.given)
@@ -162,7 +161,7 @@ func TestFuseRefusesWhatItCannotScore(t *testing.T) {
 	// The other fusions read no bound.
 	for _, arm := range []string{ArmRRF60, ArmW06, ArmMaxMin03} {
 		_, err := Fuse(Fusion{Fusion: arm}, legs, legs, 0)
-		assert.NoError(t, err, arm)
+		require.NoError(t, err, arm)
 	}
 	// No leg answered: nothing is ranked.
 	out, err := Fuse(Fusion{Fusion: ArmRRF60, Cut: true}, nil, nil, 0)
@@ -207,9 +206,9 @@ func TestAnswerBytesAndMean(t *testing.T) {
 func TestRunFusesTheTwoLegs(t *testing.T) {
 	svc := serviceOf(t, true)
 	stored(t, svc)
-	vector, err := Run(t.Context(), svc, &Options{Questions: set, Slug: "evaltest", Mode: ModeVector, NoImport: true})
+	vector, err := Run(t.Context(), svc, &Options{Questions: set, Slug: slugEvaltest, Mode: ModeVector, NoImport: true})
 	require.NoError(t, err)
-	words, err := Run(t.Context(), svc, &Options{Questions: set, Slug: "evaltest", Mode: ModeFTS, NoImport: true})
+	words, err := Run(t.Context(), svc, &Options{Questions: set, Slug: slugEvaltest, Mode: ModeFTS, NoImport: true})
 	require.NoError(t, err)
 	for _, arm := range Arms {
 		if arm == ArmFusionAbs {
@@ -221,7 +220,7 @@ func TestRunFusesTheTwoLegs(t *testing.T) {
 				name += "+" + Cut05
 			}
 			t.Run(name, func(t *testing.T) {
-				rep, err := Run(t.Context(), svc, &Options{Questions: set, Slug: "evaltest", Mode: ModeVector, NoImport: true, Arm: &Fusion{Fusion: arm, Cut: cut}})
+				rep, err := Run(t.Context(), svc, &Options{Questions: set, Slug: slugEvaltest, Mode: ModeVector, NoImport: true, Arm: &Fusion{Fusion: arm, Cut: cut}})
 				require.NoError(t, err)
 				assert.Equal(t, map[string]int{FusionMode: len(set)}, rep.Arm.Modes)
 				assert.Equal(t, name, rep.Arm.Fusion)
@@ -253,7 +252,7 @@ func TestRunFusesTheTwoLegs(t *testing.T) {
 func TestRunRefusesAnArmThatCannotStand(t *testing.T) {
 	svc := serviceOf(t, true)
 	stored(t, svc)
-	rep, err := Run(t.Context(), svc, &Options{Questions: set, Slug: "evaltest", Mode: ModeVector, NoImport: true, Arm: &Fusion{Fusion: ArmFusionAbs}})
+	rep, err := Run(t.Context(), svc, &Options{Questions: set, Slug: slugEvaltest, Mode: ModeVector, NoImport: true, Arm: &Fusion{Fusion: ArmFusionAbs}})
 	require.ErrorIs(t, err, ErrNoBM25Max)
 	assert.Nil(t, rep)
 
@@ -261,7 +260,7 @@ func TestRunRefusesAnArmThatCannotStand(t *testing.T) {
 	stored(t, plain)
 	_, err = ask(t.Context(), plain, &store.Token{}, "a question", 5, &Fusion{Fusion: ArmRRF60}, nil)
 	require.ErrorIs(t, err, ErrLegFellBack)
-	assert.False(t, errors.Is(err, ErrNoBM25Max))
+	assert.NotErrorIs(t, err, ErrNoBM25Max)
 }
 
 // The gate files of the fusion arms, committed before the first run, are
@@ -276,8 +275,8 @@ func TestTheFusionGatesAreWhole(t *testing.T) {
 		g, err := LoadGate(file)
 		require.NoError(t, err, file)
 		assert.Equal(t, "locomo", g.Set, file)
-		assert.Equal(t, "R@5", g.Metric, file)
-		assert.Equal(t, 1.0, g.MaxDrop, file)
+		assert.Equal(t, metricR5, g.Metric, file)
+		assert.InDelta(t, 1.0, g.MaxDrop, 1e-9, file)
 		fusion := strings.TrimPrefix(g.Arm, "vector+")
 		parsed, err := ParseArm(fusion)
 		require.NoError(t, err, file)

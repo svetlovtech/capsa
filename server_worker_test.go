@@ -54,7 +54,7 @@ func (h logSignal) waitLog(t *testing.T, s string) {
 // then at every interval, so a worker that goes silent loses its task.
 func TestWorkerRunsTheJanitorWithoutAProvider(t *testing.T) {
 	client := testdb.New(t)
-	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", IndexInterval: 40 * time.Millisecond}, nil)
+	srv := NewServer(&Config{HelixURL: urlLocalHelix, IndexInterval: 40 * time.Millisecond}, nil)
 	logs := logSignal(make(chan string, 16))
 	require.NoError(t, srv.Start(context.Background(), client, slog.New(logs)))
 	assert.False(t, srv.svc.HasEmbeddings(), "word-search only: the worker used to return at once here")
@@ -106,7 +106,7 @@ func TestWorkerRunsTheJanitorWithoutAProvider(t *testing.T) {
 // live one stands.
 func TestWorkerExpiresSessions(t *testing.T) {
 	client := testdb.New(t)
-	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", IndexInterval: 40 * time.Millisecond}, nil)
+	srv := NewServer(&Config{HelixURL: urlLocalHelix, IndexInterval: 40 * time.Millisecond}, nil)
 	logs := logSignal(make(chan string, 16))
 	require.NoError(t, srv.Start(context.Background(), client, slog.New(logs)))
 	repo := store.New(client)
@@ -153,7 +153,7 @@ func TestWorkerExpiresSessions(t *testing.T) {
 // line says how many, never a note.
 func TestWorkerEmbedsWaitingEpisodes(t *testing.T) {
 	client := testdb.New(t)
-	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", IndexInterval: 40 * time.Millisecond}, embed.NewFake(store.VectorDim))
+	srv := NewServer(&Config{HelixURL: urlLocalHelix, IndexInterval: 40 * time.Millisecond}, embed.NewFake(store.VectorDim))
 	logs := logSignal(make(chan string, 64))
 	require.NoError(t, srv.Start(context.Background(), client, slog.New(logs)))
 	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeRead, store.ScopeWrite}, nil)
@@ -198,7 +198,7 @@ drained:
 // secret.
 func TestWorkerSaysWhenNobodyCanSignIn(t *testing.T) {
 	client := testdb.New(t)
-	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", IndexInterval: time.Hour}, nil)
+	srv := NewServer(&Config{HelixURL: urlLocalHelix, IndexInterval: time.Hour}, nil)
 	logs := logSignal(make(chan string, 16))
 	require.NoError(t, srv.Start(context.Background(), client, slog.New(logs)))
 

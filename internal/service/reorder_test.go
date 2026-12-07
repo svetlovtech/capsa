@@ -137,12 +137,12 @@ func TestReorderTask(t *testing.T) {
 
 	// Exactly one of rank and before.
 	_, err = f.svc.ReorderTask(ctx, writer, f.slug, p[0], ReorderInput{})
-	assert.ErrorIs(t, err, ErrInvalidTask)
+	require.ErrorIs(t, err, ErrInvalidTask)
 	_, err = f.svc.ReorderTask(ctx, writer, f.slug, p[0], ReorderInput{Rank: new(int64(1)), Before: &p[1]})
-	assert.ErrorIs(t, err, ErrInvalidTask)
+	require.ErrorIs(t, err, ErrInvalidTask)
 	other := "tasks/nobody.md"
 	_, err = f.svc.ReorderTask(ctx, writer, f.slug, p[0], ReorderInput{Before: &other})
-	assert.ErrorIs(t, err, ErrInvalidTask, "a task outside the column is no place")
+	require.ErrorIs(t, err, ErrInvalidTask, "a task outside the column is no place")
 
 	// A lease of another token refuses the reorder; the holder's passes.
 	claimer := token(t, f.svc, store.ScopeWrite)
@@ -150,7 +150,7 @@ func TestReorderTask(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
 	_, err = f.svc.ReorderTask(ctx, writer, f.slug, claimed.Path, ReorderInput{Rank: new(int64(1))})
-	assert.ErrorIs(t, err, store.ErrLeaseHeld)
+	require.ErrorIs(t, err, store.ErrLeaseHeld)
 	_, err = f.svc.ReorderTask(ctx, claimer, f.slug, claimed.Path, ReorderInput{Rank: new(int64(1))})
 	require.NoError(t, err)
 }
