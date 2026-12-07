@@ -1,5 +1,26 @@
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-07
+
+The query log's retention, the console by its seven tasks, a fix at the door, and the repository without its
+working paper. **In short, by lane** — what a reader of the release looks for; the record of every line, written as
+it landed, follows below under Added, Changed and Fixed.
+
+- **server** — The query log has a retention: the worker folds it into the statistics' counters and deletes the
+  folded rows older than `CAPSA_QUERYLOG_RETENTION_DAYS` (30 by default; `0` keeps every row) — before, nothing
+  folded or pruned it but `Stats`, and a server grew with its searches.
+- **adminui** — The console names seven tasks: Today, Search, Memory, Tasks, Notes, Activity, System on the rail,
+  the six screens with a switcher of two links under the lede; `/board` is every bundle's board, and a bundle
+  without a task is watched; the catalogue is whole by default, «Current only» the filter; the Tokens screen takes
+  a token's tool groups. No route moved and no heading changed.
+- **api** — The five loopback-only routes answer every method from a peer that is not loopback as an unknown path
+  does — the status, the body and the `Content-Type`.
+- **docs** — `docs/benchmark.md` is the one document behind the README's figures. `docs/journal/` and `docs/eval/`
+  — the development's journal and its measurement reports — leave the repository, **and its history was rewritten
+  on 2026-12-07**: they are in no commit, and the versions 0.2.0 and 0.3.0 are retracted (go.mod).
+- **ci** — The CodeQL analysis is a gate on every pull request and push, and its weekly run cancels no push's.
+- **site** — Yandex Metrika on the landing, by the owner's decision: one third-party script, the snippet as a file.
+
 ### Added
 
 - **server** — The query log has a retention: the server's worker folds the log into the statistics' counters — a page of 1,000 rows each pass, at start and every `CAPSA_INDEX_INTERVAL_SECONDS`, whatever the retention — and deletes the folded rows older than `CAPSA_QUERYLOG_RETENTION_DAYS` (30 by default; `0` keeps every row; at most 3,650), on the first pass and then once an hour; a row no fold counted is never deleted, and the statistics do not move when the rows go. `capsa config show | export | check` carry the setting.
@@ -661,6 +682,7 @@ First public preview.
 The release `v0.1.0` was removed on 2026-12-05 with its tag — it ran on a store that is gone, and `go.mod` retracts
 it; the section above is kept as the record.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.1
 [0.3.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.0
 [0.2.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.2.0
