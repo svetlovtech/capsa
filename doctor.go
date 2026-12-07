@@ -215,7 +215,7 @@ func (r *Report) checkDiagnostics(ctx context.Context, client *helixdb.Client) (
 		case "storage.durability", "storage.data_device":
 			continue
 		case checkUnboundedScans:
-			r.unboundedScans(c)
+			r.unboundedScans(&c)
 			continue
 		}
 		switch c.Status {
@@ -241,7 +241,7 @@ const checkUnboundedScans = "queries.unbounded_scans"
 // label — a read of capsa's that is not listed, or another client's query —
 // is a `warn` that keeps the engine's lines, the labels and their counts.
 // A failure is repeated as it is.
-func (r *Report) unboundedScans(c helixdb.Check) {
+func (r *Report) unboundedScans(c *helixdb.Check) {
 	switch c.Status {
 	case "fail":
 		r.add(checkUnboundedScans, StatusFailed, c.Summary, c.Fix)
@@ -258,7 +258,7 @@ func (r *Report) unboundedScans(c helixdb.Check) {
 
 // unboundedWarned reads a `warn` of the engine line by line: capsa's own
 // line with its reason beside it, any other as the engine wrote it.
-func (r *Report) unboundedWarned(c helixdb.Check) {
+func (r *Report) unboundedWarned(c *helixdb.Check) {
 	reads := store.WholeLabelReads()
 	var own, lines []string
 	for _, scan := range store.UnboundedScans(c.Detail) {
