@@ -24,7 +24,8 @@ var allScopes = []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}
 const removedScopeSkills = "skills"
 
 // CreateToken issues a bearer token and returns its plaintext once: a token
-// of the installation's tool groups.
+// of the installation's tool groups. A name another token has is ErrExists,
+// and nothing is minted.
 func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, bundles []string) (string, *store.Token, error) {
 	return s.CreateTokenWithGroups(ctx, actor, name, scopes, bundles, nil)
 }
@@ -74,9 +75,21 @@ func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string,
 	tok, err := s.repo.CreateTokenWithGroups(ctx, name, hashToken(plaintext), plaintext[:12], scopes, ids, tools,
 		&store.AuditRow{Actor: actor, Action: "token.create", Extra: extra})
 	if err != nil {
-		return "", nil, wrap("create token", err)
+		return "", nil, mintRefused(name, err)
 	}
 	return plaintext, tok, nil
+}
+
+// mintRefused words a mint that was refused. A name that is taken is
+// ErrExists — the conflict the admin API answers 409 — with the name in the
+// reason; nothing is minted and no plaintext exists to show. Any other
+// refusal passes as it was, under the operation: the validation before the
+// write never comes here.
+func mintRefused(name string, err error) error {
+	if errors.Is(err, store.ErrTokenNameTaken) {
+		return fmt.Errorf("%w: the token name %q is taken", ErrExists, name)
+	}
+	return wrap("create token", err)
 }
 
 // tokenScopes is a token's scopes as stored: the read scope alone when none
