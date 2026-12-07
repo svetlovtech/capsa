@@ -122,7 +122,7 @@ func (p *Page) Limit(n int) *Page {
 // absent from its row (Row.Has says so).
 func (p *Page) Props(names ...string) *Page {
 	if len(names) == 0 {
-		names = []string{"$id"}
+		names = []string{propID}
 	}
 	p.props = names
 	return p
@@ -138,15 +138,13 @@ func (p *Page) name(prefix string) string {
 	return fmt.Sprintf("%s%d", prefix, p.params)
 }
 
-// param declares a typed parameter for a value: a string, an integer, a
-// bool, a time (epoch milliseconds), or what the caller declared already (a
-// ParamRef, an expression).
+// param declares a typed parameter for a value: what the caller declared
+// already (a ParamRef, an expression) and an integer are its own — an int,
+// an int64, a uint64 within an i64 — and every other value is valueParam's.
 func (p *Page) param(name string, value any) any {
 	switch v := value.(type) {
 	case helix.ParamRef, helix.Expr:
 		return v
-	case string:
-		return p.q.ParamString(name, v)
 	case int:
 		return p.q.ParamI64(name, int64(v))
 	case int64:
@@ -157,6 +155,18 @@ func (p *Page) param(name string, value any) any {
 			return p.q.ParamI64(name, 0)
 		}
 		return p.q.ParamI64(name, int64(v))
+	default:
+		return p.valueParam(name, value)
+	}
+}
+
+// valueParam declares the parameter of a value that is no integer: a string,
+// a float, a bool, or a time (epoch milliseconds). A value of any other type
+// fails the page.
+func (p *Page) valueParam(name string, value any) any {
+	switch v := value.(type) {
+	case string:
+		return p.q.ParamString(name, v)
 	case float64:
 		return p.q.ParamF64(name, v)
 	case bool:
@@ -194,7 +204,7 @@ func (p *Page) request() (helix.Request, error) {
 		t = t.Limit(p.limit)
 	}
 	if len(p.props) == 0 {
-		p.props = []string{"$id"}
+		p.props = []string{propID}
 	}
 	t = t.ValueMap(p.props...)
 	p.q.VarAs("rows", t)
