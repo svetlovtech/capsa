@@ -15,6 +15,9 @@
   that cite it. The funnel's two figures (what waits by age, what came out by outcome) are one line of keys that filter the list, and «Nearby» holds the
   groups by likeness with their candidates as the agent's `memory_inbox` sees them — by time, without candidates, when no embeddings provider is configured
   (`internal/adminui/DESIGN.md`, "Notes").
+- **api** — The three lines `/api/v1` planned are built, behind `write`: `POST /bundles/{slug}/episodes` (`memory_remember`, 201 with the episode's id),
+  `PATCH /bundles/{slug}/concepts/{path}` (`memory_edit`: a section replaced, appended, deleted or renamed) and `DELETE …/concepts/{path}`
+  (`memory_deprecate`, its two parameters in the query); `expected_version` means what it means everywhere, and the document and the index follow.
 
 ### Changed
 

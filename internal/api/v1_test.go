@@ -62,6 +62,12 @@ func v1Body(rt route) string {
 	switch rt.pattern + " " + rt.method {
 	case "/bundles/{slug}/concepts/{path...} PUT":
 		return `{"content":"---\ntype: How-to\n---\nДеплой\nШаг один, изменён.\n","expected_version":1}`
+	case "/bundles/{slug}/episodes POST":
+		return `{"text":"a note remembered through the door"}`
+	case "/bundles/{slug}/concepts/{path...} PATCH": // the seeded concept has no heading to replace: an append
+		return `{"section":"Notes","append":true,"content":"A note from the door."}`
+	case "/bundles/{slug}/concepts/{path...} DELETE":
+		return ``
 	case "/bundles/{slug}/episodes/consolidate POST":
 		return `{}`
 	case "/bundles/{slug}/lint/fix POST":
@@ -207,13 +213,14 @@ func TestV1BundleRestriction(t *testing.T) {
 }
 
 // TestV1Index: the index answers every active token — whatever its scopes —
-// the routes it may call, and the planned ones it would; no token is 401.
+// the routes it may call, and no planned ones: every line is built; no
+// token is 401.
 func TestV1Index(t *testing.T) {
 	f := newV1Fix(t)
 	for _, tok := range []struct {
 		name, plaintext string
 		reads, writes   int
-	}{{"full", f.full, 14, 13}, {"reader", f.reader, 14, 0}, {"writer", f.writer, 0, 13}, {"other", f.other, 14, 13}} {
+	}{{"full", f.full, 14, 16}, {"reader", f.reader, 14, 0}, {"writer", f.writer, 0, 16}, {"other", f.other, 14, 16}} {
 		r := call(t, f.h, "GET", "/api/v1", tok.plaintext, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		require.Equal(t, APIVersion, r.obj()["version"], tok.name)
@@ -232,12 +239,8 @@ func TestV1Index(t *testing.T) {
 		}
 		assert.Equal(t, tok.reads, reads, "%s: the reads it may call", tok.name)
 		assert.Equal(t, tok.writes, writes, "%s: the writes it may call", tok.name)
-		planned, _ := r.obj()["planned"].([]any)
-		if tok.writes == 0 {
-			assert.Empty(t, planned, "%s: no planned write for a token that may not write", tok.name)
-		} else {
-			assert.Len(t, planned, 3, tok.name)
-		}
+		_, planned := r.obj()["planned"]
+		assert.False(t, planned, "%s: nothing is planned; the three writes are among the routes", tok.name)
 	}
 	assert.Equal(t, http.StatusUnauthorized, call(t, f.h, "GET", V1Prefix+"/bundles", "", "").status, "no token")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, "GET", V1Prefix+"/bundles", "not-a-token", "").status, "an unknown token")

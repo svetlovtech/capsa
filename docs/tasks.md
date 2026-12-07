@@ -6,7 +6,7 @@ versioned, in plaintext like everything else — so a bundle that holds tasks
 still exports 1:1 and reads the same in any other OKF consumer.
 
 This document is the model, the service API on `main`
-(`internal/service/tasks.go`), the MCP tools and the admin routes as they are
+(`internal/service/task_*.go`), the MCP tools and the admin routes as they are
 registered and wired (2026-12-03). The README's "MCP tools" table is the
 user-facing version of §4, one tool per line; [mcp.md](mcp.md) is the
 contract.
@@ -301,7 +301,7 @@ the lease length and that it must renew or finish before `lease_expires_at`.
 
 ## 5. The admin routes
 
-Wired on `main` (`internal/api/admin.go`), behind the admin scope, with the
+Wired on `main` (`internal/api/tasks.go`), behind the admin scope, with the
 admin token's bundle restriction as for concepts: a read goes through the
 service (a foreign bundle answers 404 like an unknown one), a write starts
 with `existingBundle` (404 for an unknown bundle — the admin API never

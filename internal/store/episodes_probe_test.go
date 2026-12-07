@@ -1,7 +1,8 @@
 package store
 
 // The measurements the episode family's design rests on (E1, 2026-12-04):
-// what the engine answers to the shapes episodes.go sends. Each test pins a
+// what the engine answers to the shapes the family's files send (episodes.go,
+// episode_queue.go, episode_vectors.go, episode_cites.go). Each test pins a
 // shape — the answer's form, a refusal, a value — and logs its cost; a cost
 // is never asserted (rule 12: no timing).
 
