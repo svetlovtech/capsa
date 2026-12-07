@@ -36,7 +36,7 @@ func TestImportStopsAndIsFinishedByTheNext(t *testing.T) {
 	reader := token(t, svc, store.ScopeRead)
 	const stop = "STOP-IMPORT-7c1"
 	root := writeFiles(t, map[string]string{
-		"a.md":         "---\ntype: Note\ntitle: A\n---\n# A\n\nThe first concept links to [b](b.md).\n",
+		fileNameA:      "---\ntype: Note\ntitle: A\n---\n# A\n\nThe first concept links to [b](b.md).\n",
 		"sub/index.md": "---\nokf_version: \"0.3\"\n---\n# Not reserved here\n",
 	})
 
@@ -55,7 +55,7 @@ func TestImportStopsAndIsFinishedByTheNext(t *testing.T) {
 	// The directory gains b, whose body carries the marker word, and a
 	// changes. The run writes a, is refused on b, and stops: no prune, no
 	// relink, a row that says so.
-	require.NoError(t, writeFile(root, "a.md", "---\ntype: Note\ntitle: A\n---\n# A\n\nChanged, and still linking [b](b.md).\n"))
+	require.NoError(t, writeFile(root, fileNameA, "---\ntype: Note\ntitle: A\n---\n# A\n\nChanged, and still linking [b](b.md).\n"))
 	require.NoError(t, writeFile(root, "b.md", "---\ntype: Note\ntitle: B\n---\n# B\n\nThe second concept carries the stop word "+stop+".\n"))
 	gun.refuse([]string{stop})
 	st, err = svc.ImportBundle(t.Context(), "import", root, "atomic", true, false)
@@ -91,7 +91,7 @@ func TestImportStopsAndIsFinishedByTheNext(t *testing.T) {
 	require.Len(t, mustGet(t, svc, reader, "atomic", "a").Neighbors, 1, "the late link, with the run that finished the work")
 	assert.Equal(t, "b", mustGet(t, svc, reader, "atomic", "a").Neighbors[0].Path)
 	_, err = svc.GetConcept(t.Context(), reader, "atomic", "notes/extra")
-	assert.ErrorIs(t, err, store.ErrNotFound, "the prune ran, after every write succeeded")
+	require.ErrorIs(t, err, store.ErrNotFound, "the prune ran, after every write succeeded")
 	assert.NotNil(t, auditOf(auditEntries(t, repo), "concept.delete", "notes/extra"))
 	row = mustAudit(t, repo, "bundle.import", root)
 	assert.Equal(t, true, mustKey(t, row.Detail, "complete"))
@@ -107,7 +107,7 @@ func TestImportThatStoresNothingCreatesNothing(t *testing.T) {
 	svc.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	const stop = "STOP-IMPORT-7c1"
 	root := writeFiles(t, map[string]string{
-		"a.md": "---\ntype: Note\ntitle: A\n---\n# A\n\nCarrying " + stop + " from the first line.\n",
+		fileNameA: "---\ntype: Note\ntitle: A\n---\n# A\n\nCarrying " + stop + " from the first line.\n",
 	})
 	gun.refuse([]string{stop})
 	st, err := svc.ImportBundle(t.Context(), "import", root, "fresh", false, false)
@@ -115,7 +115,7 @@ func TestImportThatStoresNothingCreatesNothing(t *testing.T) {
 	require.NotNil(t, st)
 	assert.Zero(t, st.Created, "nothing was stored")
 	_, err = svc.bundle(t.Context(), "fresh")
-	assert.ErrorIs(t, err, ErrNoBundle, "the write that would have created it never landed")
+	require.ErrorIs(t, err, ErrNoBundle, "the write that would have created it never landed")
 	bundles, err := svc.ListBundles(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, bundles)

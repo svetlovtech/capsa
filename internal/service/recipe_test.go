@@ -50,8 +50,8 @@ func TestRecipeIsPartOfTheVectorsIdentity(t *testing.T) {
 	assert.Equal(t, "fake", v1.chunkIdentity(), "the default is v1: the bare model's name, so a stored graph stays valid")
 	v2 := New(repo, rec, logger, Config{EmbeddingsTitleFirst: true})
 	assert.Equal(t, "fake@v2", v2.chunkIdentity())
-	assert.Equal(t, "title: Shipping | text: ship it", v2.chunkInput(&store.PendingChunk{Heading: "Deploy", Text: "ship it", Title: "Shipping"}))
-	assert.Equal(t, "Deploy\nship it", v1.chunkInput(&store.PendingChunk{Heading: "Deploy", Text: "ship it", Title: "Shipping"}))
+	assert.Equal(t, "title: Shipping | text: ship it", v2.chunkInput(&store.PendingChunk{Heading: fixtureDeployWord, Text: "ship it", Title: "Shipping"}))
+	assert.Equal(t, "Deploy\nship it", v1.chunkInput(&store.PendingChunk{Heading: fixtureDeployWord, Text: "ship it", Title: "Shipping"}))
 
 	writer := token(t, v1, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()
