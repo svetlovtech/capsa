@@ -1,4 +1,4 @@
-// The Kanban board of the tasks (journal 027, 4): who holds which task,
+// The Kanban board of the tasks: who holds which task,
 // until when, and what is blocked by what. Routes: /board (every bundle's
 // board — a bundle that holds a task is a group, in the listing's order) and
 // /board/<slug> (a bundle's own board: five columns — open, in progress,
