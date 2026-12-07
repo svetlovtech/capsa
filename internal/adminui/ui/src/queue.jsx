@@ -48,7 +48,6 @@ const AGES = [
 const STACK = ['review', 'noop', 'applied']
 
 const count = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : '—')
-const bytes = (n) => (typeof n === 'number' ? `${count(n)} B` : '—')
 const pct = (n, of) => (of ? `${Math.round((100 * n) / of)}%` : '—')
 
 // when is a time of the API as a line of a table: ISO, UTC, to the minute.
@@ -73,13 +72,6 @@ function age(t) {
     }
   }
   return 'just now'
-}
-
-// waited is how long the oldest has waited, in words: the age without its
-// «ago» — the figure the funnel names at a glance.
-function waited(t) {
-  const a = age(t)
-  return a === 'just now' ? 'under a minute' : a.replace(/ ago$/, '')
 }
 
 // ageClass is the service's four classes, on the client's clock: the first
@@ -249,7 +241,6 @@ function BundleQueue({ slug }) {
   }
 
   const groups = page?.mode === 'time' || !page ? null : page
-  const noted = (e) => e.content.split('\n')[0] || ''
 
   return (
     <View title={`Notes · ${slug}`}>
@@ -270,8 +261,7 @@ function BundleQueue({ slug }) {
                 <span className="num queue-value">{count(page.remaining)}</span> note{page.remaining === 1 ? '' : 's'} wait{page.remaining === 1 ? 's' : ''}
                 {page.oldest_at ? (
                   <>
-                    , the oldest since <span className="num">{age(page.oldest_at)}</span>{' '}
-                    <span className="help-inline num">{when(page.oldest_at)}</span>
+                    , the oldest <span className="num" title={when(page.oldest_at)}>{age(page.oldest_at)}</span>
                   </>
                 ) : null}
                 .
@@ -384,7 +374,7 @@ function BundleQueue({ slug }) {
       )}
 
       {page && page.episodes.length > 0 && (
-        <details className="nearby" open={groups === null}>
+        <details className="nearby" open={Boolean(groups)}>
           <summary>Nearby — the notes by likeness, with candidates</summary>
           {groups === null ? (
             <p className="help">
@@ -466,23 +456,33 @@ const MOST = 200
 function NoteRow({ slug, note: e, ticked, onTick, onOpen }) {
   const isWaiting = !e.outcome
   const out = OUTCOMES.find((o) => o.value === e.outcome)
+  // said is a marked note's outcome in words; became is the concept it
+  // became — the concepts that cite it (the mark's own paths are not on the
+  // log's row, and the row says so when none cites it).
+  const said = !isWaiting && out ? `${e.outcome === 'applied' ? '✓ ' : e.outcome === 'review' ? '? ' : ''}${out.said}` : ''
+  const became = e.cited_by?.length ? e.cited_by.join(', ') : e.outcome === 'applied' ? 'the concept is not named on this row' : ''
   return (
     <li className={`note-row${isWaiting ? '' : ' note-marked'}`}>
       <span className="note-tick">
-        {isWaiting && (
-          <input type="checkbox" aria-label={`Select note #${count(e.id)}`} checked={ticked} onChange={(ev) => onTick(e.id, ev.target.checked)} />
-        )}
+        {isWaiting && <input type="checkbox" aria-label={`Select note #${count(e.id)}`} checked={ticked} onChange={(ev) => onTick(e.id, ev.target.checked)} />}
       </span>
       <button type="button" className="note-main" onClick={() => onOpen(e)} aria-label={`Open note #${count(e.id)} whole`}>
-        <span className="note-meta num">
-          <span className="note-age">{age(e.happened_at)}</span>
-          {e.actor && <span className="note-actor">{e.actor}</span>}
-          <span className={`note-state${isWaiting ? '' : ' note-done'}`}>
-            {isWaiting ? 'waiting' : out ? `${e.outcome === 'applied' ? '✓ ' : e.outcome === 'review' ? '? ' : ''}${out.said}` : e.outcome}
-            {!isWaiting && e.cited_by?.length > 0 && ` · ${e.cited_by.join(', ')}`}
+        <span className="note-meta">
+          <span className="note-age num" title={when(e.happened_at)}>
+            {age(e.happened_at)}
           </span>
+          <span className="note-actor">{e.actor || '—'}</span>
         </span>
-        <span className="note-text">{e.content}</span>
+        <span className="note-text">
+          {said && (
+            <span className="note-done">
+              {said}
+              {became && ` · ${became}`}
+            </span>
+          )}
+          {said && ' · '}
+          {e.content}
+        </span>
       </button>
     </li>
   )
@@ -706,20 +706,6 @@ function Funnel({ read, ageFilter, onAge, logFilter, onOutcome }) {
     <section className="funnel" aria-labelledby="queue-funnel-h">
       <h2 id="queue-funnel-h">What waits, how old — and what came out of it</h2>
       <p className="funnel-lede">
-        {f.waiting > 0 ? (
-          f.oldest_at ? (
-            <>
-              The oldest of the <span className="num">{count(f.waiting)}</span> waiting has waited <strong>{waited(f.oldest_at)}</strong> — since{' '}
-              <span className="num">{when(f.oldest_at)}</span>.{' '}
-            </>
-          ) : (
-            <>
-              <span className="num">{count(f.waiting)}</span> episodes wait.{' '}
-            </>
-          )
-        ) : (
-          'Nothing waits in this bundle. '
-        )}
         {cameOut > 0 ? (
           <>
             Of the <span className="num">{count(cameOut)}</span> episode{cameOut === 1 ? '' : 's'} that came out in the last {window},{' '}
@@ -729,6 +715,40 @@ function Funnel({ read, ageFilter, onAge, logFilter, onOutcome }) {
           <>Nothing came out of the queue in the last {window}.</>
         )}
       </p>
+      <div className="funnel-line">
+        <span className="funnel-line-part">
+          <span className="funnel-line-name">By age:</span>{' '}
+          {classes.map((cl) => {
+            const on = ageFilter === cl.age
+            return (
+              <button
+                key={cl.age}
+                type="button"
+                className={`funnel-key${on ? ' funnel-on' : ''}`}
+                aria-pressed={on}
+                title={`${cl.days}: ${count(cl.n)} of ${count(f.waiting)} waiting`}
+                onClick={() => onAge(on ? null : cl.age)}
+              >
+                <span className="num">{count(cl.n)}</span> {cl.label}
+              </button>
+            )
+          })}
+        </span>
+        <span className="funnel-line-part">
+          <span className="funnel-line-name">Out in {window}:</span>{' '}
+          {OUTCOMES.map((o) => {
+            const on = logFilter === o.value
+            return (
+              <button key={o.value} type="button" className={`funnel-key${on ? ' funnel-on' : ''}`} aria-pressed={on} onClick={() => onOutcome(on ? null : o.value)}>
+                <span className={`funnel-swatch funnel-${o.value}`} aria-hidden="true" />
+                <span className="num">{count(outcomes[o.value] || 0)}</span> {o.said}
+              </button>
+            )
+          })}
+        </span>
+      </div>
+      <details className="funnel-tables">
+        <summary>The same numbers as charts and tables</summary>
       <div className="funnel-figure">
         <div className="funnel-part">
           <h3>What waits, by age</h3>
@@ -806,8 +826,6 @@ function Funnel({ read, ageFilter, onAge, logFilter, onOutcome }) {
         </div>
       </div>
       {f.cut && <p className="help">More rows than the count reads: the ages are of the oldest episodes, the outcomes of the newest marks.</p>}
-      <details className="funnel-tables">
-        <summary>The same numbers: the ages, the outcomes, a day of the window</summary>
         <div className="table-wrap">
           <table className="table">
             <caption>Waiting episodes by age — {count(f.waiting)} in all{f.oldest_at ? `, the oldest since ${when(f.oldest_at)}` : ''}</caption>

@@ -234,7 +234,7 @@
 
 .note-main {
   display: grid;
-  grid-template-columns: minmax(10rem, 16rem) 1fr;
+  grid-template-columns: 5.5rem 6.5rem 1fr;
   column-gap: var(--space-4);
   align-items: baseline;
   width: 100%;
@@ -254,10 +254,11 @@
 }
 
 .note-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 var(--space-2);
+  display: contents;
+}
+
+.note-age,
+.note-actor {
   color: var(--color-muted);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -265,16 +266,14 @@
 }
 
 .note-actor {
+  overflow: hidden;
   color: var(--color-fg);
-}
-
-.note-state {
-  flex-basis: 100%;
-  color: var(--color-muted);
+  text-overflow: ellipsis;
 }
 
 .note-done {
   color: var(--color-fg);
+  font-weight: 600;
 }
 
 .note-text {
@@ -290,6 +289,10 @@
 
 .note-marked .note-text {
   color: var(--color-muted);
+}
+
+.note-marked .note-done {
+  color: var(--color-fg);
 }
 
 .nearby {
@@ -317,9 +320,28 @@
   white-space: nowrap;
 }
 
-.help-inline {
+.funnel-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+  margin: var(--space-3) 0 var(--space-2);
+}
+
+.funnel-line-part {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.funnel-line-name {
   color: var(--color-muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
+}
+
+.funnel-tables .funnel-figure {
+  margin-top: var(--space-4);
 }
 
 .mark-lead {
@@ -692,6 +714,11 @@
   .note-main {
     grid-template-columns: 1fr;
     row-gap: var(--space-1);
+  }
+
+  .note-meta {
+    display: flex;
+    gap: var(--space-2);
   }
 
   .mark-outcomes {
