@@ -500,6 +500,23 @@ last day whole at every width: the label is anchored to the axis's right end,
 and a label that would run into it is not drawn. Between 760 and 960 the two
 panes stack, as built.
 
+**A table takes its content's width** — `width: max-content` with
+`min-width: 100%` — so no column narrows below what its content needs, and a
+table wider than its wrapper scrolls inside it, its first column staying.
+Before, the automatic layout gave an over-wide table's columns their least
+width, and a path that may break anywhere was cut to two or three characters a
+line (Activity's Path, the audit rows' hash, Tokens' «Tool groups»). A cell's
+content wraps past a most — the smaller of 24rem and nine tenths of the
+viewport — so a path, a hash or a line of scopes breaks inside its cell and
+nowhere else, and on a phone no column is wider than the screen; a cell that
+never wraps has none, since its content would spill into the next column
+rather than break. A table whose content fits is as `width: 100%` laid it
+out. **The price is named:** a table that fitted only by wrapping a long
+column — the concept's catalogue, its path whole now — is cut from now on.
+The most is read from the viewport, not from the wrapper: a query container
+reports no width of its own, and the wrapper of a box that sizes itself by
+its content collapsed to nothing on the concept's page.
+
 **Measured, not changed** (2026-12-07, at 390): a note's text on Notes is
 334px of its row's 341, the age and the actor on a line above it; the figures
 of Today, Activity and State already stack — Today's is a sentence that
