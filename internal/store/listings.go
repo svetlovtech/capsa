@@ -36,9 +36,9 @@ var currentStatuses = []string{"draft", "stable"}
 // The properties of the two listings' rows: the bundle's uuid is a property
 // of the concept, so one read carries it.
 var (
-	summaryProps = []string{"$id", "key", "path", "type", "title", "description", "status", "version", "updated_at", "bundle_id"}
-	typedProps   = []string{"$id", "key", "path", "type", "title", "description", "status", "version", "updated_at", "frontmatter", taskRank}
-	contentProps = []string{"$id", "key", "path", "content", taskRank}
+	summaryProps = []string{propID, propKey, propPath, propType, propTitle, propDescription, propStatus, propVersion, propUpdatedAt, "bundle_id"}
+	typedProps   = []string{propID, propKey, propPath, propType, propTitle, propDescription, propStatus, propVersion, propUpdatedAt, "frontmatter", taskRank}
+	contentProps = []string{propID, propKey, propPath, propContent, taskRank}
 )
 
 // ListConcepts lists every concept of the bundle under a path prefix, in path
@@ -57,9 +57,9 @@ func (r *Repo) ListConceptsPage(ctx context.Context, slug, prefix, after string,
 		page: func() *Page {
 			p := NewPage(helixdb.LabelConcept)
 			if !includeNotCurrent {
-				p.In("status", currentStatuses)
+				p.In(propStatus, currentStatuses)
 			}
-			return p.Asc("key").Props(summaryProps...)
+			return p.Asc(propKey).Props(summaryProps...)
 		},
 		size: listingPage,
 		of:   summaryOf,
@@ -81,11 +81,11 @@ func (r *Repo) ListConceptsPage(ctx context.Context, slug, prefix, after string,
 func (r *Repo) ListConceptsByType(ctx context.Context, slug, typ string, q TypedQuery) ([]TypedConcept, error) {
 	l := bundleListing[TypedConcept]{
 		page: func() *Page {
-			p := NewPage(helixdb.LabelConcept).Eq("type", typ)
+			p := NewPage(helixdb.LabelConcept).Eq(propType, typ)
 			if len(q.Statuses) > 0 {
-				p.In("status", q.Statuses)
+				p.In(propStatus, q.Statuses)
 			}
-			return p.Asc("key").Props(typedProps...)
+			return p.Asc(propKey).Props(typedProps...)
 		},
 		size: listingPage,
 		of:   typedOf,
@@ -102,7 +102,7 @@ func (r *Repo) ListConceptsByType(ctx context.Context, slug, typ string, q Typed
 // service parses the links of a bundle from, and what an export writes back.
 func (r *Repo) ListConceptContents(ctx context.Context, slug string) ([]ConceptContent, error) {
 	l := bundleListing[ConceptContent]{
-		page: func() *Page { return NewPage(helixdb.LabelConcept).Asc("key").Props(contentProps...) },
+		page: func() *Page { return NewPage(helixdb.LabelConcept).Asc(propKey).Props(contentProps...) },
 		size: contentPage,
 		of:   contentOf,
 	}
@@ -111,6 +111,20 @@ func (r *Repo) ListConceptContents(ctx context.Context, slug string) ([]ConceptC
 		return nil, opErr("list concept contents", err)
 	}
 	return out, nil
+}
+
+// listingWalk is one run of bundleListing's read over a bundle: the rows
+// gathered so far, the cursor and the bound.
+type listingWalk[T any] struct {
+	l         bundleListing[T]
+	r         *Repo
+	prefixKey string
+	prefix    string
+	// after is the cursor: moved by every row of the bundle the walk meets,
+	// listed or skipped.
+	after string
+	limit int
+	out   []T
 }
 
 // bundleListing is one listing of a bundle's concepts.
@@ -136,85 +150,114 @@ type bundleListing[T any] struct {
 // sorts before that bound; it is read first, by its key, through the page's
 // own filters.
 func (l bundleListing[T]) read(ctx context.Context, r *Repo, slug, prefix, after string, limit int) ([]T, error) {
-	var out []T
-	prefixKey := slug + "/"
-	// take keeps the rows that are the bundle's and under the prefix, up to
-	// the limit; done says the walk left the bundle or enough rows are
-	// gathered, and added is how many it kept.
-	take := func(rows []Row) (done bool, added int, err error) {
-		for i := range rows {
-			if key := rows[i].Str("key"); !strings.HasPrefix(key, prefixKey) {
-				return true, added, rows[i].Err()
-			}
-			after = rows[i].Str("path")
-			if (limit > 0 && len(out) >= limit) || !strings.HasPrefix(after, prefix) {
-				continue
-			}
-			v, err := l.of(&rows[i])
-			if err != nil {
-				return false, added, err
-			}
-			out = append(out, v)
-			added++
-		}
-		for i := range rows {
-			if err := rows[i].Err(); err != nil {
-				return false, added, err
-			}
-		}
-		return limit > 0 && len(out) >= limit, added, nil
-	}
+	w := listingWalk[T]{l: l, r: r, prefixKey: slug + "/", prefix: prefix, after: after, limit: limit}
 	if prefix != "" && prefix > after {
-		// A one-member list is the key's equality: a page's Eq names its
-		// parameter without a number, so a second one beside the page's own
-		// is refused.
-		rows, err := r.Rows(ctx, l.page().In("key", []string{prefixKey + prefix}).Limit(1))
-		if err != nil {
-			return nil, err
-		}
-		if done, _, err := take(rows); err != nil || done {
-			return out, err
+		if done, err := w.prefixOwn(ctx); err != nil || done {
+			return w.out, err
 		}
 	}
-	if limit > 0 && len(out) >= limit {
-		return out, nil
+	if w.full() {
+		return w.out, nil
 	}
-	// A page asks for the rows still wanted; one that added nothing makes
-	// the next ask twice as many, so rows to skip cost logarithmically many
-	// requests and never a wider page than size.
+	return w.walk(ctx)
+}
+
+// prefixOwn reads the concept whose path is the prefix itself, by its key,
+// before the pages: done says the walk ends with it.
+func (w *listingWalk[T]) prefixOwn(ctx context.Context) (done bool, err error) {
+	// A one-member list is the key's equality: a page's Eq names its
+	// parameter without a number, so a second one beside the page's own
+	// is refused.
+	rows, err := w.r.Rows(ctx, w.l.page().In(propKey, []string{w.prefixKey + w.prefix}).Limit(1))
+	if err != nil {
+		return false, err
+	}
+	done, _, err = w.take(rows)
+	return done, err
+}
+
+// full says enough rows are gathered for the limit.
+func (w *listingWalk[T]) full() bool {
+	return w.limit > 0 && len(w.out) >= w.limit
+}
+
+// skips says a row of the bundle is not listed: enough rows are gathered, or
+// its path is not under the prefix.
+func (w *listingWalk[T]) skips(path string) bool {
+	return w.full() || !strings.HasPrefix(path, w.prefix)
+}
+
+// walk reads the pages behind the cursor until the bundle ends, enough rows
+// are gathered or a page comes short. A page asks for the rows still wanted;
+// one that added nothing makes the next ask twice as many, so rows to skip
+// cost logarithmically many requests and never a wider page than size.
+func (w *listingWalk[T]) walk(ctx context.Context) ([]T, error) {
 	var wide int
 	for {
-		want := l.size
-		if limit > 0 {
-			want = max(limit-len(out), 1)
-		}
-		ask := min(l.size, max(want, wide))
-		rows, err := r.Rows(ctx, l.page().After("key", prefixKey+max(after, prefix)).Limit(ask))
+		ask := w.askFor(wide)
+		rows, err := w.r.Rows(ctx, w.l.page().After(propKey, w.prefixKey+max(w.after, w.prefix)).Limit(ask))
 		if err != nil {
 			return nil, err
 		}
-		done, added, err := take(rows)
+		done, added, err := w.take(rows)
 		if err != nil || done || len(rows) < ask {
-			return out, err
+			return w.out, err
 		}
 		wide = 0
 		if added == 0 {
-			wide = min(2*ask, l.size)
+			wide = min(2*ask, w.l.size)
 		}
 	}
+}
+
+// askFor is how many rows the next page asks for: the rows still wanted, or
+// the wider ask after a page that added nothing, never more than size.
+func (w *listingWalk[T]) askFor(wide int) int {
+	want := w.l.size
+	if w.limit > 0 {
+		want = max(w.limit-len(w.out), 1)
+	}
+	return min(w.l.size, max(want, wide))
+}
+
+// take keeps the rows that are the bundle's and under the prefix, up to the
+// limit; done says the walk left the bundle or enough rows are gathered, and
+// added is how many it kept.
+func (w *listingWalk[T]) take(rows []Row) (done bool, added int, err error) {
+	for i := range rows {
+		if key := rows[i].Str(propKey); !strings.HasPrefix(key, w.prefixKey) {
+			return true, added, rows[i].Err()
+		}
+		w.after = rows[i].Str(propPath)
+		if w.skips(w.after) {
+			continue
+		}
+		v, err := w.l.of(&rows[i])
+		if err != nil {
+			return false, added, err
+		}
+		w.out = append(w.out, v)
+		added++
+	}
+	for i := range rows {
+		if err := rows[i].Err(); err != nil {
+			return false, added, err
+		}
+	}
+	return w.full(), added, nil
 }
 
 // summaryOf is a listing entry as its row carries it.
 func summaryOf(row *Row) (ConceptSummary, error) {
 	s := ConceptSummary{
 		BundleID:    row.Str("bundle_id"),
-		Path:        row.Str("path"),
-		Type:        row.Str("type"),
-		Title:       row.Str("title"),
-		Description: row.Str("description"),
-		Status:      row.Str("status"),
-		Version:     row.Int("version"),
-		UpdatedAt:   row.Time("updated_at"),
+		Path:        row.Str(propPath),
+		Type:        row.Str(propType),
+		Title:       row.Str(propTitle),
+		Description: row.Str(propDescription),
+		Status:      row.Str(propStatus),
+		Version:     row.Int(propVersion),
+		UpdatedAt:   row.Time(propUpdatedAt),
 	}
 	return s, row.Err()
 }
@@ -224,13 +267,13 @@ func summaryOf(row *Row) (ConceptSummary, error) {
 func typedOf(row *Row) (TypedConcept, error) {
 	c := TypedConcept{
 		ID:          row.ID(),
-		Path:        row.Str("path"),
-		Type:        row.Str("type"),
-		Title:       row.Str("title"),
-		Description: row.Str("description"),
-		Status:      row.Str("status"),
-		Version:     row.Int("version"),
-		UpdatedAt:   row.Time("updated_at"),
+		Path:        row.Str(propPath),
+		Type:        row.Str(propType),
+		Title:       row.Str(propTitle),
+		Description: row.Str(propDescription),
+		Status:      row.Str(propStatus),
+		Version:     row.Int(propVersion),
+		UpdatedAt:   row.Time(propUpdatedAt),
 	}
 	if row.Has(taskRank) {
 		rank := row.Int64(taskRank)
@@ -244,7 +287,7 @@ func typedOf(row *Row) (TypedConcept, error) {
 
 // contentOf is a concept's identity and its whole file.
 func contentOf(row *Row) (ConceptContent, error) {
-	c := ConceptContent{ID: row.ID(), Path: row.Str("path"), Content: row.Str("content")}
+	c := ConceptContent{ID: row.ID(), Path: row.Str(propPath), Content: row.Str(propContent)}
 	if row.Has(taskRank) {
 		rank := row.Int64(taskRank)
 		c.Rank = &rank

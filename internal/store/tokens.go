@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	helix "github.com/helixdb/helix-db/sdks/go"
 
@@ -12,7 +13,7 @@ import (
 )
 
 // tokenProps are a token node's properties, as its rows are read.
-var tokenProps = []string{"id", "name", "hash", "prefix", "scopes", "bundle_ids", "tool_groups", "created_at", "last_used_at", "revoked_at"}
+var tokenProps = []string{"id", propName, "hash", "prefix", "scopes", "bundle_ids", "tool_groups", propCreatedAt, "last_used_at", "revoked_at"}
 
 // tokenOf is the token of a row that carries tokenProps. A token with no
 // `bundle_ids` is restricted to nothing: every bundle (BundleIDs nil); one
@@ -20,13 +21,13 @@ var tokenProps = []string{"id", "name", "hash", "prefix", "scopes", "bundle_ids"
 func tokenOf(row *Row) (*Token, error) {
 	tok := &Token{
 		ID:         row.Str("id"),
-		Name:       row.Str("name"),
+		Name:       row.Str(propName),
 		TokenHash:  row.Str("hash"),
 		Prefix:     row.Str("prefix"),
 		Scopes:     row.Strs("scopes"),
 		BundleIDs:  row.Strs("bundle_ids"),
 		ToolGroups: row.Strs("tool_groups"),
-		CreatedAt:  row.Time("created_at"),
+		CreatedAt:  row.Time(propCreatedAt),
 		LastUsedAt: row.TimePtr("last_used_at"),
 		RevokedAt:  row.TimePtr("revoked_at"),
 	}
@@ -76,11 +77,11 @@ func (r *Repo) CreateTokenWithGroups(ctx context.Context, name, hash, prefix str
 	w := newWrite("create_token")
 	props := helix.Props{
 		helix.Prop("id", w.Str("_id", tok.ID)),
-		helix.Prop("name", w.Str("_name", name)),
+		helix.Prop(propName, w.Str("_name", name)),
 		helix.Prop("hash", w.Str("_hash", hash)),
 		helix.Prop("prefix", w.Str("_prefix", prefix)),
 		helix.Prop("scopes", w.Strs("_scopes", scopes)),
-		helix.Prop("created_at", helix.ExprTimestamp()),
+		helix.Prop(propCreatedAt, helix.ExprTimestamp()),
 	}
 	if len(bundleIDs) > 0 {
 		props = append(props, helix.Prop("bundle_ids", w.Strs("_bundles", bundleIDs)))
@@ -90,7 +91,7 @@ func (r *Repo) CreateTokenWithGroups(ctx context.Context, name, hash, prefix str
 	}
 	w.Bind("_t", helix.G().AddN(helixdb.LabelToken, props))
 	// The server's clock set created_at: read it in the same request.
-	w.Project("_made", "_t", "created_at")
+	w.Project("_made", "_t", propCreatedAt)
 	if audit != nil {
 		a := *audit
 		a.TokenID = tok.ID
@@ -101,18 +102,29 @@ func (r *Repo) CreateTokenWithGroups(ctx context.Context, name, hash, prefix str
 	if err != nil {
 		return nil, fmt.Errorf("create token: %w", err)
 	}
-	made, _, err := ans.Row("_made")
+	tok.CreatedAt, err = createdAtOf(ans, "_made")
 	if err != nil {
-		return nil, fmt.Errorf("create token: the token's creation time did not come back: %w", err)
+		return nil, err
+	}
+	return tok, nil
+}
+
+// createdAtOf reads the creation time a create answers in the same request —
+// the server's clock set it — from the node the request projected under
+// name: the row and its `created_at`, or an error when the answer did not
+// bring it back.
+func createdAtOf(ans *Answer, name string) (time.Time, error) {
+	made, _, err := ans.Row(name)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("create token: the token's creation time did not come back: %w", err)
 	}
 	if made == nil {
-		return nil, errors.New("create token: the token's creation time did not come back")
+		return time.Time{}, errors.New("create token: the token's creation time did not come back")
 	}
 	if err := made.Err(); err != nil {
-		return nil, fmt.Errorf("create token: %w", err)
+		return time.Time{}, fmt.Errorf("create token: %w", err)
 	}
-	tok.CreatedAt = made.Time("created_at")
-	return tok, nil
+	return made.Time(propCreatedAt), nil
 }
 
 // GetTokenByHash resolves a plaintext token's hash: the bearer gate's read,
@@ -128,7 +140,7 @@ func (r *Repo) GetToken(ctx context.Context, id string) (*Token, error) {
 
 // GetTokenByName returns the token by its name.
 func (r *Repo) GetTokenByName(ctx context.Context, name string) (*Token, error) {
-	return r.token(ctx, "name", name, "get token by name")
+	return r.token(ctx, propName, name, "get token by name")
 }
 
 // ListTokens returns every token, newest first — by the server's clock when
@@ -139,8 +151,8 @@ func (r *Repo) ListTokens(ctx context.Context) ([]Token, error) {
 	q := helix.ReadQuery("list_tokens")
 	q.VarAs("rows", helix.G().NWithLabel(helixdb.LabelToken).
 		OrderByMultiple(
-			helix.Ordering{Property: "created_at", Order: helix.OrderDesc},
-			helix.Ordering{Property: "$id", Order: helix.OrderDesc},
+			helix.Ordering{Property: propCreatedAt, Order: helix.OrderDesc},
+			helix.Ordering{Property: propID, Order: helix.OrderDesc},
 		).
 		ValueMap(tokenProps...))
 	var out map[string]json.RawMessage

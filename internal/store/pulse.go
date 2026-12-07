@@ -118,27 +118,46 @@ func (r *Repo) QueryTicks(ctx context.Context, since time.Time, bundleIDs []stri
 		if err != nil {
 			return nil, false, opErr("the pulse's queries", err)
 		}
-		for i := range rows {
-			t := QueryTick{At: rows[i].Time("at"), LatencyMs: rows[i].Int("latency_ms"), Results: rows[i].Int("results")}
-			if rows[i].Has("bundle") {
-				t.BundleID = rows[i].Str("bundle")
-			}
-			if err := rows[i].Err(); err != nil {
-				return nil, false, fmt.Errorf("the pulse's queries: %w", err)
-			}
-			before = rows[i].Int64("nid")
-			read++
-			if t.At.Before(since) {
-				return out, false, nil // the first row older than the window
-			}
-			if len(bundleIDs) > 0 && !slices.Contains(bundleIDs, t.BundleID) {
-				continue
-			}
-			out = append(out, t)
+		kept, ended, last, err := pulseTicksOf(rows, since, bundleIDs)
+		if err != nil {
+			return nil, false, err
+		}
+		out = append(out, kept...)
+		before = last
+		read += len(rows)
+		if ended {
+			return out, false, nil // the first row older than the window
 		}
 		if len(rows) < asked {
 			break // the log's end
 		}
 	}
 	return out, len(out) >= atRows || read >= atRows, nil
+}
+
+// pulseTicksOf reads one page of the walk, newest first: the rows of the
+// window (none older than since) that searched one of the bundles asked are
+// the ones kept — none asked keeps every row; the others are read and left.
+// It answers the id of the last row read (the walk's next bound) and whether
+// the walk ends in this page: a row older than the window does, behind the
+// rows kept before it.
+func pulseTicksOf(rows []Row, since time.Time, bundleIDs []string) (kept []QueryTick, ended bool, last int64, err error) {
+	for i := range rows {
+		t := QueryTick{At: rows[i].Time("at"), LatencyMs: rows[i].Int("latency_ms"), Results: rows[i].Int("results")}
+		if rows[i].Has("bundle") {
+			t.BundleID = rows[i].Str("bundle")
+		}
+		if err := rows[i].Err(); err != nil {
+			return nil, false, 0, fmt.Errorf("the pulse's queries: %w", err)
+		}
+		last = rows[i].Int64("nid")
+		if t.At.Before(since) {
+			return nil, true, last, nil // the first row older than the window
+		}
+		if len(bundleIDs) > 0 && !slices.Contains(bundleIDs, t.BundleID) {
+			continue
+		}
+		kept = append(kept, t)
+	}
+	return kept, false, last, nil
 }
