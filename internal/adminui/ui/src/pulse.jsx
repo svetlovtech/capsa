@@ -96,9 +96,26 @@ function countQueries(rows, days) {
   return { from: first, cells, hours, rows: n, cut: false }
 }
 
+// latencyOf is the latency of a window whole: the searches the listing holds
+// in it — the first day is windowDays(days)[0] — ranked p50 and p95 by the
+// nearest rank, as the service ranks. Activity's head reads it; this page
+// draws the latency an hour of the day. A listing the server counted holds
+// no sample: the caller shows none rather than a figure of a part.
+export function latencyOf(rows, days) {
+  const first = windowDays(days)[0]
+  const sample = []
+  for (const row of rows) {
+    const at = new Date(row.created_at)
+    if (Number.isNaN(at.getTime()) || dayOf(row.created_at) < first) continue
+    sample.push(row.latency_ms || 0)
+  }
+  sample.sort((a, b) => a - b)
+  return { rows: sample.length, p50_ms: rank(sample, 0.5), p95_ms: rank(sample, 0.95) }
+}
+
 // loadPulse reads the two listings and counts them; the server counts when a
 // listing is cut or may not be read.
-async function loadPulse(days) {
+export async function loadPulse(days) {
   let audit = []
   let queries = []
   let listingError = null
@@ -117,14 +134,14 @@ async function loadPulse(days) {
 }
 
 const count = (n) => (n === undefined || n === null ? '—' : String(n))
-const pct = (n, of) => (of ? `${Math.round((100 * n) / of)}%` : '—')
+export const pct = (n, of) => (of ? `${Math.round((100 * n) / of)}%` : '—')
 const shortDay = (day) => day.slice(5)
 
 // Timeline is the change feed as a row a kind and a column a day: the count
 // as the height, on a square-root scale (a day of one import would flatten
 // the rest). A day's cell names its numbers under the pointer; a click
 // filters the rows by that day.
-function Timeline({ counts, day, onDay }) {
+export function Timeline({ counts, day, onDay }) {
   const lanes = counts.kinds.map((kind) => ({ kind, total: counts.days.reduce((sum, d) => sum + (d.kinds[kind] || 0), 0) }))
   const peak = Math.max(1, ...counts.days.map((d) => Math.max(0, ...Object.values(d.kinds))))
   return (
@@ -278,7 +295,7 @@ function Lines({ hours }) {
   )
 }
 
-const emptyCells = (cells) => cells.reduce((sum, c) => sum + c.empty, 0)
+export const emptyCells = (cells) => cells.reduce((sum, c) => sum + c.empty, 0)
 
 export default function PulseScreen() {
   const [days, setDays] = useState(30)

@@ -1,4 +1,6 @@
-// The logs: three lists on one screen, each one request with one bound.
+// Activity, The feed (/logs): a head of figures over the last 30 days (Figures,
+// read as Pulse reads), then three lists, each one request with one bound —
+// the change feed, the query log, the audit rows, in that order.
 // - The change feed (Service.Changes over /api/admin/changes): what changed
 //   in the knowledge this session may see — time, kind, actor, bundle, path,
 //   version — filtered by kind, by bundle (the route's own filter) and by
@@ -8,15 +10,17 @@
 //   installation's: read again only when the feed saw the log move.
 // - The query log (/api/admin/queries): tool, mode, latency, results, top
 //   score, at and the text — filtered by tool and by mode (the log carries no
-//   bundle). A row re-runs in the playground by its number: the URL carries
-//   the id, never the text. Every string of the API is a text node.
-import { useCallback, useEffect, useRef, useState } from 'react'
+//   bundle) — the query log's one home. A row re-runs in the playground by
+//   its number: the URL carries the id, never the text. Every string of the
+//   API is a text node.
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
-import { Link } from './router.jsx'
+import { Link, NavContext } from './router.jsx'
 import { browseTo } from './reader.jsx'
-import { Failure, Loading, View, When } from './ui.jsx'
+import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
+import { Timeline, emptyCells, latencyOf, loadPulse, pct } from './pulse.jsx'
 import './logs.css'
 
 const enc = encodeURIComponent
@@ -26,6 +30,8 @@ const MAX_ROWS = 200
 const POLL_MS = 5000
 // AUDIT_PAGES is how many pages of the audit one poll reads on at most.
 const AUDIT_PAGES = 5
+// DAYS is the window of the head: the last 30 days.
+const DAYS = 30
 
 // The kinds of the feed by what they change: a filter names a group or one kind.
 const KINDS = [
@@ -345,6 +351,79 @@ function QueryLog({ refresh = 0 }) {
   )
 }
 
+// Figures is the head of Activity: the last DAYS days in four figures and the
+// change feed's timeline, read as Pulse reads them (loadPulse of pulse.jsx:
+// the two listings, counted on the page while they are whole; the server's
+// own count when one is cut or may not be read) — no count is made twice.
+// The writes and the empty searches are Pulse's counts; the latency's p50 and
+// p95 are taken over the searches the listing holds in the window, and are
+// not shown when the server counted, whose count carries the latency an hour
+// of the day alone. Each figure carries the age of its read; the screen's
+// Refresh reads them again. A day of the timeline opens Pulse on that day.
+function Figures({ refresh }) {
+  const [data, setData] = useState(null)
+  const [at, setAt] = useState(null)
+  const [error, setError] = useState(null)
+  const [again, setAgain] = useState(0)
+  const navigate = useContext(NavContext)
+  useEffect(() => {
+    let live = true
+    loadPulse(DAYS).then(
+      (d) => {
+        if (!live) return
+        setData(d)
+        setAt(Date.now())
+      },
+      (e) => live && setError(e),
+    )
+    return () => {
+      live = false
+    }
+  }, [refresh, again])
+  if (error) return <Failure error={error} onRetry={() => setAgain(again + 1)} />
+  if (!data) return <Loading what={`the figures of the last ${DAYS} days`} />
+  const { pulse, queries, byServer, listingError } = data
+  const changes = pulse?.changes
+  const hours = pulse?.queries
+  const empty = hours ? emptyCells(hours.cells) : 0
+  // The sample is the listing's rows: none when the server counted.
+  const latency = byServer ? { rows: 0 } : latencyOf(queries || [], DAYS)
+  const latencyNote = byServer
+    ? 'Not shown: capsa counted the window, and its count carries the latency an hour of the day — in Pulse.'
+    : 'No search in the window.'
+  return (
+    <section className="logs-head" aria-labelledby="logs-head-title">
+      <h2 id="logs-head-title">The last {DAYS} days</h2>
+      {byServer && (
+        <p className="state">
+          Counted by capsa{listingError ? ` — the rows need an unrestricted admin token (capsa answered ${listingError.status}).` : ' — a listing is cut at its page.'}
+        </p>
+      )}
+      <dl className="figures">
+        <Figure term="The change feed" value={changes ? `${changes.cut ? 'over ' : ''}${count(changes.rows)} writes` : '—'} at={at}>
+          {changes?.cut && <p>The window holds more changes than capsa read: the newest {count(changes.rows)} are counted, from {changes.oldest}.</p>}
+        </Figure>
+        <Figure term="Searches empty" value={hours?.rows ? pct(empty, hours.rows) : '—'} at={at}>
+          <p>
+            {hours?.rows ? `${count(empty)} of ${count(hours.rows)} searches came back with nothing.` : 'No search in the window.'}
+            {hours?.cut && ` The window holds more searches than capsa read: the newest ${count(hours.rows)} are counted, from ${hours.oldest}.`}
+          </p>
+        </Figure>
+        <Figure term="Latency, p50" value={latency.rows ? `${latency.p50_ms} ms` : '—'} at={at}>
+          <p>{latency.rows ? `Over ${count(latency.rows)} searches, the nearest rank.` : latencyNote}</p>
+        </Figure>
+        <Figure term="Latency, p95" value={latency.rows ? `${latency.p95_ms} ms` : '—'} at={at}>
+          <p>{latency.rows ? 'The same searches.' : latencyNote}</p>
+        </Figure>
+      </dl>
+      {changes && <Timeline counts={changes} day={null} onDay={(day) => navigate(`/pulse?day=${day}`)} />}
+      <p className="help">
+        A day of the timeline opens <Link to="/pulse">Pulse</Link> on it — the kinds, the hours and their tables are there.
+      </p>
+    </section>
+  )
+}
+
 export default function LogsScreen() {
   // The feed: rows newest first; cursor is where a poll resumes.
   const [rows, setRows] = useState(null)
@@ -487,6 +566,7 @@ export default function LogsScreen() {
           {icon('refresh')}Refresh
         </button>
       </div>
+      <Figures refresh={revision} />
 
       <section className="logs-section" aria-labelledby="feed-title">
         <h2 id="feed-title">Changes</h2>
@@ -552,6 +632,12 @@ export default function LogsScreen() {
         )}
       </section>
 
+      <section className="logs-section" aria-labelledby="queries-title">
+        <h2 id="queries-title">What was asked</h2>
+        <p className="help">The query log’s one home — it left Search. «Run again» opens Search with the query run in the leg, and with the reranker, the row was logged with.</p>
+        <QueryLog refresh={revision} />
+      </section>
+
       <section className="logs-section" aria-labelledby="audit-title">
         <h2 id="audit-title">Audit rows</h2>
         <p className="help">Every row of the installation with the detail the store wrote — identifiers, never a body. Read again when the feed sees a change.</p>
@@ -582,10 +668,6 @@ export default function LogsScreen() {
         )}
       </section>
 
-      <section className="logs-section" aria-labelledby="queries-title">
-        <h2 id="queries-title">What was asked</h2>
-        <QueryLog refresh={revision} />
-      </section>
     </View>
   )
 }
