@@ -21,7 +21,10 @@
 // is the page's, never a board's: one timer, a page every 5 s while the tab
 // is visible, and when the log moves — a task.* row, the edit of a card
 // shown, or a whole page of fresh rows — every board reads itself again (a
-// row of the audit names no bundle). A failed poll is said once for the page,
+// row of the audit names no bundle) — and a bundle without a task is no
+// group but is watched: its board is read again too, one card a column, and
+// the first task made in it mounts its group while the page is open. A
+// failed poll is said once for the page,
 // with its Try again; a board's own failed read is said in the board. There
 // is no Refresh: a write of a board is followed by its own read, which
 // settles the poll past its row. A card is edited in its menu: the title, the
@@ -119,10 +122,11 @@ function useVisible() {
 // useBoards is what a page of boards keeps about them: the poll of the audit
 // — one timer for the page —, each board's count of the reads the poll asked
 // for, the moment of the newest read, and what each board answered (its
-// size: a bundle without a task is no group). The poll starts when every
-// board has answered its first read, so its baseline is taken after them. A
-// row of the audit names no bundle, so when the log moves every board reads
-// again. A failed poll is a status with its reason and a retry — never a
+// size: a bundle without a task is no group, and is watched — Quiet). The
+// poll starts when every board has answered its first read, so its baseline
+// is taken after them. A row of the audit names no bundle, so when the log
+// moves every board reads again — and every quiet bundle with it. A failed
+// poll is a status with its reason and a retry — never a
 // silent stop; a 403 on the audit is a restricted token, and the poll stays
 // off. Its two callbacks are stable: a board keeps them in the dependencies
 // of its reads.
@@ -318,9 +322,14 @@ function Board({ slug, limit, lead, live, heading = 'h2', missing, reload, onRea
     return data
   }, [base, limit, slug, onRead])
 
-  // The poll's read.
+  // The poll's read: from the second count on. The first read is the
+  // effect's above, and a board mounted while the poll has already asked —
+  // a quiet bundle's group — is not read twice for one ask.
+  const mounted = useRef(reload)
   useEffect(() => {
-    if (reload > 0) read().catch(setError)
+    if (reload === mounted.current) return
+    mounted.current = reload
+    read().catch(setError)
   }, [reload, read])
 
   // A moved card is another node once the board is read again (it changed
@@ -675,10 +684,40 @@ function groupLead(slug) {
   )
 }
 
-// BoardHead is /board: every bundle's board. Each bundle's board is read; a
-// bundle that holds a task is a group, in the listing's order, and a bundle
-// without one is no group. When no bundle holds one, the empty state names
-// the way to a bundle's board.
+// Quiet watches a bundle whose board answered 0: no group, and nothing on
+// the page. Each time the poll asks for a read the board is read again — one
+// card a column is enough to learn its size — and the answer goes to the page
+// as any board's: the moment it is not 0 the bundle's group mounts with its
+// Board. A failed read is answered as a failure, so the group mounts and says
+// it in its head. The count at the mount is the one the board was last read
+// under: nothing is read twice for one ask.
+function Quiet({ slug, reload, onRead }) {
+  const base = apiBase(slug)
+  const seen = useRef(reload)
+  useEffect(() => {
+    if (reload === seen.current) return
+    seen.current = reload
+    let on = true
+    api.get(`${base}/tasks/board?limit=1`).then(
+      (d) => {
+        if (on) onRead(slug, answerOf(d))
+      },
+      (e) => {
+        if (on) onRead(slug, null)
+      },
+    )
+    return () => {
+      on = false
+    }
+  }, [base, slug, reload, onRead])
+  return null
+}
+
+// BoardHead is /board: every bundle's board. Each bundle's board is read
+// once at the opening, under one loading line until every board has answered;
+// a bundle that holds a task is a group, in the listing's order, and a
+// bundle without one is no group but is watched. When no bundle holds one,
+// the empty state names the way to a bundle's board.
 function BoardHead() {
   const [bundles, setBundles] = useState(null)
   const [error, setError] = useState(null)
@@ -704,6 +743,8 @@ function BoardHead() {
       </View>
     )
   }
+  // pending: some bundle's board has not answered its first read.
+  const pending = rows.some((b) => boards.sizeOf(b.slug) === undefined)
   // quiet: every bundle answered, and none holds a task.
   const quiet = rows.length > 0 && rows.every((b) => boards.sizeOf(b.slug) === 0)
   return (
@@ -730,14 +771,18 @@ function BoardHead() {
         </p>
       )}
       {boards.updatedAt !== null && <Updated at={boards.updatedAt} error={boards.pollError} off={boards.pollOff} onRetry={boards.retry} />}
-      {rows.map(
-        (b) =>
-          boards.sizeOf(b.slug) !== 0 && (
-            <section key={b.slug} className="board-group">
-              <Board slug={b.slug} limit={GROUP_PAGE} lead={groupLead(b.slug)} heading="h3" reload={boards.reloadOf(b.slug)} onRead={boards.onRead} onWrote={boards.onWrote} />
-            </section>
-          ),
-      )}
+      {pending && <Loading what="the boards" />}
+      {rows.map((b) => {
+        const size = boards.sizeOf(b.slug)
+        if (size === 0) return <Quiet key={b.slug} slug={b.slug} reload={boards.reloadOf(b.slug)} onRead={boards.onRead} />
+        // unread: the board has not answered its first read. The group is
+        // there — the board is mounted, and reads — and says nothing.
+        return (
+          <section key={b.slug} className={size === undefined ? 'board-group board-group-unread' : 'board-group'}>
+            <Board slug={b.slug} limit={GROUP_PAGE} lead={groupLead(b.slug)} heading="h3" reload={boards.reloadOf(b.slug)} onRead={boards.onRead} onWrote={boards.onWrote} />
+          </section>
+        )
+      })}
     </View>
   )
 }
