@@ -1,0 +1,88 @@
+package service
+
+// The line edits of a concept's frontmatter: a key set or removed without re-serialising the file
+
+import (
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// setFrontmatterKeys returns the content with the top-level frontmatter keys
+// set, rewriting only the lines that change so a diff stays small (§4:
+// a producer should not re-serialize what it did not change). An empty value
+// removes the key. Everything else — the delimiters, the body, the line
+// endings, a byte order mark — stays byte for byte.
+func setFrontmatterKeys(content string, kv map[string]string) (string, error) {
+	return editFrontmatter(content, func(lines []string, nl string) []string {
+		// Edit existing top-level lines in place, in a fixed order; collect
+		// the new keys. A removed line becomes removed and is dropped below.
+		const removed = "\x00"
+		var missing []string
+		for _, key := range slices.Sorted(maps.Keys(kv)) {
+			val, found := kv[key], false
+			for i, line := range lines {
+				if !strings.HasPrefix(line, key+":") {
+					continue
+				}
+				found = true
+				if val == "" {
+					lines[i] = removed
+				} else {
+					lines[i] = key + ": " + val + lineBreak(line)
+				}
+			}
+			if !found && val != "" {
+				missing = append(missing, key+": "+val)
+			}
+		}
+		out := make([]string, 0, len(lines)+len(missing))
+		for _, line := range lines {
+			if line != removed {
+				out = append(out, line)
+			}
+		}
+		// New keys go right after `type:`, else at the end of the block, with
+		// the line break of the line they follow.
+		at, br := len(out), nl
+		for i, line := range out {
+			if strings.HasPrefix(line, "type:") {
+				at, br = i+1, lineBreak(line)
+				break
+			}
+		}
+		if at == len(out) && len(out) > 0 {
+			br = lineBreak(out[len(out)-1])
+		}
+		for i, l := range missing {
+			out = slices.Insert(out, at+i, l+br)
+		}
+		return out
+	})
+}
+
+// editFrontmatter returns the content with the lines of its frontmatter
+// rewritten by fn. The delimiters, a byte order mark, the body and every
+// line fn leaves alone stay byte for byte, so a CRLF file stays CRLF. fn
+// receives the lines between the delimiters, each with its own line break,
+// and nl, the file's line break; it returns the lines to store in their
+// place. A file that is not a concept is ErrInvalidConcept.
+func editFrontmatter(content string, fn func(lines []string, nl string) []string) (string, error) {
+	front, body, ok := okf.SplitFrontmatter(content)
+	if !ok {
+		return "", ErrInvalidConcept
+	}
+	front.Lines = fn(front.Lines, lineBreak(front.Open))
+	return front.String() + body, nil
+}
+
+// lineBreak is how a line ends: "\r\n" or "\n". A line without either (the
+// last line of a file) is taken to end like the others, with "\n".
+func lineBreak(line string) string {
+	if strings.HasSuffix(line, "\r\n") {
+		return "\r\n"
+	}
+	return "\n"
+}

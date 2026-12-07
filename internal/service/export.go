@@ -386,3 +386,31 @@ func exportDirState(dir string, overwrite bool) error {
 	}
 	return nil
 }
+
+// ExportBundle writes the concepts of the bundle as OKF files under dir,
+// each exactly as stored, plus a generated root index.md. Reserved files
+// (index.md, log.md) are not stored, so the export regenerates index.md and
+// writes no log.md. Returns the number of concepts written.
+//
+// dir is written only when it does not exist yet or is empty — a mass
+// write into a directory that holds something else is not capsa's to make
+// (rule 4) — unless overwrite is set, and then the files written replace
+// those of the same name and nothing else in dir is touched. The files are
+// plaintext: treat the directory like the key.
+func (s *Service) ExportBundle(ctx context.Context, slug, dir string, overwrite bool) (int, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return 0, err
+	}
+	if err := exportDirState(dir, overwrite); err != nil {
+		return 0, err // worded for the caller, who names the command
+	}
+	rows, err := s.repo.ListConceptContents(ctx, b.Slug)
+	if err != nil {
+		return 0, fmt.Errorf("export bundle: %w", err)
+	}
+	if err := writeBundle(dir, b, rows); err != nil {
+		return 0, fmt.Errorf("export bundle: %w", err)
+	}
+	return len(rows), nil
+}
