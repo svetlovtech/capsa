@@ -7,6 +7,7 @@
 
 ### Changed
 
+- **adminui** — The catalogue is whole by default: a bundle is listed with its concepts and its tasks, each with its chip (a task's lifecycle in words), «Current only» is the filter where «Include not current» stood, and a task opened from the board finds its row selected; the table's columns are Path, Status, Type, Version, and a column the pane cannot hold whole is not shown. The reader draws the title once: a body that opens with its title as a heading does not say it twice.
 - **adminui** — `/board` is every bundle's board: a bundle that holds a task is a group — its name a way to its own board, its summary line and «all N» another —, the same cards, keyboard and drag in each, ten cards a column; the audit's poll is the page's (one timer, and every board reads again when the log moves), and **Refresh** leaves both routes: a failed poll keeps its **Try again**.
 
 ### Fixed
