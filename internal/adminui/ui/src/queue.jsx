@@ -761,7 +761,7 @@ function Funnel({ read, ageFilter, onAge, logFilter, onOutcome }) {
           <div
             className="funnel-days"
             role="img"
-            aria-label={`What came out of the queue a day over the last ${window}, in UTC: ${count(cameOut)} episodes in all — ${OUTCOMES.map((o) => `${count(outcomes[o.value] || 0)} ${said[o.value]}`).join(', ')}`}
+            aria-label={`What came out of the queue a day over the last ${window} by the server&apos;s calendar (UTC): ${count(cameOut)} episodes in all — ${OUTCOMES.map((o) => `${count(outcomes[o.value] || 0)} ${said[o.value]}`).join(', ')}`}
           >
             {days.map((d, i) => {
               // Every fifth day and the last are named; the first and the
@@ -801,7 +801,7 @@ function Funnel({ read, ageFilter, onAge, logFilter, onOutcome }) {
               )
             })}
           </div>
-          <p className="help">The last {window}, in UTC, a column a day: its height the episodes that came out, a colour an outcome. A segment — or its key — keeps, in the log below, the rows of that outcome.</p>
+          <p className="help">The last {window} by the server&apos;s calendar (UTC), a column a day: its height the episodes that came out, a colour an outcome. A segment — or its key — keeps, in the log below, the rows of that outcome.</p>
         </div>
       </div>
       {f.cut && <p className="help">More rows than the count reads: the ages are of the oldest episodes, the outcomes of the newest marks.</p>}
@@ -862,7 +862,7 @@ function Funnel({ read, ageFilter, onAge, logFilter, onOutcome }) {
         </div>
         <div className="table-wrap">
           <table className="table">
-            <caption>A day of the window, in UTC — from {f.from}</caption>
+            <caption>A day of the window (UTC) — from {f.from}</caption>
             <thead>
               <tr>
                 <th scope="col">Day</th>

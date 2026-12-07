@@ -133,7 +133,7 @@ export function When({ at, none = '—', className }) {
 }
 
 // dayKey is a chart's day — the key and the label of a column: a calendar day
-// of the server's window, in UTC. It is a scale, not a stamp: a stamp is When.
+// of the server's window (UTC). It is a scale, not a stamp: a stamp is When.
 export const dayKey = (date) => {
   const d = date instanceof Date ? date : new Date(date)
   return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10)
