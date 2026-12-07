@@ -40,17 +40,36 @@ var (
 // paths are paged and read here.
 func (r *Repo) RelinkSources(ctx context.Context, slug, path string) ([]RelinkSource, error) {
 	if path == "" {
-		l := bundleListing[RelinkSource]{
-			page: func() *Page { return NewPage(helixdb.LabelConcept).Asc(propKey).Props(relinkProps...) },
-			size: contentPage,
-			of:   sourceOf,
-		}
-		out, err := l.read(ctx, r, slug, "", "", 0)
-		if err != nil {
-			return nil, opErr("relink sources", err)
-		}
-		return out, nil
+		return r.allRelinkSources(ctx, slug)
 	}
+	sources, err := r.relinkCandidates(ctx, slug, path)
+	if err != nil || len(sources) == 0 {
+		return nil, err
+	}
+	return r.sourcesWithFiles(ctx, sources)
+}
+
+// allRelinkSources lists every concept of the bundle, in path order, each
+// with its file: the pass after a lint fix, and a maintenance pass.
+func (r *Repo) allRelinkSources(ctx context.Context, slug string) ([]RelinkSource, error) {
+	l := bundleListing[RelinkSource]{
+		page: func() *Page { return NewPage(helixdb.LabelConcept).Asc(propKey).Props(relinkProps...) },
+		size: contentPage,
+		of:   sourceOf,
+	}
+	out, err := l.read(ctx, r, slug, "", "", 0)
+	if err != nil {
+		return nil, opErr("relink sources", err)
+	}
+	return out, nil
+}
+
+// relinkCandidates is the concepts whose link_paths name path: the ones
+// that linked to it while it was missing. The membership is Go's: the
+// engine has no predicate over an array property, so the bundle's link
+// paths are paged and read here, in key order from the bundle's first key,
+// until the walk leaves the bundle or the page is the last.
+func (r *Repo) relinkCandidates(ctx context.Context, slug, path string) ([]RelinkSource, error) {
 	prefix := slug + "/"
 	var sources []RelinkSource
 	after := ""
@@ -77,9 +96,13 @@ func (r *Repo) RelinkSources(ctx context.Context, slug, path string) ([]RelinkSo
 			ended = true
 		}
 	}
-	if len(sources) == 0 {
-		return nil, nil
-	}
+	return sources, nil
+}
+
+// sourcesWithFiles is the candidates with their files: one request, by
+// their ids. A source whose file did not come back keeps an empty one, as
+// before.
+func (r *Repo) sourcesWithFiles(ctx context.Context, sources []RelinkSource) ([]RelinkSource, error) {
 	// The files of the candidates, in one request.
 	ids := make([]int64, len(sources))
 	for i := range sources {
