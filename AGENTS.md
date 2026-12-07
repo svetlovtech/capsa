@@ -545,11 +545,16 @@ what follows the release is listed as *next*.
 1. **The reranker's candidates** — done: the cross-encoder judges the best chunk of
    each of the first 20 concepts, not the first 20 chunks; measured through the
    product, 80 → 89 % R@5 with `rerank-3-lite`, and the bge-m3, pplx and
-   Voyage arms ([the benchmark](docs/benchmark.md), "The store before the graph"). **Next: the
-   embedding recipe v2**, the concept's title before the chunk's text — 88.6 % R@5
-   against 80.0 % for `v1`, with no reranker (the benchmark's recipes table) — and not
-   built: it re-embeds every stored chunk, so it comes with an identity of the
-   recipe beside the model's (item 12).
+   Voyage arms ([the benchmark](docs/benchmark.md), "The store before the graph"). **The
+   embedding recipe `v2` is shipped** (0.2.0): the concept's title goes before the
+   chunk's text, it is the default (`CAPSA_EMBEDDINGS_RECIPE`, `service.RecipeV2`), and
+   the recipe is a part of every vector's identity beside the model's — a switch makes
+   every stored vector again (`capsa index`). Measured through the product on the former
+   default model, with no reranker: 88.6 % R@5 against 80.0 % for `v1`; the cross-encoder
+   over `v2` measured 85.7 % — below it ([the benchmark](docs/benchmark.md), the recipes
+   table); on the default model `v2` measures 84.3 % (the presets). **The reranker is
+   not adopted** (the owner's decision of 2026-12-07): it stays opt-in and off by
+   default.
 2. **`memory_edit` and `memory_changes`** — done: the section edit with
    `expected_version` and `derived_from` (`internal/service/edit.go` with
    `write_options.go` and `derived_from.go`), the change feed
@@ -568,8 +573,9 @@ what follows the release is listed as *next*.
 5. **Tasks** — done: `type: Task` concepts with `depends_on` edges and an atomic
    claim with a lease (`internal/service/task_*.go`, `internal/store/tasks.go`
    and its `task_*.go`, the janitor in `server.go`), the tools `task_list`,
-   `task_claim` (which also renews), `task_create`, `task_update`, and the admin
-   routes (`docs/tasks.md` §5). The lease invariant holds on every write path
+   `task_claim` (which also renews), `task_create`, `task_update`, `task_note` (the
+   journal under a claim), and the admin routes (`docs/tasks.md` §5). The lease
+   invariant holds on every write path
    (`docs/tasks.md` §3).
 6. **Skills** — left on 2026-12-06: built before anyone asked for it, the whole
    feature went — its four tools, its scope, its type and its rules, its files,
@@ -613,8 +619,7 @@ what follows the release is listed as *next*.
     if anyone asks for them — with
     the thin resource layer it needs, and `capsa skill install` into `.agents/skills/`.
     design.md §7's rejection of MCP resources is reversed *for the Skills extension
-    only* when that work starts, with a commit that says why. With it the embedding recipe v2
-    (the title and the description in the vector), measured against the eval's arms.
+    only* when that work starts, with a commit that says why.
 13. **Word search as BM25** — done: it is the engine's own index over a chunk's
     text. The numbers on record — 56 % R@5 through the product against the
     `tsvector` search's 24 % ([the benchmark](docs/benchmark.md), "The store before
