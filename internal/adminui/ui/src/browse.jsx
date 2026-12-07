@@ -10,6 +10,7 @@ import { api, ApiError } from './api.js'
 import { Link, NavContext, setLeaveGuard } from './router.jsx'
 import { Frontmatter, Reader, browseTo, derivedFrom, isCurrent, splitFile, statusKind, statusWord } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
+import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import './browse.css'
 
 const enc = (s) => encodeURIComponent(s)
@@ -762,6 +763,7 @@ function Bundle({ slug, path }) {
     )
   return (
     <View title="Browse">
+      <ScreenSwitch screens={MEMORY_SCREENS} />
       <Panes
         aside={
           <>
@@ -797,6 +799,7 @@ function Bundles() {
   return (
       <View title="Browse">
         <p className="lede">One bundle is one screen: its catalogue and what is in it.</p>
+        <ScreenSwitch screens={MEMORY_SCREENS} />
         {q.error && <Failure error={q.error} onRetry={q.reload} />}
         {!q.error && !q.data && <Loading what="the bundles" />}
         {q.data && list.length === 0 && (
