@@ -4,6 +4,10 @@
 
 - **adminui** — The Tokens screen takes a token's tool groups: a field «Tool groups» after Bundles on the minting form (comma-separated, the groups known proposed, `core` the placeholder; empty means the server's own), a name that is no group's said beside the field with the form keeping what was typed, the minted dialog's line naming the groups, and a second line in a token's Scopes cell — the field the old page had, on the screen that replaced it.
 
+### Fixed
+
+- **docs** — SECURITY.md's line of token groups and the README's `token create` row name `literal`, the fifth group (`memory_grep`, a literal search, off by default with the installation's `CAPSA_TOOLS`); the README's «Status» archive holds the reproduced `NOTICE` files it ships.
+
 ## [0.3.0] - 2026-12-07
 
 The console rebuilt around the user's tasks, an HTTP API for automations, and Skills gone. **In short, by lane** — what
