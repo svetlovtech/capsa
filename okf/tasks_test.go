@@ -163,4 +163,3 @@ func TestEdgesDependsOn(t *testing.T) {
 	assert.Equal(t, []any{"/tasks/b.md", tasksC, "/nope.md", "https://x.y/d.md"}, raw, "the key is kept exactly as written, broken entries included")
 	assert.Contains(t, a.Content, "x-capsa-depends-on: [/tasks/b.md, tasks/c, /nope.md, https://x.y/d.md]\n")
 }
-
