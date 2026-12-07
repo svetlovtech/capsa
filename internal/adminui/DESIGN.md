@@ -500,22 +500,24 @@ last day whole at every width: the label is anchored to the axis's right end,
 and a label that would run into it is not drawn. Between 760 and 960 the two
 panes stack, as built.
 
-**A table takes its content's width** — `width: max-content` with
-`min-width: 100%` — so no column narrows below what its content needs, and a
-table wider than its wrapper scrolls inside it, its first column staying.
-Before, the automatic layout gave an over-wide table's columns their least
-width, and a path that may break anywhere was cut to two or three characters a
-line (Activity's Path, the audit rows' hash, Tokens' «Tool groups»). A cell's
-content wraps past a most — the smaller of 24rem and nine tenths of the
-viewport — so a path, a hash or a line of scopes breaks inside its cell and
-nowhere else, and on a phone no column is wider than the screen; a cell that
-never wraps has none, since its content would spill into the next column
-rather than break. A table whose content fits is as `width: 100%` laid it
-out. **The price is named:** a table that fitted only by wrapping a long
-column — the concept's catalogue, its path whole now — is cut from now on.
-The most is read from the viewport, not from the wrapper: a query container
-reports no width of its own, and the wrapper of a box that sizes itself by
-its content collapsed to nothing on the concept's page.
+**A cell never narrows below its least width.** A table is laid out at the
+width of its wrapper, as before; what was broken on a narrow screen was a
+column's *least* width: the automatic layout gives an over-wide table's
+columns their least width, and a cell that breaks anywhere
+(`overflow-wrap: anywhere`) let its column shrink to a character a line —
+Activity's Path was 28px at 390, Tokens' «Tool groups» broke inside its
+words. So every cell has a least width now: four of its characters and its
+side padding (`styles.css`, `:where(.table th, .table td)` — the floor; a
+class's own `min-width` wins over it, as the query log's 16rem does); a
+path's is twelve (`logs.css`, `.table td.logs-path`); the line of a token's
+tool groups 7rem (`tokens.css`, `.cell-note`). A table whose columns fit in
+their least widths is laid out as before; one whose columns do not scrolls
+inside its wrapper, every column at its least width or wider, its first
+column staying. **The price is named:** a least width is a floor the wrapper
+may not hold — Tokens' columns sum to 617px at 820, where the wrapper is
+544, and its table is cut there by 73px, as it was not; Activity's change
+feed is cut there by one pixel. Measured at 390, 360 and 820 in headless
+Chromium, 2026-12-07.
 
 **Measured, not changed** (2026-12-07, at 390): a note's text on Notes is
 334px of its row's 341, the age and the actor on a line above it; the figures

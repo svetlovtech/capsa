@@ -2,7 +2,7 @@
 
 ### Fixed
 
-- **adminui** — A table wider than its wrapper keeps its columns' width: it takes its content's width (`width: max-content`, `min-width: 100%`) and scrolls inside the wrapper, where the automatic layout gave an over-wide table's columns their least width — Activity's Path and the audit rows' hash were cut to two or three characters a line on a phone, Tokens' «Tool groups» to a word. A cell's content wraps past a most, the smaller of 24rem and nine tenths of the viewport, so on a phone no column is wider than the screen; a table whose content fits is as it was. A table that fitted only by wrapping a long column — the concept's catalogue — is cut from now on, and scrolls.
+- **adminui** — A cut table keeps its columns' width: every cell has a least width — four of its characters and its side padding, a path's twelve (`Activity`), Tokens' line of tool groups 7rem — where the automatic layout gave an over-wide table's columns their least width and a path that may break anywhere was cut to two or three characters a line on a phone. A table is laid out at its wrapper's width as before; one whose columns do not fit in their least widths scrolls inside the wrapper. Tokens' table is cut at 820 from now on: its columns sum to more than the wrapper holds.
 
 ## [0.3.2] - 2026-12-07
 
