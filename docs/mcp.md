@@ -1081,8 +1081,8 @@ Not built, and why:
 - **`memory_restore`**: no tool reads or restores a version; the house
   definition of `destructiveHint: false` (§3) leans on the versions being in
   the store. It is also the consolidation's natural undo, with reopening an
-  episode (its mark cleared, back to the queue) — v0.3.
-- **What the consolidation waits for, v0.3**: permanent episode vectors and
+  episode (its mark cleared, back to the queue) — after 0.3.0.
+- **What the consolidation waits for, after 0.3.0**: permanent episode vectors and
   `memory_search(episodes: true)` over the whole log — they wait for a design
   of their own, not a rotation: the shortest, most personal texts are the ones
   embedding inversion recovers best, and a permanent vector of them would be
