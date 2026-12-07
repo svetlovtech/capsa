@@ -3,6 +3,7 @@ import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { Failure, Loading, View, When } from './ui.jsx'
+import { SYSTEM_SCREENS, ScreenSwitch } from './switcher.jsx'
 import './state.css'
 
 // The state of the instance: the strip's figures, the indexing a bundle a
@@ -183,6 +184,7 @@ export default function StateScreen() {
   if (!health && !status && !error) {
     return (
       <View title="State">
+        <ScreenSwitch screens={SYSTEM_SCREENS} />
         <Loading what="the state of the instance" />
       </View>
     )
@@ -202,6 +204,7 @@ export default function StateScreen() {
         {health?.data?.status === 'ok' ? 'capsa is answering' : 'capsa is not answering'}. Version <span className="num">{health?.data?.version || '—'}</span>. Updated{' '}
         {fresh(s ? status : health)}.
       </p>
+      <ScreenSwitch screens={SYSTEM_SCREENS} />
       <div className="state-actions">
         <button type="button" className="btn btn-quiet" onClick={() => setRefresh(refresh + 1)}>
           {icon('refresh')}Refresh

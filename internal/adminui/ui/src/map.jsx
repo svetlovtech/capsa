@@ -14,6 +14,7 @@ import { api } from './api.js'
 import { Link, NavContext } from './router.jsx'
 import { Frontmatter, Reader, browseTo, splitFile, statusWord } from './reader.jsx'
 import { Failure, Loading, View, When } from './ui.jsx'
+import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import './map.css'
 
 const enc = encodeURIComponent
@@ -456,6 +457,7 @@ function MapHead() {
   return (
     <View title="Map">
       <p className="lede">A bundle as a sky: its concepts as stars, its links as lines — what is in it, how it is connected, and where the islands are, before any search.</p>
+      <ScreenSwitch screens={MEMORY_SCREENS} />
       <p className="help">A star&apos;s size is its chunks, its hue its type, its lightness its status. The same data is a list under every canvas.</p>
       {bundles.error && <Failure error={bundles.error} onRetry={bundles.reload} />}
       {Array.isArray(bundles.data) && bundles.data.length === 0 && (
@@ -740,6 +742,7 @@ function StarMap({ slug }) {
   return (
     <View title={`Map · ${slug}`}>
       <p className="lede">What is in this bundle, how is it connected, and where are the islands — at a glance, before any search.</p>
+      <ScreenSwitch screens={MEMORY_SCREENS} />
       {!bundles.error && <Switcher slug={slug} bundles={bundles.data} />}
       {q.error && <Failure error={q.error} onRetry={q.reload} />}
       {g && nodes.length === 0 && (
