@@ -80,11 +80,36 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 	if fix {
 		logger.Debug("capsa: doctor --fix: nothing to fix by hand — a missing index is built as at every start")
 	}
-	// server: reached and ready to take requests.
+	h, reached := r.checkServer(ctx, client)
+	if !reached {
+		return r, nil
+	}
+	r.checkMode(h)
+	agree, err := r.checkIndexes(ctx, client, dim)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.checkUsers(ctx, client); err != nil {
+		return nil, err
+	}
+	r.checkVectors(ctx, client, dim, cfg.identity, agree)
+	checks, read := r.checkDiagnostics(ctx, client)
+	if !read {
+		return r, nil
+	}
+	r.storageChecks(checks)
+	r.setReady()
+	return r, nil
+}
+
+// checkServer is the reach and the readiness: a server that does not answer,
+// or answers while its storage is closed, fails the check and ends the
+// report there. With the server ready it says the mode and the storage.
+func (r *Report) checkServer(ctx context.Context, client *helixdb.Client) (*helixdb.Health, bool) {
 	h, err := client.Reach(ctx)
 	if err != nil {
 		r.add("server", StatusFailed, "the server did not answer: "+reachReason(err), doctorReachFix)
-		return r, nil
+		return nil, false
 	}
 	if !h.Ready || h.Storage != "open" {
 		state := h.Storage
@@ -93,27 +118,35 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 		}
 		r.add("server", StatusFailed, fmt.Sprintf("the server answers but is not ready: ready=%t, storage=%s", h.Ready, state),
 			"wait for the server to open its storage, or read its /v2/diagnostics")
-		return r, nil
+		return nil, false
 	}
 	r.Mode, r.Storage = h.Mode, h.Storage
 	r.add("server", StatusOK, "reached and ready", "")
-	// mode: capsa writes, so a reader refuses it.
+	return h, true
+}
+
+// checkMode: capsa writes, so a reader refuses it.
+func (r *Report) checkMode(h *helixdb.Health) {
 	if h.Mode != "writer" {
 		r.add("mode", StatusFailed, fmt.Sprintf("the server is a %q: capsa writes, and needs the writer", h.Mode), "point CAPSA_HELIX_URL at the writer")
-	} else {
-		r.add("mode", StatusOK, "writer", "")
+		return
 	}
-	// indexes: built as every process builds them at its start.
+	r.add("mode", StatusOK, "writer", "")
+}
+
+// checkIndexes has every index of the graph built, as every process builds
+// them at its start: a missing one is built here; one that exists with
+// another definition, or a build the server blocks, is a failed check with
+// its way out. A cancelled context is the error — the report cannot be made.
+// The bool says whether the indexes agree with the configuration: the
+// vectors are counted only while they do.
+func (r *Report) checkIndexes(ctx context.Context, client *helixdb.Client, dim uint) (bool, error) {
 	built, err := client.Ensure(ctx, dim)
 	if built != nil {
 		r.IndexesBuilt = built
 	}
 	var conflict *helixdb.DefinitionConflictError
 	var build *helixdb.IndexBuildError
-	// The vectors are counted only while the indexes agree with the
-	// configuration: under another definition `capsa index` is refused as
-	// every process is, and a fix naming it would point at a shut way out.
-	indexesAgree := err == nil
 	switch {
 	case err == nil:
 		r.add("indexes", StatusOK, fmt.Sprintf("%d of the graph's %d indexes built this run, the rest already there", len(built), len(helixdb.Indexes(dim))), "")
@@ -122,17 +155,22 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 	case errors.As(err, &build):
 		r.add("indexes", StatusFailed, err.Error(), "read the server's /v2/diagnostics for the blocked build")
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return nil, fmt.Errorf("doctor: %w", err)
+		return false, fmt.Errorf("doctor: %w", err)
 	default:
 		r.add("indexes", StatusFailed, "an index could not be built: "+helixdb.CodeOf(err), doctorReachFix)
 	}
-	// users: the console's login. Nobody can sign in until `capsa user add`
-	// made the first, and no route makes one — a warning, not a failure:
-	// agents reach capsa over /mcp with bearer tokens all the same.
+	return err == nil, nil
+}
+
+// checkUsers is the console's login count. Nobody can sign in until
+// `capsa user add` made the first, and no route makes one — a warning, not
+// a failure: agents reach capsa over /mcp with bearer tokens all the same.
+// A cancelled context is the error.
+func (r *Report) checkUsers(ctx context.Context, client *helixdb.Client) error {
 	users, err := store.New(client).ListUsers(ctx)
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return nil, fmt.Errorf("doctor: %w", err)
+		return fmt.Errorf("doctor: %w", err)
 	case err != nil:
 		r.add("users", StatusWarn, "the users could not be counted: "+helixdb.CodeOf(err), "")
 	case len(users) == 0:
@@ -140,20 +178,37 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 	default:
 		r.add("users", StatusOK, fmt.Sprintf("%d users", len(users)), "")
 	}
-	if cfg.identity != "" {
-		if indexesAgree {
-			r.vectors(ctx, client, dim, cfg.identity)
-		} else {
-			r.add("vectors", StatusWarn, "the stored vectors are not counted while the indexes disagree with the configuration", "none until the indexes check is met: its fix is the way out")
-		}
+	return nil
+}
+
+// checkVectors is the `vectors` check, asked when an option gave it an
+// identity: how many chunks carry a vector that identity did not make. A
+// warning, never a failure — the server can be used, and the old vectors are
+// not ranked meanwhile. While the indexes disagree with the configuration
+// the stored vectors are not counted: under another definition `capsa index`
+// is refused as every process is, and a fix naming it would point at a shut
+// way out.
+func (r *Report) checkVectors(ctx context.Context, client *helixdb.Client, dim uint, identity string, agree bool) {
+	if identity == "" {
+		return
 	}
-	// The server's own checks: a failure is one here, a warning one here, a
-	// skipped check left out. storage.durability is the store's own: said
-	// with capsa's words below.
+	if !agree {
+		r.add("vectors", StatusWarn, "the stored vectors are not counted while the indexes disagree with the configuration", "none until the indexes check is met: its fix is the way out")
+		return
+	}
+	r.vectors(ctx, client, dim, identity)
+}
+
+// checkDiagnostics reads the server's own checks and repeats each failure
+// and each warning here, a skipped check left out; the two storage ones are
+// said with capsa's words by storageChecks. The bool is false when the
+// server's checks could not be read — a warning, and the report stands as
+// it is.
+func (r *Report) checkDiagnostics(ctx context.Context, client *helixdb.Client) ([]helixdb.Check, bool) {
 	checks, err := client.Diagnostics(ctx)
 	if err != nil {
 		r.add("diagnostics", StatusWarn, "the server's own checks could not be read: "+helixdb.CodeOf(err), "")
-		return r, nil
+		return nil, false
 	}
 	for _, c := range checks {
 		switch c.ID {
@@ -167,14 +222,17 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 			r.add(c.ID, StatusWarn, c.Summary, c.Fix)
 		}
 	}
-	r.storageChecks(checks)
+	return checks, true
+}
+
+// setReady: the report is ready when no check failed.
+func (r *Report) setReady() {
 	r.Ready = true
 	for _, c := range r.Checks {
 		if c.Status == StatusFailed {
 			r.Ready = false
 		}
 	}
-	return r, nil
 }
 
 // checkTransport only inspects the configured address. It never resolves a name
