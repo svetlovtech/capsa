@@ -8,7 +8,7 @@ for a read, `write` for a write — and a bearer token alone: the door reads no 
 a bearer token has no place in a browser. An automation that searches, stores a concept or
 claims tasks needs a token with `read` and `write`, never `admin`.
 
-The contract is one document, [`openapi.yaml`](openapi.yaml), generated from the code and
+The contract is one document, [`openapi.yaml`](api/openapi.yaml), generated from the code and
 held true by a test (below). This page is what the document cannot say: the rules, the errors
 and what was left out.
 
@@ -50,7 +50,7 @@ The authoritative list is the document; this is its map. Every path is under `/a
 
 | Resource | Route | Scope | Answers |
 | --- | --- | --- | --- |
-| **search** | `GET /search` (`?q=`, `?bundle=`, `?limit=`, `?mode=vector\|word`, `?rerank=on\|off`) | `read` | the `memory_search` answer itself: `mode`, `hits`, `low_confidence` — none of the console's explanation |
+| **search** | `GET /search` (`?q=`, `?bundle=`, `?limit=`, `?mode=vector\|word`, `?rerank=on\|off`) | `read` | the `memory_search` answer itself: `mode` (`vector`, or `fts` when the words answered), `hits`, `low_confidence`, `fallback_reason` — none of the console's explanation |
 | **bundles** | `GET /bundles` | `read` | the bundles the token may see, with `concepts`, `chunks`, `indexed`, `pending_chunks` |
 | **concepts** | `GET /bundles/{slug}/concepts` (`?prefix=`, `?include_deprecated=true`) | `read` | `{concepts: […]}` |
 | | `GET /bundles/{slug}/concepts/{path}` | `read` | the current file: `content`, `version`, `status`, `trust_tier`, `neighbors` |
@@ -78,7 +78,7 @@ The authoritative list is the document; this is its map. Every path is under `/a
 A task's transitions name the task in the **body**, never in the path: the server's mux cannot
 follow a `{path}` wildcard with a literal. Only the lease's holder completes, fails or releases
 a claimed task; an open task is cancelled, and a closed one reopened, by any token with `write`
-(`docs/tasks-skills.md` §3).
+([`docs/tasks.md`](tasks.md) §3).
 
 ## The version check: `expected_version`
 
@@ -105,7 +105,7 @@ Every error is JSON `{"detail": "…"}`, with the status the admin API answers f
 
 ## The document, and how it is kept true
 
-[`openapi.yaml`](openapi.yaml) is an OpenAPI document, revision 3.1.0 — the version the design
+[`openapi.yaml`](api/openapi.yaml) is an OpenAPI document, revision 3.1.0 — the version the design
 named; looked up at <https://spec.openapis.org/> on 2026-12-07, where the latest published is
 3.2.1 and the 3.1 line stands at 3.1.2, the same feature set. **Nobody writes it by hand.** It
 is built from two things in the code:
@@ -146,12 +146,17 @@ that the line does not name is a defect of the line — caught in review, not by
 
 ## Three calls
 
-A search, a concept put, the next task claimed — as the README shows them run by hand:
+A search, a concept stored, the next task claimed — the README shows them with
+their answers, run by hand on a scratch server; these are the same calls without its
+`jq`, on a server at the default address with `testdata/smoke` imported as `smoke`:
 
 ```bash
-curl -s -H "Authorization: Bearer $CAPSA_TOKEN" 'http://127.0.0.1:8080/api/v1/search?q=deploy&bundle=ops&limit=5'
+curl -s -H "Authorization: Bearer $CAPSA_TOKEN" 'http://127.0.0.1:8116/api/v1/search?q=beacon&bundle=smoke&limit=1'
 curl -s -X PUT -H "Authorization: Bearer $CAPSA_TOKEN" -H 'Content-Type: application/json' \
   -d '{"content":"---\ntype: How-to\n---\nDeploy\nOne step.\n","expected_version":0}' \
-  'http://127.0.0.1:8080/api/v1/bundles/ops/concepts/howto/deploy'
-curl -s -X POST -H "Authorization: Bearer $CAPSA_TOKEN" 'http://127.0.0.1:8080/api/v1/bundles/ops/tasks/claim-next'
+  'http://127.0.0.1:8116/api/v1/bundles/smoke/concepts/howto/ship'
+curl -s -X POST -H "Authorization: Bearer $CAPSA_TOKEN" \
+  'http://127.0.0.1:8116/api/v1/bundles/smoke/tasks/claim-next'
 ```
+
+A task is claimed only when one is ready: `POST /bundles/{slug}/tasks` makes it first.
