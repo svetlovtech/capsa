@@ -2,6 +2,8 @@
 
 ### Added
 
+- **adminui** — **State** (`/admin/state`): a provider that is set and still makes no vector gets its Issue under «Search» — a class a line, from `/status`'s `provider_error`: the key refused, nothing answering at the address, a request out of time, a request the endpoint will not take, the rest — each with its remedy, a setting named only where it can do it, and never a message. While a pass fails «Chunks with a vector» says «the same cause as Search» instead of «the worker makes them», and its own two issues wait (`internal/adminui/DESIGN.md`, "System — the state").
+- **api** — `GET /status` names why the embeddings provider did not embed: `provider_error`, the class of the last indexing pass's first failure — `unauthorized`, `timeout`, `unreachable`, `refused` or `other` — a class and never a message, since a provider's message can echo a key or an address. Absent until a pass has run in this process and after a clean one, while `embeddings` stays what it was: a provider is configured.
 - **adminui** — **Tokens** (`/admin/tokens`): a preset above the scopes — reads only, reads and writes, custom — the checkboxes following the choice and
   still settable one by one; a bundle's deletion asks for its slug to be typed before the button opens (`internal/adminui/DESIGN.md`, "System — the tokens
   and the bundles").
