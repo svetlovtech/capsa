@@ -111,13 +111,13 @@ func seedChunks(t *testing.T, client *helixdb.Client, slug, title string, first,
 	// The bundle is looked up, and made when it is not there: the helper is
 	// called again for a bundle it made before, and there is no MERGE.
 	var bundleID string
-	res, err := client.Cypher(ctx, "seed_bundle", "MATCH (b:Bundle {slug: $slug}) RETURN b.id AS id", map[string]any{"slug": slug})
+	res, err := client.Cypher(ctx, "seed_bundle", "MATCH (b:Bundle {slug: $slug}) RETURN b.id AS id", map[string]any{fixtureSlug: slug})
 	require.NoError(t, err)
 	if len(res.Rows) == 0 {
 		bundleID = seedUUID(t)
 		_, err = client.Cypher(ctx, "seed_bundle_made",
 			"CREATE (b:Bundle {id: $id, slug: $slug, title: $title, okf_version: '0.3', created_at: timestamp(), updated_at: timestamp()})",
-			map[string]any{"id": bundleID, "slug": slug, "title": title})
+			map[string]any{"id": bundleID, fixtureSlug: slug, "title": title})
 		require.NoError(t, err)
 	} else {
 		id, ok := res.Rows[0][0].(string)
@@ -132,7 +132,7 @@ func seedChunks(t *testing.T, client *helixdb.Client, slug, title string, first,
 			path := "notes/" + strconv.Itoa(i)
 			body := fmt.Sprintf(text, i)
 			rows = append(rows, map[string]any{
-				"key": slug + "/" + path, "bundle": slug, "path": path,
+				fixtureKey: slug + "/" + path, "bundle": slug, "path": path,
 				"title": "note " + strconv.Itoa(i), "text": body,
 			})
 		}
@@ -163,7 +163,7 @@ func TestWordSearchHoldsTheBundleRestrictionAgainstDecoys(t *testing.T) {
 	seedChunks(t, client, "kb", "the knowledge base", 1, 1, "Деплой идёт через ansible, заметка %s.")
 	seedChunks(t, client, "kb", "the knowledge base", 2, 19, "Заметка %s о резервном копировании и восстановлении.")
 	kbToken := restrictedToken(t, plain, "kb", []string{"kb"})
-	res, err := plain.Search(ctx, kbToken, &Query{Text: "деплой ansible"})
+	res, err := plain.Search(ctx, kbToken, &Query{Text: fixtureDeployAnsibleRu})
 	require.NoError(t, err)
 	require.Len(t, res.Hits, 1, "one concept of the knowledge base carries the words")
 	assert.Equal(t, "kb", res.Hits[0].Bundle)
@@ -173,7 +173,7 @@ func TestWordSearchHoldsTheBundleRestrictionAgainstDecoys(t *testing.T) {
 	// Three thousand decoys in another bundle, every one carrying the words.
 	seedChunks(t, client, "decoys", "the decoys", 1, 3000, "деплой ansible decoy %s")
 
-	res, err = plain.Search(ctx, kbToken, &Query{Text: "деплой ansible", Limit: 50})
+	res, err = plain.Search(ctx, kbToken, &Query{Text: fixtureDeployAnsibleRu, Limit: 50})
 	require.NoError(t, err)
 	require.NotEmpty(t, res.Hits)
 	for _, h := range res.Hits {
@@ -182,7 +182,7 @@ func TestWordSearchHoldsTheBundleRestrictionAgainstDecoys(t *testing.T) {
 	require.Len(t, res.Hits, 1)
 	assert.Less(t, res.Hits[0].Score, before, "the words grew common in the installation: the same row, weighed less")
 
-	res, err = plain.Search(ctx, kbToken, &Query{Text: "деплой ansible", Bundle: "kb", Limit: 50})
+	res, err = plain.Search(ctx, kbToken, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb", Limit: 50})
 	require.NoError(t, err)
 	for _, h := range res.Hits {
 		assert.Equal(t, "kb", h.Bundle)
@@ -190,20 +190,20 @@ func TestWordSearchHoldsTheBundleRestrictionAgainstDecoys(t *testing.T) {
 
 	// A token of the decoys sees decoys, and the answer is cut to the limit.
 	decoyToken := restrictedToken(t, plain, "decoys", []string{"decoys"})
-	res, err = plain.Search(ctx, decoyToken, &Query{Text: "деплой ansible"})
+	res, err = plain.Search(ctx, decoyToken, &Query{Text: fixtureDeployAnsibleRu})
 	require.NoError(t, err)
 	assert.Equal(t, "fts", res.Mode)
 	require.Len(t, res.Hits, 8, "the default limit")
 	for _, h := range res.Hits {
 		assert.Equal(t, "decoys", h.Bundle, "and nothing of the knowledge base")
 	}
-	res, err = plain.Search(ctx, decoyToken, &Query{Text: "деплой ansible", Limit: 1})
+	res, err = plain.Search(ctx, decoyToken, &Query{Text: fixtureDeployAnsibleRu, Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, res.Hits, 1)
 
 	// Naming the other bundle is refused, as on any read: a foreign bundle
 	// reads like an unknown one.
-	_, err = plain.Search(ctx, decoyToken, &Query{Text: "деплой ansible", Bundle: "kb"})
+	_, err = plain.Search(ctx, decoyToken, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb"})
 	require.Error(t, err)
 }
 

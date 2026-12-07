@@ -23,7 +23,7 @@ import (
 func TestWriteBundle(t *testing.T) {
 	withMetadata := &store.Bundle{Slug: "kb", Title: "KB", Description: "The knowledge base", OKFVersion: "0.3"}
 	rows := []store.ConceptContent{
-		{ID: 1, Path: "services/chat", Content: "---\ntype: Service\n---\nchat\n"},
+		{ID: 1, Path: fixtureServicesChat, Content: "---\ntype: Service\n---\nchat\n"},
 		{ID: 2, Path: "a", Content: "---\ntype: Note\n---\na\n"},
 		{ID: 3, Path: "z", Content: "---\ntype: Note\ntitle: 'The [zero] case'\n---\nz\n"},
 	}
@@ -37,7 +37,7 @@ func TestWriteBundle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "export is plaintext: files private to the owner")
 
-	index, err := os.ReadFile(filepath.Join(dir, "index.md"))
+	index, err := os.ReadFile(filepath.Join(dir, fileNameIndex))
 	require.NoError(t, err)
 	assert.Equal(t, `---
 okf_version: "0.3"
@@ -53,9 +53,9 @@ description: "The knowledge base"
 `, string(index), "the metadata as frontmatter, then the concepts in path order, titled as the bundle had them — a bracket in a title cannot break its link")
 
 	// No metadata: no frontmatter, and the slug is the title.
-	plain := filepath.Join(t.TempDir(), "plain")
-	require.NoError(t, writeBundle(plain, &store.Bundle{Slug: "plain"}, nil))
-	index, err = os.ReadFile(filepath.Join(plain, "index.md"))
+	plain := filepath.Join(t.TempDir(), fixturePlain)
+	require.NoError(t, writeBundle(plain, &store.Bundle{Slug: fixturePlain}, nil))
+	index, err = os.ReadFile(filepath.Join(plain, fileNameIndex))
 	require.NoError(t, err)
 	assert.Equal(t, "# plain\n\n", string(index))
 
@@ -68,13 +68,13 @@ description: "The knowledge base"
 
 	// A directory where a concept file should go.
 	blocked := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(blocked, "a.md"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(blocked, fileNameA), 0o755))
 	err = writeBundle(blocked, withMetadata, rows)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "write a:")
 
 	// The index itself cannot be written when a directory holds its name.
-	require.NoError(t, os.MkdirAll(filepath.Join(blocked, "index.md"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(blocked, fileNameIndex), 0o755))
 	err = writeBundle(blocked, withMetadata, rows[:1])
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "write index.md:")
@@ -96,7 +96,7 @@ func TestWriteBundleEscapesIndexLinks(t *testing.T) {
 			dir := t.TempDir()
 			rows := []store.ConceptContent{{Path: tc.path, Content: content}}
 			require.NoError(t, writeBundle(dir, &store.Bundle{Slug: "kb"}, rows))
-			index, err := os.ReadFile(filepath.Join(dir, "index.md"))
+			index, err := os.ReadFile(filepath.Join(dir, fileNameIndex))
 			require.NoError(t, err)
 			assert.Equal(t, []string{"- [Runbook](" + tc.target + ")"}, linksOf(string(index)))
 
@@ -136,9 +136,9 @@ func TestExportIndexLinksByTitle(t *testing.T) {
 	_, err = svc.ExportBundle(t.Context(), "smoke", out, false)
 	require.NoError(t, err)
 
-	source, err := os.ReadFile(filepath.Join(src, "index.md"))
+	source, err := os.ReadFile(filepath.Join(src, fileNameIndex))
 	require.NoError(t, err)
-	exported, err := os.ReadFile(filepath.Join(out, "index.md"))
+	exported, err := os.ReadFile(filepath.Join(out, fileNameIndex))
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"- [Harbor Lighthouse](concepts/harbor-lighthouse.md)",
@@ -177,7 +177,7 @@ func TestExportBundleRefusesANonEmptyDirectory(t *testing.T) {
 	assert.Equal(t, "keep.txt", entries[0].Name())
 
 	_, err = svc.ExportBundle(t.Context(), "ghost", out, true)
-	assert.ErrorIs(t, err, ErrNoBundle, "the bundle is looked up first")
+	require.ErrorIs(t, err, ErrNoBundle, "the bundle is looked up first")
 
 	n, err := svc.ExportBundle(t.Context(), "smoke", out, true)
 	require.NoError(t, err)
@@ -186,7 +186,7 @@ func TestExportBundleRefusesANonEmptyDirectory(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "not capsa's\n", string(kept), "nothing else in the directory is touched")
 	_, err = os.Stat(filepath.Join(out, "concepts", "deploys.md"))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	// An empty or a new directory needs no overwrite.
 	_, err = svc.ExportBundle(t.Context(), "smoke", filepath.Join(out, "fresh"), false)
@@ -296,7 +296,7 @@ func TestExportBundleSince(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, page.Changes, "the new cursor is the head: nothing of the window is left")
 	assert.Equal(t, before[filepath.Join("concepts", "telemetry-pipeline.md")], modTime(t, filepath.Join(mirror, "concepts", "telemetry-pipeline.md")), "a file with the same bytes is not rewritten")
-	for _, rel := range []string{filepath.Join("concepts", "deploys.md"), filepath.Join("concepts", "harbor-lighthouse.md"), filepath.Join("notes", "new.md"), "index.md"} {
+	for _, rel := range []string{filepath.Join("concepts", "deploys.md"), filepath.Join("concepts", "harbor-lighthouse.md"), filepath.Join("notes", "new.md"), fileNameIndex} {
 		assert.NotEqual(t, before[filepath.Base(rel)], modTime(t, filepath.Join(mirror, rel)), "%s is written", rel)
 	}
 	whole := t.TempDir()
@@ -347,7 +347,7 @@ func TestExportBundleSince(t *testing.T) {
 	assert.Equal(t, 1, d.Removed)
 	assert.True(t, d.Whole, "the import's row names the whole bundle")
 	_, err = os.Stat(filepath.Join(mirror, "concepts", "deploys.md"))
-	assert.ErrorIs(t, err, fs.ErrNotExist, "a deleted concept's file is removed")
+	require.ErrorIs(t, err, fs.ErrNotExist, "a deleted concept's file is removed")
 	kept, err := os.ReadFile(filepath.Join(mirror, "concepts", "only-here", "other.md"))
 	require.NoError(t, err)
 	assert.Equal(t, "not capsa's\n", string(kept), "nothing else in the directory is touched")
@@ -361,9 +361,9 @@ func TestExportBundleSince(t *testing.T) {
 
 	// The directory rule is the export's: not empty needs overwrite.
 	_, err = svc.ExportBundleSince(t.Context(), "smoke", mirror, 0, false)
-	assert.ErrorIs(t, err, ErrDirNotEmpty)
+	require.ErrorIs(t, err, ErrDirNotEmpty)
 	_, err = svc.ExportBundleSince(t.Context(), "ghost", t.TempDir(), 0, true)
-	assert.ErrorIs(t, err, ErrNoBundle, "the bundle is looked up first")
+	require.ErrorIs(t, err, ErrNoBundle, "the bundle is looked up first")
 
 	// From the beginning: every concept the feed ever named is in the
 	// window — the first import's row among them — and what a file holds
@@ -392,8 +392,8 @@ func TestExportBundleSince(t *testing.T) {
 func TestExportSinceIndexMatchesAWholeExport(t *testing.T) {
 	svc, _ := newService(t, nil)
 	src := writeFiles(t, map[string]string{
-		"index.md":             "---\nokf_version: \"0.3\"\ntitle: Ops\n---\n# Ops\n",
-		"a.md":                 "---\ntype: Note\n---\nno title\n",
+		fileNameIndex:          "---\nokf_version: \"0.3\"\ntitle: Ops\n---\n# Ops\n",
+		fileNameA:              "---\ntype: Note\n---\nno title\n",
 		"deep/b.md":            "---\ntype: Note\ntitle: 'The [zero] case'\n---\nb\n",
 		"deep/c.md":            "---\ntype: Note\ntitle: \"Quoted, with a comma\"\n---\nc\n",
 		"deep/d/deprecated.md": "---\ntype: Note\ntitle: Old\nstatus: deprecated\n---\nd\n",

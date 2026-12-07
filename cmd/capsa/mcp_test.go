@@ -16,14 +16,14 @@ func TestMCPCmdNeedsAToken(t *testing.T) {
 	scratch(t)
 	t.Setenv(tokenEnv, "")
 	t.Setenv("ENV_FILE", t.TempDir()+"/none.env")
-	code, out := runArgs(t, "mcp")
+	code, out := runArgs(t, cmdMCP)
 	assert.Equal(t, exitUsage, code, out.stderr)
 	assert.Contains(t, out.stderr, "CAPSA_TOKEN is required")
 	assert.Contains(t, out.stderr, "capsa token create")
 	assert.Empty(t, out.stdout, "nothing reaches stdout but the protocol")
 
 	t.Setenv(tokenEnv, "mem_not_a_token")
-	code, out = runArgs(t, "mcp")
+	code, out = runArgs(t, cmdMCP)
 	assert.Equal(t, exitFail, code, out.stderr)
 	assert.Contains(t, out.stderr, "CAPSA_TOKEN is not an active token")
 	assert.NotContains(t, out.stderr, "mem_not_a_token")
@@ -37,10 +37,10 @@ func TestMCPCmdOverStdio(t *testing.T) {
 	scratch(t)
 	t.Setenv(tokenEnv, "")
 	// A token minted the way an operator would, with the CLI.
-	code, out := runArgs(t, "token", "create", "--name", "agent", "--scopes", "read,write")
+	code, out := runArgs(t, cmdToken, cmdTokenCreate, flagName, "agent", "--scopes", "read,write")
 	require.Equal(t, exitOK, code, out.stderr)
-	plain, _ := mustJSON(t, out)["token"].(string)
-	require.True(t, len(plain) > 20)
+	plain, _ := mustJSON(t, out)[cmdToken].(string)
+	require.Greater(t, len(plain), 20)
 	t.Setenv(tokenEnv, plain)
 
 	// The command reads the protocol from a pipe we write to, and writes it
@@ -54,7 +54,7 @@ func TestMCPCmdOverStdio(t *testing.T) {
 	t.Cleanup(func() { os.Stdin, os.Stdout = prevIn, prevOut })
 	t.Chdir(t.TempDir())
 	prev := os.Args
-	os.Args = []string{"capsa", "mcp"}
+	os.Args = []string{"capsa", cmdMCP}
 	t.Cleanup(func() { os.Args = prev })
 
 	done := make(chan int, 1)

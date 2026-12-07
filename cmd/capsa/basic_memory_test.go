@@ -20,7 +20,7 @@ func basicMemoryBundle(t *testing.T) string {
 }
 
 func TestBasicMemoryV02Lint(t *testing.T) {
-	code, out := runArgs(t, "lint", "--dir", basicMemoryBundle(t))
+	code, out := runArgs(t, cmdLint, flagDir, basicMemoryBundle(t))
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Contains(t, out.stdout, "9 files checked: 0 errors")
 	assert.Contains(t, out.stdout, "OKF-I013", "the declared 0.2 version is recognized")
@@ -32,16 +32,16 @@ func TestBasicMemoryV02RoundTrip(t *testing.T) {
 	c := loadedCLI(t)
 	t.Cleanup(c.close)
 	const slug = "workshop"
-	code, out := runArgs(t, "import", "--dir", fixture, "--slug", slug)
+	code, out := runArgs(t, cmdImport, flagDir, fixture, flagSlug, slug)
 	require.Equal(t, exitOK, code, out.stderr)
 	require.EqualValues(t, 5, mustJSON(t, out)["created"])
 
 	svc, err := c.service()
 	require.NoError(t, err)
-	reader := &store.Token{Name: "reader", AllBundles: true, Scopes: []string{"read"}}
+	reader := &store.Token{Name: "reader", AllBundles: true, Scopes: []string{scopeRead}}
 	found, err := svc.Search(t.Context(), reader, &service.Query{Text: "sidelight", Bundle: slug})
 	require.NoError(t, err)
-	require.Equal(t, "fts", found.Mode)
+	require.Equal(t, modeFTS, found.Mode)
 	require.Len(t, found.Hits, 1)
 	require.Equal(t, "trials/footbridge-reading", found.Hits[0].Path)
 	source, err := svc.GetConcept(t.Context(), reader, slug, found.Hits[0].Path)
@@ -55,7 +55,7 @@ func TestBasicMemoryV02RoundTrip(t *testing.T) {
 	assert.Contains(t, target.Neighbors, store.Neighbor{Path: "bench/glazed-tile", Kind: "link", Out: true})
 
 	exported := t.TempDir()
-	code, out = runArgs(t, "export", "--slug", slug, "--dir", exported)
+	code, out = runArgs(t, cmdExport, flagSlug, slug, flagDir, exported)
 	require.Equal(t, exitOK, code, out.stderr)
 	for _, file := range []string{
 		"bench/canvas-hood.md", "bench/glazed-tile.md", "bench/meter-dial.md",

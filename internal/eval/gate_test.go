@@ -17,6 +17,12 @@ import (
 const gateBody = `{"schema":1,"name":"the words hold","set":"made","metric":"R@5","arm":"fts","max_drop_questions":0,` +
 	`"decision":"a pass: nothing changes; a fail: the arm is not proposed"}`
 
+const (
+	fieldSchema = "schema"
+	fieldArm    = "arm"
+	fieldSet    = "set"
+)
+
 // gateFile writes a gate to the test's directory.
 func gateFile(t *testing.T, body string) string {
 	t.Helper()
@@ -77,14 +83,14 @@ func TestGateIsRecordedInARun(t *testing.T) {
 func TestLoadGateRefuses(t *testing.T) {
 	whole := func(field, value string) string {
 		return strings.Replace(gateBody, `"`+field+`":`+map[string]string{
-			"schema": "1", "metric": `"R@5"`, "arm": `"fts"`, "set": `"made"`, "max_drop_questions": "0", "decision": `"a pass: nothing changes; a fail: the arm is not proposed"`,
+			fieldSchema: "1", "metric": `"R@5"`, fieldArm: `"fts"`, fieldSet: `"made"`, "max_drop_questions": "0", "decision": `"a pass: nothing changes; a fail: the arm is not proposed"`,
 		}[field], `"`+field+`":`+value, 1)
 	}
 	for _, tc := range []struct{ field, value, says string }{
-		{"schema", "2", "gate.json: schema 2; this binary reads 1"},
+		{fieldSchema, "2", "gate.json: schema 2; this binary reads 1"},
 		{"metric", `"nDCG@10"`, "the metric is R@5 or MRR@10"},
-		{"arm", `""`, "no arm"},
-		{"set", `""`, "no set"},
+		{fieldArm, `""`, "no arm"},
+		{fieldSet, `""`, "no set"},
 		{"max_drop_questions", "-1", "max_drop_questions is a number of questions, 0 or more"},
 		{"decision", `" "`, "no decision"},
 	} {
@@ -127,9 +133,9 @@ func TestCompareJudgedByAGateFile(t *testing.T) {
 	hold := c.Holdout
 	require.NotNil(t, hold.Judged)
 	assert.True(t, hold.Regression)
-	assert.Equal(t, 0.0, hold.MaxDrop, "the file's threshold is the gate's, not the command line's 1")
+	assert.InDelta(t, 0.0, hold.MaxDrop, 1e-9, "the file's threshold is the gate's, not the command line's 1")
 	assert.Equal(t, "the words hold", hold.Judged.Name)
-	assert.Equal(t, 1.0, hold.Judged.Drop)
+	assert.InDelta(t, 1.0, hold.Judged.Drop, 1e-9)
 	assert.Equal(t, "gate the words hold: REGRESSION — R@5 dropped 1 questions on the holdout, at most 0 allowed\n"+
 		"  decision, written before the run: a pass: nothing changes; a fail: the arm is not proposed\n", c.Verdict())
 	assert.Contains(t, c.Text(), "the gate is on the holdout")
@@ -146,7 +152,7 @@ func TestCompareJudgedByAGateFile(t *testing.T) {
 	mrr := strings.Replace(gateBody, `"metric":"R@5"`, `"metric":"MRR@10"`, 1)
 	c, _, _ = judged(t, mrr)
 	assert.True(t, c.Holdout.Regression)
-	assert.Equal(t, 0.083, c.Holdout.Judged.Drop)
+	assert.InDelta(t, 0.083, c.Holdout.Judged.Drop, 1e-9)
 	mrr = strings.Replace(mrr, `"max_drop_questions":0`, `"max_drop_questions":0.5`, 1)
 	c, _, _ = judged(t, mrr)
 	assert.False(t, c.Holdout.Regression)

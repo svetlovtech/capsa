@@ -66,7 +66,7 @@ func TestMergeDerivedFromIsALineEdit(t *testing.T) {
 			"\ufeff---\ntype: Note\n---\nbody\n", []int64{7},
 			"\ufeff---\ntype: Note\nx-capsa-derived-from: [7]\n---\nbody\n"},
 		"a flow list gains at the end, in order": {
-			"---\ntype: Note\nx-capsa-derived-from: [7, 3]\n---\nbody\n", []int64{9, 3, 5},
+			fixtureDerivedFlow, []int64{9, 3, 5},
 			"---\ntype: Note\nx-capsa-derived-from: [7, 3, 9, 5]\n---\nbody\n"},
 		"a comment after a flow list stays": {
 			"---\ntype: Note\nx-capsa-derived-from: [7]  # anne's note\n---\nbody\n", []int64{9},
@@ -78,8 +78,8 @@ func TestMergeDerivedFromIsALineEdit(t *testing.T) {
 			"---\r\ntype: Note\r\nx-capsa-derived-from:\r\n    - 7\r\n---\r\nbody\r\n", []int64{9},
 			"---\r\ntype: Note\r\nx-capsa-derived-from:\r\n    - 7\r\n    - 9\r\n---\r\nbody\r\n"},
 		"already there: the file is returned as it is": {
-			"---\ntype: Note\nx-capsa-derived-from: [7, 3]\n---\nbody\n", []int64{3, 7, 7},
-			"---\ntype: Note\nx-capsa-derived-from: [7, 3]\n---\nbody\n"},
+			fixtureDerivedFlow, []int64{3, 7, 7},
+			fixtureDerivedFlow},
 		"a scalar becomes a list": {
 			"---\ntype: Note\nx-capsa-derived-from: 7\n---\nbody\n", []int64{9},
 			"---\ntype: Note\nx-capsa-derived-from: [7, 9]\n---\nbody\n"},
@@ -144,18 +144,18 @@ func TestDerivedFromWrite(t *testing.T) {
 
 	// A new concept cites two episodes, unsorted and repeated: the file
 	// gets the sorted, distinct ids, the row and the link table the same.
-	v, created, err := svc.PutConcept(ctx, writer, "kb", "runbooks/deploy", "---\ntype: Playbook\nstatus: draft\n---\nДеплой через ansible.\n",
+	v, created, err := svc.PutConcept(ctx, writer, "kb", runbookPathDeploy, "---\ntype: Playbook\nstatus: draft\n---\nДеплой через ansible.\n",
 		MustNotExist(), DerivedFrom([]int64{two, one, two}))
 	require.NoError(t, err)
 	require.True(t, created)
 	assert.Equal(t, "---\ntype: Playbook\nx-capsa-derived-from: [1, 2]\nstatus: draft\n---\nДеплой через ansible.\n", v.Content)
-	assert.Equal(t, map[int64][]string{one: {"runbooks/deploy"}, two: {"runbooks/deploy"}}, citedBy(t, svc, "kb", one, two, three))
-	detail := auditDetail(t, svc, "concept.put", "runbooks/deploy")
+	assert.Equal(t, map[int64][]string{one: {runbookPathDeploy}, two: {runbookPathDeploy}}, citedBy(t, svc, "kb", one, two, three))
+	detail := auditDetail(t, svc, "concept.put", runbookPathDeploy)
 	assert.Equal(t, []any{float64(one), float64(two)}, detail["episodes"], "the audit row names the episodes")
-	assert.NotContains(t, string(mustAudit(t, svc.repo, "concept.put", "runbooks/deploy").Detail), "ansible", "and never a text")
+	assert.NotContains(t, string(mustAudit(t, svc.repo, "concept.put", runbookPathDeploy).Detail), "ansible", "and never a text")
 
 	// The same write again changes nothing: no version, no new row.
-	again, created, err := svc.PutConcept(ctx, writer, "kb", "runbooks/deploy", v.Content, DerivedFrom([]int64{one}))
+	again, created, err := svc.PutConcept(ctx, writer, "kb", runbookPathDeploy, v.Content, DerivedFrom([]int64{one}))
 	require.NoError(t, err)
 	assert.False(t, created)
 	assert.Equal(t, 1, again.Version)
@@ -163,13 +163,13 @@ func TestDerivedFromWrite(t *testing.T) {
 
 	// An edit cites a third episode beside the two: the list grows, the
 	// version moves, and the edit's row carries the ids it cited.
-	edited, changed, err := svc.EditConcept(ctx, writer, "kb", "runbooks/deploy", &Edit{Section: "Deploy", Append: true, Content: "Canary first."}, DerivedFrom([]int64{three}))
+	edited, changed, err := svc.EditConcept(ctx, writer, "kb", runbookPathDeploy, &Edit{Section: fixtureDeployWord, Append: true, Content: "Canary first."}, DerivedFrom([]int64{three}))
 	require.NoError(t, err)
 	require.True(t, changed)
 	assert.Equal(t, 2, edited.Version)
 	assert.Contains(t, edited.Content, "x-capsa-derived-from: [1, 2, 3]")
-	assert.Equal(t, map[int64][]string{one: {"runbooks/deploy"}, two: {"runbooks/deploy"}, three: {"runbooks/deploy"}}, citedBy(t, svc, "kb", one, two, three))
-	detail = auditDetail(t, svc, "concept.edit", "runbooks/deploy")
+	assert.Equal(t, map[int64][]string{one: {runbookPathDeploy}, two: {runbookPathDeploy}, three: {runbookPathDeploy}}, citedBy(t, svc, "kb", one, two, three))
+	detail = auditDetail(t, svc, "concept.edit", runbookPathDeploy)
 	assert.Equal(t, []any{float64(three)}, detail["episodes"], "the ids the edit cited, not the file's whole list")
 
 	// A CRLF concept stays CRLF through the merge.
@@ -186,32 +186,32 @@ func TestDerivedFromWrite(t *testing.T) {
 
 	// A foreign id refuses the write and nothing is stored: the concept it
 	// would have changed did not change.
-	_, _, err = svc.PutConcept(ctx, writer, "kb", "runbooks/deploy", strings.Replace(edited.Content, "Canary first.", "Canary second.", 1), DerivedFrom([]int64{foreign}))
+	_, _, err = svc.PutConcept(ctx, writer, "kb", runbookPathDeploy, strings.Replace(edited.Content, "Canary first.", "Canary second.", 1), DerivedFrom([]int64{foreign}))
 	require.ErrorIs(t, err, store.ErrNotFound)
-	current := mustGet(t, svc, writer, "kb", "runbooks/deploy")
+	current := mustGet(t, svc, writer, "kb", runbookPathDeploy)
 	assert.Equal(t, edited.Content, current.Content)
 	assert.Equal(t, 2, current.Version)
 	_, created, err = svc.PutConcept(ctx, writer, "kb", "notes/never", "---\ntype: Note\n---\n", MustNotExist(), DerivedFrom([]int64{foreign}))
 	require.ErrorIs(t, err, store.ErrNotFound)
 	assert.False(t, created)
 	_, err = svc.GetConcept(ctx, writer, "kb", "notes/never")
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	require.ErrorIs(t, err, store.ErrNotFound)
 
 	// Ids that cannot be an episode's; too many; an edit that cites nothing.
 	for name, ids := range map[string][]int64{"zero": {0}, "negative": {-1}, "too many": make([]int64, MaxDerivedFrom+1)} {
 		_, _, err = svc.PutConcept(ctx, writer, "kb", "notes/bad", "---\ntype: Note\n---\n", DerivedFrom(ids))
-		assert.ErrorIs(t, err, ErrInvalidDerivedFrom, name)
+		require.ErrorIs(t, err, ErrInvalidDerivedFrom, name)
 	}
 	_, created, err = svc.PutConcept(ctx, writer, "fresh", "notes/bad", "---\ntype: Note\n---\n", DerivedFrom([]int64{0}))
-	assert.ErrorIs(t, err, ErrInvalidDerivedFrom)
+	require.ErrorIs(t, err, ErrInvalidDerivedFrom)
 	assert.False(t, created)
 	_, err = svc.bundle(ctx, "fresh")
-	assert.ErrorIs(t, err, ErrNoBundle, "a refused write creates no bundle")
+	require.ErrorIs(t, err, ErrNoBundle, "a refused write creates no bundle")
 
 	// An import follows the file: the ids that are episodes of the bundle
 	// are linked, those of another installation are not.
 	four := remember(t, svc, writer, "imported", "a note of the bundle an import lands in")
-	root := writeFiles(t, map[string]string{"a.md": "---\ntype: Note\nx-capsa-derived-from: [" + strconv.FormatInt(four, 10) + ", 999999]\n---\nbody\n"})
+	root := writeFiles(t, map[string]string{fileNameA: "---\ntype: Note\nx-capsa-derived-from: [" + strconv.FormatInt(four, 10) + ", 999999]\n---\nbody\n"})
 	_, err = svc.ImportBundle(ctx, "import", root, "imported", false, false)
 	require.NoError(t, err)
 	assert.Equal(t, map[int64][]string{four: {"a"}}, citedBy(t, svc, "imported", four))

@@ -17,8 +17,8 @@ import (
 func TestLintStoredBundle(t *testing.T) {
 	svc, _ := newService(t, nil)
 	root := writeFiles(t, map[string]string{
-		"index.md":         "---\nokf_version: \"0.3\"\n---\n# KB\n- [chat](services/chat.md)\n",
-		"log.md":           "# Log\n\n## May 1\n",
+		fileNameIndex:      "---\nokf_version: \"0.3\"\n---\n# KB\n- [chat](services/chat.md)\n",
+		fileNameLog:        fixtureLintLog,
 		"README.md":        "# not stored\n",
 		"services/chat.md": "---\ntype: Service\ntitle: chat\ndescription: The bridge\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\nstatus: Active\n---\n# chat\n\nSee [joy](joy.md) and [gone](/nope.md).\n",
 		"services/joy.md":  "---\ntype: Service\ntitle: joy\ndescription: The other\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n---\n# joy\n",
@@ -43,12 +43,12 @@ func TestLintStoredBundle(t *testing.T) {
 	assert.Equal(t, 1, dir.Errors)
 	assert.Len(t, dir.Findings, len(rep.Findings)+3, "the log date, the README, and the index entry without a description")
 
-	_, err = svc.CreateBundle(t.Context(), "admin", "other", "", "")
+	_, err = svc.CreateBundle(t.Context(), "admin", fixtureOther, "", "")
 	require.NoError(t, err)
-	_, other, err := svc.CreateToken(t.Context(), "admin", "other-only", []string{store.ScopeRead}, []string{"other"})
+	_, other, err := svc.CreateToken(t.Context(), "admin", "other-only", []string{store.ScopeRead}, []string{fixtureOther})
 	require.NoError(t, err)
 	_, err = svc.LintBundle(t.Context(), other, "kb", okf.LintOptions{})
-	assert.ErrorIs(t, err, ErrNoBundle, "a foreign bundle answers like an unknown one")
+	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle answers like an unknown one")
 	_, err = svc.LintBundle(t.Context(), tok, "nope", okf.LintOptions{})
 	assert.ErrorIs(t, err, ErrNoBundle)
 }
@@ -82,7 +82,7 @@ func TestFixStoredBundle(t *testing.T) {
 	writer := token(t, svc, store.ScopeWrite)
 	body := "# chat\n\nThe bridge runs on 8110. See [joy](joy.md).\n"
 	in := "---\ntype: Service\nx-keep: yes\n---\n" + body
-	_, created, err := svc.PutConcept(t.Context(), writer, "kb", "services/chat", in)
+	_, created, err := svc.PutConcept(t.Context(), writer, "kb", fixtureServicesChat, in)
 	require.NoError(t, err)
 	assert.True(t, created)
 	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "services/joy", "---\ntype: Service\ntitle: joy\ndescription: fine\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n---\n# joy\n")
@@ -91,8 +91,8 @@ func TestFixStoredBundle(t *testing.T) {
 	rep, fixed, err := svc.FixBundle(t.Context(), writer, "kb", false)
 	require.NoError(t, err)
 	require.Len(t, fixed, 1)
-	assert.Equal(t, FixedConcept{Path: "services/chat", Applied: []string{"add title from the first heading", "add description from the first prose line"}}, fixed[0], "a dry run writes no version")
-	c, err := svc.GetConcept(t.Context(), writer, "kb", "services/chat")
+	assert.Equal(t, FixedConcept{Path: fixtureServicesChat, Applied: []string{"add title from the first heading", "add description from the first prose line"}}, fixed[0], "a dry run writes no version")
+	c, err := svc.GetConcept(t.Context(), writer, "kb", fixtureServicesChat)
 	require.NoError(t, err)
 	assert.Equal(t, 1, c.Version, "the dry run changed nothing")
 	assert.Equal(t, in, c.Content)
@@ -102,16 +102,16 @@ func TestFixStoredBundle(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, fixed, 1)
 	assert.Equal(t, 2, fixed[0].Version)
-	assert.Equal(t, []string{"services/chat"}, pathsOf(fixed))
+	assert.Equal(t, []string{fixtureServicesChat}, pathsOf(fixed))
 	assert.False(t, hasRuleKey(rep, "OKF-I001") || hasRuleKey(rep, "OKF-I002"), "the report after apply shows what is left: nothing fixable")
-	c, err = svc.GetConcept(t.Context(), writer, "kb", "services/chat")
+	c, err = svc.GetConcept(t.Context(), writer, "kb", fixtureServicesChat)
 	require.NoError(t, err)
 	assert.Equal(t, 2, c.Version)
 	assert.Equal(t, "chat", c.Title)
 	assert.Equal(t, "The bridge runs on 8110. See [joy](joy.md).", c.Description)
 	assert.True(t, strings.HasSuffix(c.Content, body), "the body is byte for byte what it was")
 	assert.Contains(t, c.Content, "x-keep: yes\n", "the unknown key survives")
-	assertActor(t, repo, "kb", "services/chat", 2, writer.Name, "the token is the actor of the version")
+	assertActor(t, repo, "kb", fixtureServicesChat, 2, writer.Name, "the token is the actor of the version")
 
 	audit, err := repo.RecentAudit(t.Context(), 20)
 	require.NoError(t, err)
@@ -120,13 +120,13 @@ func TestFixStoredBundle(t *testing.T) {
 		actions = append(actions, a.Action)
 	}
 	assert.Contains(t, actions, "bundle.lint_fix")
-	assert.Contains(t, actions, "concept.put")
+	assert.Contains(t, actions, auditConceptPut)
 
 	// Nothing left to fix.
 	_, fixed, err = svc.FixBundle(t.Context(), writer, "kb", true)
 	require.NoError(t, err)
 	assert.Empty(t, fixed)
-	c, err = svc.GetConcept(t.Context(), writer, "kb", "services/chat")
+	c, err = svc.GetConcept(t.Context(), writer, "kb", fixtureServicesChat)
 	require.NoError(t, err)
 	assert.Equal(t, 2, c.Version, "a second apply writes no version")
 
@@ -157,7 +157,7 @@ func TestFixBundleAsLeavesAClaimedTaskAlone(t *testing.T) {
 	svc := f.svc
 	owner := token(t, svc, store.ScopeWrite)
 	for path, content := range map[string]string{
-		"facts/bare": "---\ntype: Note\n---\n# Bare fact\n\nA fact with no title.\n",
+		factPathBare: "---\ntype: Note\n---\n# Bare fact\n\nA fact with no title.\n",
 		"tasks/held": "---\ntype: Task\nstatus: open\n---\n# Held\n\nDo it.\n",
 	} {
 		_, _, err := svc.PutConcept(t.Context(), owner, f.slug, path, content)
@@ -171,8 +171,8 @@ func TestFixBundleAsLeavesAClaimedTaskAlone(t *testing.T) {
 	_, fixed, err := svc.FixBundleAs(t.Context(), "cli:lint", f.slug, true)
 	require.ErrorIs(t, err, store.ErrLeaseHeld)
 	assert.Contains(t, err.Error(), "tasks/held is held by worker-a until ", "the task, the holder and until when")
-	assert.Equal(t, []string{"facts/bare"}, pathsOf(fixed), "the fix before the task stands; the run stops at the task")
-	assert.Equal(t, 2, f.get(t, "facts/bare").Version)
+	assert.Equal(t, []string{factPathBare}, pathsOf(fixed), "the fix before the task stands; the run stops at the task")
+	assert.Equal(t, 2, f.get(t, factPathBare).Version)
 	assert.Equal(t, before.Version, f.get(t, "tasks/held").Version, "the claimed task is not written")
 	assert.Nil(t, auditOf(auditEntries(t, f.repo), "bundle.lint_fix", ""), "and no row for the run")
 
@@ -192,7 +192,7 @@ func TestFixBundleAsLeavesAClaimedTaskAlone(t *testing.T) {
 			return err
 		},
 	} {
-		assert.ErrorIs(t, write(), store.ErrLeaseHeld, name)
+		require.ErrorIs(t, write(), store.ErrLeaseHeld, name)
 	}
 	// A concept that is nobody's task is still the CLI's to write.
 	_, _, err = svc.PutConcept(t.Context(), cli, f.slug, "facts/other", "---\ntype: Note\ntitle: Other\ndescription: A note.\n---\nA note.\n")
@@ -260,20 +260,20 @@ func hasRuleKey(rep *LintReport, id string) bool {
 // The import reports what the linter found, and is never blocked by it.
 func TestImportReportsLintCounts(t *testing.T) {
 	svc, _ := newService(t, nil)
-	clean := writeFiles(t, map[string]string{"a.md": "---\ntype: x\ntitle: A\ndescription: A\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n---\n# A\n\nText.\n"})
+	clean := writeFiles(t, map[string]string{fileNameA: "---\ntype: x\ntitle: A\ndescription: A\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n---\n# A\n\nText.\n"})
 	st, err := svc.ImportBundle(t.Context(), "import", clean, "clean", false, false)
 	require.NoError(t, err)
 	assert.Equal(t, LintCounts{}, st.Lint)
 
 	ugly := writeFiles(t, map[string]string{
-		"log.md":    "# Log\n\n## May 1\n",
+		fileNameLog: fixtureLintLog,
 		"broken.md": "---\ntype: [oops\n---\n",
 		"status.md": "---\ntype: x\ntitle: S\ndescription: S\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\nstatus: Archived\n---\n# S\n",
 	})
 	_, err = svc.ImportBundle(t.Context(), "import", ugly, "ugly", false, false)
 	require.Error(t, err, "a file that does not parse still stops the import: that is not the linter's call")
 	ugly = writeFiles(t, map[string]string{
-		"log.md":    "# Log\n\n## May 1\n",
+		fileNameLog: fixtureLintLog,
 		"status.md": "---\ntype: x\ntitle: S\ndescription: S\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\nstatus: Archived\n---\n# S\n",
 	})
 	st, err = svc.ImportBundle(t.Context(), "import", ugly, "ugly", false, false)
@@ -311,7 +311,7 @@ func TestFixConcept(t *testing.T) {
 	assert.Equal(t, plain, f.get(t, "notes/deploy").Content, "and writes nothing")
 
 	_, err = svc.FixConcept(t.Context(), token(t, svc, store.ScopeRead), f.slug, "notes/deploy", true)
-	assert.ErrorIs(t, err, ErrForbidden, "applying is a write")
+	require.ErrorIs(t, err, ErrForbidden, "applying is a write")
 	applied, err = svc.FixConcept(t.Context(), owner, f.slug, "notes/deploy.md", true)
 	require.NoError(t, err)
 	require.Len(t, applied, 2)
@@ -327,7 +327,7 @@ func TestFixConcept(t *testing.T) {
 	assert.Equal(t, 2, got.Version, "and writes nothing")
 
 	_, err = svc.FixConcept(t.Context(), owner, f.slug, "notes/ghost", true)
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	require.ErrorIs(t, err, store.ErrNotFound)
 	_, err = svc.FixConcept(t.Context(), owner, "no-bundle", "notes/deploy", false)
 	assert.ErrorIs(t, err, ErrNoBundle)
 }
@@ -340,7 +340,7 @@ func TestFixBundleMixedBundle(t *testing.T) {
 	svc := f.svc
 	owner := token(t, svc, store.ScopeWrite)
 	for path, content := range map[string]string{
-		"facts/bare":      "---\ntype: Note\n---\n# Bare fact\n\nA fact with no title.\n",
+		factPathBare:      "---\ntype: Note\n---\n# Bare fact\n\nA fact with no title.\n",
 		"notes/deploy.md": "---\ntype: Note\n---\n# Deploy\n\nHow to deploy.\n",
 	} {
 		_, _, err := svc.PutConcept(t.Context(), owner, f.slug, path, content)
@@ -356,7 +356,7 @@ func TestFixBundleMixedBundle(t *testing.T) {
 	_, fixed, err = svc.FixBundle(t.Context(), agent, f.slug, true)
 	require.NoError(t, err)
 	assert.Len(t, fixed, 2)
-	for _, path := range []string{"facts/bare", "notes/deploy"} {
+	for _, path := range []string{factPathBare, "notes/deploy"} {
 		got := f.get(t, path)
 		assert.Equal(t, 2, got.Version, path)
 		assert.Contains(t, got.Content, "title: ", path)
@@ -376,8 +376,8 @@ func TestFixBundleStopsWhereAWriteFails(t *testing.T) {
 	owner := token(t, svc, store.ScopeWrite)
 	const stop = "STOPFIX-4b7d"
 	for path, content := range map[string]string{
-		"notes/a": "---\ntype: Note\n---\n# notes/a\n\nText of notes/a, linking [b](/notes/b.md).\n",
-		"notes/b": "---\ntype: Note\n---\n# notes/b\n\nText of notes/b " + stop + ", linking nothing.\n",
+		notePathA: "---\ntype: Note\n---\n# notes/a\n\nText of notes/a, linking [b](/notes/b.md).\n",
+		notePathB: "---\ntype: Note\n---\n# notes/b\n\nText of notes/b " + stop + ", linking nothing.\n",
 		"notes/c": "---\ntype: Note\n---\n# notes/c\n\nText of notes/c.\n",
 	} {
 		_, _, err := svc.PutConcept(t.Context(), owner, f.slug, path, content)
@@ -386,22 +386,22 @@ func TestFixBundleStopsWhereAWriteFails(t *testing.T) {
 	// The fault: the fix of notes/b writes its content back with the marker
 	// word in it and its own row under it. The dry run is a read and passes;
 	// only the applying write of b is taken.
-	f.gun.refuse([]string{"concept.put", stop})
+	f.gun.refuse([]string{auditConceptPut, stop})
 
 	_, fixed, err := svc.FixBundle(t.Context(), owner, f.slug, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "fix notes/b")
 	require.Len(t, fixed, 1, "the one concept written before the failure")
-	assert.Equal(t, "notes/a", fixed[0].Path)
-	assert.Equal(t, 2, f.get(t, "notes/a").Version)
-	assert.Equal(t, 1, f.get(t, "notes/b").Version, "its write went back with its row")
+	assert.Equal(t, notePathA, fixed[0].Path)
+	assert.Equal(t, 2, f.get(t, notePathA).Version)
+	assert.Equal(t, 1, f.get(t, notePathB).Version, "its write went back with its row")
 	assert.Equal(t, 1, f.get(t, "notes/c").Version)
 	// The links of what landed are whole.
 	b, err := svc.bundle(t.Context(), f.slug)
 	require.NoError(t, err)
-	a, err := f.repo.GetConcept(t.Context(), b.ID, "notes/a")
+	a, err := f.repo.GetConcept(t.Context(), b.ID, notePathA)
 	require.NoError(t, err)
 	nb, err := f.repo.ListNeighbors(t.Context(), a.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []store.Neighbor{{Path: "notes/b", Kind: "link", Out: true}}, nb)
+	assert.Equal(t, []store.Neighbor{{Path: notePathB, Kind: "link", Out: true}}, nb)
 }

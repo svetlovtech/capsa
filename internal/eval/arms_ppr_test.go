@@ -118,7 +118,7 @@ func TestParseArmTakesThePPRArms(t *testing.T) {
 	}
 	_, err := ParseArm("ppr")
 	require.ErrorIs(t, err, ErrUnknownArm)
-	assert.ErrorContains(t, err, "ppr-passage")
+	require.ErrorContains(t, err, "ppr-passage")
 	one, err := ParseArm(ArmPPRTerm)
 	require.NoError(t, err)
 	two, err := ParseArm(ArmPPRPassageFTS)
@@ -154,8 +154,8 @@ func TestPPRTheRuleAgainstTheEngineOnTenChunks(t *testing.T) {
 	}
 	svc := serviceOf(t, false)
 	ctx := context.Background()
-	writer := &store.Token{Name: "test", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
-	reader := &store.Token{Name: "test", Scopes: []string{store.ScopeRead}}
+	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	reader := &store.Token{Name: nameTest, Scopes: []string{store.ScopeRead}}
 	carries := map[string][]string{} // a term → the chunks the rule says carry it
 	for i, text := range texts {
 		path := "c" + string(rune('0'+i+1))

@@ -85,7 +85,7 @@ func requestName(body []byte) string {
 		return "?"
 	}
 	name := top.Name
-	if top.Type == "write" {
+	if top.Type == fixtureWrite {
 		name = "write " + name
 	}
 	if top.Name != "page" {
@@ -209,12 +209,12 @@ func TestRequestsPerCall(t *testing.T) {
 		got := tr.take()
 		t.Logf("task_create: %d requests%s", len(got), lines(got))
 		require.Equal(t, []string{
-			"page Bundle by slug (8 props)",  // the service resolves the bundle
-			"page Concept by key (21 props)", // the exists check, by its key; the page asks rank too (P3g)
-			"concept_read",                   // the plan's read
-			"write upsert_concept",
+			fixturePageBundleBySlug, // the service resolves the bundle
+			fixturePageConceptByKey, // the exists check, by its key; the page asks rank too (P3g)
+			fixtureConceptRead,      // the plan's read
+			fixtureWriteUpsertConcept,
 			"page Concept by key+key (5 props)", // the relink of a created path
-			"neighbors",                         // the view
+			fixtureNeighbors,                    // the view
 		}, got)
 	})
 
@@ -225,12 +225,12 @@ func TestRequestsPerCall(t *testing.T) {
 		got := tr.take()
 		t.Logf("memory_put: %d requests%s", len(got), lines(got))
 		require.Equal(t, []string{
-			"page Bundle by slug (8 props)",  // bundleForWrite: exists, the token may write
-			"page Concept by key (21 props)", // the pre-read
-			"concept_read",
-			"write upsert_concept",
+			fixturePageBundleBySlug, // bundleForWrite: exists, the token may write
+			fixturePageConceptByKey, // the pre-read
+			fixtureConceptRead,
+			fixtureWriteUpsertConcept,
 			"page Concept by key+key (5 props)",
-			"neighbors",
+			fixtureNeighbors,
 		}, got)
 	})
 
@@ -242,14 +242,14 @@ func TestRequestsPerCall(t *testing.T) {
 		got := tr.take()
 		t.Logf("task_claim: %d requests%s", len(got), lines(got))
 		require.Equal(t, []string{
-			"page Bundle by slug (8 props)",                            // the service resolves the bundle
+			fixturePageBundleBySlug, // the service resolves the bundle
 			"page Concept by bundle_id+type+status+key+rank (3 props)", // the candidates: the board's page, in the rank's order (P3g)
-			"depends_on",                     // ready or blocked
-			"write claim_task (unawaited)",   // the lease: durable with the status write below
-			"page Concept by key (21 props)", // claimed reads the task: still claimable
-			"concept_read",                   // the plan's read
-			"write upsert_concept",           // the status in_progress: the claim's one awaited write
-			"neighbors",
+			"depends_on",                   // ready or blocked
+			"write claim_task (unawaited)", // the lease: durable with the status write below
+			fixturePageConceptByKey,        // claimed reads the task: still claimable
+			fixtureConceptRead,             // the plan's read
+			fixtureWriteUpsertConcept,      // the status in_progress: the claim's one awaited write
+			fixtureNeighbors,
 		}, got)
 	})
 }

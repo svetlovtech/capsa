@@ -16,9 +16,9 @@ import (
 // pulseFixture stores two notes in each of two bundles, under two actors.
 func pulseFixture(t *testing.T, svc *Service) {
 	t.Helper()
-	for _, actor := range []string{"alice", "bob"} {
+	for _, actor := range []string{fixtureAlice, "bob"} {
 		writer := &store.Token{Name: actor, Scopes: []string{store.ScopeWrite}}
-		for _, slug := range []string{"ops", "beta"} {
+		for _, slug := range []string{"ops", fixtureBeta} {
 			_, _, err := svc.PutConcept(t.Context(), writer, slug, "notes/"+actor, "---\ntype: Note\n---\n# Title\n\nThe body of the note.\n")
 			require.NoError(t, err, slug)
 		}
@@ -46,22 +46,22 @@ func TestPulseCountsInsideTheTokensBundles(t *testing.T) {
 		results, latency int
 	}{
 		{ids["ops"], 0, 10}, {ids["ops"], 1, 20}, {ids["ops"], 1, 300},
-		{ids["beta"], 1, 40}, {ids["beta"], 1, 50}, {"", 1, 60},
+		{ids[fixtureBeta], 1, 40}, {ids[fixtureBeta], 1, 50}, {"", 1, 60},
 	} {
 		require.NoError(t, svc.repo.QueryLog(t.Context(), "", "memory_search", secret+string(rune('a'+i)), q.bundle, "vector",
 			time.Duration(q.latency)*time.Millisecond, q.results, nil))
 	}
 
-	free := &store.Token{Name: "test", Scopes: []string{store.ScopeAdmin}}
-	restricted := &store.Token{Name: "test", Scopes: []string{store.ScopeAdmin}, BundleIDs: []string{ids["ops"]}}
+	free := &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeAdmin}}
+	restricted := &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeAdmin}, BundleIDs: []string{ids["ops"]}}
 
 	days, err := svc.ChangesByDay(t.Context(), restricted, 7, time.Now())
 	require.NoError(t, err)
 	require.Len(t, days.Days, 7)
 	assert.Equal(t, 2, days.Rows, "only its own bundle's writes")
 	assert.Equal(t, 2, days.Days[len(days.Days)-1].Total)
-	assert.Equal(t, []string{"concept.put"}, days.Kinds)
-	assert.ElementsMatch(t, []ActorCount{{Actor: "alice", Changes: 1}, {Actor: "bob", Changes: 1}}, days.Actors)
+	assert.Equal(t, []string{auditConceptPut}, days.Kinds)
+	assert.ElementsMatch(t, []ActorCount{{Actor: fixtureAlice, Changes: 1}, {Actor: "bob", Changes: 1}}, days.Actors)
 	assert.False(t, days.Cut)
 
 	hours, err := svc.QueriesByHour(t.Context(), restricted, 7, time.Now())
@@ -98,7 +98,7 @@ func TestPulseCountsInsideTheTokensBundles(t *testing.T) {
 	assert.Len(t, hours.Cells, 7*24, "every weekday and hour is a cell, the empty ones among them")
 
 	_, err = svc.ChangesByDay(t.Context(), nil, 0, time.Now())
-	assert.ErrorIs(t, err, ErrForbidden, "no token is no count")
+	require.ErrorIs(t, err, ErrForbidden, "no token is no count")
 	_, err = svc.QueriesByHour(t.Context(), nil, 0, time.Now())
 	assert.ErrorIs(t, err, ErrForbidden)
 }
@@ -139,7 +139,7 @@ func aDayApart(utc time.Time) *time.Location {
 // keeps: read from a zone whose date is a day away, the window still starts
 // on UTC's yesterday and spans the days asked, clamped.
 func TestPulseWindowIsTheUTCCalendar(t *testing.T) {
-	tok := &store.Token{Name: "test", Scopes: []string{store.ScopeAdmin}}
+	tok := &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeAdmin}}
 	utc := time.Now().UTC()
 	local := utc.In(aDayApart(utc))
 	assert.NotEqual(t, utc.Format(pulseDay), local.Format(pulseDay), "the zone's calendar is a day away")

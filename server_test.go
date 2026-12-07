@@ -56,7 +56,7 @@ func TestServerWiresEverything(t *testing.T) {
 	client := testdb.New(t)
 	repo := store.New(client)
 	fake := embed.NewFake(store.VectorDim)
-	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", IndexInterval: 50 * time.Millisecond, EmbeddingsModel: "fake"}, fake)
+	srv := NewServer(&Config{HelixURL: urlLocalHelix, IndexInterval: 50 * time.Millisecond, EmbeddingsModel: providerFake}, fake)
 	require.NoError(t, srv.Start(context.Background(), client, quietLogger()))
 	assert.True(t, srv.svc.HasEmbeddings())
 
@@ -158,11 +158,11 @@ func TestServerWiresEverything(t *testing.T) {
 	// A bad configuration is reported at startup, not at the first request —
 	// with an injected provider too: Validate always runs, and a fake provider
 	// needs no embeddings URL, only the server the client is built over.
-	bad := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsDim: 63}, embed.NewFake(store.VectorDim))
+	bad := NewServer(&Config{HelixURL: urlLocalHelix, EmbeddingsDim: 63}, embed.NewFake(store.VectorDim))
 	err = bad.Start(context.Background(), client, quietLogger())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "must be from 64 to 4096")
-	mismatch := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsDim: 512}, embed.NewFake(768))
+	assert.Contains(t, err.Error(), msgDimRange)
+	mismatch := NewServer(&Config{HelixURL: urlLocalHelix, EmbeddingsDim: 512}, embed.NewFake(768))
 	err = mismatch.Start(context.Background(), client, quietLogger())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "768 dimensions")
@@ -171,7 +171,7 @@ func TestServerWiresEverything(t *testing.T) {
 
 func TestServerWithoutProvider(t *testing.T) {
 	client := testdb.New(t)
-	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969"}, nil)
+	srv := NewServer(&Config{HelixURL: urlLocalHelix}, nil)
 	logger, logs := logging()
 	require.NoError(t, srv.Start(context.Background(), client, logger))
 	assert.False(t, srv.svc.HasEmbeddings())
@@ -193,8 +193,8 @@ func TestServerStartRefusals(t *testing.T) {
 		srv  *Server
 		want string
 	}{
-		{"a provider that cannot be built", NewServer(&Config{HelixURL: "http://db:6969", EmbeddingsBaseURL: "http://x/v1"}, nil), "embeddings provider:"},
-		{"a reranker that cannot be built", NewServer(&Config{HelixURL: "http://db:6969", RerankBaseURL: "https://x/v1", RerankAPI: "nope"}, embed.NewFake(store.VectorDim)), "unknown rerank API"},
+		{"a provider that cannot be built", NewServer(&Config{HelixURL: urlHelixContainer, EmbeddingsBaseURL: urlXV1}, nil), "embeddings provider:"},
+		{"a reranker that cannot be built", NewServer(&Config{HelixURL: urlHelixContainer, RerankBaseURL: "https://x/v1", RerankAPI: tokenNope}, embed.NewFake(store.VectorDim)), "unknown rerank API"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -221,7 +221,7 @@ func TestServerStartRefusals(t *testing.T) {
 // many candidates it sees.
 func TestServerWithReranker(t *testing.T) {
 	client := testdb.New(t)
-	cfg := &Config{HelixURL: "http://127.0.0.1:6969", RerankBaseURL: "http://127.0.0.1:8080", RerankCandidates: 7}
+	cfg := &Config{HelixURL: urlLocalHelix, RerankBaseURL: "http://127.0.0.1:8080", RerankCandidates: 7}
 	srv := NewServer(cfg, embed.NewFake(store.VectorDim))
 	logger, logs := logging()
 	require.NoError(t, srv.Start(t.Context(), client, logger))
@@ -236,7 +236,7 @@ func TestServerWithReranker(t *testing.T) {
 func TestIndexOnce(t *testing.T) {
 	client := testdb.New(t)
 	fake := embed.NewFake(store.VectorDim)
-	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969"}, fake)
+	srv := NewServer(&Config{HelixURL: urlLocalHelix}, fake)
 	logger, logs := logging()
 	require.NoError(t, srv.Start(t.Context(), client, logger))
 	pending := func() int {
@@ -275,7 +275,7 @@ func TestIndexOnce(t *testing.T) {
 	// pass embeds the rest, leaves it pending, and names its concept.
 	logs.Reset()
 	picky := &picky{Fake: embed.NewFake(store.VectorDim)}
-	srv = NewServer(&Config{HelixURL: "http://127.0.0.1:6969"}, picky)
+	srv = NewServer(&Config{HelixURL: urlLocalHelix}, picky)
 	require.NoError(t, srv.Start(t.Context(), client, logger))
 	root = t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "a.md"), []byte("---\ntype: x\n---\nalpha beta\n"), 0o644))

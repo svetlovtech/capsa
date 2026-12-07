@@ -50,7 +50,7 @@ func TestVerifiedIsWrittenByAdminOnly(t *testing.T) {
 	// verified event is added or changed, …".)
 	assert.Equal(t, `capsa: a verified event is added or changed, and only an "admin" token writes one`, err.Error())
 	_, err = svc.GetConcept(t.Context(), writer, f.slug, "runbooks/restore")
-	assert.ErrorIs(t, err, ErrNoBundle, "nothing was stored: not even the bundle, the refusal is inside the write's transaction")
+	require.ErrorIs(t, err, ErrNoBundle, "nothing was stored: not even the bundle, the refusal is inside the write's transaction")
 
 	// An admin's is.
 	_, _, err = svc.PutConcept(t.Context(), admin, f.slug, "runbooks/restore", reviewedFile)
