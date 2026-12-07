@@ -1,8 +1,15 @@
 // The Kanban board of the tasks (journal 027, 4): who holds which task,
-// until when, and what is blocked by what. Routes: /board (the bundles) and
-// /board/<slug> (a bundle's board: five columns — open, in progress, done,
-// failed, cancelled — a card a task, in the board's order; the first ready
-// card of Open is what task_claim next takes, and it is marked).
+// until when, and what is blocked by what. Routes: /board (every bundle's
+// board — a bundle that holds a task is a group, in the listing's order) and
+// /board/<slug> (a bundle's own board: five columns — open, in progress,
+// done, failed, cancelled — a card a task, in the board's order; the first
+// ready card of Open is what task_claim next takes, and it is marked).
+//
+// Board is one bundle's board, mounted once on /board/<slug> and once a
+// group on /board: the same cards, the keyboard, the drag and the dialogs —
+// no second copy of a card. The keyboard scope and the live region are a
+// board's own. A group is the smaller page — 10 cards a column — and «all N»
+// in its head is the way to the bundle's own board.
 //
 // A move is the transition an agent would make — through the service's own
 // route, under the same lease, version and audit row — and a drag is a wish
@@ -10,13 +17,18 @@
 // it and until when. Keyboard first: a focused card moves between the
 // columns and within one with the arrows, and the announce names the column
 // and the place; the pointer drags second. Nothing is animated, so nothing
-// moves under prefers-reduced-motion. Kept current by the audit: a page
-// every 5 s while the tab is visible, and a task.* row — or the edit of a
-// card shown — reads the board again. A card is edited in its menu: the
-// title, the description, the dependencies and the body, through the route
-// that changes the four and nothing else. No websocket. Every string of the
-// API is a text node.
-import { useCallback, useEffect, useRef, useState } from 'react'
+// moves under prefers-reduced-motion. Kept current by the audit, and the poll
+// is the page's, never a board's: one timer, a page every 5 s while the tab
+// is visible, and when the log moves — a task.* row, the edit of a card
+// shown, or a whole page of fresh rows — every board reads itself again (a
+// row of the audit names no bundle). A failed poll is said once for the page,
+// with its Try again; a board's own failed read is said in the board. There
+// is no Refresh: a write of a board is followed by its own read, which
+// settles the poll past its row. A card is edited in its menu: the title, the
+// description, the dependencies and the body, through the route that changes
+// the four and nothing else. No websocket. Every string of the API is a text
+// node.
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { Link } from './router.jsx'
 import { browseTo } from './reader.jsx'
@@ -25,10 +37,12 @@ import './board.css'
 
 const enc = (s) => encodeURIComponent(s)
 const apiBase = (slug) => `/api/admin/bundles/${enc(slug)}`
-// PAGE is how many cards a column shows; the rest is the listing's.
+// PAGE is how many cards a column of a bundle's own board shows; GROUP_PAGE,
+// of a group on /board. The rest is the listing's.
 const PAGE = 50
+const GROUP_PAGE = 10
 // The poll: a page of the audit every 5 s; a whole page of fresh rows means
-// some were missed, and the board is read again.
+// some were missed, and the boards are read again.
 const POLL_MS = 5000
 const POLL_ROWS = 5
 
@@ -81,6 +95,16 @@ function pathsOf(data) {
   return out
 }
 
+// answerOf is what a board's read tells the page: the moment of the read,
+// the cards it shows and the bundle's size.
+const answerOf = (data) => ({ at: Date.now(), shown: pathsOf(data), total: data?.total ?? 0 })
+
+// summary is a board's line: how many tasks, and how many are closed, how.
+function summary(board) {
+  const total = board.total ?? 0
+  return `${count(total)} task${total === 1 ? '' : 's'}; ${count(board.columns?.[2]?.count ?? 0)} done, ${count(board.columns?.[3]?.count ?? 0)} failed, ${count(board.columns?.[4]?.count ?? 0)} cancelled.`
+}
+
 // useVisible says whether the tab is shown: a poll runs only while it is.
 function useVisible() {
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden')
@@ -92,59 +116,131 @@ function useVisible() {
   return visible
 }
 
-// BoardHead is /board: the bundles, a board each.
-function BoardHead() {
-  const [bundles, setBundles] = useState(null)
-  const [error, setError] = useState(null)
-  const [tick, setTick] = useState(0)
+// useBoards is what a page of boards keeps about them: the poll of the audit
+// — one timer for the page —, each board's count of the reads the poll asked
+// for, the moment of the newest read, and what each board answered (its
+// size: a bundle without a task is no group). The poll starts when every
+// board has answered its first read, so its baseline is taken after them. A
+// row of the audit names no bundle, so when the log moves every board reads
+// again. A failed poll is a status with its reason and a retry — never a
+// silent stop; a 403 on the audit is a restricted token, and the poll stays
+// off. Its two callbacks are stable: a board keeps them in the dependencies
+// of its reads.
+function useBoards(slugs) {
+  const list = slugs.join('\n')
+  const slugsRef = useRef(slugs)
+  slugsRef.current = slugs
+  const lastSeen = useRef(null) // the newest audit id the poll has read
+  const answers = useRef(new Map()) // a slug → what its last read answered, null when it failed
+  const [reload, setReload] = useState({}) // a slug → how many reads the poll asked for
+  const [sizes, setSizes] = useState({}) // a slug → its total; null when its read failed; absent while it has not answered
+  const [updatedAt, setUpdatedAt] = useState(null)
+  const [ready, setReady] = useState(false)
+  const [pollError, setPollError] = useState(null)
+  const [pollOff, setPollOff] = useState(false)
+  const [pollNow, setPollNow] = useState(0)
+  const visible = useVisible()
+
+  // A board that left the page is forgotten, and the baseline is taken
+  // again once every board that is here has answered.
   useEffect(() => {
-    let live = true
-    setBundles(null)
-    setError(null)
-    api.get('/api/admin/bundles').then(
-      (d) => live && setBundles(d),
-      (e) => live && setError(e),
-    )
-    return () => {
-      live = false
-    }
-  }, [tick])
-  if ((!bundles && !error) || (bundles && !Array.isArray(bundles))) {
-    return (
-      <View title="Board">
-        <Loading what="the bundles" />
-      </View>
-    )
+    const names = list === '' ? [] : list.split('\n')
+    const keep = new Set(names)
+    for (const slug of [...answers.current.keys()]) if (!keep.has(slug)) answers.current.delete(slug)
+    lastSeen.current = null
+    setReady(names.length > 0 && names.every((s) => answers.current.has(s)))
+    setPollOff(false)
+    // The list alone: names is derived from it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list])
+
+  // onRead is a board's answer: the moment of its read, the cards it shows
+  // and its size — null when the read failed.
+  const onRead = useCallback((slug, answer) => {
+    answers.current.set(slug, answer)
+    setSizes((m) => ({ ...m, [slug]: answer ? answer.total : null }))
+    if (answer) setUpdatedAt((at) => (at === null ? answer.at : Math.max(at, answer.at)))
+    const here = slugsRef.current
+    if (here.length > 0 && here.every((s) => answers.current.has(s))) setReady(true)
+  }, [])
+
+  // isShown says whether a card of that path is on the page: the edit of a
+  // card shown reads the boards again (the editor's row is concept.edit).
+  function isShown(path) {
+    for (const answer of answers.current.values()) if (answer?.shown.has(path)) return true
+    return false
   }
-  const rows = bundles ?? []
-  return (
-    <View title="Board">
-      <p className="lede">Who holds which task, until when, and what is blocked by what — a bundle at a time.</p>
-      <p className="help">A move on the board is the transition an agent would make, audited under your name. Agents take the first ready card of Open, in the board&apos;s order.</p>
-      {error && <Failure error={error} onRetry={() => setTick((n) => n + 1)} />}
-      <h2>Bundles</h2>
-      {bundles && rows.length === 0 && (
-        <p className="state">
-          No bundle yet. <Link to="/browse">Browse</Link> makes one; a task is created on its board.
-        </p>
-      )}
-      {rows.length > 0 && (
-        <ul className="board-bundles">
-          {rows.map((b) => (
-            <li key={b.slug}>
-              <Link to={`/board/${enc(b.slug)}`} className="mono">
-                {b.slug}
-              </Link>
-              <span>{b.title || '—'} · {count(b.concepts)} concepts</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </View>
-  )
+
+  // reread asks every board to read itself again.
+  const reread = useCallback(() => {
+    setReload((m) => {
+      const next = {}
+      for (const s of slugsRef.current) next[s] = (m[s] ?? 0) + 1
+      return next
+    })
+  }, [])
+
+  // The poll: a page of the audit while the tab is visible. The first page
+  // is the baseline; a task.* row after it, the edit of a card shown, or a
+  // whole page of fresh rows (some were missed), reads the boards again.
+  useEffect(() => {
+    if (!visible || pollOff || !ready) return
+    let on = true
+    let timer
+    const tick = async () => {
+      try {
+        const page = await api.get(`/api/admin/audit?limit=${POLL_ROWS}`)
+        if (!on) return
+        setPollError(null)
+        const rows = Array.isArray(page?.audit) ? page.audit : []
+        const head = rows.reduce((m, r) => Math.max(m, r.id ?? 0), 0)
+        if (lastSeen.current === null) lastSeen.current = head
+        else {
+          const fresh = rows.filter((r) => (r.id ?? 0) > lastSeen.current)
+          lastSeen.current = head
+          const edited = fresh.some((r) => r.action === 'concept.edit' && isShown(r.path))
+          if (fresh.length >= POLL_ROWS || edited || fresh.some((r) => String(r.action ?? '').startsWith('task.'))) reread()
+        }
+      } catch (err) {
+        if (!on) return
+        if (err.status === 403) setPollOff(true)
+        else setPollError(err)
+      }
+      if (on) timer = setTimeout(tick, POLL_MS)
+    }
+    timer = setTimeout(tick, 0)
+    return () => {
+      on = false
+      clearTimeout(timer)
+    }
+    // pollNow: Try again asks the log now, not in 5 s.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, pollOff, ready, pollNow, reread])
+
+  // onWrote settles the poll's baseline past the rows a write of this page
+  // wrote — a move, a create, an edit —, so the boards are not read twice
+  // for one of them.
+  const onWrote = useCallback(async () => {
+    if (pollOff) return
+    try {
+      const page = await api.get(`/api/admin/audit?limit=1`)
+      lastSeen.current = page?.audit?.[0]?.id ?? lastSeen.current
+    } catch {
+      // The next poll reads the boards once more: nothing is lost.
+    }
+  }, [pollOff])
+
+  // retry is the live line's Try again: the boards are read now, and the
+  // poll asks the log now.
+  function retry() {
+    reread()
+    setPollNow((n) => n + 1)
+  }
+
+  return { reloadOf: (slug) => reload[slug] ?? 0, sizeOf: (slug) => sizes[slug], updatedAt, pollError, pollOff, onRead, onWrote, retry }
 }
 
-// Updated is the live line: the age of the board's last read, no pulsing
+// Updated is the page's live line: the age of the newest read, no pulsing
 // dot. It re-renders alone.
 function Updated({ at, error, off, onRetry }) {
   const [, setTick] = useState(0)
@@ -152,7 +248,7 @@ function Updated({ at, error, off, onRetry }) {
     const timer = setInterval(() => setTick((n) => n + 1), 1000)
     return () => clearInterval(timer)
   }, [])
-  if (off) return <p className="board-live">Not kept current: the audit needs an unrestricted token. Refresh reads the board again.</p>
+  if (off) return <p className="board-live">Not kept current: the audit needs an unrestricted token. A board is read again after a move on it, and when the page is opened.</p>
   if (error)
     return (
       <p className="board-live board-live-failed" role="status">
@@ -162,98 +258,70 @@ function Updated({ at, error, off, onRetry }) {
         </button>
       </p>
     )
-  return <p className="board-live">Updated {since(at)} ago · checked every {POLL_MS / 1000} s while this tab is shown</p>
+  return <p className="board-live">Updated {since(at)} · checked every {POLL_MS / 1000} s while this tab is shown</p>
 }
 
-// BundleBoard is /board/<slug>.
-function BundleBoard({ slug }) {
+// Board is one bundle's board. lead(board) is what its head says before the
+// toolbar — nothing when the board is not read yet; live is the page's live
+// line, between the keys' help and the rest; heading is the element of a
+// column's title — h2 on a bundle's page, h3 in a group; missing is said
+// when the first read fails. reload is the poll's count of the reads it
+// asked for; onRead answers the page after every read; onWrote follows a
+// write of this board.
+function Board({ slug, limit, lead, live, heading = 'h2', missing, reload, onRead, onWrote }) {
   const base = apiBase(slug)
+  const keysId = useId()
   const rootRef = useRef(null)
-  const lastSeen = useRef(null) // the newest audit id the poll has read
   const dragging = useRef(null) // the path of the card being dragged
   const pendingFocus = useRef(null) // the card a move leaves focused, once the board has rendered
-  const shown = useRef(new Set()) // the paths of the cards on the board
   const [board, setBoard] = useState(null)
   const [error, setError] = useState(null)
-  const [updatedAt, setUpdatedAt] = useState(null)
   const [notice, setNotice] = useState(null) // a refused move: the card and why
   const [announce, setAnnounce] = useState('') // what the live region says
   const [moving, setMoving] = useState(null) // the path of the card a move takes
   const [dialog, setDialog] = useState(null) // { kind, card }
   const [over, setOver] = useState(null) // what a drag is over: a path or a column
-  const [pollError, setPollError] = useState(null)
-  const [pollOff, setPollOff] = useState(false)
   const [revision, setRevision] = useState(0)
-  const visible = useVisible()
 
-  const load = useCallback(async () => {
-    const data = await api.get(`${base}/tasks/board?limit=${PAGE}`)
-    setBoard(data)
-    shown.current = pathsOf(data)
-    setUpdatedAt(Date.now())
-    setError(null)
-    return data
-  }, [base])
-
+  // The first read, and the retry after a failed one: the board starts over.
   useEffect(() => {
-    let live = true
+    let on = true
     setBoard(null)
     setError(null)
     setNotice(null)
     setDialog(null)
-    setPollError(null)
-    lastSeen.current = null
-    api.get(`${base}/tasks/board?limit=${PAGE}`).then(
+    api.get(`${base}/tasks/board?limit=${limit}`).then(
       (d) => {
-        if (live) {
-          setBoard(d)
-          shown.current = pathsOf(d)
-          setUpdatedAt(Date.now())
-        }
+        if (!on) return
+        setBoard(d)
+        onRead(slug, answerOf(d))
       },
-      (e) => live && setError(e),
+      (e) => {
+        if (!on) return
+        setError(e)
+        onRead(slug, null)
+      },
     )
     return () => {
-      live = false
+      on = false
     }
-  }, [base, revision])
+  }, [base, limit, slug, revision, onRead])
 
-  // The poll: a page of the audit while the tab is visible. The first page
-  // is the baseline; a task.* row after it, the edit of a card shown (the
-  // editor's row is concept.edit), or a whole page of fresh rows (some were
-  // missed), reads the board again. A failed poll is a status with its
-  // reason and a retry — never a silent stop.
+  // read is a later read of the board — after a write, and the poll's: the
+  // board stays while it is read. Its answer is returned: a move names where
+  // its card landed. A failure is the board's own, said in the board.
+  const read = useCallback(async () => {
+    const data = await api.get(`${base}/tasks/board?limit=${limit}`)
+    setBoard(data)
+    setError(null)
+    onRead(slug, answerOf(data))
+    return data
+  }, [base, limit, slug, onRead])
+
+  // The poll's read.
   useEffect(() => {
-    if (!visible || pollOff || !board) return
-    let live = true
-    let timer
-    const tick = async () => {
-      try {
-        const page = await api.get(`/api/admin/audit?limit=${POLL_ROWS}`)
-        if (!live) return
-        setPollError(null)
-        const rows = Array.isArray(page?.audit) ? page.audit : []
-        const head = rows.reduce((m, r) => Math.max(m, r.id ?? 0), 0)
-        if (lastSeen.current === null) lastSeen.current = head
-        else {
-          const fresh = rows.filter((r) => (r.id ?? 0) > lastSeen.current)
-          lastSeen.current = head
-          const edited = fresh.some((r) => r.action === 'concept.edit' && shown.current.has(r.path))
-          if (fresh.length >= POLL_ROWS || edited || fresh.some((r) => String(r.action ?? '').startsWith('task.'))) await load()
-        }
-      } catch (err) {
-        if (!live) return
-        if (err.status === 403) setPollOff(true)
-        else setPollError(err)
-      }
-      if (live) timer = setTimeout(tick, POLL_MS)
-    }
-    timer = setTimeout(tick, 0)
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
-  }, [base, visible, pollOff, board === null, load])
+    if (reload > 0) read().catch(setError)
+  }, [reload, read])
 
   // A moved card is another node once the board is read again (it changed
   // list): the focus follows it after that render, not before.
@@ -263,18 +331,6 @@ function BundleBoard({ slug }) {
     pendingFocus.current = null
     focusCard(path, ci)
   }, [board])
-
-  // settle moves the poll's baseline past the rows a move of this page wrote,
-  // so the board is not read twice for one move.
-  async function settle() {
-    if (pollOff) return
-    try {
-      const page = await api.get(`/api/admin/audit?limit=1`)
-      lastSeen.current = page?.audit?.[0]?.id ?? lastSeen.current
-    } catch {
-      // The next poll reads the board once more: nothing is lost.
-    }
-  }
 
   function focusCard(path, ci) {
     const root = rootRef.current
@@ -298,12 +354,12 @@ function BundleBoard({ slug }) {
     }
     let data = null
     try {
-      data = await load()
+      data = await read()
     } catch (err) {
       setError(err)
     }
     setMoving(null)
-    settle()
+    onWrote()
     const at = placeOf(data, card.path)
     if (!refusal) {
       setAnnounce(done(at, card))
@@ -359,7 +415,9 @@ function BundleBoard({ slug }) {
 
   // The pointer: a card is dragged and dropped on a column (the transition;
   // in its own column, to the end) or on a card (before it, in its own
-  // column; in another, the transition alone — a task keeps its rank).
+  // column; in another, the transition alone — a task keeps its rank). A
+  // card dragged out of another board is nothing here: that board's own
+  // drop takes it, or nothing does.
   const drag = {
     start(event, card) {
       dragging.current = card.path
@@ -404,10 +462,11 @@ function BundleBoard({ slug }) {
     setDialog(null)
     let data = null
     try {
-      data = await load()
+      data = await read()
     } catch (err) {
       setError(err)
     }
+    onWrote()
     const at = placeOf(data, out.path)
     setAnnounce(`${title} created in ${at ? `${labelOf(at.col.status)}, place ${at.place + 1}` : 'the bundle'}`)
     pendingFocus.current = { path: out.path, ci: at?.ci ?? 0 }
@@ -418,10 +477,11 @@ function BundleBoard({ slug }) {
     setDialog(null)
     let data = null
     try {
-      data = await load()
+      data = await read()
     } catch (err) {
       setError(err)
     }
+    onWrote()
     const at = placeOf(data, out.path)
     setAnnounce(`${title} saved: ${at ? `${labelOf(at.col.status)}, place ${at.place + 1} of ${count(at.col.count)}` : 'it is not among the cards shown'}`)
     pendingFocus.current = { path: out.path, ci: at?.ci ?? 0 }
@@ -431,43 +491,36 @@ function BundleBoard({ slug }) {
   // editor opens.
   const onMenu = (asked) => (asked.kind === 'reopen' ? moveTo(asked.card, 'open') : setDialog(asked))
 
-  if (error && !board) {
-    return (
-      <View title={`Board · ${slug}`}>
-        <Failure error={error} onRetry={() => setRevision((n) => n + 1)}>
-          <p>The board of a bundle is read from its tasks; a bundle that is not there any more is on the <Link to="/board">list of boards</Link>.</p>
-        </Failure>
-      </View>
-    )
-  }
   if (!board) {
     return (
-      <View title={`Board · ${slug}`}>
-        <Loading what="the board" />
-      </View>
+      <>
+        {lead(null)}
+        {error ? (
+          <Failure error={error} onRetry={() => setRevision((n) => n + 1)}>
+            {missing}
+          </Failure>
+        ) : (
+          <Loading what="the board" />
+        )}
+      </>
     )
   }
+  const H = heading
   const total = board.total ?? 0
   return (
-    <View title={`Board · ${slug}`}>
+    <>
       <div className="board-head">
-        <p className="lede">
-          {count(total)} task{total === 1 ? '' : 's'}; {count(board.columns?.[2]?.count ?? 0)} done, {count(board.columns?.[3]?.count ?? 0)} failed, {count(board.columns?.[4]?.count ?? 0)} cancelled.
-        </p>
+        {lead(board)}
         <div className="board-toolbar">
           <button type="button" className="btn btn-primary" onClick={() => setDialog({ kind: 'create' })}>
             New task
           </button>
-          {/* Refresh reads the board now; the poll keeps it current. */}
-          <button type="button" className="btn btn-quiet" onClick={() => load().catch(setError)}>
-            Refresh
-          </button>
         </div>
       </div>
-      <p id="board-keys" className="board-vh">
+      <p id={keysId} className="board-vh">
         The arrow keys move the card: up and down reorder it in its column, left and right take it to the next column where a transition exists. Cancel and fail are in each card&apos;s menu.
       </p>
-      {updatedAt !== null && <Updated at={updatedAt} error={pollError} off={pollOff} onRetry={() => load().catch(setError)} />}
+      {live}
       {notice && (
         <Alert tone="danger">
           <p>
@@ -482,7 +535,7 @@ function BundleBoard({ slug }) {
           )}
         </Alert>
       )}
-      {error && <Failure error={error} onRetry={() => load().catch(setError)} />}
+      {error && <Failure error={error} onRetry={() => read().catch(setError)} />}
       {board.next && (
         <p className="help">
           <Link to={browseTo(slug, board.next)} className="mono">
@@ -512,9 +565,9 @@ function BundleBoard({ slug }) {
                   drag.drop(col.status)
                 }}
               >
-                <h2 className="column-title" tabIndex={-1}>
+                <H className="column-title" tabIndex={-1}>
                   {labelOf(col.status)} <span className="num column-count">{count(col.count)}</span>
-                </h2>
+                </H>
                 {col.more && (
                   <p className="column-more">
                     First {count(col.cards.length)} of {count(col.count)}.
@@ -532,6 +585,7 @@ function BundleBoard({ slug }) {
                         ci={ci}
                         place={place}
                         slug={slug}
+                        keysId={keysId}
                         isNext={board.next === card.path}
                         moving={moving === card.path}
                         over={over === card.path}
@@ -571,6 +625,119 @@ function BundleBoard({ slug }) {
         </Dialog>
       )}
       {dialog?.kind === 'fail' && <FailTask card={dialog.card} onClose={() => setDialog(null)} onFail={(reason) => closeAs('fail', dialog.card, reason)} />}
+    </>
+  )
+}
+
+// BundlePage is /board/<slug>: the bundle's board alone — its summary for a
+// lede, and the page's live line under its head.
+function BundlePage({ slug }) {
+  const one = useMemo(() => [slug], [slug])
+  const boards = useBoards(one)
+  return (
+    <View title={`Board · ${slug}`}>
+      <Board
+        slug={slug}
+        limit={PAGE}
+        lead={(board) => board && <p className="lede">{summary(board)}</p>}
+        live={boards.updatedAt !== null && <Updated at={boards.updatedAt} error={boards.pollError} off={boards.pollOff} onRetry={boards.retry} />}
+        missing={
+          <p>
+            The board of a bundle is read from its tasks; a bundle that is not there any more is on the <Link to="/board">list of boards</Link>.
+          </p>
+        }
+        reload={boards.reloadOf(slug)}
+        onRead={boards.onRead}
+        onWrote={boards.onWrote}
+      />
+    </View>
+  )
+}
+
+// groupLead is a group's head on /board: the slug — a way to the bundle's own
+// board — and, once the board is read, its summary line with «all N», the way
+// there too.
+function groupLead(slug) {
+  const to = `/board/${enc(slug)}`
+  return (board) => (
+    <div className="board-lead">
+      <h2 className="board-group-title">
+        <Link to={to} className="mono">
+          {slug}
+        </Link>
+      </h2>
+      {board && (
+        <p className="lede">
+          {summary(board)} <Link to={to}>all {count(board.total ?? 0)}</Link>
+        </p>
+      )}
+    </div>
+  )
+}
+
+// BoardHead is /board: every bundle's board. Each bundle's board is read; a
+// bundle that holds a task is a group, in the listing's order, and a bundle
+// without one is no group. When no bundle holds one, the empty state names
+// the way to a bundle's board.
+function BoardHead() {
+  const [bundles, setBundles] = useState(null)
+  const [error, setError] = useState(null)
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    let on = true
+    setBundles(null)
+    setError(null)
+    api.get('/api/admin/bundles').then(
+      (d) => on && setBundles(d),
+      (e) => on && setError(e),
+    )
+    return () => {
+      on = false
+    }
+  }, [tick])
+  const rows = useMemo(() => (Array.isArray(bundles) ? bundles : []), [bundles])
+  const boards = useBoards(useMemo(() => rows.map((b) => b.slug), [rows]))
+  if ((!bundles && !error) || (bundles && !Array.isArray(bundles))) {
+    return (
+      <View title="Board">
+        <Loading what="the bundles" />
+      </View>
+    )
+  }
+  // quiet: every bundle answered, and none holds a task.
+  const quiet = rows.length > 0 && rows.every((b) => boards.sizeOf(b.slug) === 0)
+  return (
+    <View title="Board">
+      <p className="lede">Who holds which task, until when, and what is blocked by what — every bundle at once.</p>
+      <p className="help">A move on the board is the transition an agent would make, audited under your name. Agents take the first ready card of Open, in the board&apos;s order.</p>
+      {error && <Failure error={error} onRetry={() => setTick((n) => n + 1)} />}
+      {bundles && rows.length === 0 && (
+        <p className="state">
+          No bundle yet. <Link to="/browse">Browse</Link> makes one; a task is created on its board.
+        </p>
+      )}
+      {quiet && (
+        <p className="state">
+          No bundle holds a task yet. New task, on a bundle&apos;s board — {rows.map((b, i) => (
+            <Fragment key={b.slug}>
+              {i > 0 && ', '}
+              <Link to={`/board/${enc(b.slug)}`} className="mono">
+                {b.slug}
+              </Link>
+            </Fragment>
+          ))}{' '}
+          — makes the first; agents make theirs through <span className="mono">task_create</span>.
+        </p>
+      )}
+      {boards.updatedAt !== null && <Updated at={boards.updatedAt} error={boards.pollError} off={boards.pollOff} onRetry={boards.retry} />}
+      {rows.map(
+        (b) =>
+          boards.sizeOf(b.slug) !== 0 && (
+            <section key={b.slug} className="board-group">
+              <Board slug={b.slug} limit={GROUP_PAGE} lead={groupLead(b.slug)} heading="h3" reload={boards.reloadOf(b.slug)} onRead={boards.onRead} onWrote={boards.onWrote} />
+            </section>
+          ),
+      )}
     </View>
   )
 }
@@ -580,7 +747,7 @@ function BundleBoard({ slug }) {
 // the holder and the lease, the notes' count with the newest one — where the
 // worker before stopped, three lines of it — and the menu — the editor,
 // cancel, fail, reopen.
-function Card({ card, col, ci, place, slug, isNext, moving, over, drag, onKey, onMenu }) {
+function Card({ card, col, ci, place, slug, keysId, isNext, moving, over, drag, onKey, onMenu }) {
   const held = card.lease
   const label = labelOf(col.status)
   return (
@@ -608,7 +775,7 @@ function Card({ card, col, ci, place, slug, isNext, moving, over, drag, onKey, o
         type="button"
         className="card-grip"
         aria-label={`Move ${card.title}: place ${place + 1} of ${count(col.count)} in ${label}`}
-        aria-describedby="board-keys"
+        aria-describedby={keysId}
         onKeyDown={(event) => onKey(event, card, ci, place)}
       >
         <span aria-hidden="true">⠿</span>
@@ -907,5 +1074,5 @@ function FailTask({ card, onClose, onFail }) {
 export default function BoardScreen({ route }) {
   const parts = route.split('/')
   const slug = parts.length > 2 && parts[2] ? decodeURIComponent(parts[2]) : ''
-  return slug ? <BundleBoard key={slug} slug={slug} /> : <BoardHead />
+  return slug ? <BundlePage key={slug} slug={slug} /> : <BoardHead />
 }
