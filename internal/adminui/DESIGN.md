@@ -287,10 +287,12 @@ and the first six rows. The differences, a line each:
 **Activity** (`/logs`, `/pulse`). As built, 2026-12-07. Under the lede the
 switcher **The feed · Pulse** (where NAV1 set it on every screen of two);
 under it a **head of figures** over the last 30 days — the writes, the share
-of the searches that came back empty, the latency's p50 and p95, each with the
-age of its read, and one timeline (a lane a kind, a column a day; a day opens
-Pulse on it) — read as Pulse reads and with no count made twice (**The logs**,
-below). Under the head, in this order: the feed as built — filtered by kind,
+of the searches that came back empty, the latency's p50 and p95 of the window
+(the pulse's own figures, `p50_ms` and `p95_ms` of its query count: the
+server's when it counted, the page's over a whole listing — never the rows
+of the listing's page alone), each with the age of its read, and one timeline
+(a lane a kind, a column a day; a day opens Pulse on it) — read as Pulse
+reads and with no count made twice (**The logs**, below). Under the head, in this order: the feed as built — filtered by kind,
 bundle and actor, Live a switch with its «updated N s ago», a row opening what
 it changed; **«What was asked»**, the query log's one home — its first row the
 last query an agent sent, with its latency and its hits: the second half of
@@ -887,9 +889,13 @@ with the age of its read — and the change feed as a timeline, Pulse's own
 drawing (a lane a kind, a column a day), a day opening Pulse on it. The head
 reads as Pulse reads (`loadPulse` of `pulse.jsx`): the two listings counted on
 the page while they are whole, the server's count when one is cut or may not
-be read, and no count made twice; the latency's two figures are taken over the
-searches the listing holds (the nearest rank) and say «—» when the server
-counted, whose count carries the latency an hour of the day alone. The
+be read, and no count made twice; the latency's two figures are the pulse's
+own — `p50_ms` and `p95_ms` of its query count, the nearest rank over every
+search the count holds, the newest alone when the server's walk was cut — the
+server's when it counted and the page's over a whole listing, never the rows of the listing's page alone, so they hold where
+the listing is cut (2026-12-07; until then they were the listing's, and «—»
+whenever the server counted). A window without a search says «—», the reason
+under the pointer; a count the server cut names the newest searches. The
 screen's Refresh reads them again. Under the head, in this order, three lists
 under a rule each, a table apiece, none
 with a primary button — nothing here writes. **The change feed**: time, kind,
@@ -1006,7 +1012,10 @@ linear one), who wrote in the line above. The heat map is weekday × hour: the
 count as the fill, the share that came back empty as the danger ink from the top
 of the cell — said in numbers too, without a click. Under it two lines, the
 latency's p50 and p95 an hour of the day, with the empty share as a mark on a
-right-hand scale of its own (0–100 %), not on the milliseconds'. A pointer over
+right-hand scale of its own (0–100 %), not on the milliseconds'. The query
+count carries the window's p50 and p95 beside the hours' — the nearest rank
+over every search the count holds, the newest alone when the walk was cut —
+which Activity's head reads. A pointer over
 a cell names its numbers; a click on a day — or the Rows button of its row —
 filters the two listings through `?day=`, the page's own parameter, so the URL
 is the filter. Three tables carry the same numbers; two of them are closed until
