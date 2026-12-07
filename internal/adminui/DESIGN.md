@@ -489,7 +489,9 @@ with the columns' names and counts, one column's cards as rows, full width,
 the lease never clipped, and a write on a card leaves its column shown and
 focused; **a table's first column stays** while the rest scrolls inside the
 wrapper (`position: sticky`), the wrapper's cut edge a rule of the strong
-border — a table cut with no sign that it scrolls is the review's finding; a
+border — a table cut with no sign that it scrolls is the review's finding — and
+a cell's side padding is the small one, so the hours of the latency are whole
+on a 360 phone; a
 note's text on a row is the row's full width, never one word a line (Today's
 list is the model); a figure and its reason stack. Pulse's timeline names its
 last day whole at every width: the label is anchored to the axis's right end,

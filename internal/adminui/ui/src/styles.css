@@ -935,6 +935,18 @@ code {
   overflow-wrap: anywhere;
 }
 
+/* Under 760px a cell's side padding is the small one: a column of five
+   numbers — the hours of the latency — is whole on a 360 phone, where the
+   large one cut the table by a pixel and the edge said so. (After the cells'
+   rule: the same weight, the later one wins.) */
+@media (max-width: 760px) {
+  .table th,
+  .table td {
+    padding-right: var(--space-2);
+    padding-left: var(--space-2);
+  }
+}
+
 @media (max-width: 480px) {
   .hit {
     grid-template-columns: minmax(0, 1fr);
