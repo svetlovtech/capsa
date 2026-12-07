@@ -29,13 +29,13 @@ type logSignal chan string
 func (h logSignal) Enabled(context.Context, slog.Level) bool { return true }
 
 func (h logSignal) Handle(_ context.Context, r slog.Record) error { //nolint:gocritic // the slog.Handler signature
-	h <- r.Message + attrsOf(r)
+	h <- r.Message + attrsOf(&r)
 	return nil
 }
 
 // attrsOf is a record's attributes after its message, ` key=value` each:
 // what a pass reports — a count, an error's text — never a query.
-func attrsOf(r slog.Record) string {
+func attrsOf(r *slog.Record) string {
 	var b strings.Builder
 	r.Attrs(func(a slog.Attr) bool {
 		fmt.Fprintf(&b, " %s=%v", a.Key, a.Value)
