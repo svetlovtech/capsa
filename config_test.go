@@ -753,7 +753,7 @@ func TestEnvExampleQueryInstructionMeansTheDefault(t *testing.T) {
 }
 
 // The defaults of an unset configuration are the owner's decision of
-// 2026-12-06 (docs/journal/040), each pinned: the model, its own width, the
+// 2026-12-06, each pinned: the model, its own width, the
 // input_type field the measured row ran with, and no instruction and no
 // prefix — the model adds its own.
 func TestTheDefaultModelIsPplxEmbedV2(t *testing.T) {
@@ -1046,7 +1046,7 @@ func mustDoctor(t *testing.T, client *helixdb.Client, opts ...DoctorOption) *Rep
 
 // The shipped recipe is v2 — the concept's title before the chunk's text: on
 // the graph 88.6 % R@5 against 80.0 % for v1, MRR 0.749 against 0.641, one
-// question lost of 70 (docs/eval/presets.md). v1 stays a setting away, and the
+// question lost of 70 (docs/benchmark.md). v1 stays a setting away, and the
 // identity of a vector follows it.
 func TestTheShippedRecipeIsV2(t *testing.T) {
 	clearEnv(t)

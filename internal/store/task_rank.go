@@ -13,10 +13,10 @@ import (
 )
 
 // taskRank is the property of a Task's place in the board's order — an i64
-// under a range index — and the queue's sort key (P3g; journal 027).
+// under a range index — and the queue's sort key.
 const taskRank = "rank"
 
-// taskRankProps is what a concept write sets as a Task's rank (P3g): the
+// taskRankProps is what a concept write sets as a Task's rank: the
 // file's x-capsa-rank when it names an integer, and — at the creation of a
 // task whose file names none — the request's clock, the instant of
 // `created_at`: where nobody ordered anything, the board is in creation
@@ -44,7 +44,7 @@ func taskRankProps(c *Concept, w *writeBatch, creating bool) helix.Props {
 const rankFillPage = 100
 
 // FillTaskRanks gives every task of the installation that has no rank its
-// `created_at`, in milliseconds (P3g) — the tasks written before the rank
+// `created_at`, in milliseconds — the tasks written before the rank
 // existed, for the concept write gives a new task its own — so the board is
 // in creation order where nobody arranged it. By pages, in key order, as
 // the relink pass goes; each write is guarded by "no rank yet", so a rank
@@ -123,9 +123,9 @@ const ActionTaskReorder = "task.reorder"
 
 // SetTaskRank is the reorder: a Task's place in the board's order is one
 // guarded set of the property — no version, no content, no transition
-// (P3g; journal 027). One request: the set, then its audit row — last,
+// One request: the set, then its audit row — last,
 // under the same lane, so a refused reorder writes no row. The lane is the
-// task at that bundle and path, under journal 021's rule of a put
+// task at that bundle and path, under the lease rule of a put
 // (lease.go, exceptLeaseOf): the holder reorders freely, a lease of
 // ANOTHER token — ran out or not — refuses the reorder with an error that
 // is ErrLeaseHeld and names the holder and the end (LeaseHeldError).
@@ -185,7 +185,7 @@ type TaskRank struct {
 }
 
 // RenumberTaskRanks gives each task of a column the rank it takes — the
-// board's order kept, its numbers spread by 10 000 (P3g): bookkeeping, as
+// board's order kept, its numbers spread by 10 000: bookkeeping, as
 // the fill at the start is, and no audit row: no content, no transition. A
 // sequence of requests (doc.go), all but the last unawaited, each guarded
 // by the rank that was read — a reorder that landed meanwhile on a task is

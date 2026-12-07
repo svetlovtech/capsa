@@ -13,7 +13,7 @@ import (
 )
 
 // The lease names who holds a task — a session, a harness and a machine
-// (P3c): set in the claim's own request, read by the listing, gone at the
+// set in the claim's own request, read by the listing, gone at the
 // release and at the janitor's. An empty one is absent on the node.
 
 // leaseFour are the lease's properties before the holder's three.

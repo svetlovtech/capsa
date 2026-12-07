@@ -1,7 +1,7 @@
 package service
 
 // Consolidation: the agent decides, capsa proposes, and capsa calls no model
-// (journal 016). memory_remember appends an episode, and until now nothing
+// memory_remember appends an episode, and until now nothing
 // read the log back. From here the queue lists what waits — grouped by the
 // likeness of their backlog vectors, each group with the concepts it is
 // nearest to as candidates, which are suggestions and not decisions. An

@@ -706,11 +706,11 @@ func hasRank(t *testing.T, r *Repo, id int64) bool {
 	return row.Has(taskRank)
 }
 
-// The queue is in the board's order (P3g; journal 027): the lowest rank
+// The queue is in the board's order : the lowest rank
 // first, whatever the path; a tie is in path order inside a page; a tie on
 // a page's boundary is not skipped — the bound is inclusive, and the rows
 // shown already are dropped.
-// The queue is in the board's order (P3g; journal 027): the lowest rank
+// The queue is in the board's order : the lowest rank
 // first, whatever the path; a tie is in path order inside a page; a tie on
 // a page's boundary is not skipped — the bound is inclusive, and the rows
 // shown already are dropped.
@@ -866,7 +866,7 @@ func TestClaimNextReadyTaskEndsPastAPageOfOneRank(t *testing.T) {
 	assert.False(t, ok, "the ten behind the page are not the store's to reach")
 }
 
-// The fill (P3g): a task written before the rank existed has none;
+// The fill: a task written before the rank existed has none;
 // FillTaskRanks gives it `created_at`, the oldest ready first, and a second
 // pass finds nothing. A task without a rank is claimed after the fill.
 //

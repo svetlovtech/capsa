@@ -213,7 +213,7 @@ def main():
     parser.add_argument("--dataset", choices=DATASETS, default="nfcorpus")
     parser.add_argument("--cache", type=Path, default=ROOT / ".local" / "beir-cache")
     parser.add_argument("--binary", type=lambda p: Path(p).resolve(), help="use a binary with VCS metadata")
-    parser.add_argument("--out", type=Path, default=ROOT / "docs" / "eval" / "no_model_run.json")
+    parser.add_argument("--out", type=Path, default=ROOT / ".local" / "no_model_run.json")
     args = parser.parse_args()
     try:
         dim = int(os.environ.get("CAPSA_EMBEDDINGS_DIM", "64"))

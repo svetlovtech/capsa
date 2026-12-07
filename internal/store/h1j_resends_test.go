@@ -22,7 +22,7 @@ func quickRetry() helixdb.RetryPolicy {
 
 // A resend is visible: the repository counts the requests it took, the sends
 // that followed a conflict, and the writes that ended in ErrConflict — on
-// the process, whatever the request (H1j).
+// the process, whatever the request.
 func TestResendsAreCountedOnTheRepository(t *testing.T) {
 	ctx := t.Context()
 	conflict := answer{status: http.StatusConflict, code: codeTransactionConflict}

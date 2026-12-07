@@ -62,7 +62,7 @@ func (c *Concept) TaskStatus() string {
 const DependsOnKey = "x-capsa-depends-on"
 
 // RankKey is the extension key that holds a task's place in the board's
-// order (journal 027), as capsa writes it on an export: an integer, the
+// order, as capsa writes it on an export: an integer, the
 // lowest first. A task whose file carries none takes its creation time as
 // its rank — creation order is the order of a board nobody arranged.
 const RankKey = "x-capsa-rank"

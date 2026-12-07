@@ -73,7 +73,7 @@ type TaskFilter struct {
 }
 
 // Unknown is what a view says of an identifier no source named: never
-// guessed, and never an empty cell on the board (P3c).
+// guessed, and never an empty cell on the board.
 const Unknown = "unknown"
 
 // LeaseView is the live lease of a task: who holds it — the holder's name,

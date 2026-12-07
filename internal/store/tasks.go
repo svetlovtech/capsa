@@ -37,12 +37,12 @@ var leaseProps = []string{propID, propPath, propVersion, leaseToken, leaseHolder
 
 // Claimant is who takes a lease: the holder — a free name, the token's
 // unless the caller passes one — and beside it the session, the harness and
-// the machine the board names (P3c). Each of the three is an identifier —
+// the machine the board names. Each of the three is an identifier —
 // [A-Za-z0-9._@:-], 1 to 100 characters — or the claim is refused
 // (ErrBadClaimant); an empty one is absent on the task's node, and unknown
 // in a view — never guessed. The `@` is the transport's own form of a
 // harness, `clientInfo.name@version`: the planner's grammar left it out and
-// refused the one example the plan gives (P3c's report, Defaults taken).
+// refused the one example given for it.
 // It is a claim's input, never JSON: every field opts out of the shape rule.
 type Claimant struct {
 	Holder  string `json:"-"`
@@ -199,12 +199,12 @@ const claimNotes = 10
 
 // claimRetry is how a claim is sent again while the server answers a
 // transaction conflict — which committed nothing: within a budget of time,
-// never a count of sends (journal 037). A claim is expected to take one
+// never a count of sends. A claim is expected to take one
 // flush of the write-ahead log, about 100 ms; under 32 clients writing at
 // once the engine answered a conflict to each of thirty-two sends of one
 // claim, each send about half a second, and the claim came back an error
-// after 15–18 s while nothing contested the task (measured 2026-12-05, the
-// report of step P3h): the conflicts lasted as long as the other clients'
+// after 15–18 s while nothing contested the task (measured
+// 2026-12-05): the conflicts lasted as long as the other clients'
 // writes were in flight, and a count says nothing of that. The sends go on
 // while the context allows and 30 s has not run out since the first send —
 // three hundred flushes, longer than the 22 s in which every failure of

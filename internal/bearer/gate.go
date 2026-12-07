@@ -14,7 +14,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The console's session (journal 027, 2–3; P3e). A person signs in on the
+// The console's session. A person signs in on the
 // admin API and gets a session in an HttpOnly cookie; the admin API alone
 // admits that cookie, and only to a request from the console's own origin
 // over loopback. /mcp keeps Wrap and never reads a cookie: a test pins it.

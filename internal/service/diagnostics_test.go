@@ -19,9 +19,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The rule of the port's roadmap 6.1 — not one warning of the engine on the
-// path of a write and of a search — is held by this test (step H1i; found by
-// H1a). The engine's diagnostics are always on (`GET /v2/diagnostics`) and
+// The rule — not one warning of the engine on the
+// path of a write and of a search — is held by this test (found once
+// by chance). The engine's diagnostics are always on (`GET /v2/diagnostics`) and
 // two of their checks speak of the requests: `queries.missing_indexes` ("N
 // filters scan without an index") and `queries.unbounded_scans` ("N query
 // shapes read every element of a label"). They are the server's current
@@ -49,7 +49,7 @@ var unboundedLine = regexp.MustCompile(`^every (\S+) node: `)
 var labelWide = map[string]string{
 	"Bundle":  "small by nature: the relink pass at the server's start, and memory_whoami a call, read every bundle — until the latter is a count",
 	"Token":   "small by nature: the tokens' listing reads the whole label, and no page of them is ever asked for",
-	"Concept": "a search over every bundle with include_deprecated filters nothing — no bundle, no status (H1a, measured: 20 such searches, «every Concept node: 20»)",
+	"Concept": "a search over every bundle with include_deprecated filters nothing — no bundle, no status (measured: 20 such searches, «every Concept node: 20»)",
 }
 
 // NoWarningOnThePathsOfAWriteAndASearch drives the product's paths through

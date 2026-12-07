@@ -49,8 +49,7 @@ The body is the work: what to do, in which order, what "done" means.
 - **Ready** means: status `open`, every dependency `done`, and no live lease.
   Only `done` satisfies a dependency; a `failed` or `cancelled` one blocks
   its dependents until an agent replans (cancels them, or re-creates the work).
-- **Cancel and reopen** ([journal 027](journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md),
-  2026-12-05): `cancel` takes an `open` task to `cancelled` by any token
+- **Cancel and reopen** (2026-12-05): `cancel` takes an `open` task to `cancelled` by any token
   with `write` — no lease is involved — and a claimed one by its holder
   alone, as a close without an outcome, the lease released with it;
   `reopen` takes `done`, `failed` or `cancelled` back to `open`, by any
@@ -107,8 +106,7 @@ Two agents race for a task; exactly one wins. A task never stays
   candidates in order, one claim request each — a claim that lost a race
   moves to the next candidate. Two workers pulling at once get two different
   tasks, never the same one.
-- **The board's order is the queue** ([journal 027](journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md),
-  2026-12-05): `task_claim next` hands out the **lowest `rank` first** —
+- **The board's order is the queue** (2026-12-05): `task_claim next` hands out the **lowest `rank` first** —
   what a person sees first on the board is what an agent is given first.
   A rank is an integer on the task (`rank`, under a range index): the
   file's `x-capsa-rank` when it carries one, and otherwise the instant of
@@ -176,8 +174,7 @@ owner may overturn it with one word.
 
 A task is written by any token that holds `write`; who may change a task in
 progress is the lease's rule, not a scope's (§3). The rule this section held
-was the Skill feature's, which left capsa on 2026-12-06
-([journal 042](journal/042-2026-12-07-skills-leave-capsa.md)); the section
+was the Skill feature's, which left capsa on 2026-12-06; the section
 number stays, since §3 is cited for the lease.
 
 ## 3. The service API
@@ -209,7 +206,7 @@ listings). `RenewTask`, `CompleteTask`, `FailTask`, `CancelTask`, `ReleaseTask` 
 ignore it — the token is the authority.
 
 **The lease invariant.** *No write path changes a claimed task but its
-holder's* ([journal 021](journal/021-2026-12-04-the-lease-invariants-doors.md)).
+holder's*.
 The guard is the repository's (`leaseGuard`, a predicate of the write's own
 lane, judged in the request that writes, on the server's clock), and every
 writer passes one of two rules —
@@ -247,8 +244,7 @@ door: `ExpireTaskLeases` deletes the lease that ran out — on the server's
 clock — before the write, which is refused while a live lease sits on the
 task.
 
-**A note follows the same invariant**
-([journal 021](journal/021-2026-12-04-the-lease-invariants-doors.md)): the
+**A note follows the same invariant**: the
 holder of the task's lease notes freely; while a lease of another token
 sits on the task — ran out or not — the note is refused naming the holder
 and the end of the lease; a token that holds no lease notes an open task.
@@ -329,7 +325,7 @@ POST /api/admin/bundles/{slug}/tasks/notes   {"path", "text"}           → 201 
 A transition names its action in the path and the task in the body: Go's
 `ServeMux` cannot follow a `{...}` wildcard with a literal, so a task's path
 cannot be followed by `/claim`. `cancel` and `reopen` are the board's two
-transitions ([journal 027](journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md)):
+transitions:
 an open task is cancelled and a closed one reopened by any admin token, a
 claimed one by the token that holds it (another's: 403, the holder named).
 `respond` maps the service's errors: the

@@ -20,9 +20,9 @@ import (
 )
 
 // A claim is sent again within a budget of time, not a count of sends
-// (journal 037): under load the engine answers a transaction conflict to a
+// under load the engine answers a transaction conflict to a
 // claim nobody contested, each send is slow, and thirty-two sends were 15–18
-// s and then an error (the report of step P3h). What is pinned here is the
+// s and then an error. What is pinned here is the
 // retry's shape, on a server that answers what is scripted: the sends go on
 // while the budget lasts, a conflict that outlives it is a ConflictError
 // that names the sends, the time and the task, and the context ends them
@@ -167,8 +167,8 @@ func buildClaim(variant claimVariant, conceptID int64, tokenID string) *writeBat
 // sends again, the longest claim), and what is asserted is the rule: no
 // claim comes back a ConflictError inside the claim's budget, and every
 // claimer holds its own task at the end. A cell whose writers make no
-// conflict is a measured fact too, not a skip: the report of step H1n says
-// which loads did and which did not.
+// conflict is a measured fact too, not a skip: the loads that did and
+// those that did not were measured once.
 func TestTheClaimUnderContentionLandsOnOneServer(t *testing.T) {
 	srv := testdb.New(t)
 	r := New(srv)

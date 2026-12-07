@@ -1,7 +1,7 @@
 package store
 
-// The wiring's additions to the store (step W1a): what the service needs and
-// no family built.
+// Additions to the store that belong to no one family of files: what the
+// service needs.
 
 import (
 	"context"

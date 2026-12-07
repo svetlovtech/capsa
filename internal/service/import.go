@@ -72,7 +72,7 @@ type LintCounts struct {
 // (ClaimedLeft) and names the paths in a warning; the rest of the directory
 // is imported, and the import succeeds.
 //
-// Not atomic (journal 028): a sequence of requests, each its own commit — a
+// Not atomic: a sequence of requests, each its own commit — a
 // concept a request, unawaited, its chunks, links and cited episodes inside
 // it; the relink pass's requests unawaited too — ended by one awaited write,
 // the import's row. A run that fails leaves what it
@@ -277,7 +277,7 @@ func (r *importRun) prune(ctx context.Context, paths, left []string) error {
 // The pass is the import's own sequence of requests: every one unawaited,
 // under the row that ends the run. Awaited-last, as a pass of its own is, it
 // was a second flush of the write-ahead log before the row (measured
-// 2026-12-05, step H1c). A run that fails after the pass and changed nothing
+// 2026-12-05). A run that fails after the pass and changed nothing
 // writes no row: what the pass wrote — the same edges again — waits for the
 // log's next flush, and the pass at the server's start makes it again if a
 // crash takes it.

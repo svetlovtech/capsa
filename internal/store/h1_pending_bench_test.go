@@ -16,9 +16,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The indexer's walks at depth (queue step H1e; the depth table is the
-// queue's report H1e.md). A benchmark is not a test: nothing here asserts a
-// time, and the suite runs none of it — only `-bench` does.
+// The indexer's walks at depth. A benchmark is not a test: nothing here asserts a time,
+// and the suite runs none of it — only `-bench` does.
 //
 //	go test ./internal/store/ -run '^$' -bench H1PendingPage -benchtime 1x -v
 //	go test ./internal/store/ -run '^$' -bench H1EmbedLanes -benchtime 1x -v

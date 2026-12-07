@@ -82,8 +82,8 @@ func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, concept
 	// status in_progress (claimed), or the release of a claim undone: sent
 	// Unawaited, the lease is durable with that write, and the claim waits
 	// one flush of the write-ahead log where it waited two. The row — the
-	// journal's head — rides the claim's own request (P3b), as the claimant's
-	// three do (P3c).
+	// journal's head — rides the claim's own request, as the claimant's
+	// three do.
 	got, ok, err := s.repo.ClaimTaskRowBy(ctx, c.ID, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
 	if err != nil {
 		return nil, wrap("claim task", err)

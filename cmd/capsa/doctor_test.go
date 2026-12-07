@@ -76,7 +76,7 @@ func TestDoctorCommand(t *testing.T) {
 	assert.Equal(t, true, got["ready"])
 	assert.Equal(t, "ok", check(t, got, "indexes")["status"])
 
-	// The console's users (P3e): none is a warning that names the command —
+	// The console's users: none is a warning that names the command —
 	// nobody can sign in and no route makes one — and ready stays true. With a
 	// user (made behind the service: no hash is computed here) it is ok.
 	users := check(t, got, "users")
