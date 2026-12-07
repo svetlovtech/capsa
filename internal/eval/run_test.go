@@ -34,6 +34,18 @@ const (
 	secretValue       = "set"
 )
 
+func TestScoreAbstentionOnlyGroup(t *testing.T) {
+	qs := []Question{{ID: "a"}, {ID: "b"}}
+	hits := map[string]Hits{"a": {Paths: []string{"p"}}, "b": {}}
+	got, err := scoreGroup(qs, hits)
+	require.NoError(t, err)
+	assert.Equal(t, 2, got.Negative)
+	assert.Equal(t, 1, got.NegativesReturned)
+	assert.Zero(t, got.Answerable)
+	_, err = scoreGroup(nil, nil)
+	require.ErrorIs(t, err, ErrNoAnswerable)
+}
+
 func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }
 
 // filesOfTheCorpus are three made-up concepts: their paths and their files.

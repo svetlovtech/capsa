@@ -392,7 +392,7 @@ func runArm(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 	if err != nil {
 		return nil, err
 	}
-	s, err := Score(opts.Questions, a.arm)
+	s, err := scoreGroup(opts.Questions, a.arm)
 	if err != nil {
 		return nil, err
 	}
@@ -410,6 +410,18 @@ func runArm(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 		}
 	}
 	return rep, nil
+}
+
+// scoreGroup keeps raw retrieval results for an isolated abstention-only haystack.
+// Its recall denominator is zero. Only the negative counts enter a combined score.
+func scoreGroup(qs []Question, hits map[string]Hits) (*Result, error) {
+	result, err := Score(qs, hits)
+	if len(qs) > 0 && errors.Is(err, ErrNoAnswerable) {
+		return &Result{Metrics: Metrics{
+			Questions: len(qs), Negative: len(qs), NegativesReturned: negativesReturned(qs, hits),
+		}}, nil
+	}
+	return result, err
 }
 
 // asked is what the questions' answers gave: each answer's paths and mode in
