@@ -15,6 +15,10 @@
 
 ### Changed
 
+- **api, adminui** — The Notes log is the server's: `GET /bundles/{slug}/episodes` takes four optional filters on both doors — `since` (a window),
+  `actor`, `q` (the words of the text) and `waiting` — over every note, marked or not, and answers `total`, how many notes they match without
+  the limit; a note's row carries the mark's own `paths` and `task`. The console's bar sends them, says «the newest 50 of N», and «More» knows
+  where it stops; a marked note names the concept the mark named (`docs/api.md`, `internal/adminui/DESIGN.md`, "Notes").
 - **adminui** — The first screen is **Today**: before a section is chosen it says whether capsa is answering and how the search stands (its legs, the chunks with a
   vector, the notes that wait), lists the newest eight changes with a way into what each changed, and each bundle's newest remembered notes with their
   first line — the first place in the console where an episode's text can be read without a click. Every stamp is an age. The nine sections follow with
@@ -43,6 +47,8 @@
 
 ### Fixed
 
+- **api** — The OpenAPI document keeps every method of a path: a path's node was replaced by its second method, so on a path that shares a read
+  with a planned write (the episode log, the concept read) the `GET` was missing; the methods are merged, and a test pins it (`docs/api.md`).
 - **admin** — A token minted under a name another token has answers **409** with its reason — the name is taken — where the name's unique index
   refused the write with 500 and the engine's message; the console's mint form says it beside the name field, and no second token is listed
   ([#167](https://github.com/svetlovtech/capsa/issues/167)). Nothing else is taken for it: a hash that is taken, a conflict that outlived
