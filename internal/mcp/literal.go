@@ -117,16 +117,9 @@ func (s *Server) grep(ctx context.Context, _ *gomcp.CallToolRequest, in grepInpu
 	if res != nil {
 		return res, out, nil
 	}
-	var after *store.LiteralPos
-	if in.Cursor != "" {
-		c, err := decodeCursor(in.Cursor)
-		switch {
-		case err != nil:
-			return invalid("memory_grep", "%w", err), out, nil
-		case c.Listing != listingGrep || c.Bundle != in.Bundle || c.Of != grepOf(in.Bundle, in.Needle, in.ignoreCase()):
-			return invalid("memory_grep", "not a cursor of this search: a cursor goes with the bundle, the needle and the case it was answered for"), out, nil
-		}
-		after = &store.LiteralPos{Key: c.After, Lines: c.Lines}
+	after, res := grepAfter(in)
+	if res != nil {
+		return res, out, nil
 	}
 	page, err := s.svc.Grep(ctx, tok, in.Bundle, &service.GrepQuery{
 		Needle: in.Needle, IgnoreCase: in.ignoreCase(), Context: in.context(), Limit: in.Limit, After: after,
@@ -137,33 +130,53 @@ func (s *Server) grep(ctx context.Context, _ *gomcp.CallToolRequest, in grepInpu
 	case err != nil:
 		return fail("memory_grep", err), out, nil
 	}
-
-	// The page as answered: rows, and the cursor of the last one kept.
-	pageOf := func(rows []store.LiteralMatch) *grepOutput {
-		o := grepOutput{Bundle: in.Bundle, Needle: in.Needle, Matches: make([]grepMatch, 0, len(rows))}
-		for i := range rows {
-			o.Matches = append(o.Matches, matchOf(&rows[i]))
-		}
-		switch {
-		case len(rows) == len(page.Matches) && page.Next != nil:
-			// The whole page, and more follows: from where the store
-			// stopped — behind a chunk that gave no line, if that is
-			// where the page ended.
-			o.NextCursor = encodeCursor(grepCursor(in.Bundle, in.Needle, in.ignoreCase(), page.Next))
-		case len(rows) > 0 && (len(rows) < len(page.Matches) || page.Next != nil):
-			// Cut by the budget, or the page was the end and lost
-			// lines: right behind the last line kept.
-			o.NextCursor = encodeCursor(grepCursor(in.Bundle, in.Needle, in.ignoreCase(), &rows[len(rows)-1].Pos))
-		}
-		return &o
-	}
-	kept := fitRows(s, page.Matches, func(rows []store.LiteralMatch) any { return pageOf(rows) })
+	// The page as answered: the lines the budget keeps, and the cursor of
+	// the last one kept.
+	kept := fitRows(s, page.Matches, func(rows []store.LiteralMatch) any { return grepPage(in, page, rows) })
 	if len(kept) == 0 && len(page.Matches) > 0 {
 		return fail("memory_grep", fmt.Errorf("the byte budget (%d bytes) cannot hold one line; raise CAPSA_MCP_MAX_RESULT_BYTES", s.opts.MaxResultBytes)), out, nil
 	}
-	out = *pageOf(kept)
+	out = *grepPage(in, page, kept)
 	out.Truncated = len(kept) < len(page.Matches)
 	return nil, out, nil
+}
+
+// grepAfter is where a page starts: the position its cursor names. A cursor
+// of another search — another bundle, another needle, another folding — is
+// refused, not continued; without a cursor the page starts at the beginning.
+func grepAfter(in grepInput) (*store.LiteralPos, *gomcp.CallToolResult) {
+	if in.Cursor == "" {
+		return nil, nil
+	}
+	c, err := decodeCursor(in.Cursor)
+	switch {
+	case err != nil:
+		return nil, invalid("memory_grep", "%w", err)
+	case c.Listing != listingGrep || c.Bundle != in.Bundle || c.Of != grepOf(in.Bundle, in.Needle, in.ignoreCase()):
+		return nil, invalid("memory_grep", "not a cursor of this search: a cursor goes with the bundle, the needle and the case it was answered for")
+	}
+	return &store.LiteralPos{Key: c.After, Lines: c.Lines}, nil
+}
+
+// grepPage is a page as answered: its lines, and the cursor of the last one
+// kept — set whenever more follows, cut or not.
+func grepPage(in grepInput, page *service.GrepPage, rows []store.LiteralMatch) *grepOutput {
+	o := grepOutput{Bundle: in.Bundle, Needle: in.Needle, Matches: make([]grepMatch, 0, len(rows))}
+	for i := range rows {
+		o.Matches = append(o.Matches, matchOf(&rows[i]))
+	}
+	switch {
+	case len(rows) == len(page.Matches) && page.Next != nil:
+		// The whole page, and more follows: from where the store
+		// stopped — behind a chunk that gave no line, if that is
+		// where the page ended.
+		o.NextCursor = encodeCursor(grepCursor(in.Bundle, in.Needle, in.ignoreCase(), page.Next))
+	case len(rows) > 0 && (len(rows) < len(page.Matches) || page.Next != nil):
+		// Cut by the budget, or the page was the end and lost
+		// lines: right behind the last line kept.
+		o.NextCursor = encodeCursor(grepCursor(in.Bundle, in.Needle, in.ignoreCase(), &rows[len(rows)-1].Pos))
+	}
+	return &o
 }
 
 // matchOf is a line as the answer carries it.

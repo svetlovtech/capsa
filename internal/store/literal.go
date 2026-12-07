@@ -189,37 +189,41 @@ func (r *Repo) SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f
 		return page, nil // a bundle outside the token's restriction, or nothing asked: no request
 	}
 	pos := skip
-	exhausted := false
 	for range literalRounds {
-		concepts, err := r.literalConcepts(ctx, slug, allowed, pos)
+		end, again, err := r.literalRound(ctx, slug, allowed, q, pos, limit, page)
 		if err != nil {
 			return nil, err
 		}
-		out, end, full := cutLiteral(concepts, q, pos, limit)
-		page.Matches = append(page.Matches, out...)
-		switch {
-		case full:
-			// The limit is reached: the next page starts behind the last line.
-			next := page.Matches[len(page.Matches)-1].Pos
-			page.Next = &next
-			exhausted = true
-		case len(concepts) < literalBatch:
-			// The batch was not full: the bundle was walked through.
-			exhausted = true
-		default:
-			pos = end
+		if !again {
+			return page, nil
 		}
-		if exhausted {
-			break
-		}
+		pos = end
 	}
-	if page.Next == nil && !exhausted {
-		// Every round brought a full batch and no line filled the limit:
-		// the answer says a next page follows, from behind the last
-		// concept read.
-		page.Next = &pos
-	}
+	// Every round brought a full batch and no line filled the limit: the
+	// answer says a next page follows, from behind the last concept read.
+	page.Next = &pos
 	return page, nil
+}
+
+// literalRound is one round of the literal search: the next batch of the
+// bundle behind pos is read and cut at the limit, and its matches go onto the
+// page. When the limit is reached the page's Next is set — behind its last
+// line. It answers where a next round continues and whether one may bring
+// more: false when the limit is reached or the batch was not full (the bundle
+// was walked through), true when a full batch left the limit unmet.
+func (r *Repo) literalRound(ctx context.Context, slug string, allowed []string, q LiteralQuery, pos LiteralPos, limit int, page *LiteralPage) (LiteralPos, bool, error) {
+	concepts, err := r.literalConcepts(ctx, slug, allowed, pos)
+	if err != nil {
+		return pos, false, err
+	}
+	out, end, full := cutLiteral(concepts, q, pos, limit)
+	page.Matches = append(page.Matches, out...)
+	if full {
+		next := page.Matches[len(page.Matches)-1].Pos
+		page.Next = &next
+		return end, false, nil
+	}
+	return end, len(concepts) == literalBatch, nil
 }
 
 // literalConcepts is one read: the next literalBatch concepts of the bundle
@@ -231,10 +235,10 @@ func (r *Repo) SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f
 func (r *Repo) literalConcepts(ctx context.Context, slug string, allowed []string, pos LiteralPos) ([]literalConcept, error) {
 	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).
 		In("bundle_id", allowed).
-		From("key", max(pos.Key, slug+"/")).
-		Asc("key").
+		From(propKey, max(pos.Key, slug+"/")).
+		Asc(propKey).
 		Limit(literalBatch).
-		Props("key", "path", "content"))
+		Props(propKey, propPath, propContent))
 	if err != nil {
 		return nil, opErr("literal search", err)
 	}
@@ -243,7 +247,7 @@ func (r *Repo) literalConcepts(ctx context.Context, slug string, allowed []strin
 		if err := rows[i].Err(); err != nil {
 			return nil, opErr("literal search", err)
 		}
-		concepts = append(concepts, literalConcept{Key: rows[i].Str("key"), Path: rows[i].Str("path"), Content: rows[i].Str("content")})
+		concepts = append(concepts, literalConcept{Key: rows[i].Str(propKey), Path: rows[i].Str(propPath), Content: rows[i].Str(propContent)})
 	}
 	return concepts, nil
 }

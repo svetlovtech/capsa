@@ -20,28 +20,9 @@ const dependsOnKind = "depends_on"
 // In path order, then by kind, then by direction. A link the concept made to
 // itself is both ways, as it was. An unknown concept has no neighbours.
 func (r *Repo) ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, error) {
-	q := helix.ReadQuery("neighbors")
-	ids := q.ParamArray("ids", []int64{conceptID}, helix.ParamTypeI64())
-	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).BothE(helixdb.EdgeLinks).ValueMap("$from", "$to", "kind"))
-	q.VarAs("nodes", helix.G().N(helix.NodeParam(ids.Name)).Both(helixdb.EdgeLinks).ValueMap("$id", "path"))
-	var out map[string]json.RawMessage
-	if err := r.read(ctx, q.Returning("edges", "nodes"), &out); err != nil {
-		return nil, opErr("list neighbors", err)
-	}
-	edges, err := edgeRows(out["edges"])
+	edges, paths, err := r.neighborEdges(ctx, conceptID)
 	if err != nil {
-		return nil, opErr("list neighbors", err)
-	}
-	nodes, err := Rows(out["nodes"])
-	if err != nil {
-		return nil, opErr("list neighbors", err)
-	}
-	paths := make(map[int64]string, len(nodes))
-	for i := range nodes {
-		paths[nodes[i].ID()] = nodes[i].Str("path")
-		if err := nodes[i].Err(); err != nil {
-			return nil, opErr("list neighbors", err)
-		}
+		return nil, err
 	}
 	// A parallel edge of the same kind is one neighbour, as it was under the
 	// old store's unique index on (source, target, kind).
@@ -72,6 +53,37 @@ func (r *Repo) ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, 
 	return list, nil
 }
 
+// neighborEdges is the read under ListNeighbors: the edges that reach or
+// leave the concept — both ends and the kind of each — and the path of every
+// node at their ends, the concept itself included. One request, two value
+// maps; a row that did not decode is an error.
+func (r *Repo) neighborEdges(ctx context.Context, conceptID int64) ([]linkEdge, map[int64]string, error) {
+	q := helix.ReadQuery("neighbors")
+	ids := q.ParamArray("ids", []int64{conceptID}, helix.ParamTypeI64())
+	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).BothE(helixdb.EdgeLinks).ValueMap("$from", "$to", propKind))
+	q.VarAs("nodes", helix.G().N(helix.NodeParam(ids.Name)).Both(helixdb.EdgeLinks).ValueMap(propID, propPath))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("edges", "nodes"), &out); err != nil {
+		return nil, nil, opErr("list neighbors", err)
+	}
+	edges, err := edgeRows(out["edges"])
+	if err != nil {
+		return nil, nil, opErr("list neighbors", err)
+	}
+	nodes, err := Rows(out["nodes"])
+	if err != nil {
+		return nil, nil, opErr("list neighbors", err)
+	}
+	paths := make(map[int64]string, len(nodes))
+	for i := range nodes {
+		paths[nodes[i].ID()] = nodes[i].Str(propPath)
+		if err := nodes[i].Err(); err != nil {
+			return nil, nil, opErr("list neighbors", err)
+		}
+	}
+	return edges, paths, nil
+}
+
 // ListDependsOn returns the depends_on links that leave the concepts, each
 // with the path and the status of its target: what tells a blocked task from a
 // ready one. Ordered by the source's path, then the target's. No ids, no
@@ -82,9 +94,9 @@ func (r *Repo) ListDependsOn(ctx context.Context, conceptIDs []int64) ([]Depende
 	}
 	q := helix.ReadQuery("depends_on")
 	ids := q.ParamArray("ids", conceptIDs, helix.ParamTypeI64())
-	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).OutE(helixdb.EdgeLinks).ValueMap("$from", "$to", "kind"))
-	q.VarAs("sources", helix.G().N(helix.NodeParam(ids.Name)).ValueMap("$id", "path"))
-	q.VarAs("targets", helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeLinks).ValueMap("$id", "path", "status"))
+	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).OutE(helixdb.EdgeLinks).ValueMap("$from", "$to", propKind))
+	q.VarAs("sources", helix.G().N(helix.NodeParam(ids.Name)).ValueMap(propID, propPath))
+	q.VarAs("targets", helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeLinks).ValueMap(propID, propPath, propStatus))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("edges", "sources", "targets"), &out); err != nil {
 		return nil, opErr("list dependencies", err)
@@ -104,7 +116,7 @@ func (r *Repo) ListDependsOn(ctx context.Context, conceptIDs []int64) ([]Depende
 			continue
 		}
 		src, dst := sources[e.from], targets[e.to]
-		d := DependencyEdge{SrcPath: src.Str("path"), DstPath: dst.Str("path"), DstStatus: dst.Str("status")}
+		d := DependencyEdge{SrcPath: src.Str(propPath), DstPath: dst.Str(propPath), DstStatus: dst.Str(propStatus)}
 		if err := src.Err(); err != nil {
 			return nil, opErr("list dependencies", err)
 		}
@@ -149,7 +161,7 @@ func edgeRows(raw json.RawMessage) ([]linkEdge, error) {
 	}
 	edges := make([]linkEdge, 0, len(rows))
 	for i := range rows {
-		edges = append(edges, linkEdge{from: rows[i].Int64("$from"), to: rows[i].Int64("$to"), kind: rows[i].Str("kind")})
+		edges = append(edges, linkEdge{from: rows[i].Int64("$from"), to: rows[i].Int64("$to"), kind: rows[i].Str(propKind)})
 		if err := rows[i].Err(); err != nil {
 			return nil, err
 		}

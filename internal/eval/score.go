@@ -97,6 +97,44 @@ var (
 // bundle dropped, ".md" removed.
 func Score(qs []Question, arm map[string]Hits) (*Result, error) {
 	m := Metrics{Questions: len(qs)}
+	answerable, err := answerables(qs)
+	if err != nil {
+		return nil, err
+	}
+	m.Answerable, m.Negative = len(answerable), len(qs)-len(answerable)
+	if m.Answerable == 0 {
+		return nil, ErrNoAnswerable
+	}
+	ranks, missing, err := ranksOf(answerable, arm)
+	if err != nil {
+		return nil, err
+	}
+	if missing > 0 {
+		return nil, fmt.Errorf("%w: %d of %d", ErrIncompleteArm, missing, m.Answerable)
+	}
+	s := &Result{Ranks: ranks}
+	// The sum runs in the set's order, as the script's does: floating-point
+	// addition is not commutative at the last digit.
+	cut := make([]int, 0, m.Answerable)
+	reciprocal := 0.0
+	for _, q := range answerable {
+		r := s.Ranks[q.ID]
+		cut = append(cut, r)
+		if r >= 1 && r <= 10 {
+			reciprocal += 1 / float64(r)
+		}
+	}
+	m.R1, m.R3, m.R5, m.R10 = recall(cut, 1), recall(cut, 3), recall(cut, 5), recall(cut, 10)
+	m.MRR10 = rounded(reciprocal/float64(m.Answerable), 3)
+	m.ByCategory = recallByCategory(answerable, s.Ranks)
+	m.NegativesReturned = negativesReturned(qs, arm)
+	s.Metrics = m
+	return s, nil
+}
+
+// answerables is the set's questions with a gold file, in the set's order; a
+// question id twice is refused at the second one.
+func answerables(qs []Question) ([]Question, error) {
 	var answerable []Question
 	seen := make(map[string]struct{}, len(qs))
 	for _, q := range qs {
@@ -108,11 +146,28 @@ func Score(qs []Question, arm map[string]Hits) (*Result, error) {
 			answerable = append(answerable, q)
 		}
 	}
-	m.Answerable, m.Negative = len(answerable), len(qs)-len(answerable)
-	if m.Answerable == 0 {
-		return nil, ErrNoAnswerable
+	return answerable, nil
+}
+
+// goldFilesOf is a question's gold files as the tool spells them: the bundle
+// dropped, ".md" removed. A gold file without a bundle prefix is refused.
+func goldFilesOf(q Question) (map[string]struct{}, error) {
+	want := make(map[string]struct{}, len(q.Gold))
+	for _, g := range q.Gold {
+		_, rest, found := strings.Cut(g, "/")
+		if !found {
+			return nil, fmt.Errorf("%w: question %s", ErrGoldPath, q.ID)
+		}
+		want[strings.TrimSuffix(rest, ".md")] = struct{}{}
 	}
-	s := &Result{Ranks: make(map[string]int, len(answerable))}
+	return want, nil
+}
+
+// ranksOf is each answerable question's rank — the 1-based position of its
+// first gold file among the first distinct files of its answer, 0 when none
+// is one — and how many answers the arm lacks.
+func ranksOf(answerable []Question, arm map[string]Hits) (byQuestion map[string]int, lacking int, err error) {
+	ranks := make(map[string]int, len(answerable))
 	var missing int
 	for _, q := range answerable {
 		hits, ok := arm[q.ID]
@@ -120,55 +175,47 @@ func Score(qs []Question, arm map[string]Hits) (*Result, error) {
 			missing++
 			continue
 		}
-		want := make(map[string]struct{}, len(q.Gold))
-		for _, g := range q.Gold {
-			_, rest, found := strings.Cut(g, "/")
-			if !found {
-				return nil, fmt.Errorf("%w: question %s", ErrGoldPath, q.ID)
-			}
-			want[strings.TrimSuffix(rest, ".md")] = struct{}{}
+		want, err := goldFilesOf(q)
+		if err != nil {
+			return nil, missing, err
 		}
-		s.Ranks[q.ID] = rank(distinct(hits.Paths), want)
+		ranks[q.ID] = rank(distinct(hits.Paths), want)
 	}
-	if missing > 0 {
-		return nil, fmt.Errorf("%w: %d of %d", ErrIncompleteArm, missing, m.Answerable)
-	}
-	// The sum runs in the set's order, as the script's does: floating-point
-	// addition is not commutative at the last digit.
-	ranks := make([]int, 0, m.Answerable)
-	reciprocal := 0.0
-	for _, q := range answerable {
-		r := s.Ranks[q.ID]
-		ranks = append(ranks, r)
-		if r >= 1 && r <= 10 {
-			reciprocal += 1 / float64(r)
-		}
-	}
-	m.R1, m.R3, m.R5, m.R10 = recall(ranks, 1), recall(ranks, 3), recall(ranks, 5), recall(ranks, 10)
-	m.MRR10 = rounded(reciprocal/float64(m.Answerable), 3)
+	return ranks, missing, nil
+}
+
+// recallByCategory is R@5 by category: the known ones in Categories' order,
+// then any other, by name.
+func recallByCategory(answerable []Question, ranks map[string]int) []CategoryScore {
 	grouped := make(map[string][]int)
 	for _, q := range answerable {
 		if q.Category != "" {
-			grouped[q.Category] = append(grouped[q.Category], s.Ranks[q.ID])
+			grouped[q.Category] = append(grouped[q.Category], ranks[q.ID])
 		}
 	}
+	var out []CategoryScore
 	for _, c := range Categories {
 		if of := grouped[c]; len(of) > 0 {
-			m.ByCategory = append(m.ByCategory, CategoryScore{Category: c, R5: recall(of, 5), N: len(of)})
+			out = append(out, CategoryScore{Category: c, R5: recall(of, 5), N: len(of)})
 			delete(grouped, c)
 		}
 	}
 	for _, c := range slices.Sorted(maps.Keys(grouped)) {
 		of := grouped[c]
-		m.ByCategory = append(m.ByCategory, CategoryScore{Category: c, R5: recall(of, 5), N: len(of)})
+		out = append(out, CategoryScore{Category: c, R5: recall(of, 5), N: len(of)})
 	}
+	return out
+}
+
+// negativesReturned is how many questions without a gold file got an answer.
+func negativesReturned(qs []Question, arm map[string]Hits) int {
+	var n int
 	for _, q := range qs {
 		if len(q.Gold) == 0 && len(distinct(arm[q.ID].Paths)) > 0 {
-			m.NegativesReturned++
+			n++
 		}
 	}
-	s.Metrics = m
-	return s, nil
+	return n
 }
 
 // distinct keeps each file once, in the order of its first appearance: the

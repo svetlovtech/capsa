@@ -66,8 +66,8 @@ var ErrUserDisabled = errors.New("capsa: the user is disabled")
 
 // userProps and sessionProps are what a read of the two nodes asks of them.
 var (
-	userProps    = []string{"id", "login", "password_hash", "created_at", "disabled_at"}
-	sessionProps = []string{"id", "user_id", "hash", "created_at", "expires_at", "last_seen_at"}
+	userProps    = []string{"id", "login", "password_hash", propCreatedAt, "disabled_at"}
+	sessionProps = []string{"id", "user_id", "hash", propCreatedAt, "expires_at", "last_seen_at"}
 )
 
 func userOf(row *Row) (*User, error) {
@@ -75,7 +75,7 @@ func userOf(row *Row) (*User, error) {
 		ID:           row.Str("id"),
 		Login:        row.Str("login"),
 		PasswordHash: row.Str("password_hash"),
-		CreatedAt:    row.Time("created_at"),
+		CreatedAt:    row.Time(propCreatedAt),
 		DisabledAt:   row.TimePtr("disabled_at"),
 	}
 	return u, row.Err()
@@ -86,7 +86,7 @@ func sessionOf(row *Row) (*Session, error) {
 		ID:         row.Str("id"),
 		UserID:     row.Str("user_id"),
 		Hash:       row.Str("hash"),
-		CreatedAt:  row.Time("created_at"),
+		CreatedAt:  row.Time(propCreatedAt),
 		ExpiresAt:  row.Time("expires_at"),
 		LastSeenAt: row.TimePtr("last_seen_at"),
 	}
@@ -142,10 +142,10 @@ func (r *Repo) CreateUser(ctx context.Context, login, passwordHash string, audit
 		helix.Prop("id", w.Str("_id", u.ID)),
 		helix.Prop("login", name),
 		helix.Prop("password_hash", w.Str("_hash", passwordHash)),
-		helix.Prop("created_at", now()),
+		helix.Prop(propCreatedAt, now()),
 	})
 	// The server's clock set created_at: read it in the same request.
-	w.Project("made", "u", "created_at")
+	w.Project("made", "u", propCreatedAt)
 	if audit != nil {
 		w.CounterIf("u", helixdb.AuditCounter)
 		w.AuditIf("u", *audit, nil, u.ID, audit.Extra)
@@ -166,7 +166,7 @@ func (r *Repo) CreateUser(ctx context.Context, login, passwordHash string, audit
 	if err := made.Err(); err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
-	u.CreatedAt = made.Time("created_at")
+	u.CreatedAt = made.Time(propCreatedAt)
 	return u, nil
 }
 
@@ -276,12 +276,12 @@ func (r *Repo) CreateSession(ctx context.Context, userID, hash string, ttl time.
 		helix.Prop("id", w.Str("_id", s.ID)),
 		helix.Prop("user_id", owner),
 		helix.Prop("hash", w.Str("_hash", hash)),
-		helix.Prop("created_at", now()),
+		helix.Prop(propCreatedAt, now()),
 		helix.Prop("expires_at", now().Add(ms.Expr())),
 	}))
 	w.Edge("e", "s", "_u", helixdb.EdgeHasSession, "s", nil)
 	// The server's clock set the two times: read them in the same request.
-	w.Project("made", "s", "created_at", "expires_at")
+	w.Project("made", "s", propCreatedAt, "expires_at")
 	if audit != nil {
 		w.CounterIf("s", helixdb.AuditCounter)
 		w.AuditIf("s", *audit, nil, userID, audit.Extra)
@@ -300,7 +300,7 @@ func (r *Repo) CreateSession(ctx context.Context, userID, hash string, ttl time.
 	if err := made.Err(); err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
-	s.CreatedAt, s.ExpiresAt = made.Time("created_at"), made.Time("expires_at")
+	s.CreatedAt, s.ExpiresAt = made.Time(propCreatedAt), made.Time("expires_at")
 	return s, nil
 }
 
@@ -366,7 +366,7 @@ func (r *Repo) TouchSession(ctx context.Context, hash string) error {
 // DeleteSession removes a session by the hash of what its holder sent —
 // the logout — with its edge, and when audit is given records its row in
 // the same request, before the drop: a lane is empty once its nodes are
-// dropped (concepts.go). An unknown hash is ErrNotFound. Nothing is
+// dropped (concepts_delete.go). An unknown hash is ErrNotFound. Nothing is
 // judged: a session that ran out is deleted like a live one.
 func (r *Repo) DeleteSession(ctx context.Context, hash string, audit *AuditRow) error {
 	const op = "delete session"
@@ -432,7 +432,7 @@ func (r *Repo) ExpireSessions(ctx context.Context, limit int) (int, error) {
 		helix.SourceLt("expires_at", w.I64("_bound", math.MaxInt64))).
 		OrderBy("expires_at", helix.OrderAsc).Limit(w.I64("_limit", int64(limit))))
 	w.When("stale", "old", Of("old", helix.PredLte("expires_at", now())))
-	w.Project("was", "stale", "$id")
+	w.Project("was", "stale", propID)
 	w.DropNodes("gone", "stale", "stale")
 	ans, err := r.Send(ctx, w)
 	if err != nil {
