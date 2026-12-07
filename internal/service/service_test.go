@@ -185,7 +185,7 @@ func TestImportExportRoundTrip(t *testing.T) {
 }
 
 // `capsa import` is a write path, and the lease invariant holds on it
-// (docs/tasks-skills.md §3). The import writes with no token, so it holds no
+// (docs/tasks.md §3). The import writes with no token, so it holds no
 // lease, and a task a live lease sits on is left alone: a file that differs
 // from it is not written — no version, no row — the bundle's graph takes
 // the stored file for it and not the directory's, and prune does not delete
