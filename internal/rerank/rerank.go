@@ -209,6 +209,8 @@ func (h *httpProvider) Rerank(ctx context.Context, query string, texts []string)
 func (h *httpProvider) request(query string, texts []string) (io.Reader, error) {
 	payload := map[string]any{"model": h.model, "query": query, "documents": texts, "top_n": len(texts)}
 	switch h.api {
+	case APIGeneric:
+		// The payload as built: the generic shape is what the map already holds.
 	case APIVoyage:
 		delete(payload, "top_n")
 		payload["top_k"] = len(texts)
