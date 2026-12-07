@@ -11,11 +11,15 @@ import (
 // Fake is a deterministic Provider for tests and CI: a hashed bag of words,
 // so texts that share words land close together. It imitates a lexical
 // embedder, not a semantic one — a quality claim needs a real model. Err,
-// when set, makes Embed fail with it (the provider-down path).
+// when set, makes Embed fail with it (the provider-down path); Class, when
+// set, makes Embed fail with an error of that class — why a provider fails,
+// as the client's own errors name it — and no message.
 type Fake struct {
 	dim int
 	// Err is returned by Embed when it is not nil.
 	Err error
+	// Class is the class Embed fails with when it is not "" and Err is nil.
+	Class FailureClass
 }
 
 // NewFake returns a Fake with the given dimension (<= 0 = 64).
@@ -38,6 +42,9 @@ func (f *Fake) Dim() int { return f.dim }
 func (f *Fake) Embed(_ context.Context, texts []string, _ Kind) ([][]float32, error) {
 	if f.Err != nil {
 		return nil, f.Err
+	}
+	if f.Class != "" {
+		return nil, &failure{f.Class}
 	}
 	out := make([][]float32, len(texts))
 	for i, t := range texts {
