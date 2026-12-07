@@ -81,24 +81,24 @@ func TestALateEmbeddingDoesNotLandOnANewerText(t *testing.T) {
 	svc = New(f.repo, late2, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	done = make(chan error, 1)
 	go func() {
-		_, _, err := svc.PutConcept(ctx, writer, f.slug, "notes/b", "---\ntype: Note\n---\ngamma words here\n")
+		_, _, err := svc.PutConcept(ctx, writer, f.slug, notePathB, "---\ntype: Note\n---\ngamma words here\n")
 		done <- err
 	}()
 	<-late2.entered
-	_, _, err = svc.PutConcept(ctx, writer, f.slug, "notes/b", "---\ntype: Note\n---\ndelta words here\n")
+	_, _, err = svc.PutConcept(ctx, writer, f.slug, notePathB, "---\ntype: Note\n---\ndelta words here\n")
 	require.NoError(t, err)
-	pending, err := f.repo.ListPendingChunksOf(ctx, f.id(t, "notes/b"), "fake")
+	pending, err := f.repo.ListPendingChunksOf(ctx, f.id(t, notePathB), "fake")
 	require.NoError(t, err)
 	require.Len(t, pending, 1, "B's chunk waits: the provider failed for it")
 	freeB()
 	require.NoError(t, <-done)
-	pending, err = f.repo.ListPendingChunksOf(ctx, f.id(t, "notes/b"), "fake")
+	pending, err = f.repo.ListPendingChunksOf(ctx, f.id(t, notePathB), "fake")
 	require.NoError(t, err)
 	assert.Len(t, pending, 1, "A's answer did not land on it: still pending, for the worker")
 	res, err = svc.Search(ctx, writer, &Query{Text: "gamma words here", Bundle: f.slug})
 	require.NoError(t, err)
 	for _, h := range res.Hits {
-		assert.NotEqual(t, "notes/b", h.Path, "the previous text's meaning is not what the concept is found by")
+		assert.NotEqual(t, notePathB, h.Path, "the previous text's meaning is not what the concept is found by")
 	}
 }
 

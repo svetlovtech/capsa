@@ -17,7 +17,7 @@ import (
 func TestListBundlesSendsOneRequest(t *testing.T) {
 	svc, tr := newNameService(t)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
-	for _, slug := range []string{"kb", "ops", "team"} {
+	for _, slug := range []string{"kb", fixtureOps, "team"} {
 		_, _, err := svc.PutConcept(t.Context(), writer, slug, "notes/one", "---\ntype: Service\ntitle: one\n---\n# one\n\nThe body.\n")
 		require.NoError(t, err)
 	}

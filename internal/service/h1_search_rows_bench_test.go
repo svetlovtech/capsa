@@ -30,7 +30,7 @@ func BenchmarkH1SearchRows(b *testing.B) {
 	for _, m := range []struct {
 		name string
 		fake bool
-	}{{"vector", true}, {"fts", false}} {
+	}{{"vector", true}, {ftsMode, false}} {
 		b.Run(m.name, func(b *testing.B) {
 			ctx := b.Context()
 			repo := store.New(testdb.New(b))

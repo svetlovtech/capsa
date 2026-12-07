@@ -21,7 +21,7 @@ import (
 // width it is another identity, and a vector of another width is never ranked
 // with the configured one.
 func TestVectorIdentityCarriesTheWidth(t *testing.T) {
-	assert.Equal(t, "", VectorIdentity("", false, 768), "no model: no identity")
+	assert.Empty(t, VectorIdentity("", false, 768), "no model: no identity")
 	assert.Equal(t, "m", VectorIdentity("m", false, store.VectorDim), "the shipped width keeps the bare name")
 	assert.Equal(t, "m@v2", VectorIdentity("m", true, store.VectorDim), "and the recipe's form")
 	assert.Equal(t, "m", VectorIdentity("m", false, store.FirstVectorDim), "the first width keeps the bare name too: a graph stored at it stays valid")
@@ -41,24 +41,24 @@ func TestACorpusIsSearchedAtTheConfiguredWidth(t *testing.T) {
 	svc := New(store.NewDim(client, 768), embed.NewFake(768), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()
-	for _, p := range []string{"deploy", "restore"} {
+	for _, p := range []string{fixtureDeploy, "restore"} {
 		_, _, err := svc.PutConcept(ctx, writer, "kb", p, "---\ntype: Playbook\n---\n# "+p+"\n\n"+p+" the "+p+" thing\n")
 		require.NoError(t, err)
 	}
 	assert.Equal(t, "fake@768", svc.chunkIdentity())
 	assert.Equal(t, "fake@768", svc.episodeIdentity())
-	res, err := svc.Search(ctx, writer, &Query{Text: "deploy the deploy thing", Bundle: "kb"})
+	res, err := svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb"})
 	require.NoError(t, err)
 	require.Equal(t, "vector", res.Mode)
 	require.NotEmpty(t, res.Hits)
-	assert.Equal(t, "deploy", res.Hits[0].Path)
+	assert.Equal(t, fixtureDeploy, res.Hits[0].Path)
 	stale, err := svc.StaleEmbeddings(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, stale)
 
-	svc.embed = &renamedProvider{Provider: embed.NewFake(768), name: "other-model"}
+	svc.embed = &renamedProvider{Provider: embed.NewFake(768), name: fixtureOtherModel}
 	assert.Equal(t, "other-model@768", svc.chunkIdentity())
-	res, err = svc.Search(ctx, writer, &Query{Text: "deploy the deploy thing", Bundle: "kb"})
+	res, err = svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb"})
 	require.NoError(t, err)
 	assert.Equal(t, "vector", res.Mode)
 	assert.Empty(t, res.Hits, "refused rather than mixed: no vector of another model is ranked")
