@@ -78,7 +78,7 @@ func BenchmarkH1QueryLog(b *testing.B) {
 		b.Fatal(err)
 	}
 	for _, ch := range checks {
-		if ch.ID != "queries.unbounded_scans" {
+		if ch.ID != diagUnboundedScans {
 			continue
 		}
 		for line := range strings.Lines(ch.Summary + "\n" + ch.Detail) {
@@ -94,7 +94,7 @@ func BenchmarkH1QueryLog(b *testing.B) {
 var h1LogTools = []struct {
 	tool  string
 	share int
-}{{"memory_search", 9}, {"admin_search", 1}}
+}{{toolMemorySearch, 9}, {toolAdminSearch, 1}}
 
 // h1LogRow writes row i as the store writes a logged search.
 func h1LogRow(ctx context.Context, r *Repo, i int) error {
@@ -126,11 +126,11 @@ func h1LogTool(i int) string {
 func h1LogMode(i int) string {
 	switch (i / 7) % 10 {
 	case 0, 1, 2, 3, 4:
-		return "vector"
+		return modeVector
 	case 9:
-		return "vector+rerank"
+		return modeVectorRerank
 	default:
-		return "fts"
+		return modeFTS
 	}
 }
 
@@ -162,9 +162,9 @@ func h1LogLanded(ctx context.Context, r *Repo, n int) error {
 func h1LogCounts(ctx context.Context, r *Repo) error {
 	q := helix.ReadQuery("h1_query_log_counts")
 	q.VarAs("calls", helix.G().NWithLabel(helixdb.LabelQueryLog).GroupCount("tool"))
-	q.VarAs("vector", helix.G().NWithLabel(helixdb.LabelQueryLog).Where(helix.PredEq("mode", "vector")).GroupCount("tool"))
+	q.VarAs(modeVector, helix.G().NWithLabel(helixdb.LabelQueryLog).Where(helix.PredEq("mode", modeVector)).GroupCount("tool"))
 	var out map[string]json.RawMessage
-	return r.read(ctx, q.Returning("calls", "vector"), &out)
+	return r.read(ctx, q.Returning("calls", modeVector), &out)
 }
 
 // h1LogByTool is QueryStats's second request alone, over the benchmark's
@@ -198,13 +198,13 @@ func h1LogTime(b *testing.B, n int, name string, call func() error) {
 // counter also grows one counter of the tool in the same request.
 func h1LogWrite(ctx context.Context, r *Repo, counter bool) error {
 	if !counter {
-		return r.QueryLog(ctx, "", h1LogTools[0].tool, "probe", "", "vector", time.Millisecond, 0, nil, Unawaited())
+		return r.QueryLog(ctx, "", h1LogTools[0].tool, "probe", "", modeVector, time.Millisecond, 0, nil, Unawaited())
 	}
 	w := newWrite("h1_log_counter")
 	w.Bind("q", helix.G().AddN(helixdb.LabelQueryLog, helix.Props{
 		helix.Prop("tool", w.Str("tool", h1LogTools[0].tool)),
 		helix.Prop("query", w.Str("query", "probe")),
-		helix.Prop("mode", w.Str("mode", "vector")),
+		helix.Prop("mode", w.Str("mode", modeVector)),
 		helix.Prop("latency_ms", w.I64("latency_ms", 1)),
 		helix.Prop("results", w.I64("results", 0)),
 		helix.Prop("at", helix.ExprTimestamp()),
@@ -386,7 +386,7 @@ func BenchmarkH1Fold(b *testing.B) {
 		for i := range page {
 			s := sums[page[i].Str("tool")]
 			s.n++
-			if page[i].Str("mode") == "vector" {
+			if page[i].Str("mode") == modeVector {
 				s.vector++
 			}
 			s.latency += page[i].Int64("latency_ms")
@@ -786,7 +786,7 @@ func BenchmarkH1Prune(b *testing.B) {
 		b.Fatal(err)
 	}
 	for _, ch := range checks {
-		if ch.ID != "queries.unbounded_scans" {
+		if ch.ID != diagUnboundedScans {
 			continue
 		}
 		for line := range strings.Lines(ch.Summary + "\n" + ch.Detail) {

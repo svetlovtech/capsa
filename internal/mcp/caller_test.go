@@ -20,9 +20,9 @@ func callWith(t *testing.T, e *endpoint, args string, extra map[string]string) (
 	t.Helper()
 	body, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": map[string]any{"name": "task_claim", "arguments": json.RawMessage(args), "_meta": map[string]any{
+		"params": map[string]any{keyName: toolTaskClaim, "arguments": json.RawMessage(args), "_meta": map[string]any{
 			"io.modelcontextprotocol/protocolVersion":    revision,
-			"io.modelcontextprotocol/clientInfo":         map[string]string{"name": "harness-x", "version": "9.1"},
+			"io.modelcontextprotocol/clientInfo":         map[string]string{keyName: "harness-x", keyVersion: "9.1"},
 			"io.modelcontextprotocol/clientCapabilities": map[string]any{},
 		}},
 	})
@@ -56,9 +56,9 @@ func claimWith(t *testing.T, e *endpoint, path string, extra map[string]string) 
 // task_list; an identifier no source named reads unknown.
 func TestTaskClaimNamesWhoHolds(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["writer"])
+	e := f.endpoint(t, f.plain[tokenWriter])
 	for _, name := range []string{"one", "two", "three", "four"} {
-		e.must("task_create", `{"bundle":"ops","title":"`+name+`","path":"tasks/`+name+`"}`)
+		e.must(toolTaskCreate, `{"bundle":"ops","title":"`+name+`","path":"tasks/`+name+`"}`)
 	}
 
 	// The headers name all three; the client's own name does not override.
@@ -68,7 +68,7 @@ func TestTaskClaimNamesWhoHolds(t *testing.T) {
 	assert.Equal(t, "opencode@2.4.1", task.Harness)
 	assert.Equal(t, "host-a", task.Machine)
 	assert.False(t, task.ClaimedAt.IsZero())
-	assert.Equal(t, "writer", task.Holder)
+	assert.Equal(t, tokenWriter, task.Holder)
 
 	// No header of the harness and none of a session: the client's own name
 	// as name@version; a session no source named reads unknown.
@@ -98,12 +98,12 @@ func TestTaskClaimNamesWhoHolds(t *testing.T) {
 	assert.Contains(t, text, "machine")
 
 	// task_list shows each lease as its claim answered it.
-	list := e.must("task_list", `{"bundle":"ops","status":"in_progress"}`)
+	list := e.must(toolTaskList, `{"bundle":"ops","status":"in_progress"}`)
 	leases := map[string]map[string]any{}
-	for _, row := range list["tasks"].([]any) {
+	for _, row := range list[keyTasks].([]any) {
 		row := row.(map[string]any)
 		if lease, ok := row["lease"].(map[string]any); ok {
-			leases[row["path"].(string)] = lease
+			leases[row[keyPath].(string)] = lease
 		}
 	}
 	assert.Len(t, leases, 3, "the refused claims wrote nothing: %v", leases)
@@ -111,7 +111,7 @@ func TestTaskClaimNamesWhoHolds(t *testing.T) {
 	assert.Equal(t, "ses_abc", one["session"])
 	assert.Equal(t, "opencode@2.4.1", one["harness"])
 	assert.Equal(t, "host-a", one["machine"])
-	assert.Equal(t, "writer", one["holder"])
+	assert.Equal(t, tokenWriter, one["holder"])
 	assert.Contains(t, one, "claimed_at")
 	assert.Equal(t, service.Unknown, leases["tasks/two"]["session"])
 }
@@ -120,8 +120,8 @@ func TestTaskClaimNamesWhoHolds(t *testing.T) {
 // and the handshake's clientInfo the harness.
 func TestTaskClaimStdioNamesWhoHolds(t *testing.T) {
 	f := newFixture(t)
-	tok := f.token(t, "writer")
-	_, err := f.svc.TaskCreate(t.Context(), tok, "ops", service.TaskInput{Path: "tasks/stdio", Title: "stdio"})
+	tok := f.token(t, tokenWriter)
+	_, err := f.svc.TaskCreate(t.Context(), tok, opsBundle, service.TaskInput{Path: "tasks/stdio", Title: "stdio"})
 	require.NoError(t, err)
 	t.Setenv("CAPSA_SESSION", "ses_stdio")
 	t.Setenv("CAPSA_MACHINE", "box-1")
@@ -134,7 +134,7 @@ func TestTaskClaimStdioNamesWhoHolds(t *testing.T) {
 	client := gomcp.NewClient(&gomcp.Implementation{Name: "opencode", Version: "2.4.1"}, nil)
 	cs, err := client.Connect(ctx, ct, &gomcp.ClientSessionOptions{ProtocolVersion: revision})
 	require.NoError(t, err)
-	res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: "task_claim", Arguments: json.RawMessage(`{"bundle":"ops","path":"tasks/stdio"}`)})
+	res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: toolTaskClaim, Arguments: json.RawMessage(`{"bundle":"ops","path":"tasks/stdio"}`)})
 	require.NoError(t, err)
 	require.False(t, res.IsError, "%v", res.Content)
 	raw, err := json.Marshal(res.StructuredContent)
@@ -144,7 +144,7 @@ func TestTaskClaimStdioNamesWhoHolds(t *testing.T) {
 	assert.Equal(t, "ses_stdio", out.Task.Session)
 	assert.Equal(t, "opencode@2.4.1", out.Task.Harness, "the handshake's clientInfo, as name@version")
 	assert.Equal(t, "box-1", out.Task.Machine)
-	assert.Equal(t, "writer", out.Task.Holder)
+	assert.Equal(t, tokenWriter, out.Task.Holder)
 	cancel()
 	<-done
 }

@@ -69,38 +69,46 @@ func readAsset(t *testing.T, name string) string {
 func TestHandlerServesConsole(t *testing.T) {
 	script, style := assetName(t, ".js"), assetName(t, ".css")
 	immutable := "public, max-age=31536000, immutable"
+	// mediaPlain is the media type of every error body the handler writes,
+	// mediaHTML the page's; cacheNoCache is the Cache-Control of every
+	// answer that is not an asset.
+	const (
+		mediaPlain   = "text/plain"
+		mediaHTML    = "text/html"
+		cacheNoCache = "no-cache"
+	)
 	cases := []struct {
 		method, path string
 		status       int
 		media        string
 		cache        string
 	}{
-		{"GET", "/", http.StatusOK, "text/html", "no-cache"},
-		{"GET", "/index.html", http.StatusOK, "text/html", "no-cache"},
-		{"HEAD", "/", http.StatusOK, "text/html", "no-cache"},
+		{http.MethodGet, "/", http.StatusOK, mediaHTML, cacheNoCache},
+		{http.MethodGet, "/index.html", http.StatusOK, mediaHTML, cacheNoCache},
+		{"HEAD", "/", http.StatusOK, mediaHTML, cacheNoCache},
 		// The application's routes: a path without a dot answers the page.
-		{"GET", "/search", http.StatusOK, "text/html", "no-cache"},
-		{"GET", "/board", http.StatusOK, "text/html", "no-cache"},
-		{"GET", "/map", http.StatusOK, "text/html", "no-cache"},
-		{"GET", "/map/ops", http.StatusOK, "text/html", "no-cache"},
-		{"GET", "/bundles/", http.StatusOK, "text/html", "no-cache"},
-		{"GET", "/" + script, http.StatusOK, "application/javascript", immutable},
-		{"GET", "/" + style, http.StatusOK, "text/css", immutable},
-		{"GET", "/favicon.svg", http.StatusOK, "image/svg+xml", "max-age=3600"},
-		{"GET", "/nope.txt", http.StatusNotFound, "text/plain", ""},
-		{"GET", "/assets", http.StatusNotFound, "text/plain", ""},
-		{"GET", "/assets/", http.StatusNotFound, "text/plain", ""},
-		{"GET", "/assets/missing.js", http.StatusNotFound, "text/plain", ""},
-		{"GET", "/assets/../ui.go", http.StatusNotFound, "text/plain", ""},
-		{"GET", "/assets/%2e%2e/ui.go", http.StatusNotFound, "text/plain", ""},
+		{http.MethodGet, "/search", http.StatusOK, mediaHTML, cacheNoCache},
+		{http.MethodGet, "/board", http.StatusOK, mediaHTML, cacheNoCache},
+		{http.MethodGet, "/map", http.StatusOK, mediaHTML, cacheNoCache},
+		{http.MethodGet, "/map/ops", http.StatusOK, mediaHTML, cacheNoCache},
+		{http.MethodGet, "/bundles/", http.StatusOK, mediaHTML, cacheNoCache},
+		{http.MethodGet, "/" + script, http.StatusOK, "application/javascript", immutable},
+		{http.MethodGet, "/" + style, http.StatusOK, "text/css", immutable},
+		{http.MethodGet, "/favicon.svg", http.StatusOK, "image/svg+xml", "max-age=3600"},
+		{http.MethodGet, "/nope.txt", http.StatusNotFound, mediaPlain, ""},
+		{http.MethodGet, "/assets", http.StatusNotFound, mediaPlain, ""},
+		{http.MethodGet, "/assets/", http.StatusNotFound, mediaPlain, ""},
+		{http.MethodGet, "/assets/missing.js", http.StatusNotFound, mediaPlain, ""},
+		{http.MethodGet, "/assets/../ui.go", http.StatusNotFound, mediaPlain, ""},
+		{http.MethodGet, "/assets/%2e%2e/ui.go", http.StatusNotFound, mediaPlain, ""},
 		// The sources' hash stays out of the binary, and the old page's files
 		// went with it: a bookmark of its script is a file that is not there.
-		{"GET", "/.build-hash", http.StatusNotFound, "text/plain", ""},
-		{"GET", "/static/app.js", http.StatusNotFound, "text/plain", ""},
-		{"GET", "/ui.go", http.StatusNotFound, "text/plain", ""},
-		{"POST", "/", http.StatusMethodNotAllowed, "text/plain", ""},
-		{"POST", "/search", http.StatusMethodNotAllowed, "text/plain", ""},
-		{"POST", "/" + script, http.StatusMethodNotAllowed, "text/plain", ""},
+		{http.MethodGet, "/.build-hash", http.StatusNotFound, mediaPlain, ""},
+		{http.MethodGet, "/static/app.js", http.StatusNotFound, mediaPlain, ""},
+		{http.MethodGet, "/ui.go", http.StatusNotFound, mediaPlain, ""},
+		{http.MethodPost, "/", http.StatusMethodNotAllowed, mediaPlain, ""},
+		{http.MethodPost, "/search", http.StatusMethodNotAllowed, mediaPlain, ""},
+		{http.MethodPost, "/" + script, http.StatusMethodNotAllowed, mediaPlain, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.method+" "+c.path, func(t *testing.T) {

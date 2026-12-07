@@ -73,7 +73,7 @@ func leaseRequests() []leaseRequest {
 	}
 	return []leaseRequest{
 		{"claim", func(ctx context.Context, r *Repo, board *leaseBoard) error {
-			_, _, err := r.ClaimTask(ctx, board.free, tokenID(1), "holder", time.Minute)
+			_, _, err := r.ClaimTask(ctx, board.free, tokenID(1), claimantHolder, time.Minute)
 			return err
 		}},
 		{"renew", func(ctx context.Context, r *Repo, board *leaseBoard) error {
@@ -97,20 +97,20 @@ func leaseRequests() []leaseRequest {
 			return err
 		}},
 		{"the queue", func(ctx context.Context, r *Repo, board *leaseBoard) error {
-			_, _, err := r.ClaimNextReadyTask(ctx, board.b.ID, "", tokenID(1), "holder", time.Minute)
+			_, _, err := r.ClaimNextReadyTask(ctx, board.b.ID, "", tokenID(1), claimantHolder, time.Minute)
 			return err
 		}},
-		{"the janitor", func(ctx context.Context, r *Repo, _ *leaseBoard) error {
+		{actorJanitor, func(ctx context.Context, r *Repo, _ *leaseBoard) error {
 			_, err := r.ExpireTaskLeases(ctx, 1000)
 			return err
 		}},
 		{"a write under a token's rule", func(ctx context.Context, r *Repo, board *leaseBoard) error {
-			_, err := r.UpsertConceptIf(ctx, taskFile(board, "tasks/free", "the work"), "agent",
+			_, err := r.UpsertConceptIf(ctx, taskFile(board, "tasks/free", "the work"), actorAgent,
 				WriteOptions{ExceptLeaseOf: tokenID(1)})
 			return err
 		}},
 		{"a write under no token's rule", func(ctx context.Context, r *Repo, board *leaseBoard) error {
-			_, err := r.UpsertConceptIf(ctx, taskFile(board, "tasks/free", "the work"), "agent",
+			_, err := r.UpsertConceptIf(ctx, taskFile(board, "tasks/free", "the work"), actorAgent,
 				WriteOptions{AnyLeaseRefuses: true})
 			return err
 		}},
@@ -118,8 +118,8 @@ func leaseRequests() []leaseRequest {
 			// The write of TestALaneCarriesTheLeaseRule: the rule filters
 			// the tasks the `type` index listed.
 			w := newWrite("touch")
-			w.Bind("tasks", All(helixdb.LabelConcept, helix.SourceEq("type", okf.TaskType)))
-			w.When("u", "tasks", Of("tasks", exceptLeaseOf(board.tokenOther)))
+			w.Bind(aliasTasks, All(helixdb.LabelConcept, helix.SourceEq("type", okf.TaskType)))
+			w.When("u", aliasTasks, Of(aliasTasks, exceptLeaseOf(board.tokenOther)))
 			w.Set("s", "u", "u", helix.Props{helix.Prop("touched", helix.ExprVal(true))})
 			_, err := r.Send(ctx, w)
 			return err
@@ -136,7 +136,7 @@ func leaseIndexesNamed(ctx context.Context, t *testing.T, c *helixdb.Client) []s
 	require.NoError(t, err)
 	var named []string
 	for _, ch := range checks {
-		if ch.ID != "queries.missing_indexes" {
+		if ch.ID != diagMissingIndexes {
 			continue
 		}
 		for line := range strings.Lines(ch.Summary + "\n" + ch.Detail) {
@@ -175,13 +175,13 @@ func leaseControlOverTheLabel(t *testing.T, r *Repo, c *helixdb.Client) {
 	ctx := t.Context()
 	seededTasks(t, r)
 	overTheLabel := func() {
-		rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("type", "Task").Where(leaseHeldBy("me")).Asc("key").Limit(0).Props("path"))
+		rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("type", okf.TaskType).Where(leaseHeldBy("me")).Asc(conceptKeyProp).Limit(0).Props("path"))
 		require.NoError(t, err)
 		paths := make([]string, len(rows))
 		for i := range rows {
 			paths[i] = rows[i].Str("path")
 		}
-		assert.Equal(t, []string{"mine"}, paths)
+		assert.Equal(t, []string{pathMine}, paths)
 	}
 	overTheLabel()
 	named := leaseIndexesNamed(ctx, t, c)

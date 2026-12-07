@@ -11,6 +11,7 @@ import (
 	helix "github.com/helixdb/helix-db/sdks/go"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // seedConcept stores a Concept node with the properties the listings and
@@ -19,10 +20,10 @@ func seedConcept(t *testing.T, r *Repo, b *Bundle, path, typ, status string, ver
 	t.Helper()
 	w := newWrite("seed_concept")
 	w.Bind("c", helix.G().AddN(helixdb.LabelConcept, helix.Props{
-		helix.Prop("key", w.Str("_key", b.Slug+"/"+path)), helix.Prop("bundle", w.Str("_bundle", b.Slug)),
+		helix.Prop(conceptKeyProp, w.Str("_key", b.Slug+"/"+path)), helix.Prop("bundle", w.Str("_bundle", b.Slug)),
 		helix.Prop("bundle_id", w.Str("_bundle_id", b.ID)), helix.Prop("path", w.Str("_path", path)),
 		helix.Prop("type", w.Str("_type", typ)), helix.Prop("status", w.Str("_status", status)),
-		helix.Prop("title", w.Str("_title", path)), helix.Prop("version", helix.ExprVal(version)),
+		helix.Prop("title", w.Str("_title", path)), helix.Prop(extraVersion, helix.ExprVal(version)),
 		helix.Prop("created_at", helix.ExprTimestamp()),
 	}))
 	ans := mustSend(t, r, w)
@@ -37,7 +38,7 @@ func keys(t *testing.T, r *Repo, p *Page) []string {
 	require.NoError(t, err)
 	out := make([]string, len(rows))
 	for i := range rows {
-		out[i] = rows[i].Str("key")
+		out[i] = rows[i].Str(conceptKeyProp)
 		require.NoError(t, rows[i].Err())
 	}
 	return out
@@ -54,21 +55,21 @@ func TestPageByKeyInByteOrder(t *testing.T) {
 	alpha := seedBundle(t, r, "alpha")
 	beta := seedBundle(t, r, "beta")
 	for _, c := range []struct{ path, typ, status string }{
-		{"notes/b", "Note", "draft"}, {"notes/a", "Note", "draft"}, {"tasks/t", "Task", "open"}, {"skills/s", "Skill", "stable"},
-		{"Notes/upper", "Note", "draft"}, {"нот", "Note", "draft"}, {"x_y", "Note", "deprecated"}, {"x-y", "Note", "draft"},
+		{"notes/b", typeNote, okf.StatusDraft}, {pathNotesA, typeNote, okf.StatusDraft}, {pathTasksT, okf.TaskType, okf.TaskOpen}, {"skills/s", "Skill", okf.StatusStable},
+		{"Notes/upper", typeNote, okf.StatusDraft}, {"нот", typeNote, okf.StatusDraft}, {"x_y", typeNote, okf.StatusDeprecated}, {"x-y", typeNote, okf.StatusDraft},
 	} {
 		seedConcept(t, r, alpha, c.path, c.typ, c.status, 1)
 	}
-	seedConcept(t, r, beta, "zz", "Note", "draft", 1)
+	seedConcept(t, r, beta, "zz", typeNote, okf.StatusDraft, 1)
 
-	all := keys(t, r, NewPage(helixdb.LabelConcept).After("key", "").Asc("key").Limit(0).Props("key"))
-	require.Equal(t, []string{"alpha/Notes/upper", "alpha/notes/a", "alpha/notes/b", "alpha/skills/s", "alpha/tasks/t", "alpha/x-y", "alpha/x_y", "alpha/нот", "beta/zz"}, all)
+	all := keys(t, r, NewPage(helixdb.LabelConcept).After(conceptKeyProp, "").Asc(conceptKeyProp).Limit(0).Props(conceptKeyProp))
+	require.Equal(t, []string{"alpha/Notes/upper", pathAlphaNotesA, pathAlphaNotesB, "alpha/skills/s", pathAlphaTasksT, "alpha/x-y", "alpha/x_y", "alpha/нот", pathBetaZZ}, all)
 
 	// The listing of one bundle: pages to the limit, cut in Go at the first key outside the prefix.
 	var listed []string
 	after := ""
 	for {
-		page := keys(t, r, NewPage(helixdb.LabelConcept).After("key", alpha.Slug+"/"+after).Asc("key").Limit(3).Props("key"))
+		page := keys(t, r, NewPage(helixdb.LabelConcept).After(conceptKeyProp, alpha.Slug+"/"+after).Asc(conceptKeyProp).Limit(3).Props(conceptKeyProp))
 		require.NotEmpty(t, page, "the walk went past the bundle's end")
 		for _, key := range page {
 			if key[:len(alpha.Slug)+1] != alpha.Slug+"/" {
@@ -86,17 +87,17 @@ func TestPageByKeyInByteOrder(t *testing.T) {
 
 	// Filters beside the range — and the lower bound of a bundle's page is
 	// no upper bound: the next bundle's rows come until the caller cuts.
-	assert.Equal(t, []string{"alpha/Notes/upper", "alpha/notes/a", "alpha/notes/b", "alpha/x-y", "alpha/нот", "beta/zz"},
-		keys(t, r, NewPage(helixdb.LabelConcept).After("key", "alpha/").Asc("key").Limit(0).In("status", []string{"draft"}).Props("key")))
-	assert.Equal(t, []string{"alpha/tasks/t"}, keys(t, r, NewPage(helixdb.LabelConcept).After("key", "alpha/").Limit(0).Eq("type", "Task").Props("key")))
-	assert.Empty(t, keys(t, r, NewPage(helixdb.LabelConcept).After("key", "alpha/").Limit(0).In("status", nil).Props("key")), "an empty list is no rows")
-	assert.Empty(t, keys(t, r, NewPage(helixdb.LabelConcept).After("key", "alpha/").Limit(0).In("status", []string{}).Props("key")))
-	assert.Empty(t, keys(t, r, NewPage(helixdb.LabelConcept).After("key", "alpha/").Limit(0).Eq("type", "nope").Props("key")))
-	assert.Equal(t, []string{"beta/zz"}, keys(t, r, NewPage(helixdb.LabelConcept).After("key", "").Limit(0).In("bundle_id", []string{beta.ID}).Props("key")),
+	assert.Equal(t, []string{"alpha/Notes/upper", pathAlphaNotesA, pathAlphaNotesB, "alpha/x-y", "alpha/нот", pathBetaZZ},
+		keys(t, r, NewPage(helixdb.LabelConcept).After(conceptKeyProp, "alpha/").Asc(conceptKeyProp).Limit(0).In("status", []string{okf.StatusDraft}).Props(conceptKeyProp)))
+	assert.Equal(t, []string{pathAlphaTasksT}, keys(t, r, NewPage(helixdb.LabelConcept).After(conceptKeyProp, "alpha/").Limit(0).Eq("type", okf.TaskType).Props(conceptKeyProp)))
+	assert.Empty(t, keys(t, r, NewPage(helixdb.LabelConcept).After(conceptKeyProp, "alpha/").Limit(0).In("status", nil).Props(conceptKeyProp)), "an empty list is no rows")
+	assert.Empty(t, keys(t, r, NewPage(helixdb.LabelConcept).After(conceptKeyProp, "alpha/").Limit(0).In("status", []string{}).Props(conceptKeyProp)))
+	assert.Empty(t, keys(t, r, NewPage(helixdb.LabelConcept).After(conceptKeyProp, "alpha/").Limit(0).Eq("type", "nope").Props(conceptKeyProp)))
+	assert.Equal(t, []string{pathBetaZZ}, keys(t, r, NewPage(helixdb.LabelConcept).After(conceptKeyProp, "").Limit(0).In("bundle_id", []string{beta.ID}).Props(conceptKeyProp)),
 		"a restriction is on the bundle's id")
 
 	// A page takes one bound: a second is refused before anything is sent.
-	two := NewPage(helixdb.LabelConcept).After("key", "a").Before("key", "z")
+	two := NewPage(helixdb.LabelConcept).After(conceptKeyProp, "a").Before(conceptKeyProp, "z")
 	_, err := r.Rows(ctx, two)
 	require.ErrorContains(t, err, "one bound")
 }
@@ -107,24 +108,24 @@ func TestPageByKeyInByteOrder(t *testing.T) {
 func TestPageTwoEqualities(t *testing.T) {
 	r := newRepo(t)
 	alpha := seedBundle(t, r, "alpha")
-	seedConcept(t, r, alpha, "notes/a", "Note", "draft", 1)
-	seedConcept(t, r, alpha, "notes/b", "Note", "stable", 1)
-	seedConcept(t, r, alpha, "tasks/t", "Task", "draft", 1)
-	seedConcept(t, r, alpha, "skills/s", "Skill", "stable", 1)
+	seedConcept(t, r, alpha, pathNotesA, typeNote, okf.StatusDraft, 1)
+	seedConcept(t, r, alpha, "notes/b", typeNote, okf.StatusStable, 1)
+	seedConcept(t, r, alpha, pathTasksT, okf.TaskType, okf.StatusDraft, 1)
+	seedConcept(t, r, alpha, "skills/s", "Skill", okf.StatusStable, 1)
 
-	assert.Equal(t, []string{"alpha/notes/a"},
-		keys(t, r, NewPage(helixdb.LabelConcept).After("key", "alpha/").Eq("type", "Note").Eq("status", "draft").Props("key")))
-	assert.Equal(t, []string{"alpha/notes/b"},
-		keys(t, r, NewPage(helixdb.LabelConcept).After("key", "alpha/").Eq("type", "Note").Eq("status", "stable").Props("key")))
-	assert.Empty(t, keys(t, r, NewPage(helixdb.LabelConcept).After("key", "alpha/").Eq("type", "Note").Eq("status", "open").Props("key")))
+	assert.Equal(t, []string{pathAlphaNotesA},
+		keys(t, r, NewPage(helixdb.LabelConcept).After(conceptKeyProp, "alpha/").Eq("type", typeNote).Eq("status", okf.StatusDraft).Props(conceptKeyProp)))
+	assert.Equal(t, []string{pathAlphaNotesB},
+		keys(t, r, NewPage(helixdb.LabelConcept).After(conceptKeyProp, "alpha/").Eq("type", typeNote).Eq("status", okf.StatusStable).Props(conceptKeyProp)))
+	assert.Empty(t, keys(t, r, NewPage(helixdb.LabelConcept).After(conceptKeyProp, "alpha/").Eq("type", typeNote).Eq("status", okf.TaskOpen).Props(conceptKeyProp)))
 
 	// Two Eqs alone, no bound, and numbered as they come beside a list:
 	// eq1, in2, eq3.
-	assert.Equal(t, []string{"alpha/tasks/t"},
-		keys(t, r, NewPage(helixdb.LabelConcept).Eq("type", "Task").Eq("status", "draft").Props("key")))
-	assert.Equal(t, []string{"alpha/tasks/t"},
-		keys(t, r, NewPage(helixdb.LabelConcept).After("key", "alpha/").Eq("type", "Task").In("status", []string{"draft", "open"}).Eq("bundle_id", alpha.ID).Props("key")))
-	assert.Empty(t, keys(t, r, NewPage(helixdb.LabelConcept).Eq("type", "Task").Eq("bundle_id", alpha.ID).In("status", nil).Props("key")))
+	assert.Equal(t, []string{pathAlphaTasksT},
+		keys(t, r, NewPage(helixdb.LabelConcept).Eq("type", okf.TaskType).Eq("status", okf.StatusDraft).Props(conceptKeyProp)))
+	assert.Equal(t, []string{pathAlphaTasksT},
+		keys(t, r, NewPage(helixdb.LabelConcept).After(conceptKeyProp, "alpha/").Eq("type", okf.TaskType).In("status", []string{okf.StatusDraft, okf.TaskOpen}).Eq("bundle_id", alpha.ID).Props(conceptKeyProp)))
+	assert.Empty(t, keys(t, r, NewPage(helixdb.LabelConcept).Eq("type", okf.TaskType).Eq("bundle_id", alpha.ID).In("status", nil).Props(conceptKeyProp)))
 }
 
 // The ascending index is read backwards natively: one bound from the low end
@@ -136,7 +137,7 @@ func TestPageReadsBackwards(t *testing.T) {
 	// page's rows, seeded without the audit family.
 	w := newWrite("rows")
 	for i := int64(1); i <= 7; i++ {
-		w.Bind(fmt.Sprintf("a%d", i), helix.G().AddN(helixdb.LabelAudit, helix.Props{helix.Prop("seq", helix.ExprVal(i))}))
+		w.Bind(fmt.Sprintf("a%d", i), helix.G().AddN(helixdb.LabelAudit, helix.Props{helix.Prop(auditSeqProp, helix.ExprVal(i))}))
 	}
 	mustSend(t, r, w)
 	seqs := func(p *Page) []int64 {
@@ -144,15 +145,15 @@ func TestPageReadsBackwards(t *testing.T) {
 		require.NoError(t, err)
 		out := make([]int64, len(rows))
 		for i := range rows {
-			out[i] = rows[i].Int64("seq")
+			out[i] = rows[i].Int64(auditSeqProp)
 		}
 		return out
 	}
-	assert.Equal(t, []int64{7, 6, 5}, seqs(NewPage(helixdb.LabelAudit).After("seq", 0).Desc("seq").Limit(3).Props("seq")))
-	assert.Equal(t, []int64{7, 6, 5, 4}, seqs(NewPage(helixdb.LabelAudit).After("seq", 3).Desc("seq").Limit(4).Props("seq")))
-	assert.Equal(t, []int64{3, 2, 1}, seqs(NewPage(helixdb.LabelAudit).Before("seq", int64(4)).Desc("seq").Props("seq")))
-	assert.Equal(t, []int64{1, 2, 3, 4}, seqs(NewPage(helixdb.LabelAudit).Before("seq", int64(5)).Asc("seq").Props("seq")))
-	assert.Equal(t, []int64{7, 6, 5, 4, 3, 2, 1}, seqs(NewPage(helixdb.LabelAudit).After("seq", 0).Desc("seq").Props("seq")), "no limit: to the start")
+	assert.Equal(t, []int64{7, 6, 5}, seqs(NewPage(helixdb.LabelAudit).After(auditSeqProp, 0).Desc(auditSeqProp).Limit(3).Props(auditSeqProp)))
+	assert.Equal(t, []int64{7, 6, 5, 4}, seqs(NewPage(helixdb.LabelAudit).After(auditSeqProp, 3).Desc(auditSeqProp).Limit(4).Props(auditSeqProp)))
+	assert.Equal(t, []int64{3, 2, 1}, seqs(NewPage(helixdb.LabelAudit).Before(auditSeqProp, int64(4)).Desc(auditSeqProp).Props(auditSeqProp)))
+	assert.Equal(t, []int64{1, 2, 3, 4}, seqs(NewPage(helixdb.LabelAudit).Before(auditSeqProp, int64(5)).Asc(auditSeqProp).Props(auditSeqProp)))
+	assert.Equal(t, []int64{7, 6, 5, 4, 3, 2, 1}, seqs(NewPage(helixdb.LabelAudit).After(auditSeqProp, 0).Desc(auditSeqProp).Props(auditSeqProp)), "no limit: to the start")
 }
 
 // The point lookups: by an indexed property, and by the node's own id. The
@@ -161,14 +162,14 @@ func TestLookups(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
-	id := seedConcept(t, r, b, "notes/a", "Note", "draft", 3)
+	id := seedConcept(t, r, b, pathNotesA, typeNote, okf.StatusDraft, 3)
 
-	rows, err := r.Lookup(ctx, helixdb.LabelConcept, "key", "kb/notes/a", "path", "status")
+	rows, err := r.Lookup(ctx, helixdb.LabelConcept, conceptKeyProp, "kb/notes/a", "path", "status")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	assert.Equal(t, "notes/a", rows[0].Str("path"))
-	assert.False(t, rows[0].Has("key"), "only the properties asked")
-	row, found, err := r.One(ctx, helixdb.LabelConcept, "key", "kb/nowhere", "path")
+	assert.Equal(t, pathNotesA, rows[0].Str("path"))
+	assert.False(t, rows[0].Has(conceptKeyProp), "only the properties asked")
+	row, found, err := r.One(ctx, helixdb.LabelConcept, conceptKeyProp, "kb/nowhere", "path")
 	require.NoError(t, err)
 	assert.False(t, found)
 	assert.Nil(t, row)
@@ -176,11 +177,11 @@ func TestLookups(t *testing.T) {
 	// By the node's own id — through the id parameter (OneByID): a lookup
 	// with `$id` is a page on a property no index covers, and the engine's
 	// diagnostics name it.
-	row, found, err = r.OneByID(ctx, id, "key", "version")
+	row, found, err = r.OneByID(ctx, id, conceptKeyProp, extraVersion)
 	require.NoError(t, err)
 	require.True(t, found, "a lookup by the node's own id")
-	assert.Equal(t, "kb/notes/a", row.Str("key"))
-	assert.Equal(t, int64(3), row.Int64("version"))
+	assert.Equal(t, "kb/notes/a", row.Str(conceptKeyProp))
+	assert.Equal(t, int64(3), row.Int64(extraVersion))
 	require.NoError(t, row.Err())
 	assert.Empty(t, engineNames(ctx, t, r.client, "Concept.$id"), "a node is read back through the id parameter, not by a page on $id")
 
@@ -198,8 +199,8 @@ func TestLookups(t *testing.T) {
 func TestPageBoundAsATime(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
-	require.NoError(t, r.QueryLog(ctx, "", "memory_search", "", "", "fts", time.Millisecond, 1, nil))
-	logged, err := r.Rows(ctx, NewPage(helixdb.LabelQueryLog).Eq("mode", "fts").Limit(1).Props("at"))
+	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "", "", modeFTS, time.Millisecond, 1, nil))
+	logged, err := r.Rows(ctx, NewPage(helixdb.LabelQueryLog).Eq("mode", modeFTS).Limit(1).Props("at"))
 	require.NoError(t, err)
 	require.Len(t, logged, 1, "the row the search's log writes")
 	at := logged[0].Time("at")
@@ -212,10 +213,10 @@ func TestPageBoundAsATime(t *testing.T) {
 		}
 		return out
 	}
-	assert.Equal(t, []string{"memory_search"}, names(NewPage(helixdb.LabelQueryLog).After("at", at.Add(-time.Millisecond)).Props("tool")))
+	assert.Equal(t, []string{toolMemorySearch}, names(NewPage(helixdb.LabelQueryLog).After("at", at.Add(-time.Millisecond)).Props("tool")))
 	assert.Empty(t, names(NewPage(helixdb.LabelQueryLog).After("at", at).Props("tool")), "the bound is exclusive, to the millisecond")
-	assert.Equal(t, []string{"memory_search"}, names(NewPage(helixdb.LabelQueryLog).Before("at", at.Add(time.Millisecond)).Props("tool")))
-	assert.Equal(t, []string{"memory_search"}, names(NewPage(helixdb.LabelQueryLog).Eq("at", at).Props("tool")))
+	assert.Equal(t, []string{toolMemorySearch}, names(NewPage(helixdb.LabelQueryLog).Before("at", at.Add(time.Millisecond)).Props("tool")))
+	assert.Equal(t, []string{toolMemorySearch}, names(NewPage(helixdb.LabelQueryLog).Eq("at", at).Props("tool")))
 	assert.Empty(t, engineNames(ctx, t, r.client, "QueryLog.at", "every QueryLog node"),
 		"the page's bounds and its equality are on an indexed property, read through the index on mode")
 }

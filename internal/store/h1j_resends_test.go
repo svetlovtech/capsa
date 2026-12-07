@@ -25,7 +25,7 @@ func quickRetry() helixdb.RetryPolicy {
 // the process, whatever the request (H1j).
 func TestResendsAreCountedOnTheRepository(t *testing.T) {
 	ctx := t.Context()
-	conflict := answer{status: http.StatusConflict, code: "transaction_conflict"}
+	conflict := answer{status: http.StatusConflict, code: codeTransactionConflict}
 
 	t.Run("a write that commits at once: one send, no resend", func(t *testing.T) {
 		c, seen := fakeServer(t)
@@ -52,7 +52,7 @@ func TestResendsAreCountedOnTheRepository(t *testing.T) {
 		_, err := r.Send(ctx, tokenWrite())
 		var ce *ConflictError
 		require.ErrorAs(t, err, &ce)
-		assert.ErrorIs(t, err, ErrConflict)
+		require.ErrorIs(t, err, ErrConflict)
 		assert.Equal(t, 4, ce.Attempts, "the sends the request was given")
 		assert.Len(t, *seen, 4)
 		assert.Equal(t, ResendStats{Writes: 1, Resends: 3, Exhausted: 1}, r.Resends())
@@ -83,7 +83,7 @@ func TestResendsAreCountedOnTheRepository(t *testing.T) {
 // do: nothing committed, and the same request can be sent again — a
 // retryable answer, in the text an agent reads.
 func TestErrConflictIsTypedAndRetryable(t *testing.T) {
-	conflict := answer{status: http.StatusConflict, code: "transaction_conflict"}
+	conflict := answer{status: http.StatusConflict, code: codeTransactionConflict}
 	c, _ := fakeServer(t, conflict, conflict, conflict)
 	r := New(c)
 	r.retry = helixdb.RetryPolicy{Attempts: 3, Base: time.Millisecond, Max: time.Millisecond}
@@ -93,7 +93,7 @@ func TestErrConflictIsTypedAndRetryable(t *testing.T) {
 	require.ErrorAs(t, err, &ce)
 	require.ErrorIs(t, err, ErrConflict)
 	require.True(t, helixdb.IsConflict(ce.Err), "the server's answer is kept")
-	assert.NotErrorIs(t, err, ErrVersionConflict, "not a version: the caller need not read again")
+	require.NotErrorIs(t, err, ErrVersionConflict, "not a version: the caller need not read again")
 	assert.Contains(t, err.Error(), "nothing written — it can be sent again")
 	assert.Contains(t, err.Error(), "3 sends")
 }

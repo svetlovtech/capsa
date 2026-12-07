@@ -63,11 +63,11 @@ func TestPulseQueryWalkIsBoundedByWhatItReads(t *testing.T) {
 	ctx := t.Context()
 	kept, err := r.UpsertBundle(ctx, "kb", "", "", "0.3", nil)
 	require.NoError(t, err)
-	other, err := r.UpsertBundle(ctx, "other", "", "", "0.3", nil)
+	other, err := r.UpsertBundle(ctx, slugOther, "", "", "0.3", nil)
 	require.NoError(t, err)
-	require.NoError(t, r.QueryLog(ctx, "", "memory_search", "kept", kept.ID, "vector", time.Millisecond, 1, nil))
+	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, pathKept, kept.ID, modeVector, time.Millisecond, 1, nil))
 	for i := range 4 { // newer than the kept row, every one
-		require.NoError(t, r.QueryLog(ctx, "", "memory_search", "q"+strconv.Itoa(i), other.ID, "vector", time.Millisecond, 1, nil))
+		require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "q"+strconv.Itoa(i), other.ID, modeVector, time.Millisecond, 1, nil))
 	}
 	since := time.Now().Add(-time.Hour)
 
