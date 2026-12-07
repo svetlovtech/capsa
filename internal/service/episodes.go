@@ -13,15 +13,19 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
+// ErrInvalidEpisode marks an episode Remember cannot store: an empty text,
+// or one over its limit of 64 KiB. The HTTP door answers it 400.
+var ErrInvalidEpisode = errors.New("capsa: invalid episode")
+
 // Remember stores a raw memory of an agent; a later phase consolidates
 // episodes into concepts.
 func (s *Service) Remember(ctx context.Context, tok *store.Token, slug, text string) (int64, error) {
 	text = strings.TrimSpace(text)
 	switch {
 	case text == "":
-		return 0, errors.New("capsa: episode text is empty")
+		return 0, fmt.Errorf("%w: the text is empty", ErrInvalidEpisode)
 	case len(text) > 64<<10:
-		return 0, errors.New("capsa: episode text exceeds 64 KiB")
+		return 0, fmt.Errorf("%w: the text exceeds 64 KiB", ErrInvalidEpisode)
 	}
 	if err := mayWrite(tok); err != nil {
 		return 0, err

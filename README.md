@@ -527,7 +527,7 @@ The first user cannot come from the API either: `capsa user add --login NAME` ma
 
 ## An HTTP API for automations
 
-An automation — a script, a CI job, a cron — has a door of its own beside `/mcp`: **`/api/v1`**. The admin API's handlers are mounted there a second time, each behind **the least scope that fits it**: `read` for a read, `write` for a write. The door takes a bearer token alone — a session cookie is the console's — and the token's bundle restriction holds on every route, as it does on `/mcp`: a bundle outside the token's list answers 404 on a read and 403 on a write. A write is audited as `api:<token name>`. What it has: a search, the bundles and their concepts (listed, read, stored whole), a concept's versions and chunks, the episode queue and its mark, the linter and its fixes, the tasks (created, claimed, completed, failed, released, cancelled, reopened, with their notes) and the change feed. What stays under `/api/admin` behind `admin`: the installation's — tokens, the login, status, stats, the query and audit logs, the pulse, the graph, the task board — and the creating and the deleting of a bundle. The reference is [`docs/api.md`](docs/api.md); the contract is [`docs/api/openapi.yaml`](docs/api/openapi.yaml), generated from the handlers' own types and kept true by a test.
+An automation — a script, a CI job, a cron — has a door of its own beside `/mcp`: **`/api/v1`**. The admin API's handlers are mounted there a second time, each behind **the least scope that fits it**: `read` for a read, `write` for a write — and three writes the door has alone, behind `write`: an episode remembered, a section edited and a concept deprecated, as `memory_remember`, `memory_edit` and `memory_deprecate` make them. The door takes a bearer token alone — a session cookie is the console's — and the token's bundle restriction holds on every route, as it does on `/mcp`: a bundle outside the token's list answers 404 on a read and 403 on a write. A write is audited as `api:<token name>`. What it has: a search, the bundles and their concepts (listed, read, stored whole, edited by a section, deprecated), a concept's versions and chunks, the episode log (a note remembered, listed, marked), the linter and its fixes, the tasks (created, claimed, completed, failed, released, cancelled, reopened, with their notes) and the change feed. What stays under `/api/admin` behind `admin`: the installation's — tokens, the login, status, stats, the query and audit logs, the pulse, the graph, the task board — and the creating and the deleting of a bundle. The reference is [`docs/api.md`](docs/api.md); the contract is [`docs/api/openapi.yaml`](docs/api/openapi.yaml), generated from the handlers' own types and kept true by a test.
 
 `GET /api/v1` answers the index — for the calling token, every route it may call, a method, a path and a scope each — so an automation finds its way without the document. A token of the least scope is made once:
 
@@ -536,7 +536,7 @@ capsa token create --name automation --scopes read,write   # stores a concept an
 export CAPSA_TOKEN=mem_…                                    # shown once, at creation
 ```
 
-A search, a concept stored, the next task claimed — run by hand against a scratch server with `testdata/smoke` imported as the bundle `smoke`, and answered as follows (no embeddings endpoint was configured, so the search ran on words):
+A search, a concept stored, a note remembered, the next task claimed — run by hand against a scratch server with `testdata/smoke` imported as the bundle `smoke`, and answered as follows (no embeddings endpoint was configured, so the search ran on words):
 
 ```bash
 curl -s -H "Authorization: Bearer $CAPSA_TOKEN" \
@@ -574,6 +574,20 @@ curl -s -X PUT -H "Authorization: Bearer $CAPSA_TOKEN" -H 'Content-Type: applica
   "created": true,
   "status": "stable",
   "trust_tier": "unverified"
+}
+```
+
+`PATCH` on the same path edits the concept by a section — `section`, `content`, `append`, `delete`, `rename`, as `memory_edit` names them — and `DELETE` deprecates it, with `superseded_by` and `expected_version` in the query; `expected_version` is the check above, and a deprecated concept stays readable. A note is remembered as `memory_remember` does it: **201** with the episode's id, committed at once — it waits in the queue for an agent, not for a write:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $CAPSA_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"text":"The beacon was relit on the north pier after the storm."}' \
+  'http://127.0.0.1:8116/api/v1/bundles/smoke/episodes' | jq .
+```
+
+```json
+{
+  "episode_id": 1
 }
 ```
 
