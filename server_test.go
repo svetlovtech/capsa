@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/adminui"
+	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -174,6 +175,57 @@ func TestServerWiresEverything(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "768 dimensions")
 	assert.Contains(t, err.Error(), "512")
+}
+
+// The gate before the method match (finding P9): against the server, over
+// the bearer's one list, every method on every loopback-only route from a
+// peer that is not loopback reads as an unknown path — the status, the
+// headers, the body — and from loopback the route's own method reaches its
+// handler while another keeps the mux's 405, the Allow included.
+func TestLoopbackRoutesAnswerAsAnUnknownPathFromOutside(t *testing.T) {
+	client := testdb.New(t)
+	srv := NewServer(&Config{HelixURL: urlLocalHelix, EmbeddingsModel: providerFake}, embed.NewFake(store.VectorDim))
+	require.NoError(t, srv.Start(context.Background(), client, quietLogger()))
+	type answer struct {
+		code   int
+		header http.Header
+		body   string
+	}
+	ask := func(h http.Handler, method, path, peer string) answer {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, http.NoBody)
+		req.RemoteAddr = peer
+		h.ServeHTTP(rec, req)
+		return answer{rec.Code, rec.Header().Clone(), rec.Body.String()}
+	}
+	const outside, inside = "192.0.2.1:1234", "127.0.0.1:4000"
+	for _, route := range bearer.LoopbackRoutes() {
+		// A prefix covers a file of its own: the console's.
+		paths := []string{route.Pattern}
+		if strings.HasSuffix(route.Pattern, "/") {
+			paths = append(paths, route.Pattern+"favicon.svg")
+		}
+		// A mux holding the route alone answers a wrong method as the
+		// server's does: its 405 is the one to keep.
+		alone := http.NewServeMux()
+		alone.Handle(route.Method+" "+route.Pattern, http.NotFoundHandler())
+		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions} {
+			for _, path := range paths {
+				unknown := ask(srv.Handler(), method, "/no-such-path", outside)
+				require.Equal(t, http.StatusNotFound, unknown.code, method)
+				assert.Equal(t, unknown, ask(srv.Handler(), method, path, outside), "%s %s", method, path)
+				got := ask(srv.Handler(), method, path, inside)
+				if method == route.Method || (route.Method == http.MethodGet && method == http.MethodHead) {
+					assert.NotEqual(t, http.StatusMethodNotAllowed, got.code, "%s %s from loopback reaches its handler", method, path)
+					continue
+				}
+				want := ask(alone, method, path, inside)
+				assert.Equal(t, http.StatusMethodNotAllowed, got.code, "%s %s", method, path)
+				assert.Equal(t, want.header.Get("Allow"), got.header.Get("Allow"), "%s %s", method, path)
+				assert.Equal(t, want.body, got.body, "%s %s", method, path)
+			}
+		}
+	}
 }
 
 func TestServerWithoutProvider(t *testing.T) {
