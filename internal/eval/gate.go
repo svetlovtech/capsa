@@ -99,7 +99,7 @@ func (g *Gate) whole() error {
 		return errors.New("no name")
 	case g.Set == "":
 		return errors.New("no set")
-	case g.Metric != "R@5" && g.Metric != "MRR@10":
+	case g.Metric != "R@5" && g.Metric != mrr10Metric:
 		return errors.New("the metric is R@5 or MRR@10")
 	case g.Arm == "":
 		return errors.New("no arm")
@@ -173,7 +173,7 @@ func (c *Comparison) Judge(g *Gate, split *Split, after *Scored) error {
 	}
 	hold := c.Holdout
 	drop := float64(hold.Drop.R5)
-	if g.Metric == "MRR@10" {
+	if g.Metric == mrr10Metric {
 		drop = rounded(hold.Drop.MRR10, 3)
 	}
 	hold.MaxDrop, hold.Regression = g.MaxDrop, drop > g.MaxDrop

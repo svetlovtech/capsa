@@ -239,7 +239,7 @@ func askSubstring(ctx context.Context, svc *service.Service, tok *store.Token, t
 	if err != nil {
 		return nil, fmt.Errorf("the search: %w", err)
 	}
-	if res.Mode != "fts" {
+	if res.Mode != ModeFTS {
 		// The reason names no query.
 		return nil, fmt.Errorf("%w: the words answered as %s", ErrLegFellBack, res.Mode)
 	}
