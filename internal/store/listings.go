@@ -113,6 +113,20 @@ func (r *Repo) ListConceptContents(ctx context.Context, slug string) ([]ConceptC
 	return out, nil
 }
 
+// listingWalk is one run of bundleListing's read over a bundle: the rows
+// gathered so far, the cursor and the bound.
+type listingWalk[T any] struct {
+	l         bundleListing[T]
+	r         *Repo
+	prefixKey string
+	prefix    string
+	// after is the cursor: moved by every row of the bundle the walk meets,
+	// listed or skipped.
+	after string
+	limit int
+	out   []T
+}
+
 // bundleListing is one listing of a bundle's concepts.
 type bundleListing[T any] struct {
 	// page builds a page: the filters beside the bound, the order and the
@@ -136,72 +150,101 @@ type bundleListing[T any] struct {
 // sorts before that bound; it is read first, by its key, through the page's
 // own filters.
 func (l bundleListing[T]) read(ctx context.Context, r *Repo, slug, prefix, after string, limit int) ([]T, error) {
-	var out []T
-	prefixKey := slug + "/"
-	// take keeps the rows that are the bundle's and under the prefix, up to
-	// the limit; done says the walk left the bundle or enough rows are
-	// gathered, and added is how many it kept.
-	take := func(rows []Row) (done bool, added int, err error) {
-		for i := range rows {
-			if key := rows[i].Str(propKey); !strings.HasPrefix(key, prefixKey) {
-				return true, added, rows[i].Err()
-			}
-			after = rows[i].Str(propPath)
-			if (limit > 0 && len(out) >= limit) || !strings.HasPrefix(after, prefix) {
-				continue
-			}
-			v, err := l.of(&rows[i])
-			if err != nil {
-				return false, added, err
-			}
-			out = append(out, v)
-			added++
-		}
-		for i := range rows {
-			if err := rows[i].Err(); err != nil {
-				return false, added, err
-			}
-		}
-		return limit > 0 && len(out) >= limit, added, nil
-	}
+	w := listingWalk[T]{l: l, r: r, prefixKey: slug + "/", prefix: prefix, after: after, limit: limit}
 	if prefix != "" && prefix > after {
-		// A one-member list is the key's equality: a page's Eq names its
-		// parameter without a number, so a second one beside the page's own
-		// is refused.
-		rows, err := r.Rows(ctx, l.page().In(propKey, []string{prefixKey + prefix}).Limit(1))
-		if err != nil {
-			return nil, err
-		}
-		if done, _, err := take(rows); err != nil || done {
-			return out, err
+		if done, err := w.prefixOwn(ctx); err != nil || done {
+			return w.out, err
 		}
 	}
-	if limit > 0 && len(out) >= limit {
-		return out, nil
+	if w.full() {
+		return w.out, nil
 	}
-	// A page asks for the rows still wanted; one that added nothing makes
-	// the next ask twice as many, so rows to skip cost logarithmically many
-	// requests and never a wider page than size.
+	return w.walk(ctx)
+}
+
+// prefixOwn reads the concept whose path is the prefix itself, by its key,
+// before the pages: done says the walk ends with it.
+func (w *listingWalk[T]) prefixOwn(ctx context.Context) (done bool, err error) {
+	// A one-member list is the key's equality: a page's Eq names its
+	// parameter without a number, so a second one beside the page's own
+	// is refused.
+	rows, err := w.r.Rows(ctx, w.l.page().In(propKey, []string{w.prefixKey + w.prefix}).Limit(1))
+	if err != nil {
+		return false, err
+	}
+	done, _, err = w.take(rows)
+	return done, err
+}
+
+// full says enough rows are gathered for the limit.
+func (w *listingWalk[T]) full() bool {
+	return w.limit > 0 && len(w.out) >= w.limit
+}
+
+// skips says a row of the bundle is not listed: enough rows are gathered, or
+// its path is not under the prefix.
+func (w *listingWalk[T]) skips(path string) bool {
+	return w.full() || !strings.HasPrefix(path, w.prefix)
+}
+
+// walk reads the pages behind the cursor until the bundle ends, enough rows
+// are gathered or a page comes short. A page asks for the rows still wanted;
+// one that added nothing makes the next ask twice as many, so rows to skip
+// cost logarithmically many requests and never a wider page than size.
+func (w *listingWalk[T]) walk(ctx context.Context) ([]T, error) {
 	var wide int
 	for {
-		want := l.size
-		if limit > 0 {
-			want = max(limit-len(out), 1)
-		}
-		ask := min(l.size, max(want, wide))
-		rows, err := r.Rows(ctx, l.page().After(propKey, prefixKey+max(after, prefix)).Limit(ask))
+		ask := w.askFor(wide)
+		rows, err := w.r.Rows(ctx, w.l.page().After(propKey, w.prefixKey+max(w.after, w.prefix)).Limit(ask))
 		if err != nil {
 			return nil, err
 		}
-		done, added, err := take(rows)
+		done, added, err := w.take(rows)
 		if err != nil || done || len(rows) < ask {
-			return out, err
+			return w.out, err
 		}
 		wide = 0
 		if added == 0 {
-			wide = min(2*ask, l.size)
+			wide = min(2*ask, w.l.size)
 		}
 	}
+}
+
+// askFor is how many rows the next page asks for: the rows still wanted, or
+// the wider ask after a page that added nothing, never more than size.
+func (w *listingWalk[T]) askFor(wide int) int {
+	want := w.l.size
+	if w.limit > 0 {
+		want = max(w.limit-len(w.out), 1)
+	}
+	return min(w.l.size, max(want, wide))
+}
+
+// take keeps the rows that are the bundle's and under the prefix, up to the
+// limit; done says the walk left the bundle or enough rows are gathered, and
+// added is how many it kept.
+func (w *listingWalk[T]) take(rows []Row) (done bool, added int, err error) {
+	for i := range rows {
+		if key := rows[i].Str(propKey); !strings.HasPrefix(key, w.prefixKey) {
+			return true, added, rows[i].Err()
+		}
+		w.after = rows[i].Str(propPath)
+		if w.skips(w.after) {
+			continue
+		}
+		v, err := w.l.of(&rows[i])
+		if err != nil {
+			return false, added, err
+		}
+		w.out = append(w.out, v)
+		added++
+	}
+	for i := range rows {
+		if err := rows[i].Err(); err != nil {
+			return false, added, err
+		}
+	}
+	return w.full(), added, nil
 }
 
 // summaryOf is a listing entry as its row carries it.
