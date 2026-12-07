@@ -80,7 +80,7 @@ What it finds today, on this tree (2026-12-05, 16 modules):
 | indirect | `golang.org/x/sys` | v0.47.0 | BSD-3-Clause | none |
 | indirect | `golang.org/x/time` | v0.15.0 | BSD-3-Clause | none |
 
-The HelixDB client came with `internal/helixdb` on 2026-12-04 ([journal 026](../journal/026-2026-12-04-the-storage-is-helixdb-and-capsa-stays-in-go.md)),
+The HelixDB client came with `internal/helixdb` on 2026-12-04,
 v0.5.0, zero dependencies of its own; the database driver and the migration
 tool of the store before it are gone with their indirect modules, and the
 table above is what the script lists on the tree that has the store on the
