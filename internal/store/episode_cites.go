@@ -22,7 +22,7 @@ func citedBy(bundleParam, ids helix.ParamRef) *helix.Traversal {
 		Where(helix.PredEq("bundle_id", bundleParam)).
 		ProjectBindings(
 			helix.ProjectNamedBinding("e", "seq", "episode"),
-			helix.ProjectCurrentBinding("path", "path"),
+			helix.ProjectCurrentBinding(propPath, propPath),
 		)
 }
 
@@ -47,7 +47,7 @@ func (r *Repo) CitedBy(ctx context.Context, bundleID string, ids []int64) (map[i
 	}
 	for i := range rows {
 		id := rows[i].Int64("episode")
-		out[id] = append(out[id], rows[i].Str("path"))
+		out[id] = append(out[id], rows[i].Str(propPath))
 		if err := rows[i].Err(); err != nil {
 			return nil, fmt.Errorf("cited by: %w", err)
 		}
@@ -99,7 +99,7 @@ func (r *Repo) ListEpisodeStates(ctx context.Context, bundleID string, limit int
 	q.VarAs("cites", helix.G().NWithLabelWhere(helixdb.LabelEpisode, source).
 		OrderBy("seq", helix.OrderDesc).Limit(lim).
 		Bind("e").Out(helixdb.EdgeCites).Where(helix.PredEq("bundle_id", bundle)).
-		ProjectBindings(helix.ProjectNamedBinding("e", "seq", "episode"), helix.ProjectCurrentBinding("path", "path")))
+		ProjectBindings(helix.ProjectNamedBinding("e", "seq", "episode"), helix.ProjectCurrentBinding(propPath, propPath)))
 	var raw map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("rows", "cites"), &raw); err != nil {
 		return nil, opErr("list episode states", err)
@@ -115,7 +115,7 @@ func (r *Repo) ListEpisodeStates(ctx context.Context, bundleID string, limit int
 	paths := make(map[int64][]string)
 	for i := range cites {
 		id := cites[i].Int64("episode")
-		paths[id] = append(paths[id], cites[i].Str("path"))
+		paths[id] = append(paths[id], cites[i].Str(propPath))
 		if err := cites[i].Err(); err != nil {
 			return nil, fmt.Errorf("list episode states: %w", err)
 		}

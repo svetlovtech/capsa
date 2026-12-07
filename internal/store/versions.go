@@ -20,8 +20,8 @@ func (r *Repo) ListVersions(ctx context.Context, conceptID int64) ([]Version, er
 	q := helix.ReadQuery("list_versions")
 	ids := q.ParamArray("ids", []int64{conceptID}, helix.ParamTypeI64())
 	q.VarAs("v", helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeHasVersion).
-		OrderBy("version", helix.OrderDesc).
-		ValueMap("version", propContent, "content_hash", "actor", propCreatedAt))
+		OrderBy(propVersion, helix.OrderDesc).
+		ValueMap(propVersion, propContent, "content_hash", "actor", propCreatedAt))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("v"), &out); err != nil {
 		return nil, opErr("list versions", err)
@@ -34,7 +34,7 @@ func (r *Repo) ListVersions(ctx context.Context, conceptID int64) ([]Version, er
 	var errs []error
 	for i := range rows {
 		versions[i] = Version{
-			Version: rows[i].Int("version"), Content: rows[i].Str(propContent), ContentHash: rows[i].Str("content_hash"),
+			Version: rows[i].Int(propVersion), Content: rows[i].Str(propContent), ContentHash: rows[i].Str("content_hash"),
 			Actor: rows[i].Str("actor"), CreatedAt: rows[i].Time(propCreatedAt),
 		}
 		errs = append(errs, rows[i].Err())
@@ -66,13 +66,13 @@ func (r *Repo) ListVersionsPage(ctx context.Context, conceptID int64, before, li
 	ids := q.ParamArray("ids", []int64{conceptID}, helix.ParamTypeI64())
 	walk := helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeHasVersion)
 	if before > 0 {
-		walk = walk.Where(helix.PredLt("version", q.ParamI64("before", int64(before))))
+		walk = walk.Where(helix.PredLt(propVersion, q.ParamI64("before", int64(before))))
 	}
-	walk = walk.OrderBy("version", helix.OrderDesc)
+	walk = walk.OrderBy(propVersion, helix.OrderDesc)
 	if limit > 0 {
 		walk = walk.Limit(limit)
 	}
-	q.VarAs("v", walk.ValueMap("version", propContent, "content_hash", "actor", propCreatedAt))
+	q.VarAs("v", walk.ValueMap(propVersion, propContent, "content_hash", "actor", propCreatedAt))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("v"), &out); err != nil {
 		return nil, opErr("list versions", err)
@@ -85,7 +85,7 @@ func (r *Repo) ListVersionsPage(ctx context.Context, conceptID int64, before, li
 	var errs []error
 	for i := range rows {
 		versions[i] = VersionSummary{
-			Version: rows[i].Int("version"), Actor: rows[i].Str("actor"), CreatedAt: rows[i].Time(propCreatedAt),
+			Version: rows[i].Int(propVersion), Actor: rows[i].Str("actor"), CreatedAt: rows[i].Time(propCreatedAt),
 			Size: len(rows[i].Str(propContent)), ContentHash: rows[i].Str("content_hash"),
 		}
 		errs = append(errs, rows[i].Err())
@@ -103,8 +103,8 @@ func (r *Repo) GetVersion(ctx context.Context, conceptID int64, n int) (*Version
 	q := helix.ReadQuery("get_version")
 	ids := q.ParamArray("ids", []int64{conceptID}, helix.ParamTypeI64())
 	q.VarAs("v", helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeHasVersion).
-		Where(helix.PredEq("version", q.ParamI64("n", int64(n)))).
-		ValueMap("version", propContent, "content_hash", "actor", propCreatedAt))
+		Where(helix.PredEq(propVersion, q.ParamI64("n", int64(n)))).
+		ValueMap(propVersion, propContent, "content_hash", "actor", propCreatedAt))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("v"), &out); err != nil {
 		return nil, opErr("get version", err)
@@ -118,7 +118,7 @@ func (r *Repo) GetVersion(ctx context.Context, conceptID int64, n int) (*Version
 	}
 	row := rows[0]
 	v := &Version{
-		Version: row.Int("version"), Content: row.Str(propContent), ContentHash: row.Str("content_hash"),
+		Version: row.Int(propVersion), Content: row.Str(propContent), ContentHash: row.Str("content_hash"),
 		Actor: row.Str("actor"), CreatedAt: row.Time(propCreatedAt),
 	}
 	if err := row.Err(); err != nil {

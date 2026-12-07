@@ -351,7 +351,7 @@ func (w *writeBatch) AuditIf(lane string, a AuditRow, b *Bundle, path string, de
 			helix.Prop("bundle_id", w.Str("_a_bundle_id"+s, b.ID)))
 	}
 	if path != "" {
-		props = append(props, helix.Prop("path", w.Str("_a_path"+s, path)))
+		props = append(props, helix.Prop(propPath, w.Str("_a_path"+s, path)))
 	}
 	if changed, ok := detail[propChanged].(bool); ok {
 		props = append(props, helix.Prop(propChanged, helix.ExprVal(changed)))

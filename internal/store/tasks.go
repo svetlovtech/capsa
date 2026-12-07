@@ -33,7 +33,7 @@ import (
 // leaseProps are what a read of a task's lease asks of its node: the four
 // properties, the three of the holder's identity (absent when no source named
 // them), and what identifies the task.
-var leaseProps = []string{propID, "path", "version", leaseToken, leaseHolder, leaseClaimedAt, leaseUntil, leaseSession, leaseHarness, leaseMachine}
+var leaseProps = []string{propID, propPath, propVersion, leaseToken, leaseHolder, leaseClaimedAt, leaseUntil, leaseSession, leaseHarness, leaseMachine}
 
 // Claimant is who takes a lease: the holder — a free name, the token's
 // unless the caller passes one — and beside it the session, the harness and
@@ -135,8 +135,8 @@ func leaseOf(row *Row, live bool) (ClaimedTaskRow, error) {
 		ClaimedAt:  row.Time(leaseClaimedAt),
 		LeaseUntil: row.Time(leaseUntil),
 		Live:       live,
-		Path:       row.Str("path"),
-		Version:    row.Int("version"),
+		Path:       row.Str(propPath),
+		Version:    row.Int(propVersion),
 	}
 	return got, row.Err()
 }
@@ -255,7 +255,7 @@ func (r *Repo) claim(ctx context.Context, conceptID int64, tokenID string, who C
 // identifier, never content (rule 1). ce is returned.
 func (r *Repo) notClaimed(ctx context.Context, conceptID int64, ce *ConflictError) error {
 	ce.Object = fmt.Sprintf("the claim of task %d", conceptID)
-	if row, found, err := r.OneByID(ctx, conceptID, "path"); err == nil && found {
+	if row, found, err := r.OneByID(ctx, conceptID, propPath); err == nil && found {
 		ce.Object = "the claim of `" + row.Str("path") + "`"
 	}
 	return ce

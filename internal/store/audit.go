@@ -93,7 +93,7 @@ func (r *Repo) WriteAudit(ctx context.Context, a AuditRow, c *Concept, res Upser
 	maps.Copy(detail, a.Extra)
 	detail["created"] = res.Created
 	detail[propChanged] = res.Changed
-	detail["version"] = res.Version
+	detail[propVersion] = res.Version
 	detail["hash"] = c.ContentHash
 	slug, err := r.bundleSlug(ctx, c.BundleID)
 	if err != nil {
@@ -114,7 +114,7 @@ func auditEntryOf(row *Row) (AuditEntry, error) {
 		ID:        row.Int64("seq"),
 		Actor:     row.Str("actor"),
 		Action:    row.Str("action"),
-		Path:      row.Str("path"),
+		Path:      row.Str(propPath),
 		Detail:    row.JSON("detail"),
 		CreatedAt: row.Time("at"),
 	}, row.Err()
@@ -128,7 +128,7 @@ func (r *Repo) RecentAudit(ctx context.Context, limit int) ([]AuditEntry, error)
 	}
 	rows, err := r.Rows(ctx, NewPage(helixdb.LabelAudit).
 		After("seq", 0).Desc("seq").Limit(limit).
-		Props("seq", "actor", "action", "path", "detail", "at"))
+		Props("seq", "actor", "action", propPath, "detail", "at"))
 	if err != nil {
 		return nil, opErr("recent audit", err)
 	}
@@ -153,7 +153,7 @@ func (r *Repo) AuditAfter(ctx context.Context, since int64, limit int) ([]AuditE
 	}
 	rows, err := r.Rows(ctx, NewPage(helixdb.LabelAudit).
 		After("seq", since).Asc("seq").Limit(limit).
-		Props("seq", "actor", "action", "path", "detail", "at"))
+		Props("seq", "actor", "action", propPath, "detail", "at"))
 	if err != nil {
 		return nil, opErr("audit after", err)
 	}
@@ -247,7 +247,7 @@ func (r *Repo) changesRead(ctx context.Context, q *helix.ReadQueryBuilder, sourc
 		rowsRead = rowsRead.OrderBy("seq", helix.OrderAsc)
 	}
 	q.VarAs("rows", rowsRead.Limit(lim).
-		ValueMap("seq", "at", "actor", "action", "bundle", "path", "detail"))
+		ValueMap("seq", "at", "actor", "action", "bundle", propPath, "detail"))
 	q.VarAs("head", helix.G().
 		NWithLabelWhere(helixdb.LabelCounter, helix.SourceEq(propName, q.ParamString("_counter", helixdb.AuditCounter))).
 		ValueMap("value"))
@@ -291,7 +291,7 @@ func changeOf(row *Row) (Change, error) {
 		Kind:   row.Str("action"),
 		Actor:  row.Str("actor"),
 		Bundle: row.Str("bundle"),
-		Path:   row.Str("path"),
+		Path:   row.Str(propPath),
 	}
 	var detail map[string]any
 	if err := json.Unmarshal(row.JSON("detail"), &detail); err != nil {
@@ -305,7 +305,7 @@ func changeOf(row *Row) (Change, error) {
 	if isBundleAction(c.Kind) {
 		c.Path = ""
 	}
-	if version, ok := detail["version"].(float64); ok {
+	if version, ok := detail[propVersion].(float64); ok {
 		c.Version = int(version)
 	}
 	return c, row.Err()

@@ -43,10 +43,10 @@ func (r *Repo) staleTasks(ctx context.Context, limit int) (staleRead, error) {
 	live := helix.SourceEq("status", okf.TaskInProgress)
 	q.VarAs("ran", All(helixdb.LabelConcept, helix.SourceAnd(task, live, leaseRanOut())).
 		OrderBy(propID, helix.OrderAsc).Limit(lim).
-		ValueMap(propID, "path", "bundle_id", "bundle", leaseHolder, leaseToken))
+		ValueMap(propID, propPath, "bundle_id", "bundle", leaseHolder, leaseToken))
 	q.VarAs("none", All(helixdb.LabelConcept, helix.SourceAnd(task, live, helix.SourceNot(helix.PredHasKey(leaseToken)))).
 		OrderBy(propID, helix.OrderAsc).Limit(lim).
-		ValueMap(propID, "path", "bundle_id", "bundle"))
+		ValueMap(propID, propPath, "bundle_id", "bundle"))
 	q.VarAs("hygiene", All(helixdb.LabelConcept, helix.SourceAnd(task,
 		helix.SourceNeq("status", okf.TaskInProgress), leaseRanOut())).
 		OrderBy(propID, helix.OrderAsc).Limit(lim).
@@ -78,7 +78,7 @@ func candidatesOf(raw json.RawMessage, withLease bool) ([]staleCandidate, error)
 	}
 	out := make([]staleCandidate, len(rows))
 	for i := range rows {
-		out[i] = staleCandidate{id: rows[i].ID(), path: rows[i].Str("path"),
+		out[i] = staleCandidate{id: rows[i].ID(), path: rows[i].Str(propPath),
 			bundleID: rows[i].Str("bundle_id"), slug: rows[i].Str("bundle")}
 		if withLease {
 			out[i].holder, out[i].token = rows[i].Str(leaseHolder), rows[i].Str(leaseToken)

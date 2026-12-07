@@ -128,7 +128,7 @@ func (r *Repo) SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID s
 	w.When("ok", "t", Of("t",
 		helix.PredEq("type", okf.TaskType),
 		helix.PredEq("bundle", w.Str("bundle", b.Slug)),
-		helix.PredEq("path", w.Str("path", path)),
+		helix.PredEq(propPath, w.Str(propPath, path)),
 		exceptLeaseOf(token),
 	))
 	w.Set("s", "ok", "ok", helix.Props{helix.Prop(taskRank, w.I64("rank", rank))})

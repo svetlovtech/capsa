@@ -61,7 +61,7 @@ func (r *Repo) neighborEdges(ctx context.Context, conceptID int64) ([]linkEdge, 
 	q := helix.ReadQuery("neighbors")
 	ids := q.ParamArray("ids", []int64{conceptID}, helix.ParamTypeI64())
 	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).BothE(helixdb.EdgeLinks).ValueMap("$from", "$to", propKind))
-	q.VarAs("nodes", helix.G().N(helix.NodeParam(ids.Name)).Both(helixdb.EdgeLinks).ValueMap(propID, "path"))
+	q.VarAs("nodes", helix.G().N(helix.NodeParam(ids.Name)).Both(helixdb.EdgeLinks).ValueMap(propID, propPath))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("edges", "nodes"), &out); err != nil {
 		return nil, nil, opErr("list neighbors", err)
@@ -76,7 +76,7 @@ func (r *Repo) neighborEdges(ctx context.Context, conceptID int64) ([]linkEdge, 
 	}
 	paths := make(map[int64]string, len(nodes))
 	for i := range nodes {
-		paths[nodes[i].ID()] = nodes[i].Str("path")
+		paths[nodes[i].ID()] = nodes[i].Str(propPath)
 		if err := nodes[i].Err(); err != nil {
 			return nil, nil, opErr("list neighbors", err)
 		}
@@ -95,8 +95,8 @@ func (r *Repo) ListDependsOn(ctx context.Context, conceptIDs []int64) ([]Depende
 	q := helix.ReadQuery("depends_on")
 	ids := q.ParamArray("ids", conceptIDs, helix.ParamTypeI64())
 	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).OutE(helixdb.EdgeLinks).ValueMap("$from", "$to", propKind))
-	q.VarAs("sources", helix.G().N(helix.NodeParam(ids.Name)).ValueMap(propID, "path"))
-	q.VarAs("targets", helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeLinks).ValueMap(propID, "path", "status"))
+	q.VarAs("sources", helix.G().N(helix.NodeParam(ids.Name)).ValueMap(propID, propPath))
+	q.VarAs("targets", helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeLinks).ValueMap(propID, propPath, "status"))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("edges", "sources", "targets"), &out); err != nil {
 		return nil, opErr("list dependencies", err)
@@ -116,7 +116,7 @@ func (r *Repo) ListDependsOn(ctx context.Context, conceptIDs []int64) ([]Depende
 			continue
 		}
 		src, dst := sources[e.from], targets[e.to]
-		d := DependencyEdge{SrcPath: src.Str("path"), DstPath: dst.Str("path"), DstStatus: dst.Str("status")}
+		d := DependencyEdge{SrcPath: src.Str(propPath), DstPath: dst.Str(propPath), DstStatus: dst.Str("status")}
 		if err := src.Err(); err != nil {
 			return nil, opErr("list dependencies", err)
 		}

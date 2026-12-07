@@ -36,9 +36,9 @@ var currentStatuses = []string{"draft", "stable"}
 // The properties of the two listings' rows: the bundle's uuid is a property
 // of the concept, so one read carries it.
 var (
-	summaryProps = []string{propID, propKey, "path", "type", "title", "description", "status", "version", "updated_at", "bundle_id"}
-	typedProps   = []string{propID, propKey, "path", "type", "title", "description", "status", "version", "updated_at", "frontmatter", taskRank}
-	contentProps = []string{propID, propKey, "path", propContent, taskRank}
+	summaryProps = []string{propID, propKey, propPath, "type", "title", propDescription, "status", propVersion, propUpdatedAt, "bundle_id"}
+	typedProps   = []string{propID, propKey, propPath, "type", "title", propDescription, "status", propVersion, propUpdatedAt, "frontmatter", taskRank}
+	contentProps = []string{propID, propKey, propPath, propContent, taskRank}
 )
 
 // ListConcepts lists every concept of the bundle under a path prefix, in path
@@ -146,7 +146,7 @@ func (l bundleListing[T]) read(ctx context.Context, r *Repo, slug, prefix, after
 			if key := rows[i].Str(propKey); !strings.HasPrefix(key, prefixKey) {
 				return true, added, rows[i].Err()
 			}
-			after = rows[i].Str("path")
+			after = rows[i].Str(propPath)
 			if (limit > 0 && len(out) >= limit) || !strings.HasPrefix(after, prefix) {
 				continue
 			}
@@ -208,13 +208,13 @@ func (l bundleListing[T]) read(ctx context.Context, r *Repo, slug, prefix, after
 func summaryOf(row *Row) (ConceptSummary, error) {
 	s := ConceptSummary{
 		BundleID:    row.Str("bundle_id"),
-		Path:        row.Str("path"),
+		Path:        row.Str(propPath),
 		Type:        row.Str("type"),
 		Title:       row.Str("title"),
-		Description: row.Str("description"),
+		Description: row.Str(propDescription),
 		Status:      row.Str("status"),
-		Version:     row.Int("version"),
-		UpdatedAt:   row.Time("updated_at"),
+		Version:     row.Int(propVersion),
+		UpdatedAt:   row.Time(propUpdatedAt),
 	}
 	return s, row.Err()
 }
@@ -224,13 +224,13 @@ func summaryOf(row *Row) (ConceptSummary, error) {
 func typedOf(row *Row) (TypedConcept, error) {
 	c := TypedConcept{
 		ID:          row.ID(),
-		Path:        row.Str("path"),
+		Path:        row.Str(propPath),
 		Type:        row.Str("type"),
 		Title:       row.Str("title"),
-		Description: row.Str("description"),
+		Description: row.Str(propDescription),
 		Status:      row.Str("status"),
-		Version:     row.Int("version"),
-		UpdatedAt:   row.Time("updated_at"),
+		Version:     row.Int(propVersion),
+		UpdatedAt:   row.Time(propUpdatedAt),
 	}
 	if row.Has(taskRank) {
 		rank := row.Int64(taskRank)
@@ -244,7 +244,7 @@ func typedOf(row *Row) (TypedConcept, error) {
 
 // contentOf is a concept's identity and its whole file.
 func contentOf(row *Row) (ConceptContent, error) {
-	c := ConceptContent{ID: row.ID(), Path: row.Str("path"), Content: row.Str(propContent)}
+	c := ConceptContent{ID: row.ID(), Path: row.Str(propPath), Content: row.Str(propContent)}
 	if row.Has(taskRank) {
 		rank := row.Int64(taskRank)
 		c.Rank = &rank

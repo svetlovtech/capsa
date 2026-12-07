@@ -238,7 +238,7 @@ func (r *Repo) literalConcepts(ctx context.Context, slug string, allowed []strin
 		From(propKey, max(pos.Key, slug+"/")).
 		Asc(propKey).
 		Limit(literalBatch).
-		Props(propKey, "path", propContent))
+		Props(propKey, propPath, propContent))
 	if err != nil {
 		return nil, opErr("literal search", err)
 	}
@@ -247,7 +247,7 @@ func (r *Repo) literalConcepts(ctx context.Context, slug string, allowed []strin
 		if err := rows[i].Err(); err != nil {
 			return nil, opErr("literal search", err)
 		}
-		concepts = append(concepts, literalConcept{Key: rows[i].Str(propKey), Path: rows[i].Str("path"), Content: rows[i].Str(propContent)})
+		concepts = append(concepts, literalConcept{Key: rows[i].Str(propKey), Path: rows[i].Str(propPath), Content: rows[i].Str(propContent)})
 	}
 	return concepts, nil
 }

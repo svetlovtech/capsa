@@ -128,7 +128,7 @@ func (r *Repo) ListHeldTasks(ctx context.Context, bundleID string) ([]HeldTask, 
 		// same, and two of them in one page are refused (page.go, to fix).
 		rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After(propKey, after).
 			Where(helix.SourceAnd(helix.SourceEq("bundle_id", bundleID), helix.SourceEq("type", okf.TaskType), leaseLive())).
-			Asc(propKey).Limit(heldPage).Props(propID, propKey, "path", propContent))
+			Asc(propKey).Limit(heldPage).Props(propID, propKey, propPath, propContent))
 		if err != nil {
 			return nil, opErr(op, err)
 		}
@@ -136,7 +136,7 @@ func (r *Repo) ListHeldTasks(ctx context.Context, bundleID string) ([]HeldTask, 
 			if !strings.HasPrefix(rows[i].Str(propKey), prefix) {
 				return out, rows[i].Err()
 			}
-			out = append(out, HeldTask{ID: rows[i].ID(), Path: rows[i].Str("path"), Content: rows[i].Str(propContent)})
+			out = append(out, HeldTask{ID: rows[i].ID(), Path: rows[i].Str(propPath), Content: rows[i].Str(propContent)})
 			if err := rows[i].Err(); err != nil {
 				return nil, fmt.Errorf("%s: %w", op, err)
 			}

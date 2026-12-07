@@ -27,8 +27,8 @@ type RelinkSource struct {
 // The properties of a relink's rows: a candidate's link paths, and a
 // source's file.
 var (
-	linkPathProps = []string{propID, propKey, "path", "version", "link_paths"}
-	relinkProps   = []string{propID, propKey, "path", "version", propContent}
+	linkPathProps = []string{propID, propKey, propPath, propVersion, "link_paths"}
+	relinkProps   = []string{propID, propKey, propPath, propVersion, propContent}
 )
 
 // RelinkSources lists the concepts of the bundle that are to be linked
@@ -65,12 +65,12 @@ func (r *Repo) RelinkSources(ctx context.Context, slug, path string) ([]RelinkSo
 				ended = true // the walk left the bundle
 				break
 			}
-			after = rows[i].Str("path")
+			after = rows[i].Str(propPath)
 			if err := rows[i].Err(); err != nil {
 				return nil, opErr("relink sources", err)
 			}
 			if slices.Contains(rows[i].Strs("link_paths"), path) {
-				sources = append(sources, RelinkSource{ID: rows[i].ID(), Key: rows[i].Str(propKey), Path: after, Version: rows[i].Int("version")})
+				sources = append(sources, RelinkSource{ID: rows[i].ID(), Key: rows[i].Str(propKey), Path: after, Version: rows[i].Int(propVersion)})
 			}
 		}
 		if len(rows) < listingPage {
@@ -111,7 +111,7 @@ func (r *Repo) RelinkSources(ctx context.Context, slug, path string) ([]RelinkSo
 
 // sourceOf is a relink's row as the pass answers it.
 func sourceOf(row *Row) (RelinkSource, error) {
-	s := RelinkSource{ID: row.ID(), Key: row.Str(propKey), Path: row.Str("path"), Version: row.Int("version"), Content: row.Str(propContent)}
+	s := RelinkSource{ID: row.ID(), Key: row.Str(propKey), Path: row.Str(propPath), Version: row.Int(propVersion), Content: row.Str(propContent)}
 	return s, row.Err()
 }
 
@@ -142,7 +142,7 @@ func (r *Repo) RelinkTo(ctx context.Context, src RelinkSource, links []LinkInput
 	paths := slices.Sorted(maps.Keys(named))
 	w := newWrite("relink")
 	w.Lookup("c", helixdb.LabelConcept, propKey, w.Str("_source_key", src.Key))
-	w.When("u", "c", Of("c", helix.PredEq("version", w.I64("_expected", int64(src.Version)))))
+	w.When("u", "c", Of("c", helix.PredEq(propVersion, w.I64("_expected", int64(src.Version)))))
 	w.DropEdges("old", "u", "u", helixdb.EdgeLinks)
 	w.Set("t", "u", "u", helix.Props{helix.Prop("link_paths", w.Strs("_link_paths", paths))})
 	w.Rows("links", rows, helix.ParamTypeObjectFields(map[string]helix.QueryParamType{

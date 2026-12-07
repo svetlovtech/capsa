@@ -22,4 +22,12 @@ const (
 	propCreatedAt = "created_at"
 	// changed is the audit row's `changed`.
 	propChanged = "changed"
+	// path is the path of a concept, of a chunk's concept, of a link's end.
+	propPath = "path"
+	// version is the version of a concept.
+	propVersion = "version"
+	// updated_at is the time of a concept's last change.
+	propUpdatedAt = "updated_at"
+	// description is the description of a concept.
+	propDescription = "description"
 )
