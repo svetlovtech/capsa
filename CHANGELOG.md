@@ -12,6 +12,11 @@
   makes its vectors again). Every measured result stays where it was. The default model has its own public numbers beside the former
   default's — nDCG@10 0.379 on NFCorpus and 0.755 on SciFact — and the width of 1024 is recommended on three corpora
   ([`docs/eval/models.md`](docs/eval/models.md) §6–7; [`docs/journal/041`](docs/journal/041-2026-12-06-the-front-door-tells-the-present.md)).
+- **docs** — The fusion arms on the default model (`perplexity/pplx-embed-v2-context-0.6b`, 1024, recipe `v2`), measured 2026-12-06/07
+  on the benchmark corpus, SciFact, NFCorpus and LoCoMo with a fourth gate line written before the run: **no arm wins, and no fusion is
+  ahead of the vector leg on the benchmark corpus** — every arm 5,7 to 14,3 points of R@5 under it, ten to fifteen questions at R@1; on
+  the BEIR sets ahead of the words and behind the vectors; ahead of both legs on pooled LoCoMo alone (`rrf-60`, `w-06`: +1,3 and +1,4
+  points of R@5); nothing in the search changes ([docs/eval/arms_fusion.md](docs/eval/arms_fusion.md), «The default model, 2026-12-06»).
 
 ### Fixed
 
