@@ -563,9 +563,22 @@ type EpisodeRef struct {
 	Score float32 `json:"score"`
 }
 
+// EpisodeFilter is what the log's route asks of a bundle's notes: those
+// that happened at or since a time, of an actor, holding a text (a
+// case-insensitive substring of the content — the console's rule) and the
+// waiting alone. The zero value is every note.
+type EpisodeFilter struct {
+	Since   time.Time
+	Actor   string
+	Text    string
+	Waiting bool
+}
+
 // EpisodeState is one episode of the log as the console lists it: its
-// content opened, when and how it left the queue, and the concepts of the
-// bundle that cite it.
+// content opened, when and how it left the queue, what the mark named —
+// the paths of the concepts written, the task a review holds them for; empty
+// on an unmarked note and on a noop — and the concepts of the bundle that
+// cite it.
 type EpisodeState struct {
 	ID             int64      `json:"id"`
 	Content        string     `json:"content"`
@@ -573,5 +586,7 @@ type EpisodeState struct {
 	HappenedAt     time.Time  `json:"happened_at"`
 	ConsolidatedAt *time.Time `json:"consolidated_at,omitempty"`
 	Outcome        string     `json:"outcome,omitempty"`
+	Paths          []string   `json:"paths,omitempty"`
+	Task           string     `json:"task,omitempty"`
 	CitedBy        []string   `json:"cited_by"`
 }

@@ -44,7 +44,7 @@ func TestListBundlesCountsTheWaitingEpisodes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(count), rowOf(t, list).Waiting, "the listing's count is the queue's own")
 
-	marked, already, err := r.MarkEpisodesConsolidated(ctx, kb.ID, []int64{first}, "noop", &AuditRow{Actor: "seeder", Action: actionEpisodeConsolidate})
+	marked, already, err := r.MarkEpisodesConsolidated(ctx, kb.ID, []int64{first}, "noop", nil, "", &AuditRow{Actor: "seeder", Action: actionEpisodeConsolidate})
 	require.NoError(t, err)
 	assert.Equal(t, []int64{first}, marked)
 	assert.Empty(t, already)

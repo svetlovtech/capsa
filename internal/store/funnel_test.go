@@ -80,9 +80,9 @@ func TestFunnelWalks(t *testing.T) {
 	assert.False(t, cut)
 
 	audit := &AuditRow{Actor: "test", Action: FunnelAction, Extra: map[string]any{"outcome": "applied"}}
-	_, _, err = r.MarkEpisodesConsolidated(ctx, b.ID, ids[:2], "applied", audit)
+	_, _, err = r.MarkEpisodesConsolidated(ctx, b.ID, ids[:2], "applied", nil, "", audit)
 	require.NoError(t, err)
-	_, _, err = r.MarkEpisodesConsolidated(ctx, other.ID, []int64{otherID}, "noop", audit)
+	_, _, err = r.MarkEpisodesConsolidated(ctx, other.ID, []int64{otherID}, "noop", nil, "", audit)
 	require.NoError(t, err)
 
 	since, until := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
