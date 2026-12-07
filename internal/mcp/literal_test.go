@@ -24,12 +24,12 @@ var grepGroups = []string{GroupMemory, GroupConsolidate, GroupLiteral}
 // memory_grep is in a catalog.
 func (f *fixture) grepServer(t *testing.T, token string) *endpoint {
 	t.Helper()
-	return f.served(t, New(f.svc, Options{Version: "test", Groups: grepGroups}), token)
+	return f.served(t, New(f.svc, Options{Version: testVersion, Groups: grepGroups}), token)
 }
 
 // grepLine is one match of an answer as a test reads it.
 func grepLine(m map[string]any) (path string, line int, text string, before, after []string) {
-	path, _ = m["path"].(string)
+	path, _ = m[keyPath].(string)
 	text, _ = m["text"].(string)
 	if n, ok := m["line"].(float64); ok {
 		line = int(n)
@@ -72,12 +72,12 @@ func linesOf(t *testing.T, out map[string]any) []string {
 // the file, current concepts and not current alike.
 func TestGrepFindsLinesAsWritten(t *testing.T) {
 	f := newFixture(t)
-	f.put(t, "ops", "hosts/main", grepFile)
-	f.put(t, "ops", "hosts/old", "---\ntype: Note\nstatus: deprecated\n---\n8115 of a deprecated concept\n")
-	e := f.grepServer(t, f.plain["reader"])
+	f.put(t, opsBundle, "hosts/main", grepFile)
+	f.put(t, opsBundle, "hosts/old", "---\ntype: Note\nstatus: deprecated\n---\n8115 of a deprecated concept\n")
+	e := f.grepServer(t, f.plain[tokenReader])
 
 	out := e.must("memory_grep", `{"bundle":"ops","needle":"8115"}`)
-	assert.Equal(t, "ops", out["bundle"])
+	assert.Equal(t, opsBundle, out[keyBundle])
 	assert.Equal(t, "8115", out["needle"])
 	ms := matchesOf(t, out)
 	require.Len(t, ms, 2, "a deprecated concept is matched: a literal match has no status")
@@ -85,7 +85,7 @@ func TestGrepFindsLinesAsWritten(t *testing.T) {
 	assert.Equal(t, "hosts/main", path, "the keys' order: main before old")
 	assert.Equal(t, 6, line, "the line's number in the file, the frontmatter's lines counted")
 	assert.Equal(t, "The port 8115 is taken by runet-ip.", text)
-	assert.Equal(t, []string{"---", "Intro line."}, before, "two lines asked: the file's, the frontmatter's end among them")
+	assert.Equal(t, []string{fmEnd, "Intro line."}, before, "two lines asked: the file's, the frontmatter's end among them")
 	assert.Equal(t, []string{"Plain.", "axb is not it"}, after)
 	path, _, text, _, _ = grepLine(ms[1])
 	assert.Equal(t, "hosts/old", path)
@@ -123,9 +123,9 @@ func TestGrepFindsLinesAsWritten(t *testing.T) {
 // by the byte budget with a cursor of its own.
 func TestGrepPagesBehindItsCursor(t *testing.T) {
 	f := newFixture(t)
-	f.put(t, "ops", "hosts/main", grepFile)
-	f.put(t, "ops", "hosts/old", "---\ntype: Note\nstatus: deprecated\n---\n8115 of a deprecated concept\n")
-	e := f.grepServer(t, f.plain["reader"])
+	f.put(t, opsBundle, "hosts/main", grepFile)
+	f.put(t, opsBundle, "hosts/old", "---\ntype: Note\nstatus: deprecated\n---\n8115 of a deprecated concept\n")
+	e := f.grepServer(t, f.plain[tokenReader])
 
 	var got []string
 	args := `{"bundle":"ops","needle":"a.b","limit":1}`
@@ -156,13 +156,13 @@ func TestGrepPagesBehindItsCursor(t *testing.T) {
 func TestGrepIsCutByTheByteBudget(t *testing.T) {
 	f := newFixture(t)
 	long := strings.Repeat("detail ", 60)
-	f.put(t, "ops", "hosts/main", "---\ntype: Note\n---\n"+long+"8115 one\n"+long+"8115 two\n"+long+"8115 three\n")
-	e := f.grepServer(t, f.plain["reader"])
+	f.put(t, opsBundle, "hosts/main", "---\ntype: Note\n---\n"+long+"8115 one\n"+long+"8115 two\n"+long+"8115 three\n")
+	e := f.grepServer(t, f.plain[tokenReader])
 	assert.Len(t, matchesOf(t, e.must("memory_grep", `{"bundle":"ops","needle":"8115"}`)), 3)
 
 	var out map[string]any
 	for budget := 300; budget < 2000; budget += 10 {
-		small := f.served(t, New(f.svc, Options{Version: "test", Groups: grepGroups, MaxResultBytes: budget}), f.plain["reader"])
+		small := f.served(t, New(f.svc, Options{Version: testVersion, Groups: grepGroups, MaxResultBytes: budget}), f.plain[tokenReader])
 		env, _ := small.call("memory_grep", `{"bundle":"ops","needle":"8115"}`)
 		if env.Result.IsError {
 			continue // too small for one line: refused
@@ -191,7 +191,7 @@ func TestGrepIsCutByTheByteBudget(t *testing.T) {
 
 	// A budget that cannot hold one line is refused, not answered with an
 	// empty page.
-	tiny := f.served(t, New(f.svc, Options{Version: "test", Groups: grepGroups, MaxResultBytes: 64}), f.plain["reader"])
+	tiny := f.served(t, New(f.svc, Options{Version: testVersion, Groups: grepGroups, MaxResultBytes: 64}), f.plain[tokenReader])
 	assert.Contains(t, tiny.fails("memory_grep", `{"bundle":"ops","needle":"8115"}`), "cannot hold one line")
 }
 
@@ -200,9 +200,9 @@ func TestGrepIsCutByTheByteBudget(t *testing.T) {
 // and the tool is in no default catalog.
 func TestGrepIsRefusedAndOptIn(t *testing.T) {
 	f := newFixture(t)
-	f.put(t, "ops", "hosts/main", grepFile)
+	f.put(t, opsBundle, "hosts/main", grepFile)
 	f.put(t, "other", "hosts/main", grepFile)
-	e := f.grepServer(t, f.plain["reader"])
+	e := f.grepServer(t, f.plain[tokenReader])
 
 	// The bounds: a needle over 256 characters, a limit over 100 and a
 	// context over 5 are refused — by the schema or by the service, and
@@ -223,9 +223,9 @@ func TestGrepIsRefusedAndOptIn(t *testing.T) {
 	// The restriction holds: a token of another bundle reads the bundle as
 	// not found; one of this bundle finds the line.
 	var err error
-	f.plain["other-only"], _, err = f.svc.CreateToken(t.Context(), "test", "other-only", []string{store.ScopeRead}, []string{"other"})
+	f.plain["other-only"], _, err = f.svc.CreateToken(t.Context(), testCompany, "other-only", []string{store.ScopeRead}, []string{"other"})
 	require.NoError(t, err)
-	f.plain["ops-only"], _, err = f.svc.CreateToken(t.Context(), "test", "ops-only", []string{store.ScopeRead}, []string{"ops"})
+	f.plain["ops-only"], _, err = f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	assert.Contains(t, f.grepServer(t, f.plain["other-only"]).fails("memory_grep", `{"bundle":"ops","needle":"8115"}`), "bundle not found")
 	assert.Contains(t, f.grepServer(t, f.plain["ops-only"]).fails("memory_grep", `{"bundle":"other","needle":"8115"}`), "bundle not found")
@@ -233,12 +233,12 @@ func TestGrepIsRefusedAndOptIn(t *testing.T) {
 	require.Len(t, matchesOf(t, own.must("memory_grep", `{"bundle":"ops","needle":"8115"}`)), 1, "the line of the token's own bundle, alone: no match of the other bundle's file")
 
 	// A token without the read scope is refused with the scope it needs.
-	f.plain["write-only"], _, err = f.svc.CreateToken(t.Context(), "test", "write-only", []string{store.ScopeWrite}, nil)
+	f.plain["write-only"], _, err = f.svc.CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Contains(t, f.grepServer(t, f.plain["write-only"]).fails("memory_grep", `{"bundle":"ops","needle":"8115"}`), `"read"`)
 
 	// Off by default: an unknown tool, and in no listing.
-	def := f.served(t, New(f.svc, Options{Version: "test"}), f.plain["reader"])
+	def := f.served(t, New(f.svc, Options{Version: testVersion}), f.plain[tokenReader])
 	_, env := def.rpc("tools/call", `{"name":"memory_grep","arguments":{"bundle":"ops","needle":"8115"}}`)
 	require.NotNil(t, env.Error)
 	assert.Equal(t, -32602, env.Error.Code, "off by default: an unknown tool")
@@ -254,10 +254,10 @@ func TestGrepIsRefusedAndOptIn(t *testing.T) {
 		}
 	}
 	require.Positive(t, at)
-	assert.Equal(t, "memory_changes", names[at-1], "a reader's catalog: after the memory tools")
-	assert.Equal(t, "memory_inbox", names[at+1], "and before the queue")
-	writer := mustNames(t, f.grepServer(t, f.plain["writer"]))
-	assert.Equal(t, "memory_remember", writer[indexOf(writer, "memory_grep")-1], "a writer's: behind the last memory tool")
+	assert.Equal(t, toolMemoryChanges, names[at-1], "a reader's catalog: after the memory tools")
+	assert.Equal(t, toolMemoryInbox, names[at+1], "and before the queue")
+	writer := mustNames(t, f.grepServer(t, f.plain[tokenWriter]))
+	assert.Equal(t, toolMemoryRemember, writer[indexOf(writer, "memory_grep")-1], "a writer's: behind the last memory tool")
 }
 
 func indexOf(names []string, name string) int {
@@ -276,18 +276,18 @@ func indexOf(names []string, name string) int {
 // lines around.
 func TestGrepReadsTheStoredFile(t *testing.T) {
 	f := newFixture(t)
-	f.put(t, "ops", "settings/unique", "---\ntype: Playbook\ntitle: Unique\n---\n# UniqueSetting\nOrdinary text under it.\n")
-	f.put(t, "ops", "settings/only", "---\ntype: Note\ntitle: Only\n---\n# OnlyHeading\n")
-	e := f.grepServer(t, f.plain["reader"])
+	f.put(t, opsBundle, "settings/unique", "---\ntype: Playbook\ntitle: Unique\n---\n# UniqueSetting\nOrdinary text under it.\n")
+	f.put(t, opsBundle, "settings/only", "---\ntype: Note\ntitle: Only\n---\n# OnlyHeading\n")
+	e := f.grepServer(t, f.plain[tokenReader])
 
 	for _, tc := range []struct {
 		needle, path, text string
 		line               int
 		before, after      []string
 	}{
-		{"UniqueSetting", "settings/unique", "# UniqueSetting", 5, []string{"title: Unique", "---"}, []string{"Ordinary text under it."}},
-		{"OnlyHeading", "settings/only", "# OnlyHeading", 5, []string{"title: Only", "---"}, nil},
-		{"Playbook", "settings/unique", "type: Playbook", 2, []string{"---"}, []string{"title: Unique", "---"}},
+		{"UniqueSetting", "settings/unique", "# UniqueSetting", 5, []string{"title: Unique", fmEnd}, []string{"Ordinary text under it."}},
+		{"OnlyHeading", "settings/only", "# OnlyHeading", 5, []string{"title: Only", fmEnd}, nil},
+		{"Playbook", "settings/unique", "type: Playbook", 2, []string{fmEnd}, []string{"title: Unique", fmEnd}},
 	} {
 		ms := matchesOf(t, e.must("memory_grep", `{"bundle":"ops","needle":"`+tc.needle+`"}`))
 		require.Len(t, ms, 1, "%q: one line", tc.needle)
