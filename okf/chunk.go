@@ -54,12 +54,8 @@ func ChunkBody(body string, opt ChunkOptions) []Chunk {
 	}
 	var out []Chunk
 	var text, heading string
-	// A chunk still under Min takes the next piece unless that would push it
-	// past Max by more than half of Min: a cut fence tail of a few bytes is
-	// worth attaching, a whole paragraph is not.
-	slack := opt.Min / 2
 	for _, p := range pieces {
-		if text != "" && (len(text) >= opt.Min || len(text)+2+len(p.text) > opt.Max+slack) {
+		if text != "" && chunkIsFull(text, p.text, opt) {
 			out = append(out, Chunk{Ord: len(out), Heading: heading, Text: strings.TrimSpace(text)})
 			text = ""
 		}
@@ -68,16 +64,33 @@ func ChunkBody(body string, opt ChunkOptions) []Chunk {
 			text = p.text
 			continue
 		}
-		if p.continuation {
-			text += "\n\n" + p.text
-		} else {
-			text += "\n\n" + p.headingLine() + "\n" + p.text
-		}
+		text += "\n\n" + joinedPiece(&p)
 	}
 	if text != "" {
 		out = append(out, Chunk{Ord: len(out), Heading: heading, Text: strings.TrimSpace(text)})
 	}
 	return out
+}
+
+// chunkIsFull tells whether a chunk being packed takes no more pieces: it has
+// reached Min, or the next piece would push it past Max by more than half of
+// Min — a cut fence tail of a few bytes is worth attaching, a whole paragraph
+// is not.
+func chunkIsFull(text, next string, opt ChunkOptions) bool {
+	if len(text) >= opt.Min {
+		return true
+	}
+	return len(text)+2+len(next) > opt.Max+opt.Min/2
+}
+
+// joinedPiece is a piece as it is appended to a chunk of other sections: a
+// continuation of a cut section follows directly, and a section follows its
+// heading line, so it keeps its context.
+func joinedPiece(p *section) string {
+	if p.continuation {
+		return p.text
+	}
+	return p.headingLine() + "\n" + p.text
 }
 
 // section is one heading-delimited part of the body; continuation marks the
@@ -176,22 +189,27 @@ func SplitSections(body string) *Outline {
 		}
 		cur, buf = -1, nil
 	}
+	// A line that starts a fence opens it, and the fence's own marker closes
+	// it; a `#` line inside a fence is code, not a heading.
+	fenceStep := func(trimmed string) {
+		switch {
+		case !fence:
+			fence, marker = true, trimmed[:3]
+		case strings.HasPrefix(trimmed, marker):
+			fence = false
+		}
+	}
 	for _, span := range lineSpans(body) {
 		line := body[span.start : span.start+span.text]
 		trimmed := strings.TrimLeft(line, " ")
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			if !fence {
-				fence, marker = true, trimmed[:3]
-			} else if strings.HasPrefix(trimmed, marker) {
-				fence = false
-			}
+		if isFenceLine(trimmed) {
+			fenceStep(trimmed)
 		} else if !fence {
 			if level, title, ok := ATXHeading(line); ok {
 				flush()
-				if level-1 <= len(stack) {
-					stack = stack[:level-1]
-				}
-				stack = append(stack, title)
+				// The stack is cut to the parent's depth, then this heading
+				// is pushed.
+				stack = append(stack[:min(level-1, len(stack))], title)
 				o.secs = append(o.secs, section{level: level, title: title, breadcrumb: slices.Clone(stack),
 					start: span.start, headingLen: span.text + span.br})
 				cur = len(o.secs) - 1
@@ -202,6 +220,12 @@ func SplitSections(body string) *Outline {
 	}
 	flush()
 	return o
+}
+
+// isFenceLine reports whether a line, trimmed of its leading spaces, opens or
+// closes a code fence: three backticks or three tildes to start it.
+func isFenceLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~")
 }
 
 // Outline is a body cut at its headings by SplitSections: the one definition

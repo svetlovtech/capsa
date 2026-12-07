@@ -31,7 +31,7 @@ type cli struct {
 func newRootCmd() *cobra.Command {
 	c := &cli{}
 	root := &cobra.Command{
-		Use:   "capsa",
+		Use:   serverName,
 		Short: "A memory and knowledge base for AI agents over HelixDB",
 		Long: "capsa keeps OKF knowledge bundles in HelixDB, and serves\n" +
 			"them to agents over MCP, searched by meaning and by words and consolidated by the agent.\n" +

@@ -316,13 +316,8 @@ func newConfigExportCmd(c *cli) *cobra.Command {
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			// The flags are parsed by now: a mistake in invoking the command
 			// is answered before any configuration is read.
-			switch {
-			case format != exportEnv && format != exportJSON:
-				return usagef("--format is env or json, got %q", format)
-			case out == "" && !redact:
-				return usagef("config export needs --out FILE: the file holds the database password and the API keys in clear (mode 0600); --redact writes placeholders instead and may go to stdout")
-			case out == "" && force:
-				return usagef("--force replaces the file named by --out")
+			if err := exportUsage(format, out, redact, force); err != nil {
+				return err
 			}
 			return c.load(cmd.Name())
 		},
@@ -332,14 +327,7 @@ func newConfigExportCmd(c *cli) *cobra.Command {
 				return fmt.Errorf("config export: %w", err)
 			}
 			if out == "" {
-				// Redacted: the file itself is the output and the summary
-				// is a diagnostic.
-				if _, err := os.Stdout.WriteString(text); err != nil {
-					return fmt.Errorf("config export: %w", err)
-				}
-				fmt.Fprintf(os.Stderr, "config export: %d keys to stdout, %d redacted, %d left out: %s\n",
-					len(sum.Written), len(sum.RedactedKeys), len(sum.LeftOut), sum.Note)
-				return nil
+				return printRedacted(text, &sum)
 			}
 			path, err := filepath.Abs(out)
 			if err != nil {
@@ -358,6 +346,31 @@ func newConfigExportCmd(c *cli) *cobra.Command {
 	cmd.Flags().BoolVarP(&redact, "redact", "r", false, "write <set> instead of a secret that is set — one that is not set is not written; without --out the file goes to stdout")
 	cmd.Flags().BoolVar(&force, "force", false, "replace an existing --out file")
 	return cmd
+}
+
+// exportUsage refuses the flags of `capsa config export` as they cannot go
+// together: the format, and a file-less export that is not redacted.
+func exportUsage(format, out string, redact, force bool) error {
+	switch {
+	case format != exportEnv && format != exportJSON:
+		return usagef("--format is env or json, got %q", format)
+	case out == "" && !redact:
+		return usagef("config export needs --out FILE: the file holds the database password and the API keys in clear (mode 0600); --redact writes placeholders instead and may go to stdout")
+	case out == "" && force:
+		return usagef("--force replaces the file named by --out")
+	}
+	return nil
+}
+
+// printRedacted writes a redacted export to stdout — the file itself is the
+// output — and its summary to stderr as a diagnostic.
+func printRedacted(text string, sum *exportSummary) error {
+	if _, err := os.Stdout.WriteString(text); err != nil {
+		return fmt.Errorf("config export: %w", err)
+	}
+	fmt.Fprintf(os.Stderr, "config export: %d keys to stdout, %d redacted, %d left out: %s\n",
+		len(sum.Written), len(sum.RedactedKeys), len(sum.LeftOut), sum.Note)
+	return nil
 }
 
 // renderExport is the export in either format, and its summary. madeAt is
@@ -660,24 +673,31 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 				r.IndexesBuilt = report.IndexesBuilt
 			}
 			r.Database.Reachable = true
-			for _, check := range report.Checks {
-				switch check.Status {
-				case capsa.StatusFailed:
-					r.Error += check.Name + ": " + check.Detail + "; "
-					if check.Name == "server" {
-						r.Database.Reachable = false
-					}
-				case capsa.StatusWarn:
-					r.Warnings = append(r.Warnings, check.Name+": "+check.Detail)
-				case capsa.StatusOK:
-					// Said in full by `capsa doctor`; the check needs no word here.
-				}
-			}
+			r.readChecks(report)
 			r.Error = strings.TrimSpace(strings.TrimSuffix(r.Error, ";"))
 			r.Warnings = append(r.Warnings, modelWarning)
 			r.OK = report.Ready
 			return r.finish()
 		},
+	}
+}
+
+// readChecks folds the doctor's checks into the report: a failed one is an
+// error (the server's own: the database is not reachable), a warning one a
+// warning; a passing one is said in full by `capsa doctor` and needs no word
+// here.
+func (r *checkReport) readChecks(report *capsa.Report) {
+	for _, check := range report.Checks {
+		switch check.Status {
+		case capsa.StatusFailed:
+			r.Error += check.Name + ": " + check.Detail + "; "
+			if check.Name == "server" {
+				r.Database.Reachable = false
+			}
+		case capsa.StatusWarn:
+			r.Warnings = append(r.Warnings, check.Name+": "+check.Detail)
+		case capsa.StatusOK:
+		}
 	}
 }
 
