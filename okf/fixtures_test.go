@@ -4,17 +4,18 @@ package okf
 // package may use them, and no fixture literal repeats them.
 const (
 	// Bundle file names.
-	indexName  = "index.md"
-	logName    = "log.md"
-	aName      = "a.md"
-	bName      = "b.md"
-	cName      = "c.md"
-	dName      = "d.md"
-	sName      = "s.md"
-	uName      = "u.md"
-	readmeName = "README.md"
-	txtName    = "a.txt"
-	envExPath  = "assets/.env.example"
+	indexName   = "index.md"
+	logName     = "log.md"
+	aName       = "a.md"
+	bName       = "b.md"
+	cName       = "c.md"
+	dName       = "d.md"
+	sName       = "s.md"
+	uName       = "u.md"
+	readmeName  = "README.md"
+	txtName     = "a.txt"
+	escapesName = "../a.txt"
+	envExPath   = "assets/.env.example"
 
 	// Concept ids and link targets.
 	tasksA      = "tasks/a"

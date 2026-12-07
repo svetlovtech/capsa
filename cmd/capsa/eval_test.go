@@ -37,6 +37,7 @@ const (
 	baselineFullContext   = "full-context"
 	baselineNoMemory      = "no-memory"
 	reportHelixDB         = "helixdb.md"
+	reportModels          = "models.md"
 	reportPublicBenchmark = "public_benchmark.md"
 	reportPresets         = "presets.md"
 	reportResources       = "resources.md"
@@ -546,13 +547,13 @@ var quoted = []struct{ readme, report, says string }{
 	{"28 %", reportPresets, "(−28 %)"},
 	// The width of the default model (docs/eval/models.md §7, 2026-12-06): the
 	// README's reason for 1024 against the page's paired count at R@1.
-	{"the first place is lost on seven questions of 70 and won on none", "models.md", "0 / 34 / 7 at R@1"},
+	{"the first place is lost on seven questions of 70 and won on none", reportModels, "0 / 34 / 7 at R@1"},
 	// The default model's own public figures (docs/eval/models.md §6 and §7,
 	// 2026-12-06): its two rows beside the former default's, and the width's
 	// recommendation as it stands on the two public sets.
-	{"the default model reaches 0.379 and 0.755", "models.md", "0.379 on NFCorpus and 0.755 on SciFact"},
-	{"0.379 against 0.369", "models.md", "0.379 against 0.369"},
-	{"0.755 against 0.756", "models.md", "0.755 against 0.756"},
+	{"the default model reaches 0.379 and 0.755", reportModels, "0.379 on NFCorpus and 0.755 on SciFact"},
+	{"0.379 against 0.369", reportModels, "0.379 against 0.369"},
+	{"0.755 against 0.756", reportModels, "0.755 against 0.756"},
 	// The reports give these to more decimals than the README prints.
 	{"nDCG@10 0.297", reportPublicBenchmark, "0.29745"},
 	{"on SciFact 0.642", reportPublicBenchmark, "0.64156"},
