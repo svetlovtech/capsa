@@ -73,26 +73,38 @@ func (s *Service) CancelTask(ctx context.Context, tok *store.Token, slug, concep
 	if st != okf.TaskOpen && st != okf.TaskInProgress {
 		return nil, fmt.Errorf("%w: %s is %s, not open or in progress", ErrInvalidTask, c.Path, st)
 	}
-	lease, has, err := s.repo.GetTaskLease(ctx, c.ID)
+	detail, mine, err := s.cancelLease(ctx, tok, c, st == okf.TaskInProgress)
 	if err != nil {
-		return nil, wrap("get task lease", err)
-	}
-	var detail map[string]any
-	switch {
-	case !has:
-	case lease.TokenID != tok.ID && st == okf.TaskInProgress:
-		return nil, fmt.Errorf("%w: %s is held by another token (%s)", ErrForbidden, c.Path, lease.Holder)
-	case lease.TokenID == tok.ID:
-		detail = leaseDetail(&lease)
+		return nil, err
 	}
 	v, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskCancelled, nil, holdingLease(tok.ID), auditAs("task.cancel", detail))
 	if err != nil {
 		return nil, err
 	}
-	if has && lease.TokenID == tok.ID {
+	if mine {
 		s.releaseQuietly(ctx, c, tok)
 	}
 	return v, nil
+}
+
+// cancelLease is the lease's word on a cancel: what the audit row says of it,
+// whether it is the caller's own (released after the write), and the
+// refusal. A task in progress held by another token is refused with who
+// holds it; the holder's own lease goes into the row; a task with no lease
+// is free to any token with the write scope.
+func (s *Service) cancelLease(ctx context.Context, tok *store.Token, c *store.Concept, inProgress bool) (detail map[string]any, mine bool, err error) {
+	lease, has, err := s.repo.GetTaskLease(ctx, c.ID)
+	if err != nil {
+		return nil, false, wrap("get task lease", err)
+	}
+	switch {
+	case !has:
+	case lease.TokenID != tok.ID && inProgress:
+		return nil, false, fmt.Errorf("%w: %s is held by another token (%s)", ErrForbidden, c.Path, lease.Holder)
+	case lease.TokenID == tok.ID:
+		detail = leaseDetail(&lease)
+	}
+	return detail, has && lease.TokenID == tok.ID, nil
 }
 
 // ReopenTask writes status open as a new version (journal 027): a done,
