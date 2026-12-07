@@ -40,8 +40,8 @@ const rankStep = 10_000
 // of the column has no rank, the column is renumbered by rankStep in its
 // own order first, in the same call: bookkeeping — no row of the feed for a
 // renumbered task, and the reorder's own row carries the count (ruling of
-// 2026-12-05). The reorder is one guarded set of the property under journal
-// 021's rule: the holder's token passes, another token's lease refuses it
+// 2026-12-05). The reorder is one guarded set of the property under the
+// lease rule: the holder's token passes, another token's lease refuses it
 // with ErrLeaseHeld. No version, no content.
 func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conceptPath string, in ReorderInput) (*ReorderResult, error) {
 	b, err := s.bundleForTaskWrite(ctx, tok, slug)
