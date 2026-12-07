@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Added
+
+- **lint** — five hygiene rules, none an error: `CAPSA-W005` a frontmatter key that is neither in OKF v0.3's
+  vocabulary nor `x-`-prefixed (a warning: §4.1 asks producers to name their own keys `x-<producer>-<name>`),
+  `CAPSA-W006` a body over 32 KiB, `CAPSA-I015` an island — a current concept with no link in and no link out —,
+  `CAPSA-I016` a title of one word and `CAPSA-I017` a title two current concepts share. The registry is 50 rules.
+  `okf.LintReport.MissingTargets` ranks, by the links that point at them, the targets `OKF-I007` reports one
+  finding at a time: `capsa lint` names the five most wanted after its verdict, the JSON and `okf_lint` carry the
+  list. A write's `lint` counts an unknown key as a warning, as an import does.
+
 ### Changed
 
 - **docs** — The benchmark measures the 9b of the default's family (`perplexity/pplx-embed-v2-context-9b`, 2026-12-07) —
