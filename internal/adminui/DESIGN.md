@@ -1259,6 +1259,27 @@ store's `token.create` row carries the scopes and the bundles and no name; and
 a row's link is text 15–16px high in a row of 32–39px — the spacing is WCAG
 2.5.8's exception. The measures are in `docs/design.md`.
 
+**Search and Activity (2026-12-07).** Against a live instance without an
+embeddings provider — a bundle of three concepts and five tasks, ten searches
+seeded in the query log — and two installations, by the reranker alone. Without
+one: `/status` names none, Search shows no control of it and no «Rerank: On»,
+and a hit's head reads `fts · 3 ms · 1 hit`, never «reranked». With one named
+(an address nothing listens on): `/status` names it, the control is on the
+form with its name in the option, and the head says «reranked by» it. Activity
+at 1440, 960 and 390: the head «The last 30 days» — the change feed's writes,
+the share of the searches empty, the latency's p50 and p95, each with the age
+of its read — the timeline (a lane a kind, a column a day), the switcher with
+The feed marked, and the heads in the order Changes → What was asked → Audit
+rows; no sideways scroll, no page error. «Run again» on a row at each width:
+Search opened with the row's query run in the word leg — the text compared on
+the page, in no address — and the page was not reloaded (a marker set before
+the click outlived it); the fragment left the address. **Not run:** the dark
+scheme, the AA gate, and a replay of a row in `vector+rerank` — a scratch
+without an embeddings provider logs the word search alone. Two findings that
+are not the screens': the timeline's last axis label is clipped under
+1000px wide (Pulse's `Timeline`); a row of the admin search carries its mode
+alone, so «Run again» replays it with the reranker off.
+
 **Tokens and bundles.** Against a live instance (three bundles, one concept,
 two tokens seeded through the admin API, and a search made with one of them
 over `/mcp`): the scopes as chips in the form's order and the bundle by its
