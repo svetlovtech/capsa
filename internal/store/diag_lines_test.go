@@ -2,6 +2,9 @@ package store
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -18,6 +21,10 @@ import (
 // covers, or reads a whole label, asks this after it and is answered with
 // nothing. The server's other checks are no business of these tests: an
 // in-memory test server always warns about its storage.
+//
+// The diagnostics are the installation's: a property another test filters
+// on is in them too, for the rest of the binary. A test whose own reads must
+// add no line compares engineQueries before and after them.
 func engineNames(ctx context.Context, t *testing.T, c *helixdb.Client, texts ...string) []string {
 	t.Helper()
 	checks, err := c.Diagnostics(ctx)
@@ -36,4 +43,38 @@ func engineNames(ctx context.Context, t *testing.T, c *helixdb.Client, texts ...
 		}
 	}
 	return named
+}
+
+// engineQueries is the queries the engine's diagnostics counted, a line of
+// engineNames without its count and its age: `<what the query did>: <n>
+// queries, last seen …`.
+func engineQueries(ctx context.Context, t *testing.T, c *helixdb.Client, texts ...string) map[string]int {
+	t.Helper()
+	counts := make(map[string]int)
+	for _, line := range engineNames(ctx, t, c, texts...) {
+		name, rest, ok := strings.Cut(line, ": ")
+		if !ok {
+			continue
+		}
+		if n, _, ok := strings.Cut(rest, " "); ok {
+			if queries, err := strconv.Atoi(n); err == nil {
+				counts[name] += queries
+			}
+		}
+	}
+	return counts
+}
+
+// engineAdded is what the later counts have over the earlier: a line first
+// seen, or one that counted more queries. Nothing: the reads between the two
+// asked for no property without an index and read no whole label.
+func engineAdded(before, after map[string]int) []string {
+	var added []string
+	for name, n := range after {
+		if more := n - before[name]; more > 0 {
+			added = append(added, fmt.Sprintf("%s: %d more", name, more))
+		}
+	}
+	slices.Sort(added)
+	return added
 }
