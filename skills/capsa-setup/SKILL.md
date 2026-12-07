@@ -506,6 +506,8 @@ Server address `http://127.0.0.1:8116/mcp`, header
 `Authorization: Bearer <token>`. Streamable HTTP. `capsa token create
 --client <name>` (step 5) prints each entry with the token in it; by hand:
 
+For optional capture at compaction, install from a clone with `claude plugin install capsa-episode --marketplace ./plugins` (Claude Code) or `node plugins/install-opencode.mjs` (OpenCode). Set `CAPSA_EPISODE_BUNDLE` in the client's environment and restart it. The target needs write access. [Installation and client versions](../../plugins/README.md).
+
 Claude Code:
 
 ```bash

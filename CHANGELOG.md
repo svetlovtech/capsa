@@ -2,6 +2,8 @@
 
 ### Added
 
+- **plugins** — Optional Claude Code and OpenCode hooks ask the session's agent for one project note at compaction when a target bundle is configured.
+
 - **adminui** — **Tokens** (`/admin/tokens`): a preset above the scopes — reads only, reads and writes, custom — the checkboxes following the choice and
   still settable one by one; a bundle's deletion asks for its slug to be typed before the button opens (`internal/adminui/DESIGN.md`, "System — the tokens
   and the bundles").

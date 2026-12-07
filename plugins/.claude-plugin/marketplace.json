@@ -1,0 +1,12 @@
+{
+  "name": "capsa-local",
+  "owner": {
+    "name": "capsa"
+  },
+  "plugins": [
+    {
+      "name": "capsa-episode",
+      "source": "./episode"
+    }
+  ]
+}

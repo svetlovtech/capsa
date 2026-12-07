@@ -134,6 +134,8 @@ Cursor, Windsurf, Cline: a JSON entry under `mcpServers`. Clients call the trans
 }
 ```
 
+Claude Code and OpenCode can also ask the agent to leave one project note at compaction. Set the target bundle to enable the [optional session plugins](plugins/README.md).
+
 OpenCode V2 keeps its servers under `mcp.servers`:
 
 ```json
