@@ -4,10 +4,10 @@
 # annotations. On pull requests and pushes to main, and weekly — a new query
 # or a new CVE in a dependency finds the code that was not touched.
 #
-# Report-only on its first day (2026-12-05): the job cannot fail a pull
-# request until its first alerts are read — a query that is noisy is
-# switched off in the config, and the job becomes a gate by removing its
-# `continue-on-error` (run/reports/CI2b.md names the follow-up).
+# The analysis is a gate (since 2026-12-07): it fails a pull request and a
+# push when it finds something. The alerts of the first day were read and
+# fixed; a query that proves noisy is switched off by id in
+# .github/codeql/codeql-config.yml, never by widening this workflow.
 name: CodeQL
 
 on:
@@ -42,7 +42,6 @@ jobs:
     name: Analyze (go)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: true
     permissions:
       actions: read
       contents: read
