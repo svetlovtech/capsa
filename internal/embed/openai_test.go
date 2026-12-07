@@ -21,6 +21,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const (
+	msgDoesNotParse = "does not parse"
+	urlX            = "http://x"
+	keyIndex        = "index"
+)
+
 type captured struct {
 	body map[string]any
 	auth string
@@ -51,16 +57,16 @@ func api(t *testing.T, script map[int]int) (*OpenAI, *captured, *atomic.Int32) {
 		var req struct {
 			Input []string `json:"input"`
 		}
-		require.NoError(t, json.Unmarshal(raw, &req))
+		assert.NoError(t, json.Unmarshal(raw, &req))
 		// Answer out of order: the client must sort by index. A vector is
 		// [10*call + index, 0, 0], so the caller can tell the texts apart
 		// across batches.
 		data := make([]map[string]any, 0, len(req.Input))
 		for i := range slices.Backward(req.Input) {
-			data = append(data, map[string]any{"index": i, "embedding": []float32{float32(i + 10*(n-1)), 0, 0}})
+			data = append(data, map[string]any{keyIndex: i, fieldEmbedding: []float32{float32(i + 10*(n-1)), 0, 0}})
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+		_ = json.NewEncoder(w).Encode(map[string]any{fieldData: data})
 	}
 	srv := httptest.NewServer(handler)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
@@ -75,13 +81,13 @@ func api(t *testing.T, script map[int]int) (*OpenAI, *captured, *atomic.Int32) {
 
 func TestOpenAIEmbedSendsKindAndSortsByIndex(t *testing.T) {
 	p, got, _ := api(t, nil)
-	vecs, err := p.Embed(context.Background(), []string{"one", "two", "three"}, Query)
+	vecs, err := p.Embed(context.Background(), []string{textOne, "two", "three"}, Query)
 	require.NoError(t, err)
 	require.Len(t, vecs, 3)
 	assert.Equal(t, []float32{0, 0, 0}, vecs[0], "vectors come back in input order")
 	assert.Equal(t, []float32{10, 0, 0}, vecs[2])
 	assert.Equal(t, "m", got.body["model"])
-	assert.Equal(t, float64(3), got.body["dimensions"])
+	assert.InDelta(t, float64(3), got.body["dimensions"], 1e-9)
 	assert.Equal(t, "query", got.body["input_type"])
 	assert.Equal(t, "Bearer k", got.auth)
 	assert.Equal(t, []any{"Q:three"}, got.body["input"], "batch of 2: the second call carries the third text, with the query prefix")
@@ -114,7 +120,7 @@ func TestOpenAISendsDataCollectionOnlyWhenSet(t *testing.T) {
 		raw, err := io.ReadAll(r.Body)
 		assert.NoError(t, err)
 		var body map[string]any
-		require.NoError(t, json.Unmarshal(raw, &body))
+		assert.NoError(t, json.Unmarshal(raw, &body))
 		bodies = append(bodies, body)
 		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1,0,0]}]}`))
 	}))
@@ -263,8 +269,8 @@ func TestOpenAIFinalAnswersAreNotRetried(t *testing.T) {
 	}{
 		"wrong dimension":   {answer: `{"data":[{"index":0,"embedding":[1,2]}]}`, want: "2 dimensions, want 3"},
 		"index twice":       {answer: `{"data":[{"index":0,"embedding":[1,0,0]},{"index":0,"embedding":[0,1,0]}]}`, texts: 2, want: "returned index 0 twice"},
-		"does not parse":    {answer: `{"data":[{"index":0,"embedding":"nope"}]}`, want: "does not parse"},
-		"not JSON at all":   {answer: `<html>gateway</html>`, want: "does not parse"},
+		msgDoesNotParse:     {answer: `{"data":[{"index":0,"embedding":"nope"}]}`, want: msgDoesNotParse},
+		"not JSON at all":   {answer: `<html>gateway</html>`, want: msgDoesNotParse},
 		"client error":      {answer: `{"error":{"message":"bad key"}}`, status: 401, want: "status 401"},
 		"error in a 200":    {answer: `{"error":{"message":"no credits"}}`, want: "no credits"},
 		"forbidden":         {answer: `no`, status: 403, want: "status 403"},
@@ -312,7 +318,7 @@ func TestOpenAIRetriesWhatCanChange(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":[{"index":0,"emb`))
 		w.(http.Flusher).Flush()
 		conn, _, err := w.(http.Hijacker).Hijack()
-		require.NoError(t, err)
+		assert.NoError(t, err)
 		_ = conn.Close()
 	}))
 	t.Cleanup(srv.Close)
@@ -327,11 +333,11 @@ func TestOpenAIRetriesWhatCanChange(t *testing.T) {
 
 func TestNewOpenAIValidatesConfig(t *testing.T) {
 	_, err := NewOpenAI(&OpenAIConfig{Model: "m", Dim: 3})
-	assert.Error(t, err)
-	_, err = NewOpenAI(&OpenAIConfig{BaseURL: "http://x", Dim: 3})
-	assert.Error(t, err)
-	_, err = NewOpenAI(&OpenAIConfig{BaseURL: "http://x", Model: "m"})
-	assert.Error(t, err)
+	require.Error(t, err)
+	_, err = NewOpenAI(&OpenAIConfig{BaseURL: urlX, Dim: 3})
+	require.Error(t, err)
+	_, err = NewOpenAI(&OpenAIConfig{BaseURL: urlX, Model: "m"})
+	require.Error(t, err)
 	p, err := NewOpenAI(&OpenAIConfig{BaseURL: "http://x/", Model: " m ", Dim: 3})
 	require.NoError(t, err)
 	assert.Equal(t, "m", p.Name())
@@ -339,8 +345,8 @@ func TestNewOpenAIValidatesConfig(t *testing.T) {
 	assert.Equal(t, defaultBatch, p.cfg.Batch)
 	assert.Equal(t, DefaultTimeout, p.cfg.Client.Timeout)
 	assert.Equal(t, DefaultTimeout, p.Timeout())
-	assert.Equal(t, "http://x", p.cfg.BaseURL, "the trailing slash is trimmed")
-	p, err = NewOpenAI(&OpenAIConfig{BaseURL: "http://x", Model: "m", Dim: 3, Timeout: 45 * time.Second})
+	assert.Equal(t, urlX, p.cfg.BaseURL, "the trailing slash is trimmed")
+	p, err = NewOpenAI(&OpenAIConfig{BaseURL: urlX, Model: "m", Dim: 3, Timeout: 45 * time.Second})
 	require.NoError(t, err)
 	assert.Equal(t, 45*time.Second, p.Timeout(), "a time given is the time a request gets")
 	assert.Equal(t, 45*time.Second, p.cfg.Client.Timeout, "and the client's")
@@ -388,9 +394,9 @@ func (s *sized) RoundTrip(r *http.Request) (*http.Response, error) {
 		if err != nil {
 			return nil, fmt.Errorf("a text is t<N>, got %q", text)
 		}
-		data = append(data, map[string]any{"index": len(data), "embedding": []float32{float32(n), 0, 0}})
+		data = append(data, map[string]any{keyIndex: len(data), fieldEmbedding: []float32{float32(n), 0, 0}})
 	}
-	payload, err := json.Marshal(map[string]any{"data": data})
+	payload, err := json.Marshal(map[string]any{fieldData: data})
 	if err != nil {
 		return nil, err
 	}
@@ -480,7 +486,7 @@ func TestOpenAISplitsDownToOneText(t *testing.T) {
 
 	endpoint.asked = nil
 	_, err = p.Embed(t.Context(), numbered(1), Document)
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Equal(t, []int{1, 1, 1}, endpoint.asked, "one text is retried like any exchange that did not complete")
 
 	// The caller's deadline has passed: one request, no halves, no retry.
@@ -488,21 +494,21 @@ func TestOpenAISplitsDownToOneText(t *testing.T) {
 	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()
 	_, err = p.Embed(expired, numbered(64), Document)
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Contains(t, err.Error(), "embeddings cancelled")
 	assert.Empty(t, endpoint.asked, "nothing was sent: the caller's time is over")
 
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
 	_, err = p.Embed(cancelled, numbered(64), Document)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 	assert.Empty(t, endpoint.asked)
 
 	// A server error is no timeout: the batch is asked again whole.
 	endpoint = &sized{status: http.StatusServiceUnavailable}
 	_, err = stubbed(t, endpoint, 2).Embed(t.Context(), numbered(2), Query)
 	require.Error(t, err)
-	assert.NotErrorIs(t, err, context.DeadlineExceeded, "a status is no deadline")
+	require.NotErrorIs(t, err, context.DeadlineExceeded, "a status is no deadline")
 	assert.Equal(t, []int{2, 2, 2}, endpoint.asked, "the same batch, three attempts")
 }
 
@@ -533,7 +539,7 @@ func TestFakeIsDeterministicAndUnit(t *testing.T) {
 
 	f.Err = errors.New("provider down")
 	_, err = f.Embed(context.Background(), []string{"x"}, Query)
-	assert.ErrorIs(t, err, f.Err)
+	require.ErrorIs(t, err, f.Err)
 	assert.Equal(t, "fake", f.Name())
 	assert.Equal(t, 1024, f.Dim())
 	assert.Equal(t, 64, NewFake(0).Dim())
@@ -576,7 +582,7 @@ func TestOpenAIReadsLargeAnswers(t *testing.T) {
 	p.backoff = time.Millisecond
 	_, err = p.Embed(context.Background(), []string{"x"}, Query)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "does not parse")
+	assert.Contains(t, err.Error(), msgDoesNotParse)
 }
 
 // The retry waits for the provider's Retry-After (capped at 10 s) when that
@@ -598,7 +604,7 @@ func TestOpenAIHonoursRetryAfter(t *testing.T) {
 	defer cancel()
 	_, err = p.Embed(ctx, []string{"x"}, Query)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.DeadlineExceeded, "the wait for the retry outlived the context, which ended it")
+	require.ErrorIs(t, err, context.DeadlineExceeded, "the wait for the retry outlived the context, which ended it")
 	assert.Equal(t, int32(1), calls.Load(), "no retry before the wait was over")
 }
 
@@ -645,7 +651,7 @@ func TestOpenAIFailureShapes(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":[`))
 		w.(http.Flusher).Flush()
 		conn, _, err := w.(http.Hijacker).Hijack()
-		require.NoError(t, err)
+		assert.NoError(t, err)
 		_ = conn.Close()
 	}))
 	t.Cleanup(cut.Close)

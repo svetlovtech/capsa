@@ -12,29 +12,61 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// The `--name`, `--client`, `--transport` and `--url` flags of `capsa token
+// create`, the `--login` flag of `capsa user add`, the JSON keys of a client
+// entry, the client named Cursor, the scope of a plain reader, the
+// mcpAddress warnings, and the loopback and wildcard addresses of the test
+// server.
+const (
+	cmdUserAdd           = "add"
+	cmdTokenCreate       = "create"
+	clientOpencode       = "opencode"
+	keyType              = "type"
+	msgNotHTTPS          = "not https"
+	urlMCPLoopback       = "http://127.0.0.1:8116/mcp"
+	urlMCPAlt            = "http://127.0.0.1:9000/mcp"
+	flagPasswordStdin    = "--password-stdin"
+	urlAdminConsole      = "http://127.0.0.1:8116/admin/"
+	flagName             = "--name"
+	flagClient           = "--client"
+	flagTransport        = "--transport"
+	flagURL              = "--url"
+	flagLogin            = "--login"
+	keyHeaders           = "headers"
+	clientCursor         = "cursor"
+	keyCommand           = "command"
+	keyArgs              = "args"
+	warnEveryInterface   = "every interface"
+	warnListensOn        = "listens on"
+	addrLoopback8116     = "127.0.0.1:8116"
+	addrWildcard8116     = "0.0.0.0:8116"
+	addrIPv6Loopback8116 = "[::1]:8116"
+	scopeRead            = "read"
+)
+
 func TestTokenCommands(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
 
-	code, out := runArgs(t, "token", "create", "--name", "agent", "--scopes", "read, write")
+	code, out := runArgs(t, cmdToken, cmdTokenCreate, flagName, "agent", "--scopes", "read, write")
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
-	token, _ := got["token"].(string)
+	token, _ := got[cmdToken].(string)
 	assert.Contains(t, token, "mem_", "the secret is shown once, with its prefix")
 	assert.Equal(t, "agent", got["name"])
-	assert.Equal(t, []any{"read", "write"}, got["scopes"], "the comma-separated list is split")
+	assert.Equal(t, []any{scopeRead, "write"}, got["scopes"], "the comma-separated list is split")
 	assert.Nil(t, got["bundles"], "no restriction")
 	assert.NotContains(t, got, "tools", "a token without --tools has the installation's groups: the field is absent")
 	assert.Contains(t, got["note"], "shown once")
 	assert.NotContains(t, got, "client_config", "only --client prints one")
 
-	code, out = runArgs(t, "token", "create", "--name", "lean", "--tools", "core, tasks")
+	code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, "lean", "--tools", "core, tasks")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Equal(t, []any{"core", "tasks"}, mustJSON(t, out)["tools"], "the token's own groups: sorted, as the service keeps them")
-	code, out = runArgs(t, "token", "create", "--name", "never", "--tools", "nope")
+	code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, "never", "--tools", "nope")
 	assert.Equal(t, exitUsage, code, "a name that is no group's is a usage error")
 	assert.Contains(t, out.stderr, "--tools is a comma-separated list of")
-	code, _ = runArgs(t, "token", "revoke", "--name", "never")
+	code, _ = runArgs(t, cmdToken, "revoke", flagName, "never")
 	assert.Equal(t, exitFail, code, "a refused list mints no token")
 
 	tests := []struct {
@@ -42,10 +74,10 @@ func TestTokenCommands(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"a name is unique", []string{"token", "create", "--name", "agent"}, "token create:"},
-		{"an unknown scope", []string{"token", "create", "--name", "x", "--scopes", "root"}, "unknown scope"},
-		{"a bundle that does not exist", []string{"token", "create", "--name", "x", "--bundles", "ghost"}, "bundle not found"},
-		{"no name", []string{"token", "create", "--name", " "}, "token name must be"},
+		{"a name is unique", []string{cmdToken, cmdTokenCreate, flagName, "agent"}, "token create:"},
+		{"an unknown scope", []string{cmdToken, cmdTokenCreate, flagName, "x", "--scopes", "root"}, "unknown scope"},
+		{"a bundle that does not exist", []string{cmdToken, cmdTokenCreate, flagName, "x", "--bundles", "ghost"}, "bundle not found"},
+		{"no name", []string{cmdToken, cmdTokenCreate, flagName, " "}, "token name must be"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -56,16 +88,16 @@ func TestTokenCommands(t *testing.T) {
 		})
 	}
 
-	code, out = runArgs(t, "token", "revoke", "--name", "agent")
+	code, out = runArgs(t, cmdToken, "revoke", flagName, "agent")
 	assert.Equal(t, exitOK, code, "revoking twice is not an error, as for the API")
 	assert.Equal(t, map[string]any{"revoked": "agent"}, mustJSON(t, out))
 
-	code, out = runArgs(t, "token", "revoke", "--name", "nobody")
+	code, out = runArgs(t, cmdToken, "revoke", flagName, "nobody")
 	assert.Equal(t, exitFail, code, "a name that was never issued is not found")
 	assert.Contains(t, out.stderr, "token revoke:")
 	assert.Contains(t, out.stderr, "not found")
 
-	code, out = runArgs(t, "token", "revoke")
+	code, out = runArgs(t, cmdToken, "revoke")
 	assert.Equal(t, exitFail, code, "no name: nothing to revoke")
 	assert.Contains(t, out.stderr, "token revoke:")
 }
@@ -74,7 +106,7 @@ func TestTokenCommands(t *testing.T) {
 // client_config and stderr.
 func clientEntryOf(t *testing.T, name string, args ...string) (got, cc map[string]any, stderr string) {
 	t.Helper()
-	code, out := runArgs(t, append([]string{"token", "create", "--name", name}, args...)...)
+	code, out := runArgs(t, append([]string{cmdToken, cmdTokenCreate, flagName, name}, args...)...)
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	cc, ok := got["client_config"].(map[string]any)
@@ -104,18 +136,18 @@ func TestTokenCreateClientUsage(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"an unknown client", []string{"--client", "nope"}, "--client is one of opencode, claude-code, claude-desktop, cursor, codex"},
-		{"an unknown transport", []string{"--client", "opencode", "--transport", "carrier"}, "--transport is http or stdio"},
-		{"a transport without a client", []string{"--transport", "stdio"}, "--transport and --url go with --client"},
-		{"a url without a client", []string{"--url", "http://127.0.0.1:8116/mcp"}, "--transport and --url go with --client"},
-		{"a url on stdio", []string{"--client", "opencode", "--transport", "stdio", "--url", "http://127.0.0.1:8116/mcp"}, "--url is for --transport http"},
-		{"claude desktop over http", []string{"--client", "claude-desktop", "--transport", "http"}, "runs stdio servers"},
-		{"a url that is not http(s)", []string{"--client", "opencode", "--url", "ftp://h/mcp"}, "--url must be an http(s) URL"},
-		{"stdio without an env file", []string{"--client", "opencode", "--transport", "stdio"}, "capsa config export --out FILE"},
+		{"an unknown client", []string{flagClient, "nope"}, "--client is one of opencode, claude-code, claude-desktop, cursor, codex"},
+		{"an unknown transport", []string{flagClient, clientOpencode, flagTransport, "carrier"}, "--transport is http or stdio"},
+		{"a transport without a client", []string{flagTransport, transportStdio}, "--transport and --url go with --client"},
+		{"a url without a client", []string{flagURL, urlMCPLoopback}, "--transport and --url go with --client"},
+		{"a url on stdio", []string{flagClient, clientOpencode, flagTransport, transportStdio, flagURL, urlMCPLoopback}, "--url is for --transport http"},
+		{"claude desktop over http", []string{flagClient, "claude-desktop", flagTransport, "http"}, "runs stdio servers"},
+		{"a url that is not http(s)", []string{flagClient, clientOpencode, flagURL, "ftp://h/mcp"}, "--url must be an http(s) URL"},
+		{"stdio without an env file", []string{flagClient, clientOpencode, flagTransport, transportStdio}, "capsa config export --out FILE"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			code, out := runArgs(t, append([]string{"token", "create", "--name", "x"}, tt.args...)...)
+			code, out := runArgs(t, append([]string{cmdToken, cmdTokenCreate, flagName, "x"}, tt.args...)...)
 			assert.Equal(t, exitUsage, code)
 			assert.Contains(t, out.stderr, tt.want)
 			assert.Contains(t, out.stderr, "run `capsa --help` for usage")
@@ -132,29 +164,29 @@ func TestTokenCreateClientUsage(t *testing.T) {
 func TestTokenCreateClientHTTP(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
-	t.Setenv("CAPSA_HTTP_ADDR", "127.0.0.1:8116")
+	t.Setenv(envHTTPAddr, addrLoopback8116)
 	const url = "http://127.0.0.1:8116/mcp"
 	want := map[string]func(t *testing.T, cc map[string]any, token string){
-		"opencode": func(t *testing.T, cc map[string]any, token string) {
+		clientOpencode: func(t *testing.T, cc map[string]any, token string) {
 			t.Helper()
-			assert.Equal(t, map[string]any{"type": "remote", "url": url, "oauth": false, "headers": bearerOf(token)}, cc["entry"])
-			assert.Equal(t, "opencode mcp add capsa --url "+url+" --header 'Authorization=Bearer "+token+"'", cc["command"])
+			assert.Equal(t, map[string]any{keyType: "remote", keyURL: url, "oauth": false, keyHeaders: bearerOf(token)}, cc["entry"])
+			assert.Equal(t, "opencode mcp add capsa --url "+url+" --header 'Authorization=Bearer "+token+"'", cc[keyCommand])
 		},
 		"claude-code": func(t *testing.T, cc map[string]any, token string) {
 			t.Helper()
-			assert.Equal(t, map[string]any{"type": "http", "url": url, "headers": bearerOf(token)}, cc["entry"])
-			assert.Equal(t, "claude mcp add --transport http capsa "+url+" --header 'Authorization: Bearer "+token+"'", cc["command"])
+			assert.Equal(t, map[string]any{keyType: "http", keyURL: url, keyHeaders: bearerOf(token)}, cc["entry"])
+			assert.Equal(t, "claude mcp add --transport http capsa "+url+" --header 'Authorization: Bearer "+token+"'", cc[keyCommand])
 		},
-		"cursor": func(t *testing.T, cc map[string]any, token string) {
+		clientCursor: func(t *testing.T, cc map[string]any, token string) {
 			t.Helper()
-			assert.Equal(t, map[string]any{"url": url, "headers": bearerOf(token)}, cc["entry"])
-			assert.NotContains(t, cc, "command", "no command is documented: the entry goes into mcp.json")
+			assert.Equal(t, map[string]any{keyURL: url, keyHeaders: bearerOf(token)}, cc["entry"])
+			assert.NotContains(t, cc, keyCommand, "no command is documented: the entry goes into mcp.json")
 		},
 		"codex": func(t *testing.T, cc map[string]any, token string) {
 			t.Helper()
 			assert.NotContains(t, cc, "entry", "Codex's configuration is TOML, not JSON")
-			assert.Equal(t, "codex mcp add capsa --url "+url+" --bearer-token-env-var CAPSA_TOKEN", cc["command"])
-			assert.Equal(t, map[string]any{"CAPSA_TOKEN": token}, cc["env"], "the command reads the bearer by variable name")
+			assert.Equal(t, "codex mcp add capsa --url "+url+" --bearer-token-env-var CAPSA_TOKEN", cc[keyCommand])
+			assert.Equal(t, map[string]any{tokenEnv: token}, cc[exportEnv], "the command reads the bearer by variable name")
 			assert.Equal(t, "[mcp_servers.capsa]\nurl = \""+url+"\"\nhttp_headers = { \"Authorization\" = \"Bearer "+token+"\" }\n", cc["toml"])
 		},
 	}
@@ -164,13 +196,13 @@ func TestTokenCreateClientHTTP(t *testing.T) {
 			continue
 		}
 		t.Run(cl.name, func(t *testing.T) {
-			got, cc, stderr := clientEntryOf(t, "http-"+cl.name, "--client", cl.name)
-			token, _ := got["token"].(string)
+			got, cc, stderr := clientEntryOf(t, "http-"+cl.name, flagClient, cl.name)
+			token, _ := got[cmdToken].(string)
 			require.True(t, strings.HasPrefix(token, "mem_"))
 			assert.Equal(t, cl.name, cc["client"])
 			assert.Equal(t, "http", cc["transport"])
 			assert.Equal(t, cl.place, cc["file"])
-			assert.Equal(t, url, cc["url"])
+			assert.Equal(t, url, cc[keyURL])
 			assert.Contains(t, stderr, "listens on 127.0.0.1:8116", "a loopback address reaches this machine only")
 			want[cl.name](t, cc, token)
 			assert.NotContains(t, asJSON(t, cc), "CAPSA_CONTENT_KEY", "a remote entry carries nothing of the configuration")
@@ -184,21 +216,21 @@ func TestTokenCreateClientHTTP(t *testing.T) {
 		wantWarn   string
 		noWarn     string
 	}{
-		{"the default from a wildcard bind", "0.0.0.0:9000", "", "http://127.0.0.1:9000/mcp", "every interface", ""},
-		{"the default from IPv6 loopback", "[::1]:8116", "", "http://[::1]:8116/mcp", "listens on [::1]:8116", ""},
-		{"the default from a public address", "capsa.example.com:8116", "", "http://capsa.example.com:8116/mcp", "", "listens on"},
-		{"a plain http url elsewhere", "127.0.0.1:8116", "http://10.0.0.5:8116/mcp", "http://10.0.0.5:8116/mcp", "not https", "listens on"},
-		{"an https url", "127.0.0.1:8116", "https://capsa.example.com/mcp", "https://capsa.example.com/mcp", "", "not https"},
+		{"the default from a wildcard bind", "0.0.0.0:9000", "", urlMCPAlt, warnEveryInterface, ""},
+		{"the default from IPv6 loopback", addrIPv6Loopback8116, "", "http://[::1]:8116/mcp", "listens on [::1]:8116", ""},
+		{"the default from a public address", "capsa.example.com:8116", "", "http://capsa.example.com:8116/mcp", "", warnListensOn},
+		{"a plain http url elsewhere", addrLoopback8116, "http://10.0.0.5:8116/mcp", "http://10.0.0.5:8116/mcp", msgNotHTTPS, warnListensOn},
+		{"an https url", addrLoopback8116, "https://capsa.example.com/mcp", "https://capsa.example.com/mcp", "", msgNotHTTPS},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("CAPSA_HTTP_ADDR", tt.addr)
-			args := []string{"--client", "cursor"}
+			t.Setenv(envHTTPAddr, tt.addr)
+			args := []string{flagClient, clientCursor}
 			if tt.flag != "" {
-				args = append(args, "--url", tt.flag)
+				args = append(args, flagURL, tt.flag)
 			}
 			_, cc, stderr := clientEntryOf(t, "url-"+strings.ReplaceAll(tt.name, " ", "-"), args...)
-			assert.Equal(t, tt.wantURL, cc["url"])
+			assert.Equal(t, tt.wantURL, cc[keyURL])
 			if tt.wantWarn != "" {
 				assert.Contains(t, stderr, tt.wantWarn)
 			}
@@ -222,54 +254,54 @@ func TestTokenCreateClientStdio(t *testing.T) {
 	t.Setenv("ENV_FILE", envFile)
 	exe, err := os.Executable()
 	require.NoError(t, err)
-	env := map[string]any{"ENV_FILE": envFile, "CAPSA_TOKEN": ""}
+	env := map[string]any{"ENV_FILE": envFile, tokenEnv: ""}
 	want := map[string]func(t *testing.T, cc map[string]any, token string){
-		"opencode": func(t *testing.T, cc map[string]any, token string) {
+		clientOpencode: func(t *testing.T, cc map[string]any, token string) {
 			t.Helper()
-			env["CAPSA_TOKEN"] = token
-			assert.Equal(t, map[string]any{"type": "local", "command": []any{exe, "mcp"}, "environment": env}, cc["entry"])
-			assert.Equal(t, fmt.Sprintf("opencode mcp add capsa --env ENV_FILE=%s --env CAPSA_TOKEN=%s -- %s mcp", envFile, token, exe), cc["command"])
+			env[tokenEnv] = token
+			assert.Equal(t, map[string]any{keyType: "local", keyCommand: []any{exe, cmdMCP}, "environment": env}, cc["entry"])
+			assert.Equal(t, fmt.Sprintf("opencode mcp add capsa --env ENV_FILE=%s --env CAPSA_TOKEN=%s -- %s mcp", envFile, token, exe), cc[keyCommand])
 		},
 		"claude-code": func(t *testing.T, cc map[string]any, token string) {
 			t.Helper()
-			env["CAPSA_TOKEN"] = token
-			assert.Equal(t, map[string]any{"type": "stdio", "command": exe, "args": []any{"mcp"}, "env": env}, cc["entry"])
-			assert.Equal(t, fmt.Sprintf("claude mcp add --transport stdio capsa --env ENV_FILE=%s --env CAPSA_TOKEN=%s -- %s mcp", envFile, token, exe), cc["command"])
+			env[tokenEnv] = token
+			assert.Equal(t, map[string]any{keyType: transportStdio, keyCommand: exe, keyArgs: []any{cmdMCP}, exportEnv: env}, cc["entry"])
+			assert.Equal(t, fmt.Sprintf("claude mcp add --transport stdio capsa --env ENV_FILE=%s --env CAPSA_TOKEN=%s -- %s mcp", envFile, token, exe), cc[keyCommand])
 		},
 		"claude-desktop": func(t *testing.T, cc map[string]any, token string) {
 			t.Helper()
-			env["CAPSA_TOKEN"] = token
-			assert.Equal(t, map[string]any{"command": exe, "args": []any{"mcp"}, "env": env}, cc["entry"], "no type: the entry is the one Claude Desktop documents")
-			assert.NotContains(t, cc, "command", "no command is documented: the entry goes into the configuration file")
+			env[tokenEnv] = token
+			assert.Equal(t, map[string]any{keyCommand: exe, keyArgs: []any{cmdMCP}, exportEnv: env}, cc["entry"], "no type: the entry is the one Claude Desktop documents")
+			assert.NotContains(t, cc, keyCommand, "no command is documented: the entry goes into the configuration file")
 		},
-		"cursor": func(t *testing.T, cc map[string]any, token string) {
+		clientCursor: func(t *testing.T, cc map[string]any, token string) {
 			t.Helper()
-			env["CAPSA_TOKEN"] = token
-			assert.Equal(t, map[string]any{"type": "stdio", "command": exe, "args": []any{"mcp"}, "env": env}, cc["entry"])
+			env[tokenEnv] = token
+			assert.Equal(t, map[string]any{keyType: transportStdio, keyCommand: exe, keyArgs: []any{cmdMCP}, exportEnv: env}, cc["entry"])
 		},
 		"codex": func(t *testing.T, cc map[string]any, token string) {
 			t.Helper()
 			assert.NotContains(t, cc, "entry")
-			assert.Equal(t, fmt.Sprintf("codex mcp add capsa --env ENV_FILE=%s --env CAPSA_TOKEN=%s -- %s mcp", envFile, token, exe), cc["command"])
+			assert.Equal(t, fmt.Sprintf("codex mcp add capsa --env ENV_FILE=%s --env CAPSA_TOKEN=%s -- %s mcp", envFile, token, exe), cc[keyCommand])
 			assert.Equal(t, fmt.Sprintf("[mcp_servers.capsa]\ncommand = %q\nargs = [\"mcp\"]\n\n[mcp_servers.capsa.env]\nENV_FILE = %q\nCAPSA_TOKEN = %q\n", exe, envFile, token), cc["toml"])
 		},
 	}
 	require.Len(t, want, len(clients), "every client has its assertion")
 	for _, cl := range clients {
 		t.Run(cl.name, func(t *testing.T) {
-			args := []string{"--client", cl.name}
+			args := []string{flagClient, cl.name}
 			if !cl.stdioOnly {
-				args = append(args, "--transport", "stdio") // Claude Desktop has stdio only: its default
+				args = append(args, flagTransport, transportStdio) // Claude Desktop has stdio only: its default
 			}
 			got, cc, stderr := clientEntryOf(t, "stdio-"+cl.name, args...)
-			token, _ := got["token"].(string)
-			assert.Equal(t, "stdio", cc["transport"])
+			token, _ := got[cmdToken].(string)
+			assert.Equal(t, transportStdio, cc["transport"])
 			assert.Equal(t, cl.place, cc["file"])
 			assert.Contains(t, cc["note"], "ENV_FILE", "the entry says what it depends on")
 			assert.Contains(t, asJSON(t, cc), token)
 			assert.NotContains(t, asJSON(t, cc), key, "a secret of the configuration is printed into an export file only")
 			assert.NotContains(t, stderr, key)
-			assert.NotContains(t, stderr, "listens on", "a process is not an address")
+			assert.NotContains(t, stderr, warnListensOn, "a process is not an address")
 			want[cl.name](t, cc, token)
 		})
 	}
@@ -279,12 +311,12 @@ func TestTokenCreateClientStdio(t *testing.T) {
 	withToken := filepath.Join(t.TempDir(), "with-token.env")
 	require.NoError(t, os.WriteFile(withToken, []byte("CAPSA_HELIX_URL="+url+"\nexport CAPSA_TOKEN=mem_someoneelses\n"), 0o600))
 	t.Setenv("ENV_FILE", withToken)
-	code, out := runArgs(t, "token", "create", "--name", "x", "--client", "opencode", "--transport", "stdio")
+	code, out := runArgs(t, cmdToken, cmdTokenCreate, flagName, "x", flagClient, clientOpencode, flagTransport, transportStdio)
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "sets CAPSA_TOKEN")
 	assert.Empty(t, out.stdout)
 	clearSettings(t) // the refused run loaded that file into the environment
-	t.Setenv("CAPSA_HELIX_URL", url)
+	t.Setenv(envHelixURL, url)
 	code, out = runArgs(t, "stats")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.EqualValues(t, len(clients), mustJSON(t, out)["tokens"], "nothing was minted for the refused entry")
@@ -293,7 +325,7 @@ func TestTokenCreateClientStdio(t *testing.T) {
 func TestShQuote(t *testing.T) {
 	tests := []struct{ in, want string }{
 		{"mem_abc", "mem_abc"},
-		{"http://127.0.0.1:8116/mcp", "http://127.0.0.1:8116/mcp"},
+		{urlMCPLoopback, urlMCPLoopback},
 		{"Authorization: Bearer mem_abc", "'Authorization: Bearer mem_abc'"},
 		{"http://h/db?sslmode=require&x=1", "'http://h/db?sslmode=require&x=1'"},
 		{"it's", `'it'\''s'`},
@@ -313,16 +345,16 @@ func TestMCPAddress(t *testing.T) {
 		wantURL    string
 		wantWarn   []string
 	}{
-		{"loopback", "", "127.0.0.1:8116", "http://127.0.0.1:8116/mcp", []string{"listens on 127.0.0.1:8116"}},
+		{"loopback", "", addrLoopback8116, urlMCPLoopback, []string{"listens on 127.0.0.1:8116"}},
 		{"localhost", "", "localhost:8116", "http://localhost:8116/mcp", []string{"listens on localhost:8116"}},
-		{"a wildcard port", "", ":8116", "http://127.0.0.1:8116/mcp", []string{"every interface"}},
-		{"every interface", "", "0.0.0.0:8116", "http://127.0.0.1:8116/mcp", []string{"every interface"}},
-		{"IPv6 any", "", "[::]:8116", "http://127.0.0.1:8116/mcp", []string{"every interface"}},
-		{"IPv6 loopback", "", "[::1]:8116", "http://[::1]:8116/mcp", []string{"listens on"}},
+		{"a wildcard port", "", ":8116", urlMCPLoopback, []string{warnEveryInterface}},
+		{warnEveryInterface, "", addrWildcard8116, urlMCPLoopback, []string{warnEveryInterface}},
+		{"IPv6 any", "", "[::]:8116", urlMCPLoopback, []string{warnEveryInterface}},
+		{"IPv6 loopback", "", addrIPv6Loopback8116, "http://[::1]:8116/mcp", []string{warnListensOn}},
 		{"a public address", "", "capsa.example.com:8116", "http://capsa.example.com:8116/mcp", nil},
-		{"an https url", "https://x.example/mcp", "127.0.0.1:8116", "https://x.example/mcp", nil},
-		{"a plain http url elsewhere", "http://x.example/mcp", "127.0.0.1:8116", "http://x.example/mcp", []string{"not https"}},
-		{"a loopback url by flag", "http://127.0.0.1:9000/mcp", "0.0.0.0:8116", "http://127.0.0.1:9000/mcp", nil},
+		{"an https url", "https://x.example/mcp", addrLoopback8116, "https://x.example/mcp", nil},
+		{"a plain http url elsewhere", "http://x.example/mcp", addrLoopback8116, "http://x.example/mcp", []string{msgNotHTTPS}},
+		{"a loopback url by flag", urlMCPAlt, addrWildcard8116, urlMCPAlt, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

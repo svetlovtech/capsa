@@ -20,7 +20,7 @@ func moved(t *testing.T) (qs []Question, before, after map[string]Hits) {
 	qs, before = madeUp()
 	after = make(map[string]Hits, len(before))
 	maps.Copy(after, before)
-	after["q3"] = Hits{Paths: []string{"x", "y", "z", "v", "w", "d"}, Mode: "vector"}
+	after["q3"] = Hits{Paths: []string{"x", "y", "z", "v", "w", "d"}, Mode: ModeVector}
 	return qs, before, after
 }
 
@@ -39,11 +39,11 @@ func TestCompareOneGoldOutOfItsFirstFive(t *testing.T) {
 	// R@5 60 → 40: one question of five, 20 points. MRR@10 (1/2 + 1 + 1/4 +
 	// 1/6)/5 = 0.383 before, 0.367 after.
 	assert.Equal(t, []MetricDiff{
-		{"R@1", 20, 20, 0}, {"R@3", 40, 40, 0}, {"R@5", 60, 40, -20}, {"R@10", 80, 80, 0},
-		{"MRR@10", 0.383, 0.367, -0.016}, {"negative_returned", 1, 1, 0},
+		{metricR1, 20, 20, 0}, {metricR3, 40, 40, 0}, {metricR5, 60, 40, -20}, {metricR10, 80, 80, 0},
+		{metricMRR10, 0.383, 0.367, -0.016}, {"negative_returned", 1, 1, 0},
 	}, c.Metrics)
 	// exact 2 of 2 both times; morph one of two, then none; xling none.
-	assert.Equal(t, []CategoryDiff{{"exact", 100, 100, 0, 2}, {"morph", 50, 0, -50, 2}, {"xling", 0, 0, 0, 1}}, c.ByCategory)
+	assert.Equal(t, []CategoryDiff{{categoryExact, 100, 100, 0, 2}, {categoryMorph, 50, 0, -50, 2}, {categoryXling, 0, 0, 0, 1}}, c.ByCategory)
 	// q3 is in the first five of the before alone; at R@1 and R@10 the same
 	// questions are within the cut.
 	assert.Equal(t, []Paired{{1, 1, 0, 0}, {5, 2, 1, 0}, {10, 4, 0, 0}}, c.Paired)
@@ -72,7 +72,7 @@ func TestCompareAMissingFirstHitIsOneQuestion(t *testing.T) {
 	qs, before, _ := moved(t)
 	after := make(map[string]Hits, len(before))
 	maps.Copy(after, before)
-	after["q2"] = Hits{Paths: []string{"x"}, Mode: "vector"} // the gold was first
+	after["q2"] = Hits{Paths: []string{"x"}, Mode: ModeVector} // the gold was first
 	a, err := ScoreKept(qs, before, "before.json", time.Unix(0, 0).UTC())
 	require.NoError(t, err)
 	b, err := ScoreKept(qs, after, "after.json", time.Unix(0, 0).UTC())
@@ -110,7 +110,7 @@ func TestScoredIsWhatARunWrites(t *testing.T) {
 	require.NoError(t, err)
 	dir := t.TempDir()
 	_, err = Write(dir, &Report{
-		Schema: Schema, At: at, Arm: Arm{Mode: ModeVector, Limit: DefaultLimit, Modes: map[string]int{"vector": 6}},
+		Schema: Schema, At: at, Arm: Arm{Mode: ModeVector, Limit: DefaultLimit, Modes: map[string]int{ModeVector: 6}},
 		Answerable: a.Answerable, Negative: a.Negative, Metrics: a.Metrics, ByCategory: a.ByCategory, Rank: a.Rank,
 	})
 	require.NoError(t, err)
@@ -120,14 +120,14 @@ func TestScoredIsWhatARunWrites(t *testing.T) {
 	assert.Equal(t, a.ByCategory, got.ByCategory)
 	assert.Equal(t, a.Rank, got.Rank)
 	assert.Equal(t, a.Answerable, got.Answerable)
-	assert.Equal(t, "", got.Source, "a run names no hit list")
+	assert.Empty(t, got.Source, "a run names no hit list")
 
 	path := filepath.Join(dir, "kept.json")
 	require.NoError(t, WriteScored(path, a))
 	kept, err := LoadScored(path)
 	require.NoError(t, err)
 	assert.Equal(t, "before.json", kept.Source)
-	assert.Equal(t, map[string]int{"vector": 6}, kept.Modes)
+	assert.Equal(t, map[string]int{ModeVector: 6}, kept.Modes)
 }
 
 // A file that is not a scored document is refused by name, without quoting

@@ -34,7 +34,7 @@ func TestParseBaseline(t *testing.T) {
 	}
 	_, err = ParseBaseline("no-memory ")
 	require.ErrorIs(t, err, ErrBaseline)
-	_, err = ParseBaseline("vector")
+	_, err = ParseBaseline(ModeVector)
 	require.ErrorIs(t, err, ErrBaseline)
 }
 
@@ -42,8 +42,8 @@ func TestParseBaseline(t *testing.T) {
 // a gold concept of it is in the answer, and served whole when every one is;
 // a negative is asked of nothing; the categories follow the scorer's order.
 func TestBaselineFiguresShareWhoseGoldIsInTheAnswer(t *testing.T) {
-	multi := Question{ID: "q3", Question: "which two books name the harbour", Category: "multi",
-		Gold: []string{"evaltest/lighthouse.md", "evaltest/ledger.md"}}
+	multi := Question{ID: "q3", Question: "which two books name the harbour", Category: categoryMulti,
+		Gold: []string{goldLighthouse, "evaltest/ledger.md"}}
 	late := Question{ID: "q4", Question: "what was said in the fifth session", Category: "5", Gold: []string{"evaltest/oars.md"}}
 	qs := append(slices.Clone(set), multi, late) // set: q1 lighthouse, q2 oars, n1 negative
 	for _, tc := range []struct {
@@ -53,24 +53,24 @@ func TestBaselineFiguresShareWhoseGoldIsInTheAnswer(t *testing.T) {
 		all   float64
 	}{
 		{"nothing in the answer", nil, 0, 0},
-		{"one concept: q1 whole, q3 a half", []string{"lighthouse"}, 50, 25},
-		{"the ledger too: q3 whole, the oars still out", []string{"ledger", "lighthouse"}, 50, 50},
+		{"one concept: q1 whole, q3 a half", []string{conceptLighthouse}, 50, 25},
+		{"the ledger too: q3 whole, the oars still out", []string{conceptLedger, conceptLighthouse}, 50, 50},
 		// The gold's ".md" is the scorer's to drop; the answer spells concepts without it.
-		{"every gold", []string{"oars", "lighthouse", "ledger"}, 100, 100},
+		{"every gold", []string{conceptOars, conceptLighthouse, conceptLedger}, 100, 100},
 	} {
 		f := baselineFigures(BaselineFull, qs, nil, tc.paths)
 		require.Equal(t, BaselineFull, f.Name, tc.name)
-		require.Equal(t, tc.fits, f.Fits, tc.name)
-		require.Equal(t, tc.all, f.FitsAll, tc.name)
+		require.InDelta(t, tc.fits, f.Fits, 1e-9, tc.name)
+		require.InDelta(t, tc.all, f.FitsAll, 1e-9, tc.name)
 		require.Zero(t, f.AnswerTokens, tc.name) // no window: no cost
 	}
-	f := baselineFigures(BaselineFull, qs, &Context{Tokens: 100, EstimatedTokens: 90}, []string{"ledger", "lighthouse"})
+	f := baselineFigures(BaselineFull, qs, &Context{Tokens: 100, EstimatedTokens: 90}, []string{conceptLedger, conceptLighthouse})
 	categories := make([]string, 0, len(f.ByCategory))
 	for _, c := range f.ByCategory {
 		categories = append(categories, c.Category)
 	}
 	// `Categories` first, in its order; a category it does not name after.
-	require.Equal(t, []string{"exact", "morph", "multi", "5"}, categories)
+	require.Equal(t, []string{categoryExact, categoryMorph, categoryMulti, "5"}, categories)
 	require.Equal(t, 90, f.AnswerTokens)
 	require.Len(t, f.ByCategory, 4)
 }
@@ -105,12 +105,12 @@ func TestNoMemoryRunsWithNoService(t *testing.T) {
 // named, and says what it needs when no service is there to read through.
 func TestFullContextIsRefusedWithoutAWindow(t *testing.T) {
 	// The run refuses before anything is read: no service is there to panic on.
-	_, err := Run(context.Background(), nil, &Options{Questions: slices.Clone(set), Slug: "evaltest", NoImport: true, Baseline: BaselineFull})
+	_, err := Run(context.Background(), nil, &Options{Questions: slices.Clone(set), Slug: slugEvaltest, NoImport: true, Baseline: BaselineFull})
 	require.ErrorIs(t, err, ErrNoWindow)
 	// With a window and no service to read the bundle through: an error.
-	_, _, err = fullContext(context.Background(), nil, "evaltest", 0)
+	_, _, err = fullContext(context.Background(), nil, slugEvaltest, 0)
 	require.ErrorIs(t, err, ErrNoWindow)
-	_, _, err = fullContext(context.Background(), nil, "evaltest", 8_000)
+	_, _, err = fullContext(context.Background(), nil, slugEvaltest, 8_000)
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrNoWindow)
 }
@@ -128,7 +128,7 @@ func TestFullContextFillsLongestFirstUntilTheWindowIsFull(t *testing.T) {
 	for path, body := range filesOfTheCorpus {
 		size[path], tokens[path] = len(body), EstimateTokens(body)
 	}
-	longest := "ledger"
+	longest := conceptLedger
 	for path := range filesOfTheCorpus {
 		if tokens[path] > tokens[longest] {
 			longest = path
@@ -140,7 +140,7 @@ func TestFullContextFillsLongestFirstUntilTheWindowIsFull(t *testing.T) {
 		bytes += len(body)
 	}
 
-	paths, c, err := fullContext(t.Context(), svc, "evaltest", everything)
+	paths, c, err := fullContext(t.Context(), svc, slugEvaltest, everything)
 	require.NoError(t, err)
 	require.Len(t, paths, len(filesOfTheCorpus))
 	for i, p := range paths {
@@ -155,7 +155,7 @@ func TestFullContextFillsLongestFirstUntilTheWindowIsFull(t *testing.T) {
 	require.Equal(t, Context{Tokens: everything, EstimatedTokens: everything, Bytes: bytes, Concepts: len(filesOfTheCorpus), Of: len(filesOfTheCorpus)}, c)
 
 	// The longest alone: the next one does not fit and ends the window.
-	paths, c, err = fullContext(t.Context(), svc, "evaltest", tokens[longest])
+	paths, c, err = fullContext(t.Context(), svc, slugEvaltest, tokens[longest])
 	require.NoError(t, err)
 	require.Equal(t, []string{longest}, paths)
 	require.Equal(t, 1, c.Concepts)
@@ -164,7 +164,7 @@ func TestFullContextFillsLongestFirstUntilTheWindowIsFull(t *testing.T) {
 	require.Equal(t, len(filesOfTheCorpus), c.Of)
 
 	// Smaller than the longest: nothing is in the window.
-	paths, c, err = fullContext(t.Context(), svc, "evaltest", tokens[longest]-1)
+	paths, c, err = fullContext(t.Context(), svc, slugEvaltest, tokens[longest]-1)
 	require.NoError(t, err)
 	require.Empty(t, paths)
 	require.Equal(t, Context{Tokens: tokens[longest] - 1, Of: len(filesOfTheCorpus)}, c)

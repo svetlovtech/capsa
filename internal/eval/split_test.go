@@ -2,7 +2,6 @@ package eval
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,7 +14,7 @@ import (
 // holdout are its columns, n1 a negative the set holds.
 func splitFile(t *testing.T, dev, holdout []string) string {
 	t.Helper()
-	raw, err := json.Marshal(map[string]any{"schema": 1, "set": "made", "seed": 42, "dev_share": 0.2,
+	raw, err := json.Marshal(map[string]any{fieldSchema: 1, fieldSet: "made", "seed": 42, "dev_share": 0.2,
 		"strata": []string{"category"}, "dev": dev, "holdout": holdout})
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "split.json")
@@ -55,9 +54,9 @@ func TestSplitColumnsFromRanks(t *testing.T) {
 
 	// A question the split does not name, and a document split as another set.
 	_, err = s.Columns(map[string]int{"q9": 1}, whole, "")
-	assert.ErrorIs(t, err, ErrNotInSplit)
+	require.ErrorIs(t, err, ErrNotInSplit)
 	_, err = s.Columns(ranks, whole, "another")
-	assert.ErrorIs(t, err, ErrAnotherSplit)
+	require.ErrorIs(t, err, ErrAnotherSplit)
 	_, err = s.Columns(ranks, whole, "made")
 	assert.NoError(t, err)
 }
@@ -66,22 +65,22 @@ func TestSplitColumnsFromRanks(t *testing.T) {
 // no question, a file that is not JSON.
 func TestLoadSplitRefusesWhatIsNotWhole(t *testing.T) {
 	_, err := LoadSplit(splitFile(t, []string{"q1"}, []string{"q1", "q2"}))
-	assert.ErrorIs(t, err, ErrNotSplit)
+	require.ErrorIs(t, err, ErrNotSplit)
 	_, err = LoadSplit(splitFile(t, nil, nil))
-	assert.ErrorIs(t, err, ErrNotSplit)
+	require.ErrorIs(t, err, ErrNotSplit)
 
 	for name, body := range map[string]string{
-		"schema": `{"schema":2,"set":"made","dev":["q1"],"holdout":[]}`,
-		"text":   `not a split`,
+		fieldSchema: `{"schema":2,"set":"made","dev":["q1"],"holdout":[]}`,
+		"text":      `not a split`,
 	} {
 		path := filepath.Join(t.TempDir(), name+".json")
 		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 		_, err := LoadSplit(path)
-		assert.ErrorIs(t, err, ErrNotSplit, name)
+		require.ErrorIs(t, err, ErrNotSplit, name)
 	}
 	_, err = LoadSplit(filepath.Join(t.TempDir(), "absent.json"))
-	assert.Error(t, err)
-	assert.False(t, errors.Is(err, ErrNotSplit))
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrNotSplit)
 }
 
 // The gate is on the holdout: a question that left the first five is the
@@ -96,8 +95,8 @@ func TestCompareGatesOnTheHoldout(t *testing.T) {
 		drop            Drop
 		r5              MetricDiff
 	}{
-		{"the question is dev's", []string{"q1", "q3", "n1"}, []string{"q2", "q4", "q5"}, Drop{}, MetricDiff{Metric: "R@5", Before: 100, After: 100, Diff: 0}},
-		{"the question is holdout's", []string{"q1", "n1"}, []string{"q2", "q3", "q4", "q5"}, Drop{R5: 1, MRR10: 0.083}, MetricDiff{Metric: "R@5", Before: 100, After: 75, Diff: -25}},
+		{"the question is dev's", []string{"q1", "q3", "n1"}, []string{"q2", "q4", "q5"}, Drop{}, MetricDiff{Metric: metricR5, Before: 100, After: 100, Diff: 0}},
+		{"the question is holdout's", []string{"q1", "n1"}, []string{"q2", "q3", "q4", "q5"}, Drop{R5: 1, MRR10: 0.083}, MetricDiff{Metric: metricR5, Before: 100, After: 75, Diff: -25}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, err := LoadSplit(splitFile(t, tc.dev, tc.holdoutIds))
@@ -121,7 +120,7 @@ func TestCompareGatesOnTheHoldout(t *testing.T) {
 			asMade := *before
 			asMade.Split = &Columns{Set: "made"}
 			other := &Split{Set: "another", column: map[string]string{"q1": "dev"}}
-			assert.ErrorIs(t, c.OnHoldout(other, &asMade, after, 0), ErrAnotherSplit)
+			require.ErrorIs(t, c.OnHoldout(other, &asMade, after, 0), ErrAnotherSplit)
 
 			// At one question allowed the holdout passes.
 			c2, err := Compare(before, after, "before.json", "after.json")

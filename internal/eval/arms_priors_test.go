@@ -12,6 +12,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 )
 
+const goldBG = "b/g.md"
+
 func hit(path string, score float32) service.Hit {
 	return service.Hit{Bundle: "b", Path: path, Score: score}
 }
@@ -41,7 +43,7 @@ func TestParsePriorTakesTheGrid(t *testing.T) {
 		_, err := ParsePrior(s)
 		require.ErrorIs(t, err, ErrUnknownPrior, s)
 	}
-	assert.True(t, ErrUnknownPrior.Error() != "")
+	assert.NotEmpty(t, ErrUnknownPrior.Error())
 	// A list is read apart by commas; nothing is nil.
 	list, err := ParsePriors("use-05, links-20")
 	require.NoError(t, err)
@@ -144,14 +146,14 @@ func TestPriorAtLambdaZeroIsTheArmItRidesOn(t *testing.T) {
 		assert.Equal(t, []string{"z", "q"}, priorPaths(hits), s)
 		assert.InDelta(t, 0.4, hits[1].Score, 1e-6, s)
 		// And nothing is asked to feed it.
-		assert.NoError(t, p.prepare(context.Background(), nil, nil, &Options{}))
+		require.NoError(t, p.prepare(context.Background(), nil, nil, &Options{}))
 		assert.Equal(t, 0, p.fed)
 	}
 	// Use and age need the dev half: refused before anything is asked.
 	for _, s := range []string{"use-05", "age-10"} {
 		p, err := ParsePrior(s)
 		require.NoError(t, err)
-		assert.ErrorIs(t, p.prepare(context.Background(), nil, nil, &Options{}), ErrPriorNeedsSplit, s)
+		require.ErrorIs(t, p.prepare(context.Background(), nil, nil, &Options{}), ErrPriorNeedsSplit, s)
 	}
 	// Links reads nothing until an answer is ranked.
 	p, err := ParsePrior("links-05")
@@ -185,9 +187,9 @@ func TestConceptDateReadsTheFrontmatter(t *testing.T) {
 func TestNDCG10IsBinaryOverTheDistinctFiles(t *testing.T) {
 	sp := &Split{Set: "s", Dev: []string{"d1", "d2"}, Holdout: []string{"h1"}}
 	qs := []Question{
-		{ID: "d1", Gold: []string{"b/g.md"}},
-		{ID: "d2", Gold: []string{"b/g.md"}},
-		{ID: "h1", Gold: []string{"b/g.md", "b/h.md"}},
+		{ID: "d1", Gold: []string{goldBG}},
+		{ID: "d2", Gold: []string{goldBG}},
+		{ID: "h1", Gold: []string{goldBG, "b/h.md"}},
 		{ID: "n", Gold: nil},
 	}
 	arm := map[string]Hits{
