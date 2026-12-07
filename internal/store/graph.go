@@ -60,6 +60,43 @@ type GraphLink struct {
 // decides what a view draws.
 func (r *Repo) BundleGraph(ctx context.Context, bundleID string) ([]GraphNode, []GraphLink, error) {
 	const op = "bundle graph"
+	read, err := r.bundleGraphRead(ctx, bundleID)
+	if err != nil {
+		return nil, nil, err
+	}
+	nodes, err := graphNodes(read.rows, read.chunks, read.waiting)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", op, err)
+	}
+	links := graphLinks(read.edges)
+	index := make(map[int64]*GraphNode, len(nodes))
+	for i := range nodes {
+		index[nodes[i].ID] = &nodes[i]
+	}
+	for _, l := range links {
+		if from, ok := index[l.From]; ok {
+			from.LinksOut++
+		}
+		if to, ok := index[l.To]; ok {
+			to.LinksIn++
+		}
+	}
+	return nodes, links, nil
+}
+
+// graphRead is what the bundle graph's one request brought back, decoded.
+type graphRead struct {
+	rows    []Row
+	edges   []linkEdge
+	chunks  map[string]int64
+	waiting map[string]int64
+}
+
+// bundleGraphRead is the bundle graph's request — the concepts, the LINKS
+// edges that leave them, and two group counts, the chunks of each concept and
+// the waiting episodes that cite each — and its four answers decoded.
+func (r *Repo) bundleGraphRead(ctx context.Context, bundleID string) (*graphRead, error) {
+	const op = "bundle graph"
 	q := helix.ReadQuery("bundle_graph")
 	// The parameter is declared once and named in three traversals: the
 	// client refuses a duplicate.
@@ -74,24 +111,31 @@ func (r *Repo) BundleGraph(ctx context.Context, bundleID string) ([]GraphNode, [
 		helix.SourceAnd(ofBundle, helix.SourceEq("pending", true))).Out(helixdb.EdgeCites).GroupCount(propPath))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("concepts", "edges", "chunks", "waiting"), &out); err != nil {
-		return nil, nil, opErr(op, err)
+		return nil, opErr(op, err)
 	}
 	rows, err := Rows(out["concepts"])
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", op, err)
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	edges, err := edgeRows(out["edges"])
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", op, err)
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	chunks, err := countsBy(out["chunks"])
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", op, err)
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	waiting, err := countsBy(out["waiting"])
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", op, err)
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
+	return &graphRead{rows: rows, edges: edges, chunks: chunks, waiting: waiting}, nil
+}
+
+// graphNodes is the graph's nodes: each concept with the counts of its chunks
+// and of the episodes waiting on it, in path order. A row that did not decode
+// is an error.
+func graphNodes(rows []Row, chunks, waiting map[string]int64) ([]GraphNode, error) {
 	nodes := make([]GraphNode, 0, len(rows))
 	for i := range rows {
 		n := GraphNode{
@@ -107,13 +151,19 @@ func (r *Repo) BundleGraph(ctx context.Context, bundleID string) ([]GraphNode, [
 			Waiting:   int(waiting[rows[i].Str(propPath)]),
 		}
 		if err := rows[i].Err(); err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", op, err)
+			return nil, err
 		}
 		nodes = append(nodes, n)
 	}
 	slices.SortFunc(nodes, func(a, b GraphNode) int {
 		return cmp.Compare(a.Path, b.Path)
 	})
+	return nodes, nil
+}
+
+// graphLinks is the graph's links: the edges of the answer, a parallel edge
+// of one kind once.
+func graphLinks(edges []linkEdge) []GraphLink {
 	links := make([]GraphLink, 0, len(edges))
 	seen := make(map[GraphLink]bool, len(edges))
 	for _, e := range edges {
@@ -126,19 +176,7 @@ func (r *Repo) BundleGraph(ctx context.Context, bundleID string) ([]GraphNode, [
 		seen[g] = true
 		links = append(links, g)
 	}
-	index := make(map[int64]*GraphNode, len(nodes))
-	for i := range nodes {
-		index[nodes[i].ID] = &nodes[i]
-	}
-	for _, l := range links {
-		if from, ok := index[l.From]; ok {
-			from.LinksOut++
-		}
-		if to, ok := index[l.To]; ok {
-			to.LinksIn++
-		}
-	}
-	return nodes, links, nil
+	return links
 }
 
 // countsBy decodes a GroupCount's answer by its grouped property: the count
