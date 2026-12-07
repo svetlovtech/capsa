@@ -20,28 +20,9 @@ const dependsOnKind = "depends_on"
 // In path order, then by kind, then by direction. A link the concept made to
 // itself is both ways, as it was. An unknown concept has no neighbours.
 func (r *Repo) ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, error) {
-	q := helix.ReadQuery("neighbors")
-	ids := q.ParamArray("ids", []int64{conceptID}, helix.ParamTypeI64())
-	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).BothE(helixdb.EdgeLinks).ValueMap("$from", "$to", "kind"))
-	q.VarAs("nodes", helix.G().N(helix.NodeParam(ids.Name)).Both(helixdb.EdgeLinks).ValueMap("$id", "path"))
-	var out map[string]json.RawMessage
-	if err := r.read(ctx, q.Returning("edges", "nodes"), &out); err != nil {
-		return nil, opErr("list neighbors", err)
-	}
-	edges, err := edgeRows(out["edges"])
+	edges, paths, err := r.neighborEdges(ctx, conceptID)
 	if err != nil {
-		return nil, opErr("list neighbors", err)
-	}
-	nodes, err := Rows(out["nodes"])
-	if err != nil {
-		return nil, opErr("list neighbors", err)
-	}
-	paths := make(map[int64]string, len(nodes))
-	for i := range nodes {
-		paths[nodes[i].ID()] = nodes[i].Str("path")
-		if err := nodes[i].Err(); err != nil {
-			return nil, opErr("list neighbors", err)
-		}
+		return nil, err
 	}
 	// A parallel edge of the same kind is one neighbour, as it was under the
 	// old store's unique index on (source, target, kind).
@@ -70,6 +51,37 @@ func (r *Repo) ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, 
 		return boolOrder(a.Out, b.Out)
 	})
 	return list, nil
+}
+
+// neighborEdges is the read under ListNeighbors: the edges that reach or
+// leave the concept — both ends and the kind of each — and the path of every
+// node at their ends, the concept itself included. One request, two value
+// maps; a row that did not decode is an error.
+func (r *Repo) neighborEdges(ctx context.Context, conceptID int64) ([]linkEdge, map[int64]string, error) {
+	q := helix.ReadQuery("neighbors")
+	ids := q.ParamArray("ids", []int64{conceptID}, helix.ParamTypeI64())
+	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).BothE(helixdb.EdgeLinks).ValueMap("$from", "$to", "kind"))
+	q.VarAs("nodes", helix.G().N(helix.NodeParam(ids.Name)).Both(helixdb.EdgeLinks).ValueMap("$id", "path"))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("edges", "nodes"), &out); err != nil {
+		return nil, nil, opErr("list neighbors", err)
+	}
+	edges, err := edgeRows(out["edges"])
+	if err != nil {
+		return nil, nil, opErr("list neighbors", err)
+	}
+	nodes, err := Rows(out["nodes"])
+	if err != nil {
+		return nil, nil, opErr("list neighbors", err)
+	}
+	paths := make(map[int64]string, len(nodes))
+	for i := range nodes {
+		paths[nodes[i].ID()] = nodes[i].Str("path")
+		if err := nodes[i].Err(); err != nil {
+			return nil, nil, opErr("list neighbors", err)
+		}
+	}
+	return edges, paths, nil
 }
 
 // ListDependsOn returns the depends_on links that leave the concepts, each
