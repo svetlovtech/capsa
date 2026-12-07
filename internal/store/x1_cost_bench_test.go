@@ -88,7 +88,7 @@ func BenchmarkX1CallCost(b *testing.B) {
 		b.Logf("the named server: a page of %d rows; the vector search returns %d chunks, the word search %d", len(page), len(hits), len(matched))
 	}
 	logRow := func(opts ...SendOption) error {
-		return r.QueryLog(ctx, "", "bench", "probe", bun.ID, "vector", time.Millisecond, 0, nil, opts...)
+		return r.QueryLog(ctx, "", "bench", "probe", bun.ID, modeVector, time.Millisecond, 0, nil, opts...)
 	}
 	cost := func(name string, call func(i int) error) {
 		b.Run(name, func(b *testing.B) {
@@ -109,7 +109,7 @@ func BenchmarkX1CallCost(b *testing.B) {
 			b.ReportMetric(at(0.95), "p95-ms")
 		})
 	}
-	cost("page", func(int) error {
+	cost(shapePage, func(int) error {
 		_, err := r.ListConceptsPage(ctx, seed, "", "", 20, false)
 		return err
 	})

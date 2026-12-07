@@ -88,7 +88,7 @@ func (r *Row) Raw(prop string) (json.RawMessage, bool) {
 }
 
 // ID is the node's `$id`, 0 when the answer did not carry it.
-func (r *Row) ID() int64 { return r.Int64("$id") }
+func (r *Row) ID() int64 { return r.Int64(propID) }
 
 // Str is a string property, "" when absent.
 func (r *Row) Str(prop string) string {

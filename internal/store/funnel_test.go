@@ -20,8 +20,8 @@ func TestFunnelPagesAskForNoText(t *testing.T) {
 		page *Page
 		want []string
 	}{
-		"waiting": {waitingPage("b", 0, FunnelPage), []string{"seq", "happened_at"}},
-		"marks":   {marksPage("b", 1, FunnelPage), []string{"seq", "at", "detail"}},
+		"waiting": {waitingPage("b", 0, FunnelPage), []string{auditSeqProp, "happened_at"}},
+		"marks":   {marksPage("b", 1, FunnelPage), []string{auditSeqProp, "at", "detail"}},
 	} {
 		req, err := c.page.request()
 		require.NoError(t, err, name)
@@ -33,7 +33,7 @@ func TestFunnelPagesAskForNoText(t *testing.T) {
 		valueMaps(t, v, &maps)
 		require.Len(t, maps, 1, name)
 		assert.Equal(t, c.want, maps[0], name)
-		for _, forbidden := range []string{"content", "text", "path", "paths", "actor", "embedding"} {
+		for _, forbidden := range []string{"content", chunkTextProp, "path", "paths", "actor", "embedding"} {
 			assert.False(t, slices.Contains(maps[0], forbidden), "%s asks for %s", name, forbidden)
 		}
 	}
@@ -48,17 +48,17 @@ func TestFunnelWalks(t *testing.T) {
 	ctx := t.Context()
 	b, err := r.UpsertBundle(ctx, "kb", "", "", "0.3", nil)
 	require.NoError(t, err)
-	other, err := r.UpsertBundle(ctx, "other", "", "", "0.3", nil)
+	other, err := r.UpsertBundle(ctx, slugOther, "", "", "0.3", nil)
 	require.NoError(t, err)
 	ids := make([]int64, 0, 3)
-	for _, text := range []string{"one", "two", "three"} {
+	for _, text := range []string{textOne, textTwo, textThree} {
 		id, err := r.InsertEpisode(ctx, b.ID, text, "test", nil)
 		require.NoError(t, err)
 		ids = append(ids, id)
 	}
 	// The id is the installation's counter, so another bundle's episode is
 	// not 1: it is whatever the insert answered.
-	otherID, err := r.InsertEpisode(ctx, other.ID, "elsewhere", "test", nil)
+	otherID, err := r.InsertEpisode(ctx, other.ID, pathElsewhere, "test", nil)
 	require.NoError(t, err)
 
 	ticks, cut, err := r.WaitingTicks(ctx, b.ID, 100)

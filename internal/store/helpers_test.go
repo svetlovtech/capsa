@@ -11,6 +11,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // newRepo gives the test a repository on an empty graph with every index of
@@ -85,10 +86,10 @@ func seedTask(t *testing.T, r *Repo, b *Bundle, path string) (id int64, key stri
 	key = b.Slug + "/" + path
 	w := newWrite("seed_task")
 	w.Bind("c", helix.G().AddN(helixdb.LabelConcept, helix.Props{
-		helix.Prop("key", w.Str("_key", key)), helix.Prop("bundle", w.Str("_bundle", b.Slug)),
+		helix.Prop(conceptKeyProp, w.Str("_key", key)), helix.Prop("bundle", w.Str("_bundle", b.Slug)),
 		helix.Prop("bundle_id", w.Str("_bundle_id", b.ID)), helix.Prop("path", w.Str("_path", path)),
-		helix.Prop("type", helix.ExprVal("Task")), helix.Prop("status", helix.ExprVal("open")),
-		helix.Prop("version", helix.ExprVal(int64(1))),
+		helix.Prop("type", helix.ExprVal(okf.TaskType)), helix.Prop("status", helix.ExprVal(okf.TaskOpen)),
+		helix.Prop(extraVersion, helix.ExprVal(int64(1))),
 		// A task's rank, as a concept write gives a new one its own: the
 		// instant of its creation (P3g) — creation order, which is the
 		// path order where the seeds are made in it.
@@ -107,7 +108,7 @@ func lease(t *testing.T, r *Repo, task int64, token string, ms int64) {
 	w := newWrite("seed_lease")
 	w.Bind("c", ByID(w.I64s("_ids", []int64{task})))
 	w.Set("s", "c", "c", helix.Props{
-		helix.Prop(leaseToken, w.Str("_token", token)), helix.Prop(leaseHolder, helix.ExprVal("holder")),
+		helix.Prop(leaseToken, w.Str("_token", token)), helix.Prop(leaseHolder, helix.ExprVal(claimantHolder)),
 		helix.Prop(leaseClaimedAt, helix.ExprTimestamp()),
 		helix.Prop(leaseUntil, helix.ExprTimestamp().Add(helix.ExprVal(ms))),
 	})

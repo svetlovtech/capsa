@@ -26,18 +26,18 @@ func TestRowReadsWhatTheNodeHas(t *testing.T) {
 	row := &rows[0]
 
 	assert.Equal(t, int64(145348), row.ID())
-	assert.Equal(t, "ann", row.Str("name"))
-	assert.Equal(t, int64(20), row.Int64("seq"), "the server's f64 is the integer it is")
-	assert.Equal(t, 20, row.Int("seq"))
-	assert.Equal(t, 1, row.Int("version"))
+	assert.Equal(t, actorAnn, row.Str("name"))
+	assert.Equal(t, int64(20), row.Int64(auditSeqProp), "the server's f64 is the integer it is")
+	assert.Equal(t, 20, row.Int(auditSeqProp))
+	assert.Equal(t, 1, row.Int(extraVersion))
 	assert.Equal(t, TimeAt(1796417049447), row.Time("at"))
 	assert.Equal(t, time.UnixMilli(1796417139447).UTC(), row.Time("until"))
-	assert.Equal(t, []string{"read", "write"}, row.Strs("scopes"))
-	assert.False(t, row.Bool("pending"))
+	assert.Equal(t, []string{ScopeRead, "write"}, row.Strs("scopes"))
+	assert.False(t, row.Bool(chunkPendingProp))
 	assert.InEpsilon(t, 0.75, row.Float32("score"), 1e-6)
 	assert.JSONEq(t, `{"version":3}`, string(row.JSON("detail")))
 	require.NoError(t, row.Err())
-	assert.Equal(t, []string{"$id", "at", "detail", "name", "pending", "scopes", "score", "seq", "until", "version"}, row.Keys())
+	assert.Equal(t, []string{"$id", "at", "detail", "name", chunkPendingProp, "scopes", "score", auditSeqProp, "until", extraVersion}, row.Keys())
 
 	// Absent properties: the zero value, and no error — an absent property
 	// is how the graph says "none".
@@ -69,7 +69,7 @@ func TestRowRemembersAMisread(t *testing.T) {
 	assert.Zero(t, row.Int64("t"))
 	assert.Equal(t, []float32{0.25, 0.5}, row.Vec("vec"))
 	require.Error(t, row.Err())
-	assert.ErrorContains(t, row.Err(), "the property n")
+	require.ErrorContains(t, row.Err(), "the property n")
 	assert.Zero(t, row.Int64("big"), "beyond an int64")
 	assert.Equal(t, int64(7), row.ID(), "a misread leaves the other properties readable")
 
@@ -77,7 +77,7 @@ func TestRowRemembersAMisread(t *testing.T) {
 	rows = rowsOf(t, `[{"a":2e3,"b":2.5,"c":20,"d":1.0,"e":7}]`)
 	row = &rows[0]
 	assert.Equal(t, int64(2000), row.Int64("a"))
-	assert.Equal(t, 2.5, row.Float64("b"))
+	assert.InDelta(t, 2.5, row.Float64("b"), 0)
 	assert.Zero(t, row.Int64("b"), "a fraction is not an integer: an error, remembered")
 	assert.Equal(t, int64(20), row.Int64("c"))
 	assert.Equal(t, int64(1), row.Int64("d"))

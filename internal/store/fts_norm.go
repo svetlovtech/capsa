@@ -105,34 +105,57 @@ func normTerm(term string) string {
 // "сделала" too, and the bare perfective `в` is not cut — it took the
 // `-ов` of a genitive plural for a gerund.
 func stemRU(w string) string {
-	rv := -1
-	for i, r := range w {
-		if isRUVowel(r) {
-			rv = i + utf8.RuneLen(r)
-			break
-		}
-	}
+	rv := rvOf(w)
 	if rv < 0 || rv >= len(w) {
 		return w
 	}
-	s := w
-	if end := cutEnding(s, rv, derivational); end >= 0 {
-		s = s[:end]
-	}
+	s := cutOne(w, rv, derivational)
 	if end := cutEnding(s, rv, perfective); end >= 0 {
 		s = s[:end]
 	} else {
-		if end := cutEnding(s, rv, reflexive); end >= 0 {
-			s = s[:end]
-		}
-		if end := cutEnding(s, rv, adjectival); end >= 0 {
-			s = s[:end]
-		} else if end := cutEnding(s, rv, verbal); end >= 0 {
-			s = s[:end]
-		} else if end := cutEnding(s, rv, noun); end >= 0 {
-			s = s[:end]
+		s = cutAfterPerfective(s, rv)
+	}
+	return trimTail(s, rv)
+}
+
+// rvOf is where a word's RV region begins: after its first vowel, or -1 when
+// it has none.
+func rvOf(w string) int {
+	for i, r := range w {
+		if isRUVowel(r) {
+			return i + utf8.RuneLen(r)
 		}
 	}
+	return -1
+}
+
+// cutOne strips the longest of a table's endings that s ends with, when one
+// lies whole after the first vowel; otherwise s is returned as it is.
+func cutOne(s string, rv int, endings []string) string {
+	if end := cutEnding(s, rv, endings); end >= 0 {
+		return s[:end]
+	}
+	return s
+}
+
+// cutAfterPerfective is what comes off when the perfective gerund is not
+// there: the reflexive, and then the first of the adjective's, the verb's and
+// the noun's endings that fits — one of the three, never two.
+func cutAfterPerfective(s string, rv int) string {
+	s = cutOne(s, rv, reflexive)
+	for _, endings := range [][]string{adjectival, verbal, noun} {
+		if end := cutEnding(s, rv, endings); end >= 0 {
+			return s[:end]
+		}
+	}
+	return s
+}
+
+// trimTail is the stemmer's last step: what is left once the main endings are
+// gone — the derivational, the reflexive, the stem's `и` and what a word form
+// ends with and its stem does not — and what no table holds (cutTail), cut
+// again until nothing more comes off a word longer than its RV region.
+func trimTail(s string, rv int) string {
 	for cut := true; cut && len(s) > rv; {
 		cut = false
 		for _, endings := range [][]string{derivational, reflexive, iSuffix, dangling} {
@@ -192,12 +215,33 @@ func cutEnding(s string, rv int, endings []string) int {
 // "сделан", "сделана" and "сделанный" keep the stem of "сделать", and
 // "данные" keeps its `нн` rather than become the particle "да".
 func cutTail(s string, rv int) int {
-	const past = "аяоыуюэ"
-	if len(s)-2 >= rv && strings.HasSuffix(s, "л") && len(s) >= 4 {
-		if before, _ := utf8.DecodeLastRuneInString(s[:len(s)-2]); strings.ContainsRune(past, before) {
-			return len(s) - 2
-		}
+	if end := cutPastL(s, rv); end >= 0 {
+		return end
 	}
+	return cutParticipleN(s, rv)
+}
+
+// cutPastL strips the past's `л` after a vowel other than и and е — their
+// `ил` and `ел` are cut whole (the dangling table), so that "говорил" and
+// "говорит" meet — in a word four letters long at least. It answers the length
+// of what remains, or -1.
+func cutPastL(s string, rv int) int {
+	const past = "аяоыуюэ"
+	if len(s)-2 < rv || !strings.HasSuffix(s, "л") || len(s) < 4 {
+		return -1
+	}
+	before, _ := utf8.DecodeLastRuneInString(s[:len(s)-2])
+	if !strings.ContainsRune(past, before) {
+		return -1
+	}
+	return len(s) - 2
+}
+
+// cutParticipleN strips the participle's `н` — as many as stand there — after
+// a vowel, when three letters at least remain: so "сделан", "сделана" and
+// "сделанный" keep the stem of "сделать", and "данные" keeps its `нн` rather
+// than become the particle "да". It answers the length of what remains, or -1.
+func cutParticipleN(s string, rv int) int {
 	n := 0
 	for len(s) >= 2*(n+1) && s[len(s)-2*(n+1):len(s)-2*n] == "н" {
 		n++
@@ -244,7 +288,7 @@ func (r *Repo) FillTextNorm(ctx context.Context, after string, limit int, opts .
 	if limit <= 0 {
 		return 0, after, false, nil
 	}
-	cs, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After("key", after).Asc("key").Limit(limit).Props("$id", "key"))
+	cs, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After(propKey, after).Asc(propKey).Limit(limit).Props(propID, propKey))
 	if err != nil {
 		return 0, after, false, opErr("fill normalised words", err)
 	}
@@ -256,24 +300,9 @@ func (r *Repo) FillTextNorm(ctx context.Context, after string, limit int, opts .
 		// planner refuses a batch with no entry in it.
 		return 0, after, false, nil
 	}
-	ids := make([]int64, len(cs))
-	for i := range cs {
-		ids[i] = cs[i].ID()
-	}
-	q := helix.ReadQuery("chunks_without_text_norm")
-	cn := q.ParamArray("ids", ids, helix.ParamTypeI64())
-	q.VarAs("k", helix.G().N(helix.NodeParam(cn.Name)).Out(helixdb.EdgeHasChunk).
-		Where(helix.PredNot(helix.PredHasKey(PropTextNorm))).ValueMap("$id", "heading", "text"))
-	var out map[string]json.RawMessage
-	if err := r.read(ctx, q.Returning("k"), &out); err != nil {
-		return 0, after, false, opErr("fill normalised words", err)
-	}
-	rows, err := Rows(out["k"])
+	rows, err := r.chunksWithoutTextNorm(ctx, cs)
 	if err != nil {
-		return 0, after, false, fmt.Errorf("fill normalised words: %w", err)
-	}
-	if err := rowErr(rows); err != nil {
-		return 0, after, false, fmt.Errorf("fill normalised words: %w", err)
+		return 0, after, false, err
 	}
 	// What a page made stands if a later batch fails: the cursor stays where
 	// the page began, and the chunks done are skipped next time.
@@ -284,7 +313,33 @@ func (r *Repo) FillTextNorm(ctx context.Context, after string, limit int, opts .
 			return made, after, false, opErr("fill normalised words", err)
 		}
 	}
-	return made, cs[len(cs)-1].Str("key"), len(cs) == limit, nil
+	return made, cs[len(cs)-1].Str(propKey), len(cs) == limit, nil
+}
+
+// chunksWithoutTextNorm reads the chunks under a page's concepts that have
+// no text_norm — their id, heading and text — in one request. The concepts'
+// order is the read's; the chunks' is the engine's.
+func (r *Repo) chunksWithoutTextNorm(ctx context.Context, cs []Row) ([]Row, error) {
+	ids := make([]int64, len(cs))
+	for i := range cs {
+		ids[i] = cs[i].ID()
+	}
+	q := helix.ReadQuery("chunks_without_text_norm")
+	cn := q.ParamArray("ids", ids, helix.ParamTypeI64())
+	q.VarAs("k", helix.G().N(helix.NodeParam(cn.Name)).Out(helixdb.EdgeHasChunk).
+		Where(helix.PredNot(helix.PredHasKey(PropTextNorm))).ValueMap(propID, "heading", propText))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("k"), &out); err != nil {
+		return nil, opErr("fill normalised words", err)
+	}
+	rows, err := Rows(out["k"])
+	if err != nil {
+		return nil, fmt.Errorf("fill normalised words: %w", err)
+	}
+	if err := rowErr(rows); err != nil {
+		return nil, fmt.Errorf("fill normalised words: %w", err)
+	}
+	return rows, nil
 }
 
 // setTextNorm is one request of a fill: the chunks by their ids, each its
@@ -297,7 +352,7 @@ func (r *Repo) setTextNorm(ctx context.Context, rows []Row, opts ...SendOption) 
 	for i := range rows {
 		n := strconv.Itoa(i)
 		w.Bind("k"+n, ByID(w.I64s("ids"+n, []int64{rows[i].ID()})))
-		w.Set("s"+n, "k"+n, "k"+n, helix.Props{helix.Prop(PropTextNorm, w.Str(PropTextNorm+n, normChunkText(rows[i].Str("heading"), rows[i].Str("text"))))})
+		w.Set("s"+n, "k"+n, "k"+n, helix.Props{helix.Prop(PropTextNorm, w.Str(PropTextNorm+n, normChunkText(rows[i].Str("heading"), rows[i].Str(propText))))})
 	}
 	ans, err := r.Send(ctx, w, opts...)
 	if err != nil {

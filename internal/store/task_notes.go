@@ -42,7 +42,7 @@ const TaskNotePage = 50
 const ActionTaskNote = "task.note"
 
 // noteProps are what a read of the journal asks of a note.
-var noteProps = []string{"$id", "nid", "at", "actor", "text"}
+var noteProps = []string{propID, "nid", "at", "actor", propText}
 
 // headOf is the head of the journal of the nodes of from: the newest notes
 // behind them, at most limit, newest first — the newest-first page's one
@@ -70,7 +70,7 @@ func notesOfRows(rows []Row) ([]TaskNote, error) {
 		if err := rows[i].Err(); err != nil {
 			return nil, err
 		}
-		out = append(out, TaskNote{ID: rows[i].ID(), At: rows[i].Time("at"), Actor: rows[i].Str("actor"), Text: rows[i].Str("text")})
+		out = append(out, TaskNote{ID: rows[i].ID(), At: rows[i].Time("at"), Actor: rows[i].Str("actor"), Text: rows[i].Str(propText)})
 	}
 	return out, nil
 }
@@ -116,26 +116,23 @@ func (e *LeaseHeldError) Unwrap() error { return ErrLeaseHeld }
 // ErrNotFound. No version is written: a note is not a transition.
 func (r *Repo) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text string, audit AuditRow, b *Bundle, path string) (TaskNote, error) {
 	const op = "add task note"
-	text = strings.TrimSpace(text)
-	if text == "" || utf8.RuneCountInString(text) > MaxTaskNoteText {
-		return TaskNote{}, fmt.Errorf("%w: a note is 1 to %d characters, after trimming", ErrInvalidTaskNote, MaxTaskNoteText)
-	}
-	if b == nil || path == "" {
-		return TaskNote{}, fmt.Errorf("%w: the audit row names the bundle and the task's path", ErrInvalidTaskNote)
+	text, err := noteText(text, b, path)
+	if err != nil {
+		return TaskNote{}, err
 	}
 	w := newWrite("task_note")
 	token := w.Str("token", tokenID)
 	w.Bind("t", taskNode(conceptID))
 	w.When("ok", "t", Of("t",
-		helix.PredEq("type", okf.TaskType),
+		helix.PredEq(propType, okf.TaskType),
 		helix.PredEq("bundle", w.Str("bundle", b.Slug)),
-		helix.PredEq("path", w.Str("path", path)),
+		helix.PredEq(propPath, w.Str(propPath, path)),
 		exceptLeaseOf(token),
 	))
 	w.When("n", "ok", helix.G().N(helix.NodeVar("ok")).AddN(helixdb.LabelTaskNote, helix.Props{
 		helix.Prop("at", now()),
 		helix.Prop("actor", token),
-		helix.Prop("text", w.Str("text", text)),
+		helix.Prop(propText, w.Str(propText, text)),
 	}))
 	w.Edge("e", "n", "ok", helixdb.EdgeHasNote, "n", nil)
 	// nid is the node's own id (ExprID() inside the add_n is not it: the
@@ -144,17 +141,38 @@ func (r *Repo) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text s
 	// The lease that refused the lane — another token's, ran out or not —
 	// read in the same request, so the refusal names the holder and the end.
 	w.Bind("held", taskNode(conceptID).
-		Where(helix.PredAnd(helix.PredEq("type", okf.TaskType), leaseOfAnother(token))).
+		Where(helix.PredAnd(helix.PredEq(propType, okf.TaskType), leaseOfAnother(token))).
 		ValueMap(leaseHolder, leaseUntil))
-	w.Project("got", "n", "$id", "at")
+	w.Project("got", "n", propID, "at")
 	// The row's action is the store's to name, whatever the caller passed.
 	audit.Action = ActionTaskNote
 	w.CounterIf("n", helixdb.AuditCounter)
-	w.AuditIf("n", audit, b, path, map[string]any{"task": conceptID, "changed": true})
+	w.AuditIf("n", audit, b, path, map[string]any{"task": conceptID, propChanged: true})
 	ans, err := r.Send(ctx, w)
 	if err != nil {
 		return TaskNote{}, fmt.Errorf("%s: %w", op, err)
 	}
+	return noteAnswer(ans, op, conceptID, tokenID, text)
+}
+
+// noteText is a note's text as it is stored — trimmed, 1 to MaxTaskNoteText
+// characters — and the bundle and the task's path the audit row names; a
+// note without them is ErrInvalidTaskNote.
+func noteText(text string, b *Bundle, path string) (string, error) {
+	text = strings.TrimSpace(text)
+	if text == "" || utf8.RuneCountInString(text) > MaxTaskNoteText {
+		return "", fmt.Errorf("%w: a note is 1 to %d characters, after trimming", ErrInvalidTaskNote, MaxTaskNoteText)
+	}
+	if b == nil || path == "" {
+		return "", fmt.Errorf("%w: the audit row names the bundle and the task's path", ErrInvalidTaskNote)
+	}
+	return text, nil
+}
+
+// noteAnswer reads what the request's answer brought back: the note's row;
+// else the lease that refused the lane, as ErrLeaseHeld naming the holder and
+// the end; else no task of that bundle and path, ErrNotFound.
+func noteAnswer(ans *Answer, op string, conceptID int64, tokenID, text string) (TaskNote, error) {
 	row, found, err := ans.Row("got")
 	if err != nil {
 		return TaskNote{}, fmt.Errorf("%s: the note did not come back: %w", op, err)
@@ -274,15 +292,37 @@ func (r *Repo) TaskNoteHeads(ctx context.Context, conceptIDs []int64) (counts ma
 	if err != nil || len(edges) == 0 {
 		return nil, nil, err
 	}
+	counts, newest := taskNoteCounts(edges)
+	byID, err := r.notesByID(ctx, newestNoteIDs(conceptIDs, newest), op)
+	if err != nil {
+		return nil, nil, err
+	}
+	heads = make(map[int64]TaskNote, len(byID))
+	for task, n := range newest {
+		if note, ok := byID[n]; ok {
+			heads[task] = note
+		}
+	}
+	return counts, heads, nil
+}
+
+// taskNoteCounts counts the notes behind the edges read, task by task, and
+// names the newest of each: a note's nid is its node's own id, so the
+// greatest `$to` behind a task is its newest note.
+func taskNoteCounts(edges []noteEdge) (counts map[int64]int, newest map[int64]int64) {
 	counts = make(map[int64]int, len(edges))
-	newest := make(map[int64]int64)
+	newest = make(map[int64]int64)
 	for _, e := range edges {
 		counts[e.from]++
 		if n, ok := newest[e.from]; !ok || e.to > n {
 			newest[e.from] = e.to
 		}
 	}
-	// The notes to read, in the caller's order, each once.
+	return counts, newest
+}
+
+// newestNoteIDs is the notes to read, in the caller's order, each once.
+func newestNoteIDs(conceptIDs []int64, newest map[int64]int64) []int64 {
 	var wanted []int64
 	seen := make(map[int64]bool, len(newest))
 	for _, id := range conceptIDs {
@@ -291,30 +331,31 @@ func (r *Repo) TaskNoteHeads(ctx context.Context, conceptIDs []int64) (counts ma
 			wanted = append(wanted, newest[id])
 		}
 	}
+	return wanted
+}
+
+// notesByID reads those notes' nodes by their ids — one request, bounded by
+// the tasks it starts from — and holds them by id. A task with no note is
+// absent from its answer.
+func (r *Repo) notesByID(ctx context.Context, wanted []int64, op string) (map[int64]TaskNote, error) {
 	q := helix.ReadQuery("task_note_heads")
 	ids := q.ParamArray("ids", wanted, helix.ParamTypeI64())
 	q.VarAs("notes", helix.G().N(helix.NodeParam(ids.Name)).ValueMap(noteProps...))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("notes"), &out); err != nil {
-		return nil, nil, opErr(op, err)
+		return nil, opErr(op, err)
 	}
 	rows, err := Rows(out["notes"])
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", op, err)
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	notes, err := notesOfRows(rows)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", op, err)
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	byID := make(map[int64]TaskNote, len(notes))
 	for _, n := range notes {
 		byID[n.ID] = n
 	}
-	heads = make(map[int64]TaskNote, len(notes))
-	for task, n := range newest {
-		if note, ok := byID[n]; ok {
-			heads[task] = note
-		}
-	}
-	return counts, heads, nil
+	return byID, nil
 }

@@ -47,11 +47,21 @@ func fakeServer(t *testing.T, answers ...answer) (*httptest.Server, *atomic.Int3
 	return srv, &calls
 }
 
+// The names the tests share: the server's two conflict codes and the
+// properties the schema's table reads.
+const (
+	codeConflict        = "transaction_conflict"
+	codeUniqueViolation = "unique_constraint_violation"
+	bundleIDProp        = "bundle_id"
+	bundleProp          = "bundle"
+	modeProp            = "mode"
+)
+
 // The two 409s the server answers: one committed nothing and may be sent
 // again, the other fails again unchanged.
 var (
-	conflict  = answer{status: http.StatusConflict, code: "transaction_conflict", retryable: true}
-	duplicate = answer{status: http.StatusConflict, code: "unique_constraint_violation"}
+	conflict  = answer{status: http.StatusConflict, code: codeConflict, retryable: true}
+	duplicate = answer{status: http.StatusConflict, code: codeUniqueViolation}
 )
 
 // fastRetry keeps the test's pauses under a few milliseconds.
@@ -231,10 +241,10 @@ func TestRetrySendsAgainOnAConflictOnly(t *testing.T) {
 }
 
 func TestCodeOf(t *testing.T) {
-	require.Equal(t, "", CodeOf(nil))
-	require.Equal(t, "", CodeOf(errors.New("plain")))
-	require.Equal(t, "transaction_conflict", CodeOf(&helix.HelixError{Kind: helix.ErrorRemote, Code: "transaction_conflict"}))
-	require.Equal(t, "transaction_conflict", CodeOf(errors.Join(errors.New("x"), &helix.HelixError{Code: "transaction_conflict"})))
+	require.Empty(t, CodeOf(nil))
+	require.Empty(t, CodeOf(errors.New("plain")))
+	require.Equal(t, codeConflict, CodeOf(&helix.HelixError{Kind: helix.ErrorRemote, Code: codeConflict}))
+	require.Equal(t, codeConflict, CodeOf(errors.Join(errors.New("x"), &helix.HelixError{Code: codeConflict})))
 }
 
 func TestIndexes(t *testing.T) {
@@ -273,10 +283,10 @@ func TestIndexes(t *testing.T) {
 	// A lookup has its index: by a name, by an id, by the model that made
 	// a vector; and the bundle's slug has none — the restriction speaks in ids.
 	for _, tc := range []struct{ label, property, name string }{
-		{LabelTag, "name", IdxTagName}, {LabelMeta, "name", IdxMetaName}, {LabelAudit, "bundle_id", IdxAuditBundleID},
-		{LabelConcept, "bundle_id", IdxConceptBundleID}, {LabelEpisode, "bundle_id", IdxEpisodeBundleID},
+		{LabelTag, "name", IdxTagName}, {LabelMeta, "name", IdxMetaName}, {LabelAudit, bundleIDProp, IdxAuditBundleID},
+		{LabelConcept, bundleIDProp, IdxConceptBundleID}, {LabelEpisode, bundleIDProp, IdxEpisodeBundleID},
 		{LabelChunk, "embedding_model", IdxChunkEmbeddingModel}, {LabelEpisode, "embedding_model", IdxEpisodeEmbeddingModel},
-		{LabelEpisode, "seq", IdxEpisodeSeq}, {LabelQueryLog, "nid", IdxQueryLogNid}, {LabelQueryLog, "mode", IdxQueryLogMode},
+		{LabelEpisode, "seq", IdxEpisodeSeq}, {LabelQueryLog, "nid", IdxQueryLogNid}, {LabelQueryLog, modeProp, IdxQueryLogMode},
 		{LabelUser, "login", IdxUserLogin}, // the unique one is named where two are built
 		{LabelSession, "expires_at", IdxSessionExpiresAt},
 	} {
@@ -285,7 +295,7 @@ func TestIndexes(t *testing.T) {
 		require.Equal(t, tc.name, ix.Name)
 	}
 	for _, tc := range []struct{ label, property string }{
-		{LabelConcept, "bundle"}, {LabelEpisode, "bundle"}, {LabelAudit, "bundle"}, {LabelConcept, "path"},
+		{LabelConcept, bundleProp}, {LabelEpisode, bundleProp}, {LabelAudit, bundleProp}, {LabelConcept, "path"},
 	} {
 		_, ok := IndexOf(tc.label, tc.property)
 		require.False(t, ok, "%s.%s has no index", tc.label, tc.property)

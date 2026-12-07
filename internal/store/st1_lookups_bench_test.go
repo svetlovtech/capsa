@@ -81,7 +81,7 @@ func BenchmarkST1Lookups(b *testing.B) {
 
 	// The benchmark's own objects, in its bundle.
 	const hash = "0000000000000000000000000000000000000000000000000000000000000001"
-	tok, err := r.CreateToken(ctx, "st1-bench", hash, "st1", []string{"read"}, nil, nil)
+	tok, err := r.CreateToken(ctx, "st1-bench", hash, "st1", []string{ScopeRead}, nil, nil)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -106,13 +106,13 @@ func BenchmarkST1Lookups(b *testing.B) {
 	// A task under a lease, as a claim leaves it.
 	w := newWrite("seed_task")
 	w.Bind("c", helix.G().AddN(helixdb.LabelConcept, helix.Props{
-		helix.Prop("key", w.Str("_key", bun.Slug+"/tasks/0001")), helix.Prop("bundle", w.Str("_bundle", bun.Slug)),
+		helix.Prop(conceptKeyProp, w.Str("_key", bun.Slug+"/tasks/0001")), helix.Prop("bundle", w.Str("_bundle", bun.Slug)),
 		helix.Prop("bundle_id", w.Str("_bundle_id", bun.ID)), helix.Prop("path", w.Str("_path", "tasks/0001")),
 		helix.Prop("type", helix.ExprVal(okf.TaskType)), helix.Prop("status", w.Str("_status", okf.TaskInProgress)),
-		helix.Prop("version", helix.ExprVal(int64(1))), helix.Prop("content", helix.ExprVal("---\ntype: Task\n---\n")),
+		helix.Prop(extraVersion, helix.ExprVal(int64(1))), helix.Prop("content", helix.ExprVal("---\ntype: Task\n---\n")),
 	}))
 	w.Set("s", "c", "c", helix.Props{
-		helix.Prop(leaseToken, w.Str("_token", tok.ID)), helix.Prop(leaseHolder, helix.ExprVal("holder")),
+		helix.Prop(leaseToken, w.Str("_token", tok.ID)), helix.Prop(leaseHolder, helix.ExprVal(claimantHolder)),
 		helix.Prop(leaseClaimedAt, helix.ExprTimestamp()),
 		helix.Prop(leaseUntil, helix.ExprTimestamp().Add(helix.ExprVal(int64(3_600_000)))),
 	})
@@ -146,7 +146,7 @@ func BenchmarkST1Lookups(b *testing.B) {
 			return err
 		}},
 		{"chunk-by-id", func() error {
-			_, _, err := r.OneByID(ctx, chunkID, "ord", "heading", "text")
+			_, _, err := r.OneByID(ctx, chunkID, chunkOrdProp, chunkHeadingProp, chunkTextProp)
 			return err
 		}},
 		{"version-by-number", func() error {
@@ -210,7 +210,7 @@ func BenchmarkST1Lookups(b *testing.B) {
 			w := newWrite("seed_synthetic")
 			for i := range st1SyntheticBatch {
 				w.Bind(fmt.Sprintf("n%d", i), helix.G().AddN(st1SyntheticLabel, helix.Props{
-					helix.Prop("seq", helix.ExprVal(int64(at+i))), helix.Prop("note", helix.ExprVal("neither read nor indexed")),
+					helix.Prop(auditSeqProp, helix.ExprVal(int64(at+i))), helix.Prop("note", helix.ExprVal("neither read nor indexed")),
 				}))
 			}
 			if _, err := r.Send(ctx, w); err != nil {

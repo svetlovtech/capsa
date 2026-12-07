@@ -31,7 +31,7 @@ func grepMode(needle string) searchMode {
 		score: "$match_count",
 		rank: func(chunks *helix.Traversal, q *helix.ReadQueryBuilder, k helix.ParamRef) *helix.Traversal {
 			q.ParamString("needle", needle)
-			return chunks.GrepNodesWithin(helixdb.LabelChunk, "text", helix.GrepLiteralParam("needle").CaseInsensitive()).Limit(k)
+			return chunks.GrepNodesWithin(helixdb.LabelChunk, propText, helix.GrepLiteralParam("needle").CaseInsensitive()).Limit(k)
 		},
 	}
 }

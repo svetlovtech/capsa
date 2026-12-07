@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -82,31 +83,31 @@ func (s *Service) TaskBoard(ctx context.Context, tok *store.Token, slug string, 
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
-	if limit <= 0 {
-		limit = defaultTaskPage
-	}
-	limit = min(limit, maxTaskPage)
 	rows, err := s.repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{})
 	if err != nil {
 		return nil, wrap("board tasks", err)
 	}
-	cols := make([][]store.TypedConcept, len(boardStatuses))
-	at := make(map[string]int, len(boardStatuses))
-	titles := make(map[string]string, len(rows))
-	for i, st := range boardStatuses {
-		at[st] = i
+	return s.boardOf(ctx, b, rows, boardLimit(limit))
+}
+
+// boardLimit is how many cards a column shows: the default page for 0 or a
+// negative number, and never more than the largest page.
+func boardLimit(limit int) int {
+	if limit <= 0 {
+		return defaultTaskPage
 	}
-	for i := range rows {
-		r := &rows[i]
-		titles[r.Path] = r.Title
-		if ci, ok := at[okf.TaskStatusOf(r.Status)]; ok {
-			cols[ci] = append(cols[ci], *r) // a status outside the vocabulary is no column
-		}
-	}
+	return min(limit, maxTaskPage)
+}
+
+// boardOf is the board of a bundle's tasks: every column with its count and
+// its first limit cards in the board's order. The rows are the bundle's
+// tasks; the reads a card needs are made once, for the cards shown.
+func (s *Service) boardOf(ctx context.Context, b *store.Bundle, rows []store.TypedConcept, limit int) (*TaskBoard, error) {
+	cols := taskColumns(rows)
 	board := &TaskBoard{Bundle: b.Slug, Total: len(rows), Columns: make([]BoardColumn, len(boardStatuses))}
 	var shown []store.TypedConcept
-	for i := range cols {
-		col := taskColumn(cols[i])
+	for i := range cols.cols {
+		col := taskColumn(cols.cols[i])
 		board.Columns[i] = BoardColumn{Status: boardStatuses[i], Count: len(col), Cards: []BoardCard{}, More: len(col) > limit}
 		shown = append(shown, col[:min(len(col), limit)]...)
 	}
@@ -114,8 +115,48 @@ func (s *Service) TaskBoard(ctx context.Context, tok *store.Token, slug string, 
 	if err != nil {
 		return nil, err
 	}
+	boardCards(board, cols.titles, shown, views, last)
+	board.Next = firstReady(board.Columns[0].Cards)
+	return board, nil
+}
+
+// boardTasks is a bundle's tasks as the board arranges them: each column's
+// tasks before the board's order is applied, and every task's title by its
+// path — what a card says it waits for.
+type boardTasks struct {
+	cols   [][]store.TypedConcept
+	titles map[string]string
+}
+
+// taskColumns is the listing's rows in their columns — by the status as the
+// vocabulary names it, in boardStatuses' order — and each task's title by its
+// path. A status outside the vocabulary is no column: its task is counted in
+// the board's total and shown nowhere else.
+func taskColumns(rows []store.TypedConcept) boardTasks {
+	t := boardTasks{cols: make([][]store.TypedConcept, len(boardStatuses)), titles: make(map[string]string, len(rows))}
+	for i := range rows {
+		r := &rows[i]
+		t.titles[r.Path] = r.Title
+		if ci := boardColumnOf(okf.TaskStatusOf(r.Status)); ci >= 0 {
+			t.cols[ci] = append(t.cols[ci], *r)
+		}
+	}
+	return t
+}
+
+// boardColumnOf is the column a status is: its place among boardStatuses, or
+// -1 when it is none of them.
+func boardColumnOf(status string) int {
+	return slices.Index(boardStatuses, status)
+}
+
+// boardCards puts each shown task's card in its column, in the order the
+// columns listed it: the view the listing makes of the task, what it waits
+// for — the dependencies not done yet, by their titles — and the newest note
+// of its journal when it has one.
+func boardCards(board *TaskBoard, titles map[string]string, shown []store.TypedConcept, views []TaskView, last map[int64]store.TaskNote) {
 	for i := range views {
-		ci := at[views[i].Status]
+		ci := boardColumnOf(views[i].Status)
 		card := BoardCard{TaskView: views[i], WaitsFor: []BoardDep{}}
 		for _, p := range views[i].BlockedBy {
 			card.WaitsFor = append(card.WaitsFor, BoardDep{Path: p, Title: titles[p]})
@@ -125,14 +166,17 @@ func (s *Service) TaskBoard(ctx context.Context, tok *store.Token, slug string, 
 		}
 		board.Columns[ci].Cards = append(board.Columns[ci].Cards, card)
 	}
-	first := board.Columns[0].Cards
-	for i := range first {
-		if first[i].Ready {
-			board.Next = first[i].Path
-			break
+}
+
+// firstReady is the first ready card of the open column in its order — what
+// task_claim next takes — and "" when nothing is ready.
+func firstReady(cards []BoardCard) string {
+	for i := range cards {
+		if cards[i].Ready {
+			return cards[i].Path
 		}
 	}
-	return board, nil
+	return ""
 }
 
 // MoveInput is one move on the board: the task and the column it goes to.
@@ -163,34 +207,59 @@ func (s *Service) MoveTask(ctx context.Context, tok *store.Token, slug string, i
 	if err != nil {
 		return nil, err
 	}
-	if in.To == "" || !okf.IsTaskStatus(in.To) {
-		return nil, fmt.Errorf("%w: unknown column %q", ErrInvalidTask, in.To)
+	from, to, err := moveColumns(c, in.To)
+	if err != nil {
+		return nil, err
 	}
-	from, to := okf.TaskStatusOf(c.Status), okf.TaskStatusOf(in.To)
-	if from == to {
-		return nil, fmt.Errorf("%w: %s is already %s", ErrInvalidTask, c.Path, to)
+	return s.moveTo(ctx, tok, b.Slug, c.Path, from, to, in.Reason)
+}
+
+// moveColumns is a move's two ends: the column the task is in and the one the
+// card goes to, as the vocabulary names them. The column named must be one of
+// the board's, and another than the task's own.
+func moveColumns(c *store.Concept, to string) (from, target string, err error) {
+	if to == "" || !okf.IsTaskStatus(to) {
+		return "", "", fmt.Errorf("%w: unknown column %q", ErrInvalidTask, to)
 	}
+	from, target = okf.TaskStatusOf(c.Status), okf.TaskStatusOf(to)
+	if from == target {
+		return "", "", fmt.Errorf("%w: %s is already %s", ErrInvalidTask, c.Path, target)
+	}
+	return from, target, nil
+}
+
+// moveTo is the transition a move means, by the column the card goes to: the
+// service's own method for each, under the same lease, version and audit row.
+// Open and in progress ask where the card comes from; the others do not.
+func (s *Service) moveTo(ctx context.Context, tok *store.Token, slug, path, from, to, reason string) (*ConceptView, error) {
 	switch to {
 	case okf.TaskCancelled:
-		return s.CancelTask(ctx, tok, b.Slug, c.Path, "")
+		return s.CancelTask(ctx, tok, slug, path, "")
 	case okf.TaskOpen:
 		if from == okf.TaskInProgress {
-			return s.ReleaseTask(ctx, tok, b.Slug, c.Path, "")
+			return s.ReleaseTask(ctx, tok, slug, path, "")
 		}
-		return s.ReopenTask(ctx, tok, b.Slug, c.Path, "")
+		return s.ReopenTask(ctx, tok, slug, path, "")
 	case okf.TaskInProgress:
 		if from == okf.TaskOpen {
-			return s.claimFor(ctx, tok, b.Slug, c.Path)
+			return s.claimFor(ctx, tok, slug, path)
 		}
-		if _, err := s.ReopenTask(ctx, tok, b.Slug, c.Path, ""); err != nil {
-			return nil, err
-		}
-		return s.claimFor(ctx, tok, b.Slug, c.Path)
+		return s.reopenAndClaim(ctx, tok, slug, path)
 	case okf.TaskDone:
-		return s.CompleteTask(ctx, tok, b.Slug, c.Path, "")
+		return s.CompleteTask(ctx, tok, slug, path, "")
 	default: // failed
-		return s.FailTask(ctx, tok, b.Slug, c.Path, "", in.Reason)
+		return s.FailTask(ctx, tok, slug, path, "", reason)
 	}
+}
+
+// reopenAndClaim is a move of a closed task to in progress: a reopen and then
+// a claim — two transitions, each its own version and audit row. A claim
+// refused after the reopen leaves the task open, and the answer says why.
+func (s *Service) reopenAndClaim(ctx context.Context, tok *store.Token, slug, path string) (*ConceptView, error) {
+	if _, err := s.ReopenTask(ctx, tok, slug, path, ""); err != nil {
+		return nil, err
+	}
+	return s.claimFor(ctx, tok, slug, path)
 }
 
 // claimFor is the claim of a move to in progress: the view of the claimed
@@ -310,39 +379,23 @@ func (s *Service) editRound(ctx context.Context, tok *store.Token, b *store.Bund
 	if err != nil {
 		return nil, err
 	}
-	var opts []WriteOption
-	if in.ExpectedVersion != nil {
-		opts = append(opts, ExpectVersion(*in.ExpectedVersion))
-	}
-	if in.Title != nil && strings.TrimSpace(*in.Title) == "" {
-		return nil, fmt.Errorf("%w: a task needs a title", ErrInvalidTask)
-	}
-	var deps []string
-	if in.DependsOn != nil {
-		deps, err = normalizeDependencies(c.Path, *in.DependsOn)
-		if err != nil {
-			return nil, err
-		}
-		if err := s.dependenciesExist(ctx, b.ID, deps); err != nil {
-			return nil, err
-		}
+	deps, err := s.checkTaskEdit(ctx, b, c.Path, in)
+	if err != nil {
+		return nil, err
 	}
 	content, fields, err := taskEdited(c, in, deps)
 	if err != nil {
 		return nil, err
 	}
-	changed := content != c.Content
-	if changed {
-		// capsa changed the body: a new generation (as on a section edit).
-		if content, err = renewGenerated(content, "capsa/"+tok.Name); err != nil {
-			return nil, err
-		}
+	content, changed, err := renewIfChanged(c.Content, content, "capsa/"+tok.Name)
+	if err != nil {
+		return nil, err
 	}
-	detail := map[string]any{"fields": fields}
-	if in.DependsOn != nil {
-		detail["depends_on"] = deps
+	var expected []WriteOption
+	if in.ExpectedVersion != nil {
+		expected = append(expected, ExpectVersion(*in.ExpectedVersion))
 	}
-	v, _, err := s.PutConcept(ctx, tok, b.Slug, c.Path, content, append(orExpected(opts, c.Version), auditAs("concept.edit", detail), inBundle(b), justRead(c))...)
+	v, _, err := s.PutConcept(ctx, tok, b.Slug, c.Path, content, append(orExpected(expected, c.Version), auditAs("concept.edit", taskEditDetail(in, deps, fields)), inBundle(b), justRead(c))...)
 	if errors.Is(err, store.ErrLeaseHeld) {
 		return nil, s.leaseTaken(ctx, c, tok)
 	}
@@ -352,89 +405,166 @@ func (s *Service) editRound(ctx context.Context, tok *store.Token, b *store.Bund
 	return v, err
 }
 
+// checkTaskEdit refuses an edit the editor cannot save — a title given blank
+// — and answers the dependencies it names: nil when the edit leaves them, and
+// when it replaces them, the list normalized — concept ids, the task itself
+// left out — and every one an existing task of the bundle.
+func (s *Service) checkTaskEdit(ctx context.Context, b *store.Bundle, path string, in TaskEdit) ([]string, error) {
+	if in.Title != nil && strings.TrimSpace(*in.Title) == "" {
+		return nil, fmt.Errorf("%w: a task needs a title", ErrInvalidTask)
+	}
+	if in.DependsOn == nil {
+		return nil, nil
+	}
+	deps, err := normalizeDependencies(path, *in.DependsOn)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.dependenciesExist(ctx, b.ID, deps); err != nil {
+		return nil, err
+	}
+	return deps, nil
+}
+
+// taskEditDetail is what the audit row of the editor's save says: the names
+// of the fields given — never their text — and the dependencies when the
+// edit replaces them.
+func taskEditDetail(in TaskEdit, deps, fields []string) map[string]any {
+	detail := map[string]any{"fields": fields}
+	if in.DependsOn != nil {
+		detail["depends_on"] = deps
+	}
+	return detail
+}
+
 // taskEdited is the task's file after the editor: the given fields in place,
 // every other line as it was. The frontmatter is edited line by line, never
 // re-marshalled, so the status and the rank of a task in progress survive an
 // edit of its title. It answers the names of the fields that were given.
 func taskEdited(c *store.Concept, in TaskEdit, deps []string) (content string, fields []string, err error) {
-	fields = []string{}
 	content = c.Content
-	if in.Title != nil || in.Description != nil {
-		kv := map[string]string{}
-		if in.Title != nil {
-			kv["title"] = yamlValue(strings.TrimSpace(*in.Title))
-			fields = append(fields, "title")
-		}
-		if in.Description != nil {
-			kv["description"] = yamlValue(strings.TrimSpace(*in.Description))
-			fields = append(fields, "description")
-		}
-		if content, err = setFrontmatterKeys(content, kv); err != nil {
-			return "", nil, err
-		}
+	if content, fields, err = editTaskFields(content, in); err != nil {
+		return "", nil, err
 	}
 	if in.DependsOn != nil {
-		// The key's line and the items under it go — the encoder writes them
-		// at the key's own column, as taskFile does — and the list is written
-		// as the YAML encoder forms it, or not at all when nothing is left.
-		if content, err = editFrontmatter(content, func(lines []string, nl string) []string {
-			var block []string
-			if len(deps) > 0 {
-				raw, _ := yaml.Marshal(deps) //nolint:errchkjson // a list of strings
-				block = append(block, okf.DependsOnKey+":"+nl)
-				for item := range strings.SplitSeq(strings.TrimRight(string(raw), "\n"), "\n") {
-					block = append(block, item+nl)
-				}
-			}
-			// The list stands where the old one did; a task without the key
-			// gets it right after `type:`, as a new task does.
-			out := make([]string, 0, len(lines)+len(block))
-			placed := false
-			put := func() {
-				if !placed && len(block) > 0 {
-					out = append(out, block...)
-					placed = true
-				}
-			}
-			inBlock := false
-			for _, line := range lines {
-				if inBlock {
-					if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "- ") {
-						continue
-					}
-					inBlock = false
-				}
-				if strings.HasPrefix(line, okf.DependsOnKey+":") {
-					inBlock = true
-					put()
-					continue
-				}
-				out = append(out, line)
-				if strings.HasPrefix(line, "type:") {
-					put()
-				}
-			}
-			put()
-			return out
-		}); err != nil {
+		if content, err = dependsOnLines(content, deps); err != nil {
 			return "", nil, err
 		}
 		fields = append(fields, okf.DependsOnKey)
 	}
 	if in.Body != nil {
-		front, oldBody, ok := okf.SplitFrontmatter(content)
-		if !ok {
-			return "", nil, ErrInvalidConcept
-		}
-		body := strings.TrimSpace(*in.Body)
-		if n := len(okf.SplitSections(body).FindAll(outcomeName)); n > 1 {
-			return "", nil, fmt.Errorf("%w: the body has %d sections named %s", ErrInvalidTask, n, outcomeName)
-		}
-		content = front.String()
-		if body != "" {
-			content += bodyLineBreak(oldBody) + body + bodyLineBreak(oldBody)
+		if content, err = editTaskBody(content, *in.Body); err != nil {
+			return "", nil, err
 		}
 		fields = append(fields, "body")
 	}
 	return content, fields, nil
+}
+
+// editTaskFields sets the title and the description the editor gave — each
+// trimmed and written as a YAML value — in the frontmatter's own lines, and
+// names the fields it set: title, then description.
+func editTaskFields(content string, in TaskEdit) (edited string, fields []string, err error) {
+	fields = []string{}
+	if in.Title == nil && in.Description == nil {
+		return content, fields, nil
+	}
+	kv := map[string]string{}
+	if in.Title != nil {
+		kv["title"] = yamlValue(strings.TrimSpace(*in.Title))
+		fields = append(fields, "title")
+	}
+	if in.Description != nil {
+		kv["description"] = yamlValue(strings.TrimSpace(*in.Description))
+		fields = append(fields, "description")
+	}
+	edited, err = setFrontmatterKeys(content, kv)
+	return edited, fields, err
+}
+
+// dependsOnLines replaces the dependencies in the frontmatter: the key's line
+// and the items under it go, and the list is written as the YAML encoder
+// forms it — at the key's own column, as taskFile does — or not at all when
+// nothing is left.
+func dependsOnLines(content string, deps []string) (string, error) {
+	return editFrontmatter(content, func(lines []string, nl string) []string {
+		return withDependsOn(lines, dependsOnBlock(deps, nl))
+	})
+}
+
+// dependsOnBlock is the dependencies' block as the YAML encoder writes a list
+// of strings: the key's line and an item on each line after it, each with the
+// file's line break. Nothing when there are no dependencies.
+func dependsOnBlock(deps []string, nl string) []string {
+	if len(deps) == 0 {
+		return nil
+	}
+	raw, _ := yaml.Marshal(deps) //nolint:errchkjson // a list of strings
+	block := []string{okf.DependsOnKey + ":" + nl}
+	for item := range strings.SplitSeq(strings.TrimRight(string(raw), "\n"), "\n") {
+		block = append(block, item+nl)
+	}
+	return block
+}
+
+// withDependsOn is the frontmatter's lines with the dependencies' block in
+// place of the old one. The list stands where the old one did; a task without
+// the key gets it right after `type:`, as a new task does. A block of nothing
+// only removes.
+func withDependsOn(lines, block []string) []string {
+	out := make([]string, 0, len(lines)+len(block))
+	placed := false
+	// put writes the block once, at the first place met: where the old list
+	// stood, or right after `type:`.
+	put := func() {
+		if !placed && len(block) > 0 {
+			out = append(out, block...)
+			placed = true
+		}
+	}
+	inBlock := false
+	for _, line := range lines {
+		if inBlock {
+			if isItem(line) {
+				continue
+			}
+			inBlock = false
+		}
+		if strings.HasPrefix(line, okf.DependsOnKey+":") {
+			inBlock = true
+			put()
+			continue
+		}
+		out = append(out, line)
+		if strings.HasPrefix(line, "type:") {
+			put()
+		}
+	}
+	put()
+	return out
+}
+
+// isItem says a frontmatter line is an item of the list above it: indented,
+// or a dash at the key's own column — where the encoder writes an item, as
+// taskFile does.
+func isItem(line string) bool {
+	return strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "- ")
+}
+
+// editTaskBody replaces the work: the frontmatter as it is, then the body
+// given, trimmed, after the body's own line break. The body may carry one
+// `## Outcome` section, as the stored body does; two are refused.
+func editTaskBody(content, body string) (string, error) {
+	front, oldBody, ok := okf.SplitFrontmatter(content)
+	if !ok {
+		return "", ErrInvalidConcept
+	}
+	body = strings.TrimSpace(body)
+	if n := len(okf.SplitSections(body).FindAll(outcomeName)); n > 1 {
+		return "", fmt.Errorf("%w: the body has %d sections named %s", ErrInvalidTask, n, outcomeName)
+	}
+	if body == "" {
+		return front.String(), nil
+	}
+	return front.String() + bodyLineBreak(oldBody) + body + bodyLineBreak(oldBody), nil
 }
