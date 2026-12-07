@@ -462,15 +462,24 @@ timer that moved them once a second.
 ### The dead ends
 
 - **A route with the file's extension** — `…/browse/guide/print-run.md`, the
-  name an export's directory and an OKF link carry — is today the server's
-  bare «not found»: no rail, no way back. The design: the server answers a
-  dotted path outside `assets/` **with the application** (a name beginning
-  with a dot is never served; `assets/` is as it is), and the router strips a
-  trailing `.md` from a concept's path and opens it. An unknown dotted route
-  is then the application's own «no screen lives here», with the way home.
+  name an export's directory and an OKF link carry — was the server's bare
+  «not found»: no rail, no way back. The design: the server answers a dotted
+  path outside `assets/` **with the application** (a name beginning with a dot
+  is never served; `assets/` is as it is), and the router strips a trailing
+  `.md` from a concept's path and opens it. An unknown dotted route is then
+  the application's own «no screen lives here», with the way home. **Built,
+  wider by one line than the design**: the server's rule is not «a dot in the
+  last segment» but every path outside `assets/` whose last segment is not a
+  hidden name — a dot in an earlier segment (a bundle's slug,
+  `/board/<slug with a dot>/…`) is a route too, and it was the same dead end.
+  `assets/` is as it was — an unknown asset stays 404, never the page; and a
+  literal `..` is the mux's redirect to the cleaned path, never the handler's
+  (`internal/adminui/ui.go`, `Handler`).
 - **A token's name already taken** is a 409 with its reason, in the form (the
-  store's answer — `ErrExists`, not the engine's message).
-- **A task opened from the board** finds its row in the catalogue (Memory).
+  store's answer — `ErrExists`, not the engine's message) — another lane's,
+  already on `main` (issue #167).
+- **A task opened from the board** finds its row in the catalogue (Memory) —
+  another lane's, (5) Tasks and Search below.
 
 ### What of #122 is taken, screen by screen
 
