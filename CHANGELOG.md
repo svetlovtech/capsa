@@ -15,9 +15,9 @@
 
 - **docs** — The benchmark measures the 9b of the default's family (`perplexity/pplx-embed-v2-context-9b`, 2026-12-07) —
   equal to `qwen3-embedding-8b` at three, five and ten, behind it at one — and reads the line-up by the rank of the gold
-  file, «The page an agent reads»: on the page of eight hits `memory_search` answers by default the default finds 64 of 70
-  against the best measured page's 65. `cheap`'s rule is restated on that page and the old one goes — the default is the
-  arm within one question of the best page at the lowest latency of the line-up, not the least expensive a token — and
+  file, «The first eight distinct files»: among the first eight distinct files of an answer the default finds 64 of 70
+  against the best measured arm's 65. `cheap`'s rule is restated on that cut and the old one goes — the default is the
+  arm within one question of the best cut at the lowest latency of the line-up, not the least expensive a token — and
   `best` names the cross-encoder as not adopted. The README, design.md and the setup skill say the same in a clause.
 
 ## [0.3.2] - 2026-12-07
