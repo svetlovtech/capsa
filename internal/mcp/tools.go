@@ -18,6 +18,26 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
+// fieldPath is the concept's path as a field of an answer: of a hit, of a slim
+// row, of a listing row — the key the three lists below share by name alone.
+const fieldPath = "path"
+
+// fieldStatus is the status as a field of an answer — a concept's, a task's: of a hit, of a slim
+// row, of a listing row.
+const fieldStatus = "status"
+
+// fieldTitle is the title as a field of an answer: of a hit, of a slim
+// row, of a listing row.
+const fieldTitle = "title"
+
+// fieldType is the type as a field of an answer — a concept's: of a hit, of a slim
+// row, of a listing row.
+const fieldType = "type"
+
+// fieldVersion is the version as a field of an answer: of a hit, of a slim
+// row, of a listing row.
+const fieldVersion = "version"
+
 // changesTool is memory_changes: the feed of what changed, for a client that
 // caches and refetches exactly what moved.
 var changesTool = &gomcp.Tool{
@@ -144,7 +164,7 @@ func (h hitView) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value re
 }
 
 // hitKeys are a hit's keys: the schema's enum and what a projection may name.
-var hitKeys = []string{"bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "heading", "text", "score", "version"}
+var hitKeys = []string{"bundle", fieldPath, fieldType, fieldTitle, "description", fieldStatus, "trust_tier", "stale", "heading", "text", "score", fieldVersion}
 
 // projection is the `fields` argument turned into a set: nil for every key.
 func projection(fields []string) map[string]bool {
@@ -308,7 +328,7 @@ type listOutput struct {
 const slimAbove = 50
 
 // slimKeys are a slim row's keys.
-var slimKeys = []string{"path", "type", "title", "status", "version"}
+var slimKeys = []string{fieldPath, fieldType, fieldTitle, fieldStatus, fieldVersion}
 
 // rowView is a concept of a listing, whole or projected to the keys
 // `fields` named — the same view as a search hit.
@@ -323,7 +343,7 @@ func (r rowView) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value re
 }
 
 // rowKeys are a listing row's keys.
-var rowKeys = []string{"bundle_id", "path", "type", "title", "description", "status", "version", "updated_at"}
+var rowKeys = []string{"bundle_id", fieldPath, fieldType, fieldTitle, "description", fieldStatus, fieldVersion, "updated_at"}
 
 type rememberInput struct {
 	Bundle string `json:"bundle"`
@@ -585,14 +605,9 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 	if res != nil {
 		return res, out, nil
 	}
-	after := ""
-	if in.Cursor != "" {
-		c, err := decodeCursor(in.Cursor)
-		same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == "" && c.All == in.IncludeDeprecated
-		if !same {
-			return invalid("memory_list", "the cursor belongs to another listing (another bundle, prefix or include_deprecated); start again without it"), out, nil
-		}
-		after = c.After
+	after, res := listAfter(&in)
+	if res != nil {
+		return res, out, nil
 	}
 	limit := in.Limit
 	if limit <= 0 {
@@ -602,9 +617,32 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 	if err != nil {
 		return fail("memory_list", err), out, nil
 	}
+	return nil, *listPage(s, &in, page), nil
+}
+
+// listAfter is where the page starts: after the row its cursor names when the
+// cursor is this listing's own, the start of the listing without a cursor —
+// and a cursor of another listing is refused, not ignored.
+func listAfter(in *listInput) (string, *gomcp.CallToolResult) {
+	if in.Cursor == "" {
+		return "", nil
+	}
+	c, err := decodeCursor(in.Cursor)
+	same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == "" && c.All == in.IncludeDeprecated
+	if !same {
+		return "", invalid("memory_list", "the cursor belongs to another listing (another bundle, prefix or include_deprecated); start again without it")
+	}
+	return c.After, nil
+}
+
+// listPage is the listing's answer for the service's page: each row as the
+// call's fields name them — slim when neither limit nor fields came and the
+// page is long; decided on the service's page, so the answer says it even
+// when the budget cuts rows — then cut to the byte budget, the cursor
+// following the last row kept. A page the budget did not cut, that is the
+// service's last, has no cursor.
+func listPage(s *Server, in *listInput, page *service.ConceptPage) *listOutput {
 	keep := projection(in.Fields)
-	// Neither limit nor fields, and a long page: slim. Decided on the
-	// service's page, so the answer says it even when the budget cuts rows.
 	slim := in.Limit <= 0 && len(in.Fields) == 0 && len(page.Concepts) > slimAbove
 	if slim {
 		keep = projection(slimKeys)
@@ -623,11 +661,11 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 		return &o
 	}
 	kept := fitRows(s, rows, func(rows []rowView) any { return pageOf(rows) })
-	out = *pageOf(kept)
+	out := *pageOf(kept)
 	if len(kept) == len(rows) && page.NextCursor == "" {
 		out.NextCursor = ""
 	}
-	return nil, out, nil
+	return &out
 }
 
 const defaultListPage = 100
@@ -708,19 +746,8 @@ func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInpu
 	if res != nil {
 		return res, out, nil
 	}
-	renames := strings.TrimSpace(in.Rename) != ""
-	text := strings.TrimSpace(in.Content) != ""
-	switch {
-	case in.Delete && renames:
-		return invalid("memory_edit", "a section is deleted or renamed, not both"), out, nil
-	case in.Append && (in.Delete || renames):
-		return invalid("memory_edit", "append takes a heading and text, nothing else"), out, nil
-	case (in.Delete || renames) && text:
-		return invalid("memory_edit", "a delete or a rename takes no content"), out, nil
-	case in.Append && !text:
-		return invalid("memory_edit", "an append needs the new section's text in content"), out, nil
-	case !in.Append && !in.Delete && !renames && !text:
-		return invalid("memory_edit", "a replace needs the section's new text in content"), out, nil
+	if res := refuseEdit(&in); res != nil {
+		return res, out, nil
 	}
 	opts, err := writeOptions(in.ExpectedVersion)
 	if err != nil {
@@ -730,27 +757,86 @@ func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInpu
 	v, _, err := s.svc.EditConcept(ctx, tok, in.Bundle, in.Path, &service.Edit{
 		Section: in.Section, Content: in.Content, Append: in.Append, Delete: in.Delete, Rename: in.Rename,
 	}, opts...)
-	switch {
-	case errors.Is(err, service.ErrTaskBody):
-		return invalid("memory_edit", "%s is a task: its body is written by the task tools (task_update; task_create), not memory_edit", in.Path), out, nil
-	case errors.Is(err, store.ErrNotFound):
-		return notFound("memory_edit", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err), out, nil
-	case err != nil:
-		return fail("memory_edit", s.conflict(in.Path, err)), out, nil
+	if res := s.editFailure(&in, err); res != nil {
+		return res, out, nil
 	}
 	out = editOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Changed: v.Changed}
 	out.Lint = s.lintCounts(v)
+	out.Op = editOperation(&in)
+	return nil, out, nil
+}
+
+// notBlank says whether a string says something: not empty, not spaces only.
+func notBlank(s string) bool { return strings.TrimSpace(s) != "" }
+
+// refuseEdit is the answer to an edit the schema cannot refuse — two
+// operations at once, or text where there must be none and none where there
+// must be text — in that order; nil for an edit that says one thing.
+func refuseEdit(in *editInput) *gomcp.CallToolResult {
+	if res := refuseEditOps(in); res != nil {
+		return res
+	}
+	return refuseEditText(in)
+}
+
+// refuseEditOps refuses an edit that carries two operations at once: a
+// delete that is a rename too, an append beside a delete or a rename.
+func refuseEditOps(in *editInput) *gomcp.CallToolResult {
+	renames := notBlank(in.Rename)
+	switch {
+	case in.Delete && renames:
+		return invalid("memory_edit", "a section is deleted or renamed, not both")
+	case in.Append && (in.Delete || renames):
+		return invalid("memory_edit", "append takes a heading and text, nothing else")
+	}
+	return nil
+}
+
+// refuseEditText refuses an edit whose content is wrong for its one
+// operation: a delete or a rename that carries text, an append or a replace
+// without it.
+func refuseEditText(in *editInput) *gomcp.CallToolResult {
+	text := notBlank(in.Content)
+	renames := notBlank(in.Rename)
+	switch {
+	case (in.Delete || renames) && text:
+		return invalid("memory_edit", "a delete or a rename takes no content")
+	case in.Append && !text:
+		return invalid("memory_edit", "an append needs the new section's text in content")
+	case !in.Append && !in.Delete && !renames && !text:
+		return invalid("memory_edit", "a replace needs the section's new text in content")
+	}
+	return nil
+}
+
+// editFailure is the answer to an edit the service refused: a task's body,
+// a concept not there for this token — and any other error, a version
+// conflict in the words the caller needs. Nil when the edit was made.
+func (s *Server) editFailure(in *editInput, err error) *gomcp.CallToolResult {
+	switch {
+	case errors.Is(err, service.ErrTaskBody):
+		return invalid("memory_edit", "%s is a task: its body is written by the task tools (task_update; task_create), not memory_edit", in.Path)
+	case errors.Is(err, store.ErrNotFound):
+		return notFound("memory_edit", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err)
+	case err != nil:
+		return fail("memory_edit", s.conflict(in.Path, err))
+	}
+	return nil
+}
+
+// editOperation names what the edit did, for the answer: an append, a
+// delete, a rename — and a replace, which carries no flag of its own.
+func editOperation(in *editInput) string {
 	switch {
 	case in.Append:
-		out.Op = "append"
+		return "append"
 	case in.Delete:
-		out.Op = "delete"
-	case renames:
-		out.Op = "rename"
+		return "delete"
+	case notBlank(in.Rename):
+		return "rename"
 	default:
-		out.Op = "replace"
+		return "replace"
 	}
-	return nil, out, nil
 }
 
 // changes is the feed: a page after a cursor, or a baseline at the head.
@@ -823,83 +909,6 @@ func (s *Server) catalogHash(tok *store.Token) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// conflict words a version conflict for the tool's answer: the stored and
-// the expected version from the service's error, and what to do next. A
-// create-only refusal (expected 0) says the concept exists.
-func (s *Server) conflict(path string, err error) error {
-	stored, expected, ok := service.StoredVersion(err)
-	if !ok {
-		return err
-	}
-	switch {
-	case expected == 0:
-		return fmt.Errorf("%s exists, at version %d; memory_get it, then memory_store it with expected_version %d — or another path", path, stored, stored)
-	case stored == 0:
-		return fmt.Errorf("%s does not exist; expected version %d — put without expected_version, or 0, to create it", path, expected)
-	}
-	return fmt.Errorf("%s is at version %d, not %d; memory_get it, then write with expected_version %d", path, stored, expected, stored)
-}
-
-// ---------------------------------------------------------------------------
-// Errors and the scope check
-// ---------------------------------------------------------------------------
-
-// errNoToken is the answer when no token reached the handler: the gate let a
-// request through without one, which is a wiring mistake, never a user error.
-var errNoToken = errors.New("no token in context")
-
-// require returns the token when it carries the scope, else the error result
-// the caller answers as is: a service call is never made without the scope.
-func (s *Server) require(ctx context.Context, scope string) (*store.Token, *gomcp.CallToolResult) {
-	tok := s.token(ctx)
-	if tok == nil {
-		return nil, fail("", errNoToken)
-	}
-	if !tok.HasScope(scope) {
-		return nil, fail("", fmt.Errorf("this token (%s) has no %q scope", tok.Name, scope))
-	}
-	return tok, nil
-}
-
-// fail is the isError answer for a service error: its text names the tool and
-// the cause, and nothing else — no transport failure, no partial result. A
-// bundle that is unknown, or one the token may not read (the two answer
-// alike, rule 3), ends with where a slug comes from: the one reading that
-// lists them.
-func fail(tool string, err error) *gomcp.CallToolResult {
-	if errors.Is(err, service.ErrNoBundle) {
-		err = fmt.Errorf("%w; memory_whoami lists the bundles this token may read", err)
-	}
-	res := &gomcp.CallToolResult{}
-	res.SetError(err)
-	text := "Error: " + err.Error()
-	if tool != "" {
-		text = "Error: " + tool + ": " + err.Error()
-	}
-	res.Content = []gomcp.Content{&gomcp.TextContent{Text: text}}
-	return res
-}
-
-// notFound words a not-found error the way a wrong call needs (MCP1a: it said
-// neither what was looked for nor the next step): the bundle and the path
-// asked — the path as it was looked up, without .md — and where a path comes
-// from, in hint. A slug and a path only: never content. Any other error is
-// nil, and orFail answers it as it is.
-func notFound(tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult {
-	if !errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
-	return fail(tool, fmt.Errorf("not found: %s/%s; %s", slug, service.NormalizePath(rawPath), hint))
-}
-
-// orFail is the not-found answer when there is one, else the error's own.
-func orFail(res *gomcp.CallToolResult, tool string, err error) *gomcp.CallToolResult {
-	if res != nil {
-		return res
-	}
-	return fail(tool, err)
-}
-
 // lintCounts is what the linter found in what a write stored, as an import
 // counts it: the rules of the one file, without the bundle; errors and
 // warnings, never the infos. Nil when there are neither, so the answer of a
@@ -920,10 +929,4 @@ func (s *Server) lintCounts(v *service.ConceptView) *service.LintCounts {
 		return nil
 	}
 	return &c
-}
-
-// invalid is the isError answer for arguments the schema could not refuse:
-// a combination that makes no sense.
-func invalid(tool, format string, args ...any) *gomcp.CallToolResult {
-	return fail(tool, fmt.Errorf(format, args...))
 }

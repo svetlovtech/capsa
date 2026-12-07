@@ -231,9 +231,9 @@ func rankPPR(hits []service.Hit, score []float64) []service.Hit {
 // as a server without a reranker answers it (SkipRerank: the arm is without a
 // model), and a leg that answered as another refuses the arm.
 func askPPR(ctx context.Context, svc *service.Service, tok *store.Token, text string, limit int, arm string) (*service.Result, error) {
-	leg, mode := service.ModeVector, "vector"
+	leg, mode := service.ModeVector, ModeVector
 	if slices.Contains(pprWordArms, arm) {
-		leg, mode = service.ModeWord, "fts"
+		leg, mode = service.ModeWord, ModeFTS
 	}
 	res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: leg, SkipRerank: true})
 	if err != nil {
