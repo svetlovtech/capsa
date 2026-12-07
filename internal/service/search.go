@@ -26,6 +26,12 @@ var ErrInvalidMode = errors.New("capsa: unknown search mode (vector or word)")
 const (
 	ModeVector = "vector"
 	ModeWord   = "word"
+	// modeFTS is what an answer calls the word leg — Result.Mode and the
+	// query log's row — whoever chose it: the caller, or a provider that
+	// could not answer.
+	modeFTS = "fts"
+	// rerankSuffix closes the mode of an answer a reranker ordered.
+	rerankSuffix = "+rerank"
 )
 
 // Query is one search.
@@ -102,121 +108,182 @@ type Result struct {
 	LatencyMs int `json:"-"`
 }
 
+// searchState is a search between its stages: what the leg answered — the
+// hits and the mode — and what the answer says of it: the fallback reason,
+// and the leg's score of every chunk when a reranker ordered them.
+type searchState struct {
+	hits     []store.Hit
+	mode     string
+	fallback string
+	before   map[[2]int64]float32
+}
+
 // Search ranks the chunks of the allowed bundles against the query. Every
-// call is logged: the query log is what the experiment is measured by.
+// call is logged: the query log is what the experiment is measured by. It
+// is the stages in order, each a function that says one thing: the query
+// read, the one filter, the leg that answers, the reranker's, the cut to
+// the limit, the answer's view, the record of the call.
 func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Result, error) {
 	start := time.Now()
-	text := strings.TrimSpace(q.Text)
-	if text == "" {
-		return nil, ErrInvalidQuery
+	text, err := q.textOf()
+	if err != nil {
+		return nil, err
 	}
 	limit := s.answerLimit(q.Limit)
-	if q.Mode != "" && q.Mode != ModeVector && q.Mode != ModeWord {
-		return nil, ErrInvalidMode
+	filter, err := s.searchFilter(ctx, tok, q)
+	if err != nil {
+		return nil, err
 	}
-	// A token restricted to some bundles searches only those, whether or not
-	// the request names a bundle: the restriction belongs to the one filter
-	// both search modes share, not to the branch that resolves a bundle name.
-	filter := store.Filter{Type: q.Type, Tags: q.Tags, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs}
-	if q.Bundle != "" {
-		b, err := s.bundle(ctx, q.Bundle)
-		if err != nil {
-			return nil, err
-		}
-		if err := visible(tok, b); err != nil {
-			return nil, err
-		}
-		filter.BundleID = b.ID
+	st, err := s.searchLeg(ctx, text, &filter, q.Mode, limit)
+	if err != nil {
+		return nil, err
 	}
+	s.rerankStage(ctx, text, &st, q.SkipRerank, limit)
+	st.order(text, limit)
+	res := s.hitsView(st, start)
+	s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
+	return res, nil
+}
 
-	var (
-		hits     []store.Hit
-		err      error
-		mode     = "vector"
-		fallback string
-	)
+// textOf is a query's text, trimmed, once the query is one: ErrInvalidQuery
+// when nothing is left of the text, ErrInvalidMode for a mode that names no
+// leg of the search.
+func (q *Query) textOf() (string, error) {
+	text := strings.TrimSpace(q.Text)
+	if text == "" {
+		return "", ErrInvalidQuery
+	}
+	if q.Mode != "" && q.Mode != ModeVector && q.Mode != ModeWord {
+		return "", ErrInvalidMode
+	}
+	return text, nil
+}
+
+// searchFilter is the one filter both legs of a search read through. A
+// token restricted to some bundles searches only those, whether or not the
+// request names a bundle: the restriction belongs to the filter, not to the
+// branch that resolves a bundle name. A bundle named narrows it to that
+// bundle, which the token must be allowed to read.
+func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) (store.Filter, error) {
+	filter := store.Filter{Type: q.Type, Tags: q.Tags, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs}
+	if q.Bundle == "" {
+		return filter, nil
+	}
+	b, err := s.bundle(ctx, q.Bundle)
+	if err != nil {
+		return filter, err
+	}
+	if err := visible(tok, b); err != nil {
+		return filter, err
+	}
+	filter.BundleID = b.ID
+	return filter, nil
+}
+
+// searchLeg is the leg that answers a search, and how the answer will name
+// it: the words when the caller asked for them, and when no provider is
+// configured — the reason names what is off; the vectors otherwise, falling
+// to the words when the provider fails. Only the vector leg names the
+// identity whose chunks are ranked.
+func (s *Service) searchLeg(ctx context.Context, text string, filter *store.Filter, asked string, limit int) (searchState, error) {
+	var st searchState
 	switch {
-	case q.Mode == ModeWord:
+	case asked == ModeWord:
 		// The caller asked for the words: not a fallback, so no reason is
 		// named. The word search needs no vector, with a provider or without.
-		mode = "fts"
+		st.mode = modeFTS
 	case s.embed == nil:
 		// The words alone answer: the word search index has every chunk
 		// (helixdb.Ensure, at every start), and the reason names what is
 		// off. (Until 0.2.0 a second case was flagged here — a repository
 		// holding a key, whose sealed rows had no vector to find.)
-		mode, fallback = "fts", "no embedding provider configured"
+		st.mode, st.fallback = modeFTS, "no embedding provider configured"
 	default:
-		vecs, e := s.embed.Embed(ctx, []string{text}, embed.Query)
-		if e != nil {
-			mode, fallback = "fts", "embedding provider failed: "+shortErr(e)
-			s.logger.Warn("capsa: embedding provider failed, searching by words", "error", e)
-		} else {
+		vecs, err := s.embed.Embed(ctx, []string{text}, embed.Query)
+		if err == nil {
 			// Chunks this identity — the model and the recipe — made, and
 			// those of no recorded model, are the candidates: a vector another
 			// left is refused, never mixed (Filter.EmbeddingModel).
 			filter.EmbeddingModel = s.chunkIdentity()
-			hits, err = s.repo.SearchVector(ctx, vecs[0], &filter, s.candidateWidth(limit))
-			err = wrap("vector search", err)
+			st.mode = ModeVector
+			st.hits, err = s.repo.SearchVector(ctx, vecs[0], filter, s.candidateWidth(limit))
+			return st, wrap("vector search", err)
 		}
+		st.mode, st.fallback = modeFTS, "embedding provider failed: "+shortErr(err)
+		s.logger.Warn("capsa: embedding provider failed, searching by words", "error", err)
 	}
-	if mode == "fts" {
-		// The word search ranks no vector: a chunk waiting for one, or made
-		// by another model, is still found by its words. The query goes as
-		// it is: the index's tokeniser splits it (store.SearchFTS).
-		filter.EmbeddingModel = ""
-		hits, err = s.repo.SearchFTS(ctx, text, &filter, s.candidateWidth(limit))
-		err = wrap("word search", err)
+	// The word search ranks no vector: a chunk waiting for one, or made
+	// by another model, is still found by its words. The query goes as
+	// it is: the index's tokeniser splits it (store.SearchFTS).
+	filter.EmbeddingModel = ""
+	hits, err := s.repo.SearchFTS(ctx, text, filter, s.candidateWidth(limit))
+	st.hits = hits
+	return st, wrap("word search", err)
+}
+
+// rerankStage is the reranker's: it sees the best candidates before anything
+// is cut to the limit, and its scores replace the leg's — the mode gains
+// "+rerank". The leg's scores are kept by the chunk they belong to — a
+// concept and the chunk's place in it — so a reranked hit shows both. With
+// no reranker configured, one candidate alone or the stage skipped, the
+// order stands as it is; when the reranker fails, the cheap lexical pass
+// stands and the answer says so.
+func (s *Service) rerankStage(ctx context.Context, text string, st *searchState, skip bool, limit int) {
+	if s.cfg.Reranker == nil || len(st.hits) <= 1 || skip {
+		return
 	}
+	st.before = make(map[[2]int64]float32, len(st.hits))
+	for i := range st.hits {
+		st.before[[2]int64{st.hits[i].ConceptID, int64(st.hits[i].Ord)}] = st.hits[i].Score
+	}
+	reranked, err := s.rerank(ctx, text, st.hits, limit)
 	if err != nil {
-		return nil, err
+		st.fallback = "reranker failed: " + shortErr(err)
+		s.logger.Warn("capsa: reranker failed, keeping the search order", "error", err)
+		return
 	}
-	// The reranker sees the best candidates before anything is cut to the
-	// limit; when it fails, the cheap lexical pass stands and the answer
-	// says so.
-	//
-	// The source's scores are kept by the chunk they belong to — a concept
-	// and the chunk's place in it — so a reranked hit shows both.
-	var before map[[2]int64]float32
-	if s.cfg.Reranker != nil && len(hits) > 1 && !q.SkipRerank {
-		before = make(map[[2]int64]float32, len(hits))
-		for i := range hits {
-			before[[2]int64{hits[i].ConceptID, int64(hits[i].Ord)}] = hits[i].Score
-		}
-		reranked, rerr := s.rerank(ctx, text, hits, limit)
-		if rerr != nil {
-			fallback = "reranker failed: " + shortErr(rerr)
-			s.logger.Warn("capsa: reranker failed, keeping the search order", "error", rerr)
-		} else {
-			mode, hits = mode+"+rerank", reranked
-		}
+	st.mode, st.hits = st.mode+rerankSuffix, reranked
+}
+
+// order cuts a leg's answer to the limit the way of its mode: the
+// provider's order with the lexical tweaks on top of it, or — BM25 being a
+// ranking by the words themselves — the diversity rule alone. A reranked
+// order is final.
+func (st *searchState) order(text string, limit int) {
+	switch {
+	case strings.HasSuffix(st.mode, rerankSuffix):
+		return
+	case st.mode == ModeVector:
+		// The provider's order, with the lexical tweaks on top of it.
+		st.hits = lexRerank(st.hits, Terms(text), limit)
+	default:
+		// BM25 is a ranking by the words themselves: the key-term boost
+		// is a vector-mode correction on a cosine's scale (+0.02 a
+		// term), and on a BM25 score it would reorder by hand what the
+		// score already weighs. The diversity rule is all that is
+		// applied here.
+		st.hits = diversify(st.hits, limit)
 	}
-	if !strings.HasSuffix(mode, "+rerank") {
-		if mode == "vector" {
-			// The provider's order, with the lexical tweaks on top of it.
-			hits = lexRerank(hits, Terms(text), limit)
-		} else {
-			// BM25 is a ranking by the words themselves: the key-term boost
-			// is a vector-mode correction on a cosine's scale (+0.02 a
-			// term), and on a BM25 score it would reorder by hand what the
-			// score already weighs. The diversity rule is all that is
-			// applied here.
-			hits = diversify(hits, limit)
-		}
-	}
-	res := &Result{Mode: mode, Hits: make([]Hit, 0, len(hits)), Fallback: fallback, Reranker: s.cfg.RerankerName()}
+}
+
+// hitsView is the answer's hits: one Hit per chunk in the final order, with
+// what explains a hit's place — the leg that placed it, the leg's score
+// before a reranker ordered it, the model that made its vector and whether
+// that vector waits to be made again.
+func (s *Service) hitsView(st searchState, start time.Time) *Result {
+	res := &Result{Mode: st.mode, Hits: make([]Hit, 0, len(st.hits)), Fallback: st.fallback, Reranker: s.cfg.RerankerName()}
 	source := ModeWord
-	if strings.TrimSuffix(mode, "+rerank") == "vector" {
+	if strings.TrimSuffix(st.mode, rerankSuffix) == ModeVector {
 		source = ModeVector
 	}
 	// identity is the configured model's: a chunk whose vector another
 	// identity made — or none, or an unrecorded one — is pending. Without a
 	// provider nothing is pending: there is no identity to make it again.
 	identity := s.chunkIdentity()
-	for i := range hits {
-		h := &hits[i]
+	for i := range st.hits {
+		h := &st.hits[i]
 		var search *float32
-		if sc, ok := before[[2]int64{h.ConceptID, int64(h.Ord)}]; ok {
+		if sc, ok := st.before[[2]int64{h.ConceptID, int64(h.Ord)}]; ok {
 			search = &sc
 		}
 		res.Hits = append(res.Hits, Hit{Bundle: h.BundleSlug, Path: h.Path, Type: h.Type, Title: h.Title,
@@ -233,23 +300,25 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 			Pending:        identity != "" && h.EmbeddingModel != identity,
 		})
 	}
-	res.LowConfidence = mode == "vector" && lowConfidence(hits)
+	res.LowConfidence = st.mode == ModeVector && lowConfidence(st.hits)
 	res.LatencyMs = int(time.Since(start).Milliseconds())
+	return res
+}
 
+// logSearch writes what ends a search — a row of the query log and the
+// token's `last_used_at` — and both record use, so neither is awaited: a
+// flush of the write-ahead log on every search cost 78.5 ms p50 against 12.9
+// (2026-12-05, a durable server at the engine's default interval). The
+// answer is final; the record is in the log's buffer when the call returns
+// (store/doc.go, "A sequence of requests"). Nothing reads either back to
+// decide anything.
+func (s *Service) logSearch(ctx context.Context, tok *store.Token, text, bundleID string, st searchState, answered int, start time.Time) {
 	var top *float32
-	if len(hits) > 0 {
-		top = &hits[0].Score
+	if len(st.hits) > 0 {
+		top = &st.hits[0].Score
 	}
-	// Two writes end a search, and both record use — a row of the query
-	// log and the token's `last_used_at` — so neither is awaited: a flush
-	// of the write-ahead log on every search cost 78.5 ms p50 against 12.9
-	// (2026-12-05, a durable server at the engine's default interval). The
-	// answer is final; the record is in the log's buffer when the call
-	// returns (store/doc.go, "A sequence of requests"). Nothing reads
-	// either back to decide anything.
-	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, filter.BundleID, mode, time.Since(start), len(res.Hits), top, store.Unawaited())
+	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, bundleID, st.mode, time.Since(start), answered, top, store.Unawaited())
 	_ = s.repo.TouchToken(ctx, tok.ID)
-	return res, nil
 }
 
 // answerLimit is how many hits a search answers with: the limit asked for,

@@ -322,7 +322,7 @@ func (s *Service) inboxPage(ctx context.Context, tok *store.Token, b *store.Bund
 	if err != nil {
 		return nil, wrap("count episode queue", err)
 	}
-	mode, fallback := "vector", ""
+	mode, fallback := ModeVector, ""
 	switch {
 	case s.embed == nil:
 		mode, fallback = "time", "no embedding provider configured"
@@ -360,7 +360,7 @@ func (s *Service) inboxPage(ctx context.Context, tok *store.Token, b *store.Bund
 		found := make([][]InboxCandidate, len(groups))
 		suggest := make([]string, len(groups))
 		for k, group := range groups {
-			if mode != "vector" {
+			if mode != ModeVector {
 				continue // by time: a group an episode, and no suggestion
 			}
 			centroid := centroidOf(episodes, group)
@@ -459,7 +459,7 @@ func (s *Service) inboxItems(ctx context.Context, bundleID string, episodes []st
 	for i := range episodes {
 		items[i] = inboxItem(&episodes[i])
 	}
-	if mode == "vector" {
+	if mode == ModeVector {
 		refs, err := s.repo.EpisodeNeighbors(ctx, bundleID, episodeIDs(episodes), inboxRelated)
 		if err != nil {
 			return nil, wrap("episode neighbors", err)
