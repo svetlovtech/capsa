@@ -27,9 +27,12 @@ type loginRequest struct {
 
 // registerLogin mounts the routes of the login, outside the bearer.
 func (h *Handler) registerLogin(mux *http.ServeMux) {
-	mux.Handle("POST "+Prefix+"/login", bearer.LoopbackOnly(fromConsoleOrigin(h.login)))
-	mux.Handle("POST "+Prefix+"/logout", bearer.LoopbackOnly(bearer.WrapAdmin(h.svc, store.ScopeAdmin, http.HandlerFunc(h.logout))))
-	mux.Handle("GET "+Prefix+"/me", bearer.LoopbackOnly(bearer.WrapAdmin(h.svc, store.ScopeAdmin, http.HandlerFunc(h.me))))
+	// The routes are mounted from the bearer's one list of loopback-only
+	// routes: each goes behind LoopbackOnly with the twin of its pattern,
+	// so from outside every method answers as an unknown path does.
+	bearer.MountLoopbackOnly(mux, bearer.RouteLogin, fromConsoleOrigin(h.login))
+	bearer.MountLoopbackOnly(mux, bearer.RouteLogout, bearer.WrapAdmin(h.svc, store.ScopeAdmin, http.HandlerFunc(h.logout)))
+	bearer.MountLoopbackOnly(mux, bearer.RouteMe, bearer.WrapAdmin(h.svc, store.ScopeAdmin, http.HandlerFunc(h.me)))
 }
 
 // fromConsoleOrigin refuses a request that is not from the console's own

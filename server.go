@@ -179,8 +179,8 @@ func (s *Server) routes() {
 	// the operator's tunnel or proxy, which stands on loopback. The page is
 	// static and open; the data behind it is not: every /api/admin call it
 	// makes carries a session's cookie or the admin token the user enters.
-	mux.Handle("GET /admin", bearer.LoopbackOnly(http.RedirectHandler("/admin/", http.StatusMovedPermanently)))
-	mux.Handle("GET /admin/", bearer.LoopbackOnly(http.StripPrefix("/admin", adminui.Handler())))
+	bearer.MountLoopbackOnly(mux, bearer.RouteConsole, http.RedirectHandler("/admin/", http.StatusMovedPermanently))
+	bearer.MountLoopbackOnly(mux, bearer.RouteConsoleTree, http.StripPrefix("/admin", adminui.Handler()))
 	s.mux = mux
 }
 
