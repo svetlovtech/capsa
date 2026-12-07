@@ -79,7 +79,7 @@ func (h *Handler) routes() []route {
 		adminOnly("POST", "/bundles", h.createBundle),
 		adminOnly("DELETE", "/bundles/{slug}", h.deleteBundle),
 		both("GET", "/bundles/{slug}/concepts", store.ScopeRead, h.listConcepts, &opDoc{summary: "A bundle's concepts", kind: kindConcepts, answer: reflect.TypeFor[conceptListView](),
-			query: []queryDoc{{"prefix", typeString, "only the paths under it"}, {"include_deprecated", "boolean", "deprecated concepts too: true"}}}),
+			query: []queryDoc{{"prefix", typeString, "only the paths under it"}, {"include_deprecated", typeBoolean, "deprecated concepts too: true"}}}),
 		both("GET", "/bundles/{slug}/concepts/{path...}", store.ScopeRead, h.getConcept, &opDoc{summary: "One concept's current file", kind: kindConcepts, answer: reflect.TypeFor[*service.ConceptView]()}),
 		both("PUT", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.putConcept, &opDoc{summary: "A concept's whole file, stored", kind: kindConcepts, status: http.StatusCreated,
 			body: reflect.TypeFor[conceptPutBody](), answer: reflect.TypeFor[conceptPutView]()}),
@@ -95,7 +95,8 @@ func (h *Handler) routes() []route {
 		adminOnly("GET", "/bundles/{slug}/graph", h.bundleGraph),
 		adminOnly("GET", "/pulse", h.pulse),
 		both("GET", "/bundles/{slug}/episodes", store.ScopeRead, h.listEpisodes, &opDoc{summary: "A bundle's episode log, the newest first", kind: kindEpisodes, answer: reflect.TypeFor[*service.EpisodeLog](),
-			query: []queryDoc{{paramLimit, typeInteger, "50 by default"}}}),
+			query: []queryDoc{{"since", typeString, "RFC 3339: the notes that happened at or after it"}, {paramLimit, typeInteger, "50 by default"},
+				{"actor", typeString, "one actor's notes"}, {"q", typeString, "the text is in the note, case-insensitive"}, {"waiting", typeBoolean, "true: the unconsolidated alone"}}}),
 		// The queue as the agent's inbox, then one waiting episode by its id.
 		both("GET", "/bundles/{slug}/episodes/inbox", store.ScopeRead, h.inbox, &opDoc{summary: "The consolidation queue as the agent's inbox reads it", kind: kindEpisodes, answer: reflect.TypeFor[*service.InboxPage](),
 			query: []queryDoc{{"after", typeInteger, "an episode id: the queue after it; 0 the start"}, {"q", typeString, "finds one page by words instead, with no cursor"}, {paramLimit, typeInteger, defaultPageDoc}}}),
@@ -143,7 +144,7 @@ func (h *Handler) routes() []route {
 		adminOnly("GET", "/queries", h.queries),
 		adminOnly("GET", "/queries/{id}", h.query),
 		both("GET", "/changes", store.ScopeRead, h.changes, &opDoc{summary: "The change feed, one page", kind: "changes", answer: reflect.TypeFor[*service.ChangePage](),
-			query: []queryDoc{{"since", typeInteger, "the cursor; absent is a baseline at the head, 0 the beginning"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, defaultPageDoc}, {"newest", "boolean", "the newest rows first, with no cursor: true"}}}),
+			query: []queryDoc{{"since", typeInteger, "the cursor; absent is a baseline at the head, 0 the beginning"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, defaultPageDoc}, {"newest", typeBoolean, "the newest rows first, with no cursor: true"}}}),
 		adminOnly("GET", "/audit", h.audit),
 		// The three writes MCP has and the admin API has not: /api/v1 alone,
 		// their bodies the memory tools' inputs without the bundle.

@@ -59,7 +59,7 @@ The authoritative list is the document; this is its map. Every path is under `/a
 | | `GET /bundles/{slug}/versions/{path}` (`?before=`, `?limit=`) | `read` | `versions` — number, actor, time, size, hash; never the content |
 | | `GET /bundles/{slug}/version/{n}/{path}` | `read` | one version as it was written |
 | | `GET /bundles/{slug}/chunks/{path}` (`?after=`, `?limit=`) | `read` | `chunks` — ordinal, heading, size, hash, the state of the vector |
-| **episodes** | `GET /bundles/{slug}/episodes` (`?limit=`) | `read` | the episode log, the newest first |
+| **episodes** | `GET /bundles/{slug}/episodes` (`?limit=`, `?since=`, `?actor=`, `?q=`, `?waiting=`) | `read` | the episode log behind a window, an actor, a text and the waiting alone — every one optional — the newest first, with `total` over every note the filters match |
 | | `GET /bundles/{slug}/episodes/inbox` (`?after=`, `?limit=`; or `?q=` by words) | `read` | the consolidation queue as `memory_inbox` sees it: groups, a suggestion, candidates |
 | | `GET /bundles/{slug}/episodes/{id}` (`?offset=`, `?limit=`) | `read` | one waiting episode in a window of its text |
 | | `POST /bundles/{slug}/episodes` — `{"text"}` | `write` | `{"episode_id"}`; **201** — the episode waits in the queue for an agent; the bundle must exist |

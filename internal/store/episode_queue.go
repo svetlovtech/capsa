@@ -318,9 +318,11 @@ func (r *Repo) CountWaitingEpisodes(ctx context.Context) (int, error) {
 }
 
 // MarkEpisodesConsolidated takes the episodes out of the queue: one request
-// sets pending to false, consolidated_at, the outcome, and removes the
-// backlog vector; the audit row is written in the same request, so a mark no
-// row mentions never happened. Every id must be an episode of the bundle,
+// sets pending to false, consolidated_at, the outcome — and what the mark
+// named: the paths of the concepts written (an `applied` mark), the task a
+// `review` mark holds them for; a `noop` names nothing, and its properties
+// are empty — and removes the backlog vector; the audit row is written in
+// the same request, so a mark no row mentions never happened. Every id must be an episode of the bundle,
 // whatever its state: one that is not answers ErrNotFound with nothing
 // written. Returns the ids that were marked (they waited) and those that
 // were consolidated already — the call is idempotent, a retried mark is
@@ -333,7 +335,7 @@ func (r *Repo) CountWaitingEpisodes(ctx context.Context) (int, error) {
 // the two — is read and sent again, a bounded number of times. A mark that
 // has nothing to mark writes no row (the old store wrote one: discrepancy 7
 // of the inventory, not carried over).
-func (r *Repo) MarkEpisodesConsolidated(ctx context.Context, bundleID string, ids []int64, outcome string, audit *AuditRow) (marked, already []int64, err error) {
+func (r *Repo) MarkEpisodesConsolidated(ctx context.Context, bundleID string, ids []int64, outcome string, paths []string, task string, audit *AuditRow) (marked, already []int64, err error) {
 	if len(ids) == 0 {
 		return nil, nil, errors.New("mark episodes: no episodes given")
 	}
@@ -359,7 +361,9 @@ func (r *Repo) MarkEpisodesConsolidated(ctx context.Context, bundleID string, id
 			SetProperty("consolidated_at", helix.ExprTimestamp()).
 			SetProperty("outcome", w.Str("outcome", outcome)).
 			RemoveProperty("embedding").RemoveProperty("embedding_model").
-			SetProperty("embedded", helix.ExprVal(false)))
+			SetProperty("embedded", helix.ExprVal(false)).
+			SetProperty("paths", w.Strs("paths", paths)).
+			SetProperty("task", w.Str("task", task)))
 		if audit != nil {
 			w.CounterIf("m", helixdb.AuditCounter)
 			w.AuditIf("m", *audit, &Bundle{ID: bundleID, Slug: slug}, "", markDetail(audit.Extra, marked, outcome))

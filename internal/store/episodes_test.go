@@ -213,7 +213,7 @@ func TestEpisodeQueue(t *testing.T) {
 	none, err := r.EpisodeIDsOfBundle(ctx, b.ID, nil)
 	require.NoError(t, err)
 	assert.Nil(t, none)
-	states, err := r.ListEpisodeStates(ctx, b.ID, 10)
+	states, _, err := r.ListEpisodeStates(ctx, b.ID, EpisodeFilter{}, 10)
 	require.NoError(t, err)
 	require.Len(t, states, 6)
 	assert.Equal(t, six, states[0].ID, "newest first")
@@ -227,7 +227,7 @@ func TestEpisodeQueue(t *testing.T) {
 	assert.Nil(t, byID[three].ConsolidatedAt)
 	assert.Empty(t, byID[three].Outcome, "waiting")
 	assert.Equal(t, "Аренда квартир, порт 8110", byID[three].Content)
-	states, err = r.ListEpisodeStates(ctx, b.ID, 2)
+	states, _, err = r.ListEpisodeStates(ctx, b.ID, EpisodeFilter{}, 2)
 	require.NoError(t, err)
 	require.Len(t, states, 2)
 	assert.Equal(t, []int64{six, five}, []int64{states[0].ID, states[1].ID})
@@ -235,6 +235,7 @@ func TestEpisodeQueue(t *testing.T) {
 	// The mark: once, with the outcome and no vector; the row names the
 	// episodes, the outcome and the paths the service hands in.
 	marked, already, err := r.MarkEpisodesConsolidated(ctx, b.ID, []int64{two, one, two}, "applied",
+		[]string{pathOpsDeploy}, "",
 		&AuditRow{Actor: actorAgent, Action: actionEpisodeConsolidate, Extra: map[string]any{"paths": []string{pathOpsDeploy}}})
 	require.NoError(t, err)
 	assert.Equal(t, []int64{one, two}, marked, "in id order, each once")
@@ -250,7 +251,7 @@ func TestEpisodeQueue(t *testing.T) {
 	assert.Equal(t, actorAgent, audit[0].Actor)
 	assert.JSONEq(t, `{"episodes": [1, 2], "outcome": "applied", "paths": ["ops/deploy"]}`, string(audit[0].Detail),
 		"identifiers only")
-	marked, already, err = r.MarkEpisodesConsolidated(ctx, b.ID, []int64{one, two}, "applied", nil)
+	marked, already, err = r.MarkEpisodesConsolidated(ctx, b.ID, []int64{one, two}, "applied", nil, "", nil)
 	require.NoError(t, err)
 	assert.Empty(t, marked)
 	assert.Equal(t, []int64{one, two}, already, "idempotent: a retried mark is safe")
@@ -259,16 +260,16 @@ func TestEpisodeQueue(t *testing.T) {
 	assert.Len(t, audit, 1, "a mark that marks nothing writes no row")
 
 	// A foreign id refuses the call and nothing is marked.
-	marked, _, err = r.MarkEpisodesConsolidated(ctx, b.ID, []int64{three, foreign}, "noop", nil)
+	marked, _, err = r.MarkEpisodesConsolidated(ctx, b.ID, []int64{three, foreign}, "noop", nil, "", nil)
 	require.ErrorIs(t, err, ErrNotFound)
 	assert.Empty(t, marked)
 	_, pending, _ = episodeState(t, r, three)
 	assert.True(t, pending, "the whole call went back")
 	_, pending, _ = episodeState(t, r, foreign)
 	assert.True(t, pending)
-	_, _, err = r.MarkEpisodesConsolidated(ctx, b.ID, []int64{1 << 40}, "noop", nil)
+	_, _, err = r.MarkEpisodesConsolidated(ctx, b.ID, []int64{1 << 40}, "noop", nil, "", nil)
 	require.ErrorIs(t, err, ErrNotFound)
-	_, _, err = r.MarkEpisodesConsolidated(ctx, b.ID, nil, "noop", nil)
+	_, _, err = r.MarkEpisodesConsolidated(ctx, b.ID, nil, "noop", nil, "", nil)
 	require.Error(t, err)
 
 	// The marked episodes left the queue and are nobody's sibling any more.
@@ -283,7 +284,7 @@ func TestEpisodeQueue(t *testing.T) {
 	assert.Equal(t, []EpisodeRef{{ID: four, Score: 1}}, refs[three], "a consolidated one is no sibling, and another model's vector is no candidate")
 
 	// A mark with an audit row on an unknown bundle writes nothing.
-	_, _, err = r.MarkEpisodesConsolidated(ctx, "00000000-0000-0000-0000-000000000000", []int64{three}, "noop",
+	_, _, err = r.MarkEpisodesConsolidated(ctx, "00000000-0000-0000-0000-000000000000", []int64{three}, "noop", nil, "",
 		&AuditRow{Actor: actorAgent, Action: actionEpisodeConsolidate})
 	require.Error(t, err)
 	_, pending, _ = episodeState(t, r, three)
@@ -421,7 +422,7 @@ func TestEpisodeUnembeddedAfterAModelSwitch(t *testing.T) {
 	assert.Equal(t, []int64{six, 3, 4, 5, 7}, idsOf(unembedded), "Meta's model first, then the third one's")
 
 	// A marked episode is in neither list.
-	_, _, err = r.MarkEpisodesConsolidated(ctx, b.ID, []int64{3}, "noop", nil)
+	_, _, err = r.MarkEpisodesConsolidated(ctx, b.ID, []int64{3}, "noop", nil, "", nil)
 	require.NoError(t, err)
 	unembedded, err = r.ListUnembeddedEpisodes(ctx, b.ID, "model-b", 10)
 	require.NoError(t, err)
@@ -481,7 +482,7 @@ func TestEpisodeMarkUnderConcurrentMarks(t *testing.T) {
 	for range writers {
 		wg.Go(func() {
 			<-start
-			marked, already, err := r.MarkEpisodesConsolidated(ctx, b.ID, ids, "noop", &AuditRow{Actor: actorAgent, Action: actionEpisodeConsolidate})
+			marked, already, err := r.MarkEpisodesConsolidated(ctx, b.ID, ids, "noop", nil, "", &AuditRow{Actor: actorAgent, Action: actionEpisodeConsolidate})
 			results <- outcome{marked, already, err}
 		})
 	}
@@ -528,12 +529,12 @@ func TestEpisodeMethodsAgainstADownServer(t *testing.T) {
 		"CountEpisodeQueue":      func() error { _, _, err := r.CountEpisodeQueue(ctx, "b"); return err },
 		"CountWaitingEpisodes":   func() error { _, err := r.CountWaitingEpisodes(ctx); return err },
 		"MarkEpisodesConsolidated": func() error {
-			_, _, err := r.MarkEpisodesConsolidated(ctx, "b", []int64{1}, "noop", audit)
+			_, _, err := r.MarkEpisodesConsolidated(ctx, "b", []int64{1}, "noop", nil, "", audit)
 			return err
 		},
 		"CitedBy":            func() error { _, err := r.CitedBy(ctx, "b", []int64{1}); return err },
 		"EpisodeIDsOfBundle": func() error { _, err := r.EpisodeIDsOfBundle(ctx, "b", []int64{1}); return err },
-		"ListEpisodeStates":  func() error { _, err := r.ListEpisodeStates(ctx, "b", 1); return err },
+		"ListEpisodeStates":  func() error { _, _, err := r.ListEpisodeStates(ctx, "b", EpisodeFilter{}, 1); return err },
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.Error(t, call())

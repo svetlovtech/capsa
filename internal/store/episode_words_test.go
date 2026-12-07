@@ -38,7 +38,7 @@ func TestSearchEpisodeWordsFindsTheWaitingEpisodes(t *testing.T) {
 	assert.Equal(t, []int64{twice, marked, harbor}, ids, "best first; another bundle's episode is not found")
 	assert.Equal(t, "harbor harbor lighthouse registry", hits[0].Content) //nolint:dupword // the same text, read back
 
-	_, _, err = r.MarkEpisodesConsolidated(ctx, b.ID, []int64{marked}, "noop", nil)
+	_, _, err = r.MarkEpisodesConsolidated(ctx, b.ID, []int64{marked}, "noop", nil, "", nil)
 	require.NoError(t, err)
 	hits, err = r.SearchEpisodeWords(ctx, b.ID, "harbor", 10)
 	require.NoError(t, err)
