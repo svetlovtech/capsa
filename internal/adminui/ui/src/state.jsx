@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
-import { Failure, Loading, View } from './ui.jsx'
+import { Failure, Loading, View, When } from './ui.jsx'
 import './state.css'
 
 // The state of the instance: the strip's figures, the indexing a bundle a
@@ -27,13 +27,6 @@ const bytes = (n) => {
   return n >= 1024 * 1024 * 1024 ? `${(n / (1024 * 1024 * 1024)).toFixed(1)} GiB` : `${(n / (1024 * 1024)).toFixed(1)} MiB`
 }
 
-// ago is an age in words: never a pulsing dot.
-function ago(ms) {
-  if (ms < 5000) return 'just now'
-  if (ms < 60000) return `${Math.round(ms / 1000)} s ago`
-  return `${Math.round(ms / 60000)} min ago`
-}
-
 // Issue is the line under a wrong figure: the cause, then the remedy — the
 // setting to give and, only where the command can do it, the command to run
 // after. With no embeddings provider `capsa index` makes no vector, so there
@@ -49,17 +42,14 @@ function Issue({ children }) {
 // A figure of the strip: its value, under it its note or its issue. The age
 // is the figure's own — the time of the route it was read from — with the
 // stamp in the title: two figures come from two routes, read at two times,
-// and one «updated» for the screen would be true of neither.
+// and one «updated» for the screen would be true of neither. The age is read
+// as the page renders — a mount reads, a refresh reads again, no timer redraws.
 function Figure({ term, value, at, children }) {
   return (
     <div className="figure">
       <dt>
         {term}
-        {at && (
-          <span className="figure-age" title={new Date(at).toLocaleString()}>
-            {ago(Date.now() - at)}
-          </span>
-        )}
+        {at && <When at={at} className="figure-age" />}
       </dt>
       <dd>
         <span className="num figure-value">{value}</span>
@@ -80,7 +70,6 @@ export default function StateScreen() {
   const [rowsError, setRowsError] = useState(null)
   const [statsError, setStatsError] = useState(null)
   const [refresh, setRefresh] = useState(0)
-  const [now, setNow] = useState(() => Date.now())
 
   const load = useCallback(async () => {
     const at = Date.now()
@@ -149,17 +138,6 @@ export default function StateScreen() {
     }
   }, [load])
 
-  // The age of every figure moves once a second, while the tab is visible.
-  useEffect(() => {
-    const tick = () => setNow(Date.now())
-    const timer = setInterval(tick, 1000)
-    document.addEventListener('visibilitychange', tick)
-    return () => {
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', tick)
-    }
-  }, [])
-
   useEffect(() => {
     loadRows()
     loadStats()
@@ -179,7 +157,7 @@ export default function StateScreen() {
   const pending = s ? s.chunks_total - s.chunks_indexed : null
   const concepts = rowList.reduce((sum, r) => sum + (r.concepts || 0), 0)
   const share = s && s.chunks_total > 0 ? Math.round((100 * s.chunks_indexed) / s.chunks_total) : null
-  const fresh = (o) => (o ? ago(now - o.at) : 'not yet')
+  const fresh = (o) => (o ? <When at={o.at} /> : 'not yet')
 
   return (
     <View title="State">
