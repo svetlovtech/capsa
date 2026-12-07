@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/service"
 )
 
@@ -19,6 +20,13 @@ type statusView struct {
 	// Embeddings is false when no provider is configured: search then runs
 	// full-text only.
 	Embeddings bool `json:"embeddings"`
+	// ProviderError is why the embeddings provider did not embed in the last
+	// indexing pass of this process: the class of the pass's first failure,
+	// one of embed.Classes — a class and never a message, which can echo a
+	// key or an address. Absent when the last pass embedded everything it
+	// tried, and until a pass has run here. Embeddings says a provider is
+	// configured; this says whether it embeds.
+	ProviderError embed.FailureClass `json:"provider_error,omitempty"`
 	// EpisodesWaiting is how many episodes wait in the consolidation queue,
 	// over every bundle.
 	EpisodesWaiting int `json:"episodes_waiting"`
@@ -78,7 +86,9 @@ func processMemory() memoryView {
 // status reports whether vector search is available, how many episodes wait,
 // how many chunks carry a stale vector, the indexing — the chunks with a
 // vector of the configured identity over all of them — and the process's
-// memory. The screen polls it bare: two counts, no walk over the chunks.
+// memory, and — when the last indexing pass failed — why the embeddings
+// provider did not embed: a class, never a message. The screen polls it
+// bare: two counts, no walk over the chunks.
 // `?rows=1` adds a row a bundle, the listing that walks every chunk (75 ms
 // at 1,003 chunks), which the screen asks on a mount and on a refresh alone.
 // It is whole-installation data: a bundle-restricted token reads a bundle's
@@ -103,8 +113,8 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	view := statusView{Embeddings: h.svc.HasEmbeddings(), EpisodesWaiting: waiting, StaleEmbeddings: stale, Reranker: h.svc.RerankerName(),
-		ChunksIndexed: indexed, ChunksTotal: total, Memory: processMemory()}
+	view := statusView{Embeddings: h.svc.HasEmbeddings(), ProviderError: h.svc.ProviderFailure(), EpisodesWaiting: waiting, StaleEmbeddings: stale,
+		Reranker: h.svc.RerankerName(), ChunksIndexed: indexed, ChunksTotal: total, Memory: processMemory()}
 	if r.URL.Query().Get("rows") == "1" {
 		if view.Bundles, err = h.svc.IndexingRows(r.Context()); err != nil {
 			respond(w, nil, err)
