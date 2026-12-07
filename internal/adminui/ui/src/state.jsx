@@ -3,10 +3,12 @@ import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { Failure, Loading, View } from './ui.jsx'
+import './state.css'
 
 // The state of the instance: the strip's figures, the indexing a bundle a
 // row, capsa's own memory and the tools' averages. A figure that is wrong
-// carries its reason and its way forward. Every number carries its age.
+// carries its reason and its way forward — once: one cause, one remedy, under
+// the figure the cause belongs to. Every number carries its own age.
 //
 // What is asked: /healthz and /status while the tab is visible, every
 // POLL_MS — two counts over the chunks, no walk over the listing;
@@ -32,7 +34,10 @@ function ago(ms) {
   return `${Math.round(ms / 60000)} min ago`
 }
 
-// Issue is the line under a wrong figure: the reason, and what to do.
+// Issue is the line under a wrong figure: the cause, then the remedy — the
+// setting to give and, only where the command can do it, the command to run
+// after. With no embeddings provider `capsa index` makes no vector, so there
+// the setting comes first and the command follows it.
 function Issue({ children }) {
   return (
     <p className="issue">
@@ -41,11 +46,21 @@ function Issue({ children }) {
   )
 }
 
-// A figure of the strip: its value, and under it its note or its issue.
-function Figure({ term, value, children }) {
+// A figure of the strip: its value, under it its note or its issue. The age
+// is the figure's own — the time of the route it was read from — with the
+// stamp in the title: two figures come from two routes, read at two times,
+// and one «updated» for the screen would be true of neither.
+function Figure({ term, value, at, children }) {
   return (
     <div className="figure">
-      <dt>{term}</dt>
+      <dt>
+        {term}
+        {at && (
+          <span className="figure-age" title={new Date(at).toLocaleString()}>
+            {ago(Date.now() - at)}
+          </span>
+        )}
+      </dt>
       <dd>
         <span className="num figure-value">{value}</span>
         {children}
@@ -192,48 +207,49 @@ export default function StateScreen() {
 
       {s && (
         <dl className="figures">
-          <Figure term="Search" value={s.embeddings ? 'vector and word' : 'word only'}>
+          <Figure term="Search" value={s.embeddings ? 'vector and word' : 'words only'} at={status.at}>
             {s.reranker ? <p>Reranker: {s.reranker}.</p> : <p>No reranker is configured.</p>}
             {!s.embeddings && (
               <Issue>
-                embeddings: none — set <code>CAPSA_EMBEDDINGS_BASE_URL</code> and <code>CAPSA_EMBEDDINGS_MODEL</code>.
+                no embeddings provider is set. Set <code>CAPSA_EMBEDDINGS_BASE_URL</code> and <code>CAPSA_EMBEDDINGS_MODEL</code>, then run{' '}
+                <code>capsa index</code>.
               </Issue>
             )}
           </Figure>
-          <Figure term="Chunks indexed of all" value={`${count(s.chunks_indexed)} of ${count(s.chunks_total)}${share === null ? '' : ` · ${share}%`}`}>
-            {s.stale_embeddings > 0 && (
+          <Figure term="Chunks with a vector" value={`${count(s.chunks_indexed)} of ${count(s.chunks_total)}${share === null ? '' : ` · ${share}%`}`} at={status.at}>
+            {/* With no provider the chunks are not a second issue: the cause is Search's, said there once. */}
+            {!s.embeddings && (pending > 0 || s.stale_embeddings > 0) && <p>The same cause as Search: nothing makes a vector until a provider is set.</p>}
+            {s.embeddings && s.stale_embeddings > 0 && (
               <Issue>
-                {count(s.stale_embeddings)} chunks of another model — run <code>capsa index</code>.
+                {count(s.stale_embeddings)} carry a vector another model made — run <code>capsa index</code> to make them again.
               </Issue>
             )}
-            {pending > 0 && (
+            {s.embeddings && pending > 0 && (
               <Issue>
-                {count(pending)} chunks wait for a vector — run <code>capsa index</code>, or the worker makes them.
-              </Issue>
-            )}
-          </Figure>
-          <Figure term="Episodes waiting" value={count(s.episodes_waiting)}>
-            {s.episodes_waiting > 0 && (
-              <Issue>
-                {count(s.episodes_waiting)} episodes wait — <Link to="/queue">the notes</Link>.
+                {count(pending)} wait for a vector — the worker makes them, and <code>capsa index</code> makes them now.
               </Issue>
             )}
           </Figure>
-          <Figure term="Content" value="stored in the clear">
+          <Figure term="Notes waiting" value={count(s.episodes_waiting)} at={status.at}>
+            {/* Notes waiting are the queue's normal state, never an issue: the figure is the way into them. */}
+            {s.episodes_waiting > 0 ? (
+              <p>
+                The queue&apos;s normal state — read them in <Link to="/queue">Notes</Link>.
+              </p>
+            ) : (
+              <p>Nothing waits.</p>
+            )}
+          </Figure>
+          <Figure term="Content" value="stored in the clear" at={status.at}>
             <p>capsa seals nothing: there is no key and no setting that takes one.</p>
           </Figure>
-          <Figure term="Bundles" value={count(rowList.length)}>
-            <p>Updated {fresh(rows)}.</p>
-          </Figure>
-          <Figure term="Concepts" value={count(concepts)}>
-            <p>Updated {fresh(rows)}.</p>
-          </Figure>
-          <Figure term="Chunks pending" value={count(pending)} />
-          <Figure term="Tokens" value={count(stats?.data?.tokens)}>
-            <p>Updated {fresh(stats)}.</p>
+          <Figure term="Bundles" value={count(rowList.length)} at={rows?.at} />
+          <Figure term="Concepts" value={count(concepts)} at={rows?.at} />
+          <Figure term="Chunks pending" value={count(pending)} at={status.at} />
+          <Figure term="Tokens" value={count(stats?.data?.tokens)} at={stats?.at}>
             {statsError && <Issue>capsa answered {statsError.status || 'nothing'} for /stats.</Issue>}
           </Figure>
-          <Figure term="Memory" value={`${bytes(s.memory?.heap_in_use_bytes)} heap · ${bytes(s.memory?.resident_bytes)} resident`}>
+          <Figure term="Memory" value={`${bytes(s.memory?.heap_in_use_bytes)} heap · ${bytes(s.memory?.resident_bytes)} resident`} at={status.at}>
             <p>capsa&apos;s own process. The engine&apos;s memory is its own to report (docs/helixdb.md).</p>
           </Figure>
         </dl>

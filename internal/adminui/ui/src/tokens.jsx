@@ -24,6 +24,15 @@ const SCOPES = [
   { name: 'admin', help: 'the admin API: tokens, bundles, logs' },
 ]
 
+// The presets above the scopes: the least scope a token needs is one choice,
+// and the checkboxes follow it. A checkbox set by hand leaves the choice — the
+// preset is read back from the checkboxes, and any other set is «custom».
+const PRESETS = [
+  { name: 'reads only', scopes: ['read'] },
+  { name: 'reads and writes', scopes: ['read', 'write'] },
+  { name: 'custom', scopes: null },
+]
+
 const enc = encodeURIComponent
 
 const count = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : '—')
@@ -133,17 +142,26 @@ function Minted({ minted, slugs, onClose }) {
   )
 }
 
-// MintForm is the old page's form as it was: a name, the three scopes, and
-// the bundles the token may touch. None checked means read. A name another
-// token has is said beside the field — from this route a 409 is that and
-// nothing else — and the form keeps what was typed: another name is one
-// edit away, and no retry would help.
+// sameSet is two lists of scopes with the same members.
+function sameSet(a, b) {
+  return a.length === b.length && b.every((x) => a.includes(x))
+}
+
+// MintForm is the old page's form as it was — a name, the three scopes, and
+// the bundles the token may touch — with the presets above the scopes. None
+// checked means read. A name another token has is said beside the field —
+// from this route a 409 is that and nothing else — and the form keeps what
+// was typed: another name is one edit away, and no retry would help. The
+// alert is the Name field's own: described by it, the field invalid for as
+// long as it holds the rejected name, both gone when it is corrected.
 function MintForm({ slugs, onMinted, onError }) {
   const [name, setName] = useState('')
   const [checked, setChecked] = useState(['read'])
   const [bundles, setBundles] = useState('')
   const [busy, setBusy] = useState(false)
   const [taken, setTaken] = useState(null)
+  const preset = PRESETS.find((p) => p.scopes && sameSet(checked, p.scopes))?.name ?? 'custom'
+  const nameTaken = taken !== null && name.trim() === taken
 
   async function submit(event) {
     event.preventDefault()
@@ -173,20 +191,40 @@ function MintForm({ slugs, onMinted, onError }) {
     <form onSubmit={submit}>
       <div className="field">
         <label htmlFor="tokens-name">Name</label>
-        <input id="tokens-name" type="text" required maxLength={100} autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
+        <input
+          id="tokens-name"
+          type="text"
+          required
+          maxLength={100}
+          autoComplete="off"
+          value={name}
+          aria-invalid={nameTaken || undefined}
+          aria-describedby={nameTaken ? 'tokens-name-help tokens-name-taken' : 'tokens-name-help'}
+          onChange={(e) => setName(e.target.value)}
+        />
         <p className="help" id="tokens-name-help">
           Shown in the audit trail. An agent's name, not a person's.
         </p>
       </div>
-      {taken && (
-        <Alert tone="warn">
-          <p>
-            <strong>The name “{taken}” is taken.</strong> Another token has it — choose another name and mint again.
-          </p>
-        </Alert>
+      {nameTaken && (
+        <div id="tokens-name-taken">
+          <Alert tone="warn">
+            <p>
+              <strong>The name “{taken}” is taken.</strong> Another token has it — choose another name and mint again.
+            </p>
+          </Alert>
+        </div>
       )}
       <fieldset className="fields" aria-describedby="tokens-scopes-help">
         <legend>Scopes</legend>
+        {PRESETS.map((p) => (
+          <label key={p.name} className="check" title={p.scopes ? p.scopes.join(', ') : 'the scopes as they are checked'}>
+            <input type="radio" name="tokens-preset" value={p.name} checked={preset === p.name} onChange={() => p.scopes && setChecked(p.scopes)} />
+            {p.name}
+          </label>
+        ))}
+      </fieldset>
+      <fieldset className="fields" aria-label="The scopes, one by one" aria-describedby="tokens-scopes-help">
         {SCOPES.map((s) => (
           <label key={s.name} className="check" title={s.help}>
             <input
@@ -228,6 +266,68 @@ function MintForm({ slugs, onMinted, onError }) {
         Mint token
       </button>
     </form>
+  )
+}
+
+// DeleteBundle is the one destructive mass operation of the console: it asks
+// for the bundle's slug to be typed, and the button stays closed until the
+// two agree. What is typed is this dialog's alone — it goes with the dialog,
+// so a bundle opened next starts from an empty field.
+function DeleteBundle({ bundle, busy, error, onClose, onRemove }) {
+  const [typed, setTyped] = useState('')
+  const field = useRef(null)
+  useEffect(() => {
+    field.current?.focus()
+  }, [])
+  const sure = typed.trim() === bundle.slug
+  return (
+    <Dialog
+      title="Delete bundle?"
+      onClose={onClose}
+      actions={
+        <>
+          <button type="button" className="btn btn-quiet" onClick={onClose}>
+            Keep it
+          </button>
+          <button type="button" className="btn btn-danger" onClick={onRemove} disabled={busy || !sure}>
+            Delete bundle
+          </button>
+        </>
+      }
+    >
+      <p>
+        Delete “{bundle.slug}”? Its {count(bundle.concepts)} concepts, {count(bundle.chunks)} chunks and {count(bundle.episodes_waiting)} waiting
+        episodes go with it.
+      </p>
+      <p className="help">
+        The export is the portable copy: <code>capsa export</code> first, <code>capsa import</code> where it is wanted. Episodes do not travel.
+      </p>
+      <div className="field">
+        <label htmlFor="tokens-delete-slug">
+          Type the slug to confirm: <span className="mono">{bundle.slug}</span>
+        </label>
+        <input
+          ref={field}
+          id="tokens-delete-slug"
+          type="text"
+          className="mono"
+          autoComplete="off"
+          spellCheck={false}
+          aria-describedby="tokens-delete-slug-note"
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+        />
+        <p className="help" id="tokens-delete-slug-note">
+          {sure ? 'The slug matches: the button is open.' : 'The button opens when the slug matches.'}
+        </p>
+      </div>
+      {error && (
+        <Failure error={error} onRetry={onRemove}>
+          {error.status === 404 && <p>The bundle is gone already — another session deleted it. Close this and refresh the table.</p>}
+          {error.status === 403 && <p>This sign-in may not delete that bundle. The bundle stays as it is.</p>}
+        </Failure>
+      )}
+    </Dialog>
   )
 }
 
@@ -552,34 +652,7 @@ export default function TokensScreen() {
         </Dialog>
       )}
       {deleting && (
-        <Dialog
-          title="Delete bundle?"
-          onClose={() => setDeleting(null)}
-          actions={
-            <>
-              <button type="button" className="btn btn-quiet" onClick={() => setDeleting(null)} autoFocus>
-                Keep it
-              </button>
-              <button type="button" className="btn btn-danger" onClick={remove} disabled={busy}>
-                Delete bundle
-              </button>
-            </>
-          }
-        >
-          <p>
-            Delete “{deleting.slug}”? Its {count(deleting.concepts)} concepts, {count(deleting.chunks)} chunks and {count(deleting.episodes_waiting)}{' '}
-            waiting episodes go with it.
-          </p>
-          <p className="help">
-            The export is the portable copy: <code>capsa export</code> first, <code>capsa import</code> where it is wanted. Episodes do not travel.
-          </p>
-          {actionError && (
-            <Failure error={actionError} onRetry={remove}>
-              {actionError.status === 404 && <p>The bundle is gone already — another session deleted it. Close this and refresh the table.</p>}
-              {actionError.status === 403 && <p>This sign-in may not delete that bundle. The bundle stays as it is.</p>}
-            </Failure>
-          )}
-        </Dialog>
+        <DeleteBundle key={deleting.id} bundle={deleting} busy={busy} error={actionError} onClose={() => setDeleting(null)} onRemove={remove} />
       )}
     </View>
   )
