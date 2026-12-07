@@ -8,11 +8,19 @@
 
 ### Changed
 
+- **adminui** — The catalogue is whole by default: a bundle is listed with its concepts and its tasks, each with its chip (a task's lifecycle in words), «Current only» is the filter where «Include not current» stood, and a task opened from the board finds its row selected; the table's columns are Path, Status, Type, Version, and a column the pane cannot hold whole is not shown. The reader draws the title once: a body that opens with its title as a heading does not say it twice.
+- **ci** — The weekly CodeQL run no longer cancels a push's analysis: the workflow's concurrency group carries the event
+  (`codeql-<event>-<ref>`), so a newer push still cancels an older run of its own kind on the ref, and a scheduled run
+  cancels nothing of a push's or a pull request's.
+- **ci** — The CodeQL analysis is a gate: the job no longer carries `continue-on-error`, so it fails a pull request and a
+  push when it finds something. The alerts of the first day were read and fixed; a query that proves noisy is switched
+  off by id in `.github/codeql/codeql-config.yml`, never by widening the workflow.
 - **adminui** — `/board` is every bundle's board: a bundle that holds a task is a group — its name a way to its own board, its summary line and «all N» another —, the same cards, keyboard and drag in each, ten cards a column; the audit's poll is the page's (one timer, and every board reads again when the log moves), and **Refresh** leaves both routes: a failed poll keeps its **Try again**.
 
 ### Fixed
 
 - **adminui** — A bundle without a task is watched on `/board`: its board is read again, one card a column, each time the poll asks, so the first task made in it mounts its group while the page is open — before, such a bundle was no group and no mounted board, and its first task showed only after the page was opened again. The opening reads every board once under one loading line until every board has answered, and a board that mounts while the poll has already asked is not read twice.
+- **api** — `GET /api/admin/login` from a peer that is not loopback is 404, not 405: the loopback gate stands before the method match. The five loopback-only routes (`/api/admin/login`, `/logout`, `/me`, `/admin`, `/admin/`) answer every method from outside as an unknown path does — the status, the body and the `Content-Type` — through one list (`bearer.LoopbackRoutes`) that mounts a method-less twin of each pattern beside it; from loopback a wrong method keeps the mux's 405 with `Allow`.
 - **docs** — SECURITY.md's line of token groups and the README's `token create` row name `literal`, the fifth group (`memory_grep`, a literal search, off by default with the installation's `CAPSA_TOOLS`); the README's «Status» archive holds the reproduced `NOTICE` files it ships.
 
 ## [0.3.0] - 2026-12-07

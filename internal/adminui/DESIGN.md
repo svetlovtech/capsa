@@ -140,14 +140,22 @@ Activity, which keeps «Run again» into this screen.
 ```
 
 **Memory — the catalogue** (`/browse`). The finding-aid viewer as built: the
-bundles, then a bundle as two panes. Three changes. **Tasks are in the
-catalogue**: a bundle is listed whole by default — concepts and tasks, each
-with its chip, a lifecycle in words for a task — and «Current only» is the
-filter (the page's own, over the rows it read, as the feed's filters are);
-today a task opened from the board shows a catalogue with no row selected.
-Browse's lede drops «Is it healthy», which is System's task. The reader
-draws the facts once: a body's first heading equal to the title is not
-repeated under it.
+bundles, then a bundle as two panes. Three changes, built. **Tasks are in the
+catalogue**: a bundle is listed whole by default — the listing is read with
+`include_deprecated=true` — concepts and tasks, each with its chip, a
+lifecycle in words for a task, and a task opened from the board finds its row
+selected. «Current only» is the filter where «Include not current» stood —
+the page's own, over the rows it read (`isCurrent`: draft or stable, and not
+a Task), off by default, as the feed's filters are — and the Status filter's
+options follow the rows read. *As built, a line of difference*: the table's
+columns are Path, Status, Type, Version, and a column the pane cannot hold
+whole is not shown (Version under 27.1rem of pane, Type under 21.9rem) — with
+the tasks among the rows, a chip read «in pro» at 1440 before. Browse's lede
+says what a bundle's screen is, not «Is it healthy», which is System's task.
+The reader draws the facts once: a body that opens with a heading equal to
+the title does not draw it again — nor list it in the contents — and the
+headings under it close up a level; a heading of another text, or one further
+down, stays, and Raw file is the file as it is.
 
 ```
 ┌──────────┬────────────────────────────────────────────────────────────────┐
@@ -433,7 +441,7 @@ Five states, and every screen has each of them.
 |---|---|---|
 | Today | «Nothing has changed since the bundle was made» (an import is a change); a bundle without a note shows no block, never an empty heading | eight changes, three notes a bundle — a summary with no «More»; the link into the whole is the way on |
 | Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle», and the fallback says which leg answered | a hit's text is the chunk as the agent gets it, as the budget cut it |
-| Memory | a bundle without a concept: «Empty — `capsa import` fills it»; a filter without a match: names it, «Clear» | the reader's measure is 72ch; the versions newest first, «More» |
+| Memory | a bundle without a concept: «This bundle has no concept yet. New concept is the way in.»; a filter without a match — «Current only» among them: «Nothing matches these filters. Clear them to see the whole bundle.», and «Clear the filters» clears every filter | a task's chip in words is whole in the pane: a column the pane cannot hold is not shown; the reader's measure is 72ch; the versions newest first, «More» |
 | Tasks | a bundle without a task is no group on `/board` but is watched — its first task mounts its group while the page is open —, and when no bundle holds one: «No bundle holds a task yet», naming the way to a bundle's board; the opening of `/board` is one loading line until every board has answered; on `/board/<slug>`: «No task in this bundle yet — New task makes the first»; a bundle whose board cannot be read says so in its group, with the retry | a column scrolls inside itself; a card's note is two lines, the whole in the card's editor |
 | Notes | nothing waits: «Nothing waits in guide» with the window named — an old note is found by widening it | the note on the row is two lines, the whole in the dialog; the log the newest fifty, «More» |
 | Activity | no change in the window: the window named, «Widen»; «No search in the log yet» under an empty query log | the feed pages by its cursor, «More»; the query log the newest fifty |
@@ -738,16 +746,20 @@ among them.
 
 **The content browser** (`/browse`). The bundles — each with its counts and
 the state of its indexing — then a bundle as the finding-aid viewer: the
-catalogue on the left, a concept on the right. The catalogue filters by type,
-status and prefix, «Include not current» lists the deprecated and the tasks
-that are not open, and it sorts in place. A Task's chip is its lifecycle in
+catalogue on the left, a concept on the right. The catalogue is read whole —
+the concepts and the tasks — and filters in the page by type, status and
+prefix, with «Current only» (draft or stable, and not a Task; off by default):
+its columns are Path, Status, Type, Version, a column the pane cannot hold
+whole is not shown, and it sorts in place. A Task's chip is its lifecycle in
 words — `open`, `in progress`, `done`, `failed` — with the colour as a second
 signal only. **The reader** is carried from the old page: the concept's body
 through a reading subset of CommonMark (headings, fenced code with its
 language in the corner, lists nested by indentation, quotes, rules; inline
 code, links, bold, italic), as DOM nodes only. Two headings or more earn a
 table of contents beside the text, sticky on wide screens, a row of chips
-under 960px; a contents link moves focus to its heading. Links to `.md` files
+under 960px; a contents link moves focus to its heading. A body that opens
+with a heading equal to the concept's title does not draw it again — the page
+names the title above — nor list it in the contents. Links to `.md` files
 and to extension-less paths open the concept; other schemes open in a new tab;
 anything else stays text. «Raw file» shows the verbatim content; frontmatter
 is a key/value list with its nested lines in monospace, not a block of YAML.
