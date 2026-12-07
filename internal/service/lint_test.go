@@ -12,26 +12,6 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// The CLI's lint fix writes as the process: it fixes a Skill like any other
-// concept. FixBundleAs used to stand in with a token of no scope, and the
-// type rule refused every fixable Skill — `capsa lint --slug --fix --yes`
-// failed on a bundle that held one.
-func TestFixBundleAsFixesASkill(t *testing.T) {
-	f := newServiceFixture(t)
-	svc := f.svc
-	owner := token(t, svc, store.ScopeWrite, store.ScopeSkills)
-	_, _, err := svc.PutConcept(t.Context(), owner, f.slug, "skills/legacy", "---\ntype: Skill\nname: legacy\n---\n# Legacy\n\nHow to run the old thing.\n")
-	require.NoError(t, err)
-	_, fixed, err := svc.FixBundleAs(t.Context(), "cli:lint", f.slug, true)
-	require.NoError(t, err)
-	require.Len(t, fixed, 1)
-	assert.Equal(t, "skills/legacy", fixed[0].Path)
-	got := mustGet(t, svc, owner, f.slug, "skills/legacy")
-	assert.Contains(t, got.Content, "description: How to run the old thing.")
-	assert.Equal(t, "cli:lint", f.versions(t, "skills/legacy")[0].Actor)
-	assert.Equal(t, "cli:lint", mustAudit(t, f.repo, "bundle.lint_fix", "").Actor)
-}
-
 // A report over a stored bundle has the bundle's context — the neighbors,
 // the ids — and the token's restriction: a foreign bundle is not found.
 func TestLintStoredBundle(t *testing.T) {
@@ -320,7 +300,7 @@ func TestServiceLintContent(t *testing.T) {
 func TestFixConcept(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
-	owner := token(t, svc, store.ScopeWrite, store.ScopeSkills)
+	owner := token(t, svc, store.ScopeWrite)
 	const plain = "---\ntype: Note\n---\n# Deploy\n\nRun the playbook.\n"
 	_, _, err := svc.PutConcept(t.Context(), owner, f.slug, "notes/deploy", plain)
 	require.NoError(t, err)
@@ -332,11 +312,6 @@ func TestFixConcept(t *testing.T) {
 
 	_, err = svc.FixConcept(t.Context(), token(t, svc, store.ScopeRead), f.slug, "notes/deploy", true)
 	require.ErrorIs(t, err, ErrForbidden, "applying is a write")
-	_, _, err = svc.PutConcept(t.Context(), owner, f.slug, "skills/bare", "---\ntype: Skill\nname: bare\n---\n# Bare\n\nRun it.\n")
-	require.NoError(t, err)
-	_, err = svc.FixConcept(t.Context(), token(t, svc, store.ScopeWrite), f.slug, "skills/bare", true)
-	require.ErrorIs(t, err, ErrForbidden, "a Skill takes skills, as for any write")
-
 	applied, err = svc.FixConcept(t.Context(), owner, f.slug, "notes/deploy.md", true)
 	require.NoError(t, err)
 	require.Len(t, applied, 2)
@@ -357,51 +332,37 @@ func TestFixConcept(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoBundle)
 }
 
-// The docs agent's mixed bundle: a Note and a Skill, both fixable. The CLI
-// fixes both — it writes as the operator, and `capsa lint --slug --fix --yes`
-// used to refuse the Skill after writing the Note before it. An agent token
-// without `skills` changes nothing at all: the run does not write until it
-// knows every fix applies.
+// Two fixable concepts of one bundle: a dry run is a read — both are seen,
+// nothing is written, no row for the run — and a `write` token applies
+// both: each a version under its name, one row for the run.
 func TestFixBundleMixedBundle(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
-	owner := token(t, svc, store.ScopeWrite, store.ScopeSkills)
+	owner := token(t, svc, store.ScopeWrite)
 	for path, content := range map[string]string{
-		factPathBare:       "---\ntype: Note\n---\n# Bare fact\n\nA fact with no title.\n",
-		"skills/deploy.md": "---\ntype: Skill\nname: deploy\n---\n# Deploy\n\nHow to deploy.\n",
+		factPathBare:      "---\ntype: Note\n---\n# Bare fact\n\nA fact with no title.\n",
+		"notes/deploy.md": "---\ntype: Note\n---\n# Deploy\n\nHow to deploy.\n",
 	} {
 		_, _, err := svc.PutConcept(t.Context(), owner, f.slug, path, content)
 		require.NoError(t, err)
 	}
 	agent := token(t, svc, store.ScopeWrite)
 
-	// A dry run is a read: the agent sees both.
 	_, fixed, err := svc.FixBundle(t.Context(), agent, f.slug, false)
 	require.NoError(t, err)
 	assert.Len(t, fixed, 2)
-
-	// Applying as the agent: refused on the Skill, and nothing was written.
-	_, fixed, err = svc.FixBundle(t.Context(), agent, f.slug, true)
-	require.Error(t, err)
-	require.ErrorIs(t, err, ErrForbidden)
-	assert.Contains(t, err.Error(), skillPathDeploy, "the error names the concept the token may not write")
-	assert.Empty(t, fixed, "nothing was written")
-	for _, path := range []string{factPathBare, skillPathDeploy} {
-		assert.Equal(t, 1, f.get(t, path).Version, "%s stays as it was", path)
-	}
 	assert.Nil(t, auditOf(auditEntries(t, f.repo), "bundle.lint_fix", ""), "and no row for the run")
 
-	// Applying as the CLI: both are fixed, one row for the run.
-	_, fixed, err = svc.FixBundleAs(t.Context(), "cli:lint", f.slug, true)
+	_, fixed, err = svc.FixBundle(t.Context(), agent, f.slug, true)
 	require.NoError(t, err)
 	assert.Len(t, fixed, 2)
-	for _, path := range []string{factPathBare, skillPathDeploy} {
+	for _, path := range []string{factPathBare, "notes/deploy"} {
 		got := f.get(t, path)
 		assert.Equal(t, 2, got.Version, path)
 		assert.Contains(t, got.Content, "title: ", path)
-		assert.Equal(t, "cli:lint", f.versions(t, path)[0].Actor, path)
+		assert.Equal(t, agent.Name, f.versions(t, path)[0].Actor, path)
 	}
-	assert.Equal(t, "cli:lint", mustAudit(t, f.repo, "bundle.lint_fix", "").Actor)
+	assert.Equal(t, agent.Name, mustAudit(t, f.repo, "bundle.lint_fix", "").Actor)
 }
 
 // A fix run whose write fails midway leaves the concepts before it as

@@ -16,7 +16,7 @@ import (
 // mayVerify applies the scope rule to the verification events of a write. A
 // `verified` event is a person's word that they read this text, and
 // okf.TrustTier believes the file: a write that adds or changes one takes
-// `admin`, whatever path it takes — memory_put, the import, a skill. An
+// `admin`, whatever path it takes — memory_put, the import. An
 // unchanged list passes (a re-publish of an exported file), and so does a
 // removal: nobody is made more trusted by it. Without this rule a token
 // with `write` could dress its own text as human-reviewed by writing

@@ -46,7 +46,7 @@ var neverJSON = map[string]string{
 	"store.TaskLease":      "a lease row; LeaseView and ClaimedTask are what a caller sees",
 	"store.ClaimedTaskRow": "the queue's lease and path, for the service to finish the claim",
 	"store.StaleTask":      "what the janitor writes back",
-	"store.TypedConcept":   "a row of the task and skill listings; TaskView and SkillSummary are the answers",
+	"store.TypedConcept":   "a row of the task listing; TaskView is the answer",
 	"store.DependencyEdge": "a depends_on edge with its status; ListTasks folds it into TaskView",
 	"store.ChunkInput":     "a chunk to store, built by the service: its text goes to the embedding provider",
 	"store.ChunkKey":       "where a pass over the pending chunks resumes: a chunk's place, built by the service",

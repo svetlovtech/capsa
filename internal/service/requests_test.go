@@ -198,7 +198,7 @@ func lines(names []string) string {
 // and not the service's). What each one decides is in run/reports/H1d.md.
 func TestRequestsPerCall(t *testing.T) {
 	svc, tr := newNameService(t)
-	writer := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeSkills)
+	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	_, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Path: "tasks/one", Title: "one"})
 	require.NoError(t, err)
 

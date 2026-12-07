@@ -31,7 +31,7 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	var logs bytes.Buffer
 	svc, repo, gun := faultService(t)
 	svc.logger = slog.New(slog.NewTextHandler(&logs, nil))
-	writer := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeSkills) // minted while the door is open
+	writer := token(t, svc, store.ScopeRead, store.ScopeWrite) // minted while the door is open
 	_, err := svc.TaskCreate(t.Context(), writer, "tasks", TaskInput{Path: taskPathA, Title: "a"})
 	require.NoError(t, err)
 	earlyPlain, early, err := svc.CreateToken(t.Context(), "admin", "early", nil, nil)
@@ -45,12 +45,12 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	const marker = "AUDIT-6f0c2b1e-content-never-in-a-log-line"
 
 	gun.refuse([]string{auditConceptPut}, []string{auditConceptEdit}, []string{"concept.deprecate"},
-		[]string{auditSkillPut}, []string{"episode.remember"}, []string{"episode.consolidate"},
-		[]string{"bundle.create"}, []string{auditBundleDelete}, []string{"bundle.import"},
+		[]string{"episode.remember"}, []string{"episode.consolidate"},
+		[]string{"bundle.create"}, []string{auditBundleDelete}, []string{auditBundleImport},
 		[]string{"token.create"}, []string{"token.revoke"},
 		[]string{auditTaskCreate}, []string{auditTaskClaim}, []string{auditTaskComplete}, []string{auditTaskFail}, []string{auditTaskRelease})
 
-	// Concepts, skills, edits, episodes.
+	// Concepts, edits, episodes.
 	_, created, err := svc.PutConcept(t.Context(), writer, "kb", "notes/x", "---\ntype: Note\n---\n"+marker+"\n")
 	require.Error(t, err, "a concept is not stored without its row")
 	assert.False(t, created)
@@ -58,10 +58,6 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	// there — the write that would have made it never reached the graph.
 	_, err = svc.bundle(t.Context(), "kb")
 	require.ErrorIs(t, err, ErrNoBundle, "no empty bundle is left behind by a refused write")
-	_, _, err = svc.PutConcept(t.Context(), writer, "early-bundle", "skills/s", "---\ntype: Skill\nname: s\ndescription: d\n---\n"+marker+"\n")
-	require.Error(t, err, "a skill is not stored without its row")
-	_, _, err = svc.EditConcept(t.Context(), writer, "early-bundle", "skills/s", &Edit{Section: "s", Append: true, Content: marker})
-	require.Error(t, err, "no edit without its row")
 	_, err = svc.Remember(t.Context(), writer, "early-bundle", marker)
 	require.Error(t, err, "no episode without its row")
 	episodes, err := svc.ListEpisodes(t.Context(), writer, "early-bundle", 10)
@@ -150,7 +146,7 @@ func TestAuditRowsAreWritten(t *testing.T) {
 	var logs bytes.Buffer
 	client := testdb.New(t)
 	svc := New(store.New(client), nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
-	writer := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeSkills)
+	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), writer, "kb", "notes/x", "---\ntype: Note\n---\ntext\n")
 	require.NoError(t, err)
 	_, err = svc.Remember(t.Context(), writer, "kb", "a note")

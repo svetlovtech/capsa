@@ -225,61 +225,6 @@ const taskNoteSchema = `{
   "additionalProperties": false
 }`
 
-const skillListSchema = `{
-  "type": "object",
-  "properties": {
-    "bundle": {"type": "string"}
-  },
-  "required": ["bundle"],
-  "additionalProperties": false
-}`
-
-const skillGetSchema = `{
-  "type": "object",
-  "properties": {
-    "bundle": {"type": "string"},
-    "name": {"type": "string", "description": "Skill name or concept id"},
-    "file": {"type": "string", "description": "One of the skill's files, as files lists it: content is that file's text, and file names it"},
-    "offset": {"type": "integer", "minimum": 0, "description": "Byte offset; next_offset of a trimmed answer"},
-    "limit": {"type": "integer", "minimum": 1, "description": "Max content bytes"}
-  },
-  "required": ["bundle", "name"],
-  "additionalProperties": false
-}`
-
-const skillPutSchema = `{
-  "type": "object",
-  "properties": {
-    "bundle": {"type": "string"},
-    "name": {"type": "string", "pattern": "^[a-z0-9-]{1,64}$"},
-    "description": {"type": "string", "minLength": 1, "description": "One sentence: when to use it"},
-    "body": {"type": "string", "description": "The instructions, as markdown"},
-    "files": {"type": "array", "maxItems": 64, "description": "The skill's files, replaced as a set: omitted leaves them, [] removes them", "items": {
-      "type": "object",
-      "properties": {
-        "path": {"type": "string", "description": "Relative to the skill's folder, e.g. reference/api.md"},
-        "content": {"type": "string", "description": "UTF-8 text, at most 64 KiB"}
-      },
-      "required": ["path", "content"],
-      "additionalProperties": false
-    }},
-    "expected_version": {"type": "integer", "minimum": 0, "description": "Absent: no check. 0: the skill must not exist. n: the stored version an update expects"}
-  },
-  "required": ["bundle", "name", "description", "body"],
-  "additionalProperties": false
-}`
-
-const skillDeprecateSchema = `{
-  "type": "object",
-  "properties": {
-    "bundle": {"type": "string"},
-    "name": {"type": "string"},
-    "superseded_by": {"type": "string", "description": "The replacing skill, if any"}
-  },
-  "required": ["bundle", "name"],
-  "additionalProperties": false
-}`
-
 // The consolidation queue (the `consolidate` group). capsa proposes and
 // records, the agent decides: the inbox lists what waits next to what it is
 // nearest to, the mark records the outcome. No schema here has a free-text

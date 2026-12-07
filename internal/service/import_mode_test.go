@@ -41,7 +41,7 @@ type modeNote struct {
 	actions []string
 }
 
-var importActions = []string{auditBundleImport, "bundle.import_skills"}
+var importActions = []string{auditBundleImport}
 
 func (m *modeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	mode := req.Header.Get("X-Helix-Await-Durable")
@@ -133,22 +133,4 @@ func TestImportOfANewBundleAwaitsOneWrite(t *testing.T) {
 	_, err = svc.ImportBundle(t.Context(), "import", root, "new", false, false)
 	require.NoError(t, err)
 	oneAwaited(t, tr, auditBundleImport, 1+3+3)
-}
-
-func TestImportSkillsOfANewBundleAwaitsOneWrite(t *testing.T) {
-	svc, tr := newModeService(t)
-	root := writeFiles(t, map[string]string{
-		"alpha/SKILL.md": "---\ntype: Skill\nname: alpha\ndescription: the first\n---\n# Alpha\n",
-		"beta/SKILL.md":  "---\ntype: Skill\nname: beta\ndescription: the second\n---\n# Beta\n",
-	})
-	_, err := svc.ImportSkills(t.Context(), "import", root, "skills", false)
-	require.NoError(t, err)
-	oneAwaited(t, tr, "bundle.import_skills", 2+2)
-
-	// Unchanged: the same shape — two writes that change nothing, the pass,
-	// and the row over them (a stored bundle keeps its metadata here: no
-	// refresh).
-	_, err = svc.ImportSkills(t.Context(), "import", root, "skills", false)
-	require.NoError(t, err)
-	oneAwaited(t, tr, "bundle.import_skills", 2+2)
 }
