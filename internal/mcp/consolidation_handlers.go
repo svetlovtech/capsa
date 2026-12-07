@@ -184,7 +184,7 @@ func inboxAfter(encoded, bundle string) int64 {
 // inbox lists a bundle's unconsolidated episodes — oldest first, in groups
 // of similar episodes with the concepts they are nearest to — or, with
 // episode, one episode's text in a window.
-func (s *Server) inbox(ctx context.Context, _ *gomcp.CallToolRequest, in inboxInput) (*gomcp.CallToolResult, inboxOutput, error) {
+func (s *Server) inbox(ctx context.Context, _ *gomcp.CallToolRequest, in inboxInput) (*gomcp.CallToolResult, inboxOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out inboxOutput
 	tok, res := s.require(ctx, store.ScopeRead)
 	if res != nil {
