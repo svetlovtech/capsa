@@ -44,7 +44,12 @@
   an ordinary concept — read, searched, listed, exported and edited like any other — and nothing drops the files
   stored beside it: to keep a skill's files, run 0.2.0's `capsa export --skills` before the upgrade. `okf` loses
   the Skill vocabulary of `tasks.go` and the folder parser of `skill_folder.go`, and the Skill rules leave the
-  linter's registry with their ids retired in `docs/lint.md`, never to be used again.
+  linter's registry with their ids retired in `docs/lint.md`, never to be used again. A `skills` scope or tool
+  group asked for by name is refused with a message that says it was removed; the console's form offers three
+  scopes, and its logs and pulse name the kinds of today. `docs/skills.md` is removed and
+  `docs/tasks-skills.md` is `docs/tasks.md`; the README, SECURITY.md, AGENTS.md, CONTRIBUTING.md, the landing,
+  the release notes and the setup skill tell the present
+  ([journal 042](docs/journal/042-2026-12-07-skills-leave-capsa.md)).
 - **refactor** — The code no path of the product reached, with the tests that reached it alone: `Server.Service`, `bearer.WithToken`,
   `store.PageOf` and `store.Decode`.
 
@@ -428,7 +433,7 @@ and Fixed.
 - `.env.example` and the setup skill no longer claim a measured gain for the reranker: `docs/eval` holds no reranker measurement. The skill's Docker Compose path starts from a clone (the compose file builds from the checkout), its tool table is the contract's, and its install rows say when the packages, Scoop and Homebrew become available.
 - [SECURITY.md](SECURITY.md) says what a bundle-restricted admin token sees, as the code has it: its bundles only; the routes of the whole installation answer 403; a foreign bundle reads as 404.
 - [docs/design.md](docs/design.md) is the state of `main`: the data model with the leases and migration `000003`, the tools and the 29 admin routes, the phases as they stand, the distribution chain; the README's diagrams have their source there.
-- [docs/tasks-skills.md](docs/tasks-skills.md), [docs/lint.md](docs/lint.md) and [docs/releases.md](docs/releases.md) describe the tools, the routes and the release chain as they are built — `releases.md` also says what 0.1.0 shipped and what a pre-release skips (the Scoop manifest and the cask too).
+- [docs/tasks.md](docs/tasks.md), [docs/lint.md](docs/lint.md) and [docs/releases.md](docs/releases.md) describe the tools, the routes and the release chain as they are built — `releases.md` also says what 0.1.0 shipped and what a pre-release skips (the Scoop manifest and the cask too).
 - [CONTRIBUTING.md](CONTRIBUTING.md): the gates as CI runs them, the licences script, the three rules of [journal 013](docs/journal/013-2026-12-03-what-five-clean-branches-did-to-each-other.md) in the worktree section, and four rules specific to this repository.
 - `server.json`, the packages, the Scoop manifest, the Homebrew cask, the image label and the GitHub description carry one pitch line.
 - The startup refusal on a sealed value names the way out: "N content values are sealed; capsa 0.2.0 and later store plaintext only; run `capsa decrypt --yes` with the key that sealed them (CAPSA_CONTENT_KEY for that one command), then remove the key and start again" — and `capsa doctor` says the same with `ready: false`. An operator who removed the key before the decrypt was stopped with no hint of it.

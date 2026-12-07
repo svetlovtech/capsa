@@ -598,7 +598,7 @@ type LintCounts struct {
 // stored without embeddings; IndexPending (the worker, or the CLI's import)
 // embeds them.
 //
-// A claimed task is left alone (docs/tasks-skills.md §3): the import writes
+// A claimed task is left alone (docs/tasks.md §3): the import writes
 // with no token, so it holds no lease. A file that differs from a task a
 // live lease sits on is not written, prune does not delete such a task, and
 // the graph takes the stored file for it. The import counts what it left
