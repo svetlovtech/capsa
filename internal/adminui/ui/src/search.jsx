@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { BASE, Link } from './router.jsx'
-import { Failure, Loading, View } from './ui.jsx'
+import { Failure, Loading, View, When } from './ui.jsx'
 import { browseTo } from './reader.jsx'
 
 // The search playground: the query an agent sent, run leg by leg — the
@@ -192,7 +192,9 @@ function History({ onRerun }) {
             <tbody>
               {shown.map((row) => (
                 <tr key={row.id}>
-                  <td className="nowrap">{new Date(row.created_at).toLocaleString()}</td>
+                  <td className="nowrap">
+                    <When at={row.created_at} />
+                  </td>
                   <td className="mono">{row.tool}</td>
                   <td className="mono">{row.mode}</td>
                   <td className="num">{row.latency_ms}</td>
