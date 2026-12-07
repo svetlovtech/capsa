@@ -2,11 +2,13 @@
 
 ### Added
 
+- **server** — The query log has a retention: the server's worker folds the log into the statistics' counters — a page of 1,000 rows each pass, at start and every `CAPSA_INDEX_INTERVAL_SECONDS`, whatever the retention — and deletes the folded rows older than `CAPSA_QUERYLOG_RETENTION_DAYS` (30 by default; `0` keeps every row; at most 3,650), on the first pass and then once an hour; a row no fold counted is never deleted, and the statistics do not move when the rows go. `capsa config show | export | check` carry the setting.
 - **adminui** — The Tokens screen takes a token's tool groups: a field «Tool groups» after Bundles on the minting form (comma-separated, the groups known proposed, `core` the placeholder; empty means the server's own), a name that is no group's said beside the field with the form keeping what was typed, the minted dialog's line naming the groups, and a second line in a token's Scopes cell — the field the old page had, on the screen that replaced it.
 - **site** — Yandex Metrika on the landing (counter 114933441), by the owner's decision: the page's one third-party script — the counter's snippet as a file, `metrika.js`, since the page carries no inline script; WebVisor, the click map and link tracking on, and one pixel for a visitor without JavaScript. The design note's constraint says so: one request leaves the page.
 
 ### Changed
 
+- **adminui** — The rail names seven tasks — Today, Search, Memory, Tasks, Notes, Activity, System — where nine sections stood: `/map` is Memory's second screen, `/pulse` Activity's and `/tokens` System's, and each of the six screens carries a switcher of two links under its lede (Catalogue · Map, The feed · Pulse, State · Tokens) with the current one marked. No route moved and no screen changed its heading, so no bookmark broke; Today lists the six sections with the task each answers.
 - **adminui** — The catalogue is whole by default: a bundle is listed with its concepts and its tasks, each with its chip (a task's lifecycle in words), «Current only» is the filter where «Include not current» stood, and a task opened from the board finds its row selected; the table's columns are Path, Status, Type, Version, and a column the pane cannot hold whole is not shown. The reader draws the title once: a body that opens with its title as a heading does not say it twice.
 - **ci** — The weekly CodeQL run no longer cancels a push's analysis: the workflow's concurrency group carries the event
   (`codeql-<event>-<ref>`), so a newer push still cancels an older run of its own kind on the ref, and a scheduled run

@@ -3,6 +3,7 @@ import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
+import { SYSTEM_SCREENS, ScreenSwitch } from './switcher.jsx'
 import './browse.css'
 import './tokens.css'
 
@@ -630,6 +631,7 @@ export default function TokensScreen() {
         Bearer tokens for agents: the plaintext is shown once, at its minting. The bundles with what each holds. Nothing of a token stays in this
         browser.
       </p>
+      <ScreenSwitch screens={SYSTEM_SCREENS} />
       <div className="state-actions">
         <button type="button" className="btn btn-quiet" onClick={refresh}>
           {icon('refresh')}Refresh

@@ -525,9 +525,14 @@ v0.0.13–v0.0.21.
   memory back at once**: the server's resident set was 160 MiB before a
   prune of 9,000 rows and 207 after, 327 before 90,000 and 436 after — what
   compaction gives back, and when, is not measured, so a retention bounds
-  the log's growth and is no cure for a server already large. The
-  janitor's ticker and the setting of the retention's days (30 proposed)
-  are not built yet: until they are, nothing folds or prunes but `Stats`.
+  the log's growth and is no cure for a server already large. **The janitor
+  is built** (2026-12-07): each pass of the server's worker folds one page
+  of 1,000 rows (`Service.FoldQueryLog`), at start and every
+  `CAPSA_INDEX_INTERVAL_SECONDS`, and the retention prunes on the first
+  pass and then once an hour — `CAPSA_QUERYLOG_RETENTION_DAYS`, 30 by
+  default and 0 to keep every row (the fold still runs), ten pages a run
+  (`Service.PruneQueryLog`); the rest is the next hour's. Before it,
+  nothing folded or pruned but `Stats`.
 
 ## 7. Known issues that touch capsa (GitHub, read 2026-12-03)
 

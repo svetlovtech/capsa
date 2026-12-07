@@ -155,9 +155,10 @@ services:
       - CAPSA_RERANK_API_KEY=${CAPSA_RERANK_API_KEY:-}
       - CAPSA_RERANK_MODEL=${CAPSA_RERANK_MODEL:-}
       - CAPSA_RERANK_API=${CAPSA_RERANK_API:-}
-      # Optional tuning; empty is the binary's default (info, 900 seconds).
+      # Optional tuning; empty is the binary's default (info, 900 seconds, 30 days).
       - CAPSA_LOG_LEVEL=${CAPSA_LOG_LEVEL:-}
       - CAPSA_TASK_LEASE_SECONDS=${CAPSA_TASK_LEASE_SECONDS:-}
+      - CAPSA_QUERYLOG_RETENTION_DAYS=${CAPSA_QUERYLOG_RETENTION_DAYS:-}
     extra_hosts:
       # Lets the container reach a provider on the host by that name (Docker
       # Desktop has it already; Linux needs this line).

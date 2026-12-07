@@ -69,6 +69,7 @@ func configured(t *testing.T) markers {
 		"CAPSA_EMBEDDINGS_DATA_COLLECTION":   "deny",
 		"CAPSA_INDEX_INTERVAL_SECONDS":       "30",
 		"CAPSA_TASK_LEASE_SECONDS":           "60",
+		"CAPSA_QUERYLOG_RETENTION_DAYS":      "45",
 		"CAPSA_RERANK_BASE_URL":              "https://api.voyageai.com/v1",
 		envRerankAPIKey:                      m.rerankKey,
 		"CAPSA_RERANK_MODEL":                 "rerank-3-lite",
@@ -148,6 +149,7 @@ func TestConfigShow(t *testing.T) {
 	assert.Equal(t, "memory,tasks", got[envTools])
 	assert.Equal(t, "false", got["CAPSA_EMBEDDINGS_INPUT_TYPE"])
 	assert.Equal(t, "30", got["CAPSA_INDEX_INTERVAL_SECONDS"])
+	assert.Equal(t, "45", got["CAPSA_QUERYLOG_RETENTION_DAYS"])
 	assert.Equal(t, "passage: 'quoted' $x \\y", got["CAPSA_EMBEDDINGS_DOC_PREFIX"], "a value with a dollar, a quote and a backslash, as it is")
 	assertAbsent(t, m, out.stdout, out.stderr)
 

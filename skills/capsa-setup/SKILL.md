@@ -66,7 +66,7 @@ the embeddings block (`CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_API_KEY`,
 `CAPSA_EMBEDDINGS_DATA_COLLECTION`; `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` only
 when the host sets it), the four `CAPSA_RERANK_*`,
 `CAPSA_TOOLS`,
-`CAPSA_TASK_LEASE_SECONDS` and `CAPSA_LOG_LEVEL` — and no other does
+`CAPSA_TASK_LEASE_SECONDS`, `CAPSA_QUERYLOG_RETENTION_DAYS` and `CAPSA_LOG_LEVEL` — and no other does
 (the document prefix, `CAPSA_RERANK_CANDIDATES` /
 `CAPSA_RERANK_MIN_SCORE`, `CAPSA_INDEX_INTERVAL_SECONDS`,
 `CAPSA_INSTRUCTIONS_FILE` and `CAPSA_MCP_MAX_RESULT_BYTES` keep the binary's
@@ -338,6 +338,7 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_RERANK_CANDIDATES` / `CAPSA_RERANK_MIN_SCORE` | no | 20 / 0 |
 | `CAPSA_INDEX_INTERVAL_SECONDS` | no | 120 — how often the worker embeds what a write left pending and returns expired task leases |
 | `CAPSA_TASK_LEASE_SECONDS` | no | 900 — how long a claim holds a task; an agent that goes silent loses it once the lease runs out |
+| `CAPSA_QUERYLOG_RETENTION_DAYS` | no | 30 — how many days the query log keeps a logged search: the worker folds the log into the statistics' counters, a page of 1,000 rows each pass, and deletes the folded rows older than this, at start and then about once an hour; `0` keeps every row (the fold still runs), at most 3650 |
 | `CAPSA_TOOLS` | no | empty = all four tool groups — `memory`, `consolidate`, `tasks`, `lint` — or `core`, the five tools every agent needs; `memory` is always on unless `core` narrows it, an unknown name is refused at start, and a token sees the enabled groups its scopes allow, met with the token's own (`token create --tools`) when it has any. `CAPSA_TOOLS=memory` makes a memory server that is only a memory |
 | `CAPSA_MCP_MAX_RESULT_BYTES` | no | 32768 — no MCP answer is larger as JSON; a longer one is cut and says so (`truncated`, `next_offset`, `next_cursor`); at least 1024 |
 | `CAPSA_INSTRUCTIONS_FILE` | no | empty = the built-in instructions every client reads; a file must hold something (at most 16 KiB) |

@@ -33,6 +33,7 @@ const (
 	envEmbeddingsDim            = "CAPSA_EMBEDDINGS_DIM"
 	envEmbeddingsRecipe         = "CAPSA_EMBEDDINGS_RECIPE"
 	envTaskLeaseSeconds         = "CAPSA_TASK_LEASE_SECONDS"
+	envQueryLogRetentionDays    = "CAPSA_QUERYLOG_RETENTION_DAYS"
 	envRerankBaseURL            = "CAPSA_RERANK_BASE_URL"
 	envRerankAPI                = "CAPSA_RERANK_API"
 	envMCPMaxResultBytes        = "CAPSA_MCP_MAX_RESULT_BYTES"
@@ -72,7 +73,7 @@ var settings = []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HTTP_AD
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
 	envEmbeddingsRecipe, "CAPSA_FTS_NORM",
-	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds,
+	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI,
 	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools}
 
@@ -128,6 +129,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	assert.Equal(t, 20, cfg.RerankCandidates)
 	assert.Zero(t, cfg.RerankMinScore)
 	assert.Equal(t, 15*time.Minute, cfg.TaskLease)
+	assert.Equal(t, 30, cfg.QueryLogRetentionDays, "the default: the number the documents proposed")
 	assert.Equal(t, embed.DefaultTimeout, cfg.EmbeddingsTimeout, "the default: 30 s a request")
 	p, err := cfg.NewProvider()
 	require.NoError(t, err)
@@ -202,6 +204,9 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		{"a lease that is not a number", map[string]string{envTaskLeaseSeconds: "x"}, msgNotAnInteger},
 		{"a lease of zero", map[string]string{envTaskLeaseSeconds: "0"}, "greater than 0"},
 		{"a lease that is negative", map[string]string{envTaskLeaseSeconds: "-60"}, "greater than 0"},
+		{"a retention that is not a number", map[string]string{envQueryLogRetentionDays: "x"}, msgNotAnInteger},
+		{"a retention that is negative", map[string]string{envQueryLogRetentionDays: "-1"}, "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650"},
+		{"a retention over ten years", map[string]string{envQueryLogRetentionDays: "3651"}, "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650"},
 		{"a recipe that is neither v1 nor v2", map[string]string{envEmbeddingsRecipe: "v3"}, `CAPSA_EMBEDDINGS_RECIPE must be "v1" or "v2"`},
 	}
 	for _, tt := range tests {
@@ -238,6 +243,38 @@ func TestTaskLeaseConfig(t *testing.T) {
 	// A Config built by hand: zero is the default, a negative one is refused.
 	require.NoError(t, (&Config{HelixURL: urlLocalHelix}).Validate())
 	require.ErrorContains(t, (&Config{HelixURL: urlLocalHelix, TaskLease: -time.Second}).Validate(), "greater than 0")
+}
+
+// The query log's retention is a number of days: the default is 30 — the
+// number the documents proposed — 0 keeps every row (the fold still runs),
+// ten years is the most, and outside is refused with the setting's name. A
+// Config built by hand at zero keeps every row: nothing is deleted by a
+// configuration nobody wrote.
+func TestQueryLogRetentionConfig(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CAPSA_HELIX_URL", urlLocalHelix)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, defaultQueryLogRetentionDays, cfg.QueryLogRetentionDays, "the default")
+
+	for _, tt := range []struct {
+		env  string
+		want int
+	}{{"0", 0}, {"45", 45}, {"3650", maxQueryLogRetentionDays}} {
+		t.Setenv(envQueryLogRetentionDays, tt.env)
+		cfg, err = LoadConfig("")
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, cfg.QueryLogRetentionDays, "CAPSA_QUERYLOG_RETENTION_DAYS=%s", tt.env)
+	}
+	for _, days := range []string{"-1", "3651"} {
+		assert.Contains(t, refusal(t, map[string]string{envQueryLogRetentionDays: days}), "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650")
+	}
+
+	// A Config built by hand: zero keeps every row, and outside is refused.
+	require.NoError(t, (&Config{HelixURL: urlLocalHelix}).Validate(), "the zero value keeps every row")
+	require.NoError(t, (&Config{HelixURL: urlLocalHelix, QueryLogRetentionDays: maxQueryLogRetentionDays}).Validate())
+	require.ErrorContains(t, (&Config{HelixURL: urlLocalHelix, QueryLogRetentionDays: -1}).Validate(), "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650")
+	require.ErrorContains(t, (&Config{HelixURL: urlLocalHelix, QueryLogRetentionDays: maxQueryLogRetentionDays + 1}).Validate(), "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650")
 }
 
 // An embeddings request's time is a length too: the default is 30 seconds,
