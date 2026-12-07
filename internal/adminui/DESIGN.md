@@ -41,7 +41,7 @@ wrong is said once, with its remedy; every stamp is an age.
 | (c) is the search any good for Y | Search | unchanged, but for its reranker control and its history |
 | (d) what waits, triage it | Queue | unchanged in shape; the mark on the row of the log; the outcome in words |
 | (e) who holds which task | Board → a bundle | **Tasks**: one board over every bundle first, a bundle's board under it |
-| (f) a token, the least scope | Tokens | unchanged; a preset a line («reads only», «reads and writes») |
+| (f) a token, the least scope | Tokens | unchanged; a preset a line («reads only», «reads and writes»); the token's tool groups a field after Bundles |
 | (g) is it healthy; what did the last query cost | State; Logs | **Today's sentence** (built); one cause and one remedy on System; the last query is the first row of Activity's «What was asked» |
 
 ### The information architecture — what merges, what splits
@@ -378,7 +378,17 @@ the wireframes above:
   «custom». A name that is taken is the Name field's own alert — described by
   the field (`aria-describedby`), the field invalid (`aria-invalid`) while it
   holds the rejected name, both gone when it is corrected, the typed name
-  kept. The deletion's dialog takes the slug in a field of its own: the button
+  kept. **The tool groups of a token's own** are a text field after Bundles —
+  the field the page before had: comma-separated names of the groups known,
+  proposed by a `datalist`, `core` the placeholder, empty the server's own,
+  and the POST carries `tools` only when the field names any. A name that is
+  no group's is said beside its field the way a taken name is (the 400's name
+  and the groups known), the typed text kept; the minted dialog names the
+  groups on its last line; and the table carries them as a second line of the
+  Scopes cell — «the server's own» when the token has none, never a ninth
+  column. The names are the screen's constant, as `SCOPES` is: no route lists
+  the installation's groups. The deletion's dialog takes the slug in a field
+  of its own: the button
   is closed until the typed text is the slug, and what is typed goes with the
   dialog.
 
