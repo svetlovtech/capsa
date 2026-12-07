@@ -173,24 +173,34 @@ func (p *Prior) prepare(ctx context.Context, svc *service.Service, tok *store.To
 		if !slices.Contains(o.Split.Dev, q.ID) {
 			continue
 		}
-		res, err := svc.Search(ctx, tok, &service.Query{Text: q.Question, Limit: limit})
-		if err != nil {
-			// A question is private material: an error quoting it is not
-			// shown, as in Run.
-			if q.Question != "" && strings.Contains(err.Error(), q.Question) {
-				err = errors.New("the feed search failed")
-			}
-			return fmt.Errorf("the prior's feed, question %d: %w", p.fed+1, err)
+		if err := p.feed(ctx, svc, tok, q, limit); err != nil {
+			return err
 		}
-		p.fed++
-		for i := range res.Hits {
-			if p.Name == PriorUse {
-				p.counts[priorKey(&res.Hits[i])]++
-				continue
-			}
-			if _, err := p.concept(ctx, &res.Hits[i]); err != nil {
-				return err
-			}
+	}
+	return nil
+}
+
+// feed asks one question of the dev half and feeds the prior with its answer:
+// use counts what its first hits gave, age reads each hit's concept for its
+// date. An error names the count of questions fed before it, never a question.
+func (p *Prior) feed(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int) error {
+	res, err := svc.Search(ctx, tok, &service.Query{Text: q.Question, Limit: limit})
+	if err != nil {
+		// A question is private material: an error quoting it is not
+		// shown, as in Run.
+		if q.Question != "" && strings.Contains(err.Error(), q.Question) {
+			err = errors.New("the feed search failed")
+		}
+		return fmt.Errorf("the prior's feed, question %d: %w", p.fed+1, err)
+	}
+	p.fed++
+	for i := range res.Hits {
+		if p.Name == PriorUse {
+			p.counts[priorKey(&res.Hits[i])]++
+			continue
+		}
+		if _, err := p.concept(ctx, &res.Hits[i]); err != nil {
+			return err
 		}
 	}
 	return nil
