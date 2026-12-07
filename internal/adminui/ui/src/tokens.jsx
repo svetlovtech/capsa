@@ -16,12 +16,11 @@ import './tokens.css'
 // the dialog closes, it cannot be opened again, and nothing of it — no
 // token, no session id — reaches a storage of the browser.
 
-// The four scopes in the order the form lists them, each with what it
+// The three scopes in the order the form lists them, each with what it
 // opens — the words of the store's constants.
 const SCOPES = [
   { name: 'read', help: 'memory_search, memory_get, memory_list' },
   { name: 'write', help: 'memory_put, memory_remember, memory_deprecate' },
-  { name: 'skills', help: 'writes Skill concepts only: write and admin do not imply it, and it does not imply write' },
   { name: 'admin', help: 'the admin API: tokens, bundles, logs' },
 ]
 
@@ -134,7 +133,7 @@ function Minted({ minted, slugs, onClose }) {
   )
 }
 
-// MintForm is the old page's form as it was: a name, the four scopes, and
+// MintForm is the old page's form as it was: a name, the three scopes, and
 // the bundles the token may touch. None checked means read.
 function MintForm({ slugs, onMinted, onError }) {
   const [name, setName] = useState('')
@@ -187,7 +186,7 @@ function MintForm({ slugs, onMinted, onError }) {
         ))}
       </fieldset>
       <p className="help" id="tokens-scopes-help">
-        None checked means read. skills writes Skill concepts only: write and admin do not imply it, and it does not imply write.
+        None checked means read.
       </p>
       <div className="field">
         <label htmlFor="tokens-bundles">Bundles</label>

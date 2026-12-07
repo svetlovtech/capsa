@@ -8,7 +8,7 @@
 import { useContext, useEffect, useState } from 'react'
 import { api, ApiError } from './api.js'
 import { Link, NavContext, setLeaveGuard } from './router.jsx'
-import { Frontmatter, Reader, browseTo, derivedFrom, frontmatterValue, splitFile, statusKind, statusWord } from './reader.jsx'
+import { Frontmatter, Reader, browseTo, derivedFrom, splitFile, statusKind, statusWord } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, Panes, View } from './ui.jsx'
 import './browse.css'
 
@@ -448,20 +448,16 @@ function Versions({ slug, view, onSaved }) {
 }
 
 // Facts are a concept's own: its type, status, trust, version, tags, the
-// concepts it links to, and — a task — its lease as data; a skill, its name.
+// concepts it links to, and — a task — its lease as data.
 function Facts({ view, lease, leaseError }) {
   const file = splitFile(view.content)
-  const skillName = view.type === 'Skill' ? frontmatterValue(file.frontmatter, 'name') : undefined
   const episodes = derivedFrom(file.frontmatter)
   return (
     <dl className="doc-facts doc-facts-wide">
       <dt className="mono">Path</dt>
       <dd className="mono">{view.path}</dd>
       <dt>Type</dt>
-      <dd>
-        {view.type || '—'}
-        {skillName && ` · skill ${skillName}`}
-      </dd>
+      <dd>{view.type || '—'}</dd>
       <dt>Status</dt>
       <dd>
         <Chip status={view.status} type={view.type} />
