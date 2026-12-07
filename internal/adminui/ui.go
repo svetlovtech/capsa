@@ -42,8 +42,9 @@ const CSP = "default-src 'self'; connect-src 'self'; img-src 'self' data:; base-
 // cannot fail.
 var assets = sub(content, "static")
 
-// indexHTML is the console's page: what the root answers, what a path with no
-// extension answers, and what is revalidated on every load.
+// indexHTML is the console's page: what the root answers, what every route
+// answers — with a dot in it or without — and what is revalidated on every
+// load.
 const indexHTML = "index.html"
 
 func sub(fsys fs.FS, dir string) fs.FS {
@@ -70,11 +71,19 @@ var contentTypes = map[string]string{
 }
 
 // Handler returns the console. The server mounts it under /admin/ and strips
-// the prefix: "/" and any path without a dot — the application's routes,
-// /search, /board/<slug>… — answer index.html, so a link to a screen survives
-// a reload; "/assets/<file>" is an asset, named with a hash of its content and
-// cached as immutable; "/favicon.svg" the icon; anything else 404. Only GET
-// and HEAD are served. index.html is revalidated on every load.
+// the prefix. "/" and "/index.html" answer index.html; "/assets/<file>" is an
+// asset, named with a hash of its content and cached as immutable — an
+// unknown one stays 404, never the page: a missing hashed asset answered
+// with HTML would be parsed as a script or a style; "/favicon.svg" is the
+// icon. Every other path whose last segment is not a hidden name is a route
+// of the application and answers index.html: one without a dot
+// (/board/<slug>…) and one with it (/browse/<slug>/<path>.md — the name an
+// export's directory and an OKF link carry): the page loads, the router
+// strips the extension and the screen opens; so no link into the console is
+// the server's bare 404. A name beginning with a dot (.build-hash, .env,
+// ..) is never served: 404 — and only three kinds of file are ever read, so
+// nothing outside static/ is reachable through one. index.html is
+// revalidated on every load. Only GET and HEAD are served.
 func Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		security(w)
@@ -90,15 +99,15 @@ func Handler() http.Handler {
 			file, cache = name, "public, max-age=31536000, immutable"
 		case name == "favicon.svg":
 			file, cache = name, "max-age=3600"
-		case name == "assets":
+		case name == "assets", strings.HasPrefix(path.Base(name), "."):
+			// Not an asset's directory, and never a hidden name: the sources'
+			// hash, a file of a dot-prefixed directory.
 			http.Error(w, "not found", http.StatusNotFound)
 			return
-		case !strings.Contains(name, "."):
-			// A route of the application: the page, and the History API does the rest.
-			file, cache = indexHTML, "no-cache"
 		default:
-			http.Error(w, "not found", http.StatusNotFound)
-			return
+			// A route of the application, with a dot or without: the page,
+			// and the History API does the rest.
+			file, cache = indexHTML, "no-cache"
 		}
 		serveFile(w, r, assets, file, cache)
 	})
