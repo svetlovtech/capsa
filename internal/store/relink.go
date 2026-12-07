@@ -27,8 +27,8 @@ type RelinkSource struct {
 // The properties of a relink's rows: a candidate's link paths, and a
 // source's file.
 var (
-	linkPathProps = []string{"$id", "key", "path", "version", "link_paths"}
-	relinkProps   = []string{"$id", "key", "path", "version", "content"}
+	linkPathProps = []string{propID, propKey, "path", "version", "link_paths"}
+	relinkProps   = []string{propID, propKey, "path", "version", propContent}
 )
 
 // RelinkSources lists the concepts of the bundle that are to be linked
@@ -41,7 +41,7 @@ var (
 func (r *Repo) RelinkSources(ctx context.Context, slug, path string) ([]RelinkSource, error) {
 	if path == "" {
 		l := bundleListing[RelinkSource]{
-			page: func() *Page { return NewPage(helixdb.LabelConcept).Asc("key").Props(relinkProps...) },
+			page: func() *Page { return NewPage(helixdb.LabelConcept).Asc(propKey).Props(relinkProps...) },
 			size: contentPage,
 			of:   sourceOf,
 		}
@@ -56,12 +56,12 @@ func (r *Repo) RelinkSources(ctx context.Context, slug, path string) ([]RelinkSo
 	after := ""
 	for ended := false; !ended; {
 		rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).
-			After("key", prefix+after).Asc("key").Limit(listingPage).Props(linkPathProps...))
+			After(propKey, prefix+after).Asc(propKey).Limit(listingPage).Props(linkPathProps...))
 		if err != nil {
 			return nil, opErr("relink sources", err)
 		}
 		for i := range rows {
-			if !strings.HasPrefix(rows[i].Str("key"), prefix) {
+			if !strings.HasPrefix(rows[i].Str(propKey), prefix) {
 				ended = true // the walk left the bundle
 				break
 			}
@@ -70,7 +70,7 @@ func (r *Repo) RelinkSources(ctx context.Context, slug, path string) ([]RelinkSo
 				return nil, opErr("relink sources", err)
 			}
 			if slices.Contains(rows[i].Strs("link_paths"), path) {
-				sources = append(sources, RelinkSource{ID: rows[i].ID(), Key: rows[i].Str("key"), Path: after, Version: rows[i].Int("version")})
+				sources = append(sources, RelinkSource{ID: rows[i].ID(), Key: rows[i].Str(propKey), Path: after, Version: rows[i].Int("version")})
 			}
 		}
 		if len(rows) < listingPage {
@@ -87,7 +87,7 @@ func (r *Repo) RelinkSources(ctx context.Context, slug, path string) ([]RelinkSo
 	}
 	q := helix.ReadQuery("relink_files")
 	found := q.ParamArray("ids", ids, helix.ParamTypeI64())
-	q.VarAs("files", helix.G().N(helix.NodeParam(found.Name)).ValueMap("$id", "content"))
+	q.VarAs("files", helix.G().N(helix.NodeParam(found.Name)).ValueMap(propID, propContent))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("files"), &out); err != nil {
 		return nil, opErr("relink sources", err)
@@ -98,7 +98,7 @@ func (r *Repo) RelinkSources(ctx context.Context, slug, path string) ([]RelinkSo
 	}
 	content := make(map[int64]string, len(files))
 	for i := range files {
-		content[files[i].ID()] = files[i].Str("content")
+		content[files[i].ID()] = files[i].Str(propContent)
 		if err := files[i].Err(); err != nil {
 			return nil, opErr("relink sources", err)
 		}
@@ -111,7 +111,7 @@ func (r *Repo) RelinkSources(ctx context.Context, slug, path string) ([]RelinkSo
 
 // sourceOf is a relink's row as the pass answers it.
 func sourceOf(row *Row) (RelinkSource, error) {
-	s := RelinkSource{ID: row.ID(), Key: row.Str("key"), Path: row.Str("path"), Version: row.Int("version"), Content: row.Str("content")}
+	s := RelinkSource{ID: row.ID(), Key: row.Str(propKey), Path: row.Str("path"), Version: row.Int("version"), Content: row.Str(propContent)}
 	return s, row.Err()
 }
 
@@ -135,26 +135,26 @@ func (r *Repo) RelinkTo(ctx context.Context, src RelinkSource, links []LinkInput
 	for _, l := range links {
 		if !seen[l] {
 			seen[l] = true
-			rows = append(rows, map[string]any{"kind": l.Kind, "key": src.bundleKey(l.Path)})
+			rows = append(rows, map[string]any{propKind: l.Kind, propKey: src.bundleKey(l.Path)})
 		}
 		named[l.Path] = true
 	}
 	paths := slices.Sorted(maps.Keys(named))
 	w := newWrite("relink")
-	w.Lookup("c", helixdb.LabelConcept, "key", w.Str("_source_key", src.Key))
+	w.Lookup("c", helixdb.LabelConcept, propKey, w.Str("_source_key", src.Key))
 	w.When("u", "c", Of("c", helix.PredEq("version", w.I64("_expected", int64(src.Version)))))
 	w.DropEdges("old", "u", "u", helixdb.EdgeLinks)
 	w.Set("t", "u", "u", helix.Props{helix.Prop("link_paths", w.Strs("_link_paths", paths))})
 	w.Rows("links", rows, helix.ParamTypeObjectFields(map[string]helix.QueryParamType{
-		"kind": helix.ParamTypeString(), "key": helix.ParamTypeString(),
+		propKind: helix.ParamTypeString(), propKey: helix.ParamTypeString(),
 	}))
 	w.Each("links", func(b *writeBody) {
-		b.Bind("t", helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq("key", helix.ExprParam("key"))))
+		b.Bind("t", helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq(propKey, helix.ExprParam(propKey))))
 		b.When("e", "t", helix.G().N(helix.NodeVar("u")).AddE(helixdb.EdgeLinks, helix.NodeVar("t"),
-			helix.Props{helix.Prop("kind", helix.ExprParam("kind"))}))
+			helix.Props{helix.Prop(propKind, helix.ExprParam(propKind))}))
 	})
 	// The links the concept has now: as many rows as there are edges.
-	w.Bind("made", helix.G().N(helix.NodeVar("u")).Out(helixdb.EdgeLinks).ValueMap("$id"))
+	w.Bind("made", helix.G().N(helix.NodeVar("u")).Out(helixdb.EdgeLinks).ValueMap(propID))
 	ans, err := r.Send(ctx, w, opts...)
 	if err != nil {
 		return 0, false, fmt.Errorf("relink %s: %w", src.Path, err)

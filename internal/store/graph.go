@@ -22,7 +22,7 @@ import (
 
 // graphProps are what the map reads of a concept: identifiers, the facts a
 // star encodes and the time of its version — never its file.
-var graphProps = []string{"$id", "path", "type", "title", "status", "trust_tier", "version", "updated_at"}
+var graphProps = []string{propID, "path", "type", "title", "status", "trust_tier", "version", "updated_at"}
 
 // GraphNode is a concept of the map, with its counts. LinksIn and LinksOut
 // count the links between the bundle's concepts that reach it and leave it,
@@ -68,7 +68,7 @@ func (r *Repo) BundleGraph(ctx context.Context, bundleID string) ([]GraphNode, [
 		return helix.G().NWithLabelWhere(helixdb.LabelConcept, ofBundle)
 	}
 	q.VarAs("concepts", under().ValueMap(graphProps...))
-	q.VarAs("edges", under().OutE(helixdb.EdgeLinks).ValueMap("$from", "$to", "kind"))
+	q.VarAs("edges", under().OutE(helixdb.EdgeLinks).ValueMap("$from", "$to", propKind))
 	q.VarAs("chunks", under().Out(helixdb.EdgeHasChunk).In(helixdb.EdgeHasChunk).GroupCount("path"))
 	q.VarAs("waiting", helix.G().NWithLabelWhere(helixdb.LabelEpisode,
 		helix.SourceAnd(ofBundle, helix.SourceEq("pending", true))).Out(helixdb.EdgeCites).GroupCount("path"))

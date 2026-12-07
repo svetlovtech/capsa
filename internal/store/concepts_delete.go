@@ -38,7 +38,7 @@ func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths [
 	for _, path := range paths {
 		keep[path] = true
 	}
-	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("bundle_id", bundleID).Props("$id", "path", "version"))
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("bundle_id", bundleID).Props(propID, "path", "version"))
 	if err != nil {
 		return 0, 0, opErr(op, err)
 	}
@@ -116,7 +116,7 @@ func deleteConceptWrite(b *Bundle, id int64, version int, path string, audit *Au
 		// dropped (measured on v0.0.21), so a row after it would never be
 		// written. The row and the drop are one request still.
 		w.CounterIf("k", helixdb.AuditCounter)
-		w.AuditIf("k", *audit, b, path, map[string]any{"deleted": true, "version": version, "changed": true})
+		w.AuditIf("k", *audit, b, path, map[string]any{"deleted": true, "version": version, propChanged: true})
 	}
 	w.DropNodes("gone", "k", "k")
 	return w

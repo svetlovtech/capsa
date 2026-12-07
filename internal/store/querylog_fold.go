@@ -45,7 +45,7 @@ const queryLogCounterRows = 1000
 
 // counterProps is what a counter of the query log carries, the watermark's
 // `value` among them.
-var counterProps = []string{"name", "value", "calls", "vector_calls", "latency_sum", "results_sum", "last_at"}
+var counterProps = []string{propName, "value", "calls", "vector_calls", "latency_sum", "results_sum", "last_at"}
 
 // queryLogSum is what one tool's counter holds — and what a page adds up to.
 type queryLogSum struct {
@@ -176,13 +176,13 @@ func queryLogFoldWrite(wm int64, sums map[string]*queryLogSum, hi time.Time) *wr
 	}
 	slices.Sort(tools)
 	w := newWrite("query_log_fold")
-	w.Lookup("_wm", helixdb.LabelCounter, "name", w.Str("wm", helixdb.QueryLogCounter))
+	w.Lookup("_wm", helixdb.LabelCounter, propName, w.Str("wm", helixdb.QueryLogCounter))
 	w.When("_wg", "_wm", Of("_wm", helix.PredEq("value", w.I64("expected", wm))))
 	w.When("_adv", "_wg", helix.G().N(helix.NodeVar("_wg")).SetProperty("value", w.I64("hi", Millis(hi))))
 	for i, tool := range tools {
 		s := sums[tool]
 		node, lane := fmt.Sprintf("_t%d", i), fmt.Sprintf("_l%d", i)
-		w.Lookup(node, helixdb.LabelCounter, "name", w.Str(fmt.Sprintf("n%d", i), helixdb.QueryLogCounter+tool))
+		w.Lookup(node, helixdb.LabelCounter, propName, w.Str(fmt.Sprintf("n%d", i), helixdb.QueryLogCounter+tool))
 		// A tool's node is grown under the two lanes: the guard's and the
 		// lookup's. It is there — the ensure made it; a create inside the
 		// guarded write ran for a node already there (measured 2026-12-05:
@@ -206,16 +206,16 @@ func queryLogFoldWrite(wm int64, sums map[string]*queryLogSum, hi time.Time) *wr
 func (r *Repo) ensureQueryLogCounters(ctx context.Context, tools []string) error {
 	w := newWrite("query_log_ensure")
 	name := w.Str("wm", helixdb.QueryLogCounter)
-	w.Lookup("_wm", helixdb.LabelCounter, "name", name)
+	w.Lookup("_wm", helixdb.LabelCounter, propName, name)
 	w.Unless("_kw", "_wm", helix.G().AddN(helixdb.LabelCounter, helix.Props{
-		helix.Prop("name", name), helix.Prop("value", helix.ExprVal(int64(0))),
+		helix.Prop(propName, name), helix.Prop("value", helix.ExprVal(int64(0))),
 	}))
 	for i, tool := range tools {
 		node, fresh := fmt.Sprintf("_t%d", i), fmt.Sprintf("_k%d", i)
 		toolName := w.Str(fmt.Sprintf("n%d", i), helixdb.QueryLogCounter+tool)
-		w.Lookup(node, helixdb.LabelCounter, "name", toolName)
+		w.Lookup(node, helixdb.LabelCounter, propName, toolName)
 		w.Unless(fresh, node, helix.G().AddN(helixdb.LabelCounter, helix.Props{
-			helix.Prop("name", toolName),
+			helix.Prop(propName, toolName),
 			helix.Prop("calls", helix.F64(0)),
 			helix.Prop("vector_calls", helix.F64(0)),
 			helix.Prop("latency_sum", helix.F64(0)),
@@ -321,14 +321,14 @@ type queryLogCounters struct {
 }
 
 func (r *Repo) queryLogCounters(ctx context.Context) (*queryLogCounters, error) {
-	rows, err := r.Rows(ctx, NewPage(helixdb.LabelCounter).After("name", strings.TrimSuffix(helixdb.QueryLogCounter, ":")).
-		Asc("name").Limit(queryLogCounterRows).Props(counterProps...))
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelCounter).After(propName, strings.TrimSuffix(helixdb.QueryLogCounter, ":")).
+		Asc(propName).Limit(queryLogCounterRows).Props(counterProps...))
 	if err != nil {
 		return nil, opErr("the query log's counters", err)
 	}
 	out := &queryLogCounters{tools: make(map[string]*queryLogSum, len(rows))}
 	for i := range rows {
-		name := rows[i].Str("name")
+		name := rows[i].Str(propName)
 		if !strings.HasPrefix(name, helixdb.QueryLogCounter) {
 			continue
 		}

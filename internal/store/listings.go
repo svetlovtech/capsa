@@ -36,9 +36,9 @@ var currentStatuses = []string{"draft", "stable"}
 // The properties of the two listings' rows: the bundle's uuid is a property
 // of the concept, so one read carries it.
 var (
-	summaryProps = []string{"$id", "key", "path", "type", "title", "description", "status", "version", "updated_at", "bundle_id"}
-	typedProps   = []string{"$id", "key", "path", "type", "title", "description", "status", "version", "updated_at", "frontmatter", taskRank}
-	contentProps = []string{"$id", "key", "path", "content", taskRank}
+	summaryProps = []string{propID, propKey, "path", "type", "title", "description", "status", "version", "updated_at", "bundle_id"}
+	typedProps   = []string{propID, propKey, "path", "type", "title", "description", "status", "version", "updated_at", "frontmatter", taskRank}
+	contentProps = []string{propID, propKey, "path", propContent, taskRank}
 )
 
 // ListConcepts lists every concept of the bundle under a path prefix, in path
@@ -59,7 +59,7 @@ func (r *Repo) ListConceptsPage(ctx context.Context, slug, prefix, after string,
 			if !includeNotCurrent {
 				p.In("status", currentStatuses)
 			}
-			return p.Asc("key").Props(summaryProps...)
+			return p.Asc(propKey).Props(summaryProps...)
 		},
 		size: listingPage,
 		of:   summaryOf,
@@ -85,7 +85,7 @@ func (r *Repo) ListConceptsByType(ctx context.Context, slug, typ string, q Typed
 			if len(q.Statuses) > 0 {
 				p.In("status", q.Statuses)
 			}
-			return p.Asc("key").Props(typedProps...)
+			return p.Asc(propKey).Props(typedProps...)
 		},
 		size: listingPage,
 		of:   typedOf,
@@ -102,7 +102,7 @@ func (r *Repo) ListConceptsByType(ctx context.Context, slug, typ string, q Typed
 // service parses the links of a bundle from, and what an export writes back.
 func (r *Repo) ListConceptContents(ctx context.Context, slug string) ([]ConceptContent, error) {
 	l := bundleListing[ConceptContent]{
-		page: func() *Page { return NewPage(helixdb.LabelConcept).Asc("key").Props(contentProps...) },
+		page: func() *Page { return NewPage(helixdb.LabelConcept).Asc(propKey).Props(contentProps...) },
 		size: contentPage,
 		of:   contentOf,
 	}
@@ -143,7 +143,7 @@ func (l bundleListing[T]) read(ctx context.Context, r *Repo, slug, prefix, after
 	// gathered, and added is how many it kept.
 	take := func(rows []Row) (done bool, added int, err error) {
 		for i := range rows {
-			if key := rows[i].Str("key"); !strings.HasPrefix(key, prefixKey) {
+			if key := rows[i].Str(propKey); !strings.HasPrefix(key, prefixKey) {
 				return true, added, rows[i].Err()
 			}
 			after = rows[i].Str("path")
@@ -168,7 +168,7 @@ func (l bundleListing[T]) read(ctx context.Context, r *Repo, slug, prefix, after
 		// A one-member list is the key's equality: a page's Eq names its
 		// parameter without a number, so a second one beside the page's own
 		// is refused.
-		rows, err := r.Rows(ctx, l.page().In("key", []string{prefixKey + prefix}).Limit(1))
+		rows, err := r.Rows(ctx, l.page().In(propKey, []string{prefixKey + prefix}).Limit(1))
 		if err != nil {
 			return nil, err
 		}
@@ -189,7 +189,7 @@ func (l bundleListing[T]) read(ctx context.Context, r *Repo, slug, prefix, after
 			want = max(limit-len(out), 1)
 		}
 		ask := min(l.size, max(want, wide))
-		rows, err := r.Rows(ctx, l.page().After("key", prefixKey+max(after, prefix)).Limit(ask))
+		rows, err := r.Rows(ctx, l.page().After(propKey, prefixKey+max(after, prefix)).Limit(ask))
 		if err != nil {
 			return nil, err
 		}
@@ -244,7 +244,7 @@ func typedOf(row *Row) (TypedConcept, error) {
 
 // contentOf is a concept's identity and its whole file.
 func contentOf(row *Row) (ConceptContent, error) {
-	c := ConceptContent{ID: row.ID(), Path: row.Str("path"), Content: row.Str("content")}
+	c := ConceptContent{ID: row.ID(), Path: row.Str("path"), Content: row.Str(propContent)}
 	if row.Has(taskRank) {
 		rank := row.Int64(taskRank)
 		c.Rank = &rank

@@ -65,7 +65,7 @@ func (r *Repo) SearchFTS(ctx context.Context, text string, f *Filter, limit int)
 		// is ranked, the query made by the same normaliser (fts_norm.go).
 		return r.search(ctx, f, limit, wordsMode(normWords(text), PropTextNorm), "word search")
 	}
-	return r.search(ctx, f, limit, wordsMode(text, "text"), "word search")
+	return r.search(ctx, f, limit, wordsMode(text, propText), "word search")
 }
 
 // searchMode is how one search ranks the candidate chunks: the property the
@@ -141,9 +141,9 @@ func (r *Repo) search(ctx context.Context, f *Filter, limit int, m searchMode, o
 			helix.ProjectNamedBinding("hit", m.score, "score"),
 			helix.ProjectNamedBinding("hit", "ord", "ord"),
 			helix.ProjectNamedBinding("hit", "heading", "heading"),
-			helix.ProjectNamedBinding("hit", "text", "text"),
+			helix.ProjectNamedBinding("hit", propText, propText),
 			helix.ProjectNamedBinding("hit", "embedding_model", "embedding_model"),
-			helix.ProjectCurrentBinding("$id", "concept_id"),
+			helix.ProjectCurrentBinding(propID, "concept_id"),
 			helix.ProjectCurrentBinding("path", "path"),
 			helix.ProjectCurrentBinding("type", "type"),
 			helix.ProjectCurrentBinding("title", "title"),
@@ -194,7 +194,7 @@ func allowedConcepts(q *helix.ReadQueryBuilder, f *Filter, allowed []string) *he
 	bundles := func() helix.ParamRef { return q.ParamArray("bundles", allowed, helix.ParamTypeString()) }
 	if len(f.Tags) > 0 {
 		tags := q.ParamArray("tags", f.Tags, helix.ParamTypeString())
-		concepts := helix.G().NWithLabelWhere(helixdb.LabelTag, helix.SourceIsIn("name", tags)).In(helixdb.EdgeHasTag).Dedup()
+		concepts := helix.G().NWithLabelWhere(helixdb.LabelTag, helix.SourceIsIn(propName, tags)).In(helixdb.EdgeHasTag).Dedup()
 		if len(allowed) > 0 {
 			return concepts.Where(helix.PredIsIn("bundle_id", bundles()))
 		}
@@ -248,7 +248,7 @@ func hitOf(row *Row) (Hit, error) {
 		StaleMalformed: present.Bool("stale_malformed"),
 		Ord:            present.Int("ord"),
 		Heading:        present.Str("heading"),
-		Text:           present.Str("text"),
+		Text:           present.Str(propText),
 		Version:        present.Int("version"),
 		Score:          present.Float32("score"),
 		EmbeddingModel: present.Str("embedding_model"),

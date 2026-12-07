@@ -108,7 +108,7 @@ func plan(c *Concept, o WriteOptions, rd conceptRead, slug string, normalise boo
 		if stays[ch.Ord] {
 			continue
 		}
-		row := map[string]any{"ord": int64(ch.Ord), "heading": ch.Heading, "text": ch.Text, "queued": queuedOf(key, ch.Ord)}
+		row := map[string]any{"ord": int64(ch.Ord), "heading": ch.Heading, propText: ch.Text, "queued": queuedOf(key, ch.Ord)}
 		if p.normalise {
 			row[PropTextNorm] = normChunkText(ch.Heading, ch.Text)
 		}
@@ -149,14 +149,14 @@ func plan(c *Concept, o WriteOptions, rd conceptRead, slug string, normalise boo
 			continue
 		}
 		seenLink[k] = true
-		p.links = append(p.links, map[string]any{"key": slug + "/" + l.Path, "kind": l.Kind})
+		p.links = append(p.links, map[string]any{propKey: slug + "/" + l.Path, propKind: l.Kind})
 		if !slices.Contains(p.linkPaths, l.Path) {
 			p.linkPaths = append(p.linkPaths, l.Path)
 		}
 	}
 	slices.Sort(p.linkPaths)
 	for _, tag := range slices.Compact(slices.Sorted(slices.Values(c.Tags))) {
-		p.tags = append(p.tags, map[string]any{"name": tag})
+		p.tags = append(p.tags, map[string]any{propName: tag})
 	}
 	for _, id := range o.DerivedFrom {
 		p.cites = append(p.cites, map[string]any{"ids": []int64{id}})
@@ -263,17 +263,17 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	w := newWrite("upsert_concept")
 	f := w.bundleParams(b.ID, b.Slug, b.Title, b.Description, b.OKFVersion, b.Settings)
 	path := w.Str("path", c.Path)
-	key := w.Str("key", b.Slug+"/"+c.Path)
+	key := w.Str(propKey, b.Slug+"/"+c.Path)
 	w.Lookup("b", helixdb.LabelBundle, "slug", f.slug)
 	if draft && o.ExpectedVersion <= 0 {
 		// Only a request that can create the concept makes the bundle.
 		w.Create("bn", "b", helixdb.LabelBundle, f.props())
 	}
 	// The concept, by its key: the arbiter of every lane.
-	w.Lookup("cn", helixdb.LabelConcept, "key", key)
-	w.Project("cr", "cn", "$id", "version", "content_hash")
+	w.Lookup("cn", helixdb.LabelConcept, propKey, key)
+	w.Project("cr", "cn", propID, "version", "content_hash")
 
-	content := w.Str("content", c.Content)
+	content := w.Str(propContent, c.Content)
 	hash := w.Str("content_hash", c.ContentHash)
 	common := helix.Props{
 		helix.Prop("type", w.Str("type", c.Type)), helix.Prop("title", w.Str("title", c.Title)),
@@ -281,7 +281,7 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		helix.Prop("stale_malformed", w.Bool("stale_malformed", c.StaleMalformed)),
 		helix.Prop("superseded_by", w.Str("superseded_by", c.SupersededBy)), helix.Prop("trust_tier", w.Str("trust_tier", c.TrustTier)),
 		helix.Prop("frontmatter", w.Str("frontmatter", string(c.Frontmatter))), helix.Prop("body", w.Str("body", c.Body)),
-		helix.Prop("content", content), helix.Prop("content_hash", hash),
+		helix.Prop(propContent, content), helix.Prop("content_hash", hash),
 	}
 	next := w.I64("new_version", int64(p.read+1))
 	read := w.I64("read_version", int64(p.read))
@@ -309,13 +309,13 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	under := func(lane string, replaced bool) {
 		var untaken helix.ParamRef // the ordinal of a stored chunk no row has taken
 		w.When("version_"+lane, lane, helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelVersion, helix.Props{
-			helix.Prop("version", next), helix.Prop("content", content), helix.Prop("content_hash", hash),
-			helix.Prop("actor", who), helix.Prop("created_at", helix.ExprTimestamp()),
+			helix.Prop("version", next), helix.Prop(propContent, content), helix.Prop("content_hash", hash),
+			helix.Prop("actor", who), helix.Prop(propCreatedAt, helix.ExprTimestamp()),
 		}))
 		w.Edge("version_edge_"+lane, "version_"+lane, lane, helixdb.EdgeHasVersion, "version_"+lane, nil)
 		chunkProps := helix.Props{
 			helix.Prop("ord", helix.ExprParam("ord")), helix.Prop("heading", helix.ExprParam("heading")),
-			helix.Prop("text", helix.ExprParam("text")), helix.Prop("pending", helix.ExprVal(true)),
+			helix.Prop(propText, helix.ExprParam(propText)), helix.Prop("pending", helix.ExprVal(true)),
 			helix.Prop("queued", helix.ExprParam("queued")),
 		}
 		if p.normalise {
@@ -346,7 +346,7 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 			w.Each("take_rows", func(bd *writeBody) {
 				bd.When("take", lane, helix.G().N(helix.NodeVar(lane)).Out(helixdb.EdgeHasChunk).
 					Where(helix.PredAnd(helix.PredEq("ord", untaken),
-						helix.PredEq("heading", helix.ExprParam("heading")), helix.PredEq("text", helix.ExprParam("text")))).Limit(1))
+						helix.PredEq("heading", helix.ExprParam("heading")), helix.PredEq(propText, helix.ExprParam(propText)))).Limit(1))
 				bd.When("takesord", "take", helix.G().N(helix.NodeVar("take")).SetProperty("ord", helix.ExprParam("ord")))
 				bd.When("takesplace", "take", helix.G().N(helix.NodeVar("take")).Where(helix.PredEq("pending", helix.ExprVal(true))).
 					SetProperty("queued", helix.ExprParam("queued")))
@@ -365,13 +365,13 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		// (measured: one per found target). The bodies run for both lanes;
 		// the refused one writes nothing.
 		w.Each("link_rows", func(bd *writeBody) {
-			bd.When("t", lane, helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq("key", helix.ExprParam("key"))))
+			bd.When("t", lane, helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq(propKey, helix.ExprParam(propKey))))
 			bd.When("e", "t", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeLinks, helix.NodeVar("t"),
-				helix.Props{helix.Prop("kind", helix.ExprParam("kind"))}))
+				helix.Props{helix.Prop(propKind, helix.ExprParam(propKind))}))
 		})
 		if len(p.tags) > 0 {
 			w.Each("tag_rows", func(bd *writeBody) {
-				bd.When("t", lane, helix.G().NWithLabelWhere(helixdb.LabelTag, helix.SourceEq("name", helix.ExprParam("name"))))
+				bd.When("t", lane, helix.G().NWithLabelWhere(helixdb.LabelTag, helix.SourceEq(propName, helix.ExprParam(propName))))
 				bd.When("e", "t", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeHasTag, helix.NodeVar("t"), nil))
 			})
 		}
@@ -403,7 +403,7 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		if o.Audit != nil {
 			maps.Copy(d, o.Audit.Extra)
 		}
-		d["created"], d["changed"], d["version"], d["hash"] = created, changed, version, c.ContentHash
+		d["created"], d[propChanged], d["version"], d["hash"] = created, changed, version, c.ContentHash
 		return d
 	}
 	// The arrays the for_each bodies walk, each declared once.
@@ -411,15 +411,15 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		return helix.ParamTypeObjectFields(fields)
 	}
 	chunkFields := map[string]helix.QueryParamType{
-		"ord": helix.ParamTypeI64(), "heading": helix.ParamTypeString(), "text": helix.ParamTypeString(),
+		"ord": helix.ParamTypeI64(), "heading": helix.ParamTypeString(), propText: helix.ParamTypeString(),
 		"queued": helix.ParamTypeString()}
 	if p.normalise {
 		chunkFields[PropTextNorm] = helix.ParamTypeString()
 	}
 	w.Rows("chunk_rows", p.chunks, obj(chunkFields))
 	w.Rows("take_rows", p.take, obj(chunkFields))
-	w.Rows("link_rows", p.links, obj(map[string]helix.QueryParamType{"key": helix.ParamTypeString(), "kind": helix.ParamTypeString()}))
-	w.Rows("tag_rows", p.tags, obj(map[string]helix.QueryParamType{"name": helix.ParamTypeString()}))
+	w.Rows("link_rows", p.links, obj(map[string]helix.QueryParamType{propKey: helix.ParamTypeString(), propKind: helix.ParamTypeString()}))
+	w.Rows("tag_rows", p.tags, obj(map[string]helix.QueryParamType{propName: helix.ParamTypeString()}))
 	w.Rows("cite_rows", p.cites, obj(map[string]helix.QueryParamType{"ids": helix.ParamTypeArray(helix.ParamTypeI64())}))
 
 	// The tag nodes, one per tag, before anything hangs from them: a tag
@@ -427,9 +427,9 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	// writers of one tag are decided by the unique index, and the loser is
 	// read again (isRace).
 	for i := range p.tags {
-		name := w.Str("tag_name_"+strconv.Itoa(i), p.tags[i]["name"].(string))
-		w.Lookup("tag_"+strconv.Itoa(i), helixdb.LabelTag, "name", name)
-		w.Unless("new_tag_"+strconv.Itoa(i), "tag_"+strconv.Itoa(i), helix.G().AddN(helixdb.LabelTag, helix.Props{helix.Prop("name", name)}))
+		name := w.Str("tag_name_"+strconv.Itoa(i), p.tags[i][propName].(string))
+		w.Lookup("tag_"+strconv.Itoa(i), helixdb.LabelTag, propName, name)
+		w.Unless("new_tag_"+strconv.Itoa(i), "tag_"+strconv.Itoa(i), helix.G().AddN(helixdb.LabelTag, helix.Props{helix.Prop(propName, name)}))
 	}
 
 	// The create lane: nothing under the key, and a bundle that stands — in
@@ -441,10 +441,10 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 			w.Unless("cx", "cn", Of("b", helix.PredEq("id", f.id)))
 		}
 		props := append(helix.Props{
-			helix.Prop("key", key), helix.Prop("bundle", f.slug), helix.Prop("bundle_id", f.id), helix.Prop("path", path),
+			helix.Prop(propKey, key), helix.Prop("bundle", f.slug), helix.Prop("bundle_id", f.id), helix.Prop("path", path),
 		}, common...)
 		props = append(props, helix.Prop("version", next), helix.Prop("created_by", who),
-			helix.Prop("created_at", helix.ExprTimestamp()), helix.Prop("updated_at", helix.ExprTimestamp()))
+			helix.Prop(propCreatedAt, helix.ExprTimestamp()), helix.Prop("updated_at", helix.ExprTimestamp()))
 		if tags != nil {
 			props = append(props, helix.Prop("tags", *tags))
 		}

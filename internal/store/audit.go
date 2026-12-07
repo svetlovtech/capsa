@@ -92,7 +92,7 @@ func (r *Repo) WriteAudit(ctx context.Context, a AuditRow, c *Concept, res Upser
 	detail := make(map[string]any, len(a.Extra)+4)
 	maps.Copy(detail, a.Extra)
 	detail["created"] = res.Created
-	detail["changed"] = res.Changed
+	detail[propChanged] = res.Changed
 	detail["version"] = res.Version
 	detail["hash"] = c.ContentHash
 	slug, err := r.bundleSlug(ctx, c.BundleID)
@@ -173,7 +173,7 @@ func (r *Repo) AuditAfter(ctx context.Context, since int64, limit int) ([]AuditE
 // the audit counter's value: every row takes its number inside its write,
 // so none is still in flight below it. Zero before the first row.
 func (r *Repo) AuditHead(ctx context.Context) (int64, error) {
-	row, found, err := r.One(ctx, helixdb.LabelCounter, "name", helixdb.AuditCounter, "value")
+	row, found, err := r.One(ctx, helixdb.LabelCounter, propName, helixdb.AuditCounter, "value")
 	if err != nil {
 		return 0, opErr("audit head", err)
 	}
@@ -186,7 +186,7 @@ func (r *Repo) AuditHead(ctx context.Context) (int64, error) {
 // changedVisible keeps a row the feed shows: one that says nothing of
 // `changed`, or says true. A row that changed nothing is hidden; the
 // property has its equality index (audit.changed).
-var changedVisible = helix.SourceOr(helix.SourceIsNull("changed"), helix.SourceEq("changed", true))
+var changedVisible = helix.SourceOr(helix.SourceIsNull(propChanged), helix.SourceEq(propChanged, true))
 
 // isBundleAction: the row's path is a directory or nothing, and the feed
 // shows it blank.
@@ -249,7 +249,7 @@ func (r *Repo) changesRead(ctx context.Context, q *helix.ReadQueryBuilder, sourc
 	q.VarAs("rows", rowsRead.Limit(lim).
 		ValueMap("seq", "at", "actor", "action", "bundle", "path", "detail"))
 	q.VarAs("head", helix.G().
-		NWithLabelWhere(helixdb.LabelCounter, helix.SourceEq("name", q.ParamString("_counter", helixdb.AuditCounter))).
+		NWithLabelWhere(helixdb.LabelCounter, helix.SourceEq(propName, q.ParamString("_counter", helixdb.AuditCounter))).
 		ValueMap("value"))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("rows", "head"), &out); err != nil {

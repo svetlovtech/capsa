@@ -235,10 +235,10 @@ func (r *Repo) literalRound(ctx context.Context, slug string, allowed []string, 
 func (r *Repo) literalConcepts(ctx context.Context, slug string, allowed []string, pos LiteralPos) ([]literalConcept, error) {
 	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).
 		In("bundle_id", allowed).
-		From("key", max(pos.Key, slug+"/")).
-		Asc("key").
+		From(propKey, max(pos.Key, slug+"/")).
+		Asc(propKey).
 		Limit(literalBatch).
-		Props("key", "path", "content"))
+		Props(propKey, "path", propContent))
 	if err != nil {
 		return nil, opErr("literal search", err)
 	}
@@ -247,7 +247,7 @@ func (r *Repo) literalConcepts(ctx context.Context, slug string, allowed []strin
 		if err := rows[i].Err(); err != nil {
 			return nil, opErr("literal search", err)
 		}
-		concepts = append(concepts, literalConcept{Key: rows[i].Str("key"), Path: rows[i].Str("path"), Content: rows[i].Str("content")})
+		concepts = append(concepts, literalConcept{Key: rows[i].Str(propKey), Path: rows[i].Str("path"), Content: rows[i].Str(propContent)})
 	}
 	return concepts, nil
 }

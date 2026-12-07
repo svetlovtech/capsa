@@ -113,8 +113,8 @@ func (r *Repo) ListPendingChunksAfter(ctx context.Context, limit int, model stri
 	// Two projections of the page's nodes: the chunks, and — behind each, in
 	// the chunk's order — the one concept a chunk has. (A value_map'd
 	// variable is a scalar stream: the nodes are bound once, on their own.)
-	q.VarAs("kr", helix.G().N(helix.NodeVar("k")).ValueMap("$id", "ord", "heading", "text"))
-	q.VarAs("cn", helix.G().N(helix.NodeVar("k")).In(helixdb.EdgeHasChunk).ValueMap("$id", "path", "version", "title"))
+	q.VarAs("kr", helix.G().N(helix.NodeVar("k")).ValueMap(propID, "ord", "heading", propText))
+	q.VarAs("cn", helix.G().N(helix.NodeVar("k")).In(helixdb.EdgeHasChunk).ValueMap(propID, "path", "version", "title"))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("kr", "cn"), &out); err != nil {
 		return nil, opErr("list pending chunks", err)
@@ -130,9 +130,9 @@ func (r *Repo) ListPendingChunksOf(ctx context.Context, conceptID int64, model s
 	q := helix.ReadQuery("pending_chunks_of")
 	ids := q.ParamArray("ids", []int64{conceptID}, helix.ParamTypeI64())
 	m := q.ParamString("model", model)
-	q.VarAs("cn", helix.G().N(helix.NodeParam(ids.Name)).ValueMap("$id", "path", "version", "title"))
+	q.VarAs("cn", helix.G().N(helix.NodeParam(ids.Name)).ValueMap(propID, "path", "version", "title"))
 	q.VarAs("k", helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeHasChunk).
-		Where(pendingFor(model, m)).OrderBy("ord", helix.OrderAsc).ValueMap("ord", "heading", "text"))
+		Where(pendingFor(model, m)).OrderBy("ord", helix.OrderAsc).ValueMap("ord", "heading", propText))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("k", "cn"), &out); err != nil {
 		return nil, opErr("list pending chunks", err)
@@ -173,7 +173,7 @@ func pendingOf(out map[string]json.RawMessage, chunks, concepts string, one bool
 		}
 		list[i] = PendingChunk{
 			ConceptID: c.ID(), Ord: k[i].Int("ord"), Path: c.Str("path"),
-			Heading: k[i].Str("heading"), Text: k[i].Str("text"), Version: c.Int("version"),
+			Heading: k[i].Str("heading"), Text: k[i].Str(propText), Version: c.Int("version"),
 			Title: c.Str("title"),
 		}
 		errs = append(errs, k[i].Err())
@@ -194,7 +194,7 @@ func (r *Repo) queuedAt(ctx context.Context, after ChunkKey) (string, error) {
 	}
 	q := helix.ReadQuery("queued_at")
 	ids := q.ParamArray("ids", []int64{after.ConceptID}, helix.ParamTypeI64())
-	q.VarAs("cn", helix.G().N(helix.NodeParam(ids.Name)).ValueMap("key"))
+	q.VarAs("cn", helix.G().N(helix.NodeParam(ids.Name)).ValueMap(propKey))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("cn"), &out); err != nil {
 		return "", opErr("list pending chunks", err)
@@ -206,7 +206,7 @@ func (r *Repo) queuedAt(ctx context.Context, after ChunkKey) (string, error) {
 	if len(rows) == 0 {
 		return "", nil
 	}
-	return queuedOf(rows[0].Str("key"), after.Ord), rows[0].Err()
+	return queuedOf(rows[0].Str(propKey), after.Ord), rows[0].Err()
 }
 
 // ChunkSummary is one chunk of a concept as a listing shows it: its place,
@@ -237,7 +237,7 @@ func (r *Repo) ListChunksOf(ctx context.Context, conceptID int64, after, limit i
 	if limit > 0 {
 		walk = walk.Limit(limit)
 	}
-	q.VarAs("k", walk.ValueMap("ord", "heading", "text", "embedding_model"))
+	q.VarAs("k", walk.ValueMap("ord", "heading", propText, "embedding_model"))
 	m := q.ParamString("model", model)
 	q.VarAs("p", helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeHasChunk).
 		Where(helix.PredAnd(bound, pendingFor(model, m))).ValueMap("ord"))
@@ -261,7 +261,7 @@ func (r *Repo) ListChunksOf(ctx context.Context, conceptID int64, after, limit i
 	}
 	chunks := make([]ChunkSummary, len(rows))
 	for i := range rows {
-		heading, text := rows[i].Str("heading"), rows[i].Str("text")
+		heading, text := rows[i].Str("heading"), rows[i].Str(propText)
 		sum := sha256.Sum256([]byte(heading + "\x00" + text))
 		chunks[i] = ChunkSummary{
 			Ord: rows[i].Int("ord"), Heading: heading, Size: len(text), Hash: hex.EncodeToString(sum[:]),

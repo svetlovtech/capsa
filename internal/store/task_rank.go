@@ -58,9 +58,9 @@ func (r *Repo) FillTaskRanks(ctx context.Context) (filled int, err error) {
 	after := ""
 	for {
 		rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("type", okf.TaskType).
-			After("key", after).Asc("key").Limit(rankFillPage).
+			After(propKey, after).Asc(propKey).Limit(rankFillPage).
 			Where(helix.SourceNot(helix.PredHasKey(taskRank))).
-			Props("$id", "key", "created_at"))
+			Props(propID, propKey, propCreatedAt))
 		if err != nil {
 			return filled, opErr(op, err)
 		}
@@ -73,8 +73,8 @@ func (r *Repo) FillTaskRanks(ctx context.Context) (filled int, err error) {
 			if err := rows[i].Err(); err != nil {
 				return filled, fmt.Errorf("%s: %w", op, err)
 			}
-			if rows[i].Has("created_at") {
-				todos = append(todos, todo{id: rows[i].ID(), at: rows[i].Time("created_at")})
+			if rows[i].Has(propCreatedAt) {
+				todos = append(todos, todo{id: rows[i].ID(), at: rows[i].Time(propCreatedAt)})
 			}
 		}
 		last := len(rows) < rankFillPage
@@ -98,7 +98,7 @@ func (r *Repo) FillTaskRanks(ctx context.Context) (filled int, err error) {
 		if last {
 			return filled, nil
 		}
-		after = rows[len(rows)-1].Str("key")
+		after = rows[len(rows)-1].Str(propKey)
 	}
 }
 
@@ -138,7 +138,7 @@ func (r *Repo) SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID s
 		Where(helix.PredAnd(helix.PredEq("type", okf.TaskType), leaseOfAnother(token))).
 		ValueMap(leaseHolder, leaseUntil))
 	audit.Action = ActionTaskReorder
-	detail := map[string]any{"task": conceptID, "rank": rank, "changed": true}
+	detail := map[string]any{"task": conceptID, "rank": rank, propChanged: true}
 	maps.Copy(detail, audit.Extra)
 	w.CounterIf("s", helixdb.AuditCounter)
 	w.AuditIf("s", audit, b, path, detail)

@@ -60,8 +60,8 @@ func (r *Repo) ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, 
 func (r *Repo) neighborEdges(ctx context.Context, conceptID int64) ([]linkEdge, map[int64]string, error) {
 	q := helix.ReadQuery("neighbors")
 	ids := q.ParamArray("ids", []int64{conceptID}, helix.ParamTypeI64())
-	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).BothE(helixdb.EdgeLinks).ValueMap("$from", "$to", "kind"))
-	q.VarAs("nodes", helix.G().N(helix.NodeParam(ids.Name)).Both(helixdb.EdgeLinks).ValueMap("$id", "path"))
+	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).BothE(helixdb.EdgeLinks).ValueMap("$from", "$to", propKind))
+	q.VarAs("nodes", helix.G().N(helix.NodeParam(ids.Name)).Both(helixdb.EdgeLinks).ValueMap(propID, "path"))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("edges", "nodes"), &out); err != nil {
 		return nil, nil, opErr("list neighbors", err)
@@ -94,9 +94,9 @@ func (r *Repo) ListDependsOn(ctx context.Context, conceptIDs []int64) ([]Depende
 	}
 	q := helix.ReadQuery("depends_on")
 	ids := q.ParamArray("ids", conceptIDs, helix.ParamTypeI64())
-	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).OutE(helixdb.EdgeLinks).ValueMap("$from", "$to", "kind"))
-	q.VarAs("sources", helix.G().N(helix.NodeParam(ids.Name)).ValueMap("$id", "path"))
-	q.VarAs("targets", helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeLinks).ValueMap("$id", "path", "status"))
+	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).OutE(helixdb.EdgeLinks).ValueMap("$from", "$to", propKind))
+	q.VarAs("sources", helix.G().N(helix.NodeParam(ids.Name)).ValueMap(propID, "path"))
+	q.VarAs("targets", helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeLinks).ValueMap(propID, "path", "status"))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("edges", "sources", "targets"), &out); err != nil {
 		return nil, opErr("list dependencies", err)
@@ -161,7 +161,7 @@ func edgeRows(raw json.RawMessage) ([]linkEdge, error) {
 	}
 	edges := make([]linkEdge, 0, len(rows))
 	for i := range rows {
-		edges = append(edges, linkEdge{from: rows[i].Int64("$from"), to: rows[i].Int64("$to"), kind: rows[i].Str("kind")})
+		edges = append(edges, linkEdge{from: rows[i].Int64("$from"), to: rows[i].Int64("$to"), kind: rows[i].Str(propKind)})
 		if err := rows[i].Err(); err != nil {
 			return nil, err
 		}

@@ -288,7 +288,7 @@ func (r *Repo) FillTextNorm(ctx context.Context, after string, limit int, opts .
 	if limit <= 0 {
 		return 0, after, false, nil
 	}
-	cs, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After("key", after).Asc("key").Limit(limit).Props("$id", "key"))
+	cs, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After(propKey, after).Asc(propKey).Limit(limit).Props(propID, propKey))
 	if err != nil {
 		return 0, after, false, opErr("fill normalised words", err)
 	}
@@ -313,7 +313,7 @@ func (r *Repo) FillTextNorm(ctx context.Context, after string, limit int, opts .
 			return made, after, false, opErr("fill normalised words", err)
 		}
 	}
-	return made, cs[len(cs)-1].Str("key"), len(cs) == limit, nil
+	return made, cs[len(cs)-1].Str(propKey), len(cs) == limit, nil
 }
 
 // chunksWithoutTextNorm reads the chunks under a page's concepts that have
@@ -327,7 +327,7 @@ func (r *Repo) chunksWithoutTextNorm(ctx context.Context, cs []Row) ([]Row, erro
 	q := helix.ReadQuery("chunks_without_text_norm")
 	cn := q.ParamArray("ids", ids, helix.ParamTypeI64())
 	q.VarAs("k", helix.G().N(helix.NodeParam(cn.Name)).Out(helixdb.EdgeHasChunk).
-		Where(helix.PredNot(helix.PredHasKey(PropTextNorm))).ValueMap("$id", "heading", "text"))
+		Where(helix.PredNot(helix.PredHasKey(PropTextNorm))).ValueMap(propID, "heading", propText))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("k"), &out); err != nil {
 		return nil, opErr("fill normalised words", err)
@@ -352,7 +352,7 @@ func (r *Repo) setTextNorm(ctx context.Context, rows []Row, opts ...SendOption) 
 	for i := range rows {
 		n := strconv.Itoa(i)
 		w.Bind("k"+n, ByID(w.I64s("ids"+n, []int64{rows[i].ID()})))
-		w.Set("s"+n, "k"+n, "k"+n, helix.Props{helix.Prop(PropTextNorm, w.Str(PropTextNorm+n, normChunkText(rows[i].Str("heading"), rows[i].Str("text"))))})
+		w.Set("s"+n, "k"+n, "k"+n, helix.Props{helix.Prop(PropTextNorm, w.Str(PropTextNorm+n, normChunkText(rows[i].Str("heading"), rows[i].Str(propText))))})
 	}
 	ans, err := r.Send(ctx, w, opts...)
 	if err != nil {

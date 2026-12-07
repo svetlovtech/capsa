@@ -57,7 +57,7 @@ func (r *Repo) ListUnembeddedEpisodes(ctx context.Context, bundleID, model strin
 	// The marker of the adoption, read in the same request: the model the
 	// store was last indexed with is one of its two properties.
 	q.VarAs("meta", helix.G().NWithLabelWhere(helixdb.LabelMeta,
-		helix.SourceEq("name", helix.ExprVal(embeddingModelMarker))).Limit(one).ValueMap("model", "replaced"))
+		helix.SourceEq(propName, helix.ExprVal(embeddingModelMarker))).Limit(one).ValueMap("model", "replaced"))
 	// A bound from the low end makes the page an index-ordered read: it
 	// stops at its limit whatever the queue holds.
 	q.VarAs("rows", helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceAnd(waiting,
@@ -336,7 +336,7 @@ func queueEpisodes(rows []Row, bundleID, op string) ([]QueueEpisode, error) {
 	out := make([]QueueEpisode, len(rows))
 	for i := range rows {
 		out[i] = QueueEpisode{
-			ID: rows[i].Int64("seq"), BundleID: bundleID, Content: rows[i].Str("content"),
+			ID: rows[i].Int64("seq"), BundleID: bundleID, Content: rows[i].Str(propContent),
 			Actor: rows[i].Str("actor"), HappenedAt: rows[i].Time("happened_at"),
 			Vector: rows[i].Vec("embedding"), Model: rows[i].Str("embedding_model"),
 		}
@@ -401,7 +401,7 @@ func (r *Repo) SearchEpisodeWords(ctx context.Context, bundleID, text string, li
 	// The score is read through a named binding, as the concepts' word
 	// search reads it: a ValueMap names no `$score`.
 	found := helix.G().NWithLabelWhere(helixdb.LabelEpisode, waiting).
-		TextSearchNodesWithin(helixdb.LabelEpisode, "content", q.ParamString("q", text), q.ParamI64("k", int64(limit))).
+		TextSearchNodesWithin(helixdb.LabelEpisode, propContent, q.ParamString("q", text), q.ParamI64("k", int64(limit))).
 		Bind("hit")
 	projection := []helix.BindingProjection{helix.ProjectNamedBinding("hit", "$score", "score")}
 	for _, column := range episodeColumns {
