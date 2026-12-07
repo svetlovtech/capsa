@@ -16,9 +16,6 @@
 #      without a token is refused with 401
 #   7. `export` writes the concept files back byte for byte, and refuses a
 #      directory that is not empty without `--yes`
-#   7b. a directory of Agent Skills: `import --skills` stores three skills
-#      and their six files as the bundle "harbor", `export --skills` writes
-#      them back byte for byte
 #   8. a revoked token is refused (403) and `stats` reflects the run
 #   9. the server, the container and the temp dir are removed on exit
 #
@@ -32,7 +29,7 @@
 # memory: everything it holds is the smoke test's, lost with the container.
 # With SMOKE_HELIX_URL that server is used as it is: its graph is emptied by
 # nothing here, so the bundles it holds before the run must not collide with
-# "smoke" and "harbor".
+# "smoke".
 #
 # Needs: bash, curl, jq, and docker unless SMOKE_HELIX_URL is set.
 
@@ -302,22 +299,6 @@ if "$CAPSA_BIN" export --slug smoke --dir "$SMOKE_TMP/export" >/dev/null 2>&1; t
   die "export into a non-empty directory must be refused without --yes"
 fi
 "$CAPSA_BIN" export --slug smoke --dir "$SMOKE_TMP/export" --yes >/dev/null || die "export --yes failed"
-
-# ---------------------------------------------------------------------------
-# 7b. Skills: a folder per skill, stored with its files
-# ---------------------------------------------------------------------------
-step 7b "import --skills, export --skills"
-SKILLS="$ROOT/testdata/skills"
-out="$("$CAPSA_BIN" import --dir "$SKILLS" --slug harbor --skills --index=false)" || die "import --skills failed"
-jq -e '.skills == 3 and .files == 6' <<<"$out" >/dev/null \
-  || { printf '%s\n' "$out" >&2; die "import --skills should store 3 skills and their 6 files"; }
-"$CAPSA_BIN" export --slug harbor --dir "$SMOKE_TMP/skills" --skills >/dev/null || die "export --skills failed"
-# README.md sits next to the folders and is not a skill; a SKILL.md that
-# declares no type comes back with the line the import added.
-diff -r --exclude=README.md --exclude=SKILL.md "$SKILLS" "$SMOKE_TMP/skills" || die "the skill files differ from testdata/skills"
-[ "$(grep -c '^type: Skill' "$SMOKE_TMP/skills/triage/SKILL.md")" = 1 ] \
-  || die "the exported SKILL.md does not carry the type the import added"
-log "skills: 3 skills and 6 files; the files are identical to testdata/skills"
 
 # ---------------------------------------------------------------------------
 # 8. Revoke and stats

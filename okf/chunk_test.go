@@ -47,7 +47,7 @@ func TestChunkBodyFencesAndOversizedLines(t *testing.T) {
 	chunks := ChunkBody(body, DefaultChunkOptions())
 	require.Greater(t, len(chunks), 1)
 	for _, c := range chunks {
-		assert.Equal(t, "Title", c.Heading, "a # inside a fence is not a heading")
+		assert.Equal(t, headingTitle, c.Heading, "a # inside a fence is not a heading")
 		assert.LessOrEqual(t, len(c.Text), 1400+350, "a tiny cut tail may be attached to its neighbour")
 		assert.True(t, utf8Valid(c.Text), "cuts land on rune boundaries")
 	}
@@ -164,7 +164,7 @@ func TestSplitSectionsOffsets(t *testing.T) {
 				titles = append(titles, s.Title)
 				assert.Equal(t, "#"+strings.Repeat("#", s.Level-1)+" "+s.Title, strings.TrimRight(body[s.Start:s.Start+s.HeadingLen], "\r\n"), "the heading line, as written")
 			}
-			assert.Equal(t, []string{"Title", "Steps", "Step 1", "Notes"}, titles, "in document order")
+			assert.Equal(t, []string{headingTitle, "Steps", "Step 1", "Notes"}, titles, "in document order")
 		})
 	}
 }

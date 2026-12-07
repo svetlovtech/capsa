@@ -56,8 +56,10 @@ func feedLimit(limit int) int {
 // Each change carries the actor — a token's name, an identifier, never
 // content — so that a client can skip its own writes. The actions shown:
 // concept.put, concept.edit, concept.deprecate, concept.delete, task.create,
-// task.claim, task.complete, task.fail, task.release, skill.put,
-// bundle.import, bundle.delete. A write that changed nothing is not a
+// task.claim, task.complete, task.fail, task.release, bundle.import,
+// bundle.delete — and the rows a build before Skills left wrote (skill.put,
+// skill.replace_files, bundle.import_skills): read as they were written. A
+// write that changed nothing is not a
 // change. The feed opens no content: it reads the same on a sealed instance
 // with or without a key.
 func (s *Service) Changes(ctx context.Context, tok *store.Token, since *int64, bundle string, limit int) (*ChangePage, error) {

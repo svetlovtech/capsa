@@ -1,6 +1,23 @@
 ## [Unreleased]
 
+### Added
+
+- **api** — An HTTP API for automations under `/api/v1`: the admin API's handlers mounted a second time, each behind the least scope that fits
+  it — `read` for a read, `write` for a write — with the token's bundle restriction on every route, an index at `GET /api/v1` naming the
+  routes the calling token may call, and a contract that is one document, [`docs/api/openapi.yaml`](docs/api/openapi.yaml), generated from
+  the handlers' own types and kept true by a test ([`docs/api.md`](docs/api.md), [`docs/journal/043`](docs/journal/043-2026-12-07-the-automations-door-is-a-contract-generated-from-the-code.md)).
+
 ### Changed
+
+- **adminui** — The first screen is **Today**: before a section is chosen it says whether capsa is answering and how the search stands (its legs, the chunks with a
+  vector, the notes that wait), lists the newest eight changes with a way into what each changed, and each bundle's newest remembered notes with their
+  first line — the first place in the console where an episode's text can be read without a click. Every stamp is an age. The nine sections follow with
+  the task each answers (`internal/adminui/DESIGN.md`, "The first screen is Today").
+- **adminui** — The design notes are written by the user's tasks: the seven tasks and where each goes, nine
+  sections become seven (the rail names the task, the route keeps its name), a wireframe and the states — empty,
+  loading, an error, long — of every screen, one cause and one remedy on a figure that is wrong, an age on every
+  stamp, the narrow screen, and what of the workspace rebuild is taken, screen by screen
+  (`internal/adminui/DESIGN.md`, "By the user's tasks"). The screens after Today are not built: they are lanes.
 
 - **docs** — The README, SECURITY.md, CONTRIBUTING.md, AGENTS.md and the setup skill tell the present: the history of 0.1.0 — what it sealed, the encryption
   removed, the store replaced, the retraction — leaves them for the records (this file, the journal, the eval pages), and what a reader must know before
@@ -12,6 +29,11 @@
   makes its vectors again). Every measured result stays where it was. The default model has its own public numbers beside the former
   default's — nDCG@10 0.379 on NFCorpus and 0.755 on SciFact — and the width of 1024 is recommended on three corpora
   ([`docs/eval/models.md`](docs/eval/models.md) §6–7; [`docs/journal/041`](docs/journal/041-2026-12-06-the-front-door-tells-the-present.md)).
+- **docs** — The fusion arms on the default model (`perplexity/pplx-embed-v2-context-0.6b`, 1024, recipe `v2`), measured 2026-12-06/07
+  on the benchmark corpus, SciFact, NFCorpus and LoCoMo with a fourth gate line written before the run: **no arm wins, and no fusion is
+  ahead of the vector leg on the benchmark corpus** — every arm 5,7 to 14,3 points of R@5 under it, ten to fifteen questions at R@1; on
+  the BEIR sets ahead of the words and behind the vectors; ahead of both legs on pooled LoCoMo alone (`rrf-60`, `w-06`: +1,3 and +1,4
+  points of R@5); nothing in the search changes ([docs/eval/arms_fusion.md](docs/eval/arms_fusion.md), «The default model, 2026-12-06»).
 
 ### Fixed
 
@@ -24,6 +46,24 @@
   `scripts/test_server_json.py`), the release's stamp removes it, and the Release workflow takes a dispatch with a
   tag — the registry job alone, reading `main`'s `server.json` — so an entry is published without a new tag
   ([`docs/releases.md`](docs/releases.md)).
+
+### Removed
+
+- **skills** — Skills leave capsa whole: the four MCP tools (`skill_list`, `skill_get`, `skill_put`,
+  `skill_deprecate`) and their group, the `skills` scope, the `type: Skill` model and its lint rules, the skill
+  files, the four admin routes and the `--skills` flags of `capsa import` and `capsa export`
+  ([#163](https://github.com/svetlovtech/capsa/issues/163)). A stored `type: Skill` concept stays in the graph as
+  an ordinary concept — read, searched, listed, exported and edited like any other — and nothing drops the files
+  stored beside it: to keep a skill's files, run 0.2.0's `capsa export --skills` before the upgrade. `okf` loses
+  the Skill vocabulary of `tasks.go` and the folder parser of `skill_folder.go`, and the Skill rules leave the
+  linter's registry with their ids retired in `docs/lint.md`, never to be used again. A `skills` scope or tool
+  group asked for by name is refused with a message that says it was removed; the console's form offers three
+  scopes, and its logs and pulse name the kinds of today. `docs/skills.md` is removed and
+  `docs/tasks-skills.md` is `docs/tasks.md`; the README, SECURITY.md, AGENTS.md, CONTRIBUTING.md, the landing,
+  the release notes and the setup skill tell the present
+  ([journal 042](docs/journal/042-2026-12-07-skills-leave-capsa.md)).
+- **refactor** — The code no path of the product reached, with the tests that reached it alone: `Server.Service`, `bearer.WithToken`,
+  `store.PageOf` and `store.Decode`.
 
 ## [0.2.0] - 2026-12-06
 
@@ -405,7 +445,7 @@ and Fixed.
 - `.env.example` and the setup skill no longer claim a measured gain for the reranker: `docs/eval` holds no reranker measurement. The skill's Docker Compose path starts from a clone (the compose file builds from the checkout), its tool table is the contract's, and its install rows say when the packages, Scoop and Homebrew become available.
 - [SECURITY.md](SECURITY.md) says what a bundle-restricted admin token sees, as the code has it: its bundles only; the routes of the whole installation answer 403; a foreign bundle reads as 404.
 - [docs/design.md](docs/design.md) is the state of `main`: the data model with the leases and migration `000003`, the tools and the 29 admin routes, the phases as they stand, the distribution chain; the README's diagrams have their source there.
-- [docs/tasks-skills.md](docs/tasks-skills.md), [docs/lint.md](docs/lint.md) and [docs/releases.md](docs/releases.md) describe the tools, the routes and the release chain as they are built — `releases.md` also says what 0.1.0 shipped and what a pre-release skips (the Scoop manifest and the cask too).
+- [docs/tasks.md](docs/tasks.md), [docs/lint.md](docs/lint.md) and [docs/releases.md](docs/releases.md) describe the tools, the routes and the release chain as they are built — `releases.md` also says what 0.1.0 shipped and what a pre-release skips (the Scoop manifest and the cask too).
 - [CONTRIBUTING.md](CONTRIBUTING.md): the gates as CI runs them, the licences script, the three rules of [journal 013](docs/journal/013-2026-12-03-what-five-clean-branches-did-to-each-other.md) in the worktree section, and four rules specific to this repository.
 - `server.json`, the packages, the Scoop manifest, the Homebrew cask, the image label and the GitHub description carry one pitch line.
 - The startup refusal on a sealed value names the way out: "N content values are sealed; capsa 0.2.0 and later store plaintext only; run `capsa decrypt --yes` with the key that sealed them (CAPSA_CONTENT_KEY for that one command), then remove the key and start again" — and `capsa doctor` says the same with `ready: false`. An operator who removed the key before the decrypt was stopped with no hint of it.

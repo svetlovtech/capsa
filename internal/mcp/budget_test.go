@@ -23,9 +23,9 @@ const budgetFloor = 1024
 // heavyHit is a hit whose metadata is over the floor — a title, a description
 // and a heading of 400 bytes each — built as TestFitSearch builds its answer.
 func heavyHit(path string) hitView {
-	h := service.Hit{Bundle: "ops", Path: path, Type: "Note",
+	h := service.Hit{Bundle: opsBundle, Path: path, Type: typeNote,
 		Title: strings.Repeat("t", 400), Description: strings.Repeat("d", 400), Heading: strings.Repeat("h", 400),
-		Status: "stable", TrustTier: "unverified", Text: "the chunk", Score: 0.5, Version: 1}
+		Status: statusStable, TrustTier: tierUnverified, Text: "the chunk", Score: 0.5, Version: 1}
 	return hitView{Hit: h}
 }
 
@@ -40,7 +40,7 @@ func TestFitSearchUnderOneHit(t *testing.T) {
 	assert.Greater(t, jsonBytes(bare), budgetFloor, "the metadata of one hit is over the floor")
 
 	floor := New(nil, Options{MaxResultBytes: budgetFloor})
-	out := &searchOutput{Mode: "vector", Hits: []hitView{heavy}}
+	out := &searchOutput{Mode: modeVector, Hits: []hitView{heavy}}
 	floor.fitSearch(out)
 	assert.Empty(t, out.Hits, "not one hit fits: the answer holds none")
 	assert.True(t, out.Truncated, "the answer says it was cut")
@@ -54,11 +54,11 @@ func TestFitSearchUnderOneHit(t *testing.T) {
 	// A hit after a heavy one goes with it: the hits kept are a prefix of
 	// the ranking, so a worse hit is never shown in a better one's place —
 	// even one that would fit alone.
-	h := service.Hit{Bundle: "ops", Path: "notes/light", Type: "Note", Status: "stable",
-		TrustTier: "unverified", Text: "chunk", Score: 0.4, Version: 1}
+	h := service.Hit{Bundle: opsBundle, Path: "notes/light", Type: typeNote, Status: statusStable,
+		TrustTier: tierUnverified, Text: "chunk", Score: 0.4, Version: 1}
 	light := hitView{Hit: h}
 	assert.Less(t, jsonBytes(light), budgetFloor/2, "the light hit alone would fit")
-	out = &searchOutput{Mode: "vector", Hits: []hitView{heavy, light}}
+	out = &searchOutput{Mode: modeVector, Hits: []hitView{heavy, light}}
 	floor.fitSearch(out)
 	assert.Empty(t, out.Hits, "both are left out")
 	assert.Equal(t, 2, out.HitsDropped)
@@ -71,21 +71,21 @@ func TestFitSearchUnderOneHit(t *testing.T) {
 func TestSearchUnderOneHitOverMCP(t *testing.T) {
 	f := newFixture(t)
 	long := strings.Repeat("x", 400)
-	f.put(t, "ops", "notes/heavy", "---\ntype: Note\ntitle: "+long+"\ndescription: "+long+"\n---\n# "+long+"\n\nThe answer is forty-two.\n")
+	f.put(t, opsBundle, "notes/heavy", "---\ntype: Note\ntitle: "+long+"\ndescription: "+long+"\n---\n# "+long+"\n\nThe answer is forty-two.\n")
 
 	// With the default budget the hit is there, and its metadata alone is
 	// over the floor.
-	found := f.endpoint(t, f.plain["reader"]).must("memory_search", `{"bundle":"ops","query":"the answer"}`)
+	found := f.endpoint(t, f.plain[tokenReader]).must(toolMemorySearch, `{"bundle":"ops","query":"the answer"}`)
 	require.Len(t, found["hits"], 1, "the concept is found")
 	hit := found["hits"].([]any)[0].(map[string]any)
 	hit["text"] = ""
 	assert.Greater(t, len(compact(t, hit)), budgetFloor, "the metadata of the hit is over the floor")
 
 	// At the floor: no hit, and the answer says so.
-	f.srv = New(f.svc, Options{Version: "test", MaxResultBytes: budgetFloor})
-	answer := f.endpoint(t, f.plain["reader"]).must("memory_search", `{"bundle":"ops","query":"the answer"}`)
+	f.srv = New(f.svc, Options{Version: testVersion, MaxResultBytes: budgetFloor})
+	answer := f.endpoint(t, f.plain[tokenReader]).must(toolMemorySearch, `{"bundle":"ops","query":"the answer"}`)
 	assert.LessOrEqual(t, len(compact(t, answer)), budgetFloor, "the answer is within the budget")
 	assert.Empty(t, answer["hits"], "not one hit fits: the answer holds none")
 	assert.Equal(t, true, answer["truncated"], "the answer says it was cut")
-	assert.Equal(t, float64(1), answer["hits_dropped"], "and how many hits it left out")
+	assert.EqualValues(t, 1, answer["hits_dropped"], "and how many hits it left out")
 }

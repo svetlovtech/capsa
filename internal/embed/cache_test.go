@@ -12,6 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const (
+	queryDeploy      = "deploy"
+	queryHowToDeploy = "how to deploy"
+)
+
 // countingProvider is the Fake behind a counter: how many texts reached it.
 type countingProvider struct {
 	*Fake
@@ -32,10 +37,10 @@ func newCounting() (*countingProvider, *Cached) {
 // provider's own.
 func TestQueryCacheHitsAndMisses(t *testing.T) {
 	p, c := newCounting()
-	v1, err := c.Embed(t.Context(), []string{"how to deploy"}, Query)
+	v1, err := c.Embed(t.Context(), []string{queryHowToDeploy}, Query)
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), p.calls.Load(), "a miss asks the provider")
-	v2, err := c.Embed(t.Context(), []string{"how to deploy"}, Query)
+	v2, err := c.Embed(t.Context(), []string{queryHowToDeploy}, Query)
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), p.calls.Load(), "a hit does not")
 	assert.Equal(t, v1, v2, "the cached vector is the provider's, to fp16")
@@ -43,7 +48,7 @@ func TestQueryCacheHitsAndMisses(t *testing.T) {
 	assert.EqualValues(t, 1, hits)
 	assert.EqualValues(t, 1, misses)
 	// A batch: the missing ones are asked for together, answers keep order.
-	_, err = c.Embed(t.Context(), []string{"how to deploy", "how to restore", "how to deploy"}, Query)
+	_, err = c.Embed(t.Context(), []string{queryHowToDeploy, "how to restore", queryHowToDeploy}, Query)
 	require.NoError(t, err)
 	assert.Equal(t, int32(2), p.calls.Load(), "one call for the one new text")
 	hits, misses = c.Stats()
@@ -92,14 +97,14 @@ func TestQueryCacheDoesNotShareBetweenModels(t *testing.T) {
 	fake := &countingProvider{Fake: NewFake(1024)}
 	p := &renaming{Provider: fake, name: "model-a"}
 	c := NewCached(p, 10)
-	_, err := c.Embed(t.Context(), []string{"deploy"}, Query)
+	_, err := c.Embed(t.Context(), []string{queryDeploy}, Query)
 	require.NoError(t, err)
 	p.name = "model-b"
-	_, err = c.Embed(t.Context(), []string{"deploy"}, Query)
+	_, err = c.Embed(t.Context(), []string{queryDeploy}, Query)
 	require.NoError(t, err)
 	assert.Equal(t, int32(2), fake.calls.Load(), "asked again for the other model")
 	p.name = "model-a"
-	_, err = c.Embed(t.Context(), []string{"deploy"}, Query)
+	_, err = c.Embed(t.Context(), []string{queryDeploy}, Query)
 	require.NoError(t, err)
 	assert.Equal(t, int32(2), fake.calls.Load(), "and the first model's vector is still there")
 }
@@ -134,15 +139,15 @@ func TestQueryCacheKey(t *testing.T) {
 	_, c := newCounting()
 	_, err := c.Embed(t.Context(), []string{"  how   to\ndeploy "}, Query)
 	require.NoError(t, err)
-	_, err = c.Embed(t.Context(), []string{"how to deploy"}, Query)
+	_, err = c.Embed(t.Context(), []string{queryHowToDeploy}, Query)
 	require.NoError(t, err)
 	_, err = c.Embed(t.Context(), []string{"How to deploy"}, Query)
 	require.NoError(t, err)
 	hits, misses := c.Stats()
 	assert.EqualValues(t, 1, hits, "white space and the ends do not count")
 	assert.EqualValues(t, 2, misses, "case does")
-	assert.Equal(t, "how to deploy", normaliseQuery("  how \t to \n deploy \n"))
-	assert.Equal(t, "", normaliseQuery("   "))
+	assert.Equal(t, queryHowToDeploy, normaliseQuery("  how \t to \n deploy \n"))
+	assert.Empty(t, normaliseQuery("   "))
 	// A different kind is a different key even for the same text.
 	assert.NotEqual(t, cacheKey("m", "x", Query), cacheKey("m", "x", Document))
 	assert.NotEqual(t, cacheKey("m", "x", Query), cacheKey("m2", "x", Query))
@@ -152,10 +157,10 @@ func TestQueryCacheKey(t *testing.T) {
 // next caller.
 func TestQueryCacheHandsOutCopies(t *testing.T) {
 	_, c := newCounting()
-	v1, err := c.Embed(t.Context(), []string{"deploy"}, Query)
+	v1, err := c.Embed(t.Context(), []string{queryDeploy}, Query)
 	require.NoError(t, err)
 	v1[0][0] = 99
-	v2, err := c.Embed(t.Context(), []string{"deploy"}, Query)
+	v2, err := c.Embed(t.Context(), []string{queryDeploy}, Query)
 	require.NoError(t, err)
 	assert.NotEqual(t, float32(99), v2[0][0])
 }
@@ -191,7 +196,7 @@ func TestQueryCacheUnderConcurrency(t *testing.T) {
 // fp16 is 8 MB, where float32 would take 16.
 func TestQueryCacheKeepsFP16(t *testing.T) {
 	_, c := newCounting()
-	_, err := c.Embed(t.Context(), []string{"deploy"}, Query)
+	_, err := c.Embed(t.Context(), []string{queryDeploy}, Query)
 	require.NoError(t, err)
 	c.mu.Lock()
 	var size int
@@ -226,7 +231,7 @@ func TestFP16(t *testing.T) {
 	// Exactly representable values come back equal; the others within half
 	// a unit in the last place (2^-11 relative).
 	for f, code := range map[float32]uint16{1: 0x3c00, -1: 0xbc00, 0.5: 0x3800, 1.5: 0x3e00, 2: 0x4000, 65504: 0x7bff} {
-		assert.Equal(t, f, fp16ToFloat32(code), "back from %v", f)
+		assert.InDelta(t, f, fp16ToFloat32(code), 1e-9, "back from %v", f)
 	}
 	assert.InDelta(t, 0.1, fp16ToFloat32(0x2e66), 0.1*math.Pow(2, -11))
 	assert.InDelta(t, 1e-5, fp16ToFloat32(float32ToFP16(1e-5)), 1.0/(1<<25), "a subnormal's step is absolute: 2^-25")
@@ -244,7 +249,7 @@ func TestFP16(t *testing.T) {
 	assert.Equal(t, uint16(0x0001), float32ToFP16(1.0/(1<<24)))
 	assert.Equal(t, uint16(0x0000), float32ToFP16(1.0/(1<<25)))
 	assert.Equal(t, uint16(0x0002), float32ToFP16(3.0/(1<<25)))
-	assert.Equal(t, float32(1.0/(1<<24)), fp16ToFloat32(0x0001))
+	assert.InDelta(t, float32(1.0/(1<<24)), fp16ToFloat32(0x0001), 1e-9)
 	// A NaN stays a NaN, its payload's top bits kept.
 	assert.True(t, math.IsNaN(float64(fp16ToFloat32(float32ToFP16(float32(math.NaN()))))))
 	// Random normal vectors: the round trip is within half a unit in the

@@ -11,6 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// readinessProbePrefix is what a failed probe's error starts with.
+const readinessProbePrefix = "readiness probe:"
+
 func TestReadinessCheck(t *testing.T) {
 	clearSettings(t)
 	closed := closedPort(t)
@@ -27,8 +30,8 @@ func TestReadinessCheck(t *testing.T) {
 		{"a name that is no address", "bogus", "must target localhost: bogus"},
 		{"a port that is not one", "127.0.0.1:99999", "invalid port"},
 		{"a control character", "127.0.0.1:8116\t", "invalid readiness address"},
-		{"nothing listens", closed, "readiness probe:"},
-		{"a wildcard bind is reached on loopback", ":" + port, "readiness probe:"},
+		{"nothing listens", closed, readinessProbePrefix},
+		{"a wildcard bind is reached on loopback", ":" + port, readinessProbePrefix},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -44,12 +47,12 @@ func TestReadinessCheck(t *testing.T) {
 	}{
 		{"another scheme", "ftp://127.0.0.1/readyz", "must use http or https scheme"},
 		{"not loopback", "http://db.internal/readyz", "must target localhost: db.internal"},
-		{"nothing listens", "http://" + closed + "/healthz", "readiness probe:"},
+		{"nothing listens", "http://" + closed + "/healthz", readinessProbePrefix},
 	}
 	for _, tt := range urls {
 		t.Run("READINESS_ADDR: "+tt.name, func(t *testing.T) {
 			t.Setenv("READINESS_ADDR", tt.url)
-			err := readinessCheck("127.0.0.1:8116")
+			err := readinessCheck(addrLoopback8116)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.want)
 		})
@@ -67,7 +70,7 @@ func TestReadyCommand(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	t.Setenv("READINESS_ADDR", srv.URL+"/readyz")
-	t.Setenv("CAPSA_HELIX_URL", "http://127.0.0.1:6969") // the configuration is validated before any command
+	t.Setenv(envHelixURL, "http://127.0.0.1:6969") // the configuration is validated before any command
 
 	code, out := runArgs(t, "ready")
 	require.Equal(t, exitOK, code, out.stderr)
@@ -79,7 +82,7 @@ func TestReadyCommand(t *testing.T) {
 	assert.Empty(t, out.stdout)
 	assert.Contains(t, out.stderr, "ready: readiness check failed: status 503")
 
-	code, _ = runArgs(t, "ready", "extra")
+	code, _ = runArgs(t, "ready", argExtra)
 	assert.Equal(t, exitUsage, code)
 }
 
@@ -88,7 +91,7 @@ func TestReadyCommand(t *testing.T) {
 func TestServeCommandFailsOnItsAddress(t *testing.T) {
 	clearSettings(t)
 	scratch(t) // the graph's indexes are ensured first
-	t.Setenv("CAPSA_HTTP_ADDR", "bogus")
+	t.Setenv(envHTTPAddr, "bogus")
 	code, out := runArgs(t, "serve")
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "error: serve:")

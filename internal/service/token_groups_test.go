@@ -16,13 +16,13 @@ import (
 // group's is refused before anything is written.
 func TestATokenCarriesItsToolGroups(t *testing.T) {
 	svc, _ := newService(t, nil)
-	plain, tok, err := svc.CreateTokenWithGroups(t.Context(), "admin", "lean", []string{store.ScopeRead}, nil, []string{" tasks ", "core", "core", ""})
+	plain, tok, err := svc.CreateTokenWithGroups(t.Context(), "admin", "lean", []string{store.ScopeRead}, nil, []string{" tasks ", fixtureCore, fixtureCore, ""})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"core", "tasks"}, tok.ToolGroups, "trimmed, sorted, a duplicate dropped")
+	assert.Equal(t, []string{fixtureCore, tasksDir}, tok.ToolGroups, "trimmed, sorted, a duplicate dropped")
 
 	byHash, err := svc.Authenticate(t.Context(), plain)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"core", "tasks"}, byHash.ToolGroups, "the gate's read carries them")
+	assert.Equal(t, []string{fixtureCore, tasksDir}, byHash.ToolGroups, "the gate's read carries them")
 	entries, err := svc.repo.RecentAudit(t.Context(), 10)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
@@ -41,7 +41,7 @@ func TestATokenCarriesItsToolGroups(t *testing.T) {
 	for _, lt := range listed {
 		switch lt.Name {
 		case "lean":
-			assert.Equal(t, []string{"core", "tasks"}, lt.ToolGroups)
+			assert.Equal(t, []string{fixtureCore, tasksDir}, lt.ToolGroups)
 		default:
 			assert.Nil(t, lt.ToolGroups, "%s", lt.Name)
 		}
@@ -51,7 +51,7 @@ func TestATokenCarriesItsToolGroups(t *testing.T) {
 	assert.Nil(t, byHash.ToolGroups)
 
 	// A name that is no group's is refused, and nothing is written.
-	for _, bad := range [][]string{{"core", "teams"}, {"Memory"}, {"read"}} {
+	for _, bad := range [][]string{{fixtureCore, "teams"}, {"Memory"}, {fixtureRead}} {
 		_, _, err := svc.CreateTokenWithGroups(t.Context(), "admin", "refused-"+bad[len(bad)-1], []string{store.ScopeRead}, nil, bad)
 		require.ErrorIs(t, err, ErrInvalidToolGroup, "%v", bad)
 	}

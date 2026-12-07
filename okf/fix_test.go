@@ -66,39 +66,39 @@ func TestApplyFixes(t *testing.T) {
 		{name: "title from the heading, description from the prose",
 			in:      "---\ntype: Playbook\nx-acme-owner: team-a\nstatus: draft\n---\n# Deploy `the` thing: runbook\n\nRun the playbook [x](y.md) first.\n\n```bash\nls\n```\n",
 			out:     "---\ntype: Playbook\ntitle: \"Deploy `the` thing: runbook\"\ndescription: Run the playbook [x](y.md) first.\nx-acme-owner: team-a\nstatus: draft\n---\n# Deploy `the` thing: runbook\n\nRun the playbook [x](y.md) first.\n\n```bash\nls\n```\n",
-			applied: []string{"a.md: add title from the first heading", "a.md: add description from the first prose line"}},
+			applied: []string{fixAddTitle, fixAddDesc}},
 		{name: "title from the filename when there is no heading",
 			in:      "---\ntype: Note\n---\nJust text.\n",
 			out:     "---\ntype: Note\ntitle: a\ndescription: Just text.\n---\nJust text.\n",
-			applied: []string{"a.md: add title from the filename", "a.md: add description from the first prose line"}},
+			applied: []string{"a.md: add title from the filename", fixAddDesc}},
 		{name: "an empty title and an empty description are set in place",
 			in:      "---\ntype: Note\ntitle:\ndescription: \"\"\nx: 1\n---\n# H\n\nProse.\n",
 			out:     "---\ntype: Note\ntitle: H\ndescription: Prose.\nx: 1\n---\n# H\n\nProse.\n",
-			applied: []string{"a.md: add title from the first heading", "a.md: add description from the first prose line"}},
+			applied: []string{fixAddTitle, fixAddDesc}},
 		{name: "a description goes after the title",
 			in:      "---\ntype: Note\ntitle: T\n---\n# T\n\nProse.\n",
 			out:     "---\ntype: Note\ntitle: T\ndescription: Prose.\n---\n# T\n\nProse.\n",
-			applied: []string{"a.md: add description from the first prose line"}},
+			applied: []string{fixAddDesc}},
 		{name: "CRLF line endings are kept",
 			in:      "---\r\ntype: Note\r\n---\r\n# T\r\n\r\nProse.\r\n",
 			out:     "---\r\ntype: Note\r\ntitle: T\r\ndescription: Prose.\r\n---\r\n# T\r\n\r\nProse.\r\n",
-			applied: []string{"a.md: add title from the first heading", "a.md: add description from the first prose line"}},
+			applied: []string{fixAddTitle, fixAddDesc}},
 		{name: "a byte order mark is kept",
 			in:      "\ufeff---\ntype: Note\n---\n# T\n\nProse.\n",
 			out:     "\ufeff---\ntype: Note\ntitle: T\ndescription: Prose.\n---\n# T\n\nProse.\n",
-			applied: []string{"a.md: add title from the first heading", "a.md: add description from the first prose line"}},
+			applied: []string{fixAddTitle, fixAddDesc}},
 		{name: "no final newline",
 			in:      "---\ntype: Note\n---\n# T\n\nProse.",
 			out:     "---\ntype: Note\ntitle: T\ndescription: Prose.\n---\n# T\n\nProse.",
-			applied: []string{"a.md: add title from the first heading", "a.md: add description from the first prose line"}},
+			applied: []string{fixAddTitle, fixAddDesc}},
 		{name: "after a block scalar of the anchor",
 			in:      "---\ntype: Note\ntitle: |\n  A title\n---\n# T\n\nProse.\n",
 			out:     "---\ntype: Note\ntitle: |\n  A title\ndescription: Prose.\n---\n# T\n\nProse.\n",
-			applied: []string{"a.md: add description from the first prose line"}},
+			applied: []string{fixAddDesc}},
 		{name: "a value that reads as a number is quoted",
 			in:      "---\ntype: Note\n---\n# 2026 in review\n\nGrew 1.5 percent more.\n",
 			out:     "---\ntype: Note\ntitle: \"2026 in review\"\ndescription: Grew 1.5 percent more.\n---\n# 2026 in review\n\nGrew 1.5 percent more.\n",
-			applied: []string{"a.md: add title from the first heading", "a.md: add description from the first prose line"}},
+			applied: []string{fixAddTitle, fixAddDesc}},
 		{name: "nothing to fix",
 			in:  concept(cleanFM, "# Deploy\n\nRun the playbook.\n"),
 			out: concept(cleanFM, "# Deploy\n\nRun the playbook.\n")},
@@ -108,13 +108,13 @@ func TestApplyFixes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, changed, applied := fixFiles(t, map[string]string{"a.md": tc.in})
+			_, changed, applied := fixFiles(t, map[string]string{aName: tc.in})
 			assert.Equal(t, tc.applied, applied)
 			if tc.out == tc.in {
 				assert.Empty(t, changed, "nothing changed")
 				return
 			}
-			assert.Equal(t, map[string][]byte{"a.md": []byte(tc.out)}, changed)
+			assert.Equal(t, map[string][]byte{aName: []byte(tc.out)}, changed)
 		})
 	}
 }
@@ -122,14 +122,14 @@ func TestApplyFixes(t *testing.T) {
 // The root index is fixed too: its version is quoted as written.
 func TestApplyFixesVersion(t *testing.T) {
 	rep, changed, applied := fixFiles(t, map[string]string{
-		"index.md": "---\nokf_version: 0.10 # when\n---\n# KB\n",
-		"c.md":     concept(cleanFM, "# Deploy\n\nRun.\n"),
+		indexName: "---\nokf_version: 0.10 # when\n---\n# KB\n",
+		cName:     concept(cleanFM, "# Deploy\n\nRun.\n"),
 	})
 	assert.Equal(t, []string{"index.md: quote okf_version"}, applied)
-	assert.Equal(t, "---\nokf_version: \"0.10\" # when\n---\n# KB\n", string(changed["index.md"]))
-	assert.Equal(t, "index.md", repFind(rep, "OKF-W020").Path)
+	assert.Equal(t, "---\nokf_version: \"0.10\" # when\n---\n# KB\n", string(changed[indexName]))
+	assert.Equal(t, indexName, repFind(rep, "OKF-W020").Path)
 
-	_, changed, applied = fixFiles(t, map[string]string{"index.md": "---\nokf_version: \"0.10\"\n---\n# KB\n", "c.md": concept(cleanFM, "# T\n")})
+	_, changed, applied = fixFiles(t, map[string]string{indexName: "---\nokf_version: \"0.10\"\n---\n# KB\n", cName: concept(cleanFM, "# T\n")})
 	assert.Empty(t, applied)
 	assert.Empty(t, changed, "a quoted version is left alone, whatever it says")
 }
@@ -147,9 +147,9 @@ func repFind(rep *LintReport, id string) Finding {
 // fixing it again changes nothing.
 func TestFixIdempotent(t *testing.T) {
 	files := map[string]string{
-		"index.md": "---\nokf_version: 0.3\n---\n# KB\n- [a](a.md)\n",
-		"a.md":     "---\ntype: Note\nx-keep: me\n---\n# A: title\n\nProse with [link](b.md) and `code`.\n",
-		"b.md":     "---\r\ntype: Note\r\n---\r\n# Use when: testing\r\n\r\nRun the tests.\r\n",
+		indexName: "---\nokf_version: 0.3\n---\n# KB\n- [a](a.md)\n",
+		aName:     "---\ntype: Note\nx-keep: me\n---\n# A: title\n\nProse with [link](b.md) and `code`.\n",
+		bName:     "---\r\ntype: Note\r\n---\r\n# Use when: testing\r\n\r\nRun the tests.\r\n",
 	}
 	root := writeBundle(t, files)
 	before := readTree(t, root)
@@ -177,7 +177,7 @@ func TestFixIdempotent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, again.Fixable(), "nothing left to fix")
 	assert.Zero(t, again.Errors)
-	assert.Equal(t, []string{"a.md:1:OKF-I003", "b.md:1:OKF-I003", "b.md:1:OKF-I010", "index.md:0:OKF-I008", "index.md:5:OKF-I009"},
+	assert.Equal(t, []string{"a.md:1:OKF-I003", "b.md:1:OKF-I003", "b.md:1:OKF-I010", findIndexI008, "index.md:5:OKF-I009"},
 		keysOf(again), "only what no fixer repairs is left: no generated, CRLF, the index")
 	once, applied2, err := ApplyFixes(rep.Fixable(), changed)
 	require.NoError(t, err)
@@ -205,28 +205,28 @@ func TestFixIdempotent(t *testing.T) {
 		}
 		assert.True(t, bytes.Equal(body(before[p]), body(c)), "%s: the body is untouched", p)
 	}
-	assert.Contains(t, string(changed["a.md"]), "x-keep: me\n", "the unknown key survives")
-	assert.Equal(t, "---\r\ntype: Note\r\ntitle: \"Use when: testing\"\r\ndescription: Run the tests.\r\n---\r\n# Use when: testing\r\n\r\nRun the tests.\r\n", string(changed["b.md"]), "CRLF throughout, the block scalar untouched")
+	assert.Contains(t, string(changed[aName]), "x-keep: me\n", "the unknown key survives")
+	assert.Equal(t, "---\r\ntype: Note\r\ntitle: \"Use when: testing\"\r\ndescription: Run the tests.\r\n---\r\n# Use when: testing\r\n\r\nRun the tests.\r\n", string(changed[bName]), "CRLF throughout, the block scalar untouched")
 }
 
 // What cannot be fixed is refused, not forced.
 func TestFixRefuses(t *testing.T) {
-	files := map[string][]byte{"a.md": []byte(concept("type: x\n", "# T\n\nP.\n"))}
-	_, _, err := ApplyFixes([]Finding{{Rule: "OKF-I001", Path: "nope.md", Fix: "x"}}, files)
+	files := map[string][]byte{aName: []byte(concept(fmTypeX, "# T\n\nP.\n"))}
+	_, _, err := ApplyFixes([]Finding{{Rule: ruleI001, Path: "nope.md", Fix: "x"}}, files)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "nope.md")
-	_, _, err = ApplyFixes([]Finding{{Rule: "OKF-W006", Path: "a.md", Fix: "make it up"}}, files)
+	_, _, err = ApplyFixes([]Finding{{Rule: ruleW006, Path: aName, Fix: "make it up"}}, files)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "OKF-W006")
-	_, _, err = ApplyFixes([]Finding{{Rule: "OKF-I001", Path: "a.md", Line: 99, Fix: "x"}}, files)
+	assert.Contains(t, err.Error(), ruleW006)
+	_, _, err = ApplyFixes([]Finding{{Rule: ruleI001, Path: aName, Line: 99, Fix: "x"}}, files)
 	require.NoError(t, err)
 
 	// A finding without a fix is skipped, and a fix that is not possible
 	// changes nothing instead of inventing a value.
 	changed, applied, err := ApplyFixes([]Finding{
-		{Rule: "OKF-W006", Path: "a.md"},
-		{Rule: "OKF-I002", Path: "b.md", Fix: fixDescription}, // no prose to take it from
-	}, map[string][]byte{"b.md": []byte(concept("type: x\ntitle: T\n", "# T\n\n| a |\n|---|\n"))})
+		{Rule: ruleW006, Path: aName},
+		{Rule: ruleI002, Path: bName, Fix: fixDescription}, // no prose to take it from
+	}, map[string][]byte{bName: []byte(concept("type: x\ntitle: T\n", "# T\n\n| a |\n|---|\n"))})
 	require.NoError(t, err)
 	assert.Empty(t, changed)
 	assert.Empty(t, applied)

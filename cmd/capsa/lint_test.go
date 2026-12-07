@@ -54,6 +54,15 @@ func exitCode(err error) int {
 	return 1
 }
 
+// Command and flag names of `capsa lint`, the lint severity level, and the
+// stray argument of the usage-error tests.
+const (
+	cmdLint       = "lint"
+	flagFormat    = "--format"
+	argExtra      = "extra"
+	severityError = "error"
+)
+
 const (
 	fixtureClean    = "../../testdata/lint/clean"
 	fixtureMessy    = "../../testdata/lint/messy"
@@ -63,14 +72,14 @@ const (
 
 // The forms and the exit codes of `capsa lint --dir`.
 func TestLintDirectory(t *testing.T) {
-	out, err := cliRun(t, "lint", "--dir", fixtureClean)
+	out, err := cliRun(t, cmdLint, flagDir, fixtureClean)
 	require.NoError(t, err)
 	assert.Contains(t, out, "4 files checked: 0 errors, 0 warnings, 0 info. The bundle is conformant.")
 
-	_, err = cliRun(t, "lint", "--dir", fixtureClean, "--strict")
+	_, err = cliRun(t, cmdLint, flagDir, fixtureClean, "--strict")
 	assert.Equal(t, 0, exitCode(err), "no warnings: --strict is happy too")
 
-	out, err = cliRun(t, "lint", "--dir", fixtureMessy)
+	out, err = cliRun(t, cmdLint, flagDir, fixtureMessy)
 	assert.Equal(t, 1, exitCode(err))
 	for _, line := range []string{
 		"README.md:1: info [OKF-I014] ",
@@ -86,16 +95,16 @@ func TestLintDirectory(t *testing.T) {
 	}
 	assert.Equal(t, 19, strings.Count(out, " [OKF-"), "one line per finding")
 
-	_, err = cliRun(t, "lint", "--dir", fixtureMessy, "--strict")
+	_, err = cliRun(t, cmdLint, flagDir, fixtureMessy, "--strict")
 	assert.Equal(t, 1, exitCode(err))
 
 	// The smoke fixture of the end-to-end test lints clean.
-	_, err = cliRun(t, "lint", "--dir", fixtureSmokeDir)
+	_, err = cliRun(t, cmdLint, flagDir, fixtureSmokeDir)
 	require.NoError(t, err)
 }
 
 func TestLintFormats(t *testing.T) {
-	out, err := cliRun(t, "lint", "--dir", fixtureMessy, "--format", "json")
+	out, err := cliRun(t, cmdLint, flagDir, fixtureMessy, flagFormat, "json")
 	assert.Equal(t, 1, exitCode(err))
 	var rep service.LintReport
 	require.NoError(t, json.Unmarshal([]byte(out), &rep))
@@ -107,13 +116,13 @@ func TestLintFormats(t *testing.T) {
 	assert.Equal(t, 7, rep.Files)
 	require.Len(t, rep.Findings, 19)
 	assert.Equal(t, "README.md", rep.Findings[0].Path, "path, line, rule")
-	assert.Equal(t, okf.Finding{Rule: "OKF-E001", Severity: "error", Path: "concepts/broken.md", Line: 2,
+	assert.Equal(t, okf.Finding{Rule: "OKF-E001", Severity: severityError, Path: "concepts/broken.md", Line: 2,
 		Message: "the frontmatter does not parse as YAML (§4)"}, rep.Findings[1])
 	assert.Equal(t, "add title from the first heading", rep.Fixable()[0].Fix)
 
 	// SARIF 2.1.0: one run, the registry as the driver's rules, every
 	// result pointing at its rule.
-	out, err = cliRun(t, "lint", "--dir", fixtureMessy, "--format", "sarif")
+	out, err = cliRun(t, cmdLint, flagDir, fixtureMessy, flagFormat, "sarif")
 	assert.Equal(t, 1, exitCode(err), "the exit status does not depend on the format")
 	var log struct {
 		Schema  string `json:"$schema"`
@@ -163,17 +172,17 @@ func TestLintFormats(t *testing.T) {
 	driver := log.Runs[0].Tool.Driver
 	assert.Equal(t, "capsa", driver.Name)
 	assert.Equal(t, buildVersion(), driver.Version)
-	require.Len(t, driver.Rules, 47)
+	require.Len(t, driver.Rules, 45)
 	assert.Equal(t, "OKF-E001", driver.Rules[0].ID)
-	assert.Equal(t, "error", driver.Rules[0].DefaultConfiguration.Level)
+	assert.Equal(t, severityError, driver.Rules[0].DefaultConfiguration.Level)
 	require.Len(t, log.Runs[0].Results, 19)
-	levels := map[string]string{"error": "error", "warning": "warning", "note": "note"}
+	levels := map[string]string{severityError: severityError, "warning": "warning", "note": "note"}
 	for _, r := range log.Runs[0].Results {
 		require.Equal(t, r.RuleID, driver.Rules[r.RuleIndex].ID, "ruleIndex names the rule")
 		assert.Equal(t, levels[r.Level], r.Level)
 		assert.Regexp(t, `^[0-9a-f]{64}$`, r.PartialFingerprints["primaryLocationLineHash"])
 		require.Len(t, r.Locations, 1)
-		assert.True(t, r.Locations[0].PhysicalLocation.Region.StartLine >= 1)
+		assert.GreaterOrEqual(t, r.Locations[0].PhysicalLocation.Region.StartLine, 1)
 		assert.False(t, strings.HasPrefix(r.Locations[0].PhysicalLocation.ArtifactLocation.URI, "/"), "URIs are relative to the bundle root")
 	}
 	logDate := log.Runs[0].Results[len(log.Runs[0].Results)-2]
@@ -192,7 +201,7 @@ func TestLintTextOfBundleLevel(t *testing.T) {
 	}
 	write("concepts/a/Foo.md", "---\ntype: x\n---\n# T\n")
 	write("concepts/a/foo.md", "---\ntype: x\n---\n# T\n")
-	out, err := cliRun(t, "lint", "--dir", root)
+	out, err := cliRun(t, cmdLint, flagDir, root)
 	assert.Equal(t, 0, exitCode(err), "warnings and infos do not fail")
 	assert.Contains(t, out, "-: warning [OKF-W011] the paths \"concepts/a/Foo.md\" and \"concepts/a/foo.md\" differ only by case")
 	assert.Contains(t, out, "-: info [OKF-I013] the bundle declares no okf_version")
@@ -200,34 +209,34 @@ func TestLintTextOfBundleLevel(t *testing.T) {
 
 func TestLintUsage(t *testing.T) {
 	for name, args := range map[string][]string{
-		"no target":         {"lint"},
-		"both targets":      {"lint", "--dir", "a", "--slug", "b"},
-		"unknown format":    {"lint", "--dir", "a", "--format", "xml"},
-		"fix with sarif":    {"lint", "--dir", "a", "--fix", "--format", "sarif"},
-		"yes without fix":   {"lint", "--dir", "a", "--yes"},
-		"an argument":       {"lint", "extra"},
-		"unknown shorthand": {"lint", "-z"},
+		"no target":         {cmdLint},
+		"both targets":      {cmdLint, flagDir, "a", flagSlug, "b"},
+		"unknown format":    {cmdLint, flagDir, "a", flagFormat, "xml"},
+		"fix with sarif":    {cmdLint, flagDir, "a", "--fix", flagFormat, "sarif"},
+		"yes without fix":   {cmdLint, flagDir, "a", "--yes"},
+		"an argument":       {cmdLint, argExtra},
+		"unknown shorthand": {cmdLint, "-z"},
 	} {
 		_, err := cliRun(t, args...)
 		assert.Equal(t, 2, exitCode(err), "%s is a usage error", name)
 	}
-	_, err := cliRun(t, "lint", "--dir", "../../testdata/nope")
+	_, err := cliRun(t, cmdLint, flagDir, "../../testdata/nope")
 	assert.Equal(t, 1, exitCode(err), "a directory that is not there is a failure, not a usage error")
-	assert.ErrorContains(t, err, "lint")
+	assert.ErrorContains(t, err, cmdLint)
 }
 
 func TestLintRulesFlag(t *testing.T) {
-	out, err := cliRun(t, "lint", "--rules")
+	out, err := cliRun(t, cmdLint, "--rules")
 	require.NoError(t, err)
 	assert.Regexp(t, `(?m)^OKF-E001 +error +§4, §11\.1 +The frontmatter block has no closing`, out)
 	assert.Contains(t, out, "CAPSA-W003 ")
-	assert.Equal(t, 47, strings.Count(out, "\n"))
+	assert.Equal(t, 45, strings.Count(out, "\n"))
 
-	out, err = cliRun(t, "lint", "--rules", "--format", "json")
+	out, err = cliRun(t, cmdLint, "--rules", flagFormat, "json")
 	require.NoError(t, err)
 	var rules []map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &rules))
-	require.Len(t, rules, 47)
+	require.Len(t, rules, 45)
 	assert.Equal(t, "OKF-W006", rules[10]["ID"])
 }
 
@@ -238,12 +247,12 @@ func TestLintFixDirectory(t *testing.T) {
 	require.NoError(t, os.CopyFS(root, os.DirFS(filepath.Join("..", "..", "testdata", "lint", "fixable"))))
 	before := readFixture(t, root, "concepts/a.md")
 
-	out, err := cliRun(t, "lint", "--dir", root, "--fix")
+	out, err := cliRun(t, cmdLint, flagDir, root, "--fix")
 	assert.Equal(t, 1, exitCode(err), "a dry run that would change something exits 1")
 	assert.Contains(t, out, "would fix (nothing written; rerun with --yes):\n  concepts/a.md: add title from the first heading\n  concepts/a.md: add description from the first prose line\n  index.md: quote okf_version\n")
 	assert.Equal(t, before, readFixture(t, root, "concepts/a.md"), "nothing was written")
 
-	out, err = cliRun(t, "lint", "--dir", root, "--fix", "--format", "json")
+	out, err = cliRun(t, cmdLint, flagDir, root, "--fix", flagFormat, "json")
 	assert.Equal(t, 1, exitCode(err))
 	var plan struct {
 		DryRun bool `json:"dry_run"`
@@ -261,7 +270,7 @@ func TestLintFixDirectory(t *testing.T) {
 	assert.Equal(t, []string{"add title from the first heading", "add description from the first prose line"}, plan.Fixes[0].Applied)
 	assert.Equal(t, 1, plan.Report.Warnings)
 
-	out, err = cliRun(t, "lint", "--dir", root, "--fix", "--yes")
+	out, err = cliRun(t, cmdLint, flagDir, root, "--fix", "--yes")
 	require.NoError(t, err, "the fixed bundle lints without errors")
 	assert.Contains(t, out, "fixed:\n  concepts/a.md: add title from the first heading")
 	a := readFixture(t, root, "concepts/a.md")
@@ -270,7 +279,7 @@ func TestLintFixDirectory(t *testing.T) {
 	assert.Contains(t, a, "x-acme-owner: team-a\n")
 	assert.True(t, strings.HasPrefix(readFixture(t, root, "index.md"), "---\nokf_version: \"0.3\"\n---\n"))
 
-	out, err = cliRun(t, "lint", "--dir", root, "--fix")
+	out, err = cliRun(t, cmdLint, flagDir, root, "--fix")
 	require.NoError(t, err, "nothing left to fix: a dry run exits 0")
 	assert.NotContains(t, out, "would fix")
 }
@@ -286,20 +295,20 @@ func readFixture(t *testing.T, root, p string) string {
 // the linter found, a dry run changes nothing, --yes stores new versions.
 func TestLintStoredBundle(t *testing.T) {
 	client := testdb.New(t)
-	t.Setenv("CAPSA_HELIX_URL", client.URL())
+	t.Setenv(envHelixURL, client.URL())
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
 
-	out, err := cliRun(t, "import", "--dir", fixtureFixable, "--slug", "kb", "--index=false")
+	out, err := cliRun(t, "import", flagDir, fixtureFixable, flagSlug, "kb", "--index=false")
 	require.NoError(t, err)
 	assert.Contains(t, out, "\"lint\": {\n    \"errors\": 0,\n    \"warnings\": 1\n  }", "the import reports the linter's counts")
 
-	out, err = cliRun(t, "lint", "--slug", "kb")
+	out, err = cliRun(t, cmdLint, flagSlug, "kb")
 	require.NoError(t, err, "warnings alone do not fail")
 	assert.Contains(t, out, "concepts/a.md:2: info [OKF-I002] no description")
 	assert.NotContains(t, out, "index.md", "the root index.md is not stored, so its rules do not run")
 
-	out, err = cliRun(t, "lint", "--slug", "kb", "--format", "json")
+	out, err = cliRun(t, cmdLint, flagSlug, "kb", flagFormat, "json")
 	require.NoError(t, err)
 	var rep struct {
 		Bundle string `json:"bundle"`
@@ -311,19 +320,19 @@ func TestLintStoredBundle(t *testing.T) {
 	assert.Equal(t, "stored", rep.Source)
 	assert.Equal(t, 2, rep.Files)
 
-	out, err = cliRun(t, "lint", "--slug", "kb", "--fix")
+	out, err = cliRun(t, cmdLint, flagSlug, "kb", "--fix")
 	assert.Equal(t, 1, exitCode(err), "the dry run would change a concept")
 	assert.Contains(t, out, "would fix")
-	out, err = cliRun(t, "lint", "--slug", "kb", "--fix", "--yes")
+	out, err = cliRun(t, cmdLint, flagSlug, "kb", "--fix", "--yes")
 	require.NoError(t, err)
 	assert.Contains(t, out, "fixed:\n  concepts/a: add title from the first heading")
 
-	out, err = cliRun(t, "lint", "--slug", "kb", "--format", "json")
+	out, err = cliRun(t, cmdLint, flagSlug, "kb", flagFormat, "json")
 	require.NoError(t, err)
 	assert.NotContains(t, out, "OKF-I001")
 	assert.NotContains(t, out, "OKF-I002")
 
-	_, err = cliRun(t, "lint", "--slug", "nope")
+	_, err = cliRun(t, cmdLint, flagSlug, "nope")
 	assert.Equal(t, 1, exitCode(err))
 	assert.ErrorIs(t, err, service.ErrNoBundle)
 }
@@ -336,7 +345,7 @@ func TestLintStoredBundle(t *testing.T) {
 func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 	clearSettings(t)
 	client := testdb.New(t)
-	t.Setenv("CAPSA_HELIX_URL", client.URL())
+	t.Setenv(envHelixURL, client.URL())
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
 
 	root := t.TempDir()
@@ -347,7 +356,7 @@ func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, filepath.FromSlash(rel))), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(rel)), []byte(content), 0o644))
 	}
-	_, err := cliRun(t, "import", "--dir", root, "--slug", "kb", "--index=false")
+	_, err := cliRun(t, "import", flagDir, root, flagSlug, "kb", "--index=false")
 	require.NoError(t, err)
 
 	// A worker claims the task through the service the CLI runs on.
@@ -359,9 +368,9 @@ func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 	_, err = svc.ClaimTask(t.Context(), worker, "kb", "tasks/held", "")
 	require.NoError(t, err)
 
-	_, err = cliRun(t, "lint", "--slug", "kb", "--fix", "--yes")
+	_, err = cliRun(t, cmdLint, flagSlug, "kb", "--fix", "--yes")
 	assert.Equal(t, 1, exitCode(err), "the run stops at the claimed task")
-	assert.ErrorIs(t, err, store.ErrLeaseHeld)
+	require.ErrorIs(t, err, store.ErrLeaseHeld)
 	assert.Contains(t, err.Error(), "lint: fix tasks/held: capsa: the task is held by another token: tasks/held is held by worker until ", "the command, the task, the holder and until when")
 	// The task is as its holder left it; the fix before it stands.
 	held, err := svc.GetConcept(t.Context(), worker, "kb", "tasks/held")
@@ -373,13 +382,13 @@ func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 	assert.Equal(t, 2, bare.Version, "the fix before the task was written")
 
 	// A dry run is a read: it shows what it would do, claimed or not.
-	out, err := cliRun(t, "lint", "--slug", "kb", "--fix")
+	out, err := cliRun(t, cmdLint, flagSlug, "kb", "--fix")
 	assert.Equal(t, 1, exitCode(err), "a dry run that would change something exits 1")
 	assert.Contains(t, out, "would fix (nothing written; rerun with --yes):\n  tasks/held: add title from the first heading\n")
 
 	_, err = svc.ReleaseTask(t.Context(), worker, "kb", "tasks/held", "")
 	require.NoError(t, err)
-	out, err = cliRun(t, "lint", "--slug", "kb", "--fix", "--yes")
+	out, err = cliRun(t, cmdLint, flagSlug, "kb", "--fix", "--yes")
 	require.NoError(t, err, "the task is free: the fix lands")
 	assert.Contains(t, out, "fixed:\n  tasks/held: add title from the first heading\n  tasks/held: add description from the first prose line\n")
 	freed, err := svc.GetConcept(t.Context(), worker, "kb", "tasks/held")

@@ -24,15 +24,57 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
+const (
+	envLogFormat                = "CAPSA_LOG_FORMAT"
+	envEmbeddingsBaseURL        = "CAPSA_EMBEDDINGS_BASE_URL"
+	envEmbeddingsDataCollection = "CAPSA_EMBEDDINGS_DATA_COLLECTION"
+	envEmbeddingsFallbackAPIKey = "CAPSA_EMBEDDINGS_FALLBACK_API_KEY"
+	envEmbeddingsTimeoutSeconds = "CAPSA_EMBEDDINGS_TIMEOUT_SECONDS"
+	envEmbeddingsDim            = "CAPSA_EMBEDDINGS_DIM"
+	envEmbeddingsRecipe         = "CAPSA_EMBEDDINGS_RECIPE"
+	envTaskLeaseSeconds         = "CAPSA_TASK_LEASE_SECONDS"
+	envRerankBaseURL            = "CAPSA_RERANK_BASE_URL"
+	envRerankAPI                = "CAPSA_RERANK_API"
+	envMCPMaxResultBytes        = "CAPSA_MCP_MAX_RESULT_BYTES"
+
+	urlLocalHelix     = "http://127.0.0.1:6969"
+	urlHelixContainer = "http://db:6969"
+	urlXV1            = "http://x/v1"
+
+	providerFake         = "fake"
+	tokenNope            = "nope"
+	modelBGEM3           = "bge-m3"
+	modelQwenEmbedding8B = "qwen/qwen3-embedding-8b"
+	instructionQuery     = "query: "
+	logLevelVerbose      = "verbose"
+	logFormatText        = "text"
+	groupMemory          = "memory"
+	groupLint            = "lint"
+	envTools             = "CAPSA_TOOLS"
+	envLogLevel          = "CAPSA_LOG_LEVEL"
+	envRerankMinScore    = "CAPSA_RERANK_MIN_SCORE"
+
+	envEmbeddingsFallbackURL = "CAPSA_EMBEDDINGS_FALLBACK_URL"
+	hostTei                  = "tei:8080"
+
+	msgHTTPSURL         = "http(s) URL"
+	msgUnknownRerankAPI = "unknown rerank API"
+
+	msgDimRange        = "must be from 64 to 4096"
+	msgNotAnInteger    = "must be an integer"
+	msgScoreRange      = "0 to 1"
+	caseBaseURLNotHTTP = "a base URL that is not http(s)"
+)
+
 // settings are every variable LoadConfig reads.
-var settings = []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
-	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
-	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION",
-	"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_EMBEDDINGS_TIMEOUT_SECONDS",
-	"CAPSA_EMBEDDINGS_RECIPE", "CAPSA_FTS_NORM",
-	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS",
-	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
-	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE", "CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS"}
+var settings = []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HTTP_ADDR", envLogLevel, envLogFormat,
+	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
+	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
+	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
+	envEmbeddingsRecipe, "CAPSA_FTS_NORM",
+	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds,
+	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI,
+	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools}
 
 // clearEnv unsets every setting (an empty value means "set to empty" for the
 // query instruction, so unset, not blank) and points ENV_FILE at nothing.
@@ -50,7 +92,7 @@ func clearEnv(t *testing.T) {
 func withDatabase(t *testing.T) {
 	t.Helper()
 	clearEnv(t)
-	t.Setenv("CAPSA_HELIX_URL", "http://127.0.0.1:6969")
+	t.Setenv("CAPSA_HELIX_URL", urlLocalHelix)
 }
 
 // refusal loads a configuration of env, on top of a loadable one, and
@@ -77,7 +119,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "127.0.0.1:8116", cfg.HTTPAddr, "loopback unless told otherwise")
 	assert.Equal(t, "info", cfg.LogLevel)
-	assert.Equal(t, "text", cfg.LogFormat)
+	assert.Equal(t, logFormatText, cfg.LogFormat)
 	assert.Equal(t, defaultEmbeddingsModel, cfg.EmbeddingsModel)
 	assert.Equal(t, VectorDim, cfg.EmbeddingsDim)
 	assert.Empty(t, cfg.EmbeddingsQueryInstruction, "the default model adds its own: none is sent")
@@ -91,12 +133,12 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, p, "no base URL: no provider, by words only")
 
-	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:8080/v1") // a local endpoint: no key needed
+	t.Setenv(envEmbeddingsBaseURL, "http://127.0.0.1:8080/v1") // a local endpoint: no key needed
 	t.Setenv("CAPSA_EMBEDDINGS_MODEL", "intfloat/multilingual-e5-large")
-	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "query: ")
+	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", instructionQuery)
 	t.Setenv("CAPSA_EMBEDDINGS_DOC_PREFIX", "passage: ")
 	t.Setenv("CAPSA_EMBEDDINGS_INPUT_TYPE", "false")
-	t.Setenv("CAPSA_EMBEDDINGS_DATA_COLLECTION", "deny")
+	t.Setenv(envEmbeddingsDataCollection, "deny")
 	t.Setenv("CAPSA_INDEX_INTERVAL_SECONDS", "30")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
@@ -106,7 +148,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
 	assert.Empty(t, cfg.EmbeddingsQueryInstruction)
-	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "query: ")
+	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", instructionQuery)
 	assert.Equal(t, 30*time.Second, cfg.IndexInterval)
 	assert.False(t, cfg.EmbeddingsInputType)
 	assert.Equal(t, "deny", cfg.EmbeddingsDataCollection, "read as written: the provider sends it (internal/embed pins the body)")
@@ -117,16 +159,16 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	assert.Equal(t, VectorDim, p.Dim())
 
 	// Space around a value is not part of it.
-	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", " http://x/v1 \n")
+	t.Setenv(envEmbeddingsBaseURL, " http://x/v1 \n")
 	t.Setenv("CAPSA_EMBEDDINGS_MODEL", " m ")
-	t.Setenv("CAPSA_EMBEDDINGS_DIM", " 1024 ")
+	t.Setenv(envEmbeddingsDim, " 1024 ")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
-	assert.Equal(t, "http://x/v1", cfg.EmbeddingsBaseURL)
+	assert.Equal(t, urlXV1, cfg.EmbeddingsBaseURL)
 	assert.Equal(t, "m", cfg.EmbeddingsModel)
 
 	// A count of zero or less is the default, not a setting.
-	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
+	t.Setenv(envEmbeddingsBaseURL, "")
 	t.Setenv("CAPSA_RERANK_CANDIDATES", "0")
 	t.Setenv("CAPSA_INDEX_INTERVAL_SECONDS", "-5")
 	cfg, err = LoadConfig("")
@@ -139,28 +181,28 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		{"a dimension too narrow", map[string]string{"CAPSA_EMBEDDINGS_DIM": "63"}, "must be from 64 to 4096"},
-		{"a dimension too wide", map[string]string{"CAPSA_EMBEDDINGS_DIM": "4097"}, "must be from 64 to 4096"},
-		{"a negative dimension", map[string]string{"CAPSA_EMBEDDINGS_DIM": "-512"}, "must be from 64 to 4096"},
-		{"a dimension that is not a number", map[string]string{"CAPSA_EMBEDDINGS_DIM": "x"}, "must be an integer"},
+		{"a dimension too narrow", map[string]string{envEmbeddingsDim: "63"}, msgDimRange},
+		{"a dimension too wide", map[string]string{envEmbeddingsDim: "4097"}, msgDimRange},
+		{"a negative dimension", map[string]string{envEmbeddingsDim: "-512"}, msgDimRange},
+		{"a dimension that is not a number", map[string]string{envEmbeddingsDim: "x"}, msgNotAnInteger},
 		{"an input type that is not a boolean", map[string]string{"CAPSA_EMBEDDINGS_INPUT_TYPE": "x"}, "must be a boolean"},
-		{"a data collection that is not deny", map[string]string{"CAPSA_EMBEDDINGS_DATA_COLLECTION": "allow"}, `must be "deny" or empty`},
-		{"a fallback URL that is not http(s)", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "http://x/v1", "CAPSA_EMBEDDINGS_FALLBACK_URL": "tei:8080"}, "CAPSA_EMBEDDINGS_FALLBACK_URL must be an http(s) URL"},
-		{"a fallback key without a URL", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "http://x/v1", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY": "k"}, "CAPSA_EMBEDDINGS_FALLBACK_URL is not"},
-		{"a fallback without a first endpoint", map[string]string{"CAPSA_EMBEDDINGS_FALLBACK_URL": "http://x/v1"}, "needs a first endpoint"},
-		{"a timeout that is not a number", map[string]string{"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS": "x"}, "must be an integer"},
-		{"a timeout of zero", map[string]string{"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS": "0"}, "at least 1"},
-		{"a timeout that is negative", map[string]string{"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS": "-30"}, "at least 1"},
-		{"a timeout that cannot be a duration", map[string]string{"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS": "9223372037"}, "at most"},
-		{"an interval that is not a number", map[string]string{"CAPSA_INDEX_INTERVAL_SECONDS": "x"}, "must be an integer"},
-		{"a base URL that is not http(s)", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "tei:8080"}, "http(s) URL"},
-		{"a base URL without a host", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "http://"}, "http(s) URL"},
-		{"a log level that does not exist", map[string]string{"CAPSA_LOG_LEVEL": "verbose"}, "CAPSA_LOG_LEVEL"},
-		{"a log format that does not exist", map[string]string{"CAPSA_LOG_FORMAT": "yaml"}, "CAPSA_LOG_FORMAT"},
-		{"a lease that is not a number", map[string]string{"CAPSA_TASK_LEASE_SECONDS": "x"}, "must be an integer"},
-		{"a lease of zero", map[string]string{"CAPSA_TASK_LEASE_SECONDS": "0"}, "greater than 0"},
-		{"a lease that is negative", map[string]string{"CAPSA_TASK_LEASE_SECONDS": "-60"}, "greater than 0"},
-		{"a recipe that is neither v1 nor v2", map[string]string{"CAPSA_EMBEDDINGS_RECIPE": "v3"}, `CAPSA_EMBEDDINGS_RECIPE must be "v1" or "v2"`},
+		{"a data collection that is not deny", map[string]string{envEmbeddingsDataCollection: "allow"}, `must be "deny" or empty`},
+		{"a fallback URL that is not http(s)", map[string]string{envEmbeddingsBaseURL: urlXV1, envEmbeddingsFallbackURL: hostTei}, "CAPSA_EMBEDDINGS_FALLBACK_URL must be an http(s) URL"},
+		{"a fallback key without a URL", map[string]string{envEmbeddingsBaseURL: urlXV1, envEmbeddingsFallbackAPIKey: "k"}, "CAPSA_EMBEDDINGS_FALLBACK_URL is not"},
+		{"a fallback without a first endpoint", map[string]string{envEmbeddingsFallbackURL: urlXV1}, "needs a first endpoint"},
+		{"a timeout that is not a number", map[string]string{envEmbeddingsTimeoutSeconds: "x"}, msgNotAnInteger},
+		{"a timeout of zero", map[string]string{envEmbeddingsTimeoutSeconds: "0"}, "at least 1"},
+		{"a timeout that is negative", map[string]string{envEmbeddingsTimeoutSeconds: "-30"}, "at least 1"},
+		{"a timeout that cannot be a duration", map[string]string{envEmbeddingsTimeoutSeconds: "9223372037"}, "at most"},
+		{"an interval that is not a number", map[string]string{"CAPSA_INDEX_INTERVAL_SECONDS": "x"}, msgNotAnInteger},
+		{caseBaseURLNotHTTP, map[string]string{envEmbeddingsBaseURL: hostTei}, msgHTTPSURL},
+		{"a base URL without a host", map[string]string{envEmbeddingsBaseURL: "http://"}, msgHTTPSURL},
+		{"a log level that does not exist", map[string]string{envLogLevel: logLevelVerbose}, envLogLevel},
+		{"a log format that does not exist", map[string]string{envLogFormat: "yaml"}, envLogFormat},
+		{"a lease that is not a number", map[string]string{envTaskLeaseSeconds: "x"}, msgNotAnInteger},
+		{"a lease of zero", map[string]string{envTaskLeaseSeconds: "0"}, "greater than 0"},
+		{"a lease that is negative", map[string]string{envTaskLeaseSeconds: "-60"}, "greater than 0"},
+		{"a recipe that is neither v1 nor v2", map[string]string{envEmbeddingsRecipe: "v3"}, `CAPSA_EMBEDDINGS_RECIPE must be "v1" or "v2"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -171,7 +213,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	// one the key is for. The check that a key needs a model is Validate's,
 	// for a configuration built by hand (TestValidate).
 	withDatabase(t)
-	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://x/v1")
+	t.Setenv(envEmbeddingsBaseURL, urlXV1)
 	t.Setenv("CAPSA_EMBEDDINGS_API_KEY", "k")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
@@ -183,19 +225,19 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 // lease that ends at once would hand every task to whoever asks.
 func TestTaskLeaseConfig(t *testing.T) {
 	clearEnv(t)
-	t.Setenv("CAPSA_HELIX_URL", "http://127.0.0.1:6969")
+	t.Setenv("CAPSA_HELIX_URL", urlLocalHelix)
 	cfg, err := LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, 15*time.Minute, cfg.TaskLease, "the default")
 
-	t.Setenv("CAPSA_TASK_LEASE_SECONDS", "45")
+	t.Setenv(envTaskLeaseSeconds, "45")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, 45*time.Second, cfg.TaskLease)
 
 	// A Config built by hand: zero is the default, a negative one is refused.
-	assert.NoError(t, (&Config{HelixURL: "http://127.0.0.1:6969"}).Validate())
-	assert.ErrorContains(t, (&Config{HelixURL: "http://127.0.0.1:6969", TaskLease: -time.Second}).Validate(), "greater than 0")
+	require.NoError(t, (&Config{HelixURL: urlLocalHelix}).Validate())
+	require.ErrorContains(t, (&Config{HelixURL: urlLocalHelix, TaskLease: -time.Second}).Validate(), "greater than 0")
 }
 
 // An embeddings request's time is a length too: the default is 30 seconds,
@@ -205,7 +247,7 @@ func TestTaskLeaseConfig(t *testing.T) {
 // split (internal/embed).
 func TestEmbeddingsTimeoutConfig(t *testing.T) {
 	withDatabase(t)
-	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:8080/v1")
+	t.Setenv(envEmbeddingsBaseURL, "http://127.0.0.1:8080/v1")
 	cfg, err := LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, 30*time.Second, cfg.EmbeddingsTimeout, "the default")
@@ -213,8 +255,8 @@ func TestEmbeddingsTimeoutConfig(t *testing.T) {
 	assert.Equal(t, 30*time.Second, primary.Timeout(), "the client's request timeout follows the setting")
 
 	// Both endpoints get it: the second is built from the first's configuration.
-	t.Setenv("CAPSA_EMBEDDINGS_FALLBACK_URL", "https://mirror.example/v1")
-	t.Setenv("CAPSA_EMBEDDINGS_TIMEOUT_SECONDS", " 120 ")
+	t.Setenv(envEmbeddingsFallbackURL, "https://mirror.example/v1")
+	t.Setenv(envEmbeddingsTimeoutSeconds, " 120 ")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, 2*time.Minute, cfg.EmbeddingsTimeout, "trimmed")
@@ -223,9 +265,9 @@ func TestEmbeddingsTimeoutConfig(t *testing.T) {
 	assert.Equal(t, 2*time.Minute, secondary.Timeout(), "the fallback endpoint gets the same time")
 
 	// A Config built by hand: zero is the default, a negative one is refused.
-	assert.NoError(t, (&Config{HelixURL: "http://127.0.0.1:6969"}).Validate())
-	assert.ErrorContains(t, (&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsTimeout: -time.Second}).Validate(), "at least 1")
-	handBuilt := &Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsBaseURL: "http://127.0.0.1:8080/v1", EmbeddingsModel: "m"}
+	require.NoError(t, (&Config{HelixURL: urlLocalHelix}).Validate())
+	require.ErrorContains(t, (&Config{HelixURL: urlLocalHelix, EmbeddingsTimeout: -time.Second}).Validate(), "at least 1")
+	handBuilt := &Config{HelixURL: urlLocalHelix, EmbeddingsBaseURL: "http://127.0.0.1:8080/v1", EmbeddingsModel: "m"}
 	primary, secondary = clientsOf(t, mustProvider(t, handBuilt))
 	assert.Equal(t, embed.DefaultTimeout, primary.Timeout(), "a zero is the client's default")
 	assert.Nil(t, secondary)
@@ -275,7 +317,7 @@ func TestMCPConfig(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "instructions.md")
 	require.NoError(t, os.WriteFile(file, []byte("  Search before you guess.\n"), 0o600))
 	t.Setenv("CAPSA_INSTRUCTIONS_FILE", file)
-	t.Setenv("CAPSA_MCP_MAX_RESULT_BYTES", "8192")
+	t.Setenv(envMCPMaxResultBytes, "8192")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, file, cfg.InstructionsFile)
@@ -290,18 +332,18 @@ func TestMCPConfig(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
-			assert.ErrorContains(t, (&Config{HelixURL: "http://127.0.0.1:6969", InstructionsFile: file}).Validate(), "CAPSA_INSTRUCTIONS_FILE:")
+			require.ErrorContains(t, (&Config{HelixURL: urlLocalHelix, InstructionsFile: file}).Validate(), "CAPSA_INSTRUCTIONS_FILE:")
 		})
 	}
-	assert.ErrorContains(t, (&Config{HelixURL: "http://127.0.0.1:6969", InstructionsFile: filepath.Join(t.TempDir(), "none")}).Validate(), "CAPSA_INSTRUCTIONS_FILE:")
+	require.ErrorContains(t, (&Config{HelixURL: urlLocalHelix, InstructionsFile: filepath.Join(t.TempDir(), "none")}).Validate(), "CAPSA_INSTRUCTIONS_FILE:")
 	assert.NoError(t, os.WriteFile(file, []byte("ok"), 0o600))
 
 	// A Config built by hand: zero is the default, a budget under the floor
 	// is refused at load, with a clear message.
-	assert.NoError(t, (&Config{HelixURL: "http://127.0.0.1:6969"}).Validate())
-	assert.ErrorContains(t, (&Config{HelixURL: "http://127.0.0.1:6969", MaxResultBytes: 512}).Validate(), "at least 1024")
-	assert.Contains(t, refusal(t, map[string]string{"CAPSA_MCP_MAX_RESULT_BYTES": "512"}), "at least 1024")
-	assert.Contains(t, refusal(t, map[string]string{"CAPSA_MCP_MAX_RESULT_BYTES": "many"}), "must be an integer")
+	require.NoError(t, (&Config{HelixURL: urlLocalHelix}).Validate())
+	require.ErrorContains(t, (&Config{HelixURL: urlLocalHelix, MaxResultBytes: 512}).Validate(), "at least 1024")
+	assert.Contains(t, refusal(t, map[string]string{envMCPMaxResultBytes: "512"}), "at least 1024")
+	assert.Contains(t, refusal(t, map[string]string{envMCPMaxResultBytes: "many"}), msgNotAnInteger)
 }
 
 // The tool groups: every group by default, an allow-list when one is given,
@@ -316,28 +358,32 @@ func TestToolGroupsConfig(t *testing.T) {
 		env  string
 		want []string
 	}{
-		"one group":  {"memory", []string{"memory"}},
-		"padded":     {" memory , lint ", []string{"lint", "memory"}},
-		"duplicate":  {"lint,lint", []string{"lint", "memory"}},
-		"two groups": {"tasks,skills", []string{"memory", "skills", "tasks"}},
+		"one group":  {groupMemory, []string{groupMemory}},
+		"padded":     {" memory , lint ", []string{groupLint, groupMemory}},
+		"duplicate":  {"lint,lint", []string{groupLint, groupMemory}},
+		"two groups": {"tasks,lint", []string{groupLint, groupMemory, "tasks"}},
 		// The consolidation queue is a group of its own: on by default, out
 		// of the catalog for an installation whose agents never consolidate.
-		"the queue alone":   {" consolidate ,memory", []string{"consolidate", "memory"}},
-		"without the queue": {"memory,tasks,skills,lint", []string{"lint", "memory", "skills", "tasks"}},
+		"the queue alone":   {" consolidate ,memory", []string{"consolidate", groupMemory}},
+		"without the queue": {"memory,tasks,lint", []string{groupLint, groupMemory, "tasks"}},
 		"empty":             {",", mcp.AllGroups},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv("CAPSA_TOOLS", c.env)
+			t.Setenv(envTools, c.env)
 			cfg, err := LoadConfig("")
 			require.NoError(t, err)
 			assert.Equal(t, c.want, cfg.Tools)
 		})
 	}
-	assert.Contains(t, refusal(t, map[string]string{"CAPSA_TOOLS": "memory,notes"}), `unknown tool group "notes"`)
-	assert.Contains(t, refusal(t, map[string]string{"CAPSA_TOOLS": "Memory"}), `unknown tool group "Memory"`)
+	assert.Contains(t, refusal(t, map[string]string{envTools: "memory,notes"}), `unknown tool group "notes"`)
+	assert.Contains(t, refusal(t, map[string]string{envTools: "Memory"}), `unknown tool group "Memory"`)
+	// The group that left with Skills is an unknown one, and the message says it was removed.
+	removed := refusal(t, map[string]string{envTools: "memory,skills"})
+	assert.Contains(t, removed, `unknown tool group "skills"`)
+	assert.Contains(t, removed, "removed")
 	// A Config built by hand: nothing is every group, an unknown one is refused.
-	assert.NoError(t, (&Config{HelixURL: "http://127.0.0.1:6969"}).Validate())
-	assert.ErrorContains(t, (&Config{HelixURL: "http://127.0.0.1:6969", Tools: []string{"memory", "notes"}}).Validate(), "unknown tool group")
+	require.NoError(t, (&Config{HelixURL: urlLocalHelix}).Validate())
+	require.ErrorContains(t, (&Config{HelixURL: urlLocalHelix, Tools: []string{groupMemory, "notes"}}).Validate(), "unknown tool group")
 }
 
 // .env.example is the template a local setup starts from. Every key it lists
@@ -385,14 +431,14 @@ func TestRerankConfig(t *testing.T) {
 	assert.Nil(t, rr, "no endpoint: no reranker")
 
 	voyage := "https://api.voyageai.com/v1"
-	assert.Contains(t, refusal(t, map[string]string{"CAPSA_RERANK_BASE_URL": voyage}), "rerank model is required", "voyage names its model")
+	assert.Contains(t, refusal(t, map[string]string{envRerankBaseURL: voyage}), "rerank model is required", "voyage names its model")
 
 	withDatabase(t)
-	t.Setenv("CAPSA_RERANK_BASE_URL", voyage)
+	t.Setenv(envRerankBaseURL, voyage)
 	t.Setenv("CAPSA_RERANK_MODEL", "rerank-3-lite")
 	t.Setenv("CAPSA_RERANK_API_KEY", "vk")
 	t.Setenv("CAPSA_RERANK_CANDIDATES", "50")
-	t.Setenv("CAPSA_RERANK_MIN_SCORE", " 0.2 ")
+	t.Setenv(envRerankMinScore, " 0.2 ")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, 50, cfg.RerankCandidates)
@@ -402,18 +448,18 @@ func TestRerankConfig(t *testing.T) {
 	require.NotNil(t, rr)
 	assert.Equal(t, "rerank:rerank-3-lite", rr.Name())
 
-	withModel := map[string]string{"CAPSA_RERANK_BASE_URL": voyage, "CAPSA_RERANK_MODEL": "rerank-3-lite"}
+	withModel := map[string]string{envRerankBaseURL: voyage, "CAPSA_RERANK_MODEL": "rerank-3-lite"}
 	tests := []struct {
 		name string
 		env  map[string]string
 		want string
 	}{
-		{"an API that is not one", map[string]string{"CAPSA_RERANK_API": "nope"}, "unknown rerank API"},
-		{"a floor above 1", map[string]string{"CAPSA_RERANK_MIN_SCORE": "1.5"}, "0 to 1"},
-		{"a floor below 0", map[string]string{"CAPSA_RERANK_MIN_SCORE": "-0.1"}, "0 to 1"},
-		{"a floor that is not a number", map[string]string{"CAPSA_RERANK_MIN_SCORE": "half"}, "0 to 1"},
+		{"an API that is not one", map[string]string{envRerankAPI: tokenNope}, msgUnknownRerankAPI},
+		{"a floor above 1", map[string]string{envRerankMinScore: "1.5"}, msgScoreRange},
+		{"a floor below 0", map[string]string{envRerankMinScore: "-0.1"}, msgScoreRange},
+		{"a floor that is not a number", map[string]string{envRerankMinScore: "half"}, msgScoreRange},
 		{"a count that is not a number", map[string]string{"CAPSA_RERANK_CANDIDATES": "x"}, "integer"},
-		{"a base URL that is not http(s)", map[string]string{"CAPSA_RERANK_BASE_URL": "ftp://x"}, "http(s) URL"},
+		{caseBaseURLNotHTTP, map[string]string{envRerankBaseURL: "ftp://x"}, msgHTTPSURL},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -423,11 +469,11 @@ func TestRerankConfig(t *testing.T) {
 		})
 	}
 	t.Run("a named provider without a model", func(t *testing.T) {
-		assert.Contains(t, refusal(t, map[string]string{"CAPSA_RERANK_BASE_URL": voyage, "CAPSA_RERANK_API": "cohere"}), "rerank model is required")
+		assert.Contains(t, refusal(t, map[string]string{envRerankBaseURL: voyage, envRerankAPI: "cohere"}), "rerank model is required")
 	})
 	t.Run("a generic endpoint needs no model", func(t *testing.T) {
 		withDatabase(t)
-		t.Setenv("CAPSA_RERANK_BASE_URL", "http://127.0.0.1:8080")
+		t.Setenv(envRerankBaseURL, "http://127.0.0.1:8080")
 		cfg, err := LoadConfig("")
 		require.NoError(t, err)
 		rr, err := cfg.NewReranker()
@@ -444,17 +490,17 @@ func TestValidate(t *testing.T) {
 		cfg  Config
 		want string // "" for a configuration that validates
 	}{
-		{name: "only a server", cfg: Config{HelixURL: "http://db:6969"}},
+		{name: "only a server", cfg: Config{HelixURL: urlHelixContainer}},
 		{name: "no server", cfg: Config{}, want: "CAPSA_HELIX_URL is required"},
 		{name: "a server address that is not http(s)", cfg: Config{HelixURL: "db:6969"}, want: "CAPSA_HELIX_URL must be an http(s) URL with a host"},
-		{name: "a zero dimension is the stored one", cfg: Config{HelixURL: "http://db:6969", EmbeddingsBaseURL: "http://x", EmbeddingsModel: "m"}},
-		{name: "the narrowest dimension", cfg: Config{HelixURL: "http://db:6969", EmbeddingsDim: 64}},
-		{name: "the widest dimension", cfg: Config{HelixURL: "http://db:6969", EmbeddingsDim: 4096}},
-		{name: "a dimension under the range", cfg: Config{HelixURL: "http://db:6969", EmbeddingsDim: 7}, want: "CAPSA_EMBEDDINGS_DIM must be from 64 to 4096"},
-		{name: "a dimension over the range", cfg: Config{HelixURL: "http://db:6969", EmbeddingsDim: 4097}, want: "CAPSA_EMBEDDINGS_DIM must be from 64 to 4096"},
-		{name: "a base URL that is not http(s)", cfg: Config{HelixURL: "http://db:6969", EmbeddingsBaseURL: "tei:8080"}, want: "http(s) URL"},
-		{name: "an API key without a model", cfg: Config{HelixURL: "http://db:6969", EmbeddingsBaseURL: "http://x", EmbeddingsAPIKey: "k"}, want: "CAPSA_EMBEDDINGS_MODEL is required"},
-		{name: "an unknown rerank API", cfg: Config{HelixURL: "http://db:6969", RerankBaseURL: "https://x", RerankAPI: "nope"}, want: "unknown rerank API"},
+		{name: "a zero dimension is the stored one", cfg: Config{HelixURL: urlHelixContainer, EmbeddingsBaseURL: "http://x", EmbeddingsModel: "m"}},
+		{name: "the narrowest dimension", cfg: Config{HelixURL: urlHelixContainer, EmbeddingsDim: 64}},
+		{name: "the widest dimension", cfg: Config{HelixURL: urlHelixContainer, EmbeddingsDim: 4096}},
+		{name: "a dimension under the range", cfg: Config{HelixURL: urlHelixContainer, EmbeddingsDim: 7}, want: "CAPSA_EMBEDDINGS_DIM must be from 64 to 4096"},
+		{name: "a dimension over the range", cfg: Config{HelixURL: urlHelixContainer, EmbeddingsDim: 4097}, want: "CAPSA_EMBEDDINGS_DIM must be from 64 to 4096"},
+		{name: caseBaseURLNotHTTP, cfg: Config{HelixURL: urlHelixContainer, EmbeddingsBaseURL: hostTei}, want: msgHTTPSURL},
+		{name: "an API key without a model", cfg: Config{HelixURL: urlHelixContainer, EmbeddingsBaseURL: "http://x", EmbeddingsAPIKey: "k"}, want: "CAPSA_EMBEDDINGS_MODEL is required"},
+		{name: "an unknown rerank API", cfg: Config{HelixURL: urlHelixContainer, RerankBaseURL: "https://x", RerankAPI: tokenNope}, want: msgUnknownRerankAPI},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -476,11 +522,11 @@ func TestNewLogger(t *testing.T) {
 		json                bool
 	}{
 		{"debug as json", "debug", "json", slog.LevelDebug, true},
-		{"warn as text", "warn", "text", slog.LevelWarn, false},
-		{"error", "error", "text", slog.LevelError, false},
+		{"warn as text", "warn", logFormatText, slog.LevelWarn, false},
+		{"error", "error", logFormatText, slog.LevelError, false},
 		{"empty is info", "", "", slog.LevelInfo, false},
-		{"a level that does not exist is info", "verbose", "text", slog.LevelInfo, false},
-		{"json with a level that does not exist", "verbose", "json", slog.LevelInfo, true},
+		{"a level that does not exist is info", logLevelVerbose, logFormatText, slog.LevelInfo, false},
+		{"json with a level that does not exist", logLevelVerbose, "json", slog.LevelInfo, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -506,16 +552,16 @@ func lowestLevel(logger *slog.Logger) slog.Level {
 // repository that holds no key — capsa stores plaintext, and no setting
 // takes one.
 func TestConstructors(t *testing.T) {
-	cfg := &Config{HelixURL: "http://127.0.0.1:6969"}
+	cfg := &Config{HelixURL: urlLocalHelix}
 	p, err := cfg.NewProvider()
 	require.NoError(t, err)
 	assert.Nil(t, p)
 
-	cfg.EmbeddingsBaseURL, cfg.EmbeddingsModel = "http://127.0.0.1:8080/v1", "bge-m3"
+	cfg.EmbeddingsBaseURL, cfg.EmbeddingsModel = "http://127.0.0.1:8080/v1", modelBGEM3
 	p, err = cfg.NewProvider()
 	require.NoError(t, err)
 	require.NotNil(t, p)
-	assert.Equal(t, "bge-m3", p.Name())
+	assert.Equal(t, modelBGEM3, p.Name())
 	assert.Equal(t, VectorDim, p.Dim(), "a zero dimension is the stored one")
 	cfg.EmbeddingsDim = 512
 	p, err = cfg.NewProvider()
@@ -546,21 +592,21 @@ func TestQueryInstructionFollowsTheModel(t *testing.T) {
 		want        string
 	}{
 		"the default model":                 {model: "", want: ""},
-		"the former default":                {model: "qwen/qwen3-embedding-8b", want: qwenQueryInstruction},
+		"the former default":                {model: modelQwenEmbedding8B, want: qwenQueryInstruction},
 		"a Qwen3 embedding model":           {model: "qwen/qwen3-embedding-4b", want: qwenQueryInstruction},
 		"a Qwen3 embedding model, any case": {model: "Qwen/Qwen3-Embedding-4B", want: qwenQueryInstruction},
 		"a Qwen3 embedding model on Ollama": {model: "qwen3-embedding:0.6b", want: qwenQueryInstruction},
-		"bge-m3":                            {model: "bge-m3", want: ""},
+		modelBGEM3:                          {model: modelBGEM3, want: ""},
 		"e5":                                {model: "intfloat/multilingual-e5-large", want: ""},
 		"OpenAI":                            {model: "text-embedding-3-small", want: ""},
 		"an unknown model":                  {model: "some/model-capsa-never-heard-of", want: ""},
 		// An explicit value is taken as written — its last space is part of
 		// it (e5's prefix is `query: ` then the passage); it used to be
 		// trimmed, and the model saw `query:` glued to the query.
-		"bge-m3 with an explicit value":          {model: "bge-m3", instruction: "query: ", explicit: true, want: "query: "},
-		"the former default's text, set by hand": {model: "qwen/qwen3-embedding-8b", instruction: qwenQueryInstruction, explicit: true, want: qwenQueryInstruction},
-		"only a line break at its ends":          {model: "bge-m3", instruction: "\r\nquery: \n", explicit: true, want: "query: "},
-		"Qwen with an explicitly empty one":      {model: "qwen/qwen3-embedding-8b", explicit: true, want: ""},
+		"bge-m3 with an explicit value":          {model: modelBGEM3, instruction: instructionQuery, explicit: true, want: instructionQuery},
+		"the former default's text, set by hand": {model: modelQwenEmbedding8B, instruction: qwenQueryInstruction, explicit: true, want: qwenQueryInstruction},
+		"only a line break at its ends":          {model: modelBGEM3, instruction: "\r\nquery: \n", explicit: true, want: instructionQuery},
+		"Qwen with an explicitly empty one":      {model: modelQwenEmbedding8B, explicit: true, want: ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			withDatabase(t)
@@ -582,8 +628,8 @@ func TestQueryInstructionFollowsTheModel(t *testing.T) {
 // the wrapped one's.
 func TestNewProviderCachesQueries(t *testing.T) {
 	clearEnv(t)
-	t.Setenv("CAPSA_HELIX_URL", "http://127.0.0.1:6969")
-	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:8080/v1")
+	t.Setenv("CAPSA_HELIX_URL", urlLocalHelix)
+	t.Setenv(envEmbeddingsBaseURL, "http://127.0.0.1:8080/v1")
 	t.Setenv("CAPSA_EMBEDDINGS_MODEL", "intfloat/multilingual-e5-large")
 	cfg, err := LoadConfig("")
 	require.NoError(t, err)
@@ -601,8 +647,8 @@ func TestNewProviderCachesQueries(t *testing.T) {
 // client under the query cache.
 func TestEmbeddingsFallback(t *testing.T) {
 	clearEnv(t)
-	t.Setenv("CAPSA_HELIX_URL", "http://127.0.0.1:6969")
-	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:8080/v1")
+	t.Setenv("CAPSA_HELIX_URL", urlLocalHelix)
+	t.Setenv(envEmbeddingsBaseURL, "http://127.0.0.1:8080/v1")
 	t.Setenv("CAPSA_EMBEDDINGS_API_KEY", "primary-key")
 	cfg, err := LoadConfig("")
 	require.NoError(t, err)
@@ -611,8 +657,8 @@ func TestEmbeddingsFallback(t *testing.T) {
 	assert.Nil(t, failoverUnder(p), "no fallback configured: today's provider")
 	assert.NotNil(t, p.(*embed.Cached), "under the query cache")
 
-	t.Setenv("CAPSA_EMBEDDINGS_FALLBACK_URL", " https://mirror.example/v1 ")
-	t.Setenv("CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "mirror-key")
+	t.Setenv(envEmbeddingsFallbackURL, " https://mirror.example/v1 ")
+	t.Setenv(envEmbeddingsFallbackAPIKey, "mirror-key")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, "https://mirror.example/v1", cfg.EmbeddingsFallbackURL, "trimmed")
@@ -625,7 +671,7 @@ func TestEmbeddingsFallback(t *testing.T) {
 	assert.Equal(t, defaultEmbeddingsModel, p.Name(), "the primary's model, the only one sent anywhere")
 
 	// A fallback with no first endpoint is refused.
-	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
+	t.Setenv(envEmbeddingsBaseURL, "")
 	_, err = LoadConfig("")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "needs a first endpoint")
@@ -715,7 +761,7 @@ func TestAGraphOfTheFormerDefaultIsRefusedAndNamesTheWayOut(t *testing.T) {
 	})
 
 	// The graph as the former default built it: 512 wide.
-	former := &Config{HelixURL: client.URL(), EmbeddingsModel: "qwen/qwen3-embedding-8b", EmbeddingsDim: 512, EmbeddingsBaseURL: "http://x/v1"}
+	former := &Config{HelixURL: client.URL(), EmbeddingsModel: modelQwenEmbedding8B, EmbeddingsDim: 512, EmbeddingsBaseURL: urlXV1}
 	_, err := former.NewRepo(t.Context(), client)
 	require.NoError(t, err)
 
@@ -724,7 +770,7 @@ func TestAGraphOfTheFormerDefaultIsRefusedAndNamesTheWayOut(t *testing.T) {
 	// width and no refusal —: refused at its start.
 	clearEnv(t)
 	withDatabase(t)
-	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://x/v1")
+	t.Setenv(envEmbeddingsBaseURL, urlXV1)
 	cfg, err := LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, uint(1024), cfg.VectorWidth(), "the provider's width is the new default's")
@@ -748,9 +794,9 @@ func TestAGraphOfTheFormerDefaultIsRefusedAndNamesTheWayOut(t *testing.T) {
 	}
 
 	// Under the two variables the graph opens as it is.
-	t.Setenv("CAPSA_EMBEDDINGS_MODEL", "qwen/qwen3-embedding-8b")
-	t.Setenv("CAPSA_EMBEDDINGS_DIM", "512")
-	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://x/v1")
+	t.Setenv("CAPSA_EMBEDDINGS_MODEL", modelQwenEmbedding8B)
+	t.Setenv(envEmbeddingsDim, "512")
+	t.Setenv(envEmbeddingsBaseURL, urlXV1)
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, uint(512), cfg.VectorWidth(), "the width it was built at")
@@ -770,8 +816,8 @@ func TestAGraphOfTheFormerDefaultIsRefusedAndNamesTheWayOut(t *testing.T) {
 func TestTheWidthOfTheVectorsIsTheConfiguredOnes(t *testing.T) {
 	withDatabase(t)
 	for _, dim := range []string{"64", "512", "768", "4096"} {
-		t.Setenv("CAPSA_EMBEDDINGS_DIM", dim)
-		t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:8080/v1")
+		t.Setenv(envEmbeddingsDim, dim)
+		t.Setenv(envEmbeddingsBaseURL, "http://127.0.0.1:8080/v1")
 		cfg, err := LoadConfig("")
 		require.NoError(t, err)
 		n, err := strconv.Atoi(dim)
@@ -798,7 +844,7 @@ func TestTheWidthOfTheVectorsIsTheConfiguredOnes(t *testing.T) {
 			_ = client.Drop(ctx, vix)
 		}
 	}()
-	cfg := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: "http://x/v1", EmbeddingsModel: "m", EmbeddingsDim: 768}
+	cfg := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: urlXV1, EmbeddingsModel: "m", EmbeddingsDim: 768}
 	repo, err := cfg.NewRepo(t.Context(), client)
 	require.NoError(t, err)
 	assert.NotNil(t, repo)
@@ -831,7 +877,7 @@ func TestTheWidthOfTheVectorsIsTheConfiguredOnes(t *testing.T) {
 // warning, never a failure, and no check without an identity.
 func TestDoctorCountsTheVectorsThatWait(t *testing.T) {
 	client := testdb.New(t)
-	cfg := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: "http://x/v1", EmbeddingsModel: "fake"}
+	cfg := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: urlXV1, EmbeddingsModel: providerFake}
 	repo, err := cfg.NewRepo(t.Context(), client)
 	require.NoError(t, err)
 	svc, err := cfg.NewService(repo, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler))
@@ -854,12 +900,12 @@ func TestDoctorCountsTheVectorsThatWait(t *testing.T) {
 	assert.Equal(t, "none", check().Name, "no identity: no vectors check")
 	ok := check(WithVectorIdentity(cfg.VectorIdentity()))
 	assert.Equal(t, StatusOK, ok.Status, "the configured model's own vectors: %v", ok)
-	assert.Equal(t, "fake", cfg.VectorIdentity(), "at the shipped width the identity is the bare name")
+	assert.Equal(t, providerFake, cfg.VectorIdentity(), "at the shipped width the identity is the bare name")
 	waiting := check(WithVectorIdentity("another-model"))
 	assert.Equal(t, StatusWarn, waiting.Status)
 	assert.Contains(t, waiting.Detail, "1 chunks carry a vector")
 	assert.Contains(t, waiting.Fix, "capsa index")
-	narrow := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: "http://x/v1", EmbeddingsModel: "fake", EmbeddingsDim: 768}
+	narrow := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: urlXV1, EmbeddingsModel: providerFake, EmbeddingsDim: 768}
 	assert.Equal(t, "fake@768", narrow.VectorIdentity(), "another width is another identity")
 	assert.Equal(t, StatusWarn, check(WithVectorIdentity(narrow.VectorIdentity())).Status)
 }
@@ -905,7 +951,7 @@ func TestNewRepoEnsuresTheIndexes(t *testing.T) {
 	_, err = client.Ensure(t.Context(), 3)
 	require.NoError(t, err)
 
-	withProvider := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: "http://x/v1", EmbeddingsModel: "m", EmbeddingsDim: int(VectorDim)}
+	withProvider := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: urlXV1, EmbeddingsModel: "m", EmbeddingsDim: int(VectorDim)}
 	_, refused := withProvider.NewRepo(t.Context(), client)
 	var conflict *helixdb.DefinitionConflictError
 	require.ErrorAs(t, refused, &conflict)
@@ -973,7 +1019,7 @@ func TestTheShippedRecipeIsV2(t *testing.T) {
 	assert.Equal(t, "v2", cfg.EmbeddingsRecipe, "unset is v2")
 	assert.Equal(t, defaultEmbeddingsModel+"@v2", cfg.VectorIdentity())
 
-	t.Setenv("CAPSA_EMBEDDINGS_RECIPE", "v1")
+	t.Setenv(envEmbeddingsRecipe, "v1")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, "v1", cfg.EmbeddingsRecipe)

@@ -264,7 +264,7 @@ type fileLint struct {
 
 func (f *fileLint) frontmatter() {
 	l, d, c, p := f.l, f.d, f.c, f.p
-	isTask, isSkill := c.Type == "Task", c.Type == "Skill"
+	isTask := c.Type == "Task"
 	sc := f.sc
 
 	// Title and description (§4.1): recommended, and both have a fix.
@@ -280,14 +280,7 @@ func (f *fileLint) frontmatter() {
 		if prose := firstProseLine(d.body()); prose != "" {
 			fix = "add description from the first prose line"
 		}
-		if isSkill {
-			l.emit("CAPSA-W001", p, d.typeLine(), "a Skill without description gives an agent no way to tell when to use it", fix)
-		} else {
-			l.emit("OKF-I002", p, d.typeLine(), "no description: search snippets and index entries have nothing to show (§4.1)", fix)
-		}
-	}
-	if isSkill && str(d.fm["name"]) == "" {
-		l.emit("CAPSA-E001", p, d.typeLine(), "a Skill needs `name`: without it capsa can neither find nor list the skill", "")
+		l.emit("OKF-I002", p, d.typeLine(), "no description: search snippets and index entries have nothing to show (§4.1)", fix)
 	}
 
 	// Status (§5.4). A Task has the statuses of the capsa Task model instead.

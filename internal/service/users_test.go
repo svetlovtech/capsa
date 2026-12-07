@@ -60,7 +60,7 @@ func reasonsOf(t *testing.T, rows []store.AuditEntry) []string {
 	t.Helper()
 	var reasons []string
 	for _, row := range rows {
-		if row.Action != "session.login" {
+		if row.Action != auditSessionLogin {
 			continue
 		}
 		var detail struct {
@@ -99,11 +99,11 @@ func TestPasswordHashHoldsTheScheme(t *testing.T) {
 	require.False(t, verifyPassword("pbkdf2-sha256$600000$!$!", testPassword), "a salt that is not base64url refuses")
 	// A user is never JSON with its hash, and a hash of another make
 	// refuses: the count is the string's own.
-	other, err := pbkdf2Encoded(testPassword, []byte("0123456789abcdef"), 1000, keyBytes)
+	other, err := pbkdf2Encoded(testPassword, []byte("0123456789abcdef"), 1000)
 	require.NoError(t, err)
 	require.True(t, verifyPassword(other, testPassword))
 	require.False(t, verifyPassword(other, "another password"))
-	raw, err := json.Marshal(&store.User{Login: "alice", PasswordHash: h})
+	raw, err := json.Marshal(&store.User{Login: fixtureAlice, PasswordHash: h})
 	require.NoError(t, err)
 	require.NotContains(t, string(raw), h)
 }
@@ -134,22 +134,22 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 	})
 	t.Run("a login and a peer count apart", func(t *testing.T) {
 		th, _ := newTh()
-		spend(th, loginKeys("alice", "10.0.0.1")...)
+		spend(th, loginKeys(fixtureAlice, "10.0.0.1")...)
 		require.Equal(t, 2, th.size())
-		require.True(t, th.refused(loginKeys("alice", "10.0.0.2")...), "per login, from another peer")
+		require.True(t, th.refused(loginKeys(fixtureAlice, "10.0.0.2")...), "per login, from another peer")
 		require.True(t, th.refused(loginKeys("bob", "10.0.0.1")...), "per peer, another login")
 		require.False(t, th.refused(loginKeys("bob", "10.0.0.2")...), "another login from another peer is not refused")
 	})
 	t.Run("a login without a peer counts its login alone", func(t *testing.T) {
 		th, _ := newTh()
-		spend(th, loginKeys("alice", "")...)
+		spend(th, loginKeys(fixtureAlice, "")...)
 		require.Equal(t, 1, th.size(), "an empty peer is no key")
-		require.True(t, th.refused(loginKeys("alice", "10.0.0.9")...))
+		require.True(t, th.refused(loginKeys(fixtureAlice, "10.0.0.9")...))
 	})
 	t.Run("a success forgets the count of its keys", func(t *testing.T) {
 		th, _ := newTh()
-		spend(th, loginKeys("alice", "10.0.0.1")...)
-		th.forget(loginKeys("alice", "10.0.0.1")...)
+		spend(th, loginKeys(fixtureAlice, "10.0.0.1")...)
+		th.forget(loginKeys(fixtureAlice, "10.0.0.1")...)
 		require.False(t, th.refused("login:alice"))
 		require.False(t, th.refused("peer:10.0.0.1"))
 	})
@@ -173,7 +173,7 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 		spend(th, loginKeys("not a login!", "10.0.0.1")...)
 		require.Equal(t, 2, th.size())
 		require.True(t, th.refused(loginKeys("also;invalid", "10.0.0.1")...), "every name that cannot sign in shares the count")
-		require.False(t, th.refused(loginKey("alice")), "a name that could sign in is a key of its own")
+		require.False(t, th.refused(loginKey(fixtureAlice)), "a name that could sign in is a key of its own")
 	})
 	t.Run("at the cap no new key enters, the keys there still count", func(t *testing.T) {
 		th, clock := newTh()
@@ -197,17 +197,17 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 
 func TestTheFifthLoginIsRefusedForTheRestOfTheMinute(t *testing.T) {
 	svc, _ := newService(t, nil)
-	addUser(t, svc, "alice")
+	addUser(t, svc, fixtureAlice)
 	clock := throttled(t, svc)
 	ctx := context.Background()
 	for range LoginFailures {
-		_, _, err := svc.Login(ctx, "alice", "wrong password", "10.0.0.1")
+		_, _, err := svc.Login(ctx, fixtureAlice, "wrong password", "10.0.0.1")
 		require.ErrorIs(t, err, ErrBadLogin)
 	}
 	clock.at = clock.at.Add(30 * time.Second)
 	// The fifth inside the minute is refused with the right password, and
 	// by the other login too: the peer spent its failures as the login did.
-	_, _, err := svc.Login(ctx, "alice", testPassword, "10.0.0.1")
+	_, _, err := svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
 	require.ErrorIs(t, err, ErrLoginThrottled)
 	addUser(t, svc, "bob")
 	_, _, err = svc.Login(ctx, "bob", testPassword, "10.0.0.1")
@@ -218,13 +218,13 @@ func TestTheFifthLoginIsRefusedForTheRestOfTheMinute(t *testing.T) {
 	tokens = append(tokens, bobToken)
 	// The rest of the minute, and no more.
 	clock.at = clock.at.Add(31 * time.Second)
-	aliceToken, _, err := svc.Login(ctx, "alice", testPassword, "10.0.0.1")
+	aliceToken, _, err := svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
 	require.NoError(t, err)
 	tokens = append(tokens, aliceToken, "never-issued")
 	// A refusal leaves no session behind, and counts a row with its reason.
 	rows := recentRows(t, svc.repo, 20)
 	// Newest first: two logins, two refusals, four failures.
-	require.Equal(t, []string{"", "", "throttled", "throttled", "password", "password", "password", "password"}, reasonsOf(t, rows)[:8])
+	require.Equal(t, []string{"", "", "throttled", "throttled", fixturePassword, fixturePassword, fixturePassword, fixturePassword}, reasonsOf(t, rows)[:8])
 	assertNoPassword(t, rows, append(tokens, testPassword, "wrong password")...)
 }
 
@@ -232,7 +232,7 @@ func TestLoginSessionAndLogout(t *testing.T) {
 	svc, repo := newService(t, nil)
 	ctx := context.Background()
 	u := addUser(t, svc, "Alice")
-	require.Equal(t, "alice", u.Login, "a login is stored in lowercase")
+	require.Equal(t, fixtureAlice, u.Login, "a login is stored in lowercase")
 	require.Empty(t, u.PasswordHash)
 
 	token, sess, err := svc.Login(ctx, "ALICE", testPassword, "10.0.0.1")
@@ -249,18 +249,17 @@ func TestLoginSessionAndLogout(t *testing.T) {
 	require.Len(t, stored.Hash, 64)
 
 	// A live session is a token with the admin scope alone and no bundle
-	// restriction: skills is not implied.
+	// restriction.
 	tok, err := svc.SessionToken(ctx, token)
 	require.NoError(t, err)
 	require.Equal(t, []string{store.ScopeAdmin}, tok.Scopes)
-	require.False(t, tok.HasScope(store.ScopeSkills))
 	require.False(t, tok.HasScope(store.ScopeRead))
 	require.True(t, tok.AllowsBundle("any-bundle"))
 	require.Equal(t, sess.ID, tok.ID)
 	require.Equal(t, "user:"+u.ID, tok.Name)
 	me, err := svc.UserOfSession(ctx, token)
 	require.NoError(t, err)
-	require.Equal(t, "alice", me.Login)
+	require.Equal(t, fixtureAlice, me.Login)
 	require.Empty(t, me.PasswordHash)
 	require.Empty(t, me.DisabledAt)
 
@@ -284,47 +283,47 @@ func TestLoginSessionAndLogout(t *testing.T) {
 	actions := make([]string, len(rows))
 	for i, row := range rows {
 		actions[i] = row.Action
-		if row.Action == "user.add" {
+		if row.Action == auditUserAdd {
 			require.Equal(t, "cli:user", row.Actor)
 		} else {
 			require.Equal(t, "user:alice", row.Actor)
 		}
 	}
-	require.Equal(t, []string{"session.logout", "session.login", "user.add"}, actions)
+	require.Equal(t, []string{"session.logout", auditSessionLogin, auditUserAdd}, actions)
 	assertNoPassword(t, rows, testPassword, token)
 
 	// One user per name, however it is typed.
 	_, err = svc.AddUser(ctx, "cli:user", "aLICE", testPassword)
 	require.ErrorIs(t, err, store.ErrLoginTaken)
-	_, _, err = svc.Login(ctx, "alice", testPassword, "")
+	_, _, err = svc.Login(ctx, fixtureAlice, testPassword, "")
 	require.NoError(t, err, "a login without a peer counts its login alone")
 }
 
 func TestLoginRefusalsAreAlikeAndTheirRows(t *testing.T) {
 	svc, _ := newService(t, nil)
 	ctx := context.Background()
-	addUser(t, svc, "alice")
+	addUser(t, svc, fixtureAlice)
 	// An unknown login, a wrong password and a disabled user answer the
 	// one error: which one is wrong is not told.
 	_, _, err := svc.Login(ctx, "nobody", testPassword, "10.0.0.9")
 	require.ErrorIs(t, err, ErrBadLogin)
-	_, _, err = svc.Login(ctx, "alice", "wrong password", "10.0.0.9")
+	_, _, err = svc.Login(ctx, fixtureAlice, "wrong password", "10.0.0.9")
 	require.ErrorIs(t, err, ErrBadLogin)
-	_, _, err = svc.Login(ctx, "alice", testPassword, "10.0.0.9")
+	_, _, err = svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.9")
 	require.NoError(t, err, "three failures are not four")
-	_, err = svc.SetUserDisabled(ctx, "cli:user", "alice", true)
+	_, err = svc.SetUserDisabled(ctx, "cli:user", fixtureAlice, true)
 	require.NoError(t, err)
-	_, _, err = svc.Login(ctx, "alice", testPassword, "10.0.0.9")
+	_, _, err = svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.9")
 	require.ErrorIs(t, err, ErrBadLogin)
 	rows := recentRows(t, svc.repo, 20)
 	// Newest first: the disabled user, the one that opened, two failures.
-	require.Equal(t, []string{"disabled", "", "password", "password"}, reasonsOf(t, rows))
+	require.Equal(t, []string{"disabled", "", fixturePassword, fixturePassword}, reasonsOf(t, rows))
 	// A refused row names a peer and its reason; a row of a login that is
 	// known names its user, and an unknown login is named nowhere (a
 	// password typed into the login's field must not reach the log).
 	var unknown string
 	for _, row := range rows {
-		if row.Action != "session.login" {
+		if row.Action != auditSessionLogin {
 			continue
 		}
 		if !strings.Contains(string(row.Detail), `"reason":"`) {
@@ -338,7 +337,7 @@ func TestLoginRefusalsAreAlikeAndTheirRows(t *testing.T) {
 			require.Equal(t, "user:alice", row.Actor)
 		}
 	}
-	require.Equal(t, `{"peer":"10.0.0.9","reason":"password"}`, unknown)
+	require.JSONEq(t, `{"peer":"10.0.0.9","reason":"password"}`, unknown)
 	assertNoPassword(t, rows, testPassword, "wrong password", "nobody")
 }
 
@@ -351,12 +350,12 @@ func TestUsersFromTheCommandLine(t *testing.T) {
 	require.ErrorIs(t, err, ErrBadLoginName)
 	_, err = svc.AddUser(ctx, "cli:user", "", testPassword)
 	require.ErrorIs(t, err, ErrBadLoginName)
-	addUser(t, svc, "alice")
+	addUser(t, svc, fixtureAlice)
 	addUser(t, svc, "bob")
 	users, err := svc.ListUsers(ctx)
 	require.NoError(t, err)
 	require.Len(t, users, 2)
-	require.Equal(t, "alice", users[0].Login)
+	require.Equal(t, fixtureAlice, users[0].Login)
 	require.Equal(t, "bob", users[1].Login)
 	for _, u := range users {
 		require.Empty(t, u.PasswordHash)
@@ -402,16 +401,16 @@ func TestUsersFromTheCommandLine(t *testing.T) {
 	actions := make([]string, 0, len(rows))
 	for _, row := range rows {
 		actions = append(actions, row.Action)
-		if row.Action != "session.login" {
+		if row.Action != auditSessionLogin {
 			require.Equal(t, "cli:user", row.Actor)
 		}
 	}
 	// Newest first.
 	require.Equal(t, []string{
-		"session.login", "user.enable", "session.login",
-		"session.delete", "user.disable", "session.login",
-		"session.login", "user.passwd", "session.login",
-		"user.add", "user.add",
+		auditSessionLogin, "user.enable", auditSessionLogin,
+		"session.delete", "user.disable", auditSessionLogin,
+		auditSessionLogin, "user.passwd", auditSessionLogin,
+		auditUserAdd, auditUserAdd,
 	}, actions)
 	assertNoPassword(t, rows, testPassword, "another long password", bobToken)
 }
@@ -419,8 +418,8 @@ func TestUsersFromTheCommandLine(t *testing.T) {
 func TestExpireSessionsByTheJanitor(t *testing.T) {
 	svc, repo := newService(t, nil)
 	ctx := context.Background()
-	u := addUser(t, svc, "alice")
-	token, _, err := svc.Login(ctx, "alice", testPassword, "")
+	u := addUser(t, svc, fixtureAlice)
+	token, _, err := svc.Login(ctx, fixtureAlice, testPassword, "")
 	require.NoError(t, err)
 	// A session that ended before it was made: on the server's clock, it
 	// has run out the moment the next request reads it — no sleep.
@@ -516,7 +515,7 @@ func TestThePasswordHashIsPBKDF2HMACSHA256(t *testing.T) {
 		require.NoError(t, err)
 		want := "pbkdf2-sha256$" + strconv.Itoa(k.iter) + "$" +
 			base64.RawURLEncoding.EncodeToString(k.salt) + "$" + base64.RawURLEncoding.EncodeToString(block)
-		stored, err := pbkdf2Encoded(k.password, k.salt, k.iter, keyBytes)
+		stored, err := pbkdf2Encoded(k.password, k.salt, k.iter)
 		require.NoError(t, err)
 		require.Equal(t, want, stored, "RFC 7914, section 11: %q", k.password)
 		require.True(t, verifyPassword(stored, k.password), "verified by the same function")
@@ -556,7 +555,7 @@ func TestThePasswordsKeyIsComparedInConstantTime(t *testing.T) {
 	comparisons := 0
 	for _, tr := range nodes {
 		ident, ok := tr.node.(*ast.Ident)
-		if !ok || (ident.Name != "key" && ident.Name != "want") {
+		if !ok || (ident.Name != fixtureKey && ident.Name != "want") {
 			continue
 		}
 		switch p := tr.parent().(type) {
@@ -664,8 +663,8 @@ func TestASessionIsAbsoluteAndItsHashIsSHA256(t *testing.T) {
 		"the vector of FIPS 180-2 for abc")
 	svc, repo := newService(t, nil)
 	ctx := context.Background()
-	addUser(t, svc, "alice")
-	token, _, err := svc.Login(ctx, "alice", testPassword, "10.0.0.1")
+	addUser(t, svc, fixtureAlice)
+	token, _, err := svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
 	require.NoError(t, err)
 	before, err := repo.GetSession(ctx, hashToken(token))
 	require.NoError(t, err)
@@ -683,7 +682,7 @@ func TestASessionIsAbsoluteAndItsHashIsSHA256(t *testing.T) {
 	require.Equal(t, DefaultSessionTTL, after.ExpiresAt.Sub(after.CreatedAt).Round(time.Millisecond))
 	require.Nil(t, after.LastSeenAt)
 
-	other, _, err := svc.Login(ctx, "alice", testPassword, "10.0.0.1")
+	other, _, err := svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
 	require.NoError(t, err)
 	require.NotEqual(t, token, other, "another sign-in, another token")
 	require.NoError(t, svc.Logout(ctx, token))
@@ -700,22 +699,22 @@ func TestTheThrottleIsOneProcessesState(t *testing.T) {
 	repo := store.New(testdb.New(t))
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	a, b := New(repo, nil, quiet, Config{}), New(repo, nil, quiet, Config{})
-	addUser(t, a, "alice")
+	addUser(t, a, fixtureAlice)
 	for range LoginFailures {
 		_, _, err := a.Login(ctx, "nobody", "wrong password", "10.0.0.1")
 		require.ErrorIs(t, err, ErrBadLogin)
 	}
 	_, _, err := a.Login(ctx, "nobody", "wrong password", "10.0.0.2")
 	require.ErrorIs(t, err, ErrLoginThrottled, "its own key, from another peer")
-	_, _, err = a.Login(ctx, "alice", testPassword, "10.0.0.2")
+	_, _, err = a.Login(ctx, fixtureAlice, testPassword, "10.0.0.2")
 	require.NoError(t, err, "another login, another peer: not refused")
 	for range LoginFailures {
-		_, _, err = a.Login(ctx, "alice", "wrong password", "10.0.0.3")
+		_, _, err = a.Login(ctx, fixtureAlice, "wrong password", "10.0.0.3")
 		require.ErrorIs(t, err, ErrBadLogin)
 	}
-	_, _, err = a.Login(ctx, "alice", testPassword, "10.0.0.4")
+	_, _, err = a.Login(ctx, fixtureAlice, testPassword, "10.0.0.4")
 	require.ErrorIs(t, err, ErrLoginThrottled, "its key: from another peer, with the right password")
-	_, _, err = b.Login(ctx, "alice", testPassword, "10.0.0.4")
+	_, _, err = b.Login(ctx, fixtureAlice, testPassword, "10.0.0.4")
 	require.NoError(t, err, "the other process counts from zero")
 }
 
@@ -741,26 +740,26 @@ func TestNoLogLineOfTheServiceCarriesASecret(t *testing.T) {
 	svc, _, gun := faultService(t)
 	svc.logger = slog.New(slog.NewTextHandler(&logs, nil))
 	ctx := context.Background()
-	addUser(t, svc, "alice")
-	gun.refuse([]string{"session.login"})
-	_, _, err := svc.Login(ctx, "alice", testPassword+"-typed-wrong", "10.0.0.1")
+	addUser(t, svc, fixtureAlice)
+	gun.refuse([]string{auditSessionLogin})
+	_, _, err := svc.Login(ctx, fixtureAlice, testPassword+"-typed-wrong", "10.0.0.1")
 	require.ErrorIs(t, err, ErrBadLogin)
 	_, _, err = svc.Login(ctx, "a-password-typed-as-login", "wrong password", "10.0.0.1")
 	require.ErrorIs(t, err, ErrBadLogin)
 	require.Contains(t, logs.String(), "the audit row of a refused login", "the capture sees the lines")
 	gun.allow()
 	for range LoginFailures - 2 {
-		_, _, err = svc.Login(ctx, "alice", "wrong password", "10.0.0.1")
+		_, _, err = svc.Login(ctx, fixtureAlice, "wrong password", "10.0.0.1")
 		require.ErrorIs(t, err, ErrBadLogin)
 	}
-	_, _, err = svc.Login(ctx, "alice", testPassword, "10.0.0.1")
+	_, _, err = svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
 	require.ErrorIs(t, err, ErrLoginThrottled)
 
 	// A store that fails: the errors answer, and none of them names a secret.
 	dead := New(store.New(closedStore(t)), nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
-	token, _, err := svc.Login(ctx, "alice", testPassword, "10.0.0.9")
+	token, _, err := svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.9")
 	require.NoError(t, err)
-	_, _, loginErr := dead.Login(ctx, "alice", testPassword, "10.0.0.1")
+	_, _, loginErr := dead.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
 	_, sessionErr := dead.SessionToken(ctx, token)
 	_, meErr := dead.UserOfSession(ctx, token)
 	for _, err := range []error{loginErr, sessionErr, meErr, dead.Logout(ctx, token)} {

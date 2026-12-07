@@ -28,10 +28,9 @@ const (
 // value of a key that is empty, and never re-marshals the block (§4: a
 // producer should not re-serialize what it did not change).
 var fixers = map[string]func(content []byte, f *Finding) (after []byte, what string, ok bool){
-	"OKF-I001":   fixTitle,
-	"OKF-I002":   fixDescriptionFromProse,
-	"CAPSA-W001": fixDescriptionFromProse,
-	"OKF-W020":   fixQuoteVersion,
+	"OKF-I001": fixTitle,
+	"OKF-I002": fixDescriptionFromProse,
+	"OKF-W020": fixQuoteVersion,
 }
 
 // ApplyFixes applies the fixable findings to files, keyed by bundle-relative
