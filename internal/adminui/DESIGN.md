@@ -891,8 +891,8 @@ reads as Pulse reads (`loadPulse` of `pulse.jsx`): the two listings counted on
 the page while they are whole, the server's count when one is cut or may not
 be read, and no count made twice; the latency's two figures are the pulse's
 own — `p50_ms` and `p95_ms` of its query count, the nearest rank over every
-search of the window — the server's when it counted and the page's over a
-whole listing, never the rows of the listing's page alone, so they hold where
+search the count holds, the newest alone when the server's walk was cut — the
+server's when it counted and the page's over a whole listing, never the rows of the listing's page alone, so they hold where
 the listing is cut (2026-12-07; until then they were the listing's, and «—»
 whenever the server counted). A window without a search says «—», the reason
 under the pointer; a count the server cut names the newest searches. The
@@ -1014,7 +1014,8 @@ of the cell — said in numbers too, without a click. Under it two lines, the
 latency's p50 and p95 an hour of the day, with the empty share as a mark on a
 right-hand scale of its own (0–100 %), not on the milliseconds'. The query
 count carries the window's p50 and p95 beside the hours' — the nearest rank
-over every search of the window — which Activity's head reads. A pointer over
+over every search the count holds, the newest alone when the walk was cut —
+which Activity's head reads. A pointer over
 a cell names its numbers; a click on a day — or the Rows button of its row —
 filters the two listings through `?day=`, the page's own parameter, so the URL
 is the filter. Three tables carry the same numbers; two of them are closed until

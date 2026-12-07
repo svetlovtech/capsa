@@ -73,9 +73,10 @@ type HourLine struct {
 
 // QueryHours is the query log counted by weekday and hour and by hour of the
 // day, and — P50Ms and P95Ms — the latency of the window whole: the nearest
-// rank over every search of the window, an empty one among them, as the hours
-// count them; zero when the window holds none. A row that searched every
-// bundle is in the count of an unrestricted token alone.
+// rank over every search the count holds, an empty one among them, as the
+// hours count them — the newest alone when Cut is, as the hours are; zero
+// when the window holds none. A row that searched every bundle is in the
+// count of an unrestricted token alone.
 type QueryHours struct {
 	From   string     `json:"from"`
 	Cells  []HourCell `json:"cells"`
