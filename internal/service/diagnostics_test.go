@@ -48,7 +48,6 @@ var unboundedLine = regexp.MustCompile(`^every (\S+) node: `)
 // its reason).
 var labelWide = map[string]string{
 	"Bundle":  "small by nature: the relink pass at the server's start, and memory_whoami a call, read every bundle — until the latter is a count",
-	"Token":   "small by nature: the tokens' listing reads the whole label, and no page of them is ever asked for",
 	"Concept": "a search over every bundle with include_deprecated filters nothing — no bundle, no status (H1a, measured: 20 such searches, «every Concept node: 20»)",
 }
 
