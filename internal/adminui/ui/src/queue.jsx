@@ -1,9 +1,8 @@
-// The consolidation queue: what waits to be consolidated, and with which
-// candidates — the agent's inbox as memory_inbox answers it — beside the
-// episode log and the mark bar of the old page. Routes: /queue (the head:
-// how many wait over every bundle, and the bundles) and /queue/<slug> (a
-// bundle's queue: the groups of waiting episodes, each with its suggestion —
-// a heuristic — and its candidates, best first).
+// Notes: the episode log is the screen — a note's text on its row, a window,
+// an actor, the tick on the row and the outcome in words. Routes: /queue
+// (every bundle: how many wait, and the bundles) and /queue/<slug> (the log
+// under a bar, «Nearby» — the groups by likeness with their candidates, as
+// memory_inbox answers an agent — and the mark).
 //
 // The console consolidates nothing: a concept written from an episode is the
 // agent's work, and the screen says so. A person reads, and clears junk with
@@ -27,13 +26,14 @@ const LOG = 50
 // An episode is at most 64 KiB (Remember's bound): asked for whole.
 const WHOLE = 65536
 
-// OUTCOMES is what a mark can say, in the words the console and the tools
-// share, with a line of help for a person deciding and what else the
-// outcome names — the old page's bar, carried as it was.
+// OUTCOMES is what a mark can say, in the design's words — the label on the
+// radio, a line of help for a person deciding, the outcome in words on a
+// marked row (said), what the mark's dialog says (lead) and what else the
+// outcome names (input).
 const OUTCOMES = [
-  { value: 'noop', label: 'Nothing to add', input: null, help: 'noise, or what a concept says already: the note stays, listed as noop' },
-  { value: 'applied', label: 'Concepts written', input: 'Concept paths', help: 'the concepts written for these episodes, their paths separated by commas' },
-  { value: 'review', label: 'Needs a review', input: 'Review task', help: 'the path of the task that holds them' },
+  { value: 'applied', label: 'Written into a concept', said: 'Written into a concept', lead: 'They leave the queue, listed as written into the concepts named.', input: 'Concept paths', help: 'the concepts written for these notes: their paths, separated by commas' },
+  { value: 'noop', label: 'No change', said: 'No change — junk, or already said', lead: 'They leave the queue and are listed as no change. The notes stay, and nothing else changes.', input: null, help: 'junk, or what a concept says already' },
+  { value: 'review', label: 'Review', said: 'Review — a person should read it', lead: 'They leave the queue, listed as review, with the task named.', input: 'Review task', help: 'a person should read it: the path of the task that holds them' },
 ]
 
 // AGES is the service's four classes of age, in the order the funnel draws
@@ -48,7 +48,6 @@ const AGES = [
 const STACK = ['review', 'noop', 'applied']
 
 const count = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : '—')
-const bytes = (n) => (typeof n === 'number' ? `${count(n)} B` : '—')
 const pct = (n, of) => (of ? `${Math.round((100 * n) / of)}%` : '—')
 
 // when is a time of the API as a line of a table: ISO, UTC, to the minute.
@@ -75,13 +74,6 @@ function age(t) {
   return 'just now'
 }
 
-// waited is how long the oldest has waited, in words: the age without its
-// «ago» — the figure the funnel names at a glance.
-function waited(t) {
-  const a = age(t)
-  return a === 'just now' ? 'under a minute' : a.replace(/ ago$/, '')
-}
-
 // ageClass is the service's four classes, on the client's clock: the first
 // class an episode's age is under — a day, a week, a month — and the last
 // takes every age. It filters the page the inbox answered; the counts
@@ -101,6 +93,7 @@ function useFetch(url, key) {
   const [error, setError] = useState(null)
   const [tick, setTick] = useState(0)
   useEffect(() => {
+    if (!url) return
     let live = true
     setData(null)
     setError(null)
@@ -171,140 +164,222 @@ function QueueHead() {
   )
 }
 
-// BundleQueue is /queue/<slug>: the inbox (the groups of waiting episodes
-// with their suggestion and their candidates) and, below, the episode log
-// with the mark bar. Asked in one go: the inbox's page and the log's page.
+// BundleQueue is /queue/<slug> — Notes: the episode log is the screen. Under
+// the head (how many wait, the oldest since when) and the funnel's two
+// figures, a bar — a window, an actor, a text, «waiting only» — and the log:
+// a row a note with its text on the row, the tick on the same row, a marked
+// note with its outcome in words and the concepts that cite it. The bar
+// filters the page the log answered, here: the route takes a limit alone.
+// Below, «Nearby» — the groups by likeness with their candidates when a
+// provider makes them, by time without — and the mark: three outcomes with a
+// line of help. The whole of a note is in the dialog, from the row itself.
 function BundleQueue({ slug }) {
-  const [after, setAfter] = useState(0)
+  const [limit, setLimit] = useState(LOG)
   const [revision, setRevision] = useState(0)
-  const inbox = useFetch(`${apiBase(slug)}/episodes/inbox?limit=${PAGE}${after ? `&after=${after}` : ''}`, revision)
-  const log = useFetch(`${apiBase(slug)}/episodes?limit=${LOG}`, revision)
+  const inbox = useFetch(`${apiBase(slug)}/episodes/inbox?limit=${PAGE}`, revision)
+  const log = useFetch(`${apiBase(slug)}/episodes?limit=${limit}`, revision)
   const funnel = useFetch(`${apiBase(slug)}/episodes/funnel`, revision)
   const [open, setOpen] = useState(null) // the episode open in the dialog
   const [notice, setNotice] = useState(null) // what the last mark did
   const [ticked, setTicked] = useState(() => [])
-  const [ageFilter, setAgeFilter] = useState(null) // a class of age: the list below keeps its episodes alone
-  const [logFilter, setLogFilter] = useState(null) // an outcome: the episode log keeps its rows alone
+  const [windowDays, setWindowDays] = useState(0) // 0: every time
+  const [actor, setActor] = useState('') // '': every actor
+  const [text, setText] = useState('')
+  const [waitingOnly, setWaitingOnly] = useState(true)
+  const [ageFilter, setAgeFilter] = useState(null) // a class of age: Nearby keeps its episodes alone
+  const [logFilter, setLogFilter] = useState(null) // an outcome: the log keeps its rows alone
   const reload = () => setRevision((n) => n + 1)
 
-  if ((!inbox.data && !inbox.error) || (!log.data && !log.error)) {
+  if ((!log.data && !log.error) || (!inbox.data && !inbox.error)) {
     return (
-      <View title={`Queue · ${slug}`}>
-        <Loading what={`the queue of ${slug}`} />
+      <View title={`Notes · ${slug}`}>
+        <Loading what={`the notes of ${slug}`} />
       </View>
     )
   }
   const page = inbox.data
   const entry = log.data
-  const waiting = entry?.episodes?.filter((e) => !e.outcome) || []
+  const every = entry?.episodes || []
+  const actors = [...new Set(every.map((e) => e.actor).filter(Boolean))].sort()
+  // inBar keeps a note of the bar's window, actor, text and state, and of
+  // the funnel's outcome: the page the log answered, filtered here.
+  const since = windowDays ? Date.now() - windowDays * 86400000 : 0
+  const words = text.trim().toLowerCase()
+  const inBar = (e) =>
+    (!windowDays || new Date(e.happened_at).getTime() >= since) &&
+    (!actor || e.actor === actor) &&
+    (!words || e.content.toLowerCase().includes(words)) &&
+    (!waitingOnly || !e.outcome) &&
+    (!logFilter || e.outcome === logFilter)
+  const rows = every.filter(inBar)
+  const waiting = every.filter((e) => !e.outcome)
+  const live = ticked.filter((id) => waiting.some((e) => e.id === id))
   const item = (id) => page?.episodes?.find((e) => e.id === id)
   const candidate = (path) => page?.candidates?.find((c) => c.path === path)
-  // inClass keeps an episode of the chosen class of age: the page the inbox
-  // answered, filtered here — no request. The counts above are the server's.
   const inClass = (e) => !ageFilter || ageClass(e.happened_at) === ageFilter
-  const listed = page ? page.episodes.filter(inClass) : []
-  const rows = entry ? (logFilter ? entry.episodes.filter((e) => e.outcome === logFilter) : entry.episodes) : []
   const ageWords = AGES.find((c) => c.age === ageFilter)?.days
-  const outcomeWords = OUTCOMES.find((o) => o.value === logFilter)?.label
+  const windowWords = WINDOWS.find((w) => w.days === windowDays)?.label.toLowerCase()
+  const filtering = Boolean(windowDays || actor || words || waitingOnly || logFilter)
 
-  // marked is what a mark did: an alert with the counts, then both pages
-  // are read again.
+  // marked is what a mark did: an alert with the counts, then the pages are
+  // read again.
   function marked(out) {
     const n = (out.marked || []).length
     const already = (out.already || []).length
     setNotice(
       <>
-        Marked {count(n)} episode{n === 1 ? '' : 's'} as {out.outcome}.{' '}
-        {already > 0 ? `${count(already)} were consolidated already.` : `${count(out.remaining)} still waiting.`}
+        Marked {count(n)} note{n === 1 ? '' : 's'} as {(OUTCOMES.find((o) => o.value === out.outcome) || OUTCOMES[0]).said}.{' '}
+        {already > 0 ? `${count(already)} were marked already.` : `${count(out.remaining)} still waiting.`}
       </>,
     )
     setTicked([])
     reload()
   }
 
+  function toggle(id, on) {
+    setTicked((t) => (on ? [...t, id] : t.filter((x) => x !== id)))
+  }
+
+  const groups = page?.mode === 'time' || !page ? null : page
+
   return (
-    <View title={`Queue · ${slug}`}>
+    <View title={`Notes · ${slug}`}>
       <p className="lede">
-        <Link to="/queue">Queue</Link> › <span className="mono">{slug}</span>
+        <Link to="/queue">Notes</Link> › <span className="mono">{slug}</span>
       </p>
       {inbox.error && (
         <Failure error={inbox.error} onRetry={inbox.reload}>
-          <p>The queue of this bundle was not answered.</p>
+          <p>The queue of this bundle was not answered: how many wait and the groups by likeness are not here.</p>
         </Failure>
       )}
-      {notice && page && <Alert tone="info">{notice}</Alert>}
+      {notice && <Alert tone="info">{notice}</Alert>}
       {page && (
+        <div className="queue-head">
+          <p className="queue-figures">
+            {page.remaining > 0 ? (
+              <>
+                <span className="num queue-value">{count(page.remaining)}</span> note{page.remaining === 1 ? '' : 's'} wait{page.remaining === 1 ? 's' : ''}
+                {page.oldest_at ? (
+                  <>
+                    , the oldest <span className="num" title={when(page.oldest_at)}>{age(page.oldest_at)}</span>
+                  </>
+                ) : null}
+                .
+              </>
+            ) : (
+              'Nothing waits in this bundle.'
+            )}
+          </p>
+        </div>
+      )}
+      <Funnel read={funnel} ageFilter={ageFilter} onAge={setAgeFilter} logFilter={logFilter} onOutcome={setLogFilter} />
+
+      {!entry && log.error && (
+        <Failure error={log.error} onRetry={log.reload}>
+          <p>The notes of this bundle were not answered.</p>
+        </Failure>
+      )}
+      {entry && (
         <>
-          <div className="queue-head">
-            <p className="queue-figures">
-              <span className="num queue-value">{count(page.remaining)}</span> episode{page.remaining === 1 ? '' : 's'} wait
-              {page.remaining === 1 ? 's' : ''}
-              {page.oldest_at ? (
-                <>
-                  , the oldest since{' '}
-                  <span className="num">
-                    {when(page.oldest_at)} ({age(page.oldest_at)})
-                  </span>
-                </>
-              ) : null}
-              .{' '}
-              {after > 0 && (
-                <button type="button" className="btn btn-quiet btn-sm" onClick={() => setAfter(0)}>
-                  Back to the head
-                </button>
-              )}
+          <section className="notes-block" aria-labelledby="notes-h">
+            <div className="notes-bar">
+              <h2 id="notes-h">The notes</h2>
+              <div className="notes-controls">
+                <label className="bar-field">
+                  <span>Window</span>
+                  <select value={windowDays} onChange={(e) => setWindowDays(Number(e.target.value))}>
+                    {WINDOWS.map((w) => (
+                      <option key={w.days} value={w.days}>
+                        {w.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="bar-field">
+                  <span>Actor</span>
+                  <select value={actor} onChange={(e) => setActor(e.target.value)}>
+                    <option value="">Every actor</option>
+                    {actors.map((a) => (
+                      <option key={a} value={a}>
+                        {a}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="bar-field bar-text">
+                  <span>Text</span>
+                  <input type="search" autoComplete="off" placeholder="words of the note" value={text} onChange={(e) => setText(e.target.value)} />
+                </label>
+                <label className="bar-check">
+                  <input type="checkbox" checked={waitingOnly} onChange={(e) => setWaitingOnly(e.target.checked)} />
+                  <span>waiting only</span>
+                </label>
+              </div>
+            </div>
+            <p className="help" role="status">
+              {every.length === 0
+                ? `No note yet in ${slug}.`
+                : filtering
+                  ? `${count(rows.length)} of the ${count(every.length)} newest notes: ${[windowWords, actor, words && `«${text.trim()}»`, waitingOnly && 'waiting only', OUTCOMES.find((o) => o.value === logFilter)?.said]
+                      .filter(Boolean)
+                      .join(' · ')}.`
+                  : `The newest ${count(every.length)} notes, the newest first.`}
+              {!filtering && waiting.length > 0 ? ` ${count(waiting.length)} of them wait.` : ''}
             </p>
-            <p className="help">
-              The console consolidates nothing: a concept written from an episode is the agent&apos;s work — <span className="mono">memory_inbox</span>, then a write
-              with <span className="mono">derived_from</span>. Here a person reads, and clears junk with the mark.
-            </p>
-          </div>
-
-          <Funnel read={funnel} ageFilter={ageFilter} onAge={setAgeFilter} logFilter={logFilter} onOutcome={setLogFilter} />
-
-          {page.mode === 'time' ? (
-            <Alert tone="info">
-              <p>
-                <strong>By time, without candidates.</strong> {page.fallback_reason || 'No embedding provider answered.'} The episodes are in the order they came; an agent
-                searches for itself what they are near.
+            {rows.length === 0 ? (
+              <p className="state">
+                {every.length === 0 ? (
+                  <>
+                    Agents add notes through <span className="mono">memory_remember</span>; they are listed here until an agent or a person marks them.
+                  </>
+                ) : filtering ? (
+                  <>
+                    Nothing of the {count(every.length)} newest notes is{' '}
+                    {[windowWords, actor, words && `«${text.trim()}»`, waitingOnly && 'waiting', OUTCOMES.find((o) => o.value === logFilter)?.said].filter(Boolean).join(', ') || 'here'}
+                    . An older note is found by widening the window.
+                    <button type="button" className="btn btn-quiet btn-sm" onClick={() => {
+                      setWindowDays(0)
+                      setActor('')
+                      setText('')
+                      setWaitingOnly(false)
+                      setLogFilter(null)
+                    }}>
+                      Every note
+                    </button>
+                  </>
+                ) : (
+                  'No note yet in this bundle.'
+                )}
               </p>
-            </Alert>
-          ) : (
-            page.fallback_reason && (
-              <Alert tone="info">
-                <p>{page.fallback_reason}.</p>
-              </Alert>
-            )
-          )}
+            ) : (
+              <ul className="notes">
+                {rows.map((e) => (
+                  <NoteRow key={e.id} slug={slug} note={e} ticked={live.includes(e.id)} onTick={toggle} onOpen={setOpen} />
+                ))}
+              </ul>
+            )}
+            {entry.episodes.length === limit && limit < MOST && (
+              <p className="state-actions">
+                <button type="button" className="btn btn-quiet" onClick={() => setLimit(MOST)}>
+                  More (the newest {count(MOST)})
+                </button>
+              </p>
+            )}
+            {limit === MOST && entry.episodes.length === MOST && (
+              <p className="help">The newest {count(MOST)} are on this page; an older note is found by its number in the episode log of the API.</p>
+            )}
+          </section>
+          <MarkBar slug={slug} waiting={waiting} ticked={live} onTick={toggle} onMarked={marked} />
+        </>
+      )}
 
-          <h2>What waits</h2>
-          {ageFilter && (
-            <p className="state-actions funnel-filter" role="status">
-              <span>
-                Only those {ageWords}: {count(listed.length)} of the {count(page.episodes.length)} waiting episodes on this page.
-              </span>
-              <button type="button" className="btn btn-quiet btn-sm" onClick={() => setAgeFilter(null)}>
-                Show every age
-              </button>
+      {page && page.episodes.length > 0 && (
+        <details className="nearby" open={Boolean(groups)}>
+          <summary>Nearby — the notes by likeness, with candidates</summary>
+          {groups === null ? (
+            <p className="help">
+              By time, without candidates: {page.fallback_reason || 'no embedding provider answered'}. The notes are in the order they came.
             </p>
-          )}
-          {page.episodes.length === 0 ? (
-            <p className="state">
-              Nothing waits in {slug}. Agents add episodes through <span className="mono">memory_remember</span>; they are listed here until an agent or a person
-              marks them.
-            </p>
-          ) : listed.length === 0 ? (
-            <p className="state">
-              No episode of this page is {ageWords}. <button type="button" className="btn btn-quiet btn-sm" onClick={() => setAgeFilter(null)}>Show every age</button>
-            </p>
-          ) : page.mode === 'time' ? (
-            <ul className="group-episodes">
-              {listed.map((e) => (
-                <li key={e.id}>
-                  <EpisodeButton item={e} onOpen={setOpen} />
-                </li>
-              ))}
-            </ul>
           ) : (
             <ol className="groups">
               {page.clusters.map((group, k) => {
@@ -312,8 +387,7 @@ function BundleQueue({ slug }) {
                 return (
                   <li key={group.episodes[0]} className="group">
                     <h3 className="group-title">
-                      <span className="num">{k + 1}</span> ·{' '}
-                      {ageFilter ? `${items.length} of ${group.episodes.length} episode${group.episodes.length === 1 ? '' : 's'}` : `${items.length} episode${items.length === 1 ? '' : 's'}`}
+                      <span className="num">{k + 1}</span> · {items.length} note{items.length === 1 ? '' : 's'}
                       {group.suggest && (
                         <>
                           {' '}
@@ -321,11 +395,10 @@ function BundleQueue({ slug }) {
                         </>
                       )}
                     </h3>
-                    {items.length === 0 && <p className="help">None of its episodes are {ageWords}.</p>}
                     <ul className="group-episodes">
                       {items.map((e) => (
                         <li key={e.id}>
-                          <EpisodeButton item={e} onOpen={setOpen} />
+                          <NearbyNote item={e} onOpen={setOpen} />
                         </li>
                       ))}
                     </ul>
@@ -359,112 +432,244 @@ function BundleQueue({ slug }) {
               })}
             </ol>
           )}
-          {page.truncated && page.next_cursor > 0 && (
-            <p className="state-actions">
-              <button type="button" className="btn btn-quiet" onClick={() => setAfter(page.next_cursor)}>
-                Next page
-                {icon('arrow')}
-              </button>
-            </p>
-          )}
-        </>
+        </details>
       )}
-
-      <h2>Episode log</h2>
-      {!entry && log.error && (
-        <Failure error={log.error} onRetry={log.reload}>
-          <p>The log was not answered; the queue above is the agent&apos;s inbox.</p>
-        </Failure>
-      )}
-      {entry && entry.episodes.length === 0 && <p className="state">No episode yet in {slug}.</p>}
-      {entry && entry.episodes.length > 0 && (
-        <>
-          <MarkBar slug={slug} waiting={waiting} ticked={ticked} setTicked={setTicked} onMarked={marked} />
-          {logFilter && (
-            <p className="state-actions funnel-filter" role="status">
-              <span>
-                Episode log, {outcomeWords.toLowerCase()} only: {count(rows.length)} of the {count(entry.episodes.length)} newest rows.
-              </span>
-              <button type="button" className="btn btn-quiet btn-sm" onClick={() => setLogFilter(null)}>
-                Show every outcome
-              </button>
-            </p>
-          )}
-          {rows.length === 0 && <p className="state">None of the {count(entry.episodes.length)} newest rows of the log is {outcomeWords.toLowerCase()}.</p>}
-          <div className="table-wrap">
-            <table className="table queue-log">
-              <thead>
-                <tr>
-                  <th scope="col">Mark</th>
-                  <th scope="col" className="num">#</th>
-                  <th scope="col">Happened</th>
-                  <th scope="col">Actor</th>
-                  <th scope="col">Content</th>
-                  <th scope="col">State</th>
-                  <th scope="col">Cited by</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((e) => {
-                  const isWaiting = !e.outcome
-                  const long = e.content.length > 100 || e.content.includes('\n')
-                  const line = (e.content.split('\n')[0] || '').slice(0, 80)
-                  return (
-                    <tr key={e.id}>
-                      <td>
-                        {isWaiting && (
-                          <input
-                            type="checkbox"
-                            aria-label={`Select episode ${e.id}`}
-                            checked={ticked.includes(e.id)}
-                            onChange={(ev) => setTicked(ev.target.checked ? [...ticked, e.id] : ticked.filter((id) => id !== e.id))}
-                          />
-                        )}
-                      </td>
-                      <td className="num">{count(e.id)}</td>
-                      <td className="nowrap">{when(e.happened_at)}</td>
-                      <td className="mono">{e.actor || '—'}</td>
-                      <td className="log-content">
-                        {long ? (
-                          <details>
-                            <summary>{line || '…'}</summary>
-                            <div className="pre">{e.content}</div>
-                          </details>
-                        ) : (
-                          <div className="pre">{e.content}</div>
-                        )}
-                      </td>
-                      <td className="nowrap">
-                        <span className={`chip${e.outcome === 'applied' ? ' chip-ok' : isWaiting || e.outcome === 'review' ? ' chip-warn' : ''}`}>
-                          {isWaiting ? 'waiting' : e.outcome}
-                        </span>
-                      </td>
-                      <td>
-                        {e.cited_by?.length ? (
-                          e.cited_by.map((path, i) => (
-                            <span key={path} className="nowrap">
-                              {i > 0 && ', '}
-                              <Link className="mono" to={browseTo(slug, path)}>
-                                {path}
-                              </Link>
-                            </span>
-                          ))
-                        ) : (
-                          <span className="queue-none">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
-      {open > 0 && <EpisodeDialog key={open} slug={slug} id={open} onOpen={setOpen} onClose={() => setOpen(null)} />}
+      {open && <NoteDialog key={open.id} slug={slug} note={open} onClose={() => setOpen(null)} />}
     </View>
   )
 }
+
+// WINDOWS is the bar's window, in days: 0 is every time.
+const WINDOWS = [
+  { days: 1, label: 'A day' },
+  { days: 7, label: 'A week' },
+  { days: 30, label: 'A month' },
+  { days: 0, label: 'All' },
+]
+// MOST is the most the route answers (its limit is 200 at the most).
+const MOST = 200
+
+// NoteRow is one note of the log: the tick on the row (a waiting note
+// alone), then its age, its actor, its state in words — waiting, or the
+// outcome and the concepts that cite it — and its text, two lines, the whole
+// one click away in the dialog. The row is a button with its text on it.
+function NoteRow({ slug, note: e, ticked, onTick, onOpen }) {
+  const isWaiting = !e.outcome
+  const out = OUTCOMES.find((o) => o.value === e.outcome)
+  // said is a marked note's outcome in words; became is the concept it
+  // became — the concepts that cite it (the mark's own paths are not on the
+  // log's row, and the row says so when none cites it).
+  const said = !isWaiting && out ? `${e.outcome === 'applied' ? '✓ ' : e.outcome === 'review' ? '? ' : ''}${out.said}` : ''
+  const became = e.cited_by?.length ? e.cited_by.join(', ') : e.outcome === 'applied' ? 'the concept is not named on this row' : ''
+  return (
+    <li className={`note-row${isWaiting ? '' : ' note-marked'}`}>
+      <span className="note-tick">
+        {isWaiting && <input type="checkbox" aria-label={`Select note #${count(e.id)}`} checked={ticked} onChange={(ev) => onTick(e.id, ev.target.checked)} />}
+      </span>
+      <button type="button" className="note-main" onClick={() => onOpen(e)} aria-label={`Open note #${count(e.id)} whole`}>
+        <span className="note-meta">
+          <span className="note-age num" title={when(e.happened_at)}>
+            {age(e.happened_at)}
+          </span>
+          <span className="note-actor">{e.actor || '—'}</span>
+        </span>
+        <span className="note-text">
+          {said && (
+            <span className="note-done">
+              {said}
+              {became && ` · ${became}`}
+            </span>
+          )}
+          {said && ' · '}
+          {e.content}
+        </span>
+      </button>
+    </li>
+  )
+}
+
+// NearbyNote is a waiting note under Nearby: a button with its text on it.
+function NearbyNote({ item: e, onOpen }) {
+  const line = (e.text || '').split('\n')[0] || `#${count(e.id)}`
+  return (
+    <button type="button" className="episode" onClick={() => onOpen({ id: e.id, content: e.text, actor: e.actor, happened_at: e.happened_at, cited_by: e.cited_by })}>
+      <span className="num">#{count(e.id)}</span>
+      <span>{e.actor || '—'}</span>
+      <span className="num">{age(e.happened_at)}</span>
+      <span className="episode-line">{line}</span>
+    </button>
+  )
+}
+
+// NoteDialog opens one note whole — the text the row carries (an episode is
+// at most 64 KiB, asked for whole by the log) — who, when, the concepts that
+// cite it; a waiting one is asked its neighbours by the inbox's route.
+function NoteDialog({ slug, note, onClose }) {
+  const ep = useFetch(note.outcome ? null : `${apiBase(slug)}/episodes/${note.id}?limit=${WHOLE}`, 0)
+  const data = ep.data
+  return (
+    <Dialog
+      title={`Note #${count(note.id)}`}
+      onClose={onClose}
+      actions={
+        <button type="button" className="btn btn-quiet" onClick={onClose} autoFocus>
+          Close
+        </button>
+      }
+    >
+      <dl className="episode-facts">
+        <dt>Actor</dt>
+        <dd className="mono">{note.actor || '—'}</dd>
+        <dt>Happened</dt>
+        <dd className="num" title={when(note.happened_at)}>
+          {age(note.happened_at)}
+        </dd>
+        <dt>State</dt>
+        <dd>
+          {note.outcome ? OUTCOMES.find((o) => o.value === note.outcome)?.said || note.outcome : 'waiting'}
+          {note.consolidated_at && ` · marked ${age(note.consolidated_at)}`}
+        </dd>
+        {data?.related?.length > 0 && (
+          <>
+            <dt>Near</dt>
+            <dd className="episode-near">
+              {data.related.map((r, i) => (
+                <span key={r.id} className="nowrap">
+                  {i > 0 && ', '}#{count(r.id)} <span className="num">{typeof r.score === 'number' ? r.score.toFixed(2) : ''}</span>
+                </span>
+              ))}
+            </dd>
+          </>
+        )}
+        {note.cited_by?.length > 0 && (
+          <>
+            <dt>Cited by</dt>
+            <dd>
+              {note.cited_by.map((path, i) => (
+                <span key={path} className="nowrap">
+                  {i > 0 && ', '}
+                  <Link className="mono" to={browseTo(slug, path)}>
+                    {path}
+                  </Link>
+                </span>
+              ))}
+            </dd>
+          </>
+        )}
+      </dl>
+      <pre className="episode-text">{note.content}</pre>
+      {!note.outcome && !data && ep.error && (
+        <p className="help">The note&apos;s neighbours were not answered; the note itself is whole above.</p>
+      )}
+    </Dialog>
+  )
+}
+
+// MarkBar is how a person clears the queue: the notes ticked on their rows,
+// and the outcome as three radios, each with a line of help — written into a
+// concept (the paths are named), no change (junk, or already said), review (a
+// person should read it). One question per decision: the dialog asks before
+// the mark, the answer is an alert with the counts. A refused mark stays in
+// the dialog with its reason, and the form keeps what was typed.
+function MarkBar({ slug, waiting, ticked, onTick, onMarked }) {
+  const [outcome, setOutcome] = useState('noop')
+  const [names, setNames] = useState('')
+  const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const current = OUTCOMES.find((o) => o.value === outcome) || OUTCOMES[0]
+
+  function close() {
+    if (busy) return
+    setAsking(false)
+    setError(null)
+  }
+
+  async function mark() {
+    setBusy(true)
+    setError(null)
+    try {
+      const out = await api.post(`${apiBase(slug)}/episodes/consolidate`, {
+        episodes: ticked,
+        outcome: current.value,
+        paths: current.value === 'applied' ? names.split(',').map((p) => p.trim()).filter(Boolean) : [],
+        task: current.value === 'review' ? names.trim() : '',
+      })
+      setAsking(false)
+      onMarked({ ...out, outcome: current.value })
+    } catch (err) {
+      setError(err)
+    }
+    setBusy(false)
+  }
+
+  return (
+    <div className="mark-bar" role="group" aria-label="Mark waiting notes">
+      <p className="mark-lead num">
+        <strong>{count(ticked.length)} selected</strong> of {count(waiting.length)} waiting
+        <button type="button" className="btn btn-quiet btn-sm" disabled={waiting.length === 0} onClick={() => waiting.forEach((e) => onTick(e.id, ticked.length !== waiting.length))}>
+          {ticked.length === waiting.length && waiting.length > 0 ? 'Clear the lot' : 'Select all waiting'}
+        </button>
+      </p>
+      <fieldset className="mark-outcomes">
+        <legend>Mark selected as</legend>
+        {OUTCOMES.map((o) => (
+          <label key={o.value} className={`mark-option${current.value === o.value ? ' mark-on' : ''}`}>
+            <input type="radio" name="queue-outcome" value={o.value} checked={current.value === o.value} onChange={() => setOutcome(o.value)} />
+            <span className="mark-label">{o.label}</span>
+            <span className="help" id={`queue-outcome-${o.value}-help`}>
+              {o.help}
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      {current.input && (
+        <div className="field">
+          <label htmlFor="queue-names">{current.input}</label>
+          <input id="queue-names" type="text" className="mono" autoComplete="off" spellCheck="false" placeholder="notes/deploy, runbooks/rollback" value={names} onChange={(e) => setNames(e.target.value)} />
+        </div>
+      )}
+      <p className="state-actions">
+        <button type="button" className="btn" disabled={ticked.length === 0} onClick={() => setAsking(true)}>
+          Mark
+        </button>
+      </p>
+      {asking && (
+        <Dialog
+          title={`Mark ${count(ticked.length)} note${ticked.length === 1 ? '' : 's'}`}
+          onClose={close}
+          actions={
+            <>
+              <button type="button" className="btn btn-quiet" onClick={close} autoFocus>
+                Keep them waiting
+              </button>
+              <button type="button" className="btn btn-primary" onClick={mark} disabled={busy}>
+                Mark
+              </button>
+            </>
+          }
+        >
+          <p>{current.lead}</p>
+          <p className="help">
+            The mark is <span className="mono">memory_consolidate</span> through the admin route, audited under your name. It changes no concept, and the notes stay.
+          </p>
+          {error && (
+            <Failure error={error}>
+              <p>
+                {error.status === 400
+                  ? 'capsa refused the mark: the outcome names something that is not there, or names nothing. Close this and name the paths or the task, or choose another outcome.'
+                  : error.status === 404
+                    ? 'A note is not waiting in this bundle any more — an agent may have marked it. Close this: the log is read again.'
+                    : 'Nothing was marked. Close this and try again.'}
+              </p>
+            </Failure>
+          )}
+        </Dialog>
+      )}
+    </div>
+  )
+}
+
 
 // Funnel is the queue counted, between the head and the list: what waits, by
 // age, as four columns — the count as the height, on a linear scale, since
@@ -501,20 +706,6 @@ function Funnel({ read, ageFilter, onAge, logFilter, onOutcome }) {
     <section className="funnel" aria-labelledby="queue-funnel-h">
       <h2 id="queue-funnel-h">What waits, how old — and what came out of it</h2>
       <p className="funnel-lede">
-        {f.waiting > 0 ? (
-          f.oldest_at ? (
-            <>
-              The oldest of the <span className="num">{count(f.waiting)}</span> waiting has waited <strong>{waited(f.oldest_at)}</strong> — since{' '}
-              <span className="num">{when(f.oldest_at)}</span>.{' '}
-            </>
-          ) : (
-            <>
-              <span className="num">{count(f.waiting)}</span> episodes wait.{' '}
-            </>
-          )
-        ) : (
-          'Nothing waits in this bundle. '
-        )}
         {cameOut > 0 ? (
           <>
             Of the <span className="num">{count(cameOut)}</span> episode{cameOut === 1 ? '' : 's'} that came out in the last {window},{' '}
@@ -524,6 +715,40 @@ function Funnel({ read, ageFilter, onAge, logFilter, onOutcome }) {
           <>Nothing came out of the queue in the last {window}.</>
         )}
       </p>
+      <div className="funnel-line">
+        <span className="funnel-line-part">
+          <span className="funnel-line-name">By age:</span>{' '}
+          {classes.map((cl) => {
+            const on = ageFilter === cl.age
+            return (
+              <button
+                key={cl.age}
+                type="button"
+                className={`funnel-key${on ? ' funnel-on' : ''}`}
+                aria-pressed={on}
+                title={`${cl.days}: ${count(cl.n)} of ${count(f.waiting)} waiting`}
+                onClick={() => onAge(on ? null : cl.age)}
+              >
+                <span className="num">{count(cl.n)}</span> {cl.label}
+              </button>
+            )
+          })}
+        </span>
+        <span className="funnel-line-part">
+          <span className="funnel-line-name">Out in {window}:</span>{' '}
+          {OUTCOMES.map((o) => {
+            const on = logFilter === o.value
+            return (
+              <button key={o.value} type="button" className={`funnel-key${on ? ' funnel-on' : ''}`} aria-pressed={on} onClick={() => onOutcome(on ? null : o.value)}>
+                <span className={`funnel-swatch funnel-${o.value}`} aria-hidden="true" />
+                <span className="num">{count(outcomes[o.value] || 0)}</span> {o.said}
+              </button>
+            )
+          })}
+        </span>
+      </div>
+      <details className="funnel-tables">
+        <summary>The same numbers as charts and tables</summary>
       <div className="funnel-figure">
         <div className="funnel-part">
           <h3>What waits, by age</h3>
@@ -601,8 +826,6 @@ function Funnel({ read, ageFilter, onAge, logFilter, onOutcome }) {
         </div>
       </div>
       {f.cut && <p className="help">More rows than the count reads: the ages are of the oldest episodes, the outcomes of the newest marks.</p>}
-      <details className="funnel-tables">
-        <summary>The same numbers: the ages, the outcomes, a day of the window</summary>
         <div className="table-wrap">
           <table className="table">
             <caption>Waiting episodes by age — {count(f.waiting)} in all{f.oldest_at ? `, the oldest since ${when(f.oldest_at)}` : ''}</caption>
@@ -688,235 +911,6 @@ function Funnel({ read, ageFilter, onAge, logFilter, onOutcome }) {
     </section>
   )
 }
-
-// EpisodeButton is one waiting episode of a group: its number, who
-// remembered it, when, and how long it is — a button that opens it whole.
-function EpisodeButton({ item: e, onOpen }) {
-  return (
-    <button type="button" className="episode" onClick={() => onOpen(e.id)} aria-label={`Open episode ${e.id} whole`}>
-      <span className="num">#{count(e.id)}</span>
-      <span>{e.actor || '—'}</span>
-      <span className="num">{when(e.happened_at)}</span>
-      <span className="num">{bytes(e.bytes)}</span>
-    </button>
-  )
-}
-
-// EpisodeDialog opens one waiting episode whole: the text (at most 64 KiB,
-// asked for in one answer), who and when, the episodes near it and the
-// concepts that cite it. A text longer than the answer's window is paged by
-// its next_offset; the windows are kept, so the episode reads whole.
-function EpisodeDialog({ slug, id, onOpen, onClose }) {
-  const ep = useFetch(`${apiBase(slug)}/episodes/${id}?limit=${WHOLE}`, 0)
-  const [tail, setTail] = useState([]) // the windows past the first
-  const [restError, setRestError] = useState(null)
-  const data = ep.data
-  const last = tail.length > 0 ? tail[tail.length - 1] : data
-  const text = (data?.text || '') + tail.map((t) => t.text).join('')
-
-  async function more() {
-    setRestError(null)
-    try {
-      const next = await api.get(`${apiBase(slug)}/episodes/${id}?offset=${last.next_offset}&limit=${WHOLE}`)
-      setTail((t) => [...t, next])
-    } catch (err) {
-      setRestError(err)
-    }
-  }
-
-  return (
-    <Dialog
-      title={`Episode #${count(id)}`}
-      onClose={onClose}
-      actions={
-        <button type="button" className="btn btn-quiet" onClick={onClose} autoFocus>
-          Close
-        </button>
-      }
-    >
-      {!data && !ep.error && <Loading what="the episode" />}
-      {ep.error && (
-        <Failure error={ep.error} onRetry={ep.reload}>
-          <p>An episode opens from here while it waits; a consolidated one is in the log below.</p>
-        </Failure>
-      )}
-      {data && (
-        <>
-          <dl className="episode-facts">
-            <dt>Actor</dt>
-            <dd className="mono">{data.actor || '—'}</dd>
-            <dt>Happened</dt>
-            <dd className="num">
-              {when(data.happened_at)} ({age(data.happened_at)})
-            </dd>
-            <dt>Size</dt>
-            <dd className="num">{bytes(data.bytes)}</dd>
-            {data.related?.length > 0 && (
-              <>
-                <dt>Near</dt>
-                <dd className="episode-near">
-                  {data.related.map((r, i) => (
-                    <span key={r.id} className="nowrap">
-                      {i > 0 && ', '}
-                      <button type="button" className="episode-link" onClick={() => onOpen(r.id)}>
-                        #{count(r.id)}
-                      </button>{' '}
-                      <span className="num">{typeof r.score === 'number' ? r.score.toFixed(2) : ''}</span>
-                    </span>
-                  ))}
-                </dd>
-              </>
-            )}
-            {data.cited_by?.length > 0 && (
-              <>
-                <dt>Cited by</dt>
-                <dd>
-                  {data.cited_by.map((path, i) => (
-                    <span key={path} className="nowrap">
-                      {i > 0 && ', '}
-                      <Link className="mono" to={browseTo(slug, path)}>
-                        {path}
-                      </Link>
-                    </span>
-                  ))}
-                </dd>
-              </>
-            )}
-          </dl>
-          <pre className="episode-text">{text}</pre>
-          {last.truncated && last.next_offset > last.offset && (
-            <p className="state-actions">
-              <button type="button" className="btn btn-quiet" onClick={more}>
-                Show the rest
-              </button>
-            </p>
-          )}
-          {restError && <Failure error={restError} onRetry={more} />}
-        </>
-      )}
-    </Dialog>
-  )
-}
-
-// MarkBar is how a person clears the queue: the waiting episodes ticked in
-// the log, an outcome with one line of help, and what the outcome names.
-// One question per decision: the dialog asks before the mark, and the
-// answer is an alert with the counts. A refused mark stays in the dialog
-// with its reason, and the form keeps what was typed.
-function MarkBar({ slug, waiting, ticked, setTicked, onMarked }) {
-  const [outcome, setOutcome] = useState('noop')
-  const [names, setNames] = useState('')
-  const [asking, setAsking] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
-  const current = OUTCOMES.find((o) => o.value === outcome) || OUTCOMES[0]
-
-  function close() {
-    if (busy) return
-    setAsking(false)
-    setError(null)
-  }
-
-  async function mark() {
-    setBusy(true)
-    setError(null)
-    try {
-      const out = await api.post(`${apiBase(slug)}/episodes/consolidate`, {
-        episodes: ticked,
-        outcome: current.value,
-        paths: current.value === 'applied' ? names.split(',').map((p) => p.trim()).filter(Boolean) : [],
-        task: current.value === 'review' ? names.trim() : '',
-      })
-      setAsking(false)
-      onMarked({ ...out, outcome: current.value })
-    } catch (err) {
-      setError(err)
-    }
-    setBusy(false)
-  }
-
-  const lead =
-    current.value === 'noop'
-      ? 'They leave the queue and are listed as noop. The notes stay, and nothing else changes.'
-      : current.value === 'applied'
-        ? 'They leave the queue, listed as applied with the concepts named.'
-        : 'They leave the queue, listed as review with the task named.'
-
-  return (
-    <div className="mark-bar" role="group" aria-label="Mark waiting episodes">
-      <div className="fields-row">
-        <div className="field">
-          <label htmlFor="queue-outcome">Outcome</label>
-          <select id="queue-outcome" value={outcome} onChange={(e) => setOutcome(e.target.value)} aria-describedby="queue-outcome-help">
-            {OUTCOMES.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        {current.input && (
-          <div className="field">
-            <label htmlFor="queue-names">{current.input}</label>
-            <input id="queue-names" type="text" className="mono" autoComplete="off" spellCheck="false" placeholder="notes/deploy, runbooks/rollback" value={names} onChange={(e) => setNames(e.target.value)} />
-          </div>
-        )}
-        <div className="field">
-          <span className="queue-count num">{count(ticked.length)} selected</span>
-          <span className="state-actions">
-            <button
-              type="button"
-              className="btn btn-quiet"
-              disabled={waiting.length === 0}
-              onClick={() => setTicked(ticked.length === waiting.length ? [] : waiting.map((e) => e.id))}
-            >
-              {ticked.length === waiting.length && waiting.length > 0 ? 'Clear the lot' : 'Select all waiting'}
-            </button>
-            <button type="button" className="btn" disabled={ticked.length === 0} onClick={() => setAsking(true)}>
-              Mark selected
-            </button>
-          </span>
-        </div>
-      </div>
-      <p className="help" id="queue-outcome-help">
-        {current.help}
-      </p>
-      {asking && (
-        <Dialog
-          title={`Mark ${count(ticked.length)} episode${ticked.length === 1 ? '' : 's'}`}
-          onClose={close}
-          actions={
-            <>
-              <button type="button" className="btn btn-quiet" onClick={close} autoFocus>
-                Keep them waiting
-              </button>
-              <button type="button" className="btn btn-primary" onClick={mark} disabled={busy}>
-                Mark
-              </button>
-            </>
-          }
-        >
-          <p>{lead}</p>
-          <p className="help">
-            The mark is <span className="mono">memory_consolidate</span> through the admin route, audited under your name. It changes no concept, and the notes stay.
-          </p>
-          {error && (
-            <Failure error={error}>
-              <p>
-                {error.status === 400
-                  ? 'capsa refused the mark: the outcome names something that is not there, or names nothing. Close this and name the paths or the task, or choose another outcome.'
-                  : error.status === 404
-                    ? 'An episode is not waiting in this bundle any more — an agent may have marked it. Close this: the log is read again.'
-                    : 'Nothing was marked. Close this and try again.'}
-              </p>
-            </Failure>
-          )}
-        </Dialog>
-      )}
-    </div>
-  )
-}
-
 export default function QueueScreen({ route }) {
   const parts = route.split('/')
   const slug = parts.length > 2 && parts[2] ? decodeURIComponent(parts[2]) : ''
