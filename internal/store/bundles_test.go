@@ -67,7 +67,7 @@ func TestBundlesAreCreatedRefreshedListedAndDeleted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, *again, *got, "read back as stored")
 	_, err = r.GetBundle(ctx, "nope")
-	assert.ErrorIs(t, err, ErrNotFound)
+	require.ErrorIs(t, err, ErrNotFound)
 
 	ops, err := r.UpsertBundle(ctx, "ops", "Operations", "", "", nil)
 	require.NoError(t, err)
@@ -93,7 +93,7 @@ func TestBundlesAreCreatedRefreshedListedAndDeleted(t *testing.T) {
 	assert.Equal(t, "bundle.delete", rows[0].Action)
 	assert.Equal(t, "kb", rows[0].Path, "a bundle's row names the slug where a concept's names the path")
 	assert.Equal(t, "kb", auditDetail(t, &rows[0])["slug"])
-	assert.ErrorIs(t, r.DeleteBundle(ctx, "kb", nil), ErrNotFound, "once")
+	require.ErrorIs(t, r.DeleteBundle(ctx, "kb", nil), ErrNotFound, "once")
 	_, err = r.GetBundle(ctx, "kb")
 	assert.ErrorIs(t, err, ErrNotFound)
 }
@@ -128,7 +128,7 @@ func TestCreateBundleIsCreateOnlyWithItsRow(t *testing.T) {
 	_, err = r.CreateBundle(ctx, "fresh", "", "", "0.3", nil, &AuditRow{Actor: "admin", Action: "bundle.create", Extra: map[string]any{"bad": make(chan int)}})
 	require.Error(t, err)
 	_, err = r.GetBundle(ctx, "fresh")
-	assert.ErrorIs(t, err, ErrNotFound, "nothing is left behind by a refused row")
+	require.ErrorIs(t, err, ErrNotFound, "nothing is left behind by a refused row")
 
 	// Without an audit there is no row: the import's way of a bare bundle.
 	_, err = r.CreateBundle(ctx, "bare", "", "", "0.3", nil, nil)

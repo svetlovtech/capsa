@@ -52,7 +52,7 @@ func TestResendsAreCountedOnTheRepository(t *testing.T) {
 		_, err := r.Send(ctx, tokenWrite())
 		var ce *ConflictError
 		require.ErrorAs(t, err, &ce)
-		assert.ErrorIs(t, err, ErrConflict)
+		require.ErrorIs(t, err, ErrConflict)
 		assert.Equal(t, 4, ce.Attempts, "the sends the request was given")
 		assert.Len(t, *seen, 4)
 		assert.Equal(t, ResendStats{Writes: 1, Resends: 3, Exhausted: 1}, r.Resends())
@@ -93,7 +93,7 @@ func TestErrConflictIsTypedAndRetryable(t *testing.T) {
 	require.ErrorAs(t, err, &ce)
 	require.ErrorIs(t, err, ErrConflict)
 	require.True(t, helixdb.IsConflict(ce.Err), "the server's answer is kept")
-	assert.NotErrorIs(t, err, ErrVersionConflict, "not a version: the caller need not read again")
+	require.NotErrorIs(t, err, ErrVersionConflict, "not a version: the caller need not read again")
 	assert.Contains(t, err.Error(), "nothing written — it can be sent again")
 	assert.Contains(t, err.Error(), "3 sends")
 }

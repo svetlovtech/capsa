@@ -74,7 +74,7 @@ func TestListVersionsPageAndGetVersion(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Version{Version: 2, Content: two.Content, ContentHash: two.ContentHash, Actor: "editor", CreatedAt: all[1].CreatedAt}, *v)
 	_, err = r.GetVersion(ctx, res.ID, 9)
-	assert.ErrorIs(t, err, ErrNotFound, "a version the concept never had")
+	require.ErrorIs(t, err, ErrNotFound, "a version the concept never had")
 
 	none, err := r.ListVersionsPage(ctx, 9999, 0, 0)
 	require.NoError(t, err)

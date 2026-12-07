@@ -125,9 +125,9 @@ func TestConceptWriteTakesOneOfItsLanes(t *testing.T) {
 	assert.Contains(t, got.Body, "two")
 	assert.False(t, got.CreatedAt.IsZero())
 	_, err = r.GetConcept(ctx, b.ID, "nowhere")
-	assert.ErrorIs(t, err, ErrNotFound)
+	require.ErrorIs(t, err, ErrNotFound)
 	_, err = r.GetConcept(ctx, "00000000-0000-0000-0000-000000000000", "a")
-	assert.ErrorIs(t, err, ErrNotFound, "no bundle, no concept")
+	require.ErrorIs(t, err, ErrNotFound, "no bundle, no concept")
 
 	rows, err := r.RecentAudit(ctx, 10)
 	require.NoError(t, err)
@@ -135,7 +135,7 @@ func TestConceptWriteTakesOneOfItsLanes(t *testing.T) {
 	assert.Equal(t, "a", rows[0].Path)
 	assert.Equal(t, true, auditDetail(t, &rows[0])["changed"])
 	assert.Equal(t, false, auditDetail(t, &rows[1])["changed"], "the row of a no-op says so")
-	assert.Equal(t, float64(2), auditDetail(t, &rows[0])["version"])
+	assert.EqualValues(t, 2, auditDetail(t, &rows[0])["version"])
 	assert.Equal(t, true, auditDetail(t, &rows[2])["created"])
 	assert.Equal(t, "replace", auditDetail(t, &rows[0])["op"], "what the caller adds")
 }
@@ -155,7 +155,7 @@ func TestConceptWriteAnswersItsConflicts(t *testing.T) {
 	var conflict *VersionConflictError
 	require.ErrorAs(t, err, &conflict)
 	assert.Equal(t, VersionConflictError{Path: "a", Stored: 2, Expected: 1}, *conflict)
-	assert.EqualError(t, err, "capsa: version conflict: a is at version 2, not 1")
+	require.EqualError(t, err, "capsa: version conflict: a is at version 2, not 1")
 
 	// Unchanged content below the expected version is a conflict too.
 	_, err = r.UpsertConceptIfVersion(ctx, concept(b.ID, "a", "two"), "agent", 3)
@@ -174,7 +174,7 @@ func TestConceptWriteAnswersItsConflicts(t *testing.T) {
 	// that is also not found; nothing was created.
 	_, err = r.UpsertConceptIfVersion(ctx, concept(b.ID, "new", "n"), "agent", 3)
 	require.ErrorIs(t, err, ErrVersionConflict)
-	assert.ErrorIs(t, err, ErrNotFound)
+	require.ErrorIs(t, err, ErrNotFound)
 	require.ErrorAs(t, err, &conflict)
 	assert.Equal(t, VersionConflictError{Path: "new", Expected: 3}, *conflict)
 
@@ -183,8 +183,8 @@ func TestConceptWriteAnswersItsConflicts(t *testing.T) {
 	require.NoError(t, err)
 	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "new", "n"), "agent", WriteOptions{MustNotExist: true})
 	require.ErrorIs(t, err, ErrVersionConflict)
-	assert.NotErrorIs(t, err, ErrNotFound)
-	assert.EqualError(t, err, "capsa: version conflict: new exists, at version 1; it was to be created new")
+	require.NotErrorIs(t, err, ErrNotFound)
+	require.EqualError(t, err, "capsa: version conflict: new exists, at version 1; it was to be created new")
 
 	// No bundle, no write.
 	_, err = r.UpsertConceptIf(ctx, concept("00000000-0000-0000-0000-000000000000", "x", "x"), "agent", WriteOptions{})
@@ -205,7 +205,7 @@ func TestConceptWriteUnderALease(t *testing.T) {
 		"the janitor":   {AnyLeaseRefuses: true},
 	} {
 		_, err := r.UpsertConceptIf(ctx, next, "w", o)
-		assert.ErrorIs(t, err, ErrLeaseHeld, name)
+		require.ErrorIs(t, err, ErrLeaseHeld, name)
 	}
 	assert.Equal(t, int64(1), nodeVersion(ctx, r, key), "nothing was written")
 
@@ -221,7 +221,7 @@ func TestConceptWriteUnderALease(t *testing.T) {
 	reopened := concept(b.ID, "tasks/a", "open again")
 	reopened.Type = "Task"
 	_, err = r.UpsertConceptIf(ctx, reopened, "w", WriteOptions{ExceptLeaseOf: "other-token"})
-	assert.ErrorIs(t, err, ErrLeaseHeld, "another token waits for the janitor")
+	require.ErrorIs(t, err, ErrLeaseHeld, "another token waits for the janitor")
 	got, err = r.UpsertConceptIf(ctx, reopened, "w", WriteOptions{AnyLeaseRefuses: true})
 	require.NoError(t, err, "a lease that ran out does not refuse a writer that cannot claim")
 	assert.Equal(t, 3, got.Version)

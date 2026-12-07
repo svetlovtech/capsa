@@ -274,7 +274,7 @@ func TestChangesIsTheFeed(t *testing.T) {
 	assert.Equal(t, 2, by[3].Version, "the version after the change, from the detail")
 	assert.Equal(t, "alpha", by[3].Bundle)
 	assert.Equal(t, "ann", by[3].Actor)
-	assert.Equal(t, "", by[4].Path, "a whole bundle's row shows no path")
+	assert.Empty(t, by[4].Path, "a whole bundle's row shows no path")
 	assert.Equal(t, "beta", by[4].Bundle)
 	assert.Zero(t, by[4].Version, "a bundle-wide change has no version")
 	assert.Equal(t, 1, by[5].Version, "a row without `changed` is a change, with its version")

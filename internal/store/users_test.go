@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -96,7 +95,7 @@ func TestATakenLoginIsAnsweredFromTheViolation(t *testing.T) {
 	var violated *UniqueViolationError
 	require.ErrorAs(t, err, &violated)
 	assert.Equal(t, helixdb.IdxUserLogin, violated.Index, "the index by its name")
-	assert.ErrorIs(t, takenFrom(err), ErrLoginTaken)
+	require.ErrorIs(t, takenFrom(err), ErrLoginTaken)
 
 	// A violation of another index is not a taken login: it passes.
 	other := &UniqueViolationError{Index: helixdb.IdxSessionHash}
@@ -136,7 +135,7 @@ func TestUserIsReadByEveryDoor(t *testing.T) {
 		"an unknown login": func() (*User, error) { return r.GetUserByLogin(ctx, "nobody") },
 	} {
 		_, err := get()
-		assert.ErrorIs(t, err, ErrNotFound, name)
+		require.ErrorIs(t, err, ErrNotFound, name)
 	}
 	raw, err := json.Marshal(ada)
 	require.NoError(t, err)
@@ -150,7 +149,7 @@ func TestUserIsReadByEveryDoor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, hashOfBob, got.PasswordHash)
 	assert.Equal(t, ada.CreatedAt, got.CreatedAt, "nothing else moved")
-	assert.ErrorIs(t, r.SetUserPassword(ctx, "nobody", hashOfAda, nil), ErrNotFound)
+	require.ErrorIs(t, r.SetUserPassword(ctx, "nobody", hashOfAda, nil), ErrNotFound)
 
 	// Disabled once: the time is the server's; a second call moves nothing
 	// and writes no row; enabled, the property is gone.
@@ -174,7 +173,7 @@ func TestUserIsReadByEveryDoor(t *testing.T) {
 	got, err = r.GetUser(ctx, ada.ID)
 	require.NoError(t, err)
 	assert.Nil(t, got.DisabledAt)
-	assert.ErrorIs(t, r.SetUserDisabled(ctx, "nobody", true, nil), ErrNotFound)
+	require.ErrorIs(t, r.SetUserDisabled(ctx, "nobody", true, nil), ErrNotFound)
 
 	// The rows name the user by its id, and carry no hash.
 	row := &AuditRow{Actor: "cli", Action: "user.password"}
@@ -222,7 +221,7 @@ func TestSessionTimesAreTheServers(t *testing.T) {
 		})
 	}
 	_, err := r.CreateSession(t.Context(), "00000000-0000-0000-0000-000000000000", sessionHash(9), sessionTTL, nil)
-	assert.ErrorIs(t, err, ErrNotFound, "an unknown user gets no session")
+	require.ErrorIs(t, err, ErrNotFound, "an unknown user gets no session")
 	assert.Equal(t, int64(3), countNodes(t.Context(), t, r, helixdb.LabelSession))
 	assert.Equal(t, int64(3), countEdges(t.Context(), t, r, helixdb.EdgeHasSession), "each behind its user")
 }
@@ -245,15 +244,15 @@ func TestGetSessionJudgesLiveOnTheServersClock(t *testing.T) {
 		"an unknown hash":        sessionHash(3),
 	} {
 		_, err := r.GetSession(ctx, hash)
-		assert.ErrorIs(t, err, ErrNotFound, name)
+		require.ErrorIs(t, err, ErrNotFound, name)
 	}
 
 	// A disabled user's session is refused in the same read, and answers
 	// again once the user is enabled.
 	require.NoError(t, r.SetUserDisabled(ctx, ada.ID, true, nil))
 	_, err = r.GetSession(ctx, live.Hash)
-	assert.ErrorIs(t, err, ErrUserDisabled)
-	assert.NotErrorIs(t, err, ErrNotFound, "refused is not gone")
+	require.ErrorIs(t, err, ErrUserDisabled)
+	require.NotErrorIs(t, err, ErrNotFound, "refused is not gone")
 	require.NoError(t, r.SetUserDisabled(ctx, ada.ID, false, nil))
 	got, err = r.GetSession(ctx, live.Hash)
 	require.NoError(t, err)
@@ -286,7 +285,7 @@ func TestTouchSessionMovesOnlyLastSeenAt(t *testing.T) {
 	assert.WithinDuration(t, time.Now(), *got.LastSeenAt, time.Minute)
 
 	// An unknown hash is not an error, and writes nothing.
-	assert.NoError(t, r.TouchSession(ctx, sessionHash(7)))
+	require.NoError(t, r.TouchSession(ctx, sessionHash(7)))
 	assert.Equal(t, int64(1), countNodes(ctx, t, r, helixdb.LabelSession))
 }
 
@@ -336,10 +335,10 @@ func TestDeleteSessionAndUserSessions(t *testing.T) {
 	ranOut := mustSession(t, r, ada, 3, -time.Minute)
 	bobs := mustSession(t, r, bob, 4, sessionTTL)
 
-	assert.ErrorIs(t, r.DeleteSession(ctx, sessionHash(9), nil), ErrNotFound)
+	require.ErrorIs(t, r.DeleteSession(ctx, sessionHash(9), nil), ErrNotFound)
 	require.NoError(t, r.DeleteSession(ctx, one.Hash, nil))
 	_, err := r.GetSession(ctx, one.Hash)
-	assert.ErrorIs(t, err, ErrNotFound)
+	require.ErrorIs(t, err, ErrNotFound)
 	assert.Equal(t, int64(3), countEdges(ctx, t, r, helixdb.EdgeHasSession), "the edge went with its node")
 
 	// A user's sessions go together — the ran-out one among them — with
@@ -351,7 +350,7 @@ func TestDeleteSessionAndUserSessions(t *testing.T) {
 	assert.Equal(t, int64(1), countNodes(ctx, t, r, helixdb.LabelSession))
 	for _, hash := range []string{two.Hash, ranOut.Hash} {
 		_, err := r.GetSession(ctx, hash)
-		assert.ErrorIs(t, err, ErrNotFound, "deleted, not merely run out")
+		require.ErrorIs(t, err, ErrNotFound, "deleted, not merely run out")
 	}
 	got, err := r.GetSession(ctx, bobs.Hash)
 	require.NoError(t, err)
@@ -363,5 +362,5 @@ func TestDeleteSessionAndUserSessions(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "one row for the drop, none for the empty page")
 	assert.Equal(t, ada.ID, entries[0].Path)
-	assert.False(t, strings.Contains(string(entries[0].Detail), two.Hash), "no hash in a row")
+	assert.NotContains(t, string(entries[0].Detail), two.Hash, "no hash in a row")
 }

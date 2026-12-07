@@ -84,8 +84,8 @@ func TestCutLiteralContextIsTheFiles(t *testing.T) {
 		}
 		assert.Equal(t, "needle", out[0].Text, "no carriage return in a line")
 		assert.Equal(t, 6, out[0].Line)
-		assert.Equal(t, min(context, 5), len(out[0].Before), "context %d: five lines are before the match", context)
-		assert.Equal(t, min(context, 4), len(out[0].After), "context %d: four are after it", context)
+		assert.Len(t, out[0].Before, min(context, 5), "context %d: five lines are before the match", context)
+		assert.Len(t, out[0].After, min(context, 4), "context %d: four are after it", context)
 		if context == 2 {
 			assert.Equal(t, []string{"1", "2"}, out[0].Before)
 			assert.Equal(t, []string{"4", "5"}, out[0].After)

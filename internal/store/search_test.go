@@ -99,13 +99,13 @@ func TestSearchVectorRanksTheConfiguredModelsChunks(t *testing.T) {
 
 	for name, bad := range map[string][]float32{"short": {1, 2, 3}} {
 		_, err := r.SearchVector(ctx, bad, &Filter{EmbeddingModel: "m"}, 10)
-		assert.ErrorContains(t, err, "dimensions, want", name)
+		require.ErrorContains(t, err, "dimensions, want", name)
 	}
 	nanWide := unitAt(FirstVectorDim, 0)
 	nanWide[0] = float32(math.NaN())
 	for name, bad := range map[string][]float32{"NaN": nanWide, "zero": make([]float32, FirstVectorDim)} {
 		_, err := r.SearchVector(ctx, bad, &Filter{EmbeddingModel: "m"}, 10)
-		assert.ErrorContains(t, err, "unusable", name)
+		require.ErrorContains(t, err, "unusable", name)
 	}
 	_, err = r.SearchVector(ctx, q, &Filter{}, 10)
 	assert.ErrorContains(t, err, "needs the model", "a vector search without the model is refused: another model's chunks would be ranked beside it")
