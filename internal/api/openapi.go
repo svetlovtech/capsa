@@ -1,0 +1,372 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"reflect"
+	"strconv"
+	"strings"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"go.yaml.in/yaml/v3"
+)
+
+// The document of /api/v1: docs/api/openapi.yaml, an OpenAPI document built
+// from the table of routes and from the handlers' own types — the body and
+// the answer of each operation are the Go types the handler decodes and
+// writes, so the schema cannot drift from the code. TestOpenAPIDocument
+// builds it again and fails on a difference; `go test ./internal/api/
+// -run TestOpenAPIDocument -update-openapi` rewrites the file.
+
+// openAPIRevision is the document's revision. Looked up at
+// https://spec.openapis.org/ on 2026-12-07: 3.1.0 is listed there among the
+// versions in force.
+const openAPIRevision = "3.1.0"
+
+// DocumentPath is the document in the repository, from a test's directory.
+const DocumentPath = "../../docs/api/openapi.yaml"
+
+// opDoc is what the document says of one operation of the table: its
+// summary, the resource it is of (the document's tag), the query parameters
+// the handler reads, and the Go types of its body and its answer — nil for
+// a body it has none. status is the answer's code: 200 unless the operation
+// creates, then 201.
+type opDoc struct {
+	summary string
+	kind    string
+	query   []queryDoc
+	body    reflect.Type
+	answer  reflect.Type
+	status  int
+}
+
+// queryDoc is one query parameter a handler reads.
+type queryDoc struct {
+	name, typ, description string
+}
+
+// openAPIDocument builds the document of /api/v1: every line of the table
+// that v1 mounts or plans, under its public path.
+func openAPIDocument(routes []route) (*yaml.Node, error) {
+	paths := ymap()
+	kinds := yseq()
+	seen := map[string]bool{}
+	for _, rt := range routes {
+		if !rt.v1 && !rt.planned {
+			continue
+		}
+		if !seen[rt.doc.kind] {
+			seen[rt.doc.kind] = true
+			kinds.Content = append(kinds.Content, ymap(nodePair{"name", ystr(rt.doc.kind)}))
+		}
+		op, err := operation(rt)
+		if err != nil {
+			return nil, fmt.Errorf("%s %s: %w", rt.method, rt.pattern, err)
+		}
+		put(paths, publicPath(rt.pattern), ymap(nodePair{strings.ToLower(rt.method), op}))
+	}
+	return ymap(
+		nodePair{"openapi", ystr(openAPIRevision)},
+		nodePair{"info", ymap(
+			nodePair{"title", ystr("capsa — the HTTP API for automations")},
+			nodePair{"version", ystr(APIVersion)},
+			nodePair{"description", ystr(documentIntro)},
+		)},
+		nodePair{"security", yseq(ymap(nodePair{"bearerAuth", yseq()}))},
+		nodePair{"tags", kinds},
+		nodePair{"paths", paths},
+		nodePair{"components", ymap(nodePair{"securitySchemes", ymap(nodePair{"bearerAuth",
+			ymap(nodePair{"type", ystr("http")}, nodePair{"scheme", ystr("bearer")})})})},
+	), nil
+}
+
+// documentIntro says what the door is, and what it has not.
+const documentIntro = "The routes of /api/v1, each behind the least scope that fits it: read for a read, " +
+	"write for a write. A token restricted to some bundles sees those alone: a foreign bundle answers 404 on a read " +
+	"and 403 on a write. GET /api/v1 answers the routes the calling token may call. An error is {\"detail\": …}. " +
+	"Not in v1: CORS (a bearer token has no place in a browser), rate limits beyond the login's, webhooks, and the " +
+	"console's session cookie. A route marked planned is in this document and on no server yet."
+
+// operation is one operation of the document, from its line of the table.
+func operation(rt route) (*yaml.Node, error) {
+	op := ymap(
+		nodePair{"operationId", ystr(operationID(rt))},
+		nodePair{"summary", ystr(rt.doc.summary)},
+		nodePair{"tags", yseq(ystr(rt.doc.kind))},
+		nodePair{"security", yseq(ymap(nodePair{"bearerAuth", yseq()}))},
+	)
+	if rt.scope != "" {
+		put(op, "x-scope", ystr(rt.scope))
+	}
+	if rt.planned {
+		put(op, "x-planned", ystr("not on a server yet"))
+	}
+	params := yseq()
+	for _, name := range pathParams(rt.pattern) {
+		typ := "string"
+		if name == "id" || name == "n" {
+			typ = "integer"
+		}
+		params.Content = append(params.Content, parameter(name, "path", typ, paramDoc(name)))
+	}
+	for _, q := range rt.doc.query {
+		params.Content = append(params.Content, parameter(q.name, "query", q.typ, q.description))
+	}
+	if len(params.Content) > 0 {
+		put(op, "parameters", params)
+	}
+	if rt.planned {
+		return op, nil
+	}
+	if rt.doc.body != nil {
+		schema, err := schemaOf(rt.doc.body)
+		if err != nil {
+			return nil, err
+		}
+		put(op, "requestBody", ymap(
+			nodePair{"required", ybool(true)},
+			nodePair{"content", ymap(nodePair{"application/json", ymap(nodePair{"schema", schema})})},
+		))
+	}
+	if rt.doc.answer == nil {
+		return nil, fmt.Errorf("the document needs the answer's type")
+	}
+	schema, err := schemaOf(rt.doc.answer)
+	if err != nil {
+		return nil, err
+	}
+	status := rt.doc.status
+	if status == 0 {
+		status = 200
+	}
+	responses := ymap(nodePair{strconv.Itoa(status), ymap(
+		nodePair{"description", ystr(rt.doc.summary)},
+		nodePair{"content", ymap(nodePair{"application/json", ymap(nodePair{"schema", schema})})},
+	)})
+	put(responses, "default", ymap(
+		nodePair{"description", ystr("An error with {\"detail\": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.")},
+		nodePair{"content", ymap(nodePair{"application/json", ymap(nodePair{"schema", errorSchema()})})},
+	))
+	put(op, "responses", responses)
+	return op, nil
+}
+
+// operationID is the operation's id in the document: the method and the
+// pattern, a path's wildcards dropped — post-bundles-slug-tasks-claim-next.
+// Unique among the lines of /api/v1: the document takes one line a method
+// and a pattern, and a second line of the same two is another door's (the
+// search of the admin API beside the search of /api/v1).
+func operationID(rt route) string {
+	return strings.ToLower(rt.method) + "-" + idChars.Replace(strings.TrimPrefix(rt.pattern, "/"))
+}
+
+// idChars drops from a pattern what an id cannot hold.
+var idChars = strings.NewReplacer("/", "-", "{", "", "}", "", "...", "")
+
+// paramDoc is what a path parameter is.
+func paramDoc(name string) string {
+	switch name {
+	case "slug":
+		return "the bundle's slug"
+	case "path":
+		return "the concept's path under the bundle"
+	case "id":
+		return "the episode's id"
+	case "n":
+		return "the version's number, from 1"
+	}
+	return name
+}
+
+// pathParams names the {parameters} of a pattern, in its order.
+func pathParams(pattern string) []string {
+	var names []string
+	for _, part := range strings.Split(pattern, "/") {
+		if name, ok := strings.CutPrefix(part, "{"); ok {
+			name, _, _ = strings.Cut(name, "...")
+			names = append(names, strings.TrimSuffix(name, "}"))
+		}
+	}
+	return names
+}
+
+func parameter(name, in, typ, description string) *yaml.Node {
+	required := in == "path" || (name == "path" && in == "query")
+	return ymap(
+		nodePair{"name", ystr(name)}, nodePair{"in", ystr(in)}, nodePair{"required", ybool(required)},
+		nodePair{"description", ystr(description)}, nodePair{"schema", ymap(nodePair{"type", ystr(typ)})},
+	)
+}
+
+// errorSchema is the body of every error: {"detail": …}.
+func errorSchema() *yaml.Node {
+	return ymap(nodePair{"type", ystr("object")}, nodePair{"properties",
+		ymap(nodePair{"detail", ymap(nodePair{"type", ystr("string")})})})
+}
+
+// schemaOf is the JSON Schema of a handler's type, as the document's node:
+// the properties and their types are the code's, with the comment above a
+// field as its description; the validation-only keys are dropped — the
+// `required` list and the closed `additionalProperties` (a body's unknown
+// field is ignored, as the decoder reads it), the rule of the MCP server's
+// output schemas.
+func schemaOf(t reflect.Type) (*yaml.Node, error) {
+	s, err := schemaType(t)
+	if err != nil {
+		return nil, err
+	}
+	slim(s)
+	data, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	return jsonNode(data)
+}
+
+// schemaType derives the schema of a handler's type as the document reads
+// it: the deriver's reading, with the rule for a raw JSON message.
+func schemaType(t reflect.Type) (*jsonschema.Schema, error) {
+	s, err := jsonschema.ForType(t, &jsonschema.ForOptions{TypeSchemas: rawIsAnyJSON})
+	if err != nil {
+		return nil, fmt.Errorf("the schema of %s: %w", t, err)
+	}
+	return s, nil
+}
+
+// rawIsAnyJSON is the deriver's rule for a raw JSON message: the type says
+// a byte array, the wire carries whatever JSON it holds (a bundle's settings
+// are an object) — so any JSON is the schema, and nothing narrower.
+var rawIsAnyJSON = map[reflect.Type]*jsonschema.Schema{reflect.TypeFor[json.RawMessage](): {}}
+
+// slim drops the validation-only keys of a derived schema, recursively, and
+// the revision's own $schema: a document in OpenAPI 3.1 carries it once.
+func slim(s *jsonschema.Schema) {
+	s.Required, s.AdditionalProperties, s.Schema = nil, nil, ""
+	for _, child := range s.Properties {
+		slim(child)
+	}
+	for _, group := range [][]*jsonschema.Schema{s.PrefixItems, s.ItemsArray, s.AnyOf, s.OneOf, s.AllOf} {
+		for _, child := range group {
+			slim(child)
+		}
+	}
+	if s.Items != nil {
+		slim(s.Items)
+	}
+}
+
+// jsonNode reads one JSON document as a YAML node, keeping the order of its
+// keys: a schema's type, its properties, its items.
+func jsonNode(data []byte) (*yaml.Node, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	n, err := jsonValue(dec)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("trailing data after the JSON document")
+	}
+	return n, nil
+}
+
+func jsonValue(dec *json.Decoder) (*yaml.Node, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	switch t := tok.(type) {
+	case json.Delim:
+		if t == '{' {
+			m := ymap()
+			for dec.More() {
+				key, err := dec.Token()
+				if err != nil {
+					return nil, err
+				}
+				v, err := jsonValue(dec)
+				if err != nil {
+					return nil, err
+				}
+				m.Content = append(m.Content, ystr(key.(string)), v)
+			}
+			_, err = dec.Token() // }
+			return m, err
+		}
+		s := yseq()
+		for dec.More() {
+			v, err := jsonValue(dec)
+			if err != nil {
+				return nil, err
+			}
+			s.Content = append(s.Content, v)
+		}
+		_, err = dec.Token() // ]
+		return s, err
+	case string:
+		return ystr(t), nil
+	case json.Number:
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!float", Value: t.String()}, nil
+	case bool:
+		return ybool(t), nil
+	default: // null
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}, nil
+	}
+}
+
+// The YAML nodes the document is built of.
+
+type nodePair struct {
+	key string
+	val *yaml.Node
+}
+
+func ymap(pairs ...nodePair) *yaml.Node {
+	m := &yaml.Node{Kind: yaml.MappingNode}
+	for _, p := range pairs {
+		m.Content = append(m.Content, ystr(p.key), p.val)
+	}
+	return m
+}
+
+// put appends a key's value to a mapping, replacing the key when it is there.
+func put(m *yaml.Node, key string, val *yaml.Node) {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			m.Content[i+1] = val
+			return
+		}
+	}
+	m.Content = append(m.Content, ystr(key), val)
+}
+
+func yseq(items ...*yaml.Node) *yaml.Node {
+	return &yaml.Node{Kind: yaml.SequenceNode, Content: items}
+}
+
+// ystr is a string; a long one, or one with a quote in it, is written as a
+// block scalar, which needs no escaping.
+func ystr(s string) *yaml.Node {
+	n := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: s}
+	if len(s) > 80 || strings.ContainsAny(s, "'\n") {
+		n.Style = yaml.FoldedStyle
+	}
+	return n
+}
+
+func ybool(b bool) *yaml.Node {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: strconv.FormatBool(b)}
+}
+
+// marshalDocument is the document as the file holds it.
+func marshalDocument(n *yaml.Node) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(n); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), enc.Close()
+}
