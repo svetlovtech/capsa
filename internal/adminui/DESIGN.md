@@ -66,8 +66,8 @@ What is dropped on the way is a repeat, never a fact: the query log's three
 copies (Search, Logs, Pulse) keep Activity's; the bundles' three tables
 (Browse, Tokens, State) keep Tokens' and a count on State; Pulse's heat map
 and its two latency lines go with its two listings, its timeline stays as
-Activity's one picture. Skills are leaving capsa (#163): nothing here is
-designed for them, and what that step has not removed yet is left alone.
+Activity's one picture. Skills left capsa (#163): nothing here is designed
+for them.
 
 ### The navigation
 
@@ -644,7 +644,7 @@ the vector or «pending» — never the text, never the vector) and **the
 versions**, newest first, one readable beside the current one and «Restore
 this version» asking once — a restore is a new version through the editor's
 path. A task in progress carries a `Lease` fact — who holds it, since when,
-until when; never the token's id — and a skill its `Skill` name. A concept
+until when; never the token's id. A concept
 written from episodes carries their ids as a `Derived from episodes` fact. The
 route follows the concept (`/browse/<slug>/<path…>`), so a link survives a
 reload. **The editor** is the whole file in a monospace `textarea`; Save and
@@ -749,11 +749,9 @@ scopes as chips in the form's order (each carrying the tools it opens), the
 bundles or «all», created, **last used** (the time and its age, «never» when
 no request carried it), active or revoked — and the revoke behind the dialog:
 one question, the safe answer focused. The minting form: a name (shown in the
-audit trail — an agent's name, not a person's), the four scopes as checkboxes
-in the order `read`, `write`, `skills`, `admin`, with one line of help (none
-checked means read; `skills` writes Skill concepts only, and neither `write`
-nor `admin` implies it nor it `write`), and the bundles as comma-separated
-slugs. **The minted token is one dialog that cannot be opened again**: the
+audit trail — an agent's name, not a person's), the three scopes as checkboxes
+in the order `read`, `write`, `admin`, with one line of help (none checked
+means read), and the bundles as comma-separated slugs. **The minted token is one dialog that cannot be opened again**: the
 plaintext is a prop of that dialog alone and is dropped when it closes — a
 read-only field that takes the focus when the dialog opens, the token selected
 whole (a copy is one keystroke, and no button that ends the only showing of it
@@ -1000,7 +998,7 @@ frontmatter list; a version beside the current one and restored through the
 editor's path; the editor — a save by Ctrl+S, a real 409 with its two ways out
 each asking once, a refused write keeping its text, the leave guard dismissed
 and accepted; a new concept, the route following it; a task's lease without
-the token's id, a skill's name; a 404 with a way forward. Against a live
+the token's id; a 404 with a way forward. Against a live
 instance (the content seeded through the admin API): the login, then the same
 way — the chunker's own count, every chunk pending without an embeddings
 endpoint, a file the product refuses, a lease the claim made; the AA gate on
