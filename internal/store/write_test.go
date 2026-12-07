@@ -212,7 +212,7 @@ func TestAWriteTooLargeIsNotSent(t *testing.T) {
 	}))
 	_, err := r.Send(ctx, w)
 	require.ErrorIs(t, err, ErrRequestTooLarge)
-	assert.ErrorContains(t, err, "24.0 MiB of at most 15")
+	require.ErrorContains(t, err, "24.0 MiB of at most 15")
 	assert.Zero(t, countNodes(ctx, t, r, helixdb.LabelConcept), "nothing reached the server")
 
 	// What measures is the body on the wire, not the value: the same four
@@ -360,7 +360,7 @@ func TestSendRetriesAConflictAlone(t *testing.T) {
 		_, err := r.Send(ctx, tokenWrite())
 		var ce *ConflictError
 		require.ErrorAs(t, err, &ce)
-		assert.ErrorIs(t, err, ErrConflict)
+		require.ErrorIs(t, err, ErrConflict)
 		assert.Equal(t, 4, ce.Attempts)
 		assert.Len(t, *seen, 4, "sent the bounded number of times, and no more")
 		assert.True(t, helixdb.IsConflict(ce.Err), "the server's text is kept")

@@ -43,7 +43,7 @@ func TestDeleteConceptsNotInKeepsWhatALeaseHolds(t *testing.T) {
 
 	assert.Equal(t, int64(2), countNodes(ctx, t, r, helixdb.LabelConcept), "kept and the held task stay")
 	_, err = r.GetConcept(ctx, b.ID, "a")
-	assert.ErrorIs(t, err, ErrNotFound)
+	require.ErrorIs(t, err, ErrNotFound)
 
 	// Everything under a deleted concept went with it, and its edges.
 	assert.Equal(t, int64(0), countNodes(ctx, t, r, helixdb.LabelChunk), "a's chunks went with it")
@@ -62,7 +62,7 @@ func TestDeleteConceptsNotInKeepsWhatALeaseHolds(t *testing.T) {
 		assert.Equal(t, true, detail["deleted"])
 		assert.Equal(t, true, detail["changed"])
 		if row.Path == "a" {
-			assert.Equal(t, float64(2), detail["version"], "the version it had")
+			assert.EqualValues(t, 2, detail["version"], "the version it had")
 		}
 	}
 	assert.Equal(t, map[string]bool{"a": true, "tasks/free": true}, paths, "a row per deleted concept")

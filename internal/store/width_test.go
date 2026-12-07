@@ -73,7 +73,7 @@ func TestAVectorOfAnotherWidthIsPendingOnANarrowIndex(t *testing.T) {
 	// of another width asks nothing, and the engine refuses the vector too.
 	_, err = r.SetChunkEmbeddings(ctx, wide, 1, narrow, []int{0}, [][]float32{unitAt(FirstVectorDim, 0)})
 	require.ErrorContains(t, err, "unusable vector")
-	assert.ErrorContains(t, err, "the width is 256")
+	require.ErrorContains(t, err, "the width is 256")
 	_, err = r.SearchVector(ctx, unitAt(FirstVectorDim, 0), &Filter{EmbeddingModel: narrow}, 10)
 	require.ErrorContains(t, err, "dimensions, want 256")
 	_, err = c.Cypher(ctx, "wide_through_narrow", "MATCH (k:Chunk {text: $text}) SET k.embedding = $vec", map[string]any{"text": "wide once", "vec": unitAt(FirstVectorDim, 0)})

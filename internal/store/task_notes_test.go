@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -147,7 +146,7 @@ func TestAddTaskNote(t *testing.T) {
 					assert.False(t, held.Until.IsZero())
 					assert.Contains(t, err.Error(), "holder")
 				} else {
-					assert.False(t, errors.As(err, &held))
+					assert.NotErrorAs(t, err, &held)
 				}
 			}
 			assert.Equal(t, before, versionOf(t, r, got.task), "a note writes no version")

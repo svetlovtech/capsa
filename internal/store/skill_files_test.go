@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -377,7 +376,7 @@ func TestALeaseGuardsAChangedSkillsFilesNeverAnUnchangedOnes(t *testing.T) {
 		o := rule.o
 		o.ExpectedVersion = 1
 		_, err := r.PutSkillWithFiles(ctx, changed, "agent", fileSet("z.md"), o)
-		assert.ErrorIs(t, err, ErrLeaseHeld, rule.name)
+		require.ErrorIs(t, err, ErrLeaseHeld, rule.name)
 	}
 	after, err := r.ListSkillFiles(ctx, res.ID)
 	require.NoError(t, err)
@@ -387,7 +386,7 @@ func TestALeaseGuardsAChangedSkillsFilesNeverAnUnchangedOnes(t *testing.T) {
 	// A stale expected version through a rule that passes — the holder's
 	// own: refused as well, and the files with it.
 	_, err = r.PutSkillWithFiles(ctx, changed, "agent", fileSet("z.md"), WriteOptions{ExceptLeaseOf: "holder-token", ExpectedVersion: 5})
-	assert.ErrorIs(t, err, ErrVersionConflict)
+	require.ErrorIs(t, err, ErrVersionConflict)
 	after, err = r.ListSkillFiles(ctx, res.ID)
 	require.NoError(t, err)
 	assert.Equal(t, before, after, "the version and the rule are one guard")
@@ -435,7 +434,7 @@ func TestAFileSetTooLargeForOneRequest(t *testing.T) {
 	// answer is an error — never a quiet nothing.
 	_, err = down.PutSkillWithFiles(ctx2, sk, "agent", fileSet("a.md"), WriteOptions{})
 	require.Error(t, err)
-	assert.False(t, errors.Is(err, ErrRequestTooLarge), "a set that fits is the server's to refuse: %v", err)
+	assert.NotErrorIs(t, err, ErrRequestTooLarge, "a set that fits is the server's to refuse: %v", err)
 }
 
 // downRepo is a repository over a server that is not there.
@@ -535,7 +534,7 @@ func TestDeleteSkillsNotIn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), gone)
 	_, err = r.GetConcept(ctx, b.ID, "skills/drop")
-	assert.ErrorIs(t, err, ErrNotFound)
+	require.ErrorIs(t, err, ErrNotFound)
 	_, err = r.GetConcept(ctx, b.ID, "notes/plain")
 	require.NoError(t, err, "a Note stays")
 	list, err := r.ListSkillFiles(ctx, dropped.ID)
@@ -734,8 +733,8 @@ func TestSkillFilesAgainstADownServer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.call()
 			require.Error(t, err)
-			assert.False(t, errors.Is(err, ErrRequestTooLarge), "a small set was sent: %v", err)
-			assert.False(t, errors.Is(err, ErrNotFound), "a server that is down is not an answer: %v", err)
+			require.NotErrorIs(t, err, ErrRequestTooLarge, "a small set was sent: %v", err)
+			assert.NotErrorIs(t, err, ErrNotFound, "a server that is down is not an answer: %v", err)
 		})
 	}
 }

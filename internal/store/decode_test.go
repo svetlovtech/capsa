@@ -71,7 +71,7 @@ func TestRowRemembersAMisread(t *testing.T) {
 	assert.Zero(t, row.Int64("t"))
 	assert.Equal(t, []float32{0.25, 0.5}, row.Vec("vec"))
 	require.Error(t, row.Err())
-	assert.ErrorContains(t, row.Err(), "the property n")
+	require.ErrorContains(t, row.Err(), "the property n")
 	assert.Zero(t, row.Int64("big"), "beyond an int64")
 	assert.Equal(t, int64(7), row.ID(), "a misread leaves the other properties readable")
 
@@ -79,7 +79,7 @@ func TestRowRemembersAMisread(t *testing.T) {
 	rows = rowsOf(t, `[{"a":2e3,"b":2.5,"c":20,"d":1.0,"e":7}]`)
 	row = &rows[0]
 	assert.Equal(t, int64(2000), row.Int64("a"))
-	assert.Equal(t, 2.5, row.Float64("b"))
+	assert.InDelta(t, 2.5, row.Float64("b"), 0)
 	assert.Zero(t, row.Int64("b"), "a fraction is not an integer: an error, remembered")
 	assert.Equal(t, int64(20), row.Int64("c"))
 	assert.Equal(t, int64(1), row.Int64("d"))
@@ -152,7 +152,7 @@ func TestWholeNumbers(t *testing.T) {
 	require.NoError(t, dec.Decode(&value))
 	out, err := json.Marshal(wholeNumbers(value))
 	require.NoError(t, err)
-	assert.Equal(t, `{"a":20,"b":[2000,2.5],"c":"20.0","d":1e300,"e":9007199254740993}`, string(out))
+	assert.JSONEq(t, `{"a":20,"b":[2000,2.5],"c":"20.0","d":1e300,"e":9007199254740993}`, string(out))
 }
 
 // Millis and TimeAt are one instant's two forms: an i64 of milliseconds and

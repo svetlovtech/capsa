@@ -422,7 +422,7 @@ func TestNoCreateLaneOnceTheReadFoundTheConcept(t *testing.T) {
 	wire.reset()
 	wire.afterRead = func() {
 		gone, kept, err := other.DeleteConceptsNotIn(ctx, kb.ID, nil, nil)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.EqualValues(t, 1, gone)
 		assert.Zero(t, kept)
 	}

@@ -266,7 +266,7 @@ func TestEpisodeQueue(t *testing.T) {
 	_, pending, _ = episodeState(t, r, foreign)
 	assert.True(t, pending)
 	_, _, err = r.MarkEpisodesConsolidated(ctx, b.ID, []int64{1 << 40}, "noop", nil)
-	assert.ErrorIs(t, err, ErrNotFound)
+	require.ErrorIs(t, err, ErrNotFound)
 	_, _, err = r.MarkEpisodesConsolidated(ctx, b.ID, nil, "noop", nil)
 	require.Error(t, err)
 

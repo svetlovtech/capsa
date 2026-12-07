@@ -55,9 +55,9 @@ func TestSetTaskRank(t *testing.T) {
 	// Anything else is not found: another bundle's, another path's, an
 	// unknown id.
 	other := seedBundle(t, r, "other")
-	assert.ErrorIs(t, r.SetTaskRank(ctx, id, 9, tokenID(2), audit, other, "tasks/a"), ErrNotFound)
-	assert.ErrorIs(t, r.SetTaskRank(ctx, id, 9, tokenID(2), audit, b, "tasks/elsewhere"), ErrNotFound)
-	assert.ErrorIs(t, r.SetTaskRank(ctx, 999_999, 9, tokenID(2), audit, b, "tasks/a"), ErrNotFound)
+	require.ErrorIs(t, r.SetTaskRank(ctx, id, 9, tokenID(2), audit, other, "tasks/a"), ErrNotFound)
+	require.ErrorIs(t, r.SetTaskRank(ctx, id, 9, tokenID(2), audit, b, "tasks/elsewhere"), ErrNotFound)
+	require.ErrorIs(t, r.SetTaskRank(ctx, 999_999, 9, tokenID(2), audit, b, "tasks/a"), ErrNotFound)
 	assert.Equal(t, int64(7), rankOf(t, r, id))
 	assert.Equal(t, key, b.Slug+"/tasks/a")
 }

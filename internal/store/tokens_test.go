@@ -81,7 +81,7 @@ func TestCreateTokenAndLookItUp(t *testing.T) {
 		"by name": func() (*Token, error) { return r.GetTokenByName(ctx, "nobody") },
 	} {
 		_, err := get()
-		assert.ErrorIs(t, err, ErrNotFound, name)
+		require.ErrorIs(t, err, ErrNotFound, name)
 	}
 
 	// An unrestricted token: no bundle_ids on the node, nil in Go — which
@@ -172,8 +172,8 @@ func TestATakenNameIsRefusedByItsIndex(t *testing.T) {
 			var violation *UniqueViolationError
 			require.ErrorAs(t, err, &violation)
 			assert.Equal(t, tc.index, violation.Index)
-			assert.ErrorContains(t, err, "create token: capsa: the index "+tc.index)
-			assert.NotErrorIs(t, err, ErrNotFound)
+			require.ErrorContains(t, err, "create token: capsa: the index "+tc.index)
+			require.NotErrorIs(t, err, ErrNotFound)
 			assert.False(t, helixdb.IsConflict(err), "never sent again")
 			// The hashed value is the server's own text: nothing of the token's.
 			assert.Contains(t, err.Error(), "<hashed secondary value>")
@@ -220,7 +220,7 @@ func TestRevokeToken(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, got.RevokedAt, still.RevokedAt, "the first time stands")
 
-	assert.ErrorIs(t, r.RevokeToken(ctx, "00000000-0000-0000-0000-000000000000", nil), ErrNotFound)
+	require.ErrorIs(t, r.RevokeToken(ctx, "00000000-0000-0000-0000-000000000000", nil), ErrNotFound)
 	assert.Equal(t, int64(1), countNodes(ctx, t, r, helixdb.LabelAudit), "nothing was written for an unknown id")
 }
 

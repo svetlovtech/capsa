@@ -53,8 +53,8 @@ func TestAClaimIsSentAgainWithinABudgetOfTime(t *testing.T) {
 		assert.False(t, ok)
 		var ce *ConflictError
 		require.ErrorAs(t, err, &ce)
-		assert.ErrorIs(t, err, ErrConflict)
-		assert.NotErrorIs(t, err, ErrVersionConflict)
+		require.ErrorIs(t, err, ErrConflict)
+		require.NotErrorIs(t, err, ErrVersionConflict)
 		// No least count of sends here: a slow first answer may spend the
 		// budget whole, and Retry returns after that one send — the sends
 		// after a conflict are counted in the case above.
@@ -84,7 +84,7 @@ func TestAClaimIsSentAgainWithinABudgetOfTime(t *testing.T) {
 		_, _, err := r.ClaimTask(ctx, 7, "token-a", "holder", testLease)
 		require.Error(t, err)
 		assert.Less(t, time.Since(started), 2*time.Second, "the budget is ten seconds: the deadline ended the sends")
-		assert.Error(t, ctx.Err(), "the deadline passed while the claim was being sent: it ended the sends")
+		require.Error(t, ctx.Err(), "the deadline passed while the claim was being sent: it ended the sends")
 		assert.Zero(t, r.Resends().Exhausted, "a budget of ten seconds was not exhausted")
 	})
 }

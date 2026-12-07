@@ -561,7 +561,7 @@ func TestClaimNextReadyTaskDrainsTheQueue(t *testing.T) {
 			<-start
 			for {
 				got, ok, err := r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(i), "", testLease)
-				assert.NoError(t, err)
+				require.NoError(t, err)
 				if !ok {
 					return
 				}
