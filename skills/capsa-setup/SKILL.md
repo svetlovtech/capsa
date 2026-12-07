@@ -638,7 +638,7 @@ tools the user will see:
 | `task_create` | a task: `title`, `description?`, `path?`, `depends_on?[]`, `body?`, `derived_from?[]` (episodes it comes from) | write |
 | `task_list` | a bundle's open tasks by default (`status` for another one, `all` for every): status, `rank` (the board's order, the lowest first), dependencies, `ready`, the live lease | read |
 | `task_claim` | take the lease of a task by `path` (again, to renew it), or of the next ready one — the board's order, the lowest `rank` first — with `next: true` and `prefix?` | write |
-| `task_update` | `action: complete`, `fail`, `cancel` or `release` on a task the token holds (`reason?` with `fail`); `cancel` on an open task and `reopen` on a closed one (`done`, `failed`, `cancelled`) by any writer | write |
+| `task_update` | `action: complete`, `fail`, `cancel` or `release` on a task the token holds (`reason?` with `fail`; `handoff?` with `release` — where the holder stopped and what is next, 1–2 000 characters, read by the next claim); `cancel` on an open task and `reopen` on a closed one (`done`, `failed`, `cancelled`) by any writer | write |
 | `task_note` | a note in the task's journal — where a worker says where it stopped; a node behind the task — the owner's choice was open; this is the default taken; `bundle`, `path`, `text` (1–2 000 characters after trimming); the lease rule holds: the holder notes freely, another token's lease refuses, a task with no lease takes a note from any token; `capsa export` writes none and `capsa import` prunes nothing for them | write |
 
 When several agents write to the same memory, tell the client's agent what
