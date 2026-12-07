@@ -1,0 +1,157 @@
+# The HTTP API for automations: `/api/v1`
+
+capsa has two HTTP doors besides `/mcp`. The **admin API** (`/api/admin`, the README's
+«Admin page and admin API») is the console's and the installation's: every route behind the
+`admin` scope, a session's cookie admitted too. The **automation's door** is `/api/v1`: the
+same service, a subset of the routes, each behind **the least scope that fits it** — `read`
+for a read, `write` for a write — and a bearer token alone: the door reads no cookie, since
+a bearer token has no place in a browser. An automation that searches, stores a concept or
+claims tasks needs a token with `read` and `write`, never `admin`.
+
+The contract is one document, [`openapi.yaml`](openapi.yaml), generated from the code and
+held true by a test (below). This page is what the document cannot say: the rules, the errors
+and what was left out.
+
+## The rules
+
+- **A token and its scopes.** `Authorization: Bearer mem_…`, a token made with `capsa token
+  create --name automation --scopes read,write`. Every route states its scope in the
+  document (`x-scope`) and in the index; a token without it answers 403.
+- **The bundle restriction holds on every route**, as everywhere (AGENTS.md §5, rule 3): a
+  token made with `--bundles ops` sees `ops` alone. A foreign bundle answers **404 on a read**
+  — exactly like an unknown one, so the difference reveals nothing — and **403 on a write**.
+  A read that names no bundle answers the token's own view: `GET /bundles` lists the bundles
+  of the restriction alone, a search and the change feed show what the token may see.
+- **A write is audited and versioned as `api:<token name>`**, as a write of the admin API is
+  `admin:<token name>`: the audit log names the door beside the token. A claim through this
+  door is held from `http-api` (the lease's `harness`).
+- **No answer is larger than the page the service answers.** The document's `limit` is the
+  page's size; `0` is the default page. Nothing here is the MCP byte budget's: a client of
+  this door reads JSON, not a context.
+- **capsa stores plaintext** and no setting takes a key (journal 020): what a token may read
+  through `/api/v1` it may read through `/mcp` with the same scopes. The door adds nothing to
+  what a token's scopes already allow.
+
+## The index
+
+`GET /api/v1` answers every active token, whatever its scopes:
+
+```json
+{"version":"v1","document":"/api/v1/openapi.yaml","routes":[{"method":"GET","path":"/api/v1/search","scope":"read","summary":"A search, the answer memory_search gives"}],"planned":[…],"not_in_v1":[…]}
+```
+
+`routes` are the lines the calling token may call — a method, a path, a scope each; `planned`
+the ones it would be allowed once they are built (below); `not_in_v1` what the door has not.
+An automation finds its way without the document.
+
+## The routes, by resource
+
+The authoritative list is the document; this is its map. Every path is under `/api/v1`.
+
+| Resource | Route | Scope | Answers |
+| --- | --- | --- | --- |
+| **search** | `GET /search` (`?q=`, `?bundle=`, `?limit=`, `?mode=vector\|word`, `?rerank=on\|off`) | `read` | the `memory_search` answer itself: `mode`, `hits`, `low_confidence` — none of the console's explanation |
+| **bundles** | `GET /bundles` | `read` | the bundles the token may see, with `concepts`, `chunks`, `indexed`, `pending_chunks` |
+| **concepts** | `GET /bundles/{slug}/concepts` (`?prefix=`, `?include_deprecated=true`) | `read` | `{concepts: […]}` |
+| | `GET /bundles/{slug}/concepts/{path}` | `read` | the current file: `content`, `version`, `status`, `trust_tier`, `neighbors` |
+| | `PUT /bundles/{slug}/concepts/{path}` — `{"content", "expected_version"}` | `write` | `bundle`, `path`, `version`, `created`, `status`, `trust_tier`; **201** when created, 200 when stored over |
+| | `GET /bundles/{slug}/versions/{path}` (`?before=`, `?limit=`) | `read` | `versions` — number, actor, time, size, hash; never the content |
+| | `GET /bundles/{slug}/version/{n}/{path}` | `read` | one version as it was written |
+| | `GET /bundles/{slug}/chunks/{path}` (`?after=`, `?limit=`) | `read` | `chunks` — ordinal, heading, size, hash, the state of the vector |
+| **episodes** | `GET /bundles/{slug}/episodes` (`?limit=`) | `read` | the episode log, the newest first |
+| | `GET /bundles/{slug}/episodes/inbox` (`?after=`, `?limit=`; or `?q=` by words) | `read` | the consolidation queue as `memory_inbox` sees it: groups, a suggestion, candidates |
+| | `GET /bundles/{slug}/episodes/{id}` (`?offset=`, `?limit=`) | `read` | one waiting episode in a window of its text |
+| | `POST /bundles/{slug}/episodes/consolidate` — `{"episodes", "outcome", "paths", "task"}` | `write` | what `memory_consolidate` answers |
+| **lint** | `GET /bundles/{slug}/lint` | `read` | a stored bundle against the OKF rules (`docs/lint.md`) |
+| | `POST /bundles/{slug}/lint/fix` — `{"apply": true}` | `write` | the report and `fixes`; without `apply` a dry run |
+| **tasks** | `GET /bundles/{slug}/tasks` (`?status=`, `?prefix=`, `?limit=`, `?cursor=`) | `read` | `{tasks, next_cursor}` |
+| | `POST /bundles/{slug}/tasks` — the `task_create` arguments (`title`, `body`, `path`, `depends_on`) | `write` | `bundle`, `path`, `title`, `status`, `version`; **201** |
+| | `POST /bundles/{slug}/tasks/claim` — `{"path", "holder"}` | `write` | `{task: {…, holder, lease_expires_at}}`; 409 under another token's live lease |
+| | `POST /bundles/{slug}/tasks/claim-next` — `{"prefix", "holder"}` | `write` | `{task: …}`, `task` null when nothing is ready |
+| | `POST /bundles/{slug}/tasks/renew` — `{"path"}` | `write` | the task as claimed |
+| | `POST …/tasks/complete`, `…/release`, `…/cancel`, `…/reopen` — `{"path"}` | `write` | `bundle`, `path`, `status`, `version` |
+| | `POST …/tasks/fail` — `{"path", "reason"}` | `write` | the same |
+| | `GET /bundles/{slug}/tasks/notes?path=` (`?before=`, `?limit=`) | `read` | `{notes, next_before}` — a task's journal, the newest note first |
+| | `POST /bundles/{slug}/tasks/notes` — `{"path", "text"}` | `write` | `{bundle, path, note}`; **201** |
+| **changes** | `GET /changes` (`?since=`, `?bundle=`, `?limit=`, `?newest=true`) | `read` | the change feed of `memory_changes`: identifiers and versions, never a body |
+
+A task's transitions name the task in the **body**, never in the path: the server's mux cannot
+follow a `{path}` wildcard with a literal. Only the lease's holder completes, fails or releases
+a claimed task; an open task is cancelled, and a closed one reopened, by any token with `write`
+(`docs/tasks-skills.md` §3).
+
+## The version check: `expected_version`
+
+It means on this door what it means on `memory_put` and `memory_edit`: **absent is no check,
+`0` creates only, `n` must match.** A concept that changed since the caller read it answers
+**409** and is left alone; a write of unchanged content is a success (`created: false`), never a
+conflict. The check is a read before the write, not an atomic compare-and-set — it catches a
+stale automation, not two writes landing together. The same value is `0` on `PUT` for «only if
+new», which is how an automation makes a concept once.
+
+## Errors
+
+Every error is JSON `{"detail": "…"}`, with the status the admin API answers for the same cause:
+
+| Status | When |
+| --- | --- |
+| 400 | an invalid argument (`rerank=maybe`, a cursor that is not a number, `newest` with `since`), an invalid concept, path or task body |
+| 401 | no `Authorization` header — a session cookie alone is 401 here: the door reads no cookie |
+| 403 | an inactive or unknown token; a token without the route's scope; a write into a bundle outside a restricted token's list |
+| 404 | a bundle or a concept not there — or outside the token's restriction, on a read: the same answer |
+| 409 | a version conflict (`expected_version`), a task claimed or held under another token's lease, a transition the task's state refuses |
+| 413 / 422 | a body over 4 MiB / a malformed one |
+| 503 | the token store or the graph is not answering — the token is fine, try again |
+
+## The document, and how it is kept true
+
+[`openapi.yaml`](openapi.yaml) is an OpenAPI document, revision 3.1.0 — the version the design
+named; looked up at <https://spec.openapis.org/> on 2026-12-07, where the latest published is
+3.2.1 and the 3.1 line stands at 3.1.2, the same feature set. **Nobody writes it by hand.** It
+is built from two things in the code:
+
+1. **The table of routes** (`internal/api/v1.go`, `routes`): the one list a route of either
+   door is a line of — a method, a pattern, a scope, a handler, whether `/api/v1` has it, and
+   beside each line what the document says of its query parameters.
+2. **The handlers' own types**: the body a handler decodes and the answer it writes are Go
+   types, and `github.com/google/jsonschema-go` derives each schema from them — the properties
+   and their types are the code's, the comment above a field its description.
+
+`TestOpenAPIDocument` builds the document again and fails on one byte of difference — a path,
+a method, a scope, a parameter, a field. `go test ./internal/api/ -run TestOpenAPIDocument
+-update-openapi` rewrites the file after a change, and the diff is read in the pull request.
+`TestV1Routes` walks every line with a token that has its scope and validates each answer
+against the document's schema; `TestRouteTable` pins that a line of `/api/v1` carries the least
+scope — a `GET` never `write`, another method never `read` — and that a planned line is on no
+server.
+
+What the document does not check: that a handler reads every query parameter its line
+declares. The declaration is beside the route, in one table, and a parameter the handler reads
+that the line does not name is a defect of the line — caught in review, not by the test.
+
+## Not in v1
+
+- **CORS** — a bearer token has no place in a browser; the door sends no `Access-Control-*`
+  header.
+- **Rate limits** beyond the login's (SECURITY.md) and **webhooks**: nothing is pushed
+  (`docs/mcp.md` §6a); an automation polls `GET /changes`.
+- **The installation's routes**, which stay under `/api/admin` alone behind `admin`: tokens,
+  the login, status, stats, the query log, the audit log, the pulse, the graph, the funnel,
+  the task board and its move, the reorder, and the creating and the deleting of a bundle.
+- **The lease route** (`GET …/lease/{path}`): the answer is the task's own through a claim.
+- **Three operations MCP has and no HTTP route has yet** — `memory_remember` (an episode
+  appended), `memory_edit` (a section's edit), `memory_deprecate`. They have their place in the
+  table and in the document (marked `x-planned`, and `planned` in the index) and are built by
+  the next step; on a server today they answer 404.
+
+## Three calls
+
+A search, a concept put, the next task claimed — as the README shows them run by hand:
+
+```bash
+curl -s -H "Authorization: Bearer $CAPSA_TOKEN" 'http://127.0.0.1:8080/api/v1/search?q=deploy&bundle=ops&limit=5'
+curl -s -X PUT -H "Authorization: Bearer $CAPSA_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"content":"---\ntype: How-to\n---\nDeploy\nOne step.\n","expected_version":0}' \
+  'http://127.0.0.1:8080/api/v1/bundles/ops/concepts/howto/deploy'
+curl -s -X POST -H "Authorization: Bearer $CAPSA_TOKEN" 'http://127.0.0.1:8080/api/v1/bundles/ops/tasks/claim-next'
+```
