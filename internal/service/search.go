@@ -362,14 +362,21 @@ func lowConfidence(hits []store.Hit) bool {
 const (
 	keyBoostPerTerm = 0.02
 	keyBoostMax     = 0.06
-	maxPerConcept   = 2 // chunks of one concept among the first results
-	diversityWindow = 5
+	// maxPerConcept is how many chunks of one concept diversify lets
+	// among the first diversityWindow hits of an answer: one, so the page
+	// the tool answers by default (eight hits) holds eight distinct files
+	// whenever the answer has them. The answer is of files — a hit is a
+	// chunk, and the whole file is a memory_get away — and the benchmark
+	// reads the eighth distinct file of an answer, which is the default
+	// page's own cut.
+	maxPerConcept   = 1
+	diversityWindow = 8
 )
 
 // lexRerank applies the cheap, measured tweaks on top of the provider's order
 // (the vector search): a small boost for chunks that literally contain query
 // terms (identifiers and numbers stay findable whatever the model makes of
-// them), then at most two chunks per concept among the first results, so one
+// them), then one chunk per concept among the first eight results, so one
 // long document cannot fill the whole answer.
 func lexRerank(hits []store.Hit, terms []string, limit int) []store.Hit {
 	long := make([]string, 0, len(terms))
@@ -451,7 +458,13 @@ func onePerConcept(hits []store.Hit, n int) []store.Hit {
 }
 
 // diversify keeps at most maxPerConcept chunks of one concept among the
-// first results, so one long document cannot fill the whole answer.
+// first diversityWindow hits of an answer, so one long document cannot fill
+// the whole answer: a page of eight hits holds eight distinct files whenever
+// the answer has them, and a ninth hit may repeat a concept. A hit that is
+// the first of its concept is never skipped, so the files of an answer stand
+// in the order the search ranked them, at every limit — the rank of a file
+// among the distinct ones is the search's own. Fewer distinct concepts than
+// the window end shorter than the limit: one hit a concept, at any limit.
 func diversify(hits []store.Hit, limit int) []store.Hit {
 	out := make([]store.Hit, 0, min(limit, len(hits)))
 	perConcept := map[int64]int{}
