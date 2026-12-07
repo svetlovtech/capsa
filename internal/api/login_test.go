@@ -216,6 +216,36 @@ func TestLoginRoutesAnswerLoopbackAlone(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, outside(http.MethodGet, "/api/admin/bundles", "").Code)
 	assert.Equal(t, http.StatusOK, outside(http.MethodGet, "/api/admin/bundles", credentialBearer).Code)
 
+	// Every other method too (finding P9): the mux's own 405 named the route
+	// before the gate ran. From outside each method now reads as an unknown
+	// path — the status, the headers, the body — and from loopback a wrong
+	// one keeps the mux's 405 with Allow. The routes are mounted from the
+	// bearer's one list.
+	assert.Equal(t, Prefix+"/login", bearer.RouteLogin.Pattern)
+	assert.Equal(t, Prefix+"/logout", bearer.RouteLogout.Pattern)
+	assert.Equal(t, Prefix+"/me", bearer.RouteMe.Pattern)
+	for _, route := range []bearer.LoopbackRoute{bearer.RouteLogin, bearer.RouteLogout, bearer.RouteMe} {
+		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions} {
+			if method == route.Method || (route.Method == http.MethodGet && method == http.MethodHead) {
+				continue
+			}
+			unknown := write(h, httptest.NewRequest(method, "/api/admin/no-such-route", http.NoBody))
+			require.Equal(t, http.StatusNotFound, unknown.Code, method)
+			got := write(h, httptest.NewRequest(method, route.Pattern, http.NoBody)) // the peer: 192.0.2.1
+			assert.Equal(t, unknown.Code, got.Code, "%s %s", method, route.Pattern)
+			assert.Equal(t, unknown.Header(), got.Header(), "%s %s", method, route.Pattern)
+			assert.Equal(t, unknown.Body.String(), got.Body.String(), "%s %s", method, route.Pattern)
+			refused := write(h, from(t, method, route.Pattern, ""))
+			assert.Equal(t, http.StatusMethodNotAllowed, refused.Code, "%s %s", method, route.Pattern)
+			// The mux's own Allow: a GET pattern is one a HEAD is allowed too.
+			want := route.Method
+			if route.Method == http.MethodGet {
+				want = "GET, HEAD"
+			}
+			assert.Equal(t, want, refused.Header().Get("Allow"), "%s %s", method, route.Pattern)
+		}
+	}
+
 	// A session from outside is admitted nowhere, even on a bearer route.
 	req := httptest.NewRequest(http.MethodGet, "/api/admin/bundles", http.NoBody)
 	req.Header.Set(headerSecFetchSite, "same-origin") // the site named: the peer is what refuses
