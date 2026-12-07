@@ -1052,7 +1052,7 @@ func TestAdminEpisodes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/bundles/ops/episodes/consolidate", reader, `{"episodes":[1],"outcome":"noop"}`).status,
 		"the admin scope is the gate")
-	log, err := svc.Episodes(t.Context(), tok, slugOps, 0)
+	log, err := svc.Episodes(t.Context(), tok, slugOps, store.EpisodeFilter{}, 0)
 	require.NoError(t, err)
 	require.Len(t, log.Episodes, 2)
 	assert.Equal(t, "noop", log.Episodes[0].Outcome, "newest first: the second note was marked")

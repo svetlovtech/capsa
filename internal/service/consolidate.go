@@ -75,7 +75,7 @@ func (s *Service) Consolidate(ctx context.Context, tok *store.Token, slug string
 		return nil, err
 	}
 	audit := &store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: "episode.consolidate", Extra: markExtra(paths, task)}
-	marked, already, err := s.repo.MarkEpisodesConsolidated(ctx, b.ID, ids, outcome, audit)
+	marked, already, err := s.repo.MarkEpisodesConsolidated(ctx, b.ID, ids, outcome, paths, task, audit)
 	if err != nil {
 		return nil, wrap("consolidate", err)
 	}
