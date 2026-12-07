@@ -204,7 +204,7 @@ func Compare(before, after *Scored, beforeName, afterName string) (*Comparison, 
 		{"R@3", before.Metrics.R3, after.Metrics.R3},
 		{"R@5", before.Metrics.R5, after.Metrics.R5},
 		{"R@10", before.Metrics.R10, after.Metrics.R10},
-		{"MRR@10", before.Metrics.MRR10, after.Metrics.MRR10},
+		{mrr10Metric, before.Metrics.MRR10, after.Metrics.MRR10},
 	}
 	if !before.column {
 		// A negative has no rank: a column of a split counts none.
@@ -378,9 +378,13 @@ func figure(v float64, decimals int) string { return strconv.FormatFloat(v, 'f',
 
 // decimalsOf is the decimals a metric is recorded with: MRR@10 three, a
 // count none, a recall one.
+// mrr10Metric is the mean reciprocal rank at ten: the name a gate judges
+// it by, a comparison's column and the metric's decimals.
+const mrr10Metric = "MRR@10"
+
 func decimalsOf(metric string) int {
 	switch metric {
-	case "MRR@10":
+	case mrr10Metric:
 		return 3
 	case "negative_returned":
 		return 0

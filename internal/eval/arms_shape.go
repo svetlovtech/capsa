@@ -273,9 +273,9 @@ func askShape(ctx context.Context, svc *service.Service, tok *store.Token, q Que
 			// The reason names no query: the service's never do (rule 1).
 			return nil, fmt.Errorf("the search: %w", err)
 		}
-		want := "vector"
+		want := ModeVector
 		if mode == service.ModeWord {
-			want = "fts"
+			want = ModeFTS
 		}
 		if res.Mode != want {
 			return nil, fmt.Errorf("%w: the %s leg answered as %s", ErrLegFellBack, mode, res.Mode)
@@ -359,7 +359,7 @@ func (sh *Shape) rare(ctx context.Context, svc *service.Service, tok *store.Toke
 		if err != nil {
 			return fmt.Errorf("the rare words' search: %w", err)
 		}
-		if res.Mode != "fts" {
+		if res.Mode != ModeFTS {
 			return fmt.Errorf("%w: the words answered as %s", ErrLegFellBack, res.Mode)
 		}
 		kept, ok := All(res.Hits, text)
