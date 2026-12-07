@@ -292,15 +292,37 @@ func (r *Repo) TaskNoteHeads(ctx context.Context, conceptIDs []int64) (counts ma
 	if err != nil || len(edges) == 0 {
 		return nil, nil, err
 	}
+	counts, newest := taskNoteCounts(edges)
+	byID, err := r.notesByID(ctx, newestNoteIDs(conceptIDs, newest), op)
+	if err != nil {
+		return nil, nil, err
+	}
+	heads = make(map[int64]TaskNote, len(byID))
+	for task, n := range newest {
+		if note, ok := byID[n]; ok {
+			heads[task] = note
+		}
+	}
+	return counts, heads, nil
+}
+
+// taskNoteCounts counts the notes behind the edges read, task by task, and
+// names the newest of each: a note's nid is its node's own id, so the
+// greatest `$to` behind a task is its newest note.
+func taskNoteCounts(edges []noteEdge) (counts map[int64]int, newest map[int64]int64) {
 	counts = make(map[int64]int, len(edges))
-	newest := make(map[int64]int64)
+	newest = make(map[int64]int64)
 	for _, e := range edges {
 		counts[e.from]++
 		if n, ok := newest[e.from]; !ok || e.to > n {
 			newest[e.from] = e.to
 		}
 	}
-	// The notes to read, in the caller's order, each once.
+	return counts, newest
+}
+
+// newestNoteIDs is the notes to read, in the caller's order, each once.
+func newestNoteIDs(conceptIDs []int64, newest map[int64]int64) []int64 {
 	var wanted []int64
 	seen := make(map[int64]bool, len(newest))
 	for _, id := range conceptIDs {
@@ -309,30 +331,31 @@ func (r *Repo) TaskNoteHeads(ctx context.Context, conceptIDs []int64) (counts ma
 			wanted = append(wanted, newest[id])
 		}
 	}
+	return wanted
+}
+
+// notesByID reads those notes' nodes by their ids — one request, bounded by
+// the tasks it starts from — and holds them by id. A task with no note is
+// absent from its answer.
+func (r *Repo) notesByID(ctx context.Context, wanted []int64, op string) (map[int64]TaskNote, error) {
 	q := helix.ReadQuery("task_note_heads")
 	ids := q.ParamArray("ids", wanted, helix.ParamTypeI64())
 	q.VarAs("notes", helix.G().N(helix.NodeParam(ids.Name)).ValueMap(noteProps...))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("notes"), &out); err != nil {
-		return nil, nil, opErr(op, err)
+		return nil, opErr(op, err)
 	}
 	rows, err := Rows(out["notes"])
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", op, err)
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	notes, err := notesOfRows(rows)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", op, err)
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	byID := make(map[int64]TaskNote, len(notes))
 	for _, n := range notes {
 		byID[n.ID] = n
 	}
-	heads = make(map[int64]TaskNote, len(notes))
-	for task, n := range newest {
-		if note, ok := byID[n]; ok {
-			heads[task] = note
-		}
-	}
-	return counts, heads, nil
+	return byID, nil
 }
