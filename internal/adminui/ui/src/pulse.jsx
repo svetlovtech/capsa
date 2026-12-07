@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
-import { Failure, Loading, View } from './ui.jsx'
+import { Failure, Loading, View, When, dayKey } from './ui.jsx'
 import './pulse.css'
 
 // The pulse: is the memory alive — who writes, when, how much — and what do
-// the queries fail to find. The last N days, in UTC, counted off the two
+// the queries fail to find. The last N days (UTC), counted off the two
 // listings whose rows the page shows under the canvas (/api/admin/audit and
 // /api/admin/queries, a page of LIMIT rows each); when a listing is cut at
 // its limit, or a restricted token may not read it, the counts come from
@@ -27,16 +27,13 @@ const KINDS = [
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const ROWS_SHOWN = 50
 
-const dayOf = (iso) => {
-  const ms = Date.parse(iso)
-  return Number.isNaN(ms) ? null : new Date(ms).toISOString().slice(0, 10)
-}
+const dayOf = (iso) => dayKey(Date.parse(iso))
 
 // windowDays is the N days of the window, oldest first, today last.
 function windowDays(n) {
   const today = new Date()
   const start = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()) - (n - 1) * 86400000
-  return Array.from({ length: n }, (_, i) => new Date(start + i * 86400000).toISOString().slice(0, 10))
+  return Array.from({ length: n }, (_, i) => dayKey(start + i * 86400000))
 }
 
 // countChanges is the service's ChangesByDay on the client: the feed's kinds
@@ -121,7 +118,6 @@ async function loadPulse(days) {
 const count = (n) => (n === undefined || n === null ? '—' : String(n))
 const pct = (n, of) => (of ? `${Math.round((100 * n) / of)}%` : '—')
 const shortDay = (day) => day.slice(5)
-const clock = (iso) => new Date(iso).toISOString().slice(11, 19)
 
 // Timeline is the change feed as a row a kind and a column a day: the count
 // as the height, on a square-root scale (a day of one import would flatten
@@ -337,7 +333,7 @@ export default function PulseScreen() {
   return (
     <View title="Pulse">
       <p className="lede">
-        Is the memory alive — who writes, when, how much — and what do the queries fail to find? The last {days} days, in UTC.
+        Is the memory alive — who writes, when, how much — and what do the queries fail to find? The last {days} days by the server&apos;s calendar (UTC).
       </p>
       <div className="state-actions">
         <label className="pulse-window">
@@ -578,7 +574,7 @@ export default function PulseScreen() {
                 {auditRows.map((row) => (
                   <tr key={row.id}>
                     <th scope="row">
-                      <span className="mono">{clock(row.created_at)}</span>
+                      <When at={row.created_at} />
                     </th>
                     <td>
                       <span className="mono">{row.action}</span>
@@ -626,7 +622,7 @@ export default function PulseScreen() {
                 {queryRows.map((row) => (
                   <tr key={row.id} className={row.results ? '' : 'pulse-row-empty'}>
                     <th scope="row">
-                      <span className="mono">{clock(row.created_at)}</span>
+                      <When at={row.created_at} />
                     </th>
                     <td>
                       <span className="mono">{row.tool}</span>

@@ -957,3 +957,10 @@ code {
 .issue strong {
   color: var(--color-fg);
 }
+
+/* An age on every screen — the component When: the mono, small. */
+.when {
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}

@@ -13,7 +13,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { Link, NavContext } from './router.jsx'
 import { Frontmatter, Reader, browseTo, splitFile, statusWord } from './reader.jsx'
-import { Failure, Loading, View } from './ui.jsx'
+import { Failure, Loading, View, When } from './ui.jsx'
 import './map.css'
 
 const enc = encodeURIComponent
@@ -423,7 +423,9 @@ function StarReader({ slug, path, star, lines, onClose, onOpen }) {
         <dt>Version</dt>
         <dd>{version === undefined ? star.version : version}</dd>
         <dt>Updated</dt>
-        <dd>{when ? withMillis(when) : '—'}</dd>
+        <dd>
+          <When at={when} />
+        </dd>
       </dl>
       {newer && (
         <p className="help">
@@ -446,12 +448,6 @@ function StarReader({ slug, path, star, lines, onClose, onOpen }) {
       </p>
     </aside>
   )
-}
-
-// withMillis is an instant as the API gives it, cut to the second.
-function withMillis(when) {
-  const d = new Date(when)
-  return Number.isNaN(d.getTime()) ? when : d.toISOString().slice(0, 19).replace('T', ' ')
 }
 
 // MapHead is /map: the bundles, a map each.
