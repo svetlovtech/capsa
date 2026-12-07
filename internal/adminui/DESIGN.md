@@ -40,7 +40,7 @@ wrong is said once, with its remedy; every stamp is an age.
 | (b) find the note about X | Search finds concepts; episodes only by eye | Search keeps to concepts (the agent's tool answers those); Notes has a filter over the text of the notes it read, in the page |
 | (c) is the search any good for Y | Search | unchanged, but for its reranker control and its history |
 | (d) what waits, triage it | Queue | unchanged in shape; the mark on the row of the log; the outcome in words |
-| (e) who holds which task | Board → a bundle | **Tasks**: one board over every bundle first, a bundle's board under it |
+| (e) who holds which task | Board → a bundle | **Tasks** (as built): `/board` is every bundle's board — the bundles that hold a task, each a group; a bundle's own board under it |
 | (f) a token, the least scope | Tokens | unchanged; a preset a line («reads only», «reads and writes»); the token's tool groups a field after Bundles |
 | (g) is it healthy; what did the last query cost | State; Logs | **Today's sentence** (built); one cause and one remedy on System; the last query is the first row of Activity's «What was asked» |
 
@@ -176,11 +176,20 @@ unlinked stars it was a section for four nameless dots.
 **Tasks** (`/board`, `/board/<slug>`). The board as built — five columns, a
 card a row, its place in the margin, the holder, the newest note, «Next for
 task_claim», the keyboard, the poll with its «Updated N s ago» — with three
-changes. **`/board` is every bundle's board**: the bundles that hold a task,
-each a group of the five columns, so «who holds which task» is one click and
-not a bundle first; `/board/<slug>` is one bundle's. «Refresh» goes where the
-board polls (a failed poll keeps its «Try again»). Every stamp carries its
-age.
+changes, built. **`/board` is every bundle's board**: every bundle's board is
+read, and the bundles that hold a task stand each a group — the slug, the
+summary line (N tasks; done, failed, cancelled) with «all N», and the five
+columns, ten cards a column — in the listing's order, so «who holds which
+task» is one click and not a bundle first; a bundle without a task is no
+group, and when no bundle holds one the empty state names the way to a
+bundle's board. `/board/<slug>` is one bundle's, fifty a column. One component
+is a bundle's board on both routes — the same cards, the keyboard, the drag
+and the dialogs; the keyboard scope and the live region are a board's own. The
+poll is the page's — one timer, and when the log moves every board reads again,
+since a row of the audit names no bundle; a failed poll is said once for the
+page with its «Try again», and a board's own failed read in the board. No
+«Refresh» on either route: a write of a board is followed by its own read.
+Every stamp carries its age.
 
 ```
 ┌──────────┬────────────────────────────────────────────────────────────────┐
@@ -420,7 +429,7 @@ Five states, and every screen has each of them.
 | Today | «Nothing has changed since the bundle was made» (an import is a change); a bundle without a note shows no block, never an empty heading | eight changes, three notes a bundle — a summary with no «More»; the link into the whole is the way on |
 | Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle», and the fallback says which leg answered | a hit's text is the chunk as the agent gets it, as the budget cut it |
 | Memory | a bundle without a concept: «Empty — `capsa import` fills it»; a filter without a match: names it, «Clear» | the reader's measure is 72ch; the versions newest first, «More» |
-| Tasks | a bundle without a task: «No task — New task makes one»; every bundle's board shows the bundles that hold one | a column scrolls inside itself; a card's note is two lines, the whole in the card's editor |
+| Tasks | a bundle without a task is no group on `/board`, and when no bundle holds one: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first»; a bundle whose board cannot be read says so in its group, with the retry | a column scrolls inside itself; a card's note is two lines, the whole in the card's editor |
 | Notes | nothing waits: «Nothing waits in guide» with the window named — an old note is found by widening it | the note on the row is two lines, the whole in the dialog; the log the newest fifty, «More» |
 | Activity | no change in the window: the window named, «Widen»; «No search in the log yet» under an empty query log | the feed pages by its cursor, «More»; the query log the newest fifty |
 | System | «No search in the log yet» where «Latency by tool» has no row | nine figures in rows of three under 1024; the tokens table scrolls in its wrapper, its first column staying |
@@ -625,7 +634,7 @@ link to a concept or a hit survives a reload.
 |---|---|---|---|
 | Search | `/search` | Run the query an agent sent and read each hit: its score, its source, its latency | `/search?mode=…`, `/status`, `/bundles`, `/queries` |
 | Browse | `/browse`, `/browse/<slug>/…` | Is it healthy, what is in it: the bundles, a concept, its chunks and versions, the editor | `/bundles`, a bundle's concepts, a concept, its chunks, versions and lease |
-| Board | `/board`, `/board/<slug>` | Who holds which task, until when, and what is blocked by what | a bundle's board, the transitions, `/audit` for the poll |
+| Board | `/board`, `/board/<slug>` | Who holds which task, until when, and what is blocked by what — every bundle at once | the bundles, every bundle's board (ten cards a column on `/board`, fifty on a bundle's own), the transitions, `/audit` for the poll |
 | Queue | `/queue`, `/queue/<slug>` | What waits to be consolidated, and with which candidates | `/status`, `/bundles`, a bundle's inbox and episodes, the mark |
 | Map | `/map`, `/map/<slug>` | What is in a bundle at a glance: its concepts as stars, its links as lines, its islands | `/bundles`, a bundle's graph, a concept |
 | Pulse | `/pulse` | Is the memory alive: who writes, when, how much, and what the queries fail to find | `/audit`, `/queries`, `/pulse` |
@@ -753,7 +762,8 @@ version stays in the history). Leaving an edited concept (another concept,
 another section, the tab) asks through the browser's own confirm; the editor's
 Cancel and the conflict actions ask in the console's dialog only.
 
-**The board** (`/board/<slug>`). Five columns under a rule each — open, in
+**The board** (`/board/<slug>`; a group on `/board`, ten cards a column). Five
+columns under a rule each — open, in
 progress, done, failed, cancelled — never a card grid: a card is a row between
 rules, **its place in the margin** in tabular figures, the title in the serif,
 the facts in the monospace: the path, what it waits for by the tasks' names,
@@ -768,9 +778,12 @@ moves under `prefers-reduced-motion`. A move is the transition an agent would
 make, through the same service methods: **a drag is a wish until the answer
 comes** — a refused move is an alert naming the card, the column it stayed
 in, the server's reason and who holds it until when. Kept current by a poll
-of the audit every 5 s while the tab is shown, one read of the board when the
-log moved: «Updated 3 s ago» in place of a pulsing dot; a failed poll is a
-line with its reason and «Try again». One primary button a view («New task»);
+of the audit every 5 s while the tab is shown — the page's, one timer for
+every group — one read of the boards when the log moved: «Updated 3 s ago» in
+place of a pulsing dot; a failed poll is a line with its reason and «Try
+again», once for the page. There is no «Refresh»: the poll keeps the board,
+and a write of a board is followed by its own read. One primary button a view
+(«New task», in each group too);
 cancel and fail ask once in the dialog, reopen and a reorder do not. **The
 card's editor** is the menu's first item: a dialog that reads the task when it
 opens — the title first in the focus — and saves what it shows under the
