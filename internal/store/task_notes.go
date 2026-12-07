@@ -116,12 +116,9 @@ func (e *LeaseHeldError) Unwrap() error { return ErrLeaseHeld }
 // ErrNotFound. No version is written: a note is not a transition.
 func (r *Repo) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text string, audit AuditRow, b *Bundle, path string) (TaskNote, error) {
 	const op = "add task note"
-	text = strings.TrimSpace(text)
-	if text == "" || utf8.RuneCountInString(text) > MaxTaskNoteText {
-		return TaskNote{}, fmt.Errorf("%w: a note is 1 to %d characters, after trimming", ErrInvalidTaskNote, MaxTaskNoteText)
-	}
-	if b == nil || path == "" {
-		return TaskNote{}, fmt.Errorf("%w: the audit row names the bundle and the task's path", ErrInvalidTaskNote)
+	text, err := noteText(text, b, path)
+	if err != nil {
+		return TaskNote{}, err
 	}
 	w := newWrite("task_note")
 	token := w.Str("token", tokenID)
@@ -155,6 +152,27 @@ func (r *Repo) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text s
 	if err != nil {
 		return TaskNote{}, fmt.Errorf("%s: %w", op, err)
 	}
+	return noteAnswer(ans, op, conceptID, tokenID, text)
+}
+
+// noteText is a note's text as it is stored — trimmed, 1 to MaxTaskNoteText
+// characters — and the bundle and the task's path the audit row names; a
+// note without them is ErrInvalidTaskNote.
+func noteText(text string, b *Bundle, path string) (string, error) {
+	text = strings.TrimSpace(text)
+	if text == "" || utf8.RuneCountInString(text) > MaxTaskNoteText {
+		return "", fmt.Errorf("%w: a note is 1 to %d characters, after trimming", ErrInvalidTaskNote, MaxTaskNoteText)
+	}
+	if b == nil || path == "" {
+		return "", fmt.Errorf("%w: the audit row names the bundle and the task's path", ErrInvalidTaskNote)
+	}
+	return text, nil
+}
+
+// noteAnswer reads what the request's answer brought back: the note's row;
+// else the lease that refused the lane, as ErrLeaseHeld naming the holder and
+// the end; else no task of that bundle and path, ErrNotFound.
+func noteAnswer(ans *Answer, op string, conceptID int64, tokenID, text string) (TaskNote, error) {
 	row, found, err := ans.Row("got")
 	if err != nil {
 		return TaskNote{}, fmt.Errorf("%s: the note did not come back: %w", op, err)
