@@ -304,34 +304,15 @@ func (r *Repo) MarkEpisodesConsolidated(ctx context.Context, bundleID string, id
 		return nil, nil, errors.New("mark episodes: no episodes given")
 	}
 	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
-	var slug string
-	if audit != nil {
-		if slug, err = r.bundleSlug(ctx, bundleID); err != nil {
-			return nil, nil, fmt.Errorf("mark episodes: %w", err)
-		}
+	slug, err := r.markSlug(ctx, audit, bundleID)
+	if err != nil {
+		return nil, nil, err
 	}
 	for range markAttempts {
-		rows, err := r.Rows(ctx, NewPage(helixdb.LabelEpisode).Eq("bundle_id", bundleID).
-			InInts("seq", ids).Props("seq", "pending"))
+		marked, already, err := r.episodeMarks(ctx, bundleID, ids)
 		if err != nil {
-			return nil, nil, opErr("mark episodes", err)
+			return nil, nil, err
 		}
-		already, marked = nil, nil
-		for i := range rows {
-			if rows[i].Err() != nil {
-				return nil, nil, fmt.Errorf("mark episodes: %w", rows[i].Err())
-			}
-			if rows[i].Bool("pending") {
-				marked = append(marked, rows[i].Int64("seq"))
-			} else {
-				already = append(already, rows[i].Int64("seq"))
-			}
-		}
-		if len(marked)+len(already) != len(ids) {
-			return nil, nil, fmt.Errorf("%w: an episode given is not an episode of this bundle", ErrNotFound)
-		}
-		slices.Sort(marked)
-		slices.Sort(already)
 		if len(marked) == 0 {
 			return nil, already, nil
 		}
@@ -346,11 +327,8 @@ func (r *Repo) MarkEpisodesConsolidated(ctx context.Context, bundleID string, id
 			RemoveProperty("embedding").RemoveProperty("embedding_model").
 			SetProperty("embedded", helix.ExprVal(false)))
 		if audit != nil {
-			detail := make(map[string]any, len(audit.Extra)+2)
-			maps.Copy(detail, audit.Extra)
-			detail["episodes"], detail["outcome"] = marked, outcome
 			w.CounterIf("m", helixdb.AuditCounter)
-			w.AuditIf("m", *audit, &Bundle{ID: bundleID, Slug: slug}, "", detail)
+			w.AuditIf("m", *audit, &Bundle{ID: bundleID, Slug: slug}, "", markDetail(audit.Extra, marked, outcome))
 		}
 		ans, err := r.Send(ctx, w)
 		if err != nil {
@@ -362,6 +340,56 @@ func (r *Repo) MarkEpisodesConsolidated(ctx context.Context, bundleID string, id
 		// The lane refused: an episode stopped waiting since the read. Read again.
 	}
 	return nil, nil, fmt.Errorf("mark episodes: %w after %d attempts", ErrConflict, markAttempts)
+}
+
+// markSlug is the bundle's slug for the audit row, read when there is one;
+// nothing without an audit row.
+func (r *Repo) markSlug(ctx context.Context, audit *AuditRow, bundleID string) (string, error) {
+	if audit == nil {
+		return "", nil
+	}
+	slug, err := r.bundleSlug(ctx, bundleID)
+	if err != nil {
+		return "", fmt.Errorf("mark episodes: %w", err)
+	}
+	return slug, nil
+}
+
+// episodeMarks is the read of a mark: the episodes given, sorted into those
+// that still wait and those marked already, each in id order. Every id must
+// be an episode of the bundle, whatever its state: one that is not is
+// ErrNotFound.
+func (r *Repo) episodeMarks(ctx context.Context, bundleID string, ids []int64) (marked, already []int64, err error) {
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelEpisode).Eq("bundle_id", bundleID).
+		InInts("seq", ids).Props("seq", "pending"))
+	if err != nil {
+		return nil, nil, opErr("mark episodes", err)
+	}
+	for i := range rows {
+		if rows[i].Err() != nil {
+			return nil, nil, fmt.Errorf("mark episodes: %w", rows[i].Err())
+		}
+		if rows[i].Bool("pending") {
+			marked = append(marked, rows[i].Int64("seq"))
+		} else {
+			already = append(already, rows[i].Int64("seq"))
+		}
+	}
+	if len(marked)+len(already) != len(ids) {
+		return nil, nil, fmt.Errorf("%w: an episode given is not an episode of this bundle", ErrNotFound)
+	}
+	slices.Sort(marked)
+	slices.Sort(already)
+	return marked, already, nil
+}
+
+// markDetail is the audit row's detail of a mark: the caller's extra, the
+// ids marked and the outcome — identifiers only.
+func markDetail(extra map[string]any, marked []int64, outcome string) map[string]any {
+	detail := make(map[string]any, len(extra)+2)
+	maps.Copy(detail, extra)
+	detail["episodes"], detail["outcome"] = marked, outcome
+	return detail
 }
 
 // queueEpisodes decodes the rows of a queue page.
