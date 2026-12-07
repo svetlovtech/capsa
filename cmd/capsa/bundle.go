@@ -101,6 +101,43 @@ func noteRefused(w io.Writer, r service.IndexResult) {
 	}
 }
 
+// cursorKey is the field of an export's document with the cursor the next
+// --since starts from.
+const cursorKey = "cursor"
+
+// exportSince writes what the change feed changed since a cursor into the
+// directory of an earlier export.
+func exportSince(cmd *cobra.Command, svc *service.Service, slug, dir string, from int64, yes bool) error {
+	d, err := svc.ExportBundleSince(cmd.Context(), slug, dir, from, yes)
+	if err != nil {
+		if errors.Is(err, service.ErrDirNotEmpty) {
+			return fmt.Errorf("export: %w; rerun with --yes to write into it", err)
+		}
+		return fmt.Errorf("export: %w", err)
+	}
+	printJSON(map[string]any{"slug": slug, "since": d.Since, cursorKey: d.Cursor, "changed": d.Changed, "written": d.Written, "removed": d.Removed, "whole_bundle": d.Whole, "dir": dir})
+	return nil
+}
+
+// exportBundle writes a whole bundle into a directory. The head is read
+// before the files: it is the cursor the next --since starts from, and
+// nothing committed while the files are written is missed (service.FeedHead).
+func exportBundle(cmd *cobra.Command, svc *service.Service, slug, dir string, yes bool) error {
+	cursor, err := svc.FeedHead(cmd.Context())
+	if err != nil {
+		return fmt.Errorf("export: %w", err)
+	}
+	n, err := svc.ExportBundle(cmd.Context(), slug, dir, yes)
+	if err != nil {
+		if errors.Is(err, service.ErrDirNotEmpty) {
+			return fmt.Errorf("export: %w; rerun with --yes to write into it", err)
+		}
+		return fmt.Errorf("export: %w", err)
+	}
+	printJSON(map[string]any{"slug": slug, "concepts": n, cursorKey: cursor, "dir": dir})
+	return nil
+}
+
 // newExportCmd is `capsa export`: write a bundle back as an OKF directory.
 // With --since CURSOR — the `cursor` of an earlier export — it writes only
 // what the change feed changed since, into the directory of that export,
@@ -131,32 +168,9 @@ func newExportCmd(c *cli) *cobra.Command {
 				return err
 			}
 			if since != "" {
-				d, err := svc.ExportBundleSince(cmd.Context(), slug, dir, from, yes)
-				if err != nil {
-					if errors.Is(err, service.ErrDirNotEmpty) {
-						return fmt.Errorf("export: %w; rerun with --yes to write into it", err)
-					}
-					return fmt.Errorf("export: %w", err)
-				}
-				printJSON(map[string]any{"slug": slug, "since": d.Since, "cursor": d.Cursor, "changed": d.Changed, "written": d.Written, "removed": d.Removed, "whole_bundle": d.Whole, "dir": dir})
-				return nil
+				return exportSince(cmd, svc, slug, dir, from, yes)
 			}
-			// The head is read before the files: it is the cursor the
-			// next --since starts from, and nothing committed while the
-			// files are written is missed (service.FeedHead).
-			cursor, err := svc.FeedHead(cmd.Context())
-			if err != nil {
-				return fmt.Errorf("export: %w", err)
-			}
-			n, err := svc.ExportBundle(cmd.Context(), slug, dir, yes)
-			if err != nil {
-				if errors.Is(err, service.ErrDirNotEmpty) {
-					return fmt.Errorf("export: %w; rerun with --yes to write into it", err)
-				}
-				return fmt.Errorf("export: %w", err)
-			}
-			printJSON(map[string]any{"slug": slug, "concepts": n, "cursor": cursor, "dir": dir})
-			return nil
+			return exportBundle(cmd, svc, slug, dir, yes)
 		},
 	}
 	cmd.Flags().StringVarP(&slug, "slug", "s", "", "bundle slug")

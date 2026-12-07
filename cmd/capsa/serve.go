@@ -139,33 +139,59 @@ func newReadyCmd(c *cli) *cobra.Command {
 // listen address (a container's healthcheck probing another container).
 const readinessAddrEnv = "READINESS_ADDR"
 
+// readinessURL is the URL of the probe: the one READINESS_ADDR names, else
+// /readyz of addr. Only an http(s) URL of the loopback is taken.
+func readinessURL(addr string) (string, error) {
+	if probe := os.Getenv(readinessAddrEnv); probe != "" {
+		addr = probe
+	} else {
+		addr = loopbackReadyURL(addr)
+	}
+	u, err := url.Parse(addr)
+	if err != nil {
+		return "", fmt.Errorf("invalid readiness address: %w", err)
+	}
+	if err := loopbackHTTP(u); err != nil {
+		return "", err
+	}
+	return addr, nil
+}
+
+// loopbackReadyURL is /readyz of the configured listen address, a host:port:
+// the default port when none is configured, and the loopback host for a
+// wildcard bind (":8116").
+func loopbackReadyURL(addr string) string {
+	if addr == "" {
+		addr = loopbackHost + ":8116"
+	}
+	if _, port, err := net.SplitHostPort(addr); err == nil && strings.HasPrefix(addr, ":") {
+		addr = loopbackHost + ":" + port
+	}
+	return "http://" + addr + "/readyz"
+}
+
+// loopbackHTTP refuses a readiness address that is not http(s), or does not
+// target the loopback.
+func loopbackHTTP(u *url.URL) error {
+	if u.Scheme != httpScheme && u.Scheme != "https" {
+		return fmt.Errorf("readiness address must use http or https scheme: %s", u.Scheme)
+	}
+	if host := u.Hostname(); host != "localhost" && host != loopbackHost && host != "::1" {
+		return fmt.Errorf("readiness address must target localhost: %s", host)
+	}
+	return nil
+}
+
 // readinessCheck probes /readyz of the server on addr, a host:port; a URL in
 // READINESS_ADDR replaces it. Only a loopback address is probed: a wildcard
 // bind (":8116") is reached on 127.0.0.1.
 func readinessCheck(addr string) error {
-	if probe := os.Getenv(readinessAddrEnv); probe != "" {
-		addr = probe
-	} else {
-		if addr == "" {
-			addr = "127.0.0.1:8116"
-		}
-		if _, port, err := net.SplitHostPort(addr); err == nil && strings.HasPrefix(addr, ":") {
-			addr = "127.0.0.1:" + port
-		}
-		addr = "http://" + addr + "/readyz"
-	}
-	u, err := url.Parse(addr)
+	target, err := readinessURL(addr)
 	if err != nil {
-		return fmt.Errorf("invalid readiness address: %w", err)
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return fmt.Errorf("readiness address must use http or https scheme: %s", u.Scheme)
-	}
-	if host := u.Hostname(); host != "localhost" && host != "127.0.0.1" && host != "::1" {
-		return fmt.Errorf("readiness address must target localhost: %s", host)
+		return err
 	}
 	client := &http.Client{Timeout: 2 * time.Second}
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, addr, http.NoBody)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, target, http.NoBody)
 	if err != nil {
 		return fmt.Errorf("readiness request: %w", err)
 	}

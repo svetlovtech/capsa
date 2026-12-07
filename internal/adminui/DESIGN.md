@@ -234,6 +234,24 @@ are one list and no row is a button without text.
 └──────────┴────────────────────────────────────────────────────────────────┘
 ```
 
+**Built (2026-12-07) — against the wireframe.** The log is the list: a note's text on its
+row (two lines, the whole in the dialog, from the row itself), the tick on the row, the bar's
+window, actor, text and «waiting only», the three radios with their line of help, «Nearby»
+under the log (open when a provider makes the groups; by time it says so, closed), the head's
+count and age, and the funnel's two figures **as keys on one line** — the wireframe's «By age …
+Out in 30 days …» — with the charts and the tables behind them: above the fold at 1440 the bar
+and the first six rows. The differences, a line each:
+
+- **The bar filters the page, not the server.** The log's route takes a limit alone; the window,
+  the actor and the text keep the rows the page has — the newest fifty, «More» to two hundred.
+  A window over the whole log is the route's to take (`?since=`, `?actor=`, `?q=` over every
+  note, marked or not; the inbox's `q` finds the waiting ones alone).
+- **«The concept it became» is the concepts that cite it.** A marked row carries `cited_by`;
+  the mark's own `paths` and `task` are not on the log's row, and a note marked written with no
+  concept citing it says so.
+- **The narrow screen's bar is one column**, its four controls stacked — not one control.
+- **The rail says Notes**, the route stays `/queue`; Today's and State's ways in say notes.
+
 **Activity** (`/logs`, `/pulse`). The feed as built — filtered by kind, bundle
 and actor, Live a switch with its «updated N s ago», a row opening what it
 changed — under a **head of figures** over the last 30 days: the writes, the

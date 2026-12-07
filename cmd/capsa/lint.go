@@ -47,22 +47,11 @@ would change something; 2 for a usage error.`,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			// The flags are parsed by now: a mistake in invoking the command
 			// is answered before any configuration is read.
-			switch {
-			case format != formatText && format != formatJSON && format != formatSARIF:
-				return usagef("--format is text, json or sarif, got %q", format)
-			case listRules:
-				return nil
-			case yes && !fix:
-				return usagef("--yes confirms --fix")
-			case fix && format == formatSARIF:
-				return usagef("--fix cannot print sarif: a fix plan is not a finding")
-			case dir == "" && slug == "":
-				return usagef("lint needs --dir or --slug")
-			case dir != "" && slug != "":
-				return usagef("lint takes --dir or --slug, not both")
+			if err := lintFlagsUsage(format, listRules, fix, yes); err != nil || listRules {
+				return err // a misuse; or the rule list, which needs no target
 			}
-			if slug == "" {
-				return nil // a directory: no configuration needed
+			if err := lintTargetUsage(dir, slug); err != nil || slug == "" {
+				return err // a misuse; or a directory, which needs no configuration
 			}
 			return cmd.Parent().PersistentPreRunE(cmd, nil)
 		},
@@ -119,6 +108,33 @@ func (p *printer) printf(format string, args ...any) {
 	}
 }
 
+// lintFlagsUsage refuses the --format and the --fix flags as they cannot go
+// together; the rule list is asked for by itself.
+func lintFlagsUsage(format string, listRules, fix, yes bool) error {
+	switch {
+	case format != formatText && format != formatJSON && format != formatSARIF:
+		return usagef("--format is text, json or sarif, got %q", format)
+	case listRules:
+		return nil
+	case yes && !fix:
+		return usagef("--yes confirms --fix")
+	case fix && format == formatSARIF:
+		return usagef("--fix cannot print sarif: a fix plan is not a finding")
+	}
+	return nil
+}
+
+// lintTargetUsage refuses a lint without a target, or with both of them.
+func lintTargetUsage(dir, slug string) error {
+	switch {
+	case dir == "" && slug == "":
+		return usagef("lint needs --dir or --slug")
+	case dir != "" && slug != "":
+		return usagef("lint takes --dir or --slug, not both")
+	}
+	return nil
+}
+
 // lintDirectory lints a bundle directory. A file the scan cannot read is a
 // finding, not the end of the lint.
 func lintDirectory(cmd *cobra.Command, dir, format string, strict, fix, yes bool) error {
@@ -133,53 +149,75 @@ func lintDirectory(cmd *cobra.Command, dir, format string, strict, fix, yes bool
 	if !fix {
 		return printReport(cmd.OutOrStdout(), format, report, strict)
 	}
+	report, applied, err := fixDirectory(dir, report, yes)
+	if err != nil {
+		return err
+	}
+	return printFixRun(cmd.OutOrStdout(), format, report, fixedOf(applied), !yes, strict)
+}
+
+// fixDirectory applies the fixes of a directory's report. Without yes
+// nothing is written: the report is the one linted and `applied` is the plan.
+// With it the fixed files are written, the directory is linted again, and the
+// report is what is left.
+func fixDirectory(dir string, report *service.LintReport, yes bool) (*service.LintReport, []string, error) {
 	rt, err := os.OpenRoot(dir)
 	if err != nil {
-		return fmt.Errorf("lint: %w", err)
+		return nil, nil, fmt.Errorf("lint: %w", err)
 	}
 	defer func() { _ = rt.Close() }()
 	files := map[string][]byte{}
 	for _, f := range report.Fixable() {
 		raw, err := rt.ReadFile(f.Path)
 		if err != nil {
-			return fmt.Errorf("lint: %w", err)
+			return nil, nil, fmt.Errorf("lint: %w", err)
 		}
 		files[f.Path] = raw
 	}
 	changed, applied, err := okf.ApplyFixes(report.Fixable(), files)
 	if err != nil {
-		return fmt.Errorf("lint: %w", err)
+		return nil, nil, fmt.Errorf("lint: %w", err)
 	}
-	dryRun := !yes
-	if !dryRun {
-		// Everything is written through the root: a symbolic link swapped
-		// into the directory cannot direct a write outside it.
-		for p, content := range changed {
-			info, err := rt.Stat(p)
-			if err != nil {
-				return fmt.Errorf("lint: %w", err)
-			}
-			f, err := rt.OpenFile(p, os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
-			if err != nil {
-				return fmt.Errorf("lint: %w", err)
-			}
-			_, werr := f.Write(content)
-			cerr := f.Close()
-			if werr != nil {
-				return fmt.Errorf("lint: write %s: %w", p, werr)
-			}
-			if cerr != nil {
-				return fmt.Errorf("lint: write %s: %w", p, cerr)
-			}
-		}
-		if b, err = okf.ScanBundleWith(dir, okf.ScanBundleOptions{Lenient: true}); err != nil {
+	if !yes {
+		return report, applied, nil
+	}
+	if err := writeChanged(rt, changed); err != nil {
+		return nil, nil, err
+	}
+	b, err := okf.ScanBundleWith(dir, okf.ScanBundleOptions{Lenient: true})
+	if err != nil {
+		return nil, nil, fmt.Errorf("lint: %w", err)
+	}
+	after, err := lintScanned(dir, b)
+	if err != nil {
+		return nil, nil, err
+	}
+	return after, applied, nil
+}
+
+// writeChanged writes every fixed file back through the root, with the mode
+// it had: a symbolic link swapped into the directory cannot direct a write
+// outside it.
+func writeChanged(rt *os.Root, changed map[string][]byte) error {
+	for p, content := range changed {
+		info, err := rt.Stat(p)
+		if err != nil {
 			return fmt.Errorf("lint: %w", err)
 		}
-		if report, err = lintScanned(dir, b); err != nil {
-			return err
+		f, err := rt.OpenFile(p, os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
+		if err != nil {
+			return fmt.Errorf("lint: %w", err)
+		}
+		_, werr := f.Write(content)
+		cerr := f.Close()
+		if werr != nil {
+			return fmt.Errorf("lint: write %s: %w", p, werr)
+		}
+		if cerr != nil {
+			return fmt.Errorf("lint: write %s: %w", p, cerr)
 		}
 	}
-	return printFixRun(cmd.OutOrStdout(), format, report, fixedOf(applied), dryRun, strict)
+	return nil
 }
 
 // lintStored lints a stored bundle through the service: the CLI has no
@@ -389,7 +427,7 @@ func sarifOf(report *service.LintReport) sarifLog {
 			DefaultConfiguration: sarifLevel{Level: sarifSeverity(r.Severity)}}
 	}
 	run := sarifRun{Tool: sarifTool{Driver: sarifDriver{
-		Name: "capsa", Version: buildVersion(), InformationURI: "https://github.com/svetlovtech/capsa", Rules: sr}}}
+		Name: serverName, Version: buildVersion(), InformationURI: "https://github.com/svetlovtech/capsa", Rules: sr}}}
 	for _, f := range report.Findings {
 		res := sarifResult{RuleID: f.Rule, RuleIndex: index[f.Rule], Level: sarifSeverity(f.Severity),
 			Message: sarifMessage{Text: f.Message},
@@ -405,6 +443,9 @@ func sarifOf(report *service.LintReport) sarifLog {
 	return sarifLog{Schema: "https://json.schemastore.org/sarif-2.1.0.json", Version: "2.1.0", Runs: []sarifRun{run}}
 }
 
+// sarifNote is the SARIF level of an information.
+const sarifNote = "note"
+
 func sarifSeverity(s okf.Severity) string {
 	switch s {
 	case okf.SeverityError:
@@ -412,9 +453,9 @@ func sarifSeverity(s okf.Severity) string {
 	case okf.SeverityWarning:
 		return "warning"
 	case okf.SeverityInfo:
-		return "note"
+		return sarifNote
 	}
-	return "note"
+	return sarifNote
 }
 
 func fingerprint(f *okf.Finding) string {
