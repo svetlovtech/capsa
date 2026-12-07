@@ -212,45 +212,67 @@ func (p *Prior) rerank(ctx context.Context, hits []service.Hit) error {
 			keys = append(keys, k)
 		}
 	}
-	bonus := make(map[string]float64, len(keys))
-	if p.Name != PriorAge {
-		// The count and the links are divided by the answer's best.
-		best := 0.0
-		for _, k := range keys {
-			v := float64(p.counts[k])
-			if p.Name == PriorLinks {
-				c, err := p.concept(ctx, &service.Hit{Bundle: bundleOf(k), Path: pathOf(k)})
-				if err != nil {
-					return err
-				}
-				v = float64(c.in)
-			}
-			bonus[k] = p.Lambda * v
-			best = max(best, v)
-		}
-		if best > 0 {
-			for k := range bonus {
-				bonus[k] /= best
-			}
-		}
-	} else {
-		for _, k := range keys {
-			c, err := p.concept(ctx, &service.Hit{Bundle: bundleOf(k), Path: pathOf(k)})
-			if err != nil {
-				return err
-			}
-			days := 0.0
-			if !c.date.IsZero() && !p.reference.IsZero() {
-				days = max(p.reference.Sub(c.date).Hours()/24, 0)
-			}
-			bonus[k] = math.Exp(-p.Lambda * days)
-		}
+	bonus, err := p.bonusOf(ctx, keys)
+	if err != nil {
+		return err
 	}
 	for i := range hits {
 		hits[i].Score += float32(bonus[priorKey(&hits[i])])
 	}
 	slices.SortStableFunc(hits, func(a, b service.Hit) int { return cmp.Compare(b.Score, a.Score) })
 	return nil
+}
+
+// bonusOf is the prior's bonus for each key, by its kind: the count and the
+// links are divided by the answer's best; age is the exponential of its days.
+func (p *Prior) bonusOf(ctx context.Context, keys []string) (map[string]float64, error) {
+	if p.Name == PriorAge {
+		return p.ageBonus(ctx, keys)
+	}
+	return p.countBonus(ctx, keys)
+}
+
+// countBonus is the count's or the links' bonus, each multiplied by λ and
+// divided by the answer's best.
+func (p *Prior) countBonus(ctx context.Context, keys []string) (map[string]float64, error) {
+	bonus := make(map[string]float64, len(keys))
+	best := 0.0
+	for _, k := range keys {
+		v := float64(p.counts[k])
+		if p.Name == PriorLinks {
+			c, err := p.concept(ctx, &service.Hit{Bundle: bundleOf(k), Path: pathOf(k)})
+			if err != nil {
+				return nil, err
+			}
+			v = float64(c.in)
+		}
+		bonus[k] = p.Lambda * v
+		best = max(best, v)
+	}
+	if best > 0 {
+		for k := range bonus {
+			bonus[k] /= best
+		}
+	}
+	return bonus, nil
+}
+
+// ageBonus is the age's bonus: exp(−λ · days) from the concept's newest date
+// to the prior's clock, a date either side leaves at zero days.
+func (p *Prior) ageBonus(ctx context.Context, keys []string) (map[string]float64, error) {
+	bonus := make(map[string]float64, len(keys))
+	for _, k := range keys {
+		c, err := p.concept(ctx, &service.Hit{Bundle: bundleOf(k), Path: pathOf(k)})
+		if err != nil {
+			return nil, err
+		}
+		days := 0.0
+		if !c.date.IsZero() && !p.reference.IsZero() {
+			days = max(p.reference.Sub(c.date).Hours()/24, 0)
+		}
+		bonus[k] = math.Exp(-p.Lambda * days)
+	}
+	return bonus, nil
 }
 
 // concept reads a concept once: its incoming links and its date, through the
