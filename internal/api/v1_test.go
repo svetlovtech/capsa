@@ -79,7 +79,7 @@ func v1Body(rt route) string {
 
 // v1Path fills a pattern with the seeded names; slug else makes it a foreign
 // bundle for the token restricted to ops.
-func (f v1Fix) path(pattern, slug string) string {
+func (f *v1Fix) path(pattern, slug string) string {
 	path := strings.ReplaceAll(pattern, "{slug}", slug)
 	path = strings.ReplaceAll(path, "{path...}", "howto/x")
 	path = strings.ReplaceAll(path, "{n}", "1")
@@ -242,7 +242,7 @@ func TestV1Index(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, call(t, f.h, "GET", V1Prefix+"/bundles", "", "").status, "no token")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, "GET", V1Prefix+"/bundles", "not-a-token", "").status, "an unknown token")
 	// A session cookie is nobody's on this door: a browser is not an automation.
-	req := httptest.NewRequest("GET", V1Prefix+"/bundles", nil)
+	req := httptest.NewRequest(http.MethodGet, V1Prefix+"/bundles", http.NoBody)
 	req.AddCookie(&http.Cookie{Name: "capsa_session", Value: "whatever"})
 	rec := httptest.NewRecorder()
 	f.h.ServeHTTP(rec, req)

@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
@@ -131,7 +132,7 @@ func operation(rt route) (*yaml.Node, error) {
 		))
 	}
 	if rt.doc.answer == nil {
-		return nil, fmt.Errorf("the document needs the answer's type")
+		return nil, errors.New("the document needs the answer's type")
 	}
 	schema, err := schemaOf(rt.doc.answer)
 	if err != nil {
@@ -183,7 +184,7 @@ func paramDoc(name string) string {
 // pathParams names the {parameters} of a pattern, in its order.
 func pathParams(pattern string) []string {
 	var names []string
-	for _, part := range strings.Split(pattern, "/") {
+	for part := range strings.SplitSeq(pattern, "/") {
 		if name, ok := strings.CutPrefix(part, "{"); ok {
 			name, _, _ = strings.Cut(name, "...")
 			names = append(names, strings.TrimSuffix(name, "}"))
@@ -220,7 +221,7 @@ func schemaOf(t reflect.Type) (*yaml.Node, error) {
 	slim(s)
 	data, err := json.Marshal(s)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the schema of %s as JSON: %w", t, err)
 	}
 	return jsonNode(data)
 }
@@ -264,10 +265,10 @@ func jsonNode(data []byte) (*yaml.Node, error) {
 	dec.UseNumber()
 	n, err := jsonValue(dec)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("a schema as a YAML node: %w", err)
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return nil, fmt.Errorf("trailing data after the JSON document")
+		return nil, errors.New("trailing data after the JSON document")
 	}
 	return n, nil
 }
@@ -275,7 +276,7 @@ func jsonNode(data []byte) (*yaml.Node, error) {
 func jsonValue(dec *json.Decoder) (*yaml.Node, error) {
 	tok, err := dec.Token()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("a JSON token: %w", err)
 	}
 	switch t := tok.(type) {
 	case json.Delim:
@@ -284,27 +285,31 @@ func jsonValue(dec *json.Decoder) (*yaml.Node, error) {
 			for dec.More() {
 				key, err := dec.Token()
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("a JSON key: %w", err)
 				}
 				v, err := jsonValue(dec)
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("a JSON value: %w", err)
 				}
 				m.Content = append(m.Content, ystr(key.(string)), v)
 			}
-			_, err = dec.Token() // }
-			return m, err
+			if _, err = dec.Token(); err != nil { // }
+				return nil, fmt.Errorf("closing a JSON object: %w", err)
+			}
+			return m, nil
 		}
 		s := yseq()
 		for dec.More() {
 			v, err := jsonValue(dec)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("a JSON value: %w", err)
 			}
 			s.Content = append(s.Content, v)
 		}
-		_, err = dec.Token() // ]
-		return s, err
+		if _, err = dec.Token(); err != nil { // ]
+			return nil, fmt.Errorf("closing a JSON array: %w", err)
+		}
+		return s, nil
 	case string:
 		return ystr(t), nil
 	case json.Number:
@@ -366,7 +371,7 @@ func marshalDocument(n *yaml.Node) ([]byte, error) {
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(n); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encoding the document: %w", err)
 	}
 	return buf.Bytes(), enc.Close()
 }

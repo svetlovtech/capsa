@@ -58,7 +58,7 @@ func TestRouteTable(t *testing.T) {
 	mux := http.NewServeMux()
 	NewHandler(nil).Register(mux)
 	mounted := func(method, prefix, pattern string) string {
-		_, got := mux.Handler(httptest.NewRequest(method, prefix+strings.ReplaceAll(pattern, "{path...}", "x"), nil))
+		_, got := mux.Handler(httptest.NewRequest(method, prefix+strings.ReplaceAll(pattern, "{path...}", "x"), http.NoBody))
 		return got
 	}
 	ids := map[string]bool{}
@@ -82,6 +82,7 @@ func TestRouteTable(t *testing.T) {
 			want = store.ScopeRead
 		}
 		require.Equal(t, want, rt.scope, "%s %s: the least scope that fits it", rt.method, rt.pattern)
+		require.NotNil(t, rt.doc, "%s %s: the document of the line", rt.method, rt.pattern)
 		require.NotNil(t, rt.doc.answer, "%s %s: the document needs the answer's type", rt.method, rt.pattern)
 		require.NotEmpty(t, rt.doc.summary, "%s %s", rt.method, rt.pattern)
 		id := operationID(rt)

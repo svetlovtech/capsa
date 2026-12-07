@@ -38,7 +38,7 @@ type route struct {
 	h               http.HandlerFunc
 	admin, v1       bool
 	planned         bool
-	doc             opDoc
+	doc             *opDoc
 }
 
 // adminOnly is a line of the admin API alone.
@@ -47,13 +47,13 @@ func adminOnly(method, pattern string, h http.HandlerFunc) route {
 }
 
 // both is a line of the two doors: the admin API behind the admin scope,
-// /api/v1 behind scope, with the document's d.
-func both(method, pattern, scope string, h http.HandlerFunc, d opDoc) route {
+// /api/v1 behind scope, with the document's d (never nil).
+func both(method, pattern, scope string, h http.HandlerFunc, d *opDoc) route {
 	return route{method: method, pattern: pattern, scope: scope, h: h, admin: true, v1: true, doc: d}
 }
 
 // v1Only is a line of /api/v1 alone.
-func v1Only(method, pattern, scope string, h http.HandlerFunc, d opDoc) route {
+func v1Only(method, pattern, scope string, h http.HandlerFunc, d *opDoc) route {
 	return route{method: method, pattern: pattern, scope: scope, h: h, v1: true, doc: d}
 }
 
@@ -62,66 +62,66 @@ func v1Only(method, pattern, scope string, h http.HandlerFunc, d opDoc) route {
 // table's order is the admin API's.
 func (h *Handler) routes() []route {
 	return []route{
-		both("GET", "/bundles", store.ScopeRead, h.listBundles, opDoc{summary: "The bundles the token may see", kind: "bundles", answer: reflect.TypeFor[[]service.BundleInfo]()}),
+		both("GET", "/bundles", store.ScopeRead, h.listBundles, &opDoc{summary: "The bundles the token may see", kind: "bundles", answer: reflect.TypeFor[[]service.BundleInfo]()}),
 		adminOnly("POST", "/bundles", h.createBundle),
 		adminOnly("DELETE", "/bundles/{slug}", h.deleteBundle),
-		both("GET", "/bundles/{slug}/concepts", store.ScopeRead, h.listConcepts, opDoc{summary: "A bundle's concepts", kind: "concepts", answer: reflect.TypeFor[conceptListView](),
+		both("GET", "/bundles/{slug}/concepts", store.ScopeRead, h.listConcepts, &opDoc{summary: "A bundle's concepts", kind: "concepts", answer: reflect.TypeFor[conceptListView](),
 			query: []queryDoc{{"prefix", "string", "only the paths under it"}, {"include_deprecated", "boolean", "deprecated concepts too: true"}}}),
-		both("GET", "/bundles/{slug}/concepts/{path...}", store.ScopeRead, h.getConcept, opDoc{summary: "One concept's current file", kind: "concepts", answer: reflect.TypeFor[*service.ConceptView]()}),
-		both("PUT", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.putConcept, opDoc{summary: "A concept's whole file, stored", kind: "concepts", status: http.StatusCreated,
+		both("GET", "/bundles/{slug}/concepts/{path...}", store.ScopeRead, h.getConcept, &opDoc{summary: "One concept's current file", kind: "concepts", answer: reflect.TypeFor[*service.ConceptView]()}),
+		both("PUT", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.putConcept, &opDoc{summary: "A concept's whole file, stored", kind: "concepts", status: http.StatusCreated,
 			body: reflect.TypeFor[conceptPutBody](), answer: reflect.TypeFor[conceptPutView]()}),
 		// A concept's versions and chunks are named by the path after the kind:
 		// the mux cannot follow a {path...} wildcard with a literal. One
 		// version is the singular, its number before the path.
-		both("GET", "/bundles/{slug}/versions/{path...}", store.ScopeRead, h.listVersions, opDoc{summary: "A concept's versions, newest first", kind: "concepts", answer: reflect.TypeFor[*service.VersionPage](),
+		both("GET", "/bundles/{slug}/versions/{path...}", store.ScopeRead, h.listVersions, &opDoc{summary: "A concept's versions, newest first", kind: "concepts", answer: reflect.TypeFor[*service.VersionPage](),
 			query: []queryDoc{{"before", "integer", "the lowest version the last page showed"}, {"limit", "integer", "0: the default page"}}}),
-		both("GET", "/bundles/{slug}/version/{n}/{path...}", store.ScopeRead, h.getVersion, opDoc{summary: "One version of a concept, as it was written", kind: "concepts", answer: reflect.TypeFor[*store.Version]()}),
-		both("GET", "/bundles/{slug}/chunks/{path...}", store.ScopeRead, h.listChunks, opDoc{summary: "A concept's chunks in ordinal order", kind: "concepts", answer: reflect.TypeFor[*service.ChunkPage](),
+		both("GET", "/bundles/{slug}/version/{n}/{path...}", store.ScopeRead, h.getVersion, &opDoc{summary: "One version of a concept, as it was written", kind: "concepts", answer: reflect.TypeFor[*store.Version]()}),
+		both("GET", "/bundles/{slug}/chunks/{path...}", store.ScopeRead, h.listChunks, &opDoc{summary: "A concept's chunks in ordinal order", kind: "concepts", answer: reflect.TypeFor[*service.ChunkPage](),
 			query: []queryDoc{{"after", "integer", "the last ordinal the previous page showed"}, {"limit", "integer", "0: the default page"}}}),
 		adminOnly("GET", "/bundles/{slug}/lease/{path...}", h.getLease),
 		adminOnly("GET", "/bundles/{slug}/graph", h.bundleGraph),
 		adminOnly("GET", "/pulse", h.pulse),
-		both("GET", "/bundles/{slug}/episodes", store.ScopeRead, h.listEpisodes, opDoc{summary: "A bundle's episode log, the newest first", kind: "episodes", answer: reflect.TypeFor[*service.EpisodeLog](),
+		both("GET", "/bundles/{slug}/episodes", store.ScopeRead, h.listEpisodes, &opDoc{summary: "A bundle's episode log, the newest first", kind: "episodes", answer: reflect.TypeFor[*service.EpisodeLog](),
 			query: []queryDoc{{"limit", "integer", "50 by default"}}}),
 		// The queue as the agent's inbox, then one waiting episode by its id.
-		both("GET", "/bundles/{slug}/episodes/inbox", store.ScopeRead, h.inbox, opDoc{summary: "The consolidation queue as the agent's inbox reads it", kind: "episodes", answer: reflect.TypeFor[*service.InboxPage](),
+		both("GET", "/bundles/{slug}/episodes/inbox", store.ScopeRead, h.inbox, &opDoc{summary: "The consolidation queue as the agent's inbox reads it", kind: "episodes", answer: reflect.TypeFor[*service.InboxPage](),
 			query: []queryDoc{{"after", "integer", "an episode id: the queue after it; 0 the start"}, {"q", "string", "finds one page by words instead, with no cursor"}, {"limit", "integer", "0: the default page"}}}),
 		adminOnly("GET", "/bundles/{slug}/episodes/funnel", h.funnel),
-		both("GET", "/bundles/{slug}/episodes/{id}", store.ScopeRead, h.inboxEpisode, opDoc{summary: "One waiting episode in a window of its text", kind: "episodes", answer: reflect.TypeFor[*service.InboxEpisode](),
+		both("GET", "/bundles/{slug}/episodes/{id}", store.ScopeRead, h.inboxEpisode, &opDoc{summary: "One waiting episode in a window of its text", kind: "episodes", answer: reflect.TypeFor[*service.InboxEpisode](),
 			query: []queryDoc{{"offset", "integer", "where the window starts, in characters"}, {"limit", "integer", "0: the window's size, 4 KiB at most"}}}),
-		both("POST", "/bundles/{slug}/episodes/consolidate", store.ScopeWrite, h.consolidateEpisodes, opDoc{summary: "Episodes marked consolidated", kind: "episodes",
+		both("POST", "/bundles/{slug}/episodes/consolidate", store.ScopeWrite, h.consolidateEpisodes, &opDoc{summary: "Episodes marked consolidated", kind: "episodes",
 			body: reflect.TypeFor[consolidateBody](), answer: reflect.TypeFor[*service.ConsolidateResult]()}),
 		adminOnly("GET", "/search", h.search),
-		v1Only("GET", "/search", store.ScopeRead, h.searchV1, opDoc{summary: "A search, the answer memory_search gives", kind: "search", answer: reflect.TypeFor[*service.Result](),
+		v1Only("GET", "/search", store.ScopeRead, h.searchV1, &opDoc{summary: "A search, the answer memory_search gives", kind: "search", answer: reflect.TypeFor[*service.Result](),
 			query: []queryDoc{{"q", "string", "what to find"}, {"bundle", "string", "one bundle by its slug"}, {"limit", "integer", "0: the default"}, {"mode", "string", "vector or word; empty is the server's choice"}, {"rerank", "string", "on or off; empty is the server's"}}}),
 		adminOnly("GET", "/status", h.status),
-		both("GET", "/bundles/{slug}/lint", store.ScopeRead, h.lintBundle, opDoc{summary: "A stored bundle against the OKF rules", kind: "lint", answer: reflect.TypeFor[*service.LintReport]()}),
-		both("POST", "/bundles/{slug}/lint/fix", store.ScopeWrite, h.lintFix, opDoc{summary: "The safe fixes: a dry run unless the body says apply", kind: "lint",
+		both("GET", "/bundles/{slug}/lint", store.ScopeRead, h.lintBundle, &opDoc{summary: "A stored bundle against the OKF rules", kind: "lint", answer: reflect.TypeFor[*service.LintReport]()}),
+		both("POST", "/bundles/{slug}/lint/fix", store.ScopeWrite, h.lintFix, &opDoc{summary: "The safe fixes: a dry run unless the body says apply", kind: "lint",
 			body: reflect.TypeFor[lintFixBody](), answer: reflect.TypeFor[lintFixView]()}),
-		both("GET", "/bundles/{slug}/tasks", store.ScopeRead, h.listTasks, opDoc{summary: "A bundle's tasks, one page", kind: "tasks", answer: reflect.TypeFor[taskListView](),
+		both("GET", "/bundles/{slug}/tasks", store.ScopeRead, h.listTasks, &opDoc{summary: "A bundle's tasks, one page", kind: "tasks", answer: reflect.TypeFor[taskListView](),
 			query: []queryDoc{{"status", "string", "one status"}, {"prefix", "string", "the paths under it"}, {"limit", "integer", "0: the default page"}, {"cursor", "string", "where the last page stopped"}}}),
 		adminOnly("GET", "/bundles/{slug}/tasks/board", h.taskBoard),
 		adminOnly("POST", "/bundles/{slug}/tasks/move", h.taskMove),
 		adminOnly("GET", "/bundles/{slug}/tasks/edit", h.taskForm),
 		adminOnly("POST", "/bundles/{slug}/tasks/edit", h.taskEdit),
-		both("POST", "/bundles/{slug}/tasks", store.ScopeWrite, h.createTask, opDoc{summary: "A task created", kind: "tasks", status: http.StatusCreated,
+		both("POST", "/bundles/{slug}/tasks", store.ScopeWrite, h.createTask, &opDoc{summary: "A task created", kind: "tasks", status: http.StatusCreated,
 			body: reflect.TypeFor[taskCreateBody](), answer: reflect.TypeFor[taskCreatedView]()}),
 		// A transition names its action in the path and the task in the body:
 		// a task's path cannot be followed by a literal.
-		both("POST", "/bundles/{slug}/tasks/claim", store.ScopeWrite, h.claimTask, opDoc{summary: "A task claimed, and the lease renewed", kind: "tasks", body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[claimView]()}),
-		both("POST", "/bundles/{slug}/tasks/claim-next", store.ScopeWrite, h.claimNextTask, opDoc{summary: "The next ready task claimed; task null when none is", kind: "tasks",
+		both("POST", "/bundles/{slug}/tasks/claim", store.ScopeWrite, h.claimTask, &opDoc{summary: "A task claimed, and the lease renewed", kind: "tasks", body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[claimView]()}),
+		both("POST", "/bundles/{slug}/tasks/claim-next", store.ScopeWrite, h.claimNextTask, &opDoc{summary: "The next ready task claimed; task null when none is", kind: "tasks",
 			body: reflect.TypeFor[claimNextBody](), answer: reflect.TypeFor[claimView]()}),
-		both("POST", "/bundles/{slug}/tasks/renew", store.ScopeWrite, h.renewTask, opDoc{summary: "The lease of a claimed task renewed", kind: "tasks", body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[claimView]()}),
-		both("POST", "/bundles/{slug}/tasks/complete", store.ScopeWrite, h.completeTask, opDoc{summary: "A claimed task completed", kind: "tasks", body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
-		both("POST", "/bundles/{slug}/tasks/fail", store.ScopeWrite, h.failTask, opDoc{summary: "A claimed task failed, with its reason", kind: "tasks", body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
-		both("POST", "/bundles/{slug}/tasks/release", store.ScopeWrite, h.releaseTask, opDoc{summary: "A claimed task released", kind: "tasks", body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
-		both("POST", "/bundles/{slug}/tasks/cancel", store.ScopeWrite, h.cancelTask, opDoc{summary: "An open task cancelled", kind: "tasks", body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
-		both("POST", "/bundles/{slug}/tasks/reopen", store.ScopeWrite, h.reopenTask, opDoc{summary: "A closed task reopened", kind: "tasks", body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
+		both("POST", "/bundles/{slug}/tasks/renew", store.ScopeWrite, h.renewTask, &opDoc{summary: "The lease of a claimed task renewed", kind: "tasks", body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[claimView]()}),
+		both("POST", "/bundles/{slug}/tasks/complete", store.ScopeWrite, h.completeTask, &opDoc{summary: "A claimed task completed", kind: "tasks", body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
+		both("POST", "/bundles/{slug}/tasks/fail", store.ScopeWrite, h.failTask, &opDoc{summary: "A claimed task failed, with its reason", kind: "tasks", body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
+		both("POST", "/bundles/{slug}/tasks/release", store.ScopeWrite, h.releaseTask, &opDoc{summary: "A claimed task released", kind: "tasks", body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
+		both("POST", "/bundles/{slug}/tasks/cancel", store.ScopeWrite, h.cancelTask, &opDoc{summary: "An open task cancelled", kind: "tasks", body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
+		both("POST", "/bundles/{slug}/tasks/reopen", store.ScopeWrite, h.reopenTask, &opDoc{summary: "A closed task reopened", kind: "tasks", body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
 		adminOnly("POST", "/bundles/{slug}/tasks/reorder", h.reorderTask),
 		// The journal of a task: the path is in the query and in the body.
-		both("GET", "/bundles/{slug}/tasks/notes", store.ScopeRead, h.listTaskNotes, opDoc{summary: "A page of a task's journal, the newest note first", kind: "tasks", answer: reflect.TypeFor[taskNotesView](),
+		both("GET", "/bundles/{slug}/tasks/notes", store.ScopeRead, h.listTaskNotes, &opDoc{summary: "A page of a task's journal, the newest note first", kind: "tasks", answer: reflect.TypeFor[taskNotesView](),
 			query: []queryDoc{{"path", "string", "the task's path"}, {"before", "integer", "the id of the note the page follows; 0 the head"}, {"limit", "integer", "0: the default page"}}}),
-		both("POST", "/bundles/{slug}/tasks/notes", store.ScopeWrite, h.addTaskNote, opDoc{summary: "A note appended to a task's journal", kind: "tasks", status: http.StatusCreated,
+		both("POST", "/bundles/{slug}/tasks/notes", store.ScopeWrite, h.addTaskNote, &opDoc{summary: "A note appended to a task's journal", kind: "tasks", status: http.StatusCreated,
 			body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskNoteView]()}),
 		adminOnly("GET", "/tokens", h.listTokens),
 		adminOnly("POST", "/tokens", h.createToken),
@@ -129,15 +129,15 @@ func (h *Handler) routes() []route {
 		adminOnly("GET", "/stats", h.stats),
 		adminOnly("GET", "/queries", h.queries),
 		adminOnly("GET", "/queries/{id}", h.query),
-		both("GET", "/changes", store.ScopeRead, h.changes, opDoc{summary: "The change feed, one page", kind: "changes", answer: reflect.TypeFor[*service.ChangePage](),
+		both("GET", "/changes", store.ScopeRead, h.changes, &opDoc{summary: "The change feed, one page", kind: "changes", answer: reflect.TypeFor[*service.ChangePage](),
 			query: []queryDoc{{"since", "integer", "the cursor; absent is a baseline at the head, 0 the beginning"}, {"bundle", "string", "one bundle by its slug"}, {"limit", "integer", "0: the default page"}, {"newest", "boolean", "the newest rows first, with no cursor: true"}}}),
 		adminOnly("GET", "/audit", h.audit),
 		// Planned, mounted nowhere — the three operations MCP has and the admin
 		// API has not. Their place in the table and in the document; the next
 		// step builds them.
-		{method: "POST", pattern: "/bundles/{slug}/episodes", scope: store.ScopeWrite, planned: true, doc: opDoc{summary: "An episode appended to the log (memory_remember)", kind: "episodes"}},
-		{method: "PATCH", pattern: "/bundles/{slug}/concepts/{path...}", scope: store.ScopeWrite, planned: true, doc: opDoc{summary: "A section's edit (memory_edit)", kind: "concepts"}},
-		{method: "DELETE", pattern: "/bundles/{slug}/concepts/{path...}", scope: store.ScopeWrite, planned: true, doc: opDoc{summary: "A concept deprecated, kept and readable (memory_deprecate)", kind: "concepts"}},
+		{method: "POST", pattern: "/bundles/{slug}/episodes", scope: store.ScopeWrite, planned: true, doc: &opDoc{summary: "An episode appended to the log (memory_remember)", kind: "episodes"}},
+		{method: "PATCH", pattern: "/bundles/{slug}/concepts/{path...}", scope: store.ScopeWrite, planned: true, doc: &opDoc{summary: "A section's edit (memory_edit)", kind: "concepts"}},
+		{method: "DELETE", pattern: "/bundles/{slug}/concepts/{path...}", scope: store.ScopeWrite, planned: true, doc: &opDoc{summary: "A concept deprecated, kept and readable (memory_deprecate)", kind: "concepts"}},
 	}
 }
 
