@@ -547,6 +547,11 @@ func TestTokenScopesAndBundles(t *testing.T) {
 
 	_, _, err = svc.CreateToken(t.Context(), "admin", "r", []string{"root"}, nil)
 	assert.ErrorIs(t, err, ErrInvalidScope)
+	// The scope that left with Skills is refused by name, as removed.
+	_, _, err = svc.CreateToken(t.Context(), "admin", "r", []string{"write", "skills"}, nil)
+	assert.ErrorIs(t, err, ErrInvalidScope)
+	assert.ErrorContains(t, err, `unknown scope: "skills"`)
+	assert.ErrorContains(t, err, "removed")
 	_, _, err = svc.CreateToken(t.Context(), "admin", "r", nil, []string{"ghost"})
 	assert.ErrorIs(t, err, ErrNoBundle)
 	_, _, err = svc.CreateToken(t.Context(), "admin", " ", nil, nil)

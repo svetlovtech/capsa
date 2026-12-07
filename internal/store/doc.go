@@ -173,7 +173,7 @@
 // # How this package is written
 //
 // One file per family (bundles, concepts, chunks, links, search, audit,
-// querylog, tokens, tasks, episodes, skill_files) and the core they share:
+// querylog, tokens, tasks, episodes) and the core they share:
 // repo.go (`Repo`, the errors, the senders, `mapErr`, `opErr`), write.go
 // (`writeBatch`, the lanes, `CounterIf`, `AuditIf`), page.go (`Page`), and
 // decode.go (`Row`, `Decode`). types.go is frozen for the port's parallel

@@ -37,9 +37,8 @@ import (
 //	`Concept`   | `$id` = the concept id; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `path`, `key` = `slug + "/" + path`, `type`, `title`, `description`, `tags`[] (the export's), `status`, `stale_after`? (i64 ms), `stale_malformed`, `superseded_by`, `trust_tier`, `frontmatter` (JSON string), `body`, `content`, `content_hash`, `version` (i64), `created_by`, `created_at`, `updated_at` (i64 ms), `link_paths`[] (the bundle-relative paths its links name); for a Task only: `lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until` (i64 ms) — absent when nobody holds it — and, when the claim's source named them, `lease_session`, `lease_harness`, `lease_machine` (identifiers; absent when it did not); for a Task only, `rank` (i64: the order of the board — the file's `x-capsa-rank`, or the instant of `created_at` where nobody ordered it; P3g, 2026-12-05) | `key` unique AND range asc (the listing: one bound, cut to the bundle's prefix); `bundle_id` eq; `type` eq; `status` eq; `id` eq; `rank` range asc (the task queue's order: every task has one — the concept write gives it at the creation, a pass at the server's start gives the tasks written before it theirs) |
 //	`Chunk`     | `$id`; an edge from its concept; `ord` (i64), `heading`, `text`, `embedding`? (f32[]), `embedding_model`?, `pending` (bool: no vector yet, or one another known model made — it keeps that vector until it is made again), `queued`? (a string, only while pending: the concept's `key`, a space, the ordinal in six digits — the indexer's page walks it; gone with the flag) | `text` BM25; `embedding` vector cosine (dim = the model's); `pending` eq; `embedding_model` eq; `queued` range asc
 //	`Version`   | `$id`; an edge from its concept; `version` (i64), `content`, `content_hash`, `actor`, `created_at` (i64 ms) | —
-//	`SkillFile` | `$id`; an edge from its skill; `path`, `media_type`, `size`, `sha256`, `content`, `created_at` (i64 ms) | —
 //	`Episode`   | `$id`; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `content`, `actor`, `happened_at` (i64 ms), `seq` (f64 from the episode counter: the episode's id and the queue's order), `pending` (bool: not consolidated), `consolidated_at`? (i64 ms), `outcome`, `embedded` (bool), `embedding`?, `embedding_model`? | `bundle_id` eq; `pending` eq; `embedded` eq; `seq` range asc AND eq; `embedding_model` eq; `embedding` vector cosine; `content` BM25 (memory_inbox with `q` finds a waiting episode by its words: the index is there from the episode's write, and `pending` inside the request keeps a consolidated episode out of every answer)
-//	`Token`     | `id` (uuid), `name`, `hash` (SHA-256 hex), `prefix`, `scopes`[], `bundle_ids`[] (uuids; absent = all), `tool_groups`[]? (the token's own tool groups — `core` and the five groups; absent = the installation's `CAPSA_TOOLS`), `created_at`, `last_used_at`?, `revoked_at`? (i64 ms) | `name` unique; `hash` unique; `id` eq
+//	`Token`     | `id` (uuid), `name`, `hash` (SHA-256 hex), `prefix`, `scopes`[], `bundle_ids`[] (uuids; absent = all), `tool_groups`[]? (the token's own tool groups — `core` and the four groups; absent = the installation's `CAPSA_TOOLS`), `created_at`, `last_used_at`?, `revoked_at`? (i64 ms) | `name` unique; `hash` unique; `id` eq
 //	`Audit`     | `seq` (f64 from the audit counter), `at` (i64 ms), `token_id`?, `actor`, `action`, `bundle`? (slug), `bundle_id`?, `path`?, `detail` (JSON string), `changed`? | `seq` range asc; `bundle_id` eq; `action` eq; `changed` eq
 //	`QueryLog`  | `$id`; `token_id`?, `tool`, `query`, `bundle`?, `mode`, `latency_ms`, `results`, `top_score`?, `at` (i64 ms), `nid` (the node's own id, set by the entry after the create — a unique, monotonic sort key, because `at` ties at a millisecond) | `at` range; `nid` range asc; `tool` eq; `mode` eq
 //	`Counter`   | `name`, `value` (f64) — `audit` orders the change feed, `episode` numbers the episodes from 1; `query_log:` is the query log's watermark (`value`: the `at` of the last row folded, an i64) and `query_log:<tool>` a tool's sums (`calls`, `vector_calls`, `latency_sum`, `results_sum`: f64; `last_at`: i64 ms) | `name` unique; `name` range (the statistics read the query log's counters by one bound) |
@@ -73,7 +72,7 @@ import (
 // `changed`, and a quiet diagnostics.
 //
 // Edges: `HAS_CONCEPT` (Bundle → Concept), `HAS_CHUNK` (Concept → Chunk),
-// `HAS_VERSION` (Concept → Version), `HAS_FILE` (Concept → SkillFile),
+// `HAS_VERSION` (Concept → Version),
 // `HAS_EPISODE` (Bundle → Episode), `CITES` (Episode → Concept), `LINKS`
 // (Concept → Concept, `kind` a property of the edge), `HAS_TAG`
 // (Concept → Tag), `HAS_NOTE` (Concept → TaskNote: a task's journal —
@@ -87,18 +86,17 @@ import (
 // carries. Both keep uuid strings, as tokens do. The store holds the two
 // hashes and compares nothing: the service hashes and verifies.
 const (
-	LabelBundle    = "Bundle"
-	LabelConcept   = "Concept"
-	LabelChunk     = "Chunk"
-	LabelVersion   = "Version"
-	LabelSkillFile = "SkillFile"
-	LabelEpisode   = "Episode"
-	LabelTag       = "Tag"
-	LabelToken     = "Token"
-	LabelAudit     = "Audit"
-	LabelQueryLog  = "QueryLog"
-	LabelCounter   = "Counter"
-	LabelMeta      = "Meta"
+	LabelBundle   = "Bundle"
+	LabelConcept  = "Concept"
+	LabelChunk    = "Chunk"
+	LabelVersion  = "Version"
+	LabelEpisode  = "Episode"
+	LabelTag      = "Tag"
+	LabelToken    = "Token"
+	LabelAudit    = "Audit"
+	LabelQueryLog = "QueryLog"
+	LabelCounter  = "Counter"
+	LabelMeta     = "Meta"
 	// LabelTaskNote is a task's journal: one note a worker left behind the
 	// task, reached through HAS_NOTE from the task's node.
 	LabelTaskNote = "TaskNote"
@@ -110,20 +108,26 @@ const (
 
 // Labels lists every label, for a store that is emptied or counted.
 var Labels = []string{
-	LabelBundle, LabelConcept, LabelChunk, LabelVersion, LabelSkillFile, LabelEpisode,
+	LabelBundle, LabelConcept, LabelChunk, LabelVersion, LabelEpisode,
 	LabelTag, LabelToken, LabelAudit, LabelQueryLog, LabelCounter, LabelMeta, LabelTaskNote,
 	LabelUser, LabelSession,
 }
 
+// Two names left this contract with the Skill feature (CHANGELOG,
+// «Removed»): the label `SkillFile` and the edge `HAS_FILE` (Concept →
+// SkillFile). Neither is dropped from a graph that has them — a start drops
+// nothing — and no request names either any more. The nodes a past build
+// stored stay in place behind their concepts: served by nothing, counted by
+// nothing (Labels), and they outlive the concept's own delete.
+
 // The edge types of the graph: what hangs under a node hangs behind an edge.
-// A child (chunk, version, file) is replaced inside its parent's own write.
+// A child (chunk, version) is replaced inside its parent's own write.
 // An edge is removed alone with `OutE(label).Drop()`; `Drop()` over
 // `Out(label)` deletes the nodes at the other end (TestLiveDropEdgeRemovesTheEdgeAlone).
 const (
 	EdgeHasConcept = "HAS_CONCEPT"
 	EdgeHasChunk   = "HAS_CHUNK"
 	EdgeHasVersion = "HAS_VERSION"
-	EdgeHasFile    = "HAS_FILE"
 	EdgeHasEpisode = "HAS_EPISODE"
 	EdgeCites      = "CITES"
 	EdgeLinks      = "LINKS"

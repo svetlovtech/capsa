@@ -507,7 +507,12 @@ func (s *Service) ListEpisodes(ctx context.Context, tok *store.Token, slug strin
 // Tokens
 // ---------------------------------------------------------------------------
 
-var allScopes = []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin, store.ScopeSkills}
+var allScopes = []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}
+
+// removedScopeSkills is the scope of the Skill feature, which left capsa
+// (CHANGELOG, «Removed»): refused by name, as removed. A token of a past
+// build that carries it keeps working — the gate never asks for it.
+const removedScopeSkills = "skills"
 
 // CreateToken issues a bearer token and returns its plaintext once: a token
 // of the installation's tool groups.
@@ -516,11 +521,11 @@ func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, b
 }
 
 // TokenGroups is every name a token's own tool groups may hold: the groups
-// of CAPSA_TOOLS — the five that are on by default and `literal`, which is
+// of CAPSA_TOOLS — the four that are on by default and `literal`, which is
 // not — and `core`, the tools every agent needs (docs/mcp.md §3). The MCP
 // package cannot be imported here — it imports this one — so a test there
 // holds the two lists equal.
-var TokenGroups = []string{"memory", "consolidate", "tasks", "skills", "lint", "core", "literal"}
+var TokenGroups = []string{"memory", "consolidate", "tasks", "lint", "core", "literal"}
 
 // ErrInvalidToolGroup is a token's tool group that is no group's name.
 var ErrInvalidToolGroup = errors.New("invalid tool group")
@@ -541,6 +546,9 @@ func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string,
 	slices.Sort(scopes)
 	scopes = slices.Compact(scopes)
 	for _, sc := range scopes {
+		if sc == removedScopeSkills {
+			return "", nil, fmt.Errorf("%w: %q (the skills scope was removed: Skills left capsa)", ErrInvalidScope, sc)
+		}
 		if !slices.Contains(allScopes, sc) {
 			return "", nil, fmt.Errorf("%w: %q", ErrInvalidScope, sc)
 		}

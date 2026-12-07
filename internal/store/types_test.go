@@ -41,11 +41,9 @@ func TestValidVector(t *testing.T) {
 
 	// The frozen types keep their fields: what the service and the
 	// transports read by name.
-	assert.Equal(t, []string{"ID", "Changed", "Version", "Created", "Files"}, fieldNames[UpsertConceptResult]())
-	assert.Equal(t, []string{"ExpectedVersion", "MustNotExist", "ExceptLeaseOf", "AnyLeaseRefuses", "Chunks", "Links", "DerivedFrom", "Files", "Audit"}, fieldNames[WriteOptions]())
+	assert.Equal(t, []string{"ID", "Changed", "Version", "Created"}, fieldNames[UpsertConceptResult]())
+	assert.Equal(t, []string{"ExpectedVersion", "MustNotExist", "ExceptLeaseOf", "AnyLeaseRefuses", "Chunks", "Links", "DerivedFrom", "Audit"}, fieldNames[WriteOptions]())
 	assert.Equal(t, []string{"Kind", "Path"}, fieldNames[LinkInput]())
-	assert.Equal(t, []string{"TokenID", "Actor", "BundleID", "Path"}, fieldNames[SkillFilesAudit]())
-	assert.Equal(t, []string{"Written", "Removed"}, fieldNames[SkillsAudit]())
 }
 
 // fieldNames lists a struct type's fields in order: a test's photograph of

@@ -61,8 +61,7 @@ func (s *Service) LintBundleAs(ctx context.Context, slug string, opts okf.LintOp
 // a new version through PutConcept, under the calling token, and audits
 // bundle.lint_fix. The report is the one after the run: what a dry run
 // shows is what apply would leave. Applying takes the write scope, as every
-// write does (a Skill among the fixed concepts takes `skills`, as always);
-// the service checks it.
+// write does; the service checks it.
 func (s *Service) FixBundle(ctx context.Context, tok *store.Token, slug string, apply bool) (*LintReport, []FixedConcept, error) {
 	return s.fixBundleWith(ctx, tok, slug, apply)
 }
@@ -83,9 +82,9 @@ func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug stri
 	if err != nil {
 		return nil, nil, err
 	}
-	// Nothing is written until every fix is known to apply: a token that may
-	// not write one concept of the bundle (a Skill without `skills`) changes
-	// nothing — rather than the concepts before it, and no row for the run.
+	// Nothing is written until every fix is known to apply: a refused write
+	// changes nothing — rather than the concepts before it, and no row for
+	// the run.
 	fixed, planned := []FixedConcept{}, []plannedFix{}
 	for _, r := range scan.Concepts {
 		content, applied, err := okf.FixContent(r.ID, r.Dir, []byte(r.Content), okf.LintOptions{})
@@ -94,11 +93,6 @@ func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug stri
 		}
 		if len(applied) == 0 {
 			continue
-		}
-		if apply {
-			if err := mayPutType(tok, r.Type); err != nil {
-				return nil, nil, fmt.Errorf("fix %s: nothing was written, the run stops here: %w", r.ID, err)
-			}
 		}
 		fixed = append(fixed, FixedConcept{Path: r.ID, Applied: applied})
 		planned = append(planned, plannedFix{concept: r, content: string(content)})
@@ -149,8 +143,8 @@ func (s *Service) applyFixes(ctx context.Context, tok *store.Token, slug string,
 // FixConcept applies the linter's safe fixes to one stored concept: a dry
 // run (apply false) returns what would change and writes nothing; apply
 // stores the fixed file as a new version through PutConcept, under the
-// calling token — which takes the write scope, and `skills` for a Skill.
-// An empty answer means the concept needs no fix.
+// calling token, which takes the write scope. An empty answer means the
+// concept needs no fix.
 func (s *Service) FixConcept(ctx context.Context, tok *store.Token, slug, conceptPath string, apply bool) ([]string, error) {
 	if apply {
 		if err := mayWrite(tok); err != nil {
@@ -171,11 +165,6 @@ func (s *Service) FixConcept(ctx context.Context, tok *store.Token, slug, concep
 	c, err := s.repo.GetConcept(ctx, b.ID, p)
 	if err != nil {
 		return nil, fmt.Errorf("fix %s: %w", p, err)
-	}
-	if apply {
-		if err := mayPutType(tok, c.Type); err != nil {
-			return nil, err
-		}
 	}
 	content, applied, err := okf.FixContent(p, path.Dir(p), []byte(c.Content), okf.LintOptions{})
 	if err != nil {

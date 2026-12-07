@@ -252,14 +252,13 @@ func TestLintRules(t *testing.T) {
 		{name: "a root index without frontmatter", files: map[string]string{"index.md": "# KB\n\n- [Deploy](c.md) - How to deploy.\n"},
 			want: []string{":0:OKF-I013"}},
 
-		// ---- the capsa Task and Skill model ----
-		{name: "skill without a name", files: map[string]string{"s.md": concept("type: Skill\ndescription: How to deploy.\n", "# Deploy\n\nRun.\n")},
-			want: []string{"s.md:1:OKF-I003", "s.md:2:CAPSA-E001", "s.md:2:OKF-I001"}},
-		{name: "skill without a description", files: map[string]string{"s.md": concept("type: Skill\nname: deploy\n", "# Deploy\n\nRun.\n")},
-			want: []string{"s.md:1:OKF-I003", "s.md:2:CAPSA-W001", "s.md:2:OKF-I001"}, noWant: []string{"OKF-I002"},
-			fix: map[string]string{"s.md:2:CAPSA-W001": "add description from the first prose line"}},
-		{name: "a complete skill", files: map[string]string{"s.md": concept("type: Skill\nname: deploy\ntitle: Deploy\ndescription: How to deploy.\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# Deploy\n\nRun.\n")},
+		// ---- the capsa Task model ----
+		// A type capsa gives no meaning is an ordinary concept: a stored `type: Skill` file
+		// lints by the spec's rules alone (the Skill rules are retired).
+		{name: "a type capsa gives no meaning (a stored Skill)", files: map[string]string{"s.md": concept("type: Skill\nname: deploy\ntitle: Deploy\ndescription: How to deploy.\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# Deploy\n\nRun.\n")},
 			want: nil},
+		{name: "the same file without a description: the spec's rule, not a retired one", files: map[string]string{"s.md": concept("type: Skill\nname: deploy\ntitle: Deploy\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# Deploy\n\nRun.\n")},
+			want: []string{"s.md:2:OKF-I002"}, noWant: []string{"CAPSA-"}},
 		{name: "task status outside the five", files: map[string]string{"t.md": concept("type: Task\nstatus: stable\n", "# T\n")},
 			want: bare("t", "t.md:3:CAPSA-W002"), noWant: []string{"OKF-W006"}},
 		{name: "task with a status of the model", files: map[string]string{"t.md": concept("type: Task\nstatus: in_progress\n", "# T\n")},
@@ -444,7 +443,7 @@ func TestScanBundleLenient(t *testing.T) {
 // The registry is the contract an agent filters on.
 func TestRulesRegistry(t *testing.T) {
 	rules := Rules()
-	require.Len(t, rules, 47)
+	require.Len(t, rules, 45)
 	seen := map[string]bool{}
 	for _, r := range rules {
 		assert.False(t, seen[r.ID], "%s is unique", r.ID)

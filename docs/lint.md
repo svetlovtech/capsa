@@ -112,18 +112,22 @@ and fixing a fixed file changes nothing.
 | `OKF-I012` | info | §4.2 | The body has no heading. |  |
 | `OKF-I013` | info | §12, §12.1 | The bundle declares no okf_version, or one before 0.3: capsa reads it with the v0.3 rules and applies no earlier-version fallback. |  |
 | `OKF-I014` | info | §3.2 | A .md file has no frontmatter: it is not a concept; capsa skips it on import, and memory_put refuses it. |  |
-| `CAPSA-E001` | error | capsa: Skill | A Skill has no name: capsa cannot find or list it. |  |
-| `CAPSA-W001` | warning | capsa: Skill | A Skill has no description: an agent cannot tell when to use it. | `description` from the first prose line |
 | `CAPSA-W002` | warning | capsa: Task | A Task status is not one of open, in_progress, done, failed, cancelled. |  |
 | `CAPSA-W003` | warning | capsa: Task | x-capsa-depends-on names a concept that is missing from the bundle, or one that is not a Task. |  |
 | `CAPSA-W004` | warning | capsa: Task | A Task's x-capsa-rank is not an integer. |  |
 
-47 rules: 6 errors, 27 warnings, 14 infos. `capsa lint --rules` prints the same
+45 rules: 5 errors, 26 warnings, 14 infos. `capsa lint --rules` prints the same
 table from the registry (`okf.Rules()`); the ids never change and are never
-reused. The `OKF-` rules cite the spec; the `CAPSA-` rules cite the Task and
-Skill model of capsa: `type: Task` with `x-capsa-depends-on: [ids]` (concept
+reused. The `OKF-` rules cite the spec; the `CAPSA-` rules cite the Task
+model of capsa: `type: Task` with `x-capsa-depends-on: [ids]` (concept
 ids, bundle-relative, without `.md`) and the statuses `open`, `in_progress`,
-`done`, `failed`, `cancelled`; `type: Skill` with `name` and `description`.
+`done`, `failed`, `cancelled`.
+
+**Retired ids, never to be used again:** `CAPSA-E001` (`skill-name`) and
+`CAPSA-W001` (`skill-description`) left the registry with the Skill feature
+([#163](https://github.com/svetlovtech/capsa/issues/163)). A file of a type
+capsa gives no meaning — a stored `type: Skill` concept among them — is an
+ordinary concept: the spec's rules alone apply to it.
 
 A finding may quote a heading, a key, a link target, an actor string or a
 vocabulary value of the file it names — never body prose — and it goes back to
