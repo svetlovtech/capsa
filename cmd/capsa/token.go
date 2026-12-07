@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // serverName is what a printed client configuration calls the server.
@@ -24,6 +25,31 @@ const (
 	transportHTTP  = "http"
 	transportStdio = "stdio"
 )
+
+// mcpCommand is the name of the stdio server command, `capsa mcp`: what a
+// printed client configuration starts.
+const mcpCommand = "mcp"
+
+// The keys of a printed client configuration that read the same in every
+// client: its transport, the headers a request carries, the command a client
+// starts with its arguments, and the environment to set.
+const (
+	typeKey    = "type"
+	urlKey     = "url"
+	headersKey = "headers"
+	commandKey = "command"
+	argsKey    = "args"
+	envKey     = "env"
+)
+
+// httpScheme is the scheme of an address served without TLS (a client's
+// transport of the same name is transportHTTP).
+const httpScheme = "http"
+
+// loopbackHost is the IPv4 loopback address: what a wildcard bound reads as
+// in an address handed out, and the host `capsa ready` and the console's
+// address name.
+const loopbackHost = "127.0.0.1"
 
 // newTokenCmd is `capsa token create|revoke`.
 func newTokenCmd(c *cli) *cobra.Command {
@@ -44,20 +70,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 			"of the configuration reaches the entry).",
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			// The flags are parsed by now: a mistake in invoking the command
-			// is answered before any configuration is read.
-			if err := checkClientFlags(&clientName, &transport, mcpURL); err != nil {
-				return err
-			}
-			if err := checkToolGroups(tokenTools); err != nil {
-				return err
-			}
-			if transport == transportStdio {
-				if _, err := stdioEnvFile(); err != nil {
-					return usagef("%v", err)
-				}
-			}
-			return c.load(cmd.Name())
+			return c.tokenCreatePreRun(cmd, &clientName, &transport, mcpURL, tokenTools)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var entry *clientEntry
@@ -79,15 +92,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("token create: %w", err)
 			}
-			out := map[string]any{"token": plaintext, "note": "shown once; store it now",
-				"id": tok.ID, "name": tok.Name, "scopes": tok.Scopes, "bundles": tok.BundleIDs}
-			if tok.ToolGroups != nil {
-				out["tools"] = tok.ToolGroups // absent: the token has the installation's groups
-			}
-			if entry != nil {
-				out["client_config"] = entry.forToken(plaintext)
-			}
-			printJSON(out)
+			printTokenCreated(entry, plaintext, tok)
 			return nil
 		},
 	}
@@ -120,6 +125,38 @@ func newTokenCmd(c *cli) *cobra.Command {
 	revoke.Flags().StringVarP(&revokeName, "name", "n", "", "token name")
 	cmd.AddCommand(create, revoke)
 	return cmd
+}
+
+// tokenCreatePreRun checks the flags of `capsa token create` — a mistake in
+// invoking the command is answered before any configuration is read, the
+// transport is resolved in place — and then loads the configuration.
+func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *string, mcpURL, tokenTools string) error {
+	if err := checkClientFlags(clientName, transport, mcpURL); err != nil {
+		return err
+	}
+	if err := checkToolGroups(tokenTools); err != nil {
+		return err
+	}
+	if *transport == transportStdio {
+		if _, err := stdioEnvFile(); err != nil {
+			return usagef("%v", err)
+		}
+	}
+	return c.load(cmd.Name())
+}
+
+// printTokenCreated prints a minted token: its secret, shown once, the
+// token, and the client's entry when one was asked for.
+func printTokenCreated(entry *clientEntry, plaintext string, tok *store.Token) {
+	out := map[string]any{"token": plaintext, "note": "shown once; store it now",
+		"id": tok.ID, "name": tok.Name, "scopes": tok.Scopes, "bundles": tok.BundleIDs}
+	if tok.ToolGroups != nil {
+		out["tools"] = tok.ToolGroups // absent: the token has the installation's groups
+	}
+	if entry != nil {
+		out["client_config"] = entry.forToken(plaintext)
+	}
+	printJSON(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -173,15 +210,15 @@ var clients = []client{
 			if x.url != "" {
 				return fmt.Sprintf("opencode mcp add %s --url %s --header %s", serverName, shQuote(x.url), shQuote("Authorization=Bearer "+x.token))
 			}
-			return fmt.Sprintf("opencode mcp add %s%s -- %s mcp", serverName, envFlags("--env", x.env), shQuote(x.exe))
+			return fmt.Sprintf("opencode mcp add %s%s -- %s %s", serverName, envFlags("--env", x.env), shQuote(x.exe), mcpCommand)
 		},
 		entry: func(x clientArgs) any {
 			if x.url != "" {
 				// oauth: false is what the documentation says for a server
 				// that takes a header credential only.
-				return map[string]any{"type": "remote", "url": x.url, "oauth": false, "headers": bearer(x.token)}
+				return map[string]any{typeKey: "remote", urlKey: x.url, "oauth": false, headersKey: bearer(x.token)}
 			}
-			return map[string]any{"type": "local", "command": []string{x.exe, "mcp"}, "environment": x.env}
+			return map[string]any{typeKey: "local", commandKey: []string{x.exe, mcpCommand}, "environment": x.env}
 		},
 		note: `{env:CAPSA_TOKEN} in a header or an environment value keeps the token out of the file`,
 	},
@@ -194,13 +231,13 @@ var clients = []client{
 			}
 			// The name comes before --env: right after --env the CLI reads
 			// the next word as another pair.
-			return fmt.Sprintf("claude mcp add --transport stdio %s%s -- %s mcp", serverName, envFlags("--env", x.env), shQuote(x.exe))
+			return fmt.Sprintf("claude mcp add --transport stdio %s%s -- %s %s", serverName, envFlags("--env", x.env), shQuote(x.exe), mcpCommand)
 		},
 		entry: func(x clientArgs) any {
 			if x.url != "" {
-				return map[string]any{"type": "http", "url": x.url, "headers": bearer(x.token)}
+				return map[string]any{typeKey: transportHTTP, urlKey: x.url, headersKey: bearer(x.token)}
 			}
-			return map[string]any{"type": "stdio", "command": x.exe, "args": []string{"mcp"}, "env": x.env}
+			return map[string]any{typeKey: "stdio", commandKey: x.exe, argsKey: []string{mcpCommand}, envKey: x.env}
 		},
 		note: `${CAPSA_TOKEN} in a header or an environment value keeps the token out of the file`,
 	},
@@ -209,7 +246,7 @@ var clients = []client{
 		stdioOnly: true,
 		place:     "mcpServers." + serverName + " in claude_desktop_config.json",
 		entry: func(x clientArgs) any {
-			return map[string]any{"command": x.exe, "args": []string{"mcp"}, "env": x.env}
+			return map[string]any{commandKey: x.exe, argsKey: []string{mcpCommand}, envKey: x.env}
 		},
 	},
 	{
@@ -217,9 +254,9 @@ var clients = []client{
 		place: "mcpServers." + serverName + " in .cursor/mcp.json (the project's) or ~/.cursor/mcp.json",
 		entry: func(x clientArgs) any {
 			if x.url != "" {
-				return map[string]any{"url": x.url, "headers": bearer(x.token)}
+				return map[string]any{urlKey: x.url, headersKey: bearer(x.token)}
 			}
-			return map[string]any{"type": "stdio", "command": x.exe, "args": []string{"mcp"}, "env": x.env}
+			return map[string]any{typeKey: "stdio", commandKey: x.exe, argsKey: []string{mcpCommand}, envKey: x.env}
 		},
 		note: `${env:CAPSA_TOKEN} in a header or an environment value keeps the token out of the file`,
 	},
@@ -231,7 +268,7 @@ var clients = []client{
 			if x.url != "" {
 				return fmt.Sprintf("codex mcp add %s --url %s --bearer-token-env-var CAPSA_TOKEN", serverName, shQuote(x.url))
 			}
-			return fmt.Sprintf("codex mcp add %s%s -- %s mcp", serverName, envFlags("--env", x.env), shQuote(x.exe))
+			return fmt.Sprintf("codex mcp add %s%s -- %s %s", serverName, envFlags("--env", x.env), shQuote(x.exe), mcpCommand)
 		},
 		toml: func(x clientArgs) string {
 			if x.url != "" {
@@ -249,7 +286,7 @@ var clients = []client{
 
 // envOrder is the order of a stdio entry's environment wherever it is
 // listed: the file first, then the token.
-var envOrder = []string{"ENV_FILE", "CAPSA_TOKEN"}
+var envOrder = []string{"ENV_FILE", tokenEnv}
 
 // clientConfig is the `client_config` of `token create --client`: what to
 // paste where, the vendor's own command where it has one, and the token in
@@ -286,7 +323,7 @@ func (e *clientEntry) forToken(token string) clientConfig {
 	x := clientArgs{url: e.url, exe: e.exe, token: token}
 	out := clientConfig{Client: e.client.name, Transport: e.transport, File: e.client.place, Note: e.client.note, URL: e.url}
 	if e.transport == transportStdio {
-		x.env = map[string]string{"ENV_FILE": e.envFile, "CAPSA_TOKEN": token}
+		x.env = map[string]string{"ENV_FILE": e.envFile, tokenEnv: token}
 		out.Note = strings.Join(nonEmpty(e.client.note, stdioNote), "; ")
 	}
 	if e.client.command != nil {
@@ -301,7 +338,7 @@ func (e *clientEntry) forToken(token string) clientConfig {
 	if e.client.byEnvVar && e.transport == transportHTTP {
 		// The command takes the bearer by the name of a variable: the token
 		// is handed over as the environment to set.
-		out.Env = map[string]string{"CAPSA_TOKEN": token}
+		out.Env = map[string]string{tokenEnv: token}
 		out.Note = "`codex mcp add` reads the bearer from the CAPSA_TOKEN of Codex's environment; the toml carries it instead"
 	}
 	return out
@@ -354,16 +391,29 @@ func checkClientFlags(clientName, transport *string, mcpURL string) error {
 	if !ok {
 		return usagef("--client is one of %s, got %q", strings.Join(clientNames(), ", "), *clientName)
 	}
-	if *transport == "" {
-		*transport = transportHTTP
-		if cl.stdioOnly {
-			*transport = transportStdio
-		}
+	resolveTransport(transport, &cl)
+	return clientFlagsUsage(&cl, *transport, mcpURL)
+}
+
+// resolveTransport sets the transport a client's entry prints when the flag
+// is absent: http, or stdio for a client that documents no remote shape.
+func resolveTransport(transport *string, cl *client) {
+	if *transport != "" {
+		return
 	}
+	*transport = transportHTTP
+	if cl.stdioOnly {
+		*transport = transportStdio
+	}
+}
+
+// clientFlagsUsage refuses, for a named client, --url on stdio, a transport
+// the client documents no shape for, and an --url that is not an http(s) URL.
+func clientFlagsUsage(cl *client, transport, mcpURL string) error {
 	switch {
-	case *transport == transportStdio && mcpURL != "":
+	case transport == transportStdio && mcpURL != "":
 		return usagef("--url is for --transport http: a stdio server is a process, not an address")
-	case cl.stdioOnly && *transport == transportHTTP:
+	case cl.stdioOnly && transport == transportHTTP:
 		return usagef("%s runs stdio servers from its configuration file; a remote server is a connector added in its settings — pass --transport stdio", cl.name)
 	case mcpURL != "" && !httpURL(mcpURL):
 		return usagef("--url must be an http(s) URL, got %q", mcpURL)
@@ -408,11 +458,7 @@ func clientNames() []string {
 // http carries the bearer token in clear.
 func mcpAddress(flag, addr string) (u string, warnings []string) {
 	if flag != "" {
-		parsed, _ := url.Parse(flag) // checkClientFlags refused what does not parse
-		if parsed.Scheme == "http" && !isLoopback(parsed.Hostname()) {
-			warnings = append(warnings, fmt.Sprintf("the URL is not https: the bearer token travels to %s in clear — put TLS in front of /mcp", parsed.Host))
-		}
-		return flag, warnings
+		return flag, urlWarnings(flag)
 	}
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -420,7 +466,7 @@ func mcpAddress(flag, addr string) (u string, warnings []string) {
 	}
 	wildcard := host == "" || host == "0.0.0.0" || host == "::"
 	if wildcard {
-		host = "127.0.0.1"
+		host = loopbackHost
 	}
 	target := host
 	if port != "" {
@@ -435,13 +481,24 @@ func mcpAddress(flag, addr string) (u string, warnings []string) {
 	return "http://" + target + "/mcp", warnings
 }
 
+// urlWarnings says what the operator should know about a --url: a plain
+// http address carries the bearer token in clear.
+func urlWarnings(flag string) []string {
+	var warnings []string
+	parsed, _ := url.Parse(flag) // checkClientFlags refused what does not parse
+	if parsed.Scheme == httpScheme && !isLoopback(parsed.Hostname()) {
+		warnings = append(warnings, fmt.Sprintf("the URL is not https: the bearer token travels to %s in clear — put TLS in front of /mcp", parsed.Host))
+	}
+	return warnings
+}
+
 func isLoopback(host string) bool {
 	return strings.EqualFold(host, "localhost") || (net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback())
 }
 
 func httpURL(s string) bool {
 	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+	return err == nil && (u.Scheme == httpScheme || u.Scheme == "https") && u.Host != ""
 }
 
 // stdioEnvFile is the env file a stdio entry hands the server: the one this
@@ -490,7 +547,7 @@ func envFileSetsToken(path string) (bool, error) {
 func capsaPath() string {
 	exe, err := os.Executable()
 	if err != nil || !filepath.IsAbs(exe) {
-		return "capsa"
+		return serverName
 	}
 	return exe
 }
