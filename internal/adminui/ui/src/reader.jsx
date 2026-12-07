@@ -280,6 +280,18 @@ function depthsUsed(lines) {
   return [...used].sort((a, b) => a - b)
 }
 
+// titleHeadingAt is the line a body opens with when that line is a heading
+// saying the concept's title — blank lines alone may come before it; -1
+// otherwise. The page names the title above the body, so the heading would
+// say it twice; one of another text, or one further down, stays.
+function titleHeadingAt(lines, title) {
+  if (typeof title !== 'string' || !title.trim()) return -1
+  let i = 0
+  while (i < lines.length && !lines[i].trim()) i++
+  const h = i < lines.length ? HEADING.exec(lines[i]) : null
+  return h && h[2] === title.trim() ? i : -1
+}
+
 // focusHeading moves the focus to the heading a contents link names, after
 // the browser has scrolled to it.
 function focusHeading(event) {
@@ -310,8 +322,11 @@ export function Toc({ headings, titleId }) {
 // paragraphs; inline code, links, bold and italic — and answers its nodes
 // and its headings [{level, id, text}] for a table of contents. What it
 // does not know stays as text. base is the level the document's shallowest
-// heading renders at (3: under the view's h1 and a section's h2).
-function useBody(body, slug, path, base = 3) {
+// heading renders at (3: under the view's h1 and a section's h2). title is
+// the concept's, as the page names it above the body: a body that opens with
+// a heading of the same text does not draw it — nor list it in the contents —
+// and the headings under it close up a level.
+function useBody(body, slug, path, base = 3, title) {
   // useId keeps the heading ids unique when two bodies share a page.
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '')
   // st.n keys the nodes; st.h numbers the heading ids — a quote's headings
@@ -319,7 +334,8 @@ function useBody(body, slug, path, base = 3) {
   const st = { n: 0, h: 0, k: () => `n${st.n++}` }
   const ctx = { slug, basePath: path }
   const lines = String(body).replace(/\r\n?/g, '\n').split('\n')
-  const depths = depthsUsed(lines)
+  const titled = titleHeadingAt(lines, title)
+  const depths = depthsUsed(titled < 0 ? lines : lines.filter((_, i) => i !== titled))
   // base is the level of the document's shallowest depth; a depth not seen
   // (none, after depthsUsed) is the deepest.
   const levelOf = (depth) => {
@@ -338,6 +354,12 @@ function useBody(body, slug, path, base = 3) {
       para = []
     }
     while (i < src.length) {
+      // The heading of the title, at the top of the body alone: nothing
+      // comes before it but blank lines, so there is nothing to flush.
+      if (top && i === titled) {
+        i++
+        continue
+      }
       const line = src[i]
       const fence = FENCE.exec(line)
       if (fence) {
@@ -415,9 +437,10 @@ export function Body({ body, slug, path, base }) {
 
 // Reader is a concept's body: the text, with a table of contents beside it
 // when two headings or more earn one (sticky on wide screens, a row of chips
-// under 960px — styles.css).
-export function Reader({ body, slug, path }) {
-  const { nodes, headings } = useBody(body, slug, path)
+// under 960px — styles.css). title is the concept's: a body that opens with
+// it as a heading does not say it twice.
+export function Reader({ body, slug, path, title }) {
+  const { nodes, headings } = useBody(body, slug, path, 3, title)
   const titleId = `toc-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   if (headings.length < 2) return <div className="reader">{nodes}</div>
   return (
