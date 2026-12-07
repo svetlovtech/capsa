@@ -124,8 +124,8 @@ func storeHitsOf(hits []Hit) []store.Hit {
 // idsOf is the concepts of a list of hits, in its order.
 func idsOf(hits []store.Hit) []int64 {
 	out := make([]int64, 0, len(hits))
-	for _, h := range hits {
-		out = append(out, h.ConceptID)
+	for i := range hits {
+		out = append(out, hits[i].ConceptID)
 	}
 	return out
 }
@@ -136,12 +136,13 @@ func idsOf(hits []store.Hit) []int64 {
 func firstAppearances(hits []store.Hit) []string {
 	seen := make(map[string]struct{}, len(hits))
 	out := make([]string, 0, len(hits))
-	for _, h := range hits {
-		if _, ok := seen[h.Path]; ok {
+	for i := range hits {
+		path := hits[i].Path
+		if _, ok := seen[path]; ok {
 			continue
 		}
-		seen[h.Path] = struct{}{}
-		out = append(out, h.Path)
+		seen[path] = struct{}{}
+		out = append(out, path)
 	}
 	return out
 }
