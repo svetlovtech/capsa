@@ -38,6 +38,7 @@ const (
 	mimeJSON       = "application/json"
 	typeString     = "string"
 	typeInteger    = "integer"
+	typeBoolean    = "boolean"
 	keyContent     = "content"
 	keySchema      = "schema"
 	paramInPath    = "path"
@@ -81,7 +82,7 @@ func openAPIDocument(routes []route) (*yaml.Node, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: %w", rt.method, rt.pattern, err)
 		}
-		put(paths, publicPath(rt.pattern), ymap(nodePair{strings.ToLower(rt.method), op}))
+		put(pathItem(paths, publicPath(rt.pattern)), strings.ToLower(rt.method), op)
 	}
 	return ymap(
 		nodePair{"openapi", ystr(openAPIRevision)},
@@ -400,6 +401,21 @@ func ymap(pairs ...nodePair) *yaml.Node {
 }
 
 // put appends a key's value to a mapping, replacing the key when it is there.
+// pathItem is a path's node in the document — its operations by method —
+// made when the path is first met. A path with two methods (a log read and
+// a note appended to it) keeps both: put alone would give the second the
+// first's place.
+func pathItem(paths *yaml.Node, path string) *yaml.Node {
+	for i := 0; i+1 < len(paths.Content); i += 2 {
+		if paths.Content[i].Value == path {
+			return paths.Content[i+1]
+		}
+	}
+	item := ymap()
+	paths.Content = append(paths.Content, ystr(path), item)
+	return item
+}
+
 func put(m *yaml.Node, key string, val *yaml.Node) {
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		if m.Content[i].Value == key {
