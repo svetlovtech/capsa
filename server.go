@@ -178,7 +178,7 @@ func (s *Server) routes() {
 		Version: BuildVersion(), Instructions: s.instructions, MaxResultBytes: s.cfg.MaxResultBytes, Groups: s.cfg.Tools, Logger: s.logger,
 	}).Handler())
 	api.NewHandler(s.svc).Register(mux)
-	// The console answers a loopback peer alone (journal 027, 3): 404 from
+	// The console answers a loopback peer alone: 404 from
 	// any other, as the three routes of its login. Access from outside is
 	// the operator's tunnel or proxy, which stands on loopback. The page is
 	// static and open; the data behind it is not: every /api/admin call it
@@ -315,7 +315,7 @@ func (s *Server) relinkOnce(ctx context.Context) {
 	}
 }
 
-// fillRanksOnce is the rank pass at start (P3g): every task written
+// fillRanksOnce is the rank pass at start: every task written
 // before the rank existed gets `created_at` as its rank, so the queue — the
 // board's order — sees it; a task never slips past «next» for want of a
 // rank. Once a run, and idempotent: a second start finds nothing. A failure

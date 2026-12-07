@@ -42,7 +42,7 @@ func serviceOn(t *testing.T, url string) *service.Service {
 	return service.New(store.New(client), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 }
 
-// TestUserCommands is the console's logins from the command line (P3e): the
+// TestUserCommands is the console's logins from the command line: the
 // first user and its one line on how to sign in, a password on no flag and
 // in no output, the login in lowercase, a name taken however it is typed,
 // passwd, disable with its sessions gone, and enable.

@@ -61,7 +61,7 @@ func actorToken(r *http.Request) *store.Token {
 }
 
 // entryCaller is what a task route of the admin API names as who is calling
-// (P3c): the entry itself — a claim is held from admin-api; the session and
+// the entry itself — a claim is held from admin-api; the session and
 // the machine stay unknown. The route puts it on the request's context.
 func entryCaller() service.Caller {
 	return service.Caller{Harness: "admin-api"}

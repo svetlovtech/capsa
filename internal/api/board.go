@@ -30,9 +30,9 @@ func (h *Handler) taskForm(w http.ResponseWriter, r *http.Request) {
 	respond(w, out, err)
 }
 
-// taskEdit saves the card's editor (journal 027, 4): the body names the task
+// taskEdit saves the card's editor: the body names the task
 // and the fields that change — a field absent stays as it is. The write is
-// the one every concept takes, under journal 021's rule: a card another
+// the one every concept takes, under the lease rule: a card another
 // token holds is refused with who holds it, and a version that moved is a
 // conflict, never an overwrite.
 func (h *Handler) taskEdit(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +64,7 @@ func (h *Handler) taskEdit(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// moveTask is a drag on the board (journal 027, 4): the body names the task
+// moveTask is a drag on the board: the body names the task
 // and the column it goes to, and the service runs the transition the arrow
 // means — a claim by the session's token, complete, fail, release, reopen or
 // cancel — under the same lease, version and audit row as an agent's. A

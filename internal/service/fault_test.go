@@ -17,8 +17,7 @@ import (
 )
 
 // A fault at the door of the graph, where a CHECK constraint used to be.
-// There is no constraint to add on the graph (the port's ruling on a test
-// with no counterpart on the old store), so the refusal is the transport's:
+// There is no constraint to add on the graph, so the refusal is the transport's:
 // a second client on the harness's own server whose RoundTripper answers an
 // any request whose JSON body carries every marker of one of the groups —
 // an audit action, a path, a chunk's word. Nothing reaches the server, which

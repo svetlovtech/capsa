@@ -31,5 +31,5 @@ jobs:
         if: always()
         with:
           name: no-model-nfcorpus
-          path: docs/eval/no_model_run.json
+          path: .local/no_model_run.json
           if-no-files-found: error

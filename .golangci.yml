@@ -31,8 +31,7 @@ linters:
     - prealloc
     - nolintlint         # //nolint must name the linter and carry a reason
     # Added for Go 1.27. Each was clean on the whole tree the day it was
-    # enabled; the ones that were not, and why they stayed off, are in
-    # docs/journal/008-2026-12-02-slop-audit.md.
+    # enabled.
     - asciicheck         # non-ASCII identifiers: homoglyphs
     - bidichk            # bidirectional Unicode in source: trojan source
     - containedctx       # a context.Context kept in a struct
@@ -61,7 +60,7 @@ linters:
     # a discard handler built by hand — and the exclusion below names them).
     # Examined and left off: testifylint (365 findings), cyclop (99 at its
     # default 10), nestif (8), goconst (514), tagalign (61, one file). They
-    # go into a journal entry with the docs pass.
+    # are cleared one linter at a time, each with its own commit.
     - dupl               # the same code twice (150 tokens and more)
     - iface              # an interface for one implementation, used once
     - decorder           # declarations in order: const, var, type, func

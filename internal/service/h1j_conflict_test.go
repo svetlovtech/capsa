@@ -17,7 +17,7 @@ import (
 )
 
 // conflictTransport answers a transaction conflict — what the server says
-// when another request wrote what this one had read (H1j: two writers on the
+// when another request wrote what this one had read (two writers on the
 // one audit counter) — to every request whose body carries a marker, and
 // passes everything else to the harness's own server.
 type conflictTransport struct {
@@ -49,7 +49,7 @@ func (c *conflictTransport) RoundTrip(req *http.Request) (*http.Response, error)
 }
 
 // ErrConflict after the last attempt reaches the service's caller typed and
-// as a retryable answer (H1j): the error is the store's — ErrConflict, with
+// as a retryable answer: the error is the store's — ErrConflict, with
 // how many sends it was given — its text says nothing was written and that
 // it can be sent again, nothing of the write is in the graph, the repository
 // counted the resends and the exhaustion, and the same call made after the

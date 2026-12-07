@@ -18,9 +18,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The rule of the port's roadmap 6.1 — not one warning of the engine on the
-// path of a write and of a search — is held by this test (step H1i; found by
-// H1a). The engine's diagnostics are always on (`GET /v2/diagnostics`) and
+// The rule — not one warning of the engine on the
+// path of a write and of a search — is held by this test (found once
+// by chance). The engine's diagnostics are always on (`GET /v2/diagnostics`) and
 // two of their checks speak of the requests: `queries.missing_indexes` ("N
 // filters scan without an index") and `queries.unbounded_scans` ("N query
 // shapes read every element of a label"). They are the server's current

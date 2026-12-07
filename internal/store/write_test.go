@@ -444,7 +444,7 @@ func TestAnUnawaitedSequenceEndsInOneInterval(t *testing.T) {
 }
 
 // A touch records use, not knowledge, and is never awaited (doc.go, "A
-// sequence of requests" — the exception; step H1b): the header of its one
+// sequence of requests" — the exception): the header of its one
 // request says false.
 func TestTouchTokenIsNeverAwaited(t *testing.T) {
 	c, seen := fakeServer(t)

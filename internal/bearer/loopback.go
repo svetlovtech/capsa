@@ -2,8 +2,7 @@ package bearer
 
 import "net/http"
 
-// The routes that answer a loopback peer alone (journal 027; the acceptance
-// test's finding P9). A ServeMux answers a request of a method a path is not
+// The routes that answer a loopback peer alone. A ServeMux answers a request of a method a path is not
 // registered for itself — 405 with Allow — before any handler runs, so
 // LoopbackOnly on the route alone left it seen from outside: a peer that is
 // not loopback learned that /api/admin/login exists. MountLoopbackOnly

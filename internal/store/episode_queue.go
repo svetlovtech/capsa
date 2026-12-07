@@ -34,7 +34,7 @@ func (r *Repo) ListEpisodeQueue(ctx context.Context, bundleID string, after int6
 // ListUnembeddedEpisodes lists the waiting episodes that are pending for
 // the model — no backlog vector, or one another model made — in id order,
 // those without a vector first: what the embedding pass embeds, which after
-// a model switch is the whole queue again (journal 016, rule 7). bundleID
+// a model switch is the whole queue again. bundleID
 // "" is every bundle's. "Another model" has no index, so the question is
 // answered by two counts first — index-only — and a queue that holds such
 // vectors is asked for the model the store was last indexed with, through

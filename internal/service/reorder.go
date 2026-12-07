@@ -14,7 +14,7 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// ReorderInput is a reorder of one task (P3g): the rank it takes, or the
+// ReorderInput is a reorder of one task: the rank it takes, or the
 // task of its column it goes before — exactly one of the two.
 type ReorderInput struct {
 	Rank   *int64
@@ -31,7 +31,7 @@ type ReorderResult struct {
 // rankStep is the step of a renumbered column: 10 000 between neighbours.
 const rankStep = 10_000
 
-// ReorderTask moves a task in the board's order (P3g; journal 027): the
+// ReorderTask moves a task in the board's order: the
 // board is the only hand that arranges the queue — agents honour it. A rank
 // given is taken as it is. A task named in Before stands for a place: the
 // moved task takes a rank between it and the task before it in the column —
@@ -40,8 +40,8 @@ const rankStep = 10_000
 // of the column has no rank, the column is renumbered by rankStep in its
 // own order first, in the same call: bookkeeping — no row of the feed for a
 // renumbered task, and the reorder's own row carries the count (ruling of
-// 2026-12-05). The reorder is one guarded set of the property under journal
-// 021's rule: the holder's token passes, another token's lease refuses it
+// 2026-12-05). The reorder is one guarded set of the property under the
+// lease rule: the holder's token passes, another token's lease refuses it
 // with ErrLeaseHeld. No version, no content.
 func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conceptPath string, in ReorderInput) (*ReorderResult, error) {
 	b, err := s.bundleForTaskWrite(ctx, tok, slug)
@@ -167,7 +167,7 @@ func taskColumn(rows []store.TypedConcept) []store.TypedConcept {
 }
 
 // FillTaskRanks is the pass at the server's start that gives every task
-// written before the rank existed its rank (P3g): `created_at`, so the
+// written before the rank existed its rank: `created_at`, so the
 // board is in creation order where nobody arranged it — the queue hands out
 // the lowest rank first. Idempotent: a second start finds nothing. It
 // writes no content and no transition, so — as the relink pass — no row.
