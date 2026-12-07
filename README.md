@@ -525,6 +525,104 @@ The first user cannot come from the API either: `capsa user add --login NAME` ma
 
 **The requests.** Counted by the engine's own diagnostics (2026-12-05): a login that opens is two requests (the user, the session with its audit row) and a refused one two (the read, the audit row); under a session the gate costs one read before any route — `/me` is three in all, one page of the admin API two — and the logout four.
 
+## An HTTP API for automations
+
+An automation — a script, a CI job, a cron — has a door of its own beside `/mcp`: **`/api/v1`**. The admin API's handlers are mounted there a second time, each behind **the least scope that fits it**: `read` for a read, `write` for a write. The door takes a bearer token alone — a session cookie is the console's — and the token's bundle restriction holds on every route, as it does on `/mcp`: a bundle outside the token's list answers 404 on a read and 403 on a write. A write is audited as `api:<token name>`. What it has: a search, the bundles and their concepts (listed, read, stored whole), a concept's versions and chunks, the episode queue and its mark, the linter and its fixes, the tasks (created, claimed, completed, failed, released, cancelled, reopened, with their notes) and the change feed. What stays under `/api/admin` behind `admin`: the installation's — tokens, the login, status, stats, the query and audit logs, the pulse, the graph, the task board — and the creating and the deleting of a bundle. The reference is [`docs/api.md`](docs/api.md); the contract is [`docs/api/openapi.yaml`](docs/api/openapi.yaml), generated from the handlers' own types and kept true by a test.
+
+`GET /api/v1` answers the index — for the calling token, every route it may call, a method, a path and a scope each — so an automation finds its way without the document. A token of the least scope is made once:
+
+```bash
+capsa token create --name automation --scopes read,write   # stores a concept and claims a task; never reaches /api/admin
+export CAPSA_TOKEN=mem_…                                    # shown once, at creation
+```
+
+A search, a concept stored, the next task claimed — run by hand against a scratch server with `testdata/smoke` imported as the bundle `smoke`, and answered as follows (no embeddings endpoint was configured, so the search ran on words):
+
+```bash
+curl -s -H "Authorization: Bearer $CAPSA_TOKEN" \
+  'http://127.0.0.1:8116/api/v1/search?q=beacon&bundle=smoke&limit=1' \
+  | jq '{mode, fallback_reason, hits: [.hits[] | {path, title, score}]}'
+```
+
+```json
+{
+  "mode": "fts",
+  "fallback_reason": "no embedding provider configured",
+  "hits": [
+    {
+      "path": "concepts/harbor-lighthouse",
+      "title": "Harbor Lighthouse",
+      "score": 1.4877304
+    }
+  ]
+}
+```
+
+`PUT` stores a concept's whole file, and answers **201** when it was created. `expected_version` is the check `memory_put` has: absent is no check, `0` creates only, another number must match — 409 when it does not.
+
+```bash
+curl -s -X PUT -H "Authorization: Bearer $CAPSA_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"content":"---\ntype: How-to\n---\nDeploy\nOne step.\n","expected_version":0}' \
+  'http://127.0.0.1:8116/api/v1/bundles/smoke/concepts/howto/ship' | jq .
+```
+
+```json
+{
+  "bundle": "smoke",
+  "path": "howto/ship",
+  "version": 1,
+  "created": true,
+  "status": "stable",
+  "trust_tier": "unverified"
+}
+```
+
+A task is created as `task_create` makes one and claimed with `claim-next`; the lease is the holder's until `lease_expires_at`, and `renew` extends it:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $CAPSA_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"title":"Write the runbook"}' 'http://127.0.0.1:8116/api/v1/bundles/smoke/tasks' | jq .
+```
+
+```json
+{
+  "bundle": "smoke",
+  "path": "tasks/write-the-runbook",
+  "title": "Write the runbook",
+  "status": "open",
+  "version": 1
+}
+```
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $CAPSA_TOKEN" \
+  'http://127.0.0.1:8116/api/v1/bundles/smoke/tasks/claim-next' | jq .
+```
+
+```json
+{
+  "task": {
+    "bundle": "smoke",
+    "path": "tasks/write-the-runbook",
+    "type": "Task",
+    "title": "Write the runbook",
+    "description": "",
+    "status": "in_progress",
+    "trust_tier": "unverified",
+    "stale": false,
+    "version": 2,
+    "content": "---\ntype: Task\ntitle: Write the runbook\nstatus: in_progress\n---\n",
+    "changed": true,
+    "holder": "api:automation",
+    "session": "unknown",
+    "harness": "http-api",
+    "machine": "unknown",
+    "claimed_at": "2026-12-07T01:02:17.595Z",
+    "lease_expires_at": "2026-12-07T01:17:17.595Z"
+  }
+}
+```
+
 ## Development
 
 ```bash

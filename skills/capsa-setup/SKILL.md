@@ -432,7 +432,8 @@ curl -s http://127.0.0.1:8116/healthz
 ```
 
 Routes: MCP at `/mcp` and over stdio (`capsa mcp`), admin API at
-`/api/admin`, the admin console at `/admin/`, health at `/healthz` and
+`/api/admin`, the HTTP API for automations at `/api/v1` (a `read,write` token;
+`docs/api.md`), the admin console at `/admin/`, health at `/healthz` and
 `/readyz`. Everything but health and the
 console's static page needs a bearer token. The console works by task — a
 status strip (health, version, how the stored content sits, vector search, pending
@@ -758,6 +759,7 @@ names that machine's env file.
 | `401` from `/mcp` | no or malformed `Authorization` header | `Authorization: Bearer <token>` exactly |
 | `403` from `/mcp` | token revoked, unknown, or lacking the scope the tool needs | `capsa token create ... --scopes read,write` |
 | `403` from `/api/admin` | the token has no `admin` scope | use the admin token |
+| `403` from `/api/v1` | the token lacks the route's scope: a read takes `read`, a write `write` | `capsa token create --name automation --scopes read,write`; `GET /api/v1` lists what a token may call |
 | `403` from `/api/admin/status`, `/stats`, `/queries`, `/audit`, `/tokens` | the admin token is restricted with `--bundles`: the routes of the whole installation need an unrestricted one | by design; mint `capsa token create --name admin --scopes admin` without `--bundles` for the whole installation |
 | any command exits 1: `... CAPSA_HELIX_URL is required (http://host:6969, the HelixDB server)` | no server is named | set `CAPSA_HELIX_URL` in the environment or the env file, then the command again |
 | doctor: `users`, `"status": "warn"`, `no user: nobody can sign in to the console` | no user was made yet — agents reach `/mcp` without one; a person cannot open a session | `capsa user add --login NAME`; `ready` stays true |
