@@ -147,20 +147,40 @@ func (r *Repo) ListPendingChunksOf(ctx context.Context, conceptID int64, model s
 // chunk without one is the store's one invariant broken: an error, never a
 // page that pairs a chunk with another's concept.
 func pendingOf(out map[string]json.RawMessage, chunks, concepts string, one bool) ([]PendingChunk, error) {
-	k, err := Rows(out[chunks])
+	k, cn, err := pendingRowsOf(out, chunks, concepts, one)
 	if err != nil {
-		return nil, fmt.Errorf("list pending chunks: %w", err)
+		return nil, err
 	}
-	cn, err := Rows(out[concepts])
+	return pendingListOf(k, cn, one)
+}
+
+// pendingRowsOf decodes a listing's answer — the chunk rows and the concept
+// rows behind them — and holds the pairing: under the listing of one concept
+// there is one concept's row, and under another listing a concept row stands
+// behind each chunk, in the chunk's order; the store's one invariant broken
+// is an error, never a page that pairs a chunk with another's concept.
+func pendingRowsOf(out map[string]json.RawMessage, chunks, concepts string, one bool) (k, cn []Row, err error) {
+	k, err = Rows(out[chunks])
 	if err != nil {
-		return nil, fmt.Errorf("list pending chunks: %w", err)
+		return nil, nil, fmt.Errorf("list pending chunks: %w", err)
+	}
+	cn, err = Rows(out[concepts])
+	if err != nil {
+		return nil, nil, fmt.Errorf("list pending chunks: %w", err)
 	}
 	if one && len(k) > 0 && len(cn) != 1 {
-		return nil, fmt.Errorf("list pending chunks: %d concepts under one id", len(cn))
+		return nil, nil, fmt.Errorf("list pending chunks: %d concepts under one id", len(cn))
 	}
 	if !one && len(k) != len(cn) {
-		return nil, fmt.Errorf("list pending chunks: %d chunks and %d concepts behind them", len(k), len(cn))
+		return nil, nil, fmt.Errorf("list pending chunks: %d chunks and %d concepts behind them", len(k), len(cn))
 	}
+	return k, cn, nil
+}
+
+// pendingListOf is the page: each chunk with the concept behind it — the one
+// concept's row, or the row of its own order — and the fields of both read;
+// a row that did not decode is an error.
+func pendingListOf(k, cn []Row, one bool) ([]PendingChunk, error) {
 	var errs []error
 	for i := range cn {
 		errs = append(errs, cn[i].Err())
