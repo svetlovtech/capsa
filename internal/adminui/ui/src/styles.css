@@ -886,6 +886,23 @@ code {
 
 .table-wrap {
   overflow-x: auto;
+  /* A table's first column stays while the rest scrolls inside the wrapper
+     (the narrow screen, and a wide table anywhere): the cell is sticky at the
+     wrapper's left edge, opaque on the page's own surface (the tables sit on
+     it alone). The wrapper's cut edge is a rule of the strong border while
+     more is to the right: a cover the colour of the page, scrolling with the
+     content, hides it where the table ends — a table that fits draws none. */
+  background:
+    linear-gradient(to left, var(--color-bg) 48px, transparent 48px) right 0 / 48px 100% no-repeat local,
+    linear-gradient(to left, var(--color-border-strong) 2px, transparent 2px) right 0 / 2px 100% no-repeat scroll;
+}
+
+.table th:first-child,
+.table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--color-bg);
 }
 
 .table {
