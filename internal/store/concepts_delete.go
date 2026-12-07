@@ -38,7 +38,7 @@ func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths [
 	for _, path := range paths {
 		keep[path] = true
 	}
-	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("bundle_id", bundleID).Props(propID, "path", "version"))
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("bundle_id", bundleID).Props(propID, propPath, propVersion))
 	if err != nil {
 		return 0, 0, opErr(op, err)
 	}
@@ -52,8 +52,8 @@ func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths [
 		if err := rows[i].Err(); err != nil {
 			return 0, 0, fmt.Errorf("%s: %w", op, err)
 		}
-		if !keep[rows[i].Str("path")] {
-			candidates = append(candidates, candidate{rows[i].ID(), rows[i].Str("path"), rows[i].Int("version")})
+		if !keep[rows[i].Str(propPath)] {
+			candidates = append(candidates, candidate{rows[i].ID(), rows[i].Str(propPath), rows[i].Int(propVersion)})
 		}
 	}
 	b := &Bundle{ID: bundleID, Slug: slug}
@@ -79,18 +79,18 @@ func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths [
 			if err != nil {
 				return gone, kept, fmt.Errorf("%s: %w", op, err)
 			}
-			if (row != nil && row.Int("version") == c.version) || tries == 1 {
+			if (row != nil && row.Int(propVersion) == c.version) || tries == 1 {
 				kept++
 				break
 			}
-			fresh, found, err := r.OneByID(ctx, c.id, "path", "version")
+			fresh, found, err := r.OneByID(ctx, c.id, propPath, propVersion)
 			if err != nil {
 				return gone, kept, opErr(op, err)
 			}
 			if !found {
 				break
 			}
-			c.path, c.version = fresh.Str("path"), fresh.Int("version")
+			c.path, c.version = fresh.Str(propPath), fresh.Int(propVersion)
 		}
 	}
 	return gone, kept, nil
@@ -105,8 +105,8 @@ func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths [
 func deleteConceptWrite(b *Bundle, id int64, version int, path string, audit *AuditRow) *writeBatch {
 	w := newWrite("delete_concept")
 	w.Bind("cn", ByID(w.I64s("ids", []int64{id})))
-	w.Project("cr", "cn", "version")
-	w.When("k", "cn", Of("cn", helix.PredEq("version", w.I64("read_version", int64(version))), leaseFree()))
+	w.Project("cr", "cn", propVersion)
+	w.When("k", "cn", Of("cn", helix.PredEq(propVersion, w.I64("read_version", int64(version))), leaseFree()))
 	w.DropChildren("chunks", "k", "k", helixdb.EdgeHasChunk)
 	w.DropChildren("versions", "k", "k", helixdb.EdgeHasVersion)
 	// A task's journal goes with it: its notes hang behind HAS_NOTE.
@@ -116,7 +116,7 @@ func deleteConceptWrite(b *Bundle, id int64, version int, path string, audit *Au
 		// dropped (measured on v0.0.21), so a row after it would never be
 		// written. The row and the drop are one request still.
 		w.CounterIf("k", helixdb.AuditCounter)
-		w.AuditIf("k", *audit, b, path, map[string]any{"deleted": true, "version": version, propChanged: true})
+		w.AuditIf("k", *audit, b, path, map[string]any{"deleted": true, propVersion: version, propChanged: true})
 	}
 	w.DropNodes("gone", "k", "k")
 	return w

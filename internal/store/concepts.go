@@ -35,9 +35,9 @@ type conceptRead struct {
 	createdAt *time.Time
 }
 
-var conceptProps = []string{propID, "bundle_id", "path", "type", "title", "description", "tags", "status", "stale_after",
+var conceptProps = []string{propID, "bundle_id", propPath, "type", "title", propDescription, "tags", "status", "stale_after",
 	"stale_malformed", "superseded_by", "trust_tier", "frontmatter", "body", propContent, "content_hash",
-	"version", "created_by", propCreatedAt, "updated_at", taskRank}
+	propVersion, "created_by", propCreatedAt, propUpdatedAt, taskRank}
 
 // readConcept is the concept under the key with its chunks — their vectors
 // and the models that made them, in one snapshot: a seam for
@@ -66,7 +66,7 @@ func (r *Repo) readConceptAs(ctx context.Context, key string, chunkProps ...stri
 		return helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq(propKey, helix.ExprVal(key)))
 	}
 	q := helix.ReadQuery("concept_read")
-	q.VarAs("cn", at().ValueMap(propID, "version", "content_hash", propCreatedAt))
+	q.VarAs("cn", at().ValueMap(propID, propVersion, "content_hash", propCreatedAt))
 	q.VarAs("k", at().Out(helixdb.EdgeHasChunk).ValueMap(chunkProps...))
 	var out map[string]json.RawMessage
 	if err = r.read(ctx, q.Returning("cn", "k"), &out); err != nil {
@@ -80,7 +80,7 @@ func (r *Repo) readConceptAs(ctx context.Context, key string, chunkProps ...stri
 		return rd, fmt.Errorf("get concept: %d concepts under one key", len(rows))
 	}
 	if len(rows) == 1 {
-		rd.found, rd.version, rd.hash = true, rows[0].Int("version"), rows[0].Str("content_hash")
+		rd.found, rd.version, rd.hash = true, rows[0].Int(propVersion), rows[0].Str("content_hash")
 		if rows[0].Has(propCreatedAt) {
 			at := rows[0].Time(propCreatedAt)
 			rd.createdAt = &at
@@ -106,12 +106,12 @@ func (r *Repo) readConceptAs(ctx context.Context, key string, chunkProps ...stri
 // node: the bundle's uuid, as the service names it.
 func conceptOf(row *Row) (*Concept, error) {
 	c := &Concept{
-		ID: row.ID(), BundleID: row.Str("bundle_id"), Path: row.Str("path"), Type: row.Str("type"),
-		Title: row.Str("title"), Description: row.Str("description"), Tags: row.Strs("tags"), Status: row.Str("status"),
+		ID: row.ID(), BundleID: row.Str("bundle_id"), Path: row.Str(propPath), Type: row.Str("type"),
+		Title: row.Str("title"), Description: row.Str(propDescription), Tags: row.Strs("tags"), Status: row.Str("status"),
 		StaleAfter: row.TimePtr("stale_after"), StaleMalformed: row.Bool("stale_malformed"), SupersededBy: row.Str("superseded_by"),
 		TrustTier: row.Str("trust_tier"), Frontmatter: []byte(row.Str("frontmatter")), Body: row.Str("body"), Content: row.Str(propContent),
-		ContentHash: row.Str("content_hash"), Version: row.Int("version"), CreatedBy: row.Str("created_by"),
-		CreatedAt: row.Time(propCreatedAt), UpdatedAt: row.Time("updated_at"),
+		ContentHash: row.Str("content_hash"), Version: row.Int(propVersion), CreatedBy: row.Str("created_by"),
+		CreatedAt: row.Time(propCreatedAt), UpdatedAt: row.Time(propUpdatedAt),
 	}
 	if row.Has(taskRank) {
 		rank := row.Int64(taskRank)

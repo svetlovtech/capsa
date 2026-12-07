@@ -262,7 +262,7 @@ func isRace(err error) bool {
 func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOptions, p *conceptPlan) *writeBatch {
 	w := newWrite("upsert_concept")
 	f := w.bundleParams(b.ID, b.Slug, b.Title, b.Description, b.OKFVersion, b.Settings)
-	path := w.Str("path", c.Path)
+	path := w.Str(propPath, c.Path)
 	key := w.Str(propKey, b.Slug+"/"+c.Path)
 	w.Lookup("b", helixdb.LabelBundle, "slug", f.slug)
 	if draft && o.ExpectedVersion <= 0 {
@@ -271,13 +271,13 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	}
 	// The concept, by its key: the arbiter of every lane.
 	w.Lookup("cn", helixdb.LabelConcept, propKey, key)
-	w.Project("cr", "cn", propID, "version", "content_hash")
+	w.Project("cr", "cn", propID, propVersion, "content_hash")
 
 	content := w.Str(propContent, c.Content)
 	hash := w.Str("content_hash", c.ContentHash)
 	common := helix.Props{
 		helix.Prop("type", w.Str("type", c.Type)), helix.Prop("title", w.Str("title", c.Title)),
-		helix.Prop("description", w.Str("description", c.Description)), helix.Prop("status", w.Str("status", c.Status)),
+		helix.Prop(propDescription, w.Str(propDescription, c.Description)), helix.Prop("status", w.Str("status", c.Status)),
 		helix.Prop("stale_malformed", w.Bool("stale_malformed", c.StaleMalformed)),
 		helix.Prop("superseded_by", w.Str("superseded_by", c.SupersededBy)), helix.Prop("trust_tier", w.Str("trust_tier", c.TrustTier)),
 		helix.Prop("frontmatter", w.Str("frontmatter", string(c.Frontmatter))), helix.Prop("body", w.Str("body", c.Body)),
@@ -309,7 +309,7 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	under := func(lane string, replaced bool) {
 		var untaken helix.ParamRef // the ordinal of a stored chunk no row has taken
 		w.When("version_"+lane, lane, helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelVersion, helix.Props{
-			helix.Prop("version", next), helix.Prop(propContent, content), helix.Prop("content_hash", hash),
+			helix.Prop(propVersion, next), helix.Prop(propContent, content), helix.Prop("content_hash", hash),
 			helix.Prop("actor", who), helix.Prop(propCreatedAt, helix.ExprTimestamp()),
 		}))
 		w.Edge("version_edge_"+lane, "version_"+lane, lane, helixdb.EdgeHasVersion, "version_"+lane, nil)
@@ -403,7 +403,7 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		if o.Audit != nil {
 			maps.Copy(d, o.Audit.Extra)
 		}
-		d["created"], d[propChanged], d["version"], d["hash"] = created, changed, version, c.ContentHash
+		d["created"], d[propChanged], d[propVersion], d["hash"] = created, changed, version, c.ContentHash
 		return d
 	}
 	// The arrays the for_each bodies walk, each declared once.
@@ -441,10 +441,10 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 			w.Unless("cx", "cn", Of("b", helix.PredEq("id", f.id)))
 		}
 		props := append(helix.Props{
-			helix.Prop(propKey, key), helix.Prop("bundle", f.slug), helix.Prop("bundle_id", f.id), helix.Prop("path", path),
+			helix.Prop(propKey, key), helix.Prop("bundle", f.slug), helix.Prop("bundle_id", f.id), helix.Prop(propPath, path),
 		}, common...)
-		props = append(props, helix.Prop("version", next), helix.Prop("created_by", who),
-			helix.Prop(propCreatedAt, helix.ExprTimestamp()), helix.Prop("updated_at", helix.ExprTimestamp()))
+		props = append(props, helix.Prop(propVersion, next), helix.Prop("created_by", who),
+			helix.Prop(propCreatedAt, helix.ExprTimestamp()), helix.Prop(propUpdatedAt, helix.ExprTimestamp()))
 		if tags != nil {
 			props = append(props, helix.Prop("tags", *tags))
 		}
@@ -468,10 +468,10 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		return w // a creation only: nothing else may write
 	}
 	// The rows at the version the read saw.
-	w.When("u", "cn", Of("cn", helix.PredEq("version", read)))
+	w.When("u", "cn", Of("cn", helix.PredEq(propVersion, read)))
 	same := []helix.Predicate{helix.PredEq("content_hash", hash)}
 	if expected != nil {
-		same = append(same, helix.PredEq("version", *expected))
+		same = append(same, helix.PredEq(propVersion, *expected))
 	}
 	// Unchanged at the expected version: nothing but the row.
 	w.When("usame", "u", Of("u", same...))
@@ -481,7 +481,7 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	}
 	// Unchanged, past the expected version: the write whose answer was lost.
 	if expected != nil {
-		w.When("upast", "u", Of("u", helix.PredEq("content_hash", hash), helix.PredGt("version", *expected)))
+		w.When("upast", "u", Of("u", helix.PredEq("content_hash", hash), helix.PredGt(propVersion, *expected)))
 		if o.Audit != nil {
 			w.CounterIf("upast", helixdb.AuditCounter)
 			w.AuditIf("upast", *o.Audit, b, c.Path, detail(false, false, p.read))
@@ -492,7 +492,7 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	w.DropEdges("old_links", "uch", "uch", helixdb.EdgeLinks)
 	w.DropEdges("old_tags", "uch", "uch", helixdb.EdgeHasTag)
 	sets := append(helix.Props{
-		helix.Prop("version", next), helix.Prop("updated_at", helix.ExprTimestamp()),
+		helix.Prop(propVersion, next), helix.Prop(propUpdatedAt, helix.ExprTimestamp()),
 	}, common...)
 	if tags != nil {
 		sets = append(sets, helix.Prop("tags", *tags))
@@ -561,7 +561,7 @@ func interpret(ans *Answer, c *Concept, o WriteOptions, p *conceptPlan) (res Ups
 		if row, found, err := ans.Row("cr"); err != nil {
 			return UpsertConceptResult{}, fmt.Errorf("upsert concept: %w", err), false
 		} else if found {
-			stored = row.Int("version")
+			stored = row.Int(propVersion)
 		}
 		if !ans.Has("cn") {
 			if o.ExpectedVersion > 0 {

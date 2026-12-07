@@ -22,7 +22,7 @@ import (
 
 // graphProps are what the map reads of a concept: identifiers, the facts a
 // star encodes and the time of its version — never its file.
-var graphProps = []string{propID, "path", "type", "title", "status", "trust_tier", "version", "updated_at"}
+var graphProps = []string{propID, propPath, "type", "title", "status", "trust_tier", propVersion, propUpdatedAt}
 
 // GraphNode is a concept of the map, with its counts. LinksIn and LinksOut
 // count the links between the bundle's concepts that reach it and leave it,
@@ -69,9 +69,9 @@ func (r *Repo) BundleGraph(ctx context.Context, bundleID string) ([]GraphNode, [
 	}
 	q.VarAs("concepts", under().ValueMap(graphProps...))
 	q.VarAs("edges", under().OutE(helixdb.EdgeLinks).ValueMap("$from", "$to", propKind))
-	q.VarAs("chunks", under().Out(helixdb.EdgeHasChunk).In(helixdb.EdgeHasChunk).GroupCount("path"))
+	q.VarAs("chunks", under().Out(helixdb.EdgeHasChunk).In(helixdb.EdgeHasChunk).GroupCount(propPath))
 	q.VarAs("waiting", helix.G().NWithLabelWhere(helixdb.LabelEpisode,
-		helix.SourceAnd(ofBundle, helix.SourceEq("pending", true))).Out(helixdb.EdgeCites).GroupCount("path"))
+		helix.SourceAnd(ofBundle, helix.SourceEq("pending", true))).Out(helixdb.EdgeCites).GroupCount(propPath))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("concepts", "edges", "chunks", "waiting"), &out); err != nil {
 		return nil, nil, opErr(op, err)
@@ -96,15 +96,15 @@ func (r *Repo) BundleGraph(ctx context.Context, bundleID string) ([]GraphNode, [
 	for i := range rows {
 		n := GraphNode{
 			ID:        rows[i].ID(),
-			Path:      rows[i].Str("path"),
+			Path:      rows[i].Str(propPath),
 			Type:      rows[i].Str("type"),
 			Title:     rows[i].Str("title"),
 			Status:    rows[i].Str("status"),
 			TrustTier: rows[i].Str("trust_tier"),
-			Version:   rows[i].Int64("version"),
-			UpdatedAt: rows[i].Time("updated_at"),
-			Chunks:    int(chunks[rows[i].Str("path")]),
-			Waiting:   int(waiting[rows[i].Str("path")]),
+			Version:   rows[i].Int64(propVersion),
+			UpdatedAt: rows[i].Time(propUpdatedAt),
+			Chunks:    int(chunks[rows[i].Str(propPath)]),
+			Waiting:   int(waiting[rows[i].Str(propPath)]),
 		}
 		if err := rows[i].Err(); err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", op, err)
@@ -150,7 +150,7 @@ func countsBy(raw json.RawMessage) (map[string]int64, error) {
 	}
 	out := make(map[string]int64, len(rows))
 	for i := range rows {
-		out[rows[i].Str("path")] = rows[i].Int64("count")
+		out[rows[i].Str(propPath)] = rows[i].Int64("count")
 		if err := rows[i].Err(); err != nil {
 			return nil, err
 		}

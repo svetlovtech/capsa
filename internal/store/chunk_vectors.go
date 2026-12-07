@@ -55,7 +55,7 @@ func (r *Repo) setEmbeddings(ctx context.Context, conceptID int64, version int, 
 		return 0, nil
 	}
 	w := newWrite("set_chunk_embeddings")
-	w.Bind("cn", ByID(w.I64s("ids", []int64{conceptID}), helix.PredEq("version", w.I64("version", int64(version)))))
+	w.Bind("cn", ByID(w.I64s("ids", []int64{conceptID}), helix.PredEq(propVersion, w.I64(propVersion, int64(version)))))
 	m := w.Str("model", model)
 	for i, ord := range ords {
 		n := strconv.Itoa(i)

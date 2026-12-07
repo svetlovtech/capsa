@@ -129,7 +129,7 @@ func (r *Repo) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text s
 	w.When("ok", "t", Of("t",
 		helix.PredEq("type", okf.TaskType),
 		helix.PredEq("bundle", w.Str("bundle", b.Slug)),
-		helix.PredEq("path", w.Str("path", path)),
+		helix.PredEq(propPath, w.Str(propPath, path)),
 		exceptLeaseOf(token),
 	))
 	w.When("n", "ok", helix.G().N(helix.NodeVar("ok")).AddN(helixdb.LabelTaskNote, helix.Props{
