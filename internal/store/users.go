@@ -366,7 +366,7 @@ func (r *Repo) TouchSession(ctx context.Context, hash string) error {
 // DeleteSession removes a session by the hash of what its holder sent —
 // the logout — with its edge, and when audit is given records its row in
 // the same request, before the drop: a lane is empty once its nodes are
-// dropped (concepts.go). An unknown hash is ErrNotFound. Nothing is
+// dropped (concepts_delete.go). An unknown hash is ErrNotFound. Nothing is
 // judged: a session that ran out is deleted like a live one.
 func (r *Repo) DeleteSession(ctx context.Context, hash string, audit *AuditRow) error {
 	const op = "delete session"

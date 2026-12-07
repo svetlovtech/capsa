@@ -13,7 +13,7 @@ import (
 
 // The bundles: one node of the label Bundle, named by its slug (unique) and
 // carrying the uuid every API hands out. A bundle is created by the first
-// concept written into it (concepts.go) or by the admin API's CreateBundle;
+// concept written into it (concepts_write.go) or by the admin API's CreateBundle;
 // UpsertBundle is the old create-or-refresh, kept for a caller that must not
 // fail on a bundle that is not there yet.
 
