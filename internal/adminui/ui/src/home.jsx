@@ -8,8 +8,8 @@ import './home.css'
 // Today — the first screen. The owner's case is a person who works through
 // agents and comes back weeks later: the page answers, before any section is
 // chosen, is it healthy, what the agents changed, and what they remembered —
-// each row a way into the screen that holds the whole of it. The sections
-// follow, with the task each answers.
+// each row a way into the screen that holds the whole of it. The six sections
+// after Today — this page is the seventh — follow, with the task each answers.
 //
 // Nothing here is computed from a sample and nothing is stored: the figures
 // are /status's, the rows are the newest the routes answer, read on a mount
@@ -164,6 +164,7 @@ function Remembered({ waiting }) {
 export default function Home({ sections }) {
   const live = useGet('/healthz')
   const status = useGet('/api/admin/status')
+  const others = sections.filter((section) => section.path !== '/')
   return (
     <View title="Today">
       <Health live={live} status={status} />
@@ -174,7 +175,7 @@ export default function Home({ sections }) {
       <section className="today-part" aria-labelledby="today-sections">
         <h2 id="today-sections">The sections</h2>
         <ul className="contents">
-          {sections.map((section) => (
+          {others.map((section) => (
             <li key={section.path}>
               <Link to={section.path}>{section.label}</Link>
               <span>{section.task}</span>
