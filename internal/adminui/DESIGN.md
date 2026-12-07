@@ -542,7 +542,7 @@ written into its branch — a part is ported.
 | Notes | episode marking | already on main, behind the dialog; nothing to take |
 | Activity | the audit and the query logs over `resource.js` (`useRead`, one resource hook) | the listings are on main; **`useRead` is taken in a refactor** — every screen has its own loading and error today |
 | System | `management.jsx`: tokens issued and revoked with scopes; `Timestamp`, the locale's format in a `<time>` | the minted-once dialog of main is kept (a plaintext shown once is the prop of its dialog alone); **`Timestamp` is taken further**: the age in the body, the stamp in the title |
-| the shell and the login | the sign-in by token — the token kept in the page's memory (`identity.jsx`, its journal 036) | **not taken**: a token in a page's memory is against the direction of [journal 027](../../docs/journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md) — the login, the cookie alone; a deployment without a user makes one (`capsa user add`) |
+| the shell and the login | the sign-in by token — the token kept in the page's memory (`identity.jsx`) | **not taken**: a token in a page's memory is against the console's direction — the login, the cookie alone; a deployment without a user makes one (`capsa user add`) |
 
 ### The lanes, in the review's order
 
@@ -596,7 +596,7 @@ kept: nothing sensitive — a token, a session, a query — reaches a storage of
 the browser or the page's address. A session carries the `admin` scope and no
 bundle restriction, so nothing in the console is a dead end behind a 403. The
 console and the login answer a loopback peer alone; from outside is the
-operator's tunnel or TLS proxy, never a port of capsa's ([journal 027](../../docs/journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md), 3).
+operator's tunnel or TLS proxy, never a port of capsa's.
 Without JavaScript the page is one notice and nothing else: no view waits for
 a script that will not come.
 
