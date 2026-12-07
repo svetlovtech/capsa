@@ -1,0 +1,43 @@
+import { Link, routeOf } from './router.jsx'
+import './switcher.css'
+
+// Three sections are two screens each — Memory, Activity, System — and the
+// rail gives them one name: the switcher is their two links under the lede,
+// each with the screen's own name (the heading keeps it too), the one the
+// route opens marked. A section's route is its first screen's; the second
+// stands beside it, and the rail marks the section on either (shell.jsx reads
+// these). No path moved: a bookmark of either opens its section.
+export const MEMORY_SCREENS = [
+  { path: '/browse', label: 'Catalogue' },
+  { path: '/map', label: 'Map' },
+]
+export const ACTIVITY_SCREENS = [
+  { path: '/logs', label: 'The feed' },
+  { path: '/pulse', label: 'Pulse' },
+]
+export const SYSTEM_SCREENS = [
+  { path: '/state', label: 'State' },
+  { path: '/tokens', label: 'Tokens' },
+]
+
+// isScreen says whether a route is a screen's own or runs under it
+// (/browse/<slug>/<path…>, /map/<slug>).
+const isScreen = (route, path) => route === path || route.startsWith(path + '/')
+
+// ScreenSwitch is a section's switcher: its screens by name, the current one
+// marked (aria-current, as the rail marks a section), each a link to its
+// screen. The route is the address's, which the router keeps in step with it,
+// so a screen names its section and nothing else.
+export function ScreenSwitch({ screens, route = routeOf(window.location.pathname) }) {
+  return (
+    <ul className="screen-switch">
+      {screens.map((s) => (
+        <li key={s.path}>
+          <Link to={s.path} aria-current={isScreen(route, s.path) ? 'page' : undefined}>
+            {s.label}
+          </Link>
+        </li>
+      ))}
+    </ul>
+  )
+}
