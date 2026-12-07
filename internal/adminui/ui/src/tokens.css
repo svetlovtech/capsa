@@ -21,9 +21,12 @@
 }
 
 /* A second line of a cell: a token's tool groups under the chips of its
-   scopes — a line of its own, in the muted ink. */
+   scopes — a line of its own, in the muted ink. The line is never narrower
+   than 7rem: a cut table gave this column its least width, and «Tool groups»
+   broke inside its words. */
 .cell-note {
   display: block;
+  min-width: 7rem;
   margin-top: var(--space-1);
   color: var(--color-muted);
 }
