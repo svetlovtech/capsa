@@ -139,7 +139,7 @@ golangci-lint run ./...                     # the CI gate (.golangci.yml; run fr
 golangci-lint fmt ./...                     # gofmt + goimports
 make smoke                                  # end-to-end: build, doctor, serve, import, MCP search, export
 go run ./cmd/capsa lint --dir testdata/smoke # the linter over a directory; no server, exit 0
-go run ./cmd/capsa lint --rules              # the registry: 45 ids with their severity
+go run ./cmd/capsa lint --rules              # the registry: 50 ids with their severity
 CAPSA_TOKEN=mem_… go run ./cmd/capsa mcp      # the same tools over stdio, as that token (only the protocol on stdout)
 scripts/thirdparty.sh                        # every module the binary bundles, with its licence; non-zero on one it does not know
 ```
@@ -202,8 +202,8 @@ Dependency direction: `cmd/capsa` → `internal/{api,mcp,adminui}` → `internal
 
 **Add a lint rule.** 1) The registry in `okf/lint.go` (`var registry`): one
 `Rule{ID, Name, Severity, Section, Description}` in id order. An id is stable and
-never reused: `OKF-E/W/I-nnn` cites the spec, `CAPSA-E/W-nnn` the Task
-model. **An error is non-conformance only (§11.1), or a file that cannot be read
+never reused: `OKF-E/W/I-nnn` cites the spec, `CAPSA-E/W/I-nnn` the Task
+model or capsa's hygiene (`capsa: hygiene`). **An error is non-conformance only (§11.1), or a file that cannot be read
 as OKF** — a SHOULD of the spec is a warning, something worth knowing is an info;
 a conformant bundle lints to zero errors however ugly it is. 2) The check is a
 method of `linter` that calls `l.emit(id, path, line, message, fix)`; `fix` stays
@@ -583,7 +583,7 @@ what follows the release is listed as *next*.
    its routes, its flags. It may return as the
    standard MCP extension of item 12, and nothing of the old implementation is
    kept for that. A stored `type: Skill` concept stays as an ordinary concept.
-7. **The OKF linter** — done: 45 rules in `okf`, `capsa lint` with `--fix`, the
+7. **The OKF linter** — done: 50 rules in `okf`, `capsa lint` with `--fix`, the
    service's `LintBundle`/`FixBundle`, the `okf_lint` tool and the admin routes
    (`docs/lint.md`).
 8. **MCP revision 2026-07-28** — done on `main`: the official SDK
