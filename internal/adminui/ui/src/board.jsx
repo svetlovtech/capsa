@@ -258,7 +258,7 @@ function Updated({ at, error, off, onRetry }) {
         </button>
       </p>
     )
-  return <p className="board-live">Updated {since(at)} ago · checked every {POLL_MS / 1000} s while this tab is shown</p>
+  return <p className="board-live">Updated {since(at)} · checked every {POLL_MS / 1000} s while this tab is shown</p>
 }
 
 // Board is one bundle's board. lead(board) is what its head says before the
