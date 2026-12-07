@@ -22,7 +22,7 @@ var bundleActions = []string{"bundle.import", "bundle.import_skills", "bundle.de
 // nobody searches), not a bundle's creation (empty: its first concept is the
 // change), not a lint run's summary (each fixed concept is a concept.put).
 // An episode's mark is one too: it says the episode was handled, with which
-// outcome — a person must be able to see that in the feed (journal 016).
+// outcome — a person must be able to see that in the feed.
 //
 // `skill.put`, `skill.replace_files` and `bundle.import_skills` are of the
 // Skill feature, which left capsa: no write records them any more. The three

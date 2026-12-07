@@ -603,7 +603,7 @@ func TestAdminTasks(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, call(t, h, methodPOST, "/api/admin/bundles/ops/tasks/release", admin, `{"path":"tasks/first"}`).status)
 	assert.Equal(t, http.StatusBadRequest, call(t, h, methodPOST, "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"tasks/first"}`).status, "a failed task is not open")
 
-	// Cancel and reopen (journal 027): the failed task is open again by any
+	// Cancel and reopen: the failed task is open again by any
 	// admin token, an open one is cancelled the same way, a claimed one by
 	// the token that holds it alone — another's is 403 — and a cancelled
 	// task is out of the queue.
@@ -778,7 +778,7 @@ func TestAdminTaskNotes(t *testing.T) {
 	assert.NotContains(t, r.raw, "the admin notes too")
 }
 
-// The reorder route (P3g): the board alone arranges the queue. A rank given
+// The reorder route: the board alone arranges the queue. A rank given
 // is taken as it is — no version moves, and the audit row names the task and
 // the rank, identifiers only.
 func TestAdminReorderTaskByRank(t *testing.T) {
@@ -1058,7 +1058,7 @@ func TestAdminEpisodes(t *testing.T) {
 	assert.Equal(t, "noop", log.Episodes[0].Outcome, "newest first: the second note was marked")
 }
 
-// A claim through the admin API names its entry (P3c): the lease's harness
+// A claim through the admin API names its entry: the lease's harness
 // is admin-api, a session and a machine unknown, and the answer carries when
 // the lease was taken; the listing's lease says the same.
 func TestAdminTaskClaimNamesTheEntry(t *testing.T) {

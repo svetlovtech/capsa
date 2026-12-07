@@ -17,7 +17,7 @@ import (
 // that speak of the requests — `queries.missing_indexes` and
 // `queries.unbounded_scans` — that carry any of the given texts: the
 // engine's own words, counts and all. The suite leaves none of its own
-// behind (step H1i): a test that filters a page on a property no index
+// behind: a test that filters a page on a property no index
 // covers, or reads a whole label, asks this after it and is answered with
 // nothing. The server's other checks are no business of these tests: an
 // in-memory test server always warns about its storage.

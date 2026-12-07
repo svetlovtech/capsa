@@ -1130,7 +1130,7 @@ func TestTaskTools(t *testing.T) {
 	assert.Len(t, reader.must(toolTaskList, `{"bundle":"ops","status":"all"}`)[keyTasks].([]any), 3)
 	assert.Contains(t, reader.fails(toolTaskClaim, `{"bundle":"ops","next":true}`), `no "write" scope`)
 
-	// Cancel and reopen (journal 027): any writer cancels an open task and
+	// Cancel and reopen: any writer cancels an open task and
 	// reopens a closed one — a new version each; the reader does neither.
 	cancelled := e.must(toolTaskUpdate, `{"bundle":"ops","path":"tasks/third","action":"cancel"}`)
 	assert.Equal(t, "cancelled", cancelled[keyStatus])
@@ -1140,7 +1140,7 @@ func TestTaskTools(t *testing.T) {
 	assert.Equal(t, "open", reopened[keyStatus])
 	assert.Equal(t, intOf(released[keyVersion])+2, intOf(reopened[keyVersion]))
 
-	// The journal (P3b): a note is a node behind the task; the holder's
+	// The journal: a note is a node behind the task; the holder's
 	// lands, a fresh claim's answer carries the newest back, a read-scope
 	// token cannot leave one, another token's is refused with the holder
 	// named, and the byte budget cuts the last.
@@ -1213,7 +1213,7 @@ func TestTaskTools(t *testing.T) {
 	assert.Contains(t, e.fails(toolTaskList, `{"bundle":"ops","status":"done","cursor":`+js(cursor)+`}`), "another listing")
 }
 
-// The listing carries the board's order (P3g): every task answers a numeric
+// The listing carries the board's order: every task answers a numeric
 // rank, and a task created later ranks after an earlier one — a new task
 // takes its creation instant where nobody arranged it. The reorder itself is
 // the admin API's alone.

@@ -9,7 +9,7 @@ import (
 )
 
 // Caller is what the transport knows of who is calling, for the lease a
-// claim takes (P3c): a session, a harness and a machine. The transport puts
+// claim takes: a session, a harness and a machine. The transport puts
 // it in the context with WithCaller — the three headers of a remote client,
 // the environment a stdio server was given, the entry's own name
 // (admin-api, cli) or what the call's parameter passed; the first that is
@@ -38,8 +38,7 @@ func CallerOf(ctx context.Context) Caller {
 // claimant is who takes a lease: the holder, and the three identifiers the
 // transport named. A value outside the grammar is dropped here — unknown,
 // never a refused claim — because the caller did not choose it: a
-// parameter's own value is refused by the transport that read it (P3c's
-// report, default 4).
+// parameter's own value is refused by the transport that read it, by default.
 func claimant(ctx context.Context, holder string) store.Claimant {
 	c := CallerOf(ctx)
 	who := store.Claimant{Holder: holder}

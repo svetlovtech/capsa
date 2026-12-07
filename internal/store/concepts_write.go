@@ -22,7 +22,7 @@ import (
 // the version the lanes are guarded by. The WRITE is one request whose
 // lanes are judged inside it, on what
 // stands when it runs — the key, the version the read saw, the lease rule of
-// journal 021, and the chunks: each chunk row takes ONE stored chunk of the
+// the lease rule, and the chunks: each chunk row takes ONE stored chunk of the
 // lane's with its heading and text — kept as it stands, vector, model and
 // flag with it, under the row's ordinal — or, when none is left to take, a
 // new pending node is made for it; what no row took is dropped. So a write
@@ -69,7 +69,7 @@ type conceptPlan struct {
 	// `text_norm` (fts_norm.go).
 	normalise bool
 	// createdAt is the stored node's when it carries one: a concept
-	// rewritten into a Task takes it as its default rank (P3g).
+	// rewritten into a Task takes it as its default rank.
 	createdAt *time.Time
 }
 
@@ -423,7 +423,7 @@ func (x *conceptRequest) createLane() {
 	props = append(props, helix.Prop(propVersion, x.next), helix.Prop("created_by", x.who),
 		helix.Prop(propCreatedAt, helix.ExprTimestamp()), helix.Prop(propUpdatedAt, helix.ExprTimestamp()))
 	props = append(props, x.optionalProps()...)
-	props = append(props, taskRankProps(x.c, w, true)...) // a Task's rank (task_rank.go, P3g)
+	props = append(props, taskRankProps(x.c, w, true)...) // a Task's rank (task_rank.go)
 	w.When("n", "cx", helix.G().AddN(helixdb.LabelConcept, props))
 	w.Edge("ce", "n", "cx", helixdb.EdgeHasConcept, "n", nil)
 	x.under("n", false)
@@ -631,12 +631,12 @@ func (x *conceptRequest) unchangedLanes() {
 	}
 }
 
-// changedLane is the changed write under the lease rule (journal 021): what
+// changedLane is the changed write under the lease rule: what
 // hung under the concept is dropped, the concept is set and a Task without a
 // rank gets its default; then what hangs under it now, and the row.
 func (x *conceptRequest) changedLane() {
 	w, c, o, p := x.w, x.c, x.o, x.p
-	// The changed write, and its lease rule (journal 021).
+	// The changed write, and its lease rule.
 	w.When("uch", "u", Of("u", laneGuard(o, append([]helix.Predicate{helix.PredNeq("content_hash", x.hash)}, x.atExpected()...)...)...))
 	w.DropEdges("old_links", "uch", "uch", helixdb.EdgeLinks)
 	w.DropEdges("old_tags", "uch", "uch", helixdb.EdgeHasTag)
@@ -644,7 +644,7 @@ func (x *conceptRequest) changedLane() {
 	if c.Type == okf.TaskType && c.Rank == nil && p.createdAt != nil {
 		// A concept rewritten into a Task gets its default rank in the same
 		// write — the creation's instant, as the create lane gives it
-		// (task_rank.go, P3g): a task without a rank is on no page of the queue.
+		// (task_rank.go): a task without a rank is on no page of the queue.
 		// Guarded by "no rank yet": one set meanwhile — a reorder's — stays.
 		w.When("ur", "set", Of("set", helix.PredNot(helix.PredHasKey(taskRank))))
 		w.Set("rk", "ur", "ur", helix.Props{helix.Prop(taskRank, w.I64("rank_r", Millis(*p.createdAt)))})

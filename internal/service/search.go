@@ -336,7 +336,7 @@ func (s *Service) answerLimit(n int) int {
 // and the lexical pass work on, before the answer is cut to the limit. With a
 // reranker the pool is five candidates wide: the reranker judges the best
 // chunk of each concept (onePerConcept), and the first twenty concepts of a
-// vector order sit within its first hundred chunks (docs/eval/rerank.md).
+// vector order sit within its first hundred chunks (the benchmark corpus, 2026-12-04).
 func (s *Service) candidateWidth(limit int) int {
 	if s.cfg.Reranker == nil {
 		return max(limit*4, s.cfg.RerankCandidates)
@@ -433,7 +433,7 @@ func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit, li
 // each concept — the first n concepts. The reranker is shown documents, not
 // chunks: the first twenty chunks of a vector order are some thirteen
 // concepts, and a file outside them could not be judged at all (measured
-// through the product on the benchmark corpus, 2026-12-04: docs/eval/rerank.md).
+// through the product on the benchmark corpus, 2026-12-04).
 func onePerConcept(hits []store.Hit, n int) []store.Hit {
 	out := make([]store.Hit, 0, min(n, len(hits)))
 	seen := make(map[int64]struct{}, min(n, len(hits)))

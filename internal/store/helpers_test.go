@@ -91,7 +91,7 @@ func seedTask(t *testing.T, r *Repo, b *Bundle, path string) (id int64, key stri
 		helix.Prop("type", helix.ExprVal(okf.TaskType)), helix.Prop("status", helix.ExprVal(okf.TaskOpen)),
 		helix.Prop(extraVersion, helix.ExprVal(int64(1))),
 		// A task's rank, as a concept write gives a new one its own: the
-		// instant of its creation (P3g) — creation order, which is the
+		// instant of its creation — creation order, which is the
 		// path order where the seeds are made in it.
 		helix.Prop("rank", now()),
 	}))

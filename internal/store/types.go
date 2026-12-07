@@ -1,7 +1,7 @@
 package store
 
-// The types the service and the transports exchange with the store, frozen
-// for the port's parallel round: the names and fields the service already
+// The types the service and the transports exchange with the store, frozen:
+// the names and fields the service already
 // used. The `db` tags are inert here — a node's properties are read
 // through decode.go — and go when nothing needs them to remember it.
 // A time is a time.Time at millisecond precision, UTC: the graph keeps
@@ -115,7 +115,7 @@ type Concept struct {
 	// `x-capsa-rank` when it carries an integer (okf.RankKey), and nil when
 	// it carries none: the write then gives a new task its `created_at` and
 	// leaves a stored one as it is (task_rank.go, taskRankProps). The queue
-	// hands out the lowest rank first (P3g). A concept of another type
+	// hands out the lowest rank first. A concept of another type
 	// carries none.
 	Rank *int64
 }
@@ -270,7 +270,7 @@ type ConceptContent struct {
 	ID      int64
 	Path    string
 	Content string
-	// Rank is a Task's place in the board's order (P3g) — what an export
+	// Rank is a Task's place in the board's order — what an export
 	// writes back as `x-capsa-rank`; nil for a concept that is not a task.
 	Rank *int64
 }
@@ -522,7 +522,7 @@ type TypedConcept struct {
 	Version     int
 	UpdatedAt   time.Time
 	Frontmatter []byte
-	// Rank is a Task's place in the board's order (P3g); nil for a concept
+	// Rank is a Task's place in the board's order; nil for a concept
 	// of another type and for a task written before the rank existed.
 	Rank *int64
 }

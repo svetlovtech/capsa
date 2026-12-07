@@ -13,7 +13,7 @@ import (
 )
 
 // A lease names who holds a task beside the holder: a session, a harness and
-// a machine (P3c). They are identifiers — never content — and each comes
+// a machine. They are identifiers — never content — and each comes
 // from the first source that names it: a remote client's three headers, the
 // environment a stdio server (capsa mcp) was given, the client the transport
 // introduces itself as, and last the call's own parameters.

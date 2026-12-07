@@ -14,7 +14,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/helixdb"
 )
 
-// The live bound of the queue's step H1k: after a switch, over 2,000
+// The live bound of the episode queue: after a switch, over 2,000
 // embedded waiting episodes, the read behind the stale page costs the
 // page's, not the walk's. The walk read every embedded waiting episode of
 // the scope, two properties a row, on every page while the fresh page was

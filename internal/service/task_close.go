@@ -53,7 +53,7 @@ func (s *Service) closeHeld(ctx context.Context, tok *store.Token, b *store.Bund
 	return v, nil
 }
 
-// CancelTask writes status cancelled as a new version (journal 027). An open
+// CancelTask writes status cancelled as a new version. An open
 // task is cancelled by any token with the write scope — no lease is
 // involved, and a lease another token left on it refuses the write as every
 // put's does. A claimed one (in_progress) is the holder's alone, as complete
@@ -107,11 +107,11 @@ func (s *Service) cancelLease(ctx context.Context, tok *store.Token, c *store.Co
 	return detail, has && lease.TokenID == tok.ID, nil
 }
 
-// ReopenTask writes status open as a new version (journal 027): a done,
+// ReopenTask writes status open as a new version: a done,
 // failed or cancelled task is work again, by any token with the write scope.
 // A lease left on a closed task is not touched — it is the janitor's
 // hygiene, and until the janitor clears it another token's write is refused
-// as every put's is (journal 021). The holder argument is ignored.
+// as every put's is. The holder argument is ignored.
 func (s *Service) ReopenTask(ctx context.Context, tok *store.Token, slug, conceptPath, _ string) (*ConceptView, error) {
 	b, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {

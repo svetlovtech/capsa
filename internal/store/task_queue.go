@@ -33,13 +33,13 @@ type queueCandidate struct {
 }
 
 // ClaimNextReadyTask claims the first ready task of the bundle in the
-// board's order — the lowest rank first (P3g; journal 027: the board's order
+// board's order — the lowest rank first (the board's order
 // is the agents' queue): open, every dependency done, no live lease. prefix
 // limits the candidates to a path prefix ("" is the whole bundle); an
 // unknown bundle is nothing ready.
 //
 // There is no skip-locked here: the queue is a page of candidates and then
-// the guarded claims (journal 029). The candidates are the bundle's open
+// the guarded claims. The candidates are the bundle's open
 // tasks under the prefix — a native page in the rank index's order — and
 // "ready" is judged in Go from the depends_on edges; each candidate in
 // order goes through the claim's own request. A claim that lost a race (the

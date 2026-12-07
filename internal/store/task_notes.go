@@ -16,9 +16,8 @@ import (
 )
 
 // A task's journal: the notes a worker leaves behind the task, where it
-// stopped. **The owner's choice was open**: PLAN §3 recommended «a node
-// behind the task», nobody chose, so this is the default taken (P3b,
-// 2026-12-05) and the owner may overturn it with one word. A note is a node
+// stopped. **The owner's choice was open**: «a node behind the task» was
+// recommended, nobody chose, so this is the default taken (2026-12-05) and the owner may overturn it with one word. A note is a node
 // of the label TaskNote behind a HAS_NOTE edge from the task's own node —
 // not a property of the task and not a part of its body — and it is never
 // OKF content: an export writes none of it.
@@ -26,7 +25,7 @@ import (
 // There is no counter and no version (doc.go, rule 3 is kept another way):
 // the journal's order is the node's own id, `nid`, set by the entry after
 // the create — as QueryLog's is — because a counter is a conflict under
-// parallel writers (H1j). The notes are read through the traversal from
+// parallel writers. The notes are read through the traversal from
 // the task, never as a label scan.
 
 // MaxTaskNoteText is the most characters a note's text carries, after
@@ -107,7 +106,7 @@ func (e *LeaseHeldError) Unwrap() error { return ErrLeaseHeld }
 // AddTaskNote appends a note to the journal of the task conceptID, in one
 // request: the note's node behind a HAS_NOTE edge, then its audit row —
 // last, under the same lane, so a refused note writes no row. The lane is
-// journal 021's lease rule of a put (lease.go, exceptLeaseOf): the holder
+// the lease rule of a put (lease.go, exceptLeaseOf): the holder
 // notes freely, a lease of ANOTHER token on the task — ran out or not —
 // refuses the note with an error that is ErrLeaseHeld and names the holder
 // and the end (LeaseHeldError). b and path are what the audit row names,
@@ -265,7 +264,7 @@ func (r *Repo) taskNoteEdges(ctx context.Context, conceptIDs []int64) ([]noteEdg
 
 // CountTaskNotes is how many notes each of the tasks conceptIDs carries, by
 // the task's id: the edges read (taskNoteEdges), counted here — a counter
-// would be a conflict under parallel writers (H1j). A task with no note is
+// would be a conflict under parallel writers. A task with no note is
 // absent from the answer. No ids, no request.
 func (r *Repo) CountTaskNotes(ctx context.Context, conceptIDs []int64) (map[int64]int, error) {
 	edges, err := r.taskNoteEdges(ctx, conceptIDs)

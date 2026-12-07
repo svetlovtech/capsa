@@ -17,7 +17,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/helixdb"
 )
 
-// The indexer's cursor, `queued` (the queue's step H1e): what a chunk
+// The indexer's cursor, `queued`: what a chunk
 // carries while it is pending, and what it loses with its vector. The page
 // is a seek on the range at every depth; nothing ranges over `Chunk.$id`.
 
@@ -185,7 +185,7 @@ func TestTheAdoptPassFlagsMoreChunksThanOneRequestHolds(t *testing.T) {
 	assert.Equal(t, 0, n, "nothing is stale for the model that made the vectors")
 }
 
-// The live bound of the queue's step H1e: over 2,000 pending chunks, a page
+// The live bound of the indexer's cursor: over 2,000 pending chunks, a page
 // in the middle of the listing costs less than three pages at its start —
 // before the re-key every page walked the whole `pending` index from its
 // first row. The samples are the minimum of fifteen a depth: the quietest

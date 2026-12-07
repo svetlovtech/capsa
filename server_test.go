@@ -62,7 +62,7 @@ func TestServerWiresEverything(t *testing.T) {
 
 	// Routes: health open, the admin API behind the admin scope, MCP at /mcp.
 	// Every request is made from loopback — httptest's own peer is not, and
-	// the console answers a loopback peer alone (P3e).
+	// the console answers a loopback peer alone.
 	get := func(method, path, token string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, http.NoBody)

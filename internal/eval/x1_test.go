@@ -23,9 +23,9 @@ const (
 	figure100          = "100.0"
 )
 
-// x1Arms are X1's three arms through the product on the graph (2026-12-05;
-// docs/eval/helixdb.md, run/reports/X1.md): the figures of each, as its
-// report prints them — R@k to one decimal, MRR@10 to three — and R@5 by
+// x1Arms are the three arms through the product on the graph (2026-12-05;
+// docs/benchmark.md, "The search modes on the graph"): the figures of each,
+// as the benchmark prints them — R@k to one decimal, MRR@10 to three — and R@5 by
 // category. Aggregates only: the questions and the answers are private.
 var x1Arms = []struct {
 	file                 string
@@ -41,14 +41,14 @@ var x1Arms = []struct {
 }
 
 // TestX1KeptAnswers is the check `capsa eval run` shipped on: the scorer on
-// X1's three kept answers gives X1's three rows, R@k and MRR to the digit the
-// report printed, rank for rank with the runner's own. The files are private
+// the three kept answers give the three rows of the graph, R@k and MRR to
+// the digit, rank for rank with the runner's own. The files are private
 // and not in the tree: X1_KEPT_DIR names the directory of the kept answers
 // and X1_QUESTIONS the question set. Without them this is a skip — not a pass.
 func TestX1KeptAnswers(t *testing.T) {
 	dir, set := os.Getenv("X1_KEPT_DIR"), os.Getenv("X1_QUESTIONS")
 	if dir == "" || set == "" {
-		t.Skip("X1_KEPT_DIR and X1_QUESTIONS name X1's kept answers and the question set: without them this is a skip, not a pass")
+		t.Skip("X1_KEPT_DIR and X1_QUESTIONS name the kept answers and the question set: without them this is a skip, not a pass")
 	}
 	qs, err := LoadQuestions(set)
 	require.NoError(t, err)

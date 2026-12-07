@@ -24,7 +24,7 @@ import (
 // own every lookup is sent as the Repo sends it — the statement is the
 // product's own — and the two checks are read right after it: a line about
 // a label of the graph fails the test with the engine's own words. The
-// control is the shape the store had before H1f — an equality on `$id`
+// control is the shape the store had before the node id was used — an equality on `$id`
 // laid over the label's rows — which the same server names.
 
 // exactStand is what the lookups are sent against.
@@ -161,7 +161,7 @@ func TestExactLookupsAreIndexHits(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, rows, 1)
 		named := engineNames(ctx, t, c, "Concept.$id")
-		assert.Len(t, named, 1, "an equality on $id over the label's rows is named — H1f's shape")
+		assert.Len(t, named, 1, "an equality on $id over the label's rows is named — the node id's shape")
 	})
 }
 
@@ -170,7 +170,7 @@ func TestExactLookupsAreIndexHits(t *testing.T) {
 // sends on the benchmark corpus as the product imported it; the bound is
 // six times the slowest of them, so a host shared with other work does not
 // break it. A walk of a label is another order: 4.5 s a label-wide page
-// over 20,000 chunks (H1e, docs/helixdb.md).
+// over 20,000 chunks (docs/helixdb.md).
 const st1Bound = 20 * time.Millisecond
 
 // TestExactLookupLatency is the second pin: with the server of the pinned

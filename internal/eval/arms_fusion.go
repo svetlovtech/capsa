@@ -23,7 +23,7 @@ import (
 // leg's score is the service's — the cosine with its key-term boost on top —
 // which is the vector arm every published number was measured on.
 //
-// The arms are competitors' forms ([docs/eval/arms_fusion.md]): fusion-abs is
+// The arms are competitors' forms: fusion-abs is
 // MilaMem's `(1−w)·BM25_norm + w·cosine` at w = 0,5, rrf-60 the RRF of k = 60
 // that xerj measured, w-06 the 0,6 / 0,4 weighting of MemPalace and maxmin-03
 // Basic Memory's `max(v,f) + 0,3·min(v,f)`. The ideas, never a line.
@@ -281,7 +281,7 @@ func boundOK(bm25max float64) bool {
 
 // BM25Max is where fusion-abs reads a query's BM25 bound from: Σ idf ×
 // (k1 + 1) over the query's terms, as the index counts them. The store
-// exports none today (docs/eval/arms_fusion.md, "What the arms need").
+// exports none today.
 type BM25Max func(ctx context.Context, text string) (float64, error)
 
 // ask is one question's search: the service's own, or — with a fusion — the

@@ -100,7 +100,7 @@ func TestEnsureWaitsForTheBuildAndEnds(t *testing.T) {
 				case strings.Contains(string(body), `"request_type":"write"`):
 					creates++
 					// token.hash by its label and its property: a session's hash
-					// (P3d) builds like any other index here.
+					// builds like any other index here.
 					if strings.Contains(string(body), `"label":"Token"`) && strings.Contains(string(body), `"property":"hash"`) {
 						_, _ = w.Write([]byte(`{"index": {"kind": "accepted", "operation_id": "` + id + `", "index_id": "1", "generation": "1"}}`))
 						return
@@ -332,7 +332,7 @@ func TestEnsureSendsTheChecksOfAStart(t *testing.T) {
 		optIn  []Index
 		checks int
 	}{
-		{name: "without a provider", checks: 41}, // 33 of the store lane, 7 of the task tools (concept.rank and the users' and sessions') and episode.content
+		{name: "without a provider", checks: 41}, // 33 of the store, 7 of the task tools and the login (concept.rank and the users' and sessions') and episode.content
 		{name: "with a provider: the two vector indexes beside", dim: 3, checks: 43},
 		{name: "with the opt-in index last", optIn: []Index{NormalisedIndex()}, checks: 42},
 	} {

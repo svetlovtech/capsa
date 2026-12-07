@@ -81,7 +81,7 @@ const writeAttempts = 4
 // write leaves no empty bundle behind. A caller that resolved the bundle and
 // read the path hands both (inBundle, justRead): the bundle is not looked up
 // again, and the first round decides on what it saw — a stored bundle's
-// pre-read and its slug are round trips for nothing otherwise (step H1d).
+// pre-read and its slug are round trips for nothing otherwise.
 func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p string, c *okf.Concept, o writeOptions) (*store.Bundle, *store.Concept, store.UpsertConceptResult, error) {
 	var res store.UpsertConceptResult
 	b, known, knownNow, err := s.writeBundle(ctx, tok, slug, o)

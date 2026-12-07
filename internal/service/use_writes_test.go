@@ -9,8 +9,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// A search and an inbox call send no awaited request (step H1b; ANSWERS.md,
-// "Awaited writes and the write-ahead log's interval"). Both end with writes
+// A search and an inbox call send no awaited request (store/doc.go, "A sequence of requests"). Both end with writes
 // that record use — a row of the query log (a search alone) and the token's
 // `last_used_at` — and a write that records use is never awaited
 // (store/doc.go, "A sequence of requests"): an awaited one costs a flush

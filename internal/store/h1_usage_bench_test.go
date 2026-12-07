@@ -18,7 +18,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// Three sizes at the edge, measured for step H1l: the listing of the bundles
+// Three sizes at the edge, measured: the listing of the bundles
 // (1, 40 and 400 bundles of three concepts; one bundle of 5,000 concepts),
 // a write over a concept of 3 … 8,000 chunks that carry vectors, in the
 // shapes its chunking can take against the stored one, and a concept of
