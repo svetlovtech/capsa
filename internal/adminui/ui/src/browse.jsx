@@ -9,7 +9,7 @@ import { useContext, useEffect, useState } from 'react'
 import { api, ApiError } from './api.js'
 import { Link, NavContext, setLeaveGuard } from './router.jsx'
 import { Frontmatter, Reader, browseTo, derivedFrom, splitFile, statusKind, statusWord } from './reader.jsx'
-import { Alert, Dialog, Failure, Loading, Panes, View } from './ui.jsx'
+import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
 import './browse.css'
 
 const enc = (s) => encodeURIComponent(s)
@@ -22,12 +22,6 @@ const SORTS = [
   ['status', 'Status'],
   ['version', 'Version'],
 ]
-
-// when is a time of the API as a line of a table: ISO, UTC, to the minute.
-function when(t) {
-  const d = t instanceof Date ? t : new Date(t)
-  return Number.isNaN(d.getTime()) ? String(t ?? '—') : d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
-}
 
 const bytes = (n) => (typeof n === 'number' ? `${n.toLocaleString('en-US')} B` : '—')
 
@@ -385,7 +379,9 @@ function Versions({ slug, view, onSaved }) {
                 <span className="num">v{v.version}</span>
                 {v.version === view.version && <span className="chip">current</span>}
                 <span>{v.actor || '—'}</span>
-                <span className="num">{when(v.created_at)}</span>
+                <span className="num">
+                  <When at={v.created_at} />
+                </span>
                 <span className="num">{bytes(v.size)}</span>
               </button>
             </li>
@@ -398,7 +394,7 @@ function Versions({ slug, view, onSaved }) {
             <div className="compare-col">
               <h3>Version {one.data.version}</h3>
               <p className="help">
-                {one.data.actor || '—'} · {when(one.data.created_at)} · {bytes(rows.find((v) => v.version === one.data.version)?.size)}
+                {one.data.actor || '—'} · <When at={one.data.created_at} /> · {bytes(rows.find((v) => v.version === one.data.version)?.size)}
               </p>
               <pre className="raw mono">{one.data.content}</pre>
             </div>
@@ -488,8 +484,8 @@ function Facts({ view, lease, leaseError }) {
             {lease && !lease.lease && <span>none — the task is open to a claim</span>}
             {lease && lease.lease && (
               <span>
-                held by <strong>{lease.lease.holder}</strong> since <span className="num">{when(lease.lease.claimed_at)}</span>, until{' '}
-                <span className="num">{when(lease.lease.expires_at)}</span>
+                held by <strong>{lease.lease.holder}</strong> since <When at={lease.lease.claimed_at} />, free{' '}
+                <When at={lease.lease.expires_at} />
                 {lease.lease.live ? '' : ' — ran out; the server returns the task to open'}
               </span>
             )}
