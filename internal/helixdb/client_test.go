@@ -250,7 +250,7 @@ func TestCodeOf(t *testing.T) {
 func TestIndexes(t *testing.T) {
 	plain := Indexes(0)
 	withVectors := Indexes(1024)
-	require.Len(t, plain, 41) // the lane's 33, the branch's 7 (concept.rank, the users and sessions) and episode.content
+	require.Len(t, plain, 41) // the store's 33, the task tools' and the login's 7 (concept.rank, the users and sessions) and episode.content
 	require.Len(t, withVectors, 43)
 
 	seen := map[string]bool{}
@@ -276,7 +276,7 @@ func TestIndexes(t *testing.T) {
 	for _, name := range []string{IdxTokenHash, IdxTokenName, IdxConceptKey, IdxAuditSeq, IdxChunkText, IdxTagName} {
 		require.True(t, contains(plain, name))
 	}
-	// The console's login is on the graph since P3d: its two labels are
+	// The console's login is on the graph: its two labels are
 	// the store's, and each of its reads has its index (users.go).
 	require.Contains(t, Labels, LabelUser)
 	require.Contains(t, Labels, LabelSession)

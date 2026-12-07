@@ -8,7 +8,7 @@ The opening follows a sample decision from a save request in yesterday’s chat 
 
 The capsa mark folds two warm planes around a blue bookmark to form a C. Blue marks the chat and apricot leads to the reply. Source Sans carries controls and Source Serif gives the saved decision and recalled words a distinct voice. The share image and repository cover show the same saved guide decision. Fonts, scripts and artwork are self-hosted.
 
-The search illustration starts with a collection of passages. A question brings a matching note into focus. The assistant can follow a link in that note to read a second detail. The hiking guide supplies the examples. The performance figures come from the separate [HelixDB evaluation](../docs/eval/helixdb.md).
+The search illustration starts with a collection of passages. A question brings a matching note into focus. The assistant can follow a link in that note to read a second detail. The hiking guide supplies the examples. The performance figures come from the [benchmark](../docs/benchmark.md), and every link of the page that quotes one goes to that document.
 
 ## Why choose capsa
 
@@ -32,9 +32,9 @@ The quick start imports the three demonstrated decisions into capsa. The illustr
 
 Kept from the design document of the page before this one, which described a page that is gone. These rules hold for the page above and for the one after it.
 
-**The voice.** Show the product, not adjectives: code and real values. Every number is measured, carries its date and names its report under `docs/eval/`; a claim capsa cannot stand behind is deleted, not softened. No language is named as the product's scope anywhere. Wherever a page first mentions storage it says, in one visible sentence, that capsa stores plaintext and that there is no key and no setting for one.
+**The voice.** Show the product, not adjectives: code and real values. Every number is measured, carries its date and stands in `docs/benchmark.md`; a claim capsa cannot stand behind is deleted, not softened. No language is named as the product's scope anywhere. Wherever a page first mentions storage it says, in one visible sentence, that capsa stores plaintext and that there is no key and no setting for one.
 
-**The facts.** A tool's name or count, a model, a version, a date and a price are what the repository's `main` says that day: the README, `docs/mcp.md`, `docs/eval/` and `CHANGELOG.md` are the list of the true statements, and where a page and they disagree the page changes. A measurement names the model it ran with, and no page names a default the README does not.
+**The facts.** A tool's name or count, a model, a version, a date and a price are what the repository's `main` says that day: the README, `docs/mcp.md`, `docs/benchmark.md` and `CHANGELOG.md` are the list of the true statements, and where a page and they disagree the page changes. A measurement names the model it ran with, and no page names a default the README does not.
 
 **The constraints.** Static, with no build step: GitHub Pages uploads this directory as it is (`.github/workflows/pages.yml`). Fonts are self-hosted as woff2 under `fonts/`: Source Serif 4 and Source Sans 3, under the SIL Open Font License 1.1 (`fonts/OFL.txt`). Scripts, styles, fonts and artwork are files in this directory, and one request leaves the page — the owner's decision of 2026-12-07: **Yandex Metrika**, counter 114933441, the page's only third-party script, with WebVisor, the click map and link tracking on; a visitor without JavaScript sends the counter one pixel. **No inline style and no executable inline script**: every script is a file with a `src` — the counter's own snippet among them, as `metrika.js` —, every rule is in a stylesheet, and the JSON-LD block in the head is data. `grep -c -E '<script>|style=' site/*.html` answers 0 for each file.
 

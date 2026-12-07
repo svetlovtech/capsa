@@ -34,7 +34,7 @@ import (
 //	Label       | Properties | Indexes
 //	------------|------------|--------
 //	`Bundle`    | `id` (uuid), `slug`, `title`, `description`, `okf_version`, `settings` (JSON string), `created_at`, `updated_at` (i64 ms) | `slug` unique; `id` eq
-//	`Concept`   | `$id` = the concept id; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `path`, `key` = `slug + "/" + path`, `type`, `title`, `description`, `tags`[] (the export's), `status`, `stale_after`? (i64 ms), `stale_malformed`, `superseded_by`, `trust_tier`, `frontmatter` (JSON string), `body`, `content`, `content_hash`, `version` (i64), `created_by`, `created_at`, `updated_at` (i64 ms), `link_paths`[] (the bundle-relative paths its links name); for a Task only: `lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until` (i64 ms) — absent when nobody holds it — and, when the claim's source named them, `lease_session`, `lease_harness`, `lease_machine` (identifiers; absent when it did not); for a Task only, `rank` (i64: the order of the board — the file's `x-capsa-rank`, or the instant of `created_at` where nobody ordered it; P3g, 2026-12-05) | `key` unique AND range asc (the listing: one bound, cut to the bundle's prefix); `bundle_id` eq; `type` eq; `status` eq; `id` eq; `rank` range asc (the task queue's order: every task has one — the concept write gives it at the creation, a pass at the server's start gives the tasks written before it theirs) |
+//	`Concept`   | `$id` = the concept id; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `path`, `key` = `slug + "/" + path`, `type`, `title`, `description`, `tags`[] (the export's), `status`, `stale_after`? (i64 ms), `stale_malformed`, `superseded_by`, `trust_tier`, `frontmatter` (JSON string), `body`, `content`, `content_hash`, `version` (i64), `created_by`, `created_at`, `updated_at` (i64 ms), `link_paths`[] (the bundle-relative paths its links name); for a Task only: `lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until` (i64 ms) — absent when nobody holds it — and, when the claim's source named them, `lease_session`, `lease_harness`, `lease_machine` (identifiers; absent when it did not); for a Task only, `rank` (i64: the order of the board — the file's `x-capsa-rank`, or the instant of `created_at` where nobody ordered it; 2026-12-05) | `key` unique AND range asc (the listing: one bound, cut to the bundle's prefix); `bundle_id` eq; `type` eq; `status` eq; `id` eq; `rank` range asc (the task queue's order: every task has one — the concept write gives it at the creation, a pass at the server's start gives the tasks written before it theirs) |
 //	`Chunk`     | `$id`; an edge from its concept; `ord` (i64), `heading`, `text`, `embedding`? (f32[]), `embedding_model`?, `pending` (bool: no vector yet, or one another known model made — it keeps that vector until it is made again), `queued`? (a string, only while pending: the concept's `key`, a space, the ordinal in six digits — the indexer's page walks it; gone with the flag) | `text` BM25; `embedding` vector cosine (dim = the model's); `pending` eq; `embedding_model` eq; `queued` range asc
 //	`Version`   | `$id`; an edge from its concept; `version` (i64), `content`, `content_hash`, `actor`, `created_at` (i64 ms) | —
 //	`Episode`   | `$id`; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `content`, `actor`, `happened_at` (i64 ms), `seq` (f64 from the episode counter: the episode's id and the queue's order), `pending` (bool: not consolidated), `consolidated_at`? (i64 ms), `outcome`, `paths`? (the concepts an applied mark wrote), `task`? (the task a review holds them for), `embedded` (bool), `embedding`?, `embedding_model`? | `bundle_id` eq; `pending` eq; `embedded` eq; `seq` range asc AND eq; `embedding_model` eq; `embedding` vector cosine; `content` BM25 (memory_inbox with `q` finds a waiting episode by its words: the index is there from the episode's write, and `pending` inside the request keeps a consolidated episode out of every answer)
@@ -49,12 +49,12 @@ import (
 //	`Session`   | `id` (uuid); an edge from its user; `user_id` (uuid), `hash` (the SHA-256 hex of a token of capsa's own: never the token), `created_at` (i64 ms), `expires_at` (the server's timestamp plus the ttl, as a lease's end: made by the server's add, an f64 there), `last_seen_at`? (i64 ms) | `hash` unique; `user_id` eq; `expires_at` range (the janitor's page: one bound, the server's clock)
 //
 // A task's notes are separate nodes behind the task's node — **the owner's
-// choice was open**: PLAN §3 recommended «a node behind the task», nobody
-// chose, so P3b (2026-12-05) took the recommendation as a default, and the
+// choice was open**: «a node behind the task» was recommended, nobody
+// chose, so the recommendation was taken as a default (2026-12-05), and the
 // owner may overturn it with one word. A note is not OKF content: it is not
 // a property of the task, not a part of its body, and never enters a file.
 //
-// `Chunk.queued` is the indexer's cursor (the queue's step H1e): the page of
+// `Chunk.queued` is the indexer's cursor: the page of
 // pending chunks walks its range, with `pending = true` beside it. A page on
 // `$id` walked the `pending` index from its first row at every depth —
 // measured 2026-12-05: 4.5 s a label-wide page over 20,000 chunks — and
@@ -62,7 +62,7 @@ import (
 // refused by the engine as a cursor (it lists nothing once it is built), so
 // the cursor is a property of the store's own. A chunk written before the
 // property has none and is not listed until its concept is written again
-// (no backfill: the port is unreleased, AGENTS.md §4).
+// (no backfill needed, AGENTS.md §4).
 //
 // Two indexes of the table are not in the list the plan made for Audit:
 // `action` and `changed`. The change feed filters on both beside its range,
@@ -79,8 +79,7 @@ import (
 // the note's choice was open, see the table) and `HAS_SESSION`
 // (User → Session).
 //
-// A user and a session are the console's login (journal 027, 2; P3d,
-// 2026-12-05): a `User` node holds a login, unique by index, and the hash
+// A user and a session are the console's login: a `User` node holds a login, unique by index, and the hash
 // of its password; a `Session` node is bound to its user by `HAS_SESSION`
 // and by `user_id`, and is known to its holder by the hash of the token it
 // carries. Both keep uuid strings, as tokens do. The store holds the two
@@ -167,7 +166,7 @@ const (
 	IdxConceptBundleID       = "concept.bundle_id"
 	IdxConceptType           = "concept.type"
 	IdxConceptStatus         = "concept.status"
-	IdxConceptRank           = "concept.rank"    // the task queue's order (P3g)
+	IdxConceptRank           = "concept.rank"    // the task queue's order
 	IdxChunkText             = "chunk.text"      // BM25: the word search
 	IdxChunkTextNorm         = "chunk.text_norm" // BM25: the word search's opt-in normalisation (CAPSA_FTS_NORM=1)
 	IdxChunkPending          = "chunk.pending"

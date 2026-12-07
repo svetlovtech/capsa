@@ -11,7 +11,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The strip's pair and a bundle's row (step U1g): /status answers the chunks
+// The strip's pair and a bundle's row: /status answers the chunks
 // with a vector of the configured identity over all of them — two counts, the
 // total less the pending ones — and the process's memory as two numbers,
 // never a path; `?rows=1` adds a row a bundle, whose counts add up to the

@@ -14,8 +14,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 )
 
-// The two baselines beside the product's arm (docs/eval/locomo.md, "The two
-// baselines"). A baseline asks no search: its answer is the same for every
+// The two baselines beside the product's arm (docs/benchmark.md, "The answer
+// quality"). A baseline asks no search: its answer is the same for every
 // question, and what the run records is retrieval-only — the share of the
 // questions whose answer-bearing concept is in the answer, and what the
 // answer costs. The quality of an answer is a judge's to say, and a judge is

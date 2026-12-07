@@ -50,7 +50,7 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 // taskViews is the second half of a task listing and of the board: the
 // dependencies of the rows (the ones not done yet), whether each is ready,
 // the lease when one is live — the holder and the three identifiers a
-// source named (P3c) — and how many notes the journal carries (P3b). Three
+// source named — and how many notes the journal carries. Three
 // reads, whatever the rows: the rows' ids in one bound each.
 func (s *Service) taskViews(ctx context.Context, b *store.Bundle, rows []store.TypedConcept) ([]TaskView, error) {
 	views, _, err := s.taskViewsWith(ctx, b, rows, false)

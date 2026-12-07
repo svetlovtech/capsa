@@ -156,7 +156,7 @@ func TestReorderTask(t *testing.T) {
 }
 
 // The rank travels as x-capsa-rank — on every task, also one whose rank is
-// the default — so a round trip keeps the board's order (P3g).
+// the default — so a round trip keeps the board's order.
 func TestExportImportKeepsTheRank(t *testing.T) {
 	f := newServiceFixture(t)
 	writer := token(t, f.svc, store.ScopeWrite)

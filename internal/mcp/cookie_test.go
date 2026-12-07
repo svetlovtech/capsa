@@ -10,7 +10,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/bearer"
 )
 
-// The pin of P3e (item 1): /mcp never reads a cookie. A live session — the
+// The pin: /mcp never reads a cookie. A live session — the
 // cookie that opens the admin API — carried to the endpoint with no bearer,
 // from the console's own origin: the 401 of a missing Authorization header,
 // and nothing of the catalog in the answer.

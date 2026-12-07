@@ -18,10 +18,10 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// Requests a call (step H1d). One tool call is several HelixDB requests, and
+// Requests a call. One tool call is several HelixDB requests, and
 // every awaited write among them costs one flush interval of the write-ahead
 // log — 100 ms at the server's default. Counted by the engine's own counter
-// on 2026-12-05 (run/reports/H1a.md): `task_claim` 15, `task_create` 12,
+// on 2026-12-05: `task_claim` 15, `task_create` 12,
 // `memory_put` of a new concept 9, one of them the token's lookup, which is
 // the bearer gate's and not the service's. These tests name what the service
 // sends, one line a request, and hold the list: a request more fails here.
@@ -193,9 +193,9 @@ func lines(names []string) string {
 	return b.String()
 }
 
-// The three heaviest calls, as the service sends them after the cuts of step
-// H1d (2026-12-05; the bearer gate's lookup of the token is one request more,
-// and not the service's). What each one decides is in run/reports/H1d.md.
+// The three heaviest calls, as the service sends them after the cuts of
+// 2026-12-05 (the bearer gate's lookup of the token is one request more,
+// and not the service's). What each one decides is in its line's comment.
 func TestRequestsPerCall(t *testing.T) {
 	svc, tr := newNameService(t)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
@@ -210,7 +210,7 @@ func TestRequestsPerCall(t *testing.T) {
 		t.Logf("task_create: %d requests%s", len(got), lines(got))
 		require.Equal(t, []string{
 			fixturePageBundleBySlug, // the service resolves the bundle
-			fixturePageConceptByKey, // the exists check, by its key; the page asks rank too (P3g)
+			fixturePageConceptByKey, // the exists check, by its key; the page asks rank too
 			fixtureConceptRead,      // the plan's read
 			fixtureWriteUpsertConcept,
 			"page Concept by key+key (5 props)", // the relink of a created path
@@ -243,7 +243,7 @@ func TestRequestsPerCall(t *testing.T) {
 		t.Logf("task_claim: %d requests%s", len(got), lines(got))
 		require.Equal(t, []string{
 			fixturePageBundleBySlug, // the service resolves the bundle
-			"page Concept by bundle_id+type+status+key+rank (3 props)", // the candidates: the board's page, in the rank's order (P3g)
+			"page Concept by bundle_id+type+status+key+rank (3 props)", // the candidates: the board's page, in the rank's order
 			"depends_on",                   // ready or blocked
 			"write claim_task (unawaited)", // the lease: durable with the status write below
 			fixturePageConceptByKey,        // claimed reads the task: still claimable

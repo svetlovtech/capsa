@@ -7,7 +7,7 @@ from unittest import TestCase, main
 
 from eval_split import DEV_SHARE, ID, SEED, beir_strata, locomo_strata, split
 
-SPLITS = Path(__file__).resolve().parent.parent / "docs" / "eval" / "splits"
+SPLITS = Path(__file__).resolve().parent.parent / "eval" / "splits"
 # The committed files: the set's size and its dev count — a number in a document is measured.
 COMMITTED = {"locomo": (1981, 393), "nfcorpus": (323, 65), "scifact": (300, 60)}
 

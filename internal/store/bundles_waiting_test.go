@@ -11,7 +11,7 @@ import (
 )
 
 // The row counts a bundle's queue off the label, in the listing's one
-// request (step U1j): the waiting episodes of each bundle, none where no
+// request: the waiting episodes of each bundle, none where no
 // note waits, and one fewer once a note is marked — the count is the one of
 // the bundle's own queue, and the rows add up to the installation's.
 func TestListBundlesCountsTheWaitingEpisodes(t *testing.T) {

@@ -348,7 +348,7 @@ func TestEpisodeIdsAreTheCounters(t *testing.T) {
 	assert.Equal(t, int64(writers*each), countEdges(ctx, t, r, helixdb.EdgeHasEpisode), "each hangs under its bundle")
 }
 
-// A model switch makes the whole queue pending again (journal 016, rule 7):
+// A model switch makes the whole queue pending again:
 // the vectors of the model the store was last indexed with — the marker of
 // the adoption names it — are found through the index, the others by a walk
 // over the waiting ones; those with no vector come first; a marked episode

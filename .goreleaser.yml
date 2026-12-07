@@ -166,7 +166,7 @@ release:
   prerelease: auto
   mode: replace
   # The notes: what the release is, and what to read before running it. The
-  # install table follows in the footer. Every number is one docs/eval/ holds.
+  # install table follows in the footer. Every number is one docs/benchmark.md holds.
   header: |
     ## capsa {{ .Tag }}
 

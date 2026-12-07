@@ -7,7 +7,7 @@
 DIR is what `scripts/locomo.py prepare` wrote and FILE what `scripts/public_benchmark.py prepare`
 wrote: the makers of a question set are read for the ids they give and are not changed. A file
 holds the id of every question of the set once — dev or holdout — and never a question's text
-(docs/eval/capsa-eval.md, "The split").
+(docs/benchmark.md, "The method").
 """
 
 import argparse
@@ -20,7 +20,7 @@ import re
 SCHEMA = 1
 DEV_SHARE = 0.2
 SEED = 42
-DEFAULT_OUT = Path("docs/eval/splits")
+DEFAULT_OUT = Path("eval/splits")
 ID = {
     "locomo": r"locomo_\d+_qa\d+",
     "nfcorpus": r"[A-Za-z0-9-]+",
@@ -144,7 +144,7 @@ def main():
     beir.add_argument("--name", choices=("nfcorpus", "scifact"), required=True)
     for command in (locomo, beir):
         command.add_argument(
-            "--out", type=Path, help="default: docs/eval/splits/<the set>.json"
+            "--out", type=Path, help="default: eval/splits/<the set>.json"
         )
         command.add_argument("--seed", type=int, default=SEED)
     args = parser.parse_args()

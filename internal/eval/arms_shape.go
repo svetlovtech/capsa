@@ -16,8 +16,8 @@ import (
 // leg's own answer, and the query read as keywords, each embedded by itself.
 // Each rides one leg of the product's search, asked as a server without a
 // reranker answers it, and reorders or filters what the leg returned: nothing
-// here changes the search. The counter is the run's memory alone
-// ([docs/eval/arms_shape.md]). The forms are competitors' — agentmemory's
+// here changes the search. The counter is the run's memory alone.
+// The forms are competitors' — agentmemory's
 // cap a session, engram's `match_mode: all / any`, codebase-memory-mcp's
 // minimum cosine over keywords — the ideas, never a line.
 

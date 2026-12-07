@@ -17,7 +17,7 @@ import (
 // BenchmarkX1CallCost is the cost of one call to the store — a page read, a
 // write awaited, a write unawaited, a vector search and a word search — each
 // with its p50 and p95 in milliseconds beside the mean
-// (docs/eval/helixdb.md, "the cost of one call").
+// (docs/benchmark.md, "The cost of one call at the store").
 //
 // The graph is testdb's — empty, every index built — unless X1_HELIX_URL names
 // a server: then the reads run over that server's graph as it is (X1_BUNDLE
@@ -45,7 +45,7 @@ func BenchmarkX1CallCost(b *testing.B) {
 	if os.Getenv("X1_FTS_NORM") == "1" {
 		// The word search's opt-in normalisation (CAPSA_FTS_NORM=1): the
 		// `search-fts` row is then the normalised search over a server whose
-		// graph carries `text_norm` (P1f).
+		// graph carries `text_norm`.
 		r.SetNormalisedWords(true)
 	}
 	bun, err := r.UpsertBundle(ctx, "x1-bench", "x1-bench", "", "0.3", json.RawMessage(`{}`))

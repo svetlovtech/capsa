@@ -14,7 +14,7 @@ import (
 const SplitSchema = 1
 
 // Split is a committed dev/holdout split of a public question set
-// (docs/eval/splits): the id of every question of the set once — in Dev or in
+// (eval/splits): the id of every question of the set once — in Dev or in
 // Holdout — ids only, never a question's text, and the seed it was made with.
 // The columns say, before any run, which questions a recipe may be tuned on
 // (dev) and which ones its number is read on (holdout).

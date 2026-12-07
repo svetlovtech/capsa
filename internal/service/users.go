@@ -18,7 +18,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The console's login (journal 027, 2–3): users, sessions and the throttle.
+// The console's login: users, sessions and the throttle.
 // capsa stores plaintext and seals nothing, and a password is not an
 // exception in kind: what the store holds is PBKDF2-HMAC-SHA256 of it, slow
 // on purpose, and a session is a random token of capsa's own of which the
@@ -36,7 +36,7 @@ const (
 	// recalled).
 	PasswordIterations = 600_000
 	// DefaultSessionTTL is a session's length: twelve hours, absolute — the
-	// cookie is not renewed by use (a default taken, P3e).
+	// cookie is not renewed by use (a default taken).
 	DefaultSessionTTL = 12 * time.Hour
 	// LoginWindow and LoginFailures are the throttle: the fifth failed
 	// login of one login, or of one peer, inside the window is refused for
@@ -135,7 +135,7 @@ func verifyPassword(stored, password string) bool {
 }
 
 // normalizeLogin is the login as it is stored and looked up: case-insensitive
-// (a default taken, P3e — one user per name, however it is typed).
+// (a default taken — one user per name, however it is typed).
 func normalizeLogin(login string) string { return strings.ToLower(strings.TrimSpace(login)) }
 
 // ValidLogin tells whether the login is inside the grammar.
@@ -333,7 +333,7 @@ func (s *Service) Login(ctx context.Context, login, password, peer string) (stri
 // auditRefused records a refused login: an audit row of its own — the
 // reason and the peer, the user by its actor when the login exists. A login
 // that does not exist is not named in the row: a password typed into the
-// login's field would otherwise reach the log (a default taken, P3e).
+// login's field would otherwise reach the log (a default taken).
 func (s *Service) auditRefused(ctx context.Context, actor, reason, peer string) {
 	detail := map[string]any{"reason": reason}
 	if peer != "" {
@@ -361,7 +361,7 @@ func newSessionToken() (string, error) {
 // admits: ONE read, on the server's clock — a session that ran out, or one
 // of a disabled user, is ErrNotFound and ErrUserDisabled as the store
 // answers, and an unknown token is ErrNotFound. The token carries the admin
-// scope alone and no bundle restriction (a default taken, P3e). Its id is
+// scope alone and no bundle restriction (a default taken). Its id is
 // the session's: a task a session claims is held by that session.
 func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token, error) {
 	const op = "session"
@@ -450,7 +450,7 @@ func (s *Service) ListUsers(ctx context.Context) ([]store.User, error) {
 }
 
 // SetUserPassword replaces a user's password; the audit row `user.passwd`
-// rides the request. The user's sessions live on (a default taken, P3e:
+// rides the request. The user's sessions live on (a default taken:
 // `capsa user disable` is what ends them).
 func (s *Service) SetUserPassword(ctx context.Context, actor, login, password string) error {
 	if !ValidPassword(password) {

@@ -13,7 +13,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/helixdb"
 )
 
-// Users and sessions: the console's login, as journal 027 decided it — in
+// Users and sessions: the console's login — in
 // the same store. A user is a login, unique by index, and the hash of a
 // password; a session is a token of capsa's own, bound to its user, known
 // to its holder by the SHA-256 of what it carries and never stored raw.
@@ -185,7 +185,7 @@ func (r *Repo) GetUserByLogin(ctx context.Context, login string) (*User, error) 
 // ListUsers returns every user in login order — a native page on the
 // login's range index, one bound from the low end. (The login's unique index
 // serves an equality alone: a range over it is a scan of the label, named by
-// the server's diagnostics — measured on v0.0.21, P3d's report.) Disabled
+// the server's diagnostics — measured on v0.0.21.) Disabled
 // users are included.
 func (r *Repo) ListUsers(ctx context.Context) ([]User, error) {
 	const op = "list users"
@@ -414,8 +414,8 @@ func (r *Repo) DeleteUserSessions(ctx context.Context, userID string, audit *Aud
 // and it answers how many went. It is ONE request on one snapshot: the page
 // is the limit sessions that end first — read through the range index, by a
 // bound that is a parameter, the only bound the engine serves from it (a
-// bound of the request's clock is a scan of the label: measured on v0.0.21,
-// P3d's report) — and the lane keeps of them those that ran out on the
+// bound of the request's clock is a scan of the label: measured on v0.0.21) — and
+// the lane keeps of them those that ran out on the
 // SERVER's clock, as a lease is judged. So nothing is deleted before its
 // end whatever clock the caller keeps, and a live session is never taken:
 // the sessions that ran out sort before every live one. No audit row: a

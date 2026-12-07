@@ -1,9 +1,0 @@
-{
- "schema": 1,
- "name": "the arm kw-min on nfcorpus",
- "set": "nfcorpus",
- "metric": "R@5",
- "arm": "vector+kw-min",
- "max_drop_questions": 1,
- "decision": "the CX5 gate of the answer's shape (docs/eval/arms_shape.md, written before the first run): an arm is a candidate only at +2 points nDCG@10 or more on both BEIR sets, or +2 points R@5 or more on LoCoMo multi-hop with BEIR within one question; this file judges the BEIR half that is a file's on nfcorpus: R@5 on the holdout at most one question under the vector leg's, taken as BEFORE — the gain is read from the documents' ndcg10; a pass goes under «Needed: the owner's word»: a parameter of `memory_search` is his to give and nothing in the search changes; no pass: the arm stays in the runner and the report says what was measured"
-}

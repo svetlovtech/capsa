@@ -50,7 +50,7 @@ func claimWith(t *testing.T, e *endpoint, path string, extra map[string]string) 
 	return out.Task
 }
 
-// A lease names who holds it (P3c): the transport first — the three headers
+// A lease names who holds it: the transport first — the three headers
 // of a remote client, then the client's own name — and the call's parameters
 // for what the transport left empty. The answer carries them, and so does
 // task_list; an identifier no source named reads unknown.

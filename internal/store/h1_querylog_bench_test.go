@@ -20,8 +20,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The query log against its size (queue step H1h; the table is the queue's
-// report H1h.md). A search writes a row of the label and nothing deletes
+// The query log against its size. A search writes a row of the label and nothing deletes
 // one, and QueryStats aggregates over every row. The rows are written with
 // the store's own request — Repo.QueryLog, unawaited as a search writes it
 // — and at each size the reads of the log are timed: QueryStats whole, each
@@ -225,7 +224,7 @@ func h1LogWrite(ctx context.Context, r *Repo, counter bool) error {
 
 // BenchmarkH1LogCounter is what a counter grown in the search's own request
 // costs a search — the choice between a counter in the request and one kept
-// by a pass (queue step H1h). The log's row is written as a search writes it,
+// by a pass. The log's row is written as a search writes it,
 // alone and beside a counter of the tool grown in the same request, by 1, 8
 // and 16 writers at once, 20 rows each; the writers of a round share the
 // tool, as nine of ten searches do, so every bump meets on one node. A
@@ -298,7 +297,7 @@ type h1FoldSum struct {
 }
 
 // BenchmarkH1Fold is the fold's shape, measured before anything is sent
-// (queue step H1h, step 3): the statistics are to be read from one node a
+// (step 3): the statistics are to be read from one node a
 // tool, grown by a pass over the log behind a watermark, and never over the
 // label. At each size: the page behind a `nid` watermark — 1,000 rows after
 // nid 0 and after the middle — alone and with a second bound on `at` (half
@@ -667,8 +666,7 @@ func h1RSS(pid int) (rss, peak float64) {
 	return rss, peak
 }
 
-// BenchmarkH1FoldSmall is the fold's small page and its grace (queue step
-// H1h): a page of 100 rows — Stats' own — and one of 1,000 — the janitor's —
+// BenchmarkH1FoldSmall is the fold's small page and its grace: a page of 100 rows — Stats' own — and one of 1,000 — the janitor's —
 // each timed behind 10,000 rows, on a clock past the grace; and eight
 // writers' late rows — how long after the newest row seen before them the
 // latest of them was stamped, which the grace must cover. Run by `-bench`
@@ -727,8 +725,7 @@ func h1PrunePage(ctx context.Context, r *Repo, before time.Time, limit int) (int
 	return ans.Len("p"), nil
 }
 
-// BenchmarkH1Prune times the delete's shape before anything is sent (queue
-// step H1h, the retention): the oldest rows under one bound on `at`, a page
+// BenchmarkH1Prune times the delete's shape before anything is sent (the retention): the oldest rows under one bound on `at`, a page
 // of h1PruneRows in the index's order, dropped in one request — the whole
 // log deleted page by page under a bound fixed at the top, as a
 // retention's bound stands at N days behind the last search. A page is
