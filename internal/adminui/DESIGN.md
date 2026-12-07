@@ -446,6 +446,17 @@ browser's zone and never a bare UTC (the review found three ways on four
 screens). Ages are computed as a page renders: a mount reads, a reload reads
 again, and no timer redraws.
 
+**As built** (2026-12-07, `When` in `ui.jsx`, on Board, Browse, Today, Notes,
+Activity, State, Tokens, Search, Map and Pulse): «just now» under a minute,
+then the larger unit rounded — min, hour, day, week, month (thirty days). A
+time ahead of the clock is «just now» under a minute (a skew) and «in N min»
+beyond it — a lease's end: a card reads «since 2 min ago · free in 5 min». An
+absent or an unparsable time is the screen's own word: «never» on Tokens'
+Last used, «—» elsewhere. **Not a stamp:** a chart's days — Pulse's timeline,
+Notes' funnel — are a scale (`dayKey`, the server's UTC days), and Board's
+«Updated N s ago» is the poll's line, in seconds. State's figures lost the
+timer that moved them once a second.
+
 ### The dead ends
 
 - **A route with the file's extension** — `…/browse/guide/print-run.md`, the
@@ -598,7 +609,7 @@ into what it changed. **Each bundle's newest three remembered notes**: the
 first line, who remembered it, how long ago, a way into the queue — the first
 place in the console where an episode's text can be read without a click.
 Then the sections with the task each answers. Every stamp is an age («2 min
-ago», «3 weeks ago») with the UTC in its title; nothing is polled and nothing
+ago», «3 weeks ago») with the stamp in its title, in the browser's zone; nothing is polled and nothing
 is stored in the browser — a mount reads it, a reload reads it again.
 
 ## Tokens
@@ -789,7 +800,7 @@ text.
 **Tokens and bundles** (`/tokens`). Two tables under one heading, and the two
 forms on the side. The tokens: a row a token — the name, the prefix, the
 scopes as chips in the form's order (each carrying the tools it opens), the
-bundles or «all», created, **last used** (the time and its age, «never» when
+bundles or «all», created, **last used** (the age, «never» when
 no request carried it), active or revoked — and the revoke behind the dialog:
 one question, the safe answer focused. The minting form: a name (shown in the
 audit trail — an agent's name, not a person's), the three scopes as checkboxes

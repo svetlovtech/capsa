@@ -21,6 +21,9 @@
 
 ### Changed
 
+- **adminui** — One component, `When`, tells time on every screen where a stamp stands — Board, Browse, Today, Notes, Activity, State, Tokens, Search, Map and Pulse: the age in the
+  body («just now» under a minute, then «2 min ago», «3 hours ago», «1 week ago», «2 months ago»), the full stamp in the browser's zone under the pointer. The bare UTC stamps are
+  gone, and Today's own seconds with them; State's figures no longer move on a timer — an age is read as the page renders (`internal/adminui/DESIGN.md`, "Time").
 - **adminui** — **State** (`/admin/state`): one cause, one remedy — an «Issue» line stands once, under the figure the cause belongs to, naming the setting to
   give and the command to run after (a command only where it can do it); with no embeddings provider «Chunks with a vector» names Search's cause and carries no
   line of its own, and notes waiting are never an issue. Every figure carries its own age. The mint form's 409 is the Name field's own: described by the field,
