@@ -89,17 +89,24 @@ func TestServerWiresEverything(t *testing.T) {
 	route := get(http.MethodGet, "/admin/search", "")
 	assert.Equal(t, http.StatusOK, route.Code, "a route of the console answers the page")
 	assert.Equal(t, adminPage.Body.String(), route.Body.String())
-	assert.Equal(t, http.StatusNotFound, get(http.MethodGet, "/admin/nope.txt", "").Code)
+	// A dotted route — an export's link to a concept — answers the page too.
+	dotted := get(http.MethodGet, "/admin/browse/guide/print-run.md", "")
+	assert.Equal(t, http.StatusOK, dotted.Code, "a link with the file's extension answers the page")
+	assert.Equal(t, adminPage.Body.String(), dotted.Body.String())
+	assert.Equal(t, http.StatusNotFound, get(http.MethodGet, "/admin/assets/missing.js", "").Code)
+	assert.Equal(t, http.StatusNotFound, get(http.MethodGet, "/admin/.build-hash", "").Code)
 	assert.Equal(t, http.StatusMovedPermanently, get(http.MethodGet, "/admin", "").Code)
 	// The old page is removed with its mount: a bookmark of it answers the
-	// application's page (whose router says no screen lives there), and its
-	// script is a file that is not there.
+	// application's page (whose router says no screen lives there), and a
+	// bookmark of its script answers the same page — never a file.
 	for _, path := range []string{"/admin/legacy", "/admin/legacy/"} {
 		legacy := get(http.MethodGet, path, "")
 		assert.Equal(t, http.StatusOK, legacy.Code, "a bookmark of the old page answers the application: %s", path)
 		assert.Equal(t, adminPage.Body.String(), legacy.Body.String(), path)
 	}
-	assert.Equal(t, http.StatusNotFound, get(http.MethodGet, "/admin/legacy/static/app.js", "").Code)
+	legacyScript := get(http.MethodGet, "/admin/legacy/static/app.js", "")
+	assert.Equal(t, http.StatusOK, legacyScript.Code)
+	assert.Equal(t, adminPage.Body.String(), legacyScript.Body.String())
 	// The console and the routes of its login answer a loopback peer alone:
 	// 404 from any other, with a session, with a bearer, with nothing. The
 	// bearer routes answer as they did.

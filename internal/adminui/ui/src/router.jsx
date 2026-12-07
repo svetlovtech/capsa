@@ -11,7 +11,12 @@ export function routeOf(pathname) {
   let route = pathname.startsWith(BASE) ? pathname.slice(BASE.length) : pathname
   route = route.split(/[#?]/)[0]
   if (!route.startsWith('/')) route = '/' + route
-  return route.length > 1 ? route.replace(/\/+$/, '') : route
+  if (route.length > 1) route = route.replace(/\/+$/, '')
+  // An export's directory and an OKF link name a concept with its file's
+  // extension (/browse/<slug>/<path>.md); the console's route is the path.
+  // ".md" alone: an OKF bundle's files are markdown, and nothing else is
+  // named with an extension the console opens.
+  return route.replace(/([^/])\.md$/, '$1')
 }
 
 export function useRoute() {
