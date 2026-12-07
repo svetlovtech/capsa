@@ -34,7 +34,7 @@ func newLintCmd(c *cli) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "lint (--dir PATH | --slug SLUG) [--format text|json|sarif] [--strict] [--fix [--yes]]",
 		Short: "Lint an OKF bundle: a directory, or a stored bundle",
-		Long: `capsa lint checks a bundle against the OKF v0.3 spec and the capsa Task and Skill model.
+		Long: `capsa lint checks a bundle against the OKF v0.3 spec and the capsa Task model.
 
 An error means the bundle is not conformant, or a file cannot be read as OKF. A warning is a SHOULD of
 the spec that is violated, or something an agent will trip on. An info is worth knowing: trust,

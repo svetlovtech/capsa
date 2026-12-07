@@ -121,7 +121,7 @@ func TestRecentChangesIsTheBundlesOwnWindow(t *testing.T) {
 // are puts), a write that changed nothing.
 func TestChangesShowsWhatChanged(t *testing.T) {
 	svc, _ := newService(t, embed.NewFake(store.VectorDim))
-	writer := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeSkills)
+	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	page, err := svc.Changes(t.Context(), writer, new(int64(0)), "", 0)
 	require.NoError(t, err)
 	assert.Empty(t, page.Changes, "nothing happened yet")
@@ -140,8 +140,6 @@ func TestChangesShowsWhatChanged(t *testing.T) {
 	_, _, err = svc.EditConcept(t.Context(), writer, "kb", "notes/a", &Edit{Section: "N", Content: "third"})
 	require.NoError(t, err)
 	_, err = svc.DeprecateConcept(t.Context(), writer, "kb", "notes/a", "")
-	require.NoError(t, err)
-	_, _, err = svc.PutSkill(t.Context(), writer, "kb", "s", "d", "body", 0)
 	require.NoError(t, err)
 	task, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "t"})
 	require.NoError(t, err)
@@ -163,8 +161,8 @@ func TestChangesShowsWhatChanged(t *testing.T) {
 
 	page, err = svc.Changes(t.Context(), writer, new(int64(0)), "", 0)
 	require.NoError(t, err)
-	require.Len(t, page.Changes, 10)
-	assert.Equal(t, []string{"concept.put", "concept.put", "concept.edit", "concept.deprecate", "skill.put",
+	require.Len(t, page.Changes, 9)
+	assert.Equal(t, []string{"concept.put", "concept.put", "concept.edit", "concept.deprecate",
 		"task.create", "task.claim", "task.complete", "concept.put", "concept.put"}, kinds(page))
 	var versions []int
 	cursors := make([]int64, 0, len(page.Changes))
@@ -185,9 +183,9 @@ func TestChangesShowsWhatChanged(t *testing.T) {
 	resumed, err := svc.Changes(t.Context(), writer, new(page.Next), "", 0)
 	require.NoError(t, err)
 	assert.Empty(t, resumed.Changes)
-	assert.Equal(t, "notes/bare", page.Changes[9].Path, "the lint fix's concept is a put")
-	assert.Equal(t, 2, page.Changes[9].Version, "after the fix")
-	assert.Equal(t, 1, page.Changes[8].Version, "the bare note's first put")
+	assert.Equal(t, "notes/bare", page.Changes[8].Path, "the lint fix's concept is a put")
+	assert.Equal(t, 2, page.Changes[8].Version, "after the fix")
+	assert.Equal(t, 1, page.Changes[7].Version, "the bare note's first put")
 
 	// Every change once, oldest first, across pages of two.
 	var all []int64

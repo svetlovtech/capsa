@@ -70,7 +70,7 @@ function merge(fresh, old, key) {
 
 // targetOf is where a change opens: a concept in the reader, a task on its
 // board, a bundle in the browser — null when nothing is left to open.
-function targetOf(change) {
+export function targetOf(change) {
   const { kind, bundle, path } = change
   if (!bundle) return null
   if (kind.startsWith('bundle.')) return kind === 'bundle.delete' ? null : `/browse/${enc(bundle)}`

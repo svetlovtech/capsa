@@ -51,15 +51,15 @@ func TestGroupsMet(t *testing.T) {
 	}
 	for name, c := range map[string]struct{ installation, token, want string }{
 		"a token without the field sees the installation's":  {"memory,tasks", "", "memory,tasks"},
-		"on every group, nothing given":                      {"", "", "consolidate,lint,memory,skills,tasks"},
+		"on every group, nothing given":                      {"", "", "consolidate,lint,memory,tasks"},
 		"core narrows memory to its tools":                   {"", "core", "core"},
 		"core with a group":                                  {"", " core,tasks ", "core,tasks"},
 		"core is within memory":                              {"", "core,memory", "memory"},
-		"a group the installation leaves out is on no token": {"memory,tasks", "core,skills", "core"},
+		"a group the installation leaves out is on no token": {"memory,tasks", "core,literal", "core"},
 		"one both hold":                                      {"memory,tasks", "core,tasks", "core,tasks"},
 		"the installation's core and the token's memory":     {"core", "memory,lint", "core"},
 		"an installation of core alone":                      {"core", "", "core"},
-		"every group on both sides":                          {"", "tasks,skills,lint,consolidate,memory", "consolidate,lint,memory,skills,tasks"},
+		"every group on both sides":                          {"", "tasks,lint,consolidate,memory", "consolidate,lint,memory,tasks"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			server, err := ParseGroups(c.installation)
@@ -89,7 +89,7 @@ func TestTokenGroupsNarrowTheCatalog(t *testing.T) {
 	e := f.endpoint(t, plain)
 	assert.Equal(t, slices.Concat(core, tasks, []string{"memory_whoami"}), mustNames(t, e), "the core tools, the tasks, memory_whoami last")
 	// A tool the token's groups leave out is an unknown tool on its server.
-	for _, tool := range []string{"memory_list", "memory_changes", "memory_remember", "memory_inbox", "okf_lint", "skill_get"} {
+	for _, tool := range []string{"memory_list", "memory_changes", "memory_remember", "memory_inbox", "okf_lint"} {
 		status, unknown := e.rpc("tools/call", `{"name":"`+tool+`","arguments":{}}`)
 		assert.Equal(t, http.StatusBadRequest, status, tool)
 		assert.Equal(t, -32602, unknown.Error.Code, tool)
@@ -105,17 +105,17 @@ func TestTokenGroupsNarrowTheCatalog(t *testing.T) {
 	assert.Equal(t, []string{"memory_search", "memory_get", "memory_whoami"}, mustNames(t, reader))
 	assert.Contains(t, reader.fails("memory_store", `{"bundle":"ops","path":"x","content":"c"}`), `this token (reader-lean) has no "write" scope`)
 
-	// A token without the field sees the installation's: twenty-one tools,
+	// A token without the field sees the installation's: seventeen tools,
 	// as before the token carried a group.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain["admin"])), 21)
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain["admin"])), 17)
 
 	// The installation's groups are met with the token's: a group the
 	// installation leaves out is on no token's listing.
 	srv := New(f.svc, Options{Version: "test", Groups: []string{"memory", "tasks"}})
 	assert.Equal(t, slices.Concat(core, tasks, []string{"memory_whoami"}), mustNames(t, f.served(t, srv, plain)))
-	skillsPlain, _, err := f.svc.CreateTokenWithGroups(t.Context(), "test", "skills-lean", []string{store.ScopeRead, store.ScopeWrite, store.ScopeSkills}, nil, []string{"core", "skills"})
+	literalPlain, _, err := f.svc.CreateTokenWithGroups(t.Context(), "test", "literal-lean", []string{store.ScopeRead, store.ScopeWrite}, nil, []string{"core", "literal"})
 	require.NoError(t, err)
-	assert.Equal(t, slices.Concat(core, []string{"memory_whoami"}), mustNames(t, f.served(t, srv, skillsPlain)), "the installation holds no skills: core alone is left")
+	assert.Equal(t, slices.Concat(core, []string{"memory_whoami"}), mustNames(t, f.served(t, srv, literalPlain)), "the installation holds no literal search: core alone is left")
 
 	// The hash is of the token's catalog: another catalog, another hash.
 	whoami := func(token string) string {
@@ -123,5 +123,5 @@ func TestTokenGroupsNarrowTheCatalog(t *testing.T) {
 	}
 	assert.NotEqual(t, whoami(f.plain["admin"]), whoami(plain), "a token given core,tasks is shown another catalog")
 	assert.Equal(t, whoami(plain), whoami(plain), "one token, one catalog, one hash")
-	assert.NotEqual(t, whoami(plain), whoami(skillsPlain))
+	assert.NotEqual(t, whoami(plain), whoami(literalPlain))
 }
