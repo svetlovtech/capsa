@@ -60,53 +60,88 @@ func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conce
 		renumbered int
 	)
 	extra := map[string]any{}
-	if in.Rank != nil {
-		target = *in.Rank
-	} else {
+	if in.Rank == nil {
 		before := NormalizePath(*in.Before)
-		rows, err := s.repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{Statuses: []string{c.Status}})
+		target, renumbered, extra, err = s.rankBefore(ctx, b, c.Status, before, c.Path)
 		if err != nil {
-			return nil, wrap("list the column", err)
+			return nil, err
 		}
-		col := taskColumn(rows)
-		i := slices.IndexFunc(col, func(t store.TypedConcept) bool { return t.Path == before })
-		if i < 0 {
-			return nil, fmt.Errorf("%w: %s is not a task of the column %s belongs to", ErrInvalidTask, before, c.Path)
-		}
-		var prev *int64
-		if i > 0 {
-			prev = col[i-1].Rank
-		}
-		next := col[i].Rank
-		extra["before"] = before
-		switch {
-		case prev == nil && next != nil:
-			target = *next - rankStep
-		case prev != nil && next != nil && *next-*prev > 1:
-			target = *prev + (*next-*prev)/2
-		default:
-			// Neighbours with no integer between them, or a task without a
-			// rank: the column is spread by rankStep in the order it has.
-			moves := make([]store.TaskRank, len(col))
-			for j := range col {
-				moves[j] = store.TaskRank{ID: col[j].ID, Path: col[j].Path, Was: col[j].Rank, Becomes: int64(j+1) * rankStep}
-			}
-			if renumbered, err = s.repo.RenumberTaskRanks(ctx, moves); err != nil {
-				return nil, wrap("renumber the column", err)
-			}
-			extra["renumbered"] = renumbered
-			target = int64(i)*rankStep + rankStep/2
-		}
+	} else {
+		target = *in.Rank
 	}
-	err = s.repo.SetTaskRank(ctx, c.ID, target, tok.ID, store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Extra: extra}, b, c.Path)
-	if err != nil {
-		if held, ok := errors.AsType[*store.LeaseHeldError](err); ok {
-			return nil, fmt.Errorf("%w: %s is held by %s until %s; the holder reorders freely, and the task is free once the lease runs out",
-				store.ErrLeaseHeld, c.Path, held.Holder, held.Until.UTC().Format(time.RFC3339))
-		}
-		return nil, wrap("set task rank", err)
+	if err := s.setTaskRank(ctx, tok, b, c, target, extra); err != nil {
+		return nil, err
 	}
 	return &ReorderResult{Rank: target, Renumbered: renumbered}, nil
+}
+
+// rankBefore is the rank a task takes to stand before `before` in the column
+// of its status, with how many tasks that renumbered and what the reorder's
+// audit row says of it: the task it goes before always, the count only when
+// the column was renumbered — no integer between the neighbours, or a task
+// without a rank.
+func (s *Service) rankBefore(ctx context.Context, b *store.Bundle, status, before, path string) (target int64, renumbered int, extra map[string]any, err error) {
+	extra = map[string]any{"before": before}
+	rows, err := s.repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{Statuses: []string{status}})
+	if err != nil {
+		return 0, 0, nil, wrap("list the column", err)
+	}
+	col := taskColumn(rows)
+	i := slices.IndexFunc(col, func(t store.TypedConcept) bool { return t.Path == before })
+	if i < 0 {
+		return 0, 0, nil, fmt.Errorf("%w: %s is not a task of the column %s belongs to", ErrInvalidTask, before, path)
+	}
+	var prev *int64
+	if i > 0 {
+		prev = col[i-1].Rank
+	}
+	target, ok := rankBetween(prev, col[i].Rank)
+	if !ok {
+		// The column is spread by rankStep in the order it has.
+		renumbered, err = s.renumberColumn(ctx, col)
+		if err != nil {
+			return 0, 0, nil, err
+		}
+		extra["renumbered"] = renumbered
+		target = int64(i)*rankStep + rankStep/2
+	}
+	return target, renumbered, extra, nil
+}
+
+// rankBetween is the rank between a task of a column and the one ahead of
+// it. ok is false when there is none to take: no integer between the two, or
+// a task of the column without a rank — the column is renumbered then.
+func rankBetween(prev, next *int64) (target int64, ok bool) {
+	switch {
+	case prev == nil && next != nil:
+		return *next - rankStep, true
+	case prev != nil && next != nil && *next-*prev > 1:
+		return *prev + (*next-*prev)/2, true
+	}
+	return 0, false
+}
+
+// renumberColumn spreads a column by rankStep in its own order and returns
+// how many ranks it changed.
+func (s *Service) renumberColumn(ctx context.Context, col []store.TypedConcept) (int, error) {
+	moves := make([]store.TaskRank, len(col))
+	for j := range col {
+		moves[j] = store.TaskRank{ID: col[j].ID, Path: col[j].Path, Was: col[j].Rank, Becomes: int64(j+1) * rankStep}
+	}
+	n, err := s.repo.RenumberTaskRanks(ctx, moves)
+	return n, wrap("renumber the column", err)
+}
+
+// setTaskRank writes a task's rank with the reorder's audit row: the
+// holder's token passes, another token's lease refuses the write and the
+// refusal names the holder and when its lease runs out.
+func (s *Service) setTaskRank(ctx context.Context, tok *store.Token, b *store.Bundle, c *store.Concept, target int64, extra map[string]any) error {
+	err := s.repo.SetTaskRank(ctx, c.ID, target, tok.ID, store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Extra: extra}, b, c.Path)
+	if held, ok := errors.AsType[*store.LeaseHeldError](err); ok {
+		return fmt.Errorf("%w: %s is held by %s until %s; the holder reorders freely, and the task is free once the lease runs out",
+			store.ErrLeaseHeld, c.Path, held.Holder, held.Until.UTC().Format(time.RFC3339))
+	}
+	return wrap("set task rank", err)
 }
 
 // taskColumn is a column of the board in its order: the tasks by rank, a
