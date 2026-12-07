@@ -24,10 +24,12 @@ const (
 	detailCursorNotANumber = "a cursor that is no number"
 	// bodyTaskA creates the task at pathTaskA; opsDeployPath is the same
 	// concept named by its bundle.
-	bodyTaskA     = `{"title":"First","path":"tasks/a"}`
-	pathTaskA     = "tasks/a"
-	pathDeploy    = "howto/deploy"
-	opsDeployPath = "ops/howto/deploy"
+	bodyTaskA      = `{"title":"First","path":"tasks/a"}`
+	titleFirst     = "First"
+	bodyTaskSecond = `{"title":"Second","path":"tasks/second"}`
+	pathTaskA      = "tasks/a"
+	pathDeploy     = "howto/deploy"
+	opsDeployPath  = "ops/howto/deploy"
 	// credentialSession and credentialBearer are the two credentials the
 	// login tests try.
 	credentialSession = "session"
