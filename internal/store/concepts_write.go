@@ -85,51 +85,7 @@ func plan(c *Concept, o WriteOptions, rd conceptRead, slug string, normalise boo
 	if rd.found {
 		p.read = rd.version
 	}
-	// The new chunking against the stored one. A row on the ordinal of a
-	// stored chunk, with its heading and its text, stays as it stands: no
-	// row, no mark. Another row with a stored twin takes its node — by the
-	// heading and the text, inside the request — and a row without one is a
-	// new pending node. `queued` is the place in the indexer's page a row
-	// has while it is pending: a new node's from its write, a kept pending
-	// one's from this write, since its ordinal may have moved (chunks.go).
-	key := slug + "/" + c.Path
-	stored := make(map[int]storedChunk, len(rd.chunks))
-	for _, s := range rd.chunks {
-		stored[s.ord] = s
-	}
-	stays := make(map[int]bool, len(o.Chunks))
-	for _, ch := range o.Chunks {
-		if s, ok := stored[ch.Ord]; ok && s.heading == ch.Heading && s.text == ch.Text {
-			stays[ch.Ord] = true
-		}
-	}
-	taken := map[int]bool{}
-	for _, ch := range o.Chunks {
-		if stays[ch.Ord] {
-			continue
-		}
-		row := map[string]any{"ord": int64(ch.Ord), "heading": ch.Heading, propText: ch.Text, "queued": queuedOf(key, ch.Ord)}
-		if p.normalise {
-			row[PropTextNorm] = normChunkText(ch.Heading, ch.Text)
-		}
-		// The twin: the first stored chunk of the text, by ordinal, that no
-		// row stays on and no row took — a stored node answers one row.
-		from := -1
-		for ord, s := range stored {
-			if !stays[ord] && !taken[ord] && s.heading == ch.Heading && s.text == ch.Text && (from < 0 || ord < from) {
-				from = ord
-			}
-		}
-		if from < 0 {
-			p.chunks = append(p.chunks, row)
-			continue
-		}
-		taken[from] = true
-		p.take = append(p.take, row)
-	}
-	// Every row stays and nothing is stored besides: the chunking is the
-	// stored one, and the changed lane sends no row and marks no node.
-	p.alike = rd.found && len(stays) == len(stored) && len(stored) == len(o.Chunks)
+	p.planChunks(slug+"/"+c.Path, o.Chunks, rd.chunks, rd.found)
 	// The create lane is carried only when no expected version is given —
 	// and only when the read found nothing under the key. A concept the read
 	// found is written by the update lane alone: the create lane would stand
@@ -137,24 +93,7 @@ func plan(c *Concept, o WriteOptions, rd conceptRead, slug string, normalise boo
 	// removed between the read and the write is read again, and made by the
 	// lane then (interpret's again) — one round more.
 	p.create = o.ExpectedVersion <= 0 && !rd.found
-	for _, ord := range slices.Sorted(maps.Keys(stays)) {
-		p.kept = append(p.kept, int64(ord))
-	}
-	// Links: one per (kind, target), each with the key its target is looked
-	// up by; a target of another bundle is never found, so never an edge.
-	seenLink := map[string]bool{}
-	for _, l := range o.Links {
-		k := l.Kind + "\x00" + l.Path
-		if seenLink[k] {
-			continue
-		}
-		seenLink[k] = true
-		p.links = append(p.links, map[string]any{propKey: slug + "/" + l.Path, propKind: l.Kind})
-		if !slices.Contains(p.linkPaths, l.Path) {
-			p.linkPaths = append(p.linkPaths, l.Path)
-		}
-	}
-	slices.Sort(p.linkPaths)
+	p.addLinks(slug, o.Links)
 	for _, tag := range slices.Compact(slices.Sorted(slices.Values(c.Tags))) {
 		p.tags = append(p.tags, map[string]any{propName: tag})
 	}
@@ -162,6 +101,101 @@ func plan(c *Concept, o WriteOptions, rd conceptRead, slug string, normalise boo
 		p.cites = append(p.cites, map[string]any{"ids": []int64{id}})
 	}
 	return p
+}
+
+// planChunks is the new chunking against the stored one: the rows the
+// request carries, the ordinals that stay as they stand, and alike — every
+// row stays and nothing is stored besides: the chunking is the stored one,
+// and the changed lane sends no row and marks no node.
+//
+// A row on the ordinal of a stored chunk, with its heading and its text,
+// stays as it stands: no row, no mark. Another row with a stored twin takes
+// its node — by the heading and the text, inside the request — and a row
+// without one is a new pending node. `queued` is the place in the indexer's
+// page a row has while it is pending: a new node's from its write, a kept
+// pending one's from this write, since its ordinal may have moved (chunks.go).
+func (p *conceptPlan) planChunks(key string, rows []ChunkInput, storedChunks []storedChunk, found bool) {
+	stored := make(map[int]storedChunk, len(storedChunks))
+	for _, s := range storedChunks {
+		stored[s.ord] = s
+	}
+	stays := staying(rows, stored)
+	taken := map[int]bool{}
+	for _, ch := range rows {
+		if stays[ch.Ord] {
+			continue
+		}
+		from := twinOf(stored, stays, taken, ch)
+		if from < 0 {
+			p.chunks = append(p.chunks, p.chunkRow(key, ch))
+			continue
+		}
+		taken[from] = true
+		p.take = append(p.take, p.chunkRow(key, ch))
+	}
+	p.alike = found && len(stays) == len(stored) && len(stored) == len(rows)
+	p.keptOrds(stays)
+}
+
+// staying is the ordinals of the rows that stay as they stand: a row on
+// the ordinal of a stored chunk, with its heading and its text.
+func staying(rows []ChunkInput, stored map[int]storedChunk) map[int]bool {
+	stays := make(map[int]bool, len(rows))
+	for _, ch := range rows {
+		if s, ok := stored[ch.Ord]; ok && s.heading == ch.Heading && s.text == ch.Text {
+			stays[ch.Ord] = true
+		}
+	}
+	return stays
+}
+
+// twinOf is the stored chunk a row takes: the first of its heading and text,
+// by ordinal, that no row stays on and no row took — a stored node answers
+// one row. -1 when the row has none: a new pending node.
+func twinOf(stored map[int]storedChunk, stays, taken map[int]bool, ch ChunkInput) int {
+	from := -1
+	for ord, s := range stored {
+		if !stays[ord] && !taken[ord] && s.heading == ch.Heading && s.text == ch.Text && (from < 0 || ord < from) {
+			from = ord
+		}
+	}
+	return from
+}
+
+// chunkRow is a chunk's row in the request — its `text_norm` with it under
+// the word search's opt-in normalisation.
+func (p *conceptPlan) chunkRow(key string, ch ChunkInput) map[string]any {
+	row := map[string]any{"ord": int64(ch.Ord), "heading": ch.Heading, propText: ch.Text, "queued": queuedOf(key, ch.Ord)}
+	if p.normalise {
+		row[PropTextNorm] = normChunkText(ch.Heading, ch.Text)
+	}
+	return row
+}
+
+// keptOrds are the ordinals that stay as they stand, in order.
+func (p *conceptPlan) keptOrds(stays map[int]bool) {
+	for _, ord := range slices.Sorted(maps.Keys(stays)) {
+		p.kept = append(p.kept, int64(ord))
+	}
+}
+
+// addLinks is the concept's links — one per (kind, target), each with the
+// key its target is looked up by (a target of another bundle is never found,
+// so never an edge) — and their distinct targets, sorted.
+func (p *conceptPlan) addLinks(slug string, links []LinkInput) {
+	seen := map[string]bool{}
+	for _, l := range links {
+		k := l.Kind + "\x00" + l.Path
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		p.links = append(p.links, map[string]any{propKey: slug + "/" + l.Path, propKind: l.Kind})
+		if !slices.Contains(p.linkPaths, l.Path) {
+			p.linkPaths = append(p.linkPaths, l.Path)
+		}
+	}
+	slices.Sort(p.linkPaths)
 }
 
 // UpsertConcept inserts the concept, or — when its content hash changed —
@@ -260,261 +294,353 @@ func isRace(err error) bool {
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOptions, p *conceptPlan) *writeBatch {
-	w := newWrite("upsert_concept")
-	f := w.bundleParams(b.ID, b.Slug, b.Title, b.Description, b.OKFVersion, b.Settings)
-	path := w.Str(propPath, c.Path)
-	key := w.Str(propKey, b.Slug+"/"+c.Path)
-	w.Lookup("b", helixdb.LabelBundle, "slug", f.slug)
-	if draft && o.ExpectedVersion <= 0 {
+	x := &conceptRequest{w: newWrite("upsert_concept"), c: c, b: b, draft: draft, o: o, p: p}
+	x.head()
+	x.params(actor)
+	x.rows()
+	x.tagNodes()
+	x.createLane()
+	if o.MustNotExist {
+		return x.w // a creation only: nothing else may write
+	}
+	x.unchangedLanes()
+	x.changedLane()
+	return x.w
+}
+
+// conceptRequest is the one request of a content write while it is built:
+// the batch, what it is written for, and the parameters the lanes read. A
+// writeBatch's calls are the order of the request, so a method of it is
+// called where the lines it holds stood.
+type conceptRequest struct {
+	w                             *writeBatch
+	c                             *Concept
+	b                             *Bundle
+	draft                         bool
+	o                             WriteOptions
+	p                             *conceptPlan
+	f                             bundleFields
+	path, key, content, hash, who helix.ParamRef
+	next, read                    helix.ParamRef
+	common                        helix.Props
+	tags, linkPaths, staleAfter   *helix.ParamRef
+	expected                      *helix.ParamRef
+}
+
+// head is the start of the request: the bundle's parameters, the concept's
+// path and key, the bundle and the concept looked up — and, on a request
+// that can create the concept, the bundle a draft makes.
+func (x *conceptRequest) head() {
+	w := x.w
+	x.f = w.bundleParams(x.b.ID, x.b.Slug, x.b.Title, x.b.Description, x.b.OKFVersion, x.b.Settings)
+	x.path = w.Str(propPath, x.c.Path)
+	x.key = w.Str(propKey, x.b.Slug+"/"+x.c.Path)
+	w.Lookup("b", helixdb.LabelBundle, "slug", x.f.slug)
+	if x.draft && x.o.ExpectedVersion <= 0 {
 		// Only a request that can create the concept makes the bundle.
-		w.Create("bn", "b", helixdb.LabelBundle, f.props())
+		w.Create("bn", "b", helixdb.LabelBundle, x.f.props())
 	}
 	// The concept, by its key: the arbiter of every lane.
-	w.Lookup("cn", helixdb.LabelConcept, propKey, key)
+	w.Lookup("cn", helixdb.LabelConcept, propKey, x.key)
 	w.Project("cr", "cn", propID, propVersion, "content_hash")
+}
 
-	content := w.Str(propContent, c.Content)
-	hash := w.Str("content_hash", c.ContentHash)
-	common := helix.Props{
+// params declares the parameters the lanes read: the content and its hash,
+// the properties every lane of the concept writes, the next version and the
+// one read, the actor — and the ones only a concept that has them carries.
+func (x *conceptRequest) params(actor string) {
+	w, c, p, o := x.w, x.c, x.p, x.o
+	x.content = w.Str(propContent, c.Content)
+	x.hash = w.Str("content_hash", c.ContentHash)
+	x.common = helix.Props{
 		helix.Prop(propType, w.Str(propType, c.Type)), helix.Prop(propTitle, w.Str(propTitle, c.Title)),
 		helix.Prop(propDescription, w.Str(propDescription, c.Description)), helix.Prop(propStatus, w.Str(propStatus, c.Status)),
 		helix.Prop("stale_malformed", w.Bool("stale_malformed", c.StaleMalformed)),
 		helix.Prop("superseded_by", w.Str("superseded_by", c.SupersededBy)), helix.Prop("trust_tier", w.Str("trust_tier", c.TrustTier)),
 		helix.Prop("frontmatter", w.Str("frontmatter", string(c.Frontmatter))), helix.Prop("body", w.Str("body", c.Body)),
-		helix.Prop(propContent, content), helix.Prop("content_hash", hash),
+		helix.Prop(propContent, x.content), helix.Prop("content_hash", x.hash),
 	}
-	next := w.I64("new_version", int64(p.read+1))
-	read := w.I64("read_version", int64(p.read))
-	who := w.Str("actor", actor)
-	var tags, linkPaths, staleAfter, expected *helix.ParamRef
+	x.next = w.I64("new_version", int64(p.read+1))
+	x.read = w.I64("read_version", int64(p.read))
+	x.who = w.Str("actor", actor)
 	if len(c.Tags) > 0 {
-		tags = new(w.Strs("tags", c.Tags))
+		x.tags = new(w.Strs("tags", c.Tags))
 	}
 	if len(p.linkPaths) > 0 {
-		linkPaths = new(w.Strs("link_paths", p.linkPaths))
+		x.linkPaths = new(w.Strs("link_paths", p.linkPaths))
 	}
 	if c.StaleAfter != nil {
-		staleAfter = new(w.I64("stale_after", Millis(*c.StaleAfter)))
+		x.staleAfter = new(w.I64("stale_after", Millis(*c.StaleAfter)))
 	}
 	if o.ExpectedVersion > 0 {
-		expected = new(w.I64("expected_version", int64(o.ExpectedVersion)))
+		x.expected = new(w.I64("expected_version", int64(o.ExpectedVersion)))
 	}
+}
 
-	// What hangs under the concept, written from the lane's node. On the
-	// create lane every chunk is a new node. replaced: the lane stands on a
-	// stored concept — when the new chunking is the stored one every node
-	// stays as it stands (no row, no mark, nothing dropped); otherwise a
-	// row takes ONE stored chunk with its heading and text and keeps it as
-	// it stands.
-	under := func(lane string, replaced bool) {
-		var untaken helix.ParamRef // the ordinal of a stored chunk no row has taken
-		w.When("version_"+lane, lane, helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelVersion, helix.Props{
-			helix.Prop(propVersion, next), helix.Prop(propContent, content), helix.Prop("content_hash", hash),
-			helix.Prop("actor", who), helix.Prop(propCreatedAt, helix.ExprTimestamp()),
-		}))
-		w.Edge("version_edge_"+lane, "version_"+lane, lane, helixdb.EdgeHasVersion, "version_"+lane, nil)
-		chunkProps := helix.Props{
-			helix.Prop("ord", helix.ExprParam("ord")), helix.Prop("heading", helix.ExprParam("heading")),
-			helix.Prop(propText, helix.ExprParam(propText)), helix.Prop("pending", helix.ExprVal(true)),
-			helix.Prop("queued", helix.ExprParam("queued")),
-		}
-		if p.normalise {
-			chunkProps = append(chunkProps, normProp(p.normalise)...)
-		}
-		if !replaced {
-			// The create lane stands only on a read that found nothing: no
-			// row has a stored twin, so every row is a new node.
-			w.Children("chunk_rows", lane, helixdb.LabelChunk, helixdb.EdgeHasChunk, chunkProps)
-		} else if !p.alike {
-			// The stored chunks are marked untaken first — the ordinal taken
-			// away — and the rows take theirs back: the first chunk of the
-			// lane's with the row's heading and text that nobody took, kept
-			// with its vector, its model and its flag, under the row's
-			// ordinal (a pending one's place in the indexer's page with it);
-			// a row that finds none gets a new pending node. So no vector
-			// crosses the wire twice, and a text that stands twice is taken
-			// by two rows, once each.
-			untaken = w.I64("untaken", -1)
-			storedChunks := helix.G().N(helix.NodeVar(lane)).Out(helixdb.EdgeHasChunk)
-			if len(p.kept) > 0 {
-				// A row that stays on its ordinal keeps its node out of the
-				// match: the node is not marked, so no row takes it.
-				w.I64s("kept_ords", p.kept)
-				storedChunks = storedChunks.Where(helix.PredNot(helix.PredIsInExpr("ord", helix.ExprParam("kept_ords"))))
-			}
-			w.When("untake", lane, storedChunks.SetProperty("ord", untaken))
-			w.Each("take_rows", func(bd *writeBody) {
-				bd.When("take", lane, helix.G().N(helix.NodeVar(lane)).Out(helixdb.EdgeHasChunk).
-					Where(helix.PredAnd(helix.PredEq("ord", untaken),
-						helix.PredEq("heading", helix.ExprParam("heading")), helix.PredEq(propText, helix.ExprParam(propText)))).Limit(1))
-				bd.When("takesord", "take", helix.G().N(helix.NodeVar("take")).SetProperty("ord", helix.ExprParam("ord")))
-				bd.When("takesplace", "take", helix.G().N(helix.NodeVar("take")).Where(helix.PredEq("pending", helix.ExprVal(true))).
-					SetProperty("queued", helix.ExprParam("queued")))
-				if p.normalise {
-					bd.When("takesnorm", "take", helix.G().N(helix.NodeVar("take")).SetProperty(PropTextNorm, helix.ExprParam(PropTextNorm)))
-				}
-				bd.Unless("fresh", "take", helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelChunk, chunkProps))
-				bd.Unless("freshedge", "take", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeHasChunk, helix.NodeVar("fresh"), nil))
-			})
-			w.Children("chunk_rows", lane, helixdb.LabelChunk, helixdb.EdgeHasChunk, chunkProps)
-		}
-		//
-		// A lookup inside a body is under the lane, and the edge under the
-		// lookup: a refused lane binds no target, and an edge whose source is
-		// an empty stream and whose target is bound would be a dangling one
-		// (measured: one per found target). The bodies run for both lanes;
-		// the refused one writes nothing.
-		w.Each("link_rows", func(bd *writeBody) {
-			bd.When("t", lane, helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq(propKey, helix.ExprParam(propKey))))
-			bd.When("e", "t", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeLinks, helix.NodeVar("t"),
-				helix.Props{helix.Prop(propKind, helix.ExprParam(propKind))}))
-		})
-		if len(p.tags) > 0 {
-			w.Each("tag_rows", func(bd *writeBody) {
-				bd.When("t", lane, helix.G().NWithLabelWhere(helixdb.LabelTag, helix.SourceEq(propName, helix.ExprParam(propName))))
-				bd.When("e", "t", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeHasTag, helix.NodeVar("t"), nil))
-			})
-		}
-		if o.DerivedFrom != nil {
-			// The old citations hang under the episodes: the edges alone go.
-			// A set that is empty empties them — the file no longer names an
-			// episode — and a nil one leaves them: the caller that says
-			// nothing about episodes says nothing about the edges.
-			w.When("old_cites_"+lane, lane, helix.G().N(helix.NodeVar(lane)).InE(helixdb.EdgeCites).Drop())
-			w.Each("cite_rows", func(bd *writeBody) {
-				// An id is an episode's seq, not the engine's node id: the
-				// episodes are bound by it, inside the bundle, the way the
-				// links are bound by their key. A seq that is not one of the
-				// bundle's binds nothing, and the edge lane under it writes
-				// nothing.
-				bd.When("ep", lane, helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceAnd(
-					helix.SourceEq("bundle_id", f.id), helix.SourceIsIn("seq", helix.ExprParam("ids")))))
-				bd.When("ce", "ep", helix.G().N(helix.NodeVar("ep")).AddE(helixdb.EdgeCites, helix.NodeVar(lane), nil))
-			})
-		}
-		if replaced && !p.alike {
-			// Last of what hangs under the lane: the chunks no row took.
-			w.When("old_chunks", lane, helix.G().N(helix.NodeVar(lane)).Out(helixdb.EdgeHasChunk).
-				Where(helix.PredEq("ord", untaken)).Drop())
-		}
-	}
-	detail := func(created, changed bool, version int) map[string]any {
-		d := make(map[string]any, 5)
-		if o.Audit != nil {
-			maps.Copy(d, o.Audit.Extra)
-		}
-		d["created"], d[propChanged], d[propVersion], d["hash"] = created, changed, version, c.ContentHash
-		return d
-	}
-	// The arrays the for_each bodies walk, each declared once.
-	obj := func(fields map[string]helix.QueryParamType) helix.QueryParamType {
-		return helix.ParamTypeObjectFields(fields)
-	}
+// rows declares the arrays the for_each bodies walk, each declared once.
+func (x *conceptRequest) rows() {
 	chunkFields := map[string]helix.QueryParamType{
 		"ord": helix.ParamTypeI64(), "heading": helix.ParamTypeString(), propText: helix.ParamTypeString(),
 		"queued": helix.ParamTypeString()}
-	if p.normalise {
+	if x.p.normalise {
 		chunkFields[PropTextNorm] = helix.ParamTypeString()
 	}
-	w.Rows("chunk_rows", p.chunks, obj(chunkFields))
-	w.Rows("take_rows", p.take, obj(chunkFields))
-	w.Rows("link_rows", p.links, obj(map[string]helix.QueryParamType{propKey: helix.ParamTypeString(), propKind: helix.ParamTypeString()}))
-	w.Rows("tag_rows", p.tags, obj(map[string]helix.QueryParamType{propName: helix.ParamTypeString()}))
-	w.Rows("cite_rows", p.cites, obj(map[string]helix.QueryParamType{"ids": helix.ParamTypeArray(helix.ParamTypeI64())}))
+	x.w.Rows("chunk_rows", x.p.chunks, helix.ParamTypeObjectFields(chunkFields))
+	x.w.Rows("take_rows", x.p.take, helix.ParamTypeObjectFields(chunkFields))
+	x.w.Rows("link_rows", x.p.links, helix.ParamTypeObjectFields(map[string]helix.QueryParamType{propKey: helix.ParamTypeString(), propKind: helix.ParamTypeString()}))
+	x.w.Rows("tag_rows", x.p.tags, helix.ParamTypeObjectFields(map[string]helix.QueryParamType{propName: helix.ParamTypeString()}))
+	x.w.Rows("cite_rows", x.p.cites, helix.ParamTypeObjectFields(map[string]helix.QueryParamType{"ids": helix.ParamTypeArray(helix.ParamTypeI64())}))
+}
 
-	// The tag nodes, one per tag, before anything hangs from them: a tag
-	// that stands is looked up, a new one is created by its lane. Two first
-	// writers of one tag are decided by the unique index, and the loser is
-	// read again (isRace).
-	for i := range p.tags {
-		name := w.Str("tag_name_"+strconv.Itoa(i), p.tags[i][propName].(string))
-		w.Lookup("tag_"+strconv.Itoa(i), helixdb.LabelTag, propName, name)
-		w.Unless("new_tag_"+strconv.Itoa(i), "tag_"+strconv.Itoa(i), helix.G().AddN(helixdb.LabelTag, helix.Props{helix.Prop(propName, name)}))
+// tagNodes is the tag nodes, one per tag, before anything hangs from them: a
+// tag that stands is looked up, a new one is created by its lane. Two first
+// writers of one tag are decided by the unique index, and the loser is
+// read again (isRace).
+func (x *conceptRequest) tagNodes() {
+	for i := range x.p.tags {
+		name := x.w.Str("tag_name_"+strconv.Itoa(i), x.p.tags[i][propName].(string))
+		x.w.Lookup("tag_"+strconv.Itoa(i), helixdb.LabelTag, propName, name)
+		x.w.Unless("new_tag_"+strconv.Itoa(i), "tag_"+strconv.Itoa(i), helix.G().AddN(helixdb.LabelTag, helix.Props{helix.Prop(propName, name)}))
 	}
+}
 
-	// The create lane: nothing under the key, and a bundle that stands — in
-	// a request whose read found nothing there (plan's create).
-	if p.create {
-		if draft {
-			w.Unless("cx", "cn", Of("bn"))
-		} else {
-			w.Unless("cx", "cn", Of("b", helix.PredEq("id", f.id)))
-		}
-		props := append(helix.Props{
-			helix.Prop(propKey, key), helix.Prop("bundle", f.slug), helix.Prop("bundle_id", f.id), helix.Prop(propPath, path),
-		}, common...)
-		props = append(props, helix.Prop(propVersion, next), helix.Prop("created_by", who),
-			helix.Prop(propCreatedAt, helix.ExprTimestamp()), helix.Prop(propUpdatedAt, helix.ExprTimestamp()))
-		if tags != nil {
-			props = append(props, helix.Prop("tags", *tags))
-		}
-		if staleAfter != nil {
-			props = append(props, helix.Prop("stale_after", *staleAfter))
-		}
-		if linkPaths != nil {
-			props = append(props, helix.Prop("link_paths", *linkPaths))
-		}
-		props = append(props, taskRankProps(c, w, true)...) // a Task's rank (task_rank.go, P3g)
-		w.When("n", "cx", helix.G().AddN(helixdb.LabelConcept, props))
-		w.Edge("ce", "n", "cx", helixdb.EdgeHasConcept, "n", nil)
-		under("n", false)
-		if o.Audit != nil {
-			w.CounterIf("n", helixdb.AuditCounter)
-			w.AuditIf("n", *o.Audit, b, c.Path, detail(true, true, p.read+1))
-		}
+// createLane is the create lane: nothing under the key, and a bundle that
+// stands — in a request whose read found nothing there (plan's create). On
+// it every chunk is a new node.
+func (x *conceptRequest) createLane() {
+	if !x.p.create {
+		return
 	}
+	w := x.w
+	if x.draft {
+		w.Unless("cx", "cn", Of("bn"))
+	} else {
+		w.Unless("cx", "cn", Of("b", helix.PredEq("id", x.f.id)))
+	}
+	props := append(helix.Props{
+		helix.Prop(propKey, x.key), helix.Prop("bundle", x.f.slug), helix.Prop("bundle_id", x.f.id), helix.Prop(propPath, x.path),
+	}, x.common...)
+	props = append(props, helix.Prop(propVersion, x.next), helix.Prop("created_by", x.who),
+		helix.Prop(propCreatedAt, helix.ExprTimestamp()), helix.Prop(propUpdatedAt, helix.ExprTimestamp()))
+	props = append(props, x.optionalProps()...)
+	props = append(props, taskRankProps(x.c, w, true)...) // a Task's rank (task_rank.go, P3g)
+	w.When("n", "cx", helix.G().AddN(helixdb.LabelConcept, props))
+	w.Edge("ce", "n", "cx", helixdb.EdgeHasConcept, "n", nil)
+	x.under("n", false)
+	if x.o.Audit != nil {
+		w.CounterIf("n", helixdb.AuditCounter)
+		w.AuditIf("n", *x.o.Audit, x.b, x.c.Path, x.detail(true, true, x.p.read+1))
+	}
+}
 
-	if o.MustNotExist {
-		return w // a creation only: nothing else may write
+// optionalProps are the properties a lane writes only when the concept has
+// them: its tags, its stale_after, its link_paths — none when it has none.
+func (x *conceptRequest) optionalProps() helix.Props {
+	var props helix.Props
+	if x.tags != nil {
+		props = append(props, helix.Prop("tags", *x.tags))
 	}
+	if x.staleAfter != nil {
+		props = append(props, helix.Prop("stale_after", *x.staleAfter))
+	}
+	if x.linkPaths != nil {
+		props = append(props, helix.Prop("link_paths", *x.linkPaths))
+	}
+	return props
+}
+
+// clearedProps are the properties the changed lane's set removes: the ones
+// the concept no longer has.
+func (x *conceptRequest) clearedProps() []string {
+	var removes []string
+	if x.tags == nil {
+		removes = append(removes, "tags")
+	}
+	if x.staleAfter == nil {
+		removes = append(removes, "stale_after")
+	}
+	if x.linkPaths == nil {
+		removes = append(removes, "link_paths")
+	}
+	return removes
+}
+
+// detail is the audit row's detail of a lane: what the write did — created,
+// changed, at which version — beside the extras the caller sent.
+func (x *conceptRequest) detail(created, changed bool, version int) map[string]any {
+	d := make(map[string]any, 5)
+	if x.o.Audit != nil {
+		maps.Copy(d, x.o.Audit.Extra)
+	}
+	d["created"], d[propChanged], d[propVersion], d["hash"] = created, changed, version, x.c.ContentHash
+	return d
+}
+
+// under is what hangs under the lane's node, written from it: the version
+// node, the chunks, the links, the tags, the citations — and last, on a
+// stored concept whose chunking changed, the chunks no row took.
+func (x *conceptRequest) under(lane string, replaced bool) {
+	w, p := x.w, x.p
+	w.When("version_"+lane, lane, helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelVersion, helix.Props{
+		helix.Prop(propVersion, x.next), helix.Prop(propContent, x.content), helix.Prop("content_hash", x.hash),
+		helix.Prop("actor", x.who), helix.Prop(propCreatedAt, helix.ExprTimestamp()),
+	}))
+	w.Edge("version_edge_"+lane, "version_"+lane, lane, helixdb.EdgeHasVersion, "version_"+lane, nil)
+	untaken := x.chunksUnder(lane, replaced)
+	x.linkRows(lane)
+	if len(p.tags) > 0 {
+		x.tagRows(lane)
+	}
+	if x.o.DerivedFrom != nil {
+		x.citeRows(lane)
+	}
+	if replaced && !p.alike {
+		// Last of what hangs under the lane: the chunks no row took.
+		w.When("old_chunks", lane, helix.G().N(helix.NodeVar(lane)).Out(helixdb.EdgeHasChunk).
+			Where(helix.PredEq("ord", untaken)).Drop())
+	}
+}
+
+// chunksUnder is the lane's chunk rows. On the create lane every chunk is a
+// new node. replaced: the lane stands on a stored concept — when the new
+// chunking is the stored one every node stays as it stands (no row, no
+// mark, nothing dropped); otherwise a row takes ONE stored chunk with its
+// heading and text and keeps it as it stands. It answers the parameter the
+// untaken chunks are marked with: the zero one when none is.
+func (x *conceptRequest) chunksUnder(lane string, replaced bool) helix.ParamRef {
+	w, p := x.w, x.p
+	var untaken helix.ParamRef // the ordinal of a stored chunk no row has taken
+	chunkProps := helix.Props{
+		helix.Prop("ord", helix.ExprParam("ord")), helix.Prop("heading", helix.ExprParam("heading")),
+		helix.Prop(propText, helix.ExprParam(propText)), helix.Prop("pending", helix.ExprVal(true)),
+		helix.Prop("queued", helix.ExprParam("queued")),
+	}
+	if p.normalise {
+		chunkProps = append(chunkProps, normProp(p.normalise)...)
+	}
+	if !replaced {
+		// The create lane stands only on a read that found nothing: no
+		// row has a stored twin, so every row is a new node.
+		w.Children("chunk_rows", lane, helixdb.LabelChunk, helixdb.EdgeHasChunk, chunkProps)
+		return untaken
+	}
+	if p.alike {
+		return untaken
+	}
+	// The stored chunks are marked untaken first — the ordinal taken
+	// away — and the rows take theirs back: the first chunk of the
+	// lane's with the row's heading and text that nobody took, kept
+	// with its vector, its model and its flag, under the row's
+	// ordinal (a pending one's place in the indexer's page with it);
+	// a row that finds none gets a new pending node. So no vector
+	// crosses the wire twice, and a text that stands twice is taken
+	// by two rows, once each.
+	untaken = w.I64("untaken", -1)
+	storedChunks := helix.G().N(helix.NodeVar(lane)).Out(helixdb.EdgeHasChunk)
+	if len(p.kept) > 0 {
+		// A row that stays on its ordinal keeps its node out of the
+		// match: the node is not marked, so no row takes it.
+		w.I64s("kept_ords", p.kept)
+		storedChunks = storedChunks.Where(helix.PredNot(helix.PredIsInExpr("ord", helix.ExprParam("kept_ords"))))
+	}
+	w.When("untake", lane, storedChunks.SetProperty("ord", untaken))
+	w.Each("take_rows", func(bd *writeBody) {
+		bd.When("take", lane, helix.G().N(helix.NodeVar(lane)).Out(helixdb.EdgeHasChunk).
+			Where(helix.PredAnd(helix.PredEq("ord", untaken),
+				helix.PredEq("heading", helix.ExprParam("heading")), helix.PredEq(propText, helix.ExprParam(propText)))).Limit(1))
+		bd.When("takesord", "take", helix.G().N(helix.NodeVar("take")).SetProperty("ord", helix.ExprParam("ord")))
+		bd.When("takesplace", "take", helix.G().N(helix.NodeVar("take")).Where(helix.PredEq("pending", helix.ExprVal(true))).
+			SetProperty("queued", helix.ExprParam("queued")))
+		if p.normalise {
+			bd.When("takesnorm", "take", helix.G().N(helix.NodeVar("take")).SetProperty(PropTextNorm, helix.ExprParam(PropTextNorm)))
+		}
+		bd.Unless("fresh", "take", helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelChunk, chunkProps))
+		bd.Unless("freshedge", "take", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeHasChunk, helix.NodeVar("fresh"), nil))
+	})
+	w.Children("chunk_rows", lane, helixdb.LabelChunk, helixdb.EdgeHasChunk, chunkProps)
+	return untaken
+}
+
+// linkRows are the lane's links: the target looked up by its key inside the
+// body, and the edge under the lookup. A lookup inside a body is under the
+// lane, and the edge under the lookup: a refused lane binds no target, and
+// an edge whose source is an empty stream and whose target is bound would be
+// a dangling one (measured: one per found target). The bodies run for both
+// lanes; the refused one writes nothing.
+func (x *conceptRequest) linkRows(lane string) {
+	x.w.Each("link_rows", func(bd *writeBody) {
+		bd.When("t", lane, helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq(propKey, helix.ExprParam(propKey))))
+		bd.When("e", "t", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeLinks, helix.NodeVar("t"),
+			helix.Props{helix.Prop(propKind, helix.ExprParam(propKind))}))
+	})
+}
+
+// tagRows are the lane's tags: the node looked up by its name inside the
+// body, and the edge under the lookup.
+func (x *conceptRequest) tagRows(lane string) {
+	x.w.Each("tag_rows", func(bd *writeBody) {
+		bd.When("t", lane, helix.G().NWithLabelWhere(helixdb.LabelTag, helix.SourceEq(propName, helix.ExprParam(propName))))
+		bd.When("e", "t", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeHasTag, helix.NodeVar("t"), nil))
+	})
+}
+
+// citeRows are the lane's citations. The old ones hang under the episodes:
+// their edges alone go, first. A set that is empty empties them — the file
+// no longer names an episode — and a nil one leaves them (nothing here
+// runs): the caller that says nothing about episodes says nothing about the
+// edges.
+func (x *conceptRequest) citeRows(lane string) {
+	x.w.When("old_cites_"+lane, lane, helix.G().N(helix.NodeVar(lane)).InE(helixdb.EdgeCites).Drop())
+	x.w.Each("cite_rows", func(bd *writeBody) {
+		// An id is an episode's seq, not the engine's node id: the
+		// episodes are bound by it, inside the bundle, the way the
+		// links are bound by their key. A seq that is not one of the
+		// bundle's binds nothing, and the edge lane under it writes
+		// nothing.
+		bd.When("ep", lane, helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceAnd(
+			helix.SourceEq("bundle_id", x.f.id), helix.SourceIsIn("seq", helix.ExprParam("ids")))))
+		bd.When("ce", "ep", helix.G().N(helix.NodeVar("ep")).AddE(helixdb.EdgeCites, helix.NodeVar(lane), nil))
+	})
+}
+
+// unchangedLanes are the lanes of a write that changes nothing: the rows at
+// the version the read saw; of them, the ones with the sent hash at the
+// expected version (nothing but the row); and past it (the write whose
+// answer was lost).
+func (x *conceptRequest) unchangedLanes() {
+	w := x.w
 	// The rows at the version the read saw.
-	w.When("u", "cn", Of("cn", helix.PredEq(propVersion, read)))
-	same := []helix.Predicate{helix.PredEq("content_hash", hash)}
-	if expected != nil {
-		same = append(same, helix.PredEq(propVersion, *expected))
+	w.When("u", "cn", Of("cn", helix.PredEq(propVersion, x.read)))
+	same := []helix.Predicate{helix.PredEq("content_hash", x.hash)}
+	if x.expected != nil {
+		same = append(same, helix.PredEq(propVersion, *x.expected))
 	}
 	// Unchanged at the expected version: nothing but the row.
 	w.When("usame", "u", Of("u", same...))
-	if o.Audit != nil {
+	if x.o.Audit != nil {
 		w.CounterIf("usame", helixdb.AuditCounter)
-		w.AuditIf("usame", *o.Audit, b, c.Path, detail(false, false, p.read))
+		w.AuditIf("usame", *x.o.Audit, x.b, x.c.Path, x.detail(false, false, x.p.read))
 	}
 	// Unchanged, past the expected version: the write whose answer was lost.
-	if expected != nil {
-		w.When("upast", "u", Of("u", helix.PredEq("content_hash", hash), helix.PredGt(propVersion, *expected)))
-		if o.Audit != nil {
+	if x.expected != nil {
+		w.When("upast", "u", Of("u", helix.PredEq("content_hash", x.hash), helix.PredGt(propVersion, *x.expected)))
+		if x.o.Audit != nil {
 			w.CounterIf("upast", helixdb.AuditCounter)
-			w.AuditIf("upast", *o.Audit, b, c.Path, detail(false, false, p.read))
+			w.AuditIf("upast", *x.o.Audit, x.b, x.c.Path, x.detail(false, false, x.p.read))
 		}
 	}
+}
+
+// changedLane is the changed write under the lease rule (journal 021): what
+// hung under the concept is dropped, the concept is set and a Task without a
+// rank gets its default; then what hangs under it now, and the row.
+func (x *conceptRequest) changedLane() {
+	w, c, o, p := x.w, x.c, x.o, x.p
 	// The changed write, and its lease rule (journal 021).
-	w.When("uch", "u", Of("u", laneGuard(o, append([]helix.Predicate{helix.PredNeq("content_hash", hash)}, same[1:]...)...)...))
+	w.When("uch", "u", Of("u", laneGuard(o, append([]helix.Predicate{helix.PredNeq("content_hash", x.hash)}, x.atExpected()...)...)...))
 	w.DropEdges("old_links", "uch", "uch", helixdb.EdgeLinks)
 	w.DropEdges("old_tags", "uch", "uch", helixdb.EdgeHasTag)
-	sets := append(helix.Props{
-		helix.Prop(propVersion, next), helix.Prop(propUpdatedAt, helix.ExprTimestamp()),
-	}, common...)
-	if tags != nil {
-		sets = append(sets, helix.Prop("tags", *tags))
-	}
-	if staleAfter != nil {
-		sets = append(sets, helix.Prop("stale_after", *staleAfter))
-	}
-	if linkPaths != nil {
-		sets = append(sets, helix.Prop("link_paths", *linkPaths))
-	}
-	var removes []string
-	if tags == nil {
-		removes = append(removes, "tags")
-	}
-	if staleAfter == nil {
-		removes = append(removes, "stale_after")
-	}
-	if linkPaths == nil {
-		removes = append(removes, "link_paths")
-	}
-	sets = append(sets, taskRankProps(c, w, false)...) // only a rank the file names
-	w.Set("set", "uch", "uch", sets, removes...)
+	w.Set("set", "uch", "uch", x.setProps(), x.clearedProps()...)
 	if c.Type == okf.TaskType && c.Rank == nil && p.createdAt != nil {
 		// A concept rewritten into a Task gets its default rank in the same
 		// write — the creation's instant, as the create lane gives it
@@ -523,17 +649,37 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		w.When("ur", "set", Of("set", helix.PredNot(helix.PredHasKey(taskRank))))
 		w.Set("rk", "ur", "ur", helix.Props{helix.Prop(taskRank, w.I64("rank_r", Millis(*p.createdAt)))})
 	}
-	under("uch", true)
+	x.under("uch", true)
 	if o.Audit != nil {
 		w.CounterIf("uch", helixdb.AuditCounter)
-		w.AuditIf("uch", *o.Audit, b, c.Path, detail(false, true, p.read+1))
+		w.AuditIf("uch", *o.Audit, x.b, c.Path, x.detail(false, true, p.read+1))
 	}
-	if draft && o.ExpectedVersion <= 0 {
+	if x.draft && o.ExpectedVersion <= 0 {
 		// The bundle this request made goes when the concept was not written:
 		// a refused write leaves no empty bundle behind.
 		w.Unless("undo_bundle", "n", helix.G().N(helix.NodeVar("bn")).Drop())
 	}
-	return w
+}
+
+// atExpected is the version the caller expects, as a predicate on it —
+// none when nothing is expected.
+func (x *conceptRequest) atExpected() []helix.Predicate {
+	if x.expected == nil {
+		return nil
+	}
+	return []helix.Predicate{helix.PredEq(propVersion, *x.expected)}
+}
+
+// setProps are the properties the changed lane sets on the concept: the next
+// version and its instant, the properties every write of it carries, the
+// optional ones — and only a rank the file names.
+func (x *conceptRequest) setProps() helix.Props {
+	sets := append(helix.Props{
+		helix.Prop(propVersion, x.next), helix.Prop(propUpdatedAt, helix.ExprTimestamp()),
+	}, x.common...)
+	sets = append(sets, x.optionalProps()...)
+	sets = append(sets, taskRankProps(x.c, x.w, false)...) // only a rank the file names
+	return sets
 }
 
 // interpret reads the answer of a content write: which lane wrote, and —
@@ -557,33 +703,59 @@ func interpret(ans *Answer, c *Concept, o WriteOptions, p *conceptPlan) (res Ups
 			res.ID = id("upast")
 		}
 	default:
-		var stored int
-		if row, found, err := ans.Row("cr"); err != nil {
-			return UpsertConceptResult{}, fmt.Errorf("upsert concept: %w", err), false
-		} else if found {
-			stored = row.Int(propVersion)
-		}
-		if !ans.Has("cn") {
-			if o.ExpectedVersion > 0 {
-				return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}, false
-			}
-			if !ans.Has("b") && !ans.Has("bn") {
-				return UpsertConceptResult{}, ErrNotFound, false // the bundle is gone
-			}
-			return UpsertConceptResult{}, nil, true // nothing under the key now: made or removed meanwhile — read again
-		}
-		if o.MustNotExist {
-			return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Stored: stored, MustNotExist: true}, false
-		}
-		if stored != p.read {
-			return UpsertConceptResult{}, nil, true // moved on since the read
-		}
-		if o.ExpectedVersion > 0 && stored != o.ExpectedVersion {
-			return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Stored: stored, Expected: o.ExpectedVersion}, false
-		}
-		return UpsertConceptResult{}, ErrLeaseHeld, false // everything else passed: the lease rule refused
+		return nothingWrote(ans, c.Path, p.read, o.ExpectedVersion, o.MustNotExist)
 	}
 	return res, nil, false
+}
+
+// storedVersion is the version stored under the key when the request ran —
+// the projected row of its lookup; 0 when nothing stood there.
+func storedVersion(ans *Answer) (int, error) {
+	row, found, err := ans.Row("cr")
+	if err != nil {
+		return 0, fmt.Errorf("upsert concept: %w", err)
+	}
+	if found {
+		return row.Int(propVersion), nil
+	}
+	return 0, nil
+}
+
+// nothingWrote is the answer of a write no lane wrote: what stands under the
+// key when the request ran decides — nothing there (read again), a version
+// other than the read saw (read again), other than the one expected (a
+// conflict), or everything as it should be and the lease rule refusing.
+func nothingWrote(ans *Answer, path string, read, expected int, mustNotExist bool) (res UpsertConceptResult, err error, again bool) {
+	stored, err := storedVersion(ans)
+	if err != nil {
+		return UpsertConceptResult{}, err, false
+	}
+	if !ans.Has("cn") {
+		return keyEmpty(ans, path, expected)
+	}
+	if mustNotExist {
+		return UpsertConceptResult{}, &VersionConflictError{Path: path, Stored: stored, MustNotExist: true}, false
+	}
+	if stored != read {
+		return UpsertConceptResult{}, nil, true // moved on since the read
+	}
+	if expected > 0 && stored != expected {
+		return UpsertConceptResult{}, &VersionConflictError{Path: path, Stored: stored, Expected: expected}, false
+	}
+	return UpsertConceptResult{}, ErrLeaseHeld, false // everything else passed: the lease rule refused
+}
+
+// keyEmpty is the answer when nothing stands under the key and no lane wrote:
+// a write that expected a version is a conflict, a bundle that is gone is not
+// found — else the concept was made or removed meanwhile: read again.
+func keyEmpty(ans *Answer, path string, expected int) (res UpsertConceptResult, err error, again bool) {
+	if expected > 0 {
+		return UpsertConceptResult{}, &VersionConflictError{Path: path, Expected: expected}, false
+	}
+	if !ans.Has("b") && !ans.Has("bn") {
+		return UpsertConceptResult{}, ErrNotFound, false // the bundle is gone
+	}
+	return UpsertConceptResult{}, nil, true // nothing under the key now: made or removed meanwhile
 }
 
 // normProp is the one property a chunk's node carries only under the word
