@@ -118,10 +118,11 @@ answers.
 
 **Search** (`/search`). As built — the query, the legs side by side, one
 table a leg, the hit's margin, «What the agent gets» — and a leg without its provider is
-named and cannot be chosen, as built. Two changes: the reranker is a control
-only while `/status` names one (the review found «Rerank: On» on an
-installation without one), and the query log under the tables goes to
-Activity, which keeps «Run again» into this screen.
+named and cannot be chosen, as built, and since
+2026-12-07 as designed: the reranker is a control only while `/status` names
+one (the review found «Rerank: On» on an installation without one), and the
+query log that stood under the tables is Activity's alone, whose «Run again»
+opens this screen at `/search#again-<id>`.
 
 ```
 ┌──────────┬────────────────────────────────────────────────────────────────┐
@@ -278,15 +279,19 @@ and the first six rows. The differences, a line each:
 - **The narrow screen's bar is one column**, its four controls stacked — not one control.
 - **The rail says Notes**, the route stays `/queue`; Today's and State's ways in say notes.
 
-**Activity** (`/logs`, `/pulse`). The feed as built — filtered by kind, bundle
-and actor, Live a switch with its «updated N s ago», a row opening what it
-changed — under a **head of figures** over the last 30 days: the writes, the
-share of the searches that came back empty, the latency's p50 and p95, and
-one timeline (a lane a kind, a column a day). Under the feed **«What was
-asked»**, the query log's one home — its first row the last query an agent
-sent, with its latency and its hits: the second half of the task (g) — and
-under it the audit rows, the installation's own (sessions, tokens, imports),
-which the feed does not carry.
+**Activity** (`/logs`, `/pulse`). As built, 2026-12-07. Under the lede the
+switcher **The feed · Pulse** (where NAV1 set it on every screen of two);
+under it a **head of figures** over the last 30 days — the writes, the share
+of the searches that came back empty, the latency's p50 and p95, each with the
+age of its read, and one timeline (a lane a kind, a column a day; a day opens
+Pulse on it) — read as Pulse reads and with no count made twice (**The logs**,
+below). Under the head, in this order: the feed as built — filtered by kind,
+bundle and actor, Live a switch with its «updated N s ago», a row opening what
+it changed; **«What was asked»**, the query log's one home — its first row the
+last query an agent sent, with its latency and its hits: the second half of
+the task (g) — whose «Run again» opens Search at `/search#again-<id>`; and the
+audit rows, the installation's own (sessions, tokens, imports), which the
+feed does not carry.
 
 ```
 ┌──────────┬────────────────────────────────────────────────────────────────┐
@@ -727,9 +732,10 @@ page makes the page's next request return to the form.
 
 **The search playground** (`/search`). For the developer of agents — «why did
 the search return this». The query box; under it the legs — vector and word —
-chosen side by side, with the limit, the bundle or every bundle, and the
-reranker on or off (offered only when `/status` names one; a leg without its
-provider is named and cannot be chosen). **One table per leg, never merged
+chosen side by side, with the limit, the bundle or every bundle, and — only while
+`/status` names one — the reranker on or off: an installation without one
+shows no disabled select and no «On» (2026-12-07). A leg without its provider
+is named and cannot be chosen. **One table per leg, never merged
 and never sorted across**: the scores of the legs are not comparable, and a
 hit in two legs keeps its place in each. A table's head names the mode the
 server answered with, the reranker and the latency, and says when the answer
@@ -740,9 +746,10 @@ body is the heading, the text as the agent reads it (line breaks kept), the
 model that made the chunk's vector — «pending» while the index pass owes it
 another — and the path, with «more like this chunk» re-running the search on
 the hit's text. A hit opens the concept in the content browser, at its chunk
-(`#chunk-<ord>`). Under the tables the newest rows of the query log — mode,
-latency, count — filtered by tool and mode (the log keeps no bundle), and a
-row runs its query again from what the page holds. **What the agent gets**
+(`#chunk-<ord>`). Nothing of the query log stands under the tables: it is
+Activity's alone (**The logs**, below), and its «Run again» opens this screen
+at `/search#again-<id>` — the row read by its number, the text in no address,
+and run in the leg and with the reranker it was logged with. **What the agent gets**
 sits under each table, closed: its line names the count of bytes, and the open
 form is the same answer as `memory_search` shapes it, before the tool's byte
 budget. The query is content: it lives in the page's memory alone — never in
@@ -856,7 +863,18 @@ chunk, so it is asked on a mount and on a refresh alone) and `/stats` on a
 refresh. «Latency by tool» is `/stats`' aggregates, with its empty state. No
 figure is computed in the browser from a sample.
 
-**The logs** (`/logs`). Three lists under a rule each, a table apiece, none
+**The logs** (`/logs`) — Activity's The feed. A **head of figures** over the
+last 30 days (2026-12-07): the writes, the share of the searches that came
+back empty, the latency's p50 and p95 — whole numbers with their units, each
+with the age of its read — and the change feed as a timeline, Pulse's own
+drawing (a lane a kind, a column a day), a day opening Pulse on it. The head
+reads as Pulse reads (`loadPulse` of `pulse.jsx`): the two listings counted on
+the page while they are whole, the server's count when one is cut or may not
+be read, and no count made twice; the latency's two figures are taken over the
+searches the listing holds (the nearest rank) and say «—» when the server
+counted, whose count carries the latency an hour of the day alone. The
+screen's Refresh reads them again. Under the head, in this order, three lists
+under a rule each, a table apiece, none
 with a primary button — nothing here writes. **The change feed**: time, kind,
 actor, bundle, path and version, newest first, a row opening what it changed
 (a concept in the reader, a task on its board, a bundle in the browser);
@@ -874,7 +892,8 @@ shown and the **live line** says «updated N s ago» — never a pulsing dot; of
 nothing is asked and the line says so. **The audit rows** — every row of the
 installation with the detail the store wrote (identifiers in the monospace,
 never a body) in an openable `details`, read again when the feed sees the log
-move. **The query log** — the newest searches with mode, latency, hits and the
+move. **The query log** — «What was asked», the query log's one home (Search shows
+none of it): the newest searches with mode, latency, hits and the
 top score, filtered by tool and mode (the log keeps no bundle), and «Run
 again» carrying the row's number into the playground: no link carries a query
 text.
