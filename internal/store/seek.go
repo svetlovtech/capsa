@@ -81,7 +81,7 @@ func seek(head, at int64, first func(pos int64) (seekRow, error)) (seq int64, ok
 // It assumes the time rises with seq, as the server's clock makes it. After a
 // step of that clock the search still lands on a row at or after the time;
 // rows written just before the step with a later time stay below the cursor.
-func (r *Repo) seekByTime(ctx context.Context, label, prop string, at int64) (int64, bool, error) {
+func (r *Repo) seekByTime(ctx context.Context, label, prop string, at int64) (seq int64, ok bool, err error) {
 	op := "seek " + label
 	head, err := r.Rows(ctx, NewPage(label).After("seq", 0).Desc("seq").Limit(1).Props("seq"))
 	if err != nil {
@@ -108,7 +108,7 @@ func (r *Repo) seekByTime(ctx context.Context, label, prop string, at int64) (in
 		}
 		return row, nil
 	}
-	seq, ok, err := seek(top, at, first)
+	seq, ok, err = seek(top, at, first)
 	if err != nil {
 		return 0, false, fmt.Errorf("%s: %w", op, err)
 	}

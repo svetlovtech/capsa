@@ -134,10 +134,12 @@ func TestTheSeekTakesLogProbes(t *testing.T) {
 func seedRow(ctx context.Context, t *testing.T, r *Repo, label, timeProp string, seq, at int64, beside helix.Props) {
 	t.Helper()
 	w := newWrite("seed_row")
-	props := helix.Props{helix.Prop("seq", w.I64("_seq", seq)), helix.Prop(timeProp, w.I64("_at", at))}
+	props := make(helix.Props, 0, 2+len(beside))
+	props = append(props, helix.Prop("seq", w.I64("_seq", seq)), helix.Prop(timeProp, w.I64("_at", at)))
 	props = append(props, beside...)
 	w.Bind("n", helix.G().AddN(label, props))
-	mustSend(t, r, w)
+	_, err := r.Send(ctx, w)
+	require.NoError(t, err)
 }
 
 // auditRows is every audit row the test seeded, read whole: the exact scan
