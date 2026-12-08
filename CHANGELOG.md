@@ -2,6 +2,14 @@
 
 ### Added
 
+- **tasks** — The context on a claim: `task_claim` takes `context` (default `false`) and, on a fresh claim that asked
+  for it, answers `context` beside the task — what the memory holds on it: `related`, the concepts nearest to the task's
+  title, and `depends_on` / `blocked_by`, its dependencies with their status. It costs one search of the title — the call
+  `memory_search` makes, with no reranker and no model but the search's own embedding — and the query log holds no row of
+  it. A way in, not the answer: `related` carries no text and no heading. Fitted to 2 000 bytes of the byte budget,
+  `truncated: true` when a list was cut. A renewal answers none. The read is `TaskContext` in the service;
+  `Query.Unlogged` is what leaves the log alone. The server's instructions say it in one clause (844 → 840 bytes: the
+  sentence on a cut answer went — a cut answer names its own fields — and «a large bundle: » with it).
 - **lint** — five hygiene rules, none an error: `CAPSA-W005` a frontmatter key that is neither in OKF v0.3's
   vocabulary nor `x-`-prefixed (a warning: §4.1 asks producers to name their own keys `x-<producer>-<name>`),
   `CAPSA-W006` a body over 32 KiB, `CAPSA-I015` an island — a current concept with no link in and no link out —,
@@ -31,6 +39,12 @@
   against the best measured arm's 65. `cheap`'s rule is restated on that cut and the old one goes — the default is the
   arm within one question of the best cut at the lowest latency of the line-up, not the least expensive a token — and
   `best` names the cross-encoder as not adopted. The README, design.md and the setup skill say the same in a clause.
+- **search** — A page of eight hits holds eight files: `diversify` keeps one chunk of a concept among the first eight hits
+  of an answer (`maxPerConcept` 1, `diversityWindow` 8 — two among the first five until now), on the vectors and on the
+  words, so the page `memory_search` answers by default is eight distinct files whenever the answer has them and the
+  eighth distinct file — the cut the benchmark reads — is the default page's own cut: before it a page of eight held as few as three distinct files, so a reading of it was bounded by the rows at three and at eight, not by the one at five. A ninth hit may repeat a
+  concept; fewer distinct concepts than eight answer one hit a concept, whatever the limit. No figure of the benchmark
+  moves: a hit that is the first of its concept is never skipped under either rule, and a test pins it.
 
 ### Fixed
 

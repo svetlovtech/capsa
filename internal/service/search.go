@@ -55,6 +55,11 @@ type Query struct {
 	Mode string `json:"mode,omitempty"`
 	// SkipRerank leaves a configured reranker out of this one search.
 	SkipRerank bool `json:"skip_rerank,omitempty"`
+	// Unlogged leaves the query log alone: a search the server made on its
+	// own — the context of a claim, by the task's title — is not one an
+	// agent asked for, and the call that made it is audited itself. No door
+	// sets it: `json:"-"` keeps the log the measure it is.
+	Unlogged bool `json:"-"`
 }
 
 // Hit is one result.
@@ -119,7 +124,9 @@ type searchState struct {
 }
 
 // Search ranks the chunks of the allowed bundles against the query. Every
-// call is logged: the query log is what the experiment is measured by. It
+// call is logged — the query log is what the experiment is measured by —
+// but a search the server made on its own (Query.Unlogged): the context of a
+// claim, which is audited as a claim. It
 // is the stages in order, each a function that says one thing: the query
 // read, the one filter, the leg that answers, the reranker's, the cut to
 // the limit, the answer's view, the record of the call.
@@ -141,7 +148,9 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	s.rerankStage(ctx, text, &st, q.SkipRerank, limit)
 	st.order(text, limit)
 	res := s.hitsView(st, start)
-	s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
+	if !q.Unlogged {
+		s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
+	}
 	return res, nil
 }
 
@@ -362,14 +371,21 @@ func lowConfidence(hits []store.Hit) bool {
 const (
 	keyBoostPerTerm = 0.02
 	keyBoostMax     = 0.06
-	maxPerConcept   = 2 // chunks of one concept among the first results
-	diversityWindow = 5
+	// maxPerConcept is how many chunks of one concept diversify lets
+	// among the first diversityWindow hits of an answer: one, so the page
+	// the tool answers by default (eight hits) holds eight distinct files
+	// whenever the answer has them. The answer is of files — a hit is a
+	// chunk, and the whole file is a memory_get away — and the benchmark
+	// reads the eighth distinct file of an answer, which is the default
+	// page's own cut.
+	maxPerConcept   = 1
+	diversityWindow = 8
 )
 
 // lexRerank applies the cheap, measured tweaks on top of the provider's order
 // (the vector search): a small boost for chunks that literally contain query
 // terms (identifiers and numbers stay findable whatever the model makes of
-// them), then at most two chunks per concept among the first results, so one
+// them), then one chunk per concept among the first eight results, so one
 // long document cannot fill the whole answer.
 func lexRerank(hits []store.Hit, terms []string, limit int) []store.Hit {
 	long := make([]string, 0, len(terms))
@@ -451,7 +467,13 @@ func onePerConcept(hits []store.Hit, n int) []store.Hit {
 }
 
 // diversify keeps at most maxPerConcept chunks of one concept among the
-// first results, so one long document cannot fill the whole answer.
+// first diversityWindow hits of an answer, so one long document cannot fill
+// the whole answer: a page of eight hits holds eight distinct files whenever
+// the answer has them, and a ninth hit may repeat a concept. A hit that is
+// the first of its concept is never skipped, so the files of an answer stand
+// in the order the search ranked them, at every limit — the rank of a file
+// among the distinct ones is the search's own. Fewer distinct concepts than
+// the window end shorter than the limit: one hit a concept, at any limit.
 func diversify(hits []store.Hit, limit int) []store.Hit {
 	out := make([]store.Hit, 0, min(limit, len(hits)))
 	perConcept := map[int64]int{}
