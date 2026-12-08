@@ -105,10 +105,10 @@ func countedRepo(b *testing.B, c *helixdb.Client) (*store.Repo, *countingTranspo
 }
 
 // indexedWhole runs the indexer's passes over a bundle until nothing is left.
-func indexedWhole(b *testing.B, ctx context.Context, s *Service, slug string) {
+func indexedWhole(b *testing.B, s *Service, slug string) {
 	b.Helper()
 	for {
-		step, err := s.IndexPass(ctx, 128)
+		step, err := s.IndexPass(b.Context(), 128)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -133,7 +133,7 @@ func BenchmarkVectorsSidecar(b *testing.B) {
 		b.Fatal(err)
 	}
 	t0 := time.Now()
-	indexedWhole(b, ctx, source, "kb")
+	indexedWhole(b, source, "kb")
 	b.Logf("the source's index: %s", time.Since(t0).Round(time.Millisecond))
 	dir := filepath.Join(b.TempDir(), "out")
 	src.reset()
@@ -169,7 +169,7 @@ func BenchmarkVectorsSidecar(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	b.Logf("after the sidecar: %d pending; a pass embeds %d", bundles[0].Pending, mustStep(b, ctx, target).Embedded)
+	b.Logf("after the sidecar: %d pending; a pass embeds %d", bundles[0].Pending, mustStep(b, target).Embedded)
 
 	// The indexer's pass on the same chunks: the order of magnitude only.
 	thirdRepo, third := countedRepo(b, testdb.Another(b))
@@ -179,7 +179,7 @@ func BenchmarkVectorsSidecar(b *testing.B) {
 	}
 	third.reset()
 	t0 = time.Now()
-	indexedWhole(b, ctx, plain, "kb")
+	indexedWhole(b, plain, "kb")
 	b.Logf("INDEX %s; %d requests, %.0f KiB requested, the largest %.0f KiB", time.Since(t0).Round(time.Millisecond), third.n, kib(third.requestBytes), kib(third.largestRequest))
 }
 
@@ -199,9 +199,9 @@ func writeFilesB(b *testing.B, files map[string]string) string {
 	return root
 }
 
-func mustStep(b *testing.B, ctx context.Context, s *Service) IndexResult {
+func mustStep(b *testing.B, s *Service) IndexResult {
 	b.Helper()
-	step, err := s.IndexPass(ctx, 128)
+	step, err := s.IndexPass(b.Context(), 128)
 	if err != nil {
 		b.Fatal(err)
 	}
