@@ -31,16 +31,10 @@ BENCHMARK = "benchmark.md"
 # benchmark comes to carry leaves it.
 NOT_A_REPORTS = {
     "3.9": "HelixDB's version in the section's first sentence — a version, not a figure",
-    "0.005": "Supermemory's billing page — its claim, the unit in the table's header",
-    "34.7": "Helixir's design rationale, read from its repository — its claim",
-    "218": "tokens a chunk under recipe v1 through one hosted router — a step's report, not a page of the tree",
-    "1.26": "the same pass's tokens: 218 a chunk over 5,758",
-    "0.0126": "the same pass's price: 1.26 M tokens at 0.010 USD a 1M",
-    "389": "a consolidation pass's seconds — a step's report, not a page of the tree",
 }
 # The README writes seconds where every report writes milliseconds: the README's
 # figure, and what the report does.
-IN_MS = {"1.4": "1434", "1.2": "1189.96", "3.8": "3840.98"}
+IN_MS = {"1.2": "1189.96", "3.8": "3840.98"}
 SECTION = "## Quality and cost"
 
 # A figure: digits, thousands groups of three, decimals — not a name's part (v0.0.21,

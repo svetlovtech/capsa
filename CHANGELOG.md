@@ -10,6 +10,9 @@
   and the rows by folder, by type and by writer, or one line of figures a bundle when no bundle is named. A read tool of
   the `lint` group: it shows no finding a line (`okf_lint`'s) and writes nothing.
 - **skills** — `capsa-resume` and `capsa-checkpoint`: an agent reads where the work stood at the start of a session, and writes it down before its context is lost.
+- **adminui** — Replay, the third screen of Activity (`/admin/replay`): a bundle's concepts as the Map's stars, played event by event over
+  its change feed and its notes, with Play, a speed, a scrubber and a window of 30 days, 90 days or all; the same frame is a list
+  under the canvas.
 
 ### Changed
 
@@ -27,6 +30,9 @@
   in three groups with an icon each. Today is a page of cards: the knowledge index, the totals, the bundles, the
   newest changes and each bundle's newest notes; the other screens, their routes and the login are as they were.
 - **adminui** — the State screen's card of the content says how the data is protected ([docs/hardening.md](docs/hardening.md)).
+- **cli** — the help of `capsa` and `capsa init` says how a key is kept out of a flag and the output, and nothing of how the content is stored.
+- **docs** — the README, the landing page and the setup skill say it in plain words: what capsa is, how to get it
+  and connect a client, then the tools, the settings and the commands as tables to look a thing up in.
 
 ## [0.3.6] - 2026-12-08
 
