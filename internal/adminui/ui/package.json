@@ -5,6 +5,8 @@
   "description": "The capsa admin console: a React application built by Vite into ../static, which the Go binary embeds.",
   "scripts": {
     "build": "vite build && node scripts/finish.mjs",
+    "prebuild": "npm test",
+    "test": "node --test test/locator.test.mjs",
     "dev": "vite"
   },
   "dependencies": {
