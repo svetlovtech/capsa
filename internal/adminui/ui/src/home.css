@@ -1,69 +1,251 @@
-/* Today — the first screen. Two parts abreast on a wide screen, stacked
-   under 960px; a row is an age, an actor and a way into the screen that
-   holds the whole of it. A figure that needs the person is pine ink on its
-   wash, with the word beside it — never a colour alone. */
+/* Today — the first screen: rows of cards, two abreast over 960px and one
+   under it. The first row is the hero — the knowledge index on its poster
+   ground — and the totals. A list is a timeline: a dot an event, a rule
+   between them. */
 
 .today {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--space-6);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-5);
+  align-items: stretch;
   margin-top: var(--space-5);
 }
 
-.today-part h2 {
-  margin: 0 0 var(--space-3);
-  font-size: var(--text-lg);
+.today-top {
+  grid-template-columns: minmax(0, 1.45fr) minmax(16rem, 1fr);
 }
 
-.today-part h3 {
-  margin: var(--space-3) 0 var(--space-1);
-  font-size: var(--text-md);
-  font-weight: 600;
+/* The hero: its ground is the poster, its inks the poster's. A warning on it
+   is the sheet's cream — a colour the theme's warning could not keep legible
+   — and the words carry the meaning. The compound selector keeps the ground
+   over .panel, which styles.css writes after this file. */
+.panel.index {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-5);
+  padding: var(--space-6);
+  border-color: var(--poster);
+  background: var(--poster);
+  color: var(--poster-ink);
 }
 
-.today-health {
-  max-width: 72ch;
+.index-info {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+}
+
+.index-info h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   margin: 0 0 var(--space-2);
-  font-size: var(--text-md);
+  font-size: var(--text-lg);
+  font-weight: 550;
+}
+
+.index .today-health {
+  max-width: 52ch;
+  margin: 0;
+  font-size: var(--text-base);
   line-height: 1.6;
+  color: var(--poster-ink);
 }
 
-.today-ok {
-  color: var(--color-accent);
-  font-weight: 600;
+.index .today-health a {
+  color: var(--poster-ink);
+  text-decoration-color: var(--poster-muted);
 }
 
-.today-warn {
-  color: var(--color-warning);
+.index .today-ok {
+  color: var(--poster-ink);
+}
+
+.index .today-warn {
+  color: var(--sheet-cover);
   text-decoration-color: currentColor;
 }
 
+/* An alert keeps the ink of its own surface on the poster. */
+.index .alert {
+  color: var(--color-fg);
+}
+
+.coverage {
+  margin: var(--space-4) 0 0;
+  font-size: clamp(2.65rem, 4.7vw, 4.4rem);
+  font-weight: 550;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.index-info p:not(.today-health) {
+  margin: var(--space-2) 0;
+  color: var(--poster-muted);
+}
+
+.index progress {
+  display: block;
+  width: min(11rem, 100%);
+  height: 5px;
+  margin: var(--space-3) 0 var(--space-4);
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--poster-track);
+  overflow: hidden;
+}
+
+.index progress::-webkit-progress-bar {
+  background: var(--poster-track);
+}
+
+.index progress::-webkit-progress-value,
+.index progress::-moz-progress-bar {
+  background: var(--sheet-cover);
+}
+
+.index .text-action {
+  color: var(--poster-ink);
+}
+
+/* The artwork: the sheets of the index, the cover the warm one. */
+.index-stack {
+  flex: 0 1 45%;
+  width: 45%;
+  max-width: 280px;
+  pointer-events: none;
+  color: var(--poster-muted);
+}
+
+.sheet-edge {
+  fill: var(--sheet-edge);
+  stroke: var(--poster);
+}
+
+.sheet {
+  fill: var(--sheet);
+  stroke: var(--poster);
+}
+
+.sheet-cover {
+  fill: var(--sheet-cover);
+  stroke: var(--sheet-print);
+}
+
+.sheet-print {
+  fill: none;
+  stroke: var(--sheet-print);
+  stroke-width: 1.5;
+}
+
+/* The totals: a term that is a way into a screen, its figure at the right. */
+.today-totals {
+  display: grid;
+  margin: 0;
+  padding: 0 var(--space-5) var(--space-2);
+}
+
+.today-totals > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.today-totals > div:last-child {
+  border-bottom: 0;
+}
+
+.today-totals dt a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--color-muted);
+  text-decoration: none;
+}
+
+.today-totals dt a:hover {
+  text-decoration: underline;
+}
+
+.today-totals dd {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: 600;
+}
+
+.bundle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-fg);
+  font-weight: 580;
+  overflow-wrap: anywhere;
+}
+
+.today h3 {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.today-bundle:first-of-type h3 {
+  margin-top: var(--space-3);
+}
+
+/* A timeline: an age, an actor and what was written, the dot at the left and
+   a rule from one event to the next. */
 .today-rows {
   display: grid;
-  gap: var(--space-1);
+  gap: var(--space-3);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .today-rows li {
+  position: relative;
   display: grid;
   grid-template-columns: 5.5rem 5.5rem minmax(0, 1fr);
   gap: var(--space-3);
   align-items: baseline;
-  padding: var(--space-1) 0;
-  border-top: 1px solid var(--color-border);
+  padding-left: var(--space-5);
   font-size: var(--text-sm);
 }
 
-.today-rows li:last-child {
-  border-bottom: 1px solid var(--color-border);
+.today-rows li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.5em;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--color-accent);
+  border-radius: 50%;
+  background: var(--color-accent-soft);
+}
+
+.today-rows li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: calc(0.5em + 9px);
+  bottom: calc(-1 * var(--space-3) - 0.5em);
+  width: 1px;
+  background: var(--color-border);
 }
 
 .today-what {
   display: flex;
   gap: var(--space-3);
   align-items: baseline;
+  min-width: 0;
 }
 
 .today-what .mono {
@@ -81,13 +263,19 @@
   white-space: nowrap;
 }
 
-.today-more {
-  margin: var(--space-3) 0 0;
-  font-size: var(--text-sm);
+@media (max-width: 1100px) {
+  .today-top {
+    grid-template-columns: minmax(0, 1.2fr) minmax(14rem, 1fr);
+  }
+
+  .index {
+    padding: var(--space-5);
+  }
 }
 
 @media (max-width: 960px) {
-  .today {
+  .today,
+  .today-top {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -106,5 +294,9 @@
 
   .today-rows .today-note {
     white-space: normal;
+  }
+
+  .index-stack {
+    width: 39%;
   }
 }
