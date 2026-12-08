@@ -46,14 +46,18 @@ install a server unasked: offer it, and let them choose. All three paths end in 
 ### Path A — Docker Compose (recommended for a first setup)
 
 ```bash
-git clone --depth 1 https://github.com/svetlovtech/capsa.git ~/capsa && cd ~/capsa
-docker compose up -d --build     # builds the image from the clone (a Go build: a few minutes the first time)
-docker compose ps                # helix running, capsa running
+mkdir -p ~/capsa && cd ~/capsa              # an empty directory: no clone
+curl -fsSL -o docker-compose.yml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.yml
+docker compose up -d                        # the published image; nothing is built
+docker compose ps                           # helix running, capsa running
 ```
 
-The clone is needed: the compose file builds the image from the checkout
-(`build: .`), so a directory that holds only `docker-compose.yml` fails with
-`failed to read dockerfile`. It starts the HelixDB 3.9.0 image
+The file alone is the install: the `capsa` service runs the image the
+release publishes, `ghcr.io/svetlovtech/capsa:<tag>` — the file's default is
+the release it ships with, `CAPSA_IMAGE_TAG` names another, and an update is
+a change of the tag and `docker compose up -d`. Building from the source is
+not needed (`docker build -t ghcr.io/svetlovtech/capsa:local .` in a clone,
+then `CAPSA_IMAGE_TAG=local`). It starts the HelixDB 3.9.0 image
 (`ghcr.io/helixdb/helixdb:v0.0.21`) —
 the HelixDB server capsa is tested on, its graph on the named volume `helixdata`,
 telemetry off — and capsa on `127.0.0.1:8116`; the server itself is published
@@ -78,6 +82,32 @@ it), so a private, local setup is two lines in that file:
 ```dotenv
 CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
 CAPSA_EMBEDDINGS_MODEL=bge-m3
+```
+
+**The CLI on the host is the image's own binary** — the server's version,
+taken out with `docker compose cp capsa:/capsa ./capsa` (`./capsa version`
+says which). With `CAPSA_HELIX_URL=http://127.0.0.1:6969` it sees the same
+data as the server. Run it outside `~/capsa`, or with `ENV_FILE` naming its
+own env file: a `.env` in the working directory wins over the environment
+(step 2), and the one beside the compose file is written for the container.
+The rest of this skill uses `capsa ...` for the CLI: with compose that is
+`docker compose exec capsa /capsa ...` too. `import --dir` (step 7) is the
+one command `exec` cannot carry: the directory it reads belongs to the
+machine the command runs on, and the container does not see the host's paths
+— for an import run the host CLI against `127.0.0.1:6969`, or `docker compose
+cp` the bundle into the container first.
+
+**The console in a browser on the host** (`/admin/`) needs a second file.
+The console, its files and the login answer a loopback peer alone, and behind
+the port the first file publishes the browser's request arrives from the
+Docker bridge's gateway — not loopback — and gets 404. `docker-compose.host.yml`
+puts capsa on the host's network: nothing published, the server bound to
+`127.0.0.1:8116`, the HelixDB container reached where the first file
+publishes it, and the `local-embeddings` profile's server likewise:
+
+```bash
+curl -fsSL -o docker-compose.host.yml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.host.yml
+docker compose -f docker-compose.yml -f docker-compose.host.yml up -d
 ```
 
 A local model with no Ollama is the compose file's `local-embeddings`
@@ -149,8 +179,8 @@ it against `checksums.txt` and unpack it into a directory on `PATH`. When the
 release's assets do not answer — check the URL — the build is `main`: with
 Go 1.27 installed, `go install github.com/svetlovtech/capsa/cmd/capsa@main` (`capsa version` prints
 the module's version from the build info — a pseudo-version for `@main`;
-`dev` from a build with `-buildvcs=false`), the image `ghcr.io/svetlovtech/capsa:edge`, or a
-clone and `docker compose up -d` (path A).
+`dev` from a build with `-buildvcs=false`), the image `ghcr.io/svetlovtech/capsa:edge`, or
+the compose file of path A.
 
 The shorter ways, when the user's system has them. Check the right column
 before you promise a row: the assets of the latest release at
@@ -213,8 +243,9 @@ by what the host has:
   server by its pid, never by a pattern: a `pkill -f` of it ends the shell that
   runs the command.
 
-- **With Docker to stay, the shortest server is one service**: in the clone of
-  path A, `docker compose up -d helix` — then path B, the binary against it.
+- **With Docker to stay, the shortest server is one service**: the compose
+  file of path A, `docker compose up -d helix` — then path B, the binary
+  against it (the server is published on `127.0.0.1:6969`).
   The engine's own CLI (`curl -sSL "https://install.helix-db.com" | bash`, then
   `helix init local --name capsa` and `helix start capsa --disk --persist`;
   docs.helix-db.com, "Local server", read 2026-12-05) is the same thing with

@@ -1,6 +1,7 @@
 package capsa
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -203,26 +204,50 @@ var composePlugin = sync.OnceValue(func() error {
 // the README — is not read: the cases are what the environment alone makes.
 func composeConfig(t *testing.T, vars ...string) map[string]*string {
 	t.Helper()
+	return composeResolved(t, []string{"docker-compose.yml"}, vars...).Environment
+}
+
+// resolvedService is the capsa service as `docker compose config` writes it:
+// the two compose files merged, every variable resolved.
+type resolvedService struct {
+	NetworkMode string     `yaml:"network_mode"`
+	Ports       []struct{} `yaml:"ports"`
+	ReadOnly    bool       `yaml:"read_only"`
+	CapDrop     []string   `yaml:"cap_drop"`
+	SecurityOpt []string   `yaml:"security_opt"`
+	Volumes     []struct { // the long syntax, once resolved
+		Target string `yaml:"target"`
+	} `yaml:"volumes"`
+	// The resolved file carries the environment as a map, and a bare name
+	// whose variable is unset resolves to null.
+	Environment map[string]*string `yaml:"environment"`
+}
+
+// composeResolved is composeConfig over the given files, in order, and
+// answers the whole service.
+func composeResolved(t *testing.T, files []string, vars ...string) resolvedService {
+	t.Helper()
 	if err := composePlugin(); err != nil {
 		t.Skipf("docker compose is not available: %v", err)
 	}
-	compose, err := filepath.Abs("docker-compose.yml")
-	require.NoError(t, err)
-	cmd := exec.Command("docker", "compose", "--project-directory", t.TempDir(), "-f", compose, "config")
+	args := make([]string, 0, 2*len(files)+5)
+	for _, file := range files {
+		abs, err := filepath.Abs(file)
+		require.NoError(t, err)
+		args = append(args, "-f", abs)
+	}
+	args = append([]string{"compose", "--project-directory", t.TempDir()}, args...)
+	cmd := exec.Command("docker", append(args, "config")...)
 	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, vars...)
 	out, err := cmd.Output()
 	require.NoError(t, err)
 	var doc struct {
-		Services map[string]struct {
-			// The resolved file carries the environment as a map, and a
-			// bare name whose variable is unset resolves to null.
-			Environment map[string]*string `yaml:"environment"`
-		} `yaml:"services"`
+		Services map[string]resolvedService `yaml:"services"`
 	}
 	require.NoError(t, yaml.Unmarshal(out, &doc))
 	svc, ok := doc.Services["capsa"]
 	require.True(t, ok, "the capsa service is in the resolved file")
-	return svc.Environment
+	return svc
 }
 
 // The resolved file is what the container gets: the profile's server and its
@@ -318,4 +343,140 @@ func TestComposeMountsTheVolumeWhereTheImageOwnsIt(t *testing.T) {
 		require.True(t, found, "a mount is source:target")
 		assert.Equal(t, "/var/lib/helix", target, "the directory the image owns")
 	}
+}
+
+// The capsa service runs the image the release publishes, never a build: one
+// file is enough — a directory that holds it alone runs — and an update is a
+// change of the tag. The default tag is the release this tree is, read from
+// server.json: a bump of the one without the other fails here.
+func TestComposeRunsThePublishedImage(t *testing.T) {
+	raw, err := os.ReadFile("docker-compose.yml")
+	require.NoError(t, err)
+	var doc struct {
+		Services map[string]struct {
+			Image string    `yaml:"image"`
+			Build yaml.Node `yaml:"build"`
+		} `yaml:"services"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &doc))
+	for name, svc := range doc.Services {
+		assert.Zero(t, svc.Build, "%s carries no build: the file runs alone, from an empty directory", name)
+	}
+	release, err := os.ReadFile("server.json")
+	require.NoError(t, err)
+	var published struct {
+		Version string `json:"version"`
+	}
+	require.NoError(t, json.Unmarshal(release, &published))
+	require.NotEmpty(t, published.Version)
+	assert.Equal(t, "ghcr.io/svetlovtech/capsa:${CAPSA_IMAGE_TAG:-"+published.Version+"}", doc.Services["capsa"].Image,
+		"the published image, and the release this tree is as the tag's default")
+}
+
+// The console, its files and the login answer a loopback peer alone, and
+// behind the port the first file publishes the browser's request arrives
+// from the Docker bridge's gateway: 404. docker-compose.host.yml, used beside
+// the first file, puts capsa on the host's network — nothing published, the
+// server bound to loopback, the HelixDB container reached where the first
+// file publishes it, and the profile's server likewise — and writes nothing
+// else: what the first file gives the service stays. This reads the file as
+// written; the merge as Compose makes it is TestComposeHostFileResolved.
+func TestComposeHostFile(t *testing.T) {
+	raw, err := os.ReadFile("docker-compose.host.yml")
+	require.NoError(t, err)
+	var doc struct {
+		Services map[string]yaml.Node `yaml:"services"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &doc))
+	require.Len(t, doc.Services, 1, "the file writes the capsa service alone")
+	capsa, ok := doc.Services["capsa"]
+	require.True(t, ok)
+	var keys []string
+	for i := 0; i+1 < len(capsa.Content); i += 2 {
+		keys = append(keys, capsa.Content[i].Value)
+	}
+	slices.Sort(keys)
+	assert.Equal(t, []string{"environment", "network_mode", "ports"}, keys,
+		"only what host networking changes is written here")
+	var svc struct {
+		NetworkMode string    `yaml:"network_mode"`
+		Ports       yaml.Node `yaml:"ports"`
+		Environment []string  `yaml:"environment"`
+	}
+	require.NoError(t, capsa.Decode(&svc))
+	assert.Equal(t, "host", svc.NetworkMode)
+	assert.Equal(t, "!reset", svc.Ports.Tag, "the first file's 8116 is taken back: a service on the host's network publishes nothing")
+	assert.Equal(t, []string{
+		"CAPSA_HELIX_URL=http://127.0.0.1:${CAPSA_HELIX_PORT:-6969}",
+		"CAPSA_HTTP_ADDR=127.0.0.1:8116",
+		// The profile's entry as the first file writes its own: the operator's
+		// variable first, the profile's when COMPOSE_PROFILES names one.
+		"CAPSA_EMBEDDINGS_BASE_URL=${CAPSA_EMBEDDINGS_BASE_URL:-${COMPOSE_PROFILES:+http://127.0.0.1:${CAPSA_EMBEDDINGS_PORT:-8081}/v1}}",
+	}, svc.Environment)
+	for _, entry := range svc.Environment {
+		name, _, _ := strings.Cut(entry, "=")
+		assert.Contains(t, settings, name, "docker-compose.host.yml passes %s, which the server does not read", name)
+	}
+}
+
+// The merged service as the two files write it (docker compose v2.40.3): on
+// the host's network, no port, bound to loopback, the two servers where the
+// first file publishes them — the operator's ports, the profile and the
+// operator's endpoint deciding each entry as in the first file — and what the
+// first file gives the service: the read-only root, the capabilities dropped,
+// the staging volume, and every entry of its environment list.
+func TestComposeHostFileResolved(t *testing.T) {
+	// The first file and the host file beside it.
+	files := []string{"docker-compose.yml", "docker-compose.host.yml"}
+	const operatorURL = "CAPSA_EMBEDDINGS_BASE_URL=https://example.test/v1"
+	svc := composeResolved(t, files, "COMPOSE_PROFILES=local-embeddings")
+	assert.Equal(t, "host", svc.NetworkMode)
+	assert.Empty(t, svc.Ports, "nothing is published")
+	assert.True(t, svc.ReadOnly)
+	assert.Contains(t, svc.CapDrop, "ALL")
+	assert.Contains(t, svc.SecurityOpt, "no-new-privileges:true")
+	require.Len(t, svc.Volumes, 1)
+	assert.Equal(t, "/tmp", svc.Volumes[0].Target, "the staging volume")
+	// Under the profile: the profile's server where the first file publishes
+	// it, and its model — the first file's entry, untouched.
+	env := svc.Environment
+	require.NotNil(t, env["CAPSA_HELIX_URL"])
+	assert.Equal(t, "http://127.0.0.1:6969", *env["CAPSA_HELIX_URL"], "the HelixDB container where the first file publishes it")
+	require.NotNil(t, env["CAPSA_HTTP_ADDR"])
+	assert.Equal(t, "127.0.0.1:8116", *env["CAPSA_HTTP_ADDR"], "bound to loopback on the host")
+	require.NotNil(t, env[envEmbeddingsBaseURL])
+	assert.Equal(t, "http://127.0.0.1:8081/v1", *env[envEmbeddingsBaseURL])
+	require.NotNil(t, env["CAPSA_EMBEDDINGS_MODEL"])
+	assert.Equal(t, "BAAI/bge-m3", *env["CAPSA_EMBEDDINGS_MODEL"])
+	// Every entry of the first file's list is still there.
+	raw, err := os.ReadFile("docker-compose.yml")
+	require.NoError(t, err)
+	var first struct {
+		Services map[string]struct {
+			Environment []string `yaml:"environment"`
+		} `yaml:"services"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &first))
+	for _, entry := range first.Services["capsa"].Environment {
+		name, _, _ := strings.Cut(entry, "=")
+		assert.Contains(t, env, name, "%s of the first file is kept", name)
+	}
+	assert.Len(t, env, len(first.Services["capsa"].Environment), "no entry twice and none added")
+
+	// The ports are the operator's.
+	svc = composeResolved(t, files,
+		"COMPOSE_PROFILES=local-embeddings", "CAPSA_HELIX_PORT=7969", "CAPSA_EMBEDDINGS_PORT=9081")
+	env = svc.Environment
+	require.NotNil(t, env["CAPSA_HELIX_URL"])
+	assert.Equal(t, "http://127.0.0.1:7969", *env["CAPSA_HELIX_URL"])
+	require.NotNil(t, env[envEmbeddingsBaseURL])
+	assert.Equal(t, "http://127.0.0.1:9081/v1", *env[envEmbeddingsBaseURL])
+	// Without the profile the endpoint is off, as in the first file.
+	env = composeResolved(t, files).Environment
+	require.NotNil(t, env[envEmbeddingsBaseURL])
+	assert.Empty(t, *env[envEmbeddingsBaseURL])
+	// Under the profile the operator's endpoint wins.
+	env = composeResolved(t, files, "COMPOSE_PROFILES=local-embeddings", operatorURL).Environment
+	require.NotNil(t, env[envEmbeddingsBaseURL])
+	assert.Equal(t, "https://example.test/v1", *env[envEmbeddingsBaseURL])
 }
