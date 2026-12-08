@@ -290,22 +290,7 @@ Each of these is a setting of the server's or of its host's; [docker-compose.yml
 
 ### A copy of the data
 
-The engine has no backup of its own, and a copy of the server's data directory is the knowledge base: everything the one server holds — the concepts with their chunks and vectors, the episodes, the tokens, the users and the sessions of the console's login, and the two logs. `capsa export` carries the concepts alone; an episode, a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the named volume `helixdata` (`<project>_helixdata` to Docker). A copy is the stopped writer and one archive:
-
-```bash
-docker compose stop helix        # everything the server holds is on the volume once it has stopped
-(umask 077 && rm -f helixdata.tgz.new && docker run --rm -v <project>_helixdata:/data alpine tar -C /data -czf - . > helixdata.tgz.new) && mv helixdata.tgz.new helixdata.tgz
-docker compose start helix       # the archive is the whole knowledge base: keep it encrypted
-```
-
-The archive is written by the host's shell under a restrictive umask — `0600`, the operator's own; made inside the container it comes out `0644` and root's, and every other local user reads the whole knowledge base off it. It is made under a new name and moved over the old one only when the run has succeeded. A restore is the same stop, the archive read through first, the volume emptied with the archive unpacked into it, and the start: an archive that is missing or damaged stops the chain there and leaves the volume as it is.
-
-```bash
-docker compose stop helix
-docker run --rm -v <project>_helixdata:/data -v "$PWD":/backup alpine sh -c 'tar -tzf /backup/helixdata.tgz > /dev/null && cd /data && find . -mindepth 1 -delete && tar -xzf /backup/helixdata.tgz' && docker compose start helix       # then `capsa stats`: the bundles are back; and search for something you know is in there
-```
-
-A copy does not hold the configuration: the copy carries a token's hash, the client carries its secret, and the embeddings endpoint, the model, the recipe and the width are capsa's settings. Keep them beside the archive (`capsa config export`). After a restore, a vector made under another model, recipe or width is never ranked and waits as pending until `capsa index` makes it again; the word search answers at once.
+A copy of the server's data directory is the whole knowledge base: the concepts with their chunks and vectors, the episodes, the tokens, the users and the sessions, and the two logs. `capsa export` carries the concepts alone; an episode, a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the named volume `helixdata`. Keep the configuration beside the archive (`capsa config export`): after a restore, a vector made under another model, recipe or width waits as pending until `capsa index` makes it again. The backup and the restore, command by command, are in [docs/hardening.md](docs/hardening.md).
 
 ### The model
 
