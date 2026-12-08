@@ -23,6 +23,13 @@
   `GET /bundles/{slug}/hygiene` — both doors, `read` on `/api/v1` — answers it: counts and identifiers only, never a
   title, a body or a key's value.
 - **tasks** — A handoff goes with the release: `task_update` with `action: release` takes `handoff` — where the holder stopped and what is next, 1–2 000 characters — and the route `tasks/release` the same; the note is written to the task's journal in the same request as the release's version, so a refused release leaves no version, no note and no row, and the next `task_claim` reads it first among the notes. The answer names the note (`note: {id, at}`).
+- **adminui** — Hygiene, Memory's third screen (`/admin/hygiene`, `/admin/hygiene/<slug>`): where the mess of a bundle
+  is. The list carries a row a bundle the token may read with the signals that say a mess at a glance — islands,
+  unknown keys, giants, missing targets, the lint's errors and warnings, the episodes waiting — and a bundle with
+  nothing to clean reads clean; a bundle's screen shows the counts as figures with their reasons, then the same counts
+  by folder, by type and by writer beside each row's concepts, the unknown keys most used and the five most wanted
+  missing targets. The screen shows where, never a finding a line: `capsa lint --slug` and `okf_lint` are named as the
+  findings' doors. Memory's switcher is **Catalogue · Map · Hygiene**; no other route moved.
 
 ### Changed
 

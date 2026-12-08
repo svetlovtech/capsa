@@ -5,9 +5,10 @@ the screens as they are. `ui/src/styles.css` is its projection; when they
 drift, this file wins. The landing page under `site/` is a sibling voice (the
 same words, the same ink) with its own `site/DESIGN.md`.
 
-The console is a React application with ten screens, behind a login — seven
-sections in the rail, as «By the user's tasks» says, a section of two screens
-carrying a switcher between them. The page it
+The console is a React application with eleven screens, behind a login —
+seven sections in the rail, as «By the user's tasks» says, a section of two
+screens (Activity, System) or three (Memory) carrying a switcher between
+them. The page it
 replaces — one page without a framework, behind a token pasted into
 the tab, at `/admin/legacy/` — is removed with its mount, its files and its
 tests; a bookmark of it opens the application. What it carried is each
@@ -58,7 +59,7 @@ under the heading carries their old names.
 |---|---|---|---|
 | **Today** (built) | `/` | what happened since I was here | the health sentence, the newest eight changes, each bundle's newest three notes, the sections |
 | **Search** | `/search` | is the search any good for Y; what does the agent get | the search playground; its «What was asked» moves to Activity |
-| **Memory** | `/browse`, `/browse/<slug>/…`; the map at `/map`, `/map/<slug>` | what is in it — find a concept, read it, fix it; a bundle at a glance | the content browser (**Catalogue**) and the map, a bundle's second view — no longer a section of its own |
+| **Memory** | `/browse`, `/browse/<slug>/…`; the map at `/map`, `/map/<slug>`; the hygiene at `/hygiene`, `/hygiene/<slug>` | what is in it — find a concept, read it, fix it; a bundle at a glance; where its mess is | the content browser (**Catalogue**), the map, a bundle's second view — no longer a section of its own — and the hygiene (**Hygiene**, Memory's third screen: «Hygiene») |
 | **Tasks** | `/board`, `/board/<slug>` | who holds which task, until when; what is blocked by what | the board over every bundle, a bundle's board |
 | **Notes** | `/queue`, `/queue/<slug>` | what did my agent remember; what waits, and triage it | the funnel's two figures, **the episode log**, the groups by likeness («Nearby») |
 | **Activity** | `/logs`; `/pulse` | who changed what, when; what the agents asked; is the memory alive | Pulse's figures as the head, the change feed (**The feed**), the query log, the audit rows |
@@ -85,10 +86,10 @@ the current one marked, and the control's `aria-expanded` and
 control, a choice closes it and the focus goes to the screen's heading, and a
 change of route closes it. The route is the URL; a
 render moves the focus to the view's heading; an unknown route says that no
-screen lives there and offers the way home. In a section of two screens the
-switcher is two links under the lede — **Catalogue · Map**, **The feed ·
-Pulse**, **State · Tokens** — the current one marked, a bookmark of either
-opening its section.
+screen lives there and offers the way home. In a section of more screens than
+one the switcher is its links under the lede — **Catalogue · Map · Hygiene**
+(Memory's three), **The feed · Pulse**, **State · Tokens** — the current one
+marked, a bookmark of any of them opening its section.
 
 ### The screens — a wireframe a screen
 
@@ -168,7 +169,7 @@ down, stays, and Raw file is the file as it is.
 ```
 ┌──────────┬────────────────────────────────────────────────────────────────┐
 │ Memory ◀ │ Memory ──────────────────────────────────────────────────────  │
-│          │ Catalogue · Map                                                │
+│          │ Catalogue · Map · Hygiene                                      │
 │          │ ┌ All bundles ────────────┐ ┌ print-run ─────────────────────┐ │
 │          │ │ Prefix [howto/        ]│ │ First print run                │  │
 │          │ │ Type   [Every type   ▾]│ │ A sample project decision …    │  │
@@ -188,6 +189,27 @@ down, stays, and Raw file is the file as it is.
 its question above it, the list under the canvas — reached from the switcher
 and from the catalogue's head, never from the rail on its own: with four
 unlinked stars it was a section for four nameless dots.
+
+**Memory — Hygiene** (`/hygiene`, `/hygiene/<slug>`), 2026-12-08. Memory's
+third screen, and the one change to this design's own rule that a section is
+two screens. Memory answers «what is in it — find a concept, read it, fix it;
+a bundle at a glance», and where the mess of a bundle is belongs to that task:
+nobody looks for it under System, and a section of its own was a screen for a
+table. **Hygiene** says where the mess is, never a finding a line — the
+findings are read at the linter's doors, which the screen names. `/hygiene` is
+one row a bundle the token may read: the slug, its concepts, the signals that
+say a mess at a glance (islands, unknown keys, giants, missing targets), the
+lint's errors and warnings and the episodes waiting; a bundle with nothing to
+clean reads clean, and the row opens its screen. `/hygiene/<slug>` opens with
+the counts as figures, each with its reason under it, as Activity's head
+does; then the same counts by folder, by type and by writer, a row's counts
+beside its concepts so the share is read (a folder of 176 concepts with 156
+islands); then the unknown keys most used and the five most wanted missing
+targets. Every count is a way to where it can be acted on where a route
+exists — the rows to the catalogue, the backlog to Notes, an island to the
+map; the catalogue takes no prefix in its route, so a folder's row opens the
+bundle's catalogue whole. The tables sit in their wrapper with the cells'
+least widths («The narrow screen»), and the figures stack as Activity's do.
 
 **Tasks** (`/board`, `/board/<slug>`). The board as built — five columns, a
 card a row, its place in the margin, the holder, the newest note, «Next for
@@ -614,7 +636,7 @@ The sources are under `ui/`: `main.jsx` (the entry), then `api.js` (every
 request to the admin API), `router.jsx` (the History API; a route is the path
 under `/admin`), `icons.jsx`, `ui.jsx` (the shared pieces — the view, the dialog, the
 alert, the loading and the failure states, the two panes), `switcher.jsx`
-(the two screens of a section and the switcher between them), `app.jsx` (the session: who is
+(the screens of a section and the switcher between them), `app.jsx` (the session: who is
 signed in, the 401, the shell) and a file a screen — `login.jsx`,
 `shell.jsx`, `home.jsx` (Today, the first screen), `search.jsx`, `browse.jsx`
 with `reader.jsx` (the reader and the editor), `board.jsx`, `queue.jsx`,
@@ -683,14 +705,14 @@ never a coloured bar or a pulsing dot.
 
 The navigation is by the users' tasks, not by the API — built 2026-12-07.
 Seven sections in `ui/src/shell.jsx` (`SECTIONS`), each a task in the rail
-under the words of what it answers; ten screens, a route each (`SCREENS`). A
-section of two screens keeps both routes as they were: the first is the
-section's own, the second stands beside it (`screens`, the pair in
-`ui/src/switcher.jsx`) — `/map` is Memory's, `/pulse` Activity's, `/tokens`
-System's. **The rail marks the section on either screen, the switcher under
-the screen's lede names the two and marks the route's own, and a screen keeps
-its heading.** No route moved and no redirect exists: a bookmark opens what it
-did. The home page is Today («The first screen is Today», below) and lists the
+under the words of what it answers; eleven screens, a route each (`SCREENS`). A
+section of two screens (Activity, System) or three (Memory) keeps every
+route as it was: the first is the section's own, the others stand beside it
+(`screens`, the list in `ui/src/switcher.jsx`) — `/map` and `/hygiene` are
+Memory's, `/pulse` Activity's, `/tokens` System's. **The rail marks the
+section on any of its screens, the switcher under the screen's lede names
+them and marks the route's own, and a screen keeps its heading.** No route
+moved and no redirect exists: a bookmark opens what it did. The home page is Today («The first screen is Today», below) and lists the
 six sections with the task each answers. A screen's own routes live
 under its section (`/browse/<slug>/…`, `/map/<slug>`, `/board/<slug>`,
 `/queue/<slug>`), so a link to a concept or a hit survives a reload.
@@ -699,7 +721,7 @@ under its section (`/browse/<slug>/…`, `/map/<slug>`, `/board/<slug>`,
 |---|---|---|---|
 | Today | `/` — Today | What happened since I was here | `/healthz`, `/status`, `/changes`, `/bundles`, a bundle's episodes |
 | Search | `/search` — Search | Is the search any good for Y; what the agent gets | `/search?mode=…`, `/status`, `/bundles`, `/queries` |
-| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map: the switcher's **Catalogue · Map** | What is in it — find a concept, read it, fix it; a bundle at a glance | `/bundles`, a bundle's concepts, a concept, its chunks, versions and lease; a bundle's graph |
+| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene: the switcher's **Catalogue · Map · Hygiene** | What is in it — find a concept, read it, fix it; a bundle at a glance; where its mess is | `/bundles`, a bundle's concepts, a concept, its chunks, versions and lease; a bundle's graph; every bundle's hygiene and a bundle's |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | Who holds which task, until when; what is blocked by what | the bundles, every bundle's board (ten cards a column on `/board`, fifty on a bundle's own), the transitions, `/audit` for the poll |
 | Notes | `/queue` — Queue; `/queue/<slug>` — `Notes · <slug>` | What did my agent remember; what waits, and triage it | `/status`, `/bundles`, a bundle's inbox and episodes, the mark |
 | Activity | `/logs` — Logs, the feed; `/pulse` — Pulse: the switcher's **The feed · Pulse** | Who changed what, when; what the agents asked; is the memory alive | `/changes`, `/audit`, `/queries`; `/pulse` |
@@ -1016,6 +1038,16 @@ is not promised at a glance past a few thousand concepts; what a larger
 bundle should ask for instead — a degree and a chunk count kept on the
 concept in its own write, so that the top of a ranking is one indexed page —
 is a decision to take, not a line of this console's yet.
+**The hygiene (`/hygiene`).** Where the mess of a bundle is, from
+`GET /api/admin/bundles` — the catalogue's list, the bundles the token may
+read — and `GET /api/admin/bundles/{slug}/hygiene`, a bundle's: counts and
+identifiers only, never a title, a body or a key's value. `/hygiene` reads the
+list, then each bundle's summary — one request a bundle; a bundle whose
+summary is not found is left out, as the API leaves it out of a read.
+`/hygiene/<slug>` reads the one route. The screen makes no count of its own:
+every figure and every cell is the API's, and the share beside a row's count
+is that count over the row's concepts, rounded.
+
 **The pulse (`/pulse`).** The change feed and the query log as a picture. The
 question above it: «is the memory alive — who writes, when, how much — and what
 do the queries fail to find?». The last 7, 30 or 90 days, in UTC. No request of
@@ -1086,9 +1118,10 @@ than a day: the three older columns were seen as hairlines, never lit.
   `static/`; the bundle's hash fails the test otherwise.
 - The navigation is by task, not by the API: a screen is added to `SECTIONS`
   and `SCREENS` in `ui/src/shell.jsx`, a route each, with its loading, empty
-  and error states. A second screen of a section already there is a view
-  beside its first (`ui/src/switcher.jsx` carries the pair and the switcher):
-  the rail names the section, the switcher names the two, and no route moves.
+  and error states. Another screen of a section already there is a view
+  beside its first (`ui/src/switcher.jsx` carries the screens and the
+  switcher): the rail names the section, the switcher names them, and no
+  route moves.
 - A component a page uses is imported: `TestEveryJsxComponentIsBound` reads
   every page's sources (a page once used `Link` and never imported it — the
   first render threw).

@@ -10,6 +10,7 @@ import StateScreen from './state.jsx'
 import BoardScreen from './board.jsx'
 import QueueScreen from './queue.jsx'
 import MapScreen from './map.jsx'
+import HygieneScreen from './hygiene.jsx'
 import PulseScreen from './pulse.jsx'
 import LogsScreen from './logs.jsx'
 import TokensScreen from './tokens.jsx'
@@ -17,10 +18,11 @@ import { ACTIVITY_SCREENS, MEMORY_SCREENS, SYSTEM_SCREENS } from './switcher.jsx
 
 // The navigation is by the users' tasks, not by the API: seven sections in the
 // rail — the tasks of DESIGN.md's table, Today first — where nine listings
-// stood. A section of two screens (Memory, Activity, System) keeps both routes
-// as they were: the first is the section's own, the second stands beside it in
-// `screens`, the rail marks the section on either, and the screen's switcher
-// names the two (switcher.jsx). No path moved and no bookmark broke. The page
+// stood. A section of two screens (Activity, System) or three (Memory:
+// Catalogue, Map and Hygiene) keeps every route as it was: the first is the
+// section's own, the others stand beside it in `screens`, the rail marks the
+// section on any of them, and the screen's switcher names them (switcher.jsx).
+// No path moved and no bookmark broke. The page
 // as it was before — one page at /admin/legacy/ behind a pasted token — is gone.
 //
 // Under 760px the rail is one control (styles.css): «Menu · <the current
@@ -48,17 +50,18 @@ export const SECTIONS = [
   { path: '/state', label: 'System', screens: SYSTEM_SCREENS, task: 'Is it healthy; a token; a bundle.' },
 ]
 
-// screensOf is a section's screens: its own route alone, or the two of its switcher.
+// screensOf is a section's screens: its own route alone, or those of its switcher.
 const screensOf = (section) => section.screens || [{ path: section.path }]
 
-// SCREENS maps every screen's path to its component: a section's second screen has one of its own.
-const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/map': MapScreen, '/board': BoardScreen, '/queue': QueueScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/state': StateScreen, '/tokens': TokensScreen }
+// SCREENS maps every screen's path to its component: a section's second and third screens have one of their own.
+const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/map': MapScreen, '/hygiene': HygieneScreen, '/board': BoardScreen, '/queue': QueueScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/state': StateScreen, '/tokens': TokensScreen }
 
-// isScreen says whether a route is a screen's own or runs under it (/browse/<slug>/<path…>, /map/<slug>).
+// isScreen says whether a route is a screen's own or runs under it (/browse/<slug>/<path…>, /map/<slug>, /hygiene/<slug>).
 const isScreen = (route, path) => route === path || route.startsWith(path + '/')
 
-// sectionOf is the section a route belongs to: the section's own screen, its
-// second one (/map is Memory's), or a route under either. The nav marks the same.
+// sectionOf is the section a route belongs to: the section's own screen, a
+// screen beside it (/map and /hygiene are Memory's), or a route under any.
+// The nav marks the same.
 export function sectionOf(route) {
   return SECTIONS.find((section) => screensOf(section).some((screen) => isScreen(route, screen.path)))
 }
@@ -83,7 +86,7 @@ export function Shell({ login, onSignOut, route }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const menuControl = useRef(null)
   const section = sectionOf(route)
-  // The screen is the route's own: /map is Memory's second screen.
+  // The screen is the route's own: /map and /hygiene are Memory's, beside its first.
   const screen = section && screensOf(section).find((s) => isScreen(route, s.path))
   const Screen = screen && SCREENS[screen.path]
 

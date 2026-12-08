@@ -1,15 +1,18 @@
 import { Link, routeOf } from './router.jsx'
 import './switcher.css'
 
-// Three sections are two screens each — Memory, Activity, System — and the
-// rail gives them one name: the switcher is their two links under the lede,
+// Three sections carry more screens than one — Memory, Activity, System — and
+// the rail gives each one name: the switcher is its links under the lede,
 // each with the screen's own name (the heading keeps it too), the one the
-// route opens marked. A section's route is its first screen's; the second
-// stands beside it, and the rail marks the section on either (shell.jsx reads
-// these). No path moved: a bookmark of either opens its section.
+// route opens marked. Activity and System are two screens each; Memory is
+// three — Catalogue, Map and Hygiene (DESIGN.md, «Hygiene») — and a section's
+// route is its first screen's; the others stand beside it, and the rail marks
+// the section on any of them (shell.jsx reads these). No path moved: a
+// bookmark of any opens its section.
 export const MEMORY_SCREENS = [
   { path: '/browse', label: 'Catalogue' },
   { path: '/map', label: 'Map' },
+  { path: '/hygiene', label: 'Hygiene' },
 ]
 export const ACTIVITY_SCREENS = [
   { path: '/logs', label: 'The feed' },
@@ -21,7 +24,7 @@ export const SYSTEM_SCREENS = [
 ]
 
 // isScreen says whether a route is a screen's own or runs under it
-// (/browse/<slug>/<path…>, /map/<slug>).
+// (/browse/<slug>/<path…>, /map/<slug>, /hygiene/<slug>).
 const isScreen = (route, path) => route === path || route.startsWith(path + '/')
 
 // ScreenSwitch is a section's switcher: its screens by name, the current one

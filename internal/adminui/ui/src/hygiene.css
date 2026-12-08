@@ -1,0 +1,104 @@
+/* Memory, Hygiene: the list of bundles, a bundle's head of figures (the strip
+   of styles.css) and its tables — by folder, by type and by writer. */
+
+.hyg-back {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-sm);
+}
+
+/* The age of the read and the way to read again, on one row; under 480 the
+   button wraps under the line. */
+.hyg-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-3);
+}
+
+.hyg-head {
+  margin-bottom: var(--space-2);
+}
+
+.hyg-head > h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+/* The head's toolbar sits under its title, over the figures. */
+.hyg-head > .hyg-toolbar {
+  margin-top: var(--space-2);
+}
+
+.hyg-head > .figures {
+  margin-bottom: var(--space-4);
+}
+
+.hyg-section {
+  margin-top: var(--space-6);
+}
+
+.hyg-section > h2 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-lg);
+}
+
+.hyg-section > .state {
+  margin: 0;
+}
+
+/* Two small tables side by side on a wide screen, each on its own line under
+   it; neither widens the page. */
+.hyg-pairs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 0 var(--space-6);
+}
+
+.hyg-pairs > .hyg-section {
+  min-width: 0;
+}
+
+/* A key — a folder, a type, a writer, an unknown key, a missing target — is an
+   identifier: it breaks anywhere, and its cell is never narrower than twelve
+   of its characters (the floor of styles.css is four). */
+.hyg-key {
+  overflow-wrap: anywhere;
+  min-width: calc(12ch + 2 * var(--cell-pad));
+}
+
+/* A count beside its share, on one line: the count in the ink, the share
+   muted — the colour is not the meaning, the digit is. The pair is one cell
+   eleven characters wide at least, so a share is never cut from its count. */
+.hyg-pair {
+  min-width: calc(11ch + 2 * var(--cell-pad));
+  white-space: nowrap;
+}
+
+.hyg-share {
+  margin-left: var(--space-2);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.hyg-zero {
+  color: var(--color-muted);
+}
+
+.hyg-failed {
+  color: var(--color-muted);
+}
+
+/* The lint's one line: the counts and the doors where each finding is read. */
+.hyg-lint {
+  margin: 0;
+  max-width: 72ch;
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.hyg-lint code {
+  color: var(--color-fg);
+}
