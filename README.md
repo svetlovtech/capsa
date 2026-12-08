@@ -445,8 +445,7 @@ None of it dated:
 
 1. Files and assets: content-addressed blobs, text extraction, upload — no binary file has a door yet.
 2. Consolidation's second slice: restoring an old version and reopening an episode — no tool does either today. It also brings the built-in worker behind an opt-in setting, a second caller of the same service methods. The worker's paragraph goes into [docs/design.md](docs/design.md) and SECURITY.md before any of its code.
-3. Skills as the standard MCP extension (`io.modelcontextprotocol/skills`), if anyone asks for them; a Kanban board in the admin console.
-4. The presets measured on the graph: which model, width and reranker earn their price.
+3. Skills as the standard MCP extension (`io.modelcontextprotocol/skills`), if anyone asks for them.
 
 **Decided, not built:** push. The official Go SDK cannot send a server notification yet, so the feed and the automation carry it; no private protocol is built ([docs/mcp.md](docs/mcp.md) §6a).
 
