@@ -32,12 +32,15 @@
   against the best measured arm's 65. `cheap`'s rule is restated on that cut and the old one goes — the default is the
   arm within one question of the best cut at the lowest latency of the line-up, not the least expensive a token — and
   `best` names the cross-encoder as not adopted. The README, design.md and the setup skill say the same in a clause.
-- **search** — A page of eight hits holds eight files: `diversify` keeps one chunk of a concept among the first eight hits
-  of an answer (`maxPerConcept` 1, `diversityWindow` 8 — two among the first five until now), on the vectors and on the
-  words, so the page `memory_search` answers by default is eight distinct files whenever the answer has them and the
-  eighth distinct file — the cut the benchmark reads — is the default page's own cut: before it a page of eight held as few as three distinct files, so a reading of it was bounded by the rows at three and at eight, not by the one at five. A ninth hit may repeat a
-  concept; fewer distinct concepts than eight answer one hit a concept, whatever the limit. No figure of the benchmark
-  moves: a hit that is the first of its concept is never skipped under either rule, and a test pins it.
+- **search** — A page of eight hits holds eight files: `diversify` keeps one chunk of a concept among the first eight
+  hits of an answer (`maxPerConcept` 1, `diversityWindow` 8 — two among the first five until now), on the vectors and
+  on the words, so the page `memory_search` answers by default is eight distinct files whenever the answer has them
+  and the benchmark's cuts are read from answers of fifty hits, whose pool is wider than a page of eight asks, so the
+  page's own figures are not measured. Before the rule a page of eight held as few as three distinct files, so a
+  reading of it was bounded by the rows at three and at eight, not by the one at five. A ninth hit may repeat a
+  concept; fewer distinct concepts than eight answer one hit a concept, whatever the limit. A file's rank among the
+  distinct ones of the benchmark does not move — a hit that is the first of its concept is never skipped under either
+  rule, and a test pins it; an answer may hold a file the old rule cut at fifty, so a figure can only rise.
 
 ### Fixed
 
