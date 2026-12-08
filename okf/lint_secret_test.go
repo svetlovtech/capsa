@@ -176,3 +176,72 @@ func TestRepositoryTripsNoSecret(t *testing.T) {
 		}
 	}
 }
+
+// A file whose frontmatter block never closes is scanned all the same —
+// `--wrap` stores it as it is — and the block's own finding stands beside the
+// rule's.
+func TestSecretRuleScansAFileWhoseBlockNeverCloses(t *testing.T) {
+	raw := []byte("---\ntype: Note\ntitle: Never closes\n\n# The block\n\nThe key is ghp_" + fakeTail + ".\n")
+	assert.Equal(t, []string{"7:" + secretKindKey}, secretFindingsOf(t, raw))
+	var e001 bool
+	for _, f := range LintContent("s", "", raw, LintOptions{}) {
+		e001 = e001 || f.Rule == "OKF-E001"
+	}
+	assert.True(t, e001, "the block's own finding stands")
+}
+
+// SecretsIn names what the rule finds in bytes an import is about to store —
+// the path, the line and the kind — and nothing when there is none.
+func TestSecretsIn(t *testing.T) {
+	raw := []byte("# T\n\npassword: " + fakeTail + "\n")
+	assert.Equal(t, []SecretFinding{{Path: "b.md", Line: 3, Kind: secretKindAssign}}, SecretsIn("b", raw))
+	assert.Nil(t, SecretsIn("b", []byte("# T\n\nNothing to find here.\n")))
+	assert.Nil(t, SecretsIn("b", nil))
+}
+
+// A Slack bot token carries two numbers before its secret and a user token's
+// three, and the secret is alphanumeric — the page's hexadecimal example is
+// the third here.
+func TestSecretRuleNamesBothShapesOfASlackToken(t *testing.T) {
+	for line, want := range map[string]string{
+		"xoxb-" + strings.Repeat("12", 6) + "-" + strings.Repeat("34", 6) + "-" + fakeTail: secretKindKey,
+		"xoxp-111-222-333-" + fakeTail:                   secretKindKey,
+		"xoxp-111-222-333-" + strings.Repeat("ab12", 10): secretKindKey,
+		"xoxp-111-222-333-444":                           "",
+	} {
+		assert.Equal(t, want, secretAt(line), line)
+	}
+}
+
+// A placeholder before a key on the same line hides nothing, and a key that
+// starts right after another ends is found: every match of a search is read.
+func TestSecretRuleReadsEveryMatchOfALine(t *testing.T) {
+	key, example := "AKIA"+strings.Repeat("AB12", 4), "AKIAIOSFODNN7EXAMPLE"
+	assert.Equal(t, secretKindKey, secretAt(example+" "+key), "the documented example, then a key")
+	assert.Equal(t, secretKindKey, secretAt(key+" "+example), "a key, then the documented example")
+	assert.Equal(t, "", secretAt(example+" "+example), "two placeholders are none")
+	assert.Equal(t, secretKindAssign, secretAt("password: xxxxxxxxxxxxxxxxxxxxxxxx; password: "+fakeTail))
+	assert.Equal(t, secretKindKey, secretAt("ghp_"+"xxxxxxxxxxxxxxxxxxxxxxxxxxxx"+" ghp_"+fakeTail), "a placeholder, then a key")
+	assert.Equal(t, secretKindKey, secretAt("ghp_"+fakeTail+" ghp_"+"xxxxxxxxxxxxxxxxxxxxxxxxxxxx"), "a key, then a placeholder")
+}
+
+// index.md and log.md are scanned too: the import stores the root index's
+// description, and the gate reads the lint's findings.
+func TestSecretRuleScansTheReservedFiles(t *testing.T) {
+	line := "ghp_" + fakeTail
+	b := mustScan(t, map[string]string{
+		indexName: "---\nokf_version: \"0.3\"\ndescription: The notes; the key is " + line + "\n---\n# Notes\n",
+		"a.md":    concept(cleanFM, "# A\n\nText.\n"),
+	})
+	rep, err := LintBundle(b, LintOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, []SecretFinding{{Path: indexName, Line: 3, Kind: secretKindKey}}, SecretsOf(rep))
+
+	b = mustScan(t, map[string]string{
+		"log.md": "# Log\n\n- shipped with xoxb-1-2-" + fakeTail + "\n",
+		"a.md":   concept(cleanFM, "# A\n\nText.\n"),
+	})
+	rep, err = LintBundle(b, LintOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, []SecretFinding{{Path: "log.md", Line: 3, Kind: secretKindKey}}, SecretsOf(rep))
+}

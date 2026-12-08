@@ -187,7 +187,9 @@ the spec leaves open and an agent trips on. None is an error.
   repeated), and the message names the line and the kind, never the value. It
   is a warning among the others in `capsa lint`; `capsa import` refuses a
   directory in which the rule finds something, before anything is written
-  (README, "OKF in 15 lines").
+  (README, "OKF in 15 lines"). A file whose frontmatter block never closes is
+  scanned all the same, and a file the import wraps is asked again of the
+  very bytes it stores: nothing is stored that was not scanned.
 - **`CAPSA-I015`, an island.** A current concept (draft or stable; a Task is
   never one) with no link in and no link out. The edges are the body links that
   resolve to a concept of the bundle — what capsa makes on its graph; a path

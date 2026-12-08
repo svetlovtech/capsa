@@ -3,6 +3,8 @@ package service
 import (
 	"bytes"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -184,4 +186,70 @@ func TestImportRefusesWhatLooksLikeASecret(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), `"secrets_allowed":1`, "the audit row and the document carry the count")
 	assert.Contains(t, logs.String(), "secrets_allowed=1")
+}
+
+// The plain files the import wraps are read once, before the first write, and
+// the gate asks of those very bytes: what the import stores is what it
+// scanned, whoever changed a file after the lint's read. No server: the two
+// functions are the import's own.
+func TestWrappedFilesAreGatedOnTheBytesStored(t *testing.T) {
+	line := "ghp_" + "A1b2A1b2A1b2A1b2A1b2A1b2A1b2"
+	root := writeFiles(t, map[string]string{
+		"notes/a.md":     "# A\n\nPlain markdown, no frontmatter.\n",
+		"notes/leaky.md": "# Leaky\n\nThe key is " + line + ".\n",
+	})
+	src, err := os.OpenRoot(root)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = src.Close() })
+	b, err := okf.ScanBundleWith(root, okf.ScanBundleOptions{})
+	require.NoError(t, err)
+
+	none, err := readWrapped(src, b, false)
+	require.NoError(t, err)
+	assert.Nil(t, none, "nothing is read without Wrap")
+
+	wrapped, err := readWrapped(src, b, true)
+	require.NoError(t, err)
+	require.Len(t, wrapped, 2)
+	err = gateWrapped(wrapped, false)
+	require.ErrorIs(t, err, ErrSecrets)
+	var se *SecretsError
+	require.ErrorAs(t, err, &se)
+	assert.Equal(t, []okf.SecretFinding{{Path: "notes/leaky.md", Line: 3, Kind: "an API key"}}, se.Findings)
+	assert.NotContains(t, err.Error(), "A1b2", "the error names no value")
+
+	assert.NoError(t, gateWrapped(wrapped, true), "under AllowSecrets the lint's count stands and nothing is refused")
+
+	// The wrapped concepts are made from the captured bytes, and from no
+	// later read: the file may change now and the import stores what it read.
+	require.NoError(t, os.WriteFile(filepath.Join(root, "notes", "leaky.md"), []byte("# Changed after the read\n"), 0o600))
+	concepts, hashes := importConcepts(b, wrapped)
+	require.Len(t, concepts, 2)
+	var leaky *okf.Concept
+	for _, c := range concepts {
+		if c.ID == "notes/leaky" {
+			leaky = c
+		}
+	}
+	require.NotNil(t, leaky)
+	assert.Contains(t, leaky.Content, line, "the bytes that were gated are the bytes that are stored")
+	assert.Len(t, hashes, 2)
+}
+
+// The root index.md is gated like any file: the import stores its
+// description, and a key in it refuses the directory before anything is
+// written.
+func TestImportRefusesASecretInTheIndex(t *testing.T) {
+	client := testdb.New(t)
+	repo := store.New(client)
+	svc := New(repo, nil, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), Config{})
+	line := "ghp_" + "A1b2A1b2A1b2A1b2A1b2A1b2A1b2"
+	root := writeFiles(t, map[string]string{
+		"index.md": "---\nokf_version: \"0.3\"\ndescription: The notes; the key is " + line + "\n---\n# Notes\n",
+		"a.md":     "---\ntype: Note\ntitle: A\ndescription: A note.\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n---\n# A\n\nText.\n",
+	})
+	_, err := svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.ErrorIs(t, err, ErrSecrets)
+	assert.Contains(t, err.Error(), "index.md:3 (an API key)")
+	assert.NotContains(t, err.Error(), "A1b2")
 }

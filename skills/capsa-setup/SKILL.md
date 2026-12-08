@@ -748,7 +748,8 @@ before anything is written: exit 1, each finding on stderr as
 `path:line (the kind)`, never the value. capsa stores plaintext and sends
 every chunk to the embeddings provider, so the line goes out of the bundle,
 or the file stays out of the import (`-e FILE`); `--allow-secrets` stores it
-as written and counts it in the document (`secrets_allowed`) — only on the
+as written and counts what it let through in the document (`secrets_allowed`: the
+findings, in plain Markdown too — stored only with `--wrap`) — only on the
 word of the person who owns the bundle that it is not a secret. `capsa eval
 run` imports its corpus through the same door and takes the flag too.
 

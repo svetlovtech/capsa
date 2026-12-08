@@ -19,7 +19,8 @@
 - **lint** — `capsa import` refuses a directory in which `CAPSA-W007` finds something before anything is written: exit 1,
   each finding on stderr as `path:line (the kind)`, never a value. `--allow-secrets` stores the directory as written and the
   document counts what it let through (`secrets_allowed`); `--exclude` leaves the file out; `capsa eval run` imports
-  its corpus through the same door and takes the flag too. Still plaintext, still no key.
+  its corpus through the same door and takes the flag too; a file whose block never closes is scanned, and a
+  wrapped file is asked of the very bytes the import stores. Still plaintext, still no key.
 - **lint** — `capsa import` and `capsa lint --dir` take `--exclude PATTERN` (`-e`, repeatable): what the patterns
   name is left out of the directory as capsa reads it — a name at any depth, a directory with its tree — never
   linted and never stored, counted as `excluded` in the import's document; with `--prune` the flag needs `--yes`.
