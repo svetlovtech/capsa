@@ -125,6 +125,9 @@ type InboxEpisodeItem struct {
 	// Score is the BM25 score the words gave the episode; it is on a page
 	// found by words (InboxWords) alone.
 	Score float32 `json:"score,omitempty"`
+	// Triage says what the text of the episode is of itself — a duplicate
+	// or a thin note; absent when it is neither.
+	Triage *EpisodeTriage `json:"triage,omitempty"`
 }
 
 // InboxEpisode is one waiting episode in a window of its text, as the
@@ -347,8 +350,25 @@ func (s *Service) fillPage(ctx context.Context, tok *store.Token, b *store.Bundl
 			}
 		}
 	}
+	if err := s.triageItems(ctx, b, episodes, items, pageCandidates(found)); err != nil {
+		return err
+	}
 	s.cutPage(page, episodes, items, groups, found, suggest, more, scores)
 	return nil
+}
+
+// pageCandidates is each concept the page's groups named, best first, once.
+func pageCandidates(found [][]InboxCandidate) []string {
+	seen, out := map[string]bool{}, []string{}
+	for k := range found {
+		for i := range found[k] {
+			if path := found[k][i].Path; !seen[path] {
+				seen[path] = true
+				out = append(out, path)
+			}
+		}
+	}
+	return out
 }
 
 // clusterCandidates is one group's candidates — the concepts nearest to the
