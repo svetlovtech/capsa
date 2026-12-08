@@ -14,13 +14,13 @@ Tick a box when the write answered and its `version` or `changed` was read.
 - [ ] What has a place — a concept the topic belongs to.
   - Find it: `memory_search` with `query`, `bundle` and `fields: ["path"]`; then `memory_get` with `bundle` and `path` — its `version`.
   - A section that exists: `memory_edit` with `bundle`, `path`, `section`, `content` (the section's new text) and `expected_version` (the version just read).
-  - A section that is new: `memory_edit` with `append: true`, `section` (a heading the concept does not have) and `content`.
+  - A section that is new: `memory_edit` with `bundle`, `path`, `append: true`, `section` (a heading the concept does not have) and `content`.
   - A concept that is new: `memory_store` with `bundle`, `path`, `content` (frontmatter with a `type:`) and `expected_version: 0`.
   - With episodes this session remembered: `derived_from` with their ids (`memory_remember` answered `episode_id`); with none, leave it out.
 - [ ] What has no place yet: `memory_remember` with `bundle` and `text`. A queue is not where what could be filed now goes: remember only what this session cannot place, and tell the user.
 - [ ] A task this session worked on: `task_note` with `bundle`, `path` and `text` (at most 2 000 characters) — what is done, what is next, what blocks.
   - Allowed under this token's claim, and on a task that is open. A claim another token holds refuses the note, and names the holder.
-  - A task this session will not continue: `task_update` with `action: "release"` and `handoff` — the task is open again, and the next holder reads the handoff on its claim.
+  - A task this session will not continue: `task_update` with `bundle`, `path`, `action: "release"` and `handoff` — the task is open again, and the next holder reads the handoff on its claim.
 - [ ] To the user: what was written, by path; what was only remembered; the task whose journal has the note.
 
 ## Rules
