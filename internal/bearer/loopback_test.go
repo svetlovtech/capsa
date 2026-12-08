@@ -15,15 +15,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// everyMethod is what a peer sends at a hidden route: the six of the
-// contract, and HEAD — which a GET pattern takes as its own.
+// everyMethod is what a peer sends at a hidden route: the six of the contract, and HEAD, which a GET pattern takes as its own.
 var everyMethod = []string{
 	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
 	http.MethodPatch, http.MethodDelete, http.MethodOptions,
 }
 
-// answer is what a peer reads of a response: the status, the headers and
-// the body — everything but the date, which the recorder does not write.
+// answer is what a peer reads of a response: the status, the headers and the body, everything but the date, which the recorder does not write.
 type answer struct {
 	code   int
 	header http.Header
@@ -39,9 +37,8 @@ func ask(h http.Handler, method, path, peer string) answer {
 	return answer{rec.Code, rec.Header().Clone(), rec.Body.String()}
 }
 
-// pathsOf is the paths a route covers: its pattern, and under a prefix one
-// of its own — a file of the console. The root is `/` alone: its pattern is
-// every path's too, and another path is an unknown one, not the root's.
+// pathsOf is the paths a route covers: its pattern, and under a prefix one of its own, a file of the console. The
+// root is `/` alone: another path is an unknown one, not the root's.
 func pathsOf(route LoopbackRoute) []string {
 	if route.Pattern != "/" && strings.HasSuffix(route.Pattern, "/") {
 		return []string{route.Pattern, route.Pattern + "assets/app.js"}
@@ -49,17 +46,13 @@ func pathsOf(route LoopbackRoute) []string {
 	return []string{route.Pattern}
 }
 
-// takes tells whether a route's pattern takes the method: its own, and HEAD
-// for a GET one.
+// takes tells whether a route's pattern takes the method: its own, and HEAD for a GET one.
 func takes(route LoopbackRoute, method string) bool {
 	return method == route.Method || (route.Method == http.MethodGet && method == http.MethodHead)
 }
 
-// The gate before the method match: from
-// a peer that is not loopback, every method on every loopback-only route
-// answers what an unknown path answers — the status, the headers, the body
-// — and nothing of the route's runs. Before the twin, GET /api/admin/login
-// was the mux's own 405 with Allow: POST, naming the route.
+// The gate before the method match: from a peer that is not loopback, every method on every loopback-only route
+// answers what an unknown path answers, the status, the headers and the body, and nothing of the route's runs.
 func TestLoopbackRoutesAnswerAsAnUnknownPathFromOutside(t *testing.T) {
 	mux := http.NewServeMux()
 	reached := 0
@@ -80,9 +73,8 @@ func TestLoopbackRoutesAnswerAsAnUnknownPathFromOutside(t *testing.T) {
 	assert.Zero(t, reached)
 }
 
-// From loopback nothing changes: the route's method reaches the handler —
-// HEAD too, behind a GET one — and every other method keeps the mux's own
-// 405, the Allow included, read from a mux that holds the route alone.
+// From loopback nothing changes: the route's method reaches the handler (HEAD too, behind a GET one), and every
+// other method keeps the mux's own 405, the Allow included, read from a mux that holds the route alone.
 func TestLoopbackRoutesKeepTheMuxAnswersFromLoopback(t *testing.T) {
 	const inside = "127.0.0.1:4000"
 	for _, route := range LoopbackRoutes() {
@@ -107,9 +99,8 @@ func TestLoopbackRoutesKeepTheMuxAnswersFromLoopback(t *testing.T) {
 	}
 }
 
-// The list is the six routes the console is reached by: the three of its
-// login, its two patterns and the root. A seventh changes this count, and
-// walks with the tests above.
+// The list is the six routes the console is reached by: the three of its login, its two patterns and the root.
+// A seventh changes this count and walks with the tests above.
 func TestLoopbackRoutesAreTheConsolesSix(t *testing.T) {
 	assert.Equal(t, []LoopbackRoute{
 		{http.MethodPost, "/api/admin/login", "the login"},
@@ -121,8 +112,7 @@ func TestLoopbackRoutesAreTheConsolesSix(t *testing.T) {
 	}, LoopbackRoutes())
 }
 
-// lineSink is a slog test handler: it keeps every record it is given, as one
-// line — its level, its message and its attributes, ` key=value` each.
+// lineSink is a slog test handler: it keeps every record as one line, its level, its message and its attributes, ` key=value` each.
 type lineSink struct {
 	mu   sync.Mutex
 	line []string
@@ -152,9 +142,8 @@ func (h *lineSink) lines() []string {
 	return append([]string(nil), h.line...)
 }
 
-// The gate tells its observer of every refusal — the peer and the route's
-// name, at the gate of the route and at the gate of its twin — and nothing
-// of a request from loopback or of an unknown path.
+// The gate tells its observer of every refusal, the peer and the route's name, at the gate of the route and at
+// the gate of its twin, and nothing of a request from loopback or of an unknown path.
 func TestTheGateTellsItsObserverOfEveryRefusal(t *testing.T) {
 	var told []Refusal
 	see := func(r Refusal) { told = append(told, r) }
@@ -173,15 +162,13 @@ func TestTheGateTellsItsObserverOfEveryRefusal(t *testing.T) {
 	for _, r := range told {
 		assert.Equal(t, Refusal{peer, "the console's files"}, r)
 	}
-	// From loopback the route's own methods reach the handler and the others
-	// keep the 405 — and nothing is told.
+	// From loopback the route's own methods reach the handler and the others keep the 405, and nothing is told.
 	for _, method := range everyMethod {
 		ask(mux, method, "/admin/", inside)
 	}
 	assert.Len(t, told, len(everyMethod), "a request from loopback tells nothing")
 	assert.Equal(t, 2, reached, "GET and HEAD /admin/ from loopback reach the handler")
-	// An unknown path is nobody's refusal, from either peer: the root's
-	// method-less pattern takes it, and answers the bare 404.
+	// An unknown path is nobody's refusal, from either peer: the root's method-less pattern takes it and answers the bare 404.
 	for _, peer := range []string{outside, inside} {
 		assert.Equal(t, http.StatusNotFound, ask(mux, http.MethodGet, "/no-such-path", peer).code, peer)
 	}
@@ -192,12 +179,9 @@ func TestTheGateTellsItsObserverOfEveryRefusal(t *testing.T) {
 	assert.Equal(t, Refusal{peer, "the root"}, told[len(everyMethod)])
 }
 
-// The log of the refusals: one line a minute. The first refusal writes the
-// line at warn — the peer, the route's name and the hint — and nothing of
-// what the request carried beyond them: no path, no query, no header, no
-// body. A second refusal inside the minute writes nothing and is counted:
-// the next line stands for the one passed over and itself, `refusals=2`. A
-// request from loopback writes nothing.
+// The log of the refusals: one line a minute. The first writes the line at warn, the peer, the route's name and
+// the hint, and nothing of what the request carried beyond them. A second inside the minute writes nothing and is
+// counted: the next line stands for the one passed over and itself, `refusals=2`. A request from loopback writes nothing.
 func TestRefusalLogWritesOneLineAMinute(t *testing.T) {
 	logs := &lineSink{}
 	refusals := NewRefusalLog(slog.New(logs))
