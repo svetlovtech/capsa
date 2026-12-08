@@ -172,18 +172,16 @@ release:
 
     A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, consolidated by the agent, served over MCP.
 
-    The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.3.2:**
+    The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.3.3:**
 
-    - **A page of eight hits holds eight files.** `memory_search`'s default page keeps one chunk of a concept among its first eight hits, so it holds eight distinct files whenever its candidate pool has them — the answer is of files. A file's rank among the distinct ones of an answer does not move.
-    - **The linter sees the mess.** Five hygiene rules, none an error — an unknown frontmatter key, a body over 32 KiB, an island with no link in and no link out, a title of one word or shared — and the missing link targets ranked by the links that point at them: `capsa lint` names the five most wanted. The registry is 50 rules.
-    - **The hygiene of a bundle in one answer.** `capsa lint --slug` prints it and `GET /bundles/{slug}/hygiene` answers it: the counts by folder, by type and by writer — which is what tells whose template forgets links — with the keys most used, the targets most wanted and the backlog. **Hygiene is the console's third Memory screen** (`/admin/hygiene`).
-    - **A task hands itself on, and a claim gets its context.** `task_update` with `action: release` takes a `handoff` — written with the release, read by the next claim. `task_claim` with `context: true` also answers the concepts nearest to the task's title and its dependencies: one search, no model.
-    - **A table keeps its columns' width on a narrow screen** — every cell a floor of four characters.
+    - **A write shows what it nearly repeats.** `memory_store` of a new path answers `near` — up to three existing concepts nearest to the new one, one search, no refusal: update one of them instead of writing beside.
+    - **The change feed opens at a time.** `memory_changes` takes `since_time` beside `since`: the feed opens at the first change at or after a time — a binary search over the log's counter, no index, 13 ms on 100,000 rows. The admin route of the episodes takes `until`.
+    - **The findings under the hygiene.** The console's Hygiene screen lists a bundle's lint findings by rule, fifty a page, each a way to its concept, with the safe fixes in one button.
+    - **`capsa doctor` reads the engine's missing indexes** — the line of its diagnostics it did not read before.
 
     **Read this before you run it.**
 
-    - **Upgrading from 0.3.2:** the binary or the image replaced, and nothing else — there are no migrations, and no vector is made again: the search's page changed, not the vectors; `capsa doctor` says `ready`.
-    - **The linter is stricter:** a bundle that linted to a handful of warnings may lint to thousands — an unknown frontmatter key is a warning now (the spec asks `x-<producer>-<name>`), and an island, a giant body or a one-word title an info. `capsa lint --slug <bundle>` prints the hygiene; `capsa lint --fix` fixes what it always could.
+    - **Upgrading from 0.3.3:** the binary or the image replaced, and nothing else — no migration, no vector made again, no index built; `capsa doctor` says `ready`.
     - **`v0.2.0` and `v0.3.0` are retracted:** the history was rewritten after them, so their tags point at commits that are not the ones their assets were built from — the code is the same. `go install …@latest` finds `@{{ .Version }}` first; a pin to one of the two keeps working from the Go module proxy, and `go get` warns that it is retracted. `v0.1.0` is retracted too — it ran on a store that is gone.
     - The HelixDB server is at 0.0.x: it has **no authentication of its own and no backup of its own**. Keep it on loopback or behind a proxy you trust, give it a `HELIX_DATA_DIR`, and back the volume up yourself.
     - capsa stores **plaintext**. There is no encryption setting.

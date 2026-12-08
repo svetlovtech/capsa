@@ -27,6 +27,8 @@ A release starts with a tag `vX.Y.Z` on `main`. `.github/workflows/release.yml` 
 
 `THIRD-PARTY.md` is generated for the tree it is built from ([`scripts/thirdparty.sh`](../scripts/thirdparty.sh) `--notices`): the licence of every module the binary bundles and every `NOTICE` file in full. The same script exits non-zero on a licence it does not know or a `NOTICE` file left unreproduced, so a release cannot ship one unnoticed ([`docs/licenses/`](licenses/README.md)).
 
+**What 0.3.4 ships, on 2026-12-08:** every row of the table above — the same assets as 0.3.3: the six archives with `checksums.txt` and an SBOM an archive, the six Linux packages, `capsa.json` and `Casks/capsa.rb` written back to `main`, the image `:0.3.4`, `:0.3`, `:latest`, the registry entry. No migration from 0.3.3, no vector made again and no index built. The release notes are the curated text of `.goreleaser.yml` (the end of this page).
+
 **What 0.3.3 ships, on 2026-12-08:** every row of the table above — the same assets as 0.3.2: the six archives with `checksums.txt` and an SBOM an archive, the six Linux packages, `capsa.json` and `Casks/capsa.rb` written back to `main`, the image `:0.3.3`, `:0.3`, `:latest`, the registry entry. No migration from 0.3.2, and no vector made again. The release notes are the curated text of `.goreleaser.yml` (the end of this page).
 
 **What 0.3.2 ships, on 2026-12-07:** every row of the table above — the same assets as 0.3.1: the six archives with `checksums.txt` and an SBOM an archive, the six Linux packages, `capsa.json` and `Casks/capsa.rb` written back to `main`, the image `:0.3.2`, `:0.3`, `:latest`, the registry entry. The release notes are the curated text of `.goreleaser.yml` (the end of this page).

@@ -1,11 +1,33 @@
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-08
+
+A write that shows what it nearly repeats, a feed that opens at a time, the findings of a bundle under its hygiene,
+and a doctor that reads the engine's own word on indexes. **In short, by lane** — what a reader of the release looks
+for; the record of every line, written as it landed, follows below under Added and Changed.
+
+- **mcp** — `memory_store` of a new path answers `near`: up to three concepts nearest to the new one — one search by
+  its title and description, no refusal — so a writer updates instead of writing beside. `memory_changes` takes
+  `since_time` beside the cursor: the feed opens at the first change at or after a time.
+- **adminui** — The findings under the hygiene: a bundle's lint findings fifty a page, by rule, each a way to its
+  concept, and the safe fixes in one button behind a dialog that stays while its request is in flight.
+- **store** — The seek by a time: `FirstChangeSince` and `EpisodesInWindow` through a binary search over the counter —
+  no index in the contract.
+- **cli** — `capsa doctor` reads the engine's `queries.missing_indexes`, the line of its diagnostics it did not read.
+- **api** — The episodes' route takes `until`: a window of the log through the admin API.
+- **docs** — `docs/helixdb.md` records what was measured on the engine for a seek by a time, with and without an index.
+
 ### Added
 
 - **mcp** — `memory_store` of a new path answers `near`: up to three concepts of the bundle nearest to the new one —
   a path and a title each, no text — so a writer sees what it nearly repeated and updates it instead of writing beside
   it. One search by the new concept's title and description, the search's own embedding and no reranker; absent on an
   update, never a refusal, fitted to 600 bytes with `truncated`. The server's instructions say what to do with it.
+- **mcp** — `memory_changes` opens at a time: `since_time` (RFC 3339 with an offset) beside `since`, for a client
+  that kept no cursor — the feed from its first change at or after it, the page the cursor before that change
+  answers; before the first change the beginning, after the last the baseline's page. Both given, or a time
+  without its offset, is refused as invalid; `next_cursor` stays the cursor, so a client pages with `since` from
+  there and asks the time once.
 - **adminui** — The findings under the hygiene: a bundle's screen (`/admin/hygiene/<slug>`) reads its lint report once,
   under the tables — fifty findings a page on the page, a filter by rule (each rule its severity and its count, errors
   first), the lint's own counts at the head, a row's path a way to the concept in the catalogue. The findings that carry
@@ -14,18 +36,14 @@
 - **store** — `FirstChangeSince` and `EpisodesInWindow`: the first row at or after an instant is found by a binary
   search over the counter, and no index of a time is in the contract; a window of the episodes reads one page on
   `seq` under the token's bundle restriction ([docs/helixdb.md](docs/helixdb.md), "The seek by a time").
-- **cli** — `capsa doctor` reads the engine's `queries.missing_indexes`: a `warn` that keeps the engine's lines; a
-  line whose label and property the contract indexes names the index and what builds it, any other names nothing
-  to run.
-- **mcp** — `memory_changes` opens at a time: `since_time` (RFC 3339 with an offset) beside `since`, for a client
-  that kept no cursor — the feed from its first change at or after it, the page the cursor before that change
-  answers; before the first change the beginning, after the last the baseline's page. Both given, or a time
-  without its offset, is refused as invalid; `next_cursor` stays the cursor, so a client pages with `since` from
-  there and asks the time once.
 - **api** — the episode log's route (`GET /bundles/{slug}/episodes`) takes `until` beside `since`: a window of the
   notes by the time they happened, both bounds inclusive and each on its own — the page is the log's page, newest
   first, with `total` over every match; a start after an end matches nothing, as a start in the future does. The
   second bound is asked in the same scan as the first: the listing's cost class is what it was.
+
+- **cli** — `capsa doctor` reads the engine's `queries.missing_indexes`: a `warn` that keeps the engine's lines; a
+  line whose label and property the contract indexes names the index and what builds it, any other names nothing
+  to run.
 
 ## [0.3.3] - 2026-12-08
 
@@ -811,7 +829,8 @@ First public preview.
 The release `v0.1.0` was removed on 2026-12-05 with its tag — it ran on a store that is gone, and `go.mod` retracts
 it; the section above is kept as the record.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.4...HEAD
+[0.3.4]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.4
 [0.3.3]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.3
 [0.3.2]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.2
 [0.3.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.1
