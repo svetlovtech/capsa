@@ -183,6 +183,10 @@ type Options struct {
 	// Wrap turns the directory's plain markdown into concepts, as `capsa
 	// import --wrap`.
 	Wrap bool
+	// AllowSecrets stores the corpus although a line of it looks like a
+	// secret (CAPSA-W007): the import's gate stands here too, and without it
+	// the run is refused before anything is written (service.ErrSecrets).
+	AllowSecrets bool
 	// Actor names the run in the audit log (the import's row).
 	Actor string
 	// IndexStep is the indexing step of `capsa import` — the chunks the
@@ -355,12 +359,18 @@ func importCorpus(ctx context.Context, svc *service.Service, opts *Options, rep 
 // error says how far it came.
 func importAndIndex(ctx context.Context, svc *service.Service, opts *Options, rep *Report) error {
 	start := time.Now()
-	st, err := svc.ImportBundle(ctx, opts.Actor, opts.Corpus, opts.Slug, false, opts.Wrap)
+	st, err := svc.ImportBundleWith(ctx, opts.Actor, opts.Corpus, opts.Slug,
+		service.ImportOptions{Wrap: opts.Wrap, AllowSecrets: opts.AllowSecrets})
 	if st != nil {
 		rep.Import = Import{Ran: true, Concepts: st.Concepts, Created: st.Created, Updated: st.Updated,
 			Unchanged: st.Unchanged, PendingChunks: st.Pending}
 	}
 	if err != nil {
+		if errors.Is(err, service.ErrSecrets) {
+			// The import's gate: nothing was written, so nothing stands and
+			// nothing is to finish — the error names the ways out itself.
+			return fmt.Errorf("the corpus: %w", err)
+		}
 		return fmt.Errorf("%w — created %d, updated %d, unchanged %d of %d concepts; what it wrote stands, and the same run finishes it: an import is not atomic",
 			err, rep.Import.Created, rep.Import.Updated, rep.Import.Unchanged, rep.Import.Concepts)
 	}

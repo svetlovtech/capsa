@@ -285,6 +285,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.StringVar(&in.gate, "gate", "", "the gate file the run is judged by (a JSON file written before the run, as docs/benchmark.md, \"The gate\", says): its SHA-256 is recorded in the run's JSON; with a list of arms or of priors, as many files as of them, apart by commas")
 	f.StringVar(&in.prior, "prior", "", "a second ranking over the door's own answer, no model in it: "+strings.Join(eval.Priors, "|")+", each with a dash and λ of the grid (00, 05, 10, 20), or several apart by commas; use and age are fed by the dev half of the questions")
 	f.BoolVarP(&in.wrap, "wrap", "w", true, "the directory's plain markdown becomes concepts, as an import's --wrap does")
+	f.BoolVar(&in.allowSecrets, "allow-secrets", false, "import the corpus although a line looks like a secret (CAPSA-W007); the run is refused before anything is written otherwise, as an import is")
 	f.StringVar(&in.baseline, "baseline", "", "a baseline beside the product's arm, no search asked: "+strings.Join(eval.Baselines, "|")+" (docs/benchmark.md, \"The answer quality\")")
 	f.IntVar(&in.contextTokens, "context-tokens", 0, "with --baseline "+eval.BaselineFull+": the answering model's context window, in tokens — the concepts are taken longest first until it is full")
 	f.StringVar(&in.raw, "raw", "", "also write the answers (the paths: private) in the runner's shape to this file, 0600")
@@ -295,7 +296,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 type evalRunFlags struct {
 	corpus, questions, slug, mode, rerank, out, raw, split, gate, arm, prior, baseline string
 	limit, contextTokens                                                               int
-	wrap, noImport                                                                     bool
+	wrap, noImport, allowSecrets                                                       bool
 }
 
 // evalRun is one `eval run` in progress: its flags and what they resolve to
@@ -598,6 +599,10 @@ func (r *evalRun) write(cmd *cobra.Command) error {
 		a, p, g, shape := r.armAt(i)
 		rep, err := eval.Run(cmd.Context(), r.svc, r.options(r.flags.noImport || i > 0, a, p, g, shape))
 		if err != nil {
+			if gate, refused := errors.AsType[*service.SecretsError](err); refused {
+				// The import's gate: where and what kind, never a value.
+				noteSecrets(cmd.ErrOrStderr(), gate)
+			}
 			return armError(a, p, err)
 		}
 		reps = append(reps, rep)
@@ -664,7 +669,8 @@ func (r *evalRun) options(noImport bool, a *eval.Fusion, p *eval.Prior, g *eval.
 	in := &r.flags
 	return &eval.Options{
 		Corpus: in.corpus, Questions: r.questions, Slug: r.slug, Mode: in.mode, Limit: in.limit, NoImport: noImport, Wrap: in.wrap,
-		Actor: "cli:eval", Reranker: r.asked, Version: buildVersion(), Commit: buildCommit(), Configuration: r.recorded, Split: r.split, Gate: g, Arm: a,
+		AllowSecrets: in.allowSecrets,
+		Actor:        "cli:eval", Reranker: r.asked, Version: buildVersion(), Commit: buildCommit(), Configuration: r.recorded, Split: r.split, Gate: g, Arm: a,
 		Prior: p, Baseline: r.base, ContextTokens: in.contextTokens, Literal: r.literal, Shape: shape,
 		// The indexing step of `capsa import`: the chunks the import
 		// left pending are embedded before a question is asked. The

@@ -745,7 +745,8 @@ before anything is written: exit 1, each finding on stderr as
 every chunk to the embeddings provider, so the line goes out of the bundle,
 or the file stays out of the import (`-e FILE`); `--allow-secrets` stores it
 as written and counts it in the document (`secrets_allowed`) — only on the
-word of the person who owns the bundle that it is not a secret.
+word of the person who owns the bundle that it is not a secret. `capsa eval
+run` imports its corpus through the same door and takes the flag too.
 
 `capsa eval` reads a question set by path — it references private documents, so
 it is never written into the bundle — and `capsa eval score` and `capsa eval
