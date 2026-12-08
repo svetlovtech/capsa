@@ -51,11 +51,13 @@ them to 850 bytes and to the sentences an agent needed.
 
 **On 2026-12-08** one clause came in and one sentence went to make room: «task_claim with context:true also answers what the memory holds on the task» (§6) cost 77 bytes, and the sentence on a cut answer went with «a large bundle: » — a cut answer names its own `truncated`, `next_offset` and `next_cursor`, and `memory_get`'s description says `offset=next_offset`. 844 → 840 bytes; the five sentences below stay.
 
+**Later on 2026-12-08** the clause on a create's `near` came in (§6, `memory_store`) — «A new concept's answer names near, the concepts it nearly repeats: update one of them unless the new one is truly apart» — at 121 bytes. The sentence on `memory_changes` went (the tool's description says `since a cursor`), and four sentences lost words, none of them a sentence below: the first its «then», «for a whole» and «shows what … holds»; the episode log's its dash; the mark's «handled» is «done»; the claim's clause reads «claim context:true answers what the memory holds on it». 840 → 845 bytes.
+
 **Rewritten on 2026-12-05** on the usability test (55 runs, two agents, a
 stand without an embeddings provider): 803 → 841 bytes, 178 → 185 tokens
 (`o200k_base`; 843 after `memory_put` was renamed `memory_store`, §3: two
 bytes, no token; 844 with the sentence of 2026-12-06 below, one byte, no
-token; 840 on 2026-12-08, the paragraph above). `catalog_hash` moved with them, as it does with any change
+token; 840, then 845, on 2026-12-08, the two paragraphs above). `catalog_hash` moved with them, as it does with any change
 of the instructions. What an agent needed and was not told came in:
 
 - **The queue.** `memory_remember`'s note is «a queue no model clears:
