@@ -24,6 +24,8 @@
   the headings, cards with a border and one radius, a top bar with the place and the instance's address, and a rail
   in three groups with an icon each. Today is a page of cards: the knowledge index, the totals, the bundles, the
   newest changes and each bundle's newest notes; the other screens, their routes and the login are as they were.
+- **docs** — the README, the landing page and the setup skill say it in plain words: what capsa is, how to get it
+  and connect a client, then the tools, the settings and the commands as tables to look a thing up in.
 
 ## [0.3.6] - 2026-12-08
 
