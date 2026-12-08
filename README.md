@@ -31,7 +31,7 @@ capsa decides nothing for an agent, forgets nothing by itself (`stale_after` is 
 
 ## Get capsa
 
-You can give the [setup guide](skills/capsa-setup/SKILL.md) to a coding assistant that has terminal access to your computer. To set it up yourself, start with Git and Docker Compose. These commands start capsa and its database, then add the [weekend field guide](site/example/) from the example above.
+You can give the [setup guide](skills/capsa-setup/SKILL.md) to a coding assistant that has terminal access to your computer. To set it up yourself, start with Git and Docker Compose. These commands start capsa and its database, then add the [weekend field guide](site/example/), a small example bundle.
 
 ```bash
 git clone https://github.com/svetlovtech/capsa.git
@@ -47,23 +47,23 @@ Connect your assistant so it can read and update the guide. For Claude Code, run
 docker compose exec capsa /capsa token create --name guide-agent --scopes read,write --bundles guide --client claude-code
 ```
 
-Ask the cover question from the example. To save a new decision, ask your assistant to update the guide. Notes live as plaintext Markdown in your own HelixDB. capsa serves them over the Model Context Protocol (MCP). Word search works immediately, and an [embeddings endpoint](#embeddings) adds search by meaning.
+Ask your assistant something the guide holds. To save a new decision, ask it to update the guide. Notes live as plaintext Markdown in your own HelixDB. Word search works immediately; an [embeddings endpoint](#embeddings) adds search by meaning.
 
 | To explore | Start here |
 | --- | --- |
-| What an agent can find | [How search works](#how-a-search-answers) · [The benchmark](docs/benchmark.md) |
-| What an agent can change | [MCP tool reference](docs/mcp.md) · [Tasks](docs/tasks.md) |
-| What you run | [Install options](#get-it) · [Configuration](#configuration) · [Security model](SECURITY.md) |
+| What an agent can find | [How search works](#how-a-search-answers), [the benchmark](docs/benchmark.md) |
+| What an agent can change | [MCP tool reference](docs/mcp.md), [tasks](docs/tasks.md) |
+| What you run | [Install options](#get-it), [configuration](#configuration), [the security model](SECURITY.md) |
 
 ## Get it
 
-The current release is on [`releases/latest`](https://github.com/svetlovtech/capsa/releases/latest); this README names no release's number. To pin one, name its tag where a command below takes `@latest`, `:latest` or the install script, which reads the page itself. What a release contains and how one is cut is [docs/releases.md](docs/releases.md); what changed, [the changelog](CHANGELOG.md). From one release to the next the binary or the image is replaced and nothing else: no migration, no vector made again, no index built. A missing index is built at every start, and an index that exists with another definition is refused, never dropped — `capsa doctor` names it.
+The current release is on [`releases/latest`](https://github.com/svetlovtech/capsa/releases/latest). To pin one, name its tag where a command takes `@latest`, `:latest` or the install script, which reads the page itself. From one release to the next the binary or the image is replaced and nothing else: a missing index is built at every start. [docs/releases.md](docs/releases.md) says what a release contains; [the changelog](CHANGELOG.md) says what changed.
 
 | Way | Command | What you get |
 | --- | --- | --- |
 | One command | `capsa init` — from a binary of the rows below | The home `~/.config/capsa` (`--home` names another) with its env file, the console's login and two tokens, `admin` and `agent` (shown once). `--docker` starts a server by Docker Compose and waits for it; without it a systemd user unit is written, and `--helix URL` uses a server that exists. `--bundle DIR --slug SLUG` imports a directory; `--client NAME` hands the agent token to a client, and `--apply` runs its command. One JSON document on stdout; stderr names the next command. |
 | Docker Compose | `curl -fsSL -o compose.yaml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.yml && docker compose up -d` | HelixDB 3.9.0 (the image `ghcr.io/helixdb/helixdb:v0.0.21`, its graph on a named volume) and capsa on `http://127.0.0.1:8116`, from the published image `ghcr.io/svetlovtech/capsa:latest`. `CAPSA_HTTP_PORT` names another port, `CAPSA_IMAGE_TAG` another tag, and the settings reach capsa from a `.env` next to the compose file. The CLI is the image's own: `docker compose exec capsa /capsa <command>`, or `docker compose cp capsa:/capsa ./capsa` with `CAPSA_HELIX_URL=http://127.0.0.1:6969`. |
-| The same, with a local embeddings model | `COMPOSE_PROFILES=local-embeddings docker compose up -d` | One service more: Text Embeddings Inference (Apache-2.0, `cpu-1.10.1`) serving `BAAI/bge-m3` (MIT) on the CPU — no key, and no text leaves the machine while every endpoint capsa is given is local. The model is 1024 wide: capsa refuses to start on a graph that holds vectors of another width. Your own `CAPSA_EMBEDDINGS_BASE_URL` keeps its endpoint, and an unset `CAPSA_EMBEDDINGS_MODEL` or `CAPSA_EMBEDDINGS_DIM` takes the profile's, so name both for an endpoint of your own. Name the profile through `COMPOSE_PROFILES`, not `--profile`, which does not reach the settings that point capsa at it. The first start pulls 240 MB and downloads the model, 2.3 GB, kept on a volume; the model holds 4.1 GB of memory. Measured 2026-12-06 on a 4-vCPU host with 7.7 GB, under load: ready 121 s after `up`, the first vector search 345 s after it, a search after it 10 ms at the median. The import of an 898-concept corpus took 2 h 12 min on that host, against 4.5 min hosted (0.02 USD). Its recall against the hosted default is in [the benchmark](docs/benchmark.md). |
+| The same, with a local embeddings model | `COMPOSE_PROFILES=local-embeddings docker compose up -d` | One service more: Text Embeddings Inference (Apache-2.0, `cpu-1.10.1`) serving `BAAI/bge-m3` (MIT) on the CPU — no key, and no text leaves the machine while every endpoint capsa is given is local. The model is 1024 wide: capsa refuses to start on a graph that holds vectors of another width. With an endpoint of your own, name `CAPSA_EMBEDDINGS_MODEL` and `CAPSA_EMBEDDINGS_DIM` too: unset, they take the profile's. Name the profile through `COMPOSE_PROFILES`, not `--profile`, which does not reach the settings that point capsa at it. The model holds 4.1 GB of memory; the first start pulls 240 MB and downloads the model, 2.3 GB, kept on a volume. On a 4-vCPU host with 7.7 GB (2026-12-06) the import of an 898-concept corpus took 2 h 12 min on the CPU, against 4.5 min hosted. |
 | `go install` | `go install github.com/svetlovtech/capsa/cmd/capsa@latest` (Go 1.27; `@vX.Y.Z` for the release you read this at) | The binary in `$(go env GOPATH)/bin`; `capsa version` prints the release's number for `@vX.Y.Z`. It needs a HelixDB server, named by `CAPSA_HELIX_URL`. |
 | Linux package | `sudo apt install ./capsa_<version>_linux_amd64.deb` — the `.rpm` and the `.apk` likewise, from the release | `/usr/bin/capsa`, the README and `THIRD-PARTY.md` under `/usr/share/doc/capsa`. amd64 and arm64. |
 | Linux, macOS (script) | `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh \| sh` | The archive of the latest release, which the script reads from `releases/latest` itself, checked against `checksums.txt`, installed to `/usr/local/bin` or `~/.local/bin` (`--prefix DIR`, `--version vX.Y.Z`). |
@@ -72,7 +72,7 @@ The current release is on [`releases/latest`](https://github.com/svetlovtech/cap
 
 The console answers a loopback peer alone, so behind a compose file's published port `/admin/` is 404. The second file puts capsa on the host's network: `curl -fsSL -o docker-compose.host.yml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.host.yml` beside the first, then `docker compose -f compose.yaml -f docker-compose.host.yml up -d` — nothing published, bound to `127.0.0.1:8116`.
 
-**A HelixDB server.** capsa is tested on HelixDB 3.9.0. A server has no authentication of its own: keep it on loopback or behind a proxy you trust, turn its telemetry off (`HELIX_TELEMETRY_LEVEL=off`; the compose file does), give it a `HELIX_DATA_DIR` — without one it keeps its graph in memory and loses it at every stop — and set `HELIX_WAL_FLUSH_INTERVAL_MS=5` (the compose file does; the engine's default, 100 ms, is what every awaited write costs beyond its own work, [docs/helixdb.md](docs/helixdb.md) §6). `capsa doctor` says whether the server is reached and ready, whether its indexes are built and whether it keeps its data in memory only. The server is a separate program: capsa links its Go client (Apache-2.0, [docs/licenses/README.md](docs/licenses/README.md)) and neither links nor ships the server.
+The HelixDB server is a separate program, and capsa is tested on 3.9.0. A server has no authentication of its own: keep it on loopback or behind a proxy you trust, turn its telemetry off (`HELIX_TELEMETRY_LEVEL=off`; the compose file does), give it a `HELIX_DATA_DIR` — without one it keeps its graph in memory and loses it at every stop — and set `HELIX_WAL_FLUSH_INTERVAL_MS=5` (the compose file does; the engine's default, 100 ms, is what every awaited write costs beyond its own work, [docs/helixdb.md](docs/helixdb.md) §6). capsa links the server's Go client (Apache-2.0, [docs/licenses/README.md](docs/licenses/README.md)) and neither links nor ships the server.
 
 From a binary, `capsa init` does the setup in one command ([the CLI reference](#cli-reference)):
 
@@ -100,7 +100,7 @@ capsa token create --name agent --scopes read,write
 capsa import --dir testdata/smoke --slug smoke && capsa stats   # pending_chunks reaches 0
 ```
 
-Every setting can also live in a `.env` file in the working directory (copy [.env.example](.env.example)); **the file wins over the environment.** Without an embeddings endpoint the server starts and a search answers on the words alone ([how a search answers](#how-a-search-answers)). Chunks left pending wait for an endpoint (`capsa stats` counts them), and a chunk the model cannot take does not hold the others back. The default model, [`pplx-embed-v2`](https://huggingface.co/perplexity-ai/pplx-embed-v2-context-0.6b), has its weights open under MIT and is hosted at [OpenRouter](https://openrouter.ai/perplexity/pplx-embed-v2-context-0.6b): nothing to name on the hosted path. The setup as a checklist for an agent is [skills/capsa-setup/SKILL.md](skills/capsa-setup/SKILL.md); a command that fails is in [docs/troubleshooting.md](docs/troubleshooting.md), with its cause and its fix.
+Chunks left pending wait for an embeddings endpoint (`capsa stats` counts them). The setup as a checklist for an agent is [skills/capsa-setup/SKILL.md](skills/capsa-setup/SKILL.md); a command that fails is in [docs/troubleshooting.md](docs/troubleshooting.md), with its cause and its fix.
 
 ### Connect an MCP client
 
