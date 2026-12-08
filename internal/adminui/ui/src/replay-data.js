@@ -66,12 +66,13 @@ async function readQueries() {
   return { rows, cut: true }
 }
 
-// loadReplay reads the five routes and answers the model. The token names
-// are the installation's: a token the listing no longer names is drawn
-// under its id.
+// loadReplay reads the routes and answers the model. The token names are
+// the installation's: a token the listing no longer names is drawn under
+// its id. A logged search names its bundle by id, so the bundle's id is
+// read from the listing of bundles.
 export async function loadReplay(slug, days) {
   const base = `/api/admin/bundles/${enc(slug)}`
-  const [graph, changes, queries, episodes, tokens] = await Promise.all([
+  const [graph, changes, queries, episodes, tokens, listed] = await Promise.all([
     api.get(`${base}/graph`),
     readChanges(slug),
     readQueries(),
@@ -80,16 +81,30 @@ export async function loadReplay(slug, days) {
       (t) => t.tokens || [],
       () => [],
     ),
+    api
+      .get('/api/admin/bundles')
+      .then((l) => (Array.isArray(l) ? l.find((b) => b.slug === slug) : null), () => null),
   ])
-  return buildReplay({ slug, days, graph, changes, queries, episodes, tokens })
+  return buildReplay({ slug, bundleId: listed ? listed.id || '' : '', days, graph, changes, queries, episodes, tokens })
 }
 
 // buildReplay is the model from what the routes answered: the field (the
 // graph's stars, and a star for each concept written in the window and gone
 // from the graph since), the actors, the events in the order of their time,
 // and what was cut. days is the window's length; 0 is all of it.
-export function buildReplay({ slug, days, graph, changes, queries, episodes, tokens, now = Date.now() }) {
+export function buildReplay({ slug, bundleId = '', days, graph, changes, queries, episodes, tokens, now = Date.now() }) {
   const from = days ? now - days * DAY : 0
+  const names = new Map((tokens || []).map((t) => [t.id, t.name]))
+  const known = new Set(names.values())
+  // The audit log names a token under its door: api:alpha through /api/v1,
+  // admin:alpha through the admin API. The Replay shows the token under its
+  // name alone, so an orb leaves the same mark whichever door it came
+  // through; an actor that is no token (cli, cli:user, an agent's name) is
+  // kept as written.
+  const actorOf = (a) => {
+    const i = a.lastIndexOf(':')
+    return i > 0 && known.has(a.slice(i + 1)) ? a.slice(i + 1) : a
+  }
   const at = new Map()
   const nodes = []
   const addStar = (n) => {
@@ -123,9 +138,9 @@ export function buildReplay({ slug, days, graph, changes, queries, episodes, tok
   for (const r of feed) {
     const star = r.path ? at.get(r.path) : undefined
     if ((WRITES.has(r.kind) || r.kind === DELETE) && star !== undefined) {
-      events.push({ t: ms(r.at), at: r.at, kind: r.kind === DELETE ? 'delete' : 'write', actor: actor(r.actor || NO_ACTOR), star, path: r.path, version: r.version, feed: r.kind })
+      events.push({ t: ms(r.at), at: r.at, kind: r.kind === DELETE ? 'delete' : 'write', actor: actor(actorOf(r.actor || NO_ACTOR)), star, path: r.path, version: r.version, feed: r.kind })
     } else {
-      events.push({ t: ms(r.at), at: r.at, kind: 'row', actor: r.actor ? actor(r.actor) : -1, path: r.path || '', feed: r.kind })
+      events.push({ t: ms(r.at), at: r.at, kind: 'row', actor: r.actor ? actor(actorOf(r.actor)) : -1, path: r.path || '', feed: r.kind })
     }
   }
   // A note that arrived before the window waits from the first frame. The
@@ -144,9 +159,8 @@ export function buildReplay({ slug, days, graph, changes, queries, episodes, tok
   }
   before.sort((a, b) => a.t - b.t)
   for (const n of before) waiting.push(n.id)
-  const names = new Map((tokens || []).map((t) => [t.id, t.name]))
   for (const q of queries.rows || []) {
-    if (q.bundle && q.bundle !== slug) continue
+    if (q.bundle && q.bundle !== bundleId) continue
     const t = ms(q.created_at)
     if (!(t >= from)) continue
     const prefix = `${slug}/`

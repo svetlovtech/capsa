@@ -38,6 +38,8 @@ const EFFECT = 520
 // The orbs in flight at once; an event that finds none free lands at once.
 const ORBS = 96
 const NEVER = -1e12
+// The model before the logs are read: nothing to draw, nothing to step.
+const NOTHING = Object.freeze({ nodes: [], events: [], band: [], born: [], waiting: [] })
 // A star's change after an event lands: its birth, a write, a delete.
 const BIRTH = 1
 const WRITE = 2
@@ -193,7 +195,12 @@ function drawReplay(canvas, r) {
     }
     if (slot >= 44) {
       ctx.fillStyle = muted
-      ctx.fillText(fit(ctx, actors[j].name, slot - 8), X, Y + 17)
+      const name = fit(ctx, actors[j].name, slot - 8)
+      const half = ctx.measureText(name).width / 2
+      // The ends of the ring are near the canvas's edges: their names turn inward.
+      ctx.textAlign = X - half < 8 ? 'left' : X + half > w - 8 ? 'right' : 'center'
+      ctx.fillText(name, X, Y + 17)
+      ctx.textAlign = 'center'
     }
   }
 
@@ -653,9 +660,9 @@ function Replay({ slug }) {
     },
     to: (e) => (layout ? [layout.x[e.star] * view.current.k + view.current.tx, layout.y[e.star] * view.current.k + view.current.ty] : null),
   }
-  // The clock is made for the model alone; a model that is not there yet
-  // draws nothing.
-  const clock0 = useClock(model || { nodes: [], events: [], band: [], born: [] }, reduced, paintRef, places)
+  // The clock is made for the model alone; while the model is not there it
+  // is made for an empty one, and draws nothing.
+  const clock0 = useClock(model || NOTHING, reduced, paintRef, places)
   const clock = model ? clock0 : null
 
   // The size of the canvas follows its box; a change repaints.

@@ -24,6 +24,8 @@ const graph = {
 }
 const rows = {
   slug: 'guide',
+  // A logged search names its bundle by id, never by slug.
+  bundleId: 'id-guide',
   days: 0,
   graph,
   changes: {
@@ -39,10 +41,10 @@ const rows = {
   },
   queries: {
     rows: [
-      search(9, 6, { bundle: 'guide', token_id: 't-agent', hits: ['guide/print', 'other/x', 'guide/nowhere'], results: 3 }),
+      search(9, 6, { bundle: 'id-guide', token_id: 't-agent', hits: ['guide/print', 'other/x', 'guide/nowhere'], results: 3 }),
       search(8, 5, { results: 0 }),
-      search(7, 4, { bundle: 'other', results: 5 }),
-      search(6, 3, { bundle: 'guide', token_id: 't-second', results: 2 }),
+      search(7, 4, { bundle: 'id-other', results: 5 }),
+      search(6, 3, { bundle: 'id-guide', token_id: 't-second', results: 2 }),
     ],
     cut: true,
   },
@@ -145,9 +147,10 @@ test('a frame is the memory after an event: what is drawn, what is a hollow ring
 })
 
 test('the actors are named once, each with its events counted, and a write without an actor is nobody’s', () => {
+  // The same token through two doors is one actor; a name that is no token's is kept as written.
   const m = buildReplay({
     ...rows,
-    changes: { rows: [change('concept.put', 'run', 1, ''), change('concept.edit', 'guide/run', 2, 'agent')], cut: false },
+    changes: { rows: [change('concept.put', 'run', 1, ''), change('concept.edit', 'guide/run', 2, 'api:agent one'), change('concept.put', 'print', 3, 'admin:agent one'), change('bundle.import', '', 4, 'cli:user')], cut: false },
     queries: { rows: [], cut: false },
     episodes: { episodes: [], total: 0 },
   })
@@ -155,7 +158,8 @@ test('the actors are named once, each with its events counted, and a write witho
     m.actors.map((a) => [a.name, a.events]),
     [
       [NO_ACTOR, 1],
-      ['agent', 1],
+      ['agent one', 2],
+      ['cli:user', 1],
     ],
   )
   assert.notEqual(m.actors[0].hue, m.actors[1].hue)
@@ -190,4 +194,11 @@ test('a frame is stepped forward one event at a time, and reset to any event, ma
   assert.deepEqual([...f.hollow], [...cut.hollow])
   assert.deepEqual(f.counts, cut.counts)
   assert.equal(onBand(f, 33), true)
+})
+
+test('before the logs are read the model is empty, and its frame is made without an error', () => {
+  const f = frameAt({ nodes: [], events: [], band: [], born: [], waiting: [] }, -1)
+  assert.equal(f.k, -1)
+  assert.deepEqual(f.counts, { writes: 0, notes: 0, searches: 0, empty: 0 })
+  assert.equal(f.visible.length, 0)
 })
