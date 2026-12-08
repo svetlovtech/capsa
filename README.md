@@ -407,19 +407,7 @@ The admin page at `/admin/` is a React application served by the binary: seven s
 
 The admin API is under `/api/admin`. Every route needs a bearer token with the `admin` scope, or — on the admin API alone — the session cookie of a login ([below](#the-console-behind-a-login)); a write is audited as `admin:<token name>`. [docs/api.md](docs/api.md) is the contract — every route, its parameters and its answers, generated from the code.
 
-| Resource | Routes |
-| --- | --- |
-| bundles | `GET`, `POST /bundles`; `DELETE /bundles/{slug}` |
-| concepts | `GET /bundles/{slug}/concepts`; `GET`, `PUT /bundles/{slug}/concepts/{path...}` — the whole file, 409 at another version; `GET /bundles/{slug}/versions/{path...}` |
-| episodes | `GET /bundles/{slug}/episodes` — the log; `GET /bundles/{slug}/episodes/inbox` — the queue |
-| tasks | `GET`, `POST /bundles/{slug}/tasks`, and `claim`, `claim-next`, `renew`, `complete`, `fail`, `release`, `cancel`, `reopen` and `reorder` under `…/tasks/` |
-| lint | `GET /bundles/{slug}/lint`, `POST /bundles/{slug}/lint/fix`; `GET /bundles/{slug}/hygiene` |
-| search | `GET /search` — the `memory_search` answer |
-| the views | `GET /bundles/{slug}/graph` — a bundle as stars and lines in one read |
-| the installation | `GET /status`, the logs, the stats |
-| tokens | `GET`, `POST /tokens`, `DELETE /tokens/{id}` — the secret is shown once, never the hash |
-
-Errors are JSON `{"detail": "…"}`: 401 no credentials, 403 a missing scope or a route of the whole installation seen by a bundle-restricted token, 404 an unknown bundle or concept, 400 an invalid input, 409 a version or a name taken.
+Errors are JSON `{"detail": "…"}`: 401 no credentials, 403 a missing scope, 404 an unknown bundle or concept, 400 an invalid input, 409 a version or a name taken.
 
 ### The console behind a login
 
