@@ -187,41 +187,72 @@ export function buildReplay({ slug, days, graph, changes, queries, episodes, tok
   }
 }
 
-// frameAt is the memory after event k: which stars are drawn and which are
+// A frame is the memory after event k: which stars are drawn and which are
 // hollow rings (deleted, and not written since), the version of each star
 // and the event of its last write (-1: before the log), the notes on the
-// log band, and the frame's counts. k is -1 before the first event. A star
-// the feed has no row for in the window is drawn at every frame.
-export function frameAt(model, k) {
+// log band, and the frame's counts. A star the feed has no row for in the
+// window is drawn at every frame. k is -1 before the first event.
+//
+// The clock makes a frame once (newFrame) and moves it: applyEvent steps it
+// forward by one event, resetFrame makes it the frame after any k again — a
+// step back is a reset, since an event cannot be undone without its
+// history. Both fill the arrays in place; nothing is made while the clock
+// runs.
+export function newFrame(model) {
+  const { nodes, band } = model
+  return {
+    k: -1,
+    visible: new Uint8Array(nodes.length),
+    hollow: new Uint8Array(nodes.length),
+    version: new Int32Array(nodes.length),
+    written: new Int32Array(nodes.length),
+    onBand: new Uint8Array(band.length),
+    bandAt: new Map(band.map((id, j) => [id, j])),
+    counts: { writes: 0, notes: 0, searches: 0, empty: 0 },
+  }
+}
+
+export function resetFrame(model, frame, k) {
   const { nodes, events, born, waiting } = model
-  const visible = new Uint8Array(nodes.length)
-  const hollow = new Uint8Array(nodes.length)
-  const version = new Int32Array(nodes.length)
-  const written = new Int32Array(nodes.length).fill(-1)
-  const band = new Set(waiting)
-  const counts = { writes: 0, notes: 0, searches: 0, empty: 0 }
+  const { visible, version, written, onBand, counts } = frame
+  written.fill(-1)
+  onBand.fill(0)
+  counts.writes = counts.notes = counts.searches = counts.empty = 0
   for (let i = 0; i < nodes.length; i++) {
-    visible[i] = born[i] <= k ? 1 : 0
+    visible[i] = born[i] < 0 ? 1 : 0
     version[i] = nodes[i].version || 0
   }
-  for (let i = 0; i <= k && i < events.length; i++) {
-    const e = events[i]
-    if (e.kind === 'write') {
-      counts.writes++
-      version[e.star] = e.version || version[e.star]
-      written[e.star] = i
-      hollow[e.star] = 0
-    } else if (e.kind === 'delete') {
-      written[e.star] = i
-      hollow[e.star] = 1
-    } else if (e.kind === 'note') {
-      counts.notes++
-      band.add(e.note)
-    } else if (e.kind === 'consolidate') band.delete(e.note)
-    else if (e.kind === 'search') {
-      counts.searches++
-      if (!e.results) counts.empty++
-    }
+  for (const id of waiting) onBand[frame.bandAt.get(id)] = 1
+  frame.k = -1
+  for (let i = 0; i <= k && i < events.length; i++) applyEvent(model, frame, events[i])
+  return frame
+}
+
+export function applyEvent(model, frame, e) {
+  const { counts } = frame
+  frame.k++
+  if (e.kind === 'write') {
+    counts.writes++
+    frame.visible[e.star] = 1
+    frame.version[e.star] = e.version || frame.version[e.star]
+    frame.written[e.star] = frame.k
+    frame.hollow[e.star] = 0
+  } else if (e.kind === 'delete') {
+    frame.written[e.star] = frame.k
+    frame.hollow[e.star] = 1
+  } else if (e.kind === 'note') {
+    counts.notes++
+    frame.onBand[frame.bandAt.get(e.note)] = 1
+  } else if (e.kind === 'consolidate') frame.onBand[frame.bandAt.get(e.note)] = 0
+  else if (e.kind === 'search') {
+    counts.searches++
+    if (!e.results) counts.empty++
   }
-  return { k, visible, hollow, version, written, band, counts }
+}
+
+// onBand says whether a note waits on the band at this frame.
+export const onBand = (frame, id) => Boolean(frame.onBand[frame.bandAt.get(id)])
+
+export function frameAt(model, k) {
+  return resetFrame(model, newFrame(model), k)
 }

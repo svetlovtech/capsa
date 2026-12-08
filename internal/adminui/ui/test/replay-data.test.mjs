@@ -2,7 +2,10 @@
 // by `npm test` (node --test, no dependency). Every row below is fictional.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CONSOLE, GONE, NO_ACTOR, buildReplay, frameAt } from '../src/replay-data.js'
+import { CONSOLE, GONE, NO_ACTOR, applyEvent, buildReplay, frameAt, newFrame, onBand, resetFrame } from '../src/replay-data.js'
+
+// The notes a frame has on its band, oldest first.
+const bandOf = (m, f) => m.band.filter((id) => onBand(f, id))
 
 // The hours are the sixth of December; NOW is two days later.
 const NOW = Date.parse('2026-12-08T12:00:00Z')
@@ -105,7 +108,7 @@ test('a window opens on its own day: a note that arrived before it waits from th
   const two = buildReplay({ ...rows, days: 1, now: NOW, episodes: { total: 2, episodes: [note(35, '2026-12-07T10:00:00Z'), note(34, '2026-12-07T02:00:00Z')] } })
   assert.deepEqual(two.waiting, [34, 35])
   assert.deepEqual(two.band, [34, 35])
-  assert.deepEqual([...frameAt(two, -1).band], [34, 35])
+  assert.deepEqual(bandOf(two, frameAt(two, -1)), [34, 35])
 })
 
 test('a frame is the memory after an event: what is drawn, what is a hollow ring, what the band holds', () => {
@@ -114,19 +117,19 @@ test('a frame is the memory after an event: what is drawn, what is a hollow ring
   // Before the first event: the stars the feed has no row for, and no note.
   const start = frameAt(m, -1)
   assert.deepEqual([...start.visible], [0, 0, 1, 0])
-  assert.deepEqual([...start.band], [])
+  assert.deepEqual(bandOf(m, start), [])
   // The first event is a note's arrival: it is on the band from then.
-  assert.deepEqual([...frameAt(m, 0).band], [33])
+  assert.deepEqual(bandOf(m, frameAt(m, 0)), [33])
   assert.deepEqual(start.counts, { writes: 0, notes: 0, searches: 0, empty: 0 })
   // After the delete (the ninth event): a hollow ring stays, and no note is consolidated yet.
   const cut = frameAt(m, 8)
   assert.deepEqual([...cut.visible], [1, 1, 1, 1])
   assert.deepEqual([...cut.hollow], [0, 0, 0, 1])
-  assert.deepEqual([...cut.band], [33, 31, 32])
+  assert.deepEqual(bandOf(m, cut), [33, 31, 32])
   assert.deepEqual(cut.counts, { writes: 3, notes: 3, searches: 1, empty: 0 })
   // At the end: two notes are consolidated and one waits; a star's version is its last write's.
   const end = frameAt(m, m.events.length - 1)
-  assert.deepEqual([...end.band], [32])
+  assert.deepEqual(bandOf(m, end), [32])
   assert.deepEqual(end.counts, { writes: 3, notes: 3, searches: 3, empty: 1 })
   assert.deepEqual([...end.version], [3, 3, 2, 3])
   assert.deepEqual([...end.written], [2, 5, -1, 8])
@@ -163,4 +166,28 @@ test('the cuts of the three listings are said, and the graph says what it left o
   assert.deepEqual(m.cut, { changes: true, queries: true, notes: true })
   assert.equal(m.truncated, true)
   assert.equal(m.leftOut, 40)
+})
+
+test('a frame is stepped forward one event at a time, and reset to any event, making nothing', () => {
+  const m = buildReplay({ ...rows, now: NOW })
+  const f = newFrame(m)
+  const kept = { visible: f.visible, hollow: f.hollow, version: f.version, written: f.written, onBand: f.onBand, counts: f.counts }
+  resetFrame(m, f, -1)
+  m.events.forEach((e) => applyEvent(m, f, e))
+  const end = frameAt(m, m.events.length - 1)
+  assert.deepEqual([...f.visible], [...end.visible])
+  assert.deepEqual([...f.hollow], [...end.hollow])
+  assert.deepEqual([...f.version], [...end.version])
+  assert.deepEqual([...f.written], [...end.written])
+  assert.deepEqual(bandOf(m, f), bandOf(m, end))
+  assert.deepEqual(f.counts, end.counts)
+  // The same arrays: the clock makes nothing while it steps.
+  for (const [name, array] of Object.entries(kept)) assert.equal(f[name === 'counts' ? 'counts' : name], array)
+  // A step back is a reset to the frame after that event.
+  resetFrame(m, f, 8)
+  const cut = frameAt(m, 8)
+  assert.equal(f.k, 8)
+  assert.deepEqual([...f.hollow], [...cut.hollow])
+  assert.deepEqual(f.counts, cut.counts)
+  assert.equal(onBand(f, 33), true)
 })
