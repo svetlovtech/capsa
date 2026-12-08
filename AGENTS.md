@@ -292,8 +292,8 @@ carries the server's code, never its message (rule 1). The vector search ranks a
 chunk only when the configured model made its vector. Measure before
 you claim: [the benchmark](docs/benchmark.md) is the method and the figures — measured
 through the product (`memory_search`), never through a spike's own loader — and on one
-corpus: no table mixes two stores, and the rows before the graph stand under their own
-heading. **The graph's figures are there** — measured 2026-12-05: the
+corpus: no table mixes the figures of 2026-12-04 with the rest, and they stand under
+their own heading. **The graph's figures are there** — measured 2026-12-05: the
 vectors 80.0 % R@5, 90.0 % with `rerank-3-lite`, the word search 58.6 % — and a number
 for the graph is written only after it is measured on it. A new figure goes into it with
 its day and its conditions, and the README quotes it from there (`TestReadmeQuotesTheBenchmark`). `capsa eval run` asks the
@@ -511,9 +511,7 @@ The messages an installer meets, each with its cause and its fix, are in
   width and none without a provider. Their recall on the graph is **measured at one
   scale** — 5,758 chunks: 80.0 % R@5, the same 56 of the 70 answerable questions as
   the exact scan found ([the benchmark](docs/benchmark.md), 2026-12-05); another scale is not
-  measured. The figures of the store before it (an exact scan under 100,000 chunks,
-  93 % of the exact top-10 past them) are history, not a promise about the graph, and
-  `CAPSA_VECTOR_EF_SEARCH` is no setting.
+  measured.
 - A vector with no recorded model (made before the model was kept per chunk) **keeps being
   ranked**; it is pending, and `capsa stats` counts it as `stale_embeddings` until `capsa index` has made it
   again. A vector another *known* model made is never ranked. Do not "fix" a model
@@ -637,11 +635,7 @@ what follows the release is listed as *next*.
     design.md §7's rejection of MCP resources is reversed *for the Skills extension
     only* when that work starts, with a commit that says why.
 13. **Word search as BM25** — done: it is the engine's own index over a chunk's
-    text. The numbers on record — 56 % R@5 through the product against the
-    `tsvector` search's 24 % ([the benchmark](docs/benchmark.md), "The figures of
-    2026-12-04") — were measured before the graph; **on the graph it finds 58.6 % R@5
-    and MRR@10 0.419** (2026-12-05, the benchmark's "The search modes on the graph").
-    Not built, and measured against before the graph: a hybrid with the vectors (a
-    chunk-level RRF at 80 % against the vector order's 75.7 % on the default model of
-    that day, `qwen3-embedding-8b`; on the graph the fusion is below the vectors — the
-    benchmark) and matching the heading (57 % against 56 % — one question).
+    text. **On the graph it finds 58.6 % R@5 and MRR@10 0.419** (2026-12-05, the
+    benchmark's "The search modes on the graph"). Not built: a hybrid with the vectors
+    (the fusion is below the vectors at every cut — the benchmark) and matching the
+    heading (one question apart, measured once).
