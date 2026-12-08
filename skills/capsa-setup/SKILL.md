@@ -59,8 +59,8 @@ The flags, one a line:
 
   ```bash
   cid=$(docker create ghcr.io/helixdb/helixdb:v0.0.21)
+  mkdir -p ~/.local/bin ~/.local/share/helix
   docker cp "$cid":/bin/helix-server ~/.local/bin/helix-server && docker rm "$cid"
-  mkdir -p ~/.local/share/helix
   HELIX_HTTP_ADDR=127.0.0.1:6969 HELIX_GRPC_ADDR=127.0.0.1:8081 HELIX_DATA_DIR="$HOME/.local/share/helix" HELIX_WAL_FLUSH_INTERVAL_MS=5 HELIX_TELEMETRY_LEVEL=off DO_NOT_TRACK=1 ~/.local/bin/helix-server
   ```
 
