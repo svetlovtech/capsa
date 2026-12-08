@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -10,13 +11,10 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// memory_health over service/hygiene.go: where the mess of a bundle is, in
-// counts — what the console's Hygiene page and `capsa lint --dir` end with.
-// A bundle named answers its whole block; none named answers a line a bundle,
-// for every bundle the token may read. It carries no finding a line: those
-// are okf_lint's, and nothing is fixed here. No model is called.
+// memory_health shows counts and no finding a line: a finding is okf_lint's
+// answer, and nothing is fixed here.
 
-// Where the rest of a cut answer is read: a bundle's block in the console,
+// Where the rest of a cut answer is read: a bundle's summary in the console,
 // the bundles of the installation by name.
 const (
 	healthRestConsole = "the console's Hygiene page of this bundle"
@@ -35,13 +33,13 @@ type healthInput struct {
 	Bundle string `json:"bundle"`
 }
 
-// healthOutput is the tool's answer in one of its two shapes: the block of
+// healthOutput is the tool's answer in one of its two shapes: the summary of
 // the bundle named (Hygiene), or a line a bundle (Bundles) when none is.
 type healthOutput struct {
 	// Bundles is one line a bundle — its slug and its figures, without the
-	// block's rows — for every bundle the token may read.
+	// summary's rows — for every bundle the token may read.
 	Bundles []healthLine `json:"bundles,omitempty"`
-	// Hygiene is the block of the bundle named: the service's, as the
+	// Hygiene is the summary of the bundle named: the service's, as the
 	// console's Hygiene page reads it.
 	Hygiene *service.Hygiene `json:"hygiene,omitempty"`
 	// Truncated says rows went to the byte budget, and RestIn says where the
@@ -50,7 +48,7 @@ type healthOutput struct {
 	RestIn    string `json:"rest_in,omitempty"`
 }
 
-// healthLine is one bundle of the unnamed answer: its slug and the block's
+// healthLine is one bundle of the unnamed answer: its slug and the summary's
 // counts, none of its rows.
 type healthLine struct {
 	Bundle          string `json:"bundle"`
@@ -68,7 +66,7 @@ type healthLine struct {
 
 // health answers the hygiene of the bundle named, or a line a bundle of
 // every one the token may read: a foreign bundle is not listed, and named it
-// answers as an unknown one — the service's `visible`, as on every read.
+// answers as an unknown one, as on every read.
 func (s *Server) health(ctx context.Context, _ *gomcp.CallToolRequest, in healthInput) (*gomcp.CallToolResult, healthOutput, error) {
 	var out healthOutput
 	tok, res := s.require(ctx, store.ScopeRead)
@@ -81,7 +79,7 @@ func (s *Server) health(ctx context.Context, _ *gomcp.CallToolRequest, in health
 			return fail("memory_health", err), out, nil
 		}
 		out.Hygiene = h
-		out.fitBlock(s)
+		out.fitSummary(s)
 		return nil, out, nil
 	}
 	bundles, err := s.healthLines(ctx, tok)
@@ -102,7 +100,7 @@ func (s *Server) health(ctx context.Context, _ *gomcp.CallToolRequest, in health
 func (s *Server) healthLines(ctx context.Context, tok *store.Token) ([]healthLine, error) {
 	bundles, err := s.svc.ListBundles(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list bundles: %w", err)
 	}
 	lines := []healthLine{}
 	for i := range bundles {
@@ -111,14 +109,14 @@ func (s *Server) healthLines(ctx context.Context, tok *store.Token) ([]healthLin
 		}
 		h, err := s.svc.Hygiene(ctx, tok, bundles[i].Slug)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("hygiene of bundle %s: %w", bundles[i].Slug, err)
 		}
 		lines = append(lines, healthLineOf(h))
 	}
 	return lines, nil
 }
 
-// healthLineOf is a bundle's block as a line: its counts, none of its rows.
+// healthLineOf is a bundle's summary as a line: its counts, none of its rows.
 func healthLineOf(h *service.Hygiene) healthLine {
 	return healthLine{
 		Bundle: h.Bundle, Concepts: h.Concepts, Current: h.Current, Errors: h.Errors, Warnings: h.Warnings,
@@ -127,12 +125,11 @@ func healthLineOf(h *service.Hygiene) healthLine {
 	}
 }
 
-// fitBlock cuts the block's rows to the byte budget, a named bundle's answer
-// being never whole beyond it. The figures stay; what goes first is the end
-// of the block — the rows by writer, then by type, by folder, the unknown
-// keys and the missing targets — each table to its longest prefix that fits,
-// so the rows kept are the largest of it.
-func (o *healthOutput) fitBlock(s *Server) {
+// fitSummary cuts the summary's rows to the byte budget. The figures stay;
+// what goes first is the end of the summary — the rows by writer, then by
+// type, by folder, the unknown keys and the missing targets — each table to
+// its longest prefix that fits, so the rows kept are the largest of it.
+func (o *healthOutput) fitSummary(s *Server) {
 	h := o.Hygiene.HygieneSummary
 	asIs := func() any {
 		c := *o

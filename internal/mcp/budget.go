@@ -72,17 +72,17 @@ func (s *Server) cut(text string, offset, limit, avail int) cutResult {
 	return c
 }
 
-// fitInto cuts the rows at to to the longest prefix whose answer — the
-// whole answer, as build makes it with the rows in place — fits the byte
-// budget, and says whether any went. The figures around them are the
-// caller's: they are never cut.
-func fitInto[T any](s *Server, build func() any, to *[]T) bool {
-	whole := *to
-	*to = fitRows(s, whole, func(rows []T) any {
-		*to = rows
+// fitInto shortens rows to the longest prefix whose answer — the whole
+// answer, as build makes it with the rows in place — fits the byte budget,
+// and says whether any row went. The figures around them are the caller's:
+// they are never cut.
+func fitInto[T any](s *Server, build func() any, rows *[]T) bool {
+	whole := *rows
+	*rows = fitRows(s, whole, func(kept []T) any {
+		*rows = kept
 		return build()
 	})
-	return len(*to) < len(whole)
+	return len(*rows) < len(whole)
 }
 
 // fitRows returns the longest prefix of rows whose answer — built by build,
