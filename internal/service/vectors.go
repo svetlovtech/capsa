@@ -178,6 +178,11 @@ func (s *Service) takeVectors(ctx context.Context, slug, identity string, vr *Ve
 			if _, err := s.repo.StoreChunkVectors(ctx, identity, reqs[i], awaited && i == len(reqs)-1); err != nil {
 				return fmt.Errorf("import vectors: %w", err)
 			}
+			// Counted once the request is off: a page the store refuses is
+			// not taken, and the document says how far the import came.
+			for _, c := range reqs[i] {
+				st.Taken += len(c.Ords)
+			}
 		}
 		return nil
 	}
@@ -304,7 +309,6 @@ func (s *Service) matchVectors(line *ConceptVectors, vecs [][]float32, stored *s
 			in.ID, in.Version = stored.ID, stored.Version
 			in.Ords = append(in.Ords, c.Ord)
 			in.Vectors = append(in.Vectors, vecs[i])
-			st.Taken++
 		}
 	}
 }
