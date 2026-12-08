@@ -357,7 +357,7 @@ function Summary({ slug, h, at, onRefresh }) {
           </Figure>
           <Figure term="Missing targets" value={count(h.missing_targets)} at={at}>
             <p>
-              What {count(h.dangling_links)} links point at and nobody has written yet{h.missing_targets ? ' — the five most wanted are below' : ''}.
+              What {count(h.dangling_links)} links point at and nobody has written yet{h.missing_targets ? ' — the most wanted are below' : ''}.
             </p>
           </Figure>
           <Figure term="Episodes waiting" value={count(waiting)} at={at}>
