@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+### Added
+
+- **store** — `FirstChangeSince` and `EpisodesInWindow`: the first row at or after an instant is found by a binary
+  search over the counter, and no index of a time is in the contract; a window of the episodes reads one page on
+  `seq` under the token's bundle restriction ([docs/helixdb.md](docs/helixdb.md), "The seek by a time").
+- **cli** — `capsa doctor` reads the engine's `queries.missing_indexes`: a `warn` that keeps the engine's lines; a
+  line whose label and property the contract indexes names the index and what builds it, any other names nothing
+  to run.
+
 ## [0.3.3] - 2026-12-08
 
 A search that answers files, a linter that sees the mess, the hygiene of a bundle in one answer and on a screen, and a
