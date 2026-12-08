@@ -26,6 +26,7 @@ capsa lint --dir PATH --strict        # warnings fail too
 capsa lint --dir PATH --fix           # dry run: what would change, exit 1 if anything would
 capsa lint --dir PATH --fix --yes     # write the files (through the bundle root)
 capsa lint --slug SLUG --fix --yes    # a new version of each fixed concept, actor cli:lint
+capsa lint --dir PATH --exclude PATTERN  # left out of the lint and of its hygiene (repeatable; capsa import's patterns)
 capsa lint --rules                    # id, severity, spec section, description
 ```
 
@@ -33,7 +34,7 @@ Exit status: **0** without errors; **1** with errors, with warnings under
 `--strict`, or when a `--fix` dry run would change something (so a
 script notices that nothing was written); **2** for a
 usage error (no target, both targets, an unknown format, `--yes` without
-`--fix`, `--fix` with `--format sarif`).
+`--fix`, `--fix` with `--format sarif`, `--exclude` without `--dir`).
 
 The text format is `path:line: severity [rule] message`; the bundle itself is
 `-`, and a finding about a file as a whole has no line. The last line is the

@@ -2,6 +2,11 @@
 
 ### Added
 
+- **lint** — `capsa import` and `capsa lint --dir` take `--exclude PATTERN` (`-e`, repeatable): what the patterns
+  name is left out of the directory as capsa reads it — a name at any depth, a directory with its tree — never
+  linted and never stored, counted as `excluded` in the import's document; with `--prune` the flag needs `--yes`.
+  The import's lint names where its findings come from: `top_rules`, the five rules with the most, in the
+  document and in one line on stderr after the import, which says they do not block it.
 - **store** — The seek by a time assumes the counter and the server's clock rise together; what it answers after
   the clock stepped back — a row of a window above the ceiling or below the floor, a change the feed at a time
   skips — is pinned by tests, and `docs/helixdb.md` section 8 says what is measured and what is only pinned.
