@@ -29,4 +29,4 @@ Tick a box when the write answered and its `version` or `changed` was read.
 - Never another holder's task: no note under a claim this token does not hold, and no write over a claimed task's file.
 - Never a task's body through `memory_edit` — it is refused. A task's state is its note.
 - Write what a reader of the concept will need without this conversation: full sentences, a date as the day of this session, a name and not "it".
-- Every write is stored as plaintext — capsa has no encryption and takes no key — so a secret stays out of a checkpoint.
+- A secret stays out of a checkpoint: every write is stored as written.
