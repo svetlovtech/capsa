@@ -20,6 +20,13 @@
 - **docs** — the release notes and `go.mod` say only what a reader does now: where the server listens, where the data
   stands, how it is backed up.
 
+### Fixed
+
+- **tokens** — a name is free again once the token that held it is revoked: the node keeps it as `called`, the next
+  token may take the same name, and `id` tells the two apart — on every audit row, and as `token_id` beside `actor`
+  on a change of the feed. `capsa token list` lists every token under the name it was called, the revoked ones
+  included.
+
 ## [0.3.6] - 2026-12-08
 
 `capsa init`, the secret gate at the import, the compose files of the published image and a checklist of a setup
