@@ -2,7 +2,7 @@
 // by `npm test` (node --test, no dependency). Every row below is fictional.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CONSOLE, GONE, NO_ACTOR, buildReplay } from '../src/replay-data.js'
+import { CONSOLE, GONE, NO_ACTOR, buildReplay, frameAt } from '../src/replay-data.js'
 
 // The hours are the sixth of December; NOW is two days later.
 const NOW = Date.parse('2026-12-08T12:00:00Z')
@@ -101,6 +101,44 @@ test('a window opens on its own day: a note that arrived before it waits from th
   assert.deepEqual(none.waiting, [32])
   // No write falls in the window: no star is born, and none is a ghost.
   assert.deepEqual([...none.born], [-1, -1, -1])
+  // Two that waited stand the oldest first, though the log answers its newest first.
+  const two = buildReplay({ ...rows, days: 1, now: NOW, episodes: { total: 2, episodes: [note(35, '2026-12-07T10:00:00Z'), note(34, '2026-12-07T02:00:00Z')] } })
+  assert.deepEqual(two.waiting, [34, 35])
+  assert.deepEqual(two.band, [34, 35])
+  assert.deepEqual([...frameAt(two, -1).band], [34, 35])
+})
+
+test('a frame is the memory after an event: what is drawn, what is a hollow ring, what the band holds', () => {
+  const m = buildReplay({ ...rows, now: NOW })
+  assert.deepEqual(m.band, [33, 31, 32])
+  // Before the first event: the stars the feed has no row for, and no note.
+  const start = frameAt(m, -1)
+  assert.deepEqual([...start.visible], [0, 0, 1, 0])
+  assert.deepEqual([...start.band], [])
+  // The first event is a note's arrival: it is on the band from then.
+  assert.deepEqual([...frameAt(m, 0).band], [33])
+  assert.deepEqual(start.counts, { writes: 0, notes: 0, searches: 0, empty: 0 })
+  // After the delete (the ninth event): a hollow ring stays, and no note is consolidated yet.
+  const cut = frameAt(m, 8)
+  assert.deepEqual([...cut.visible], [1, 1, 1, 1])
+  assert.deepEqual([...cut.hollow], [0, 0, 0, 1])
+  assert.deepEqual([...cut.band], [33, 31, 32])
+  assert.deepEqual(cut.counts, { writes: 3, notes: 3, searches: 1, empty: 0 })
+  // At the end: two notes are consolidated and one waits; a star's version is its last write's.
+  const end = frameAt(m, m.events.length - 1)
+  assert.deepEqual([...end.band], [32])
+  assert.deepEqual(end.counts, { writes: 3, notes: 3, searches: 3, empty: 1 })
+  assert.deepEqual([...end.version], [3, 3, 2, 3])
+  assert.deepEqual([...end.written], [2, 5, -1, 8])
+  // A write after a delete lights the star again.
+  const again = buildReplay({
+    ...rows,
+    changes: { cut: false, rows: [change('concept.put', 'run', 1, 'agent'), change('concept.delete', 'run', 2, 'agent'), change('concept.put', 'run', 3, 'agent')] },
+    queries: { rows: [], cut: false },
+    episodes: { episodes: [], total: 0 },
+  })
+  assert.deepEqual([...frameAt(again, 1).hollow], [1, 0, 0])
+  assert.deepEqual([...frameAt(again, 2).hollow], [0, 0, 0])
 })
 
 test('the actors are named once, each with its events counted, and a write without an actor is nobody’s', () => {

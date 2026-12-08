@@ -143,12 +143,15 @@ export function tick(L) {
   return L.temp < 0.4
 }
 
-// fitLayout centres a field in its box: the view that paints it.
-export function fitLayout(canvas, x, y) {
+// fitLayout centres a field in its box: the view that paints it. inset, in
+// the page's pixels, keeps the field clear of what the canvas draws above,
+// under or beside it.
+export function fitLayout(canvas, x, y, inset) {
   if (!canvas) return null
   const dpr = window.devicePixelRatio || 1
-  const w = canvas.width / dpr
-  const h = canvas.height / dpr
+  const { top = 0, bottom = 0, left = 0, right = 0 } = inset || {}
+  const w = canvas.width / dpr - left - right
+  const h = canvas.height / dpr - top - bottom
   let x0 = Infinity
   let y0 = Infinity
   let x1 = -Infinity
@@ -160,7 +163,7 @@ export function fitLayout(canvas, x, y) {
     y1 = Math.max(y1, y[i])
   }
   const k = Math.min(1.6, (0.9 * Math.min(w / Math.max(x1 - x0, 1), h / Math.max(y1 - y0, 1))))
-  return { k, tx: w / 2 - ((x0 + x1) / 2) * k, ty: h / 2 - ((y0 + y1) / 2) * k }
+  return { k, tx: left + w / 2 - ((x0 + x1) / 2) * k, ty: top + h / 2 - ((y0 + y1) / 2) * k }
 }
 
 // starAt is the star under a point of the canvas, by the page's own

@@ -224,8 +224,8 @@ function Ends({ paths, onOpen }) {
 // StarReader is the concept a click opened, in the reader the content
 // browser uses: one read of the concept, the star's own facts beside it and
 // its lines as text. The whole of it — the chunks, the versions, the editor
-// — is Browse's.
-function StarReader({ slug, path, star, lines, onClose, onOpen }) {
+// — is Browse's. The Replay opens the same reader beside its field.
+export function StarReader({ slug, path, star, lines, onClose, onOpen }) {
   const [st, setSt] = useState({ data: null, error: null, tick: 0 })
   const heading = useRef(null)
   useEffect(() => {

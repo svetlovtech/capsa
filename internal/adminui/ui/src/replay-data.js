@@ -128,18 +128,22 @@ export function buildReplay({ slug, days, graph, changes, queries, episodes, tok
       events.push({ t: ms(r.at), at: r.at, kind: 'row', actor: r.actor ? actor(r.actor) : -1, path: r.path || '', feed: r.kind })
     }
   }
-  // A note that arrived before the window waits from the first frame.
+  // A note that arrived before the window waits from the first frame. The
+  // log answers its newest first; the band keeps the oldest at its left.
   const waiting = []
+  const before = []
   for (const e of episodes.episodes || []) {
     const arrived = ms(e.happened_at)
     const marked = e.consolidated_at ? ms(e.consolidated_at) : NaN
     if (arrived >= from) events.push({ t: arrived, at: e.happened_at, kind: 'note', note: e.id })
-    else if (!(marked < from)) waiting.push(e.id)
+    else if (!(marked < from)) before.push({ id: e.id, t: arrived })
     if (e.consolidated_at && marked >= from) {
       const to = (e.cited_by || []).map((p) => at.get(p)).filter((i) => i !== undefined)
       events.push({ t: marked, at: e.consolidated_at, kind: 'consolidate', note: e.id, to, outcome: e.outcome || '' })
     }
   }
+  before.sort((a, b) => a.t - b.t)
+  for (const n of before) waiting.push(n.id)
   const names = new Map((tokens || []).map((t) => [t.id, t.name]))
   for (const q of queries.rows || []) {
     if (q.bundle && q.bundle !== slug) continue
@@ -151,6 +155,9 @@ export function buildReplay({ slug, days, graph, changes, queries, episodes, tok
   }
   const key = (e) => `${e.feed || e.kind}`
   events.sort((a, b) => a.t - b.t || key(a).localeCompare(key(b)) || (a.id || 0) - (b.id || 0))
+  // band is the notes of the log band in the order of their arrival: those
+  // that waited at the window's start, then those that arrived in it.
+  const band = waiting.concat(events.filter((e) => e.kind === 'note').map((e) => e.note))
 
   // born is the event a star is born at: -1 for one the feed has no row
   // for in the window. lastWrite is the event of its last write.
@@ -172,9 +179,49 @@ export function buildReplay({ slug, days, graph, changes, queries, episodes, tok
     born,
     lastWrite,
     waiting,
+    band,
     cut: { changes: Boolean(changes.cut), queries: Boolean(queries.cut), notes: (episodes.total || 0) > notes.length },
     truncated: Boolean(graph.truncated),
     leftOut: graph.left_out || 0,
     tasks: graph.tasks || 0,
   }
+}
+
+// frameAt is the memory after event k: which stars are drawn and which are
+// hollow rings (deleted, and not written since), the version of each star
+// and the event of its last write (-1: before the log), the notes on the
+// log band, and the frame's counts. k is -1 before the first event. A star
+// the feed has no row for in the window is drawn at every frame.
+export function frameAt(model, k) {
+  const { nodes, events, born, waiting } = model
+  const visible = new Uint8Array(nodes.length)
+  const hollow = new Uint8Array(nodes.length)
+  const version = new Int32Array(nodes.length)
+  const written = new Int32Array(nodes.length).fill(-1)
+  const band = new Set(waiting)
+  const counts = { writes: 0, notes: 0, searches: 0, empty: 0 }
+  for (let i = 0; i < nodes.length; i++) {
+    visible[i] = born[i] <= k ? 1 : 0
+    version[i] = nodes[i].version || 0
+  }
+  for (let i = 0; i <= k && i < events.length; i++) {
+    const e = events[i]
+    if (e.kind === 'write') {
+      counts.writes++
+      version[e.star] = e.version || version[e.star]
+      written[e.star] = i
+      hollow[e.star] = 0
+    } else if (e.kind === 'delete') {
+      written[e.star] = i
+      hollow[e.star] = 1
+    } else if (e.kind === 'note') {
+      counts.notes++
+      band.add(e.note)
+    } else if (e.kind === 'consolidate') band.delete(e.note)
+    else if (e.kind === 'search') {
+      counts.searches++
+      if (!e.results) counts.empty++
+    }
+  }
+  return { k, visible, hollow, version, written, band, counts }
 }
