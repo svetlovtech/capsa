@@ -6,27 +6,39 @@
 // - /hygiene/<slug>: the counts as figures, each with its reason under it;
 //   the same counts by folder, by type and by writer — a row's counts beside
 //   its concepts, so the share is read; the unknown keys most used and the
-//   five most wanted missing targets.
-// The screen shows where a mess is, never a finding a line: the findings are
-// read at the linter's doors (`capsa lint --slug`, `okf_lint`), which the one
-// line of the lint names. Every count is a way to where it can be acted on
-// where a route exists: the rows to the catalogue, the backlog to Notes, an
-// island to the map. Every string of the API is a text node.
+//   five most wanted missing targets; then the lint's findings — the report
+//   read once, fifty rows a page on the page, a filter by rule, every row a
+//   way to its concept — and the safe fixes in one button, behind the
+//   console's confirm.
+// A finding's message is the linter's own: it may quote a key, a heading or
+// a link target of the concept. Every string of the API is a text node.
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
-import { Failure, Figure, Loading, View, When } from './ui.jsx'
+import { Alert, Dialog, Failure, Figure, Loading, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import './hygiene.css'
 
 const enc = encodeURIComponent
+const encPath = (p) => String(p || '').split('/').map(enc).join('/')
 const apiBase = (slug) => `/api/admin/bundles/${enc(slug)}`
 const count = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : '—')
 const ROOT = '.'
 // KIBYTES is the lint's GiantBodyBytes (okf/lint.go): the body over which a
 // concept is a giant.
 const GIANT_KIB = 32
+// FINDINGS_PAGE is how many findings a page holds. The report is read once;
+// the pages are cut from it here.
+const FINDINGS_PAGE = 50
+// FIXED_SHOWN is how many of the paths a run of the safe fixes changed are
+// named under the figures: the rest is a count.
+const FIXED_SHOWN = 12
+// BROKEN_LINK is the rule of a link whose target is not in the bundle — one
+// finding a link, where the hygiene counts the targets.
+const BROKEN_LINK = 'OKF-I007'
+// SEVERITIES ranks a severity: errors first, in the filter and nowhere else.
+const SEVERITIES = ['error', 'warning', 'info']
 
 // SIGNALS is the list's columns: the counts that say a mess at a glance.
 const SIGNALS = [
@@ -211,7 +223,7 @@ function HygieneBundles() {
             </table>
           </div>
           <p className="help">
-            A row opens the bundle&apos;s screen: the counts by folder, by type and by writer. The findings behind the lint&apos;s counts are read at <code>capsa lint --slug &lt;slug&gt;</code> or <code>okf_lint</code>.
+            A row opens the bundle&apos;s screen: the counts by folder, by type and by writer, then the lint&apos;s findings — a way to each concept, and the safe fixes in one button.
           </p>
         </>
       )}
@@ -376,8 +388,8 @@ function Summary({ slug, h, at, onRefresh }) {
           </Figure>
         </dl>
         <p className="hyg-lint">
-          The lint: {count(h.errors)} {h.errors === 1 ? 'error' : 'errors'}, {count(h.warnings)} {h.warnings === 1 ? 'warning' : 'warnings'}, {count(h.infos)} {h.infos === 1 ? 'info' : 'infos'} — read each finding at{' '}
-          <code>capsa lint --slug {slug}</code> or <code>okf_lint</code>. This screen says where they are, not each one.
+          The lint: {count(h.errors)} {h.errors === 1 ? 'error' : 'errors'}, {count(h.warnings)} {h.warnings === 1 ? 'warning' : 'warnings'}, {count(h.infos)} {h.infos === 1 ? 'info' : 'infos'} — the findings are below, a way to each concept; the same report is read at{' '}
+          <code>capsa lint --slug {slug}</code> or <code>okf_lint</code>.
         </p>
       </section>
       <GroupTable title="By folder" noun="Folder" rows={h.by_folder} to={catalogue} />
@@ -387,24 +399,246 @@ function Summary({ slug, h, at, onRefresh }) {
         <PairTable title="Unknown keys most used" noun="Key" other="Concepts" rows={h.keys} />
         <PairTable title="Missing targets most wanted" noun="Target" other="References" rows={h.most_wanted} mono />
       </div>
+      {h.missing_targets > 0 && (
+        <p className="help">
+          The list above counts the targets; the findings of rule <span className="mono">{BROKEN_LINK}</span> below name each link whose target is not in the bundle.
+        </p>
+      )}
     </>
   )
 }
 
-// HygieneBundle is /hygiene/<slug>: the screen of one bundle. A bundle the
-// token may not read is not found, as every read: the API's detail says so.
+// ruleOptions is the filter's list: each rule the report holds, once, with
+// its severity and how many of its findings there are — the severities
+// grouped, errors first, a group by its most findings. «All» is the select's
+// own first option.
+function ruleOptions(findings) {
+  const byRule = new Map()
+  for (const f of findings) {
+    const r = byRule.get(f.rule) || { rule: f.rule, severity: f.severity, n: 0 }
+    r.n += 1
+    byRule.set(f.rule, r)
+  }
+  const rank = (s) => (SEVERITIES.includes(s) ? SEVERITIES.indexOf(s) : SEVERITIES.length)
+  return [...byRule.values()].sort((a, b) => rank(a.severity) - rank(b.severity) || b.n - a.n || a.rule.localeCompare(b.rule))
+}
+
+// Findings is the lint's report under the tables: the lint's own counts, the
+// button of the safe fixes, a filter by rule and FINDINGS_PAGE rows a page,
+// cut on the page from the one read. A row's path opens the concept in the
+// catalogue. No other fix is made from here: a finding without one is a way
+// to its concept and nothing more.
+function Findings({ slug, report, onFixed }) {
+  const catalogue = `/browse/${enc(slug)}`
+  const [rule, setRule] = useState('')
+  const [page, setPage] = useState(0)
+  const [asking, setAsking] = useState(false)
+  const findings = Array.isArray(report.findings) ? report.findings : []
+  const options = ruleOptions(findings)
+  const shown = rule ? findings.filter((f) => f.rule === rule) : findings
+  const pages = Math.max(1, Math.ceil(shown.length / FINDINGS_PAGE))
+  // A report read again may hold fewer pages: the page stays the last one.
+  const current = Math.min(page, pages - 1)
+  const rows = shown.slice(current * FINDINGS_PAGE, (current + 1) * FINDINGS_PAGE)
+  const fixable = findings.filter((f) => f.fix).length
+  return (
+    <section className="hyg-section hyg-findings" aria-labelledby="hyg-findings-title">
+      <div className="hyg-toolbar">
+        <h2 id="hyg-findings-title">The findings</h2>
+        {fixable > 0 && (
+          <button type="button" className="btn btn-primary" onClick={() => setAsking(true)}>
+            {fixable} {fixable === 1 ? 'finding carries' : 'findings carry'} a fix — apply {fixable === 1 ? 'it' : 'them'}
+          </button>
+        )}
+      </div>
+      {findings.length === 0 ? (
+        <p className="state">Nothing to clean.</p>
+      ) : (
+        <>
+          <p className="state">
+            {count(findings.length)} findings · {count(report.errors)} errors · {count(report.warnings)} warnings · {count(report.infos)} infos
+          </p>
+          <div className="filters">
+            <label htmlFor="hyg-rule">
+              Rule
+              <select
+                id="hyg-rule"
+                value={rule}
+                onChange={(e) => {
+                  setRule(e.target.value)
+                  setPage(0)
+                }}
+              >
+                <option value="">all · {count(findings.length)}</option>
+                {options.map((o) => (
+                  <option key={o.rule} value={o.rule}>
+                    {o.rule} · {o.severity} · {count(o.n)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Severity</th>
+                  <th>Rule</th>
+                  <th>Path</th>
+                  <th className="num">Line</th>
+                  <th>Message</th>
+                  <th>Fix</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((f, i) => (
+                  <tr key={i}>
+                    <td className="hyg-sev">{f.severity}</td>
+                    <td className="mono hyg-rule">{f.rule}</td>
+                    <td className="hyg-key">{f.path ? <Link to={`${catalogue}/${encPath(f.path)}`}>{f.path}</Link> : '(the bundle)'}</td>
+                    <td className="num">{f.line || '—'}</td>
+                    <td className="hyg-msg">{f.message}</td>
+                    <td className="hyg-fix">{f.fix || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {pages > 1 && (
+            <div className="hyg-toolbar">
+              <p className="state">
+                {current * FINDINGS_PAGE + 1}–{current * FINDINGS_PAGE + rows.length} of {count(shown.length)}
+              </p>
+              <p className="hyg-pager">
+                <button type="button" className="btn btn-quiet" disabled={current === 0} onClick={() => setPage(current - 1)}>
+                  Previous {FINDINGS_PAGE}
+                </button>
+                <button type="button" className="btn btn-quiet" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>
+                  Next {FINDINGS_PAGE}
+                </button>
+              </p>
+            </div>
+          )}
+        </>
+      )}
+      {asking && (
+        <FixDialog
+          slug={slug}
+          n={fixable}
+          onClose={(failed) => {
+            setAsking(false)
+            // A run that failed may have written the concepts before the
+            // refused one: the screen is read again.
+            if (failed) onFixed(null)
+          }}
+          onFixed={onFixed}
+        />
+      )}
+    </section>
+  )
+}
+
+// FixDialog is the console's confirm of the safe fixes: what apply does and
+// the two ways out, the safe one focused. A failure stays in the dialog with
+// the API's detail; a 403 or a 404 wrote nothing.
+function FixDialog({ slug, n, onClose, onFixed }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const close = () => onClose(error)
+  const apply = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      onFixed(await api.post(`${apiBase(slug)}/lint/fix`, { apply: true }))
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const one = n === 1
+  return (
+    <Dialog
+      title={`Apply the safe fixes to ${slug}?`}
+      onClose={close}
+      locked={busy}
+      actions={
+        <>
+          <button type="button" className="btn btn-quiet" onClick={close} autoFocus disabled={busy}>
+            Not now
+          </button>
+          <button type="button" className="btn btn-primary" onClick={apply} disabled={busy}>
+            {busy ? 'Applying…' : `Apply ${count(n)} ${one ? 'fix' : 'fixes'}`}
+          </button>
+        </>
+      }
+    >
+      <p>
+        {count(n)} {one ? 'finding carries' : 'findings carry'} a fix the linter can make. Each fixed concept is stored as a new version, as the editor stores one; the replaced {one ? 'version stays' : 'versions stay'} in the history. This bundle is read again afterwards.
+      </p>
+      {error && (
+        <Failure error={error} onRetry={apply}>
+          {error.status === 403 && <p>This sign-in may not write that bundle. Nothing changed.</p>}
+          {error.status === 404 && <p>The bundle is gone already — another session deleted it.</p>}
+        </Failure>
+      )}
+    </Dialog>
+  )
+}
+
+// Fixed is what a run of the safe fixes answers: the concepts it changed, a
+// way to each.
+function Fixed({ slug, fixed }) {
+  const n = fixed.length
+  return (
+    <Alert tone="info">
+      <p>{n === 0 ? 'The safe fixes changed nothing.' : `The safe fixes are applied to ${count(n)} ${n === 1 ? 'concept' : 'concepts'}, each a new version. The hygiene and the findings are read again.`}</p>
+      {n > 0 && (
+        <p className="hyg-paths">
+          {fixed.slice(0, FIXED_SHOWN).map((f, i) => (
+            <span key={f.path}>
+              {i > 0 && ', '}
+              <Link to={`/browse/${enc(slug)}/${encPath(f.path)}`}>{f.path}</Link>
+            </span>
+          ))}
+          {n > FIXED_SHOWN && ` — and ${count(n - FIXED_SHOWN)} more`}
+        </p>
+      )}
+    </Alert>
+  )
+}
+
+// HygieneBundle is /hygiene/<slug>: the screen of one bundle — its hygiene
+// and its lint, read once each and together; a run of the safe fixes reads
+// both again. A bundle the token may not read is not found, as every read:
+// the API's detail says so — once, the hygiene's: the findings' read is
+// told only beside a hygiene that was read.
 function HygieneBundle({ slug }) {
   const q = useFetch(`${apiBase(slug)}/hygiene`)
+  const lint = useFetch(`${apiBase(slug)}/lint`)
+  const [fixed, setFixed] = useState(null)
+  const refreshBoth = () => {
+    q.reload()
+    lint.reload()
+  }
+  const applied = (answer) => {
+    setFixed(answer?.fixes ?? null)
+    refreshBoth()
+  }
   return (
     <View title={`Hygiene · ${slug}`}>
-      <p className="lede">Where the mess of this bundle is — the counts, then by folder, by type and by writer.</p>
+      <p className="lede">Where the mess of this bundle is — the counts, by folder, by type and by writer, then the lint&apos;s findings.</p>
       <ScreenSwitch screens={MEMORY_SCREENS} />
       <p className="hyg-back">
         <Link to="/hygiene">All bundles</Link>
       </p>
-      {q.error && <Failure error={q.error} onRetry={q.reload} />}
+      {fixed && <Fixed slug={slug} fixed={fixed} />}
+      {q.error && <Failure error={q.error} onRetry={refreshBoth} />}
       {!q.error && !q.data && <Loading what={`the hygiene of ${slug}`} />}
-      {q.data && <Summary slug={slug} h={q.data} at={q.at} onRefresh={q.reload} />}
+      {q.data && <Summary slug={slug} h={q.data} at={q.at} onRefresh={refreshBoth} />}
+      {q.data && lint.error && <Failure error={lint.error} onRetry={lint.reload} />}
+      {q.data && !lint.error && !lint.data && <Loading what="the lint of the bundle" />}
+      {q.data && lint.data && <Findings slug={slug} report={lint.data} onFixed={applied} />}
     </View>
   )
 }
