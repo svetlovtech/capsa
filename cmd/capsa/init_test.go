@@ -44,16 +44,18 @@ func useDocker(t *testing.T, f *fakeDocker) {
 // fastClock is a clock that advances initProbeEvery a call, and an after
 // that answers at once: the wait for the server runs its two minutes
 // without waiting.
-func fastClock() (func() time.Time, func(time.Duration) <-chan time.Time) {
-	now := time.Unix(0, 0)
-	return func() time.Time {
-			now = now.Add(initProbeEvery)
-			return now
-		}, func(time.Duration) <-chan time.Time {
-			ch := make(chan time.Time)
-			close(ch)
-			return ch
-		}
+func fastClock() (now func() time.Time, after func(time.Duration) <-chan time.Time) {
+	clock := time.Unix(0, 0)
+	now = func() time.Time {
+		clock = clock.Add(initProbeEvery)
+		return clock
+	}
+	after = func(time.Duration) <-chan time.Time {
+		ch := make(chan time.Time)
+		close(ch)
+		return ch
+	}
+	return now, after
 }
 
 // useProbe gives the command's wait for the server a probe of the test's
@@ -200,7 +202,7 @@ func TestInitAgainKeepsTheEnvFile(t *testing.T) {
 	assert.Empty(t, out.stdout, "no document: nothing was written")
 	assert.Empty(t, docker.ups)
 
-	code, out, doc := initRun(t, "init", "--home", home, "--docker", "--yes")
+	code, _, doc := initRun(t, "init", "--home", home, "--docker", "--yes")
 	assert.Equal(t, exitFail, code, "the server never answers: the wait ends the command, the file standing")
 	assert.NotEmpty(t, doc.Backup)
 	got, err := os.ReadFile(doc.Backup)

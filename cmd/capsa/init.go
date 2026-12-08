@@ -70,9 +70,9 @@ const (
 	initKeyHelixPort = "CAPSA_HELIX_PORT"
 	initKeyImageTag  = "CAPSA_IMAGE_TAG"
 	initKeyProfiles  = "COMPOSE_PROFILES"
-	// initPassPrefix is the prefix of the settings written from init's own
+	// initFromEnv is the prefix of the settings written from init's own
 	// environment as they are: the embeddings ones.
-	initPassPrefix = "CAPSA_EMBEDDINGS_"
+	initFromEnv = "CAPSA_EMBEDDINGS_"
 	// initLocalProfile is the Compose profile of the local embeddings model.
 	initLocalProfile = "local-embeddings"
 )
@@ -223,7 +223,11 @@ func (in *initOptions) homePath() (string, error) {
 		}
 		in.home = filepath.Join(dir, ".config", serverName)
 	}
-	return filepath.Abs(in.home)
+	abs, err := filepath.Abs(in.home)
+	if err != nil {
+		return "", fmt.Errorf("the home %s: %w", in.home, err)
+	}
+	return abs, nil
 }
 
 // initRoot is the filesystem capsa init looks for a container's markers
@@ -305,7 +309,10 @@ func (dockerCLI) Up(ctx context.Context, dir, project string) error {
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	cmd.Env = dockerEnv()
-	return cmd.Run()
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("docker compose up: %w", err)
+	}
+	return nil
 }
 
 // dockerEnv is the environment Docker runs under: the path, the home, a
@@ -342,7 +349,7 @@ func initEnv(in *initOptions, mode, helixAddr string, environ []string) []envLin
 		k, v, ok := strings.Cut(kv, "=")
 		switch {
 		case !ok:
-		case strings.HasPrefix(k, initPassPrefix),
+		case strings.HasPrefix(k, initFromEnv),
 			k == initKeyImageTag && mode == initModeDocker,
 			k == initKeyHelixKey && mode == initModeHelix:
 			passed = append(passed, envLine{k, v})
@@ -386,14 +393,21 @@ func envValue(key, v string) (string, error) {
 // unless --yes — then the file is kept as .env.<the moment>.bak before it is
 // written again.
 func initAgain(envPath string, yes bool, now func() time.Time) (backup string, err error) {
-	if _, err := os.Stat(envPath); err != nil {
-		return "", nil // not there, or not readable as one: written as new
+	_, err = os.Stat(envPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil // not there: written as new
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", envPath, err)
 	}
 	if !yes {
 		return "", fmt.Errorf("%s exists: a home that holds an env file is written again with --yes alone — the file is kept as a backup, the login and the tokens that exist are kept", envPath)
 	}
 	backup = envPath + "." + now().UTC().Format("20060102T150405Z") + initBackupSuffix
-	return backup, os.Rename(envPath, backup)
+	if err := os.Rename(envPath, backup); err != nil {
+		return "", fmt.Errorf("keep %s as the backup: %w", envPath, err)
+	}
+	return backup, nil
 }
 
 // writeEnvFile creates the env file, mode 0600 — it may hold a key.
@@ -406,7 +420,10 @@ func writeEnvFile(path, text string) error {
 		_ = f.Close()
 		return fmt.Errorf("write %s: %w", path, err)
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
 }
 
 // writeCompose writes the two compose files of a home, out of the binary.
@@ -427,7 +444,10 @@ func writeUnit(path, envFile string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(unit), 0o644) // #nosec G306 -- the unit names the env file and holds no secret
+	if err := os.WriteFile(path, []byte(unit), 0o644); err != nil { // #nosec G306 -- the unit names the env file and holds no secret
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
 }
 
 // initUnit is the unit's text. A path with whitespace is refused: a unit's
@@ -480,7 +500,7 @@ func awaitReady(ctx context.Context, w io.Writer, probe func(string) error, addr
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("interrupted: %w", ctx.Err())
 		case <-after(initProbeEvery):
 		}
 	}
@@ -648,7 +668,7 @@ func initLogin(ctx context.Context, svc *service.Service, in *initOptions, users
 	}
 	u, err := svc.AddUser(ctx, cliUser, login, password)
 	if err != nil {
-		return err
+		return fmt.Errorf("user add: %w", err)
 	}
 	doc.Login = u.Login
 	if generated {
@@ -669,7 +689,7 @@ func initTokens(ctx context.Context, svc *service.Service, tokens []store.Token,
 		}
 		plaintext, tok, err := svc.CreateTokenWithGroups(ctx, initActor, t.name, split(t.scopes), nil, nil)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("token create %s: %w", t.name, err)
 		}
 		doc.Tokens = append(doc.Tokens, initTokenView{Name: tok.Name, Scopes: tok.Scopes, Token: plaintext})
 		if t.name == initAgentToken {
@@ -729,7 +749,7 @@ func generatePassword() (string, error) {
 	for i := range out {
 		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(alphabet))))
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("generate the password: %w", err)
 		}
 		out[i] = alphabet[n.Int64()]
 	}
@@ -741,7 +761,7 @@ func generatePassword() (string, error) {
 // `none`: search by words alone until an endpoint is added.
 func (in *initOptions) embeddings(lines []envLine) string {
 	for _, l := range lines {
-		if l.key == initPassPrefix+"BASE_URL" && l.value != "" {
+		if l.key == initFromEnv+"BASE_URL" && l.value != "" {
 			return "set"
 		}
 	}
@@ -773,11 +793,11 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 		_, _ = fmt.Fprintf(w, "embeddings: the local model of the %s profile, for the server in the container — a CLI on this host embeds with it "+
 			"once CAPSA_EMBEDDINGS_BASE_URL=http://%s:8081/v1 is in the env file\n", initLocalProfile, loopbackHost)
 	}
-	tokens := "shown once, in the document"
+	shown := "shown once, in the document"
 	if slices.ContainsFunc(doc.Tokens, func(t initTokenView) bool { return t.Kept }) {
-		tokens = "those that existed are kept; the others shown once, in the document"
+		shown = "those that existed are kept; the others shown once, in the document"
 	}
-	_, _ = fmt.Fprintf(w, "tokens: %s\n", tokens)
+	_, _ = fmt.Fprintf(w, "tokens: %s\n", shown)
 	if doc.Stopped != "" {
 		_, _ = fmt.Fprintf(w, "stopped at %s: the env file stands — %s capsa doctor says what is missing\n", doc.Stopped, env)
 		return
