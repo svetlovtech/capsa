@@ -21,17 +21,14 @@
 # From the host, the same server is reachable on 127.0.0.1:6969 (override the
 # port with CAPSA_HELIX_PORT), so the CLI works against it — the image's own
 # binary, the server's version, taken out with `docker compose cp
-# capsa:/capsa ./capsa` (`./capsa version` says which).
+# capsa:/capsa ./capsa` (`./capsa version` says which), or one built locally:
+#   CAPSA_HELIX_URL=http://127.0.0.1:6969 capsa stats
 #
 # The console (`/admin/`) answers a loopback peer alone, and behind the port
 # published below a browser's request arrives from the Docker bridge's
 # gateway — not loopback — and gets 404. To open the console in a browser on
 # the host, add the second file, docker-compose.host.yml, beside this one
 # (its header says what it changes).
-#
-# From the host, the same server is reachable on 127.0.0.1:6969 (override the
-# port with CAPSA_HELIX_PORT), so the CLI built locally works against it:
-#   CAPSA_HELIX_URL=http://127.0.0.1:6969 capsa stats
 #
 # Tokens are never defaulted: mint them with `capsa token create` (above) and
 # hand them to agents as `Authorization: Bearer <token>`.

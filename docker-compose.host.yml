@@ -29,8 +29,10 @@
 # operator's .env sets: only what host networking changes is written here.
 # The file is used beside the first, never alone: it adds to its service.
 #
-# `ports` is reset: the first file publishes 8116, and a service on the
-# host's network publishes nothing (Compose refuses both).
+# `ports` is reset with `!reset` — the tag the merge documents for an override
+# file (docs.docker.com/reference/compose-file/merge, "Reset value"; read on
+# 2026-12-08, run on Compose v2.40.3): the first file publishes 8116, and a
+# service on the host's network publishes nothing (Compose refuses both).
 
 services:
   capsa:

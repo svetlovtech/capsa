@@ -55,7 +55,7 @@ A release starts with a tag `vX.Y.Z` on `main`. `.github/workflows/release.yml` 
 | Alpine | `sudo apk add --allow-untrusted ./capsa_X.Y.Z_linux_amd64.apk` | the package is not signed with an Alpine key; `--allow-untrusted` is needed |
 | Windows | `scoop bucket add capsa https://github.com/svetlovtech/capsa` then `scoop install capsa/capsa` | The bucket is this repository: Scoop reads `capsa.json` from its root, which GoReleaser writes back to this repository at each release — 0.2.0 is the first. amd64 and arm64. The `.zip` from the release works without Scoop. |
 | macOS | `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` | A cask installed from a URL is not upgraded by `brew upgrade`: re-run the command to update. The binary is not signed with an Apple Developer ID; the cask clears the quarantine flag on install. The file exists since 0.2.0. |
-| Anywhere with Docker | `docker run … ghcr.io/svetlovtech/capsa:X.Y.Z` | `docker compose up` in a clone is the easiest first setup (the compose file builds from the checkout). |
+| Anywhere with Docker | `docker run … ghcr.io/svetlovtech/capsa:X.Y.Z` | `docker compose up` of the compose file alone is the easiest first setup (the published image; nothing is built). |
 | From source | `go install github.com/svetlovtech/capsa/cmd/capsa@X.Y.Z` | Go 1.27. |
 
 ## Not done yet, and what it takes
