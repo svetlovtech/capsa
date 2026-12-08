@@ -102,6 +102,9 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
   only on the word of the owner of the bundle.
 - [ ] `capsa stats` — `pending_chunks` reaches 0 once an endpoint embeds them; `capsa index` embeds
   them now (exit 1 while no endpoint is set).
+- [ ] A bundle moves with its vectors when both ends rank the same identity: `capsa export --vectors`
+  writes `.capsa/vectors.jsonl.gz` beside the files, and `capsa import` takes it before embedding —
+  `vectors` in its document says what was taken, or `skipped` and why.
 - [ ] The import's document says `lint: {errors, warnings, top_rules}` — the five rules most of its
   findings come from; `capsa lint --dir` prints them all, `capsa lint --rules` their meaning.
 
