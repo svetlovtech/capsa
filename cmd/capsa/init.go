@@ -118,7 +118,7 @@ func newInitCmd(c *cli) *cobra.Command {
 			"start; with --helix URL nothing is started, and a systemd user unit is written for capsa serve.\n" +
 			"It makes the console's login — the password read with --password-stdin, or generated without a\n" +
 			"terminal and shown once — and two tokens, admin and agent, shown once. A home that holds an env\n" +
-			"file is written again with --yes alone. capsa stores plaintext: no key reaches a flag or the output.",
+			"file is written again with --yes alone. No key reaches a flag or the output.",
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
 			// The flags are parsed by now: a wrong invocation is answered
@@ -459,8 +459,8 @@ func oldEnv(raw []byte) []envLine {
 func renderInitEnv(lines []envLine) (string, error) {
 	var b strings.Builder
 	b.WriteString("# capsa: written by `capsa init`. The settings of every capsa command on this host\n" +
-		"# (ENV_FILE=<this file>), and — with the compose files beside it — of Compose. capsa stores\n" +
-		"# plaintext; the keys here are the ones the environment of capsa init held.\n")
+		"# (ENV_FILE=<this file>), and — with the compose files beside it — of Compose.\n" +
+		"# The keys here are the ones the environment of capsa init held.\n")
 	for _, l := range lines {
 		v, err := envValue(l.key, l.value)
 		if err != nil {
