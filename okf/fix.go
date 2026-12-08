@@ -14,8 +14,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// What the fixers do: the text a Finding carries in Fix, and what
-// ApplyFixes reports as applied.
+// What the fixers do: the text a Finding carries in Fix, and what ApplyFixes reports as applied.
 const (
 	fixTitleFromHeading  = "add title from the first heading"
 	fixTitleFromFilename = "add title from the filename"
@@ -23,23 +22,19 @@ const (
 	fixQuoteOKFVersion   = "quote okf_version"
 )
 
-// fixers maps a rule id to the edit that repairs its finding in place.
-// Every edit changes frontmatter lines only: it inserts a key, or sets the
-// value of a key that is empty, and never re-marshals the block (§4: a
-// producer should not re-serialize what it did not change).
+// fixers maps a rule id to the edit that repairs its finding in place. Every edit changes frontmatter
+// lines only — it inserts a key, or sets the value of a key that is empty — and never re-marshals the
+// block (§4: a producer should not re-serialize what it did not change).
 var fixers = map[string]func(content []byte, f *Finding) (after []byte, what string, ok bool){
 	"OKF-I001": fixTitle,
 	"OKF-I002": fixDescriptionFromProse,
 	"OKF-W020": fixQuoteVersion,
 }
 
-// ApplyFixes applies the fixable findings to files, keyed by bundle-relative
-// path, and returns the files that changed (new byte slices; files itself is
-// not modified) with what was applied to each, as "path: fix". A finding
-// whose fix turns out not to be possible (no heading and no prose line to
-// take a description from, a frontmatter shape the editor does not touch)
-// changes nothing and is not reported. Every edit is checked before it is
-// kept: the result must parse, and the key must hold the intended value.
+// ApplyFixes applies the fixable findings to files, keyed by bundle-relative path, and returns the files
+// that changed (new byte slices; files itself is not modified) with what was applied to each, as "path: fix".
+// A fix that turns out not to be possible changes nothing and is not reported. Every edit is checked before
+// it is kept: the result must parse, and the key must hold the intended value.
 func ApplyFixes(fixable []Finding, files map[string][]byte) (changed map[string][]byte, applied []string, err error) {
 	edits, err := planFixes(fixable, files)
 	if err != nil {
@@ -53,10 +48,9 @@ func ApplyFixes(fixable []Finding, files map[string][]byte) (changed map[string]
 	return changed, applied, nil
 }
 
-// FixContent lints one file and applies the fixes in place: the stored form
-// of a concept. It returns the fixed content (the input itself when nothing
-// changed) and the fixes applied, as their descriptions. Fixing a fixed file
-// changes nothing: every fixer checks its own precondition first.
+// FixContent lints one file and applies the fixes in place: the stored form of a concept. It returns
+// the fixed content (the input itself when nothing changed) and the fixes applied, as their descriptions.
+// Fixing a fixed file changes nothing: every fixer checks its own precondition first.
 func FixContent(id, dir string, content []byte, opts LintOptions) (fixed []byte, applied []string, err error) {
 	findings := LintContent(id, dir, content, opts)
 	edits, err := planFixes(findings, map[string][]byte{id + ".md": content})
@@ -73,7 +67,6 @@ func FixContent(id, dir string, content []byte, opts LintOptions) (fixed []byte,
 	return fixed, applied, nil
 }
 
-// edit is one applied fix.
 type edit struct {
 	path, what string
 	after      []byte
@@ -117,8 +110,7 @@ func fixTitle(content []byte, f *Finding) (after []byte, what string, ok bool) {
 	return after, what, err == nil
 }
 
-// fixDescriptionFromProse sets an absent description from the first prose
-// line of the body (the logic behind WrapDocument).
+// fixDescriptionFromProse sets an absent description from the first prose line of the body (as WrapDocument does).
 func fixDescriptionFromProse(content []byte, _ *Finding) (after []byte, what string, ok bool) {
 	d := splitDocument(content)
 	if d.close < 0 {
@@ -132,8 +124,7 @@ func fixDescriptionFromProse(content []byte, _ *Finding) (after []byte, what str
 	return after, fixDescription, err == nil
 }
 
-// fixQuoteVersion quotes the okf_version of the root index.md: the value as
-// written, so that 0.10 becomes "0.10" and not "0.1".
+// fixQuoteVersion quotes the okf_version of the root index.md as written, so that 0.10 becomes "0.10" and not "0.1".
 func fixQuoteVersion(content []byte, f *Finding) (after []byte, what string, ok bool) {
 	d := splitDocument(content)
 	if d.close < 0 || f.Line < 2 || f.Line > d.close {
@@ -155,10 +146,9 @@ func fixQuoteVersion(content []byte, f *Finding) (after []byte, what string, ok 
 // versionLine is an `okf_version: value` line with an optional comment.
 var versionLine = regexp.MustCompile(`^([ \t]*okf_version[ \t]*:[ \t]*)(.*?)([ \t]+#.*)?$`)
 
-// setFrontmatterString sets key to value in the frontmatter of content: in
-// place when the key exists with an empty value, else as a new line right
-// after the first of the anchors that is present, so that the diff stays
-// small. The result must parse and hold the value, or nothing is changed.
+// setFrontmatterString sets key to value in the frontmatter of content: in place when the key exists
+// with an empty value, else as a new line right after the first of the anchors that is present, so that
+// the diff stays small. The result must parse and hold the value, or nothing is changed.
 func setFrontmatterString(content []byte, key, value string, anchors ...string) ([]byte, error) {
 	d := splitDocument(content)
 	if d.close < 0 {
@@ -188,7 +178,6 @@ func keyValueLine(key string) *regexp.Regexp {
 	return regexp.MustCompile(`^([ \t]*` + regexp.QuoteMeta(key) + `[ \t]*:[ \t]*)(.*?)([ \t]+#.*)?$`)
 }
 
-// document is a file split the way the frontmatter rules read it.
 type document struct {
 	bom   bool
 	lines []string // without terminators, CR stripped, byte order mark stripped
@@ -220,10 +209,9 @@ func (d *document) keyLine(key string) int {
 	return 0
 }
 
-// insertAfter returns where a new top-level key goes: right after the first
-// anchor that has a line of its own (after the indented lines of its block
-// scalar, when it ends with one), with the line terminator to use; before
-// the closing "---" when no anchor is present.
+// insertAfter returns where a new top-level key goes: right after the first anchor that has a line of
+// its own (after the indented lines of a block scalar it ends with), with the line terminator to use;
+// before the closing "---" when no anchor is present.
 func (d *document) insertAfter(lines, anchors []string) (at int, terminator string) {
 	terminator = "\n"
 	for _, a := range anchors {
@@ -237,8 +225,7 @@ func (d *document) insertAfter(lines, anchors []string) (at int, terminator stri
 	return d.close, terminator
 }
 
-// afterBlock is the index after the line at (1-based) i and the indented
-// lines that belong to a block scalar it may end with.
+// afterBlock is the index after the line at (1-based) i and the indented lines of a block scalar it may end with.
 func (d *document) afterBlock(i int) int {
 	body := d.lines[i-1]
 	if !blockScalarSuffix.MatchString(body) {
@@ -264,7 +251,6 @@ func lineTerminator(raw string) string {
 	return "\n"
 }
 
-// frontmatterValue reads a top-level string key of the frontmatter block.
 func frontmatterValue(content []byte, key string) (string, bool) {
 	d := splitDocument(content)
 	if d.close < 0 {
@@ -289,8 +275,7 @@ func firstHeading(content []byte) string {
 	return ""
 }
 
-// yamlScalar writes s as a YAML scalar: plain when that reads back as the
-// same string, else double-quoted.
+// yamlScalar writes s as a YAML scalar: plain when that reads back as the same string, else double-quoted.
 func yamlScalar(s string) string {
 	if plainSafe(s) {
 		return s
@@ -298,9 +283,8 @@ func yamlScalar(s string) string {
 	return strconv.Quote(s)
 }
 
-// plainSafe reports whether s reads back as itself from a plain scalar: no
-// indicator character at the start, no ": " or " #" inside, no trailing
-// colon or space, and nothing that looks like a number, a boolean or a date.
+// plainSafe reports whether s reads back as itself from a plain scalar: no indicator character at the
+// start, no ": " or " #" inside, no trailing colon or space, nothing that looks like a number, a boolean or a date.
 func plainSafe(s string) bool {
 	if s == "" || s != strings.TrimSpace(s) || strings.ContainsAny(s, "\n\r\t") || !utf8.ValidString(s) {
 		return false
@@ -308,9 +292,6 @@ func plainSafe(s string) bool {
 	return noIndicator(s) && notNumeric(s) && notKeyword(s)
 }
 
-// noIndicator reports whether s carries nothing a plain scalar reads as
-// structure: an indicator character at the start, ": " or " #" inside, or a
-// trailing colon.
 func noIndicator(s string) bool {
 	return !strings.ContainsAny(s[:1], "-?:,[]{}#&*!|>'\"%@`+") && !strings.Contains(s, ": ") && !strings.Contains(s, " #") && !strings.HasSuffix(s, ":")
 }
@@ -320,8 +301,7 @@ func notNumeric(s string) bool {
 	return s[0] != '.' && (s[0] < '0' || s[0] > '9')
 }
 
-// notKeyword reports whether s is not one of the words a plain scalar reads
-// as a boolean or as null.
+// notKeyword reports whether s is none of the words a plain scalar reads as a boolean or as null.
 func notKeyword(s string) bool {
 	if s[0] >= utf8.RuneSelf {
 		return true
