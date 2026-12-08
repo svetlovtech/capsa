@@ -530,9 +530,12 @@ goes (`{env:CAPSA_TOKEN}` for OpenCode, `${CAPSA_TOKEN}` for Claude Code,
 `--bearer-token-env-var` for Codex), so the token is in neither the command
 line nor the file (Codex over stdio: in the command's arguments, as the
 answer's note says) — **set `CAPSA_TOKEN` to this token in the client's
-environment before the client runs**, as the answer's `applied.env` names. The client must be on `PATH`; when the answer says
-`applied: null` or carries a non-zero `applied.exit_code` (exit 1), add the
-entry of `client_config` by hand.
+environment before the client runs**, as the answer's `applied.env` names. The client must be on `PATH`
+and able to start — one whose interpreter line names a program that is not
+there runs nothing (`applied: null`): when the command exits 1 (the answer
+says `applied: null`, carries a non-zero `applied.exit_code`, or says it was
+interrupted), add the entry of `client_config` by hand. An interrupt (Ctrl-C)
+while the client runs stops its command, and the token is still printed.
 
 Optional `--bundles kb,ops` limits a token to those bundles. The slugs must
 exist already — capsa resolves them to bundle ids at creation and answers
