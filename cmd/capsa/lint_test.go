@@ -389,6 +389,95 @@ func TestLintStoredBundle(t *testing.T) {
 	assert.ErrorIs(t, err, service.ErrNoBundle)
 }
 
+// `--slug` answers the hygiene after the verdict: the counts a line, the
+// keys most used, the target nobody wrote, the three tables and the backlog
+// in the text format, a "hygiene" key in the JSON document — and nothing of
+// it for a directory, for SARIF or under --fix. The block carries no title,
+// no description and no key's value.
+func TestLintStoredHygiene(t *testing.T) {
+	client := testdb.New(t)
+	t.Setenv(envHelixURL, client.URL())
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
+	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
+	root := t.TempDir()
+	for _, f := range []struct{ path, content string }{
+		// One word and an unknown key, linked both ways with joy.
+		{"services/chat.md", "---\ntype: Service\ntitle: chat\ndescription: The bridge\nowner: team-x\ngenerated: { by: agent:a, at: \"2026-06-20T00:00:00Z\" }\n---\n# chat\n\nSee [joy](joy.md).\n"},
+		{"services/joy.md", "---\ntype: Service\ntitle: The joy of the service\ndescription: Joy itself\nowner: team-x\ngenerated: { by: agent:a, at: \"2026-06-20T00:00:00Z\" }\n---\n# joy\n\nBack to [chat](chat.md).\n"},
+		// An island: its one link points at a target nobody wrote.
+		{"run/deploy.md", "---\ntype: How-to\ntitle: Deploy\npriority: high\n---\n# deploy\n\nSee [gone](gone.md).\n"},
+		{"run/notes.md", "---\ntype: How-to\ntitle: Field notes\n---\n# notes\n"},
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, f.path)), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, f.path), []byte(f.content), 0o644))
+	}
+	_, err := cliRun(t, "import", flagDir, root, flagSlug, "kb", "--index=false")
+	require.NoError(t, err)
+
+	out, err := cliRun(t, cmdLint, flagSlug, "kb")
+	require.NoError(t, err, "warnings and infos alone do not fail")
+	i := strings.Index(out, "4 files checked: 0 errors, 3 warnings, ")
+	require.NotEqual(t, -1, i, "the verdict line comes before the block")
+	block := out[i:]
+	assert.Contains(t, block, "Hygiene of kb: 4 concepts (4 current); islands 2, unknown_keys 3, giants 0, one_word_titles 2, "+
+		"shared_titles 0, no_description 2, unverified 2, stale 0, dangling_links 1, missing_targets 1.\n")
+	assert.Contains(t, block, "unknown keys most used: owner (2 concepts), priority (1 concept)\n")
+	assert.Contains(t, block, "1 link target nobody wrote; the most wanted: run/gone.md (1 reference)\n")
+	assert.Equal(t, 1, strings.Count(out, "nobody wrote"), "the line is in the block, not printed twice")
+	assert.Contains(t, block, "by folder (concepts, islands, unknown_keys, giants, one_word_titles, no_description):\n")
+	assert.Contains(t, block, "by type (")
+	assert.Contains(t, block, "by writer (")
+	// A row a line: its key, then the six columns, whatever the padding.
+	var rows []string
+	for line := range strings.SplitSeq(block, "\n") {
+		if fields := strings.Fields(line); len(fields) == 7 && strings.HasPrefix(line, "  ") {
+			rows = append(rows, strings.Join(fields, " "))
+		}
+	}
+	assert.Equal(t, []string{
+		"run 2 2 1 0 1 2", "services 2 0 2 0 1 0", // the folders: a tie in concepts goes in key order
+		"How-to 2 2 1 0 1 2", "Service 2 0 2 0 1 0", // the types
+		"(none) 2 2 1 0 1 2", "agent:a 2 0 2 0 1 0", // the writers: a concept without generated is its own row
+	}, rows, "the three tables, the columns named once")
+	assert.True(t, strings.HasSuffix(block, "Backlog: nothing waiting.\n"), "the backlog ends the block")
+	for _, secret := range []string{"The joy of the service", "Joy itself", "The bridge", "team-x", "high", "Field notes"} {
+		assert.NotContains(t, block, secret, "the block carries identifiers and counts alone")
+	}
+
+	out, err = cliRun(t, cmdLint, flagSlug, "kb", flagFormat, "json")
+	require.NoError(t, err)
+	var doc struct {
+		service.LintReport
+		Hygiene *service.Hygiene `json:"hygiene"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &doc))
+	assert.Equal(t, "stored", doc.Source, "the report's keys are as they were")
+	assert.Equal(t, 3, doc.Warnings)
+	require.NotNil(t, doc.Hygiene)
+	assert.Equal(t, "kb", doc.Hygiene.Bundle)
+	assert.Equal(t, 4, doc.Hygiene.Concepts)
+	assert.Equal(t, []service.HygieneKey{{Key: "owner", Concepts: 2}, {Key: "priority", Concepts: 1}}, doc.Hygiene.Keys)
+	assert.Equal(t, []service.HygieneGroup{{Key: "(none)", Concepts: 2, Islands: 2, UnknownKeys: 1, OneWordTitles: 1, NoDescription: 2},
+		{Key: "agent:a", Concepts: 2, UnknownKeys: 2, OneWordTitles: 1}}, doc.Hygiene.ByWriter)
+	assert.Zero(t, doc.Hygiene.Backlog.EpisodesWaiting)
+	assert.Nil(t, doc.Hygiene.Backlog.OldestAt)
+	assert.Less(t, strings.Index(out, "\"missing_targets\""), strings.Index(out, "\"hygiene\""),
+		"an additive key: the report's keys keep their order")
+
+	out, err = cliRun(t, cmdLint, flagSlug, "kb", flagFormat, "sarif")
+	require.NoError(t, err)
+	assert.NotContains(t, out, "\"hygiene\"", "SARIF is as it was")
+
+	out, err = cliRun(t, cmdLint, flagDir, root)
+	require.NoError(t, err)
+	assert.NotContains(t, out, "Hygiene of", "a directory gets no block")
+	assert.Contains(t, out, "1 link target nobody wrote; the most wanted: run/gone.md (1 reference)\n")
+
+	out, err = cliRun(t, cmdLint, flagSlug, "kb", "--fix", flagFormat, "json")
+	assert.Equal(t, 1, exitCode(err), "the dry run would change a concept")
+	assert.NotContains(t, out, "\"hygiene\"", "a fix run prints the run, not the summary")
+}
+
 // The lease invariant holds for the CLI too. `capsa lint --slug --fix --yes`
 // writes as the process, with a token of no id, and a token of no id holds
 // no lease: a fix that would change a claimed task is refused with the

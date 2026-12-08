@@ -9,6 +9,11 @@
   `okf.LintReport.MissingTargets` ranks, by the links that point at them, the targets `OKF-I007` reports one
   finding at a time: `capsa lint` names the five most wanted after its verdict, the JSON and `okf_lint` carry the
   list. A write's `lint` counts an unknown key as a warning, as an import does.
+- **lint** — the hygiene of a stored bundle in one answer: `capsa lint --slug` prints it after the verdict — the
+  counts of the whole bundle, the same by folder, by type and by writer, the unknown keys most used, the most wanted
+  targets and the consolidation backlog — and carries it in the JSON under `hygiene`, an additive key.
+  `GET /bundles/{slug}/hygiene` — both doors, `read` on `/api/v1` — answers it: counts and identifiers only, never a
+  title, a body or a key's value.
 - **tasks** — A handoff goes with the release: `task_update` with `action: release` takes `handoff` — where the holder stopped and what is next, 1–2 000 characters — and the route `tasks/release` the same; the note is written to the task's journal in the same request as the release's version, so a refused release leaves no version, no note and no row, and the next `task_claim` reads it first among the notes. The answer names the note (`note: {id, at}`).
 
 ### Changed

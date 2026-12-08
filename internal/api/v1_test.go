@@ -220,7 +220,7 @@ func TestV1Index(t *testing.T) {
 	for _, tok := range []struct {
 		name, plaintext string
 		reads, writes   int
-	}{{"full", f.full, 14, 16}, {"reader", f.reader, 14, 0}, {"writer", f.writer, 0, 16}, {"other", f.other, 14, 16}} {
+	}{{"full", f.full, 15, 16}, {"reader", f.reader, 15, 0}, {"writer", f.writer, 0, 16}, {"other", f.other, 15, 16}} {
 		r := call(t, f.h, "GET", "/api/v1", tok.plaintext, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		require.Equal(t, APIVersion, r.obj()["version"], tok.name)
