@@ -198,11 +198,10 @@ func OpenVectors(name string) (*VectorsReader, error) {
 	vr := &VectorsReader{f: f, z: z, r: bufio.NewReaderSize(z, 64<<10)}
 	first, err := vr.readLine()
 	if err != nil {
+		// A file that ends before its header does — cut, or not this format:
+		// nothing of it is taken, and the import goes on.
 		_ = vr.Close()
-		if errors.Is(err, io.EOF) {
-			return nil, fmt.Errorf("%w: no header", ErrVectorsFormat)
-		}
-		return nil, err
+		return nil, fmt.Errorf("%w: no header that can be read: %w", ErrVectorsFormat, err)
 	}
 	if err := json.Unmarshal(first, &vr.Header); err != nil || vr.Header.Format != vectorsFormat || vr.Header.Version != vectorsVersion {
 		_ = vr.Close()

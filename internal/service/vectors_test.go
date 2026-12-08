@@ -4,6 +4,8 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -315,4 +317,115 @@ func withoutKeys(m map[string][]byte, keys ...string) map[string][]byte {
 		}
 	}
 	return out
+}
+
+// manyFiles is n concepts of one chunk each, named by their number under
+// a letter.
+func manyFiles(n int, letter string) map[string]string {
+	files := make(map[string]string, n)
+	for i := range n {
+		files[fmt.Sprintf("%s-%03d.md", letter, i)] = fmt.Sprintf("---\ntype: Note\ntitle: %s %03d\n---\n\n# %s %03d\n\nThe text of concept %03d.\n", letter, i, letter, i, i)
+	}
+	return files
+}
+
+// sidecarPaths is the path of every line of a sidecar.
+func sidecarPaths(t *testing.T, dir string) (paths []string) {
+	t.Helper()
+	vr, err := OpenVectors(filepath.Join(dir, VectorsFile))
+	require.NoError(t, err)
+	defer func() { _ = vr.Close() }()
+	for {
+		line, _, err := vr.Next()
+		if errors.Is(err, io.EOF) {
+			return paths
+		}
+		require.NoError(t, err)
+		if line != nil {
+			paths = append(paths, line.Path)
+		}
+	}
+}
+
+// TestVectorsExportStaysInItsBundle: the walk of an export ends where
+// another bundle's keys begin, so a sidecar carries its bundle's concepts
+// alone.
+func TestVectorsExportStaysInItsBundle(t *testing.T) {
+	ctx := t.Context()
+	_, written, src := exportedWithVectors(t)
+	later := writeFiles(t, map[string]string{"zzz/late.md": "---\ntype: Note\ntitle: late\n---\n\n# late\n\nA concept of the bundle whose keys follow.\n"})
+	_, err := src.ImportBundle(ctx, "agent", later, "kc", false, false)
+	require.NoError(t, err)
+	_, err = src.IndexPass(ctx, 128)
+	require.NoError(t, err)
+
+	out := filepath.Join(t.TempDir(), "out")
+	n, err := src.ExportVectors(ctx, "kb", out)
+	require.NoError(t, err)
+	require.Equal(t, written, n, "the bundle's vectors alone")
+	require.Equal(t, []string{"guide/print", "services/chat", "services/joy"}, sidecarPaths(t, out))
+}
+
+// TestVectorsExportWalksEveryPage: a bundle of more concepts than a page
+// is walked to its last concept, and the look-ahead row's chunks are never
+// the page's.
+func TestVectorsExportWalksEveryPage(t *testing.T) {
+	ctx := t.Context()
+	src, _ := newService(t, embed.NewFake(store.VectorDim))
+	_, err := src.ImportBundle(ctx, "agent", writeFiles(t, manyFiles(vectorsPage+1, "p")), "kb", false, false)
+	require.NoError(t, err)
+	_, err = src.IndexPass(ctx, 128)
+	require.NoError(t, err)
+
+	out := filepath.Join(t.TempDir(), "out")
+	written, err := src.ExportVectors(ctx, "kb", out)
+	require.NoError(t, err)
+	paths := sidecarPaths(t, out)
+	require.Len(t, paths, vectorsPage+1)
+	require.Equal(t, vectorsPage+1, written)
+	require.Equal(t, "p-000", paths[0])
+	require.Equal(t, fmt.Sprintf("p-%03d", vectorsPage), paths[len(paths)-1])
+}
+
+// TestSplitVectorPage: a request carries at most sidecarVectorsPage
+// vectors; a concept of more goes in more than one, each part under the
+// concept's version and in ordinal order.
+func TestSplitVectorPage(t *testing.T) {
+	one := store.ConceptVectorsIn{ID: 7, Version: 2, Ords: ordsOf(450), Vectors: vectorsOf(450)}
+	two := store.ConceptVectorsIn{ID: 9, Version: 1, Ords: ordsOf(250), Vectors: vectorsOf(250)}
+	reqs := splitVectorPage([]store.ConceptVectorsIn{{}, one, two, {}})
+
+	sizes := make([]int, 0, len(reqs))
+	got := map[int64][]int{}
+	for _, req := range reqs {
+		n := 0
+		for _, c := range req {
+			require.Len(t, c.Vectors, len(c.Ords))
+			got[c.ID] = append(got[c.ID], c.Ords...)
+			n += len(c.Ords)
+		}
+		require.LessOrEqual(t, n, sidecarVectorsPage, "a request's bound")
+		sizes = append(sizes, n)
+	}
+	require.Equal(t, []int{sidecarVectorsPage, sidecarVectorsPage, sidecarVectorsPage, 100}, sizes)
+	require.Equal(t, ordsOf(450), got[7])
+	require.Equal(t, ordsOf(250), got[9])
+}
+
+// ordsOf and vectorsOf are a concept's chunks: the ordinals from zero, a
+// vector each.
+func ordsOf(n int) []int {
+	ords := make([]int, n)
+	for i := range n {
+		ords[i] = i
+	}
+	return ords
+}
+
+func vectorsOf(n int) [][]float32 {
+	v := make([][]float32, n)
+	for i := range n {
+		v[i] = []float32{float32(i)}
+	}
+	return v
 }

@@ -150,6 +150,19 @@ func TestVectorsFileRefused(t *testing.T) {
 	}
 }
 
+// TestVectorsFileHeaderCut is a file cut inside its header: another
+// format to the reader, never an error of the import.
+func TestVectorsFileHeaderCut(t *testing.T) {
+	good := encodeVector([]float32{1, 0, 0, 0})
+	b, err := json.Marshal(ConceptVectors{Path: "a.md", Hash: "h", Chunks: []VectorRecord{{Ord: 0, Input: "a", V: good}}})
+	require.NoError(t, err)
+	p := rawVectors(t, headerLine(VectorHeader{Format: vectorsFormat, Version: vectorsVersion, Identity: "m", Dim: 4}), string(b))
+	require.NoError(t, os.Truncate(p, 20)) // inside the header's compressed bytes
+
+	_, err = OpenVectors(p)
+	require.ErrorIs(t, err, ErrVectorsFormat, "the reason: %v", err)
+}
+
 // TestVectorsFileTruncated is a file cut before its end: the lines that
 // were read whole are answered, the reading ends with a note saying why,
 // and nothing is an error — the files were stored before it was read.

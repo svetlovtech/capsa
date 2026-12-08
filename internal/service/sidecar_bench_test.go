@@ -103,8 +103,8 @@ func countedRepo(b *testing.B, c *helixdb.Client) (*store.Repo, *countingTranspo
 	return store.New(cc), t
 }
 
-// indexedWhole runs the indexer's passes over a bundle until nothing is left.
-func indexedWhole(b *testing.B, s *Service, slug string) {
+// indexedWhole runs the indexer's passes until nothing is left pending.
+func indexedWhole(b *testing.B, s *Service) {
 	b.Helper()
 	for {
 		step, err := s.IndexPass(b.Context(), 128)
@@ -132,7 +132,7 @@ func BenchmarkVectorsSidecar(b *testing.B) {
 		b.Fatal(err)
 	}
 	t0 := time.Now()
-	indexedWhole(b, source, "kb")
+	indexedWhole(b, source)
 	b.Logf("the source's index: %s", time.Since(t0).Round(time.Millisecond))
 	dir := filepath.Join(b.TempDir(), "out")
 	src.reset()
@@ -178,7 +178,7 @@ func BenchmarkVectorsSidecar(b *testing.B) {
 	}
 	third.reset()
 	t0 = time.Now()
-	indexedWhole(b, plain, "kb")
+	indexedWhole(b, plain)
 	b.Logf("INDEX %s; %d requests, %.0f KiB requested, the largest %.0f KiB", time.Since(t0).Round(time.Millisecond), third.n, kib(third.requestBytes), kib(third.largestRequest))
 }
 

@@ -22,11 +22,11 @@ import (
 // listing's own figure, a native read with one bound.
 const vectorsPage = 100
 
-// sidecarVectorsPage is how many vectors a page of the import's sequence
-// carries — the indexer's own figure for a request (the store's
-// embedBatch): a vector is 4 KB at the width 1024, and a request has its
-// size bounded (doc.go, "The size of one request"). The pages are sent
-// unawaited and the last awaited, as the indexer's are.
+// sidecarVectorsPage is how many vectors a request of the import's
+// sequence carries at most — the indexer's own figure for a request (the
+// store's embedBatch): a vector is 4 KB at the width 1024, and a request
+// has its size bounded (doc.go, "The size of one request"). The requests
+// are sent unawaited and the last awaited, as the indexer's are.
 const sidecarVectorsPage = 200
 
 // ExportVectors writes the sidecar beside the files of dir: every concept
@@ -159,9 +159,11 @@ type vectorsLines struct {
 }
 
 // takeVectors streams the sidecar page by page: a page of lines is read
-// (sidecarVectorsPage vectors at most), then sent once the page behind it
-// is read — unawaited, unless nothing followed it: the last page is awaited
-// and makes the sequence durable. Before its request a page's concepts are
+// (whole lines, sidecarVectorsPage vectors at least), then sent once the
+// page behind it is read — unawaited, unless nothing followed it: the last
+// request is awaited and makes the sequence durable. A line is whole, so a
+// page may hold more vectors than its figure; its requests do not
+// (splitVectorPage). Before its request a page's concepts are
 // read from the store by their keys and its records matched. A run that
 // stops leaves what it stored; the rest is pending, and the next import or
 // `capsa index` finishes it.
@@ -171,8 +173,11 @@ func (s *Service) takeVectors(ctx context.Context, slug, identity string, vr *Ve
 		if err != nil {
 			return err
 		}
-		if _, err := s.repo.StoreChunkVectors(ctx, identity, in, awaited); err != nil {
-			return fmt.Errorf("import vectors: %w", err)
+		reqs := splitVectorPage(in)
+		for i := range reqs {
+			if _, err := s.repo.StoreChunkVectors(ctx, identity, reqs[i], awaited && i == len(reqs)-1); err != nil {
+				return fmt.Errorf("import vectors: %w", err)
+			}
 		}
 		return nil
 	}
@@ -218,6 +223,31 @@ func readVectorPage(vr *VectorsReader) (page vectorsLines, err error) {
 		n += len(vecs)
 	}
 	return page, nil
+}
+
+// splitVectorPage cuts a page's concepts into requests of at most
+// sidecarVectorsPage vectors: a concept of more goes in more than one, its
+// chunks standing each under the concept's version.
+func splitVectorPage(in []store.ConceptVectorsIn) (out [][]store.ConceptVectorsIn) {
+	var cur []store.ConceptVectorsIn
+	n := 0
+	for i := range in {
+		c := in[i]
+		for len(c.Ords) > 0 {
+			k := min(len(c.Ords), sidecarVectorsPage-n)
+			if k == 0 {
+				out, cur, n = append(out, cur), nil, 0
+				continue
+			}
+			cur = append(cur, store.ConceptVectorsIn{ID: c.ID, Version: c.Version, Ords: c.Ords[:k], Vectors: c.Vectors[:k]})
+			c.Ords, c.Vectors = c.Ords[k:], c.Vectors[k:]
+			n += k
+		}
+	}
+	if len(cur) > 0 {
+		out = append(out, cur)
+	}
+	return out
 }
 
 // matchVectorPage reads the page's concepts from the store — by their keys,
