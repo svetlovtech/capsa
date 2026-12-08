@@ -1,0 +1,137 @@
+package mcp
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The documents count what changes. The README and the setup skill say how
+// many tools a token sees, and a number written by hand drifts: the skill
+// said 18 and 20 against the README's 17 (read 2026-12-08). The count is read
+// here from tools/list itself — the sets TestCatalogTable measures — and each
+// phrase is named as its document writes it, with the number left out: a
+// rewrite that moves a phrase fails the test, and never the reader.
+
+const (
+	documentREADME     = "README.md"
+	documentSetupSkill = "skills/capsa-setup/SKILL.md"
+	documentLanding    = "site/index.html"
+
+	// setupSkillLines is the length of the setup skill: a checklist, by the
+	// ruling of 2026-12-08 — it was 927 lines — and what it does not hold is
+	// docs/troubleshooting.md's.
+	setupSkillLines = 150
+)
+
+// document is a file of the repository, by its path from the root.
+func document(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", path))
+	require.NoError(t, err)
+	return string(raw)
+}
+
+// countWord is n as a document writes it: seventeen, and eighteenth.
+func countWord(t *testing.T, n int) (cardinal, ordinal string) {
+	t.Helper()
+	cardinals := []string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+		"eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"}
+	ordinals := []string{"zeroth", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+		"tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth",
+		"nineteenth", "twentieth"}
+	require.GreaterOrEqual(t, n, 0, "a count is not negative")
+	require.LessOrEqual(t, n, 29, "a count past twenty-nine is written with its digits: extend countWord or the phrase")
+	if n <= len(cardinals)-1 {
+		return cardinals[n], ordinals[n]
+	}
+	return "twenty-" + cardinals[n-20], "twenty-" + ordinals[n-20]
+}
+
+// listedCount is how many tools a token sees under these groups — nil: the
+// installation's own, every group that is on by default.
+func listedCount(t *testing.T, tok *store.Token, groups []string) int {
+	t.Helper()
+	tools, _ := listedTools(t, tok, groups)
+	return len(tools.Tools)
+}
+
+// TestDocumentsCountTheCatalog holds what the README and the skill say of the
+// catalog to the catalog.
+func TestDocumentsCountTheCatalog(t *testing.T) {
+	onByDefault := listedCount(t, allScopes, nil)
+	reader := listedCount(t, scopeProfiles[0].token(), nil)
+	writer := listedCount(t, scopeProfiles[1].token(), nil)
+	every := listedCount(t, scopeProfiles[2].token(), nil)
+	withLiteral := listedCount(t, allScopes, []string{GroupMemory, GroupConsolidate, GroupTasks, GroupLint, GroupLiteral})
+	require.Equal(t, onByDefault+1, withLiteral, "memory_grep is the one tool that is off by default")
+
+	cardinal, _ := countWord(t, onByDefault)
+	_, ordinal := countWord(t, withLiteral)
+	first := strings.ToUpper(cardinal[:1]) + cardinal[1:]
+	for _, d := range []struct {
+		path    string
+		phrases []string
+	}{
+		{documentREADME, []string{
+			first + " tools on by default — four groups",
+			fmt.Sprintf("with %s tools on by default and an %s, `memory_grep`, opt-in", cardinal, ordinal),
+			fmt.Sprintf("a `read` token sees %d tools, `read` + `write` %d, every scope %d", reader, writer, every),
+		}},
+		{documentSetupSkill, []string{
+			fmt.Sprintf("a `read,write` token sees %s tools on by default", cardinal),
+		}},
+	} {
+		text := strings.ToLower(document(t, d.path))
+		for _, phrase := range d.phrases {
+			phrase = strings.ToLower(phrase)
+			require.True(t, strings.Contains(text, phrase),
+				"%s no longer says %q: move the phrase there or here", d.path, phrase)
+		}
+	}
+}
+
+// TestSetupSkillStaysAChecklist holds the skill to its length and to its pointer.
+func TestSetupSkillStaysAChecklist(t *testing.T) {
+	skill := document(t, documentSetupSkill)
+	lines := strings.Count(strings.TrimSuffix(skill, "\n"), "\n") + 1
+	require.LessOrEqual(t, lines, setupSkillLines,
+		"the skill grows past a checklist: what it adds belongs in docs/troubleshooting.md")
+	require.Contains(t, skill, "](../../docs/troubleshooting.md)")
+}
+
+// releaseNumber is a capsa release's number as a document might install it:
+// a tag of go install, an image's tag, a package's file name — or bare.
+var releaseNumber = regexp.MustCompile(`@v[0-9]+\.[0-9]+\.[0-9]+|releases/tag/v[0-9]+\.[0-9]+\.[0-9]+|capsa:[0-9]+\.[0-9]+\.[0-9]+|capsa_[0-9]+\.[0-9]+\.[0-9]+_|\b0\.[0-9]+\.[0-9]+\b`)
+
+// releasesNamed is every release's number a text carries, bare or in a
+// command. A number that continues another — the last three of a loopback
+// address, the image tag of the server — is part of it, not a release.
+func releasesNamed(text string) (found []string) {
+	for _, at := range releaseNumber.FindAllStringIndex(text, -1) {
+		if before := at[0] - 1; before >= 0 && strings.ContainsAny(text[before:before+1], ".0123456789v") {
+			continue
+		}
+		found = append(found, text[at[0]:at[1]])
+	}
+	return found
+}
+
+// TestDocumentsNameNoRelease holds the README, the skill and the landing to
+// the ruling of 2026-12-08: an agent read a stale copy that said 0.3.1 and
+// installed it while three releases were out. The current release is on
+// releases/latest; a tag stays written where the release gate reads it —
+// server.json, the compose file's default tag, docs/releases.md.
+func TestDocumentsNameNoRelease(t *testing.T) {
+	for _, path := range []string{documentREADME, documentSetupSkill, documentLanding} {
+		found := releasesNamed(document(t, path))
+		require.Empty(t, found, "%s names a release's number: it lives on releases/latest", path)
+	}
+}

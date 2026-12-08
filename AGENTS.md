@@ -12,7 +12,8 @@ before the first edit; it is the short list. The long explanations are in
   skill first; it routes to the other Go skills the task needs.
 - **Installing capsa for a user** (not changing code): use the setup skill
   [skills/capsa-setup/SKILL.md](skills/capsa-setup/SKILL.md). Do not improvise an
-  install; the skill has the three supported paths and the troubleshooting table.
+  install; the skill is a checklist around `capsa init`, and the failures an
+  installer meets are in [docs/troubleshooting.md](docs/troubleshooting.md).
 - **MCP work** (a tool, the transport, the server): load the `mcp-builder`
   skill, and read the protocol revision in force at
   https://modelcontextprotocol.io/specification/ before designing — not the
@@ -408,6 +409,9 @@ minutes away from its first write.
     refactor that changes nothing observable is a commit, not a document.
 
 ## 6. Pitfalls
+
+The messages an installer meets, each with its cause and its fix, are in
+[docs/troubleshooting.md](docs/troubleshooting.md); the setup skill keeps the ten that come first.
 
 - **A green `go test ./...` proves what ran, not what was skipped.** Without Docker,
   `HELIX_BIN` or `HELIX_URL` the server tests skip; the live tests skip wherever
