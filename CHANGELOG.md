@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### Fixed
+
+- **adminui** — A locked dialog holds its quiet way out: while its request is in flight, the button that would close
+  it without an answer — Cancel, Close, Keep it — is disabled on the condition that locks the dialog, as the hygiene's
+  fix dialog already did, and the dialog says `aria-busy`. Before, a click on one closed the dialog mid-flight: the
+  request went on behind it and a refusal was told to nobody. A refusal told inside the dialog leaves it open with its
+  buttons back; no button that runs the request changed its condition.
+
 ## [0.3.5] - 2026-12-08
 
 The console's old windows in milliseconds, every dialog that stays until its answer, a catalogue that opens

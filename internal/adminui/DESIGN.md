@@ -1174,7 +1174,11 @@ than a day: the three older columns were seen as hairlines, never lit.
   request passes `locked` (`ui/src/ui.jsx`, `Dialog`) — the condition its own
   button is disabled by — and Escape and the backdrop do nothing until the
   answer comes; a confirm whose answer starts a request keeps its dialog from
-  that answer, and the answer closes it or tells the refusal.
+  that answer, and the answer closes it or tells the refusal. The lock holds
+  the quiet way out too: each button that would close the dialog without an
+  answer — Cancel, Close, Keep it — is disabled by the same condition, where
+  it is declared (no state of its own), and the dialog says `aria-busy`; a
+  refusal told inside it leaves it open with its buttons back.
 - Focus: one ring treatment (a 2px ink ring with a 2px gap); dialogs move
   focus in and return it to the trigger or the view heading; a render moves
   focus to the view heading; a contents link moves it to its heading.
