@@ -689,7 +689,7 @@ function MarkBar({ slug, waiting, ticked, onTick, onMarked }) {
           locked={busy}
           actions={
             <>
-              <button type="button" className="btn btn-quiet" onClick={close} autoFocus>
+              <button type="button" className="btn btn-quiet" onClick={close} autoFocus disabled={busy}>
                 Keep them waiting
               </button>
               <button type="button" className="btn btn-primary" onClick={mark} disabled={busy}>
