@@ -13,6 +13,11 @@
 - **cli** — `capsa doctor` reads the engine's `queries.missing_indexes`: a `warn` that keeps the engine's lines; a
   line whose label and property the contract indexes names the index and what builds it, any other names nothing
   to run.
+- **mcp** — `memory_changes` opens at a time: `since_time` (RFC 3339 with an offset) beside `since`, for a client
+  that kept no cursor — the feed from its first change at or after it, the page the cursor before that change
+  answers; before the first change the beginning, after the last the baseline's page. Both given, or a time
+  without its offset, is refused as invalid; `next_cursor` stays the cursor, so a client pages with `since` from
+  there and asks the time once.
 
 ## [0.3.3] - 2026-12-08
 

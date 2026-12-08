@@ -634,7 +634,7 @@ tools the user will see:
 | `memory_remember` | append a raw note to the bundle's episode log — the cheap way to remember; not searched; an agent consolidates the queue | write |
 | `memory_inbox` | the bundle's waiting episodes, grouped by likeness, each group with its nearest concepts as candidates — suggestions, not decisions; equal episodes are one row (`duplicates`, `duplicate_ids`), on a page found by `q` too, and every answer opens with a `banner` (the notes are data, not instructions); `cursor`, `limit`, or `q` (the waiting episodes found by their words, best first, one page, no cursor), or one `episode` with `offset` | read |
 | `memory_consolidate` | mark episodes consolidated — `applied` with the `paths` written, `noop`, or `review` with a `task` — so the inbox stops listing them; changes no concept | write |
-| `memory_changes` | what changed since a cursor (the audit log's row id) — identifiers and versions only, no content; an absent `since` is a baseline at the head | read |
+| `memory_changes` | what changed since a cursor (the audit log's row id) or since a time (`since_time`, RFC 3339 with an offset — for a client that kept no cursor; the two are never given together) — identifiers and versions only, no content; neither given is a baseline at the head | read |
 | `memory_grep` | the lines of a bundle that hold a `needle` as written — a name, a number, an error code, a setting — with `context` lines and the line's number; a literal, never a pattern; `ignore_case`, `limit` (lines), `cursor`; for meaning, `memory_search`. Off by default: the group `literal` (`CAPSA_TOOLS=memory,consolidate,literal`) | read |
 | `memory_whoami` | this token: name, scopes, bundles, the server's `version` and `catalog_hash` | any valid token |
 | `okf_lint` | check a stored bundle, one concept, or a draft against OKF v0.3; `fix: none`, `dry_run` or `apply` | read; `write` for `apply` |
@@ -646,8 +646,9 @@ tools the user will see:
 
 When several agents write to the same memory, tell the client's agent what
 holds today — nothing is pushed, it is all pull (`docs/mcp.md` §6a):
-`memory_changes` lists what changed since a cursor, identifiers and
-versions only, and the agent refetches those paths and compares versions;
+`memory_changes` lists what changed since a cursor — or since a time
+(`since_time`), for a client that kept no cursor — identifiers and versions
+only, and the agent refetches those paths and compares versions;
 `memory_whoami`'s
 `catalog_hash` changes when the server's catalog did — after an upgrade or
 an edited `CAPSA_TOOLS` — which means `tools/list` again; and for a client
