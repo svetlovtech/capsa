@@ -5,8 +5,11 @@ import (
 	"testing"
 	"time"
 
+	helix "github.com/helixdb/helix-db/sdks/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/helixdb"
 )
 
 // The log's filter and its total are the server's: an actor, a text, the
@@ -171,4 +174,58 @@ func TestEpisodeStatesCarryTheMarksNames(t *testing.T) {
 	raw, err = json.Marshal(byID[two])
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), `"task":"tasks/t1"`)
+}
+
+// A window has two bounds and both are inclusive — at or since, at or until
+// — and each stands on its own: the page is the log's page, newest first,
+// whatever bounds are given, cut at the limit, and the total is every
+// match; a start after the end matches nothing, as a start in the future
+// does. The rows are seeded across days on the test's own clock: a real
+// write takes happened_at from the server.
+func TestListEpisodeStatesWindow(t *testing.T) {
+	ctx := t.Context()
+	r := newRepo(t)
+	b := seedBundle(t, r, slugOps)
+	noon := time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
+	at := func(days, hours int) time.Time {
+		return noon.Add(time.Duration(days*24+hours) * time.Hour)
+	}
+	for seq, when := range []time.Time{noon, at(0, 1), at(2, 2), at(3, 0), at(5, 0)} {
+		seedRow(ctx, t, r, helixdb.LabelEpisode, "happened_at", int64(seq+1), when.UnixMilli(), helix.Props{
+			helix.Prop("bundle_id", helix.ExprVal(b.ID)), helix.Prop(propContent, helix.ExprVal("a note")),
+			helix.Prop("actor", helix.ExprVal("ann")), helix.Prop("pending", helix.ExprVal(true)),
+		})
+	}
+	cases := []struct {
+		name  string
+		f     EpisodeFilter
+		want  []int64
+		total int
+	}{
+		{"no bound: the log's page", EpisodeFilter{}, []int64{5, 4, 3, 2, 1}, 5},
+		{"an end on the last row is inclusive", EpisodeFilter{Until: at(5, 0)}, []int64{5, 4, 3, 2, 1}, 5},
+		{"an end cuts the rows after it", EpisodeFilter{Until: at(0, 1)}, []int64{2, 1}, 2},
+		{"a start alone", EpisodeFilter{Since: at(2, 2)}, []int64{5, 4, 3}, 3},
+		{"the two bounds: the end's page", EpisodeFilter{Since: noon, Until: at(0, 1)}, []int64{2, 1}, 2},
+		{"a window across days", EpisodeFilter{Since: at(2, 2), Until: at(3, 0)}, []int64{4, 3}, 2},
+		{"an end before the first row", EpisodeFilter{Until: noon.Add(-time.Millisecond)}, []int64{}, 0},
+		{"a start after the end", EpisodeFilter{Since: at(4, 0), Until: at(1, 0)}, []int64{}, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			states, total, err := r.ListEpisodeStates(ctx, b.ID, tc.f, 10)
+			require.NoError(t, err)
+			assert.Equal(t, tc.total, total, "the total is every match")
+			ids := make([]int64, 0, len(states))
+			for i := range states {
+				ids = append(ids, states[i].ID)
+			}
+			assert.Equal(t, tc.want, ids, "newest first")
+		})
+	}
+	states, total, err := r.ListEpisodeStates(ctx, b.ID, EpisodeFilter{Until: at(0, 1)}, 1)
+	require.NoError(t, err)
+	require.Len(t, states, 1)
+	assert.Equal(t, int64(2), states[0].ID, "the page is cut at the limit")
+	assert.Equal(t, 2, total, "the total is not")
 }

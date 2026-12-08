@@ -89,9 +89,10 @@ var episodeWalk = 200
 
 // logSource is the log's filter as the engine sees it: the bundle, the
 // one bound (rule 1 — seq above zero from the top, or below the last row
-// read), and beside them the actor, the time and the waiting flag —
-// properties of the node, asked in the walk. The text is not here: it is
-// Go's (episodeStatesWithText).
+// read), and beside them the window's two bounds on happened_at — both
+// inclusive, at or since and at or until, in one scan — the actor and the
+// waiting flag: properties of the node, asked in the walk. The text is not
+// here: it is Go's (episodeStatesWithText).
 func logSource(bundle helix.ParamRef, q *helix.ReadQueryBuilder, f EpisodeFilter, below int64) helix.SourcePredicate {
 	bound := helix.SourceGt("seq", q.ParamI64("_zero", 0))
 	if below > 0 {
@@ -100,6 +101,9 @@ func logSource(bundle helix.ParamRef, q *helix.ReadQueryBuilder, f EpisodeFilter
 	preds := []helix.SourcePredicate{bound, helix.SourceEq("bundle_id", bundle)}
 	if !f.Since.IsZero() {
 		preds = append(preds, helix.SourceGte("happened_at", q.ParamI64("_since", f.Since.UnixMilli())))
+	}
+	if !f.Until.IsZero() {
+		preds = append(preds, helix.SourceLte("happened_at", q.ParamI64("_until", f.Until.UnixMilli())))
 	}
 	if f.Actor != "" {
 		preds = append(preds, helix.SourceEq("actor", q.ParamString("_actor", f.Actor)))

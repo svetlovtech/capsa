@@ -487,21 +487,21 @@ second net. This table is held to the file by `TestCatalogBytesDocument`:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- | --- |
-| `all` | `read` | 8 | 13 622 | 13 622 |
-| `all` | `write` | 17 | 26 608 | 26 608 |
-| `all` | `all` | 17 | 26 608 | 26 608 |
-| `memory` | `read` | 5 | 6 803 | 6 803 |
-| `memory` | `write` | 9 | 11 815 | 11 815 |
-| `memory` | `all` | 9 | 11 815 | 11 815 |
-| `memory+consolidate` | `read` | 6 | 10 194 | 10 194 |
-| `memory+consolidate` | `write` | 11 | 16 690 | 16 690 |
-| `memory+consolidate` | `all` | 11 | 16 690 | 16 690 |
-| `memory+lint` | `read` | 6 | 8 628 | 8 628 |
-| `memory+lint` | `write` | 10 | 13 640 | 13 640 |
-| `memory+lint` | `all` | 10 | 13 640 | 13 640 |
-| `memory+tasks` | `read` | 6 | 8 406 | 8 406 |
-| `memory+tasks` | `write` | 14 | 19 908 | 19 908 |
-| `memory+tasks` | `all` | 14 | 19 908 | 19 908 |
+| `all` | `read` | 8 | 13 869 | 13 869 |
+| `all` | `write` | 17 | 26 855 | 26 855 |
+| `all` | `all` | 17 | 26 855 | 26 855 |
+| `memory` | `read` | 5 | 7 050 | 7 050 |
+| `memory` | `write` | 9 | 12 062 | 12 062 |
+| `memory` | `all` | 9 | 12 062 | 12 062 |
+| `memory+consolidate` | `read` | 6 | 10 441 | 10 441 |
+| `memory+consolidate` | `write` | 11 | 16 937 | 16 937 |
+| `memory+consolidate` | `all` | 11 | 16 937 | 16 937 |
+| `memory+lint` | `read` | 6 | 8 875 | 8 875 |
+| `memory+lint` | `write` | 10 | 13 887 | 13 887 |
+| `memory+lint` | `all` | 10 | 13 887 | 13 887 |
+| `memory+tasks` | `read` | 6 | 8 653 | 8 653 |
+| `memory+tasks` | `write` | 14 | 20 155 | 20 155 |
+| `memory+tasks` | `all` | 14 | 20 155 | 20 155 |
 | `core` | `read` | 3 | 4 089 | 4 089 |
 | `core` | `write` | 5 | 7 611 | 7 611 |
 | `core` | `all` | 5 | 7 611 | 7 611 |
@@ -510,6 +510,8 @@ second net. This table is held to the file by `TestCatalogBytesDocument`:
 On 2026-12-08 the ten cells that list `memory_store` moved by 437 B — `all` 26 171 → 26 608, `memory+tasks` 19 471 → 19 908, `core` 7 174 → 7 611: the tool's answer carries `near` on a create, the mirror of the new concept (§6), and its description says so. The instructions went from 840 to 845 B the same day (§1).
 
 Earlier on 2026-12-08 the four cells that list `task_claim` moved by 1 009 B — `all` 25 162 → 26 171, `memory+tasks` 18 462 → 19 471: the tool took `context`, one property on its input schema and, on its output schema, the context's view — the hits and the two lists of the dependencies (§6). The instructions went from 844 to 840 B the same day (§1).
+
+On 2026-12-08 the fifteen cells that list `memory_changes` moved by 247 B — `all` 26 171 → 26 418, `memory` 11 378 → 11 625: the tool is 1 182 → 1 429 B. the tool took `since_time`, one property on its input schema (198 B) and a clause in its description (49 B) — the feed opens at a time as at a cursor (§6).
 
 The six cells with the `consolidate` group carry 402 B more than on 2026-12-05 (2026-12-06, the merged tree: `q` with its `score`, the banner and the fold of equal episodes on one page — §3, §6b).
 
@@ -651,7 +653,7 @@ memory_store and is removed in the next release: call memory_store.» as a
 second text beside the answer. It is in no `tools/list`, and a token without
 the `write` scope is refused as by the new name.
 | `memory_whoami` | any | — | `{name, scopes, bundles (slugs), all_bundles, version, catalog_hash}` — `catalog_hash` covers the server's version and instructions, its tool groups and the token's own (§3, §6a) |
-| `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; **absent: a baseline at the head** — no changes, `next_cursor` = the head, so a client that starts there hears only what comes next and replays nothing of the past), `limit` (1–500, default 100), `bundle` | `{changes[{cursor, at, kind, actor?, bundle, path?, version?}], next_cursor, has_more}`, oldest first; `next_cursor` is always there (a number), `has_more` whether another page follows; the last page ends at the head of the log, so a client that polls moves past the rows the feed does not show (a write that changed nothing, a token's); a cursor past the head comes back with the head. `actor` is the token's name, so a client can skip its own writes. The fifteen kinds a write makes today: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `task.cancel`, `task.reopen`, `task.reorder`, `bundle.import`, `bundle.delete`, `episode.consolidate`; three more — `skill.put`, `skill.replace_files`, `bundle.import_skills` — are rows of a build before Skills left (2026-12-06) and read as they were written. Take a page, never assume an order within one write. `bundle` narrows to one the token may read; a foreign or unknown bundle answers as unknown. The byte budget cuts a page and the cursor follows the last row kept. Identifiers and versions only, never content; nothing is pushed. §6a. |
+| `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; **absent: a baseline at the head** — no changes, `next_cursor` = the head, so a client that starts there hears only what comes next and replays nothing of the past) **or `since_time`** (a time instead of the cursor, RFC 3339 with an offset, for a client that kept no cursor: the feed opens at its first change at or after it — the page `since` one below that change's cursor answers; a time before the first change is the beginning; a time no change is at or after is the baseline's page, and says so by its shape alone — no field tells it from a quiet hour; `next_cursor` stays the cursor, so a client pages with `since` from there and asks the time once; both given, or a time without its offset, is refused as invalid), `limit` (1–500, default 100), `bundle` | `{changes[{cursor, at, kind, actor?, bundle, path?, version?}], next_cursor, has_more}`, oldest first; `next_cursor` is always there (a number), `has_more` whether another page follows; the last page ends at the head of the log, so a client that polls moves past the rows the feed does not show (a write that changed nothing, a token's); a cursor past the head comes back with the head. `actor` is the token's name, so a client can skip its own writes. The fifteen kinds a write makes today: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `task.cancel`, `task.reopen`, `task.reorder`, `bundle.import`, `bundle.delete`, `episode.consolidate`; three more — `skill.put`, `skill.replace_files`, `bundle.import_skills` — are rows of a build before Skills left (2026-12-06) and read as they were written. Take a page, never assume an order within one write. `bundle` narrows to one the token may read; a foreign or unknown bundle answers as unknown. The byte budget cuts a page and the cursor follows the last row kept. Identifiers and versions only, never content; nothing is pushed. §6a. |
 | `memory_grep` | read | `bundle`, `needle` (required: 1–256 characters on one line, a literal — `a.b`, `(` and `*` match themselves), `ignore_case` (default true), `context` (0–5 lines, default 2), `limit` (1–100 lines, default 20), `cursor` | `{bundle, needle, matches[{path, line, text, before[], after[]}], truncated?, next_cursor?}` — `line` is the stored file's and the context is its lines too — the search reads every concept's stored source, the frontmatter and the body (a heading is matched as the line it is), never the chunks' text; current and not current concepts alike (a literal match has no status), under the token's bundle restriction as every search; cut by the byte budget like any list, the cursor behind the last line kept, and a cursor belongs to its search (the bundle, the needle, the folding). The `literal` group, off by default (§3): `CAPSA_TOOLS=memory,consolidate,literal`. For meaning, `memory_search`. |
 | `memory_edit` | write | `bundle`, `path`, `section` (required), `content`, `append`, `delete`, `rename`, `expected_version` (minimum 1), `derived_from[]` (1–200 episode ids) | `{bundle, path, version, changed, op, lint?}` — `op` is `replace`, `append`, `delete` or `rename`; `changed` is always said, false when the edit lands the text already there (no version is written). `section` is a heading's text (`Rollback`, or `Parent > Child` when the text appears twice; a bare name that matches more than one section is refused as ambiguous). `append` adds a **new section with that heading at the end of the body** — it does not add text to an existing section, and a heading that exists is refused; `delete` takes the subsections with it; `rename` keeps the text and refuses a heading that would duplicate one. Refused as arguments: a replace with no `content`, an `append` with none, a `delete` or `rename` that carries `content`, two operations at once. The frontmatter never moves (`memory_store`) — but for one key: with `derived_from` the edit writes `x-capsa-derived-from`, merged as on `memory_store`, with the same refusals. **A `type: Task` is refused**: "… is a task: its body is written by the task tools (task_update; task_create), not memory_edit". A stale `expected_version` is a conflict naming both versions. Annotations: `destructiveHint: false` (the house definition, §3), `idempotentHint: false` (§3). |
 
@@ -755,7 +757,9 @@ what holds is built, what does not is written here and not faked.
 
 **1. The feed: `memory_changes`** (the `memory` group, a read; wired with the
 service's `Changes`). It lists the changes since a cursor — the audit log's
-row id, an integer, monotonic — oldest first, each with its cursor, time, kind
+row id, an integer, monotonic — or, for a client that kept no cursor, since a
+time (`since_time`: the first change at or after it), oldest first, each with
+its cursor, time, kind
 (`concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`,
 `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`,
 `bundle.import`,
@@ -826,7 +830,10 @@ return {
   with a `sessionID`) for interval and cron triggers.
 - **The interval**: `memory_changes` since a cursor is one indexed read of the
   audit log with the token's bundle restriction — an empty page is about a
-  hundred bytes and no model call. Five minutes suits a session that works
+  hundred bytes and no model call. A feed opened at a time (`since_time`)
+  pays the store's seek over the log's counter once — no index of a time
+  ([docs/helixdb.md](helixdb.md), "The seek by a time") — and pages by
+  the cursor from there, like any feed. Five minutes suits a session that works
   for an hour; one minute suits a busy agent; `CAPSA_MCP_MAX_RESULT_BYTES`
   bounds a page that fell behind, and `has_more` tells the model to read on.
 - **What the user sees**: on a run with changes, the session receives a

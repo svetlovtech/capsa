@@ -6,6 +6,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -38,6 +39,27 @@ func feedLimit(limit int) int {
 		return DefaultChangesLimit
 	}
 	return min(max(limit, 1), MaxChangesLimit)
+}
+
+// feedPage is a page of the feed cut from rows — one more than the limit,
+// oldest first — with its cursor: the last change's when more follow,
+// otherwise the head of the log, so that a client that polls moves past the
+// rows the feed does not show (a write that changed nothing, a token's).
+func feedPage(rows []Change, head int64, limit int) *ChangePage {
+	page := &ChangePage{Changes: []Change{}}
+	if len(rows) > limit {
+		rows, page.HasMore = rows[:limit], true
+	}
+	page.Changes = rows
+	switch {
+	case page.HasMore:
+		page.Next = rows[len(rows)-1].Cursor // the next page starts right after the last change shown
+	case len(rows) > 0:
+		page.Next = max(head, rows[len(rows)-1].Cursor)
+	default:
+		page.Next = head // an empty page ends at the head: a cursor past it comes back with the head
+	}
+	return page
 }
 
 // Changes returns what changed after the cursor since — the audit log is the
@@ -84,20 +106,58 @@ func (s *Service) Changes(ctx context.Context, tok *store.Token, since *int64, b
 	if err != nil {
 		return nil, fmt.Errorf("changes: %w", err)
 	}
-	page := &ChangePage{Changes: []Change{}}
-	if len(rows) > limit {
-		rows, page.HasMore = rows[:limit], true
+	return feedPage(rows, head, limit), nil
+}
+
+// ChangesAt returns what changed from a time on — the feed as a client that
+// kept no cursor opens it: the page Changes answers from the row before the
+// first audit row at or after at, which the store finds by its seek over the
+// log's counter (FirstChangeSince: no index, and every row is searched, the
+// ones the feed does not show too). A time before the first row opens the
+// beginning. A time no row is at or after answers the baseline's page — no
+// changes, Next the head — so a client that starts there hears of what comes
+// next; the answer does not say whether that is because nothing was written
+// since or because the time is past the head: a page is a page. The rows
+// shown are Changes': identifiers and versions, under the token's
+// restriction. bundle and limit as on Changes.
+//
+// The head is read before the seek: when no row is at or after the time,
+// the page is the empty baseline and its cursor is the head the seek
+// searched to — a row that commits after that read is the next page's, as
+// on the baseline, and is never skipped.
+func (s *Service) ChangesAt(ctx context.Context, tok *store.Token, at time.Time, bundle string, limit int) (*ChangePage, error) {
+	limit = feedLimit(limit)
+	bundleIDs, err := s.feedBundle(ctx, tok, bundle)
+	if err != nil {
+		return nil, err
 	}
-	page.Changes = rows
-	switch {
-	case page.HasMore:
-		page.Next = rows[len(rows)-1].Cursor // the next page starts right after the last change shown
-	case len(rows) > 0:
-		page.Next = max(head, rows[len(rows)-1].Cursor)
-	default:
-		page.Next = head // an empty page ends at the head: a cursor past it comes back with the head
+	head, err := s.repo.AuditHead(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("changes: %w", err)
 	}
-	return page, nil
+	seq, ok, err := s.repo.FirstChangeSince(ctx, millisAfter(at))
+	if err != nil {
+		return nil, fmt.Errorf("changes: %w", err)
+	}
+	if !ok {
+		return &ChangePage{Changes: []Change{}, Next: head}, nil
+	}
+	rows, head, err := s.repo.Changes(ctx, seq-1, limit+1, bundleIDs)
+	if err != nil {
+		return nil, fmt.Errorf("changes: %w", err)
+	}
+	return feedPage(rows, head, limit), nil
+}
+
+// millisAfter is a time on the log's clock, where a row is stamped to the
+// millisecond: a bound inside a millisecond is the next one — a row in the
+// bound's own millisecond is before it — and one exactly on a millisecond
+// stays, for the row at it.
+func millisAfter(at time.Time) time.Time {
+	if ns := at.Nanosecond() % int(time.Millisecond); ns != 0 {
+		return at.Add(time.Duration(int(time.Millisecond) - ns))
+	}
+	return at
 }
 
 // RecentChanges returns the newest changes, newest first — the console's

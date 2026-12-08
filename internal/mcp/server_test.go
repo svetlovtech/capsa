@@ -417,7 +417,7 @@ func TestSchemas(t *testing.T) {
 	assert.True(t, changesTool.Annotations.ReadOnlyHint)
 	var feed map[string]any
 	require.NoError(t, json.Unmarshal([]byte(changesSchema), &feed))
-	assert.ElementsMatch(t, []string{"since", keyLimit, keyBundle}, keysOf(feed["properties"].(map[string]any)))
+	assert.ElementsMatch(t, []string{"since", "since_time", keyLimit, keyBundle}, keysOf(feed["properties"].(map[string]any)))
 	assert.Empty(t, feed["required"], "every argument is optional: the newest changes by default")
 }
 
@@ -1498,6 +1498,7 @@ func TestMemoryChanges(t *testing.T) {
 	assert.NotEmpty(t, reader.must(toolMemoryChanges, `{"since":0}`)["changes"])
 	assert.Contains(t, reader.fails(toolMemoryChanges, `{"since":"1725"}`), "since")
 	assert.Contains(t, reader.fails(toolMemoryChanges, `{"since":-1}`), "since")
+
 	assert.Contains(t, reader.fails(toolMemoryChanges, `{"limit":0}`), keyLimit)
 
 	// The byte budget cuts a page, and the cursor follows the last row kept.
@@ -1527,6 +1528,104 @@ func TestMemoryChanges(t *testing.T) {
 
 	// The feed says what the write was: the fifteen kinds are the service's —
 	// fourteen through the tools, the reorder's through the admin API.
+}
+
+// memory_changes opens at a time: since_time alone answers from the first
+// change at or after it — the rows the cursor before that change answers —
+// the beginning before the first change, the baseline's page after the
+// last; a cursor taken there pages on. Both ways given is refused, and a
+// time without its offset; a restricted token never sees a foreign bundle's
+// change; a row carries identifiers only. The rows are written one after
+// another — a row's `at` is the server's clock and no tool sets it — so the
+// times asked are the rows' own, a day before the first and an hour after
+// the last; the seek across hours and days is the store's own test.
+func TestMemoryChangesSinceTime(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenWriter])
+	for _, path := range []string{"hosts/a", "hosts/b", "hosts/c"} {
+		f.put(t, opsBundle, path, "---\ntype: Host\n---\n# "+path+"\n\n"+path+".\n")
+	}
+	whole := e.must(toolMemoryChanges, `{"since":0,"limit":500}`)
+	rows := whole["changes"].([]any)
+	require.GreaterOrEqual(t, len(rows), 3)
+	row := func(i int) map[string]any { return rows[i].(map[string]any) }
+	stamp := func(r map[string]any) string { return r["at"].(string) }
+	atOf := func(r map[string]any) time.Time {
+		at, err := time.Parse(time.RFC3339, stamp(r))
+		require.NoError(t, err)
+		return at
+	}
+	first, second, last := row(0), row(1), row(len(rows)-1)
+
+	// A row of the feed is identifiers only: no field of it carries a text.
+	for key := range whole {
+		assert.Contains(t, []string{"changes", "next_cursor", "has_more"}, key)
+	}
+	for _, r := range rows {
+		for key := range r.(map[string]any) {
+			assert.Contains(t, []string{"cursor", "at", keyKind, "actor", keyBundle, keyPath, keyVersion}, key, "identifiers and versions only")
+		}
+	}
+
+	// Before the first change: the beginning — the page since: 0 answers.
+	fromStart := e.must(toolMemoryChanges, `{"since_time":"`+atOf(first).Add(-24*time.Hour).Format(time.RFC3339)+`","limit":500}`)
+	assert.Equal(t, whole["changes"], fromStart["changes"])
+	assert.Equal(t, whole["next_cursor"], fromStart["next_cursor"])
+	assert.Equal(t, whole["has_more"], fromStart["has_more"])
+
+	// A change's own time, with an offset, opens the feed at that change:
+	// the page the cursor before it answers. A later change's time: from
+	// the first change at or after it on, whatever shares its millisecond.
+	zone := time.FixedZone("offset", 3*60*60)
+	atFirst := e.must(toolMemoryChanges, `{"since_time":"`+atOf(first).In(zone).Format(time.RFC3339)+`","limit":500}`)
+	byCursor := e.must(toolMemoryChanges, `{"since":`+jsonNumber(intOf(first["cursor"])-1)+`,"limit":500}`)
+	assert.Equal(t, byCursor, atFirst)
+	fromSecond := e.must(toolMemoryChanges, `{"since_time":"`+stamp(second)+`","limit":500}`)
+	cut := 0
+	for atOf(row(cut)).Before(atOf(second)) {
+		cut++
+	}
+	since := 0
+	if cut > 0 {
+		since = intOf(row(cut - 1)["cursor"])
+	}
+	assert.Equal(t, e.must(toolMemoryChanges, `{"since":`+jsonNumber(since)+`,"limit":500}`), fromSecond)
+
+	// The cursor pages on from a page the time opened.
+	p1 := e.must(toolMemoryChanges, `{"since_time":"`+stamp(second)+`","limit":1}`)
+	assert.Equal(t, true, p1["has_more"])
+	assert.Equal(t, fromSecond["changes"].([]any)[0], p1["changes"].([]any)[0])
+	rest := e.must(toolMemoryChanges, `{"since":`+jsonNumber(p1["next_cursor"])+`,"limit":500}`)
+	assert.Equal(t, fromSecond["changes"].([]any)[1:], rest["changes"])
+
+	// After the last change: the baseline's page — nothing, and the head.
+	base := e.must(toolMemoryChanges, `{}`)
+	after := e.must(toolMemoryChanges, `{"since_time":"`+atOf(last).Add(time.Hour).Format(time.RFC3339)+`"}`)
+	assert.Empty(t, after["changes"])
+	assert.Equal(t, false, after["has_more"])
+	assert.Equal(t, base["next_cursor"], after["next_cursor"])
+
+	// The two ways of opening are not given together; a time without its
+	// offset, or not a time, is refused — by the tool, not the schema.
+	assert.Contains(t, e.fails(toolMemoryChanges, `{"since":0,"since_time":"2026-01-01T00:00:00Z"}`), "Error: memory_changes: since and since_time are both given")
+	assert.Contains(t, e.fails(toolMemoryChanges, `{"since_time":"2026-01-02T15:04:05"}`), "Error: memory_changes: since_time must be a time")
+	// A since_time given empty is given: refused, never read as absent.
+	assert.Contains(t, e.fails(toolMemoryChanges, `{"since_time":""}`), "Error: memory_changes: since_time must be a time")
+	assert.Contains(t, e.fails(toolMemoryChanges, `{"since_time":"yesterday"}`), "Error: memory_changes: since_time must be a time")
+
+	// The token's restriction holds as on every read: a restricted token's
+	// page never shows a foreign bundle's change, and a foreign bundle
+	// named answers as unknown.
+	f.put(t, "beta", "x", "---\ntype: Note\n---\nX.\n")
+	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	require.NoError(t, err)
+	rw := f.endpoint(t, restricted)
+	feed := rw.must(toolMemoryChanges, `{"since_time":"2020-01-01T00:00:00Z","limit":500}`)
+	require.NotEmpty(t, feed["changes"])
+	for _, r := range feed["changes"].([]any) {
+		assert.Equal(t, opsBundle, r.(map[string]any)[keyBundle], "a foreign bundle's change never appears")
+	}
+	assert.Contains(t, rw.fails(toolMemoryChanges, `{"since_time":"2020-01-01T00:00:00Z","bundle":"beta"}`), "bundle not found: beta")
 }
 
 // jsonNumber is an integer as JSON: a cursor from a decoded answer (a

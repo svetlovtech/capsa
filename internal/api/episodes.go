@@ -40,13 +40,19 @@ func (h *Handler) consolidateEpisodes(w http.ResponseWriter, r *http.Request) {
 	respond(w, out, err)
 }
 
-// episodeFilter is the log's filter from the query: a window, an actor, a
-// text and the waiting alone — every one optional.
+// episodeFilter is the log's filter from the query: a window — `since` and
+// `until`, each on its own — an actor, a text and the waiting alone, every
+// one optional. A bound that is no time is no bound.
 func episodeFilter(r *http.Request) store.EpisodeFilter {
 	f := store.EpisodeFilter{Actor: r.URL.Query().Get("actor"), Text: r.URL.Query().Get("q")}
 	if raw := r.URL.Query().Get("since"); raw != "" {
 		if at, err := time.Parse(time.RFC3339, raw); err == nil {
 			f.Since = at
+		}
+	}
+	if raw := r.URL.Query().Get("until"); raw != "" {
+		if at, err := time.Parse(time.RFC3339, raw); err == nil {
+			f.Until = at
 		}
 	}
 	if raw := r.URL.Query().Get("waiting"); raw != "" {

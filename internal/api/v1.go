@@ -96,7 +96,7 @@ func (h *Handler) routes() []route {
 		adminOnly("GET", "/bundles/{slug}/graph", h.bundleGraph),
 		adminOnly("GET", "/pulse", h.pulse),
 		both("GET", "/bundles/{slug}/episodes", store.ScopeRead, h.listEpisodes, &opDoc{summary: "A bundle's episode log, the newest first", kind: kindEpisodes, answer: reflect.TypeFor[*service.EpisodeLog](),
-			query: []queryDoc{{"since", typeString, "RFC 3339: the notes that happened at or after it"}, {paramLimit, typeInteger, "50 by default"},
+			query: []queryDoc{{"since", typeString, "RFC 3339: the notes that happened at or after it"}, {"until", typeString, "RFC 3339: the notes that happened at or before it"}, {paramLimit, typeInteger, "50 by default"},
 				{"actor", typeString, "one actor's notes"}, {"q", typeString, "the text is in the note, case-insensitive"}, {"waiting", typeBoolean, "true: the unconsolidated alone"}}}),
 		// The queue as the agent's inbox, then one waiting episode by its id.
 		both("GET", "/bundles/{slug}/episodes/inbox", store.ScopeRead, h.inbox, &opDoc{summary: "The consolidation queue as the agent's inbox reads it", kind: kindEpisodes, answer: reflect.TypeFor[*service.InboxPage](),
