@@ -315,8 +315,8 @@ agent's run has ended — a clean tree proves nothing about a running one.
    import --prune` is opt-in, and `--exclude` beside it needs `--yes` (prune
    would delete an excluded concept); `capsa export` refuses a non-empty
    directory without `--yes`.
-5. **No setting takes a key.** No text speaks of encryption, neither a claim
-   nor a disclaimer; a document that mentions storage says how the data is
+5. **No setting takes a key.** Storage is described by its protection, never
+   by the absence of one: a document that mentions storage says how the data is
    protected, with a link to `docs/hardening.md`, or says nothing.
 6. **The word search index is there before any search.** A chunk is in it from
    its write, and every process finds the graph's indexes built at its start
