@@ -172,6 +172,8 @@ var registry = []Rule{
 		Description: "A top-level frontmatter key is neither in OKF v0.3's vocabulary nor x-prefixed: capsa keeps it as written and never reads it."},
 	{ID: "CAPSA-W006", Name: "body-giant", Severity: SeverityWarning, Section: sectionHygiene,
 		Description: "The body is over 32 KiB: larger than one answer's budget, so a reader meets it in parts."},
+	{ID: "CAPSA-W007", Name: "looks-like-a-secret", Severity: SeverityWarning, Section: sectionHygiene,
+		Description: "A line looks like a secret (a private key, a token by its prefix, a JWT, a value assigned to a secret's name): capsa stores it as written and sends it to the embeddings provider; the import refuses it unless told."},
 	{ID: "CAPSA-I015", Name: "concept-island", Severity: SeverityInfo, Section: sectionHygiene,
 		Description: "A current concept has no link in and no link out: it is found by its own words alone."},
 	{ID: "CAPSA-I016", Name: "title-one-word", Severity: SeverityInfo, Section: sectionHygiene,

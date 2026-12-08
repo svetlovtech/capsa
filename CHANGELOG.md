@@ -2,6 +2,9 @@
 
 ### Added
 
+- **lint** — `CAPSA-W007` names what looks like a secret: a private key's block, a JWT, an API key by its vendor's
+  prefix, a long random-looking value assigned to a secret's name — a warning over every line of a file, frontmatter
+  and fenced blocks alike. The finding names the line and the kind, never the value. The registry is 51 rules.
 - **lint** — `capsa import` and `capsa lint --dir` take `--exclude PATTERN` (`-e`, repeatable): what the patterns
   name is left out of the directory as capsa reads it — a name at any depth, a directory with its tree — never
   linted and never stored, counted as `excluded` in the import's document; with `--prune` the flag needs `--yes`.

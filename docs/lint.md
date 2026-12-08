@@ -129,11 +129,12 @@ and fixing a fixed file changes nothing.
 | `CAPSA-W004` | warning | capsa: Task | A Task's x-capsa-rank is not an integer. |  |
 | `CAPSA-W005` | warning | §4.1 | A top-level frontmatter key is neither in OKF v0.3's vocabulary nor x-prefixed: capsa keeps it as written and never reads it. |  |
 | `CAPSA-W006` | warning | capsa: hygiene | The body is over 32 KiB: larger than one answer's budget, so a reader meets it in parts. |  |
+| `CAPSA-W007` | warning | capsa: hygiene | A line looks like a secret (a private key, a token by its prefix, a JWT, a value assigned to a secret's name): capsa stores it as written and sends it to the embeddings provider; the import refuses it unless told. |  |
 | `CAPSA-I015` | info | capsa: hygiene | A current concept has no link in and no link out: it is found by its own words alone. |  |
 | `CAPSA-I016` | info | capsa: hygiene | The title is one word: not distinctive beside its likes in search and the console. |  |
 | `CAPSA-I017` | info | capsa: hygiene | Two current concepts share a title once case and whitespace are normalised. |  |
 
-50 rules: 5 errors, 28 warnings, 17 infos. `capsa lint --rules` prints the same
+51 rules: 5 errors, 29 warnings, 17 infos. `capsa lint --rules` prints the same
 table from the registry (`okf.Rules()`); the ids never change and are never
 reused. The `OKF-` rules cite the spec; the `CAPSA-` rules cite the Task model
 of capsa or its hygiene (`capsa: hygiene`: what capsa knows of a bundle the
@@ -153,7 +154,7 @@ the caller and never into a log line. The service logs the slug and the counts.
 
 ### The hygiene rules
 
-The five `capsa: hygiene` rules — and `CAPSA-W005`, which cites §4.1 — see what
+The six `capsa: hygiene` rules — and `CAPSA-W005`, which cites §4.1 — see what
 the spec leaves open and an agent trips on. None is an error.
 
 - **`CAPSA-W005`, an unknown key.** The vocabulary is the top-level keys of OKF
@@ -172,6 +173,21 @@ the spec leaves open and an agent trips on. None is an error.
   the default byte budget of one answer (`CAPSA_MCP_MAX_RESULT_BYTES`), so
   `memory_get` pages it and a reader meets it in parts. Two ways out: split
   the concept, or give it headings so that its chunks follow its structure.
+- **`CAPSA-W007`, what looks like a secret.** Over every Markdown file the
+  linter reads, a line at a time — the frontmatter values and the body alike,
+  a fenced block as any line, since a key pasted into an example is a key all
+  the same. Four kinds: a private key's block (`-----BEGIN … PRIVATE KEY-----`),
+  a JWT (three base64url parts, the first two a JSON object), an API key by its
+  vendor's prefix — OpenAI, Anthropic, GitHub, Slack, AWS, Google, GitLab,
+  Hugging Face, OpenRouter; the patterns are the vendors' own, read on
+  2026-12-08 and named beside each in `okf/lint_secret.go` — and a long value
+  that looks like nothing a person writes, assigned to a secret's name
+  (`api_key:`, `password=`, `"client_secret":`). Precision over recall: a
+  placeholder is not a finding (`<…>`, `YOUR_…`, `xxxx…`, one character
+  repeated), and the message names the line and the kind, never the value. It
+  is a warning among the others in `capsa lint`; `capsa import` refuses a
+  directory in which the rule finds something, before anything is written
+  (README, "OKF in 15 lines").
 - **`CAPSA-I015`, an island.** A current concept (draft or stable; a Task is
   never one) with no link in and no link out. The edges are the body links that
   resolve to a concept of the bundle — what capsa makes on its graph; a path

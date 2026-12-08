@@ -727,7 +727,7 @@ task (`rank`, or `before` another task's path)). A file of any other type
 — a stored `type: Skill` concept among them — is an ordinary concept.
 
 ```bash
-capsa lint --dir ~/notes/kb                       # 50 rules against OKF v0.3; an error means not conformant
+capsa lint --dir ~/notes/kb                       # 51 rules against OKF v0.3; an error means not conformant
 capsa import --dir ~/notes/kb --slug kb            # --prune drops concepts deleted from the directory
 capsa import --dir ~/notes/kb --slug kb -e drafts/  # --exclude: what the patterns name is left out (a name at any depth, a folder with its tree)
 capsa stats                                       # concepts stored; pending = chunks still waiting for an embedding

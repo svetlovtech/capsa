@@ -233,7 +233,7 @@ See [the telemetry pipeline](telemetry-pipeline.md) for who reads the registry.
 ```
 
 ```bash
-capsa lint --dir ~/notes/kb                      # 50 rules against OKF v0.3; an error means not conformant
+capsa lint --dir ~/notes/kb                      # 51 rules against OKF v0.3; an error means not conformant
 capsa import --dir ~/notes/kb --slug kb          # every .md with a type under the directory; --exclude PATTERN leaves the rest out
 capsa export --slug kb --dir /tmp/kb             # the same files back, plus a generated index.md
 capsa export --slug kb --dir /tmp/kb -c CURSOR -y # after changes: only what the change feed changed since the printed cursor

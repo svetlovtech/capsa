@@ -234,6 +234,7 @@ func (l *linter) file(id, dir string, raw []byte, c *Concept) {
 	if !l.parse(d) {
 		return
 	}
+	l.secrets(d)
 	if !d.hasFrontmatter {
 		l.emit("OKF-I014", p, 1, "not a concept: the file has no frontmatter; capsa skips it on import (import --wrap stores it as a Document) and memory_put refuses it (§3.2)", "")
 		return
