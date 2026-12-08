@@ -8,8 +8,8 @@ description: Install and configure capsa — a memory and knowledge base for AI 
 A checklist around `capsa init`, the one command from nothing to a working capsa: the env file,
 a server, the console's login, two tokens, an import and a client's entry. capsa keeps OKF markdown
 bundles in one HelixDB server — a graph database with a vector index and BM25 over the text — and
-serves them over MCP. It stores plaintext: there is no encryption setting and no key. At the end
-the user has a server on loopback, a token in their MCP client and their knowledge searchable.
+serves them over MCP. At the end the user has a server on loopback, a token in their MCP client and
+their knowledge searchable.
 
 Tick a box when its command ran and its output was read. Ask the user only where a box says so.
 Every message an installer meets, with its cause and its fix, is in
@@ -118,9 +118,8 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
 ## 6. Hand over
 
 - [ ] A short report: what was installed and where; the server's and the console's address; where the
-  tokens are stored (not their values); that the content is stored as plaintext and what protects it
-  — loopback, the server's data directory, encrypted backups (an unencrypted backup is the whole
-  knowledge base in the clear); which embeddings option is active and who sees the text; what was
+  tokens are stored (not their values); what protects the content — loopback, the server's data
+  directory, encrypted backups; which embeddings option is active and who sees the text; what was
   imported; and the one command to check it is alive: `capsa ready`.
 - [ ] A second machine on the same server: `capsa config export --out FILE` here (the server's address and the keys: mode `0600`, never into a repository). There the file's `CAPSA_HELIX_URL` is a loopback address: make it reachable — a tunnel (`ssh -L 6969:127.0.0.1:6969`) or an authenticating proxy, never a published port — and edit it; then `ENV_FILE=FILE capsa config check`, and `ENV_FILE=FILE capsa token create --client <name>` with `--url` of a reachable address, or `--transport stdio` (the `capsa mcp` process there).
 

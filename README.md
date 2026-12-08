@@ -10,7 +10,7 @@ Start a new chat and pick up where you left off. Ask your assistant to save a pr
 
 ## What capsa is
 
-**capsa** is a memory and knowledge base for AI agents, over a HelixDB server you run yourself: nothing is hosted but the database. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and remembers raw notes into it, all over the Model Context Protocol (Streamable HTTP at `/mcp`, or stdio through `capsa mcp`). capsa calls no model — a search is an embedding and a sort, and what a note becomes is the agent's decision — and it stores plaintext: there is no encryption setting.
+**capsa** is a memory and knowledge base for AI agents, over a HelixDB server you run yourself: nothing is hosted but the database. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and remembers raw notes into it, all over the Model Context Protocol (Streamable HTTP at `/mcp`, or stdio through `capsa mcp`). capsa calls no model — a search is an embedding and a sort, and what a note becomes is the agent's decision.
 
 [![CI](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml/badge.svg)](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/svetlovtech/capsa)](https://github.com/svetlovtech/capsa/releases) [![License](https://img.shields.io/github/license/svetlovtech/capsa)](LICENSE) [![Go](https://img.shields.io/github/go-mod/go-version/svetlovtech/capsa)](https://go.dev/) [![Go Reference](https://pkg.go.dev/badge/github.com/svetlovtech/capsa.svg)](https://pkg.go.dev/github.com/svetlovtech/capsa) [![Codecov](https://codecov.io/gh/svetlovtech/capsa/graph/badge.svg)](https://codecov.io/gh/svetlovtech/capsa)
 
@@ -21,8 +21,8 @@ Start a new chat and pick up where you left off. Ask your assistant to save a pr
 Four things a reader can check:
 
 - **Files.** A knowledge base is a directory of [OKF](https://okf.md) Markdown: typed concepts with YAML frontmatter and links. `capsa import` takes the directory in, and `capsa export` gives the same files back, byte for byte.
-- **No model in retrieval.** A search costs one embeddings call and a sort. On the benchmark corpus the vectors put the right file among the first five hits for 80 % of the 70 answerable questions (2026-12-05; [the benchmark](docs/benchmark.md)). A raw note becomes a concept by the agent's own work and its own tokens; capsa records the decision.
-- **One binary, one server.** `docker compose up -d` runs both, and one token connects an agent.
+- **No model in retrieval.** A search costs one embeddings call and a sort. On the benchmark corpus the vectors put the right file among the first five hits for 80 % of the 70 answerable questions (2026-12-05; [the benchmark](docs/benchmark.md)). A raw note becomes a concept by the agent's own work and its own tokens, and no model stands between a note and its store; capsa records the decision.
+- **One binary, one server.** OKF Markdown bundles live on one HelixDB server — the graph, the vectors and the words in one database, where others run one for each. `docker compose up -d` runs both, `capsa init` or the setup skill installs them, and one token connects an agent.
 - **Discipline.** Typed concepts and a linter of 51 rules. A note that becomes knowledge keeps its provenance (`derived_from`), an audit feed lists every write (`memory_changes`), and no answer is larger than its budget (`CAPSA_MCP_MAX_RESULT_BYTES`).
 
 An agent's first steps are in the skills under [`skills/`](skills/): `capsa-setup` installs capsa, `capsa-consolidate` works the episode queue, `capsa-resume` says where the work stood at the start of a session, and `capsa-checkpoint` saves a note before the context is lost.
@@ -47,7 +47,7 @@ Connect your assistant so it can read and update the guide. For Claude Code, run
 docker compose exec capsa /capsa token create --name guide-agent --scopes read,write --bundles guide --client claude-code
 ```
 
-Ask your assistant something the guide holds. To save a new decision, ask it to update the guide. Notes live as plaintext Markdown in your own HelixDB. Word search works immediately; an [embeddings endpoint](#embeddings) adds search by meaning.
+Ask your assistant something the guide holds. To save a new decision, ask it to update the guide. Notes live as Markdown files in your own HelixDB. Word search works immediately; an [embeddings endpoint](#embeddings) adds search by meaning.
 
 | To explore | Start here |
 | --- | --- |
@@ -274,14 +274,14 @@ A search costs one embeddings call for the query's vector — a repeated query r
 
 ## Security
 
-capsa stores plaintext and is as safe as the one HelixDB server that holds it. The concepts, their chunks and vectors, the episodes, the tokens' hashes and the two logs are that server's data, in the clear: anyone who can reach the server reads everything. No write seals anything, and no setting takes a key: there is none to give. The encryption in play is the disk's and the backups'. [SECURITY.md](SECURITY.md) has the threat model, the exact property lists and how to report a vulnerability.
+capsa is as safe as the one HelixDB server that holds it: the concepts with their chunks and vectors, the episodes, the tokens' hashes and the two logs are that server's data, and whoever reaches the server reads all of it. The protection is the host's — the rules below, and the recipes in [docs/hardening.md](docs/hardening.md). [SECURITY.md](SECURITY.md) has the threat model, the exact property lists and how to report a vulnerability.
 
 ### The server's protection
 
 Each of these is a setting of the server's or of its host's; [docker-compose.yml](docker-compose.yml) is the smallest example.
 
 - **Loopback or a private network** for the server: reachable from the host capsa runs on and nowhere else. It has no authentication of its own — never expose it. capsa's own `CAPSA_HTTP_ADDR` is loopback by default.
-- **An authenticating proxy** where the server must leave the host: its bearer key is `CAPSA_HELIX_API_KEY`, with TLS between capsa and the server — the connection carries the knowledge in the clear.
+- **An authenticating proxy** where the server must leave the host: its bearer key is `CAPSA_HELIX_API_KEY`, with TLS between capsa and the server: the connection carries the knowledge.
 - **A data directory that persists** — `HELIX_DATA_DIR`, a volume. A server without one loses everything at its stop; `capsa doctor` warns while it sees one.
 - **An encrypted volume** for that directory — LUKS, or a provider's disk encryption — and **encrypted backups**. The first protects the drives when they are stolen; it does nothing while the file system is mounted.
 - **Telemetry off** (`HELIX_TELEMETRY_LEVEL=off`, as the compose file has it).
@@ -295,7 +295,7 @@ The engine has no backup of its own, and a copy of the server's data directory i
 ```bash
 docker compose stop helix        # everything the server holds is on the volume once it has stopped
 (umask 077 && rm -f helixdata.tgz.new && docker run --rm -v <project>_helixdata:/data alpine tar -C /data -czf - . > helixdata.tgz.new) && mv helixdata.tgz.new helixdata.tgz
-docker compose start helix       # the archive is the knowledge base in the clear: keep it encrypted
+docker compose start helix       # the archive is the whole knowledge base: keep it encrypted
 ```
 
 The archive is written by the host's shell under a restrictive umask — `0600`, the operator's own; made inside the container it comes out `0644` and root's, and every other local user reads the whole knowledge base off it. It is made under a new name and moved over the old one only when the run has succeeded. A restore is the same stop, the archive read through first, the volume emptied with the archive unpacked into it, and the start: an archive that is missing or damaged stops the chain there and leaves the volume as it is.
@@ -311,12 +311,12 @@ A copy does not hold the configuration: the copy carries a token's hash, the cli
 
 | Who or what | What it sees or holds |
 | --- | --- |
-| The structure | In the clear: paths, types, tags, statuses, bundle titles and the link graph. |
-| The vectors | Plaintext, a function of the text. Embedding inversion reconstructs part of a chunk's text (the measured rates are in [SECURITY.md](SECURITY.md)). Treat a stored vector as the text it came from. |
-| The capsa process | Works with plaintext in memory: anyone who can run code as that user reads the knowledge and reaches the server as capsa. |
-| The embeddings provider | Sees every chunk, every episode while it waits and every query in plaintext — the first endpoint and the fallback alike; the reranker, when on, sees the query and the best chunk of each of its candidates. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers, not a guarantee. A local endpoint keeps the text on your host. |
+| The structure | Paths, types, tags, statuses, bundle titles and the link graph, readable to whoever reaches the server. |
+| The vectors | A function of the text: embedding inversion reconstructs part of a chunk's text (the measured rates are in [SECURITY.md](SECURITY.md)). Treat a stored vector as the text it came from. |
+| The capsa process | Holds the knowledge in memory: anyone who can run code as that user reads it and reaches the server as capsa. |
+| The embeddings provider | Sees the text of every chunk, every episode while it waits and every query — the first endpoint and the fallback alike; the reranker, when on, sees the query and the best chunk of each of its candidates. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers, not a guarantee. A local endpoint keeps the text on your host. |
 | A model | Is called by capsa nowhere — not in retrieval, not in consolidation. |
-| A token | Is the access control: anyone with a valid one reads plaintext. A token is `mem_` plus 32 random base64url characters, shown once and stored as a hash; no default token exists, the first is made with the CLI. |
+| A token | Is the access control: anyone with a valid one reads the knowledge. A token is `mem_` plus 32 random base64url characters, shown once and stored as a hash; no default token exists, the first is made with the CLI. |
 | A scope | `read`, `write` or `admin`, with an optional bundle restriction that holds in every search mode and on every read and write: a foreign bundle answers 404 on reads, 403 on writes, and the routes of the whole installation answer 403 to a bundle-restricted admin token. |
 | The console's session | A token's equal on the admin API alone: the `admin` scope, no bundle restriction, loopback alone. |
 | The server | Speaks plain HTTP on loopback and has no TLS: expose it only behind a TLS reverse proxy. JSON bodies are capped at 4 MiB; nothing is rate limited but the console's login. |
@@ -328,7 +328,7 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `CAPSA_HELIX_URL` | none (required) | The HelixDB server, `http://127.0.0.1:6969` for the one the compose file runs. It holds the knowledge base in plaintext: when capsa is not on its host, put TLS in front of it or tunnel. Masked wherever capsa quotes it — an address may carry a password. |
+| `CAPSA_HELIX_URL` | none (required) | The HelixDB server, `http://127.0.0.1:6969` for the one the compose file runs. When capsa is not on the server's host, put TLS in front of it or tunnel ([docs/hardening.md](docs/hardening.md)). Masked wherever capsa quotes it — an address may carry a password. |
 | `CAPSA_HELIX_API_KEY` | *(empty)* | The bearer key of an authenticating proxy in front of the server; empty for a server reached directly. |
 | `CAPSA_HTTP_ADDR` | `127.0.0.1:8116` | Where the server listens. Loopback by default: expose it deliberately, behind TLS. |
 | `CAPSA_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
@@ -359,7 +359,7 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_RERANK_CANDIDATES` | `20` | How many concepts the reranker sees: the best chunk of each. |
 | `CAPSA_RERANK_MIN_SCORE` | `0` (off) | Drop reranked candidates below this relevance; `0` keeps everything the provider scored. |
 
-Three more variables, not server settings: `ENV_FILE` (another env file than `.env`), `READINESS_ADDR` (what `capsa ready` probes) and `CAPSA_TOKEN` (the token `capsa mcp` acts as). No `CAPSA_*` variable takes a key: there is none to give. The tests find their server through `HELIX_URL` and `HELIX_BIN` instead ([development](#development)).
+Three more variables, not server settings: `ENV_FILE` (another env file than `.env`), `READINESS_ADDR` (what `capsa ready` probes) and `CAPSA_TOKEN` (the token `capsa mcp` acts as). The tests find their server through `HELIX_URL` and `HELIX_BIN` instead ([development](#development)).
 
 ### Embeddings
 
@@ -401,7 +401,7 @@ Every command reads the `CAPSA_*` settings, prints indented JSON on stdout and i
 | `capsa stats` | none | Bundles with their indexing state (`pending_chunks`, `stale_embeddings`), query-log aggregates per tool, the token count, and this process's write counters under `resends`. |
 | `capsa mcp` | none; the token from `CAPSA_TOKEN` | The MCP server over stdio: the same tools as `/mcp`, every call made as that token. Exit 2 without it, exit 1 for a token that is not active. Only the protocol reaches stdout. |
 | `capsa config show` | `--json`/`-j` | Every `CAPSA_*` setting with the value in effect — a table or one JSON document — secrets masked. No server. |
-| `capsa config export` | `--out`/`-o`, `--format`/`-f` (`env`, the default; `json`), `--redact`/`-r`, `--force` | The shared settings as one `0600` env file for another machine: the server's address and key, the embeddings block, the reranker block, `CAPSA_TOOLS` and the policy settings. The file holds secrets in clear, so without `--redact` `--out` is required. |
+| `capsa config export` | `--out`/`-o`, `--format`/`-f` (`env`, the default; `json`), `--redact`/`-r`, `--force` | The shared settings as one `0600` env file for another machine: the server's address and key, the embeddings block, the reranker block, `CAPSA_TOOLS` and the policy settings. The file holds the keys themselves, so without `--redact` `--out` is required. |
 | `capsa config check` | none | With `ENV_FILE` naming the export, on the other machine: the server reached and ready, its indexes built, the embedding model this machine would use. Exits 1 when the server could not be reached. |
 | `capsa eval` | `run`, `score`, `compare` | Measures retrieval through the product and sets one run against another with a gate ([measure](#measure)). |
 | `capsa version` | none | Prints the version. |
@@ -432,7 +432,7 @@ The admin API is under `/api/admin`. Every route needs a bearer token with the `
 | search | `GET /search` — the `memory_search` answer |
 | the views | `GET /bundles/{slug}/graph` — a bundle as stars and lines in one read |
 | the installation | `GET /status`, the logs, the stats |
-| tokens | `GET`, `POST /tokens`, `DELETE /tokens/{id}` — the plaintext is shown once, never the hash |
+| tokens | `GET`, `POST /tokens`, `DELETE /tokens/{id}` — the secret is shown once, never the hash |
 
 Errors are JSON `{"detail": "…"}`: 401 no credentials, 403 a missing scope or a route of the whole installation seen by a bundle-restricted token, 404 an unknown bundle or concept, 400 an invalid input, 409 a version or a name taken.
 
