@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### Added
+
+- **adminui** — The findings under the hygiene: a bundle's screen (`/admin/hygiene/<slug>`) reads its lint report once,
+  under the tables — fifty findings a page on the page, a filter by rule (each rule its severity and its count, errors
+  first), the lint's own counts at the head, a row's path a way to the concept in the catalogue. The findings that carry
+  a fix are one button behind the console's confirm (`POST /bundles/{slug}/lint/fix` with `apply`); the screen then
+  reads the hygiene and the findings again and names the concepts changed. No other fix is made from the screen.
+
 ## [0.3.3] - 2026-12-08
 
 A search that answers files, a linter that sees the mess, the hygiene of a bundle in one answer and on a screen, and a
