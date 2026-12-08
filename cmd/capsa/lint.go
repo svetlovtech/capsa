@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -228,11 +229,11 @@ func lintStored(c *cli, cmd *cobra.Command, slug, format string, strict, fix, ye
 		return err
 	}
 	if !fix {
-		report, err := svc.LintBundleAs(cmd.Context(), slug, okf.LintOptions{})
+		report, h, err := svc.LintHygieneAs(cmd.Context(), slug)
 		if err != nil {
 			return fmt.Errorf("lint: %w", err)
 		}
-		return printReport(cmd.OutOrStdout(), format, report, strict)
+		return printStored(cmd.OutOrStdout(), format, report, h, strict)
 	}
 	report, fixed, err := svc.FixBundleAs(cmd.Context(), cliLintActor, slug, yes)
 	if err != nil {
@@ -263,6 +264,95 @@ func fixedOf(applied []string) []service.FixedConcept {
 	return out
 }
 
+// printStored is printReport for a stored bundle, with its hygiene: the text
+// format carries the block after the verdict, the JSON document a "hygiene"
+// key beside the report's — an additive key, so what read the report before
+// reads it still — and SARIF as it was. A directory gets no block: the
+// summary is read from the store.
+func printStored(w io.Writer, format string, report *service.LintReport, h *service.Hygiene, strict bool) error {
+	switch format {
+	case formatJSON:
+		writeJSON(w, storedReport{LintReport: report, Hygiene: h})
+	case formatSARIF:
+		writeJSON(w, sarifOf(report))
+	default:
+		p := &printer{w: w}
+		printVerdict(p, report)
+		printHygiene(p, h)
+		if p.err != nil {
+			return p.err
+		}
+	}
+	return verdictOf(report, strict)
+}
+
+// storedReport is a stored bundle's JSON document: the report's keys as they
+// were, then the hygiene under its own key.
+type storedReport struct {
+	*service.LintReport
+	Hygiene *service.Hygiene `json:"hygiene"`
+}
+
+// hygieneColumns names the columns of the three tables of the hygiene
+// block, once: the row's concepts, then the five signals a row counts.
+const hygieneColumns = "concepts, islands, unknown_keys, giants, one_word_titles, no_description"
+
+// printHygiene is the hygiene block of a stored bundle in the text format,
+// after the verdict: the counts a line, the unknown keys most used, the
+// targets nobody wrote, the three tables — a row a line — and the backlog.
+// Identifiers and counts alone, as the summary carries them.
+func printHygiene(p *printer, h *service.Hygiene) {
+	p.printf("Hygiene of %s: %d concepts (%d current); islands %d, unknown_keys %d, giants %d, one_word_titles %d, "+
+		"shared_titles %d, no_description %d, unverified %d, stale %d, dangling_links %d, missing_targets %d.\n",
+		h.Bundle, h.Concepts, h.Current, h.Islands, h.UnknownKeys, h.Giants, h.OneWordTitles, h.SharedTitles,
+		h.NoDescription, h.Unverified, h.Stale, h.DanglingLinks, h.MissingTargets)
+	if len(h.Keys) > 0 {
+		p.printf("unknown keys most used: %s\n", unknownKeysOf(h.Keys))
+	}
+	if len(h.MostWanted) > 0 {
+		p.printf("%s\n", wantedLine(h.MissingTargets, h.MostWanted))
+	}
+	printHygieneRows(p, "folder", h.ByFolder)
+	printHygieneRows(p, "type", h.ByType)
+	printHygieneRows(p, "writer", h.ByWriter)
+	if h.Backlog.EpisodesWaiting == 0 {
+		p.printf("Backlog: nothing waiting.\n")
+		return
+	}
+	oldest := ""
+	if h.Backlog.OldestAt != nil {
+		oldest = ", the oldest at " + h.Backlog.OldestAt.Format(time.RFC3339)
+	}
+	p.printf("Backlog: %d episodes waiting%s.\n", h.Backlog.EpisodesWaiting, oldest)
+}
+
+// unknownKeysOf names the unknown keys with the concepts carrying each.
+func unknownKeysOf(ks []service.HygieneKey) string {
+	parts := make([]string, len(ks))
+	for i, k := range ks {
+		concepts := "concepts"
+		if k.Concepts == 1 {
+			concepts = "concept"
+		}
+		parts[i] = fmt.Sprintf("%s (%d %s)", k.Key, k.Concepts, concepts)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// printHygieneRows is one table of the block: the columns named once, then
+// a row a line, the most concepts first as the summary ranks them. An empty
+// table prints nothing.
+func printHygieneRows(p *printer, dimension string, rows []service.HygieneGroup) {
+	if len(rows) == 0 {
+		return
+	}
+	p.printf("by %s (%s):\n", dimension, hygieneColumns)
+	for _, g := range rows {
+		p.printf("  %-16s %4d %4d %4d %4d %4d %4d\n", g.Key, g.Concepts, g.Islands, g.UnknownKeys, g.Giants,
+			g.OneWordTitles, g.NoDescription)
+	}
+}
+
 // printReport writes a report in the format asked for, then fails the
 // command as the exit status needs: errors, or warnings under --strict.
 func printReport(w io.Writer, format string, report *service.LintReport, strict bool) error {
@@ -288,6 +378,15 @@ const wantedShown = 5
 // when links point at targets that are not in the bundle — one line that
 // ranks them: the knowledge the bundle itself asks for.
 func printText(p *printer, report *service.LintReport) {
+	printVerdict(p, report)
+	if n := len(report.MissingTargets); n > 0 {
+		p.printf("%s\n", wantedLine(n, report.MissingTargets))
+	}
+}
+
+// printVerdict is the findings, a line each, then the verdict line: what
+// the text formats share, with and without the hygiene block.
+func printVerdict(p *printer, report *service.LintReport) {
 	for _, f := range report.Findings {
 		p.printf("%s\n", textOf(&f))
 	}
@@ -297,13 +396,16 @@ func printText(p *printer, report *service.LintReport) {
 	}
 	p.printf("%d files checked: %d errors, %d warnings, %d info. The bundle is %s.\n",
 		report.Files, report.Errors, report.Warnings, report.Infos, verdict)
-	if n := len(report.MissingTargets); n > 0 {
-		targets := "link targets"
-		if n == 1 {
-			targets = "link target"
-		}
-		p.printf("%d %s nobody wrote; the most wanted: %s\n", n, targets, wantedOf(report.MissingTargets))
+}
+
+// wantedLine is the line that names the targets nobody wrote — n of them —
+// and the most wanted, with the links that point at them.
+func wantedLine(n int, ts []okf.MissingTarget) string {
+	targets := "link targets"
+	if n == 1 {
+		targets = "link target"
 	}
+	return fmt.Sprintf("%d %s nobody wrote; the most wanted: %s", n, targets, wantedOf(ts))
 }
 
 // wantedOf names the missing targets with the links that point at them, the

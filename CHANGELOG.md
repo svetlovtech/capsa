@@ -17,6 +17,11 @@
   `okf.LintReport.MissingTargets` ranks, by the links that point at them, the targets `OKF-I007` reports one
   finding at a time: `capsa lint` names the five most wanted after its verdict, the JSON and `okf_lint` carry the
   list. A write's `lint` counts an unknown key as a warning, as an import does.
+- **lint** — the hygiene of a stored bundle in one answer: `capsa lint --slug` prints it after the verdict — the
+  counts of the whole bundle, the same by folder, by type and by writer, the unknown keys most used, the most wanted
+  targets and the consolidation backlog — and carries it in the JSON under `hygiene`, an additive key.
+  `GET /bundles/{slug}/hygiene` — both doors, `read` on `/api/v1` — answers it: counts and identifiers only, never a
+  title, a body or a key's value.
 - **tasks** — A handoff goes with the release: `task_update` with `action: release` takes `handoff` — where the holder stopped and what is next, 1–2 000 characters — and the route `tasks/release` the same; the note is written to the task's journal in the same request as the release's version, so a refused release leaves no version, no note and no row, and the next `task_claim` reads it first among the notes. The answer names the note (`note: {id, at}`).
 
 ### Changed
@@ -27,6 +32,12 @@
   against the best measured arm's 65. `cheap`'s rule is restated on that cut and the old one goes — the default is the
   arm within one question of the best cut at the lowest latency of the line-up, not the least expensive a token — and
   `best` names the cross-encoder as not adopted. The README, design.md and the setup skill say the same in a clause.
+- **search** — A page of eight hits holds eight files: `diversify` keeps one chunk of a concept among the first eight hits
+  of an answer (`maxPerConcept` 1, `diversityWindow` 8 — two among the first five until now), on the vectors and on the
+  words, so the page `memory_search` answers by default is eight distinct files whenever the answer has them and the
+  eighth distinct file — the cut the benchmark reads — is the default page's own cut: before it a page of eight held as few as three distinct files, so a reading of it was bounded by the rows at three and at eight, not by the one at five. A ninth hit may repeat a
+  concept; fewer distinct concepts than eight answer one hit a concept, whatever the limit. No figure of the benchmark
+  moves: a hit that is the first of its concept is never skipped under either rule, and a test pins it.
 
 ### Fixed
 
