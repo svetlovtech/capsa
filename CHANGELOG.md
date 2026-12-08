@@ -26,6 +26,7 @@
   the headings, cards with a border and one radius, a top bar with the place and the instance's address, and a rail
   in three groups with an icon each. Today is a page of cards: the knowledge index, the totals, the bundles, the
   newest changes and each bundle's newest notes; the other screens, their routes and the login are as they were.
+- **adminui** — the State screen's card of the content says how the data is protected ([docs/hardening.md](docs/hardening.md)).
 
 ## [0.3.6] - 2026-12-08
 
