@@ -62,6 +62,17 @@ func newImportCmd(c *cli) *cobra.Command {
 				return fmt.Errorf("import: %w", err)
 			}
 			report := importReport{ImportStats: *st}
+			// The sidecar's vectors go in before the indexing step, so that
+			// the step and the worker embed only what is left. A run that
+			// stops here leaves what it stored: the document says how far.
+			if report.Vectors, err = svc.ImportVectors(cmd.Context(), slug, dir); err != nil {
+				report.Error = err.Error()
+				printJSON(report)
+				return fmt.Errorf("import: %w", err)
+			}
+			if report.Vectors.Skipped != "" {
+				fmt.Fprintf(cmd.ErrOrStderr(), "vectors: not taken: %s\n", report.Vectors.Skipped)
+			}
 			if index {
 				if report.IndexResult, report.Pending, err = embedAfterImport(cmd, svc, slug); err != nil {
 					return fmt.Errorf("import: %w", err)
@@ -78,7 +89,7 @@ func newImportCmd(c *cli) *cobra.Command {
 		"leave what the pattern names out of the directory (repeatable; a name at any depth, a directory with its tree)")
 	cmd.Flags().BoolVarP(&prune, "prune", "p", false, "remove concepts of the bundle that the directory no longer holds")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "with --exclude and --prune: prune the concepts of the excluded paths too")
-	cmd.Flags().BoolVarP(&index, "index", "i", true, "embed the chunks left pending after the import")
+	cmd.Flags().BoolVarP(&index, "index", "i", true, "embed the chunks left pending after the import (the sidecar's vectors, .capsa/vectors.jsonl.gz, go in first)")
 	cmd.Flags().BoolVarP(&wrap, "wrap", "w", false, "also import the plain markdown files (no OKF type) as concepts with synthesized frontmatter")
 	cmd.Flags().BoolVar(&allowSecrets, "allow-secrets", false, "store the directory although a line looks like a secret (CAPSA-W007); the import refuses it otherwise, before anything is written")
 	return cmd
@@ -130,6 +141,12 @@ func noteLint(w io.Writer, lint service.ImportLint) {
 type importReport struct {
 	service.ImportStats
 	service.IndexResult
+	// Vectors is what the import did with the directory's sidecar
+	// (.capsa/vectors.jsonl.gz, written by `capsa export --vectors`): the
+	// chunks whose vectors it took, kept, found stale or refused — or why it
+	// took none (Skipped). Always in the document: a directory without a
+	// sidecar says so.
+	Vectors service.VectorsOutcome `json:"vectors"`
 	// Error is set when the run stopped: what was stored stands, and the
 	// stats say how far it came.
 	Error string `json:"error,omitempty"`
@@ -170,7 +187,7 @@ const cursorKey = "cursor"
 
 // exportSince writes what the change feed changed since a cursor into the
 // directory of an earlier export.
-func exportSince(cmd *cobra.Command, svc *service.Service, slug, dir string, from int64, yes bool) error {
+func exportSince(cmd *cobra.Command, svc *service.Service, slug, dir string, from int64, yes bool, vectors bool) error {
 	d, err := svc.ExportBundleSince(cmd.Context(), slug, dir, from, yes)
 	if err != nil {
 		if errors.Is(err, service.ErrDirNotEmpty) {
@@ -178,14 +195,55 @@ func exportSince(cmd *cobra.Command, svc *service.Service, slug, dir string, fro
 		}
 		return fmt.Errorf("export: %w", err)
 	}
-	printJSON(map[string]any{"slug": slug, "since": d.Since, cursorKey: d.Cursor, "changed": d.Changed, "written": d.Written, "removed": d.Removed, "whole_bundle": d.Whole, "dir": dir})
+	doc, verr := exportVectors(cmd, svc, slug, dir, vectors)
+	printJSON(map[string]any{"slug": slug, "since": d.Since, cursorKey: d.Cursor, "changed": d.Changed, "written": d.Written, "removed": d.Removed, "whole_bundle": d.Whole, "dir": dir,
+		"vectors": doc})
+	return verr
+}
+
+// exportVectorsDoc is the `vectors` of an export's document: how many
+// vectors the sidecar carries, and its place when it was written.
+type exportVectorsDoc struct {
+	Written int    `json:"written"`
+	File    string `json:"file,omitempty"`
+}
+
+// exportVectors writes the sidecar beside the files when the flag was
+// given: whole — every concept's vectors of the configured identity, as the
+// store holds them now, whatever an export with --since wrote. Without the
+// flag, or with nothing indexed yet, no file is written and the document
+// says no file. The command checked the provider before anything was
+// written (exportVectorsUsage); a sidecar that cannot be written is an
+// error, answered after the document — the files are written, and the
+// document says they are.
+func exportVectors(cmd *cobra.Command, svc *service.Service, slug, dir string, vectors bool) (exportVectorsDoc, error) {
+	if !vectors {
+		return exportVectorsDoc{}, nil
+	}
+	n, err := svc.ExportVectors(cmd.Context(), slug, dir)
+	if err != nil {
+		return exportVectorsDoc{}, fmt.Errorf("export: %w", err)
+	}
+	if n == 0 {
+		return exportVectorsDoc{}, nil
+	}
+	return exportVectorsDoc{Written: n, File: service.VectorsFile}, nil
+}
+
+// exportVectorsUsage is the flag's rule: the sidecar carries the configured
+// identity's vectors, so without an embeddings model it is a usage error,
+// named as one — before any file is written.
+func exportVectorsUsage(svc *service.Service, vectors bool) error {
+	if vectors && !svc.HasEmbeddings() {
+		return usagef("--vectors needs an embeddings model (CAPSA_EMBEDDINGS_BASE_URL and CAPSA_EMBEDDINGS_MODEL): the sidecar carries the configured identity's vectors")
+	}
 	return nil
 }
 
 // exportBundle writes a whole bundle into a directory. The head is read
 // before the files: it is the cursor the next --since starts from, and
 // nothing committed while the files are written is missed (service.FeedHead).
-func exportBundle(cmd *cobra.Command, svc *service.Service, slug, dir string, yes bool) error {
+func exportBundle(cmd *cobra.Command, svc *service.Service, slug, dir string, yes, vectors bool) error {
 	cursor, err := svc.FeedHead(cmd.Context())
 	if err != nil {
 		return fmt.Errorf("export: %w", err)
@@ -197,17 +255,21 @@ func exportBundle(cmd *cobra.Command, svc *service.Service, slug, dir string, ye
 		}
 		return fmt.Errorf("export: %w", err)
 	}
-	printJSON(map[string]any{"slug": slug, "concepts": n, cursorKey: cursor, "dir": dir})
-	return nil
+	doc, verr := exportVectors(cmd, svc, slug, dir, vectors)
+	printJSON(map[string]any{"slug": slug, "concepts": n, cursorKey: cursor, "dir": dir, "vectors": doc})
+	return verr
 }
 
 // newExportCmd is `capsa export`: write a bundle back as an OKF directory.
 // With --since CURSOR — the `cursor` of an earlier export — it writes only
 // what the change feed changed since, into the directory of that export,
-// and prints the cursor to continue from.
+// and prints the cursor to continue from. With --vectors, beside the files,
+// the sidecar .capsa/vectors.jsonl.gz: the vectors the configured identity
+// made, which an import takes instead of embedding the bundle again — the
+// files are as they were, byte for byte.
 func newExportCmd(c *cli) *cobra.Command {
 	var dir, slug, since string
-	var yes bool
+	var yes, vectors bool
 	cmd := &cobra.Command{
 		Use:   "export",
 		Short: "Write a bundle back as an OKF directory",
@@ -230,16 +292,20 @@ func newExportCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if since != "" {
-				return exportSince(cmd, svc, slug, dir, from, yes)
+			if err := exportVectorsUsage(svc, vectors); err != nil {
+				return err
 			}
-			return exportBundle(cmd, svc, slug, dir, yes)
+			if since != "" {
+				return exportSince(cmd, svc, slug, dir, from, yes, vectors)
+			}
+			return exportBundle(cmd, svc, slug, dir, yes, vectors)
 		},
 	}
 	cmd.Flags().StringVarP(&slug, "slug", "s", "", "bundle slug")
 	cmd.Flags().StringVarP(&dir, "dir", "d", "", "output directory (empty, or not yet there, unless --yes)")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "write into a directory that is not empty, replacing the files of the same name")
 	cmd.Flags().StringVarP(&since, "since", "c", "", "cursor of an earlier export: write only what the change feed changed since, into that directory")
+	cmd.Flags().BoolVarP(&vectors, "vectors", "v", false, "also write the vectors the configured embeddings model made, beside the files (.capsa/vectors.jsonl.gz): an import takes them instead of embedding the bundle again")
 	return cmd
 }
 
