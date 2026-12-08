@@ -25,6 +25,10 @@
   concept; fewer distinct concepts than eight answer one hit a concept, whatever the limit. No figure of the benchmark
   moves: a hit that is the first of its concept is never skipped under either rule, and a test pins it.
 
+### Fixed
+
+- **adminui** — A cut table keeps its columns' width: every cell has a least width — four of its characters and its side padding, a path's twelve (`Activity`), Tokens' line of tool groups 7rem — where the automatic layout gave an over-wide table's columns their least width and a path that may break anywhere was cut to two or three characters a line on a phone. A table is laid out at its wrapper's width as before; one whose columns do not fit in their least widths scrolls inside the wrapper. Tokens' table is cut at 820 from now on: its columns sum to more than the wrapper holds.
+
 ## [0.3.2] - 2026-12-07
 
 The console on a narrow screen, and Activity's latency read from the server. **In short, by lane** — what a reader
