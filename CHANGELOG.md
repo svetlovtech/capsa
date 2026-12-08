@@ -9,6 +9,7 @@
   `okf.LintReport.MissingTargets` ranks, by the links that point at them, the targets `OKF-I007` reports one
   finding at a time: `capsa lint` names the five most wanted after its verdict, the JSON and `okf_lint` carry the
   list. A write's `lint` counts an unknown key as a warning, as an import does.
+- **tasks** — A handoff goes with the release: `task_update` with `action: release` takes `handoff` — where the holder stopped and what is next, 1–2 000 characters — and the route `tasks/release` the same; the note is written to the task's journal in the same request as the release's version, so a refused release leaves no version, no note and no row, and the next `task_claim` reads it first among the notes. The answer names the note (`note: {id, at}`).
 
 ### Changed
 

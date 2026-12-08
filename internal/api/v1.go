@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/service"
@@ -128,7 +129,7 @@ func (h *Handler) routes() []route {
 		both("POST", "/bundles/{slug}/tasks/renew", store.ScopeWrite, h.renewTask, &opDoc{summary: "The lease of a claimed task renewed", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[claimView]()}),
 		both("POST", "/bundles/{slug}/tasks/complete", store.ScopeWrite, h.completeTask, &opDoc{summary: "A claimed task completed", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
 		both("POST", "/bundles/{slug}/tasks/fail", store.ScopeWrite, h.failTask, &opDoc{summary: "A claimed task failed, with its reason", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
-		both("POST", "/bundles/{slug}/tasks/release", store.ScopeWrite, h.releaseTask, &opDoc{summary: "A claimed task released", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
+		both("POST", "/bundles/{slug}/tasks/release", store.ScopeWrite, h.releaseTask, &opDoc{summary: "A claimed task released; an optional handoff is left in its journal", kind: kindTasks, body: reflect.TypeFor[taskReleaseBody](), answer: reflect.TypeFor[taskReleaseView]()}),
 		both("POST", "/bundles/{slug}/tasks/cancel", store.ScopeWrite, h.cancelTask, &opDoc{summary: "An open task cancelled", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
 		both("POST", "/bundles/{slug}/tasks/reopen", store.ScopeWrite, h.reopenTask, &opDoc{summary: "A closed task reopened", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
 		adminOnly("POST", "/bundles/{slug}/tasks/reorder", h.reorderTask),
@@ -308,6 +309,24 @@ type taskTransitionView struct {
 	Path    string `json:"path"`
 	Status  string `json:"status"`
 	Version int    `json:"version"`
+}
+
+// taskReleaseView is the answer of a release: what changed — the four
+// fields of every transition — and, when the body carried a handoff, the
+// note the release wrote, as the task_update tool names one. The text is
+// the caller's own; the answer does not echo it.
+type taskReleaseView struct {
+	Bundle  string           `json:"bundle"`
+	Path    string           `json:"path"`
+	Status  string           `json:"status"`
+	Version int              `json:"version"`
+	Note    *taskReleaseNote `json:"note,omitempty"`
+}
+
+// taskReleaseNote is where a handoff sits in the task's journal.
+type taskReleaseNote struct {
+	ID int64     `json:"id"`
+	At time.Time `json:"at"`
 }
 
 // taskNotesView is a page of a task's journal.

@@ -53,7 +53,7 @@ func (s *Service) releaseStale(ctx context.Context, st store.StaleTask) (bool, e
 	if okf.TaskStatusOf(c.Status) != okf.TaskInProgress {
 		return false, nil // written back, or closed, by someone else since
 	}
-	_, err = s.writeTask(ctx, janitorToken, st.Slug, c, okf.TaskOpen, nil, asJanitor(),
+	_, _, err = s.writeTask(ctx, janitorToken, st.Slug, c, okf.TaskOpen, nil, asJanitor(),
 		auditAs("task.release", map[string]any{"reason": "lease_expired", "holder": st.Holder}))
 	if err != nil {
 		if !errors.Is(err, store.ErrLeaseHeld) && !errors.Is(err, ErrVersionConflict) {

@@ -39,6 +39,10 @@ type writeOptions struct {
 	// pointer, like derivedFrom: the options stay small. nil: the write
 	// resolves both itself.
 	resolved *resolved
+	// handoff is the note a release leaves with its version (WithHandoff):
+	// nil, none. Behind a pointer, like the two above, so the options stay
+	// under gocritic's line.
+	handoff *string
 }
 
 // resolved is a write's knowledge from its caller (inBundle, justRead): the
@@ -98,6 +102,19 @@ func holdingLease(tokenID string) WriteOption {
 	return func(o *writeOptions) { o.exceptLeaseOf = tokenID }
 }
 
+// WithHandoff is a task's transition that leaves a handoff: the text is a
+// note of the task's journal, written in the same request as the write —
+// under the write's own guards, the version read and the lease — so the next
+// holder reads it in the claim and a refused write leaves no note. An empty
+// text is none. The write answers the note in its result.
+func WithHandoff(text string) WriteOption {
+	return func(o *writeOptions) {
+		if text != "" {
+			o.handoff = &text
+		}
+	}
+}
+
 // asJanitor is the janitor's write: refused while any lease sits on the task.
 func asJanitor() WriteOption {
 	return func(o *writeOptions) { o.anyLeaseRefuses = true }
@@ -153,11 +170,15 @@ func (o *writeOptions) storeOptions(tok *store.Token) store.WriteOptions {
 		maps.Copy(detail, o.detail)
 		detail["episodes"] = *o.derivedFrom
 	}
-	return store.WriteOptions{
+	so := store.WriteOptions{
 		ExpectedVersion: o.expectedVersion, MustNotExist: o.versionChecked && o.expectedVersion == 0,
 		ExceptLeaseOf: o.exceptLeaseOf, AnyLeaseRefuses: o.anyLeaseRefuses,
 		Audit: &store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: o.action, Extra: detail},
 	}
+	if o.handoff != nil {
+		so.Handoff = *o.handoff
+	}
+	return so
 }
 
 // ErrVersionConflict marks a write refused because the concept is at another

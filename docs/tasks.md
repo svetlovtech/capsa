@@ -169,6 +169,16 @@ owner may overturn it with one word.
 - **A note follows the lease** (§3): the holder of the task's lease notes
   freely; a lease of another token refuses the note; a task with no lease
   takes a note from any token.
+- **A handoff is a note the release writes** (2026-12-07): a worker that
+  gives a task back may say where it stopped and what is next — `handoff`
+  on `task_update` with `action: release`, or on the route `tasks/release`
+  — and the next holder reads it when it claims the task, first among the
+  notes. The note is written in the **same request** as the release's
+  version, so the release's guards are its own: a refused release — not the
+  holder, a lease another token took over — leaves no version, no note and
+  no row, and a retry after another token claimed the task writes over
+  nothing. The audit row is the release's own (`task.release`), identifiers
+  only — never the text.
 
 ## 2. The scopes rule
 
@@ -193,6 +203,7 @@ write into one is `ErrForbidden`).
 | `CompleteTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | `status done`, a new version, the lease released. |
 | `FailTask(ctx, tok, slug, path, _, reason string) (*ConceptView, error)` | `status failed` with the reason under `## Outcome` in the body. |
 | `ReleaseTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | An `in_progress` task goes back to `open`; the lease is released. |
+| `ReleaseTaskWithHandoff(ctx, tok, slug, path, handoff string) (*ReleasedTask, error)` | The same release carrying a handoff — 1 to 2 000 characters after trimming, the bound of `task_note`; a blank one or a longer one is `ErrInvalidTask`, before anything is read or written. The status as a new version and the handoff as a note of the journal (§1) are ONE request: the lease's guard first, the version, the note's node and its edge, the audit row last. `ReleasedTask` is the `ConceptView` plus `note` (`{id, at, actor, text}`), absent without a handoff. A refused release writes no version, no note and no row. The lease is released after, as on every release. |
 | `CancelTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | `status cancelled`, a new version. An `open` task, by any token with `write`; an `in_progress` one by the token that holds its lease — the lease is released after the write — and by nobody while another token holds it. Any other status: `ErrInvalidTask`. |
 | `ReopenTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | From `done`, `failed` or `cancelled` to `open`, a new version, by any token with `write`. From `open` or `in_progress`: `ErrInvalidTask`. |
 | `ReorderTask(ctx, tok, slug, path string, in ReorderInput) (*ReorderResult, error)` | The board's order: `in.Rank` moves the task to that rank, `in.Before` puts it before another task of the same status in that bundle — exactly one of them, else `ErrInvalidTask`. One guarded set of the property: no version, no content, an audit row `task.reorder` with identifiers and the rank. When the two neighbours leave no integer between them (or a task of the column has no rank), the column is renumbered by 10 000 in its order first — bookkeeping, no row of the feed for a renumbered task — and the row carries `renumbered: N`. A lease of another token on the task: `ErrLeaseHeld`. |
@@ -269,7 +280,9 @@ arrays, `notes` the count of the task's journal, `lease` only when one is live. 
 `process:lease-janitor`, detail `reason: lease_expired`), `task.reopen`
 (detail `from`: the status the task comes back from). **One row per transition**: the status
 write's row *is* the transition's, written in the same request as its last
-entry, so the feed never shows a transition without its version. A renewal
+entry, so the feed never shows a transition without its version. A handoff
+left on a release is a note of the journal and writes no row of its own: it
+rides the release's one request, under its row. A renewal
 is not a transition and writes none. The detail holds identifiers and versions, never a title, a
 reason or a body.
 
@@ -282,7 +295,7 @@ Registered on `main` since 2026-12-03 (`internal/mcp/tasks.go`), over the server
 | `task_create` | `write` | `bundle`, `title` (required), `description?`, `path?` (default `tasks/<slug of the title>`), `depends_on?[]`, `body?`, `derived_from?[]` (1–200 episode ids the task comes from) | `{bundle, path, title, status, version}` |
 | `task_list` | `read` | `bundle` (required), `status?` (default `open`: the work that waits; `in_progress`, `done`, `failed`, `cancelled` or `all`), `prefix?`, `limit?` (1–200, default 50), `cursor?` | `{tasks: TaskView[], next_cursor?}` — each task carries its `rank` (an integer: the board's order, the lowest first — the queue's order), `notes` is the count of its journal (§1), one read for the page's tasks |
 | `task_claim` | `write` | `bundle` (required), and `path` (that task) or `next: true` with `prefix?` (the next ready task under it, in the board's order: the lowest `rank` first — §1); `holder?` (at most 100 characters), `session?`, `harness?`, `machine?` (identifiers of at most 100 characters: they fill what the transport left empty — §1) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at, notes?[]} \| null, renewed?}` — what a worker needs, the work in a window of the byte budget; `task: null` when nothing is ready, which is not an error. `notes` is the newest notes of the journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal. A claim sends no request more for it: the head of the journal is read back inside the claim's own request. |
-| `task_update` | `write` | `bundle`, `path`, `action`: `complete` \| `fail` \| `cancel` \| `release` \| `reopen`, `reason?` (with `fail`: stored under `## Outcome`) | `{bundle, path, status, version}`. A claimed task is closed, cancelled or released by its holder alone; `cancel` of an open task and `reopen` of a closed one (`done`, `failed`, `cancelled`) are any writer's with `write` — each a new version. |
+| `task_update` | `write` | `bundle`, `path`, `action`: `complete` \| `fail` \| `cancel` \| `release` \| `reopen`, `reason?` (with `fail`: stored under `## Outcome`), `handoff?` (with `release` alone: a note of the journal, 1–2 000 characters after trimming — the bound of `task_note`; with another action it is invalid and nothing is written) | `{bundle, path, status, version, note?{id, at}}`. A claimed task is closed, cancelled or released by its holder alone; `cancel` of an open task and `reopen` of a closed one (`done`, `failed`, `cancelled`) are any writer's with `write` — each a new version. |
 | `task_note` | `write` | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming; longer is refused) | `{bundle, path, note: {id, at}}` — a note in the task's journal (§1); the lease rule of §3 applies; the audit row is `task.note`, identifiers only |
 
 **Renewal is a second `task_claim`.** `task_claim` with `path` on a task the token already holds calls `RenewTask`: the lease is extended, `renewed: true` is answered and no version is written — which is what keeps a renewal from racing a fresh claim (§1). So a task that outlives `CAPSA_TASK_LEASE_SECONDS` is kept by calling `task_claim` again before `lease_expires_at`; the tool's description tells the model so. One limit stays: a task that is claimed through the admin route (`POST …/tasks/claim`) is renewed through the admin route too, since the lease names the token that took it.
@@ -314,7 +327,7 @@ POST /api/admin/bundles/{slug}/tasks/claim-next     {"prefix?", "holder?"}   →
 POST /api/admin/bundles/{slug}/tasks/renew          {"path"}                  → the task with the extended lease
 POST /api/admin/bundles/{slug}/tasks/complete       {"path"}                  → the task
 POST /api/admin/bundles/{slug}/tasks/fail           {"path", "reason?"}      → the task
-POST /api/admin/bundles/{slug}/tasks/release        {"path"}                  → the task
+POST /api/admin/bundles/{slug}/tasks/release        {"path", "handoff?"}      → the task, with note{id, at} when a handoff was left (the same on /api/v1)
 POST /api/admin/bundles/{slug}/tasks/cancel          {"path"}                  → the task
 POST /api/admin/bundles/{slug}/tasks/reopen          {"path"}                  → the task
 POST /api/admin/bundles/{slug}/tasks/reorder  {"path", "rank"} | {"path", "before": path} → {rank, renumbered}; another token's lease is 409
