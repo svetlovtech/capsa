@@ -384,7 +384,10 @@ type Change struct {
 	Version int `json:"version,omitempty"`
 }
 
-// QueryLogEntry is one logged search.
+// QueryLogEntry is one logged search. Hits are the keys (`slug/path`) of the
+// concepts it answered, in the answer's order — identifiers, never a text —
+// and are absent on a row that keeps none; TokenID and Bundle are absent
+// when no token asked and when every bundle was searched.
 type QueryLogEntry struct {
 	ID        int64     `json:"id"`
 	Tool      string    `json:"tool"`
@@ -394,6 +397,9 @@ type QueryLogEntry struct {
 	Results   int       `json:"results"`
 	TopScore  *float32  `json:"top_score"`
 	CreatedAt time.Time `json:"created_at"`
+	TokenID   string    `json:"token_id,omitempty"`
+	Bundle    string    `json:"bundle,omitempty"`
+	Hits      []string  `json:"hits,omitempty"`
 }
 
 // QueryStats aggregates the query log: calls, vector/fts split, latency and

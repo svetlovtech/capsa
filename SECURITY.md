@@ -57,7 +57,7 @@ Structural properties, plaintext by design (the filters, the listings and the pa
 | `Episode` | `actor`, `happened_at`, `seq`, `pending`, `consolidated_at`, `outcome` (`applied`, `noop`, `review` — an enum word, never content), `embedded`, `embedding` (a vector that exists only while the episode waits in the queue; removed at the mark), `embedding_model` | the queue and its groups |
 | `Token` | `name`, `hash` (hex SHA-256 of the plaintext), `prefix` (the first 12 characters of the plaintext), `scopes`, `bundle_ids`, timestamps | authentication and display |
 | `Audit` | `token_id`, `actor`, `action`, `bundle`, `path`, `changed`, `seq`, `at` | the audit trail, and the source of the change feed |
-| `QueryLog` | `token_id`, `tool`, `bundle`, `mode`, `latency_ms`, `results`, `top_score`, `at` | "do the agents use it?" |
+| `QueryLog` | `token_id`, `tool`, `bundle`, `mode`, `latency_ms`, `results`, `top_score`, `hits` (at most eight keys `slug/path` — the concepts a search answered; identifiers, never a text), `at` | "do the agents use it?" |
 | `User` | `id`, `login`, `password_hash`, `created_at`, `disabled_at` | the console's accounts; `password_hash` is PBKDF2-HMAC-SHA-256 of the password — a verifier in the clear, which lets whoever holds the server's data guess the password offline; `login` is unique by index |
 | `Session` | `id`, `user_id`, `hash`, `created_at`, `expires_at`, `last_seen_at` | a sign-in; `hash` is the SHA-256 of a 32-byte random token its holder alone carries, so nothing stored opens a session |
 | `Tag`, `Meta`, `Counter` | a tag's `name`; `embedding_model` (the model the store was last indexed with); the audit and the episode counters | the search by tag; the identity of the vectors; the order of the two feeds |
