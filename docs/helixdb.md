@@ -287,6 +287,14 @@ through the seek 29–35 ms and 43–154 ms. The engine's
 and nothing the new read sends, which filters `seq` alone;
 `queries.unbounded_scans` passed.
 
+**What the read assumes.** The two searches assume what the seek above
+assumes: `seq` and the server's clock rise together. After the clock
+stepped back, an episode whose time is inside the window can stand
+outside the span the searches found — above the ceiling or below the
+floor — and the read does not reach it, where the read from the head
+was complete at any cost; the rows it reaches are kept by their own
+time, so none outside the window enters it.
+
 ## 4. The write path
 
 **One write is one native request**, and its entries run in order:
