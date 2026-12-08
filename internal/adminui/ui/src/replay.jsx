@@ -31,8 +31,8 @@ const INSET = { top: TOP, bottom: BAND }
 const LISTED = 20
 // The clock's speeds, in events a second.
 const SPEEDS = [2, 8, 32]
-// An orb's flight, and how long a star's change is drawn: a birth growing, a
-// write's light, a delete's fade.
+// An orb's flight, and how long a change is drawn: a birth growing, a
+// write's light, a delete's fade, a note's square arriving on the band.
 const FLIGHT = 440
 const EFFECT = 520
 // The orbs in flight at once; an event that finds none free lands at once.
@@ -44,6 +44,8 @@ const NOTHING = Object.freeze({ nodes: [], events: [], band: [], born: [], waiti
 const BIRTH = 1
 const WRITE = 2
 const DELETE = 3
+// A consolidation's light on a star the note was written into.
+const LIGHT = 4
 const ease = (p) => 1 - (1 - p) ** 3
 // drawnCount is the stars a frame draws.
 const drawnCount = (frame) => frame.visible.reduce((sum, v) => sum + v, 0)
@@ -133,7 +135,7 @@ function drawReplay(canvas, r) {
   const fg = tokenOf(canvas, '--color-fg')
   const muted = tokenOf(canvas, '--color-muted')
   const body = tokenOf(canvas, '--font-body')
-  const { nodes, ends, pos, view, frame, actors, ring, band, under, selected, fx, flights, now } = r
+  const { nodes, ends, pos, view, frame, actors, ring, band, bandFxAt, lit, under, selected, fx, flights, now } = r
   const { visible, hollow } = frame
   const halo = (X, Y, r, p, hue) => {
     ctx.globalAlpha = 0.7 * (1 - p)
@@ -214,10 +216,13 @@ function drawReplay(canvas, r) {
   ctx.stroke()
   for (let j = 0; j < band.length; j++) {
     const { x, y, s } = bandOf(w, h, band.length, j)
+    // A note's square grows into its place when the note arrives.
+    const grew = bandFxAt[j] > NEVER ? ease(clamp((now - bandFxAt[j]) / EFFECT, 0, 1)) : 1
+    const side = s * grew
     if (frame.onBand[j]) {
       ctx.globalAlpha = 0.75
       ctx.fillStyle = fg
-      ctx.fillRect(x - s / 2, y - s / 2, s, s)
+      ctx.fillRect(x - side / 2, y - side / 2, side, side)
     } else {
       ctx.globalAlpha = 0.7
       ctx.strokeStyle = muted
@@ -242,6 +247,9 @@ function drawReplay(canvas, r) {
     } else if (kind === WRITE && p < 1) {
       drawStar(ctx, n, X, Y, r0 * (1 + 0.3 * (1 - p)), paint)
       halo(X, Y, r0, p, hueOf(n.type))
+    } else if (kind === LIGHT && p < 1) {
+      drawStar(ctx, n, X, Y, r0, paint, Boolean(hollow[i]))
+      halo(X, Y, r0, p, hueOf(n.type))
     } else if (kind === DELETE && p < 1) {
       ctx.globalAlpha = 1 - p
       drawStar(ctx, n, X, Y, r0, paint)
@@ -249,6 +257,14 @@ function drawReplay(canvas, r) {
       drawStar(ctx, n, X, Y, r0, paint, true)
       ctx.globalAlpha = 1
     } else drawStar(ctx, n, X, Y, r0, paint, Boolean(hollow[i]))
+    // Under reduced motion a star the event reached keeps a light.
+    if (lit && lit[i]) {
+      ctx.strokeStyle = paint.colour(paint.light.stable, paint.chroma, hueOf(n.type))
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.arc(X, Y, r0 + 3, 0, TAU)
+      ctx.stroke()
+    }
     if ((under && under.kind === 'star' && under.i === i) || i === selected) {
       ctx.lineWidth = i === selected ? 2 : 1.5
       ctx.strokeStyle = fg
@@ -420,6 +436,9 @@ function ReplayHead() {
 // star is born when the light reaches it. Nothing is made while the clock
 // runs: the frame's arrays, the orbs and the stars' changes are made once
 // per model. paint(now) is called after every step.
+//
+// Under reduced motion nothing flies and nothing fades: an event lands at
+// once, and the star it reached keeps a light until the next event.
 function useClock(model, reduced, paintRef, places) {
   const [, setStamp] = useState(0)
   const ref = useRef(null)
@@ -435,6 +454,8 @@ function useClock(model, reduced, paintRef, places) {
       flights: Array.from({ length: ORBS }, () => ({ live: false })),
       fxAt: new Float64Array(model.nodes.length).fill(NEVER),
       fxKind: new Uint8Array(model.nodes.length),
+      bandFxAt: new Float64Array(model.band.length).fill(NEVER),
+      lit: new Uint8Array(model.nodes.length),
       shown: null,
     }
   }
@@ -450,39 +471,57 @@ function useClock(model, reduced, paintRef, places) {
   }
   const moving = (now) => {
     for (let i = 0; i < C.fxKind.length; i++) if (C.fxKind[i] && now - C.fxAt[i] < EFFECT) return true
+    for (let j = 0; j < C.bandFxAt.length; j++) if (C.bandFxAt[j] > NEVER && now - C.bandFxAt[j] < EFFECT) return true
     return false
   }
-  // land applies an event's orb: the frame steps, and the star it reached
-  // keeps its change for a moment.
+  // apply steps the frame by an event that has landed.
+  const apply = (e) => {
+    applyEvent(model, C.frame, e)
+    // The stars the event reached keep a light until the next event.
+    if (reduced) {
+      C.lit.fill(0)
+      if (e.star !== undefined) C.lit[e.star] = 1
+      for (const i of e.to || []) C.lit[i] = 1
+    }
+  }
+  // land ends an orb: the event steps when the orb carried it, and the star
+  // it reached is lit — a birth grows, a write swells, a consolidation glows.
   const land = (f, now) => {
     f.live = false
     const e = events[f.i]
-    applyEvent(model, C.frame, e)
-    if (e.star !== undefined && !reduced) {
-      C.fxAt[e.star] = now
-      C.fxKind[e.star] = e.kind === 'delete' ? DELETE : model.born[e.star] === f.i ? BIRTH : WRITE
-    }
+    if (f.apply) apply(e)
+    if (f.star < 0 || reduced) return
+    C.fxAt[f.star] = now
+    C.fxKind[f.star] = f.consolidates ? LIGHT : e.kind === 'delete' ? DELETE : model.born[f.star] === f.i ? BIRTH : WRITE
   }
-  // begin starts an event: its orb leaves, or under reduced motion it lands
-  // at once — nothing flies and nothing fades.
+  // launch starts one orb of event i between two places. apply says the
+  // event waits for this orb; an orb that reaches a star lights it.
+  const launch = (i, now, from, to, apply, star, consolidates = false) => {
+    const f = C.flights.find((o) => !o.live)
+    if (!f || !from || !to) return false
+    Object.assign(f, { live: true, i, apply, star, consolidates, start: now, end: now + FLIGHT, x0: from[0], y0: from[1], x1: to[0], y1: to[1], colour: from[2] })
+    return true
+  }
+  // begin starts an event: its orb leaves, or the event lands at once —
+  // under reduced motion, when no orb is free, or when it has nowhere to go.
   const begin = (i, now) => {
     const e = events[i]
-    if (reduced || (e.kind !== 'write' && e.kind !== 'delete')) {
-      applyEvent(model, C.frame, e)
+    if (reduced || (e.kind !== 'write' && e.kind !== 'delete' && e.kind !== 'consolidate')) {
+      apply(e)
+      // A note's square grows into its place on the band.
+      if (e.kind === 'note' && !reduced) C.bandFxAt[C.frame.bandAt.get(e.note)] = now
       return
     }
-    const f = C.flights.find((o) => !o.live)
-    if (!f) {
-      applyEvent(model, C.frame, e)
+    if (e.kind === 'consolidate') {
+      // One orb a concept that cites the note; the first carries the event,
+      // so the square empties when the orbs reach the stars.
+      const from = places.current.square(e)
+      let sent = 0
+      for (const s of e.to) if (launch(i, now, from, places.current.star(s), sent === 0, s, true)) sent++
+      if (!sent) apply(e)
       return
     }
-    const from = places.current.from(e)
-    const to = places.current.to(e)
-    if (!from || !to) {
-      applyEvent(model, C.frame, e)
-      return
-    }
-    Object.assign(f, { live: true, i, start: now, end: now + FLIGHT, x0: from[0], y0: from[1], x1: to[0], y1: to[1], colour: from[2] })
+    if (!launch(i, now, places.current.from(e), places.current.star(e.star), true, false)) apply(e)
   }
   const step = (now) => {
     if (C.playing && C.next === null) C.next = now
@@ -511,8 +550,11 @@ function useClock(model, reduced, paintRef, places) {
   const drop = (k) => {
     for (const f of C.flights) f.live = false
     C.fxKind.fill(0)
+    C.bandFxAt.fill(NEVER)
     resetFrame(model, C.frame, k)
     C.k = k
+    C.lit.fill(0)
+    if (reduced && k >= 0) apply(events[k])
     wake()
   }
   const landAll = (now) => {
@@ -574,6 +616,8 @@ function useClock(model, reduced, paintRef, places) {
     playing: C.playing,
     speed: C.speed,
     fx: { fxAt: C.fxAt, fxKind: C.fxKind },
+    bandFxAt: C.bandFxAt,
+    lit: C.lit,
     flights: C.flights,
     toggle,
     goTo,
@@ -648,18 +692,26 @@ function Replay({ slug }) {
     const canvas = canvasRef.current
     if (!canvas || !layout || !box.w) return
     if (!paintOf.current) paintOf.current = starPaint(canvas.getContext('2d'))
-    drawReplay(canvas, { nodes, ends, pos: layout, view: view.current, frame: clock0.frame, actors, ring, band, under, selected: selectedIndex, fx: clock0.fx, flights: clock0.flights, now, paint: paintOf.current })
+    drawReplay(canvas, { nodes, ends, pos: layout, view: view.current, frame: clock0.frame, actors, ring, band, bandFxAt: clock0.bandFxAt, lit: clock0.lit, under, selected: selectedIndex, fx: clock0.fx, flights: clock0.flights, now, paint: paintOf.current })
   }
   const paintOf = useRef(null)
-  // An orb leaves the actor's mark and reaches the star.
-  const places = useRef({ from: () => null, to: () => null })
+  // An orb leaves the actor's mark or a note's square and reaches a star.
+  const placeOf = (i) => (layout ? [layout.x[i] * view.current.k + view.current.tx, layout.y[i] * view.current.k + view.current.ty] : null)
+  const places = useRef({ from: () => null, star: () => null, square: () => null })
   places.current = {
+    star: placeOf,
+    // A note's square on the band, in the band's ink.
+    square: (e) => {
+      const j = clock0.frame.bandAt.get(e.note)
+      if (j === undefined) return null
+      const { x, y } = bandOf(box.w, box.h, band.length, j)
+      return [x, y, tokenOf(canvasRef.current, '--color-fg')]
+    },
     from: (e) => {
       const j = e.actor
       if (j < 0 || !paintOf.current) return [box.w / 2, TOP + 12, paintOf.current.accent]
       return [ring.xy[2 * j], ring.xy[2 * j + 1], paintOf.current.colour(paintOf.current.light.stable, paintOf.current.chroma, actors[j].hue)]
     },
-    to: (e) => (layout ? [layout.x[e.star] * view.current.k + view.current.tx, layout.y[e.star] * view.current.k + view.current.ty] : null),
   }
   // The clock is made for the model alone; while the model is not there it
   // is made for an empty one, and draws nothing.
@@ -856,7 +908,7 @@ function Replay({ slug }) {
               </div>
               <Hover model={model} frame={frame} under={under} />
               <p className="help">
-                Space plays and pauses when the canvas has the focus; the arrow keys step by one event. A mark on the ring above is an actor; the square on the band under the field is a note, filled while it waits and empty once it is consolidated.
+                Space plays and pauses when the canvas has the focus; the arrow keys step by one event. A mark on the ring above is an actor; a square on the band under the field is a note, filled while it waits and empty once its light has reached the concepts that cite it.
                 {model.tasks > 0 ? ` The ${model.tasks} tasks of the bundle are on the Board, and their rows are in the list alone.` : ''}
               </p>
               <div className="table-wrap">

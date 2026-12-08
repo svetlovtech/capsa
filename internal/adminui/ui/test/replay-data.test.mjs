@@ -146,6 +146,15 @@ test('a frame is the memory after an event: what is drawn, what is a hollow ring
   assert.deepEqual([...frameAt(again, 2).hollow], [0, 0, 0])
 })
 
+test('a consolidation reaches the concepts that cite the note, or those its mark names when none does', () => {
+  const episodes = { total: 2, episodes: [{ ...note(41, at(2), at(5)), paths: ['run', 'print', 'nowhere'] }, note(42, at(3), at(6), ['print'])] }
+  const m = buildReplay({ ...rows, episodes, now: NOW })
+  assert.deepEqual(
+    m.events.filter((e) => e.kind === 'consolidate').map((e) => e.to.map((i) => m.nodes[i].path)),
+    [['run', 'print'], ['print']],
+  )
+})
+
 test('the actors are named once, each with its events counted, and a write without an actor is nobody’s', () => {
   // The same token through two doors is one actor; a name that is no token's is kept as written.
   const m = buildReplay({

@@ -153,7 +153,10 @@ export function buildReplay({ slug, bundleId = '', days, graph, changes, queries
     if (arrived >= from) events.push({ t: arrived, at: e.happened_at, kind: 'note', note: e.id })
     else if (!(marked < from)) before.push({ id: e.id, t: arrived })
     if (e.consolidated_at && marked >= from) {
-      const to = (e.cited_by || []).map((p) => at.get(p)).filter((i) => i !== undefined)
+      // The light of a note goes to the concepts that cite it; a mark that
+      // named the concepts it wrote into, and no concept cites the note,
+      // sends it to those.
+      const to = [...new Set([...(e.cited_by || []), ...(e.paths || [])])].map((p) => at.get(p)).filter((i) => i !== undefined)
       events.push({ t: marked, at: e.consolidated_at, kind: 'consolidate', note: e.id, to, outcome: e.outcome || '' })
     }
   }
