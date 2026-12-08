@@ -1,15 +1,32 @@
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-08
+
+A search that answers files, a linter that sees the mess, the hygiene of a bundle in one answer and on a screen, and a
+task that hands itself on. **In short, by lane** — what a reader of the release looks for; the record of every line,
+written as it landed, follows below under Added, Changed and Fixed.
+
+- **search** — A page of eight hits holds eight distinct files whenever its candidate pool has them: `diversify` keeps
+  one chunk of a concept among the first eight hits, where it kept two among the first five and capped nothing after.
+  A file's rank among the distinct ones of an answer does not move; an answer may hold a file the old rule cut at fifty.
+- **lint** — Five hygiene rules, none an error: a frontmatter key outside the vocabulary and not `x-` (a warning — the
+  spec asks `x-<producer>-<name>`), a body over 32 KiB, an island with no link in and no link out, a title of one word,
+  a title two concepts share; the registry is 50. The linter ranks the missing link targets by the links that point at
+  them. **The hygiene of a stored bundle in one answer** — the counts, then the same counts by folder, by type and by
+  writer, the keys most used, the targets most wanted, the backlog: `capsa lint --slug` prints it and
+  `GET /bundles/{slug}/hygiene` answers it.
+- **adminui** — Hygiene is Memory's third screen (`/admin/hygiene`): a bundle's figures with their reasons, the three
+  tables with their shares, the keys and the targets, a way to the findings. A cut table keeps its columns' width on a
+  narrow screen: every cell a floor of four characters, a path's twelve.
+- **tasks** — A handoff goes with the release: `task_update` with `action: release` takes `handoff`, a note of the
+  task's journal written in the release's own guarded request, and the next claim reads it first. The context on a
+  claim: `task_claim` with `context: true` answers the concepts nearest to the task's title and its dependencies — one
+  search, no model.
+- **docs** — The benchmark reads the line-up by the rank of the gold file among distinct files and measures the 9b of
+  the default's family; the default stays `pplx-embed-v2-context-0.6b` by the owner's ruling.
+
 ### Added
 
-- **tasks** — The context on a claim: `task_claim` takes `context` (default `false`) and, on a fresh claim that asked
-  for it, answers `context` beside the task — what the memory holds on it: `related`, the concepts nearest to the task's
-  title, and `depends_on` / `blocked_by`, its dependencies with their status. It costs one search of the title — the call
-  `memory_search` makes, with no reranker and no model but the search's own embedding — and the query log holds no row of
-  it. A way in, not the answer: `related` carries no text and no heading. Fitted to 2 000 bytes of the byte budget,
-  `truncated: true` when a list was cut. A renewal answers none. The read is `TaskContext` in the service;
-  `Query.Unlogged` is what leaves the log alone. The server's instructions say it in one clause (844 → 840 bytes: the
-  sentence on a cut answer went — a cut answer names its own fields — and «a large bundle: » with it).
 - **lint** — five hygiene rules, none an error: `CAPSA-W005` a frontmatter key that is neither in OKF v0.3's
   vocabulary nor `x-`-prefixed (a warning: §4.1 asks producers to name their own keys `x-<producer>-<name>`),
   `CAPSA-W006` a body over 32 KiB, `CAPSA-I015` an island — a current concept with no link in and no link out —,
@@ -22,7 +39,6 @@
   targets and the consolidation backlog — and carries it in the JSON under `hygiene`, an additive key.
   `GET /bundles/{slug}/hygiene` — both doors, `read` on `/api/v1` — answers it: counts and identifiers only, never a
   title, a body or a key's value.
-- **tasks** — A handoff goes with the release: `task_update` with `action: release` takes `handoff` — where the holder stopped and what is next, 1–2 000 characters — and the route `tasks/release` the same; the note is written to the task's journal in the same request as the release's version, so a refused release leaves no version, no note and no row, and the next `task_claim` reads it first among the notes. The answer names the note (`note: {id, at}`).
 - **adminui** — Hygiene, Memory's third screen (`/admin/hygiene`, `/admin/hygiene/<slug>`): where the mess of a bundle
   is. The list carries a row a bundle the token may read with the signals that say a mess at a glance — islands,
   unknown keys, giants, missing targets, the lint's errors and warnings, the episodes waiting — and a bundle with
@@ -31,7 +47,26 @@
   missing targets. The screen shows where, never a finding a line: `capsa lint --slug` and `okf_lint` are named as the
   findings' doors. Memory's switcher is **Catalogue · Map · Hygiene**; no other route moved.
 
+- **tasks** — The context on a claim: `task_claim` takes `context` (default `false`) and, on a fresh claim that asked
+  for it, answers `context` beside the task — what the memory holds on it: `related`, the concepts nearest to the task's
+  title, and `depends_on` / `blocked_by`, its dependencies with their status. It costs one search of the title — the call
+  `memory_search` makes, with no reranker and no model but the search's own embedding — and the query log holds no row of
+  it. A way in, not the answer: `related` carries no text and no heading. Fitted to 2 000 bytes of the byte budget,
+  `truncated: true` when a list was cut. A renewal answers none. The read is `TaskContext` in the service;
+  `Query.Unlogged` is what leaves the log alone. The server's instructions say it in one clause (844 → 840 bytes: the
+  sentence on a cut answer went — a cut answer names its own fields — and «a large bundle: » with it).
+- **tasks** — A handoff goes with the release: `task_update` with `action: release` takes `handoff` — where the holder stopped and what is next, 1–2 000 characters — and the route `tasks/release` the same; the note is written to the task's journal in the same request as the release's version, so a refused release leaves no version, no note and no row, and the next `task_claim` reads it first among the notes. The answer names the note (`note: {id, at}`).
 ### Changed
+
+- **search** — A page of eight hits holds eight files: `diversify` keeps one chunk of a concept among the first eight
+  hits of an answer (`maxPerConcept` 1, `diversityWindow` 8 — two among the first five until now), on the vectors and
+  on the words, so the page `memory_search` answers by default is eight distinct files whenever the answer has them
+  and the benchmark's cuts are read from answers of fifty hits, whose pool is wider than a page of eight asks and is
+  re-scored on its own, so the page's own figures are not measured: its cut at eight is neither the table's nor bounded
+  by it. Before the rule a page of eight held as few as three distinct files, and was not measured either. A ninth hit may repeat a
+  concept; fewer distinct concepts than eight answer one hit a concept, whatever the limit. A file's rank among the
+  distinct ones of the benchmark does not move — a hit that is the first of its concept is never skipped under either
+  rule, and a test pins it; an answer may hold a file the old rule cut at fifty, so a figure can only rise.
 
 - **docs** — The benchmark measures the 9b of the default's family (`perplexity/pplx-embed-v2-context-9b`, 2026-12-07) —
   equal to `qwen3-embedding-8b` at three, five and ten, behind it at one — and reads the line-up by the rank of the gold
@@ -39,16 +74,6 @@
   against the best measured arm's 65. `cheap`'s rule is restated on that cut and the old one goes — the default is the
   arm within one question of the best cut at the lowest latency of the line-up, not the least expensive a token — and
   `best` names the cross-encoder as not adopted. The README, design.md and the setup skill say the same in a clause.
-- **search** — A page of eight hits holds eight files: `diversify` keeps one chunk of a concept among the first eight
-  hits of an answer (`maxPerConcept` 1, `diversityWindow` 8 — two among the first five until now), on the vectors and
-  on the words, so the page `memory_search` answers by default is eight distinct files whenever the answer has them
-  and the benchmark's cuts are read from answers of fifty hits, whose pool is wider than a page of eight asks, so the
-  page's own figures are not measured. Before the rule a page of eight held as few as three distinct files, so a
-  reading of it was bounded by the rows at three and at eight, not by the one at five. A ninth hit may repeat a
-  concept; fewer distinct concepts than eight answer one hit a concept, whatever the limit. A file's rank among the
-  distinct ones of the benchmark does not move — a hit that is the first of its concept is never skipped under either
-  rule, and a test pins it; an answer may hold a file the old rule cut at fifty, so a figure can only rise.
-
 ### Fixed
 
 - **adminui** — A cut table keeps its columns' width: every cell has a least width — four of its characters and its side padding, a path's twelve (`Activity`), Tokens' line of tool groups 7rem — where the automatic layout gave an over-wide table's columns their least width and a path that may break anywhere was cut to two or three characters a line on a phone. A table is laid out at its wrapper's width as before; one whose columns do not fit in their least widths scrolls inside the wrapper. Tokens' table is cut at 820 from now on: its columns sum to more than the wrapper holds.
@@ -759,7 +784,8 @@ First public preview.
 The release `v0.1.0` was removed on 2026-12-05 with its tag — it ran on a store that is gone, and `go.mod` retracts
 it; the section above is kept as the record.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.3
 [0.3.2]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.2
 [0.3.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.1
 [0.3.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.0
