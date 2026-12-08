@@ -165,8 +165,8 @@ func TestImportRefusesWhatLooksLikeASecret(t *testing.T) {
 	assert.Contains(t, err.Error(), "notes/leaky.md:9 (an API key)")
 	assert.Contains(t, err.Error(), "--allow-secrets")
 	assert.Contains(t, err.Error(), "--exclude")
-	if _, err := svc.LintBundleAs(t.Context(), "kb", okf.LintOptions{}); assert.ErrorIs(t, err, ErrNoBundle, "nothing was written: no bundle") {
-	}
+	_, err = svc.LintBundleAs(t.Context(), "kb", okf.LintOptions{})
+	assert.ErrorIs(t, err, ErrNoBundle, "nothing was written: no bundle")
 
 	kept, err := svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{Exclude: []string{"leaky.md"}})
 	require.NoError(t, err, "the file left out is not in the directory as the import reads it")

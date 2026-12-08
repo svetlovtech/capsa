@@ -53,8 +53,7 @@ func newImportCmd(c *cli) *cobra.Command {
 			st, err := svc.ImportBundleWith(cmd.Context(), "cli", dir, slug,
 				service.ImportOptions{Prune: prune, Wrap: wrap, Exclude: exclude, AllowSecrets: allowSecrets})
 			if err != nil {
-				var gate *service.SecretsError
-				if errors.As(err, &gate) {
+				if gate, refused := errors.AsType[*service.SecretsError](err); refused {
 					noteSecrets(cmd.ErrOrStderr(), gate)
 				}
 				if st != nil {
@@ -91,7 +90,7 @@ func newImportCmd(c *cli) *cobra.Command {
 // stored, so there are no stats.
 func noteSecrets(w io.Writer, gate *service.SecretsError) {
 	for _, f := range gate.Findings {
-		fmt.Fprintln(w, f)
+		_, _ = fmt.Fprintln(w, f)
 	}
 }
 
