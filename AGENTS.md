@@ -91,9 +91,8 @@ before the first edit; it is the short list. The long explanations are in
     being ranked (in the common case it is the configured model's) and is
     pending too; `capsa stats` counts them as `stale_embeddings`. A model switch is
     `CAPSA_EMBEDDINGS_MODEL` changed and `capsa index` run, and nothing else.
-  - **No write seals anything**. capsa stores plaintext and no
-    setting takes a key: there is none to give. Episodes, tokens, the audit
-    log and the query log have no export.
+  - **No setting takes a key**: there is none to give. Episodes, tokens, the
+    audit log and the query log have no export.
 
 ## 1. What capsa is (30 seconds)
 
@@ -106,9 +105,8 @@ Streamable HTTP at `/mcp` and stdio (`capsa mcp`),
 protocol revision 2026-07-28 — with bearer tokens that carry scopes (`read`,
 `write`, `admin`) and an optional bundle restriction. What a token
 sees is the configured tool groups (`CAPSA_TOOLS`) intersected with its
-scopes; no answer is larger than a byte budget. It stores plaintext — there is no
-encryption setting; the binary builds a missing index of its
-graph at start. Nothing is hosted
+scopes; no answer is larger than a byte budget. The binary builds a missing index
+of its graph at start. Nothing is hosted
 but the database. A person signs into the console with a login and a password:
 `capsa user add` makes a user, `POST /api/admin/login` answers a session in an
 `HttpOnly` cookie that **the admin API alone** reads — `/mcp` never reads a
@@ -179,7 +177,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `internal/service/consolidate.go`, `inbox.go`, `episode_vectors.go` | The mark: `Consolidate` (`applied \| noop \| review`, idempotent, all-or-nothing) in `consolidate.go`; the queue as an agent reads it (`inbox.go`: `Inbox` — the waiting episodes after a cursor, grouped by the likeness of their backlog vectors, each group with its candidates; `mode: time` without a provider; `InboxEpisode`); the worker's pass `EmbedEpisodes` (`episode_vectors.go`). | capsa proposes, the agent decides: no tool here writes a concept and no model is called. The audit row `episode.consolidate` carries identifiers only. |
 | `internal/service/tasks.go`, `task_*.go` | The task transitions around the lease: `tasks.go` the shared views and inputs; `task_create.go` (`TaskCreate`), `task_claim.go` (`ClaimTask`, `ClaimNextTask`, `RenewTask`, `ReleaseTask`), `task_close.go` (`CompleteTask`, `FailTask`), `task_list.go` (`ListTasks`), `task_janitor.go` (`ReleaseExpiredTasks`); `task_caller.go` who is calling, `task_notes.go` the notes written under a claim. | Every transition is a version through `PutConcept`. Only the lease's token renews, completes, fails or releases. The audit detail carries identifiers, never a title, a reason or a body. |
 | `internal/service/lint.go` | `LintBundle`, `LintBundleAs`, `FixBundle`, `FixBundleAs` (audit `bundle.lint_fix`), `LintContent`: the service's wrap of the `okf` linter over stored concepts. | Reads through `ListConceptContents`, writes through `PutConcept`, so the one door for content holds. A bundle the token may not read answers `ErrNoBundle`, like an unknown one. |
-| `internal/store/` | The store on the graph, one file per family — `bundles.go`, `concepts.go` (the reads) beside `concepts_write.go` (the one write) and `concepts_delete.go` (the prune), `chunks.go` beside the `chunk_*.go` (the vectors, the model adopt, the counts), `versions.go`, `links_read.go`, `relink.go`, `listings.go`, `search.go`, `audit.go` (the log, and `FirstChangeSince` — its seek by a time), `seek.go` (the seek by a time: `seekByTime`, a binary search over a label's counter, each probe a hit of the `seq` index — no index of a time is in the contract), `querylog.go`, `tokens.go`, `tasks.go` (the claim, the renew, the release) beside the `task_*.go` (the leases' reads, the queue, the rank, the janitor, the notes), `episodes.go` beside the `episode_*.go` (the queue, the backlog vectors, the cites, the windows) — over `repo.go` (`Repo`, `New`, the errors), `types.go`, `page.go` (a native page), `write.go` (a native write request and its lanes), `decode.go` (nodes into Go), `lease.go` (the lease predicates), `props.go` (the graph's names that more than one family reads) and `doc.go` (the contract: the graph, the twelve rules). `UpsertConceptIf` is the one write under `WriteOptions` (the expected version, the lease rule, the audit row — `AuditRow` — and, with it, the chunks, the links, `derived_from`). | **The only package that reads or writes content, and the only one that builds a request.** No write seals: every value is stored as written. A write is one request whose audit row is its last entry; a page is a native read with one bound (doc.go). There is no transaction across requests and no lock: what needs several is a sequence, and its audit row says whether it completed. `unbounded.go` — the whole-label reads that stand (`WholeLabelReads`, a label and its reason), read by `capsa doctor` and by the service's diagnostics test; `missing_index.go` — the engine's `queries.missing_indexes`, line by line, read by the doctor too; a limit bounds a read only when it stands before the order, and the two listings (`ListBundles`, `ListTokens`) are bounded so. |
+| `internal/store/` | The store on the graph, one file per family — `bundles.go`, `concepts.go` (the reads) beside `concepts_write.go` (the one write) and `concepts_delete.go` (the prune), `chunks.go` beside the `chunk_*.go` (the vectors, the model adopt, the counts), `versions.go`, `links_read.go`, `relink.go`, `listings.go`, `search.go`, `audit.go` (the log, and `FirstChangeSince` — its seek by a time), `seek.go` (the seek by a time: `seekByTime`, a binary search over a label's counter, each probe a hit of the `seq` index — no index of a time is in the contract), `querylog.go`, `tokens.go`, `tasks.go` (the claim, the renew, the release) beside the `task_*.go` (the leases' reads, the queue, the rank, the janitor, the notes), `episodes.go` beside the `episode_*.go` (the queue, the backlog vectors, the cites, the windows) — over `repo.go` (`Repo`, `New`, the errors), `types.go`, `page.go` (a native page), `write.go` (a native write request and its lanes), `decode.go` (nodes into Go), `lease.go` (the lease predicates), `props.go` (the graph's names that more than one family reads) and `doc.go` (the contract: the graph, the twelve rules). `UpsertConceptIf` is the one write under `WriteOptions` (the expected version, the lease rule, the audit row — `AuditRow` — and, with it, the chunks, the links, `derived_from`). | **The only package that reads or writes content, and the only one that builds a request.** Every value is stored as written. A write is one request whose audit row is its last entry; a page is a native read with one bound (doc.go). There is no transaction across requests and no lock: what needs several is a sequence, and its audit row says whether it completed. `unbounded.go` — the whole-label reads that stand (`WholeLabelReads`, a label and its reason), read by `capsa doctor` and by the service's diagnostics test; `missing_index.go` — the engine's `queries.missing_indexes`, line by line, read by the doctor too; a limit bounds a read only when it stands before the order, and the two listings (`ListBundles`, `ListTokens`) are bounded so. |
 | `internal/store/search.go` | The two searches over one filter: `SearchVector` (the traversal bundle → concepts → chunks with a vector search) and `SearchFTS` — the word search, BM25 on the engine's index over a chunk's text: the query's text is a parameter and the engine's tokeniser splits it, so no syntax of ours reaches a query parser. | A chunk is indexed from its write: there is no vector to build and no backfill. The word search names no language (§0). A chunk is ranked in `vector` mode only when the configured model made its vector. |
 | `internal/store/episodes.go`, `episode_*.go` | The `Episode` nodes: `episodes.go` the node itself (the write, the list); `episode_queue.go` the queue — the waiting episodes and the mark; `episode_vectors.go` the backlog vectors and the models that made them; `episode_cites.go` the `CITES` edges — written by the concept write (`WriteOptions.DerivedFrom`), only read here; `episode_window.go` the log between two times (`EpisodesInWindow`: its first row by the seek, every page on `seq`); `episode_log_window.go` the console's page inside a window (`EpisodeLogInWindow`: two seeks bound the counter's span, ONE read and the citations' between them, the filters Go's). | The backlog vector is temporary — removed at the mark — and none of it is content. A page inside a window is bounded by the counter between two seeks — it costs the window's width, not its distance from the head — and is complete only while the counter and the clock rise together (§6). |
 | `internal/store/tasks.go`, `task_*.go` | The lease is four properties of a `Task` concept: the atomic claim (`tasks.go`: `ClaimTask`, one guarded request — the lane: an open task with no live lease, or one that ran out, on the server's clock) with `RenewTaskLease`, `ReleaseTaskLease`; `task_queue.go` the queue (`ClaimNextReadyTask`); `task_leases.go` the leases' reads (`ListHeldTasks`); `task_janitor.go` the janitor's `ExpireTaskLeases` (bounded by `limit` a call); `task_rank.go` the rank; `task_notes.go` the notes under a claim; `ListConceptsByType` for the task listing. | The server's clock decides when a lease has run out. A zombie task (in progress, no lease) is returned to every replica that reads it, and only the service's expected-version write lets one land. |
@@ -188,7 +186,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `config.go` | Every `CAPSA_*` setting: `Config`, `LoadConfig`, `Validate`, provider constructors, and `Config.NewClient()` with `Config.NewRepo(ctx, client)` — the door every process passes (`serve`, `mcp`, `import`, `index`…): the graph's indexes, built when missing, refused when one exists with another definition. | `queryInstructionOf` gives an unset `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` what the named model needs. The word search sets nothing: the tokeniser and the ranking are the engine's. `Config.NewService` builds the service for the server and for `capsa mcp` alike. |
 | `server.go` | `Server`: routes (`/healthz`, `/readyz`, `/mcp`, `/api/admin`, `/api/v1`, `/admin/`, and `/` — 302 to the console from loopback), the line at start when the bind is not loopback's (`noteConsoleLoopback`), the relink pass at start (every bundle's links are made again once — a path created while the server was down gets its edges), the worker (the lease janitor always; the pending chunks and the waiting episodes when there is an embeddings provider). | |
 | `okf/` | **Public** package: the OKF v0.3 consumer (bundle scan — `ScanBundleOptions.Exclude`, `exclude.go`: a name at any depth, a directory with its tree, no `!`, no `**` —, concept parsing, links, trust tier, the heading chunker), the Task vocabulary (`tasks.go`), the linter (`lint.go`, `lint_file.go`, `fix.go`) and `hygiene.go` (`HygieneOf`: the grouping of a bundle's hygiene — a pure function of a lint report and the concepts' facts (`FactsOf`); a directory and a stored bundle answer the same `HygieneSummary`). | Importable by other projects; may import nothing from `internal/`. An exported name is a commitment. |
-| `skills/capsa-setup/` | The setup skill for agents. | Keep it in step with the CLI and the settings; every command in it must run. |
+| `skills/` | The skills for agents: `capsa-setup` (the install), `capsa-consolidate` (the episode queue), `capsa-resume` (where the work stood, at the start of a session), `capsa-checkpoint` (a note before the context is lost). | Keep them in step with the CLI, the tools and the settings; every command in the setup skill must run, and every tool a skill names is in the catalog (`TestSkillsAreHeldToTheCatalog`). |
 | `testdata/smoke/` | Three fictional OKF concepts for the smoke test. | |
 | `docs/` | `benchmark.md` (the method and every figure the README quotes, each with its day and its conditions), `design.md`, `helixdb.md` (what was read and measured on the engine's image, with dates), `mcp.md` and `api.md` (the two contracts), `lint.md` (the linter and its rule table), `tasks.md` (the Task model and what is wired), `releases.md` (the distribution chain), `hardening.md`, `licenses/` (the licence texts that travel with the tree), `media/`. | Every figure the README quotes is held by `benchmark.md`, and a test pins it (`TestReadmeQuotesTheBenchmark`); no number is rounded anew. A number in a document is measured, and the document names its day. Nothing in the tree names a step, a lane or a run's report (rule 11). |
 | `site/` | The landing page, published to svetlovtech.github.io/capsa by `.github/workflows/pages.yml`. | No inline scripts or styles. The fonts under `site/fonts/` are SIL OFL 1.1; their licence is in `docs/licenses/`. |
@@ -277,7 +275,7 @@ backfill: the code that reads it takes its absence as the default, and a test pi
 that. An index that exists with another definition is refused, never dropped: that is
 a person's decision, and `capsa doctor` names it.
 
-**Add a property that holds content.** It is stored in plaintext, like every value,
+**Add a property that holds content.** It is stored as written, like every value,
 and only `internal/store` reads or writes it: the decode of a node (`decode.go`) and
 the one request that writes it. A test pins that no log line, no error and no answer
 carries it.
@@ -294,8 +292,8 @@ carries the server's code, never its message (rule 1). The vector search ranks a
 chunk only when the configured model made its vector. Measure before
 you claim: [the benchmark](docs/benchmark.md) is the method and the figures — measured
 through the product (`memory_search`), never through a spike's own loader — and on one
-corpus: no table mixes two stores, and the rows before the graph stand under their own
-heading. **The graph's figures are there** — measured 2026-12-05: the
+corpus: no table mixes the figures of 2026-12-04 with the rest, and they stand under
+their own heading. **The graph's figures are there** — measured 2026-12-05: the
 vectors 80.0 % R@5, 90.0 % with `rerank-3-lite`, the word search 58.6 % — and a number
 for the graph is written only after it is measured on it. A new figure goes into it with
 its day and its conditions, and the README quotes it from there (`TestReadmeQuotesTheBenchmark`). `capsa eval run` asks the
@@ -360,8 +358,7 @@ minutes away from its first write.
    opt-in, and `--exclude` beside it needs `--yes` (an excluded path is not in the
    directory as capsa reads it, and prune would delete its concepts); `capsa
    export` refuses a non-empty directory without `--yes`.
-5. **No write seals anything.** capsa stores plaintext; there is no key and no
-   setting that takes one.
+5. **No setting takes a key.**
 6. **The word search index is there before any search.** A chunk is in it from
    its write, and every process finds the graph's indexes built at its start
    (`Config.NewRepo` through `helixdb.Ensure`);
@@ -427,9 +424,10 @@ The messages an installer meets, each with its cause and its fix, are in
   stays empty, and an explicit value is sent as written, its last space included.
   `.env.example` quotes the value on purpose: godotenv turns a `\n` into a newline only
   inside quotes.
-- **There is no encryption**. Say wherever a text
-  first mentions storage that capsa stores plaintext, and that no key and no
-  setting takes one.
+- **Storage is described by its protection, never by the absence of one.** A
+  document that mentions storage says how the data is protected, with a link to
+  `docs/hardening.md`, or says nothing; no sentence weighs what the store lacks.
+  No setting takes a key.
 - `capsa import` without an embeddings endpoint is not an error: chunks stay pending
   (`capsa stats`) until `CAPSA_EMBEDDINGS_BASE_URL` is set and `capsa index` runs. A
   local model on a CPU can be slower than the time an embeddings request gets
@@ -519,9 +517,7 @@ The messages an installer meets, each with its cause and its fix, are in
   width and none without a provider. Their recall on the graph is **measured at one
   scale** — 5,758 chunks: 80.0 % R@5, the same 56 of the 70 answerable questions as
   the exact scan found ([the benchmark](docs/benchmark.md), 2026-12-05); another scale is not
-  measured. The figures of the store before it (an exact scan under 100,000 chunks,
-  93 % of the exact top-10 past them) are history, not a promise about the graph, and
-  `CAPSA_VECTOR_EF_SEARCH` is no setting.
+  measured.
 - A vector with no recorded model (made before the model was kept per chunk) **keeps being
   ranked**; it is pending, and `capsa stats` counts it as `stale_embeddings` until `capsa index` has made it
   again. A vector another *known* model made is never ranked. Do not "fix" a model
@@ -573,7 +569,7 @@ what follows the release is listed as *next*.
 1. **The reranker's candidates** — done: the cross-encoder judges the best chunk of
    each of the first 20 concepts, not the first 20 chunks; measured through the
    product, 80 → 89 % R@5 with `rerank-3-lite`, and the bge-m3, pplx and
-   Voyage arms ([the benchmark](docs/benchmark.md), "The store before the graph"). **The
+   Voyage arms ([the benchmark](docs/benchmark.md), "The figures of 2026-12-04"). **The
    embedding recipe `v2` is shipped** (0.2.0): the concept's title goes before the
    chunk's text, it is the default (`CAPSA_EMBEDDINGS_RECIPE`, `service.RecipeV2`), and
    the recipe is a part of every chunk vector's identity beside the model's — a switch
@@ -636,25 +632,16 @@ what follows the release is listed as *next*.
     version of its own yet: the restore route and reopening an episode
     (`memory_restore` — no tool restores a version today), and the built-in worker
     behind an opt-in `CAPSA_LLM_BASE_URL` — a second caller of the same service methods, and a write path that puts a generative
-    model on the plaintext boundary: its paragraph goes into design.md §5,
+    model on the content boundary: its paragraph goes into design.md §5,
     SECURITY.md and §0 **before any of its code**.
-11. **No encryption**.
-    capsa stores plaintext; the graph's protection is the documented one
-    (a server on loopback or behind a proxy, an encrypted volume, encrypted
-    backups), and no key and no setting takes one. Sealed search is not built
-    either, and a return of the requirement for text closed to a DBA is a design of
-    its own: its own document, its own commit, its own tests.
+11. **The data's protection is the host's.** No setting takes a key; `docs/hardening.md` says how the data is protected.
 12. **Native loading, after 0.3.0**: Skills over MCP (`io.modelcontextprotocol/skills`) —
     if anyone asks for them — with
     the thin resource layer it needs, and `capsa skill install` into `.agents/skills/`.
     design.md §7's rejection of MCP resources is reversed *for the Skills extension
     only* when that work starts, with a commit that says why.
 13. **Word search as BM25** — done: it is the engine's own index over a chunk's
-    text. The numbers on record — 56 % R@5 through the product against the
-    `tsvector` search's 24 % ([the benchmark](docs/benchmark.md), "The store before
-    the graph") — were measured before the graph; **on the graph it finds 58.6 % R@5
-    and MRR@10 0.419** (2026-12-05, the benchmark's "The search modes on the graph").
-    Not built, and measured against before the graph: a hybrid with the vectors (a
-    chunk-level RRF at 80 % against the vector order's 75.7 % on the default model of
-    that day, `qwen3-embedding-8b`; on the graph the fusion is below the vectors — the
-    benchmark) and matching the heading (57 % against 56 % — one question).
+    text. **On the graph it finds 58.6 % R@5 and MRR@10 0.419** (2026-12-05, the
+    benchmark's "The search modes on the graph"). Not built: a hybrid with the vectors
+    (the fusion is below the vectors at every cut — the benchmark) and matching the
+    heading (one question apart, measured once).

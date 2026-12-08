@@ -37,13 +37,11 @@ A release starts with a tag `vX.Y.Z` on `main`. `.github/workflows/release.yml` 
 
 **What 0.3.2 ships, on 2026-12-07:** every row of the table above — the same assets as 0.3.1: the six archives with `checksums.txt` and an SBOM an archive, the six Linux packages, `capsa.json` and `Casks/capsa.rb` written back to `main`, the image `:0.3.2`, `:0.3`, `:latest`, the registry entry. The release notes are the curated text of `.goreleaser.yml` (the end of this page).
 
-**What 0.3.1 ships, on 2026-12-07:** every row of the table above — the same assets as 0.3.0: the six archives with `checksums.txt` and an SBOM an archive, the six Linux packages, `capsa.json` and `Casks/capsa.rb` written back to `main`, the image `:0.3.1`, `:0.3`, `:latest`, the registry entry. It is the first release on the rewritten history: the tags `v0.2.0` and `v0.3.0` point at the rewritten commits of that day, and `go.mod` retracts the two versions — their code is this release's ancestor, and the trees the Go module proxy keeps for them are not the repository's. The release notes are the curated text of `.goreleaser.yml` (the end of this page).
+**What 0.3.1 ships, on 2026-12-07:** every row of the table above — the same assets as 0.3.0: the six archives with `checksums.txt` and an SBOM an archive, the six Linux packages, `capsa.json` and `Casks/capsa.rb` written back to `main`, the image `:0.3.1`, `:0.3`, `:latest`, the registry entry. The release notes are the curated text of `.goreleaser.yml` (the end of this page).
 
 **What 0.3.0 ships, on 2026-12-07:** every row of the table above — the same assets as 0.2.0: the six archives with `checksums.txt` and an SBOM an archive, the six Linux packages, `capsa.json` and `Casks/capsa.rb` written back to `main`, the image `:0.3.0`, `:0.3`, `:latest`, the registry entry. It is the first release cut since Skills left and since the registry's package was fixed: the entry's version is in the image's tag alone. The release notes are the curated text of `.goreleaser.yml` (the end of this page).
 
 **What 0.2.0 ships, on 2026-12-06:** every row of the table above — the first release cut from this configuration. The six archives hold `capsa`, `LICENSE`, `README.md`, `THIRD-PARTY.md` and the reproduced `NOTICE` files, with `checksums.txt` and an SBOM an archive; the six Linux packages; `capsa.json` and `Casks/capsa.rb` written back to `main`; the image `:0.2.0`, `:0.2`, `:latest`; the registry entry. The release notes are the curated text of `.goreleaser.yml` (the end of this page).
-
-**What 0.1.0 shipped, on 2026-12-02:** the six archives, an SBOM per archive and `checksums.txt` — thirteen assets, each archive holding `capsa`, `LICENSE` and `README.md`. The Linux packages, the Scoop manifest, the Homebrew cask, the install script's first use and `THIRD-PARTY.md` are built by the release chain that landed the next day: the first release cut from this configuration is the first to carry them.
 
 **A tag with a pre-release suffix** (`v1.2.3-rc1`) publishes a pre-release. The archives, the packages, the SBOMs, `checksums.txt` and the image tags `X.Y.Z-rc1` and `sha-<commit>` are built; what is skipped: the Scoop manifest and the Homebrew cask (`skip_upload: auto` in `.goreleaser.yml`, so the stable channels do not move), the `:latest` image tag, and the MCP Registry job.
 
@@ -126,9 +124,8 @@ tag's tree.
 
 The release notes are the curated text of `.goreleaser.yml` — `release.header`
 and `release.footer`: what the release is, what to read before running it, and
-the install table. Its `changelog` is disabled: the generator lists the commits
-since the previous release, and `v0.1.0` was removed with its tag, so there is
-none to count from. `goreleaser release --snapshot --clean --skip=publish`
+the install table. Its `changelog` is disabled: the generator would list the commits
+since the previous release. `goreleaser release --snapshot --clean --skip=publish`
 builds everything into `dist/` and publishes nothing. CHANGELOG.md stays the
 record a reader
 trusts; the notes are written for one release, and the next one rewrites them.

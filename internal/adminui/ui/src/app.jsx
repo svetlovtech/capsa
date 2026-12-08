@@ -11,8 +11,8 @@ import { Failure, Loading } from './ui.jsx'
 function Gate({ children }) {
   return (
     <main id="main" className="gate" tabIndex={-1}>
-      <p className="wordmark wordmark-lg">
-        {icon('caps')}
+      <p className="brand gate-brand">
+        <span className="brand-mark">{icon('caps')}</span>
         capsa<span className="wordmark-sub">admin</span>
       </p>
       {children}

@@ -9,14 +9,23 @@
 - **mcp** — `memory_health`: the hygiene of a bundle over MCP — a bundle's islands, giants, dangling targets, stale
   and the rows by folder, by type and by writer, or one line of figures a bundle when no bundle is named. A read tool of
   the `lint` group: it shows no finding a line (`okf_lint`'s) and writes nothing.
+- **skills** — `capsa-resume` and `capsa-checkpoint`: an agent reads where the work stood at the start of a session, and writes it down before its context is lost.
 
 ### Changed
 
+- **docs** — the documents say the present: one store holds the graph, the vectors and the words, and how the data is protected
+  is in [docs/hardening.md](docs/hardening.md); the figures of 2026-12-04 stand under their own label in the benchmark.
 - **search** — a logged search keeps the concepts it found: its row of the query log stores the keys (`slug/path`) of the first eight
   hits of its answer, a concept once, in the answer's order, and the admin API's `/queries` and `/queries/{id}` answer them as `hits`
   beside `token_id` and `bundle` (each absent when the row has none). Identifiers only — no text, no score; a row written before
   holds none. The write stays unawaited, without a counter and without an audit row; the fold, the statistics and the retention are
   as they were.
+- **docs** — the release notes and `go.mod` say only what a reader does now: where the server listens, where the data
+  stands, how it is backed up.
+- **adminui** — the console takes a new look: an indigo accent on warm neutrals in both themes, the system sans for
+  the headings, cards with a border and one radius, a top bar with the place and the instance's address, and a rail
+  in three groups with an icon each. Today is a page of cards: the knowledge index, the totals, the bundles, the
+  newest changes and each bundle's newest notes; the other screens, their routes and the login are as they were.
 
 ## [0.3.6] - 2026-12-08
 

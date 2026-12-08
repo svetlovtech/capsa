@@ -137,7 +137,7 @@
 }
 
 .map-key-type {
-  background: oklch(0.62 var(--star-chroma) var(--star-hue));
+  background: oklch(var(--star-key-l) var(--star-chroma) var(--star-hue));
 }
 
 /* The map and, when a click opened one, the concept beside it. */
@@ -169,6 +169,7 @@
 .map-canvas,
 .map-legend {
   --star-chroma: 0.11;
+  --star-key-l: 0.62;
   --star-stable-l: 0.6;
   --star-draft-l: 0.8;
   --star-gone-l: 0.66;
