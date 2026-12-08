@@ -41,9 +41,15 @@ type ImportStats struct {
 	// what it stored stands, the import's audit row says so, and the same
 	// command finishes the work. The stats come back with the error too.
 	Complete bool `json:"complete"`
-	// Lint counts what the linter found in the directory. It never blocks
-	// the import: the spec is permissive, and the concepts are stored.
+	// Lint counts what the linter found in the directory. Nothing in it
+	// blocks the import — the spec is permissive, and the concepts are
+	// stored — but one rule's findings stand before the first write:
+	// CAPSA-W007, a line that looks like a secret (ErrSecrets).
 	Lint ImportLint `json:"lint"`
+	// SecretsAllowed is how many lines the import stored although they look
+	// like a secret (okf.RuleSecret): set only under AllowSecrets, and zero
+	// when the directory holds none.
+	SecretsAllowed int `json:"secrets_allowed,omitempty"`
 }
 
 // changed is how many concepts a run created, updated or removed: whether a
@@ -99,7 +105,34 @@ type ImportOptions struct {
 	// patterns name is not in the directory as the import reads it — never
 	// linted, never stored, and under Prune a stored concept of it goes.
 	Exclude []string
+	// AllowSecrets stores the directory although a line of it looks like a
+	// secret (okf.RuleSecret). Without it such a line is the import's gate:
+	// ErrSecrets, before anything is written.
+	AllowSecrets bool
 }
+
+// ErrSecrets is the import's gate: the directory holds what looks like a
+// secret — a finding of okf.RuleSecret — and the import was not told to
+// store it anyway (ImportOptions.AllowSecrets). capsa stores plaintext and
+// sends every chunk to the embeddings provider, so what such an import puts
+// in cannot be taken back; the gate stands before the first write.
+var ErrSecrets = errors.New("the directory holds what looks like a secret")
+
+// SecretsError is ErrSecrets with what the linter named: a path, a line and
+// a kind for each finding — identifiers, never a value.
+type SecretsError struct {
+	Findings []okf.SecretFinding
+}
+
+func (e *SecretsError) Error() string {
+	s := fmt.Sprintf("%s: %d line(s)", ErrSecrets, len(e.Findings))
+	if len(e.Findings) > 0 {
+		s += ", the first at " + e.Findings[0].String()
+	}
+	return s + "; move it out of the bundle, leave the file out with --exclude, or pass --allow-secrets to store it as written"
+}
+
+func (e *SecretsError) Unwrap() error { return ErrSecrets }
 
 // ImportBundle stores the OKF bundle under dir as slug. Unchanged concepts
 // (same content hash) are left alone, so a re-import is cheap. prune removes
@@ -146,26 +179,35 @@ func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string,
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
 	defer func() { _ = src.Close() }()
+	// The gate stands before the first write: the lint of the directory is
+	// made here, once, and what it says is the import's.
+	lint, secrets, err := lintDirectory(b, opts.AllowSecrets)
+	if err != nil {
+		return nil, err
+	}
 	title := b.Title
 	if title == "" {
 		title = slug
 	}
-	return s.runImport(ctx, actor, src, b, slug, title, opts.Prune, opts.Wrap)
+	return s.runImport(ctx, actor, src, b, slug, title, opts, lint, secrets)
 }
 
-// runImport is the body of an import: the sequence of its requests.
-func (s *Service) runImport(ctx context.Context, actor string, src *os.Root, b *okf.Bundle, slug, title string, prune, wrap bool) (*ImportStats, error) {
+// runImport is the body of an import: the sequence of its requests. The
+// lint of the directory — and the gate over it — was made before it, by the
+// caller: lint is what it found and secrets what it let through under
+// AllowSecrets.
+func (s *Service) runImport(ctx context.Context, actor string, src *os.Root, b *okf.Bundle, slug, title string, opts ImportOptions, lint ImportLint, secrets int) (*ImportStats, error) {
 	bundle, err := s.importTarget(ctx, slug, title, b.Description, b.Version)
 	if err != nil {
 		return nil, err
 	}
-	concepts, sourceHashes, err := importConcepts(src, b, wrap)
+	concepts, sourceHashes, err := importConcepts(src, b, opts.Wrap)
 	if err != nil {
 		return nil, err
 	}
 	r := &importRun{
 		s: s, actor: actor, slug: slug, root: b.Root, bundle: bundle,
-		st: &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: importLint(b)},
+		st: &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lint, SecretsAllowed: secrets},
 	}
 	paths, left, err := r.storeConcepts(ctx, concepts, sourceHashes)
 	if err != nil {
@@ -180,7 +222,7 @@ func (s *Service) runImport(ctx context.Context, actor string, src *os.Root, b *
 			return nil, err
 		}
 	}
-	return r.end(ctx, paths, left, prune)
+	return r.end(ctx, paths, left, opts.Prune)
 }
 
 // importConcepts is what the import stores: the bundle's concepts and, when
@@ -206,14 +248,32 @@ func importConcepts(src *os.Root, b *okf.Bundle, wrap bool) (concepts []*okf.Con
 	return concepts, sourceHashes, nil
 }
 
-// importLint is what the linter found in the directory; it never blocks the
-// import (LintBundle fails only on a nil bundle), so a lint that failed
-// counts nothing.
-func importLint(b *okf.Bundle) ImportLint {
-	if rep, err := okf.LintBundle(b, okf.LintOptions{}); err == nil {
-		return ImportLint{Errors: rep.Errors, Warnings: rep.Warnings, TopRules: topRules(rep.Findings)}
+// lintDirectory is the lint of an import over its directory — the counts,
+// and the top rules — and the import's gate over it: the findings of
+// okf.RuleSecret refuse the import unless allow is set, and under it they
+// are counted. Nothing else in the lint blocks the import. LintBundle fails
+// only on a nil bundle, so a lint that failed counts nothing.
+func lintDirectory(b *okf.Bundle, allow bool) (ImportLint, int, error) {
+	rep := lintOrNothing(b)
+	if rep == nil {
+		return ImportLint{}, 0, nil
 	}
-	return ImportLint{}
+	secrets := okf.SecretsOf(rep)
+	if len(secrets) > 0 && !allow {
+		return ImportLint{}, 0, &SecretsError{Findings: secrets}
+	}
+	return ImportLint{Errors: rep.Errors, Warnings: rep.Warnings, TopRules: topRules(rep.Findings)}, len(secrets), nil
+}
+
+// lintOrNothing is the linter's report over a directory; nil when the lint
+// failed — LintBundle fails on a nil bundle alone — so a lint that failed
+// counts nothing and gates nothing.
+func lintOrNothing(b *okf.Bundle) *okf.LintReport {
+	rep, err := okf.LintBundle(b, okf.LintOptions{})
+	if err != nil {
+		return nil
+	}
+	return rep
 }
 
 // topRules ranks a report's findings by their rule: the topShown with the
@@ -393,6 +453,10 @@ func (r *importRun) row(ctx context.Context) (*ImportStats, error) {
 	}
 	args := []any{"bundle", r.slug, "concepts", r.st.Concepts, "created", r.st.Created, "updated", r.st.Updated, "pending", r.st.Pending,
 		"claimed_left", r.st.ClaimedLeft, "excluded", r.st.Excluded, "lint_errors", r.st.Lint.Errors, "lint_warnings", r.st.Lint.Warnings}
+	if r.st.SecretsAllowed > 0 {
+		// A count: what the import stored although it looks like a secret.
+		args = append(args, "secrets_allowed", r.st.SecretsAllowed)
+	}
 	if top := r.st.Lint.TopRules; len(top) > 0 {
 		// What the counts come from, `id:count` a rule: without a finding
 		// there is nothing to name.

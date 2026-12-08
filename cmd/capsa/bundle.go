@@ -17,11 +17,13 @@ import (
 // newImportCmd is `capsa import`: store an OKF bundle directory as a bundle.
 // --exclude leaves what its patterns name out of the directory, as capsa
 // reads it: never linted, never stored — and under --prune a stored concept
-// of it goes, which is why the two together ask for --yes.
+// of it goes, which is why the two together ask for --yes. A directory in
+// which CAPSA-W007 finds a line that looks like a secret is refused before
+// anything is written, unless --allow-secrets is given.
 func newImportCmd(c *cli) *cobra.Command {
 	var dir, slug string
 	var exclude []string
-	var prune, index, wrap, yes bool
+	var prune, index, wrap, yes, allowSecrets bool
 	cmd := &cobra.Command{
 		Use:   "import",
 		Short: "Store an OKF bundle directory in the database",
@@ -49,8 +51,11 @@ func newImportCmd(c *cli) *cobra.Command {
 			// and its stats come back with the error — printed here, with the
 			// error, as one document; the next run finishes the work.
 			st, err := svc.ImportBundleWith(cmd.Context(), "cli", dir, slug,
-				service.ImportOptions{Prune: prune, Wrap: wrap, Exclude: exclude})
+				service.ImportOptions{Prune: prune, Wrap: wrap, Exclude: exclude, AllowSecrets: allowSecrets})
 			if err != nil {
+				if gate, refused := errors.AsType[*service.SecretsError](err); refused {
+					noteSecrets(cmd.ErrOrStderr(), gate)
+				}
 				if st != nil {
 					printJSON(importReport{ImportStats: *st, Error: err.Error()})
 				}
@@ -75,7 +80,18 @@ func newImportCmd(c *cli) *cobra.Command {
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "with --exclude and --prune: prune the concepts of the excluded paths too")
 	cmd.Flags().BoolVarP(&index, "index", "i", true, "embed the chunks left pending after the import")
 	cmd.Flags().BoolVarP(&wrap, "wrap", "w", false, "also import the plain markdown files (no OKF type) as concepts with synthesized frontmatter")
+	cmd.Flags().BoolVar(&allowSecrets, "allow-secrets", false, "store the directory although a line looks like a secret (CAPSA-W007); the import refuses it otherwise, before anything is written")
 	return cmd
+}
+
+// noteSecrets says what the import's gate found, one line each on stderr —
+// the path, the line and the kind, never the value — before the error that
+// names the ways out. A refused import prints no document: nothing was
+// stored, so there are no stats.
+func noteSecrets(w io.Writer, gate *service.SecretsError) {
+	for _, f := range gate.Findings {
+		_, _ = fmt.Fprintln(w, f)
+	}
 }
 
 // importPruneUsage is the prune rule of --exclude: an excluded path is not in

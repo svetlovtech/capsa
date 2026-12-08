@@ -731,14 +731,26 @@ task (`rank`, or `before` another task's path)). A file of any other type
 — a stored `type: Skill` concept among them — is an ordinary concept.
 
 ```bash
-capsa lint --dir ~/notes/kb                       # 50 rules against OKF v0.3; an error means not conformant
+capsa lint --dir ~/notes/kb                       # 51 rules against OKF v0.3; an error means not conformant
 capsa import --dir ~/notes/kb --slug kb            # --prune drops concepts deleted from the directory
 capsa import --dir ~/notes/kb --slug kb -e drafts/  # --exclude: what the patterns name is left out (a name at any depth, a folder with its tree)
+capsa import --dir ~/notes/kb --slug kb --allow-secrets  # only on the owner's word: a line that looks like a secret is stored as written
 capsa stats                                       # concepts stored; pending = chunks still waiting for an embedding
 capsa index                                       # embeds pending chunks (needs an embeddings endpoint)
 capsa eval run --corpus ~/notes/kb --questions ~/qa/set.json --slug eval-kb   # retrieval measured: the answers scored, a JSON of aggregates under -o
 capsa eval compare ~/qa/runs/before.json          # a run against the last one beside it; exits 1 when R@5 or MRR@10 dropped
 ```
+
+One rule of the lint is a gate at the import. `CAPSA-W007` names a line that
+looks like a secret — a key by its vendor's prefix, a private key, a JWT, a
+value assigned to a secret's name — and `capsa import` refuses the directory
+before anything is written: exit 1, each finding on stderr as
+`path:line (the kind)`, never the value. capsa stores plaintext and sends
+every chunk to the embeddings provider, so the line goes out of the bundle,
+or the file stays out of the import (`-e FILE`); `--allow-secrets` stores it
+as written and counts it in the document (`secrets_allowed`) — only on the
+word of the person who owns the bundle that it is not a secret. `capsa eval
+run` imports its corpus through the same door and takes the flag too.
 
 `capsa eval` reads a question set by path — it references private documents, so
 it is never written into the bundle — and `capsa eval score` and `capsa eval
@@ -840,6 +852,7 @@ names that machine's env file.
 | `403` from `/api/admin` | the token has no `admin` scope | use the admin token |
 | `403` from `/api/v1` | the token lacks the route's scope: a read takes `read`, a write `write` | `capsa token create --name automation --scopes read,write`; `GET /api/v1` lists what a token may call |
 | `403` from `/api/admin/status`, `/stats`, `/queries`, `/audit`, `/tokens` | the admin token is restricted with `--bundles`: the routes of the whole installation need an unrestricted one | by design; mint `capsa token create --name admin --scopes admin` without `--bundles` for the whole installation |
+| import exits 1: `the directory holds what looks like a secret`, a line per finding `path:line (the kind)` | `CAPSA-W007` found a line that looks like a key, a private key or a password in a file of the directory: nothing was written | move the line out of the bundle, or `-e FILE` to leave the file out; `--allow-secrets` stores it as written — only when it is not a secret |
 | any command exits 1: `... CAPSA_HELIX_URL is required (http://host:6969, the HelixDB server)` | no server is named | set `CAPSA_HELIX_URL` in the environment or the env file, then the command again |
 | doctor: `users`, `"status": "warn"`, `no user: nobody can sign in to the console` | no user was made yet — agents reach `/mcp` without one; a person cannot open a session | `capsa user add --login NAME`; `ready` stays true |
 | `404` from `/admin/`, `/` or `/api/admin/login` | the request's peer is not loopback: capsa bound wider than loopback, a container's published port (`-p 8116:8116` — the request arrives from the Docker bridge's gateway, not loopback), or a proxy on another host. The log names the reason: one line at `warn` with the peer's address and the route's name, and at start one line at `info` when the bind is not loopback's | by design — the console, its files, the root and the login answer a loopback peer alone. In a container use `docker-compose.host.yml`, which runs capsa on the host's network; otherwise reach them through a tunnel to the loopback port, or a proxy on the same host |

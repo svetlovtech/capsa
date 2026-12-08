@@ -178,6 +178,36 @@ func TestEvalRunByWords(t *testing.T) {
 	assert.Contains(t, string(answers), `"raw"`, "the runner's shape")
 }
 
+// A corpus with a line that looks like a secret is refused before anything
+// is written — `capsa eval run` imports through the import's door — each
+// finding on stderr, never a value, and the error naming the flag the run
+// takes; with --allow-secrets the run goes on. By words: no provider is needed.
+func TestEvalRunRefusesWhatLooksLikeASecret(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	smoke, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	corpus := filepath.Join(t.TempDir(), "leaky")
+	require.NoError(t, os.MkdirAll(corpus, 0o700))
+	require.NoError(t, os.CopyFS(corpus, os.DirFS(smoke)))
+	line := "ghp_" + "A1b2A1b2A1b2A1b2A1b2A1b2A1b2"
+	require.NoError(t, os.WriteFile(filepath.Join(corpus, "leaky.md"),
+		[]byte("# Leaky\n\nA note beside the concepts, with a key in it: "+line+".\n"), 0o600))
+
+	code, printed := runArgs(t, cmdEval, cmdEvalRun, flagCorpus, corpus, flagQuestions, evalQuestions(t), flagMode, modeFTS)
+	assert.Equal(t, 1, code, printed.stderr)
+	assert.Empty(t, printed.stdout, "no document: the run did not start")
+	assert.Contains(t, printed.stderr, "leaky.md:3 (an API key)")
+	assert.NotContains(t, printed.stderr, "A1b2", "the value never reaches stderr")
+	assert.Contains(t, printed.stderr, "--allow-secrets")
+	assert.NotContains(t, printed.stderr, "what it wrote stands", "nothing was written")
+
+	code, printed = runArgs(t, cmdEval, cmdEvalRun, flagCorpus, corpus, flagQuestions, evalQuestions(t), flagMode, modeFTS, "--allow-secrets")
+	require.Equal(t, 0, code, printed.stderr)
+	doc := mustJSON(t, printed)
+	assert.Equal(t, "eval-leaky", doc["corpus"].(map[string]any)["slug"], "the default slug is the directory's name")
+}
+
 // The all arm rides the words: `--mode fts` is its door, and its figures are
 // the run's — the rare-word queries counted, never written.
 func TestEvalRunByWordsUnderTheAllArm(t *testing.T) {
