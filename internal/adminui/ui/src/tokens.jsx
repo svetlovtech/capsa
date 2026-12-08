@@ -321,6 +321,7 @@ function DeleteBundle({ bundle, busy, error, onClose, onRemove }) {
     <Dialog
       title="Delete bundle?"
       onClose={onClose}
+      locked={busy}
       actions={
         <>
           <button type="button" className="btn btn-quiet" onClick={onClose}>
@@ -674,6 +675,7 @@ export default function TokensScreen() {
         <Dialog
           title="Revoke token?"
           onClose={() => setRevoking(null)}
+          locked={busy}
           actions={
             <>
               <button type="button" className="btn btn-quiet" onClick={() => setRevoking(null)} autoFocus>

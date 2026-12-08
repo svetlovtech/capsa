@@ -958,6 +958,7 @@ function NewTask({ slug, base, tasks, onClose, onCreated }) {
     <Dialog
       title="New task"
       onClose={onClose}
+      locked={busy}
       actions={
         <>
           <button type="button" className="btn btn-quiet" onClick={onClose} autoFocus>
@@ -1070,6 +1071,7 @@ function EditTask({ base, card, tasks, onClose, onSaved }) {
     <Dialog
       title="Edit the task"
       onClose={onClose}
+      locked={busy}
       actions={
         <>
           <button type="button" className="btn btn-quiet" onClick={onClose}>
