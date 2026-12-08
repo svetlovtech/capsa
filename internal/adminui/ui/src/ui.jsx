@@ -54,7 +54,9 @@ export function Failure({ error, onRetry, children }) {
 // answer is disabled by the same condition, where it is declared: the quiet
 // way out is held here, so a dialog cannot leave before its answer comes, and
 // a refusal told inside it finds its buttons back when the lock is lifted.
-export function Dialog({ title, onClose, children, actions, locked = false }) {
+// `className` stands beside `dialog` for the one dialog of another shape
+// (the palette).
+export function Dialog({ title, onClose, children, actions, locked = false, className = '' }) {
   const ref = useRef(null)
   useEffect(() => {
     const el = ref.current
@@ -64,7 +66,7 @@ export function Dialog({ title, onClose, children, actions, locked = false }) {
   return (
     <dialog
       ref={ref}
-      className="dialog"
+      className={className ? `dialog ${className}` : 'dialog'}
       aria-labelledby="dialog-title"
       aria-busy={locked ? true : undefined}
       onCancel={(event) => {
