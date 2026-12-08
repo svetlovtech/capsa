@@ -13,7 +13,17 @@ import (
 )
 
 // tokenProps are a token node's properties, as its rows are read.
-var tokenProps = []string{"id", propName, "hash", "prefix", "scopes", "bundle_ids", "tool_groups", propCreatedAt, "last_used_at", "revoked_at"}
+var tokenProps = []string{"id", propName, "called", "hash", "prefix", "scopes", "bundle_ids", "tool_groups", propCreatedAt, "last_used_at", "revoked_at"}
+
+// RevokedMark separates a revoked token's node name from what it was named.
+const RevokedMark = "#revoked-"
+
+// revokedName is the name a revoked token's node takes: what it was named,
+// the mark and the first eight of its id. No create accepts the form, so two
+// tokens of one name never meet on the name's unique index.
+func revokedName(name, id string) string {
+	return name + RevokedMark + id[:min(len(id), 8)]
+}
 
 // ErrTokenNameTaken marks a token that was not created: its name is another
 // token's already. The name's unique index refused the write — nothing
@@ -30,6 +40,7 @@ func tokenOf(row *Row) (*Token, error) {
 	tok := &Token{
 		ID:         row.Str("id"),
 		Name:       row.Str(propName),
+		Called:     row.Str("called"),
 		TokenHash:  row.Str("hash"),
 		Prefix:     row.Str("prefix"),
 		Scopes:     row.Strs("scopes"),
@@ -207,28 +218,83 @@ func (r *Repo) ListTokens(ctx context.Context) ([]Token, error) {
 }
 
 // RevokeToken revokes a token and, when audit is given, records its row in
-// the same request — the row names the token by its id. Revoking twice is
-// not an error and writes no second row; an unknown id is ErrNotFound.
+// the same request — the row names the token by its id. Its node's name
+// becomes revokedName and `called` keeps what it was named: the name is
+// free for the next token. The token is read first and the write stands on
+// the node the read saw, live and under that name. Revoking twice is not an
+// error and writes no second row; an unknown id is ErrNotFound.
 func (r *Repo) RevokeToken(ctx context.Context, id string, audit *AuditRow) error {
-	w := newWrite("revoke_token")
-	w.Lookup("_t", helixdb.LabelToken, "id", w.Str("_id", id))
-	// The lane: the token, while it is still active.
-	w.When("u", "_t", Of("_t", helix.PredIsNull("revoked_at")))
-	w.Set("s", "u", "u", helix.Props{helix.Prop("revoked_at", helix.ExprTimestamp())})
+	tok, err := r.token(ctx, "id", id, "revoke token")
+	if err != nil {
+		return err
+	}
+	if !tok.Active() {
+		return nil // revoked already: nothing more to do
+	}
+	if _, err := r.releaseTokenName(ctx, tok, audit); err != nil {
+		return fmt.Errorf("revoke token: %w", err)
+	}
+	return nil
+}
+
+// ReleaseTokenName frees the name of a token revoked before `called` was
+// kept: its node still holds the name, and no create under that name can
+// stand while it does. It is the create's second chance under the name, and
+// one guarded write. It answers false, writing nothing, when the node is not
+// as expected — live, renamed already or gone. No audit row: the revoke's
+// row named the token already.
+func (r *Repo) ReleaseTokenName(ctx context.Context, id string) (bool, error) {
+	tok, err := r.token(ctx, "id", id, "release token name")
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if tok.Active() || tok.Called != "" {
+		return false, nil
+	}
+	done, err := r.releaseTokenName(ctx, tok, nil)
+	if err != nil {
+		return false, fmt.Errorf("release token name: %w", err)
+	}
+	return done, nil
+}
+
+// releaseTokenName is the one guarded write that frees a token's name: on
+// the node the caller read — live under the name when audit is given, the
+// revoke, and revoked under its plain name when it is not. `called` becomes
+// the name and `name` the form no create accepts. The lane is refused, and
+// nothing is written, where the node is not as the read saw it.
+func (r *Repo) releaseTokenName(ctx context.Context, tok *Token, audit *AuditRow) (bool, error) {
+	w := newWrite("release_token_name")
+	name := w.Str("_name", tok.Name)
+	w.Lookup("_t", helixdb.LabelToken, "id", w.Str("_id", tok.ID))
+	guard := []helix.Predicate{helix.PredEq(propName, name)}
+	props := helix.Props{
+		helix.Prop(propName, w.Str("_freed", revokedName(tok.Name, tok.ID))),
+		helix.Prop("called", name),
+	}
+	if audit != nil {
+		// The lane: the token, while it is still active.
+		guard = append(guard, helix.PredIsNull("revoked_at"))
+		props = append(props, helix.Prop("revoked_at", helix.ExprTimestamp()))
+	} else {
+		guard = append(guard, helix.PredIsNotNull("revoked_at"), helix.PredIsNull("called"))
+	}
+	w.When("u", "_t", Of("_t", guard...))
+	w.Set("s", "u", "u", props)
 	if audit != nil {
 		a := *audit
-		a.TokenID = id
+		a.TokenID = tok.ID
 		w.CounterIf("u", helixdb.AuditCounter)
-		w.AuditIf("u", a, nil, id, a.Extra)
+		w.AuditIf("u", a, nil, tok.ID, a.Extra)
 	}
 	ans, err := r.Send(ctx, w)
 	if err != nil {
-		return fmt.Errorf("revoke token: %w", err)
+		return false, err
 	}
-	if !ans.Has("_t") {
-		return ErrNotFound
-	}
-	return nil // revoked here (u wrote), or revoked already: nothing more to do
+	return ans.Has("s"), nil // s wrote: the name is free
 }
 
 // TouchToken records a use of the token: `last_used_at` is the server's
