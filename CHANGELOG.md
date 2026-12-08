@@ -17,6 +17,10 @@
   no clone, no Go build — and an update is a change of the tag. A second file, `docker-compose.host.yml`, puts capsa
   on the host's network for the console in a browser on the host, which the published port answered 404; the CLI is
   taken out of the image with `docker compose cp capsa:/capsa ./capsa`.
+- **cli** — The HTTP port of both compose files is a variable, `CAPSA_HTTP_PORT` (8116 by default, read where every
+  variable of the files is): `docker-compose.yml` publishes it for the container's 8116, and `docker-compose.host.yml`
+  binds `127.0.0.1:<it>` on the host. A host whose 8116 is taken sets it in the `.env` beside the compose file instead
+  of editing either file; the container still listens on 8116.
 
 ### Fixed
 
