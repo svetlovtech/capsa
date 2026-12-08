@@ -1,8 +1,8 @@
 # Tasks
 
 A **task** is a unit of work an agent claims with a lease, does and closes: a
-concept of `type: Task`, an ordinary OKF v0.3 concept — stored verbatim,
-versioned, in plaintext like everything else — so a bundle that holds tasks
+concept of `type: Task`, an ordinary OKF v0.3 concept — stored verbatim and
+versioned like every concept — so a bundle that holds tasks
 still exports 1:1 and reads the same in any other OKF consumer.
 
 This document is the model, the service API on `main`
