@@ -429,14 +429,7 @@ The users are made from the command line ([the CLI reference](#cli-reference)), 
 
 ## An HTTP API for automations
 
-An automation — a script, a CI job, a cron — has a door of its own beside `/mcp`: `/api/v1`, where the admin API's handlers are mounted again, each behind the least scope that fits it, `read` for a read and `write` for a write. `GET /api/v1` answers the index: for the calling token, every route it may call. A `read,write` token is enough, and it never reaches `/api/admin`:
-
-```bash
-capsa token create --name automation --scopes read,write
-export CAPSA_TOKEN=mem_…                                    # shown once, at creation
-```
-
-[docs/api.md](docs/api.md) has every route, its parameters and an example of each answer.
+A script, a CI job or a cron calls `/api/v1` with a `read,write` token: the admin API's routes behind the least scope that fits each, and `GET /api/v1` answers every route the token may call. [docs/api.md](docs/api.md) has every route, its parameters and an example of each answer.
 
 ## Development
 
