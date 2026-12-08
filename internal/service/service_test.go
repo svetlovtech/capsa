@@ -670,7 +670,7 @@ func TestSearchAcrossBundlesAndFilters(t *testing.T) {
 	assert.InDelta(t, 0.52, hits[0].Score, 1e-6)
 	assert.InDelta(t, 0.5, hits[1].Score, 1e-6)
 
-	// Diversity: at most two chunks of one concept among the first five.
+	// Diversity: one chunk of one concept among the first eight.
 	many := make([]store.Hit, 0, 8)
 	for i := range 5 {
 		many = append(many, store.Hit{ConceptID: 1, Score: float32(5 - i)})
@@ -679,8 +679,8 @@ func TestSearchAcrossBundlesAndFilters(t *testing.T) {
 		many = append(many, store.Hit{ConceptID: 2, Score: float32(3 - i)})
 	}
 	hits = lexRerank(many, nil, 5)
-	require.Len(t, hits, 4, "two of concept 1, two of concept 2; the rest of both are held back in the window")
-	assert.Equal(t, []int64{1, 1, 2, 2}, []int64{hits[0].ConceptID, hits[1].ConceptID, hits[2].ConceptID, hits[3].ConceptID})
+	require.Len(t, hits, 2, "one of concept 1, one of concept 2; the rest of both are held back in the window")
+	assert.Equal(t, []int64{1, 2}, []int64{hits[0].ConceptID, hits[1].ConceptID})
 
 	assert.True(t, lowConfidence(nil))
 	assert.True(t, lowConfidence([]store.Hit{{Score: 0.2}}))

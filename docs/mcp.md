@@ -541,7 +541,7 @@ on a local Ollama (bytes of the answer's text):
 
 | Tool | Largest answer | Note |
 | --- | --- | --- |
-| `memory_search` | 2 355 | 8 hits, 3 concepts; `limit: 50` over the same bundle: 2 355 |
+| `memory_search` | 2 355 | 8 hits, 3 concepts, under two chunks of a concept among the first five; `limit: 50` over the same bundle: 2 355. Since the page keeps one chunk of a concept among the first eight hits (§6), the same bundle answers at most three hits, whatever the limit: the figure stands as the bound |
 | `memory_get` | 1 578 | `concepts/harbor-lighthouse`, 941 bytes of file |
 | `memory_list` | 909 | the three concepts |
 | `task_claim` | 425 | a task with its body and lease |
