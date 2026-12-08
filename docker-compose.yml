@@ -15,7 +15,8 @@
 # tag and `docker compose up -d`; a moving tag is pulled again by `docker
 # compose pull`. Building from the source stays one line more, and takes the
 # clone: `docker build -t ghcr.io/svetlovtech/capsa:local .`, then
-# `CAPSA_IMAGE_TAG=local docker compose up -d` (`make image` builds too).
+# `CAPSA_IMAGE_TAG=local docker compose up -d` (`make image` builds the source
+# too, as `capsa:<version>`).
 #
 # From the host, the same server is reachable on 127.0.0.1:6969 (override the
 # port with CAPSA_HELIX_PORT), so the CLI works against it — the image's own
