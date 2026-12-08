@@ -17,6 +17,8 @@
   beside `token_id` and `bundle` (each absent when the row has none). Identifiers only — no text, no score; a row written before
   holds none. The write stays unawaited, without a counter and without an audit row; the fold, the statistics and the retention are
   as they were.
+- **docs** — the release notes and `go.mod` say only what a reader does now: where the server listens, where the data
+  stands, how it is backed up.
 
 ## [0.3.6] - 2026-12-08
 
