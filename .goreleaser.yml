@@ -172,16 +172,18 @@ release:
 
     A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, consolidated by the agent, served over MCP.
 
-    The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.3.4:**
+    The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.3.5:**
 
-    - **The console's old windows answer in milliseconds.** The page of the episodes inside a window reads through the seek instead of a scan from the head of the log: a day's window costs 26–50 ms at any point of a year of 50,000 episodes, where the scan took about a second. The route's answer does not move. The two searches assume the counter and the server's clock rise together; `docs/helixdb.md` says what a window does not read after the clock stepped back.
-    - **A dialog stays until its answer.** Every dialog of the console that runs a request stays while the request is in flight — Escape and the backdrop do nothing — and one that closes on its answer holds until the answer comes, so a refusal is told.
-    - **The catalogue opens filtered.** Its route carries the folder's prefix and the concept's type; a row on Hygiene opens it with its filter.
-    - **The hygiene of a directory.** `capsa lint --dir` ends with the block a stored bundle gets: where the mess is, by folder, by type and by writer — from one grouping the service shares.
+    - **`capsa init`: one command from nothing to a working capsa.** The env file of a home, a server started by Compose from the two compose files the binary embeds — or a HelixDB server that already exists —, the console's login, two tokens, an import and a client: one document, and the step it stopped at when one fails.
+    - **The compose files of the published image.** `docker-compose.yml` runs `ghcr.io/svetlovtech/capsa:<tag>` and builds nothing: one file, fetched into an empty directory, is a whole install. A second file puts capsa on the host's network, so the console answers a browser on the host; the HTTP port is `CAPSA_HTTP_PORT`.
+    - **The secret gate at the import.** The linter names a line that looks like a secret (`CAPSA-W007`) and `capsa import` refuses the directory before anything is written unless `--allow-secrets` is given; `--exclude` leaves files out of an import and of a lint; the import's lint names the five rules most of its findings come from.
+    - **`token create --apply`** hands the entry to the client's own command — OpenCode, Claude Code, Codex — with a reference to the token, and keeps the token through an interrupt.
+    - **A request for the console that is refused is one line in the log,** and `GET /` leads to the console from loopback: the 404 behind a container's published port is no longer silent.
+    - **The setup skill is a checklist** around `capsa init`, and the README, the skill and the landing name no release's number: the current release is on `releases/latest`.
 
     **Read this before you run it.**
 
-    - **Upgrading from 0.3.4:** the binary or the image replaced, and nothing else — no migration, no vector made again, no index built; `capsa doctor` says `ready`.
+    - **Upgrading from 0.3.5:** the binary or the image replaced, and nothing else — no migration, no vector made again, no index built; `capsa doctor` says `ready`. Two things change for a reader of the documents: the compose file builds nothing by default (it runs the published image; `CAPSA_IMAGE_TAG` names another tag), and `capsa import` refuses a directory in which a line looks like a secret (`--allow-secrets` stores it as written).
     - **`v0.2.0` and `v0.3.0` are retracted:** the history was rewritten after them, so their tags point at commits that are not the ones their assets were built from — the code is the same. `go install …@latest` finds `@{{ .Version }}` first; a pin to one of the two keeps working from the Go module proxy, and `go get` warns that it is retracted. `v0.1.0` is retracted too — it ran on a store that is gone.
     - The HelixDB server is at 0.0.x: it has **no authentication of its own and no backup of its own**. Keep it on loopback or behind a proxy you trust, give it a `HELIX_DATA_DIR`, and back the volume up yourself.
     - capsa stores **plaintext**. There is no encryption setting.
