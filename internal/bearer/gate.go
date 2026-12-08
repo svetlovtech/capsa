@@ -117,11 +117,22 @@ func Peer(r *http.Request) string {
 // status, body and Content-Type an unknown path gets — so a peer from
 // outside cannot tell a hidden route from one that is not there. The route
 // is mounted with MountLoopbackOnly, whose twin puts the other methods
-// behind this gate too.
+// behind this gate too. LoopbackOnly tells nobody of a refusal;
+// MountLoopbackOnly is given the server's Observer (RefusalLog).
 func LoopbackOnly(next http.Handler) http.Handler {
+	return refusedOutside(nil, "", next)
+}
+
+// refusedOutside is the gate of the loopback-only routes, telling onRefusal
+// — when it is not nil — of each refusal with the route's name, after the
+// answer is written.
+func refusedOutside(onRefusal Observer, route string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !Loopback(r) {
 			http.NotFound(w, r)
+			if onRefusal != nil {
+				onRefusal(Refusal{Peer: Peer(r), Route: route})
+			}
 			return
 		}
 		next.ServeHTTP(w, r)

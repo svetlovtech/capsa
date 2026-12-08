@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -154,8 +156,37 @@ func (s *Server) wire(ctx context.Context, client *helixdb.Client, provider embe
 	if s.instructions, err = s.cfg.InstructionsText(); err != nil {
 		return err
 	}
+	noteConsoleLoopback(logger, s.cfg.HTTPAddr)
 	s.routes()
 	return nil
+}
+
+// noteConsoleLoopback says at start, once, when the server binds an address
+// whose host is not loopback's — `:8116`, `0.0.0.0:8116`, the compose file's
+// bind: the console and the login answer a loopback peer alone, and behind a
+// published port the browser's request arrives from the gateway's address
+// and is refused — with a line in this log, which says why. It is read
+// before that first 404. A loopback bind prints nothing.
+func noteConsoleLoopback(logger *slog.Logger, addr string) {
+	if loopbackBind(addr) {
+		return
+	}
+	logger.Info("capsa: the console and the login answer a loopback peer alone", "addr", addr, "hint", bearer.LoopbackHint)
+}
+
+// loopbackBind tells whether an address — CAPSA_HTTP_ADDR — binds loopback
+// alone: `localhost`, or a loopback IP with or without its port. An empty
+// host (`:8116`), a wildcard (`0.0.0.0`, `::`) and any other name do not.
+func loopbackBind(addr string) bool {
+	host := addr
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		host = h
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
 }
 
 // routes mounts /healthz, /readyz, /mcp and the admin API.
@@ -177,14 +208,19 @@ func (s *Server) routes() {
 	mux.Handle("/mcp", mcp.New(s.svc, mcp.Options{
 		Version: BuildVersion(), Instructions: s.instructions, MaxResultBytes: s.cfg.MaxResultBytes, Groups: s.cfg.Tools, Logger: s.logger,
 	}).Handler())
-	api.NewHandler(s.svc).Register(mux)
 	// The console answers a loopback peer alone: 404 from
 	// any other, as the three routes of its login. Access from outside is
 	// the operator's tunnel or proxy, which stands on loopback. The page is
 	// static and open; the data behind it is not: every /api/admin call it
 	// makes carries a session's cookie or the admin token the user enters.
-	bearer.MountLoopbackOnly(mux, bearer.RouteConsole, http.RedirectHandler("/admin/", http.StatusMovedPermanently))
-	bearer.MountLoopbackOnly(mux, bearer.RouteConsoleTree, http.StripPrefix("/admin", adminui.Handler()))
+	// A refusal is one line in the log (bearer.RefusalLog): before, a console
+	// that answered 404 behind a published port left no trace of why. The
+	// root leads to the console from loopback, and is refused like the rest.
+	refusals := bearer.NewRefusalLog(s.logger)
+	api.NewHandler(s.svc).RefusalsTo(refusals.See).Register(mux)
+	bearer.MountLoopbackOnly(mux, bearer.RouteRoot, http.RedirectHandler("/admin/", http.StatusFound), refusals.See)
+	bearer.MountLoopbackOnly(mux, bearer.RouteConsole, http.RedirectHandler("/admin/", http.StatusMovedPermanently), refusals.See)
+	bearer.MountLoopbackOnly(mux, bearer.RouteConsoleTree, http.StripPrefix("/admin", adminui.Handler()), refusals.See)
 	s.mux = mux
 }
 

@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -87,7 +88,9 @@ func TestReadyCommand(t *testing.T) {
 }
 
 // The server's failure is the command's: an address it cannot listen on
-// ends `capsa serve` with exit 1.
+// ends `capsa serve` with exit 1. The line that says the console answers a
+// loopback peer alone is written first — a name that is not localhost is not
+// a loopback bind — before the server listens.
 func TestServeCommandFailsOnItsAddress(t *testing.T) {
 	clearSettings(t)
 	scratch(t) // the graph's indexes are ensured first
@@ -96,4 +99,10 @@ func TestServeCommandFailsOnItsAddress(t *testing.T) {
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "error: serve:")
 	assert.Empty(t, out.stdout)
+	line := "capsa: the console and the login answer a loopback peer alone"
+	if i, j := strings.Index(out.stderr, line), strings.Index(out.stderr, "error: serve:"); assert.NotEqual(t, -1, i, out.stderr) {
+		assert.Less(t, i, j, "read before the failure to listen")
+	}
+	assert.Contains(t, out.stderr, " addr=bogus")
+	assert.Contains(t, out.stderr, "the console and the login answer a loopback peer alone")
 }
