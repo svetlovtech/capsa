@@ -21,11 +21,11 @@ Start a new chat and pick up where you left off. Ask your assistant to save a pr
 Four things a reader can check:
 
 - **Files.** A knowledge base is a directory of [OKF](https://okf.md) Markdown: typed concepts with YAML frontmatter and links. `capsa import` takes the directory in, and `capsa export` gives the same files back, byte for byte.
-- **No model in retrieval.** A search costs one embeddings call and a sort. On the benchmark corpus the vectors put the right file among the first five hits for 80 % of the 70 answerable questions (2026-12-05; [the benchmark](docs/benchmark.md)). A raw note becomes a concept by the agent's own work and its own tokens, and no model stands between a note and its store; capsa records the decision.
+- **No model in retrieval.** A search costs one embeddings call and a sort. On the benchmark corpus, 80 % of the 70 answerable questions had the right file among the first five hits (2026-12-05; [the benchmark](docs/benchmark.md)). A raw note becomes a concept by the agent's own work and its own tokens. No model stands between a note and its store; capsa records the decision.
 - **One binary, one server.** OKF Markdown bundles live on one HelixDB server — the graph, the vectors and the words in one database, where others run one for each. `docker compose up -d` runs both, `capsa init` or the setup skill installs them, and one token connects an agent.
 - **Discipline.** Typed concepts and a linter of 51 rules. A note that becomes knowledge keeps its provenance (`derived_from`), an audit feed lists every write (`memory_changes`), and no answer is larger than its budget (`CAPSA_MCP_MAX_RESULT_BYTES`).
 
-An agent's first steps are in the skills under [`skills/`](skills/): `capsa-setup` installs capsa, `capsa-consolidate` works the episode queue, `capsa-resume` says where the work stood at the start of a session, and `capsa-checkpoint` saves a note before the context is lost.
+An agent's first steps are in the skills under [`skills/`](skills/). `capsa-setup` installs capsa and `capsa-consolidate` works the episode queue. `capsa-resume` says where the work stood at the start of a session; `capsa-checkpoint` saves a note before the context is lost.
 
 capsa decides nothing for an agent, forgets nothing by itself (`stale_after` is the author's to write) and keeps no user profile. It takes text: Markdown goes in, PDF and OCR do not. What is measured is retrieval ([the benchmark](docs/benchmark.md)), not how well a conversation is answered.
 
