@@ -293,7 +293,12 @@ stepped back, an episode whose time is inside the window can stand
 outside the span the searches found — above the ceiling or below the
 floor — and the read does not reach it, where the read from the head
 was complete at any cost; the rows it reaches are kept by their own
-time, so none outside the window enters it.
+time, so none outside the window enters it. A feed opened at a time
+rests on the same search: after a step, a change written before it, at a
+time at or after the bound, stays below the cursor and is skipped, and a
+change from before the time, written after the step, is shown. The tests
+beside `internal/store/seek.go` and `episode_log_window.go` pin each
+answer; none of it is measured on the engine's own clock.
 
 ## 4. The write path
 
@@ -705,13 +710,19 @@ v0.0.13–v0.0.21.
 
 ## 8. Not measured
 
-- The seek by a time (section 3): the binary search on a real graph and on a
-  clock that stepped back; a window wider than a day; a bundle with few
-  episodes among many on the page after the seek; many rows sharing one
-  millisecond (an import's batch); a million rows with the two indexes on
+- The seek by a time (section 3): the binary search on a real graph; a bundle
+  with few episodes among many on the page after the seek; many rows sharing
+  one millisecond (an import's batch); a million rows with the two indexes on
   disk; two processes building one index at a start; v0.0.20 on a graph
-  holding them; the admin route's shape with its `bundle_id` filter, before
-  and after an index on `happened_at`.
+  holding them; the admin route's shape after an index on `happened_at` —
+  before the index it is the table of the console's page through the seek,
+  measured with the route's `bundle_id` filter, as is a window wider than a
+  day (a month, the whole year; section 3, 2026-12-08). A clock that stepped
+  back is not measured on the engine's own clock: what the seek answers over
+  rows seeded out of order — what a window and the feed at a time do not
+  read — is pinned by the tests beside `internal/store/seek.go` and
+  `episode_log_window.go`, and written under "What the read assumes",
+  section 3.
 
 - The product's own numbers on this store: the 80 % R@5 of the vectors and
   the 56 % of the word search are PostgreSQL's, through `memory_search`. The
