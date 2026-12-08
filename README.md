@@ -279,6 +279,10 @@ A **task** is `type: Task` with its lifecycle in the OKF `status` field and its 
 
 The **episode queue** is what an agent remembers. `memory_remember` appends a raw note to an append-only log that nothing searches. `memory_inbox` lists the notes that wait, in groups of like ones, each next to the concepts it is nearest to — suggestions, not decisions. With `q`, `memory_inbox` finds the waiting notes by their words — BM25 over each note's text, nothing embedded for it, one page — and `memory_search` does not search the log. An agent consolidates: a write with `derived_from` citing the notes, then `memory_consolidate` marks them handled. The procedure is the skill [skills/capsa-consolidate/SKILL.md](skills/capsa-consolidate/SKILL.md); a consolidation never edits a `human-reviewed` concept and never deprecates.
 
+### Where was I
+
+An agent that begins a session reads where the work stood, and one that is about to lose its context writes it down: the first is the skill [skills/capsa-resume/SKILL.md](skills/capsa-resume/SKILL.md), the second [skills/capsa-checkpoint/SKILL.md](skills/capsa-checkpoint/SKILL.md).
+
 ## MCP tools
 
 Eighteen tools on by default — four groups (`CAPSA_TOOLS`) and `memory_whoami` —, `memory_grep` in a fifth group, `literal`, when it is opted in, and `core` a name a group list holds; over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/): a stateless core with no sessions, every answer one JSON object in `structuredContent` and as the text, with an output schema; a tool's error is an `isError` answer naming the tool and the cause. A client that opens with the legacy `initialize` handshake is answered 2025-11-25 — the SDK's backward compatibility, on the same URL — while the header and `_meta` carry 2026-07-28 ([docs/mcp.md](docs/mcp.md) §1). [docs/mcp.md](docs/mcp.md) is the contract.

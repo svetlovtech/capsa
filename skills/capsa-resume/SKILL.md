@@ -32,4 +32,5 @@ Tick a box when the call answered and its answer was read.
 - One page a call: `has_more` and `next_cursor` are not followed here. A resume is a briefing; the rest is read when a thread is taken.
 - `task_claim` is not in this checklist. A thread is claimed when the user takes it; `task_claim` with `context: true` brings what the memory holds on it.
 - Keep the `next_cursor` of the last `memory_changes` page: it is the next session's `since`.
+- When the answers must be smaller, `memory_changes` takes a smaller `limit` first: its page is the largest answer, and the rest follows with its `next_cursor`.
 - A `read` token is enough: nothing is written in a resume.
