@@ -43,7 +43,7 @@ var (
 	}
 	taskUpdateTool = &gomcp.Tool{
 		Name: "task_update",
-		Description: "Close a task: complete, fail with a reason, cancel, or release it back to open; " +
+		Description: "Close a task: complete, fail with a reason, cancel, or release it back to open with a handoff for the next holder; " +
 			"reopen a done, failed or cancelled task. A claimed task is its holder's alone; an open one is cancelled and a closed one reopened by any writer.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskUpdateSchema),
@@ -223,6 +223,9 @@ type taskUpdateInput struct {
 	Path   string `json:"path"`
 	Action string `json:"action"`
 	Reason string `json:"reason"`
+	// Handoff goes with action release alone: where the holder stopped, a
+	// note of the task's journal written with the release, in one request.
+	Handoff string `json:"handoff"`
 }
 
 type taskUpdateOutput struct {
@@ -230,6 +233,8 @@ type taskUpdateOutput struct {
 	Path    string `json:"path"`
 	Status  string `json:"status"`
 	Version int    `json:"version"`
+	// Note is the handoff the release wrote; absent without one.
+	Note *noteRef `json:"note,omitempty"`
 }
 
 func (s *Server) taskCreate(ctx context.Context, _ *gomcp.CallToolRequest, in taskCreateInput) (*gomcp.CallToolResult, taskCreateOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
@@ -387,20 +392,26 @@ func (s *Server) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in ta
 	if res != nil {
 		return res, out, nil
 	}
-	v, res := s.taskTransition(ctx, tok, in)
+	if in.Handoff != "" && in.Action != "release" {
+		// The schema cannot refuse the mix of two optional properties.
+		return invalid("task_update", "handoff goes with action release alone: a %s writes no handoff", in.Action), out, nil
+	}
+	v, note, res := s.taskTransition(ctx, tok, &in)
 	if res != nil {
 		return res, out, nil
 	}
-	out = taskUpdateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version}
+	out = taskUpdateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version, Note: note}
 	return nil, out, nil
 }
 
 // taskTransition makes the task's transition and answers with the task as it
-// stands; a refusal or a failure is the answer instead.
-func (s *Server) taskTransition(ctx context.Context, tok *store.Token, in taskUpdateInput) (*service.ConceptView, *gomcp.CallToolResult) {
+// stands — and the note, when a release carried a handoff; a refusal or a
+// failure is the answer instead.
+func (s *Server) taskTransition(ctx context.Context, tok *store.Token, in *taskUpdateInput) (*service.ConceptView, *noteRef, *gomcp.CallToolResult) {
 	var (
-		v   *service.ConceptView
-		err error
+		v    *service.ConceptView
+		note *noteRef
+		err  error
 	)
 	switch in.Action {
 	case "complete":
@@ -410,16 +421,37 @@ func (s *Server) taskTransition(ctx context.Context, tok *store.Token, in taskUp
 	case "cancel":
 		v, err = s.svc.CancelTask(ctx, tok, in.Bundle, in.Path, "")
 	case "release":
-		v, err = s.svc.ReleaseTask(ctx, tok, in.Bundle, in.Path, "")
+		return s.released(ctx, tok, in)
 	case "reopen":
 		v, err = s.svc.ReopenTask(ctx, tok, in.Bundle, in.Path, "")
 	default:
-		return nil, invalid("task_update", "unknown action %q", in.Action)
+		return nil, nil, invalid("task_update", "unknown action %q", in.Action)
 	}
 	if err != nil {
-		return nil, taskUpdateFailure(in, err)
+		return nil, nil, taskUpdateFailure(*in, err)
 	}
-	return v, nil
+	return v, note, nil
+}
+
+// released is a release: with a handoff, through the release that writes
+// the note with its version — and the note for the answer; without one, the
+// release of before. A refusal or a failure is the answer instead.
+func (s *Server) released(ctx context.Context, tok *store.Token, in *taskUpdateInput) (*service.ConceptView, *noteRef, *gomcp.CallToolResult) {
+	if in.Handoff == "" {
+		v, err := s.svc.ReleaseTask(ctx, tok, in.Bundle, in.Path, "")
+		if err != nil {
+			return nil, nil, taskUpdateFailure(*in, err)
+		}
+		return v, nil, nil
+	}
+	out, err := s.svc.ReleaseTaskWithHandoff(ctx, tok, in.Bundle, in.Path, in.Handoff)
+	if err != nil {
+		return nil, nil, taskUpdateFailure(*in, err)
+	}
+	if out.Note == nil {
+		return out.ConceptView, nil, nil
+	}
+	return out.ConceptView, &noteRef{ID: out.Note.ID, At: out.Note.At}, nil
 }
 
 // taskUpdateFailure is a transition's failure as the tool answers it: a task

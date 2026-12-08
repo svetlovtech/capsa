@@ -249,6 +249,10 @@ const writeRounds = 4
 
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func (r *Repo) writeConcept(ctx context.Context, c *Concept, b *Bundle, draft bool, actor string, o WriteOptions, opts ...SendOption) (UpsertConceptResult, error) {
+	text, err := handoffOf(&o, c, b)
+	if err != nil {
+		return UpsertConceptResult{}, err
+	}
 	var last int
 	for range writeRounds {
 		if draft {
@@ -264,6 +268,11 @@ func (r *Repo) writeConcept(ctx context.Context, c *Concept, b *Bundle, draft bo
 		rd, err := r.readConceptOf(ctx, b.Slug+"/"+c.Path)
 		if err != nil {
 			return UpsertConceptResult{}, opErr("upsert concept", err)
+		}
+		if text != "" && !rd.found {
+			// A handoff goes with the write that changes a stored task:
+			// nothing under the key — removed meanwhile — leaves none.
+			return UpsertConceptResult{}, fmt.Errorf("upsert concept: the task of the handoff is not there: %w", ErrNotFound)
 		}
 		p := plan(c, o, rd, b.Slug, r.norm)
 		last = p.read
@@ -650,6 +659,9 @@ func (x *conceptRequest) changedLane() {
 		w.Set("rk", "ur", "ur", helix.Props{helix.Prop(taskRank, w.I64("rank_r", Millis(*p.createdAt)))})
 	}
 	x.under("uch", true)
+	// The handoff, when the write carries one: after the version, before
+	// the row — one request holds them.
+	x.handoff("uch")
 	if o.Audit != nil {
 		w.CounterIf("uch", helixdb.AuditCounter)
 		w.AuditIf("uch", *o.Audit, x.b, c.Path, x.detail(false, true, p.read+1))
@@ -697,6 +709,11 @@ func interpret(ans *Answer, c *Concept, o WriteOptions, p *conceptPlan) (res Ups
 		res = UpsertConceptResult{ID: id("n"), Changed: true, Version: 1, Created: true}
 	case ans.Has("uch"):
 		res = UpsertConceptResult{ID: id("uch"), Changed: true, Version: p.read + 1}
+		if o.Handoff != "" {
+			if res.Note, err = handoffWrote(ans, &o); err != nil {
+				return UpsertConceptResult{}, err, false
+			}
+		}
 	case ans.Has("usame"), ans.Has("upast"):
 		res = UpsertConceptResult{ID: id("usame"), Changed: false, Version: p.read}
 		if ans.Has("upast") {

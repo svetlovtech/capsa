@@ -127,6 +127,11 @@ type UpsertConceptResult struct {
 	Version int   `json:"version"`
 	// Created is true when the concept did not exist before the write.
 	Created bool `json:"created"`
+	// Note is the handoff the write left in the task's journal
+	// (WriteOptions.Handoff), as its own request wrote it. nil when the
+	// write carried none — and when it changed nothing, which writes no
+	// note.
+	Note *TaskNote `json:"note,omitempty"`
 }
 
 // LinkInput is one OKF link of a concept — link, source, resource,
@@ -180,6 +185,16 @@ type WriteOptions struct {
 	// request: a change the feed shows is never without its row, and a row
 	// that cannot be written takes the write back with it.
 	Audit *AuditRow
+	// Handoff, when set, is a note written to the task's journal in the same
+	// request as the write — a release that says where it stopped, for the
+	// next holder. It rides the lane that changed the concept, under its
+	// guards (the version, the lease rule) and before the audit row: a
+	// refused write writes no note, and a write that changes nothing writes
+	// none — the note is written with a version or not at all. The concept
+	// must be a stored Task and the write must carry its audit row with the
+	// token that notes (the note's actor); anything else, and a text outside
+	// the bound of a note, is ErrInvalidTaskNote before anything is sent.
+	Handoff string
 }
 
 // AuditRow is the row a write records with itself, in the write's own

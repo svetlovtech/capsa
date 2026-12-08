@@ -24,6 +24,13 @@ type taskRef struct {
 	Text string `json:"text"`
 }
 
+// taskReleaseBody is the body of a release: the task, and the handoff the
+// holder leaves with it — optional, and bounded as a note of the journal is.
+type taskReleaseBody struct {
+	Path    string `json:"path"`
+	Handoff string `json:"handoff"`
+}
+
 func (h *Handler) listTasks(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	q := r.URL.Query()
@@ -243,10 +250,38 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, taskTransitionView{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version})
 }
 
+// releaseTask gives a claimed task back; the body may carry a handoff —
+// where the holder stopped and what is next. It is written to the task's
+// journal in the same request as the release, so the next claim reads it and
+// a refused release leaves no version, no note and no row. Without one the
+// release is as it always was, and the answer names no note.
 func (h *Handler) releaseTask(w http.ResponseWriter, r *http.Request) {
-	h.transition(w, r, func(ctx context.Context, tok *store.Token, slug, path string) (*service.ConceptView, error) {
-		return h.svc.ReleaseTask(ctx, tok, slug, path, "")
-	})
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	var req taskReleaseBody
+	if r.ContentLength != 0 {
+		if err := httpx.ReadJSON(r, &req); err != nil {
+			respond(w, nil, err)
+			return
+		}
+	}
+	if req.Path == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "the body needs the task's path")
+		return
+	}
+	out, err := h.svc.ReleaseTaskWithHandoff(r.Context(), actorToken(r), slug, req.Path, req.Handoff)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	view := taskReleaseView{Bundle: out.Bundle, Path: out.Path, Status: out.Status, Version: out.Version}
+	if out.Note != nil {
+		view.Note = &taskReleaseNote{ID: out.Note.ID, At: out.Note.At}
+	}
+	httpx.WriteJSON(w, http.StatusOK, view)
 }
 
 // cancelTask and reopenTask are the board's two transitions:
