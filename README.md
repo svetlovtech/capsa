@@ -110,9 +110,9 @@ The URL is `http://127.0.0.1:8116/mcp`, the header `Authorization: Bearer mem_�
 claude mcp add --transport http capsa http://127.0.0.1:8116/mcp --header "Authorization: Bearer mem_…"
 ```
 
-`capsa token create --client opencode` prints this entry with the token in it — also `--client claude-code`, `cursor` and `codex`, and `--transport stdio` for the local form below ([the CLI reference](#cli-reference)). `claude-desktop` has the local form alone: its configuration file documents local servers, and a remote one is a connector added in its settings, so `--client claude-desktop` takes the local form by itself — without `--transport` it prints the stdio entry and exits 0 — and `--transport http` with it is the usage error. `--apply` hands the entry to the client's own command instead of leaving it to be pasted: `capsa token create --name agent --client opencode --apply` runs `opencode mcp add` — also `--client claude-code` and `--client codex` — with a reference to `CAPSA_TOKEN` where the token goes (`{env:CAPSA_TOKEN}` for OpenCode, `${CAPSA_TOKEN}` for Claude Code, `--bearer-token-env-var CAPSA_TOKEN` for Codex; read on 2026-12-08), so the token is in neither the command line nor the file (Codex over stdio takes it in the command's arguments, and the answer's note says so): set it to this token in the client's environment before the client runs. The answer's `applied` says what ran and how it ended, beside the entry: a client that is not on `PATH`, or that cannot start, runs nothing (`applied: null`, exit 1), one that exits non-zero shows its last lines (exit 1), and an interrupt (Ctrl-C) stops the client's command with the token and `applied` still printed (exit 1; a child of the client's that holds its output open holds the print no longer than two seconds) — the entry is printed in every case, to be added by hand.
+`capsa token create --client NAME` prints the entry with the token in it — `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop` ([the CLI reference](#cli-reference)). Claude Desktop adds a remote server as a connector in its settings, so for it the command prints the local form below. `--apply` runs the client's own command instead — `opencode`, `claude-code`, `codex` — with a reference to `CAPSA_TOKEN` where the token goes, so the token is in neither the command line nor the file: set it in the client's environment first. The answer's `applied` says what ran; a client that is not on `PATH` runs nothing, and the entry is printed in every case, to be added by hand.
 
-Cursor, Windsurf, Cline: a JSON entry under `mcpServers`. Clients call the transport `http` or `streamable-http`; some take `url` alone. Claude Desktop is not among them: for a remote server its settings add the URL as a connector (MCP's "Connect to remote MCP servers", read on 2026-12-06), so there capsa is the local form below.
+Cursor, Windsurf, Cline: a JSON entry under `mcpServers`:
 
 ```json
 {
@@ -126,7 +126,7 @@ Cursor, Windsurf, Cline: a JSON entry under `mcpServers`. Clients call the trans
 }
 ```
 
-OpenCode V2 keeps its servers under `mcp.servers`:
+OpenCode keeps its servers under `mcp.servers`:
 
 ```json
 {
@@ -145,7 +145,7 @@ OpenCode V2 keeps its servers under `mcp.servers`:
 
 `oauth: false` because capsa takes a static bearer token, not an OAuth flow; `{env:CAPSA_TOKEN}` because OpenCode does not expand `$CAPSA_TOKEN`. Then, in the agent's words: *search the memory before you guess.* The tools answer JSON.
 
-A client on the same host can also run the server as a process: `capsa mcp` speaks the same tools over stdio, every call made as the one token in `CAPSA_TOKEN`. It reads the service's configuration like every command — a `.env`, or the file `ENV_FILE` names — so a client's entry carries the configuration by reference and none of its secrets. OpenCode's local form, as `capsa token create --client opencode --transport stdio` prints it:
+A client on the same host can also run the server as a process: `capsa mcp` speaks the same tools over stdio, every call made as the one token in `CAPSA_TOKEN`. It reads the configuration like every command — a `.env`, or the file `ENV_FILE` names — so an entry carries the configuration by reference and none of its secrets. OpenCode's local form, as `capsa token create --client opencode --transport stdio` prints it:
 
 ```json
 {
