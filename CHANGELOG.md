@@ -69,12 +69,11 @@ and Fixed.
   the token is in neither the command line nor the file (Codex over stdio takes it in the arguments), and the answer's
   `applied` says what ran and how it ended — beside the entry, for a client that is not on `PATH` or that fails (exit 1).
 
-- **export** — the vectors ride with a bundle. `capsa export --vectors` (`-v`) writes, beside the files, the sidecar
-  `.capsa/vectors.jsonl.gz`: the vectors the configured identity made (the model, the recipe, the width), a concept a
-  line with the hash of its content and, a chunk, the hash of the text it was embedded as. `capsa import` takes it
-  before its indexing step — a record only where the identity is its own and both hashes equal the very bytes it
-  stored — so a bundle is not embedded again on its way into another graph (`vectors` in the document). The files
-  are as they were, byte for byte; the sidecar is a dot-path the scan, the lint and the secret gate never read.
+- **export** — `capsa export --vectors` (`-v`) writes a bundle's vectors beside its files, in
+  `.capsa/vectors.jsonl.gz`, and `capsa import` stores them instead of embedding the bundle again:
+  only the vectors of the configured identity, and only where their hashes equal the bytes the import
+  stored. The files are exported as before, byte for byte; `vectors` in both documents says what was
+  written and what was taken.
 - **lint** — `CAPSA-W007` names what looks like a secret: a private key's block, a JWT, an API key by its vendor's
   prefix, a long random-looking value assigned to a secret's name — a warning over every line of a file, frontmatter
   and fenced blocks alike. The finding names the line and the kind, never the value. The registry is 51 rules.
