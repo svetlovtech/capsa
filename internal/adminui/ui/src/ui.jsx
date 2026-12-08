@@ -47,7 +47,9 @@ export function Failure({ error, onRetry, children }) {
 
 // Dialog asks one question. The browser's own dialog moves focus in, returns
 // it to the trigger, and Escape is the cancel; the safe answer is focused.
-export function Dialog({ title, onClose, children, actions }) {
+// `locked` keeps it open while its request is in flight: Escape and the
+// backdrop do nothing then, so a dialog cannot leave before its answer comes.
+export function Dialog({ title, onClose, children, actions, locked = false }) {
   const ref = useRef(null)
   useEffect(() => {
     const el = ref.current
@@ -61,10 +63,10 @@ export function Dialog({ title, onClose, children, actions }) {
       aria-labelledby="dialog-title"
       onCancel={(event) => {
         event.preventDefault()
-        onClose()
+        if (!locked) onClose()
       }}
       onClick={(event) => {
-        if (event.target === ref.current) onClose()
+        if (!locked && event.target === ref.current) onClose()
       }}
     >
       <div className="dialog-body">

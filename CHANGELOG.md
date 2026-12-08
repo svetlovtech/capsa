@@ -6,6 +6,17 @@
   a path and a title each, no text — so a writer sees what it nearly repeated and updates it instead of writing beside
   it. One search by the new concept's title and description, the search's own embedding and no reranker; absent on an
   update, never a refusal, fitted to 600 bytes with `truncated`. The server's instructions say what to do with it.
+- **adminui** — The findings under the hygiene: a bundle's screen (`/admin/hygiene/<slug>`) reads its lint report once,
+  under the tables — fifty findings a page on the page, a filter by rule (each rule its severity and its count, errors
+  first), the lint's own counts at the head, a row's path a way to the concept in the catalogue. The findings that carry
+  a fix are one button behind the console's confirm (`POST /bundles/{slug}/lint/fix` with `apply`); the screen then
+  reads the hygiene and the findings again and names the concepts changed. No other fix is made from the screen.
+- **store** — `FirstChangeSince` and `EpisodesInWindow`: the first row at or after an instant is found by a binary
+  search over the counter, and no index of a time is in the contract; a window of the episodes reads one page on
+  `seq` under the token's bundle restriction ([docs/helixdb.md](docs/helixdb.md), "The seek by a time").
+- **cli** — `capsa doctor` reads the engine's `queries.missing_indexes`: a `warn` that keeps the engine's lines; a
+  line whose label and property the contract indexes names the index and what builds it, any other names nothing
+  to run.
 
 ## [0.3.3] - 2026-12-08
 

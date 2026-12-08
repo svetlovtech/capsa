@@ -195,8 +195,9 @@ third screen, and the one change to this design's own rule that a section is
 two screens. Memory answers «what is in it — find a concept, read it, fix it;
 a bundle at a glance», and where the mess of a bundle is belongs to that task:
 nobody looks for it under System, and a section of its own was a screen for a
-table. **Hygiene** says where the mess is, never a finding a line — the
-findings are read at the linter's doors, which the screen names. `/hygiene` is
+table. **Hygiene** says where the mess is, and its findings are on the same
+screen, under the tables (below); the linter's doors answer the same report.
+`/hygiene` is
 one row a bundle the token may read: the slug, its concepts, the signals that
 say a mess at a glance (islands, unknown keys, giants, missing targets), the
 lint's errors and warnings and the episodes waiting; a bundle with nothing to
@@ -210,6 +211,23 @@ exists — the rows to the catalogue, the backlog to Notes, an island to the
 map; the catalogue takes no prefix in its route, so a folder's row opens the
 bundle's catalogue whole. The tables sit in their wrapper with the cells'
 least widths («The narrow screen»), and the figures stack as Activity's do.
+**The findings live under the hygiene**, on the same screen (2026-12-08): a
+person who reads «471 islands» wants the findings next, not a fourth screen
+of Memory. `/hygiene/<slug>` reads the report of
+`GET /api/admin/bundles/{slug}/lint` once and cuts it on the page — fifty
+rows a page; a select of the report's rules, each «`CAPSA-I015` · info ·
+471», the severities grouped, errors first; the lint's own counts at the head
+of the table, agreeing with the line above. A row is a severity, a rule, a
+path, a line and the linter's own message — it may quote a key, a heading or
+a link target, a text node as everywhere; the path opens the concept in the
+catalogue. **The safe fixes** — the findings that carry one — are one button
+at the head, behind the console's dialog (the one the restore of a version
+asks): `POST /api/admin/bundles/{slug}/lint/fix` with `apply`, then the
+hygiene and the findings are read again and the concepts changed are named, a
+way to each. A finding without a fix is a way to its concept and nothing
+more: no other fix is made from the screen, and a rule's description is
+`capsa lint --rules`'s to give — the screen counts findings, it describes no
+rule. A bundle with no finding says «Nothing to clean.».
 
 **Tasks** (`/board`, `/board/<slug>`). The board as built — five columns, a
 card a row, its place in the margin, the holder, the newest note, «Next for
@@ -721,7 +739,7 @@ under its section (`/browse/<slug>/…`, `/map/<slug>`, `/board/<slug>`,
 |---|---|---|---|
 | Today | `/` — Today | What happened since I was here | `/healthz`, `/status`, `/changes`, `/bundles`, a bundle's episodes |
 | Search | `/search` — Search | Is the search any good for Y; what the agent gets | `/search?mode=…`, `/status`, `/bundles`, `/queries` |
-| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene: the switcher's **Catalogue · Map · Hygiene** | What is in it — find a concept, read it, fix it; a bundle at a glance; where its mess is | `/bundles`, a bundle's concepts, a concept, its chunks, versions and lease; a bundle's graph; every bundle's hygiene and a bundle's |
+| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene: the switcher's **Catalogue · Map · Hygiene** | What is in it — find a concept, read it, fix it; a bundle at a glance; where its mess is | `/bundles`, a bundle's concepts, a concept, its chunks, versions and lease; a bundle's graph; every bundle's hygiene, a bundle's, its lint report and the safe fixes |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | Who holds which task, until when; what is blocked by what | the bundles, every bundle's board (ten cards a column on `/board`, fifty on a bundle's own), the transitions, `/audit` for the poll |
 | Notes | `/queue` — Queue; `/queue/<slug>` — `Notes · <slug>` | What did my agent remember; what waits, and triage it | `/status`, `/bundles`, a bundle's inbox and episodes, the mark |
 | Activity | `/logs` — Logs, the feed; `/pulse` — Pulse: the switcher's **The feed · Pulse** | Who changed what, when; what the agents asked; is the memory alive | `/changes`, `/audit`, `/queries`; `/pulse` |
@@ -1044,9 +1062,13 @@ read — and `GET /api/admin/bundles/{slug}/hygiene`, a bundle's: counts and
 identifiers only, never a title, a body or a key's value. `/hygiene` reads the
 list, then each bundle's summary — one request a bundle; a bundle whose
 summary is not found is left out, as the API leaves it out of a read.
-`/hygiene/<slug>` reads the one route. The screen makes no count of its own:
-every figure and every cell is the API's, and the share beside a row's count
-is that count over the row's concepts, rounded.
+`/hygiene/<slug>` reads the two routes: the hygiene, and
+`GET /api/admin/bundles/{slug}/lint` — the findings, the linter's own
+messages — read once and paged on the page; the one write of the screen is
+`POST /api/admin/bundles/{slug}/lint/fix` with `apply`, behind the console's
+dialog, and both routes are read again after it. The screen makes no count of
+its own: every figure and every cell is the API's, and the share beside a
+row's count is that count over the row's concepts, rounded.
 
 **The pulse (`/pulse`).** The change feed and the query log as a picture. The
 question above it: «is the memory alive — who writes, when, how much — and what

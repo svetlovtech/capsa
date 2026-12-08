@@ -443,7 +443,10 @@ minutes away from its first write.
 - `capsa doctor` has a `warn` status that leaves `ready` true and names what to run:
   a server that keeps every write in memory only (`storage`: all of it is lost when
   the server stops — give it `HELIX_DATA_DIR`, a volume), and what the server's own
-  diagnostics report (`/v2/diagnostics`: a query without the index it wants). A
+  diagnostics report (`/v2/diagnostics`: a query without the index it wants —
+  under `queries.missing_indexes`, a line whose label and property the
+  contract indexes names what builds it, any other names nothing to run: the
+  seek by a time needs no index). A
   server that does not answer, and an index that exists with another definition, are
   failures: `ready: false`.
 - **A word is matched whole.** No prefix, no stemming; the engine's tokeniser
