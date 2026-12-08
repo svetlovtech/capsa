@@ -43,7 +43,7 @@ func (s *Service) ExportVectors(ctx context.Context, slug, dir string) (int, err
 	w := &vectorsWriter{}
 	after := ""
 	for {
-		page, last, more, err := s.repo.ListConceptChunks(ctx, store.ChunkPage{Slug: slug, After: after, Limit: vectorsPage, Identity: identity})
+		page, last, more, err := s.repo.ListConceptChunks(ctx, &store.ChunkPage{Slug: slug, After: after, Limit: vectorsPage, Identity: identity})
 		if err != nil {
 			return 0, fmt.Errorf("export vectors: %w", err)
 		}
@@ -104,6 +104,9 @@ type VectorStats struct {
 type VectorsOutcome struct {
 	VectorStats
 	Skipped string `json:"skipped,omitempty"`
+	// Note says on stderr what the document leaves out: why nothing was
+	// taken, or where the reading of a damaged sidecar ended.
+	Note string `json:"-"`
 }
 
 // ImportVectors takes the sidecar of dir into the bundle — the vectors of
@@ -114,30 +117,32 @@ type VectorsOutcome struct {
 // the configured one, no file or another format: skipped, and said why.
 func (s *Service) ImportVectors(ctx context.Context, slug, dir string) (out VectorsOutcome, err error) {
 	if !s.HasEmbeddings() {
-		out.Skipped = "no embeddings model (CAPSA_EMBEDDINGS_BASE_URL and CAPSA_EMBEDDINGS_MODEL)"
-		return out, nil
+		return vectorsSkipped("no embeddings model (CAPSA_EMBEDDINGS_BASE_URL and CAPSA_EMBEDDINGS_MODEL)"), nil
 	}
 	vr, err := OpenVectors(filepath.Join(dir, VectorsFile))
 	switch {
 	case errors.Is(err, ErrNoVectorsFile):
-		out.Skipped = "no such file: " + VectorsFile
-		return out, nil
+		return vectorsSkipped("no such file: " + VectorsFile), nil
 	case errors.Is(err, ErrVectorsFormat):
-		out.Skipped = "another format: " + err.Error()
-		return out, nil
+		return vectorsSkipped("another format: " + err.Error()), nil
 	case err != nil:
 		return out, fmt.Errorf("import vectors: %w", err)
 	}
 	defer func() { _ = vr.Close() }()
 	identity := s.chunkIdentity()
 	if vr.Header.Identity != identity || vr.Header.Dim != s.embedDim() {
-		out.Skipped = fmt.Sprintf("another identity: %s, the width %d; the configured one is %s", vr.Header.Identity, vr.Header.Dim, identity)
-		return out, nil
+		return vectorsSkipped(fmt.Sprintf("another identity: %s, the width %d; the configured one is %s", vr.Header.Identity, vr.Header.Dim, identity)), nil
 	}
 	st, err := s.takeVectors(ctx, slug, identity, vr)
 	out.VectorStats = st
 	out.Refused += vr.Refused
+	out.Note = vr.Note
 	return out, err
+}
+
+// vectorsSkipped is the outcome of a sidecar nothing was taken from.
+func vectorsSkipped(why string) VectorsOutcome {
+	return VectorsOutcome{Skipped: why, Note: "not taken: " + why}
 }
 
 // vectorsLines is a page of the sidecar: the lines read, and their vectors
@@ -218,7 +223,7 @@ func (s *Service) matchVectorPage(ctx context.Context, slug, identity string, pa
 	for i := range page.lines {
 		keys[i] = slug + "/" + page.lines[i].Path
 	}
-	stored, _, _, err := s.repo.ListConceptChunks(ctx, store.ChunkPage{Slug: slug, Keys: keys})
+	stored, _, _, err := s.repo.ListConceptChunks(ctx, &store.ChunkPage{Slug: slug, Keys: keys})
 	if err != nil {
 		return nil, fmt.Errorf("import vectors: %w", err)
 	}

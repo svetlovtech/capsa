@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -79,8 +80,7 @@ type ConceptVectors struct {
 func encodeVector(v []float32) string {
 	buf := make([]byte, len(v)*4)
 	for i, x := range v {
-		bits := math.Float32bits(x)
-		buf[4*i], buf[4*i+1], buf[4*i+2], buf[4*i+3] = byte(bits), byte(bits>>8), byte(bits>>16), byte(bits>>24)
+		binary.LittleEndian.PutUint32(buf[4*i:], math.Float32bits(x))
 	}
 	return base64.StdEncoding.EncodeToString(buf)
 }
@@ -97,7 +97,7 @@ func decodeVector(s string, dim int) ([]float32, error) {
 	}
 	v := make([]float32, dim)
 	for i := range v {
-		v[i] = math.Float32frombits(uint32(buf[4*i]) | uint32(buf[4*i+1])<<8 | uint32(buf[4*i+2])<<16 | uint32(buf[4*i+3])<<24)
+		v[i] = math.Float32frombits(binary.LittleEndian.Uint32(buf[4*i:]))
 	}
 	return v, nil
 }
@@ -182,8 +182,8 @@ type VectorsReader struct {
 // OpenVectors opens the sidecar at path and reads its header. A file that
 // is not there is ErrNoVectorsFile; another format or version is
 // ErrVectorsFormat; neither is a file to take anything from.
-func OpenVectors(path string) (*VectorsReader, error) {
-	f, err := os.Open(path)
+func OpenVectors(name string) (*VectorsReader, error) {
+	f, err := os.Open(name)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, ErrNoVectorsFile
@@ -222,8 +222,8 @@ func (vr *VectorsReader) readLine() ([]byte, error) {
 	if len(b) > 0 && b[len(b)-1] == '\n' {
 		b = b[:len(b)-1]
 	}
-	if err != nil && !(errors.Is(err, io.EOF) && len(b) > 0) {
-		return nil, err
+	if err != nil && (!errors.Is(err, io.EOF) || len(b) == 0) {
+		return nil, fmt.Errorf("read the vectors file: %w", err)
 	}
 	return b, nil
 }
@@ -234,7 +234,8 @@ func (vr *VectorsReader) readLine() ([]byte, error) {
 // all zero), ends the reading at that concept and is never an error: the
 // concept's chunks before the bad one are answered (a line that does not
 // parse answers no concept: nil), Refused counts the ones not taken (a line
-// as one), Note says why, and every later call is io.EOF.
+// as one), Note says why, and every later call is io.EOF — as after a
+// file that cannot be read to its end.
 // The files were stored before the sidecar was read; nothing in it fails
 // the import.
 func (vr *VectorsReader) Next() (c *ConceptVectors, vecs [][]float32, err error) {
@@ -243,13 +244,17 @@ func (vr *VectorsReader) Next() (c *ConceptVectors, vecs [][]float32, err error)
 	}
 	b, err := vr.readLine()
 	if err != nil {
+		vr.done = true
 		if errors.Is(err, io.EOF) {
-			vr.done = true
+			return nil, nil, err
 		}
-		return nil, nil, err
+		// A file that cannot be read to its end: the reading stops there,
+		// and what came before is the caller's — never an error.
+		vr.end("the reading failed: %v", err)
+		return nil, nil, io.EOF
 	}
-	c = &ConceptVectors{}
-	if err := json.Unmarshal(b, c); err != nil || c.Path == "" {
+	c, ok := parseVectorsLine(b)
+	if !ok {
 		vr.Refused++
 		vr.end("line %d does not parse", vr.line)
 		return nil, nil, nil // nothing of the line is answered
@@ -268,6 +273,16 @@ func (vr *VectorsReader) Next() (c *ConceptVectors, vecs [][]float32, err error)
 		vecs = append(vecs, v)
 	}
 	return c, vecs, nil
+}
+
+// parseVectorsLine reads a line as a concept's: false when it does not
+// parse as one, or names no path.
+func parseVectorsLine(b []byte) (*ConceptVectors, bool) {
+	c := &ConceptVectors{}
+	if err := json.Unmarshal(b, c); err != nil || c.Path == "" {
+		return nil, false
+	}
+	return c, true
 }
 
 // end is a refusal: the reading is over, and Note says where and why —
@@ -294,5 +309,8 @@ func validSidecarVector(v []float32) bool {
 // Close closes the file.
 func (vr *VectorsReader) Close() error {
 	_ = vr.z.Close()
-	return vr.f.Close()
+	if err := vr.f.Close(); err != nil {
+		return fmt.Errorf("close the vectors file: %w", err)
+	}
+	return nil
 }

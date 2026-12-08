@@ -75,7 +75,7 @@ var (
 // concept rows. It answers the concepts of the page in key order, the path
 // of the last — the cursor the next page starts after — and whether more
 // follow. With Keys the concepts are the keys' and more is false.
-func (r *Repo) ListConceptChunks(ctx context.Context, p ChunkPage) (out []ConceptChunks, last string, more bool, err error) {
+func (r *Repo) ListConceptChunks(ctx context.Context, p *ChunkPage) (out []ConceptChunks, last string, more bool, err error) {
 	if len(p.Keys) == 0 && p.Limit <= 0 {
 		p.Limit = contentPage
 	}
@@ -117,7 +117,7 @@ func (r *Repo) ListConceptChunks(ctx context.Context, p ChunkPage) (out []Concep
 // chunk row under the concept its behind-row names. With the bound (no
 // keys) the look-ahead row says more, and the cursor is the last row's of
 // the bundle.
-func conceptChunksOf(res map[string]json.RawMessage, p ChunkPage, byKey bool, props []string) (out []ConceptChunks, last string, more bool, err error) {
+func conceptChunksOf(res map[string]json.RawMessage, p *ChunkPage, byKey bool, props []string) (out []ConceptChunks, last string, more bool, err error) {
 	var errs []error
 	cn, err := Rows(res["cn"])
 	errs = append(errs, err)
@@ -145,7 +145,7 @@ func conceptChunksOf(res map[string]json.RawMessage, p ChunkPage, byKey bool, pr
 	for i := range kr {
 		c := byID[ko[i].ID()]
 		if c == nil {
-			return nil, "", false, fmt.Errorf("list concept chunks: a chunk behind a concept outside the page")
+			return nil, "", false, errors.New("list concept chunks: a chunk behind a concept outside the page")
 		}
 		cv := ChunkVector{Ord: kr[i].Int("ord"), Heading: kr[i].Str("heading"), Text: kr[i].Str(propText), Model: kr[i].Str("embedding_model")}
 		if slices.Contains(props, "embedding") {
@@ -186,7 +186,7 @@ func (r *Repo) StoreChunkVectors(ctx context.Context, identity string, in []Conc
 		return 0, nil
 	}
 	if identity == "" {
-		return 0, fmt.Errorf("store vectors: no identity")
+		return 0, errors.New("store vectors: no identity")
 	}
 	w := newWrite("store_chunk_vectors")
 	m := w.Str("model", identity)

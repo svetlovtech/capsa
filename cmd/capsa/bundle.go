@@ -70,8 +70,8 @@ func newImportCmd(c *cli) *cobra.Command {
 				printJSON(report)
 				return fmt.Errorf("import: %w", err)
 			}
-			if report.Vectors.Skipped != "" {
-				fmt.Fprintf(cmd.ErrOrStderr(), "vectors: not taken: %s\n", report.Vectors.Skipped)
+			if report.Vectors.Note != "" {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "vectors: %s\n", report.Vectors.Note)
 			}
 			if index {
 				if report.IndexResult, report.Pending, err = embedAfterImport(cmd, svc, slug); err != nil {
@@ -187,7 +187,7 @@ const cursorKey = "cursor"
 
 // exportSince writes what the change feed changed since a cursor into the
 // directory of an earlier export.
-func exportSince(cmd *cobra.Command, svc *service.Service, slug, dir string, from int64, yes bool, vectors bool) error {
+func exportSince(cmd *cobra.Command, svc *service.Service, slug, dir string, from int64, yes, vectors bool) error {
 	d, err := svc.ExportBundleSince(cmd.Context(), slug, dir, from, yes)
 	if err != nil {
 		if errors.Is(err, service.ErrDirNotEmpty) {

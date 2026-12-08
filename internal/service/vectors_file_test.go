@@ -150,6 +150,39 @@ func TestVectorsFileRefused(t *testing.T) {
 	}
 }
 
+// TestVectorsFileTruncated is a file cut before its end: the lines that
+// were read whole are answered, the reading ends with a note saying why,
+// and nothing is an error — the files were stored before it was read.
+func TestVectorsFileTruncated(t *testing.T) {
+	good := encodeVector([]float32{1, 0, 0, 0})
+	b, err := json.Marshal(ConceptVectors{Path: "a.md", Hash: "h", Chunks: []VectorRecord{{Ord: 0, Input: "a", V: good}}})
+	require.NoError(t, err)
+	p := rawVectors(t, headerLine(VectorHeader{Format: vectorsFormat, Version: vectorsVersion, Identity: "m", Dim: 4}), string(b), string(b))
+	info, err := os.Stat(p)
+	require.NoError(t, err)
+	require.NoError(t, os.Truncate(p, info.Size()-6)) // into the gzip trailer
+
+	vr, err := OpenVectors(p)
+	require.NoError(t, err)
+	defer func() { _ = vr.Close() }()
+	n := 0
+	for {
+		c, vecs, err := vr.Next()
+		if err != nil {
+			require.ErrorIs(t, err, io.EOF, "the end, not the damage: %v", err)
+			break
+		}
+		require.NotNil(t, c)
+		require.Len(t, vecs, 1)
+		n++
+	}
+	require.Equal(t, 2, n, "the lines that were read whole are answered")
+	require.Equal(t, 0, vr.Refused, "nothing was known to be left out")
+	require.Contains(t, vr.Note, "the reading failed")
+	_, _, err = vr.Next()
+	require.ErrorIs(t, err, io.EOF)
+}
+
 // TestEncodeVector is the sidecar's spelling: little-endian float32 in
 // standard base64, four bytes a value.
 func TestEncodeVector(t *testing.T) {
