@@ -8,9 +8,12 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -97,12 +100,18 @@ func newTokenCmd(c *cli) *cobra.Command {
 				return fmt.Errorf("token create: %w", err)
 			}
 			// --apply runs the client's command after the token is made:
-			// whatever it ends in, the entry is printed, to be added by hand.
+			// whatever it ends in, the entry is printed, to be added by
+			// hand — through an interrupt too.
 			var ap *applied
 			var note string
 			var applyErr error
 			if apply {
-				ap, note, applyErr = applyEntry(cmd.Context(), entry, plaintext)
+				// The interrupt guard stands until this command returns: the
+				// document is printed inside it, and a second interrupt ends
+				// the process as before once it does.
+				ctx, stop := applyContext(cmd.Context())
+				defer stop()
+				ap, note, applyErr = applyEntry(ctx, entry, plaintext)
 			}
 			printTokenCreated(entry, plaintext, tok, ap, note, apply)
 			if applyErr != nil {
@@ -669,12 +678,30 @@ type applied struct {
 	Output   string   `json:"output,omitempty"` // the client's last lines, when it failed: the token redacted
 }
 
+// applyContext is the context the wait on a client's command runs under —
+// the house's pattern of `serve`: cancelled by SIGINT or SIGTERM, so an
+// interrupt stops the command instead of ending capsa, and the token — shown
+// once, and kept nowhere but as a hash — is printed before the command
+// returns its error. The command defers the stop to its own return: the
+// guard stands while the document is printed. A test replaces it with a
+// context it cancels itself: no test sends a signal.
+var applyContext = func(parent context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+}
+
+// applyWaitDelay bounds the wait for the client's output once its command has
+// ended or been stopped: a child of the client's — a wrapper's — that holds
+// the output open would hold the wait, and with it the print of the token,
+// until it ended. A test shortens it.
+var applyWaitDelay = 2 * time.Second
+
 // applyEntry runs the client's own command for a minted token: the vendor's
 // command with the reference it documents in the place of the token — the
 // token is then in neither the command line nor the file — or with the token
-// itself where it documents none. A client that is not on PATH runs nothing:
-// the note says so, and the answer is nil. A client that exits non-zero is
-// an error after the fact: the answer says how it ended.
+// itself where it documents none. A client that is not on PATH, or that
+// cannot start, runs nothing: the note says so, and the answer is nil. A
+// client that exits non-zero, or is stopped by an interrupt, is an error
+// after the fact: the answer says how it ended.
 func applyEntry(ctx context.Context, e *clientEntry, plaintext string) (*applied, string, error) {
 	x := clientArgs{url: e.url, exe: e.exe, token: plaintext}
 	if e.client.reference != "" {
@@ -690,30 +717,57 @@ func applyEntry(ctx context.Context, e *clientEntry, plaintext string) (*applied
 		return nil, note, fmt.Errorf("%s", note)
 	}
 	ap := &applied{Command: mask(shJoin(argv), plaintext), ExitCode: exitOK, Place: e.client.place}
-	if slices.Contains(argv, plaintext) {
+	if slices.ContainsFunc(argv, func(a string) bool { return strings.Contains(a, plaintext) }) {
+		// Codex over stdio: `CAPSA_TOKEN=<token>` is one argument.
 		ap.Note = "the token is in the command's arguments, and so in the client's file"
 	} else {
 		ap.Env, ap.Note = []string{tokenEnv}, fmt.Sprintf("the entry reads %s from the client's environment: set it to this token before the client runs", tokenEnv)
 	}
 	cmd := exec.CommandContext(ctx, path, argv[1:]...) // #nosec G204 -- the vendor's documented command; every argument is built here
 	cmd.Env = envOf(applyEnvKeys)
+	cmd.WaitDelay = applyWaitDelay
 	out, err := cmd.CombinedOutput()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// The client ended well, and a child of its held the output open past
+		// the bound: the wait is over, and what was read is the answer.
+		err = nil
+	}
+	_, exited := errors.AsType[*exec.ExitError](err)
+	if err != nil && !exited {
+		// Not an exit: the command was found and did not start — or the
+		// wait was interrupted before it could.
+		note := notRunNote(ctx, argv[0], err, plaintext)
+		return nil, note, errors.New(note)
+	}
 	ap.ExitCode = exitStatus(err)
 	if ap.ExitCode != exitOK {
 		ap.Output = mask(lastLines(string(out)), plaintext)
 	}
-	if err != nil && ap.ExitCode == exitOK {
-		// Not an exit: the command was found and did not start.
-		return ap, "", fmt.Errorf("%s did not run: %w", argv[0], err)
-	}
-	if ap.ExitCode != exitOK {
+	switch {
+	case ctx.Err() != nil:
+		// The wait was interrupted: the command was stopped, or had just
+		// ended. The answer says which, and the command fails either way.
+		return ap, "", fmt.Errorf("interrupted while %s ran: the entry is in client_config — add it by hand", argv[0])
+	case ap.ExitCode != exitOK:
 		return ap, "", fmt.Errorf("%s exited %d: the entry is in client_config — add it by hand", argv[0], ap.ExitCode)
 	}
 	return ap, "", nil
 }
 
-// exitStatus is how a run command ended: the exit status, 0 for none, and -1
-// when a signal ended it.
+// notRunNote says a command that was found did not run — why, with the
+// token nowhere in it — and that the entry is to be added by hand.
+func notRunNote(ctx context.Context, name string, err error, plaintext string) string {
+	why := mask(err.Error(), plaintext)
+	if ctx.Err() != nil {
+		why = "interrupted before it started"
+	}
+	return fmt.Sprintf("%s did not run: %s — add the entry in client_config by hand", name, why)
+}
+
+// exitStatus is the exit status of a run command that ended: the code an
+// ExitError carries — -1 when a signal stopped it — and 0 for one that ended
+// well. It is read on the exit path alone: a command that did not start has
+// no status, and is answered `applied: null`.
 func exitStatus(err error) int {
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exitErr.ExitCode()
