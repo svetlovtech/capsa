@@ -198,53 +198,50 @@ type vectorsLines struct {
 	vecs  [][]float32
 }
 
-// takeVectors streams the sidecar page by page: a page of lines is read
-// (whole lines, sidecarVectorsPage vectors at least), then sent once the
-// page behind it is read — unawaited, unless nothing followed it: the last
-// request is awaited and makes the sequence durable. A line is whole, so a
-// page may hold more vectors than its figure; its requests do not
-// (splitVectorPage). Before its request a page's concepts are
-// read from the store by their keys and its records matched. A run that
-// stops leaves what it stored; the rest is pending, and the next import or
-// `capsa index` finishes it.
+// takeVectors streams the sidecar page by page. A page of lines is read
+// (whole lines, sidecarVectorsPage vectors at least), matched against the
+// store and cut into requests (splitVectorPage) — a line is whole, so a
+// page may hold more vectors than its figure; its requests do not. The
+// requests of the page matched last wait for the page behind them:
+// unawaited when that page has vectors to store, awaited when it has none
+// or the reading ended — the last write of the sequence is awaited,
+// whichever page it is on (doc.go). A run that stops leaves what it stored;
+// the rest is pending, and the next import or `capsa index` finishes it.
 func (s *Service) takeVectors(ctx context.Context, slug, identity string, vr *VectorsReader) (st VectorStats, err error) {
-	send := func(page vectorsLines, awaited bool) error {
-		in, err := s.matchVectorPage(ctx, slug, identity, page, &st)
-		if err != nil {
-			return err
-		}
-		reqs := splitVectorPage(in)
+	send := func(reqs [][]store.ConceptVectorsIn, awaited bool) error {
 		for i := range reqs {
-			if _, err := s.repo.StoreChunkVectors(ctx, identity, reqs[i], awaited && i == len(reqs)-1); err != nil {
+			set, err := s.repo.StoreChunkVectors(ctx, identity, reqs[i], awaited && i == len(reqs)-1)
+			if err != nil {
 				return fmt.Errorf("import vectors: %w", err)
 			}
-			// Counted once the request is off: a page the store refuses is
-			// not taken, and the document says how far the import came.
-			for _, c := range reqs[i] {
-				st.Taken += len(c.Ords)
-			}
+			// What the store set, once the request is off: a page it
+			// refuses, or a concept it finds at another version, is not
+			// taken, and the document says how far the import came.
+			st.Taken += set
 		}
 		return nil
 	}
-	var held vectorsLines
+	var held [][]store.ConceptVectorsIn
 	for {
 		page, err := readVectorPage(vr)
 		if err != nil {
 			return st, fmt.Errorf("import vectors: %w", err)
 		}
-		if len(held.lines) > 0 {
-			// The page before this one: awaited when nothing follows it.
-			if err := send(held, len(page.lines) == 0); err != nil {
-				return st, err
-			}
-		}
 		if len(page.lines) == 0 {
-			return st, nil
+			return st, send(held, true)
+		}
+		in, err := s.matchVectorPage(ctx, slug, identity, page, &st)
+		if err != nil {
+			return st, err
+		}
+		reqs := splitVectorPage(in)
+		if err := send(held, len(reqs) == 0); err != nil {
+			return st, err
 		}
 		if vr.done {
-			return st, send(page, true)
+			return st, send(reqs, true)
 		}
-		held = page
+		held = reqs
 	}
 }
 

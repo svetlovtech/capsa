@@ -190,6 +190,41 @@ func TestVectorsTaskRoundTrip(t *testing.T) {
 	require.Equal(t, 0, step.Embedded, "the task's chunks were taken, not embedded")
 }
 
+// TestVectorsImportTailStale is a sidecar whose last page has nothing to
+// store — its one line is a file edited after the export. The page before
+// it is taken whole and the stale one is left pending.
+func TestVectorsImportTailStale(t *testing.T) {
+	ctx := t.Context()
+	src, _ := newService(t, embed.NewFake(store.VectorDim))
+	dir := writeFiles(t, manyFiles(sidecarVectorsPage+1, "a"))
+	_, err := src.ImportBundle(ctx, "agent", dir, "kb", false, false)
+	require.NoError(t, err)
+	_, err = src.IndexPass(ctx, 128)
+	require.NoError(t, err)
+	out := filepath.Join(t.TempDir(), "out")
+	_, err = src.ExportBundle(ctx, "kb", out, false)
+	require.NoError(t, err)
+	written, err := src.ExportVectors(ctx, "kb", out)
+	require.NoError(t, err)
+	require.Equal(t, sidecarVectorsPage+1, written)
+	paths := sidecarPaths(t, out)
+	require.Len(t, paths, sidecarVectorsPage+1, "the last line is a page of its own")
+	p := filepath.Join(out, paths[len(paths)-1]+".md")
+	old, err := os.ReadFile(p)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(p, append(old, []byte("\nA line added after the export.\n")...), 0o600))
+
+	dst := vectorService(t, embed.NewFake(store.VectorDim))
+	_, err = dst.ImportBundle(ctx, "agent", out, "kb", false, false)
+	require.NoError(t, err)
+	v, err := dst.ImportVectors(ctx, "kb", out)
+	require.NoError(t, err)
+	require.Equal(t, VectorStats{Taken: sidecarVectorsPage, Stale: 1}, v.VectorStats)
+	bundles, err := dst.ListBundles(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, bundles[0].Pending, "the edited concept's chunk waits for the provider")
+}
+
 // TestVectorsImportSkipped is when nothing is taken, and why: no embeddings
 // model, another identity, another width, no sidecar, another format.
 func TestVectorsImportSkipped(t *testing.T) {
