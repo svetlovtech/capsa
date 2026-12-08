@@ -274,7 +274,7 @@ With a local embeddings endpoint nothing is billed; with a hosted one, the query
 
 ## Security
 
-capsa is as safe as the one HelixDB server that holds it: the concepts with their chunks and vectors, the episodes, the tokens' hashes and the two logs are that server's data, and whoever reaches the server reads all of it. The protection is the host's — the rules below, and the recipes in [docs/hardening.md](docs/hardening.md). [SECURITY.md](SECURITY.md) has the threat model, the exact property lists and how to report a vulnerability.
+capsa is as safe as the one HelixDB server that holds it. The concepts with their chunks and vectors, the episodes, the tokens' hashes and the two logs are that server's data. Whoever reaches the server reads all of it. The protection is the host's — the rules below, and the recipes in [docs/hardening.md](docs/hardening.md). [SECURITY.md](SECURITY.md) has the threat model, the exact property lists and how to report a vulnerability.
 
 ### The server's protection
 
