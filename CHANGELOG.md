@@ -15,8 +15,8 @@ and Fixed.
   with `--apply`. The compose file runs the published image and builds nothing — one file, fetched into an empty
   directory, is a whole install — and a second file, `docker-compose.host.yml`, puts capsa on the host's network so
   the console answers a browser on the host; the HTTP port of both is `CAPSA_HTTP_PORT`. `token create --apply` runs
-  the client's own command for the entry (OpenCode, Claude Code, Codex) with a reference to `CAPSA_TOKEN` where the
-  token goes, and keeps its token through an interrupt.
+  the client's own command for the entry (OpenCode, Claude Code, Codex) with a reference to `CAPSA_TOKEN` — Codex
+  over stdio alone takes the token in its arguments — and keeps its token through an interrupt.
 - **lint** — The gate at the import: `CAPSA-W007` names a line that looks like a secret — a private key, a JWT, a key
   by its vendor's prefix, a value assigned to a secret's name — and `capsa import` refuses the directory before
   anything is written unless `--allow-secrets` is given (`capsa eval run` takes the flag too). The gate asks of the
