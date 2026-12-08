@@ -560,9 +560,7 @@ var quoted = []struct{ readme, says string }{
 	{"46 s", "The slowest call of that morning took 46 s"},
 	{"116 ms", "the word search is 116 ms through the product and 55 ms at the store"},
 	// The `cheap` row is the default model's: its three figures and the `best`
-	// row's, as the benchmark's presets table writes them. The figures of the
-	// store before the graph stay in the benchmark alone: the README names no
-	// store but the one it runs on.
+	// row's, as the benchmark's presets table writes them.
 	{"1 434 ms", "| `v1` · 1024 · `rerank-3-lite` | 1 434 ms / 9.5 s |"},
 	{"84.3 % / 0.701", "| **84.3 % / 0.701** | 0.04 | 0.68 s / 0.91 s |"},
 	{"0.68 s / 0.91 s", "| **84.3 % / 0.701** | 0.04 | 0.68 s / 0.91 s |"},
