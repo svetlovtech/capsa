@@ -8,7 +8,26 @@ Start a new chat and pick up where you left off. Ask your assistant to save a pr
 
 **[Get capsa](#get-capsa)** · [Try the example in your browser](https://svetlovtech.github.io/capsa/)
 
-Word search works as soon as you save a note. A local embedding model adds search by meaning. You run the memory yourself and can export your project as linked Markdown files.
+## What capsa is
+
+**capsa** is a memory and knowledge base for AI agents, over a HelixDB server you run yourself: nothing is hosted but the database. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and remembers raw notes into it, all over the Model Context Protocol (Streamable HTTP at `/mcp`, or stdio through `capsa mcp`). capsa calls no model — a search is an embedding and a sort, and what a note becomes is the agent's decision — and it stores plaintext: there is no encryption setting.
+
+[![CI](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml/badge.svg)](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/svetlovtech/capsa)](https://github.com/svetlovtech/capsa/releases) [![License](https://img.shields.io/github/license/svetlovtech/capsa)](LICENSE) [![Go](https://img.shields.io/github/go-mod/go-version/svetlovtech/capsa)](https://go.dev/) [![Go Reference](https://pkg.go.dev/badge/github.com/svetlovtech/capsa.svg)](https://pkg.go.dev/github.com/svetlovtech/capsa) [![Codecov](https://codecov.io/gh/svetlovtech/capsa/graph/badge.svg)](https://codecov.io/gh/svetlovtech/capsa)
+
+[![ghcr.io/svetlovtech/capsa:edge](https://img.shields.io/badge/ghcr.io-svetlovtech%2Fcapsa%3Aedge-333333?logo=docker&labelColor=555)](https://github.com/svetlovtech/capsa/pkgs/container/capsa) [![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28-333333)](https://modelcontextprotocol.io/specification/2026-07-28/) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-00675a)](CONTRIBUTING.md)
+
+## Why capsa
+
+Four things a reader can check:
+
+- **Files.** A knowledge base is a directory of [OKF](https://okf.md) Markdown: typed concepts with YAML frontmatter and links. `capsa import` takes the directory in, and `capsa export` gives the same files back, byte for byte.
+- **No model in retrieval.** A search costs one embeddings call and a sort. On the benchmark corpus the vectors put the right file among the first five hits for 80 % of the 70 answerable questions (2026-12-05; [the benchmark](docs/benchmark.md)). A raw note becomes a concept by the agent's own work and its own tokens; capsa records the decision.
+- **One binary, one server.** `docker compose up -d` runs both, and one token connects an agent.
+- **Discipline.** Typed concepts and a linter of 51 rules. A note that becomes knowledge keeps its provenance (`derived_from`), an audit feed lists every write (`memory_changes`), and no answer is larger than its budget (`CAPSA_MCP_MAX_RESULT_BYTES`).
+
+An agent's first steps are in the skills under [`skills/`](skills/): `capsa-setup` installs capsa, `capsa-consolidate` works the episode queue, `capsa-resume` says where the work stood at the start of a session, and `capsa-checkpoint` saves a note before the context is lost.
+
+capsa decides nothing for an agent, forgets nothing by itself (`stale_after` is the author's to write) and keeps no user profile. It takes text: Markdown goes in, PDF and OCR do not. What is measured is retrieval ([the benchmark](docs/benchmark.md)), not how well a conversation is answered.
 
 ## Get capsa
 
@@ -35,41 +54,6 @@ Ask the cover question from the example. To save a new decision, ask your assist
 | What an agent can find | [How search works](#how-a-search-answers) · [The benchmark](docs/benchmark.md) |
 | What an agent can change | [MCP tool reference](docs/mcp.md) · [Tasks](docs/tasks.md) |
 | What you run | [Install options](#get-it) · [Configuration](#configuration) · [Security model](SECURITY.md) |
-
-## Technical overview
-
-[![CI](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml/badge.svg)](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/svetlovtech/capsa)](https://github.com/svetlovtech/capsa/releases) [![License](https://img.shields.io/github/license/svetlovtech/capsa)](LICENSE) [![Go](https://img.shields.io/github/go-mod/go-version/svetlovtech/capsa)](https://go.dev/) [![Go Reference](https://pkg.go.dev/badge/github.com/svetlovtech/capsa.svg)](https://pkg.go.dev/github.com/svetlovtech/capsa) [![Codecov](https://codecov.io/gh/svetlovtech/capsa/graph/badge.svg)](https://codecov.io/gh/svetlovtech/capsa)
-
-[![ghcr.io/svetlovtech/capsa:edge](https://img.shields.io/badge/ghcr.io-svetlovtech%2Fcapsa%3Aedge-333333?logo=docker&labelColor=555)](https://github.com/svetlovtech/capsa/pkgs/container/capsa) [![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28-333333)](https://modelcontextprotocol.io/specification/2026-07-28/) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-00675a)](CONTRIBUTING.md)
-
-**capsa** is a memory and knowledge base for AI agents over a HelixDB server you run yourself. It stores [OKF](https://okf.md) (Open Knowledge Format) markdown bundles — typed concepts with YAML frontmatter and links — that an agent **searches by meaning and by words**, reads whole, writes under a version check, remembers raw notes into and consolidates into knowledge, all over MCP (Streamable HTTP at `/mcp`, or stdio through `capsa mcp`). **capsa calls no model:** a search is an embedding and a sort, and what a remembered note becomes is the agent's decision — capsa records it. It stores plaintext; there is no encryption setting. Nothing is hosted but the database. Landing page: [svetlovtech.github.io/capsa](https://svetlovtech.github.io/capsa/).
-
-## Three pillars
-
-A quality search with the least effort and the lowest possible cost — the owner's words of 2026-12-04. Every choice below serves one of them.
-
-- **Retrieval quality.** What an agent finds, measured through the product: on the benchmark corpus the vectors put the gold file among the first five hits for 80 % of the 70 answerable questions, and the optional reranker for 90 % ([the benchmark](docs/benchmark.md), 2026-12-05).
-- **Minimum effort.** One binary over one server; `docker compose up -d` runs both; one token connects an agent; the knowledge is a directory of markdown files that goes in and comes back out unchanged.
-- **The lowest possible cost.** No generation model in the path: one embeddings call for the query and a sort over the graph's index. A local embeddings endpoint keeps the running cost at the host's ([quality and cost](#quality-and-cost)).
-
-Two consequences. **OKF is the format:** a knowledge base is a directory of typed markdown — readable by agents, diffable by people, exportable 1:1 with `capsa export` — and capsa is a consumer of it, not a lock-in. **No LLM is inside:** an agent decides what becomes knowledge; capsa lists the queue, records the decision, and calls no model to make it.
-
-**Nothing smaller is inside either.** A write chunks, embeds and indexes: there is not even a named-entity recognition on it, where the nearest neighbours have one — cognee extracts a graph with a local GLiNER model when no LLM key is configured, and mem0 offers spaCy's entity extraction as an extra (both read in their READMEs on 2026-12-05). And the form is not capsa's invention or capsa's alone: memU, which began with a model extracting the memories, now keeps «the judgment and synthesis stay inside the agent» — its server makes no LLM calls (its README, read 2026-12-05). What a note becomes is the reading agent's decision; the entities are the ones its links name.
-
-## Who it is for
-
-Four readers get the whole of it:
-
-- **A person who works through agents** — coding agents, research agents — and months later asks how a past task was solved, what was done and decided, and why. What an agent writes is kept as it was written, but for the whitespace at its two ends, which `memory_remember` trims: `memory_remember` appends the note to a log nothing searches. An agent digests it into concepts that name the episodes they come from (`derived_from`), and a later agent finds those concepts by meaning and by words (`memory_search`). `memory_inbox` lists what waits — each note beside the concepts it is nearest to, the clusters and their candidates being a vector step: without an embeddings endpoint the notes come in time order and the agent searches for the concepts itself. When is answered by the dates a write names: an episode's `happened_at` (the clock's, at the write), a concept's `generated.at` (the author's — unless a `memory_edit` changed the body of a concept carrying a `verified` event: then the time of that edit), the time on every row of `memory_changes`. The digest is the agent's own work and its own tokens: capsa calls no generation model on the way (an embeddings model is asked, when an endpoint is configured, for the vectors of a changed concept — as on every write), and how well the search then answers over a person's digested notes is not a number this page has — what is measured is retrieval over files ([quality and cost](#quality-and-cost); [the episode queue](#tasks-and-the-episode-queue)).
-- **A team of coding agents** — OpenCode, Claude Code — over a base of markdown that exists already: runbooks, decisions, conventions. They share one search, tasks with a lease (two agents never take one task), and a change feed no write skips ([tasks and the episode queue](#tasks-and-the-episode-queue)).
-- **The owner of a closed corpus** — Russian or English — whose text may reach neither a vendor nor a model's provider: a local embeddings endpoint keeps every text on the host and bills nothing, and the word search answers with no model at all — while `CAPSA_EMBEDDINGS_FALLBACK_URL` and `CAPSA_RERANK_BASE_URL` stay empty: a fallback endpoint is sent what the first one could not take, a reranker the query and the best chunk of each of its candidates, by words as by vectors ([what each provider sees](#security-model-in-ten-lines)). The weak side, said plainly: the 80 % and the 90 % were measured with a hosted model, and the local `bge-m3` has not been run on that corpus.
-- **A builder who wants a memory that behaves like a wiki agents edit and a person confirms**: a version check on every write that names the version it read (`expected_version`; absent is no check), an audit row or no write, `human-reviewed` as a lock no derived write opens, and a linter of 51 rules.
-
-It is not for everyone, and these are honest refusals:
-
-- **A personal assistant's memory out of the box.** capsa decides nothing for the agent, forgets nothing by itself (`stale_after` is the author's to write, and a concept past it comes back flagged `stale`), keeps no user profile and takes text alone — for profiles and forgetting, mem0, Supermemory, Honcho and Zep are built for that. A question about «when» is not refused, it is bounded: no tool takes a date as a filter, and the answer is the dates a write names.
-- **Documents that are not text**: PDF, OCR, connectors to a drive or a mailbox, SSO, a support contract. Markdown goes in; PDF and OCR are a non-goal.
-- **A proven answer quality on a memory benchmark today.** What is measured through the product is retrieval — file-level recall, on a private corpus and in public on two sets of BEIR and on LoCoMo ([the benchmark](docs/benchmark.md)) — never how well a conversation is answered.
 
 ## Get it
 
