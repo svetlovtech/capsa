@@ -467,7 +467,7 @@ two keys of a folded row 101 and the description's 11 (49 words).
 `main`'s ceilings (`catalogCeilings`), none of them moved; the other group
 sets are as `main` measured them.
 
-After Skills left capsa (2026-12-06) the catalog is **seventeen tools in four
+After Skills left capsa (2026-12-06) the catalog is **eighteen tools in four
 groups** — `memory`, `consolidate`, `tasks` and `lint`, and `literal` when a
 list names it: the four skill tools and their group are gone. The tables above
 stay as they were measured; §3a's kept table is the measurement of today.
@@ -487,18 +487,18 @@ second net. This table is held to the file by `TestCatalogBytesDocument`:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- | --- |
-| `all` | `read` | 8 | 13 869 | 13 869 |
-| `all` | `write` | 17 | 26 855 | 26 855 |
-| `all` | `all` | 17 | 26 855 | 26 855 |
+| `all` | `read` | 9 | 16 827 | 16 827 |
+| `all` | `write` | 18 | 29 813 | 29 813 |
+| `all` | `all` | 18 | 29 813 | 29 813 |
 | `memory` | `read` | 5 | 7 050 | 7 050 |
 | `memory` | `write` | 9 | 12 062 | 12 062 |
 | `memory` | `all` | 9 | 12 062 | 12 062 |
 | `memory+consolidate` | `read` | 6 | 10 441 | 10 441 |
 | `memory+consolidate` | `write` | 11 | 16 937 | 16 937 |
 | `memory+consolidate` | `all` | 11 | 16 937 | 16 937 |
-| `memory+lint` | `read` | 6 | 8 875 | 8 875 |
-| `memory+lint` | `write` | 10 | 13 887 | 13 887 |
-| `memory+lint` | `all` | 10 | 13 887 | 13 887 |
+| `memory+lint` | `read` | 7 | 11 833 | 11 833 |
+| `memory+lint` | `write` | 11 | 16 845 | 16 845 |
+| `memory+lint` | `all` | 11 | 16 845 | 16 845 |
 | `memory+tasks` | `read` | 6 | 8 653 | 8 653 |
 | `memory+tasks` | `write` | 14 | 20 155 | 20 155 |
 | `memory+tasks` | `all` | 14 | 20 155 | 20 155 |
@@ -506,6 +506,8 @@ second net. This table is held to the file by `TestCatalogBytesDocument`:
 | `core` | `write` | 5 | 7 611 | 7 611 |
 | `core` | `all` | 5 | 7 611 | 7 611 |
 | — | `instructions` | — | 845 |
+
+On 2026-12-08 the six cells with the `lint` group moved by 2 958 B — `all` from 13 869 to 16 827 and from 26 855 to 29 813, `memory+lint` from 8 875 to 11 833 and from 13 887 to 16 845: `memory_health` came in (§6), 3 205 B in the table's measure, 2 338 of them its output schema — the summary's own document.
 
 On 2026-12-08 the ten cells that list `memory_store` moved by 437 B — `all` 26 171 → 26 608, `memory+tasks` 19 471 → 19 908, `core` 7 174 → 7 611: the tool's answer carries `near` on a create, the mirror of the new concept (§6), and its description says so. The instructions went from 840 to 845 B the same day (§1).
 
@@ -673,6 +675,10 @@ an agent follows is §6b.
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
 | `okf_lint` | read; write for `fix: apply` | `bundle` or `content` (required; `content` needs `path`), `path`, `fix`: `none` \| `dry_run` \| `apply` | `{bundle?, okf_version?, source (stored \| content), errors, warnings, infos, files, findings[{rule, severity, path, line, message, fix?}], missing_targets?[{target, references}], fixes?[{path, applied[], version}], truncated?, findings_total?}`. A draft (`content`) runs one file's rules and cannot be fixed here; `fix` works on a whole bundle, with no `path`. `missing_targets` ranks — by the links that point at them, the most wanted first — the link targets that are not in the bundle (what `OKF-I007` reports one finding at a time); it is the whole bundle's demand, so it comes with the report of a bundle and never with the report of one `path`, and it is absent when every link resolves. Not read-only on purpose (§3). |
+| `memory_health` | read | `bundle` | With a bundle, `{hygiene{…}}` — the summary the console's Hygiene page reads, the service's own document: `{bundle, concepts, current, errors, warnings, infos, islands, unknown_keys, giants, one_word_titles, shared_titles, no_description, unverified, stale, dangling_links, missing_targets, most_wanted[{target, references}], keys[{key, concepts}], by_folder[{key, concepts, islands, unknown_keys, giants, one_word_titles, no_description}], by_type[…], by_writer[…], backlog{episodes_waiting, oldest_at?}}`, ten rows a table and five targets at most, the largest first. Without one, `{bundles[{bundle, concepts, current, errors, warnings, islands, giants, dangling_links, missing_targets, stale, episodes_waiting}]}` — a line a bundle, the figures alone, for every bundle the token may read. One shape alone: `hygiene` or `bundles`. Counts and identifiers only, as the console's — never a finding a line, which is `okf_lint`'s — and nothing is fixed here. A restricted token's foreign bundle answers as unknown and is in no line. The summary's rows are fitted to the byte budget — by writer, by type, by folder, the keys and the missing targets, each to its longest prefix, so the largest rows stay — and the figures never go: a cut answer carries `truncated: true` and `rest_in`, where the whole is read (the console's Hygiene page of the bundle). Lines are cut the same way, a line never under its figures, and `rest_in` says to name the bundles (`memory_whoami` lists them). Read-only. |
+
+`memory_health` called with `{"bundle":"ops"}` answers `{"hygiene":{"bundle":"ops","concepts":6,"current":6,"errors":0,"warnings":1,"infos":6,"islands":2,"unknown_keys":0,"giants":1,"one_word_titles":1,"shared_titles":0,"no_description":1,"unverified":6,"stale":1,"dangling_links":1,"missing_targets":1,"most_wanted":[{"target":"gone.md","references":1}],"keys":[],"by_folder":[{"key":"howto","concepts":4,"islands":0,"unknown_keys":0,"giants":0,"one_word_titles":1,"no_description":1}],"by_type":[…],"by_writer":[…],"backlog":{"episodes_waiting":0}}}.
+
 
 ### Tasks
 
