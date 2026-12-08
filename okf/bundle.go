@@ -35,6 +35,12 @@ type Bundle struct {
 	// They are not followed: a link is a way out of the bundle, and a bundle
 	// is its files. The root itself may be a link (it is resolved first).
 	Skipped []string
+	// Excluded counts the files the scan's Exclude patterns left out:
+	// concepts, non-concepts and assets alike, and everything under a
+	// directory a pattern named. A dot-path was never in the bundle and is
+	// not counted, a symbolic link under such a directory is neither listed
+	// nor counted.
+	Excluded int
 	// Reserved are the index.md and log.md files of the tree (§3.1) with
 	// their content, in path order. A bundle built in memory (stored
 	// concepts) has none.
@@ -68,6 +74,16 @@ type ScanBundleOptions struct {
 	// the error is collected in Bundle.FileErrors instead of aborting the
 	// scan with it.
 	Lenient bool
+	// Exclude leaves out what its patterns name, and Bundle.Excluded
+	// counts the files. A pattern is read against the bundle-relative
+	// path, `/`-separated: one with no slash names a file or a directory
+	// by its name at any depth, one with a slash names a path from the
+	// root. A directory a pattern names — or one ending with `/` — is left
+	// out with everything under it. `*` does not cross `/`; there is no
+	// `!` and no `**`. A pattern that cannot be read — one of those, an
+	// absolute one, one that climbs, an empty one, one path.Match cannot
+	// parse — fails the scan, and the error names it.
+	Exclude []string
 }
 
 // ScanBundle reads the bundle under root: dot-paths are not part of it,
@@ -80,8 +96,13 @@ func ScanBundle(root string) (*Bundle, error) {
 }
 
 // ScanBundleWith is ScanBundle with options: a lenient scan does not stop at
-// a file it cannot read as OKF.
+// a file it cannot read as OKF; a pattern of Exclude fails the scan when it
+// cannot be read, before the root is opened.
 func ScanBundleWith(root string, opts ScanBundleOptions) (*Bundle, error) {
+	excl, err := newExcludes(opts.Exclude)
+	if err != nil {
+		return nil, fmt.Errorf("okf: scan bundle: %w", err)
+	}
 	root = filepath.Clean(root)
 	if canonical, err := filepath.EvalSymlinks(root); err == nil {
 		root = canonical // the root may itself be a link: it is the bundle the caller named
@@ -91,7 +112,7 @@ func ScanBundleWith(root string, opts ScanBundleOptions) (*Bundle, error) {
 		return nil, fmt.Errorf("okf: open bundle root: %w", err)
 	}
 	defer func() { _ = rt.Close() }()
-	s := &bundleScanner{root: root, rt: rt, opts: opts, b: &Bundle{Root: root}}
+	s := &bundleScanner{root: root, rt: rt, opts: opts, excl: excl, b: &Bundle{Root: root}}
 	if err := filepath.WalkDir(root, s.walk); err != nil {
 		return nil, fmt.Errorf("okf: scan bundle: %w", err)
 	}
@@ -99,18 +120,46 @@ func ScanBundleWith(root string, opts ScanBundleOptions) (*Bundle, error) {
 }
 
 // bundleScanner is one walk through a bundle: the root, the os.Root every
-// read goes through, the options, and what has been read so far.
+// read goes through, the options, the patterns of the Exclude, and what has
+// been read so far.
 type bundleScanner struct {
 	root string
 	rt   *os.Root
 	opts ScanBundleOptions
+	excl *excludes
 	b    *Bundle
 }
 
 // walk is one step of the walk: a dot-path is left out, a directory is
 // descended, a file that is not Markdown is an asset, and a symlink is
-// skipped and listed.
+// skipped and listed. What a pattern names is left out and counted. A
+// directory a pattern named is walked to count the files under it, and read
+// by none.
 func (s *bundleScanner) walk(p string, d fs.DirEntry, err error) error {
+	rel, rerr := filepath.Rel(s.root, p)
+	if rerr != nil {
+		return fmt.Errorf("okf: relative path of %s: %w", p, rerr)
+	}
+	rel = filepath.ToSlash(rel)
+	if s.excl.inside(rel) {
+		// Under a directory a pattern named: the files are counted, never
+		// read, and a directory that cannot be listed ends its count there —
+		// it is out of the bundle, not a file capsa cannot read.
+		if err != nil {
+			return fs.SkipDir
+		}
+		switch {
+		case strings.HasPrefix(d.Name(), "."):
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		case d.IsDir(), d.Type()&fs.ModeSymlink != 0:
+			return nil
+		}
+		s.b.Excluded++
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -124,15 +173,17 @@ func (s *bundleScanner) walk(p string, d fs.DirEntry, err error) error {
 		return nil
 	}
 	if d.IsDir() {
+		if s.excl.names(rel, true) {
+			s.excl.under = rel
+		}
 		return nil
 	}
-	rel, rerr := filepath.Rel(s.root, p)
-	if rerr != nil {
-		return fmt.Errorf("okf: relative path of %s: %w", p, rerr)
-	}
-	rel = filepath.ToSlash(rel)
 	if d.Type()&fs.ModeSymlink != 0 {
 		s.b.Skipped = append(s.b.Skipped, rel)
+		return nil
+	}
+	if s.excl.names(rel, false) {
+		s.b.Excluded++
 		return nil
 	}
 	if !strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
