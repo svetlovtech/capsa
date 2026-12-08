@@ -167,12 +167,12 @@ The token is in the process's environment, so every process that client spawns c
 
 One `memory_search`, two modes, and no model on the path:
 
-- **By words** (`mode: "fts"`) is always on. The query's words are matched whole on the engine's own index of every chunk: no stemming, no prefix, and a question in one language does not find an answer written in another.
+- **By words** (`mode: "fts"`) is always on. The query's words are matched whole on the engine's own index of every chunk: no stemming, no prefix. A question in one language does not find an answer written in another.
 - **By meaning** (`mode: "vector"`) needs an embeddings endpoint. The query is embedded and searched over the chunks' vectors, and only a chunk whose vector the configured model made is ranked. Without an endpoint, or when it fails, the word search answers and the answer says why in `fallback_reason`.
 
-The reranker is off by default. With `CAPSA_RERANK_BASE_URL` set, a cross-encoder re-orders the best chunk of each of the first twenty concepts; when it fails, the search's own order stands. Over the vectors alone, a term of the query found in a chunk adds to its score: 0.02 a term, 0.06 at most. Both modes keep one chunk of a concept among the first eight hits, so a page of eight holds eight distinct files whenever the answer has them. Alone, the word search finds 59 % of the same questions; every figure of the two modes, with its day, is in [the benchmark](docs/benchmark.md).
+The reranker is off by default. With `CAPSA_RERANK_BASE_URL` set, a cross-encoder re-orders the best chunk of each of the first twenty concepts; when it fails, the search's own order stands. Over the vectors alone, a term of the query found in a chunk adds to its score: 0.02 a term, 0.06 at most. Both modes keep one chunk of a concept among the first eight hits. A page of eight then holds eight distinct files whenever the answer has them. Alone, the word search finds 59 % of the same questions; every figure of the two modes, with its day, is in [the benchmark](docs/benchmark.md).
 
-The answer is JSON: `mode`, `hits` — each with `bundle`, `path`, `type`, `title`, `description`, `status`, `trust_tier`, `stale`, `heading`, `text`, `score` and `version` — `low_confidence`, which is advisory, and `fallback_reason`. `fields` projects each hit: `["path", "score"]`, then `memory_get` the concepts wanted. Every input and every answer is in [docs/mcp.md](docs/mcp.md).
+The answer is JSON: `mode`, `hits`, `fallback_reason` and `low_confidence`, which is advisory. Each hit carries `bundle`, `path`, `type`, `title`, `description`, `status`, `trust_tier`, `stale`, `heading`, `text`, `score` and `version`. `fields` projects each hit: `["path", "score"]`, then `memory_get` the concepts wanted. Every input and every answer is in [docs/mcp.md](docs/mcp.md).
 
 ## A concept
 
