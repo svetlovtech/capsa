@@ -31,31 +31,40 @@ import (
 // write that creates the path links, in a second step, the concepts that
 // linked to it while it was missing.
 func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, conceptPath, content string, opts ...WriteOption) (*ConceptView, bool, error) {
+	v, created, _, err := s.putConceptResult(ctx, tok, slug, conceptPath, content, opts...)
+	return v, created, err
+}
+
+// putConceptResult is PutConcept with what the write answered beside the view: the
+// store's result, which carries the note of a write that left a handoff.
+func (s *Service) putConceptResult(ctx context.Context, tok *store.Token, slug, conceptPath, content string, opts ...WriteOption) (*ConceptView, bool, store.UpsertConceptResult, error) {
+	var res store.UpsertConceptResult
 	o := writeOpts(opts)
 	if o.versionChecked && o.expectedVersion < 0 {
-		return nil, false, fmt.Errorf("%w: %d; 0 creates only, a stored version is 1 or more", ErrInvalidVersion, o.expectedVersion)
+		return nil, false, res, fmt.Errorf("%w: %d; 0 creates only, a stored version is 1 or more", ErrInvalidVersion, o.expectedVersion)
 	}
 	if err := ValidatePath(conceptPath); err != nil {
-		return nil, false, err
+		return nil, false, res, err
 	}
 	p := NormalizePath(conceptPath)
 	c, err := parse(p, content)
 	if err != nil {
-		return nil, false, err
+		return nil, false, res, err
 	}
 	if err := mayWrite(tok); err != nil {
-		return nil, false, err
+		return nil, false, res, err
 	}
 	// The episodes a write cites are merged into the file before it is
 	// stored: the merged file is the version.
 	if c, err = withDerivedFrom(p, content, c, o); err != nil {
-		return nil, false, err
+		return nil, false, res, err
 	}
 	b, row, res, err := s.writeConcept(ctx, tok, slug, p, c, o)
 	if err != nil {
-		return nil, false, err
+		return nil, false, res, err
 	}
-	return s.written(ctx, b, row, res)
+	v, created, err := s.written(ctx, b, row, res)
+	return v, created, res, err
 }
 
 // writeAttempts bounds the optimistic write: a write without an expected

@@ -14,15 +14,20 @@
   targets and the consolidation backlog — and carries it in the JSON under `hygiene`, an additive key.
   `GET /bundles/{slug}/hygiene` — both doors, `read` on `/api/v1` — answers it: counts and identifiers only, never a
   title, a body or a key's value.
+- **tasks** — A handoff goes with the release: `task_update` with `action: release` takes `handoff` — where the holder stopped and what is next, 1–2 000 characters — and the route `tasks/release` the same; the note is written to the task's journal in the same request as the release's version, so a refused release leaves no version, no note and no row, and the next `task_claim` reads it first among the notes. The answer names the note (`note: {id, at}`).
 
 ### Changed
 
 - **docs** — The benchmark measures the 9b of the default's family (`perplexity/pplx-embed-v2-context-9b`, 2026-12-07) —
   equal to `qwen3-embedding-8b` at three, five and ten, behind it at one — and reads the line-up by the rank of the gold
-  file, «The page an agent reads»: on the page of eight hits `memory_search` answers by default the default finds 64 of 70
-  against the best measured page's 65. `cheap`'s rule is restated on that page and the old one goes — the default is the
-  arm within one question of the best page at the lowest latency of the line-up, not the least expensive a token — and
+  file, «The first eight distinct files»: among the first eight distinct files of an answer the default finds 64 of 70
+  against the best measured arm's 65. `cheap`'s rule is restated on that cut and the old one goes — the default is the
+  arm within one question of the best cut at the lowest latency of the line-up, not the least expensive a token — and
   `best` names the cross-encoder as not adopted. The README, design.md and the setup skill say the same in a clause.
+
+### Fixed
+
+- **adminui** — A cut table keeps its columns' width: every cell has a least width — four of its characters and its side padding, a path's twelve (`Activity`), Tokens' line of tool groups 7rem — where the automatic layout gave an over-wide table's columns their least width and a path that may break anywhere was cut to two or three characters a line on a phone. A table is laid out at its wrapper's width as before; one whose columns do not fit in their least widths scrolls inside the wrapper. Tokens' table is cut at 820 from now on: its columns sum to more than the wrapper holds.
 
 ## [0.3.2] - 2026-12-07
 

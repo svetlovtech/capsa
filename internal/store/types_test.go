@@ -40,9 +40,10 @@ func TestValidVector(t *testing.T) {
 	assert.False(t, validVector(nil, VectorDim))
 
 	// The frozen types keep their fields: what the service and the
-	// transports read by name.
-	assert.Equal(t, []string{"ID", "Changed", "Version", "Created"}, fieldNames[UpsertConceptResult]())
-	assert.Equal(t, []string{"ExpectedVersion", "MustNotExist", "ExceptLeaseOf", "AnyLeaseRefuses", "Chunks", "Links", "DerivedFrom", "Audit"}, fieldNames[WriteOptions]())
+	// transports read by name. The last of each is the handoff's: a
+	// write may carry one, and its result names the note it wrote.
+	assert.Equal(t, []string{"ID", "Changed", "Version", "Created", "Note"}, fieldNames[UpsertConceptResult]())
+	assert.Equal(t, []string{"ExpectedVersion", "MustNotExist", "ExceptLeaseOf", "AnyLeaseRefuses", "Chunks", "Links", "DerivedFrom", "Audit", "Handoff"}, fieldNames[WriteOptions]())
 	assert.Equal(t, []string{"Kind", "Path"}, fieldNames[LinkInput]())
 }
 

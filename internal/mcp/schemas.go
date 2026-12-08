@@ -208,7 +208,8 @@ const taskUpdateSchema = `{
     "bundle": {"type": "string"},
     "path": {"type": "string"},
     "action": {"type": "string", "enum": ["complete", "fail", "cancel", "release", "reopen"]},
-    "reason": {"type": "string", "description": "With fail: why (stored under ## Outcome)"}
+    "reason": {"type": "string", "description": "With fail: why (stored under ## Outcome)"},
+    "handoff": {"type": "string", "minLength": 1, "maxLength": 2000, "description": "With release alone: where you stopped and what is next, a note the next holder reads on the claim (1 to 2000 characters after trimming)"}
   },
   "required": ["bundle", "path", "action"],
   "additionalProperties": false

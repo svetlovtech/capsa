@@ -2327,7 +2327,7 @@ paths:
   /api/v1/bundles/{slug}/tasks/release:
     post:
       operationId: post-bundles-slug-tasks-release
-      summary: A claimed task released
+      summary: A claimed task released; an optional handoff is left in its journal
       tags:
         - tasks
       security:
@@ -2350,15 +2350,11 @@ paths:
               properties:
                 path:
                   type: string
-                holder:
-                  type: string
-                reason:
-                  type: string
-                text:
+                handoff:
                   type: string
       responses:
         "200":
-          description: A claimed task released
+          description: A claimed task released; an optional handoff is left in its journal
           content:
             application/json:
               schema:
@@ -2372,6 +2368,15 @@ paths:
                     type: string
                   version:
                     type: integer
+                  note:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      id:
+                        type: integer
+                      at:
+                        type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.

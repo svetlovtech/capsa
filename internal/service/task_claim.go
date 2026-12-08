@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
@@ -185,7 +186,7 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, b *store.Bundle
 		s.undoClaim(ctx, c.ID, c.Path, tok)
 		return nil, fmt.Errorf("%w: %s is %s, not claimable any more", ErrTaskNotReady, c.Path, st)
 	}
-	v, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskInProgress, nil, holdingLease(tok.ID), ExpectVersion(expected),
+	v, _, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskInProgress, nil, holdingLease(tok.ID), ExpectVersion(expected),
 		inBundle(b), justRead(c), auditAs("task.claim", withLease(leaseDetail(lease), "lease_until", lease.LeaseUntil)))
 	if err != nil {
 		s.undoClaim(ctx, c.ID, c.Path, tok)
@@ -237,21 +238,89 @@ func (s *Service) RenewTask(ctx context.Context, tok *store.Token, slug, concept
 		Machine: known(lease.Machine), ClaimedAt: lease.ClaimedAt, LeaseExpiresAt: lease.LeaseUntil}, nil
 }
 
+// ReleasedTask is a task given back: the task as it stands, and the note
+// when the release carried a handoff.
+type ReleasedTask struct {
+	*ConceptView
+	// Note is the handoff, written with the release's version in one
+	// request. Absent when the release carried none — and when it wrote no
+	// version (the task was open already: nothing changed, no note).
+	Note *store.TaskNote `json:"note,omitempty"`
+}
+
 // ReleaseTask gives an in_progress task back: status open as a new version,
 // the lease released. A worker that gives up calls it; the janitor does the
-// same, without a holder, for a worker that died. Only the holder may.
+// same, without a holder, for a worker that died. Only the holder may. A
+// release with no handoff is this one.
 func (s *Service) ReleaseTask(ctx context.Context, tok *store.Token, slug, conceptPath, _ string) (*ConceptView, error) {
-	_, c, lease, err := s.held(ctx, tok, slug, conceptPath)
+	out, err := s.releaseTaskWith(ctx, tok, slug, conceptPath, "")
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.writeTask(ctx, tok, slug, c, okf.TaskOpen, nil, holdingLease(tok.ID),
-		auditAs("task.release", leaseDetail(&lease)))
+	return out.ConceptView, nil
+}
+
+// ReleaseTaskWithHandoff is ReleaseTask carrying a handoff: where the holder
+// stopped and what is next, for the holder that claims the task after. The
+// text is a note of the task's journal (as NoteTask writes one), 1 to
+// store.MaxTaskNoteText characters after trimming — outside that it is
+// ErrInvalidTask, before anything is read or written — and it is written in
+// the SAME request as the release's version, after it and before the audit
+// row: the write's guards, the version read and the lease being this
+// token's when it lands, are the note's. So a refused release — not the
+// holder, a lease another token took over, a stale version — leaves no
+// version, no note and no row, and a retry after another token claimed the
+// task cannot write over that claim. The next claim reads the note with the
+// journal's head. The row is the release's own (task.release), identifiers
+// only — never the text.
+func (s *Service) ReleaseTaskWithHandoff(ctx context.Context, tok *store.Token, slug, conceptPath, handoff string) (*ReleasedTask, error) {
+	text, err := handoffText(handoff)
+	if err != nil {
+		return nil, err
+	}
+	return s.releaseTaskWith(ctx, tok, slug, conceptPath, text)
+}
+
+// handoffText is a release's handoff as it is stored: trimmed, "" when the
+// caller gave none. A text that is blank, or longer than a note's bound —
+// task_note's — is ErrInvalidTask.
+func handoffText(handoff string) (string, error) {
+	if handoff == "" {
+		return "", nil
+	}
+	text := strings.TrimSpace(handoff)
+	if text == "" || utf8.RuneCountInString(text) > store.MaxTaskNoteText {
+		return "", fmt.Errorf("%w: a handoff is 1 to %d characters, after trimming", ErrInvalidTask, store.MaxTaskNoteText)
+	}
+	return text, nil
+}
+
+// releaseTaskWith is the release with or without a handoff: held (the
+// holder alone), the write, the lease released after — as it always was.
+func (s *Service) releaseTaskWith(ctx context.Context, tok *store.Token, slug, conceptPath, handoff string) (*ReleasedTask, error) {
+	b, c, lease, err := s.held(ctx, tok, slug, conceptPath)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.releaseHeld(ctx, tok, b, c, &lease, handoff)
 	if err != nil {
 		return nil, err
 	}
 	s.releaseQuietly(ctx, c, tok)
-	return v, nil
+	return out, nil
+}
+
+// releaseHeld is the write of a release once held() has said the lease is
+// the token's — a step of its own, as closeHeld is, so that the guard can
+// be tested against a claim that lands between the check and the write. The
+// handoff, when there is one, rides the write's own request.
+func (s *Service) releaseHeld(ctx context.Context, tok *store.Token, b *store.Bundle, c *store.Concept, lease *store.TaskLease, handoff string) (*ReleasedTask, error) {
+	v, res, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskOpen, nil, holdingLease(tok.ID),
+		auditAs("task.release", leaseDetail(lease)), WithHandoff(handoff))
+	if err != nil {
+		return nil, err
+	}
+	return &ReleasedTask{ConceptView: v, Note: res.Note}, nil
 }
 
 // held resolves the bundle, the task and the lease the token holds on it:

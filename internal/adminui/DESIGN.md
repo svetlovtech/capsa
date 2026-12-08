@@ -500,6 +500,25 @@ last day whole at every width: the label is anchored to the axis's right end,
 and a label that would run into it is not drawn. Between 760 and 960 the two
 panes stack, as built.
 
+**A cell never narrows below its least width.** A table is laid out at the
+width of its wrapper, as before; what was broken on a narrow screen was a
+column's *least* width: the automatic layout gives an over-wide table's
+columns their least width, and a cell that breaks anywhere
+(`overflow-wrap: anywhere`) let its column shrink to a character a line —
+Activity's Path was 28px at 390, Tokens' «Tool groups» broke inside its
+words. So every cell has a least width now: four of its characters and its
+side padding (`styles.css`, `:where(.table th, .table td)` — the floor; a
+class's own `min-width` wins over it, as the query log's 16rem does); a
+path's is twelve (`logs.css`, `.table td.logs-path`); the line of a token's
+tool groups 7rem (`tokens.css`, `.cell-note`). A table whose columns fit in
+their least widths is laid out as before; one whose columns do not scrolls
+inside its wrapper, every column at its least width or wider, its first
+column staying. **The price is named:** a least width is a floor the wrapper
+may not hold — Tokens' columns sum to 617px at 820, where the wrapper is
+544, and its table is cut there by 73px, as it was not; Activity's change
+feed is cut there by one pixel. Measured at 390, 360 and 820 in headless
+Chromium, 2026-12-07.
+
 **Measured, not changed** (2026-12-07, at 390): a note's text on Notes is
 334px of its row's 341, the age and the actor on a line above it; the figures
 of Today, Activity and State already stack — Today's is a sentence that
