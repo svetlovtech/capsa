@@ -242,8 +242,12 @@ export default function StateScreen() {
               <p>Nothing waits.</p>
             )}
           </Figure>
-          <Figure term="Content" value="stored in the clear" at={status.at}>
-            <p>capsa seals nothing: there is no key and no setting that takes one.</p>
+          <Figure term="Content" value="as written" at={status.at}>
+            <p>
+              Stored as written. The server runs on loopback or behind a proxy with TLS, its data directory on an
+              encrypted disk —{' '}
+              <a href="https://github.com/svetlovtech/capsa/blob/main/docs/hardening.md">how the data is protected</a>.
+            </p>
           </Figure>
           <Figure term="Bundles" value={count(rowList.length)} at={rows?.at} />
           <Figure term="Concepts" value={count(concepts)} at={rows?.at} />
