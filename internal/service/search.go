@@ -376,8 +376,8 @@ const (
 	// the tool answers by default (eight hits) holds eight distinct files
 	// whenever the answer has them. The answer is of files — a hit is a
 	// chunk, and the whole file is a memory_get away — and the benchmark
-	// reads the eighth distinct file of an answer, which is the default
-	// page's own cut.
+	// reads the eighth distinct file of an answer of fifty hits — a wider
+	// pool than a page of eight asks, so not the default page's own cut.
 	maxPerConcept   = 1
 	diversityWindow = 8
 )
