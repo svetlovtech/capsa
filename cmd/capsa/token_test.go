@@ -144,6 +144,8 @@ func TestTokenCreateClientUsage(t *testing.T) {
 		{"claude desktop over http", []string{flagClient, "claude-desktop", flagTransport, "http"}, "runs stdio servers"},
 		{"a url that is not http(s)", []string{flagClient, clientOpencode, flagURL, "ftp://h/mcp"}, "--url must be an http(s) URL"},
 		{"stdio without an env file", []string{flagClient, clientOpencode, flagTransport, transportStdio}, "capsa config export --out FILE"},
+		{"apply without a client", []string{flagApply}, "--apply goes with --client"},
+		{"apply with a client without a command", []string{flagApply, flagClient, clientCursor}, "--apply takes a client whose own command adds the entry: opencode, claude-code"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

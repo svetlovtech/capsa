@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -60,6 +62,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 		Args:  cobra.NoArgs,
 	}
 	var clientName, transport, mcpURL string
+	var apply bool
 	create := &cobra.Command{
 		Use:   "create",
 		Short: "Create a token; the secret is shown once",
@@ -67,10 +70,11 @@ func newTokenCmd(c *cli) *cobra.Command {
 			"with this token — over HTTP (--transport http, the default: --url, or\n" +
 			"http://<host>:<port>/mcp from CAPSA_HTTP_ADDR), or as a process (--transport stdio:\n" +
 			"`capsa mcp`, pointed at the env file in use through ENV_FILE, so no secret\n" +
-			"of the configuration reaches the entry).",
+			"of the configuration reaches the entry). With --apply the client's own command\n" +
+			"adds the entry: the answer says what ran and how it ended.",
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			return c.tokenCreatePreRun(cmd, &clientName, &transport, mcpURL, tokenTools)
+			return c.tokenCreatePreRun(cmd, &clientName, &transport, mcpURL, tokenTools, apply)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var entry *clientEntry
@@ -92,7 +96,18 @@ func newTokenCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("token create: %w", err)
 			}
-			printTokenCreated(entry, plaintext, tok)
+			// --apply runs the client's command after the token is made:
+			// whatever it ends in, the entry is printed, to be added by hand.
+			var ap *applied
+			var note string
+			var applyErr error
+			if apply {
+				ap, note, applyErr = applyEntry(cmd.Context(), entry, plaintext)
+			}
+			printTokenCreated(entry, plaintext, tok, ap, note, apply)
+			if applyErr != nil {
+				return fmt.Errorf("token create: %w", applyErr)
+			}
 			return nil
 		},
 	}
@@ -104,6 +119,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 	create.Flags().StringVarP(&clientName, "client", "c", "", "also print the client's configuration for this token: "+strings.Join(clientNames(), ", "))
 	create.Flags().StringVarP(&transport, "transport", "t", "", "http (the server at a URL) or stdio (the capsa mcp process); with --client")
 	create.Flags().StringVarP(&mcpURL, "url", "u", "", "where a remote client reaches /mcp (default: from CAPSA_HTTP_ADDR); with --transport http")
+	create.Flags().BoolVarP(&apply, "apply", "a", false, "run the client's own command to add the entry (with --client: "+strings.Join(appliedNames(), ", ")+")")
 
 	var revokeName string
 	revoke := &cobra.Command{
@@ -130,8 +146,11 @@ func newTokenCmd(c *cli) *cobra.Command {
 // tokenCreatePreRun checks the flags of `capsa token create` — a mistake in
 // invoking the command is answered before any configuration is read, the
 // transport is resolved in place — and then loads the configuration.
-func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *string, mcpURL, tokenTools string) error {
+func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *string, mcpURL, tokenTools string, apply bool) error {
 	if err := checkClientFlags(clientName, transport, mcpURL); err != nil {
+		return err
+	}
+	if err := checkApplyFlag(apply, *clientName); err != nil {
 		return err
 	}
 	if err := checkToolGroups(tokenTools); err != nil {
@@ -146,15 +165,19 @@ func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *strin
 }
 
 // printTokenCreated prints a minted token: its secret, shown once, the
-// token, and the client's entry when one was asked for.
-func printTokenCreated(entry *clientEntry, plaintext string, tok *store.Token) {
-	out := map[string]any{"token": plaintext, "note": "shown once; store it now",
+// token, the client's entry when one was asked for, and what --apply ran —
+// null when the client's command did not run, the note saying why.
+func printTokenCreated(entry *clientEntry, plaintext string, tok *store.Token, ap *applied, note string, apply bool) {
+	out := map[string]any{"token": plaintext, "note": strings.Join(nonEmpty("shown once; store it now", note), "; "),
 		"id": tok.ID, "name": tok.Name, "scopes": tok.Scopes, "bundles": tok.BundleIDs}
 	if tok.ToolGroups != nil {
 		out["tools"] = tok.ToolGroups // absent: the token has the installation's groups
 	}
 	if entry != nil {
 		out["client_config"] = entry.forToken(plaintext)
+	}
+	if apply {
+		out["applied"] = ap // a nil *applied prints as null
 	}
 	printJSON(out)
 }
@@ -166,7 +189,9 @@ func printTokenCreated(entry *clientEntry, plaintext string, tok *store.Token) {
 // client is one MCP client `--client` prints a configuration for. Every
 // shape was read in the vendor's documentation on 2026-12-03, never
 // recalled; the OpenCode ones were also run against OpenCode 2.4.1 that day
-// (`opencode mcp add` wrote them, and the server connected).
+// (`opencode mcp add` wrote them, and the server connected). The commands
+// and the reference each of the two takes in the place of the token were read
+// again on 2026-12-08 on the same two pages.
 //
 //	opencode       opencode.ai/docs/mcp-servers: mcp.servers.<name> in opencode.json
 //	claude-code    code.claude.com/docs/en/mcp: `claude mcp add`; the entry is the one of .mcp.json
@@ -183,8 +208,14 @@ type client struct {
 	byEnvVar bool
 	// place is where the entry goes.
 	place string
-	// command is the vendor's own command, where it documents one.
-	command func(x clientArgs) string
+	// command is the vendor's own command, where it documents one: its
+	// arguments as they are run.
+	command func(x clientArgs) []string
+	// reference is what the vendor documents in the place the token goes —
+	// a reference to an environment variable, read when the client runs —
+	// where it documents one: --apply writes it, and the token stays out of
+	// the command line and of the file.
+	reference string
 	// entry is the entry itself as JSON, where the vendor documents one.
 	entry func(x clientArgs) any
 	// toml is Codex's native form.
@@ -204,13 +235,14 @@ type clientArgs struct {
 
 var clients = []client{
 	{
-		name:  "opencode",
-		place: "mcp.servers." + serverName + " in opencode.json (the project's; `opencode mcp add --global` writes the global one)",
-		command: func(x clientArgs) string {
+		name:      "opencode",
+		place:     "mcp.servers." + serverName + " in opencode.json (the project's; `opencode mcp add --global` writes the global one)",
+		reference: "{env:" + tokenEnv + "}",
+		command: func(x clientArgs) []string {
 			if x.url != "" {
-				return fmt.Sprintf("opencode mcp add %s --url %s --header %s", serverName, shQuote(x.url), shQuote("Authorization=Bearer "+x.token))
+				return []string{"opencode", "mcp", "add", serverName, "--url", x.url, "--header", "Authorization=Bearer " + x.token}
 			}
-			return fmt.Sprintf("opencode mcp add %s%s -- %s %s", serverName, envFlags("--env", x.env), shQuote(x.exe), mcpCommand)
+			return slices.Concat([]string{"opencode", "mcp", "add", serverName}, envArgs("--env", x.env), []string{"--", x.exe, mcpCommand})
 		},
 		entry: func(x clientArgs) any {
 			if x.url != "" {
@@ -223,15 +255,16 @@ var clients = []client{
 		note: `{env:CAPSA_TOKEN} in a header or an environment value keeps the token out of the file`,
 	},
 	{
-		name:  "claude-code",
-		place: "mcpServers." + serverName + " in .mcp.json (the project's) or ~/.claude.json",
-		command: func(x clientArgs) string {
+		name:      "claude-code",
+		place:     "mcpServers." + serverName + " in .mcp.json (the project's) or ~/.claude.json",
+		reference: "${" + tokenEnv + "}",
+		command: func(x clientArgs) []string {
 			if x.url != "" {
-				return fmt.Sprintf("claude mcp add --transport http %s %s --header %s", serverName, shQuote(x.url), shQuote("Authorization: Bearer "+x.token))
+				return []string{"claude", "mcp", "add", "--transport", transportHTTP, serverName, x.url, "--header", "Authorization: Bearer " + x.token}
 			}
 			// The name comes before --env: right after --env the CLI reads
 			// the next word as another pair.
-			return fmt.Sprintf("claude mcp add --transport stdio %s%s -- %s %s", serverName, envFlags("--env", x.env), shQuote(x.exe), mcpCommand)
+			return slices.Concat([]string{"claude", "mcp", "add", "--transport", transportStdio, serverName}, envArgs("--env", x.env), []string{"--", x.exe, mcpCommand})
 		},
 		entry: func(x clientArgs) any {
 			if x.url != "" {
@@ -264,11 +297,11 @@ var clients = []client{
 		name:     "codex",
 		byEnvVar: true,
 		place:    "[mcp_servers." + serverName + "] in ~/.codex/config.toml",
-		command: func(x clientArgs) string {
+		command: func(x clientArgs) []string {
 			if x.url != "" {
-				return fmt.Sprintf("codex mcp add %s --url %s --bearer-token-env-var CAPSA_TOKEN", serverName, shQuote(x.url))
+				return []string{"codex", "mcp", "add", serverName, "--url", x.url, "--bearer-token-env-var", tokenEnv}
 			}
-			return fmt.Sprintf("codex mcp add %s%s -- %s %s", serverName, envFlags("--env", x.env), shQuote(x.exe), mcpCommand)
+			return slices.Concat([]string{"codex", "mcp", "add", serverName}, envArgs("--env", x.env), []string{"--", x.exe, mcpCommand})
 		},
 		toml: func(x clientArgs) string {
 			if x.url != "" {
@@ -327,7 +360,7 @@ func (e *clientEntry) forToken(token string) clientConfig {
 		out.Note = strings.Join(nonEmpty(e.client.note, stdioNote), "; ")
 	}
 	if e.client.command != nil {
-		out.Command = e.client.command(x)
+		out.Command = shJoin(e.client.command(x))
 	}
 	if e.client.entry != nil {
 		out.Entry = e.client.entry(x)
@@ -419,6 +452,34 @@ func clientFlagsUsage(cl *client, transport, mcpURL string) error {
 		return usagef("--url must be an http(s) URL, got %q", mcpURL)
 	}
 	return nil
+}
+
+// checkApplyFlag refuses --apply without a client, and with a client that
+// documents no command of its own: its entry goes into its file by hand.
+func checkApplyFlag(apply bool, clientName string) error {
+	if !apply {
+		return nil
+	}
+	if clientName == "" {
+		return usagef("--apply goes with --client")
+	}
+	cl, _ := clientByName(clientName)
+	if cl.command == nil {
+		return usagef("--apply takes a client whose own command adds the entry: %s — the entry of %s goes into its file by hand",
+			strings.Join(appliedNames(), ", "), cl.name)
+	}
+	return nil
+}
+
+// appliedNames is the clients --apply takes: those with a command of their own.
+func appliedNames() []string {
+	var names []string
+	for _, cl := range clients {
+		if cl.command != nil {
+			names = append(names, cl.name)
+		}
+	}
+	return names
 }
 
 // checkToolGroups refuses a tool group that is no group's name as a usage
@@ -557,13 +618,128 @@ func bearer(token string) map[string]string {
 	return map[string]string{"Authorization": "Bearer " + token}
 }
 
-// envFlags is a stdio entry's environment as repeated flag arguments.
-func envFlags(flag string, env map[string]string) string {
-	var s strings.Builder
+// envArgs is a stdio entry's environment as repeated flag arguments.
+func envArgs(flag string, env map[string]string) []string {
+	out := make([]string, 0, 2*len(envOrder))
 	for _, k := range envOrder {
-		s.WriteString(" " + flag + " " + shQuote(k+"="+env[k]))
+		out = append(out, flag, k+"="+env[k])
 	}
-	return s.String()
+	return out
+}
+
+// shJoin is a command's arguments as the line that runs them.
+func shJoin(argv []string) string {
+	parts := make([]string, len(argv))
+	for i, a := range argv {
+		parts[i] = shQuote(a)
+	}
+	return strings.Join(parts, " ")
+}
+
+// ---------------------------------------------------------------------------
+// --apply: the client's own command
+// ---------------------------------------------------------------------------
+
+// applyEnvKeys is the whole environment a client's command runs with: PATH,
+// to find what it starts, and HOME, for the file it writes — never capsa's
+// own (a CAPSA_TOKEN of the shell, the keys of the configuration).
+var applyEnvKeys = []string{"PATH", "HOME"}
+
+// appliedLines is how many of the client's last lines a failed apply shows.
+const appliedLines = 5
+
+// maskedToken stands for the token where an applied command or a client's
+// line is shown.
+const maskedToken = "<token>"
+
+// applied is what --apply ran for a token: the client's own command, as run
+// (the token masked), how it ended, and what the entry still needs.
+type applied struct {
+	Command  string   `json:"command"`
+	ExitCode int      `json:"exit_code"`
+	Place    string   `json:"place"`
+	Env      []string `json:"env,omitempty"` // the variables the entry reads from the client's environment
+	Note     string   `json:"note,omitempty"`
+	Output   string   `json:"output,omitempty"` // the client's last lines, when it failed: the token redacted
+}
+
+// applyEntry runs the client's own command for a minted token: the vendor's
+// command with the reference it documents in the place of the token — the
+// token is then in neither the command line nor the file — or with the token
+// itself where it documents none. A client that is not on PATH runs nothing:
+// the note says so, and the answer is nil. A client that exits non-zero is
+// an error after the fact: the answer says how it ended.
+func applyEntry(ctx context.Context, e *clientEntry, plaintext string) (*applied, string, error) {
+	x := clientArgs{url: e.url, exe: e.exe, token: plaintext}
+	if e.client.reference != "" {
+		x.token = e.client.reference
+	}
+	if e.transport == transportStdio {
+		x.env = map[string]string{"ENV_FILE": e.envFile, tokenEnv: x.token}
+	}
+	argv := e.client.command(x)
+	path, err := exec.LookPath(argv[0])
+	if err != nil {
+		note := argv[0] + " is not on PATH: nothing ran — add the entry in client_config by hand"
+		return nil, note, fmt.Errorf("%s", note)
+	}
+	ap := &applied{Command: mask(shJoin(argv), plaintext), ExitCode: exitOK, Place: e.client.place}
+	if slices.Contains(argv, plaintext) {
+		ap.Note = "the token is in the command's arguments, and so in the client's file"
+	} else {
+		ap.Env, ap.Note = []string{tokenEnv}, fmt.Sprintf("the entry reads %s from the client's environment: set it to this token before the client runs", tokenEnv)
+	}
+	cmd := exec.CommandContext(ctx, path, argv[1:]...) // #nosec G204 -- the vendor's documented command; every argument is built here
+	cmd.Env = envOf(applyEnvKeys)
+	out, err := cmd.CombinedOutput()
+	ap.ExitCode = exitStatus(err)
+	if ap.ExitCode != exitOK {
+		ap.Output = mask(lastLines(string(out)), plaintext)
+	}
+	if err != nil && ap.ExitCode == exitOK {
+		// Not an exit: the command was found and did not start.
+		return ap, "", fmt.Errorf("%s did not run: %w", argv[0], err)
+	}
+	if ap.ExitCode != exitOK {
+		return ap, "", fmt.Errorf("%s exited %d: the entry is in client_config — add it by hand", argv[0], ap.ExitCode)
+	}
+	return ap, "", nil
+}
+
+// exitStatus is how a run command ended: the exit status, 0 for none, and -1
+// when a signal ended it.
+func exitStatus(err error) int {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		return exitErr.ExitCode()
+	}
+	return exitOK
+}
+
+// envOf is a child's environment: the named variables of capsa's own, set
+// alone, and nothing else.
+func envOf(keys []string) []string {
+	var out []string
+	for _, k := range keys {
+		if v, ok := os.LookupEnv(k); ok {
+			out = append(out, k+"="+v)
+		}
+	}
+	return out
+}
+
+// lastLines is the end of a client's output, trimmed: what explains a
+// failure is at its end.
+func lastLines(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > appliedLines {
+		lines = lines[len(lines)-appliedLines:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+// mask is s with the token's plaintext nowhere in it.
+func mask(s, plaintext string) string {
+	return strings.ReplaceAll(s, plaintext, maskedToken)
 }
 
 // nonEmpty keeps the notes that are set, for one sentence.
