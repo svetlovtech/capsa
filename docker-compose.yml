@@ -1,10 +1,32 @@
-# capsa with its own HelixDB server — a local run in one command.
+# capsa with its own HelixDB server — a local run in one command, from this
+# file alone: no clone, nothing is built.
 #
+#   curl -fsSL -o compose.yaml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.yml
 #   docker compose up -d                      # helix + capsa on 127.0.0.1:8116
 #   docker compose exec capsa /capsa doctor   # the server is reached, its indexes built
 #   docker compose exec capsa /capsa token create --name admin --scopes admin
 #   docker compose logs capsa
 #   docker compose down                       # add -v to drop the data too
+#
+# The capsa service runs the image the release publishes,
+# ghcr.io/svetlovtech/capsa:<tag>. The tag is the release's: the default below
+# is the release this file ships with, and CAPSA_IMAGE_TAG names another
+# (`edge` is the image a push to main publishes). An update is a change of the
+# tag and `docker compose up -d`; a moving tag is pulled again by `docker
+# compose pull`. Building from the source stays one line more, and takes the
+# clone: `docker build -t ghcr.io/svetlovtech/capsa:local .`, then
+# `CAPSA_IMAGE_TAG=local docker compose up -d` (`make image` builds too).
+#
+# From the host, the same server is reachable on 127.0.0.1:6969 (override the
+# port with CAPSA_HELIX_PORT), so the CLI works against it — the image's own
+# binary, the server's version, taken out with `docker compose cp
+# capsa:/capsa ./capsa` (`./capsa version` says which).
+#
+# The console (`/admin/`) answers a loopback peer alone, and behind the port
+# published below a browser's request arrives from the Docker bridge's
+# gateway — not loopback — and gets 404. To open the console in a browser on
+# the host, add the second file, docker-compose.host.yml, beside this one
+# (its header says what it changes).
 #
 # From the host, the same server is reachable on 127.0.0.1:6969 (override the
 # port with CAPSA_HELIX_PORT), so the CLI built locally works against it:
@@ -77,8 +99,9 @@ services:
         hard: 65536
 
   capsa:
-    build: .
-    image: ghcr.io/svetlovtech/capsa:local
+    # The image the release publishes, not a build: the tag is the release's
+    # (the header), and CAPSA_IMAGE_TAG names another.
+    image: ghcr.io/svetlovtech/capsa:${CAPSA_IMAGE_TAG:-0.3.5}
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
