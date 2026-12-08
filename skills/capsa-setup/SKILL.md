@@ -696,10 +696,12 @@ it is never written into the bundle — and `capsa eval score` and `capsa eval
 compare` read files alone: no server. `capsa lint` exits 0 without errors;
 `capsa lint --dir DIR --fix` is a dry
 run that says what it would change and exits 1 when something would (add
-`--yes` to write). `capsa lint --slug SLUG` ends with the stored bundle's
-hygiene — where the mess is: the counts, the same by folder, by type and by
-writer, the unknown keys most used, the targets nobody wrote and the waiting
-episodes; `GET /bundles/{slug}/hygiene` on the admin API answers the same counts
+`--yes` to write). `capsa lint --dir DIR` and `capsa lint --slug SLUG` end with
+the bundle's hygiene — where the mess is: the counts, the same by folder, by
+type and by writer, the unknown keys most used and the targets nobody wrote; a
+stored bundle's block adds the waiting episodes, a directory's says there is
+none, and the JSON carries the block under `hygiene`;
+`GET /bundles/{slug}/hygiene` on the admin API answers a stored bundle's counts
 as JSON. The import reports `lint: {errors, warnings}` too and is
 never blocked by them. A claimed task is left alone: a file that differs
 from a task a live lease sits on is not written and `--prune` does not

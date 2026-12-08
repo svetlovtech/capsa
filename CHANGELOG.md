@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Added
+
+- **lint** — `capsa lint --dir` ends with the hygiene of the directory: the counts, the same by folder, by type and
+  by writer, the unknown keys most used and the most wanted targets — the block `--slug` prints, with no backlog (a
+  directory has no episode log) — and its JSON carries them under `hygiene`. The grouping is `okf.HygieneOf`, a pure
+  function of a report and the concepts' facts, which the service calls for a stored bundle.
+
 ### Changed
 
 - **store** — The console's episode page inside a window reads through the seek: `EpisodeLogInWindow` opens the window

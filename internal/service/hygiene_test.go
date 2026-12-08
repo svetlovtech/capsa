@@ -3,10 +3,10 @@ package service
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -161,58 +161,37 @@ func TestLintHygieneAs(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoBundle)
 }
 
-// The rows and the keys a summary keeps: the most first, a tie in key
-// order, ten at most.
-func TestHygieneKeepsTenRows(t *testing.T) {
-	groups := map[string]*HygieneGroup{}
-	for i := range 12 {
-		groups[fmt.Sprintf("g%02d", i)] = &HygieneGroup{Key: fmt.Sprintf("g%02d", i), Concepts: i % 6}
+// A stored bundle's answer is the summary okf.HygieneOf makes and the
+// backlog after it — the document HY2 answered, key for key and in the
+// same order, where an embedded struct alone would put the backlog first.
+func TestHygieneIsTheSummaryAndItsBacklog(t *testing.T) {
+	oldest := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
+	s := &okf.HygieneSummary{
+		Bundle: "kb", Concepts: 20, Current: 18, Errors: 1, Warnings: 2, Infos: 3,
+		Islands: 4, UnknownKeys: 5, Giants: 6, OneWordTitles: 7, SharedTitles: 8, NoDescription: 9, Unverified: 10, Stale: 11,
+		DanglingLinks: 12, MissingTargets: 13, MostWanted: []okf.MissingTarget{{Target: "gone.md", References: 2}},
+		Keys: []okf.HygieneKey{{Key: "owner", Concepts: 3}}, ByFolder: []okf.HygieneGroup{{Key: "run", Concepts: 2, Islands: 1}},
+		ByType: []okf.HygieneGroup{{Key: "Task"}}, ByWriter: []okf.HygieneGroup{{Key: "(none)"}},
 	}
-	rows := topRows(groups)
-	require.Len(t, rows, 10)
-	assert.Equal(t, "g05", rows[0].Key, "six concepts")
-	assert.Equal(t, "g11", rows[1].Key, "as many, after g05 in key order")
-	assert.Equal(t, "g07", rows[9].Key, "one concept, after g01; g00 and g06, with none, are cut")
-	keys := topKeys(map[string]int{"b": 2, "a": 2, "c": 1})
-	assert.Equal(t, []HygieneKey{{Key: "a", Concepts: 2}, {Key: "b", Concepts: 2}, {Key: "c", Concepts: 1}}, keys)
-	assert.Empty(t, topKeys(nil))
-	assert.Equal(t, []HygieneGroup{}, topRows(nil), "an empty table answers an empty list, not null")
-}
+	row := `"unknown_keys":0,"giants":0,"one_word_titles":0,"no_description":0}`
+	backlog := `,"backlog":{"episodes_waiting":4,"oldest_at":"2026-12-01T09:30:00Z"}}`
+	raw, err := json.Marshal(&Hygiene{HygieneSummary: *s, Backlog: HygieneBacklog{EpisodesWaiting: 4, OldestAt: &oldest}})
+	require.NoError(t, err)
+	assert.Equal(t, `{"bundle":"kb","concepts":20,"current":18,"errors":1,"warnings":2,"infos":3,"islands":4,"unknown_keys":5,"giants":6,`+
+		`"one_word_titles":7,"shared_titles":8,"no_description":9,"unverified":10,"stale":11,"dangling_links":12,"missing_targets":13,`+
+		`"most_wanted":[{"target":"gone.md","references":2}],"keys":[{"key":"owner","concepts":3}],`+
+		`"by_folder":[{"key":"run","concepts":2,"islands":1,`+row+`],"by_type":[{"key":"Task","concepts":0,"islands":0,`+row+`],`+
+		`"by_writer":[{"key":"(none)","concepts":0,"islands":0,`+row+`]`+backlog, string(raw))
 
-// A row's key: the path's first segment, the frontmatter's type, the writer.
-func TestHygieneRowKeys(t *testing.T) {
-	cases := []struct {
-		id, folder, typ, writer string
-	}{
-		{"glossary", ".", "Term", "(none)"},
-		{"services/chat", "services", "Service", "(none)"},
-		{"run/a/b/deep", "run", "How-to", "agent:a"},
-		{"", ".", "(none)", "(none)"},
-	}
-	for _, tc := range cases {
-		c := &okf.Concept{ID: tc.id, Type: tc.typ}
-		if tc.writer != hygieneNone {
-			c.Generated = &okf.Event{By: tc.writer}
-		}
-		assert.Equal(t, tc.folder, folderOf(c), tc.id)
-		assert.Equal(t, tc.typ, typeOf(c), tc.id)
-		assert.Equal(t, tc.writer, writerOf(c), tc.id)
-	}
-}
+	// The summary's own document is the head of it: byte for byte, the
+	// closing brace and the backlog apart.
+	summary, err := json.Marshal(s)
+	require.NoError(t, err)
+	assert.Equal(t, string(raw), string(summary[:len(summary)-1])+backlog)
 
-// A key's name is read out of the message that quotes it — as %q wrote it,
-// escapes and all — and a message of another shape names nothing.
-func TestUnknownKeyOf(t *testing.T) {
-	cases := []struct{ message, want string }{
-		{`the key "owner" is neither in OKF v0.3's frontmatter vocabulary nor x-prefixed: capsa keeps it (§4.1)`, "owner"},
-		{`the key "a quoted \"name\"" is neither in OKF v0.3's vocabulary`, `a quoted "name"`},
-		{`the key "back\\slash" is neither`, `back\slash`},
-		{`the key "приоритет" is neither`, "приоритет"},
-		{"no title: capsa shows the filename in listings", ""},
-		{"the key is neither here nor quoted", ""},
-		{`the key "never closed is neither`, ""},
-	}
-	for _, tc := range cases {
-		assert.Equal(t, tc.want, unknownKeyOf(tc.message), tc.message)
-	}
+	// Nothing waits, and no time is named: the backlog is answered still —
+	// a value in a view, as the route holds one.
+	raw, err = json.Marshal(struct{ Hygiene }{Hygiene{HygieneSummary: *s}})
+	require.NoError(t, err)
+	assert.True(t, strings.HasSuffix(string(raw), `"backlog":{"episodes_waiting":0}}`), string(raw))
 }

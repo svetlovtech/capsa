@@ -148,7 +148,10 @@ func lintDirectory(cmd *cobra.Command, dir, format string, strict, fix, yes bool
 		return err
 	}
 	if !fix {
-		return printReport(cmd.OutOrStdout(), format, report, strict)
+		// The block over the report and the scanned concepts: the one
+		// grouping a stored bundle goes through too, with no backlog.
+		h := okf.HygieneOf(dir, &report.LintReport, okf.FactsOf(b.Concepts))
+		return printWithHygiene(cmd.OutOrStdout(), format, report, h, nil, directoryReport{LintReport: report, Hygiene: h}, strict)
 	}
 	report, applied, err := fixDirectory(dir, report, yes)
 	if err != nil {
@@ -233,7 +236,8 @@ func lintStored(c *cli, cmd *cobra.Command, slug, format string, strict, fix, ye
 		if err != nil {
 			return fmt.Errorf("lint: %w", err)
 		}
-		return printStored(cmd.OutOrStdout(), format, report, h, strict)
+		return printWithHygiene(cmd.OutOrStdout(), format, report, &h.HygieneSummary, &h.Backlog,
+			storedReport{LintReport: report, Hygiene: h}, strict)
 	}
 	report, fixed, err := svc.FixBundleAs(cmd.Context(), cliLintActor, slug, yes)
 	if err != nil {
@@ -264,21 +268,26 @@ func fixedOf(applied []string) []service.FixedConcept {
 	return out
 }
 
-// printStored is printReport for a stored bundle, with its hygiene: the text
-// format carries the block after the verdict, the JSON document a "hygiene"
-// key beside the report's — an additive key, so what read the report before
-// reads it still — and SARIF as it was. A directory gets no block: the
-// summary is read from the store.
-func printStored(w io.Writer, format string, report *service.LintReport, h *service.Hygiene, strict bool) error {
+// printWithHygiene writes a lint that carries its hygiene — a directory's or
+// a stored bundle's, which is every lint without --fix — in the format
+// asked for, then fails the command as the exit status needs: the text
+// format prints the block after the verdict, the JSON document doc carries
+// the summary under a "hygiene" key beside the report's (each door its own
+// document, as each answers its own type) and SARIF is as it was. backlog is
+// the stored bundle's, or nil for a directory, which has none: its block
+// says so.
+func printWithHygiene(w io.Writer, format string, report *service.LintReport, h *okf.HygieneSummary,
+	backlog *service.HygieneBacklog, doc any, strict bool,
+) error {
 	switch format {
 	case formatJSON:
-		writeJSON(w, storedReport{LintReport: report, Hygiene: h})
+		writeJSON(w, doc)
 	case formatSARIF:
 		writeJSON(w, sarifOf(report))
 	default:
 		p := &printer{w: w}
 		printVerdict(p, report)
-		printHygiene(p, h)
+		printHygiene(p, h, backlog)
 		if p.err != nil {
 			return p.err
 		}
@@ -287,21 +296,33 @@ func printStored(w io.Writer, format string, report *service.LintReport, h *serv
 }
 
 // storedReport is a stored bundle's JSON document: the report's keys as they
-// were, then the hygiene under its own key.
+// were, then the hygiene under its own key — the summary with the backlog.
 type storedReport struct {
 	*service.LintReport
 	Hygiene *service.Hygiene `json:"hygiene"`
+}
+
+// directoryReport is a directory's JSON document: the same, under the
+// summary alone — no "backlog" key, a directory having no episode log.
+type directoryReport struct {
+	*service.LintReport
+	Hygiene *okf.HygieneSummary `json:"hygiene"`
 }
 
 // hygieneColumns names the columns of the three tables of the hygiene
 // block, once: the row's concepts, then the five signals a row counts.
 const hygieneColumns = "concepts, islands, unknown_keys, giants, one_word_titles, no_description"
 
-// printHygiene is the hygiene block of a stored bundle in the text format,
-// after the verdict: the counts a line, the unknown keys most used, the
-// targets nobody wrote, the three tables — a row a line — and the backlog.
-// Identifiers and counts alone, as the summary carries them.
-func printHygiene(p *printer, h *service.Hygiene) {
+// hygieneOfNone ends the block of a directory: its line says there is no
+// backlog, a consolidation queue being the store's.
+const hygieneOfNone = "Backlog: none — a directory has no episode log.\n"
+
+// printHygiene is the hygiene block of a bundle in the text format, after
+// the verdict — the same lines for a directory and for a stored bundle: the
+// counts a line, the unknown keys most used, the targets nobody wrote, the
+// three tables — a row a line — and the backlog, which a directory has
+// none of. Identifiers and counts alone, as the summary carries them.
+func printHygiene(p *printer, h *okf.HygieneSummary, backlog *service.HygieneBacklog) {
 	p.printf("Hygiene of %s: %d concepts (%d current); islands %d, unknown_keys %d, giants %d, one_word_titles %d, "+
 		"shared_titles %d, no_description %d, unverified %d, stale %d, dangling_links %d, missing_targets %d.\n",
 		h.Bundle, h.Concepts, h.Current, h.Islands, h.UnknownKeys, h.Giants, h.OneWordTitles, h.SharedTitles,
@@ -315,19 +336,22 @@ func printHygiene(p *printer, h *service.Hygiene) {
 	printHygieneRows(p, "folder", h.ByFolder)
 	printHygieneRows(p, "type", h.ByType)
 	printHygieneRows(p, "writer", h.ByWriter)
-	if h.Backlog.EpisodesWaiting == 0 {
+	switch {
+	case backlog == nil:
+		p.printf(hygieneOfNone)
+	case backlog.EpisodesWaiting == 0:
 		p.printf("Backlog: nothing waiting.\n")
-		return
+	default:
+		oldest := ""
+		if backlog.OldestAt != nil {
+			oldest = ", the oldest at " + backlog.OldestAt.Format(time.RFC3339)
+		}
+		p.printf("Backlog: %d episodes waiting%s.\n", backlog.EpisodesWaiting, oldest)
 	}
-	oldest := ""
-	if h.Backlog.OldestAt != nil {
-		oldest = ", the oldest at " + h.Backlog.OldestAt.Format(time.RFC3339)
-	}
-	p.printf("Backlog: %d episodes waiting%s.\n", h.Backlog.EpisodesWaiting, oldest)
 }
 
 // unknownKeysOf names the unknown keys with the concepts carrying each.
-func unknownKeysOf(ks []service.HygieneKey) string {
+func unknownKeysOf(ks []okf.HygieneKey) string {
 	parts := make([]string, len(ks))
 	for i, k := range ks {
 		concepts := "concepts"
@@ -342,7 +366,7 @@ func unknownKeysOf(ks []service.HygieneKey) string {
 // printHygieneRows is one table of the block: the columns named once, then
 // a row a line, the most concepts first as the summary ranks them. An empty
 // table prints nothing.
-func printHygieneRows(p *printer, dimension string, rows []service.HygieneGroup) {
+func printHygieneRows(p *printer, dimension string, rows []okf.HygieneGroup) {
 	if len(rows) == 0 {
 		return
 	}
@@ -351,24 +375,6 @@ func printHygieneRows(p *printer, dimension string, rows []service.HygieneGroup)
 		p.printf("  %-16s %4d %4d %4d %4d %4d %4d\n", g.Key, g.Concepts, g.Islands, g.UnknownKeys, g.Giants,
 			g.OneWordTitles, g.NoDescription)
 	}
-}
-
-// printReport writes a report in the format asked for, then fails the
-// command as the exit status needs: errors, or warnings under --strict.
-func printReport(w io.Writer, format string, report *service.LintReport, strict bool) error {
-	switch format {
-	case formatJSON:
-		writeJSON(w, report)
-	case formatSARIF:
-		writeJSON(w, sarifOf(report))
-	default:
-		p := &printer{w: w}
-		printText(p, report)
-		if p.err != nil {
-			return p.err
-		}
-	}
-	return verdictOf(report, strict)
 }
 
 // wantedShown is how many missing targets the text format names.
@@ -425,8 +431,8 @@ func wantedOf(ts []okf.MissingTarget) string {
 	return strings.Join(parts, ", ")
 }
 
-// printFixRun is printReport for a --fix run, with what was — or would be —
-// changed. A dry run that would change something exits 1, so a script
+// printFixRun writes a --fix run in the format asked for, with what was —
+// or would be — changed. A dry run that would change something exits 1, so a script
 // notices that nothing was written.
 func printFixRun(w io.Writer, format string, report *service.LintReport, fixed []service.FixedConcept, dryRun, strict bool) error {
 	switch format {
