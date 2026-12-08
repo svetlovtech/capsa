@@ -460,10 +460,10 @@ type whoamiOutput struct {
 // cursor; empty is not given. Both given is refused by the handler: the
 // schema cannot say that one property excludes another.
 type changesInput struct {
-	Since     *int64 `json:"since"`
-	SinceTime string `json:"since_time"`
-	Limit     int    `json:"limit"`
-	Bundle    string `json:"bundle"`
+	Since     *int64  `json:"since"`
+	SinceTime *string `json:"since_time"`
+	Limit     int     `json:"limit"`
+	Bundle    string  `json:"bundle"`
 }
 
 // changesOutput is a page of the feed, oldest first. A row is the store's
@@ -861,19 +861,20 @@ const feedTime = time.RFC3339
 // or the baseline at the head. The two ways of opening are refused together,
 // and a since_time that is not a stamp with an offset — the schema describes
 // the shape and enforces none of it, so that the refusal is the tool's own
-// answer.
+// answer. since_time is a pointer: a string given, empty or not, is not an
+// absent one — a client that sends it is refused, not answered the baseline.
 func (s *Server) openFeed(ctx context.Context, tok *store.Token, in changesInput) (*gomcp.CallToolResult, *service.ChangePage) {
-	if in.Since != nil && in.SinceTime != "" {
+	if in.Since != nil && in.SinceTime != nil {
 		return invalid("memory_changes", "since and since_time are both given: one opens the feed — a cursor or a time"), nil
 	}
-	if in.SinceTime == "" {
+	if in.SinceTime == nil {
 		page, err := s.svc.Changes(ctx, tok, in.Since, in.Bundle, in.Limit)
 		if err != nil {
 			return fail("memory_changes", err), nil
 		}
 		return nil, page
 	}
-	at, err := time.Parse(feedTime, in.SinceTime)
+	at, err := time.Parse(feedTime, *in.SinceTime)
 	if err != nil {
 		return invalid("memory_changes", "since_time must be a time in RFC 3339 with its offset, as 2026-01-02T15:04:05+03:00"), nil
 	}

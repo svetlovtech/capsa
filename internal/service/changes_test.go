@@ -381,7 +381,25 @@ func TestChangesAt(t *testing.T) {
 	// A later row's time: from the first row at or after it on. The limit
 	// and the cursor are the feed's own: a page cut at the limit resumes
 	// after its last row.
+	// A bound inside a row's millisecond is after that row: the rows are
+	// stamped to the millisecond, and a bound rounded down would take the
+	// row of its own millisecond for one at it.
+	inside, err := svc.ChangesAt(t.Context(), writer, first.At.Add(time.Microsecond), "", 0)
+	require.NoError(t, err)
+	afterFirst, err := svc.Changes(t.Context(), writer, &first.Cursor, "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, afterFirst.Changes, inside.Changes)
+
+	// The rows are stamped to the millisecond, and two may share one: the
+	// seek opens at the first row at or after the time, whichever shares
+	// the millisecond with it — the expectations come from that row.
 	second := whole.Changes[1]
+	for _, c := range whole.Changes {
+		if !c.At.Before(second.At) {
+			second = c
+			break
+		}
+	}
 	cut, err := svc.ChangesAt(t.Context(), writer, second.At, "", 1)
 	require.NoError(t, err)
 	require.Len(t, cut.Changes, 1)

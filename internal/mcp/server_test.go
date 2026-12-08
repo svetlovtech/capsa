@@ -1609,6 +1609,8 @@ func TestMemoryChangesSinceTime(t *testing.T) {
 	// offset, or not a time, is refused — by the tool, not the schema.
 	assert.Contains(t, e.fails(toolMemoryChanges, `{"since":0,"since_time":"2026-01-01T00:00:00Z"}`), "Error: memory_changes: since and since_time are both given")
 	assert.Contains(t, e.fails(toolMemoryChanges, `{"since_time":"2026-01-02T15:04:05"}`), "Error: memory_changes: since_time must be a time")
+	// A since_time given empty is given: refused, never read as absent.
+	assert.Contains(t, e.fails(toolMemoryChanges, `{"since_time":""}`), "Error: memory_changes: since_time must be a time")
 	assert.Contains(t, e.fails(toolMemoryChanges, `{"since_time":"yesterday"}`), "Error: memory_changes: since_time must be a time")
 
 	// The token's restriction holds as on every read: a restricted token's

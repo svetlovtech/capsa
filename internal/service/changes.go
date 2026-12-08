@@ -120,21 +120,26 @@ func (s *Service) Changes(ctx context.Context, tok *store.Token, since *int64, b
 // since or because the time is past the head: a page is a page. The rows
 // shown are Changes': identifiers and versions, under the token's
 // restriction. bundle and limit as on Changes.
+//
+// The head is read before the seek: when no row is at or after the time,
+// the page is the empty baseline and its cursor is the head the seek
+// searched to — a row that commits after that read is the next page's, as
+// on the baseline, and is never skipped.
 func (s *Service) ChangesAt(ctx context.Context, tok *store.Token, at time.Time, bundle string, limit int) (*ChangePage, error) {
 	limit = feedLimit(limit)
 	bundleIDs, err := s.feedBundle(ctx, tok, bundle)
 	if err != nil {
 		return nil, err
 	}
-	seq, ok, err := s.repo.FirstChangeSince(ctx, at)
+	head, err := s.repo.AuditHead(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("changes: %w", err)
+	}
+	seq, ok, err := s.repo.FirstChangeSince(ctx, millisAfter(at))
 	if err != nil {
 		return nil, fmt.Errorf("changes: %w", err)
 	}
 	if !ok {
-		head, err := s.repo.AuditHead(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("changes: %w", err)
-		}
 		return &ChangePage{Changes: []Change{}, Next: head}, nil
 	}
 	rows, head, err := s.repo.Changes(ctx, seq-1, limit+1, bundleIDs)
@@ -142,6 +147,17 @@ func (s *Service) ChangesAt(ctx context.Context, tok *store.Token, at time.Time,
 		return nil, fmt.Errorf("changes: %w", err)
 	}
 	return feedPage(rows, head, limit), nil
+}
+
+// millisAfter is a time on the log's clock, where a row is stamped to the
+// millisecond: a bound inside a millisecond is the next one — a row in the
+// bound's own millisecond is before it — and one exactly on a millisecond
+// stays, for the row at it.
+func millisAfter(at time.Time) time.Time {
+	if ns := at.Nanosecond() % int(time.Millisecond); ns != 0 {
+		return at.Add(time.Duration(int(time.Millisecond) - ns))
+	}
+	return at
 }
 
 // RecentChanges returns the newest changes, newest first — the console's
