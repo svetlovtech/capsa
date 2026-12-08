@@ -103,7 +103,7 @@ func BenchmarkH1StatsAfterFold(b *testing.B) {
 			if written%3 == 0 {
 				mode = ModeVector
 			}
-			if err := repo.QueryLog(ctx, "", tool, "probe", "", mode, time.Duration(written%7)*time.Millisecond, written%4, nil, store.Unawaited()); err != nil {
+			if err := repo.QueryLog(ctx, "", tool, "probe", "", mode, time.Duration(written%7)*time.Millisecond, written%4, nil, nil, store.Unawaited()); err != nil {
 				b.Fatal(err)
 			}
 		}

@@ -14,18 +14,26 @@ import (
 
 // The properties of a logged search, as the listing and the statistics read
 // them.
-var queryLogProps = []string{"nid", "tool", "query", "mode", "latency_ms", "results", "top_score", "at"}
+var queryLogProps = []string{"nid", "tool", "query", "mode", "latency_ms", "results", "top_score", "token_id", "bundle", "hits", "at"}
+
+// QueryLogHits is how many concepts a logged search keeps: the keys of the
+// first hits of its answer, a concept once — the most a picture of the log
+// lights for one search, and the most a row carries.
+const QueryLogHits = 8
 
 // QueryLog records one search — the query log is what tells whether the
 // agents use the memory. topScore may be nil (no results); bundleID is the
-// bundle searched, "" for every bundle. The query is stored as written, like
-// every content value. The row is a node of its own, with no counter and no
+// bundle searched, "" for every bundle. hits are the keys (`slug/path`) of
+// the concepts the search answered, in the answer's order: the first
+// QueryLogHits are kept as `hits`, and none makes no property — a row
+// written before holds none. The query is stored as written, like every
+// content value. The row is a node of its own, with no counter and no
 // audit row: a search must not contend with the audit sequence.
 //
 // The row records use, not knowledge: the service sends it unawaited after
 // every search (Unawaited; doc.go, "A sequence of requests" — the
 // exception), and nothing waits for a flush of the write-ahead log on it.
-func (r *Repo) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, opts ...SendOption) error {
+func (r *Repo) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, opts ...SendOption) error {
 	w := newWrite("query_log")
 	props := helix.Props{
 		helix.Prop("tool", w.Str("tool", tool)),
@@ -44,6 +52,9 @@ func (r *Repo) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mod
 	if topScore != nil {
 		props = append(props, helix.Prop("top_score", helix.F32(*topScore)))
 	}
+	if kept := queryLogHits(hits); len(kept) > 0 {
+		props = append(props, helix.Prop("hits", w.Strs("hits", kept)))
+	}
 	w.Bind("q", helix.G().AddN(helixdb.LabelQueryLog, props))
 	// nid is the node's own id — the newest-first listing's key, unique
 	// where `at` ties at a millisecond. ExprID() inside the add_n is not
@@ -53,6 +64,22 @@ func (r *Repo) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mod
 		return fmt.Errorf("query log: %w", mapErr(err))
 	}
 	return nil
+}
+
+// queryLogHits is what a row keeps of the keys it is given: the first
+// QueryLogHits, an empty one left out.
+func queryLogHits(hits []string) []string {
+	var out []string
+	for _, key := range hits {
+		if key == "" {
+			continue
+		}
+		out = append(out, key)
+		if len(out) == QueryLogHits {
+			break
+		}
+	}
+	return out
 }
 
 // RecentQueries returns the newest logged searches, by `nid` — the node's
@@ -68,20 +95,8 @@ func (r *Repo) RecentQueries(ctx context.Context, limit int) ([]QueryLogEntry, e
 	}
 	out := make([]QueryLogEntry, len(rows))
 	for i := range rows {
-		e := QueryLogEntry{
-			ID:        rows[i].Int64("nid"),
-			Tool:      rows[i].Str("tool"),
-			Query:     rows[i].Str("query"),
-			Mode:      rows[i].Str("mode"),
-			LatencyMs: rows[i].Int("latency_ms"),
-			Results:   rows[i].Int("results"),
-			CreatedAt: rows[i].Time("at"),
-		}
-		if rows[i].Has("top_score") {
-			score := rows[i].Float32("top_score")
-			e.TopScore = &score
-		}
-		if err := rows[i].Err(); err != nil {
+		e, err := queryEntryOf(&rows[i])
+		if err != nil {
 			return nil, fmt.Errorf("recent queries: %w", err)
 		}
 		out[i] = e
@@ -92,8 +107,9 @@ func (r *Repo) RecentQueries(ctx context.Context, limit int) ([]QueryLogEntry, e
 // QueriesBefore returns up to limit logged searches, newest first — below
 // the id before when it is above zero, else from the newest — of the given
 // tool and mode when named: each is a filter on its equality index
-// (query_log.tool, query_log.mode) beside the one bound. The log carries no
-// bundle, so there is no filter by one. limit of zero or less is no rows.
+// (query_log.tool, query_log.mode) beside the one bound. A row's bundle is a
+// property alone, with no index on it, so there is no filter by one. limit
+// of zero or less is no rows.
 func (r *Repo) QueriesBefore(ctx context.Context, before int64, tool, mode string, limit int) ([]QueryLogEntry, error) {
 	if limit <= 0 {
 		return []QueryLogEntry{}, nil
@@ -144,7 +160,9 @@ func (r *Repo) QueryByID(ctx context.Context, id int64) (QueryLogEntry, error) {
 }
 
 // queryEntryOf is one logged search as the listings and the row's read
-// answer it.
+// answer it: the identifiers a row stores and no listing read before — who
+// asked, of what bundle, and the concepts it answered — are read when the
+// row has them; a row written without one reads without it.
 func queryEntryOf(row *Row) (QueryLogEntry, error) {
 	e := QueryLogEntry{
 		ID:        row.Int64("nid"),
@@ -154,10 +172,15 @@ func queryEntryOf(row *Row) (QueryLogEntry, error) {
 		LatencyMs: row.Int("latency_ms"),
 		Results:   row.Int("results"),
 		CreatedAt: row.Time("at"),
+		TokenID:   row.Str("token_id"),
+		Bundle:    row.Str("bundle"),
 	}
 	if row.Has("top_score") {
 		score := row.Float32("top_score")
 		e.TopScore = &score
+	}
+	if row.Has("hits") {
+		e.Hits = row.Strs("hits")
 	}
 	return e, row.Err()
 }

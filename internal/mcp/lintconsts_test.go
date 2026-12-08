@@ -52,6 +52,7 @@ const (
 	toolMemoryStore       = "memory_store"
 	toolMemoryConsolidate = "memory_consolidate"
 	toolOKFLint           = "okf_lint"
+	toolMemoryHealth      = "memory_health"
 	toolTaskList          = "task_list"
 	toolTaskClaim         = "task_claim"
 	toolTaskCreate        = "task_create"

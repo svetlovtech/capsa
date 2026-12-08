@@ -91,6 +91,33 @@ one the switcher is its links under the lede — **Catalogue · Map · Hygiene**
 (Memory's three), **The feed · Pulse**, **State · Tokens** — the current one
 marked, a bookmark of any of them opening its section.
 
+**The palette** (2026-12-08) is the third way to a screen and the shortest
+to a concept: Ctrl+K (⌘K on a Mac) anywhere — the same shortcut closes it —
+or `/` where no text control has the focus, and without a keyboard «Find…»
+in the rail, in the narrow menu's list under 760px. One field over the seven
+sections (by label and by the task each answers), the eleven screens and
+**every** bundle's concepts, whatever their status — a deprecated concept and
+a task are found where the catalogue's chips would hide them. Under two
+characters the screens alone; then the screens (five at most), the bundles
+(three) and the concepts (eight), twelve rows at most, each group under its
+label, the matched part marked with a background. A concept is ordered by its
+score — its path equals the query, the file's name begins with it, the path
+contains it, the title contains it, the query's words are spread over the
+title, the path and the description — and on a tie a current concept first,
+then the newest. A query is read as typed and then in its other writings: the
+look-alikes of a path typed on the wrong writing (`сасне/снеск-тор` is
+`cache/check-top`), and the other keyboard's layout (кгт is `run`, `ljv` is
+«дом») — each finding only what the ones before did not, and those rows after
+the as-typed ones. The index is read at the first opening and kept in memory
+for sixty seconds; nothing is asked while the palette is closed and nothing
+is kept in the browser — the recent five (the concepts opened through the
+palette) live with the page and stand first on an empty field. The dialog is
+the browser's own: the field takes the focus (`role="combobox"` over a
+`listbox`), the arrows walk the rows wrapping, Home and End go to the ends,
+Enter opens, Escape closes and the focus returns to where it was; a choice
+goes through the leave guard, as every link does, and the focus lands on the
+view's heading.
+
 ### The screens — a wireframe a screen
 
 Each is the wide screen (1440) with its rail; the text in capitals is a
@@ -470,6 +497,31 @@ the wireframes above:
   of its own: the button
   is closed until the typed text is the slug, and what is typed goes with the
   dialog.
+
+**The palette** (the browser's own dialog, built; opened over any screen by
+Ctrl+K, by `/` or by «Find…»). Its wireframe is the dialog alone; behind it
+the screen stays as it was. On an empty field the recent concepts opened
+through the palette stand under «Recent» above the rail's seven sections; a
+query under two characters shows the screens alone.
+
+```
+┌────────────────────────────────────────────────────────────────────────┐
+│ Find a concept, a bundle or a screen                                   │
+│ ┌────────────────────────────────────────────────────────────────────┐ │
+│ │ check-top                                                         │ │
+│ └────────────────────────────────────────────────────────────────────┘ │
+│ SCREENS                                                                │
+│ Tasks         Who holds which task, until when; what is blocked by what │
+│ CONCEPTS                                                               │
+│ press/cache/check-top   Check the top of the cache              ◀      │
+│ press/tasks/print-run   Ask the shop for the second run's price  open  │
+│         ↑ ↓ choose · Enter open · Esc close                        3     │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
+The matched part of a name and of the text beside it is marked (a
+background, in both themes); a concept that is not current — deprecated, a
+task — carries its chip on the row.
 
 ### The states
 
@@ -1213,6 +1265,20 @@ seeded text are counted in the processes' logs: 0.
 **The counts on the bundle of 2026-12-06** — the application alone, the old
 page removed: 245 checks against the stubs, 315 against live instances, 0
 failures; every check of the old page's drives has its home here.
+
+**The palette** was walked on 2026-12-08 at 1440 × 900, 820 × 1180 and
+390 × 844 on a stand of its own (two bundles, 49 concepts, a deprecated one
+and a task): opened by Ctrl+K — twice, the second closing it — by `/` and by
+«Find…» (in the rail, and under 760px in the narrow menu, the focus back on
+the menu's control), from Today, from the catalogue and from inside the
+editor, where a typed `/` opens nothing; a path's fragment, a title's word, a
+Cyrillic title, a path typed in look-alikes and on the other layout; a
+deprecated concept and a task found with their chips; a choice opening the
+reader with the focus on the view's heading; Escape with the focus back on
+the heading and on the button that opened it; the leave guard asked from a
+dirty editor — «cancel» stays, «ok» follows —; the sideways scroll 0 at
+every size; no page error and no console error: 36 checks a size, 0
+failures.
 
 | the screen | against a stub | against a live instance |
 |---|---|---|

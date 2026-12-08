@@ -1,19 +1,19 @@
 {
-    "version": "0.3.5",
+    "version": "0.3.6",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/svetlovtech/capsa/releases/download/v0.3.5/capsa_0.3.5_windows_amd64.zip",
+            "url": "https://github.com/svetlovtech/capsa/releases/download/v0.3.6/capsa_0.3.6_windows_amd64.zip",
             "bin": [
                 "capsa.exe"
             ],
-            "hash": "e9be6fd22982eea209ef7cdf1ed4c86fab0f05d62fe221f60dfac0e28b4cfa40"
+            "hash": "e4b422d3ad2a0c6037dfad4a6cf288eaedd711d7591455ad272326365fb02259"
         },
         "arm64": {
-            "url": "https://github.com/svetlovtech/capsa/releases/download/v0.3.5/capsa_0.3.5_windows_arm64.zip",
+            "url": "https://github.com/svetlovtech/capsa/releases/download/v0.3.6/capsa_0.3.6_windows_arm64.zip",
             "bin": [
                 "capsa.exe"
             ],
-            "hash": "4e7c30a44398e84729e1a1d69a2b01e8757f057435e7c3f7ba2eec0fa82a3ae8"
+            "hash": "d2cde0ed504c5a3d75b7b07784e0b3c2f002d8ba9931fa735ea460115b4b4f29"
         }
     },
     "homepage": "https://svetlovtech.github.io/capsa/",

@@ -715,6 +715,20 @@ v0.0.13–v0.0.21.
   default and 0 to keep every row (the fold still runs), ten pages a run
   (`Service.PruneQueryLog`); the rest is the next hour's. Before it,
   nothing folded or pruned but `Stats`.
+- **The keys a logged search keeps** (measured 2026-12-08,
+  `BenchmarkQueryLogHits`, the method of the fold's small page). A
+  `QueryLog` row stores the keys (`slug/path`) of at most eight concepts
+  its search answered, in the answer's order — identifiers, for a picture
+  of the log that lights what a search found without running it again. The
+  fold asks for five properties by name (`tool`, `mode`, `latency_ms`,
+  `results`, `at`) and a row's keys are not among them. Timed: a page of
+  100 rows behind 10,000, a clock past the grace, 21 pages a run and three
+  runs — 13.8–16.1 ms p50 without the keys on any row and 13.8–15.8 ms with
+  eight on every row; the p95 was 18.9–25.4 ms without them and 18.2–40.6 ms
+  with, one run's tail on a host other work shared. The two graphs are not
+  told apart by the page's p50: nothing here says the keys cost the fold,
+  and a quieter host would say it better. One row is 184 bytes as the engine
+  answers it without the keys and 353 with eight of 16–19 characters.
 
 ## 7. Known issues that touch capsa (GitHub, read 2026-12-03)
 

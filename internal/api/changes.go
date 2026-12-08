@@ -46,9 +46,9 @@ func (h *Handler) changes(w http.ResponseWriter, r *http.Request) {
 // queries is the query log: the newest logged searches, newest first, below
 // the id before when it is named — one page in one bound, with next, the id
 // the next page starts below, and has_more. tool and mode filter the page
-// when named. The log carries no bundle, so nothing filters by one, and it
-// is the whole installation's: a restricted token is refused. The query
-// text is on the screen; it never reaches a log line.
+// when named. A row names its bundle, and no index is on it, so nothing
+// filters by one; the log is the whole installation's: a restricted token
+// is refused. The query text is on the screen; it never reaches a log line.
 func (h *Handler) queries(w http.ResponseWriter, r *http.Request) {
 	if !wholeInstallation(w, r) {
 		return

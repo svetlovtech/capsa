@@ -114,6 +114,16 @@ const whoamiSchema = `{
   "additionalProperties": false
 }`
 
+// healthSchema is memory_health's input: a bundle's slug — or nothing, for
+// a line of figures a bundle, of every bundle the token may read.
+const healthSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string", "description": "The bundle's slug; absent: one line of figures a bundle, for every bundle this token may read"}
+  },
+  "additionalProperties": false
+}`
+
 // grepSchema is memory_grep's input: a bundle, a needle as written, and how
 // its lines are shown. The bounds are the service's: 256 characters in a
 // needle, five lines of context, a hundred lines a page.

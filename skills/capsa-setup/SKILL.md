@@ -86,7 +86,7 @@ The flags, one a line:
     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
   ```
 
-  A `read,write` token sees seventeen tools on by default — `CAPSA_TOOLS` narrows the installation's
+  A `read,write` token sees eighteen tools on by default — `CAPSA_TOOLS` narrows the installation's
   groups, `token create --tools` a token's own.
 
 ## 4. Bring the knowledge in

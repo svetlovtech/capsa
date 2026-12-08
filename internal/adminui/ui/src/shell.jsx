@@ -15,6 +15,7 @@ import PulseScreen from './pulse.jsx'
 import LogsScreen from './logs.jsx'
 import TokensScreen from './tokens.jsx'
 import { ACTIVITY_SCREENS, MEMORY_SCREENS, SYSTEM_SCREENS } from './switcher.jsx'
+import { Palette } from './palette.jsx'
 
 // The navigation is by the users' tasks, not by the API: seven sections in the
 // rail — the tasks of DESIGN.md's table, Today first — where nine listings
@@ -85,14 +86,50 @@ export function Shell({ login, onSignOut, route }) {
   // menuOpen: the narrow screen's list of sections, opened by its one control.
   const [menuOpen, setMenuOpen] = useState(false)
   const menuControl = useRef(null)
+  // palette: the palette's dialog, opened by its shortcuts or by «Find…»
+  // (palette.jsx). backToMenu: the narrow menu's control, which takes the
+  // focus back when the palette it opened closes — the item that opened it
+  // is not drawn then.
+  const [palette, setPalette] = useState(false)
+  const backToMenu = useRef(null)
   const section = sectionOf(route)
   // The screen is the route's own: /map and /hygiene are Memory's, beside its first.
   const screen = section && screensOf(section).find((s) => isScreen(route, s.path))
   const Screen = screen && SCREENS[screen.path]
 
-  // A route change closes the list: a choice made, the back button, a link of
-  // the screen — the bar is one row again.
-  useEffect(() => setMenuOpen(false), [route])
+  // A route change closes the list and the palette: a choice made, the back
+  // button, a link of the screen — the bar is one row again.
+  useEffect(() => {
+    setMenuOpen(false)
+    setPalette(false)
+  }, [route])
+
+  // The palette's shortcuts: Ctrl+K (⌘K on a Mac) opens it anywhere and
+  // closes it again; / opens it when the focus is not in a text control. A
+  // dialog of another question stays alone.
+  useEffect(() => {
+    function key(event) {
+      const showing = document.querySelector('dialog[open]')
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        if (showing && !showing.classList.contains('palette')) return
+        event.preventDefault()
+        setPalette((open) => !open)
+        return
+      }
+      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || showing) return
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
+      event.preventDefault()
+      setPalette(true)
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [])
+
+  useEffect(() => {
+    if (palette || !backToMenu.current) return
+    backToMenu.current.focus()
+    backToMenu.current = null
+  }, [palette])
 
   // escape closes the list from a link in it, and the focus returns to the
   // control — the browser's own for a menu.
@@ -112,6 +149,13 @@ export function Shell({ login, onSignOut, route }) {
     requestAnimationFrame(() => {
       if (document.activeElement === document.body) document.getElementById('view-title')?.focus()
     })
+  }
+
+  // «Find…» in the narrow menu's list: the list closes and the palette opens.
+  function findFromMenu() {
+    setMenuOpen(false)
+    backToMenu.current = menuControl.current
+    setPalette(true)
   }
 
   // The question closes on the answer of a sign-out that failed, said in the
@@ -166,8 +210,16 @@ export function Shell({ login, onSignOut, route }) {
                 </Link>
               </li>
             ))}
-          </ul>
-        </nav>
+              <li key="find" className="rail-find-menu">
+                <button type="button" className="btn btn-quiet" onClick={findFromMenu}>
+                  Find…
+                </button>
+              </li>
+            </ul>
+          </nav>
+          <button type="button" className="btn btn-quiet rail-find" onClick={() => setPalette(true)}>
+            Find…<kbd className="kbd">Ctrl K</kbd>
+          </button>
         <div className="rail-foot">
           <p className="who">
             Signed in as <span className="who-login">{login}</span>
@@ -188,6 +240,7 @@ export function Shell({ login, onSignOut, route }) {
         {error && <Failure error={error} />}
         {content}
       </main>
+      {palette && <Palette sections={SECTIONS} onClose={() => setPalette(false)} />}
       {asking && (
         <Dialog
           title="End the session?"
