@@ -395,15 +395,13 @@ Any OpenAI-compatible `/embeddings` endpoint works; the model must produce vecto
 | Provider | `CAPSA_EMBEDDINGS_BASE_URL` | `CAPSA_EMBEDDINGS_MODEL` | Key |
 | --- | --- | --- | --- |
 | OpenRouter | `https://openrouter.ai/api/v1` | `perplexity/pplx-embed-v2-context-0.6b` (the default) | yes |
-| Ollama, native or Docker | `http://127.0.0.1:11434/v1` with native capsa. Use `http://host.docker.internal:11434/v1` for Ollama on the Docker Desktop host, or `http://ollama:11434/v1` for an Ollama service named `ollama` on the same Compose network. [Docker networking](https://docs.docker.com/compose/how-tos/networking/), checked 2026-12-06. | `bge-m3` or `qwen3-embedding:0.6b` | no |
+| Ollama, native or Docker | `http://127.0.0.1:11434/v1` with native capsa; `http://host.docker.internal:11434/v1` on Docker Desktop; `http://ollama:11434/v1` for a service named `ollama` on the same Compose network. `bge-m3` or `qwen3-embedding:0.6b` | no |
 | Text Embeddings Inference | `http://127.0.0.1:8080/v1` | whatever TEI serves | no |
 | OpenAI | `https://api.openai.com/v1` | `text-embedding-3-small` or `-large` | yes |
 
-A local endpoint keeps every chunk text, every waiting episode and every query on your host; a hosted one sees them — both endpoints, when a fallback is configured.
-
 ### Reranking (optional)
 
-With `CAPSA_RERANK_BASE_URL` set, `memory_search` sends the best chunk of each of its first `CAPSA_RERANK_CANDIDATES` concepts to a cross-encoder, which scores each against the query, and returns them in its order — over the vectors (`mode: vector+rerank`) or over the word search (`mode: fts+rerank`): the reranker re-orders whichever mode answered. `CAPSA_RERANK_MIN_SCORE` drops the candidates scored below it. A failing reranker never fails the search: the answer keeps its own mode's order, and `fallback_reason` names the failure. **Ollama has no rerank endpoint**: a local reranker is TEI or vLLM. On the benchmark it takes the vectors from 80 % to 90 % R@5 ([quality and cost](#quality-and-cost)); it is a second provider that sees the query and the candidate texts in plaintext.
+A call asks for it with `mode: vector+rerank` or `mode: fts+rerank` ([how a search answers](#how-a-search-answers)). Ollama has no rerank endpoint: a local reranker is TEI or vLLM.
 
 ## CLI reference
 
