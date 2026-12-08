@@ -24,7 +24,7 @@ const (
 )
 
 var healthTool = &gomcp.Tool{
-	Name:        "memory_health",
+	Name: "memory_health",
 	Description: "Show a bundle's hygiene — where the mess is: islands, giants, dangling targets, stale, the unknown keys, the rows by folder, type and writer, the backlog; with no bundle, one line of figures a bundle this token may read. " +
 		"No finding a line (okf_lint); changes nothing.",
 	Annotations: &readOnly,
@@ -134,7 +134,11 @@ func healthLineOf(h *service.Hygiene) healthLine {
 // so the rows kept are the largest of it.
 func (o *healthOutput) fitBlock(s *Server) {
 	h := o.Hygiene.HygieneSummary
-	asIs := func() any { c := *o; c.Hygiene = &service.Hygiene{HygieneSummary: h, Backlog: o.Hygiene.Backlog}; return &c }
+	asIs := func() any {
+		c := *o
+		c.Hygiene = &service.Hygiene{HygieneSummary: h, Backlog: o.Hygiene.Backlog}
+		return &c
+	}
 	for _, cut := range []func() bool{
 		func() bool { return fitInto(s, asIs, &h.ByWriter) },
 		func() bool { return fitInto(s, asIs, &h.ByType) },
