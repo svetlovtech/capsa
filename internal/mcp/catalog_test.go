@@ -263,10 +263,10 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:            {27430, 4390, 10160, 9820, 1410}, // 26 623 B (17 tools), 2026-12-08: memory_store's output grew by `near` — the mirror of a create: its mode, the reason it fell back, the cut, and the hits, a way in each (378 B) — and its description by a clause (+59 B): descriptions 4 253, input 9 859, output 9 530, annotations 1 361; the total, the descriptions and the output moved to what they measured plus 3 %, as the parts' rule says. Before: 26 186 B (task_claim took `context`, 2026-12-08)
+	groupsAll:            {30730, 4720, 10570, 12230, 1470}, // 29 828 B (18 tools), 2026-12-08: memory_health came in — the lint group's read of a bundle's hygiene, 3 205 B (2 338 of it the output schema: the block's own document): descriptions 4 573, input 10 255, output 11 868, annotations 1 426; every part moved to what it measured plus 3 %, as the parts' rule says. Before: 26 623 B (17 tools — memory_store's `near`, 2026-12-08)
 	GroupMemory:          {12180, 2110, 4860, 3750, 710},   // 11 820 (9 tools), 2026-12-08: memory_store's `near` on its output (output 3 633) and the clause in its description (2 041); input 4 710, annotations 686. The total and the output moved by what they measured; the input moved to 4 860 — memory_changes took `since_time` (4 710 measured) beside it
 	"memory+consolidate": {17200, 2820, 6540, 6030, 870},   // 16 695 (11 tools), 2026-12-08: memory_store's `near` on its output (output 5 847) and the clause in its description (2 736); input 6 345, annotations 841. The total and the output moved by what they measured; the input moved to 6 540 — memory_changes took `since_time` (6 345 measured) beside it
-	groupsMemoryLint:     {14060, 2360, 5410, 4640, 810},   // 13 645 (10 tools), 2026-12-08: memory_store's `near` on its output (output 4 500) and the clause in its description (2 285); input 5 252, annotations 777. The total and the output moved by what they measured; the input moved to 5 410 — memory_changes took `since_time` (5 252 measured) beside it
+	groupsMemoryLint:     {17360, 2690, 5620, 7050, 870},   // 16 850 B (11 tools), 2026-12-08: memory_health came in (3 205 B), the lint group's; every part moved to what it measured plus 3 %: descriptions 2 605, input 5 450, output 6 838, annotations 842. Before: 13 645 B (10 tools — memory_store's `near`, 2026-12-08)
 	"memory+tasks":       {20530, 3420, 7920, 6650, 1150},  // 19 923 (14 tools), 2026-12-08: memory_store's `near` on its output (output 6 449) and the clause in its description (3 314); input 7 682, annotations 1 115. The total and the output moved by what they measured. Before: 19 486 (task_claim took `context`, 2026-12-08)
 	GroupCore:            {7850, 1210, 2940, 2700, 390},    // 7 616 (5 tools: memory_search, memory_get, memory_edit, memory_store, memory_whoami), 2026-12-08: memory_store's `near` on its output (output 2 618) and the clause in its description (1 173); input 2 849, annotations 376. The total and the output moved by what they measured
 }
@@ -276,7 +276,7 @@ var catalogCeilings = map[string]catalogCeiling{
 func everyTool() []*gomcp.Tool {
 	return []*gomcp.Tool{searchTool, getTool, listTool, putTool, deprecateTool, rememberTool, whoamiTool, editTool, changesTool,
 		inboxTool, consolidateTool,
-		lintTool, taskListTool, taskClaimTool, taskCreateTool, taskUpdateTool, taskNoteTool}
+		lintTool, healthTool, taskListTool, taskClaimTool, taskCreateTool, taskUpdateTool, taskNoteTool}
 }
 
 func TestCatalogRatchet(t *testing.T) {
@@ -295,6 +295,7 @@ func TestCatalogRatchet(t *testing.T) {
 		putTool:         {"frontmatter", "new version", "answers near"},
 		changesTool:     {"since a cursor", "never content"},
 		lintTool:        {"Changes nothing unless fix is apply"},
+		healthTool:      {"okf_lint", "changes nothing"},
 		taskClaimTool:   {"renewed", "task:null", "lease_expires_at"},
 		editTool:        {fieldDerivedFrom},
 		inboxTool:       {"suggestions, not decisions", "duplicates folded", "q: waiting episodes by words", "does not consolidate, search concepts or mark", "memory_consolidate marks"},
@@ -305,6 +306,7 @@ func TestCatalogRatchet(t *testing.T) {
 		}
 	}
 	assert.False(t, lintTool.Annotations.ReadOnlyHint, "okf_lint writes on fix: apply: not read-only")
+	assert.True(t, healthTool.Annotations.ReadOnlyHint, "memory_health reads alone")
 	for _, set := range groupSets {
 		t.Run(set.name, func(t *testing.T) {
 			tools, instructions, size := catalogBytes(t, set.groups)
@@ -398,6 +400,7 @@ func TestParameterRatchet(t *testing.T) {
 		toolMemoryInbox:       {keyBundle, keyBundle},
 		toolMemoryConsolidate: {keyBundle, "bundle episodes outcome"},
 		toolOKFLint:           {"", ""},
+		toolMemoryHealth:      {"", ""}, // the lint group's read: a bundle named or none
 		toolTaskList:          {keyBundle, keyBundle},
 		toolTaskClaim:         {keyBundle, keyBundle},
 		toolTaskCreate:        {keyBundle, "bundle title"},
