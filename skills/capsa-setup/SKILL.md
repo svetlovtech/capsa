@@ -139,11 +139,11 @@ container first.
 
 Release assets are named `capsa_<version>_<os>_<arch>.tar.gz` (`.zip` on
 Windows): linux amd64/arm64, darwin amd64/arm64 (Apple silicon is arm64),
-windows amd64/arm64. **`0.3.3` (2026-12-08) is the release the README describes** — `0.2.0` was
+windows amd64/arm64. **`0.3.4` (2026-12-08) is the release the README describes** — `0.2.0` was
 the first release of the build on HelixDB. `0.1.0` is retracted — it ran on a store that is gone — and so are `0.2.0`
 and `0.3.0`: the repository's history was rewritten after them on 2026-12-07, and their tags point into the new
-history. Do not install them. The archive of 0.3.3 is at
-`https://github.com/svetlovtech/capsa/releases/tag/v0.3.3`, and
+history. Do not install them. The archive of 0.3.4 is at
+`https://github.com/svetlovtech/capsa/releases/tag/v0.3.4`, and
 `https://github.com/svetlovtech/capsa/releases/latest` gives the newest: verify
 it against `checksums.txt` and unpack it into a directory on `PATH`. When the
 release's assets do not answer — check the URL — the build is `main`: with
