@@ -263,12 +263,12 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:            {25440, 4250, 9780, 8350, 1410}, // 24 691 B (17 tools), 2026-12-06, Skills gone: descriptions 4 120, input 9 488, output 8 102, annotations 1 361 — the four skill tools left and two descriptions lost a clause; every ceiling, the total too, moved down to what it measured, as the parts' rule says
-	GroupMemory:          {11500, 2090, 4650, 3360, 710},  // 11 423 (9 tools): descriptions 2 024, input 4 512, output 3 255, annotations 686
-	"memory+consolidate": {16650, 2750, 6340, 5480, 870},  // 16 165 (11 tools), 2026-12-06: memory_inbox took q (the waiting episodes by their words, opt-in) and its page a score — input 6 147, output 5 348; descriptions 2 707, annotations 841. The total and the input moved by what they measured, as the parts' rule says
-	groupsMemoryLint:     {13650, 2340, 5210, 4250, 810},  // 13 248 (10 tools), 2026-12-07: okf_lint's answer carries missing_targets, the ranked link targets that are not in the bundle — output 4 122; descriptions 2 268, input 5 054, annotations 777. The total and the output moved by what they measured, as the parts' rule says
-	"memory+tasks":       {18730, 3330, 7540, 5320, 1150}, // 18 181 (14 tools), 2026-12-05, the merge of the task tools: descriptions 3 227, input 7 311, output 5 165, annotations 1 115 — task_note joined and task_list carries the holder and the rank, task_update cancel and reopen; the total moved with them, by the parts' rule
-	GroupCore:            {7440, 1190, 2940, 2310, 390},   // 7 217 (5 tools: memory_search, memory_get, memory_edit, memory_store, memory_whoami), 2026-12-06 — the core profile as a group list; the parts are its measured bytes plus 3 %
+	groupsAll:            {26980, 4320, 10160, 9430, 1410}, // 26 186 B (17 tools), 2026-12-08: task_claim took `context` — one property on its input schema, the context's view on its output (the hits and the two lists of the dependencies), and a clause in its description — descriptions 4 194, input 9 859, output 9 152, annotations 1 361; the total, the descriptions, the input and the output moved to what they measured, as the parts' rule says. Before: 24 691 B, 2026-12-06, Skills gone
+	GroupMemory:          {11500, 2090, 4650, 3360, 710},   // 11 423 (9 tools): descriptions 2 024, input 4 512, output 3 255, annotations 686
+	"memory+consolidate": {16650, 2750, 6340, 5480, 870},   // 16 165 (11 tools), 2026-12-06: memory_inbox took q (the waiting episodes by their words, opt-in) and its page a score — input 6 147, output 5 348; descriptions 2 707, annotations 841. The total and the input moved by what they measured, as the parts' rule says
+	groupsMemoryLint:     {13650, 2340, 5210, 4250, 810},   // 13 248 (10 tools), 2026-12-07: okf_lint's answer carries missing_targets, the ranked link targets that are not in the bundle — output 4 122; descriptions 2 268, input 5 054, annotations 777. The total and the output moved by what they measured, as the parts' rule says
+	"memory+tasks":       {20080, 3360, 7920, 6260, 1150},  // 19 486 (14 tools), 2026-12-08: task_claim took `context` — one property on its input schema, the context's view on its output, and a clause in its description — descriptions 3 255, input 7 682, output 6 071, annotations 1 115; the total, the descriptions, the input and the output moved to what they measured, by the parts' rule. Before: 18 181, 2026-12-05
+	GroupCore:            {7440, 1190, 2940, 2310, 390},    // 7 217 (5 tools: memory_search, memory_get, memory_edit, memory_store, memory_whoami), 2026-12-06 — the core profile as a group list; the parts are its measured bytes plus 3 %
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
@@ -310,7 +310,10 @@ func TestCatalogRatchet(t *testing.T) {
 			tools, instructions, size := catalogBytes(t, set.groups)
 			// 841 measured (2026-12-05): 803 before the rewrite, +38 for the
 			// queue, `fields` and the words — under the 850 the cap held.
-			assert.LessOrEqual(t, len(instructions), 850, "the instructions stay short: 841 measured")
+			// 840 on 2026-12-08: the clause on a claim's context came in
+			// (+77), the sentence on a cut answer and «a large bundle: »
+			// went — a cut answer names its own fields.
+			assert.LessOrEqual(t, len(instructions), 850, "the instructions stay short: 840 measured")
 			// The sentences the usability test found an agent needed and did
 			// not have (2026-12-05): a diet must not bring that back.
 			for _, need := range []string{

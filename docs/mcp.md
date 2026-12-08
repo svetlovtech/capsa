@@ -484,8 +484,8 @@ second net. This table is held to the file by `TestCatalogBytesDocument`:
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- | --- |
 | `all` | `read` | 8 | 13 622 | 13 622 |
-| `all` | `write` | 17 | 25 162 | 25 162 |
-| `all` | `all` | 17 | 25 162 | 25 162 |
+| `all` | `write` | 17 | 26 171 | 26 171 |
+| `all` | `all` | 17 | 26 171 | 26 171 |
 | `memory` | `read` | 5 | 6 803 | 6 803 |
 | `memory` | `write` | 9 | 11 378 | 11 378 |
 | `memory` | `all` | 9 | 11 378 | 11 378 |
@@ -496,12 +496,14 @@ second net. This table is held to the file by `TestCatalogBytesDocument`:
 | `memory+lint` | `write` | 10 | 13 203 | 13 203 |
 | `memory+lint` | `all` | 10 | 13 203 | 13 203 |
 | `memory+tasks` | `read` | 6 | 8 406 | 8 406 |
-| `memory+tasks` | `write` | 14 | 18 462 | 18 462 |
-| `memory+tasks` | `all` | 14 | 18 462 | 18 462 |
+| `memory+tasks` | `write` | 14 | 19 471 | 19 471 |
+| `memory+tasks` | `all` | 14 | 19 471 | 19 471 |
 | `core` | `read` | 3 | 4 089 | 4 089 |
 | `core` | `write` | 5 | 7 174 | 7 174 |
 | `core` | `all` | 5 | 7 174 | 7 174 |
-| — | `instructions` | — | 844 |
+| — | `instructions` | — | 840 |
+
+On 2026-12-08 the four cells that list `task_claim` moved by 1 009 B — `all` 25 162 → 26 171, `memory+tasks` 18 462 → 19 471: the tool took `context`, one property on its input schema and, on its output schema, the context's view — the hits and the two lists of the dependencies (§6). The instructions went from 844 to 840 B the same day (§1).
 
 The six cells with the `consolidate` group carry 402 B more than on 2026-12-05 (2026-12-06, the merged tree: `q` with its `score`, the banner and the fold of equal episodes on one page — §3, §6b).
 
