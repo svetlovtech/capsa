@@ -92,12 +92,16 @@ const deprecateSchema = `{
 const expectedVersion = `,"expected_version": {"type": "integer", "minimum": 0, "description": "Absent: no check. 0: the concept must not exist. n: the stored version the write expects"}`
 
 // changesSchema is memory_changes' input: the feed of what changed, oldest
-// first, from a cursor — an integer, the audit row's id. An absent since is
-// a baseline at the head.
+// first, from a cursor — an integer, the audit row's id — or from a time
+// (since_time, for a client that kept no cursor). Neither given is a
+// baseline at the head; both is refused by the tool, as is a time that does
+// not parse — the schema names the shape and enforces none of it, so that
+// the refusal is the tool's answer and not the server's.
 const changesSchema = `{
   "type": "object",
   "properties": {
     "since": {"type": "integer", "minimum": 0, "description": "The last page's next_cursor; 0 is the beginning; absent: a baseline at the head (no changes, next_cursor = the head)"},
+    "since_time": {"type": "string", "description": "A time instead of since, RFC 3339 with an offset: the feed opens at its first change at or after it; no change is: the baseline's page. Not with since"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Changes per page, 1 to 500; default 100"},
     "bundle": {"type": "string", "description": "Only the changes of this bundle slug"}
   },

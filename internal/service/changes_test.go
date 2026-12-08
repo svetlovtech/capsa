@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -335,4 +336,79 @@ func TestChangesOpenNothing(t *testing.T) {
 	raw, err := json.Marshal(page)
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), marker)
+}
+
+// The feed opens at a time: the page from the first row at or after it —
+// the rows the cursor before that row answers — the beginning before the
+// first row, the baseline's page after the last; the token's restriction
+// holds as on every read. The rows are written one after another: their
+// `at` is the server's clock and nothing in the service sets it, so the
+// times asked are the rows' own, an hour before the first and a day after
+// the last (the seek across hours and days is the store's own test).
+func TestChangesAt(t *testing.T) {
+	svc, _ := newService(t, nil)
+	writer := token(t, svc, store.ScopeWrite)
+	for _, path := range []string{"notes/a", "notes/b", "notes/c"} {
+		_, _, err := svc.PutConcept(t.Context(), writer, fixtureAlpha, path, "---\ntype: Note\n---\n"+path+"\n")
+		require.NoError(t, err)
+	}
+	whole, err := svc.Changes(t.Context(), writer, new(int64(0)), "", 0)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(whole.Changes), 3)
+	first, last := whole.Changes[0], whole.Changes[len(whole.Changes)-1]
+
+	// Before the first row: the beginning, the page since 0 answers.
+	fromStart, err := svc.ChangesAt(t.Context(), writer, first.At.Add(-time.Hour), "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, whole, fromStart)
+
+	// A row's own time opens the feed at that row: the page the cursor
+	// before it answers. A time after the last row is the baseline's page.
+	atFirst, err := svc.ChangesAt(t.Context(), writer, first.At, "", 0)
+	require.NoError(t, err)
+	before := first.Cursor - 1
+	byCursor, err := svc.Changes(t.Context(), writer, &before, "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, byCursor, atFirst)
+	after, err := svc.ChangesAt(t.Context(), writer, last.At.Add(24*time.Hour), "", 0)
+	require.NoError(t, err)
+	assert.Empty(t, after.Changes, "no row is at or after the time: nothing to replay")
+	assert.False(t, after.HasMore)
+	base, err := svc.Changes(t.Context(), writer, nil, "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, base.Next, after.Next, "and the cursor is the head, where the baseline's is")
+
+	// A later row's time: from the first row at or after it on. The limit
+	// and the cursor are the feed's own: a page cut at the limit resumes
+	// after its last row.
+	second := whole.Changes[1]
+	cut, err := svc.ChangesAt(t.Context(), writer, second.At, "", 1)
+	require.NoError(t, err)
+	require.Len(t, cut.Changes, 1)
+	assert.Equal(t, second.Path, cut.Changes[0].Path)
+	assert.True(t, cut.HasMore)
+	assert.Equal(t, second.Cursor, cut.Next)
+	resumed, err := svc.Changes(t.Context(), writer, &cut.Next, "", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, resumed.Changes)
+	for _, c := range resumed.Changes {
+		assert.Greater(t, c.Cursor, second.Cursor)
+	}
+
+	// The bundle named narrows, and one the token may not read answers as
+	// unknown; a restricted token's page never shows a foreign bundle.
+	_, _, err = svc.PutConcept(t.Context(), writer, fixtureBeta, notePathB, "---\ntype: Note\n---\nbeta\n")
+	require.NoError(t, err)
+	_, restricted, err := svc.CreateToken(t.Context(), fixtureAdmin, "alpha-only", []string{store.ScopeRead}, []string{fixtureAlpha})
+	require.NoError(t, err)
+	page, err := svc.ChangesAt(t.Context(), restricted, first.At.Add(-time.Hour), "", 0)
+	require.NoError(t, err)
+	require.Len(t, page.Changes, 3, "a foreign bundle's change never appears")
+	for _, c := range page.Changes {
+		assert.Equal(t, fixtureAlpha, c.Bundle)
+	}
+	_, err = svc.ChangesAt(t.Context(), restricted, first.At, fixtureBeta, 0)
+	assert.ErrorIs(t, err, ErrNoBundle, "a foreign bundle named is not found")
+	_, err = svc.ChangesAt(t.Context(), restricted, first.At, "ghost", 0)
+	assert.ErrorIs(t, err, ErrNoBundle)
 }

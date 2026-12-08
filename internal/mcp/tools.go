@@ -42,8 +42,8 @@ const fieldVersion = "version"
 // caches and refetches exactly what moved.
 var changesTool = &gomcp.Tool{
 	Name: "memory_changes",
-	Description: "List what changed since a cursor — concepts put, edited, deprecated, removed; tasks, imports — oldest first: cursor, time, kind, actor, bundle, path, version. " +
-		"Identifiers only, never content; nothing is pushed. Absent since: a baseline at the head.",
+	Description: "List what changed since a cursor — or since_time, a time instead of the cursor — concepts put, edited, deprecated, removed; tasks, imports — oldest first: cursor, time, kind, actor, bundle, path, version. " +
+		"Identifiers only, never content; nothing is pushed. Neither given: a baseline at the head.",
 	Annotations: &readOnly,
 	InputSchema: json.RawMessage(changesSchema),
 }
@@ -449,10 +449,14 @@ type whoamiOutput struct {
 
 // changesInput is the feed's arguments: since nil is a baseline at the head,
 // 0 the beginning, n the cursor a page answered (an int64: the audit id).
+// SinceTime opens the feed at a time instead — for a client that kept no
+// cursor; empty is not given. Both given is refused by the handler: the
+// schema cannot say that one property excludes another.
 type changesInput struct {
-	Since  *int64 `json:"since"`
-	Limit  int    `json:"limit"`
-	Bundle string `json:"bundle"`
+	Since     *int64 `json:"since"`
+	SinceTime string `json:"since_time"`
+	Limit     int    `json:"limit"`
+	Bundle    string `json:"bundle"`
 }
 
 // changesOutput is a page of the feed, oldest first. A row is the store's
@@ -839,19 +843,50 @@ func editOperation(in *editInput) string {
 	}
 }
 
-// changes is the feed: a page after a cursor, or a baseline at the head.
-// The page is cut to the byte budget like any list; the cursor follows the
-// last row kept. A budget that cannot hold one row is refused, not answered
-// with an empty page a client would read as "nothing changed".
+// feedTime is the shape of since_time: an RFC 3339 stamp with its offset —
+// a time without one is not a moment and is refused.
+const feedTime = time.RFC3339
+
+// openFeed is the page the arguments ask for: after a cursor, from a time,
+// or the baseline at the head. The two ways of opening are refused together,
+// and a since_time that is not a stamp with an offset — the schema describes
+// the shape and enforces none of it, so that the refusal is the tool's own
+// answer.
+func (s *Server) openFeed(ctx context.Context, tok *store.Token, in changesInput) (*gomcp.CallToolResult, *service.ChangePage) {
+	if in.Since != nil && in.SinceTime != "" {
+		return invalid("memory_changes", "since and since_time are both given: one opens the feed — a cursor or a time"), nil
+	}
+	if in.SinceTime == "" {
+		page, err := s.svc.Changes(ctx, tok, in.Since, in.Bundle, in.Limit)
+		if err != nil {
+			return fail("memory_changes", err), nil
+		}
+		return nil, page
+	}
+	at, err := time.Parse(feedTime, in.SinceTime)
+	if err != nil {
+		return invalid("memory_changes", "since_time must be a time in RFC 3339 with its offset, as 2026-01-02T15:04:05+03:00"), nil
+	}
+	page, err := s.svc.ChangesAt(ctx, tok, at, in.Bundle, in.Limit)
+	if err != nil {
+		return fail("memory_changes", err), nil
+	}
+	return nil, page
+}
+
+// changes is the feed: a page after a cursor, from a time, or a baseline at
+// the head. The page is cut to the byte budget like any list; the cursor
+// follows the last row kept. A budget that cannot hold one row is refused,
+// not answered with an empty page a client would read as "nothing changed".
 func (s *Server) changes(ctx context.Context, _ *gomcp.CallToolRequest, in changesInput) (*gomcp.CallToolResult, changesOutput, error) {
 	var out changesOutput
 	tok, res := s.require(ctx, store.ScopeRead)
 	if res != nil {
 		return res, out, nil
 	}
-	page, err := s.svc.Changes(ctx, tok, in.Since, in.Bundle, in.Limit)
-	if err != nil {
-		return fail("memory_changes", err), out, nil
+	res, page := s.openFeed(ctx, tok, in)
+	if res != nil {
+		return res, out, nil
 	}
 	rows := page.Changes
 	if rows == nil {
