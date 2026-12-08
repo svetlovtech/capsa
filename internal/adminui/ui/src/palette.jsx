@@ -82,19 +82,20 @@ function screensOf(sections) {
 function pageOf(screens, kept, typed, variants) {
   const bundles = kept?.bundles || []
   const concepts = kept?.concepts || []
-  if (!typed) return { recent: recent.map((k) => concepts.find((c) => keyOf(c) === k)).filter(Boolean), screens: screens.filter((s) => s.own), bundles: [], concepts: [] }
+  if (!typed) return { recent: recent.map((k) => concepts.find((c) => keyOf(c) === k)).filter(Boolean), screens: screens.filter((s) => s.own).map((item) => ({ item, needles: [] })), bundles: [], concepts: [] }
   const short = typed.length < 2
   return { recent: [], ...fit(findRows(screens, (s) => s.texts, variants), short ? [] : findRows(bundles, (b) => [b.slug, b.title, b.description], variants), short ? [] : locateConcepts(concepts, variants)) }
 }
 
 // rowsOfPage is the page's rows in the order the list draws them and the
-// keyboard walks them, each with the route it opens.
+// keyboard walks them, each with the row of the index it shows (`item`), the
+// hit that found it when a query did, and the route it opens.
 function rowsOfPage(page) {
   return [
-    ...page.recent.map((item) => ({ kind: 'recent', item, to: browseTo(item.bundle, item.path) })),
-    ...page.screens.map((hit) => ({ kind: 'screen', hit, to: hit.item.path })),
-    ...page.bundles.map((hit) => ({ kind: 'bundle', hit, to: `/browse/${encodeURIComponent(hit.item.slug)}` })),
-    ...page.concepts.map((hit) => ({ kind: 'concept', hit, to: browseTo(hit.item.bundle, hit.item.path) })),
+    ...page.recent.map((item) => ({ kind: 'recent', item, hit: null, to: browseTo(item.bundle, item.path) })),
+    ...page.screens.map((hit) => ({ kind: 'screen', item: hit.item, hit, to: hit.item.path })),
+    ...page.bundles.map((hit) => ({ kind: 'bundle', item: hit.item, hit, to: `/browse/${encodeURIComponent(hit.item.slug)}` })),
+    ...page.concepts.map((hit) => ({ kind: 'concept', item: hit.item, hit, to: browseTo(hit.item.bundle, hit.item.path) })),
   ]
 }
 
