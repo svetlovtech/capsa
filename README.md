@@ -244,7 +244,7 @@ What a token sees in `tools/list` is the groups the configuration enables met wi
 
 ## Quality and cost
 
-One corpus, measured through `memory_search` on HelixDB 3.9.0 on 2026-12-05: 75 questions over an OKF bundle of 898 concepts and 5,758 chunks — 70 answerable, each with one gold file, and 5 unanswerable. The question set is not published: it references private documents. The method and every figure: [the benchmark](docs/benchmark.md). R@k: the gold file among the first k hits; MRR@10: the mean of the reciprocal ranks, to ten.
+One corpus, measured through `memory_search` on HelixDB 3.9.0 on 2026-12-05: 75 questions over an OKF bundle of 898 concepts and 5,758 chunks. There are 70 answerable questions, each with one gold file, and 5 unanswerable. The question set is not published: it references private documents. The method and every figure: [the benchmark](docs/benchmark.md). R@k: the gold file among the first k hits; MRR@10: the mean of the reciprocal ranks, to ten.
 
 | Search | R@1 | R@3 | R@5 | R@10 | MRR@10 | A call at the store, p50 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -252,7 +252,7 @@ One corpus, measured through `memory_search` on HelixDB 3.9.0 on 2026-12-05: 75 
 | By vectors: `qwen3-embedding-8b` at 1024 wide, recipe `v1` — not the shipped values (`cheap`, below) — no reranker | 51 % | 74 % | 80 % | 86 % | 0.641 | 293 ms |
 | The same with the cross-encoder `rerank-3-lite` (opt-in) | 64 % | 89 % | 90 % | 90 % | 0.761 | 293 ms, plus the reranker's call |
 
-Also at the store, on a server keeping its graph in memory ([the benchmark](docs/benchmark.md), "The cost of one call at the store"): a page of 20 concepts 3.0 ms at p50; a write 101 ms awaited and 1.1 ms unawaited. Through the product, the providers' calls included: by vectors 829 ms at p50 (the slowest call of that day: 46 s), reranked 1 434 ms, by words 116 ms.
+Also at the store, on a server keeping its graph in memory ([the benchmark](docs/benchmark.md#the-cost-of-one-call-at-the-store)). There a page of 20 concepts takes 3.0 ms at p50; a write takes 101 ms awaited and 1.1 ms unawaited. Through the product, with the providers' calls, a search by vectors answers in 829 ms at p50. The slowest call of that day took 46 s. Reranked, it is 1 434 ms; by words, 116 ms.
 
 The presets are a named choice of a recipe, a model and its width, and a reranker or none. On the same 75 questions, on the graph ([the benchmark](docs/benchmark.md), 2026-12-05):
 
@@ -262,13 +262,13 @@ The presets are a named choice of a recipe, a model and its width, and a reranke
 | `cheap` | recipe `v2`, the default model (`pplx-embed-v2`) at 1024 wide — the default — no reranker | 84.3 % / 0.701 | 0.04 | 0.68 s / 0.91 s |
 | `best` | recipe `v1` of `qwen3-embedding-8b` with `rerank-3-lite`; the reranker is not measured over the default model | 90.0 % / 0.761 | 0.14, plus the query's embedding | 1 434 ms / 9.5 s |
 
-capsa ships with `cheap`'s values. Among the first eight distinct files of an answer — the page `memory_search` gives by default — `cheap` finds within one question of `best` ([the benchmark](docs/benchmark.md), «The first eight distinct files»). An installation keeps the model, width and recipe it was built with (`CAPSA_EMBEDDINGS_MODEL`, `CAPSA_EMBEDDINGS_DIM`, `CAPSA_EMBEDDINGS_RECIPE`); to switch, change the setting and run `capsa index`.
+capsa ships with `cheap`'s values. Among the first eight distinct files of an answer — the page `memory_search` gives by default — `cheap` finds within one question of `best` ([the benchmark](docs/benchmark.md#the-first-eight-distinct-files)). An installation keeps the model, width and recipe it was built with (`CAPSA_EMBEDDINGS_MODEL`, `CAPSA_EMBEDDINGS_DIM`, `CAPSA_EMBEDDINGS_RECIPE`); to switch, change the setting and run `capsa index`.
 
-The default model's vector is 1024 wide. At 512 the first place is lost on seven questions of 70 and won on none. In public the default model reaches 0.379 and 0.755 nDCG@10 at 1024 — 0.379 against 0.369 on NFCorpus and 0.755 against 0.756 on SciFact, where the two widths do not differ (2026-12-06). At 512, measured on `qwen3-embedding-8b`, a vector is half the bytes — 11.8 MB for the benchmark's 5,758 chunks against 23.6 MB — and the store's search answers 28 % faster at p50.
+The default model's vector is 1024 wide. At 512 the first place is lost on seven questions of 70 and won on none. In public the default model reaches 0.379 and 0.755 nDCG@10 at 1024 (2026-12-06). On NFCorpus that is 0.379 against 0.369, on SciFact 0.755 against 0.756: the two widths do not differ. At 512, measured on `qwen3-embedding-8b`, a vector is half the bytes: 11.8 MB for the benchmark's 5,758 chunks against 23.6 MB. The store's search answers 28 % faster at p50.
 
-In public, two test sets of BEIR, through the product on 2026-12-05 ([the benchmark](docs/benchmark.md)): on NFCorpus the word search reaches nDCG@10 0.297 against the published BM25's 0.325, on SciFact 0.642 against 0.665; `all-minilm:22m`, a small local model 384 wide, reaches 0.325 and 0.671. By R@5: 61.6 % and 72.7 % by words, 64.4 % and 75.3 % by vectors. They are English retrieval sets, not memory: they say where the search stands among retrieval systems, not how well it answers an agent.
+The word search also ran two public test sets of BEIR, through the product on 2026-12-05 ([the benchmark](docs/benchmark.md)). On NFCorpus it reaches nDCG@10 0.297 against the published BM25's 0.325, and on SciFact 0.642 against 0.665; `all-minilm:22m`, a small local model 384 wide, reaches 0.325 and 0.671. By R@5: 61.6 % and 72.7 % by words, 64.4 % and 75.3 % by vectors. They are English retrieval sets, not memory: they say where the search stands among retrieval systems, not how well it answers an agent.
 
-The memory, CPU, disk and the latency of every tool under 1, 8 and 32 concurrent clients are in [the benchmark](docs/benchmark.md) (2026-12-05, one runner, bundles of 1,000 and 10,000 concepts): capsa 16 to 37 MiB from idle to the 32-client stage, HelixDB 68 to 831 MiB; a search by words at p95 1.2 s on 1,000 concepts and 3.8 s on 10,000 under 32 clients.
+The memory, CPU, disk and the latency of every tool under 1, 8 and 32 concurrent clients are in [the benchmark](docs/benchmark.md). The measurement took one runner and bundles of 1,000 and 10,000 concepts (2026-12-05). From idle to the 32-client stage: capsa 16 to 37 MiB, HelixDB 68 to 831 MiB. Under 32 clients, a search by words at p95 takes 1.2 s on 1,000 concepts and 3.8 s on 10,000.
 
 With a local embeddings endpoint nothing is billed; with a hosted one, the query's embedding is — a repeated query reuses a cached vector.
 
