@@ -87,6 +87,15 @@ func token(t *testing.T, svc *Service, scopes ...string) *store.Token {
 	return tok
 }
 
+// withoutLint is an import's stats with the lint apart: a comparison of a
+// whole ImportStats is about the store's counts, and what the linter found
+// in the fixture is asserted by the lint's own tests — the top rules here.
+func withoutLint(st *ImportStats) ImportStats {
+	out := *st
+	out.Lint = LintCounts{}
+	return out
+}
+
 func TestImportExportRoundTrip(t *testing.T) {
 	svc, _ := newService(t, nil)
 	root := writeFiles(t, map[string]string{
@@ -100,7 +109,12 @@ func TestImportExportRoundTrip(t *testing.T) {
 
 	st, err := svc.ImportBundle(t.Context(), "import", root, fixtureOps, false, false)
 	require.NoError(t, err)
-	assert.Equal(t, ImportStats{Concepts: 2, Created: 2, Pending: 2, Edges: 1, Complete: true}, *st, "two concepts with one chunk each, one edge chat -> joy")
+	assert.Equal(t, ImportStats{Concepts: 2, Created: 2, Pending: 2, Edges: 1, Complete: true}, withoutLint(st),
+		"two concepts with one chunk each, one edge chat -> joy")
+	// What the linter found is the directory's: the most of it is the two
+	// one-word titles, and a tie goes in id order.
+	assert.Equal(t, []RuleCount{{ID: "CAPSA-I016", Severity: okf.SeverityInfo, Count: 2}, {ID: "OKF-I002", Severity: okf.SeverityInfo, Count: 1},
+		{ID: "OKF-I003", Severity: okf.SeverityInfo, Count: 1}, {ID: "OKF-I014", Severity: okf.SeverityInfo, Count: 1}}, st.Lint.TopRules)
 
 	b, err := svc.bundle(t.Context(), fixtureOps)
 	require.NoError(t, err)
@@ -122,14 +136,14 @@ func TestImportExportRoundTrip(t *testing.T) {
 	// Re-import: nothing changes.
 	st, err = svc.ImportBundle(t.Context(), "import", root, fixtureOps, true, false)
 	require.NoError(t, err)
-	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 2, Edges: 1, Pending: 2, Complete: true}, *st, "nothing changes; the chunks still wait for a provider")
+	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 2, Edges: 1, Pending: 2, Complete: true}, withoutLint(st), "nothing changes; the chunks still wait for a provider")
 
 	// A changed file becomes version 2; a removed file is pruned only on request.
 	require.NoError(t, os.WriteFile(filepath.Join(root, "services", "joy.md"), []byte(strings.Replace(joyFile, "8110", "8111", 1)), 0o600))
 	require.NoError(t, os.Remove(filepath.Join(root, "services", "chat.md")))
 	st, err = svc.ImportBundle(t.Context(), "import", root, fixtureOps, false, false)
 	require.NoError(t, err)
-	assert.Equal(t, ImportStats{Concepts: 1, Updated: 1, Edges: 1, Pending: 2, Complete: true}, *st,
+	assert.Equal(t, ImportStats{Concepts: 1, Updated: 1, Edges: 1, Pending: 2, Complete: true}, withoutLint(st),
 		"the new chunk waits, and so does chat's (no provider); the relink is the stored bundle's, so chat's link to joy stays until the prune takes chat")
 	_, err = svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), fixtureOps, "services/chat")
 	require.NoError(t, err, "still there without prune")
@@ -169,7 +183,7 @@ func TestImportExportRoundTrip(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "README.md"), []byte("# Ops readme\n\nHow to run things.\n"), 0o600))
 	st, err = svc.ImportBundle(t.Context(), "import", root, "wrapped", false, true)
 	require.NoError(t, err)
-	assert.Equal(t, ImportStats{Concepts: 2, Created: 2, Pending: 2, Complete: true}, *st, "joy.md (a concept) and the wrapped README")
+	assert.Equal(t, ImportStats{Concepts: 2, Created: 2, Pending: 2, Complete: true}, withoutLint(st), "joy.md (a concept) and the wrapped README")
 	c, err = svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), "wrapped", "README")
 	require.NoError(t, err)
 	assert.Equal(t, "Ops readme", c.Title)
