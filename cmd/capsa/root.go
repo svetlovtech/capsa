@@ -35,8 +35,7 @@ func newRootCmd() *cobra.Command {
 		Short: "A memory and knowledge base for AI agents over HelixDB",
 		Long: "capsa keeps OKF knowledge bundles in HelixDB, and serves\n" +
 			"them to agents over MCP, searched by meaning and by words and consolidated by the agent.\n" +
-			"Nothing is hosted but the database: the binary builds the indexes of its graph at every start.\n" +
-			"It stores plaintext.",
+			"Nothing is hosted but the database: the binary builds the indexes of its graph at every start.\n",
 		Version:       buildVersion(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
