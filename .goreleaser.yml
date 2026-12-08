@@ -151,8 +151,8 @@ snapshot:
   version_template: "{{ incpatch .Version }}-next"
 
 # The notes of the GitHub Release are the curated text of release.header and
-# release.footer, not a generated list of commits: the generator counts from the
-# previous release, and v0.1.0 was removed with its tag. The text names one
+# release.footer, not a generated list of commits: the generator would list
+# the commits since the previous release. The text names one
 # release; the next one rewrites it (docs/releases.md, the end of the page).
 changelog:
   disable: true
@@ -185,7 +185,6 @@ release:
 
     - **Upgrading from 0.3.5:** the binary or the image replaced, and nothing else — no migration, no vector made again, no index built; `capsa doctor` says `ready`. Two things change for a reader of the documents: the compose file builds nothing by default (it runs the published image; `CAPSA_IMAGE_TAG` names another tag), and `capsa import` refuses a directory in which a line looks like a secret (`--allow-secrets` stores it as written).
     - The HelixDB server answers to no password of its own: the compose file keeps it on loopback, with its data on a volume. `docs/hardening.md` says how to put the data on an encrypted disk, a proxy in front of it and a backup under a key.
-    - capsa stores **plaintext**. There is no encryption setting.
   footer: |
     **Install.** Archives for linux, darwin and windows (amd64, arm64), Linux
     packages (`.deb`, `.rpm`, `.apk`), the Docker image

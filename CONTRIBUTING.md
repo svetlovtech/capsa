@@ -5,7 +5,7 @@ Thanks for your interest. This guide gets you from a clone to a passing PR in un
 ## Prerequisites
 
 - **Go 1.27** (the module pins `go 1.27.0`, toolchain `go1.27.4`; a newer toolchain downloads itself).
-- **A HelixDB server** — HelixDB 3.9.0 (the image `ghcr.io/helixdb/helixdb:v0.0.21`) is what capsa is tested on. capsa stores plaintext: the graph holds the knowledge in the clear, so run one on loopback and give it no data you would not show. Usually there is nothing to install: the test harness (`internal/testdb`) copies the server binary out of the image once, into `os.UserCacheDir()/capsa/`, and starts one server per test binary. `HELIX_BIN` names a binary you already have and `HELIX_URL` a server that already runs; on a system where that Linux binary cannot run, the harness starts one container per test binary instead. To start one by hand:
+- **A HelixDB server** — HelixDB 3.9.0 (the image `ghcr.io/helixdb/helixdb:v0.0.21`) is what capsa is tested on. Run one on loopback and give it no data you would not show ([docs/hardening.md](docs/hardening.md) says how the data is protected). Usually there is nothing to install: the test harness (`internal/testdb`) copies the server binary out of the image once, into `os.UserCacheDir()/capsa/`, and starts one server per test binary. `HELIX_BIN` names a binary you already have and `HELIX_URL` a server that already runs; on a system where that Linux binary cannot run, the harness starts one container per test binary instead. To start one by hand:
 
   ```bash
   docker run -d --rm -p 127.0.0.1:6969:8080 -e HELIX_TELEMETRY_LEVEL=off ghcr.io/helixdb/helixdb:v0.0.21
@@ -98,7 +98,7 @@ These are the rules the tests enforce. Breaking one of them is a bug even when t
 2. **All content reads and writes go through `internal/store`.** It is the only package that reads or writes a node's content — a concept's body, a chunk's text, an episode; the service asks it and never speaks to the graph itself.
 3. **Every search mode applies the token's bundle restriction.** `store.Filter.BundleIDs` is the one filter both the vector and the full-text search share; `TestTokenBundleRestrictionHoldsInEverySearchMode` fails when a mode forgets it.
 4. **Destructive mass operations default to a dry run or require `--yes`.** `capsa lint --fix` is the model: without `--yes` nothing is written and a file that would change makes it exit 1; `capsa export` refuses a non-empty directory without `--yes`.
-5. **capsa stores plaintext, and no write seals anything.** A property that holds content is stored as it came; there is no key and no setting that takes one. Say so wherever a text first mentions storage, and never log a body, a chunk text or a query.
+5. **No setting takes a key.** A property that holds content is stored as it came; a document that mentions storage says how the data is protected ([docs/hardening.md](docs/hardening.md)), and no log line carries a body, a chunk text or a query.
 6. **A new dependency passes `scripts/thirdparty.sh`.** The script reads the licence at the module's root and fails on one it does not know or on a `NOTICE` file not carried under `docs/licenses/notices/`; a licence it has never seen gets a signature in the script, and the module's notice travels in the release's `THIRD-PARTY.md`.
 7. **The change feed is the audit log.** A write commits with its audit row or not at all: a write whose audit row is dropped is a change no agent can see, since the change feed (`memory_changes`) is built on that log.
 

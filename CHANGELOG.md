@@ -13,6 +13,8 @@
 
 ### Changed
 
+- **docs** — the documents say the present: one store holds the graph, the vectors and the words, and how the data is protected
+  is in [docs/hardening.md](docs/hardening.md); the figures of 2026-12-04 stand under their own label in the benchmark.
 - **search** — a logged search keeps the concepts it found: its row of the query log stores the keys (`slug/path`) of the first eight
   hits of its answer, a concept once, in the answer's order, and the admin API's `/queries` and `/queries/{id}` answer them as `hits`
   beside `token_id` and `bundle` (each absent when the row has none). Identifiers only — no text, no score; a row written before
