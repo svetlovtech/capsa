@@ -158,11 +158,11 @@ func TestSkillsAreHeldToTheCatalog(t *testing.T) {
 		dir, skill := filepath.Base(filepath.Dir(path)), document(t, path)
 		front := ""
 		if before, rest, ok := strings.Cut(skill, "---\n"); ok && before == "" {
-			_, front, _ = strings.Cut(rest, "\n---\n")
+			front, _, _ = strings.Cut(rest, "\n---\n")
 		}
 		require.True(t, strings.Contains("\n"+front+"\n", "\nname: "+dir+"\n"), "%s: its frontmatter does not name it %s", path, dir)
 		description := ""
-		for _, line := range strings.Split(front, "\n") {
+		for line := range strings.SplitSeq(front, "\n") {
 			if value, ok := strings.CutPrefix(line, "description:"); ok {
 				description = strings.TrimSpace(value)
 			}
