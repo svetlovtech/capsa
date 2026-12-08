@@ -229,13 +229,15 @@ func TestStoreAnswersNearWithoutProviderWithinItsBoundAndWhenTheSearchFails(t *t
 }
 
 // The output schema grows by the optional property alone: near is an object
-// the answer may leave out, its hits a way in each.
+// the answer may leave out, its hits a way in each. The schema is derived
+// here as addTool derives it when a server first registers the tool — putTool
+// carries none before that, and under -shuffle this runs before any server.
 func TestStoreOutputSchemaCarriesNearAsOptional(t *testing.T) {
-	raw := compact(t, putTool.OutputSchema)
+	schema, err := jsonschema.For[putOutput](nil)
+	require.NoError(t, err)
+	slimOutput(schema)
+	raw := compact(t, schema)
 	assert.Contains(t, raw, `"near"`)
-	var schema *jsonschema.Schema
-	require.IsType(t, schema, putTool.OutputSchema, "the schema is the SDK's")
-	schema = putTool.OutputSchema.(*jsonschema.Schema)
 	near, ok := schema.Properties["near"]
 	require.True(t, ok, "near is a property of the answer")
 	for _, key := range []string{"mode", "fallback_reason", "truncated", "related"} {
