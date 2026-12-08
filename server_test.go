@@ -202,8 +202,8 @@ func TestLoopbackRoutesAnswerAsAnUnknownPathFromOutside(t *testing.T) {
 	for _, route := range bearer.LoopbackRoutes() {
 		// A prefix covers a file of its own: the console's.
 		paths := []string{route.Pattern}
-		if strings.HasSuffix(route.Pattern, "/") {
-			paths = append(paths, route.Pattern+"favicon.svg")
+		if route.Pattern != "/" && strings.HasSuffix(route.Pattern, "/") {
+			paths = append(paths, route.Pattern+"favicon.svg") // the root has no path of its own
 		}
 		// A mux holding the route alone answers a wrong method as the
 		// server's does: its 405 is the one to keep.
@@ -226,6 +226,89 @@ func TestLoopbackRoutesAnswerAsAnUnknownPathFromOutside(t *testing.T) {
 			}
 		}
 	}
+}
+
+// At start the server says, once, when it binds an address whose host is not
+// loopback's — the compose file's `:8116` does — that the console and the
+// login answer a loopback peer alone, naming the way in; a loopback bind
+// prints nothing. A unit test: the line is the server's, nowhere a listener.
+func TestStartNamesTheConsoleLoopbackRule(t *testing.T) {
+	for _, tt := range []struct {
+		addr string
+		line bool
+	}{
+		{":8116", true},
+		{"0.0.0.0:8116", true},
+		{"[::]:8116", true},
+		{"capsa.internal:8116", true},
+		{"127.0.0.1:8116", false},
+		{"localhost:8116", false},
+		{"[::1]:8116", false},
+	} {
+		var out bytes.Buffer
+		noteConsoleLoopback(slog.New(slog.NewTextHandler(&out, nil)), tt.addr)
+		if !tt.line {
+			assert.Empty(t, out.String(), tt.addr)
+			continue
+		}
+		assert.Contains(t, out.String(), "level=INFO", tt.addr)
+		assert.Contains(t, out.String(), "addr="+tt.addr, tt.addr)
+		assert.Contains(t, out.String(), "capsa: the console and the login answer a loopback peer alone", tt.addr)
+		assert.Contains(t, out.String(), "docker-compose.host.yml", tt.addr)
+	}
+}
+
+// The root leads to the console from loopback — GET and HEAD answer 302 to
+// /admin/ — and from outside it is the mux's bare 404, as every route of the
+// console, with one line in the log: the peer and the route's name, and
+// nothing of the request. An unknown path and an open route are nobody's
+// refusal, and a wrong method on the root keeps the mux's 405.
+func TestRootLeadsToTheConsoleFromLoopback(t *testing.T) {
+	client := testdb.New(t)
+	srv := NewServer(&Config{HelixURL: urlLocalHelix, EmbeddingsModel: providerFake}, embed.NewFake(store.VectorDim))
+	logger, logs := logging()
+	require.NoError(t, srv.Start(context.Background(), client, logger))
+	h := srv.Handler()
+	const outside, inside = "192.0.2.1:1234", "127.0.0.1:4000"
+	const needle = "NEEDLE-7f3a"
+	refused := func() int { return strings.Count(logs.String(), "was refused: the peer is not loopback") }
+	get := func(method, target, peer string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, http.NoBody)
+		req.RemoteAddr = peer
+		req.Header.Set("X-Needle", needle)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		rec := get(method, "http://127.0.0.1:8116/", inside)
+		assert.Equal(t, http.StatusFound, rec.Code, method)
+		assert.Equal(t, "/admin/", rec.Header().Get("Location"), method)
+	}
+	assert.Zero(t, refused(), "a request from loopback writes nothing")
+
+	// From outside: what an unknown path gets — the status, the headers, the
+	// body — and the line.
+	unknown, root := get(http.MethodGet, "/no-such-path", outside), get(http.MethodGet, "/?q="+needle, outside)
+	assert.Equal(t, http.StatusNotFound, root.Code)
+	assert.Equal(t, unknown.Header(), root.Header())
+	assert.Equal(t, unknown.Body.String(), root.Body.String())
+	assert.Equal(t, 1, refused())
+	assert.Contains(t, logs.String(), "level=WARN")
+	assert.Contains(t, logs.String(), "peer=192.0.2.1") // the address, never the port
+	assert.Contains(t, logs.String(), `route="the root"`)
+	assert.Contains(t, logs.String(), "the console and the login answer a loopback peer alone")
+	assert.NotContains(t, logs.String(), needle, "no path and no header reaches the line")
+
+	for _, target := range []string{"/no-such-path", "/healthz", "/api/admin/bundles", "/mcp"} {
+		get(http.MethodGet, target, outside)
+	}
+	assert.Equal(t, 1, refused(), "an unknown path and an open route are nobody's refusal")
+	post := get(http.MethodPost, "/", inside)
+	assert.Equal(t, http.StatusMethodNotAllowed, post.Code)
+	assert.Equal(t, "GET, HEAD", post.Header().Get("Allow"))
+	assert.Equal(t, 1, refused())
 }
 
 func TestServerWithoutProvider(t *testing.T) {
@@ -298,6 +381,7 @@ func TestIndexOnce(t *testing.T) {
 	srv := NewServer(&Config{HelixURL: urlLocalHelix}, fake)
 	logger, logs := logging()
 	require.NoError(t, srv.Start(t.Context(), client, logger))
+	logs.Reset() // the pass's own words alone: a hand-built Config binds no loopback, and Start says so
 	pending := func() int {
 		n, err := store.New(client).CountPendingChunks(t.Context(), "", "")
 		require.NoError(t, err)

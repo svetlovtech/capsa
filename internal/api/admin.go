@@ -25,10 +25,20 @@ const Prefix = "/api/admin"
 // Handler holds the admin handlers.
 type Handler struct {
 	svc *service.Service
+	// onRefusal is told of every request the gate of a loopback-only route
+	// refuses — the login's three. Nil until RefusalsTo names it.
+	onRefusal bearer.Observer
 }
 
 // NewHandler creates the handler.
 func NewHandler(svc *service.Service) *Handler { return &Handler{svc: svc} }
+
+// RefusalsTo names who is told of every request the loopback gate of the
+// login's routes refuses (bearer.Refusal). It is set before Register.
+func (h *Handler) RefusalsTo(onRefusal bearer.Observer) *Handler {
+	h.onRefusal = onRefusal
+	return h
+}
 
 // Register mounts the table of routes (routes): a line of the admin API
 // under /api/admin behind the admin scope — route for route as before, the

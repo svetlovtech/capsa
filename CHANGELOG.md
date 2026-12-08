@@ -7,12 +7,38 @@
   linted and never stored, counted as `excluded` in the import's document; with `--prune` the flag needs `--yes`.
   The import's lint names where its findings come from: `top_rules`, the five rules with the most, in the
   document and in one line on stderr after the import, which says they do not block it.
+- **cli** — `capsa token create --apply` hands the entry to the client's own command: with `--client opencode`,
+  `claude-code` or `codex` it runs the vendor's `mcp add` with a reference to `CAPSA_TOKEN` where the token goes, so
+  the token is in neither the command line nor the file (Codex over stdio takes it in the arguments), and the answer's
+  `applied` says what ran and how it ended — beside the entry, for a client that is not on `PATH` or that fails (exit 1).
 - **store** — The seek by a time assumes the counter and the server's clock rise together; what it answers after
   the clock stepped back — a row of a window above the ceiling or below the floor, a change the feed at a time
   skips — is pinned by tests, and `docs/helixdb.md` section 8 says what is measured and what is only pinned.
 
+### Changed
+
+- **cli** — The compose file runs the published image (`ghcr.io/svetlovtech/capsa:<tag>`, the release's by default;
+  `CAPSA_IMAGE_TAG` names another) and builds nothing: one file, fetched into an empty directory, is a whole install —
+  no clone, no Go build — and an update is a change of the tag. A second file, `docker-compose.host.yml`, puts capsa
+  on the host's network for the console in a browser on the host, which the published port answered 404; the CLI is
+  taken out of the image with `docker compose cp capsa:/capsa ./capsa`.
+- **cli** — The HTTP port of both compose files is a variable, `CAPSA_HTTP_PORT` (8116 by default, read where every
+  variable of the files is): `docker-compose.yml` publishes it for the container's 8116, and `docker-compose.host.yml`
+  binds `127.0.0.1:<it>` on the host. A host whose 8116 is taken sets it in the `.env` beside the compose file instead
+  of editing either file; the container still listens on 8116.
+
 ### Fixed
 
+- **server** — A request for the console that is refused is one line in the log, and the root leads to the console from
+  loopback. The loopback gate takes an observer, and every refusal of a loopback-only route — the console, its files,
+  the root, the login's three — is one line at `warn`: the peer's address and the route's name, identifiers only, with
+  the clause that says why (a container's published port, or a proxy, makes the peer the gateway's address) and the way
+  in. At most one line a minute, the next line saying how many refusals it stands for; one slot, an injectable clock.
+  Before, an agent that reached the console through a compose file's published port read a 404 and a log without a line.
+  `GET` and `HEAD /` answer 302 to `/admin/` from loopback — the sixth loopback-only route, mounted as one method-less
+  `/`: `GET /` and the method-less twin of a route under it overlap with neither the more specific, which a mux refuses
+  — and from outside the bare 404 with the line. At start, when `CAPSA_HTTP_ADDR` binds an address whose host is not
+  loopback's, one line at `info` says the console and the login answer a loopback peer alone.
 - **adminui** — A locked dialog holds its quiet way out: while its request is in flight, the button that would close
   it without an answer — Cancel, Close, Keep it — is disabled on the condition that locks the dialog, as the hygiene's
   fix dialog already did, and the dialog says `aria-busy`. Before, a click on one closed the dialog mid-flight: the
