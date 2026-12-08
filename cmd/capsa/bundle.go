@@ -15,13 +15,25 @@ import (
 )
 
 // newImportCmd is `capsa import`: store an OKF bundle directory as a bundle.
+// --exclude leaves what its patterns name out of the directory, as capsa
+// reads it: never linted, never stored — and under --prune a stored concept
+// of it goes, which is why the two together ask for --yes.
 func newImportCmd(c *cli) *cobra.Command {
 	var dir, slug string
-	var prune, index, wrap bool
+	var exclude []string
+	var prune, index, wrap, yes bool
 	cmd := &cobra.Command{
 		Use:   "import",
 		Short: "Store an OKF bundle directory in the database",
 		Args:  cobra.NoArgs,
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			// The flags are parsed by now: the prune rule is answered
+			// before any configuration is read.
+			if err := importPruneUsage(exclude, prune, yes); err != nil {
+				return err
+			}
+			return cmd.Parent().PersistentPreRunE(cmd, nil)
+		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if dir == "" || slug == "" {
 				return usagef("import needs --dir and --slug")
@@ -36,7 +48,8 @@ func newImportCmd(c *cli) *cobra.Command {
 			// An import is not atomic: a run that fails leaves what it wrote,
 			// and its stats come back with the error — printed here, with the
 			// error, as one document; the next run finishes the work.
-			st, err := svc.ImportBundle(cmd.Context(), "cli", dir, slug, prune, wrap)
+			st, err := svc.ImportBundleWith(cmd.Context(), "cli", dir, slug,
+				service.ImportOptions{Prune: prune, Wrap: wrap, Exclude: exclude})
 			if err != nil {
 				if st != nil {
 					printJSON(importReport{ImportStats: *st, Error: err.Error()})
@@ -50,15 +63,49 @@ func newImportCmd(c *cli) *cobra.Command {
 				}
 			}
 			printJSON(report)
+			noteLint(cmd.ErrOrStderr(), st.Lint)
 			return nil
 		},
 	}
 	cmd.Flags().StringVarP(&dir, "dir", "d", "", "bundle directory (OKF markdown tree)")
 	cmd.Flags().StringVarP(&slug, "slug", "s", "", "bundle slug")
+	cmd.Flags().StringArrayVarP(&exclude, "exclude", "e", nil,
+		"leave what the pattern names out of the directory (repeatable; a name at any depth, a directory with its tree)")
 	cmd.Flags().BoolVarP(&prune, "prune", "p", false, "remove concepts of the bundle that the directory no longer holds")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "with --exclude and --prune: prune the concepts of the excluded paths too")
 	cmd.Flags().BoolVarP(&index, "index", "i", true, "embed the chunks left pending after the import")
 	cmd.Flags().BoolVarP(&wrap, "wrap", "w", false, "also import the plain markdown files (no OKF type) as concepts with synthesized frontmatter")
 	return cmd
+}
+
+// importPruneUsage is the prune rule of --exclude: an excluded path is not in
+// the directory as capsa reads it, so prune would delete its concepts — a
+// mass operation over files a person may not have in mind, which --yes
+// alone allows (AGENTS.md §5, rule 4).
+func importPruneUsage(exclude []string, prune, yes bool) error {
+	if len(exclude) > 0 && prune && !yes {
+		return usagef("--exclude with --prune needs --yes: an excluded path is not in the directory as capsa reads it, " +
+			"and prune would delete its concepts")
+	}
+	return nil
+}
+
+// noteLint says on stderr what the import's lint found, on one line: the
+// counts by severity, the rules most of the findings come from, and that
+// none of it blocked the import — a bundle that imports with thousands of
+// warnings is not broken, and `capsa lint --dir` prints every finding.
+// Only when there is a finding; a clean import prints nothing. Stdout
+// stays the document.
+func noteLint(w io.Writer, lint service.LintCounts) {
+	if len(lint.TopRules) == 0 {
+		return
+	}
+	rules := make([]string, len(lint.TopRules))
+	for i, r := range lint.TopRules {
+		rules[i] = r.ID + " × " + strconv.Itoa(r.Count)
+	}
+	_, _ = fmt.Fprintf(w, "lint: %d errors, %d warnings — they do not block the import; the five rules with the most: %s; "+
+		"capsa lint --dir prints them all\n", lint.Errors, lint.Warnings, strings.Join(rules, ", "))
 }
 
 // importReport is what `capsa import` prints: the stats of the import and

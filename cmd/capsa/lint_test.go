@@ -353,7 +353,8 @@ func TestLintStoredBundle(t *testing.T) {
 
 	out, err := cliRun(t, "import", flagDir, fixtureFixable, flagSlug, "kb", "--index=false")
 	require.NoError(t, err)
-	assert.Contains(t, out, "\"lint\": {\n    \"errors\": 0,\n    \"warnings\": 1\n  }", "the import reports the linter's counts")
+	assert.Contains(t, out, "\"lint\": {\n    \"errors\": 0,\n    \"warnings\": 1,\n    \"top_rules\": [\n",
+		"the import reports the linter's counts, then the rules most of its findings come from")
 
 	out, err = cliRun(t, cmdLint, flagSlug, "kb")
 	require.NoError(t, err, "warnings alone do not fail")
@@ -620,4 +621,43 @@ func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 4, freed.Version, "open, in_progress, open, fixed")
 	assert.Contains(t, freed.Content, "title: Held\n")
+}
+
+// `capsa lint --dir --exclude`: what the patterns name is left out of the
+// lint and of its hygiene — the scan's, once, a name at any depth — and the
+// fixes are the lint's: an excluded file has none, before and after a fix.
+// With --slug the flag is a usage error: its patterns name paths of a
+// directory, and a stored bundle has none.
+func TestLintExclude(t *testing.T) {
+	root := hygieneRoot(t)
+	out, err := cliRun(t, cmdLint, flagDir, root, "--exclude", "joy.md")
+	require.NoError(t, err)
+	assert.Contains(t, out, "3 files checked: ")
+	assert.Contains(t, out, "Hygiene of "+root+": 3 concepts (3 current); ")
+	assert.NotContains(t, out, "services 2 ", "the folder lost a concept")
+
+	// A directory with its tree, by its trailing slash.
+	out, err = cliRun(t, cmdLint, flagDir, root, "-e", "services/")
+	require.NoError(t, err)
+	assert.Contains(t, out, "2 files checked: ")
+	assert.Contains(t, out, "Hygiene of "+root+": 2 concepts (2 current); ")
+
+	// The fixes of an excluded file are not offered; the others are. After
+	// a fix the lint is the same scan, and the excluded file is not written.
+	out, err = cliRun(t, cmdLint, flagDir, fixtureFixable, "--fix", "--exclude", "a.md")
+	assert.Equal(t, 1, exitCode(err), "the index's own fix is still a change")
+	assert.NotContains(t, out, "concepts/a.md: ", "the excluded file's fixes are not offered")
+	assert.Contains(t, out, "would fix (nothing written; rerun with --yes):\n  index.md: quote okf_version\n")
+	fixed := t.TempDir()
+	require.NoError(t, os.CopyFS(fixed, os.DirFS(filepath.Join("..", "..", "testdata", "lint", "fixable"))))
+	before := readFixture(t, fixed, "concepts/a.md")
+	out, err = cliRun(t, cmdLint, flagDir, fixed, "--fix", "--exclude", "a.md", "--yes")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "fixed:\n  index.md: quote okf_version\n")
+	assert.Contains(t, out, "2 files checked: ", "the lint after the fix is the same scan")
+	assert.Equal(t, before, readFixture(t, fixed, "concepts/a.md"), "nothing was written to the excluded file")
+
+	_, err = cliRun(t, cmdLint, flagSlug, "kb", "--exclude", "joy.md")
+	assert.Equal(t, 2, exitCode(err))
+	assert.ErrorContains(t, err, "--exclude is read against --dir")
 }

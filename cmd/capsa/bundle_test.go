@@ -24,6 +24,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // Command and flag names of `capsa import` and `capsa export`, the slug of
@@ -578,4 +579,93 @@ func TestIndexLeavesAChunkTheProviderRefuses(t *testing.T) {
 	assert.EqualValues(t, 0, got["embedded"])
 	assert.EqualValues(t, 1, got["failed"])
 	assert.NotContains(t, out.stdout, marker)
+}
+
+// `capsa import --exclude`: what the patterns name is not in the directory
+// as capsa reads it — never linted, never stored, counted in the document —
+// a name at any depth, a directory with its tree. With --prune the flag
+// needs --yes: without it a usage error, before any configuration is read;
+// with it the concepts of the excluded paths go. What the lint found is one
+// line on stderr after the import, naming the rules most of its findings
+// come from; stdout stays the document.
+func TestImportExclude(t *testing.T) {
+	clearSettings(t)
+	root := hygieneRoot(t)
+	server := scratch(t)
+
+	// The whole directory: four concepts, the key of the count always there.
+	code, out := runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--index=false")
+	require.Equal(t, exitOK, code, out.stderr)
+	got := mustJSON(t, out)
+	assert.EqualValues(t, 4, got["concepts"])
+	assert.EqualValues(t, 0, got["excluded"], "no pattern: the key is in the document all the same")
+	lint, ok := got["lint"].(map[string]any)
+	require.True(t, ok)
+	assert.EqualValues(t, 3, lint["warnings"])
+	// The line is the document's own: the counts, then its top rules, `id × count`.
+	top := lint["top_rules"].([]any)
+	rules := make([]string, 0, len(top))
+	for _, r := range top {
+		m, ok := r.(map[string]any)
+		require.True(t, ok)
+		rules = append(rules, m["id"].(string)+" × "+strconv.Itoa(int(m["count"].(float64))))
+	}
+	assert.Contains(t, out.stderr, "lint: 0 errors, 3 warnings — they do not block the import; the five rules with the most: "+
+		strings.Join(rules, ", ")+"; capsa lint --dir prints them all\n")
+	assert.NotContains(t, out.stdout, "lint: ", "stdout stays the document")
+
+	// A name at any depth: joy.md is neither linted nor stored, and it is counted.
+	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--index=false", "--exclude", "joy.md")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = mustJSON(t, out)
+	assert.EqualValues(t, 3, got["concepts"])
+	assert.EqualValues(t, 1, got["excluded"])
+
+	// A directory, by its trailing slash: the folder and its tree.
+	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--index=false", "-e", "services/")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = mustJSON(t, out)
+	assert.EqualValues(t, 2, got["concepts"])
+	assert.EqualValues(t, 2, got["excluded"])
+
+	// --exclude with --prune is a usage error without --yes, said before any
+	// configuration is read: no server is named, and none is asked for.
+	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
+	t.Setenv(envHelixURL, "http://"+closedPort(t))
+	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--index=false", "--prune", "--exclude", "joy.md")
+	assert.Equal(t, exitUsage, code)
+	assert.Empty(t, out.stdout)
+	assert.Contains(t, out.stderr, "--exclude with --prune needs --yes")
+	assert.Contains(t, out.stderr, "prune would delete its concepts")
+
+	// With --yes the concepts of the excluded paths are pruned. The bundle
+	// is the one stored above: the server is the test's own again.
+	t.Setenv("ENV_FILE", "")
+	t.Setenv(envHelixURL, server)
+	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--index=false", "--prune", "--exclude", "joy.md", "--yes")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = mustJSON(t, out)
+	assert.EqualValues(t, 3, got["concepts"])
+	assert.EqualValues(t, 1, got["excluded"])
+	assert.EqualValues(t, 1, got["removed"], "joy.md went with the prune")
+	mirror := filepath.Join(t.TempDir(), "mirror")
+	code, out = runArgs(t, cmdExport, flagSlug, "kb", flagDir, mirror)
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.NoFileExists(t, filepath.Join(mirror, "services", "joy.md"))
+	assert.FileExists(t, filepath.Join(mirror, "services", "chat.md"))
+}
+
+// noteLint prints nothing without a finding — a clean import is quiet — and
+// one line with one: the counts by severity, the rules `id × count` in the
+// order they are ranked, and that they do not block the import.
+func TestNoteLint(t *testing.T) {
+	var b bytes.Buffer
+	noteLint(&b, service.LintCounts{})
+	assert.Empty(t, b.String(), "no finding: nothing")
+	noteLint(&b, service.LintCounts{Warnings: 8236, TopRules: []service.RuleCount{
+		{ID: "CAPSA-W003", Severity: okf.SeverityWarning, Count: 8000},
+		{ID: "OKF-I014", Severity: okf.SeverityInfo, Count: 236},
+	}})
+	assert.Equal(t, "lint: 0 errors, 8236 warnings — they do not block the import; the five rules with the most: "+
+		"CAPSA-W003 × 8000, OKF-I014 × 236; capsa lint --dir prints them all\n", b.String())
 }
