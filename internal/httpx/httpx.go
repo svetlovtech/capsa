@@ -1,5 +1,4 @@
-// Package httpx holds the HTTP helpers the handlers share: the JSON and error
-// writers and the query parsers.
+// Package httpx holds the HTTP helpers the handlers share: the JSON and error writers and the query parsers.
 package httpx
 
 import (
@@ -12,8 +11,7 @@ import (
 // ErrBodyTooLarge is returned for a body over the handler's limit.
 var ErrBodyTooLarge = errors.New("request body too large")
 
-// StatusError is an error that carries its HTTP status and, when it stands
-// for a sentinel, unwraps to it.
+// StatusError is an error that carries its HTTP status and, when it stands for a sentinel, unwraps to it.
 type StatusError struct {
 	Code    int
 	Message string
@@ -45,8 +43,7 @@ func WriteError(w http.ResponseWriter, status int, detail string) {
 	WriteJSON(w, status, map[string]string{"detail": detail})
 }
 
-// ReadJSON decodes a JSON request body into dst. An empty or malformed body
-// is a 422 StatusError, an oversized one a 413.
+// ReadJSON decodes a JSON request body into dst. An empty or malformed body is a 422 StatusError, an oversized one a 413.
 func ReadJSON(r *http.Request, dst any) error {
 	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4<<20))
 	if err := dec.Decode(dst); err != nil {
@@ -58,8 +55,7 @@ func ReadJSON(r *http.Request, dst any) error {
 	return nil
 }
 
-// QueryInt reads an integer query parameter; empty or unparseable falls back
-// to def.
+// QueryInt reads an integer query parameter; empty or unparseable falls back to def.
 func QueryInt(r *http.Request, key string, def int) int {
 	v := r.URL.Query().Get(key)
 	if v == "" {
