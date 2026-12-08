@@ -293,7 +293,12 @@ stepped back, an episode whose time is inside the window can stand
 outside the span the searches found — above the ceiling or below the
 floor — and the read does not reach it, where the read from the head
 was complete at any cost; the rows it reaches are kept by their own
-time, so none outside the window enters it.
+time, so none outside the window enters it. A feed opened at a time
+rests on the same search: after a step, a change written before it, at a
+time at or after the bound, stays below the cursor and is skipped, and a
+change from before the time, written after the step, is shown. The tests
+beside `internal/store/seek.go` and `episode_log_window.go` pin each
+answer; none of it is measured on the engine's own clock.
 
 ## 4. The write path
 
