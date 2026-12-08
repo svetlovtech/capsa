@@ -20,6 +20,8 @@ import (
 const (
 	cmdUserAdd           = "add"
 	cmdTokenCreate       = "create"
+	cmdTokenList         = "list"
+	keyRevokedAt         = "revoked_at"
 	clientOpencode       = "opencode"
 	keyType              = "type"
 	msgNotHTTPS          = "not https"
@@ -100,6 +102,44 @@ func TestTokenCommands(t *testing.T) {
 	code, out = runArgs(t, cmdToken, "revoke")
 	assert.Equal(t, exitFail, code, "no name: nothing to revoke")
 	assert.Contains(t, out.stderr, "token revoke:")
+
+	// A revoked token frees its name: the next create under it is another
+	// token, and the list shows each under the name it was called.
+	code, out = runArgs(t, cmdToken, "revoke", flagName, "agent")
+	require.Equal(t, exitOK, code, out.stderr, "a token revoked under that name: a success that writes nothing")
+	code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, "agent")
+	require.Equal(t, exitOK, code, out.stderr, "the name is free again")
+	assert.NotEqual(t, got["id"], mustJSON(t, out)["id"], "another token under the same name")
+
+	code, out = runArgs(t, cmdToken, cmdTokenList)
+	require.Equal(t, exitOK, code, out.stderr)
+	rows := mustJSONArray(t, out)
+	require.Len(t, rows, 3)
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		names = append(names, row["name"].(string))
+		assert.Equal(t, allBundles, row["bundles"], "no restriction: all")
+		assert.Equal(t, []any{scopeRead}, row["scopes"])
+		for _, key := range []string{"id", "name", "scopes", "bundles", "created_at"} {
+			assert.Contains(t, row, key, key)
+		}
+		for _, key := range []string{"prefix", "hash", "token", "token_hash"} {
+			assert.NotContains(t, row, key, "no hash and no prefix on the list")
+		}
+	}
+	assert.Equal(t, []string{"agent", "lean", "agent"}, names, "newest first, each under the name it was called")
+	assert.NotContains(t, rows[0], keyRevokedAt, "a live token")
+	assert.Contains(t, rows[2], keyRevokedAt, "the revoked one")
+	assert.Equal(t, []any{"core", "tasks"}, rows[1]["tool_groups"])
+	assert.NotContains(t, rows[0], "tool_groups", "the installation's groups: absent")
+}
+
+// mustJSONArray reads a list printed by printJSON.
+func mustJSONArray(t *testing.T, out captured) []map[string]any {
+	t.Helper()
+	var rows []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out.stdout), &rows), "stdout: %s\nstderr: %s", out.stdout, out.stderr)
+	return rows
 }
 
 // clientEntryOf runs `token create --client` and returns the answer, its
