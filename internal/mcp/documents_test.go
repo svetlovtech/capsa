@@ -139,3 +139,52 @@ func TestDocumentsNameNoRelease(t *testing.T) {
 		require.Empty(t, found, "%s names a release's number: it lives on releases/latest", path)
 	}
 }
+
+// toolName is a tool's name as a skill writes it: memory_*, task_*, okf_*.
+var toolName = regexp.MustCompile(`\b(?:memory|task|okf)_[a-z_]+\b`)
+
+// TestSkillsAreHeldToTheCatalog reads every skill under skills/: its
+// frontmatter names it as its directory and says when to use it, and every
+// tool it names is in the catalog — every group on, so a skill may name the
+// opt-in one. A skill that names a tool that is not there sends an agent
+// into an unknown tool.
+func TestSkillsAreHeldToTheCatalog(t *testing.T) {
+	tools, _ := listedTools(t, allScopes, []string{GroupMemory, GroupConsolidate, GroupTasks, GroupLint, GroupLiteral})
+	known := map[string]bool{}
+	for _, tool := range tools.Tools {
+		known[tool.Name] = true
+	}
+	for _, path := range skillPaths(t) {
+		dir, skill := filepath.Base(filepath.Dir(path)), document(t, path)
+		front := ""
+		if before, rest, ok := strings.Cut(skill, "---\n"); ok && before == "" {
+			_, front, _ = strings.Cut(rest, "\n---\n")
+		}
+		require.True(t, strings.Contains("\n"+front+"\n", "\nname: "+dir+"\n"), "%s: its frontmatter does not name it %s", path, dir)
+		description := ""
+		for _, line := range strings.Split(front, "\n") {
+			if value, ok := strings.CutPrefix(line, "description:"); ok {
+				description = strings.TrimSpace(value)
+			}
+		}
+		require.NotEmpty(t, description, "%s: its frontmatter has no description — when to use it", path)
+		for _, name := range toolName.FindAllString(skill, -1) {
+			require.True(t, known[name], "%s names %s, which is not a tool of the catalog", path, name)
+		}
+	}
+}
+
+// skillPaths is the file of every skill: a directory under skills/ each.
+func skillPaths(t *testing.T) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join("..", "..", "skills"))
+	require.NoError(t, err)
+	var paths []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			paths = append(paths, "skills/"+entry.Name()+"/SKILL.md")
+		}
+	}
+	require.NotEmpty(t, paths, "no skill under skills/")
+	return paths
+}
