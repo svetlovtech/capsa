@@ -263,12 +263,12 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:            {26433, 4243, 10057, 9430, 1410}, // 26 433 B (17 tools), 2026-12-08: memory_changes took `since_time` — one property on its input schema and a clause in its description — descriptions 4 243, input 10 057, output 9 152, annotations 1 361; the total, the descriptions and the input moved to what they measured, as the parts' rule says. Before it, the same day: task_claim took `context` — 26 186 B, descriptions 4 194, input 9 859. Before: 24 691 B, 2026-12-06, Skills gone
-	GroupMemory:          {11630, 2031, 4710, 3360, 710},   // 11 630 (9 tools), 2026-12-08: memory_changes took `since_time` — descriptions 2 031, input 4 710, output 3 255, annotations 686; the total, the descriptions and the input moved to what they measured, as the parts' rule says. Before: 11 423, input 4 512
-	"memory+consolidate": {16505, 2726, 6345, 5469, 870},   // 16 505 (11 tools), 2026-12-08: memory_changes took `since_time` — descriptions 2 726, input 6 345, output 5 469, annotations 841; the total, the descriptions and the input moved to what they measured, as the parts' rule says. Before, 2026-12-06: memory_inbox took q (the waiting episodes by their words, opt-in) and its page a score — 16 165, input 6 147, output 5 348
-	groupsMemoryLint:     {13455, 2275, 5252, 4122, 810},   // 13 455 (10 tools), 2026-12-08: memory_changes took `since_time` — descriptions 2 275, input 5 252, output 4 122, annotations 777; the total, the descriptions and the input moved to what they measured, as the parts' rule says. Before, 2026-12-07: okf_lint's answer carries missing_targets — 13 248, input 5 054
-	"memory+tasks":       {19733, 3304, 7880, 6260, 1150},  // 19 733 (14 tools), 2026-12-08: memory_changes took `since_time` — descriptions 3 304, input 7 880, output 6 071, annotations 1 115; the total, the descriptions and the input moved to what they measured, by the parts' rule. Before it, the same day: task_claim took `context` — 19 486, descriptions 3 255, input 7 682, output 6 071, annotations 1 115. Before: 18 181, 2026-12-05
-	GroupCore:            {7440, 1190, 2940, 2310, 390},    // 7 217 (5 tools: memory_search, memory_get, memory_edit, memory_store, memory_whoami), 2026-12-06 — the core profile as a group list; the parts are its measured bytes plus 3 %
+	groupsAll:            {27430, 4390, 10160, 9820, 1410}, // 26 623 B (17 tools), 2026-12-08: memory_store's output grew by `near` — the mirror of a create: its mode, the reason it fell back, the cut, and the hits, a way in each (378 B) — and its description by a clause (+59 B): descriptions 4 253, input 9 859, output 9 530, annotations 1 361; the total, the descriptions and the output moved to what they measured plus 3 %, as the parts' rule says. Before: 26 186 B (task_claim took `context`, 2026-12-08)
+	GroupMemory:          {12180, 2110, 4860, 3750, 710},   // 11 820 (9 tools), 2026-12-08: memory_store's `near` on its output (output 3 633) and the clause in its description (2 041); input 4 710, annotations 686. The total and the output moved by what they measured; the input moved to 4 860 — memory_changes took `since_time` (4 710 measured) beside it
+	"memory+consolidate": {17200, 2820, 6540, 6030, 870},   // 16 695 (11 tools), 2026-12-08: memory_store's `near` on its output (output 5 847) and the clause in its description (2 736); input 6 345, annotations 841. The total and the output moved by what they measured; the input moved to 6 540 — memory_changes took `since_time` (6 345 measured) beside it
+	groupsMemoryLint:     {14060, 2360, 5410, 4640, 810},   // 13 645 (10 tools), 2026-12-08: memory_store's `near` on its output (output 4 500) and the clause in its description (2 285); input 5 252, annotations 777. The total and the output moved by what they measured; the input moved to 5 410 — memory_changes took `since_time` (5 252 measured) beside it
+	"memory+tasks":       {20530, 3420, 7920, 6650, 1150},  // 19 923 (14 tools), 2026-12-08: memory_store's `near` on its output (output 6 449) and the clause in its description (3 314); input 7 682, annotations 1 115. The total and the output moved by what they measured. Before: 19 486 (task_claim took `context`, 2026-12-08)
+	GroupCore:            {7850, 1210, 2940, 2700, 390},    // 7 616 (5 tools: memory_search, memory_get, memory_edit, memory_store, memory_whoami), 2026-12-08: memory_store's `near` on its output (output 2 618) and the clause in its description (1 173); input 2 849, annotations 376. The total and the output moved by what they measured
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
@@ -292,7 +292,7 @@ func TestCatalogRatchet(t *testing.T) {
 		searchTool:      {"episode log", "any language", "low_confidence"},
 		getTool:         {"trimmed", "offset=next_offset"},
 		rememberTool:    {"does not search", toolMemoryStore},
-		putTool:         {"frontmatter", "new version"},
+		putTool:         {"frontmatter", "new version", "answers near"},
 		changesTool:     {"since a cursor", "never content"},
 		lintTool:        {"Changes nothing unless fix is apply"},
 		taskClaimTool:   {"renewed", "task:null", "lease_expires_at"},
@@ -313,7 +313,10 @@ func TestCatalogRatchet(t *testing.T) {
 			// 840 on 2026-12-08: the clause on a claim's context came in
 			// (+77), the sentence on a cut answer and «a large bundle: »
 			// went — a cut answer names its own fields.
-			assert.LessOrEqual(t, len(instructions), 850, "the instructions stay short: 840 measured")
+			// 845 on 2026-12-08: the clause on a create's near came in
+			// (+121), the sentence on memory_changes went (its description
+			// says `since a cursor`), and four sentences lost a word.
+			assert.LessOrEqual(t, len(instructions), 850, "the instructions stay short: 845 measured")
 			// The sentences the usability test found an agent needed and did
 			// not have (2026-12-05): a diet must not bring that back.
 			for _, need := range []string{

@@ -105,8 +105,9 @@ var (
 	}
 	putTool = &gomcp.Tool{
 		Name: "memory_store",
-		Description: "Store a concept as an OKF file: YAML frontmatter with at least a type, then markdown. A new path creates it, changed content is a new version. " +
-			"For knowledge that must be found later; does not edit one section (memory_edit).",
+		Description: "Store a concept as an OKF file: YAML frontmatter with at least a type, then markdown. " +
+			"A new path creates it and answers near, its nearest concepts: update one unless truly apart; changed content is a new version. " +
+			"For knowledge to find later; does not edit one section (memory_edit).",
 		Annotations: &versionedAdditive,
 		InputSchema: json.RawMessage(putSchema),
 	}
@@ -381,6 +382,12 @@ type putOutput struct {
 	// neither: a clean write answers as it always did. A warning costs
 	// the write nothing; okf_lint shows the findings.
 	Lint *service.LintCounts `json:"lint,omitempty"`
+	// Near is the mirror of a create — the concepts of the bundle nearest
+	// to the new one, so a writer updates one instead of writing beside
+	// it — read after the write, never inside its request. Absent when the
+	// write updated, when the bundle holds nothing near, and — like lint —
+	// never on a write that changed nothing.
+	Near *nearView `json:"near,omitempty"`
 }
 
 // editInput mirrors the service's Edit field by field, in snake_case.
@@ -719,6 +726,9 @@ func (s *Server) put(ctx context.Context, _ *gomcp.CallToolRequest, in putInput)
 	}
 	out = putOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Created: created, Status: v.Status, TrustTier: v.TrustTier, Changed: v.Changed}
 	out.Lint = s.lintCounts(v)
+	if created {
+		out.Near = s.storeNear(ctx, tok, v)
+	}
 	return nil, out, nil
 }
 
