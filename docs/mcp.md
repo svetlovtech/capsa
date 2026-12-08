@@ -486,26 +486,28 @@ second net. This table is held to the file by `TestCatalogBytesDocument`:
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- | --- |
 | `all` | `read` | 8 | 13 622 | 13 622 |
-| `all` | `write` | 17 | 26 171 | 26 171 |
-| `all` | `all` | 17 | 26 171 | 26 171 |
+| `all` | `write` | 17 | 26 608 | 26 608 |
+| `all` | `all` | 17 | 26 608 | 26 608 |
 | `memory` | `read` | 5 | 6 803 | 6 803 |
-| `memory` | `write` | 9 | 11 378 | 11 378 |
-| `memory` | `all` | 9 | 11 378 | 11 378 |
+| `memory` | `write` | 9 | 11 815 | 11 815 |
+| `memory` | `all` | 9 | 11 815 | 11 815 |
 | `memory+consolidate` | `read` | 6 | 10 194 | 10 194 |
-| `memory+consolidate` | `write` | 11 | 16 253 | 16 253 |
-| `memory+consolidate` | `all` | 11 | 16 253 | 16 253 |
+| `memory+consolidate` | `write` | 11 | 16 690 | 16 690 |
+| `memory+consolidate` | `all` | 11 | 16 690 | 16 690 |
 | `memory+lint` | `read` | 6 | 8 628 | 8 628 |
-| `memory+lint` | `write` | 10 | 13 203 | 13 203 |
-| `memory+lint` | `all` | 10 | 13 203 | 13 203 |
+| `memory+lint` | `write` | 10 | 13 640 | 13 640 |
+| `memory+lint` | `all` | 10 | 13 640 | 13 640 |
 | `memory+tasks` | `read` | 6 | 8 406 | 8 406 |
-| `memory+tasks` | `write` | 14 | 19 471 | 19 471 |
-| `memory+tasks` | `all` | 14 | 19 471 | 19 471 |
+| `memory+tasks` | `write` | 14 | 19 908 | 19 908 |
+| `memory+tasks` | `all` | 14 | 19 908 | 19 908 |
 | `core` | `read` | 3 | 4 089 | 4 089 |
-| `core` | `write` | 5 | 7 174 | 7 174 |
-| `core` | `all` | 5 | 7 174 | 7 174 |
-| — | `instructions` | — | 840 |
+| `core` | `write` | 5 | 7 611 | 7 611 |
+| `core` | `all` | 5 | 7 611 | 7 611 |
+| — | `instructions` | — | 845 |
 
-On 2026-12-08 the four cells that list `task_claim` moved by 1 009 B — `all` 25 162 → 26 171, `memory+tasks` 18 462 → 19 471: the tool took `context`, one property on its input schema and, on its output schema, the context's view — the hits and the two lists of the dependencies (§6). The instructions went from 844 to 840 B the same day (§1).
+On 2026-12-08 the ten cells that list `memory_store` moved by 437 B — `all` 26 171 → 26 608, `memory+tasks` 19 471 → 19 908, `core` 7 174 → 7 611: the tool's answer carries `near` on a create, the mirror of the new concept (§6), and its description says so. The instructions went from 840 to 845 B the same day (§1).
+
+Earlier on 2026-12-08 the four cells that list `task_claim` moved by 1 009 B — `all` 25 162 → 26 171, `memory+tasks` 18 462 → 19 471: the tool took `context`, one property on its input schema and, on its output schema, the context's view — the hits and the two lists of the dependencies (§6). The instructions went from 844 to 840 B the same day (§1).
 
 The six cells with the `consolidate` group carry 402 B more than on 2026-12-05 (2026-12-06, the merged tree: `q` with its `score`, the banner and the fold of equal episodes on one page — §3, §6b).
 

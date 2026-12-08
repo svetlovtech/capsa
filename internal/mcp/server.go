@@ -76,13 +76,20 @@ const (
 	// own `truncated`, `next_offset` and `next_cursor`, and memory_get's
 	// description says `offset=next_offset` — and «a large bundle: » with
 	// it; no other sentence went (844 → 840).
+	//
+	// The clause on a create's near (2026-12-08) cost 121 bytes, and what
+	// gave was the sentence on memory_changes (49) — the tool's description
+	// says `since a cursor` — with words shaved off four sentences and none
+	// of them gone (840 → 845): memory_get and memory_list lost their
+	// «for» and «a whole», the episode log's sentence its dash, the mark's
+	// «handled» is «done», and the claim's clause reads «claim
+	// context:true».
 	DefaultInstructions = "capsa is a memory and knowledge base for AI agents: OKF markdown concepts in bundles, found by meaning, or by words when no embeddings provider is set. " +
-		"Search first (memory_search), then memory_get for a whole file; memory_list shows what a bundle holds; fields keeps a page or a search small. " +
-		"memory_store stores what must be found later — memory_remember only appends a note search does not find. " +
-		"That log is a queue no model clears: memory_inbox lists what waits, a write with derived_from consolidates it, memory_consolidate marks it handled. " +
-		"For what changed, memory_changes since a cursor. " +
-		"Tasks are work, not knowledge (task_list, task_claim next, task_update); task_claim with context:true also answers what the memory holds on the task; " +
-		"what you cannot finish, or what another agent can do, is a task_create. Never write secrets."
+		"Search first (memory_search), memory_get a file, memory_list a bundle; fields keeps a page or a search small. " +
+		"memory_store stores what must be found later; memory_remember only appends a note search does not find. A new concept's answer names near, the concepts it nearly repeats: update one of them unless the new one is truly apart. " +
+		"That log is a queue no model clears: memory_inbox lists what waits, a write with derived_from consolidates it, memory_consolidate marks it done. " +
+		"Tasks are work, not knowledge (task_list, task_claim next, task_update); claim context:true answers what the memory holds on it; " +
+		"what you cannot finish, or another agent can, is a task_create. Never write secrets."
 	DefaultMaxResultBytes = 32 << 10
 	// cacheTTL is the ttlMs of server/discover and tools/list.
 	cacheTTL = 60 * 1000
