@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 // fakeSeries is a sequence of rows for the arithmetic's test: a seq and the
@@ -159,7 +160,7 @@ func auditRows(ctx context.Context, t *testing.T, r *Repo) map[int64]int64 {
 // and an i64 of milliseconds. The probes filter on `seq` alone, under its
 // index: the engine's diagnostics name no filter without one.
 func TestFirstChangeSinceLandsOnTheRowAnExactScanAnswers(t *testing.T) {
-	r := newRepo(t)
+	r := New(testdb.Another(t)) // a server of this test's own: what the engine names is the server's state, and the shared one keeps what another test made
 	ctx := t.Context()
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 	const minute = 60_000
@@ -237,7 +238,7 @@ func assertEngineIndexed(ctx context.Context, t *testing.T, r *Repo, step string
 // never shows to a restricted token, the caller's `until` cuts the page at
 // the first row at or after it, and an empty window is empty.
 func TestEpisodesInWindowPagesTheLogBetweenTwoTimes(t *testing.T) {
-	r := newRepo(t)
+	r := New(testdb.Another(t)) // as above: the diagnostics are read here, of this test's reads alone
 	ctx := t.Context()
 	t1 := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 	t2, t3 := t1.Add(time.Hour), t1.Add(2*time.Hour)
