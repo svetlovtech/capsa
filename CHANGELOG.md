@@ -2,6 +2,10 @@
 
 ### Added
 
+- **mcp** — `memory_store` of a new path answers `near`: up to three concepts of the bundle nearest to the new one —
+  a path and a title each, no text — so a writer sees what it nearly repeated and updates it instead of writing beside
+  it. One search by the new concept's title and description, the search's own embedding and no reranker; absent on an
+  update, never a refusal, fitted to 600 bytes with `truncated`. The server's instructions say what to do with it.
 - **adminui** — The findings under the hygiene: a bundle's screen (`/admin/hygiene/<slug>`) reads its lint report once,
   under the tables — fifty findings a page on the page, a filter by rule (each rule its severity and its count, errors
   first), the lint's own counts at the head, a row's path a way to the concept in the catalogue. The findings that carry
