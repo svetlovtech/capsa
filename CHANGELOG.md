@@ -1,5 +1,38 @@
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-08
+
+`capsa init`, the secret gate at the import, the compose files of the published image and a checklist of a setup
+skill: what an agent that installed capsa on a fresh host wrote down, answered by lane. **In short, by lane** — what
+a reader of the release looks for; the record of every line, written as it landed, follows below under Added, Changed
+and Fixed.
+
+- **cli** — `capsa init`: one command from nothing to a working capsa — the home's env file written first (`0600`;
+  every later command on the host is given `ENV_FILE=<home>/.env`), a server started by Compose from the two compose
+  files the binary embeds and waited for, or a HelixDB server that already exists and a systemd user unit, the
+  console's login (the password read with `--password-stdin`, or generated without a terminal and shown once), two
+  tokens shown once (`admin`, `agent`), an import through `capsa import`'s door and a client handed the agent token
+  with `--apply`. The compose file runs the published image and builds nothing — one file, fetched into an empty
+  directory, is a whole install — and a second file, `docker-compose.host.yml`, puts capsa on the host's network so
+  the console answers a browser on the host; the HTTP port of both is `CAPSA_HTTP_PORT`. `token create --apply` runs
+  the client's own command for the entry (OpenCode, Claude Code, Codex) with a reference to `CAPSA_TOKEN` — Codex
+  over stdio alone takes the token in its arguments — and keeps its token through an interrupt.
+- **lint** — The gate at the import: `CAPSA-W007` names a line that looks like a secret — a private key, a JWT, a key
+  by its vendor's prefix, a value assigned to a secret's name — and `capsa import` refuses the directory before
+  anything is written unless `--allow-secrets` is given (`capsa eval run` takes the flag too). The gate asks of the
+  very bytes it stores, reads every match of a line and scans index.md and log.md. `capsa import` and `capsa lint
+  --dir` take `--exclude`, and the import's lint names the five rules most of its findings come from. The registry is
+  51 rules.
+- **server** — A request for the console that is refused is one line in the log — the peer's address and the route's
+  name, at most one line a minute — one line at start says when the bind is not loopback's, and `GET /` leads to the
+  console from loopback: the 404 behind a container's published port is no longer silent.
+- **adminui** — A locked dialog holds its quiet way out while its request is in flight.
+- **store** — What the seek by a time answers after the server's clock stepped back is pinned by tests, and
+  `docs/helixdb.md` says what is measured and what is only pinned.
+- **docs** — The setup skill is a checklist around `capsa init` (149 lines); its Troubleshooting table is
+  `docs/troubleshooting.md`; the README, the skill and the landing name no release's number — the current release is
+  on `releases/latest`; the counts are held by tests; `install.sh` says what failed.
+
 ### Added
 
 - **cli** — `capsa init`: one command from nothing to a working capsa. The home's env file (`~/.config/capsa/.env`, mode
@@ -13,6 +46,10 @@
   compose file or a user unit that is no longer the binary's is kept unless `--yes`. Compose's project is the home's own (its
   name and its path's digest), the import runs before the client's step, and a server's address is printed without its password.
   Still plaintext, and no key reaches a flag or the output.
+- **cli** — `capsa token create --apply` hands the entry to the client's own command: with `--client opencode`,
+  `claude-code` or `codex` it runs the vendor's `mcp add` with a reference to `CAPSA_TOKEN` where the token goes, so
+  the token is in neither the command line nor the file (Codex over stdio takes it in the arguments), and the answer's
+  `applied` says what ran and how it ended — beside the entry, for a client that is not on `PATH` or that fails (exit 1).
 - **lint** — `CAPSA-W007` names what looks like a secret: a private key's block, a JWT, an API key by its vendor's
   prefix, a long random-looking value assigned to a secret's name — a warning over every line of a file, frontmatter
   and fenced blocks alike. The finding names the line and the kind, never the value. The registry is 51 rules.
@@ -26,10 +63,6 @@
   linted and never stored, counted as `excluded` in the import's document; with `--prune` the flag needs `--yes`.
   The import's lint names where its findings come from: `top_rules`, the five rules with the most, in the
   document and in one line on stderr after the import, which says they do not block it.
-- **cli** — `capsa token create --apply` hands the entry to the client's own command: with `--client opencode`,
-  `claude-code` or `codex` it runs the vendor's `mcp add` with a reference to `CAPSA_TOKEN` where the token goes, so
-  the token is in neither the command line nor the file (Codex over stdio takes it in the arguments), and the answer's
-  `applied` says what ran and how it ended — beside the entry, for a client that is not on `PATH` or that fails (exit 1).
 - **store** — The seek by a time assumes the counter and the server's clock rise together; what it answers after
   the clock stepped back — a row of a window above the ceiling or below the floor, a change the feed at a time
   skips — is pinned by tests, and `docs/helixdb.md` section 8 says what is measured and what is only pinned.
@@ -47,6 +80,7 @@
   README, the skill and the landing name no release's number: the current release is on `releases/latest`, and the commands
   take `@latest`, `:latest` and the install script, which reads the page itself. Their counts are held by tests to what they
   count — the tools on by default to `tools/list`, the lint rules to the registry (the README said 47 and 50 against 51).
+
 - **cli** — The compose file runs the published image (`ghcr.io/svetlovtech/capsa:<tag>`, the release's by default;
   `CAPSA_IMAGE_TAG` names another) and builds nothing: one file, fetched into an empty directory, is a whole install —
   no clone, no Go build — and an update is a change of the tag. A second file, `docker-compose.host.yml`, puts capsa
@@ -57,6 +91,12 @@
   binds `127.0.0.1:<it>` on the host. A host whose 8116 is taken sets it in the `.env` beside the compose file instead
   of editing either file; the container still listens on 8116.
 
+- **docs** — The setup skill is a checklist around `capsa init` — 149 lines against 927: preflight, the install in its
+  three cases, verify, the knowledge, a client, the hand-over, the ten failures an installer meets and the rules of the
+  agent. Its Troubleshooting table moves whole to `docs/troubleshooting.md`, which the README and AGENTS.md point to. The
+  README, the skill and the landing name no release's number: the current release is on `releases/latest`, and the commands
+  take `@latest`, `:latest` and the install script, which reads the page itself. Their counts are held by tests to what they
+  count — the tools on by default to `tools/list`, the lint rules to the registry (the README said 47 and 50 against 51).
 ### Fixed
 
 - **cli** — `scripts/install.sh` says what failed: a download reads the HTTP status (`curl -w`, `wget --server-response`) —
@@ -960,7 +1000,8 @@ First public preview.
 The release `v0.1.0` was removed on 2026-12-05 with its tag — it ran on a store that is gone, and `go.mod` retracts
 it; the section above is kept as the record.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.5...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.6...HEAD
+[0.3.6]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.6
 [0.3.5]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.5
 [0.3.4]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.4
 [0.3.3]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.3
