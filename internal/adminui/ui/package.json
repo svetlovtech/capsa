@@ -6,7 +6,7 @@
   "scripts": {
     "build": "vite build && node scripts/finish.mjs",
     "prebuild": "npm test",
-    "test": "node --test test/locator.test.mjs",
+    "test": "node --test \"test/*.test.mjs\"",
     "dev": "vite"
   },
   "dependencies": {
