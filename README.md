@@ -309,7 +309,7 @@ A copy of the server's data directory is the whole knowledge base. It holds the 
 
 ## Configuration
 
-Settings come from the environment with the `CAPSA_` prefix and, when it exists, from a `.env` file in the working directory: the file wins (`ENV_FILE` names another file). Validation is at load: a wrong value is an error at start, not a silent fallback. The table is [`.env.example`](.env.example) with the reasoning; `capsa config show` prints every setting in effect, secrets masked.
+Settings come from the environment with the `CAPSA_` prefix and, when it exists, from a `.env` file in the working directory. The file wins; `ENV_FILE` names another file. Validation is at load: a wrong value is an error at start, not a silent fallback. The table is [`.env.example`](.env.example) with the reasoning; `capsa config show` prints every setting in effect, secrets masked.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
