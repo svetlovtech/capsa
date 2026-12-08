@@ -113,25 +113,24 @@ guide, 3 notes: 2 min agent The m…                   Activity · System
 ```
 
 **The login.** A form with two fields and one button; the focus lands on the
-login. The wrong password is one answer with the focus back on the password; four
+login. The wrong password is one answer, the focus back on the password; four
 failures of one login or one peer inside a minute are throttled with
 `Retry-After`. A session ended from outside the page makes the next request return
 to the form, which keeps the route it came from.
 
-**Search** (`/search`). The legs — vector and word — are chosen side by side, with
-the limit and the bundle; the reranker is a control only while `/status` names
-one, and a leg without its provider is named and cannot be chosen. One table a
-leg, never merged and never sorted across: the scores of the legs are not
-comparable. A table's head names the mode, the reranker and the latency, and says
-when the answer is a fallback or is flagged low confidence. A hit: its place, its
-score (the vector's in small under the reranker's), the source as a chip with a
-text label, the text as the agent reads it, the model that made the chunk's vector
-or «pending», the path, and «more like this chunk». A hit opens the concept at its
+**Search** (`/search`). The legs — vector and word — are chosen side by side,
+with the limit and the bundle; the reranker is a control only while `/status`
+names one, and a leg without its provider is named and cannot be chosen. One
+table a leg, never merged or sorted across: the legs' scores are not comparable.
+A table's head names the mode, the reranker and the latency, and says when the
+answer is a fallback or is flagged low confidence. A hit: its place, its score
+(the vector's in small under the reranker's), the source as a chip with a text
+label, the text as the agent reads it, the model that made the chunk's vector or
+«pending», the path, and «more like this chunk»; a hit opens the concept at its
 chunk (`#chunk-<ord>`). «What the agent gets», closed under a table, is the answer
-as `memory_search` shapes it, before the byte budget. The query is content: it
-lives in the page's memory alone, never in the address, a link or a history row;
-the request is `GET /api/admin/search?q=`, whose query string carries the text, so
-a proxy set before the console writes that URL to its access log.
+as `memory_search` shapes it. The query is content: it lives in the page's memory
+alone, never in the address, a link or a history row; the request is
+`GET /api/admin/search?q=`, whose query string carries the text.
 
 ```
 Search
@@ -172,48 +171,47 @@ Check the proofs  Task              │ Chunks 1, pending · Versions v1
 First print run   Dec.
 ```
 
-**The reader and the editor** (`reader.jsx`). The body is drawn through a reading
-subset of CommonMark, as DOM nodes only; two headings or more earn a table of
-contents. «Raw file» is the verbatim content. Under the facts: the chunks (a
-number, a heading, a size, the model or «pending» — never the text, never the
-vector) and the versions, newest first, one readable beside the current one;
-«Restore this version» asks once. A task in progress carries a `Lease` fact (who
-holds it, since when, until when; never the token's id). The editor is the whole
-file in a `textarea`; Save and Ctrl+S send `expected_version`, the version the
-editor opened. A 409 is answered in place with two ways out, each asking once:
-load the stored version, or overwrite anyway. Leaving an edited concept asks
-through the browser's own confirm.
+**The reader and the editor** (`reader.jsx`). The body is drawn through a
+reading subset of CommonMark, as DOM nodes only; two headings or more earn a
+table of contents. «Raw file» is the verbatim content. Under the facts: the
+chunks (a number, a heading, a size, the model or «pending» — never the text,
+never the vector) and the versions, newest first, one readable beside the current
+one; «Restore this version» asks once and writes a new version through the
+editor's path. A task in progress carries a `Lease` fact (who holds it, since
+when, until when; never the token's id). The editor is the whole file in a
+`textarea`; Save and Ctrl+S send `expected_version`, the version the editor
+opened. A 409 is answered in place with two ways out, each asking once: load the
+stored version, or overwrite anyway. Leaving an edited concept asks through the
+browser's own confirm.
 
 **Memory — the map** (`/map`, `/map/<slug>`): «The views». It is reached from the
 switcher and from the catalogue's head, never from the rail on its own.
 
 **Memory — Hygiene** (`/hygiene`, `/hygiene/<slug>`). Where the mess of a bundle
-is. `/hygiene` is one row a bundle the token may read — the slug, its concepts, the
-signals of a mess (islands, unknown keys, giants, missing targets), the lint's
-errors and warnings, the episodes waiting. `/hygiene/<slug>`: the counts as
-figures, the same counts by folder, by type and by writer, the unknown keys most
-used, the five most wanted missing targets; every count is a way to where it can
-be acted on. The findings are on the same screen: `GET /api/admin/bundles/{slug}/lint`
-is read once and paged on the page, fifty rows a page, errors first; a row is a
-severity, a rule, a path, a line and the linter's message. The safe fixes are one
-button behind the dialog, `POST /api/admin/bundles/{slug}/lint/fix` with `apply`;
-no other fix is made from the screen, and it describes no rule (`capsa lint
---rules` does). The screen makes no count of its own.
+is. `/hygiene` is one row a bundle the token may read — the slug, its concepts,
+the signals of a mess (islands, unknown keys, giants, missing targets), the
+lint's errors and warnings, the episodes waiting. `/hygiene/<slug>`: the counts
+as figures, then by folder, by type and by writer, the unknown keys most used
+and the five most wanted missing targets — every count a way to where it can be
+acted on. The findings are on the same screen: `GET /api/admin/bundles/{slug}/lint`,
+read once and paged on the page, fifty rows a page, errors first. The safe fixes
+are one button behind the dialog, `POST /api/admin/bundles/{slug}/lint/fix` with
+`apply`; no other fix is made here, and the screen describes no rule (`capsa
+lint --rules` does).
 
 **Tasks** (`/board`, `/board/<slug>`). Five columns: open, in progress, done,
 failed, cancelled. A card: its place in the margin in tabular figures, the title,
-the path, what it waits for, the holder (since when, until when), the notes' count
-and the newest note; the first ready card of Open carries «Next for task_claim».
-The grip at a card's left edge takes the arrows: up and down reorder, left and
-right move it where a transition exists; the pointer drags second; nothing is
-animated. A drag is a wish until the answer comes: a refused move is an alert
-naming the card, the column it stayed in, the reason and the holder. Cancel and
-fail ask once in the dialog; reopen and a reorder do not. `/board` is every
-bundle's board — the bundles that hold a task stand each a group, ten cards a
-column — and `/board/<slug>` is one bundle's, fifty a column. One timer polls
-`/audit` every 5 s while the tab is shown and reads the boards again when the log
-moved: «Updated N s ago», never a pulsing dot. There is no «Refresh»: a write of a
-board is followed by its own read.
+the path, what it waits for, the holder (since when, until when), the notes'
+count and the newest note; the first ready card of Open carries «Next for
+task_claim». The grip at a card's left edge takes the arrows; the pointer drags
+second; nothing is animated. A drag is a wish until the answer comes: a refused
+move is an alert naming the card, the column it stayed in, the reason and the
+holder. Cancel and fail ask once in the dialog; reopen and a reorder do not.
+`/board` is every bundle's board — a group for each bundle that holds a task, ten
+cards a column — and `/board/<slug>` is one bundle's, fifty a column. One timer
+polls `/audit` every 5 s while the tab is shown: «Updated N s ago», never a
+pulsing dot; there is no «Refresh», a write of a board is followed by its own
+read.
 
 ```
 Tasks
@@ -230,15 +228,15 @@ OPEN 2 ────────────── IN PROGRESS 1 ─────�
 ```
 
 **Notes** (`/queue`, `/queue/<slug>`). The head: how many wait and the oldest
-since when; the funnel's two figures as keys on one line. The bar: a window (a
-day, a week, a month, all), an actor, a text and «waiting only» — the log's route
-takes `since`, `actor`, `q` and `waiting` and answers `total`, so the page says
-«the newest 50 of N». A row is a note with its text on it and the tick on the row;
-a marked note carries its outcome in words and the concept it became. The outcome
-is three radios: written into a concept, no change, review. «Nearby» — the groups
-by likeness that `memory_inbox` answers an agent — is open under the log when a
-provider makes them. The mark changes no concept, and the notes stay: a concept
-written from an episode is the agent's work.
+since when; the funnel's two figures as keys on one line. The bar — a window (a
+day, a week, a month, all), an actor, a text and «waiting only» — is the
+server's: the log's route takes `since`, `actor`, `q` and `waiting` and answers
+`total`, so the page says «the newest 50 of N». A row is a note with its text on
+it and the tick on the row; a marked note carries its outcome in words and the
+concept it became. The outcome is three radios: written into a concept, no
+change, review. «Nearby» — the groups by likeness that `memory_inbox` answers an
+agent — is open under the log when a provider makes them. The mark changes no
+concept, and the notes stay.
 
 ```
 Notes
@@ -259,20 +257,15 @@ More (the newest 50 of 212)
 ```
 
 **Activity — the feed** (`/logs`). A head of figures over the last 30 days — the
-writes, the share of the searches that came back empty, the latency's p50 and p95
-— and one timeline (a lane a kind, a column a day; a day opens Pulse on it). Under
-it three lists, none with a primary button:
-
-- The change feed: time, kind, actor, bundle, path and version, newest first; a
-  row opens what it changed. Filtered by kind, by bundle and by actor; the first
-  page is one request. Live is a switch: on, the page is polled from its cursor
-  every 5 s while the tab is shown and the live line says «updated N s ago»; off,
-  nothing is asked.
-- «What was asked», the query log's one home: mode, latency, hits and the top
-  score; «Run again» opens Search at `/search#again-<id>`, the row read by its
-  number. No link carries a query text.
-- The audit rows: the installation's own (sessions, tokens, imports), which the
-  feed does not carry.
+writes, the share of the searches that came back empty, the latency's p50 and
+p95 — and one timeline (a lane a kind, a column a day; a day opens Pulse on it).
+Under it three lists, none with a primary button: the change feed (time, kind,
+actor, bundle, path and version, newest first; a row opens what it changed; the
+first page is one request; Live is a switch polling from its cursor every 5 s
+while the tab is shown, with «updated N s ago»); «What was asked», the query
+log's one home («Run again» opens Search at `/search#again-<id>`, the row read by
+its number; no link carries a query text); and the audit rows, the
+installation's own (sessions, tokens, imports), which the feed does not carry.
 
 **Activity — Pulse** (`/pulse`): «The views».
 
@@ -328,16 +321,15 @@ LATENCY BY TOOL      memory_search · 7 calls · 11.6 ms · 3.4
 
 **System — Tokens** (`/tokens`). Two tables and two forms. A token's row: the
 name, the prefix, the scopes as chips in the form's order, the tool groups as a
-second line of the Scopes cell, the bundles or «all», created, last used and
-active or revoked; the revoke is behind the dialog. The minting form: a name; the
+second line of the Scopes cell, the bundles or «all», created, last used, active
+or revoked; the revoke is behind the dialog. The minting form: a name; the
 preset above the scopes as three radios («reads only», «reads and writes»,
 «custom»), read back from the checkboxes; the bundles; the tool groups as a text
 field. A name already taken is said beside its field with the reason, the typed
-text kept. The minted token is one dialog that cannot be opened again: a
-read-only field with the token selected whole and a copy. The bundles: the slug,
-the title, the concepts, the chunks indexed of all, the episodes waiting,
-created; one is made on the side and deleted behind a dialog that takes the slug
-typed in a field of its own — the one destructive mass operation of the console.
+text kept. The minted token is one dialog that cannot be opened again, the token
+selected whole, with a copy. A bundle is deleted behind a dialog that takes the
+slug typed in a field of its own — the one destructive mass operation of the
+console.
 
 ```
 System
@@ -519,8 +511,6 @@ The palette and the type; «Density and type» says what each screen spends them
 The states always carry a text label; the colour is the second signal, never the
 only one. Dark mode is a designed sibling: elevation by lightness, a lighter and
 less saturated accent, borders lighter than the surface, off-white text.
-
-## The views
 
 ## The views
 
