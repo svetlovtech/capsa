@@ -193,7 +193,7 @@
         <section class="meaning" id="meaning" aria-labelledby="meaning-title">
           <div class="meaning-copy">
             <h2 id="meaning-title">A whole archive. <em>One answer.</em></h2>
-            <p>Ask the sample hiking guide in your own words. capsa finds passages with a similar meaning. Your assistant can follow a saved link for one more detail.</p>
+            <p>Ask the sample hiking guide in your own words. capsa finds chunks with a similar meaning. Your assistant can follow a saved link for one more detail.</p>
             <div class="meaning-queries" role="group" aria-label="Try a question from the sample hiking guide" hidden>
               <button type="button" data-search="gate" aria-pressed="true" aria-controls="meaning-results">Which gate are we looking for?</button>
               <button type="button" data-search="meeting" aria-pressed="false" aria-controls="meaning-results">Where do we gather?</button>
@@ -262,8 +262,8 @@
                 </g>
               </svg>
               <ul class="meaning-key" aria-label="Reading the illustration">
-                <li><i class="meaning-key-library" aria-hidden="true"></i>Saved passages</li>
-                  <li class="meaning-key-focus">Similar passages</li>
+                <li><i class="meaning-key-library" aria-hidden="true"></i>Saved chunks</li>
+                  <li class="meaning-key-focus">Similar chunks</li>
                 <li><i class="meaning-key-match" aria-hidden="true"></i>Closest note</li>
                 <li><i class="meaning-key-linked" aria-hidden="true"></i>Linked detail</li>
               </ul>
@@ -283,7 +283,7 @@
               </div>
             </figcaption>
           </figure>
-          <p class="meaning-benchmark">In a separate test, capsa searched <strong>5,758 passages</strong> across 898 notes. Median search time by meaning was <strong>829 ms</strong> over 75 questions. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/benchmark.md">See the measurements</a>.</p>
+          <p class="meaning-benchmark">In a separate test, capsa searched <strong>5,758 chunks</strong> in 898 notes. Median search time by meaning was <strong>829 ms</strong> over 75 questions. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/benchmark.md">See the measurements</a>.</p>
         </section>
         <section class="why-capsa" id="why-capsa" aria-labelledby="why-title">
           <h2 id="why-title">Why keep your project in capsa?</h2>
@@ -473,9 +473,9 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
                   ><strong>Find the decision</strong
                   ><span
                     ><span data-facet="words"
-                      >Your library checks saved passages for words in the question.</span
+                      >capsa checks the saved chunks for words in the question.</span
                     ><span data-facet="meaning" hidden
-                      >Your library finds passages with a related meaning.</span
+                      >capsa finds chunks with a similar meaning.</span
                     ></span
                   ></span
                 >
@@ -612,7 +612,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
               </div>
             </dl>
             <p>
-              898 concepts, 5,758 chunks. Each question went through <code>memory_search</code> over MCP. All
+              898 notes, 5,758 chunks. Each question went through <code>memory_search</code> over MCP. All
               three methods returned results for the five questions with no known answer. For results on
               public datasets, see the
               <a href="https://github.com/svetlovtech/capsa/blob/main/docs/benchmark.md"
