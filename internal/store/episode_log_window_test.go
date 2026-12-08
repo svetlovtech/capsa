@@ -1,6 +1,9 @@
 package store
 
 import (
+	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -185,4 +188,80 @@ func TestEpisodeLogInWindowMatchesTheRoute(t *testing.T) {
 			assert.Equal(t, int64(0), next, "nothing follows")
 		})
 	}
+}
+
+// readRows is what one read of the log answered, in seq order — a waiting
+// note of ann's at each time — built without a server.
+func readRows(t *testing.T, rows ...[2]int64) []Row {
+	t.Helper()
+	var raw strings.Builder
+	raw.WriteByte('[')
+	for i, row := range rows {
+		if i > 0 {
+			raw.WriteByte(',')
+		}
+		fmt.Fprintf(&raw, `{"seq": %d, "bundle_id": "b", "%s": "a note", "actor": "ann", "happened_at": %d, "pending": true}`,
+			row[0], propContent, row[1])
+	}
+	raw.WriteByte(']')
+	out, err := Rows(json.RawMessage(raw.String()))
+	require.NoError(t, err)
+	return out
+}
+
+// The window is by each row's own time, cut in Go over what one read
+// answered — a unit test, no server. The seeks and the read are separate
+// requests: an episode written after the upper seek, above until, is in the
+// read when that seek found no ceiling to limit it, and after a step of the
+// server's clock a row that happened before since stands above the floor.
+// Neither is kept; a bound at a row's time keeps the row.
+func TestStatesInWindowCutByTheRowsOwnTime(t *testing.T) {
+	noon := time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) int64 { return noon.Add(d).UnixMilli() }
+	rows := readRows(t,
+		[2]int64{1, at(0)},
+		[2]int64{2, at(time.Hour)},
+		[2]int64{3, at(-10 * time.Minute)}, // above seq 2, before noon
+		[2]int64{4, at(5 * time.Hour)},
+	)
+	cases := []struct {
+		name         string
+		since, until time.Time
+		want         []int64
+	}{
+		{"a row above until, though no ceiling was found", noon, noon.Add(2 * time.Hour), []int64{1, 2}},
+		{"a row below since, above the floor", noon, noon.Add(6 * time.Hour), []int64{1, 2, 4}},
+		{"only an end: the row before noon is inside", time.Time{}, noon.Add(2 * time.Hour), []int64{1, 2, 3}},
+		{"only a start", noon, time.Time{}, []int64{1, 2, 4}},
+		{"no bound", time.Time{}, time.Time{}, []int64{1, 2, 3, 4}},
+		{"a bound at a row's time keeps it", noon.Add(time.Hour), noon.Add(5 * time.Hour), []int64{2, 4}},
+		{"a start inside a row's millisecond keeps it: the engine compares milliseconds", noon.Add(time.Hour + 500*time.Microsecond), time.Time{}, []int64{2, 4}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			kept, err := statesInWindow(rows, []string{"b"}, tc.since, tc.until, EpisodeFilter{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, logIDs(kept), "the window's rows, oldest first — the total is their count")
+		})
+	}
+}
+
+// A row that happened before the window but carries a seq above its floor —
+// what a step of the server's clock leaves — is left out, as the route's own
+// scan leaves it out: the two readings are equal there too.
+func TestEpisodeLogInWindowLeavesOutARowBeforeItAboveItsFloor(t *testing.T) {
+	ctx := t.Context()
+	r, b, times := windowRepo(t)
+	seedRow(ctx, t, r, helixdb.LabelEpisode, "happened_at", 7, times[0].Add(-time.Minute).UnixMilli(), helix.Props{
+		helix.Prop("bundle_id", helix.ExprVal(b.ID)), helix.Prop(propContent, helix.ExprVal("a note")),
+		helix.Prop("actor", helix.ExprVal("bob")), helix.Prop("pending", helix.ExprVal(true)),
+	})
+	since, until := times[0], times[5]
+	want, wantTotal, err := r.ListEpisodeStates(ctx, b.ID, EpisodeFilter{Since: since, Until: until}, 10)
+	require.NoError(t, err)
+	got, total, next, err := r.EpisodeLogInWindow(ctx, []string{b.ID}, since, until, EpisodeFilter{}, 0, 10)
+	require.NoError(t, err)
+	assert.Equal(t, want, got, "the route's scan and the window's reading")
+	assert.Equal(t, wantTotal, total)
+	assert.Equal(t, int64(0), next)
 }

@@ -31,10 +31,12 @@ import (
 // it, and the window's rows are then read in ONE request on `seq` above the
 // window's floor, to the span of the counter between the two (doc.go, rule
 // 1: one bound). Nothing walks from the head, so the page costs the
-// window's width and not its position in the log. The filters are Go's over
-// those rows — the actor, the waiting flag and the text — so the read stops
-// at the window's end whatever they cut; the totals are counted over the
-// same rows, once a page, and the citations are one request more.
+// window's width and not its position in the log. The seeks and the read
+// are three requests and no snapshot spans them, so the window is by each
+// row's own time — checked in this package over the rows read — and the
+// filters are Go's too: the actor, the waiting flag and the text. The read
+// stops at the window's end whatever they cut; the totals are counted over
+// the same rows, once a page, and the citations are one request more.
 //
 // bundleIDs is what the token may read: given, only the episodes of those
 // bundles appear, and only the concepts of those bundles are cited — never
@@ -80,39 +82,15 @@ func (r *Repo) EpisodeLogInWindow(ctx context.Context, bundleIDs []string, since
 	page := NewPage(helixdb.LabelEpisode).After("seq", floor).Asc("seq").
 		Props("seq", "bundle_id", propContent, "actor", "happened_at", "consolidated_at", "outcome", "paths", "task", "pending")
 	if ceiling > 0 {
-		page.Limit(span) // the rows of the window and, over a gap of the counter, a few above it: dropped below
+		page.Limit(span) // up to the first row after the window — a bound on the read, not on the cut (statesInWindow)
 	}
 	rows, err := r.Rows(ctx, page)
 	if err != nil {
 		return nil, 0, 0, opErr(op, err)
 	}
-	needle := strings.ToLower(strings.TrimSpace(f.Text))
-	allowed := make(map[string]bool, len(bundleIDs))
-	for _, id := range bundleIDs {
-		allowed[id] = true
-	}
-	kept := make([]EpisodeState, 0, len(rows)) // the window's rows behind the filter, oldest first
-	for i := range rows {
-		if ceiling > 0 && rows[i].Int64("seq") >= ceiling {
-			break // past the window's end
-		}
-		if len(allowed) > 0 && !allowed[rows[i].Str("bundle_id")] {
-			continue // another bundle's row: read with the window's, never answered
-		}
-		if f.Actor != "" && rows[i].Str("actor") != f.Actor {
-			continue
-		}
-		if f.Waiting && !rows[i].Bool("pending") {
-			continue
-		}
-		s, err := episodeStateOf(rows[i])
-		if err != nil {
-			return nil, 0, 0, fmt.Errorf("%s: %w", op, err)
-		}
-		if needle != "" && !strings.Contains(strings.ToLower(s.Content), needle) {
-			continue
-		}
-		kept = append(kept, s)
+	kept, err := statesInWindow(rows, bundleIDs, since, until, f)
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("%s: %w", op, err)
 	}
 	total = len(kept)
 	// The page is the newest limit rows below the cursor, newest first.
@@ -139,6 +117,58 @@ func (r *Repo) EpisodeLogInWindow(ctx context.Context, bundleIDs []string, since
 		attachCites(out, paths)
 	}
 	return out, total, next, nil
+}
+
+// statesInWindow cuts what one read of the log answered — its rows in seq
+// order — to the window's rows behind the filter, oldest first: the page is
+// cut from them and the total is their count. The window is by each row's
+// own time. The seeks and the read are separate requests: an episode
+// written after the upper seek, above until, is in the read when that seek
+// found no ceiling to limit it, and after a step of the server's clock a row
+// that happened before since stands above the floor — neither is kept. The
+// bundle restriction, the actor and the waiting flag cut as the engine's
+// predicates did, and the text is the console's rule: a case-insensitive
+// substring.
+//
+//nolint:gocritic // hugeParam: an EpisodeFilter travels by value everywhere, as the frozen signatures take it
+func statesInWindow(rows []Row, bundleIDs []string, since, until time.Time, f EpisodeFilter) ([]EpisodeState, error) {
+	needle := strings.ToLower(strings.TrimSpace(f.Text))
+	allowed := make(map[string]bool, len(bundleIDs))
+	for _, id := range bundleIDs {
+		allowed[id] = true
+	}
+	kept := make([]EpisodeState, 0, len(rows))
+	for i := range rows {
+		if !inWindow(rows[i], since, until) {
+			continue // outside the window by its own time, whatever the seeks found
+		}
+		if len(allowed) > 0 && !allowed[rows[i].Str("bundle_id")] {
+			continue // another bundle's row: read with the window's, never answered
+		}
+		if f.Actor != "" && rows[i].Str("actor") != f.Actor {
+			continue
+		}
+		if f.Waiting && !rows[i].Bool("pending") {
+			continue
+		}
+		s, err := episodeStateOf(rows[i])
+		if err != nil {
+			return nil, err
+		}
+		if needle != "" && !strings.Contains(strings.ToLower(s.Content), needle) {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	return kept, nil
+}
+
+// inWindow says whether a row of the log happened inside the window: at or
+// after since and, until being set, at or before it — both bounds inclusive,
+// compared in milliseconds, as the engine compares them.
+func inWindow(row Row, since, until time.Time) bool {
+	at := row.Int64("happened_at")
+	return (since.IsZero() || at >= Millis(since)) && (until.IsZero() || at <= Millis(until))
 }
 
 // citedByIn is CitedBy over the bundles of a list: the paths of the concepts
