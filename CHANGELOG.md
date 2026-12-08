@@ -36,6 +36,11 @@
 
 ### Changed
 
+- **search** — a logged search keeps the concepts it found: its row of the query log stores the keys (`slug/path`) of the first eight
+  hits of its answer, a concept once, in the answer's order, and the admin API's `/queries` and `/queries/{id}` answer them as `hits`
+  beside `token_id` and `bundle` (each absent when the row has none). Identifiers only — no text, no score; a row written before
+  holds none. The write stays unawaited, without a counter and without an audit row; the fold, the statistics and the retention are
+  as they were.
 - **docs** — The setup skill is a checklist around `capsa init` — 146 lines against 927: preflight, the install in its
   three cases, verify, the knowledge, a client, the hand-over, the ten failures an installer meets and the rules of the
   agent. Its Troubleshooting table moves whole to `docs/troubleshooting.md`, which the README and AGENTS.md point to. The
