@@ -579,11 +579,14 @@ type EpisodeRef struct {
 }
 
 // EpisodeFilter is what the log's route asks of a bundle's notes: those
-// that happened at or since a time, of an actor, holding a text (a
-// case-insensitive substring of the content — the console's rule) and the
-// waiting alone. The zero value is every note.
+// that happened at or since a time and — when Until is set — at or before
+// it: the window's two bounds are both inclusive, and each stands on its
+// own; of an actor, holding a text (a case-insensitive substring of the
+// content — the console's rule) and the waiting alone. The zero value is
+// every note.
 type EpisodeFilter struct {
 	Since   time.Time
+	Until   time.Time
 	Actor   string
 	Text    string
 	Waiting bool

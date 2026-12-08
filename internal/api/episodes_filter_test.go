@@ -35,6 +35,7 @@ func TestEpisodesLogFilterOnBothDoors(t *testing.T) {
 
 	since := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
 	future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	past := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
 	every := []int64{six, five, f.episode}
 	cases := []struct {
 		name, query string
@@ -51,6 +52,12 @@ func TestEpisodesLogFilterOnBothDoors(t *testing.T) {
 		{"the waiting alone", "?waiting=true", []int64{six, f.episode}, 2},
 		{"all together", "?since=" + since + "&actor=" + tok.Name + "&q=note&waiting=true", []int64{six, f.episode}, 2},
 		{"the page cut, the total not", "?limit=1", []int64{six}, 3},
+		{"an end in the future: the log's page", "?until=" + future, every, 3},
+		{"an end before every note", "?until=" + past, []int64{}, 0},
+		{"an end that is no time is no bound", "?until=yesterday", every, 3},
+		{"both bounds around every note", "?since=" + past + "&until=" + future, every, 3},
+		{"an end with the waiting alone", "?until=" + future + "&waiting=true", []int64{six, f.episode}, 2},
+		{"a start after the end matches nothing", "?since=" + since + "&until=" + past, []int64{}, 0},
 	}
 	doors := map[string]string{"/api/admin": f.admin, "/api/v1": f.full}
 	for door, bearer := range doors {
@@ -69,6 +76,13 @@ func TestEpisodesLogFilterOnBothDoors(t *testing.T) {
 			})
 		}
 	}
+
+	// The page behind an `until` is the page without one: the same keys on
+	// the answer and on every row, the same total, the same queue.
+	plain := call(t, f.h, methodGET, "/api/admin/bundles/"+slugOps+"/episodes", f.admin, "")
+	bounded := call(t, f.h, methodGET, "/api/admin/bundles/"+slugOps+"/episodes?until="+future, f.admin, "")
+	require.Equal(t, http.StatusOK, bounded.status, bounded.raw)
+	assert.Equal(t, plain.obj(), bounded.obj())
 
 	// The concept the mark says the note became is on the row — behind a
 	// text too — beside the concepts that cite it.
