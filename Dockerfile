@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # capsa — a self-contained image: the binary and nothing else. There is no
 # schema to copy: the binary builds the graph's indexes in HelixDB at every
-# start. capsa stores plaintext: the image mounts nothing and holds no key.
+# start. The image mounts nothing and holds no key.
 #
 #   docker build -t capsa:local .
 #   docker build --build-arg VERSION=v1.2.3 -t ghcr.io/svetlovtech/capsa:1.2.3 .
