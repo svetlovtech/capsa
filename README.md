@@ -289,7 +289,7 @@ Eighteen tools on by default — four groups (`CAPSA_TOOLS`) and `memory_whoami`
 | | `memory_store`, `memory_edit`, `memory_deprecate`, `memory_remember` | `write` |
 | `consolidate` | `memory_inbox` · `memory_consolidate` | `read` · `write` |
 | `tasks` | `task_list` · `task_create`, `task_claim`, `task_update`, `task_note` | `read` · `write` |
-| `lint` | `okf_lint` — `write` for `fix: "apply"` · `memory_health` | `read` |
+| `lint` | `okf_lint` — `write` for `fix: "apply"`, `memory_health` | `read` |
 | `literal` — off by default | `memory_grep` | `read` |
 | `core` — the tools every agent needs (`CAPSA_TOOLS=core`, or a token's own: `token create --tools core`) | `memory_search`, `memory_get` · `memory_store`, `memory_edit` | `read` · `write` |
 | in no group | `memory_whoami` | any valid token |
