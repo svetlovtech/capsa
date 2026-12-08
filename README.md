@@ -312,7 +312,7 @@ The path without a model is a fifth of the price there — 1 USD against 5 per 1
 
 ## Security
 
-capsa stores plaintext, and **is as safe as the one HelixDB server that holds it.** The concepts, their chunks and vectors, the episodes, the tokens' hashes and the two logs are that server's data, in the clear: anyone who can reach the server reads everything. The encryption in play is the disk's and the backups'. [SECURITY.md](SECURITY.md) has the threat model, the exact property lists and how to report a vulnerability.
+capsa stores plaintext and is as safe as the one HelixDB server that holds it. The concepts, their chunks and vectors, the episodes, the tokens' hashes and the two logs are that server's data, in the clear: anyone who can reach the server reads everything. No write seals anything, and no setting takes a key: there is none to give. The encryption in play is the disk's and the backups'. [SECURITY.md](SECURITY.md) has the threat model, the exact property lists and how to report a vulnerability.
 
 ### The server's protection
 
@@ -321,15 +321,14 @@ Each of these is a setting of the server's or of its host's; [docker-compose.yml
 - **Loopback or a private network** for the server: reachable from the host capsa runs on and nowhere else. It has no authentication of its own — never expose it. capsa's own `CAPSA_HTTP_ADDR` is loopback by default.
 - **An authenticating proxy** where the server must leave the host: its bearer key is `CAPSA_HELIX_API_KEY`, with TLS between capsa and the server — the connection carries the knowledge in the clear.
 - **A data directory that persists** — `HELIX_DATA_DIR`, a volume. A server without one loses everything at its stop; `capsa doctor` warns while it sees one.
-- **An encrypted volume** for that directory — LUKS, or a provider's disk encryption. It protects the drives when they are stolen; it does nothing while the file system is mounted.
-- **Encrypted backups.** A copy of the data directory is the knowledge base itself, in the clear. `capsa export` writes a bundle as plaintext markdown — treat the directory as you treat the server's data.
+- **An encrypted volume** for that directory — LUKS, or a provider's disk encryption — and **encrypted backups**. The first protects the drives when they are stolen; it does nothing while the file system is mounted.
 - **Telemetry off** (`HELIX_TELEMETRY_LEVEL=off`, as the compose file has it).
 
-[Run the hardening recipes](docs/hardening.md) to configure an authenticating TLS proxy, check a versioned and encrypted S3 bucket, and restore an encrypted backup into a fresh server — each one run as written on 2026-12-05, with what it printed.
+[docs/hardening.md](docs/hardening.md) has the recipes: an authenticating TLS proxy, a versioned and encrypted S3 bucket and a restore into a fresh server.
 
 ### A copy of the data
 
-The engine has no backup of its own. **A copy of the server's data directory is the knowledge base** — everything the one server holds: the concepts with their chunks and vectors, the episodes, the tokens, the users and the sessions of the console's login, and the two logs. `capsa export` carries the concepts alone; an episode, a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the named volume `helixdata` of the `helix` service (`<project>_helixdata` to Docker — `docker volume ls` names it). A copy is the stopped writer and one archive:
+The engine has no backup of its own, and a copy of the server's data directory is the knowledge base: everything the one server holds — the concepts with their chunks and vectors, the episodes, the tokens, the users and the sessions of the console's login, and the two logs. `capsa export` carries the concepts alone; an episode, a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the named volume `helixdata` (`<project>_helixdata` to Docker). A copy is the stopped writer and one archive:
 
 ```bash
 docker compose stop helix        # everything the server holds is on the volume once it has stopped
@@ -337,35 +336,29 @@ docker compose stop helix        # everything the server holds is on the volume 
 docker compose start helix       # the archive is the knowledge base in the clear: keep it encrypted
 ```
 
-The archive is written by the host's shell under a restrictive umask: `0600`, the operator's own. Made inside the container it comes out `0644` and root's, and every other local user reads the whole knowledge base off it (both measured on 2026-12-06, on a scratch volume). It is made under a new name and moved over the old one only when the run has succeeded: a run that fails leaves the previous archive as it was and a partial `helixdata.tgz.new`, which the next run removes first.
-
-A restore is the same stop, the archive read through first, the volume emptied with the archive unpacked into it, and the start. The read comes before the removal on purpose: an archive that is missing or damaged stops the chain there, and the volume is left as it is. The start hangs on the restore's exit status: an unpacking that fails after the removal — a volume that ran out of room — leaves the server stopped on a volume that holds part of the archive, never serving it. The archive is still there: free the cause and run the line again, or take [the route of a fresh volume](docs/hardening.md).
+The archive is written by the host's shell under a restrictive umask — `0600`, the operator's own; made inside the container it comes out `0644` and root's, and every other local user reads the whole knowledge base off it. It is made under a new name and moved over the old one only when the run has succeeded. A restore is the same stop, the archive read through first, the volume emptied with the archive unpacked into it, and the start: an archive that is missing or damaged stops the chain there and leaves the volume as it is.
 
 ```bash
 docker compose stop helix
 docker run --rm -v <project>_helixdata:/data -v "$PWD":/backup alpine sh -c 'tar -tzf /backup/helixdata.tgz > /dev/null && cd /data && find . -mindepth 1 -delete && tar -xzf /backup/helixdata.tgz' && docker compose start helix       # then `capsa stats`: the bundles are back; and search for something you know is in there
 ```
 
-**A copy does not hold the configuration.** The embeddings endpoint, the model, the recipe and the width (`CAPSA_EMBEDDINGS_RECIPE`, `CAPSA_EMBEDDINGS_DIM`) and the reranker are capsa's settings, not the server's data — and so is every token's secret: the copy carries its hash, the client carries the secret. Keep the settings beside the archive (`capsa config export`) and bring the model, the recipe and the width back with it — under Compose by writing them into the `.env` next to the compose file, which passes all three to the container. And **a restored copy answers by meaning only under the identity its vectors were made with — the model, the recipe and the width**: a chunk records the identity of its vector, a vector of another identity is never ranked, and it waits as pending until `capsa index` makes it again — the word search needs no model and answers at once. The model's name alone is not the identity: a graph stored `v1` and 1024 wide and restored under a new installation's defaults (`v2`, 1024) has its vectors of another recipe, unranked until `capsa index` makes them again; a graph stored at another width has its vector index, built at another width, refused at start and never dropped — it opens under the model and the width it was built with ([`CAPSA_EMBEDDINGS_DIM`](#configuration)). [The hardened recipe](docs/hardening.md) does the same with an encrypted archive and a fresh volume.
+A copy does not hold the configuration. The embeddings endpoint, the model, the recipe and the width, the reranker and every token's secret are capsa's settings, not the server's data: the copy carries a hash, the client carries the secret. Keep the settings beside the archive (`capsa config export`) and bring the model, the recipe and the width back with it — under Compose, in the `.env` next to the compose file. A restored copy answers by meaning only under the identity its vectors were made with, the model, the recipe and the width: a vector of another identity is never ranked and waits as pending until `capsa index` makes it again; the word search answers at once.
 
-Run on 2026-12-05, in two halves. The archive-and-restore lines, with a scratch volume in place of `<project>_helixdata`: 392 files back identical, the owner of every one kept. The round on the pinned server, run as a process with its data directory named — not through compose: a public bundle of 58 files imported, its ten questions answered and kept, the server stopped and its data copied, the bundle deleted over the admin API, the server stopped again and the copy put in place of its data. `capsa stats` gave the bundle back with its 536 chunks indexed and its token counted; the ten questions answered the same, and `capsa eval compare` against the kept answers exited 0 with no rank changed — by vectors and by words.
+### The model
 
-The two lines changed after a review — the archive made by the host's shell, the archive read before the restore removes anything — were run again on 2026-12-06 on a scratch volume holding four entries: the archive `0600`; with no archive and with a truncated one the chain stopped at the read and the four entries stayed; with the good one, on an emptied volume, the four came back with their modes and their owners. Changed once more after a review — the archive under a new name, moved over the old one when the run has succeeded; the start hanging on the restore's exit status — and run again on 2026-12-06: a run that failed left the previous archive as it was and the partial new one `0600`; a truncated archive stopped the chain at the read with the four entries in place; a volume too small for its archive stopped it at the unpacking, the start not reached; the good archive brought the four back and reached the start.
-
-That is the whole of it: no key, nothing to rotate — and every backup is the knowledge base in the clear unless its cipher is on.
-
-### Security model in ten lines
-
-1. **As safe as the one HelixDB server that holds it.** capsa stores plaintext and has no encryption. Harden the server and encrypt the backups ([the recipe](#the-servers-protection)).
-2. The structure is in the clear — paths, types, tags, statuses, bundle titles and the link graph.
-3. The vectors are plaintext: a function of the text. Embedding inversion reconstructs part of a chunk's text (the measured rates are in [SECURITY.md](SECURITY.md); nothing has been measured on `bge-m3`, Qwen3-Embedding or Russian). Treat a stored vector as the text it came from.
-4. The capsa process works with plaintext in memory: anyone who can run code as that user reads the knowledge and reaches the server as capsa.
-5. The embeddings provider sees every chunk, every episode while it waits and every query in plaintext — the first endpoint and the fallback alike; the reranker, when on, sees the query and the best chunk of each of its candidates. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers, not a guarantee. A local endpoint keeps the text on your host.
-6. capsa calls no model — not in retrieval, not in consolidation. A consolidation never deprecates and never edits a `human-reviewed` concept: a write that cites episodes onto one is refused. A `verified` event is an admin's to write.
-7. Anyone with a valid token reads plaintext: tokens are the access control. A token is `mem_` plus 32 random base64url characters, shown once and stored as a hash; no default token exists — the first is minted with the CLI.
-8. Scopes are `read`, `write` and `admin`, with an optional bundle restriction that holds in every search mode and on every read and write: a foreign bundle answers 404 on reads, 403 on writes. A bundle-restricted admin token sees its bundles only — the routes of the whole installation answer 403. The console's session cookie is a token's equal on the admin API alone — the `admin` scope, no bundle restriction, a loopback peer — and `/mcp` reads no cookie.
-9. The server speaks plain HTTP on loopback and has no TLS: expose it only behind a TLS reverse proxy. JSON bodies are capped at 4 MiB; nothing is rate limited but the console's login (four failures of one login or one peer in a minute: 429 for the rest of it).
-10. No setting takes a key — there is none to give: every copy of the data is the knowledge base in the clear unless its cipher is on.
+| Who or what | What it sees or holds |
+| --- | --- |
+| The structure | In the clear: paths, types, tags, statuses, bundle titles and the link graph. |
+| The vectors | Plaintext, a function of the text. Embedding inversion reconstructs part of a chunk's text (the measured rates are in [SECURITY.md](SECURITY.md)). Treat a stored vector as the text it came from. |
+| The capsa process | Works with plaintext in memory: anyone who can run code as that user reads the knowledge and reaches the server as capsa. |
+| The embeddings provider | Sees every chunk, every episode while it waits and every query in plaintext — the first endpoint and the fallback alike; the reranker, when on, sees the query and the best chunk of each of its candidates. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers, not a guarantee. A local endpoint keeps the text on your host. |
+| A model | Is called by capsa nowhere — not in retrieval, not in consolidation. |
+| A token | Is the access control: anyone with a valid one reads plaintext. A token is `mem_` plus 32 random base64url characters, shown once and stored as a hash; no default token exists, the first is made with the CLI. |
+| A scope | `read`, `write` or `admin`, with an optional bundle restriction that holds in every search mode and on every read and write: a foreign bundle answers 404 on reads, 403 on writes, and the routes of the whole installation answer 403 to a bundle-restricted admin token. |
+| The console's session | A token's equal on the admin API alone: the `admin` scope, no bundle restriction, loopback alone. |
+| The server | Speaks plain HTTP on loopback and has no TLS: expose it only behind a TLS reverse proxy. JSON bodies are capped at 4 MiB; nothing is rate limited but the console's login. |
+| A consolidation | Never deprecates and never edits a `human-reviewed` concept: a write that cites episodes onto one is refused. A `verified` event is an admin's to write. |
 
 ## Configuration
 
