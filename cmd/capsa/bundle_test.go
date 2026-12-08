@@ -660,9 +660,9 @@ func TestImportExclude(t *testing.T) {
 // order they are ranked, and that they do not block the import.
 func TestNoteLint(t *testing.T) {
 	var b bytes.Buffer
-	noteLint(&b, service.LintCounts{})
+	noteLint(&b, service.ImportLint{})
 	assert.Empty(t, b.String(), "no finding: nothing")
-	noteLint(&b, service.LintCounts{Warnings: 8236, TopRules: []service.RuleCount{
+	noteLint(&b, service.ImportLint{Warnings: 8236, TopRules: []service.RuleCount{
 		{ID: "CAPSA-W003", Severity: okf.SeverityWarning, Count: 8000},
 		{ID: "OKF-I014", Severity: okf.SeverityInfo, Count: 236},
 	}})

@@ -92,7 +92,7 @@ func token(t *testing.T, svc *Service, scopes ...string) *store.Token {
 // in the fixture is asserted by the lint's own tests — the top rules here.
 func withoutLint(st *ImportStats) ImportStats {
 	out := *st
-	out.Lint = LintCounts{}
+	out.Lint = ImportLint{}
 	return out
 }
 

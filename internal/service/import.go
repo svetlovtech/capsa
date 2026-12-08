@@ -43,7 +43,7 @@ type ImportStats struct {
 	Complete bool `json:"complete"`
 	// Lint counts what the linter found in the directory. It never blocks
 	// the import: the spec is permissive, and the concepts are stored.
-	Lint LintCounts `json:"lint"`
+	Lint ImportLint `json:"lint"`
 }
 
 // changed is how many concepts a run created, updated or removed: whether a
@@ -58,15 +58,21 @@ func (st *ImportStats) row(complete bool) (json.RawMessage, error) {
 	return raw, err              //nolint:wrapcheck // worded by every caller with its action
 }
 
-// LintCounts is the errors and warnings of a lint run — of an import over
-// the directory, and of a write over its file.
+// LintCounts is the errors and warnings of a lint run over one file — what a
+// write answers beside its concept. The MCP tools' output schema is drawn
+// from this type: a field added here is bytes in every write's catalog, and
+// the catalog's byte budget is a ratchet.
 type LintCounts struct {
 	Errors   int `json:"errors"`
 	Warnings int `json:"warnings"`
-	// TopRules are the rules most of the findings come from: at most
-	// topShown, errors, warnings and infos counted together, the most first
-	// and a tie in id order. An import alone answers them; a write answers
-	// as it did, without the key.
+}
+
+// ImportLint is the lint of an import over its directory: the counts, and
+// TopRules — the rules most of the findings come from: at most topShown,
+// errors, warnings and infos counted together, the most first and a tie in
+// id order. Nil without a finding. An import alone answers them.
+type ImportLint struct {
+	LintCounts
 	TopRules []RuleCount `json:"top_rules,omitempty"`
 }
 
@@ -159,7 +165,7 @@ func (s *Service) runImport(ctx context.Context, actor string, src *os.Root, b *
 	}
 	r := &importRun{
 		s: s, actor: actor, slug: slug, root: b.Root, bundle: bundle,
-		st: &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lintCounts(b)},
+		st: &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: importLint(b)},
 	}
 	paths, left, err := r.storeConcepts(ctx, concepts, sourceHashes)
 	if err != nil {
@@ -200,14 +206,14 @@ func importConcepts(src *os.Root, b *okf.Bundle, wrap bool) (concepts []*okf.Con
 	return concepts, sourceHashes, nil
 }
 
-// lintCounts is what the linter found in the directory; it never blocks the
+// importLint is what the linter found in the directory; it never blocks the
 // import (LintBundle fails only on a nil bundle), so a lint that failed
 // counts nothing.
-func lintCounts(b *okf.Bundle) LintCounts {
+func importLint(b *okf.Bundle) ImportLint {
 	if rep, err := okf.LintBundle(b, okf.LintOptions{}); err == nil {
-		return LintCounts{Errors: rep.Errors, Warnings: rep.Warnings, TopRules: topRules(rep.Findings)}
+		return ImportLint{Errors: rep.Errors, Warnings: rep.Warnings, TopRules: topRules(rep.Findings)}
 	}
-	return LintCounts{}
+	return ImportLint{}
 }
 
 // topRules ranks a report's findings by their rule: the topShown with the

@@ -96,7 +96,7 @@ func importPruneUsage(exclude []string, prune, yes bool) error {
 // warnings is not broken, and `capsa lint --dir` prints every finding.
 // Only when there is a finding; a clean import prints nothing. Stdout
 // stays the document.
-func noteLint(w io.Writer, lint service.LintCounts) {
+func noteLint(w io.Writer, lint service.ImportLint) {
 	if len(lint.TopRules) == 0 {
 		return
 	}
