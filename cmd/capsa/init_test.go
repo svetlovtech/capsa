@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -98,10 +101,11 @@ func TestInitDockerWritesTheHomeAndWaitsForTheServer(t *testing.T) {
 	assert.Equal(t, initModeDocker, doc.Server.Mode)
 	assert.Equal(t, "http://127.0.0.1:6969", doc.Server.URL)
 	assert.Equal(t, "http://127.0.0.1:8116/admin/", doc.Server.ConsoleURL)
-	assert.Equal(t, "home", doc.Server.Project, "Compose's project is the home's name")
+	sum := sha256.Sum256([]byte(home))
+	assert.Equal(t, "home-"+hex.EncodeToString(sum[:4]), doc.Server.Project, "Compose's project: the home's name and its path's digest")
 	assert.Equal(t, "local", doc.Embeddings)
 	require.Len(t, docker.ups, 1, "one `up -d`, in the home")
-	assert.Contains(t, docker.ups[0], "-p home -f compose.yaml -f docker-compose.host.yml up -d")
+	assert.Contains(t, docker.ups[0], "-p "+doc.Server.Project+" -f compose.yaml -f docker-compose.host.yml up -d")
 	assert.Contains(t, out.stderr, "waiting for capsa on 127.0.0.1:8116 (up to 2m0s)")
 	assert.Contains(t, out.stderr, "still waiting for capsa on 127.0.0.1:8116: 10s")
 	assert.Contains(t, out.stderr, "stopped at ready: the env file stands")
@@ -186,14 +190,15 @@ func TestInitRefusesAContainer(t *testing.T) {
 }
 
 // A home that holds an env file is refused until --yes; with it the file is
-// the backup and the new one stands.
+// the backup and the new one stands — whole, with nothing temporary left,
+// and a setting that stood in the old file alone written again.
 func TestInitAgainKeepsTheEnvFile(t *testing.T) {
 	clearSettings(t)
 	home := t.TempDir()
 	docker := &fakeDocker{}
 	useDocker(t, docker)
 	useProbe(t, refused)
-	old := "CAPSA_HELIX_URL=http://127.0.0.1:1\n"
+	old := "CAPSA_HELIX_URL=http://127.0.0.1:1\nCAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:9/v1\n"
 	require.NoError(t, os.WriteFile(filepath.Join(home, initEnvName), []byte(old), 0o600))
 
 	code, out := runArgs(t, "init", "--home", home, "--docker")
@@ -201,10 +206,14 @@ func TestInitAgainKeepsTheEnvFile(t *testing.T) {
 	assert.Contains(t, out.stderr, "with --yes")
 	assert.Empty(t, out.stdout, "no document: nothing was written")
 	assert.Empty(t, docker.ups)
+	kept, err := os.ReadFile(filepath.Join(home, initEnvName))
+	require.NoError(t, err)
+	assert.Equal(t, old, string(kept), "the refusal leaves the file as it stood")
 
 	code, _, doc := initRun(t, "init", "--home", home, "--docker", "--yes")
 	assert.Equal(t, exitFail, code, "the server never answers: the wait ends the command, the file standing")
 	assert.NotEmpty(t, doc.Backup)
+	assert.Equal(t, "set", doc.Embeddings, "the endpoint that stood in the file alone is the home's still")
 	got, err := os.ReadFile(doc.Backup)
 	require.NoError(t, err)
 	assert.Equal(t, old, string(got))
@@ -213,7 +222,162 @@ func TestInitAgainKeepsTheEnvFile(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(home, initEnvName))
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "CAPSA_HELIX_URL=http://127.0.0.1:6969")
+	assert.Contains(t, string(raw), "CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:9/v1")
+	assert.NoFileExists(t, filepath.Join(home, initEnvName+".tmp"), "the temporary file took the env file's name")
+	entries, err := os.ReadDir(home)
+	require.NoError(t, err)
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	assert.ElementsMatch(t, []string{initEnvName, filepath.Base(doc.Backup), initComposeName, initHostName}, names, "the env file, its backup, the two compose files — nothing else")
 	require.Len(t, docker.ups, 1, "`up -d` runs again: nothing moves in a running installation")
+}
+
+// A compose file of the home that is not the binary's is kept — named in the
+// document — and written over by --yes alone; the other one, untouched, is
+// the binary's.
+func TestInitKeepsAComposeFileThatIsNotTheBinarys(t *testing.T) {
+	clearSettings(t)
+	home := filepath.Join(t.TempDir(), "home")
+	docker := &fakeDocker{}
+	useDocker(t, docker)
+	useProbe(t, refused)
+	custom := "services:\n  capsa:\n    environment:\n      CAPSA_LOG_LEVEL: debug\n"
+	require.NoError(t, os.MkdirAll(home, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(home, initComposeName), []byte(custom), 0o644))
+
+	code, _, doc := initRun(t, "init", "--home", home, "--docker")
+	assert.Equal(t, exitFail, code)
+	assert.Equal(t, []string{initComposeName}, doc.Server.Kept)
+	got, err := os.ReadFile(filepath.Join(home, initComposeName))
+	require.NoError(t, err)
+	assert.Equal(t, custom, string(got), "kept as it stood: no env file in the home, and no --yes")
+	got, err = os.ReadFile(filepath.Join(home, initHostName))
+	require.NoError(t, err)
+	assert.Equal(t, capsa.ComposeHostYAML, string(got))
+	require.Len(t, docker.ups, 1, "the home's files are Compose's, kept or written")
+
+	code, _, doc = initRun(t, "init", "--home", home, "--docker", "--yes")
+	assert.Equal(t, exitFail, code)
+	assert.Empty(t, doc.Server.Kept)
+	got, err = os.ReadFile(filepath.Join(home, initComposeName))
+	require.NoError(t, err)
+	assert.Equal(t, capsa.ComposeYAML, string(got), "--yes writes the binary's over it")
+}
+
+// The import runs before the client's step: on a rerun the agent token is
+// kept — its secret shown once, nothing to hand over — and the import goes
+// on all the same; the client's step is the one that stops, and names the
+// way back in.
+func TestInitImportsBeforeTheClient(t *testing.T) {
+	clearSettings(t)
+	bundle, err := filepath.Abs(filepath.Join("..", "..", "testdata", "smoke"))
+	require.NoError(t, err)
+	url := scratch(t)
+	home := filepath.Join(t.TempDir(), "home")
+	args := []string{"--home", home, "--helix", url, "--login", "owner", "--bundle", bundle, "--slug", "smoke", "--client", "claude-desktop"}
+
+	code, out, doc := initRun(t, append([]string{"init"}, args...)...)
+	require.Equal(t, exitOK, code, out.stderr)
+	require.Len(t, doc.Imports, 1)
+	require.NotNil(t, doc.Client)
+	assert.Nil(t, doc.Applied, "no --apply: the entry is printed, nothing runs")
+
+	code, out, doc = initRun(t, append([]string{"init"}, append(args, "--yes")...)...)
+	assert.Equal(t, exitFail, code)
+	assert.Equal(t, "client", doc.Stopped)
+	require.Len(t, doc.Imports, 1, "the import is reached before the client's step")
+	assert.True(t, doc.Imports[0].Complete)
+	assert.EqualValues(t, 3, doc.Imports[0].Stats.Unchanged)
+	require.NotNil(t, doc.Client)
+	assert.Contains(t, doc.Client.Note, "capsa token create --client")
+	assert.Contains(t, out.stderr, "stopped at client")
+}
+
+// A token of the home's names that was revoked is not made again under its
+// name: the rerun refuses, naming the way back in — and shows no secret.
+func TestInitRefusesARevokedTokensName(t *testing.T) {
+	clearSettings(t)
+	url := scratch(t)
+	home := filepath.Join(t.TempDir(), "home")
+	args := []string{"--home", home, "--helix", url, "--login", "owner"}
+
+	code, out, _ := initRun(t, append([]string{"init"}, args...)...)
+	require.Equal(t, exitOK, code, out.stderr)
+	code, out = runArgs(t, "token", "revoke", "--name", initAgentToken)
+	require.Equal(t, exitOK, code, out.stderr)
+
+	code, out, doc := initRun(t, append([]string{"init"}, append(args, "--yes")...)...)
+	assert.Equal(t, exitFail, code)
+	assert.Equal(t, "tokens", doc.Stopped)
+	assert.Contains(t, out.stderr, "token agent exists and is revoked")
+	assert.Contains(t, out.stderr, "capsa token create --name <another name> --scopes read,write")
+	for _, tok := range doc.Tokens {
+		assert.True(t, tok.Kept, tok.Name)
+		assert.Empty(t, tok.Token)
+	}
+}
+
+// The interrupt guard stands from before the login is made until the
+// document is printed: an interrupt in a step that writes through the
+// service ends that step — the document is printed, with no secret — and
+// the command exits 1.
+func TestInitInterruptedAfterTheServerPrintsTheDocument(t *testing.T) {
+	clearSettings(t)
+	url := scratch(t)
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(url, "http://"))
+	require.NoError(t, err)
+	var interrupt func()
+	armed := false
+	prev := applyContext
+	applyContext = func(parent context.Context) (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(parent)
+		interrupt = cancel
+		if armed {
+			cancel()
+		}
+		return ctx, cancel
+	}
+	t.Cleanup(func() { applyContext = prev })
+	home := filepath.Join(t.TempDir(), "home")
+	useDocker(t, &fakeDocker{})
+	// The interrupt lands as the server is up: between the wait and the
+	// first write through the service. It reaches that step — the guard's
+	// context is the one it runs under.
+	useProbe(t, func(string) error {
+		armed = true
+		return nil
+	})
+
+	code, out, doc := initRun(t, "init", "--home", home, "--docker", "--helix-port", port, "--login", "owner", "--client", "claude-desktop")
+	assert.Equal(t, exitFail, code)
+	assert.Equal(t, "login", doc.Stopped)
+	assert.Empty(t, doc.Login, "no login was made under the interrupt")
+	assert.Empty(t, doc.Tokens)
+	assert.Empty(t, doc.Password)
+	assert.Contains(t, out.stderr, "stopped at login")
+	assert.Nil(t, doc.Client)
+	require.NotNil(t, interrupt, "the guard stood over the writes")
+}
+
+// The import runs under the guard's context: cancelled, it stops at once —
+// nothing stored — and the document is printed with the step it stopped at.
+func TestInitImportUnderAnInterruptPrintsTheDocument(t *testing.T) {
+	c := loadedCLI(t)
+	svc, err := c.service()
+	require.NoError(t, err)
+	bundle, err := filepath.Abs(filepath.Join("..", "..", "testdata", "smoke"))
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	doc := &initDoc{Tokens: []initTokenView{}, Imports: []initImportView{}}
+
+	err = initImport(ctx, &cobra.Command{}, &initOptions{bundle: bundle, slug: "kb"}, svc, doc)
+	require.Error(t, err, "a cancelled import is an error, not a success")
+	assert.Equal(t, "import", doc.Stopped)
+	require.Len(t, doc.Imports, 1)
+	assert.False(t, doc.Imports[0].Complete)
 }
 
 // The wait for the server: a probe that fails twice and answers costs three
@@ -283,21 +447,78 @@ func TestInitUnitText(t *testing.T) {
 }
 
 // The settings of init's environment reach the env file as they were, in
-// key order, in the mode they belong to.
+// key order, in the mode they belong to — and on a rerun a setting that
+// stood in the old file alone is written again, as the file held it; the
+// environment's value stands over it.
 func TestInitEnvPassesTheEnvironment(t *testing.T) {
 	in := &initOptions{httpPort: "8116", helixPort: "6969"}
 	environ := []string{"PATH=/bin", "CAPSA_EMBEDDINGS_MODEL=m", "CAPSA_EMBEDDINGS_BASE_URL=", initKeyImageTag + "=edge", initKeyHelixKey + "=k", "CAPSA_EMBEDDINGS_API_KEY=k"}
-	docker := initEnv(in, initModeDocker, "http://127.0.0.1:6969", environ)
+	docker := initEnv(in, initModeDocker, "http://127.0.0.1:6969", environ, nil)
 	assert.Equal(t, []envLine{
 		{initKeyHelixURL, "http://127.0.0.1:6969"}, {initKeyHTTPAddr, "127.0.0.1:8116"}, {initKeyHTTPPort, "8116"}, {initKeyHelixPort, "6969"},
 		{"CAPSA_EMBEDDINGS_API_KEY", "k"}, {"CAPSA_EMBEDDINGS_BASE_URL", ""}, {"CAPSA_EMBEDDINGS_MODEL", "m"}, {initKeyImageTag, "edge"},
 	}, docker)
 	assert.Equal(t, "none", in.embeddings(docker), "no endpoint: search by words alone")
-	helix := initEnv(in, initModeHelix, "http://helix.example:6969/", environ)
+	helix := initEnv(in, initModeHelix, "http://helix.example:6969/", environ, nil)
 	assert.Equal(t, []envLine{
 		{initKeyHelixURL, "http://helix.example:6969/"}, {initKeyHTTPAddr, "127.0.0.1:8116"},
 		{"CAPSA_EMBEDDINGS_API_KEY", "k"}, {"CAPSA_EMBEDDINGS_BASE_URL", ""}, {"CAPSA_EMBEDDINGS_MODEL", "m"}, {initKeyHelixKey, "k"},
 	}, helix, "the image tag is Compose's alone; a server's key is the server's")
+
+	old := oldEnv([]byte("CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:9/v1\nCAPSA_EMBEDDINGS_MODEL=the-old-one\nCAPSA_HELIX_API_KEY=the-server-s\nCAPSA_IMAGE_TAG=0.3.0\nCAPSA_TOOLS=memory\n"))
+	assert.Len(t, old, 5)
+	again := initEnv(in, initModeHelix, "http://helix.example:6969", environ, old)
+	assert.Equal(t, []envLine{
+		{initKeyHelixURL, "http://helix.example:6969"}, {initKeyHTTPAddr, "127.0.0.1:8116"},
+		{"CAPSA_EMBEDDINGS_API_KEY", "k"}, {"CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:9/v1"}, {"CAPSA_EMBEDDINGS_MODEL", "m"},
+		{initKeyHelixKey, "k"},
+	}, again, "the endpoint of the file alone comes back — the environment holds its key empty; the key and the model are the environment's; the tag is Compose's; CAPSA_TOOLS is nobody's")
+	assert.Equal(t, "set", in.embeddings(again))
+	assert.Empty(t, oldEnv(nil), "no file: nothing to write again")
+}
+
+// Compose's project is a home's own: its name and the digest of its path —
+// the same on a rerun, another for another home of the same name, and
+// always a name Compose takes.
+func TestInitProject(t *testing.T) {
+	assert.Equal(t, initProject("/srv/a/capsa"), initProject("/srv/a/capsa"), "a rerun selects the same project")
+	assert.NotEqual(t, initProject("/srv/a/capsa"), initProject("/srv/b/capsa"), "two homes of one name: two projects")
+	assert.Regexp(t, `^[a-z0-9_-]+-[0-9a-f]{8}$`, initProject("/srv/a/capsa"))
+	assert.Regexp(t, `^[a-z0-9_-]+-[0-9a-f]{8}$`, initProject("/srv/A/Capsa X"), "a name Compose would not take is kept to one it does")
+}
+
+// A server's address is shown without its password — in the document, on
+// every path that prints it — and a value that is refused is not echoed at
+// all. The env file alone holds the address as it was given.
+func TestInitShowsNoPasswordOfAServer(t *testing.T) {
+	assert.Equal(t, "http://u:***@helix.example:6969/v1", initMaskURL("http://u:secret-one@helix.example:6969/v1"))
+	assert.Equal(t, "https://helix.example:6969", initMaskURL("https://helix.example:6969"))
+	assert.Equal(t, "(not an http(s) URL with a host)", initMaskURL("ftp://u:secret-two@helix.example"))
+	assert.Equal(t, "(not an http(s) URL with a host)", initMaskURL("http://u:secret-three@"))
+
+	clearSettings(t)
+	docker := &fakeDocker{}
+	useDocker(t, docker)
+	home := filepath.Join(t.TempDir(), "home")
+	code, out := runArgs(t, "init", "--home", home, "--helix", "ftp://u:secret-four@helix.example")
+	assert.Equal(t, exitUsage, code)
+	assert.Contains(t, out.stderr, "http(s) URL")
+	assert.NotContains(t, out.stderr, "secret-four")
+	assert.NoDirExists(t, home)
+
+	url := scratch(t)
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(url, "http://"))
+	require.NoError(t, err)
+	// The test's server takes the userinfo as it takes any request: whether
+	// it answers or not, the document prints the address without the password.
+	code, out, doc := initRun(t, "init", "--home", home, "--helix", "http://u:secret-five@"+net.JoinHostPort("127.0.0.1", port))
+	assert.Contains(t, []int{exitOK, exitFail}, code, out.stderr)
+	assert.Equal(t, "http://u:***@"+net.JoinHostPort("127.0.0.1", port), doc.Server.URL)
+	assert.NotContains(t, out.stdout, "secret-five")
+	assert.NotContains(t, out.stderr, "secret-five")
+	got, err := godotenv.Read(filepath.Join(home, initEnvName))
+	require.NoError(t, err)
+	assert.Contains(t, got[initKeyHelixURL], "u:secret-five@", "the env file holds the address as it was given")
 }
 
 // On a server that exists: the env file, the unit, the login with a

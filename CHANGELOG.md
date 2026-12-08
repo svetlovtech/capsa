@@ -9,7 +9,10 @@
   shown once), two tokens shown once (`admin`, `agent`), an import when `--bundle` and `--slug` are given — through
   `capsa import`'s door: `--exclude`, `--wrap`, `--allow-secrets`, the secret gate —, and `--client`/`--apply` handing the
   agent token to a client. One JSON document, and the step it stopped at when one fails. A home that holds an env file is
-  written again with `--yes` alone, the old file kept as a backup. Still plaintext, and no key reaches a flag or the output.
+  written again with `--yes` alone, the old file kept as a backup — and a setting that stood in it alone is written again; a
+  compose file or a user unit that is no longer the binary's is kept unless `--yes`. Compose's project is the home's own (its
+  name and its path's digest), the import runs before the client's step, and a server's address is printed without its password.
+  Still plaintext, and no key reaches a flag or the output.
 - **lint** — `CAPSA-W007` names what looks like a secret: a private key's block, a JWT, an API key by its vendor's
   prefix, a long random-looking value assigned to a secret's name — a warning over every line of a file, frontmatter
   and fenced blocks alike. The finding names the line and the kind, never the value. The registry is 51 rules.

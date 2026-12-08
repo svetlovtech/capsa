@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"math/big"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/user"
@@ -17,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joho/godotenv"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
@@ -141,7 +146,7 @@ func newInitCmd(c *cli) *cobra.Command {
 	cmd.Flags().StringArrayVarP(&in.exclude, "exclude", "e", nil, "with --bundle: leave what the pattern names out of the directory (repeatable)")
 	cmd.Flags().BoolVarP(&in.wrap, "wrap", "w", false, "with --bundle: also import the plain markdown files as concepts with synthesized frontmatter")
 	cmd.Flags().BoolVar(&in.allowSecrets, "allow-secrets", false, "with --bundle: store the directory although a line looks like a secret (the import refuses it otherwise)")
-	cmd.Flags().BoolVarP(&in.yes, "yes", "y", false, "write the env file again when the home holds one: it is kept as a backup; the login and the tokens that exist are kept")
+	cmd.Flags().BoolVarP(&in.yes, "yes", "y", false, "write the env file again when the home holds one: it is kept as a backup; the login and the tokens that exist are kept — and a compose file or a user unit that is not the binary's any more is written over (it is kept otherwise)")
 	return cmd
 }
 
@@ -178,7 +183,7 @@ func (in *initOptions) check() error {
 		return usagef("--docker and --helix name two servers: pass one")
 	}
 	if in.helix != "" && !httpURL(in.helix) {
-		return usagef("--helix must be an http(s) URL, got %q", in.helix)
+		return usagef("--helix must be an http(s) URL with a host, got %q", initMaskURL(in.helix))
 	}
 	if in.localEmbeddings && in.helix != "" {
 		return usagef("--local-embeddings starts a container with Compose: it goes with --docker")
@@ -271,6 +276,44 @@ func (in *initOptions) helixAddr() string {
 	return "http://" + net.JoinHostPort(loopbackHost, in.helixPort)
 }
 
+// initProject is Compose's project of a home: the base name of its
+// directory, and — as two homes may share one, and a project is its
+// containers and volumes — eight hex digits of the absolute path's digest.
+// A rerun of the same home selects the same project; another home never this
+// one's. The name is kept to what Compose takes: lowercase letters, digits,
+// `-` and `_`.
+func initProject(home string) string {
+	sum := sha256.Sum256([]byte(home))
+	base := strings.ToLower(filepath.Base(home))
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			return r
+		}
+		return '-'
+	}, base) + "-" + hex.EncodeToString(sum[:4])
+}
+
+// initMaskURL is a server's address as capsa shows it — in a usage error and
+// in the document: the password of a userinfo is ***, and a value that is
+// not an http(s) URL with a host is not echoed at all. The env file alone
+// holds the address as it was given.
+func initMaskURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "(not an http(s) URL with a host)"
+	}
+	if _, ok := u.User.Password(); !ok {
+		return raw
+	}
+	if i := strings.Index(raw, u.User.String()); i >= 0 {
+		return raw[:i] + url.User(u.User.Username()).String() + ":***" + raw[i+len(u.User.String()):]
+	}
+	// The password was percent-encoded in the address: the masked form is
+	// written as a URL encodes it, and still says nothing of the password.
+	u.User = url.UserPassword(u.User.Username(), "***")
+	return strings.Replace(u.String(), "%2A%2A%2A", "***", 1)
+}
+
 // initRunner is how capsa init reaches Docker: whether its daemon answers,
 // and Compose run in the home, its output shown as it comes. A test records
 // what was asked and answers what the test needs.
@@ -298,7 +341,7 @@ func (dockerCLI) Available(ctx context.Context) error {
 }
 
 // Up runs `docker compose up -d` on the two files of the home, as the
-// project of the home's name: Compose reads the home's .env for its
+// home's project (initProject): Compose reads the home's .env for its
 // variables. What it prints goes to stderr as it comes.
 func (dockerCLI) Up(ctx context.Context, dir, project string) error {
 	path, err := exec.LookPath(initDockerBinary)
@@ -335,8 +378,11 @@ type envLine struct{ key, value string }
 // command needs, Compose's variables — the ports, the profile, the image tag
 // — and, as they were in init's own environment, the embeddings settings and
 // the key of a server behind an authenticating proxy. No key is in it that
-// was not in that environment.
-func initEnv(in *initOptions, mode, helixAddr string, environ []string) []envLine {
+// was not in that environment — nor in the env file a rerun replaces (old):
+// a setting that reached capsa by the file alone is written again, as the
+// file held it. The environment's value stands over it when it has one: a
+// key held empty is no value.
+func initEnv(in *initOptions, mode, helixAddr string, environ []string, old []envLine) []envLine {
 	lines := []envLine{{initKeyHelixURL, helixAddr}, {initKeyHTTPAddr, net.JoinHostPort(loopbackHost, in.httpPort)}}
 	if mode == initModeDocker {
 		lines = append(lines, envLine{initKeyHTTPPort, in.httpPort}, envLine{initKeyHelixPort, in.helixPort})
@@ -345,18 +391,67 @@ func initEnv(in *initOptions, mode, helixAddr string, environ []string) []envLin
 		}
 	}
 	var passed []envLine
+	inEnv, empty := map[string]bool{}, map[string]bool{}
 	for _, kv := range environ {
 		k, v, ok := strings.Cut(kv, "=")
-		switch {
-		case !ok:
-		case strings.HasPrefix(k, initFromEnv),
-			k == initKeyImageTag && mode == initModeDocker,
-			k == initKeyHelixKey && mode == initModeHelix:
-			passed = append(passed, envLine{k, v})
+		if ok {
+			inEnv[k], empty[k] = true, v == ""
+		}
+	}
+	kept := map[string]envLine{}
+	for _, l := range old {
+		if initPassed(l.key, mode) && l.value != "" && (!inEnv[l.key] || empty[l.key]) {
+			kept[l.key] = l
+		}
+	}
+	for _, kv := range environ {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || !initPassed(k, mode) {
+			continue
+		}
+		if l, kept := kept[k]; kept && v == "" {
+			v = l.value
+		}
+		passed = append(passed, envLine{k, v})
+	}
+	for k, l := range kept {
+		if !inEnv[k] {
+			passed = append(passed, l)
 		}
 	}
 	slices.SortFunc(passed, func(a, b envLine) int { return strings.Compare(a.key, b.key) })
 	return append(lines, passed...)
+}
+
+// initPassed is whether a setting reaches the env file as it was held — the
+// embeddings ones in both modes, the image tag in Docker's, a server's key
+// in the other.
+func initPassed(key, mode string) bool {
+	switch {
+	case strings.HasPrefix(key, initFromEnv):
+		return true
+	case key == initKeyImageTag:
+		return mode == initModeDocker
+	case key == initKeyHelixKey:
+		return mode == initModeHelix
+	}
+	return false
+}
+
+// oldEnv is the env file a rerun replaces, as it reads back, a line a key in
+// key order. A file that does not parse answers nothing: none of it is
+// written again.
+func oldEnv(raw []byte) []envLine {
+	m, err := godotenv.Parse(bytes.NewReader(raw))
+	if err != nil {
+		return nil
+	}
+	out := make([]envLine, 0, len(m))
+	for k, v := range m {
+		out = append(out, envLine{k, v})
+	}
+	slices.SortFunc(out, func(a, b envLine) int { return strings.Compare(a.key, b.key) })
+	return out
 }
 
 // renderEnv is the env file's text: a comment saying what wrote it, then a
@@ -390,29 +485,57 @@ func envValue(key, v string) (string, error) {
 }
 
 // initAgain is the rule of a home that holds an env file: refused (exit 1)
-// unless --yes — then the file is kept as .env.<the moment>.bak before it is
-// written again.
-func initAgain(envPath string, yes bool, now func() time.Time) (backup string, err error) {
-	_, err = os.Stat(envPath)
+// unless --yes. It answers the file that stands — kept as
+// .env.<the moment>.bak when the new one takes its place — for the settings
+// a rerun writes again.
+func initAgain(envPath string, yes bool) ([]byte, error) {
+	raw, err := os.ReadFile(envPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return "", nil // not there: written as new
+		return nil, nil // not there: written as new
 	}
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", envPath, err)
+		return nil, fmt.Errorf("%s: %w", envPath, err)
 	}
 	if !yes {
-		return "", fmt.Errorf("%s exists: a home that holds an env file is written again with --yes alone — the file is kept as a backup, the login and the tokens that exist are kept", envPath)
+		return nil, fmt.Errorf("%s exists: a home that holds an env file is written again with --yes alone — the file is kept as a backup, the login and the tokens that exist are kept", envPath)
 	}
-	backup = envPath + "." + now().UTC().Format("20060102T150405Z") + initBackupSuffix
-	if err := os.Rename(envPath, backup); err != nil {
-		return "", fmt.Errorf("keep %s as the backup: %w", envPath, err)
+	return raw, nil
+}
+
+// replaceEnvFile puts the env file in place, mode 0600 — it may hold a key.
+// The new text is written whole to a temporary file first; then the file
+// that stands, if one does, is kept as .env.<the moment>.bak and the
+// temporary one takes its name — a write that fails leaves what stood. The
+// backup's path is answered, empty when nothing stood.
+func replaceEnvFile(path, text string, now func() time.Time) (backup string, err error) {
+	tmp := path + ".tmp"
+	_ = os.Remove(tmp)
+	if err := writeNewFile(tmp, text, 0o600); err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(path); err == nil {
+		backup = path + "." + now().UTC().Format("20060102T150405Z") + initBackupSuffix
+		if err := os.Rename(path, backup); err != nil {
+			_ = os.Remove(tmp)
+			return "", fmt.Errorf("keep %s as the backup: %w", path, err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		_ = os.Remove(tmp)
+		return "", fmt.Errorf("%s: %w", path, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		if backup != "" {
+			return "", fmt.Errorf("write %s: %w — the file that stood is %s", path, err, backup)
+		}
+		return "", fmt.Errorf("write %s: %w", path, err)
 	}
 	return backup, nil
 }
 
-// writeEnvFile creates the env file, mode 0600 — it may hold a key.
-func writeEnvFile(path, text string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+// writeNewFile writes a file that does not stand, with the mode given.
+func writeNewFile(path, text string, perm os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
@@ -426,28 +549,52 @@ func writeEnvFile(path, text string) error {
 	return nil
 }
 
-// writeCompose writes the two compose files of a home, out of the binary.
-func writeCompose(home string) error {
-	for name, text := range map[string]string{initComposeName: capsa.ComposeYAML, initHostName: capsa.ComposeHostYAML} {
-		if err := os.WriteFile(filepath.Join(home, name), []byte(text), 0o644); err != nil { // #nosec G306 -- a compose file holds no secret
-			return fmt.Errorf("write %s: %w", name, err)
+// writeDefault puts a file of the binary's text in place: when one stands
+// and differs from it, the file is kept — true is answered — unless yes.
+func writeDefault(path, text string, yes bool) (bool, error) {
+	if old, err := os.ReadFile(path); err == nil && string(old) != text && !yes {
+		return true, nil
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil { // #nosec G306 -- a compose file and the unit hold no secret
+		return false, fmt.Errorf("write %s: %w", path, err)
+	}
+	return false, nil
+}
+
+// initComposeFiles is the two compose files of a home, out of the binary,
+// in the order they are written.
+var initComposeFiles = []struct{ name, text string }{
+	{initComposeName, capsa.ComposeYAML},
+	{initHostName, capsa.ComposeHostYAML},
+}
+
+// writeCompose writes the two compose files of a home, out of the binary. A
+// file that stands and differs from the binary's is kept — its name is
+// answered — unless yes: then it is written over. The env file decides
+// whether the home was made before: without one, yes is what writes over.
+func writeCompose(home string, yes bool) (kept []string, err error) {
+	for _, f := range initComposeFiles {
+		k, err := writeDefault(filepath.Join(home, f.name), f.text, yes)
+		if err != nil {
+			return kept, err
+		}
+		if k {
+			kept = append(kept, f.name)
 		}
 	}
-	return nil
+	return kept, nil
 }
 
 // writeUnit writes the systemd user unit of a home whose server is not
 // Compose's: `capsa serve` — this binary, by its absolute path — under the
-// home's env file. Enabled by nobody: the summary names the commands.
-func writeUnit(path, envFile string) error {
+// home's env file. Enabled by nobody: the summary names the commands. A unit
+// that stands and differs is kept unless yes, as the compose files are.
+func writeUnit(path, envFile string, yes bool) (bool, error) {
 	unit, err := initUnit(envFile, capsaPath())
 	if err != nil {
-		return err
+		return false, err
 	}
-	if err := os.WriteFile(path, []byte(unit), 0o644); err != nil { // #nosec G306 -- the unit names the env file and holds no secret
-		return fmt.Errorf("write %s: %w", path, err)
-	}
-	return nil
+	return writeDefault(path, unit, yes)
 }
 
 // initUnit is the unit's text. A path with whitespace is refused: a unit's
@@ -519,13 +666,13 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	if err != nil {
 		return err
 	}
-	helixAddr := in.helixAddr()
-	lines := initEnv(in, mode, helixAddr, os.Environ())
-	text, err := renderInitEnv(lines)
+	old, err := initAgain(envPath, in.yes)
 	if err != nil {
 		return err
 	}
-	backup, err := initAgain(envPath, in.yes, time.Now)
+	helixAddr := in.helixAddr()
+	lines := initEnv(in, mode, helixAddr, os.Environ(), oldEnv(old))
+	text, err := renderInitEnv(lines)
 	if err != nil {
 		return err
 	}
@@ -533,7 +680,8 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 		return fmt.Errorf("the home: %w", err)
 	}
 	// The env file stands from here: a step that fails leaves it.
-	if err := writeEnvFile(envPath, text); err != nil {
+	backup, err := replaceEnvFile(envPath, text, time.Now)
+	if err != nil {
 		return err
 	}
 	doc := &initDoc{Home: home, EnvFile: envPath, Backup: backup, Embeddings: in.embeddings(lines),
@@ -544,9 +692,9 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 		return fmt.Errorf("init stopped at %s: %w", step, err)
 	}
 	httpAddr := net.JoinHostPort(loopbackHost, in.httpPort)
-	doc.Server = initServerView{Mode: mode, URL: helixAddr, ConsoleURL: consoleAddress(httpAddr)}
+	doc.Server = initServerView{Mode: mode, URL: initMaskURL(helixAddr), ConsoleURL: consoleAddress(httpAddr)}
 	if mode == initModeDocker {
-		doc.Server.Project = filepath.Base(home)
+		doc.Server.Project = initProject(home)
 	}
 	// The configuration is the file's, as every command's is.
 	if err := os.Setenv("ENV_FILE", envPath); err != nil {
@@ -557,7 +705,9 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	}
 	switch mode {
 	case initModeDocker:
-		if err := writeCompose(home); err != nil {
+		kept, err := writeCompose(home, in.yes)
+		doc.Server.Kept = kept
+		if err != nil {
 			return stop("compose files", err)
 		}
 		if err := initDocker.Up(cmd.Context(), home, doc.Server.Project); err != nil {
@@ -567,7 +717,7 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 			return stop("ready", err)
 		}
 	default:
-		if err := c.awaitHelix(cmd, envPath, doc, stop); err != nil {
+		if err := c.awaitHelix(cmd, in, envPath, doc, stop); err != nil {
 			return err
 		}
 	}
@@ -581,7 +731,7 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 // awaitHelix waits for the server --helix names — `serve`'s own wait, through
 // the configuration's door — and writes the user unit of a home whose server
 // runs on this host.
-func (c *cli) awaitHelix(cmd *cobra.Command, envPath string, doc *initDoc, stop func(string, error) error) error {
+func (c *cli) awaitHelix(cmd *cobra.Command, in *initOptions, envPath string, doc *initDoc, stop func(string, error) error) error {
 	doc.Server.Unit = filepath.Join(doc.Home, initUnitName)
 	client, err := c.cfg.NewClient()
 	if err != nil {
@@ -592,16 +742,25 @@ func (c *cli) awaitHelix(cmd *cobra.Command, envPath string, doc *initDoc, stop 
 	if err != nil {
 		return stop("ready", err)
 	}
-	if err := writeUnit(doc.Server.Unit, envPath); err != nil {
+	kept, err := writeUnit(doc.Server.Unit, envPath, in.yes)
+	if kept {
+		doc.Server.Kept = []string{initUnitName}
+	}
+	if err != nil {
 		return stop("unit", err)
 	}
 	return nil
 }
 
 // initWrites is what `capsa init` writes through the service: the console's
-// login, the two tokens, the client's entry, the import.
+// login, the two tokens, the import, the client's entry — last, as the one
+// step that can be done again with what the document shows. The interrupt
+// guard stands from before the login is made until the document is printed,
+// on every return path: an interrupt ends the step that runs, never the
+// print of what is shown once.
 func (c *cli) initWrites(cmd *cobra.Command, in *initOptions, svc *service.Service, doc *initDoc, stop func(string, error) error) error {
-	ctx := cmd.Context()
+	ctx, stopGuard := applyContext(cmd.Context())
+	defer stopGuard()
 	users, err := svc.ListUsers(ctx)
 	if err != nil {
 		return stop("login", err)
@@ -617,15 +776,25 @@ func (c *cli) initWrites(cmd *cobra.Command, in *initOptions, svc *service.Servi
 	if err != nil {
 		return stop("tokens", err)
 	}
+	if in.bundle != "" {
+		if err := initImport(ctx, cmd, in, svc, doc); err != nil {
+			return err
+		}
+	}
 	if in.client != "" {
-		if err := c.initClient(cmd, in, agentToken, doc); err != nil {
+		if err := c.initClient(ctx, in, agentToken, doc); err != nil {
 			return stop("client", err)
 		}
 	}
-	if in.bundle == "" {
-		printInitDoc(cmd, doc)
-		return nil
-	}
+	printInitDoc(cmd, doc)
+	return nil
+}
+
+// initImport imports the directory through `capsa import`'s door. A refused
+// import undoes nothing that stands: the document is printed — the tokens
+// are in it, shown once — each finding on stderr, never a value, and the
+// command exits 1.
+func initImport(ctx context.Context, cmd *cobra.Command, in *initOptions, svc *service.Service, doc *initDoc) error {
 	imp := initImportView{Slug: in.slug, Dir: in.bundle}
 	st, err := svc.ImportBundleWith(ctx, initActor, in.bundle, in.slug, service.ImportOptions{Wrap: in.wrap, Exclude: in.exclude, AllowSecrets: in.allowSecrets})
 	if st != nil {
@@ -642,7 +811,6 @@ func (c *cli) initWrites(cmd *cobra.Command, in *initOptions, svc *service.Servi
 		return fmt.Errorf("init stopped at import: %w", err)
 	}
 	noteLint(cmd.ErrOrStderr(), st.Lint)
-	printInitDoc(cmd, doc)
 	return nil
 }
 
@@ -678,14 +846,20 @@ func initLogin(ctx context.Context, svc *service.Service, in *initOptions, users
 }
 
 // initTokens makes the two tokens unless one of the name exists and is
-// active — kept, its secret shown once at its making. The agent token's
-// plaintext is answered for the client, empty when it was kept.
+// active — kept, its secret shown once at its making. A name that belongs
+// to a revoked token is refused: capsa init makes no second token of that
+// name, and the refusal names the way back in. The agent token's plaintext
+// is answered for the client, empty when it was kept.
 func initTokens(ctx context.Context, svc *service.Service, tokens []store.Token, doc *initDoc) (string, error) {
 	var agent string
 	for _, t := range []struct{ name, scopes string }{{initAdminToken, initAdminScope}, {initAgentToken, initAgentScope}} {
-		if i := slices.IndexFunc(tokens, func(x store.Token) bool { return x.Name == t.name && x.Active() }); i >= 0 {
+		i := slices.IndexFunc(tokens, func(x store.Token) bool { return x.Name == t.name })
+		switch {
+		case i >= 0 && tokens[i].Active():
 			doc.Tokens = append(doc.Tokens, initTokenView{Name: tokens[i].Name, Scopes: tokens[i].Scopes, Kept: true})
 			continue
+		case i >= 0:
+			return "", fmt.Errorf("the token %s exists and is revoked, and its name stays taken: `capsa token create --name <another name> --scopes %s` makes one to use", t.name, t.scopes)
 		}
 		plaintext, tok, err := svc.CreateTokenWithGroups(ctx, initActor, t.name, split(t.scopes), nil, nil)
 		if err != nil {
@@ -701,9 +875,9 @@ func initTokens(ctx context.Context, svc *service.Service, tokens []store.Token,
 
 // initClient hands the agent token to the client: the entry `token create
 // --client` prints, applied with the client's own command under --apply —
-// the interrupt guard standing until this command returns, so the document
-// is printed inside it.
-func (c *cli) initClient(cmd *cobra.Command, in *initOptions, agentToken string, doc *initDoc) error {
+// under the guard of the command (ctx), a guard of its own for the wait, so
+// the interrupt that stops the client's command does not end capsa.
+func (c *cli) initClient(ctx context.Context, in *initOptions, agentToken string, doc *initDoc) error {
 	if agentToken == "" {
 		doc.Client = &clientConfig{Client: in.client, Note: "the token agent exists and is kept: its secret was shown once, at its making — " +
 			"`capsa token create --client …` makes one to hand over"}
@@ -718,7 +892,7 @@ func (c *cli) initClient(cmd *cobra.Command, in *initOptions, agentToken string,
 	if !in.apply {
 		return nil
 	}
-	ctx, stopGuard := applyContext(cmd.Context())
+	ctx, stopGuard := applyContext(ctx)
 	defer stopGuard()
 	doc.Applied, _, err = applyEntry(ctx, entry, agentToken)
 	return err
@@ -826,13 +1000,16 @@ type initDoc struct {
 }
 
 // initServerView is the server of a home: how it runs, where the HelixDB
-// server and the console are, and — Compose's project, or the user unit.
+// server and the console are (the address without its password), and —
+// Compose's project, or the user unit. Kept names the files of the home
+// that stood and were not the binary's, and were left as they were.
 type initServerView struct {
-	Mode       string `json:"mode"`
-	URL        string `json:"url"`
-	ConsoleURL string `json:"console_url"`
-	Project    string `json:"project,omitempty"`
-	Unit       string `json:"unit,omitempty"`
+	Mode       string   `json:"mode"`
+	URL        string   `json:"url"`
+	ConsoleURL string   `json:"console_url"`
+	Project    string   `json:"project,omitempty"`
+	Unit       string   `json:"unit,omitempty"`
+	Kept       []string `json:"kept,omitempty"`
 }
 
 // initTokenView is a token of the document: its secret when capsa made it —
