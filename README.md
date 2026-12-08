@@ -448,7 +448,7 @@ None of it dated:
 3. Skills as the standard MCP extension (`io.modelcontextprotocol/skills`), if anyone asks for them; a Kanban board in the admin console.
 4. The presets measured on the graph: which model, width and reranker earn their price.
 
-**Decided, not built:** push — the official Go SDK cannot send a server notification yet, so the feed and the automation carry it, and no private protocol is built ([docs/mcp.md](docs/mcp.md) §6a).
+**Decided, not built:** push. The official Go SDK cannot send a server notification yet, so the feed and the automation carry it; no private protocol is built ([docs/mcp.md](docs/mcp.md) §6a).
 
 ## License
 
