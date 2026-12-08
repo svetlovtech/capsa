@@ -48,7 +48,11 @@ func (s *Service) ExportVectors(ctx context.Context, slug, dir string) (int, err
 			return 0, fmt.Errorf("export vectors: %w", err)
 		}
 		for i := range page {
-			if err := w.add(s.vectorsLineOf(&page[i])); err != nil {
+			line := s.vectorsLineOf(&page[i])
+			if len(line.Chunks) == 0 {
+				continue // the page's concepts are the bundle's; only the identity's chunks make a line
+			}
+			if err := w.add(line); err != nil {
 				return 0, err
 			}
 		}
@@ -122,7 +126,9 @@ func (s *Service) ImportVectors(ctx context.Context, slug, dir string) (out Vect
 	vr, err := OpenVectors(filepath.Join(dir, VectorsFile))
 	switch {
 	case errors.Is(err, ErrNoVectorsFile):
-		return vectorsSkipped("no such file: " + VectorsFile), nil
+		// The import of every directory without a sidecar: said in the
+		// document alone, and nothing is printed.
+		return VectorsOutcome{Skipped: "no such file: " + VectorsFile}, nil
 	case errors.Is(err, ErrVectorsFormat):
 		return vectorsSkipped("another format: " + err.Error()), nil
 	case err != nil:

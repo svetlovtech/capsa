@@ -77,6 +77,10 @@ func newImportCmd(c *cli) *cobra.Command {
 				if report.IndexResult, report.Pending, err = embedAfterImport(cmd, svc, slug); err != nil {
 					return fmt.Errorf("import: %w", err)
 				}
+			} else if report.Vectors.Taken > 0 {
+				// What the import counted as pending is stored by now: the
+				// count the document prints is the store's.
+				report.Pending = pendingOf(cmd.Context(), svc, slug)
 			}
 			printJSON(report)
 			noteLint(cmd.ErrOrStderr(), st.Lint)
