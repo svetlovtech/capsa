@@ -39,6 +39,10 @@ import (
 // bundleIDs is what the token may read: given, only the episodes of those
 // bundles appear, and only the concepts of those bundles are cited — never
 // one of a foreign bundle; none given, every bundle's do (rule 3). The
+// restriction is Go's here, not the request's: in the request it keeps the
+// walk going past the window until the limit's rows of those bundles pass —
+// the position's cost again. Another bundle's rows are read with the
+// window's and dropped in this package, before anything is answered. The
 // seeks are over the whole label and read a time and a seq alone.
 //
 //nolint:gocritic // hugeParam: an EpisodeFilter travels by value everywhere, as the frozen signatures take it
@@ -74,22 +78,26 @@ func (r *Repo) EpisodeLogInWindow(ctx context.Context, bundleIDs []string, since
 		}
 	}
 	page := NewPage(helixdb.LabelEpisode).After("seq", floor).Asc("seq").
-		Props("seq", propContent, "actor", "happened_at", "consolidated_at", "outcome", "paths", "task", "pending")
+		Props("seq", "bundle_id", propContent, "actor", "happened_at", "consolidated_at", "outcome", "paths", "task", "pending")
 	if ceiling > 0 {
 		page.Limit(span) // the rows of the window and, over a gap of the counter, a few above it: dropped below
-	}
-	if len(bundleIDs) > 0 {
-		page.In("bundle_id", bundleIDs)
 	}
 	rows, err := r.Rows(ctx, page)
 	if err != nil {
 		return nil, 0, 0, opErr(op, err)
 	}
 	needle := strings.ToLower(strings.TrimSpace(f.Text))
+	allowed := make(map[string]bool, len(bundleIDs))
+	for _, id := range bundleIDs {
+		allowed[id] = true
+	}
 	kept := make([]EpisodeState, 0, len(rows)) // the window's rows behind the filter, oldest first
 	for i := range rows {
 		if ceiling > 0 && rows[i].Int64("seq") >= ceiling {
 			break // past the window's end
+		}
+		if len(allowed) > 0 && !allowed[rows[i].Str("bundle_id")] {
+			continue // another bundle's row: read with the window's, never answered
 		}
 		if f.Actor != "" && rows[i].Str("actor") != f.Actor {
 			continue
