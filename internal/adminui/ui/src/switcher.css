@@ -1,7 +1,7 @@
-/* The switcher of a section's two screens (switcher.jsx): two links on a line
-   under the lede, the screens' own names, the current one marked with a rule
-   under it — as the rail marks a section with one beside it. Under 760px the
-   line wraps; nothing scrolls sideways. */
+/* The switcher of a section's screens (switcher.jsx): two or three links on a
+   line under the lede, the screens' own names, the current one marked with a
+   rule under it — as the rail marks a section with one beside it. Under 760px
+   the line wraps; nothing scrolls sideways. */
 .screen-switch {
   display: flex;
   flex-wrap: wrap;
