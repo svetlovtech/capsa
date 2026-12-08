@@ -6,6 +6,9 @@
   screen, bundle and concept of every bundle — whatever their status and whatever a page's filter hides — found by path, title and
   description, in the query's other writings too (the look-alikes of a path, the other keyboard's layout); a choice opens the
   screen or the reader through the leave guard. Every dialog of the console now returns the focus to its trigger on Escape.
+- **mcp** — `memory_health`: the hygiene of a bundle over MCP — a bundle's islands, giants, dangling targets, stale
+  and the rows by folder, by type and by writer, or one line of figures a bundle when no bundle is named. A read tool of
+  the `lint` group: it shows no finding a line (`okf_lint`'s) and writes nothing.
 
 ### Changed
 
