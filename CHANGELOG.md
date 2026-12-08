@@ -36,6 +36,12 @@
 
 ### Changed
 
+- **docs** — The setup skill is a checklist around `capsa init` — 146 lines against 927: preflight, the install in its
+  three cases, verify, the knowledge, a client, the hand-over, the ten failures an installer meets and the rules of the
+  agent. Its Troubleshooting table moves whole to `docs/troubleshooting.md`, which the README and AGENTS.md point to. The
+  README, the skill and the landing name no release's number: the current release is on `releases/latest`, and the commands
+  take `@latest`, `:latest` and the install script, which reads the page itself. Their counts are held by tests to what they
+  count — the tools on by default to `tools/list`, the lint rules to the registry (the README said 47 and 50 against 51).
 - **cli** — The compose file runs the published image (`ghcr.io/svetlovtech/capsa:<tag>`, the release's by default;
   `CAPSA_IMAGE_TAG` names another) and builds nothing: one file, fetched into an empty directory, is a whole install —
   no clone, no Go build — and an update is a change of the tag. A second file, `docker-compose.host.yml`, puts capsa
@@ -48,6 +54,9 @@
 
 ### Fixed
 
+- **cli** — `scripts/install.sh` says what failed: a download reads the HTTP status (`curl -w`, `wget --server-response`) —
+  a 404 is "does the release exist? pass --version", and no answer is "the network or a proxy; try again" — where before
+  every failure asked whether the release existed. Its usage example no longer pins a retracted release.
 - **cli** — `capsa token create --apply` keeps its token through an interrupt, sees a token inside an argument, and
   says when the client did not start. An interrupt (SIGINT, SIGTERM) while the client's command runs stops the command
   and the document is still printed — the token and `applied` together — before the command ends with exit 1, within two
