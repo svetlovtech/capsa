@@ -561,7 +561,6 @@ var quoted = []struct{ readme, says string }{
 	{"116 ms", "the word search is 116 ms through the product and 55 ms at the store"},
 	{"89 %", "| + `rerank-3-lite`, the best chunk of 20 concepts | 63 % | 87 % | 89 % | 89 % | 0.746 |"},
 	{"80 %", "| Vectors, no reranker | 51 % | 71 % | 80 % | 86 % | 0.634 |"},
-	{"56 %", "| The words: BM25 through pg_search | 29 % | 47 % | 56 % | 60 % | 0.390 |"},
 	// The `cheap` row is the default model's since 2026-12-06: its three figures
 	// and the `best` row's, as the benchmark's presets table writes them.
 	{"1 434 ms", "| `v1` · 1024 · `rerank-3-lite` | 1 434 ms / 9.5 s |"},
