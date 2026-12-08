@@ -109,7 +109,7 @@ func TestSetupSkillStaysAChecklist(t *testing.T) {
 
 // releaseNumber is a capsa release's number as a document might install it:
 // a tag of go install, an image's tag, a package's file name — or bare.
-var releaseNumber = regexp.MustCompile("@v[0-9]+\\.[0-9]+\\.[0-9]+|capsa:[0-9]+\\.[0-9]+\\.[0-9]+|capsa_[0-9]+\\.[0-9]+\\.[0-9]+_|\\b0\\.[0-9]+\\.[0-9]+\\b")
+var releaseNumber = regexp.MustCompile(`@v[0-9]+\.[0-9]+\.[0-9]+|capsa:[0-9]+\.[0-9]+\.[0-9]+|capsa_[0-9]+\.[0-9]+\.[0-9]+_|\b0\.[0-9]+\.[0-9]+\b`)
 
 // releasesNamed is every release's number a text carries, bare or in a
 // command. A number that continues another — the last three of a loopback
