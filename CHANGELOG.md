@@ -26,8 +26,9 @@
 
 - **cli** — `capsa token create --apply` keeps its token through an interrupt, sees a token inside an argument, and
   says when the client did not start. An interrupt (SIGINT, SIGTERM) while the client's command runs stops the command
-  and the document is still printed — the token and `applied` together — before the command ends with exit 1; before,
-  the process ended before the print and the token was lost, a hash and a prefix left in the store. An argument that
+  and the document is still printed — the token and `applied` together — before the command ends with exit 1, within two
+  seconds even when a child of the client's holds its output open; before, the process ended before the print and the
+  token was lost, a hash and a prefix left in the store. An argument that
   holds the token counts as the token's being in the command's arguments — Codex over stdio passes
   `CAPSA_TOKEN=<token>` as one argument — so the answer names no variable to set and its note says where the token
   is. A client that cannot start — found on `PATH`, its interpreter missing — answers `applied: null` and a note with

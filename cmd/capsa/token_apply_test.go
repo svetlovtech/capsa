@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -238,13 +240,7 @@ func TestTokenCreateApplyInterrupted(t *testing.T) {
 	scratch(t)
 	t.Setenv(envHTTPAddr, addrLoopback8116)
 	scriptOnPATH(t, clientOpencode, sleepingStub)
-	prev := applyContext
-	applyContext = func(parent context.Context) (context.Context, context.CancelFunc) {
-		ctx, cancel := context.WithCancel(parent)
-		timer := time.AfterFunc(interruptDelay, cancel)
-		return ctx, func() { timer.Stop(); cancel() }
-	}
-	t.Cleanup(func() { applyContext = prev })
+	cancelApplyAfter(t)
 
 	code, out := runArgs(t, cmdToken, cmdTokenCreate, flagName, "interrupted", flagApply, flagClient, clientOpencode)
 	assert.Equal(t, exitFail, code, "an interrupted wait fails the command")
@@ -261,6 +257,113 @@ func TestTokenCreateApplyInterrupted(t *testing.T) {
 	}
 	assert.Contains(t, out.stderr, "interrupted")
 	assert.NotContains(t, out.stderr, token)
+}
+
+// cancelApplyAfter replaces the interrupt guard by a context cancelled a
+// moment after the wait begins, as a signal would cancel it, and puts the
+// guard back at the end.
+func cancelApplyAfter(t *testing.T) {
+	t.Helper()
+	prev := applyContext
+	applyContext = func(parent context.Context) (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(parent)
+		timer := time.AfterFunc(interruptDelay, cancel)
+		return ctx, func() { timer.Stop(); cancel() }
+	}
+	t.Cleanup(func() { applyContext = prev })
+}
+
+// holdingStub is a client that leaves a child holding its output open — a
+// wrapper's — and then waits itself, until it is stopped. The child's pid goes
+// to the file STUB_PID names.
+const holdingStub = "#!/bin/sh\n/bin/sleep 47 &\necho $! > \"$STUB_PID\"\nexec /bin/sleep 46\n"
+
+// holdingDoneStub is holdingStub's that ends well at once: its child alone
+// holds the output open.
+const holdingDoneStub = "#!/bin/sh\n/bin/sleep 47 &\necho $! > \"$STUB_PID\"\necho done\n"
+
+// holdingOnPATH puts a stub under exe on the PATH — it names its child's pid
+// in a file — and stops that child by its pid at the end: it lives 47 seconds.
+func holdingOnPATH(t *testing.T, exe, script string) {
+	t.Helper()
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, exe), []byte(script), 0o700))
+	t.Setenv("PATH", dir)
+	t.Setenv("STUB_PID", pidFile)
+	prev := applyEnvKeys
+	applyEnvKeys = append(slices.Clone(prev), "STUB_PID")
+	t.Cleanup(func() { applyEnvKeys = prev })
+	t.Cleanup(func() {
+		raw, err := os.ReadFile(pidFile)
+		if err != nil {
+			return
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil {
+			return
+		}
+		if child, err := os.FindProcess(pid); err == nil {
+			_ = child.Signal(syscall.SIGTERM)
+		}
+	})
+}
+
+// shortenApplyWait makes the bound of the wait a fraction of a second, so the
+// tests of it end at once.
+func shortenApplyWait(t *testing.T) {
+	t.Helper()
+	prev := applyWaitDelay
+	applyWaitDelay = 200 * time.Millisecond
+	t.Cleanup(func() { applyWaitDelay = prev })
+}
+
+// A child of the client's that holds the output open does not hold the wait
+// after an interrupt: the command is stopped, the wait ends at the bound, and
+// the document — the token and applied — is printed before the command ends
+// with exit 1. The child lives 47 seconds; the bound is a fraction of a second,
+// and the test's own bound is generous.
+func TestTokenCreateApplyInterruptedWithAChildHoldingTheOutput(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	t.Setenv(envHTTPAddr, addrLoopback8116)
+	holdingOnPATH(t, clientOpencode, holdingStub)
+	cancelApplyAfter(t)
+	shortenApplyWait(t)
+
+	started := time.Now()
+	code, out := runArgs(t, cmdToken, cmdTokenCreate, flagName, "held", flagApply, flagClient, clientOpencode)
+	assert.Equal(t, exitFail, code, "an interrupted wait fails the command")
+	assert.Less(t, time.Since(started), 30*time.Second, "the wait ends at the bound: the child lives 47 seconds")
+	got := mustJSON(t, out)
+	token, _ := got[cmdToken].(string)
+	assert.True(t, strings.HasPrefix(token, "mem_"), "the token is printed before the command ends")
+	ap := appliedOf(t, got)
+	assert.NotEqualValues(t, exitOK, ap["exit_code"], "the client was stopped")
+	assert.Contains(t, out.stderr, "interrupted")
+	assert.NotContains(t, out.stderr, token)
+}
+
+// A client that ends well and leaves a child holding its output open ended
+// well: the wait ends at the bound, and the answer is the client's success —
+// not a command that did not run.
+func TestTokenCreateApplyEndedWellWithAChildHoldingTheOutput(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	t.Setenv(envHTTPAddr, addrLoopback8116)
+	holdingOnPATH(t, clientOpencode, holdingDoneStub)
+	shortenApplyWait(t)
+
+	started := time.Now()
+	code, out := runArgs(t, cmdToken, cmdTokenCreate, flagName, "held-well", flagApply, flagClient, clientOpencode)
+	assert.Equal(t, exitOK, code, out.stderr)
+	assert.Less(t, time.Since(started), 30*time.Second, "the wait ends at the bound: the child lives 47 seconds")
+	got := mustJSON(t, out)
+	token, _ := got[cmdToken].(string)
+	assert.True(t, strings.HasPrefix(token, "mem_"))
+	ap := appliedOf(t, got)
+	assert.EqualValues(t, exitOK, ap["exit_code"], "the client's own end")
+	assert.NotContains(t, asJSON(t, ap), token)
 }
 
 // Interrupted before the client could start, nothing ran: applied is nil,

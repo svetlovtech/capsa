@@ -537,7 +537,8 @@ and able to start — one whose interpreter line names a program that is not
 there runs nothing (`applied: null`): when the command exits 1 (the answer
 says `applied: null`, carries a non-zero `applied.exit_code`, or says it was
 interrupted), add the entry of `client_config` by hand. An interrupt (Ctrl-C)
-while the client runs stops its command, and the token is still printed.
+while the client runs stops its command, and the token is still printed —
+within two seconds, even if a child of the client's holds its output open.
 
 Optional `--bundles kb,ops` limits a token to those bundles. The slugs must
 exist already — capsa resolves them to bundle ids at creation and answers

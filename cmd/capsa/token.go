@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -688,6 +689,12 @@ var applyContext = func(parent context.Context) (context.Context, context.Cancel
 	return signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 }
 
+// applyWaitDelay bounds the wait for the client's output once its command has
+// ended or been stopped: a child of the client's — a wrapper's — that holds
+// the output open would hold the wait, and with it the print of the token,
+// until it ended. A test shortens it.
+var applyWaitDelay = 2 * time.Second
+
 // applyEntry runs the client's own command for a minted token: the vendor's
 // command with the reference it documents in the place of the token — the
 // token is then in neither the command line nor the file — or with the token
@@ -718,7 +725,13 @@ func applyEntry(ctx context.Context, e *clientEntry, plaintext string) (*applied
 	}
 	cmd := exec.CommandContext(ctx, path, argv[1:]...) // #nosec G204 -- the vendor's documented command; every argument is built here
 	cmd.Env = envOf(applyEnvKeys)
+	cmd.WaitDelay = applyWaitDelay
 	out, err := cmd.CombinedOutput()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// The client ended well, and a child of its held the output open past
+		// the bound: the wait is over, and what was read is the answer.
+		err = nil
+	}
 	_, exited := errors.AsType[*exec.ExitError](err)
 	if err != nil && !exited {
 		// Not an exit: the command was found and did not start — or the
