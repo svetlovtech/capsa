@@ -189,9 +189,11 @@ func printTokenCreated(entry *clientEntry, plaintext string, tok *store.Token, a
 // client is one MCP client `--client` prints a configuration for. Every
 // shape was read in the vendor's documentation on 2026-12-03, never
 // recalled; the OpenCode ones were also run against OpenCode 2.4.1 that day
-// (`opencode mcp add` wrote them, and the server connected). The commands
-// and the reference each of the two takes in the place of the token were read
-// again on 2026-12-08 on the same two pages.
+// (`opencode mcp add` wrote them, and the server connected). What --apply
+// runs was read again on 2026-12-08: the commands of opencode and
+// claude-code and the reference each takes in the place of the token, on the
+// same two pages, and codex's command — which hands the token over by the
+// name of a variable — on its CLI reference.
 //
 //	opencode       opencode.ai/docs/mcp-servers: mcp.servers.<name> in opencode.json
 //	claude-code    code.claude.com/docs/en/mcp: `claude mcp add`; the entry is the one of .mcp.json
@@ -299,6 +301,8 @@ var clients = []client{
 		place:    "[mcp_servers." + serverName + "] in ~/.codex/config.toml",
 		command: func(x clientArgs) []string {
 			if x.url != "" {
+				// The token is handed over by the name of a variable:
+				// over HTTP nothing of it is in the arguments.
 				return []string{"codex", "mcp", "add", serverName, "--url", x.url, "--bearer-token-env-var", tokenEnv}
 			}
 			return slices.Concat([]string{"codex", "mcp", "add", serverName}, envArgs("--env", x.env), []string{"--", x.exe, mcpCommand})
@@ -471,7 +475,9 @@ func checkApplyFlag(apply bool, clientName string) error {
 	return nil
 }
 
-// appliedNames is the clients --apply takes: those with a command of their own.
+// appliedNames is the clients --apply takes: those with a command of their
+// own — opencode and claude-code behind a reference to the variable, codex by
+// the variable's name on its command line.
 func appliedNames() []string {
 	var names []string
 	for _, cl := range clients {

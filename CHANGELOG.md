@@ -2,10 +2,10 @@
 
 ### Added
 
-- **cli** — `capsa token create --apply` hands the entry to the client's own command: with `--client opencode` or
-  `claude-code` it runs the vendor's `mcp add` with a reference to `CAPSA_TOKEN` where the token goes, so the token is
-  in neither the command line nor the file, and the answer's `applied` says what ran and how it ended — beside the
-  entry, for a client that is not on `PATH` or that fails (exit 1).
+- **cli** — `capsa token create --apply` hands the entry to the client's own command: with `--client opencode`,
+  `claude-code` or `codex` it runs the vendor's `mcp add` with a reference to `CAPSA_TOKEN` where the token goes, so
+  the token is in neither the command line nor the file (Codex over stdio takes it in the arguments), and the answer's
+  `applied` says what ran and how it ended — beside the entry, for a client that is not on `PATH` or that fails (exit 1).
 - **store** — The seek by a time assumes the counter and the server's clock rise together; what it answers after
   the clock stepped back — a row of a window above the ceiling or below the floor, a change the feed at a time
   skips — is pinned by tests, and `docs/helixdb.md` section 8 says what is measured and what is only pinned.
