@@ -348,7 +348,7 @@ Three more variables, not server settings: `ENV_FILE` (another env file than `.e
 
 ### Embeddings
 
-Any OpenAI-compatible `/embeddings` endpoint works; the model must produce vectors of the configured width (`CAPSA_EMBEDDINGS_DIM`, 1024 by default). The `dimensions` parameter is sent; an endpoint that ignores it and answers with the model's own width is refused by name — then set `CAPSA_EMBEDDINGS_DIM` to that width (`bge-m3` and `qwen3-embedding:0.6b` are 1024; whether Ollama honours `dimensions` is not verified).
+Any OpenAI-compatible `/embeddings` endpoint works; the model must produce vectors of the configured width (`CAPSA_EMBEDDINGS_DIM`, 1024 by default). The `dimensions` parameter is sent. An endpoint that ignores it and answers with the model's own width is refused by name: then set `CAPSA_EMBEDDINGS_DIM` to that width. `bge-m3` and `qwen3-embedding:0.6b` are 1024; whether Ollama honours `dimensions` is not verified.
 
 | Provider | `CAPSA_EMBEDDINGS_BASE_URL` | `CAPSA_EMBEDDINGS_MODEL` | Key |
 | --- | --- | --- | --- |
