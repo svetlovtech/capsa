@@ -281,7 +281,7 @@ capsa is as safe as the one HelixDB server that holds it. The concepts with thei
 Each of these is a setting of the server's or of its host's; [docker-compose.yml](docker-compose.yml) is the smallest example.
 
 - **Loopback or a private network** for the server: reachable from the host capsa runs on and nowhere else. It has no authentication of its own — never expose it. capsa's own `CAPSA_HTTP_ADDR` is loopback by default.
-- **An authenticating proxy** where the server must leave the host: its bearer key is `CAPSA_HELIX_API_KEY`, with TLS between capsa and the server: the connection carries the knowledge.
+- **An authenticating proxy** where the server must leave the host: its bearer key is `CAPSA_HELIX_API_KEY`, with TLS between capsa and the server. The connection carries the knowledge.
 - **A data directory that persists** — `HELIX_DATA_DIR`, a volume. A server without one loses everything at its stop; `capsa doctor` warns while it sees one.
 - **An encrypted volume** for that directory — LUKS, or a provider's disk encryption — and **encrypted backups**. The first protects the drives when they are stolen; it does nothing while the file system is mounted.
 - **Telemetry off** (`HELIX_TELEMETRY_LEVEL=off`, as the compose file has it).
