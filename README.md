@@ -417,7 +417,7 @@ The users are made from the command line ([the CLI reference](#cli-reference)), 
 
 ## An HTTP API for automations
 
-A script, a CI job or a cron calls `/api/v1` with a `read,write` token: the admin API's routes behind the least scope that fits each, and `GET /api/v1` answers every route the token may call. [docs/api.md](docs/api.md) has every route, its parameters and an example of each answer.
+A script, a CI job or a cron calls `/api/v1` with a `read,write` token: the admin API's routes behind the least scope that fits each. `GET /api/v1` answers every route the token may call. [docs/api.md](docs/api.md) has every route, its parameters and an example of each answer.
 
 ## Development
 
