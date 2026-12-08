@@ -14,7 +14,7 @@ func TestEpisodesByIDReturnsTheWaitingOnesInIdOrder(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	kb, other := seedBundle(t, r, "kb"), seedBundle(t, r, "other")
-	var ids []int64
+	ids := make([]int64, 0, 3)
 	for _, text := range []string{"first", "second", "third"} {
 		id, err := r.InsertEpisode(ctx, kb.ID, text, "seeder", nil)
 		require.NoError(t, err)

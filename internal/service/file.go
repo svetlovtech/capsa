@@ -263,7 +263,7 @@ func (s *Service) nearestConcept(ctx context.Context, tok *store.Token, b *store
 // section's text with the bullet after it, or the section added at the end
 // of the body. A concept that cites the episode already has the note: a run
 // cut between the write and the mark, and nothing is written again.
-func (s *Service) appendNote(ctx context.Context, tok *store.Token, b *store.Bundle, c *store.Concept, e *store.QueueEpisode) (string, string, error) {
+func (s *Service) appendNote(ctx context.Context, tok *store.Token, b *store.Bundle, c *store.Concept, e *store.QueueEpisode) (path, outcome string, err error) {
 	cites, err := citesEpisode(c.Content, e.ID)
 	if err != nil || cites {
 		return c.Path, FiledAppended, err
@@ -303,7 +303,7 @@ func notesEdit(content, bullet string) (*Edit, error) {
 func citesEpisode(content string, id int64) (bool, error) {
 	c, err := okf.ParseConcept("", "", []byte(content))
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("parse concept: %w", err)
 	}
 	return slices.Contains(derivedFromOf(c.Frontmatter), id), nil
 }
@@ -326,7 +326,7 @@ func noteBullet(e *store.QueueEpisode) string {
 // concept takes gets the episode's id after its title; a Task is left
 // alone, claimed or not: the task tools write it. A concept that cites the
 // episode already has the note of a run cut before its mark.
-func (s *Service) createNote(ctx context.Context, tok *store.Token, b *store.Bundle, e *store.QueueEpisode) (string, string, error) {
+func (s *Service) createNote(ctx context.Context, tok *store.Token, b *store.Bundle, e *store.QueueEpisode) (path, outcome string, err error) {
 	title := noteTitle(e.Content)
 	if title == "" {
 		return "", "", fmt.Errorf("%w: the first line of the episode names no title", ErrInvalidConcept)
