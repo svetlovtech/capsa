@@ -105,7 +105,12 @@ func newTokenCmd(c *cli) *cobra.Command {
 			var note string
 			var applyErr error
 			if apply {
-				ap, note, applyErr = applyInterruptible(cmd.Context(), entry, plaintext)
+				// The interrupt guard stands until this command returns: the
+				// document is printed inside it, and a second interrupt ends
+				// the process as before once it does.
+				ctx, stop := applyContext(cmd.Context())
+				defer stop()
+				ap, note, applyErr = applyEntry(ctx, entry, plaintext)
 			}
 			printTokenCreated(entry, plaintext, tok, ap, note, apply)
 			if applyErr != nil {
@@ -672,21 +677,13 @@ type applied struct {
 	Output   string   `json:"output,omitempty"` // the client's last lines, when it failed: the token redacted
 }
 
-// applyInterruptible runs the client's command under the interrupt guard, the
-// house's pattern of `serve`: from the moment the command is waited for, an
-// interrupt stops the command instead of ending capsa, so the token — shown
+// applyContext is the context the wait on a client's command runs under —
+// the house's pattern of `serve`: cancelled by SIGINT or SIGTERM, so an
+// interrupt stops the command instead of ending capsa, and the token — shown
 // once, and kept nowhere but as a hash — is printed before the command
-// returns its error. The guard stands until the document is printed; a second
-// interrupt ends the process as before once this returns.
-func applyInterruptible(parent context.Context, e *clientEntry, plaintext string) (*applied, string, error) {
-	ctx, stop := applyContext(parent)
-	defer stop()
-	return applyEntry(ctx, e, plaintext)
-}
-
-// applyContext is the context the wait on a client's command runs under:
-// cancelled by SIGINT or SIGTERM. A test replaces it with one it cancels
-// itself: no test sends a signal.
+// returns its error. The command defers the stop to its own return: the
+// guard stands while the document is printed. A test replaces it with a
+// context it cancels itself: no test sends a signal.
 var applyContext = func(parent context.Context) (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 }
