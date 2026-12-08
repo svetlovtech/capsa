@@ -305,7 +305,7 @@ docker compose stop helix
 docker run --rm -v <project>_helixdata:/data -v "$PWD":/backup alpine sh -c 'tar -tzf /backup/helixdata.tgz > /dev/null && cd /data && find . -mindepth 1 -delete && tar -xzf /backup/helixdata.tgz' && docker compose start helix       # then `capsa stats`: the bundles are back; and search for something you know is in there
 ```
 
-A copy does not hold the configuration. The embeddings endpoint, the model, the recipe and the width, the reranker and every token's secret are capsa's settings, not the server's data: the copy carries a hash, the client carries the secret. Keep the settings beside the archive (`capsa config export`) and bring the model, the recipe and the width back with it — under Compose, in the `.env` next to the compose file. A restored copy answers by meaning only under the identity its vectors were made with, the model, the recipe and the width: a vector of another identity is never ranked and waits as pending until `capsa index` makes it again; the word search answers at once.
+A copy does not hold the configuration: the copy carries a token's hash, the client carries its secret, and the embeddings endpoint, the model, the recipe and the width are capsa's settings. Keep them beside the archive (`capsa config export`). After a restore, a vector made under another model, recipe or width is never ranked and waits as pending until `capsa index` makes it again; the word search answers at once.
 
 ### The model
 
@@ -440,15 +440,7 @@ Errors are JSON `{"detail": "…"}`: 401 no credentials, 403 a missing scope or 
 
 A person signs in with a login and a password, and the admin API answers with a session in a cookie. The console, its files, the routes of the login and the root answer 404 to a peer that is not loopback (`127.0.0.0/8`, `::1`), and every refusal is one line in the log: the peer's address and the route's name. From another machine the console is reached through a tunnel to the loopback port or a proxy on that machine, never through a port of capsa's. A reverse proxy on the same host must pass `Host` unchanged, and `X-Forwarded-Proto: https` makes the cookie `Secure`.
 
-```bash
-capsa user add --login NAME   # the password is asked twice, with no echo; --password-stdin reads the first line of stdin instead
-capsa user list               # the logins and their dates, never a hash
-capsa user passwd NAME        # replaces the password; the user's sessions live on
-capsa user disable NAME       # closes the door: the user's sessions are deleted in the same call
-capsa user enable NAME        # opens it again
-```
-
-The first user comes from the command line, not from the API; `capsa doctor` warns while none exists. The cookie, `capsa_session`, is `HttpOnly`, `SameSite=Strict`, twelve hours absolute, and is read by the admin API alone, only from the console's own origin — `/mcp` never reads a cookie. The store holds a hash of the session's token, so nothing stored opens a session. An unknown login answers as a wrong password does. After four failures of one login, or from one peer, inside a minute, the fifth is refused with 429 until the minute has passed; behind a proxy every browser is one peer to the throttle.
+The users are made from the command line ([the CLI reference](#cli-reference)), not from the API; `capsa doctor` warns while none exists. The cookie, `capsa_session`, is `HttpOnly`, `SameSite=Strict`, twelve hours absolute, and is read by the admin API alone, only from the console's own origin — `/mcp` never reads a cookie. The store holds a hash of the session's token, so nothing stored opens a session. An unknown login answers as a wrong password does. After four failures of one login, or from one peer, inside a minute, the fifth is refused with 429 until the minute has passed; behind a proxy every browser is one peer to the throttle.
 
 ## An HTTP API for automations
 
