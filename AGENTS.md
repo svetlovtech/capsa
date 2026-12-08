@@ -524,12 +524,12 @@ minutes away from its first write.
   `next_cursor` the head. A test that wants the history asks `since: 0`.
 - A page through the seek is **not complete after the server's clock stepped
   back** — the read from the head was: a window of the episodes can miss a row
-  written just before the step whose time is inside it, and a feed opened at a
-  time skips such a change; the rows the read reaches are kept by their own
-  time. The tests beside `internal/store/seek.go` and `episode_log_window.go`
-  pin what it answers, and [docs/helixdb.md](docs/helixdb.md) §3 says it ("What
-  the read assumes") under the ruling the seek stands on — the binary search,
-  and no index.
+  whose time is inside it, one written just before the step or just after it,
+  and a feed opened at a time skips a change written just before the step;
+  the rows the read reaches are kept by their own time. The tests beside
+  `internal/store/seek.go` and `episode_log_window.go` pin what it answers,
+  and [docs/helixdb.md](docs/helixdb.md) §3 says it ("What the read assumes")
+  under the ruling the seek stands on — the binary search, and no index.
 - Over stdio a client sends `initialize` before any call: a `tools/list` sent first is
   refused as invalid during session initialization. Over HTTP the core is stateless.
 
