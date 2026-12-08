@@ -51,6 +51,9 @@ type ConsolidateResult struct {
 	Already   []int64    `json:"already"`
 	Remaining int        `json:"remaining"`
 	OldestAt  *time.Time `json:"oldest_at,omitempty"`
+	// Filed is what became of each episode of a file (outcome file):
+	// appended, created or left. Absent on any other mark.
+	Filed []FiledEpisode `json:"filed,omitempty"`
 }
 
 // Consolidate marks episodes consolidated, so the inbox stops listing them.
