@@ -25,7 +25,8 @@ func TestLintStoredBundle(t *testing.T) {
 	})
 	st, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err)
-	assert.Equal(t, LintCounts{Errors: 1, Warnings: 1}, st.Lint, "a log.md date and an unknown status; the import is not blocked")
+	assert.Equal(t, 1, st.Lint.Errors, "a log.md date; the import is not blocked")
+	assert.Equal(t, 1, st.Lint.Warnings, "an unknown status")
 	assert.Equal(t, 2, st.Concepts)
 
 	tok := token(t, svc, store.ScopeRead)
@@ -264,7 +265,8 @@ func TestImportReportsLintCounts(t *testing.T) {
 	clean := writeFiles(t, map[string]string{fileNameA: "---\ntype: x\ntitle: A\ndescription: A\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n---\n# A\n\nText.\n"})
 	st, err := svc.ImportBundle(t.Context(), "import", clean, "clean", false, false)
 	require.NoError(t, err)
-	assert.Equal(t, LintCounts{}, st.Lint)
+	assert.Zero(t, st.Lint.Errors)
+	assert.Zero(t, st.Lint.Warnings)
 
 	ugly := writeFiles(t, map[string]string{
 		fileNameLog: fixtureLintLog,
@@ -279,7 +281,8 @@ func TestImportReportsLintCounts(t *testing.T) {
 	})
 	st, err = svc.ImportBundle(t.Context(), "import", ugly, "ugly", false, false)
 	require.NoError(t, err)
-	assert.Equal(t, LintCounts{Errors: 1, Warnings: 1}, st.Lint)
+	assert.Equal(t, 1, st.Lint.Errors)
+	assert.Equal(t, 1, st.Lint.Warnings)
 	assert.Equal(t, 1, st.Created, "the concept is stored although its status is unknown")
 }
 
