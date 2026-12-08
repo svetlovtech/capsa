@@ -26,6 +26,29 @@ green. Until a lane lands, «Navigation, by task» and «The screens» below say
 what the binary serves; where they differ from this section, this is the
 direction and those are the present.
 
+### The look (2026-12-08): #122's, on the console as it is
+
+The owner chose the look of #122 (`feat/admin-workspace`) over the one the
+console had. What the console is stays — the seven sections and their eleven
+screens, every route, the login by password, the two themes, the narrow
+screen — and its appearance is #122's.
+
+| taken from #122 | not taken |
+|---|---|
+| the palette: an indigo accent with its tint, warm neutrals, a poster and its sheets for the hero card; the system sans for the body and the headings; three radii and one shadow | the gate by a pasted token and its session in the page: the login stays by password, with the cookie alone |
+| the shell: the brand mark and the wordmark, a top bar with the breadcrumb and the instance's address, the rail in three groups with an icon each | the «Classic console» link; the navigation by resource — the rail stays by task |
+| the card: a raised surface with a border and the one radius, a `<section>` with its heading and a list or a table in it. The two panes, the tables, the alerts and the figures take it | `bundles.jsx` and `management.jsx` as screens: their ideas are on the catalogue and on Tokens |
+| Today's cards, modelled on `overview.jsx`: the hero «Knowledge index» with `IndexStack`, the totals, the bundles' table, the newest changes, each bundle's newest notes, the sections | the sign-in's poster; `useRead` — Today reads with `useGet` |
+
+The rail is the window's height and stays in view while the page scrolls, with
+a scroll of its own when it is taller; under 760px the bar is one row and the
+list opens under it. `Loading` is a line whose fill runs end to end, under
+reduced motion too; nothing else moves but the dialog's fade. A screen's own
+stylesheet keeps what is the screen's alone: what the shared pieces of
+`styles.css` and `ui.jsx` give — the heading, the lede, the figures, the
+chips, the buttons, the tables, the alerts, the dialog, the two panes — is
+not written again there.
+
 ### The direction
 
 **A screen is a user's task, and the first screen answers before a section is
@@ -124,28 +147,37 @@ Each is the wide screen (1440) with its rail; the text in capitals is a
 label, `monospace` a datum, `…` a row cut for the page. What a wireframe
 does not show is as «The screens» below describe it.
 
-**Today** (`/`, built). The health sentence: capsa answering, then a figure a
-clause, each a way into the screen that says more — the one that needs the
-person in the warning ink with its word beside it (a waiting note is a
-queue's normal state, never a warning).
-Its list is the rail's: the six sections after Today, with the task each
-answers.
+**Today** (`/`, built). A page of cards, two abreast. The first row is the
+hero, «Knowledge index», and the totals; under it the bundles' table and the
+newest changes, then each bundle's newest notes and the sections. The hero's
+lede is the health sentence: capsa answering, then a figure a clause, each a
+way into the screen that says more — the one that needs the person in the
+warning ink with its word beside it (a waiting note is a queue's normal
+state, never a warning). The card's figure is the share of the chunks with a
+vector of the configured identity, under «N of M chunks indexed», with the
+way to System.
 
 ```
 ┌──────────┬────────────────────────────────────────────────────────────────┐
-│ capsa    │ Today ───────────────────────────────────────────────────────  │
-│ admin    │ capsa is answering. Search by words alone — no embeddings      │
-│          │ provider · 0 of 5 chunks with a vector · 6 notes wait          │
-│ Today ◀  │                                                                │
-│ Search   │ WHAT THE AGENTS CHANGED             WHAT THE AGENTS REMEMBERED │
-│ Memory   │ 2 min  proof  task.claim   legend     guide · 3 notes          │
-│ Tasks    │ 2 min  agent  task.done     paper      2 min  agent  The m…    │
-│ Notes    │ 2 min  agent  task.create   proofs     2 min  agent  TODO …    │
-│ Activity │ … (eight rows)                                2 min  agent  A… │
-│ System   │ Every change, with the filters     The queue of every bundle   │
-│          │ THE SECTIONS                                                   │
-│ owner    │ Search    Run the query an agent sent and read each hit …      │
-│ Sign out │ Memory · Tasks · Notes · Activity · System, a line each        │
+│ capsa    │ Today                                           127.0.0.1:8116  │
+│ admin    │ Today                                                          │
+│          │ ┌─────────────────────────────────────┬──────────────────────┐ │
+│ WORKSPACE│ │ KNOWLEDGE INDEX       80%  [stack] │ Totals               │ │
+│ Today ◀  │ │ capsa is answering. Search by words │ Bundles           3  │ │
+│ Search   │ │ alone — no embeddings provider;     │ Concepts         412  │ │
+│ Memory   │ │ 400 of 500 chunks indexed; 6 notes  │ Notes waiting      6  │ │
+│          │ │ wait. The index: System            │                      │ │
+│ OPERATIONS│ └─────────────────────────────────────┴──────────────────────┘ │
+│ Tasks    │ ┌─────────────────────────────────────┬──────────────────────┐ │
+│ Notes    │ │ Bundles                    Browse   │ What the agents…     │ │
+│ Activity │ │ Name       Concepts  Indexed       │ 2 min  agent  task.claim│
+│          │ │ guide      230       1,480 / 1,480  │ 2 min  agent  task.done│
+│ ADMIN    │ │ paper      182         980 / 1,020  │ … (eight rows)       │ │
+│ System   │ └─────────────────────────────────────┴──────────────────────┘ │
+│          │ ┌─────────────────────────────────────┬──────────────────────┐ │
+│ owner    │ │ What the agents remembered Notes    │ The sections         │ │
+│ Sign out │ │ guide, 3 notes: 2 min agent The m…  │ Search · Memory ·    │ │
+│          │ └─────────────────────────────────────┴──────────────────────┘ │
 └──────────┴────────────────────────────────────────────────────────────────┘
 ```
 
@@ -562,18 +594,18 @@ The tokens are the table under «Tokens»; what each screen spends them on:
 
 | the place | the type |
 |---|---|
-| a view's heading | the serif at 32px over the 2px rule; the screen's lede under it in the sans at 14px, one sentence, saying the task |
-| a block's heading | the serif at 20px — «What the agents changed», «The episode log» |
+| a view's heading | the sans, 27 to 36px with the width; the screen's lede under it at 14px in the muted ink, one sentence, saying the task |
+| a card's heading | the sans at 15px, semibold — «What the agents changed», «The episode log» |
 | a row | the sans at 14px for a name and a note's text; the mono at 12–13px for an age, an actor, a path, a figure; numbers right in tabular figures; a row 32 to 39px |
 | a figure | the mono at 24px, its label in the sans at 12px in capitals; its reason and remedy in the sans at 13px |
 | a control | the sans at 13px in a 4px radius; one primary a view; the loud red on a destructive confirm alone |
-| prose | the serif at 16px/1.65, a 72ch measure — the reader's body and the dialog's question |
+| prose | the sans at 14px/1.65, a 72ch measure — the reader's body and the dialog's question |
 
 **Above the fold** — 900px high at 1440 — a screen answers its task without
-a scroll: Today in its three blocks; Search's form and its first hits;
+a scroll: Today in its hero and its totals; Search's form and its first hits;
 Notes' bar and the first rows of the log; System's sentence and its figures;
-Tasks' first card of Open. Nothing decorative stands above a first row: the
-ink ledger draws rules, never cards or grids. A screen that is one listing
+Tasks' first card of Open. Nothing decorative stands above a first row: a card holds a listing — it is
+no decoration of its own. A screen that is one listing
 of three (Activity, Notes) puts its filters on one row with the listing's
 name.
 
@@ -682,7 +714,7 @@ written into its branch — a part is ported.
 
 | the screen here | what #122 has for it | here |
 |---|---|---|
-| Today | `overview.jsx`: the workspace overview — the index, the bundles, the episodes waiting, the five latest audit rows | **taken, re-made**: the idea — the health, the newest changes, the newest notes — and none of its code; its artwork (`workspace-preview.png`, `IndexStack`) is not taken: the ink ledger draws no decoration |
+| Today | `overview.jsx`: the workspace overview — the index, the bundles, the episodes waiting, the five latest audit rows | **taken, re-made**: the idea — the health, the newest changes, the newest notes — and none of its code; its artwork `IndexStack` is on the hero card, its screenshot of a workspace is not taken |
 | Search | a hit opens the matching chunk, after a reload too | already on main (the route follows the concept, `#chunk-<ord>`); nothing to take |
 | Memory | a bundle opens directly in the catalogue and the editor; `bundles.jsx` — bundle management, a deletion by typing the slug | the first is on main; **the typed slug is taken** for System |
 | Tasks | the board with blockers and lease holders; a task's creation | already on main, with the keyboard and the lease; nothing to take |
@@ -759,19 +791,19 @@ owner's tunnel. Three people use it — sometimes one person in three moods:
 | **the developer of agents** | why the search returned this and not that | Search — the query leg by leg, each hit's score, source and place; Logs — what the agents asked, and a re-run |
 | **the operator** | what waits, who holds what | Queue — what waits to be consolidated, clear junk; Board — who holds which task, until when, what is blocked; State — is the indexing done |
 
-Density is medium to high, zoned with rules: a data tool, not a brochure.
+Density is medium to high, zoned in cards: a data tool, not a brochure.
 
 **Words:** archival, precise, calm, instrument-like. *capsa* is Latin for a
 scroll-case, hence the voice of a reading room.
 
-**Aesthetic:** "ink ledger". Rules instead of cards, a serif voice for
-headings, monospace for data, one green ink. No gradients, no shadows except
-under the dialog, no card grids.
+**Aesthetic:** cards with a border and the one radius on a warm neutral
+ground, an indigo accent, the system sans for the body and the headings,
+monospace for data. No gradient on a surface, one shadow, under the dialog.
 
 **Signature moves.** The finding-aid viewer: a bundle opens as two panes, the
 catalogue on the left and the document on the right. The hit's margin: on the
 search playground a hit's place, score and source sit in the margin, in
-tabular figures, as the board's card carries its place — the ledger's figure,
+tabular figures, as the board's card carries its place — a figure in tabular type,
 never a coloured bar or a pulsing dot.
 
 ## Navigation, by task
@@ -831,20 +863,21 @@ says what each screen spends them on.
 
 | role | light | dark |
 |---|---|---|
-| display | system serif: Charter, Bitstream Charter, Sitka Text, Cambria, Iowan Old Style, Palatino, Georgia | the same |
-| body | system sans, legible at 13 to 14px; the reading text uses the serif | the same |
+| headings and body | the system sans, legible at 13 to 14px: Segoe UI, the system's own on a Mac, Roboto, Arial | the same |
 | data | system mono for slugs, paths, ids, timestamps and figures | the same |
-| type scale | ratio 1.2 over a 14px base: 12, 13, 14, 17, 20, 24, 32; the reader sets its body at 16px/1.65 in the serif, a 72ch measure | — |
+| type scale | ratio 1.2 over a 14px base: 10.5, 11.4, 12.3, 14.9, 17.5, 21, 28; the reader sets its body at 14px/1.65, a 72ch measure | — |
 | spacing | 4px base: 4, 8, 12, 16, 24, 32, 48 | — |
-| radius | 4px controls, 6px panels, a pill for chips only | — |
-| edge | defined: 1px borders; a 2px rule under the page's heading and the table heads; one shadow, under the dialog (a transparent dark) | the same |
-| background, surface, raised | `oklch(0.98 0.004 220)`, `oklch(0.955 0.005 220)`, white | `oklch(0.19 0.014 220)`, `oklch(0.23 0.016 220)`, `oklch(0.27 0.016 220)` |
-| text, muted | `oklch(0.22 0.015 230)`, `oklch(0.47 0.015 230)` | `oklch(0.93 0.01 220)`, `oklch(0.73 0.012 220)` |
-| border, strong border | `oklch(0.86 0.01 230)`; `oklch(0.60 0.012 230)` — the one line that may be a control's edge, 3:1 or better on every surface | `oklch(0.31 0.014 220)`; `oklch(0.56 0.014 220)` |
-| accent (pine ink) | `oklch(0.46 0.085 180)`, its wash `oklch(0.93 0.03 180)`, on it `oklch(0.99 0.003 180)` | `oklch(0.80 0.085 180)`, its wash `oklch(0.27 0.03 180)`, on it `oklch(0.17 0.02 180)` |
-| danger | `oklch(0.52 0.18 27)`, its wash `oklch(0.95 0.03 27)` | `oklch(0.72 0.14 27)`, its wash `oklch(0.27 0.06 27)` |
-| warning | `oklch(0.52 0.12 70)` — 4.5:1 on its wash `oklch(0.96 0.04 85)` | `oklch(0.80 0.11 80)`, its wash `oklch(0.27 0.04 80)` |
-| motion | 150ms ease-out (`cubic-bezier(0.23, 1, 0.32, 1)`), opacity and transform only; none under `prefers-reduced-motion` | — |
+| radius | 6px for a control, 12px for a card, a pill for chips only | — |
+| shadow | one, under the dialog: `0 15px 50px` at 15 % dark | `0 15px 50px` at 40 % black |
+| background, surface, raised | `oklch(0.974 0.004 286)`, `oklch(0.96 0.007 286)`, white | `oklch(0.209 0.014 292)`, `oklch(0.276 0.02 293)`, `oklch(0.246 0.019 294)` |
+| text, muted | `oklch(0.27 0.039 290)`, `oklch(0.495 0.029 293)` | `oklch(0.954 0.011 308)`, `oklch(0.766 0.028 302)` |
+| border, strong border | `oklch(0.901 0.014 291)`; `oklch(0.633 0.027 296)` — the one line that may be a control's edge, 3:1 or better on every light surface | `oklch(0.351 0.028 296)`; `oklch(0.565 0.025 297)` |
+| accent (indigo) | `oklch(0.448 0.143 288)`, its tint `oklch(0.937 0.028 295)`, on it `oklch(1 0 0)` | `oklch(0.814 0.102 293)`, its tint `oklch(0.333 0.055 297)`, on it `oklch(0.253 0.076 292)` |
+| focus ring | `oklch(0.518 0.161 289)` | `oklch(0.814 0.102 293)` |
+| the poster (the hero card's ground) | `oklch(0.307 0.072 290)`; its inks and its sheets are tokens of their own, the same in both themes | `oklch(0.336 0.068 291)` |
+| danger | `oklch(0.493 0.156 15)`, its tint `oklch(0.949 0.024 1)` | `oklch(0.799 0.12 8)`, its tint `oklch(0.312 0.049 360)` |
+| warning | `oklch(0.491 0.1 67)`, its tint `oklch(0.956 0.029 81)` | `oklch(0.837 0.102 79)`, its tint `oklch(0.332 0.026 74)` |
+| motion | 150ms ease-out (`cubic-bezier(0.23, 1, 0.32, 1)`), opacity and transform only; under `prefers-reduced-motion` the loading line alone | — |
 
 The states always carry a text label; the colour is the second signal, never
 the only one. Dark mode is a designed sibling: a near-black base tinted toward
@@ -934,8 +967,8 @@ Cancel and the conflict actions ask in the console's dialog only.
 
 **The board** (`/board/<slug>`; a group on `/board`, ten cards a column). Five
 columns under a rule each — open, in
-progress, done, failed, cancelled — never a card grid: a card is a row between
-rules, **its place in the margin** in tabular figures, the title in the serif,
+progress, done, failed, cancelled. A card is a row between rules, **its
+place in the margin** in tabular figures, the title in the sans,
 the facts in the monospace: the path, what it waits for by the tasks' names,
 the holder (the session, the harness, the machine, since when, until when),
 the notes' count and **the newest note** — where the worker before stopped.
@@ -967,7 +1000,7 @@ agent's work (`memory_inbox`, then a write with `derived_from`); here a person
 reads and clears junk with the mark. **Under the head of a bundle's queue stands
 the funnel** — the queue counted by age and by outcome («The views»). A bundle's queue is the agent's inbox as
 `memory_inbox` answers it: the waiting episodes in **groups by likeness, a
-group between rules — never a card**. Its title is the group's number, its
+group between rules**. Its title is the group's number, its
 count and its suggestion as a chip with the word «heuristic» beside it (the
 suggestion is never a decision); its episodes are buttons (the number, who
 remembered it, when, how long) that open the episode whole in a dialog; its
@@ -1580,23 +1613,20 @@ the rest off the sources and the drives' gates. The audit of the old page
 (2026-12-03) stands for what it covered; this one is the application's.
 
 - **Artifact:** a settings/admin console, a data tool. Words, type and palette
-  as above; the density fits the artifact (rules and zones, the figures in a
+  as above; the density fits the artifact (cards, the figures in a
   row, nothing centred in a column).
-- **Colour:** one ink, hue 180 — far from the indigo band; the states always
-  with a label; no gradient, no glow, no radial haze; the background a cool
-  near-white, not cream. Dark mode is the designed sibling above, verified on
-  every screen by the drives' gate and on Logs by eye.
-- **Typography:** the display serif for headings and the reading text, the
-  body sans for controls, the mono for data — three faces, each with one job.
-  The ratio 1.2 over 14px is the stated choice of a dense tool. No face below
-  12px. Two things the checklist would have otherwise, taken on purpose: the
-  body sans is the system's (a font file would travel in the binary or come
-  from the network, and the policy refuses the second — the serif and the mono
-  carry the identity), and the controls are 13 to 14px.
-- **Layout:** rules and zones, no card grid — the board's cards are rows
-  between rules, each with its place in the margin. The brief-specific moves
-  are the viewer's two panes and the hit's margin. On the rendered pages: no
-  sideways scroll at four widths on any screen (the drives), no text under an
+- **Colour:** an indigo accent on warm neutrals; the states always with a
+  label; no gradient on a surface, no glow, no radial haze. Dark mode is the
+  designed sibling of the tokens table, walked on every screen in both themes.
+- **Typography:** the system sans for the body and the headings, the mono for
+  data — two faces, each with one job. The ratio 1.2 over 14px is the stated
+  choice of a dense tool. One thing the checklist would have otherwise, taken
+  on purpose: the sans is the system's (a font file would travel in the binary
+  or come from the network, and the policy refuses the second).
+- **Layout:** cards with a border and the one radius; the board's cards are
+  rows between rules, each with its place in the margin. The moves the brief
+  asks for are the viewer's two panes and the hit's margin. On the rendered
+  pages: no sideways scroll at four sizes on any screen (the walk), no text under an
   overlapping element, a heading closer to what follows than to what precedes,
   and no content past the viewport outside a table's wrapper.
 - **Components:** every button has hover, active, focus and disabled; one
@@ -1605,18 +1635,19 @@ the rest off the sources and the drives' gates. The audit of the old page
   409 and the refused delete on Tokens); tables text left, figures right in
   tabular numerals, light separators; loading, empty and error each with a way
   forward.
-- **Motion:** the alert's 150ms fade and nothing else; no pulsing dot («Updated
-  N s ago» on Board and Logs), nothing animated on the board; none under
-  `prefers-reduced-motion`.
+- **Motion:** the alert's 150ms fade and the loading line, nothing else; no
+  pulsing dot («Updated N s ago» on Board and Logs), nothing animated on the
+  board; under `prefers-reduced-motion` the line alone.
 - **Iconography:** one grid, one stroke, one radius — the console's own set;
   every icon-only button named (the drives, and `ui_test.go`).
-- **Imagery:** none — a data tool's visuals are its own data: the reader, the
-  hit's margin, the card's note.
-- **Accessibility gate:** AA contrast in both modes on every screen — 93
-  texts on Search, 123 on Browse, 51 on Board, 151 on Queue, 54 on State, 94
-  on Tokens, 208 on Logs; one focus ring; the keyboard on the form, the board
-  and the dialogs; the controls 24px or more (the logs' text links at 15–16px
-  in taller rows, WCAG 2.5.8's exception); nothing conveyed by colour alone.
+- **Imagery:** one artwork, `IndexStack` on Today's hero card; a data tool's
+  other visuals are its own data: the reader, the hit's margin, the card's note.
+- **Accessibility gate:** AA contrast in both themes on every screen and the
+  login — the least of the body, the muted and the accent text 5.5:1, walked
+  at four sizes on 2026-12-08; one focus ring; the keyboard on the form, the
+  board and the dialogs; the controls 24px or more (the logs' text links at
+  15–16px in taller rows, WCAG 2.5.8's exception); nothing conveyed by colour
+  alone.
 - **Build correctness:** no console error on any screen beyond the failures a
   check provokes; the content visible at rest; without JavaScript one notice,
   390 not wider than the viewport.

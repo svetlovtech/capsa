@@ -26,29 +26,43 @@ import { Palette } from './palette.jsx'
 // No path moved and no bookmark broke. The page
 // as it was before — one page at /admin/legacy/ behind a pasted token — is gone.
 //
+// The rail draws the sections in three groups, each with an icon (icons.jsx),
+// under a top bar that names where the person is: the section, then its
+// screen where the switcher has more than one, and the instance's address at
+// the right.
+//
 // Under 760px the rail is one control (styles.css): «Menu · <the current
 // section>» in the bar's one row, opening these seven as a list under it; over
 // it the control is not drawn and the rail shows the list. Escape closes the
 // list and returns the focus to the control; a choice closes it, and the focus
 // goes to the screen's heading. The control's aria-expanded says the state.
 export const SECTIONS = [
-  { path: '/', label: 'Today', task: 'What happened since I was here.' },
-  { path: '/search', label: 'Search', task: 'Is the search any good for Y; what the agent gets.' },
+  { path: '/', label: 'Today', glyph: 'today', task: 'What happened since I was here.' },
+  { path: '/search', label: 'Search', glyph: 'search', task: 'Is the search any good for Y; what the agent gets.' },
   {
     path: '/browse',
     label: 'Memory',
+    glyph: 'stack',
     screens: MEMORY_SCREENS,
     task: 'What is in it — find a concept, read it, fix it; a bundle at a glance.',
   },
-  { path: '/board', label: 'Tasks', task: 'Who holds which task, until when; what is blocked by what.' },
-  { path: '/queue', label: 'Notes', task: 'What did my agent remember; what waits, and triage it.' },
+  { path: '/board', label: 'Tasks', glyph: 'tasks', task: 'Who holds which task, until when; what is blocked by what.' },
+  { path: '/queue', label: 'Notes', glyph: 'notes', task: 'What did my agent remember; what waits, and triage it.' },
   {
     path: '/logs',
     label: 'Activity',
+    glyph: 'activity',
     screens: ACTIVITY_SCREENS,
     task: 'Who changed what, when; what the agents asked; is the memory alive.',
   },
-  { path: '/state', label: 'System', screens: SYSTEM_SCREENS, task: 'Is it healthy; a token; a bundle.' },
+  { path: '/state', label: 'System', glyph: 'system', screens: SYSTEM_SCREENS, task: 'Is it healthy; a token; a bundle.' },
+]
+
+// GROUPS is the rail's three groups, in the order of the navigation.
+const GROUPS = [
+  { label: 'Workspace', paths: ['/', '/search', '/browse'] },
+  { label: 'Operations', paths: ['/board', '/queue', '/logs'] },
+  { label: 'Administration', paths: ['/state'] },
 ]
 
 // screensOf is a section's screens: its own route alone, or those of its switcher.
@@ -95,6 +109,8 @@ export function Shell({ login, onSignOut, route }) {
   const section = sectionOf(route)
   // The screen is the route's own: /map and /hygiene are Memory's, beside its first.
   const screen = section && screensOf(section).find((s) => isScreen(route, s.path))
+  // The top bar names the screen only where the section has more than one.
+  const crumb = screen && screensOf(section).length > 1 ? screen.label : null
   const Screen = screen && SCREENS[screen.path]
 
   // A route change closes the list and the palette: a choice made, the back
@@ -184,42 +200,53 @@ export function Shell({ login, onSignOut, route }) {
   else if (Screen) content = <Screen route={route} />
   else content = <NotFound key="not-found" route={route} />
 
+  const current = (sectionOf(route) || {}).path
   return (
     <div className="shell">
       <aside className={menuOpen ? 'rail menu-open' : 'rail'}>
-        <p className="wordmark">
-          {icon('caps')}
-          capsa<span className="wordmark-sub">admin</span>
-        </p>
-        <button
-          type="button"
-          className="btn btn-quiet rail-menu"
-          aria-expanded={menuOpen}
-          aria-controls="sections"
-          ref={menuControl}
-          onClick={() => setMenuOpen((open) => !open)}
-        >
-          {section ? `Menu · ${section.label}` : 'Menu'}
-        </button>
+        <div className="rail-brand">
+          <p className="brand">
+            <span className="brand-mark">{icon('caps')}</span>
+            capsa<span className="wordmark-sub">admin</span>
+          </p>
+          <button
+            type="button"
+            className="btn btn-quiet rail-menu"
+            aria-expanded={menuOpen}
+            aria-controls="sections"
+            ref={menuControl}
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            {section ? `Menu · ${section.label}` : 'Menu'}
+          </button>
+        </div>
         <nav id="sections" className="rail-nav" aria-label="Sections" onKeyDown={escape} onClick={chose}>
+          {GROUPS.map((group) => (
+            <div className="nav-group" key={group.label}>
+              <p>{group.label}</p>
+              <ul className="nav">
+                {SECTIONS.filter((s) => group.paths.includes(s.path)).map((s) => (
+                  <li key={s.path}>
+                    <Link to={s.path} aria-current={s.path === current ? 'page' : undefined}>
+                      {icon(s.glyph)}
+                      {s.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
           <ul className="nav">
-            {SECTIONS.map((s) => (
-              <li key={s.path}>
-                <Link to={s.path} aria-current={s.path === (sectionOf(route) || {}).path ? 'page' : undefined}>
-                  {s.label}
-                </Link>
-              </li>
-            ))}
-              <li key="find" className="rail-find-menu">
-                <button type="button" className="btn btn-quiet" onClick={findFromMenu}>
-                  Find…
-                </button>
-              </li>
-            </ul>
-          </nav>
+            <li className="rail-find-menu">
+              <button type="button" className="btn btn-quiet" onClick={findFromMenu}>
+                Find…
+              </button>
+            </li>
+          </ul>
           <button type="button" className="btn btn-quiet rail-find" onClick={() => setPalette(true)}>
             Find…<kbd className="kbd">Ctrl K</kbd>
           </button>
+        </nav>
         <div className="rail-foot">
           <p className="who">
             Signed in as <span className="who-login">{login}</span>
@@ -236,10 +263,24 @@ export function Shell({ login, onSignOut, route }) {
           </button>
         </div>
       </aside>
-      <main id="main" className="main" tabIndex={-1}>
-        {error && <Failure error={error} />}
-        {content}
-      </main>
+      <div className="workspace">
+        <header className="topbar">
+          <p className="location">
+            {crumb ? (
+              <>
+                {section.label} <span aria-hidden="true">/</span> <strong>{crumb}</strong>
+              </>
+            ) : (
+              <strong>{section ? section.label : 'capsa'}</strong>
+            )}
+          </p>
+          <p className="instance">{window.location.host}</p>
+        </header>
+        <main id="main" className="main" tabIndex={-1}>
+          {error && <Failure error={error} />}
+          {content}
+        </main>
+      </div>
       {palette && <Palette sections={SECTIONS} onClose={() => setPalette(false)} />}
       {asking && (
         <Dialog
