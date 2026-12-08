@@ -459,8 +459,8 @@ func oldEnv(raw []byte) []envLine {
 func renderInitEnv(lines []envLine) (string, error) {
 	var b strings.Builder
 	b.WriteString("# capsa: written by `capsa init`. The settings of every capsa command on this host\n" +
-		"# (ENV_FILE=<this file>), and — with the compose files beside it — of Compose. capsa stores\n" +
-		"# plaintext; the keys here are the ones the environment of capsa init held.\n")
+		"# (ENV_FILE=<this file>), and — with the compose files beside it — of Compose.\n" +
+		"# The keys here are the ones the environment of capsa init held.\n")
 	for _, l := range lines {
 		v, err := envValue(l.key, l.value)
 		if err != nil {
