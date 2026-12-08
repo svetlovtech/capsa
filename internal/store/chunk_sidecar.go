@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	helix "github.com/helixdb/helix-db/sdks/go"
 
@@ -74,7 +75,9 @@ var (
 // of the one traversal: the chunk rows, the concept id behind each and the
 // concept rows. It answers the concepts of the page in key order, the path
 // of the last — the cursor the next page starts after — and whether more
-// follow. With Keys the concepts are the keys' and more is false.
+// follow: the walk ends at the bundle's last concept, where another
+// bundle's keys begin. With Keys the concepts are the keys' and more is
+// false.
 func (r *Repo) ListConceptChunks(ctx context.Context, p *ChunkPage) (out []ConceptChunks, last string, more bool, err error) {
 	if len(p.Keys) == 0 && p.Limit <= 0 {
 		p.Limit = contentPage
@@ -105,7 +108,7 @@ func (r *Repo) ListConceptChunks(ctx context.Context, p *ChunkPage) (out []Conce
 	q.VarAs("kn", chunks.OrderBy("ord", helix.OrderAsc))
 	q.VarAs("kr", helix.G().N(helix.NodeVar("kn")).ValueMap(props...))
 	q.VarAs("ko", helix.G().N(helix.NodeVar("kn")).In(helixdb.EdgeHasChunk).ValueMap(propID))
-	q.VarAs("cn", at().ValueMap(propID, propPath, propVersion, propTitle, "content_hash"))
+	q.VarAs("cn", at().ValueMap(propKey, propID, propPath, propVersion, propTitle, "content_hash"))
 	var res map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("kr", "ko", "cn"), &res); err != nil {
 		return nil, "", false, opErr("list concept chunks", err)
@@ -115,10 +118,14 @@ func (r *Repo) ListConceptChunks(ctx context.Context, p *ChunkPage) (out []Conce
 
 // conceptChunksOf decodes the read's answer: the concept rows by id, each
 // chunk row under the concept its behind-row names. With the bound (no
-// keys) the look-ahead row says more, and the cursor is the last row's of
-// the bundle.
+// keys) the rows are the bundle's up to the limit — the first row outside
+// the bundle ends them, and the look-ahead row past the limit says more —
+// and the cursor is the last row's. The chunk rows of a row cut off are in
+// the answer and are not the page's.
 func conceptChunksOf(res map[string]json.RawMessage, p *ChunkPage, byKey bool, props []string) (out []ConceptChunks, last string, more bool, err error) {
 	var errs []error
+	// cut holds the ids of the concept rows a page leaves out.
+	cut := make(map[int64]bool, 1)
 	cn, err := Rows(res["cn"])
 	errs = append(errs, err)
 	kr, err := Rows(res["kr"])
@@ -131,8 +138,15 @@ func conceptChunksOf(res map[string]json.RawMessage, p *ChunkPage, byKey bool, p
 	if len(kr) != len(ko) {
 		return nil, "", false, fmt.Errorf("list concept chunks: %d chunks and %d concepts behind them", len(kr), len(ko))
 	}
-	if !byKey && len(cn) > p.Limit {
-		cn, more = cn[:p.Limit], true
+	if !byKey {
+		all := cn
+		cn = cn[:bundleEnd(cn, p.Slug)]
+		if len(cn) > p.Limit {
+			cn, more = cn[:p.Limit], true
+		}
+		for _, r := range all[len(cn):] {
+			cut[r.ID()] = true
+		}
 	}
 	out = make([]ConceptChunks, len(cn))
 	byID := make(map[int64]*ConceptChunks, len(cn))
@@ -145,6 +159,9 @@ func conceptChunksOf(res map[string]json.RawMessage, p *ChunkPage, byKey bool, p
 	for i := range kr {
 		c := byID[ko[i].ID()]
 		if c == nil {
+			if cut[ko[i].ID()] {
+				continue // the look-ahead row's, or another bundle's
+			}
 			return nil, "", false, errors.New("list concept chunks: a chunk behind a concept outside the page")
 		}
 		cv := ChunkVector{Ord: kr[i].Int("ord"), Heading: kr[i].Str("heading"), Text: kr[i].Str(propText), Model: kr[i].Str("embedding_model")}
@@ -161,6 +178,18 @@ func conceptChunksOf(res map[string]json.RawMessage, p *ChunkPage, byKey bool, p
 		last = out[len(out)-1].Path
 	}
 	return out, last, more, nil
+}
+
+// bundleEnd is where a bundle's rows end in a page in key order: the key is
+// `slug + "/" + path`, and a bundle's keys are contiguous, so the first key
+// outside `slug + "/"` ends them.
+func bundleEnd(cn []Row, slug string) int {
+	for i := range cn {
+		if !strings.HasPrefix(cn[i].Str(propKey), slug+"/") {
+			return i
+		}
+	}
+	return len(cn)
 }
 
 // ConceptVectorsIn is one concept's vectors for StoreChunkVectors: the
