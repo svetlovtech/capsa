@@ -795,12 +795,15 @@ function Replay({ slug }) {
     const rect = e.currentTarget.getBoundingClientRect()
     return [e.clientX - rect.left, e.clientY - rect.top]
   }
-  const hit = (px, py) => {
+  // A click is given one pixel more than the hover: its coordinates are whole
+  // pixels and the pointer's are not, so it is asked up to one pixel from where
+  // the pointer hovered.
+  const hit = (px, py, pad = 0) => {
     for (let j = 0; j < actors.length; j++) {
-      if (Math.hypot(ring.xy[2 * j] - px, ring.xy[2 * j + 1] - py) <= 9) return { kind: 'actor', i: j }
+      if (Math.hypot(ring.xy[2 * j] - px, ring.xy[2 * j + 1] - py) <= 9 + pad) return { kind: 'actor', i: j }
     }
     if (!layout) return null
-    const i = starAt(nodes, layout, view.current, px, py, clock.frame.visible)
+    const i = starAt(nodes, layout, view.current, px, py, clock.frame.visible, pad)
     return i >= 0 ? { kind: 'star', i } : null
   }
   const move = (e) => {
@@ -811,7 +814,7 @@ function Replay({ slug }) {
   const click = (e) => {
     if (!clock) return
     const [px, py] = pointOf(e)
-    const u = hit(px, py)
+    const u = hit(px, py, 1)
     // A deleted concept has nothing to read; a click on empty space closes
     // what a click opened.
     setSelected(u && u.kind === 'star' && !nodes[u.i].ghost ? nodes[u.i].path : null)

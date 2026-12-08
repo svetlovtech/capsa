@@ -168,8 +168,8 @@ export function fitLayout(canvas, x, y, inset) {
 
 // starAt is the star under a point of the canvas, by the page's own
 // arithmetic; -1 for empty space. A dimmed star (a search that does not
-// match it) is not under the pointer.
-export function starAt(nodes, pos, view, px, py, match) {
+// match it) is not under the pointer. `pad` widens every star's reach.
+export function starAt(nodes, pos, view, px, py, match, pad = 0) {
   let best = -1
   let bestD = Infinity
   for (let i = 0; i < nodes.length; i++) {
@@ -177,7 +177,7 @@ export function starAt(nodes, pos, view, px, py, match) {
     const dx = pos.x[i] * view.k + view.tx - px
     const dy = pos.y[i] * view.k + view.ty - py
     const d = Math.hypot(dx, dy)
-    if (d <= Math.max(radiusOf(nodes[i]), 6) + 2 && d < bestD) {
+    if (d <= Math.max(radiusOf(nodes[i]), 6) + 2 + pad && d < bestD) {
       best = i
       bestD = d
     }
