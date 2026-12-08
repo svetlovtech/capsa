@@ -59,7 +59,7 @@
         "name": "capsa",
         "url": "https://svetlovtech.github.io/capsa/",
         "codeRepository": "https://github.com/svetlovtech/capsa",
-        "description": "Self-hosted memory and knowledge for AI agents over MCP. Stores plaintext OKF Markdown in HelixDB.",
+        "description": "Self-hosted memory and knowledge for AI agents over MCP: OKF Markdown files in one HelixDB server.",
         "operatingSystem": "Linux, macOS, Windows",
         "applicationCategory": "DeveloperApplication",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
@@ -314,7 +314,7 @@
               </div>
               <pre tabindex="0"><code id="compose">git clone https://github.com/svetlovtech/capsa.git
 cd capsa
-docker compose up -d --build --wait
+docker compose up -d --wait
 docker compose exec capsa /capsa ready
 docker compose cp site/example/. capsa:/tmp/guide
 docker compose exec capsa /capsa import --dir /tmp/guide --slug guide
@@ -696,8 +696,8 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             <details id="sealed">
               <summary>Where does the data live?</summary>
               <p>
-                Your HelixDB holds the knowledge, vectors and episode queue in plaintext. Keep the server on
-                loopback or behind a trusted proxy and protect its data volume and backups.
+                Your HelixDB holds the knowledge, the vectors and the episode queue. Keep the server on
+                loopback or behind a trusted proxy, and protect its data volume and backups.
                 <a href="https://github.com/svetlovtech/capsa/blob/main/SECURITY.md"
                   >Read the security model</a
                 >.

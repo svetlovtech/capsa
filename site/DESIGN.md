@@ -32,7 +32,7 @@ The quick start imports the three demonstrated decisions into capsa. The illustr
 
 Kept from the design document of the page before this one, which described a page that is gone. These rules hold for the page above and for the one after it.
 
-**The voice.** Show the product, not adjectives: code and real values. Every number is measured, carries its date and stands in `docs/benchmark.md`; a claim capsa cannot stand behind is deleted, not softened. No language is named as the product's scope anywhere. Wherever a page first mentions storage it says, in one visible sentence, that capsa stores plaintext and that there is no key and no setting for one.
+**The voice.** Show the product, not adjectives: code and real values. Every number is measured, carries its date and stands in `docs/benchmark.md`; a claim capsa cannot stand behind is deleted, not softened. No language is named as the product's scope anywhere. Wherever a page first mentions storage it says, in one visible sentence, how the data is protected — the server on loopback or behind a proxy, a volume that persists, encrypted backups — and links to `docs/hardening.md`; no page claims encryption, and `SECURITY.md` alone says once that capsa does not encrypt what it stores.
 
 **The facts.** A tool's name or count, a model, a version, a date and a price are what the repository's `main` says that day: the README, `docs/mcp.md`, `docs/benchmark.md` and `CHANGELOG.md` are the list of the true statements, and where a page and they disagree the page changes. A measurement names the model it ran with, and no page names a default the README does not.
 
