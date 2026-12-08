@@ -273,8 +273,9 @@ func fixedOf(applied []string) []service.FixedConcept {
 // asked for, then fails the command as the exit status needs: the text
 // format prints the block after the verdict, the JSON document doc carries
 // the summary under a "hygiene" key beside the report's (each door its own
-// document, as each answers its own type) and SARIF is as it was. backlog is the stored bundle's, or nil
-// for a directory, which has none: its block says so.
+// document, as each answers its own type) and SARIF is as it was. backlog is
+// the stored bundle's, or nil for a directory, which has none: its block
+// says so.
 func printWithHygiene(w io.Writer, format string, report *service.LintReport, h *okf.HygieneSummary,
 	backlog *service.HygieneBacklog, doc any, strict bool,
 ) error {

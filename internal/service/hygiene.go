@@ -54,7 +54,7 @@ func (h Hygiene) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value re
 	if err != nil {
 		return nil, fmt.Errorf("a backlog as JSON: %w", err)
 	}
-	out := make([]byte, 0, len(head)+len(tail)+len(`,"backlog":`)+1)
+	var out []byte
 	out = append(out, head[:len(head)-1]...)
 	out = append(out, `,"backlog":`...)
 	out = append(out, tail...)
