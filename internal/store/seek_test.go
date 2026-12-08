@@ -234,6 +234,63 @@ func assertEngineIndexed(ctx context.Context, t *testing.T, r *Repo, step string
 	t.Fatalf("after %s the engine's diagnostics carry no queries.missing_indexes", step)
 }
 
+// The feed at a time after a step of the server's clock: what the seek
+// answers over rows whose time does not rise with their seq, and what a feed
+// opened there shows — pinned as the code answers today, not as it should
+// (docs/helixdb.md, section 3, "What the read assumes"). The rows are seeded
+// as the clock would stamp them across a step back, and the feed is
+// `Changes` from `seq - 1`, the page `Service.ChangesAt` opens. In the first
+// log the search's first probe is the middle, seq 2 — the first row after
+// the step, before the time — so the search goes above it and never below:
+// it lands on seq 4, and change 1, written before the step at a time at or
+// after the bound, is never shown. In the second the search lands where an
+// exact scan does, on a row from before the step, and the feed shows change
+// 3 too — written after the step, before the time. So a feed opened by a
+// time skips a change or shows one the time would cut; it never opens on a
+// row before the time. A complete read at any point of the year needs an
+// index on the time, and none is in the contract.
+func TestFirstChangeSinceAfterAClockStepSkipsAChangeBeforeTheStep(t *testing.T) {
+	noon := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
+	at := func(ms int64) time.Time { return noon.Add(time.Duration(ms) * time.Millisecond) }
+	for _, tc := range []struct {
+		name  string
+		ms    []int64 // the rows' `at`, seq 1–4, in milliseconds from noon
+		from  int64   // the time the feed is opened at
+		land  int64   // the seq the search lands on
+		exact int64   // the smallest seq at or after the time, as a whole read answers
+		feed  []int64 // what `Changes` from `land - 1` shows, by cursor
+	}{
+		{"a change from before the step is skipped", []int64{25, 5, 10, 40}, 20, 4, 1, []int64{4}},
+		{"a change from after the step, before the time, is shown", []int64{0, 20, 5, 30}, 6, 2, 2, []int64{2, 3, 4}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRepo(t)
+			ctx := t.Context()
+			for i, ms := range tc.ms {
+				seedRow(ctx, t, r, helixdb.LabelAudit, "at", int64(i+1), at(ms).UnixMilli(),
+					helix.Props{helix.Prop("action", helix.ExprVal("concept.put"))})
+			}
+			rows := fakeSeries(auditRows(ctx, t, r))
+			require.Len(t, rows, 4)
+
+			seq, ok, err := r.FirstChangeSince(ctx, at(tc.from))
+			require.NoError(t, err)
+			require.True(t, ok)
+			assert.Equal(t, tc.land, seq, "the row the search lands on")
+			exact, _ := rows.exact(at(tc.from).UnixMilli())
+			assert.Equal(t, tc.exact, exact, "the row a whole read would open the feed at")
+
+			changes, _, err := r.Changes(ctx, seq-1, 10, nil)
+			require.NoError(t, err)
+			cursors := make([]int64, 0, len(changes))
+			for _, c := range changes {
+				cursors = append(cursors, c.Cursor)
+			}
+			assert.Equal(t, tc.feed, cursors, "the feed opened there")
+		})
+	}
+}
+
 // A window of the episodes: the first page finds the window's first row by
 // the seek and reads on `seq`; the next pages take the last row's seq. A tie
 // at one millisecond is not lost between pages, a foreign bundle's episode
@@ -331,4 +388,59 @@ func TestEpisodesInWindowPagesTheLogBetweenTwoTimes(t *testing.T) {
 
 	// Every request filtered under an index: the seek's probes and the pages.
 	assertEngineIndexed(ctx, t, r, "the window")
+}
+
+// The window of the agents' log (`EpisodesInWindow`) after the same step of
+// the server's clock: its first page is opened by the lower search alone and
+// stops at its first row at or after `until`, so it loses a row of the
+// window on either side. With seq 1–4 at noon + [0, 20, 5, 30] ms and the
+// window [noon, noon + 10 ms], the search lands on seq 1 and the page stops
+// at seq 2, a row from before the step: seq 3, inside the window, stands
+// above the stop — the page [1], where the read from the head says [3, 1].
+// With seq 1–4 at noon + [25, 5, 10, 40] ms and the window from noon + 20 ms,
+// the search lands on seq 4, as it does for the console's page below its
+// floor: seq 1 stands below the start — the page [4], where the read from the
+// head says [4, 1]. Pinned as the code answers today; what would move it is
+// the index the tests of the console's page name.
+func TestEpisodesInWindowAfterAClockStepMissesARowOfTheWindow(t *testing.T) {
+	noon := time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
+	at := func(ms int64) time.Time { return noon.Add(time.Duration(ms) * time.Millisecond) }
+	ids := func(out []Episode) []int64 {
+		got := make([]int64, 0, len(out))
+		for _, e := range out {
+			got = append(got, e.ID)
+		}
+		return got
+	}
+	for _, tc := range []struct {
+		name         string
+		ms           []int64 // the rows' time, seq 1–4, in milliseconds from noon
+		since, until time.Time
+		want         []int64 // the page, oldest first
+		head         []int64 // what the read from the head answers, newest first
+	}{
+		{"a row above the stop", []int64{0, 20, 5, 30}, at(0), at(10), []int64{1}, []int64{3, 1}},
+		{"a row below the start", []int64{25, 5, 10, 40}, at(20), time.Time{}, []int64{4}, []int64{4, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRepo(t)
+			ctx := t.Context()
+			b := seedBundle(t, r, slugOps)
+			for i, ms := range tc.ms {
+				seedRow(ctx, t, r, helixdb.LabelEpisode, "happened_at", int64(i+1), at(ms).UnixMilli(), helix.Props{
+					helix.Prop("bundle_id", helix.ExprVal(b.ID)), helix.Prop(propContent, helix.ExprVal("a note")),
+					helix.Prop("actor", helix.ExprVal("bob")), helix.Prop("pending", helix.ExprVal(true)),
+				})
+			}
+			out, next, hasMore, err := r.EpisodesInWindow(ctx, []string{b.ID}, tc.since, tc.until, 0, 10)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, ids(out), "the page, oldest first")
+			assert.Equal(t, tc.want[len(tc.want)-1], next, "the cursor is the page's last row")
+			assert.False(t, hasMore, "the page is not full")
+
+			head, _, err := r.ListEpisodeStates(ctx, b.ID, EpisodeFilter{Since: tc.since, Until: tc.until}, 10)
+			require.NoError(t, err)
+			assert.Equal(t, tc.head, logIDs(head), "the read from the head")
+		})
+	}
 }

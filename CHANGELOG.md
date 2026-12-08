@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+### Added
+
+- **store** — The seek by a time assumes the counter and the server's clock rise together; what it answers after
+  the clock stepped back — a row of a window above the ceiling or below the floor, a change the feed at a time
+  skips — is pinned by tests, and `docs/helixdb.md` section 8 says what is measured and what is only pinned.
+
 ## [0.3.5] - 2026-12-08
 
 The console's old windows in milliseconds, every dialog that stays until its answer, a catalogue that opens
