@@ -417,7 +417,7 @@ func TestSchemas(t *testing.T) {
 	assert.True(t, changesTool.Annotations.ReadOnlyHint)
 	var feed map[string]any
 	require.NoError(t, json.Unmarshal([]byte(changesSchema), &feed))
-	assert.ElementsMatch(t, []string{"since", keyLimit, keyBundle}, keysOf(feed["properties"].(map[string]any)))
+	assert.ElementsMatch(t, []string{"since", "since_time", keyLimit, keyBundle}, keysOf(feed["properties"].(map[string]any)))
 	assert.Empty(t, feed["required"], "every argument is optional: the newest changes by default")
 }
 
