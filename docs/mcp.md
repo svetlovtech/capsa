@@ -826,7 +826,7 @@ return {
   audit log with the token's bundle restriction — an empty page is about a
   hundred bytes and no model call. A feed opened at a time (`since_time`)
   pays the store's seek over the log's counter once — no index of a time
-  ([docs/helixdb.md](docs/helixdb.md), "The seek by a time") — and pages by
+  ([docs/helixdb.md](helixdb.md), "The seek by a time") — and pages by
   the cursor from there, like any feed. Five minutes suits a session that works
   for an hour; one minute suits a busy agent; `CAPSA_MCP_MAX_RESULT_BYTES`
   bounds a page that fell behind, and `has_more` tells the model to read on.
