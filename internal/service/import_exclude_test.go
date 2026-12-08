@@ -138,3 +138,50 @@ func importedLine(t *testing.T, logs string) string {
 	require.NotEmpty(t, last, "an import's log line")
 	return last
 }
+
+// The import's gate: a line that looks like a secret refuses the directory
+// before anything is written — no bundle, no concept, no audit row — and the
+// error names where and what kind, never the value. Under AllowSecrets the
+// import goes on and its document counts what it let through. The fixture is
+// invented: a pattern's shape and nothing more.
+func TestImportRefusesWhatLooksLikeASecret(t *testing.T) {
+	client := testdb.New(t)
+	repo := store.New(client)
+	var logs bytes.Buffer
+	svc := New(repo, nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
+	generated := "generated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n"
+	line := "ghp_" + "A1b2A1b2A1b2A1b2A1b2A1b2A1b2"
+	root := writeFiles(t, map[string]string{
+		"notes/clean.md": "---\ntype: Note\ntitle: Clean note\ndescription: A kept note.\n" + generated + "---\n# Clean\n\nText.\n",
+		"notes/leaky.md": "---\ntype: Note\ntitle: The leaky note\ndescription: Holds a line.\n" + generated + "---\n# Leaky\n\nThe key is " + line + ".\n",
+	})
+	st, err := svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.ErrorIs(t, err, ErrSecrets)
+	assert.Nil(t, st, "the stats come back with a failure that changed something; the gate changed nothing")
+	var se *SecretsError
+	require.ErrorAs(t, err, &se)
+	assert.Equal(t, []okf.SecretFinding{{Path: "notes/leaky.md", Line: 9, Kind: "an API key"}}, se.Findings)
+	assert.NotContains(t, err.Error(), "A1b2", "the error names no value")
+	assert.Contains(t, err.Error(), "notes/leaky.md:9 (an API key)")
+	assert.Contains(t, err.Error(), "--allow-secrets")
+	assert.Contains(t, err.Error(), "--exclude")
+	if _, err := svc.LintBundleAs(t.Context(), "kb", okf.LintOptions{}); assert.ErrorIs(t, err, ErrNoBundle, "nothing was written: no bundle") {
+	}
+
+	kept, err := svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{Exclude: []string{"leaky.md"}})
+	require.NoError(t, err, "the file left out is not in the directory as the import reads it")
+	assert.Equal(t, 1, kept.Created)
+	assert.Zero(t, kept.SecretsAllowed)
+	_, err = svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{AllowSecrets: false})
+	require.ErrorIs(t, err, ErrSecrets, "the gate is on again once the pattern is gone")
+
+	allowed, err := svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{AllowSecrets: true})
+	require.NoError(t, err)
+	assert.Equal(t, 2, allowed.Concepts)
+	assert.Equal(t, 1, allowed.Created, "the clean note is unchanged")
+	assert.Equal(t, 1, allowed.SecretsAllowed)
+	raw, err := allowed.row(true)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"secrets_allowed":1`, "the audit row and the document carry the count")
+	assert.Contains(t, logs.String(), "secrets_allowed=1")
+}

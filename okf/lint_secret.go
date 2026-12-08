@@ -2,6 +2,7 @@ package okf
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -59,6 +60,12 @@ type SecretFinding struct {
 	Path string
 	Line int
 	Kind string
+}
+
+// String names the finding the way the import does: the path, the line and
+// the kind.
+func (f SecretFinding) String() string {
+	return f.Path + ":" + strconv.Itoa(f.Line) + " (" + f.Kind + ")"
 }
 
 // SecretsOf lists the findings of RuleSecret in the report, in the report's

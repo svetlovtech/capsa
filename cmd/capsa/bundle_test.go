@@ -669,3 +669,47 @@ func TestNoteLint(t *testing.T) {
 	assert.Equal(t, "lint: 0 errors, 8236 warnings — they do not block the import; the five rules with the most: "+
 		"CAPSA-W003 × 8000, OKF-I014 × 236; capsa lint --dir prints them all\n", b.String())
 }
+
+// `capsa import` refuses a directory in which CAPSA-W007 finds something:
+// exit 1 before the first write, each finding on stderr as path:line (the
+// kind) — never a value — and the error naming the ways out. With
+// --allow-secrets the import goes on and its document counts what it let
+// through; `capsa lint --dir` on the same directory exits 0 with the
+// warning. The fixture is invented: a pattern's shape and nothing more.
+func TestImportRefusesASecret(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	root := t.TempDir()
+	line := "ghp_" + "A1b2A1b2A1b2A1b2A1b2A1b2A1b2"
+	generated := "generated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n"
+	write := func(name, body string) {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(body), 0o600))
+	}
+	write("clean.md", "---\ntype: Note\ntitle: Clean note\ndescription: A kept note.\n"+generated+"---\n# Clean\n\nText.\n")
+	write("leaky.md", "---\ntype: Note\ntitle: The leaky note\ndescription: Holds a line.\n"+generated+"---\n# Leaky\n\nThe key is "+line+".\n")
+
+	code, out := runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--index=false")
+	require.Equal(t, exitFail, code, out.stderr)
+	assert.Empty(t, out.stdout, "no document: nothing was stored")
+	assert.Contains(t, out.stderr, "leaky.md:9 (an API key)")
+	assert.NotContains(t, out.stderr, "A1b2", "the value never reaches stderr")
+	assert.Contains(t, out.stderr, "--allow-secrets")
+	assert.Contains(t, out.stderr, "--exclude")
+	_, err := cliRun(t, cmdLint, flagSlug, "kb")
+	require.ErrorIs(t, err, service.ErrNoBundle, "nothing was written: the bundle is not there")
+
+	// The linter alone is not a gate: the same directory, a warning among the others.
+	_, err = cliRun(t, cmdLint, flagDir, root)
+	require.NoError(t, err)
+
+	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--index=false", "--allow-secrets")
+	require.Equal(t, exitOK, code, out.stderr)
+	got := mustJSON(t, out)
+	assert.EqualValues(t, 2, got["created"])
+	assert.EqualValues(t, 1, got["secrets_allowed"], "the document says what it let through")
+
+	// A clean directory carries no count at all.
+	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "clean", "--index=false", "--exclude", "leaky.md")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.NotContains(t, out.stdout, "secrets_allowed")
+}
