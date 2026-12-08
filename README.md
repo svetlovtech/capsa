@@ -10,7 +10,7 @@ Start a new chat and pick up where you left off. Ask your assistant to save a pr
 
 ## What capsa is
 
-**capsa** is a memory and knowledge base for AI agents, over a HelixDB server you run yourself: nothing is hosted but the database. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and remembers raw notes into it, all over the Model Context Protocol (Streamable HTTP at `/mcp`, or stdio through `capsa mcp`). capsa calls no model — a search is an embedding and a sort, and what a note becomes is the agent's decision.
+**capsa** is a memory and knowledge base for AI agents, over a HelixDB server you run yourself: nothing is hosted but the database. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and remembers raw notes into it. All of it goes over the Model Context Protocol: Streamable HTTP at `/mcp`, or stdio through `capsa mcp`.
 
 [![CI](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml/badge.svg)](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/svetlovtech/capsa)](https://github.com/svetlovtech/capsa/releases) [![License](https://img.shields.io/github/license/svetlovtech/capsa)](LICENSE) [![Go](https://img.shields.io/github/go-mod/go-version/svetlovtech/capsa)](https://go.dev/) [![Go Reference](https://pkg.go.dev/badge/github.com/svetlovtech/capsa.svg)](https://pkg.go.dev/github.com/svetlovtech/capsa) [![Codecov](https://codecov.io/gh/svetlovtech/capsa/graph/badge.svg)](https://codecov.io/gh/svetlovtech/capsa)
 
@@ -221,7 +221,7 @@ capsa keeps the links in the Markdown and skips the files that are not Markdown,
 
 A **task** is a concept of `type: Task`: its lifecycle is in the OKF `status` field and its dependencies in `x-capsa-depends-on`. Two agents that claim the same task get one winner. A lease (`CAPSA_TASK_LEASE_SECONDS`, 900 by default) is renewed by `task_claim` and returns a task to `open` when its holder stops; while it is live, no write path changes the task but its holder's. A task is not current knowledge: `memory_search` and the default `memory_list` leave tasks out, and `task_list` shows them. [docs/tasks.md](docs/tasks.md) has the model.
 
-The **episode queue** is what an agent remembers. `memory_remember` appends a raw note to a log that nothing searches. `memory_inbox` lists the notes that wait, each beside the concepts it is nearest to — suggestions, not decisions. An agent turns a note into knowledge by a write that cites it (`derived_from`), and `memory_consolidate` marks it handled. capsa calls no model on the way: the work and the tokens are the agent's. The procedure is the skill [skills/capsa-consolidate/SKILL.md](skills/capsa-consolidate/SKILL.md).
+The **episode queue** is what an agent remembers. `memory_remember` appends a raw note to a log that nothing searches. `memory_inbox` lists the notes that wait, each beside the concepts it is nearest to — suggestions, not decisions. An agent turns a note into knowledge by a write that cites it (`derived_from`), and `memory_consolidate` marks it handled. The procedure is the skill [skills/capsa-consolidate/SKILL.md](skills/capsa-consolidate/SKILL.md).
 
 ## MCP tools
 
@@ -270,7 +270,7 @@ In public, two test sets of BEIR, through the product on 2026-12-05 ([the benchm
 
 The memory, CPU, disk and the latency of every tool under 1, 8 and 32 concurrent clients are in [the benchmark](docs/benchmark.md) (2026-12-05, one runner, bundles of 1,000 and 10,000 concepts): capsa 16 to 37 MiB from idle to the 32-client stage, HelixDB 68 to 831 MiB; a search by words at p95 1.2 s on 1,000 concepts and 3.8 s on 10,000 under 32 clients.
 
-A search costs one embeddings call for the query's vector — a repeated query reuses a cached one — and a sort. No generation model is called on any path: with a local endpoint nothing is billed, with a hosted one that call is.
+With a local embeddings endpoint nothing is billed; with a hosted one, the query's embedding is — a repeated query reuses a cached vector.
 
 ## Security
 
