@@ -48,9 +48,12 @@ export function Failure({ error, onRetry, children }) {
 // Dialog asks one question. The browser's own dialog moves focus in, returns
 // it to the trigger, and Escape is the cancel; the safe answer is focused.
 // `locked` keeps it open while its request is in flight: Escape and the
-// backdrop do nothing then, so a dialog cannot leave before its answer comes.
-// Every dialog that runs a request passes it — the condition its own button
-// is disabled by, no state of its own.
+// backdrop do nothing then, and the dialog says it is busy. Every dialog that
+// runs a request passes it — the condition its own button is disabled by, no
+// state of its own — and each of its buttons that would close it without an
+// answer is disabled by the same condition, where it is declared: the quiet
+// way out is held here, so a dialog cannot leave before its answer comes, and
+// a refusal told inside it finds its buttons back when the lock is lifted.
 export function Dialog({ title, onClose, children, actions, locked = false }) {
   const ref = useRef(null)
   useEffect(() => {
@@ -63,6 +66,7 @@ export function Dialog({ title, onClose, children, actions, locked = false }) {
       ref={ref}
       className="dialog"
       aria-labelledby="dialog-title"
+      aria-busy={locked ? true : undefined}
       onCancel={(event) => {
         event.preventDefault()
         if (!locked) onClose()
