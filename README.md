@@ -458,9 +458,7 @@ The arms a search could take (`--arm`: fusion, PPR, the shape of the answer, a l
 
 `score` and `compare` read files alone: no server, no configuration.
 
-### Search this documentation through capsa
-
-The same search runs over these pages. `capsa import --dir docs --slug capsa-docs --wrap` stores the markdown files under `docs/` as a bundle — 59 on this tree, 58 when the ten questions below were measured — and an agent whose token sees that bundle asks `memory_search` about capsa instead of paging through the README. Measured once through `capsa eval run` (2026-12-05), on ten questions written for this paragraph, each with one gold page: by vectors **R@5 100 %** — R@1 70 %, MRR@10 0.85: seven gold pages first and three second — with `Qwen/Qwen3-Embedding-8B`, 1024 wide, recipe `v2`, a hosted endpoint; by words, with no model, **R@5 90 %** — R@1 60 %, MRR@10 0.75. Ten questions say the page was found for these ten; they do not say how the search does on a question nobody wrote for it.
+The same search runs over these pages: `capsa import --dir docs --slug capsa-docs --wrap` stores the markdown files under `docs/` as a bundle, and an agent whose token sees it asks `memory_search` about capsa instead of paging through the README.
 
 ## Admin page and admin API
 
