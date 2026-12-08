@@ -110,7 +110,7 @@ The URL is `http://127.0.0.1:8116/mcp`, the header `Authorization: Bearer mem_�
 claude mcp add --transport http capsa http://127.0.0.1:8116/mcp --header "Authorization: Bearer mem_…"
 ```
 
-`capsa token create --client NAME` prints the entry with the token in it — `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop` ([the CLI reference](#cli-reference)). Claude Desktop adds a remote server as a connector in its settings, so for it the command prints the local form below. `--apply` runs the client's own command instead — `opencode`, `claude-code`, `codex` — with a reference to `CAPSA_TOKEN` where the token goes, so the token is in neither the command line nor the file: set it in the client's environment first. The answer's `applied` says what ran; a client that is not on `PATH` runs nothing, and the entry is printed in every case, to be added by hand.
+`capsa token create --client NAME` prints the entry with the token in it — `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop` ([the CLI reference](#cli-reference)). Claude Desktop adds a remote server as a connector in its settings, so for it the command prints the local form below. `--apply` runs the client's own command instead — `opencode`, `claude-code`, `codex` — with a reference to `CAPSA_TOKEN` where the token goes. The token is in neither the command line nor the file: set it in the client's environment first. The answer's `applied` says what ran; a client that is not on `PATH` runs nothing. The entry is printed in every case, to be added by hand.
 
 Cursor, Windsurf, Cline: a JSON entry under `mcpServers`:
 
@@ -145,7 +145,7 @@ OpenCode keeps its servers under `mcp.servers`:
 
 `oauth: false` because capsa takes a static bearer token, not an OAuth flow; `{env:CAPSA_TOKEN}` because OpenCode does not expand `$CAPSA_TOKEN`. Then, in the agent's words: *search the memory before you guess.* The tools answer JSON.
 
-A client on the same host can also run the server as a process: `capsa mcp` speaks the same tools over stdio, every call made as the one token in `CAPSA_TOKEN`. It reads the configuration like every command — a `.env`, or the file `ENV_FILE` names — so an entry carries the configuration by reference and none of its secrets. OpenCode's local form, as `capsa token create --client opencode --transport stdio` prints it:
+A client on the same host can also run the server as a process: `capsa mcp` speaks the same tools over stdio. Every call is made as the one token in `CAPSA_TOKEN`. It reads the configuration like every command: a `.env`, or the file `ENV_FILE` names. An entry thus carries the configuration by reference and none of its secrets. OpenCode's local form, as `capsa token create --client opencode --transport stdio` prints it:
 
 ```json
 {
@@ -161,7 +161,7 @@ A client on the same host can also run the server as a process: `capsa mcp` spea
 }
 ```
 
-The token is in the process's environment, so every process that client spawns can read it: give a stdio server the least token that suffices (`{env:CAPSA_TOKEN}` keeps it out of the file, where the client expands it). That entry is the one the MCP Registry publishes ([`server.json`](server.json)).
+The token is in the process's environment, so every process that client spawns can read it. Give a stdio server the least token that suffices. `{env:CAPSA_TOKEN}` keeps it out of the file: the client expands it there. That entry is the one the MCP Registry publishes ([`server.json`](server.json)).
 
 ## How a search answers
 
