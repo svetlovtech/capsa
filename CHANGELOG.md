@@ -1,5 +1,18 @@
 ## [Unreleased]
 
+### Fixed
+
+- **adminui** — Every dialog stays while its request is in flight. The ones that are open while a request runs — a
+  token's revoke, the delete of a bundle, the board's new task and its editor, the mark of Notes — pass their `busy` to
+  the dialog's lock, as the hygiene's fix dialog did: Escape and the backdrop do nothing until the answer comes. The
+  confirms that closed on their answer and let the request go on behind them — the sign-out, the board's cancel and
+  fail, the editor's overwrite, a version's restore — keep their dialog from the answer until it comes: the answer
+  closes it, or the refusal is told.
+- **adminui** — The catalogue's route carries its prefix and its type: `/admin/browse/<slug>?prefix=<folder>/` opens the
+  catalogue with that prefix typed and `?type=<type>` with the type chosen — the URL is the filter, as Pulse's `?day=`
+  is, an empty value is the plain route, and Back and forward apply what an entry names. A folder's row and a type's
+  row on Hygiene open the catalogue filtered; before, every row opened it whole.
+
 ## [0.3.4] - 2026-12-08
 
 A write that shows what it nearly repeats, a feed that opens at a time, the findings of a bundle under its hygiene,
