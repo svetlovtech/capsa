@@ -527,17 +527,11 @@ The fourth kind runs over private material and skips without it, on purpose. Bef
 
 ## Roadmap
 
-**Done, on `main`** — by pillar:
-
-- **Quality:** vectors with the model recorded per chunk; search by words as BM25 on the engine's own index; the opt-in cross-encoder reranker; the opt-in recipe v2 and Russian normalisation; `capsa eval run | score | compare`, the measurement through the product.
-- **Effort:** one binary over one server; `docker compose up`; `capsa mcp` over stdio and `token create --client` for five clients; `capsa config show | export | check`; the MCP server on the official SDK as revision 2026-07-28, with eighteen tools on by default and a nineteenth, `memory_grep`, opt-in; the admin console, behind a login (`capsa user`).
-- **Cost:** no generation model per query — one embeddings call, local or hosted; a same-model fallback; the query-vector cache; `CAPSA_TOOLS` to keep the catalog small.
-
-**Next** — none of it dated:
+None of it dated:
 
 1. Files and assets: content-addressed blobs, text extraction, upload — no binary file has a door yet.
 2. Consolidation's second slice: restoring an old version and reopening an episode — no tool does either today; and the built-in worker behind an opt-in setting, a second caller of the same service methods, whose paragraph goes into [docs/design.md](docs/design.md) and SECURITY.md before any of its code.
-3. Skills as the standard MCP extension (`io.modelcontextprotocol/skills`), if anyone asks for them — the implementation capsa had left on 2026-12-06; the admin console as a React application with a Kanban board.
+3. Skills as the standard MCP extension (`io.modelcontextprotocol/skills`), if anyone asks for them; a Kanban board in the admin console.
 4. The presets measured on the graph: which model, width and reranker earn their price.
 
 **Decided, not built:** push — the official Go SDK cannot send a server notification yet, so the feed and the automation carry it, and no private protocol is built ([docs/mcp.md](docs/mcp.md) §6a).
