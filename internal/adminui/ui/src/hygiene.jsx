@@ -610,7 +610,8 @@ function Fixed({ slug, fixed }) {
 // HygieneBundle is /hygiene/<slug>: the screen of one bundle — its hygiene
 // and its lint, read once each and together; a run of the safe fixes reads
 // both again. A bundle the token may not read is not found, as every read:
-// the API's detail says so.
+// the API's detail says so — once, the hygiene's: the findings' read is
+// told only beside a hygiene that was read.
 function HygieneBundle({ slug }) {
   const q = useFetch(`${apiBase(slug)}/hygiene`)
   const lint = useFetch(`${apiBase(slug)}/lint`)
@@ -634,9 +635,9 @@ function HygieneBundle({ slug }) {
       {q.error && <Failure error={q.error} onRetry={refreshBoth} />}
       {!q.error && !q.data && <Loading what={`the hygiene of ${slug}`} />}
       {q.data && <Summary slug={slug} h={q.data} at={q.at} onRefresh={refreshBoth} />}
-      {lint.error && <Failure error={lint.error} onRetry={lint.reload} />}
-      {!lint.error && !lint.data && <Loading what="the lint of the bundle" />}
-      {lint.data && <Findings slug={slug} report={lint.data} onFixed={applied} />}
+      {q.data && lint.error && <Failure error={lint.error} onRetry={lint.reload} />}
+      {q.data && !lint.error && !lint.data && <Loading what="the lint of the bundle" />}
+      {q.data && lint.data && <Findings slug={slug} report={lint.data} onFixed={applied} />}
     </View>
   )
 }
