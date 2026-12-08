@@ -437,7 +437,7 @@ make cover                         # the same with a profile: the coverage of ev
 make smoke                         # end-to-end: build, doctor, serve, import, MCP search, export
 ```
 
-The fourth kind runs over private material and skips without it, on purpose. Before a change is reported: `golangci-lint fmt`, `golangci-lint run` (0 issues), `go vet`, the suite with a server configured and the skips counted, `go build` — the gates of AGENTS.md §7, which CI runs too. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions; [AGENTS.md](AGENTS.md) says the same for coding agents. [docs/design.md](docs/design.md) has the architecture and every decision: one process over one server, `internal/store` the only package that reads or writes content. [docs/releases.md](docs/releases.md) is how a release is cut.
+The fourth kind runs over private material and skips without it, on purpose. Before a change is reported: `golangci-lint fmt`, `golangci-lint run` (0 issues), `go vet`, `go build`. Then the suite with a server configured, the skips counted. These are the gates of AGENTS.md §7, which CI runs too. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions; [AGENTS.md](AGENTS.md) says the same for coding agents. [docs/design.md](docs/design.md) has the architecture and every decision: one process over one server, `internal/store` the only package that reads or writes content. [docs/releases.md](docs/releases.md) is how a release is cut.
 
 ## Roadmap
 
