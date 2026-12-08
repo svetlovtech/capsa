@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+### Changed
+
+- **search** — a logged search keeps the concepts it found: its row of the query log stores the keys (`slug/path`) of the first eight
+  hits of its answer, a concept once, in the answer's order, and the admin API's `/queries` and `/queries/{id}` answer them as `hits`
+  beside `token_id` and `bundle` (each absent when the row has none). Identifiers only — no text, no score; a row written before
+  holds none. The write stays unawaited, without a counter and without an audit row; the fold, the statistics and the retention are
+  as they were.
+
+
 ## [0.3.6] - 2026-12-08
 
 `capsa init`, the secret gate at the import, the compose files of the published image and a checklist of a setup

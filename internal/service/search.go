@@ -326,8 +326,29 @@ func (s *Service) logSearch(ctx context.Context, tok *store.Token, text, bundleI
 	if len(st.hits) > 0 {
 		top = &st.hits[0].Score
 	}
-	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, bundleID, st.mode, time.Since(start), answered, top, store.Unawaited())
+	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, bundleID, st.mode, time.Since(start), answered, top, hitKeys(st.hits), store.Unawaited())
 	_ = s.repo.TouchToken(ctx, tok.ID)
+}
+
+// hitKeys are the concepts a search answered — the keys (`slug/path`) of the
+// first store.QueryLogHits hits of its answer, a concept once, in the
+// answer's order: what its row of the query log keeps, so that a picture of
+// the log lights what a search found without running it again. Identifiers
+// alone: a hit's text is never among them, and the order says the rank.
+func hitKeys(hits []store.Hit) []string {
+	if len(hits) > store.QueryLogHits {
+		hits = hits[:store.QueryLogHits]
+	}
+	seen := make(map[int64]struct{}, len(hits))
+	out := make([]string, 0, len(hits))
+	for i := range hits {
+		if _, twice := seen[hits[i].ConceptID]; twice {
+			continue
+		}
+		seen[hits[i].ConceptID] = struct{}{}
+		out = append(out, hits[i].BundleSlug+"/"+hits[i].Path)
+	}
+	return out
 }
 
 // answerLimit is how many hits a search answers with: the limit asked for,
