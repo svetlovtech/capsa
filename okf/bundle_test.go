@@ -76,8 +76,7 @@ func TestEdges(t *testing.T) {
 	}, b.Edges(), "broken links, assets, URLs and scope descriptors are not edges")
 }
 
-// A symbolic link under the root is a way out of the bundle: it is skipped and
-// listed, never followed, while the root itself may be a link.
+// A symbolic link under the root is a way out of the bundle: it is skipped and listed, never followed, while the root itself may be a link.
 func TestScanBundleSkipsSymlinks(t *testing.T) {
 	base := t.TempDir()
 	canonical := filepath.Join(base, "real")
@@ -103,9 +102,8 @@ func TestScanBundleSkipsSymlinks(t *testing.T) {
 	assert.Empty(t, b.Assets, "nothing from outside the bundle was even listed")
 }
 
-// The bundle's metadata comes from the frontmatter of the root index.md;
-// an index without frontmatter, or with frontmatter that does not parse,
-// gives none — it is not an error.
+// The bundle's metadata comes from the frontmatter of the root index.md; an index without frontmatter, or with
+// frontmatter that does not parse, gives none: it is not an error.
 func TestRootIndexMetadata(t *testing.T) {
 	for name, index := range map[string]string{
 		"plain text":            "# Ops\n",
@@ -126,8 +124,7 @@ func TestRootIndexMetadata(t *testing.T) {
 	assert.Empty(t, b.Title)
 }
 
-// An index.md in a subdirectory is reserved too: it is not a concept, and it
-// is not the bundle's index either.
+// An index.md in a subdirectory is reserved too: it is not a concept, and it is not the bundle's index either.
 func TestNestedIndexIsNotTheRootIndex(t *testing.T) {
 	b, err := ScanBundle(writeBundle(t, map[string]string{
 		indexName:      "---\ntitle: Root\n---\n",
@@ -140,8 +137,7 @@ func TestNestedIndexIsNotTheRootIndex(t *testing.T) {
 	assert.Len(t, b.Concepts, 1)
 }
 
-// A file or a directory the process may not read is an error of the scan,
-// not a silently thinner bundle.
+// A file or a directory the process may not read is an error of the scan, not a silently thinner bundle.
 func TestScanBundleRefusesWhatItCannotRead(t *testing.T) {
 	root := writeBundle(t, map[string]string{aName: fmTypeXDoc, "secret.md": "---\ntype: y\n---\n"})
 	secret := filepath.Join(root, "secret.md")
@@ -168,10 +164,8 @@ func TestScanBundleRefusesWhatItCannotRead(t *testing.T) {
 	})
 }
 
-// The bundle root is the bundle however it was named — "." from inside it,
-// or a directory whose own name starts with a dot. Only dot-paths under the
-// root are left out. (Before: the root's own name was taken for a dot-path,
-// and `capsa import --dir .` scanned nothing, with no error.)
+// The bundle root is the bundle however it was named: "." from inside it, or a directory whose own name starts
+// with a dot. Only dot-paths under the root are left out.
 func TestScanBundleOfTheRootItself(t *testing.T) {
 	base := t.TempDir()
 	inner := writeBundle(t, map[string]string{aName: fmTypeXDoc, ".obsidian/x.md": fmTypeXDoc})
