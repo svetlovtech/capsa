@@ -43,6 +43,12 @@ after the verdict — the missing targets, ranked by the links that point at the
 the first five: `3 link targets nobody wrote; the most wanted: gone.md (4
 references), pic.png (2 references), wants.md (1 reference)`.
 
+A stored bundle gets its hygiene after that line — [where the mess
+is](#the-hygiene-of-a-stored-bundle), in one block. `--format json` carries the
+same under a `hygiene` key beside the report's keys, an additive key: what read
+the report before reads it still. SARIF is as it was, and a `--fix` run prints
+the run alone.
+
 A file whose frontmatter does not parse is a finding, not the end of the lint:
 the scan runs leniently for the linter (`okf.ScanBundleWith` with
 `ScanBundleOptions{Lenient: true}`), collects the file in `Bundle.FileErrors`
@@ -207,6 +213,53 @@ ids, but:
 
 The report says which it is: `"source": "directory"` or `"source": "stored"`.
 
+### The hygiene of a stored bundle
+
+A lint says what is wrong a line at a time; a bundle the linter calls clean can
+still be a mess ([Decisions](#decisions)). `capsa lint --slug SLUG` reads the
+stored bundle once — the report and a summary built over the report and the
+concepts' frontmatter — and the text format prints the block after its verdict:
+
+```
+Hygiene of kb: 4 concepts (4 current); islands 2, unknown_keys 3, giants 0, one_word_titles 2, shared_titles 0, no_description 2, unverified 2, stale 0, dangling_links 1, missing_targets 1.
+unknown keys most used: owner (2 concepts), priority (1 concept)
+1 link target nobody wrote; the most wanted: run/gone.md (1 reference)
+by folder (concepts, islands, unknown_keys, giants, one_word_titles, no_description):
+  run                 2    2    1    0    1    2
+  services            2    0    2    0    1    0
+by type (concepts, islands, unknown_keys, giants, one_word_titles, no_description):
+  How-to              2    2    1    0    1    2
+  Service             2    0    2    0    1    0
+by writer (concepts, islands, unknown_keys, giants, one_word_titles, no_description):
+  (none)              2    2    1    0    1    2
+  agent:a             2    0    2    0    1    0
+Backlog: nothing waiting.
+```
+
+One count a signal: the findings of `CAPSA-I015` (islands), `CAPSA-W005`
+(unknown keys — a concept with two counts two; the keys most used name each with
+the concepts carrying it, ten at a time), `CAPSA-W006` (giants), `CAPSA-I016`
+(one-word titles), `CAPSA-I017` (shared titles), `OKF-I002` (no description),
+`OKF-I003` (unverified), `OKF-I005` (stale) and `OKF-I007` (dangling links);
+the most wanted are the missing targets' first five. The same counts come by
+folder (the first segment of the path; `.` is the bundle's root), by type (the
+frontmatter's `type`; `(none)`) and by writer (`generated.by`; `(none)` when a
+concept has no `generated`), the rows by their concepts, the most first, ten at
+a time — and **the share is the row's to read**: a row carries its concepts, so
+a reader sees which folder's concepts are mostly islands, and whose template
+forgets links. The backlog is the consolidation queue — the waiting episodes and
+the oldest of them — read without a page of notes. The summary is asked for,
+never run by the worker: one lint reads every concept's content, as the lint
+route does.
+
+Counts and identifiers alone leave the service — a folder, a type, a key's name
+and a writer, as the change feed's are — never a body, a title or a description.
+`Service.Hygiene(ctx, tok, slug)` answers it, `LintHygieneAs` gives the report
+and the summary in one read to the CLI, and `GET /bundles/{slug}/hygiene`
+carries it to both doors ([the admin routes](#the-mcp-tool-and-the-admin-routes)).
+A directory gets no block: the summary is read from the store, and `--dir`
+prints the report alone.
+
 ### One file, no bundle
 
 `okf.LintContent(id, dir, content, opts)` is the check before a `memory_put`.
@@ -252,6 +305,11 @@ type FixedConcept struct {
 	Applied []string `json:"applied"` // the fixes, as their descriptions
 	Version int      `json:"version"` // after the write; 0 in a dry run
 }
+
+// Hygiene(ctx, tok, slug) (*Hygiene, error): where the mess of a stored bundle is —
+// the counts of the whole bundle, the same by folder, by type and by writer, the
+// unknown keys most used, the most wanted targets and the backlog.
+// LintHygieneAs(ctx, slug) (*LintReport, *Hygiene, error): both in one read, for the CLI.
 ```
 
 The content is read through the store (`ListConceptContents`) and written
@@ -290,6 +348,10 @@ The admin routes (`internal/api/lint.go`): `GET
 run unless the body says `{"apply": true}`, which stores the fixes. Both are
 behind the admin scope and answer 404 for a bundle the token may not read;
 the fix is refused with 403 for a bundle outside a restricted token's list.
+`GET /api/admin/bundles/{slug}/hygiene` — `/api/v1` has it behind `read` —
+answers [the hygiene of a stored bundle](#the-hygiene-of-a-stored-bundle) as
+one JSON object: counts and identifiers only, 404 for a bundle the token may
+not read.
 
 ## Decisions
 
