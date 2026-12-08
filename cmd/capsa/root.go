@@ -58,7 +58,7 @@ func newRootCmd() *cobra.Command {
 		newServeCmd(c), newReadyCmd(c), newDoctorCmd(c), newTokenCmd(c), newImportCmd(c), newExportCmd(c),
 		newIndexCmd(c), newStatsCmd(c), newVersionCmd(),
 		newLintCmd(c), newMCPCmd(c), newConfigCmd(c), newEvalCmd(c),
-		newUserCmd(c),
+		newUserCmd(c), newInitCmd(c),
 	)
 	return root
 }

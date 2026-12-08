@@ -537,3 +537,29 @@ func TestComposeHostFileResolved(t *testing.T) {
 	require.NotNil(t, env[envEmbeddingsBaseURL])
 	assert.Equal(t, "https://example.test/v1", *env[envEmbeddingsBaseURL])
 }
+
+// The binary embeds the two Compose files (compose.go), and the image is
+// built from a context that .dockerignore narrows to what the build needs: a
+// file the root package embeds is one of them. The last pattern naming a
+// file decides, as Docker reads it — an allowlist that misses one fails the
+// image's build at the embed, and nothing on a developer's machine shows it.
+func TestImageContextCarriesTheEmbeddedComposeFiles(t *testing.T) {
+	raw, err := os.ReadFile(".dockerignore")
+	require.NoError(t, err)
+	var patterns []string
+	for line := range strings.Lines(string(raw)) {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+			patterns = append(patterns, line)
+		}
+	}
+	for _, name := range []string{"docker-compose.yml", "docker-compose.host.yml"} {
+		in := false
+		for _, p := range patterns {
+			negated := strings.HasPrefix(p, "!")
+			if matched, err := filepath.Match(strings.TrimPrefix(p, "!"), name); err == nil && matched {
+				in = negated
+			}
+		}
+		assert.True(t, in, ".dockerignore keeps %s out of the image's build context, and the binary embeds it", name)
+	}
+}
