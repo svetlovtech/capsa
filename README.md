@@ -471,29 +471,27 @@ The same search runs over these pages. `capsa import --dir docs --slug capsa-doc
 
 ## Admin page and admin API
 
-The admin page at `/admin/` is a React application served by the binary. Its sources are in `internal/adminui/ui/`; `npm run build` there writes the bundle into `internal/adminui/static/`, which is committed and embedded, and the hash of the sources beside it — a test fails on a bundle that does not match its sources, so `go build` and CI need no Node and only a change to the page does. The Content-Security-Policy is what it was: no inline script, no inline style, nothing loaded from another origin. The first screen is the login (a user and a password, a session in an HttpOnly cookie: `POST /api/admin/login`, `POST /api/admin/logout`, `GET /api/admin/me`; a user is made with `capsa user add`), and a 401 on any route returns to it. The navigation is by task: seven sections in the rail — Today, Search, Memory, Tasks, Notes, Activity, System — and a screen a route each under `/admin/`, which the server answers with the page, so a link to a screen survives a reload.
+The admin page at `/admin/` is a React application served by the binary: seven sections in the rail (Today, Search, Memory, Tasks, Notes, Activity, System), a screen a route, and a palette (Ctrl+K) that reaches any screen and any concept. Its sources are in `internal/adminui/ui/`; `npm run build` there writes the bundle the binary embeds, so `go build` and CI need no Node. The page loads nothing from another origin and runs no inline script.
 
-Seven sections in the rail — Today, Search, Memory, Tasks, Notes, Activity, System — and eleven screens, a route each: a section of more screens than one carries a switcher of its links under its lede (**Catalogue · Map · Hygiene**, **The feed · Pulse**, **State · Tokens**), the current one marked, and no route moved. **The palette** reaches any of them, and any concept of any bundle — deprecated or a task — whatever a page's filter hides: Ctrl+K (⌘K on a Mac) anywhere, `/` where no text control has the focus, or «Find…» in the rail; one field finds by path, title and description, in the query's other writings too (the look-alikes of a path, the other keyboard's layout), and a choice opens the screen or the reader. **Today** (`/admin`, the first screen) is health in one sentence, the newest changes and the newest remembered notes, each row a way into the screen that holds it. **Search** (`/admin/search`) runs a query leg by leg — vector and word, one table a leg, never merged — with each hit's score and source and the search's latency; the reranker's control is on the form only while the status names one. **Memory, the catalogue — Browse** (`/admin/browse`) lists a bundle whole — its concepts and its tasks, each with its chip, a task's its lifecycle in words, with «Current only» as the filter, and its prefix and its type in the route (`/admin/browse/<slug>?prefix=<folder>/` — a folder's or a type's row on Hygiene opens it filtered) —, reads one with its chunks, its versions and its lease (a body that opens with its title as a heading does not say it twice), and edits it behind the editor's version guard (a 409 keeps the text in the editor and offers two ways out, each confirmed once: load the stored version, or overwrite it as a new version — the replaced one stays in the history). **Tasks — Board** (`/admin/board`) is every bundle's board — a bundle that holds a task is a group, ten cards a column, its name and «all N» the ways to the bundle's own board at `/admin/board/<slug>` —: who holds which task, until when, what is blocked by what and where a worker stopped, and moves a card by the transition an agent would make — under the same lease, version and audit row; a claimed card is its holder's to write. **Notes** (`/admin/queue`) is the episode log as the list — what an agent remembered, to read and to triage: a row a note with its text on the row (two lines, the whole in the dialog), its age and its actor, under a bar that keeps a window (a day, a week, a month, all), an actor, a text and «waiting only»; the tick is on the row, and the mark takes one of three outcomes — written into a concept, no change, review — each with a line of help. The head says how many wait and how long the oldest has; what waits by age — under a day, a day to a week, a week to a month, over a month — and what the marks took out, by outcome and by day, are keys that filter the list, with their charts and tables behind them. Under the log, «Nearby» holds the notes grouped by likeness with each group's candidates, as the agent's `memory_inbox` sees them — by time and without candidates when no embeddings provider is configured. The screen consolidates nothing itself and calls no generative model — with an embeddings provider configured, opening a bundle's notes gives the provider the text of the notes that have no vector yet, as every `memory_inbox` does. **System — State** (`/admin/state`) carries the figures of the instance — each with its own age, and under a wrong one its issue said once: the cause, the setting to give and the command to run after, a command named only where it can do it — the indexing a row a bundle and the process's own memory. **Activity — Logs** (`/admin/logs`) opens with a head of figures over the last 30 days — the writes, the share of the searches that came back empty, the latency's p50 and p95, and the change feed as a timeline —, then the change feed — live while the tab is shown, filtered by kind, bundle and actor —, what the agents asked (the query log's one home; «Run again» opens Search with the query run as it was logged), and the audit rows with their detail. **System — Tokens** (`/admin/tokens`) mints a token (shown once; a preset of scopes above its checkboxes, tool groups of its own a field after Bundles — empty is the server's —, and a name already taken said at its field), revokes one, and makes and deletes a bundle — its slug typed to confirm the deletion. **Memory — Map** (`/admin/map`) draws a bundle's concepts as stars and its links as lines: zoom and pan, a star's title and path under the pointer without a request, a click opening the concept in the reader, a search that lights the matching stars, and the same data as a list. **Memory — Hygiene** (`/admin/hygiene`) shows where the mess of a bundle is — every bundle's islands, unknown keys, giants, missing targets, lint errors and warnings and waiting episodes at a glance, then a bundle's counts as figures and the same by folder, by type and by writer, each beside its concepts, the unknown keys most used and the missing targets most wanted: counts and identifiers in the tables, and under them the lint's findings — fifty a page, a filter by rule, each row a way to its concept — with the safe fixes in one button behind a confirm; `capsa lint --slug` or `okf_lint` answer the same report. **Activity — Pulse** (`/admin/pulse`) draws the last 7, 30 or 90 days: the change feed as a lane a kind and a column a day with who wrote, the query log as a heat map of weekday × hour where the share that came back empty is drawn in the danger ink, and the latency's p50 and p95 an hour of the day — identifiers and counters, never a query's text. The page as it was before — one page behind a token pasted into the browser tab, at `/admin/legacy/` — is gone: every section of it has a screen, and a bookmark of it opens the application. Every stamp on every screen is an age — «just now» under a minute, then «2 min ago», «3 weeks ago» — with the full stamp in the browser's zone under the pointer; an age is read as the page renders, and no timer redraws it.
-
-All routes are under `/api/admin` and need a bearer token with the `admin` scope — or, on the admin API alone, the session cookie of a login, admitted as a token with that scope ([below](#the-console-behind-a-login)); a write is audited as `admin:<token name>`.
+The admin API is under `/api/admin`. Every route needs a bearer token with the `admin` scope, or — on the admin API alone — the session cookie of a login ([below](#the-console-behind-a-login)); a write is audited as `admin:<token name>`. [docs/api.md](docs/api.md) is the contract — every route, its parameters and its answers, generated from the code.
 
 | Resource | Routes |
 | --- | --- |
-| bundles | `GET` and `POST /bundles` — the listing answers a bundle's `concepts`, `chunks`, `indexed` (with a vector of the configured identity) and `pending_chunks` in one request; `DELETE /bundles/{slug}` |
-| concepts | `GET /bundles/{slug}/concepts` (`?prefix=`, `?include_deprecated=`), `GET` and `PUT /bundles/{slug}/concepts/{path...}` — the whole file as `memory_store` would; 409 at another version. `GET /bundles/{slug}/versions/{path...}` (`?limit=`, `?before=`) lists a concept's versions newest first — `version`, `actor`, `created_at`, `size`, `content_hash`, never the content; `GET …/version/{n}/{path...}` answers one as it was written; `GET …/chunks/{path...}` (`?limit=`, `?after=`) a chunk's `ord`, `heading`, `size`, `hash`, `embedding_model` and `pending` — never its text; `GET …/lease/{path...}` the lease on a task as data (`holder`, `claimed_at`, `expires_at`, `live`; never the token's id) |
-| episodes | `GET /bundles/{slug}/episodes` (`?limit=`; `?since=`, `?until=` — a window of the notes by when they happened, both inclusive, each on its own) — the log; `GET /bundles/{slug}/episodes/inbox` (`?after=`, `?limit=`), or `?q=` for the waiting episodes found by their words — the consolidation queue as the agent's `memory_inbox` sees it: the waiting episodes in groups, a group's suggestion (a heuristic) and its candidate concepts best first, or in the order they came without an embeddings endpoint; `GET /bundles/{slug}/episodes/{id}` — one waiting episode, 4 KiB at a time; `POST /bundles/{slug}/episodes/consolidate` |
-| tasks | `GET` and `POST /bundles/{slug}/tasks`, `POST /bundles/{slug}/tasks/claim`, `…/claim-next`, `…/renew`, `…/complete`, `…/fail`, `…/release`, `…/cancel`, `…/reopen`; `POST …/tasks/reorder` (`{"path", "rank"}` or `{"path", "before"}` — the board's order, the one `task_claim next` follows; no version, 409 under another token's lease); `GET …/tasks/board?limit=` (every column in one read: the counts, the first cards in the board's order with what each waits for and who holds it, and `next`, the first ready card of Open); `POST …/tasks/move` (`{"path", "to"}` — the transition the move means; a refused move answers the reason and the card as it is); `GET …/tasks/edit?path=` and `POST …/tasks/edit` (`{"path"`, then any of `title`, `description`, `depends_on`, `body` — a field absent stays as it is, and the path, the status and the rank stay as written — the rank as the file names it: a card a reorder moved carries the board's rank, not its file's, and the next write of its file, an edit included, puts the file's back; `expected_version` is optional: given, it is the version the form read — 409 when it moved; absent, the edit is made to the task as it stands, so a field it names replaces what another write left there a moment before; 403 under another token's lease either way — an edit that leaves the file as it stands is the exception, as it is for every write: a no-op that answers success (`changed: false`) under any lease and at a stale `expected_version`, its audit row written; one audit row, `concept.edit`, with the fields' names — and, when `depends_on` is given, the dependencies' paths — never a title, a description or a body); `GET` and `POST …/tasks/notes` — a task's journal, newest first, a page on `?before=` |
-| lint | `GET /bundles/{slug}/lint`, `POST /bundles/{slug}/lint/fix`; `GET /bundles/{slug}/hygiene` — where the mess of a stored bundle is: the counts by folder, type and writer, identifiers only |
-| search | `GET /search` (`?q=`, `?bundle=`, `?limit=`, `?mode=vector\|word` — empty is the server's choice —, `?rerank=on\|off`) — the `memory_search` answer with `latency_ms`, a hit's `source`, `ord` and `embedding_model`, and `agent_answer` with `agent_bytes`: the same answer as `memory_search` shapes it, before the tool's byte budget; logged like any search |
-| the views | `GET /bundles/{slug}/graph?limit=` — a bundle as stars and lines in one read: every current and deprecated concept with its counts (chunks, links in and out, the waiting episodes that cite it, the time of its version) and the links between them, ranked by degree when the bundle is over the limit (`left_out`, `truncated`; a task is counted, not drawn); `GET /pulse?days=` (0: thirty days, a year at most) — the change feed by day and kind with who wrote, and the query log by weekday and hour, how many searches came back empty, the latency's p50 and p95 an hour of the day and over the window whole (over the searches counted — the newest alone when the window holds more than capsa read), as identifiers and counters; `GET /bundles/{slug}/episodes/funnel?days=` — what waits and what came out of a bundle's consolidation queue: the waiting episodes by age, and the episodes the marks took out, by outcome and by day |
-| the installation | `GET /status` — with `chunks_indexed` of `chunks_total` and the process's memory, and `provider_error` when the provider refused something in the last indexing pass of this process — a batch or one chunk, the pass itself failing or not: the class of the first refusal (`unauthorized`, `timeout`, `unreachable`, `refused`, `other`), a class and never a message; `?rows=1` adds the indexing a row a bundle (the listing walks every chunk: a console asks it on a refresh, not on a poll); `GET /stats` — with `resends`, the writes sent again after a transaction conflict; `GET /queries` — paged newest first below `before=`, filtered by `tool=` and `mode=`, one row by its id —, `GET /audit` — with a cursor: `since=` is the page after it —, `GET /changes` — the change feed `memory_changes` reads, from its cursor, under the token's bundle restriction |
-| tokens | `GET` and `POST /tokens`, `DELETE /tokens/{id}` — the plaintext shown once, never the hash; `POST` takes `tools`, the token's own tool groups (`core` among them), and answers them, the listing carries `tool_groups`, and a name that is no group's is 400 |
+| bundles | `GET`, `POST /bundles`; `DELETE /bundles/{slug}` |
+| concepts | `GET /bundles/{slug}/concepts`; `GET`, `PUT /bundles/{slug}/concepts/{path...}` — the whole file, 409 at another version; `GET /bundles/{slug}/versions/{path...}` |
+| episodes | `GET /bundles/{slug}/episodes` — the log; `GET /bundles/{slug}/episodes/inbox` — the queue |
+| tasks | `GET`, `POST /bundles/{slug}/tasks`, and `claim`, `claim-next`, `renew`, `complete`, `fail`, `release`, `cancel`, `reopen` and `reorder` under `…/tasks/` |
+| lint | `GET /bundles/{slug}/lint`, `POST /bundles/{slug}/lint/fix`; `GET /bundles/{slug}/hygiene` |
+| search | `GET /search` — the `memory_search` answer |
+| the views | `GET /bundles/{slug}/graph` — a bundle as stars and lines in one read |
+| the installation | `GET /status`, the logs, the stats |
+| tokens | `GET`, `POST /tokens`, `DELETE /tokens/{id}` — the plaintext is shown once, never the hash |
 
-Errors are JSON `{"detail": "…"}`: 401 no header; 403 an invalid or revoked token, a missing scope, or a bundle-restricted token on a route of the whole installation; 404 an unknown bundle or concept (a bundle outside a restricted token's list reads the same way); 400 an invalid concept, path, scope or query; 409 a taken slug, a claimed task or a version conflict; 413 a body over 4 MiB; 422 a malformed body. The first token cannot come from the API: mint it with `capsa token create --name admin --scopes admin`.
+Errors are JSON `{"detail": "…"}`: 401 no credentials, 403 a missing scope or a route of the whole installation seen by a bundle-restricted token, 404 an unknown bundle or concept, 400 an invalid input, 409 a version or a name taken.
 
 ### The console behind a login
 
-A person signs in with a login and a password, and the admin API answers with a session in a cookie. Nothing of capsa's is reached from outside: `/admin/`, its files, the three routes of the login and the root answer 404 to a peer that is not loopback (`127.0.0.0/8`, `::1`) — whatever the method, read as an unknown path is — and every refusal is one line in the log at `warn`: the peer's address and the route's name, nothing of the request, at most one line a minute. So a 404 from the console behind a container's published port or a proxy leaves its reason in the log, where before it left none. From loopback `GET /` answers 302 to `/admin/`. The server binds `127.0.0.1:8116` by default; from another machine the console is reached through the operator's own tunnel or proxy on that machine, never through a port of capsa's. When `CAPSA_HTTP_ADDR` binds an address whose host is not loopback's (`:8116`, the compose file's bind), one line at `info` at start says the console and the login answer a loopback peer alone.
+A person signs in with a login and a password, and the admin API answers with a session in a cookie. The console, its files, the routes of the login and the root answer 404 to a peer that is not loopback (`127.0.0.0/8`, `::1`), and every refusal is one line in the log: the peer's address and the route's name. From another machine the console is reached through a tunnel to the loopback port or a proxy on that machine, never through a port of capsa's. A reverse proxy on the same host must pass `Host` unchanged, and `X-Forwarded-Proto: https` makes the cookie `Secure`.
 
 ```bash
 capsa user add --login NAME   # the password is asked twice, with no echo; --password-stdin reads the first line of stdin instead
@@ -503,127 +501,18 @@ capsa user disable NAME       # closes the door: the user's sessions are deleted
 capsa user enable NAME        # opens it again
 ```
 
-The first user cannot come from the API either: `capsa user add --login NAME` makes it, and `capsa doctor` warns while no user exists. The console at `/admin/` opens on this login — no token is pasted or stored in the browser tab — and a 401 on any route returns to it ([above](#admin-page-and-admin-api)). The root leads there from loopback: `GET /` answers 302 to `/admin/`, and from any other peer the bare 404 of an unknown path.
-
-**The tunnel or the proxy.** A tunnel to the loopback port needs nothing more: the browser's requests arrive from loopback. A container's published port is the case that is not one: behind `-p 8116:8116` the request reaches capsa from the Docker bridge's gateway, which is not loopback, and the console answers 404 — the line in the log names that cause; `docker-compose.host.yml`, which runs capsa on the host's network, is the way out, or a proxy on the host's loopback in front of it. A reverse proxy on the same host must pass `Host` unchanged — the origin check compares the `Origin` the browser sends with the `Host` capsa receives — and should set `X-Forwarded-Proto: https` when the browser reaches it over TLS, which is what makes the cookie `Secure`. Behind a proxy every browser is **one peer** for the throttle: four failures inside a minute from anyone who reaches it close the login for everybody through it for the rest of the minute.
-
-**The cookie.** `capsa_session` is `HttpOnly`, `SameSite=Strict`, `Path=/`, twelve hours absolute, not renewed by use. It is read by the admin API alone, and only on a request from the console's own origin (`Sec-Fetch-Site: same-origin` or `none`, or an `Origin` whose host is `Host`) — `/mcp` never reads a cookie, and a test pins it. The store holds the SHA-256 of a 32-byte random token, so nothing stored opens a session.
-
-**The wait.** A login is one PBKDF2-HMAC-SHA256 at 600,000 iterations: 342 ms on the 4-vCPU virtual machine that measured it (`BenchmarkPasswordHash`, one run without `-race`, 2026-12-05). An unknown login costs the same work and answers the same 401 as a wrong password — the audit log alone tells them apart (`session.login` with `reason: password`, `disabled` or `throttled`; identifiers only, never a password). After four failed logins of one login, or from one peer, inside a minute, the fifth is refused with 429 until the minute has passed, its password not hashed at all.
-
-**The requests.** Counted by the engine's own diagnostics (2026-12-05): a login that opens is two requests (the user, the session with its audit row) and a refused one two (the read, the audit row); under a session the gate costs one read before any route — `/me` is three in all, one page of the admin API two — and the logout four.
+The first user comes from the command line, not from the API; `capsa doctor` warns while none exists. The cookie, `capsa_session`, is `HttpOnly`, `SameSite=Strict`, twelve hours absolute, and is read by the admin API alone, only from the console's own origin — `/mcp` never reads a cookie. The store holds a hash of the session's token, so nothing stored opens a session. An unknown login answers as a wrong password does. After four failures of one login, or from one peer, inside a minute, the fifth is refused with 429 until the minute has passed; behind a proxy every browser is one peer to the throttle.
 
 ## An HTTP API for automations
 
-An automation — a script, a CI job, a cron — has a door of its own beside `/mcp`: **`/api/v1`**. The admin API's handlers are mounted there a second time, each behind **the least scope that fits it**: `read` for a read, `write` for a write — and three writes the door has alone, behind `write`: an episode remembered, a section edited and a concept deprecated, as `memory_remember`, `memory_edit` and `memory_deprecate` make them. The door takes a bearer token alone — a session cookie is the console's — and the token's bundle restriction holds on every route, as it does on `/mcp`: a bundle outside the token's list answers 404 on a read and 403 on a write. A write is audited as `api:<token name>`. What it has: a search, the bundles and their concepts (listed, read, stored whole, edited by a section, deprecated), a concept's versions and chunks, the episode log (a note remembered, listed, marked), the linter, its fixes and a bundle's hygiene, the tasks (created, claimed, completed, failed, released, cancelled, reopened, with their notes) and the change feed. What stays under `/api/admin` behind `admin`: the installation's — tokens, the login, status, stats, the query and audit logs, the pulse, the graph, the task board — and the creating and the deleting of a bundle. The reference is [`docs/api.md`](docs/api.md); the contract is [`docs/api/openapi.yaml`](docs/api/openapi.yaml), generated from the handlers' own types and kept true by a test.
-
-`GET /api/v1` answers the index — for the calling token, every route it may call, a method, a path and a scope each — so an automation finds its way without the document. A token of the least scope is made once:
+An automation — a script, a CI job, a cron — has a door of its own beside `/mcp`: `/api/v1`, where the admin API's handlers are mounted again, each behind the least scope that fits it, `read` for a read and `write` for a write. `GET /api/v1` answers the index: for the calling token, every route it may call. A `read,write` token is enough, and it never reaches `/api/admin`:
 
 ```bash
-capsa token create --name automation --scopes read,write   # stores a concept and claims a task; never reaches /api/admin
+capsa token create --name automation --scopes read,write
 export CAPSA_TOKEN=mem_…                                    # shown once, at creation
 ```
 
-A search, a concept stored, a note remembered, the next task claimed — run by hand against a scratch server with `testdata/smoke` imported as the bundle `smoke`, and answered as follows (no embeddings endpoint was configured, so the search ran on words):
-
-```bash
-curl -s -H "Authorization: Bearer $CAPSA_TOKEN" \
-  'http://127.0.0.1:8116/api/v1/search?q=beacon&bundle=smoke&limit=1' \
-  | jq '{mode, fallback_reason, hits: [.hits[] | {path, title, score}]}'
-```
-
-```json
-{
-  "mode": "fts",
-  "fallback_reason": "no embedding provider configured",
-  "hits": [
-    {
-      "path": "concepts/harbor-lighthouse",
-      "title": "Harbor Lighthouse",
-      "score": 1.4877304
-    }
-  ]
-}
-```
-
-`PUT` stores a concept's whole file, and answers **201** when it was created. `expected_version` is the check `memory_put` has: absent is no check, `0` creates only, another number must match — 409 when it does not.
-
-```bash
-curl -s -X PUT -H "Authorization: Bearer $CAPSA_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"content":"---\ntype: How-to\n---\nDeploy\nOne step.\n","expected_version":0}' \
-  'http://127.0.0.1:8116/api/v1/bundles/smoke/concepts/howto/ship' | jq .
-```
-
-```json
-{
-  "bundle": "smoke",
-  "path": "howto/ship",
-  "version": 1,
-  "created": true,
-  "status": "stable",
-  "trust_tier": "unverified"
-}
-```
-
-`PATCH` on the same path edits the concept by a section — `section`, `content`, `append`, `delete`, `rename`, as `memory_edit` names them — and `DELETE` deprecates it, with `superseded_by` and `expected_version` in the query; `expected_version` is the check above, and a deprecated concept stays readable. A note is remembered as `memory_remember` does it: **201** with the episode's id, committed at once — it waits in the queue for an agent, not for a write:
-
-```bash
-curl -s -X POST -H "Authorization: Bearer $CAPSA_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"text":"The beacon was relit on the north pier after the storm."}' \
-  'http://127.0.0.1:8116/api/v1/bundles/smoke/episodes' | jq .
-```
-
-```json
-{
-  "episode_id": 1
-}
-```
-
-A task is created as `task_create` makes one and claimed with `claim-next`; the lease is the holder's until `lease_expires_at`, and `renew` extends it:
-
-```bash
-curl -s -X POST -H "Authorization: Bearer $CAPSA_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"title":"Write the runbook"}' 'http://127.0.0.1:8116/api/v1/bundles/smoke/tasks' | jq .
-```
-
-```json
-{
-  "bundle": "smoke",
-  "path": "tasks/write-the-runbook",
-  "title": "Write the runbook",
-  "status": "open",
-  "version": 1
-}
-```
-
-```bash
-curl -s -X POST -H "Authorization: Bearer $CAPSA_TOKEN" \
-  'http://127.0.0.1:8116/api/v1/bundles/smoke/tasks/claim-next' | jq .
-```
-
-```json
-{
-  "task": {
-    "bundle": "smoke",
-    "path": "tasks/write-the-runbook",
-    "type": "Task",
-    "title": "Write the runbook",
-    "description": "",
-    "status": "in_progress",
-    "trust_tier": "unverified",
-    "stale": false,
-    "version": 2,
-    "content": "---\ntype: Task\ntitle: Write the runbook\nstatus: in_progress\n---\n",
-    "changed": true,
-    "holder": "api:automation",
-    "session": "unknown",
-    "harness": "http-api",
-    "machine": "unknown",
-    "claimed_at": "2026-12-07T01:02:17.595Z",
-    "lease_expires_at": "2026-12-07T01:17:17.595Z"
-  }
-}
-```
+[docs/api.md](docs/api.md) has every route, its parameters and an example of each answer.
 
 ## Development
 
