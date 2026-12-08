@@ -493,6 +493,14 @@ the entry carries `ENV_FILE`, the env file in use as an absolute path, and
 the token; there must be one: `capsa config export --out FILE` first, a
 usage error otherwise — so no secret of the configuration enters a client's file).
 `claude-desktop` takes stdio only. Prefer it to the JSON blocks of step 6.
+With `--apply` (`--client opencode` or `claude-code` alone) the client's own
+command adds the entry: it writes a reference to `CAPSA_TOKEN` where the token
+goes (`{env:CAPSA_TOKEN}` for OpenCode, `${CAPSA_TOKEN}` for Claude Code), so
+the token is in neither the command line nor the file — **set `CAPSA_TOKEN` to
+this token in the client's environment before the client runs**, as the answer's
+`applied.env` names. The client must be on `PATH`; when the answer says
+`applied: null` or carries a non-zero `applied.exit_code` (exit 1), add the
+entry of `client_config` by hand.
 
 Optional `--bundles kb,ops` limits a token to those bundles. The slugs must
 exist already — capsa resolves them to bundle ids at creation and answers
@@ -510,7 +518,9 @@ admin token in an MCP client.
 
 Server address `http://127.0.0.1:8116/mcp`, header
 `Authorization: Bearer <token>`. Streamable HTTP. `capsa token create
---client <name>` (step 5) prints each entry with the token in it; by hand:
+--client <name>` (step 5) prints each entry with the token in it, and with
+`--apply` runs the client's own command for OpenCode and Claude Code (set
+`CAPSA_TOKEN` in the client's environment first, as step 5 says); by hand:
 
 Claude Code:
 
