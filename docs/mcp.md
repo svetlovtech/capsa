@@ -1107,15 +1107,14 @@ Not built, and why:
   episode (its mark cleared, back to the queue) — after 0.3.0.
 - **What the consolidation waits for, after 0.3.0**: permanent episode vectors and
   `memory_search(episodes: true)` over the whole log — they wait for a design
-  of their own, not a rotation: the shortest, most personal texts are the ones
+  of their own: the shortest, most personal texts are the ones
   embedding inversion recovers best, and a permanent vector of them would be
-  in every dump; the rotation of the vectors that was to answer it was dropped,
-  and the vectors stay plaintext. Today the
+  in every copy of the data. Today the
   vector exists only while an episode waits (§6b).
   The
   built-in worker behind an opt-in `CAPSA_LLM_BASE_URL` — a second caller
   of the same service methods, for a host with no scheduler — is a write
-  path that puts a generative model on the plaintext boundary: its
+  path that puts a generative model on the content boundary: its
   paragraph goes into design.md §5, SECURITY.md and AGENTS.md §0 before any
   of its code exists. `sources` entries instead of `x-capsa-derived-from`
   wait for exported episodes, and a lease is not wanted (§6b); the inbox's
