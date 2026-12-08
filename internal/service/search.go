@@ -55,6 +55,11 @@ type Query struct {
 	Mode string `json:"mode,omitempty"`
 	// SkipRerank leaves a configured reranker out of this one search.
 	SkipRerank bool `json:"skip_rerank,omitempty"`
+	// Unlogged leaves the query log alone: a search the server made on its
+	// own — the context of a claim, by the task's title — is not one an
+	// agent asked for, and the call that made it is audited itself. No door
+	// sets it: `json:"-"` keeps the log the measure it is.
+	Unlogged bool `json:"-"`
 }
 
 // Hit is one result.
@@ -119,7 +124,9 @@ type searchState struct {
 }
 
 // Search ranks the chunks of the allowed bundles against the query. Every
-// call is logged: the query log is what the experiment is measured by. It
+// call is logged — the query log is what the experiment is measured by —
+// but a search the server made on its own (Query.Unlogged): the context of a
+// claim, which is audited as a claim. It
 // is the stages in order, each a function that says one thing: the query
 // read, the one filter, the leg that answers, the reranker's, the cut to
 // the limit, the answer's view, the record of the call.
@@ -141,7 +148,9 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	s.rerankStage(ctx, text, &st, q.SkipRerank, limit)
 	st.order(text, limit)
 	res := s.hitsView(st, start)
-	s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
+	if !q.Unlogged {
+		s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
+	}
 	return res, nil
 }
 
