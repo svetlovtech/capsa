@@ -2,6 +2,11 @@
 
 ### Added
 
+- **lint** — `capsa import` and `capsa lint --dir` take `--exclude PATTERN` (`-e`, repeatable): what the patterns
+  name is left out of the directory as capsa reads it — a name at any depth, a directory with its tree — never
+  linted and never stored, counted as `excluded` in the import's document; with `--prune` the flag needs `--yes`.
+  The import's lint names where its findings come from: `top_rules`, the five rules with the most, in the
+  document and in one line on stderr after the import, which says they do not block it.
 - **cli** — `capsa token create --apply` hands the entry to the client's own command: with `--client opencode`,
   `claude-code` or `codex` it runs the vendor's `mcp add` with a reference to `CAPSA_TOKEN` where the token goes, so
   the token is in neither the command line nor the file (Codex over stdio takes it in the arguments), and the answer's

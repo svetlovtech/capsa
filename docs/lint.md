@@ -26,6 +26,7 @@ capsa lint --dir PATH --strict        # warnings fail too
 capsa lint --dir PATH --fix           # dry run: what would change, exit 1 if anything would
 capsa lint --dir PATH --fix --yes     # write the files (through the bundle root)
 capsa lint --slug SLUG --fix --yes    # a new version of each fixed concept, actor cli:lint
+capsa lint --dir PATH --exclude PATTERN  # left out of the lint and of its hygiene (repeatable; capsa import's patterns)
 capsa lint --rules                    # id, severity, spec section, description
 ```
 
@@ -33,7 +34,7 @@ Exit status: **0** without errors; **1** with errors, with warnings under
 `--strict`, or when a `--fix` dry run would change something (so a
 script notices that nothing was written); **2** for a
 usage error (no target, both targets, an unknown format, `--yes` without
-`--fix`, `--fix` with `--format sarif`).
+`--fix`, `--fix` with `--format sarif`, `--exclude` without `--dir`).
 
 The text format is `path:line: severity [rule] message`; the bundle itself is
 `-`, and a finding about a file as a whole has no line. The last line is the
@@ -327,7 +328,7 @@ the task is free — `okf_lint` with `fix: apply`, the admin route and the CLI's
 `FixBundleAs` alike ("the task is held by another token") — because a claimed
 task is its holder's to write: a writer with no token of its own holds no lease,
 so any live lease refuses it (2026-12-03; the CLI used to land).
-`ImportStats.Lint` carries `LintCounts{Errors, Warnings}`: the lint never blocks an import.
+`ImportStats.Lint` carries `ImportLint` — `Errors`, `Warnings` and `top_rules`, the five rules with the most findings: the lint never blocks an import. A write answers `LintCounts` alone (the two counts), and its tool's schema does not move.
 
 ## The MCP tool and the admin routes
 

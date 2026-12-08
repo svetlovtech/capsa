@@ -729,6 +729,7 @@ task (`rank`, or `before` another task's path)). A file of any other type
 ```bash
 capsa lint --dir ~/notes/kb                       # 50 rules against OKF v0.3; an error means not conformant
 capsa import --dir ~/notes/kb --slug kb            # --prune drops concepts deleted from the directory
+capsa import --dir ~/notes/kb --slug kb -e drafts/  # --exclude: what the patterns name is left out (a name at any depth, a folder with its tree)
 capsa stats                                       # concepts stored; pending = chunks still waiting for an embedding
 capsa index                                       # embeds pending chunks (needs an embeddings endpoint)
 capsa eval run --corpus ~/notes/kb --questions ~/qa/set.json --slug eval-kb   # retrieval measured: the answers scored, a JSON of aggregates under -o
@@ -746,8 +747,23 @@ type and by writer, the unknown keys most used and the targets nobody wrote; a
 stored bundle's block adds the waiting episodes, a directory's says there is
 none, and the JSON carries the block under `hygiene`;
 `GET /bundles/{slug}/hygiene` on the admin API answers a stored bundle's counts
-as JSON. The import reports `lint: {errors, warnings}` too and is
-never blocked by them. A claimed task is left alone: a file that differs
+as JSON. `capsa lint --dir DIR --exclude PATTERN` (`-e`, repeatable) leaves
+what the patterns name out of the lint and of its hygiene, as it does for the
+import; with `--slug` the flag is a usage error (a stored bundle has no
+directory). The import reports `lint: {errors, warnings, top_rules}` too —
+`top_rules` are the five rules most of its findings come from, an `id`, a
+`severity` and a `count` each — and is never blocked by them: after the import
+one line on stderr says so (`lint: … errors, … warnings — they do not block
+the import; the five rules with the most: <id> × N, …; capsa lint --dir prints
+them all`), and a clean import prints nothing there. So a bundle that imports
+with thousands of warnings is stored whole, not broken: `capsa lint --dir`
+prints every finding. `capsa import --exclude PATTERN` (`-e`, repeatable)
+leaves what its patterns name out of the directory as capsa reads it — a name
+at any depth, a folder with its tree, `*` not crossing `/`; there is no `!`
+and no `**` — never linted, never stored, and counted in the document as
+`excluded`. **With `--prune` the flag needs `--yes`**: an excluded path is not
+in the directory as capsa reads it, and prune would delete its concepts —
+exit 2 without `--yes`, with it they are pruned. A claimed task is left alone: a file that differs
 from a task a live lease sits on is not written and `--prune` does not
 delete it — the document counts them (`claimed_left`) and stderr names the
 paths; import again once they are free. `capsa import` prints one JSON
