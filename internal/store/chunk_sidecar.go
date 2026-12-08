@@ -25,13 +25,15 @@ import (
 
 // ConceptChunks is a concept as the sidecar reads it: its id, version, the
 // hash of its content as stored, its title (the recipe v2 puts it before a
-// chunk's text), and its chunks in ordinal order.
+// chunk's text), the rank a Task carries on the graph, and its chunks in
+// ordinal order.
 type ConceptChunks struct {
 	ID      int64
 	Path    string
 	Version int
 	Title   string
 	Hash    string
+	Rank    *int64
 	Chunks  []ChunkVector
 }
 
@@ -108,7 +110,7 @@ func (r *Repo) ListConceptChunks(ctx context.Context, p *ChunkPage) (out []Conce
 	q.VarAs("kn", chunks.OrderBy("ord", helix.OrderAsc))
 	q.VarAs("kr", helix.G().N(helix.NodeVar("kn")).ValueMap(props...))
 	q.VarAs("ko", helix.G().N(helix.NodeVar("kn")).In(helixdb.EdgeHasChunk).ValueMap(propID))
-	q.VarAs("cn", at().ValueMap(propKey, propID, propPath, propVersion, propTitle, "content_hash"))
+	q.VarAs("cn", at().ValueMap(propKey, propID, propPath, propVersion, propTitle, "content_hash", taskRank))
 	var res map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("kr", "ko", "cn"), &res); err != nil {
 		return nil, "", false, opErr("list concept chunks", err)
@@ -153,6 +155,10 @@ func conceptChunksOf(res map[string]json.RawMessage, p *ChunkPage, byKey bool, p
 	for i := range cn {
 		out[i] = ConceptChunks{ID: cn[i].ID(), Path: cn[i].Str(propPath), Version: cn[i].Int(propVersion),
 			Title: cn[i].Str(propTitle), Hash: cn[i].Str("content_hash")}
+		if cn[i].Has(taskRank) {
+			rank := cn[i].Int64(taskRank)
+			out[i].Rank = &rank
+		}
 		byID[out[i].ID] = &out[i]
 		errs = append(errs, cn[i].Err())
 	}
@@ -190,6 +196,27 @@ func bundleEnd(cn []Row, slug string) int {
 		}
 	}
 	return len(cn)
+}
+
+// ConceptFilesByKeys reads the files of the concepts named by their keys
+// (`slug/path`): the path, the content and the rank of each.
+func (r *Repo) ConceptFilesByKeys(ctx context.Context, keys []string) ([]ConceptContent, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).In(propKey, keys).Props(contentProps...))
+	if err != nil {
+		return nil, opErr("list concept files", err)
+	}
+	out := make([]ConceptContent, 0, len(rows))
+	for i := range rows {
+		c, err := contentOf(&rows[i])
+		if err != nil {
+			return nil, opErr("list concept files", err)
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 // ConceptVectorsIn is one concept's vectors for StoreChunkVectors: the

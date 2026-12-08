@@ -47,12 +47,25 @@ func (s *Service) ExportVectors(ctx context.Context, slug, dir string) (int, err
 		if err != nil {
 			return 0, fmt.Errorf("export vectors: %w", err)
 		}
+		// lines is the page's, and keys the tasks among them: their hash
+		// is read once the page is walked.
+		var lines []ConceptVectors
+		var keys []string
 		for i := range page {
 			line := s.vectorsLineOf(&page[i])
 			if len(line.Chunks) == 0 {
 				continue // the page's concepts are the bundle's; only the identity's chunks make a line
 			}
-			if err := w.add(line); err != nil {
+			if page[i].Rank != nil {
+				keys = append(keys, slug+"/"+page[i].Path)
+			}
+			lines = append(lines, line)
+		}
+		if err := s.hashAsExported(ctx, lines, keys); err != nil {
+			return 0, err
+		}
+		for i := range lines {
+			if err := w.add(lines[i]); err != nil {
 				return 0, err
 			}
 		}
@@ -70,6 +83,33 @@ func (s *Service) ExportVectors(ctx context.Context, slug, dir string) (int, err
 	}
 	defer func() { _ = root.Close() }()
 	return w.write(root, identity, s.embedDim())
+}
+
+// hashAsExported sets a task's hash to the bytes its export writes: its
+// file carries the rank as x-capsa-rank, a line the stored content may
+// lack, and the import hashes what it stores. One read for the page's tasks.
+func (s *Service) hashAsExported(ctx context.Context, lines []ConceptVectors, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	files, err := s.repo.ConceptFilesByKeys(ctx, keys)
+	if err != nil {
+		return fmt.Errorf("export vectors: %w", err)
+	}
+	asExported := make(map[string]string, len(files))
+	for i := range files {
+		exported, err := contentAsExported(files[i])
+		if err != nil {
+			return fmt.Errorf("export vectors: %w", err)
+		}
+		asExported[files[i].Path] = hash(exported)
+	}
+	for i := range lines {
+		if h, ok := asExported[lines[i].Path]; ok {
+			lines[i].Hash = h
+		}
+	}
+	return nil
 }
 
 // vectorsLineOf is a concept's line: its content's hash as stored, and a

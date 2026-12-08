@@ -133,6 +133,63 @@ func TestVectorsRoundTrip(t *testing.T) {
 	require.Equal(t, VectorStats{Kept: written}, v.VectorStats)
 }
 
+// TestVectorsTaskRoundTrip is a task's vectors across an export: its file
+// is written with the rank the graph holds for it, a line the stored
+// content has not, so the sidecar hashes the file as it is written and the
+// import of it takes every vector.
+func TestVectorsTaskRoundTrip(t *testing.T) {
+	ctx := t.Context()
+	src, _ := newService(t, embed.NewFake(store.VectorDim))
+	files := map[string]string{
+		"services/chat.md": chatFile,
+		"services/joy.md":  joyFile,
+		"guide/print.md":   vectorFiles["guide/print.md"],
+		"tasks/ship.md":    "---\ntype: Task\ntitle: Ship\nstatus: open\n---\n# Ship\n\nWrite the runbook of the printer.\n",
+	}
+	dir := writeFiles(t, files)
+	_, err := src.ImportBundle(ctx, "agent", dir, "kb", false, false)
+	require.NoError(t, err)
+	_, err = src.IndexPass(ctx, 128)
+	require.NoError(t, err)
+	out := filepath.Join(t.TempDir(), "out")
+	_, err = src.ExportBundle(ctx, "kb", out, false)
+	require.NoError(t, err)
+	written, err := src.ExportVectors(ctx, "kb", out)
+	require.NoError(t, err)
+
+	// The task's file carries its rank; the sidecar's hash is of those
+	// bytes, not of the content the graph stores.
+	file, err := os.ReadFile(filepath.Join(out, "tasks", "ship.md"))
+	require.NoError(t, err)
+	require.Contains(t, string(file), "x-capsa-rank: ")
+	vr, err := OpenVectors(filepath.Join(out, VectorsFile))
+	require.NoError(t, err)
+	defer func() { _ = vr.Close() }()
+	var task *ConceptVectors
+	for task == nil {
+		line, _, err := vr.Next()
+		require.NoError(t, err)
+		require.NotNil(t, line, "the sidecar has a line for the task")
+		if line.Path == "tasks/ship" {
+			task = line
+		}
+	}
+	require.Positive(t, len(task.Chunks))
+	require.Equal(t, hash(string(file)), task.Hash)
+
+	counter := &embeddingCounter{Provider: embed.NewFake(store.VectorDim)}
+	dst := vectorService(t, counter)
+	_, err = dst.ImportBundle(ctx, "agent", out, "kb", false, false)
+	require.NoError(t, err)
+	v, err := dst.ImportVectors(ctx, "kb", out)
+	require.NoError(t, err)
+	require.Equal(t, VectorStats{Taken: written}, v.VectorStats)
+	require.Equal(t, 0, counter.calls)
+	step, err := dst.IndexPass(ctx, 128)
+	require.NoError(t, err)
+	require.Equal(t, 0, step.Embedded, "the task's chunks were taken, not embedded")
+}
+
 // TestVectorsImportSkipped is when nothing is taken, and why: no embeddings
 // model, another identity, another width, no sidecar, another format.
 func TestVectorsImportSkipped(t *testing.T) {
