@@ -2,6 +2,8 @@
 // right — read, its chunks and versions under the facts, and the editor.
 // Routes: /browse (the bundles), /browse/<slug> (the catalogue), and
 // /browse/<slug>/<path…> (one concept open; #chunk-<ord> names a chunk).
+// The catalogue's prefix and type are a query on its route (?prefix=<folder>/,
+// ?type=<type>): the URL is the filter (Catalogue).
 // Every string of the API is a text node; nothing here reaches for an HTML
 // sink. A write goes through the editor's path alone: the content with the
 // version the screen opened, a 409 answered with its two ways out.
@@ -17,6 +19,15 @@ const enc = (s) => encodeURIComponent(s)
 const encPath = (p) => String(p || '').split('/').map(enc).join('/')
 const apiBase = (slug) => `/api/admin/bundles/${enc(slug)}`
 const NEW_CONCEPT = '---\ntype: How-to\ntitle: \ndescription: \ntags: []\nstatus: draft\n---\n\n# Title\n\nBody.\n'
+// A filter that lives in the address, as Pulse's ?day= does: read from the
+// URL, written into it in place (an empty value is the plain route).
+const queryParam = (name) => new URLSearchParams(window.location.search).get(name) ?? ''
+function setQueryParam(name, value) {
+  const url = new URL(window.location.href)
+  if (value) url.searchParams.set(name, value)
+  else url.searchParams.delete(name)
+  window.history.replaceState(null, '', url)
+}
 // The columns in their order: the chip follows the title, so it is never the
 // column a narrow pane hides (browse.css).
 const SORTS = [
@@ -89,11 +100,14 @@ function useSave(onSaved, onDiscard) {
 }
 
 // SaveProblem is a refused write: the API's detail, or a 409 with the two
-// ways out. Each asks once, here; the editor's guard does not ask again.
+// ways out. Each asks once, here; the editor's guard does not ask again. The
+// two dialogs stand on ask alone, outside the conflict's branch: the overwrite
+// clears the conflict as it starts, and its dialog stays, locked, until the
+// write is answered.
 function SaveProblem({ st }) {
-  if (st.conflict) {
-    return (
-      <>
+  return (
+    <>
+      {st.conflict && (
         <Alert tone="warn">
           <p>
             <strong>The concept changed while you edited it.</strong> {st.conflict.detail}
@@ -107,47 +121,48 @@ function SaveProblem({ st }) {
             </button>
           </div>
         </Alert>
-        {st.ask === 'reload' && (
-          <Dialog
-            title="Load the stored version?"
-            onClose={() => st.setAsk(null)}
-            actions={
-              <>
-                <button type="button" className="btn btn-quiet" onClick={() => st.setAsk(null)} autoFocus>
-                  Keep editing
-                </button>
-                <button type="button" className="btn btn-danger" onClick={st.discard}>
-                  Discard my edits
-                </button>
-              </>
-            }
-          >
-            <p>Your text in the editor is replaced by what is stored now. Copy anything you want to keep first.</p>
-          </Dialog>
-        )}
-        {st.ask === 'overwrite' && (
-          <Dialog
-            title="Overwrite anyway?"
-            onClose={() => st.setAsk(null)}
-            actions={
-              <>
-                <button type="button" className="btn btn-quiet" onClick={() => st.setAsk(null)} autoFocus>
-                  Keep editing
-                </button>
-                <OverwriteButton st={st} />
-              </>
-            }
-          >
-            <p>Your text replaces the stored version as a new version. The version that changed meanwhile stays in the history.</p>
-          </Dialog>
-        )}
-      </>
-    )
-  }
-  return st.error ? <Failure error={st.error}>{
-    // The way forward is the same Save, once the cause is seen to.
-    null
-  }</Failure> : null
+      )}
+      {st.ask === 'reload' && (
+        <Dialog
+          title="Load the stored version?"
+          onClose={() => st.setAsk(null)}
+          actions={
+            <>
+              <button type="button" className="btn btn-quiet" onClick={() => st.setAsk(null)} autoFocus>
+                Keep editing
+              </button>
+              <button type="button" className="btn btn-danger" onClick={st.discard}>
+                Discard my edits
+              </button>
+            </>
+          }
+        >
+          <p>Your text in the editor is replaced by what is stored now. Copy anything you want to keep first.</p>
+        </Dialog>
+      )}
+      {st.ask === 'overwrite' && (
+        <Dialog
+          title="Overwrite anyway?"
+          onClose={() => st.setAsk(null)}
+          locked={st.busy}
+          actions={
+            <>
+              <button type="button" className="btn btn-quiet" onClick={() => st.setAsk(null)} autoFocus>
+                Keep editing
+              </button>
+              <OverwriteButton st={st} />
+            </>
+          }
+        >
+          <p>Your text replaces the stored version as a new version. The version that changed meanwhile stays in the history.</p>
+        </Dialog>
+      )}
+      {st.error ? <Failure error={st.error}>{
+        // The way forward is the same Save, once the cause is seen to.
+        null
+      }</Failure> : null}
+    </>
+  )
 }
 
 // OverwriteButton runs the overwrite st names; it lives in its own node so
@@ -191,12 +206,15 @@ function Editor({ slug, initial, onSaved, onClosed }) {
   const st = useSave(onSaved, () => onClosed(path, true))
   const dirty = content !== original || (isNew && typed.trim() !== '')
   useGuard(dirty, path || 'the new concept')
-  // The overwrite needs the editor's text at the moment of the answer.
+  // The overwrite needs the editor's text at the moment of the answer. The
+  // dialog stays, locked, while the write is in flight: its answer closes it
+  // — a saved concept closes the editor with it, a refusal is the editor's
+  // to tell, where the conflict stood.
   const target = () => typed.trim().replace(/\\/g, '/').replace(/\.md$/i, '').replace(/^\/+|\/+$/g, '')
   const to = isNew ? target() : path
-  st.runOverwrite = () => {
+  st.runOverwrite = async () => {
+    await st.overwrite(slug, to, content)
     st.setAsk(null)
-    st.overwrite(slug, to, content)
   }
 
   function submit(event) {
@@ -357,9 +375,12 @@ function Versions({ slug, view, onSaved }) {
   const one = useFetch(picked ? `${apiBase(slug)}/version/${picked}/${encPath(view.path)}` : null)
   const [confirming, setConfirming] = useState(null)
   const st = useSave(onSaved, (path) => setPicked(null))
-  st.runOverwrite = () => {
+  // The restore's dialog stays, locked, while the write is in flight: its
+  // answer closes it — the versions are read again — and a refusal is told
+  // under them.
+  st.runOverwrite = async () => {
+    await st.overwrite(slug, view.path, one.data.content)
     st.setAsk(null)
-    st.overwrite(slug, view.path, one.data.content)
   }
   if (list.error) return <Failure error={list.error} onRetry={list.reload} />
   if (!list.data) return <Loading what="the versions" />
@@ -416,6 +437,7 @@ function Versions({ slug, view, onSaved }) {
                 <Dialog
                   title={`Restore version ${confirming}?`}
                   onClose={() => setConfirming(null)}
+                  locked={st.busy}
                   actions={
                     <>
                       <button type="button" className="btn btn-quiet" onClick={() => setConfirming(null)} autoFocus>
@@ -424,9 +446,10 @@ function Versions({ slug, view, onSaved }) {
                       <button
                         type="button"
                         className="btn btn-danger"
-                        onClick={() => {
+                        onClick={async () => {
+                          if (st.busy) return
+                          await st.save(slug, view.path, one.data.content, view.version, 'Restored')
                           setConfirming(null)
-                          st.save(slug, view.path, one.data.content, view.version, 'Restored')
                         }}
                       >
                         Restore
@@ -584,15 +607,41 @@ function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSav
 // chip. The listing is always read whole (include_deprecated=true carries the
 // deprecated and the tasks), and the filters are the page's own over the rows
 // it read — type, status and prefix, and «Current only» (isCurrent), off by
-// default — sorted in place.
+// default — sorted in place. The prefix and the type are the address's: a
+// link that names one (a folder's or a type's row on Hygiene) opens the
+// catalogue filtered, and typing writes the address.
 function Catalogue({ slug, current, refreshKey }) {
-  const [typed, setTyped] = useState('')
-  const [prefix, setPrefix] = useState('')
-  const [type, setType] = useState('')
+  const [typed, setTyped] = useState(() => queryParam('prefix'))
+  const [prefix, setPrefixState] = useState(() => queryParam('prefix'))
+  const [type, setTypeState] = useState(() => queryParam('type'))
   const [status, setStatus] = useState('')
   const [currentOnly, setCurrentOnly] = useState(false)
   const [sort, setSort] = useState({ key: 'path', dir: 1 })
   const q = useFetch(`${apiBase(slug)}/concepts?prefix=${enc(prefix)}&include_deprecated=true`, refreshKey)
+  // Back and forward: an address that names a filter applies it. One that
+  // names none leaves the catalogue as it is — a concept's link carries no
+  // query, and the catalogue would else change under the concept it opened.
+  useEffect(() => {
+    const onPop = () => {
+      const p = queryParam('prefix')
+      const t = queryParam('type')
+      if (p) {
+        setTyped(p)
+        setPrefixState(p)
+      }
+      if (t) setTypeState(t)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+  const setPrefix = (next) => {
+    setPrefixState(next)
+    setQueryParam('prefix', next)
+  }
+  const setType = (next) => {
+    setTypeState(next)
+    setQueryParam('type', next)
+  }
   useEffect(() => setSort({ key: 'path', dir: 1 }), [slug])
   const read = q.data?.concepts || []
   const filtered = Boolean(prefix || type || status || currentOnly)
@@ -631,6 +680,8 @@ function Catalogue({ slug, current, refreshKey }) {
             {types.map((t) => (
               <option key={t}>{t}</option>
             ))}
+            {/* An address may name a type the bundle has no concept of. */}
+            {type && !types.includes(type) && <option value={type}>{type}</option>}
           </select>
         </div>
         <div className="field">
