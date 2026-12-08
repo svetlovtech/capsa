@@ -355,6 +355,10 @@ function Board({ slug, limit, lead, live, heading = 'h2', missing, reload, onRea
   // again on that render to give it the focus.
   useEffect(() => {
     if (!board || !pendingFocus.current) return
+    // A dialog open on the board holds the focus: the card is focused when
+    // the dialog has closed — a cancel or a fail keeps its dialog until the
+    // move is answered.
+    if (dialog) return
     const { path, ci } = pendingFocus.current
     if (ci !== shownColumn(board, shown)) {
       setShown(ci)
@@ -362,7 +366,7 @@ function Board({ slug, limit, lead, live, heading = 'h2', missing, reload, onRea
     }
     pendingFocus.current = null
     focusCard(path, ci)
-  }, [board, shown])
+  }, [board, shown, dialog])
 
   function focusCard(path, ci) {
     const root = rootRef.current
@@ -401,10 +405,12 @@ function Board({ slug, limit, lead, live, heading = 'h2', missing, reload, onRea
       setNotice({ title: card.title, detail: refusal.detail, where, card: at ? at.col.cards[at.place] : null })
     }
     pendingFocus.current = { path: card.path, ci: at?.ci ?? 0 }
+    return refusal
   }
 
   const moved = (at, card) => (at ? `${card.title} is in ${labelOf(at.col.status)}, place ${at.place + 1} of ${count(at.col.count)}` : `${card.title} is not among the cards shown`)
   const placed = (at, card) => (at ? `${card.title} is place ${at.place + 1} of ${count(at.col.count)} in ${labelOf(at.col.status)}` : `${card.title} is not among the cards shown`)
+  // moveTo is a move to a status; it answers the request's refusal, or null.
   const moveTo = (card, to, reason) => send(`${base}/tasks/move`, reason ? { path: card.path, to, reason } : { path: card.path, to }, card, moved)
 
   // reorderTo moves a card before another of its column; with none named, to
@@ -484,13 +490,20 @@ function Board({ slug, limit, lead, live, heading = 'h2', missing, reload, onRea
     },
   }
 
-  async function closeAs(kind, card, reason) {
-    setDialog(null)
-    moveTo(card, kind === 'cancel' ? 'cancelled' : 'failed', reason)
+  // closeAs is the answer of cancel and fail. The dialog stays, locked, while
+  // the move is in flight: the answer closes it, and a refusal stays in it
+  // with the server's word — said on the board too, as every refusal is.
+  // Nothing leaves while the same card is moving: a second click is not a
+  // second request.
+  const closeAs = async (kind, card, reason) => {
+    if (moving === card.path) return
+    const refusal = await moveTo(card, kind === 'cancel' ? 'cancelled' : 'failed', reason)
+    const done = (d) => (d?.kind === kind && d.card.path === card.path ? (refusal ? { ...d, error: refusal } : null) : d)
+    setDialog(done)
   }
 
   // onCreated reads the board again for the new task and says where it is.
-  async function onCreated(out, title) {
+  const onCreated = async (out, title) => {
     setDialog(null)
     let data = null
     try {
@@ -505,7 +518,7 @@ function Board({ slug, limit, lead, live, heading = 'h2', missing, reload, onRea
   }
 
   // onSaved reads the board again for the edited card and says where it is.
-  async function onSaved(out, title) {
+  const onSaved = async (out, title) => {
     setDialog(null)
     let data = null
     try {
@@ -657,6 +670,7 @@ function Board({ slug, limit, lead, live, heading = 'h2', missing, reload, onRea
         <Dialog
           title={`Cancel ${dialog.card.title}?`}
           onClose={() => setDialog(null)}
+          locked={moving === dialog.card.path}
           actions={
             <>
               <button type="button" className="btn btn-quiet" onClick={() => setDialog(null)} autoFocus>
@@ -669,9 +683,18 @@ function Board({ slug, limit, lead, live, heading = 'h2', missing, reload, onRea
           }
         >
           <p>It leaves the work and is listed as cancelled. Reopen, on its menu, brings it back to Open.</p>
+          {dialog.error && <Failure error={dialog.error} />}
         </Dialog>
       )}
-      {dialog?.kind === 'fail' && <FailTask card={dialog.card} onClose={() => setDialog(null)} onFail={(reason) => closeAs('fail', dialog.card, reason)} />}
+      {dialog?.kind === 'fail' && (
+        <FailTask
+          card={dialog.card}
+          locked={moving === dialog.card.path}
+          error={dialog.error}
+          onClose={() => setDialog(null)}
+          onFail={(reason) => closeAs('fail', dialog.card, reason)}
+        />
+      )}
     </>
   )
 }
@@ -1129,13 +1152,15 @@ function EditTask({ base, card, tasks, onClose, onSaved }) {
 }
 
 // FailTask asks the reason once: it is written into the task's body as the
-// outcome, and the lease is released.
-function FailTask({ card, onClose, onFail }) {
+// outcome, and the lease is released. Like the cancel's, its dialog stays,
+// locked, until the move is answered.
+function FailTask({ card, locked, error, onClose, onFail }) {
   const [reason, setReason] = useState('')
   return (
     <Dialog
       title={`Fail ${card.title}?`}
       onClose={onClose}
+      locked={locked}
       actions={
         <>
           <button type="button" className="btn btn-quiet" onClick={onClose} autoFocus>
@@ -1152,6 +1177,7 @@ function FailTask({ card, onClose, onFail }) {
         <label htmlFor="board-fail-reason">Reason</label>
         <input id="board-fail-reason" type="text" value={reason} onChange={(e) => setReason(e.target.value)} />
       </div>
+      {error && <Failure error={error} />}
     </Dialog>
   )
 }

@@ -114,14 +114,20 @@ export function Shell({ login, onSignOut, route }) {
     })
   }
 
+  // The question closes on the answer of a sign-out that failed, said in the
+  // view; while the request is in flight the dialog stays, locked.
+  const [leaving, setLeaving] = useState(false)
   async function signOut() {
-    setAsking(false)
+    if (leaving) return
+    setLeaving(true)
     try {
       await api.post('/api/admin/logout')
       onSignOut()
     } catch (err) {
       setError(err)
+      setAsking(false)
     }
+    setLeaving(false)
   }
 
   function cancel() {
@@ -186,6 +192,7 @@ export function Shell({ login, onSignOut, route }) {
         <Dialog
           title="End the session?"
           onClose={cancel}
+          locked={leaving}
           actions={
             <>
               <button type="button" className="btn btn-quiet" onClick={cancel} autoFocus>

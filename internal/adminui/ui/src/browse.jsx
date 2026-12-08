@@ -140,6 +140,7 @@ function SaveProblem({ st }) {
           <Dialog
             title="Overwrite anyway?"
             onClose={() => st.setAsk(null)}
+            locked={st.busy}
             actions={
               <>
                 <button type="button" className="btn btn-quiet" onClick={() => st.setAsk(null)} autoFocus>
@@ -202,12 +203,15 @@ function Editor({ slug, initial, onSaved, onClosed }) {
   const st = useSave(onSaved, () => onClosed(path, true))
   const dirty = content !== original || (isNew && typed.trim() !== '')
   useGuard(dirty, path || 'the new concept')
-  // The overwrite needs the editor's text at the moment of the answer.
+  // The overwrite needs the editor's text at the moment of the answer. The
+  // dialog stays, locked, while the write is in flight: its answer closes it
+  // — a saved concept closes the editor with it, a refusal is the editor's
+  // to tell, beside the conflict.
   const target = () => typed.trim().replace(/\\/g, '/').replace(/\.md$/i, '').replace(/^\/+|\/+$/g, '')
   const to = isNew ? target() : path
-  st.runOverwrite = () => {
+  st.runOverwrite = async () => {
+    await st.overwrite(slug, to, content)
     st.setAsk(null)
-    st.overwrite(slug, to, content)
   }
 
   function submit(event) {
@@ -368,9 +372,12 @@ function Versions({ slug, view, onSaved }) {
   const one = useFetch(picked ? `${apiBase(slug)}/version/${picked}/${encPath(view.path)}` : null)
   const [confirming, setConfirming] = useState(null)
   const st = useSave(onSaved, (path) => setPicked(null))
-  st.runOverwrite = () => {
+  // The restore's dialog stays, locked, while the write is in flight: its
+  // answer closes it — the versions are read again — and a refusal is told
+  // under them.
+  st.runOverwrite = async () => {
+    await st.overwrite(slug, view.path, one.data.content)
     st.setAsk(null)
-    st.overwrite(slug, view.path, one.data.content)
   }
   if (list.error) return <Failure error={list.error} onRetry={list.reload} />
   if (!list.data) return <Loading what="the versions" />
@@ -427,6 +434,7 @@ function Versions({ slug, view, onSaved }) {
                 <Dialog
                   title={`Restore version ${confirming}?`}
                   onClose={() => setConfirming(null)}
+                  locked={st.busy}
                   actions={
                     <>
                       <button type="button" className="btn btn-quiet" onClick={() => setConfirming(null)} autoFocus>
@@ -435,9 +443,10 @@ function Versions({ slug, view, onSaved }) {
                       <button
                         type="button"
                         className="btn btn-danger"
-                        onClick={() => {
+                        onClick={async () => {
+                          if (st.busy) return
+                          await st.save(slug, view.path, one.data.content, view.version, 'Restored')
                           setConfirming(null)
-                          st.save(slug, view.path, one.data.content, view.version, 'Restored')
                         }}
                       >
                         Restore
