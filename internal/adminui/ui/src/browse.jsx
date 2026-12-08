@@ -2,6 +2,8 @@
 // right — read, its chunks and versions under the facts, and the editor.
 // Routes: /browse (the bundles), /browse/<slug> (the catalogue), and
 // /browse/<slug>/<path…> (one concept open; #chunk-<ord> names a chunk).
+// The catalogue's prefix and type are a query on its route (?prefix=<folder>/,
+// ?type=<type>): the URL is the filter (Catalogue).
 // Every string of the API is a text node; nothing here reaches for an HTML
 // sink. A write goes through the editor's path alone: the content with the
 // version the screen opened, a 409 answered with its two ways out.
@@ -17,6 +19,15 @@ const enc = (s) => encodeURIComponent(s)
 const encPath = (p) => String(p || '').split('/').map(enc).join('/')
 const apiBase = (slug) => `/api/admin/bundles/${enc(slug)}`
 const NEW_CONCEPT = '---\ntype: How-to\ntitle: \ndescription: \ntags: []\nstatus: draft\n---\n\n# Title\n\nBody.\n'
+// A filter that lives in the address, as Pulse's ?day= does: read from the
+// URL, written into it in place (an empty value is the plain route).
+const queryParam = (name) => new URLSearchParams(window.location.search).get(name) ?? ''
+function setQueryParam(name, value) {
+  const url = new URL(window.location.href)
+  if (value) url.searchParams.set(name, value)
+  else url.searchParams.delete(name)
+  window.history.replaceState(null, '', url)
+}
 // The columns in their order: the chip follows the title, so it is never the
 // column a narrow pane hides (browse.css).
 const SORTS = [
@@ -584,15 +595,41 @@ function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSav
 // chip. The listing is always read whole (include_deprecated=true carries the
 // deprecated and the tasks), and the filters are the page's own over the rows
 // it read — type, status and prefix, and «Current only» (isCurrent), off by
-// default — sorted in place.
+// default — sorted in place. The prefix and the type are the address's: a
+// link that names one (a folder's or a type's row on Hygiene) opens the
+// catalogue filtered, and typing writes the address.
 function Catalogue({ slug, current, refreshKey }) {
-  const [typed, setTyped] = useState('')
-  const [prefix, setPrefix] = useState('')
-  const [type, setType] = useState('')
+  const [typed, setTyped] = useState(() => queryParam('prefix'))
+  const [prefix, setPrefixState] = useState(() => queryParam('prefix'))
+  const [type, setTypeState] = useState(() => queryParam('type'))
   const [status, setStatus] = useState('')
   const [currentOnly, setCurrentOnly] = useState(false)
   const [sort, setSort] = useState({ key: 'path', dir: 1 })
   const q = useFetch(`${apiBase(slug)}/concepts?prefix=${enc(prefix)}&include_deprecated=true`, refreshKey)
+  // Back and forward: an address that names a filter applies it. One that
+  // names none leaves the catalogue as it is — a concept's link carries no
+  // query, and the catalogue would else change under the concept it opened.
+  useEffect(() => {
+    const onPop = () => {
+      const p = queryParam('prefix')
+      const t = queryParam('type')
+      if (p) {
+        setTyped(p)
+        setPrefixState(p)
+      }
+      if (t) setTypeState(t)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+  const setPrefix = (next) => {
+    setPrefixState(next)
+    setQueryParam('prefix', next)
+  }
+  const setType = (next) => {
+    setTypeState(next)
+    setQueryParam('type', next)
+  }
   useEffect(() => setSort({ key: 'path', dir: 1 }), [slug])
   const read = q.data?.concepts || []
   const filtered = Boolean(prefix || type || status || currentOnly)
@@ -631,6 +668,8 @@ function Catalogue({ slug, current, refreshKey }) {
             {types.map((t) => (
               <option key={t}>{t}</option>
             ))}
+            {/* An address may name a type the bundle has no concept of. */}
+            {type && !types.includes(type) && <option value={type}>{type}</option>}
           </select>
         </div>
         <div className="field">
