@@ -36,8 +36,9 @@ var (
 	}
 	taskClaimTool = &gomcp.Tool{
 		Name: "task_claim",
-		Description: "Take a task to work on and read it: next:true takes the next ready task under prefix (task:null when nothing is ready), " +
-			"path that task — renewed:true when this token already holds it; atomically, under a lease. Call again before lease_expires_at; close with task_update.",
+		Description: "Take a task and read it: next:true takes the next ready task under prefix (task:null when nothing is ready), " +
+			"path that task; renewed:true when this token already holds it; atomically, under a lease. Call again before lease_expires_at; close with task_update. " +
+			"context:true adds what the memory holds on the task.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskClaimSchema),
 	}
@@ -122,6 +123,9 @@ type taskClaimInput struct {
 	Session string `json:"session"`
 	Harness string `json:"harness"`
 	Machine string `json:"machine"`
+	// Context asks for what the memory holds on the task: the concepts
+	// nearest to its title and its dependencies, on a fresh claim alone.
+	Context bool `json:"context"`
 }
 
 // claimedTask is a claimed task: the work (content, in a window of the byte
@@ -216,6 +220,9 @@ type taskClaimOutput struct {
 	// Renewed says the token already held this task and the lease was
 	// extended; no version was written.
 	Renewed bool `json:"renewed,omitempty"`
+	// Context is what the memory holds on the task: present on a fresh
+	// claim that asked for it, absent otherwise (tasks_context.go).
+	Context *taskContextView `json:"context,omitempty"`
 }
 
 type taskUpdateInput struct {
@@ -349,12 +356,19 @@ func (s *Server) taskClaim(ctx context.Context, req *gomcp.CallToolRequest, in t
 		return nil, out, nil // nothing ready: task:null
 	}
 	out.Renewed = renewed
-	out.Task = s.claimed(task)
+	out.Task = s.claimed(task, nil)
+	if in.Context && !renewed {
+		// A read of its own, after the claim: a renewal answers none, as it
+		// answers no notes.
+		block := s.claimContext(ctx, tok, task)
+		out.Task, out.Context = s.claimed(task, block), block
+	}
 	return nil, out, nil
 }
 
-// claimed is the answer's view of a claimed task, its content in a window.
-func (s *Server) claimed(task *service.ClaimedTask) *claimedTask {
+// claimed is the answer's view of a claimed task, its content in a window
+// that leaves room for the context beside it (nil: none).
+func (s *Server) claimed(task *service.ClaimedTask, block *taskContextView) *claimedTask {
 	// The journal's head came back in the claim's own request; its bytes are
 	// part of the answer, so the content's window leaves room for them.
 	notes := noted(task.Notes)
@@ -364,6 +378,11 @@ func (s *Server) claimed(task *service.ClaimedTask) *claimedTask {
 	overhead := jsonBytes(claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
 		Truncated: true, NextOffset: 1 << 30, ContentBytes: 1 << 31, Holder: task.Holder, Session: task.Session, Harness: task.Harness,
 		Machine: task.Machine, ClaimedAt: task.ClaimedAt, LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes})
+	// The context beside the task is part of the answer too: its bytes are
+	// the window's to leave.
+	if block != nil {
+		overhead += jsonBytes(block)
+	}
 	w := s.cut(task.Content, 0, 0, s.opts.MaxResultBytes-overhead)
 	out.Content, out.Truncated = w.part, w.more
 	if w.more {

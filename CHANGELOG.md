@@ -2,6 +2,14 @@
 
 ### Added
 
+- **tasks** — The context on a claim: `task_claim` takes `context` (default `false`) and, on a fresh claim that asked
+  for it, answers `context` beside the task — what the memory holds on it: `related`, the concepts nearest to the task's
+  title, and `depends_on` / `blocked_by`, its dependencies with their status. It costs one search of the title — the call
+  `memory_search` makes, with no reranker and no model but the search's own embedding — and the query log holds no row of
+  it. A way in, not the answer: `related` carries no text and no heading. Fitted to 2 000 bytes of the byte budget,
+  `truncated: true` when a list was cut. A renewal answers none. The read is `TaskContext` in the service;
+  `Query.Unlogged` is what leaves the log alone. The server's instructions say it in one clause (844 → 840 bytes: the
+  sentence on a cut answer went — a cut answer names its own fields — and «a large bundle: » with it).
 - **lint** — five hygiene rules, none an error: `CAPSA-W005` a frontmatter key that is neither in OKF v0.3's
   vocabulary nor `x-`-prefixed (a warning: §4.1 asks producers to name their own keys `x-<producer>-<name>`),
   `CAPSA-W006` a body over 32 KiB, `CAPSA-I015` an island — a current concept with no link in and no link out —,

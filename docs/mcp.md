@@ -49,11 +49,13 @@ prompt. They are `DefaultInstructions` in `internal/mcp/server.go`,
 `CAPSA_INSTRUCTIONS_FILE` replaces them (§8), and `TestCatalogRatchet` holds
 them to 850 bytes and to the sentences an agent needed.
 
+**On 2026-12-08** one clause came in and one sentence went to make room: «task_claim with context:true also answers what the memory holds on the task» (§6) cost 77 bytes, and the sentence on a cut answer went with «a large bundle: » — a cut answer names its own `truncated`, `next_offset` and `next_cursor`, and `memory_get`'s description says `offset=next_offset`. 844 → 840 bytes; the five sentences below stay.
+
 **Rewritten on 2026-12-05** on the usability test (55 runs, two agents, a
 stand without an embeddings provider): 803 → 841 bytes, 178 → 185 tokens
 (`o200k_base`; 843 after `memory_put` was renamed `memory_store`, §3: two
 bytes, no token; 844 with the sentence of 2026-12-06 below, one byte, no
-token). `catalog_hash` moved with them, as it does with any change
+token; 840 on 2026-12-08, the paragraph above). `catalog_hash` moved with them, as it does with any change
 of the instructions. What an agent needed and was not told came in:
 
 - **The queue.** `memory_remember`'s note is «a queue no model clears:
@@ -484,8 +486,8 @@ second net. This table is held to the file by `TestCatalogBytesDocument`:
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- | --- |
 | `all` | `read` | 8 | 13 622 | 13 622 |
-| `all` | `write` | 17 | 25 162 | 25 162 |
-| `all` | `all` | 17 | 25 162 | 25 162 |
+| `all` | `write` | 17 | 26 171 | 26 171 |
+| `all` | `all` | 17 | 26 171 | 26 171 |
 | `memory` | `read` | 5 | 6 803 | 6 803 |
 | `memory` | `write` | 9 | 11 378 | 11 378 |
 | `memory` | `all` | 9 | 11 378 | 11 378 |
@@ -496,12 +498,14 @@ second net. This table is held to the file by `TestCatalogBytesDocument`:
 | `memory+lint` | `write` | 10 | 13 203 | 13 203 |
 | `memory+lint` | `all` | 10 | 13 203 | 13 203 |
 | `memory+tasks` | `read` | 6 | 8 406 | 8 406 |
-| `memory+tasks` | `write` | 14 | 18 462 | 18 462 |
-| `memory+tasks` | `all` | 14 | 18 462 | 18 462 |
+| `memory+tasks` | `write` | 14 | 19 471 | 19 471 |
+| `memory+tasks` | `all` | 14 | 19 471 | 19 471 |
 | `core` | `read` | 3 | 4 089 | 4 089 |
 | `core` | `write` | 5 | 7 174 | 7 174 |
 | `core` | `all` | 5 | 7 174 | 7 174 |
-| — | `instructions` | — | 844 |
+| — | `instructions` | — | 840 |
+
+On 2026-12-08 the four cells that list `task_claim` moved by 1 009 B — `all` 25 162 → 26 171, `memory+tasks` 18 462 → 19 471: the tool took `context`, one property on its input schema and, on its output schema, the context's view — the hits and the two lists of the dependencies (§6). The instructions went from 844 to 840 B the same day (§1).
 
 The six cells with the `consolidate` group carry 402 B more than on 2026-12-05 (2026-12-06, the merged tree: `q` with its `score`, the banner and the fold of equal episodes on one page — §3, §6b).
 
@@ -670,7 +674,7 @@ an agent follows is §6b.
 | --- | --- | --- | --- |
 | `task_create` | write | `bundle`, `title` (required), `description`, `path` (default `tasks/<slug of the title>`), `depends_on[]`, `body`, `derived_from[]` (1–200 episode ids the task comes from, cited on it as on any write) | `{bundle, path, title, status, version}`. Does not claim. |
 | `task_list` | read | `bundle` (required), `status` (default `open`: the work that waits; in_progress \| done \| failed \| cancelled \| `all`), `prefix`, `limit` (1–200), `cursor` | `{tasks[{path, title, status, version, rank, depends_on[], blocked_by[], ready, notes, lease?{holder, expires_at}}], next_cursor?}` — `rank` is the task's place in the board's order (an integer, the lowest first: the order `task_claim next` hands out — docs/tasks.md §1); `notes` on a task is the count of its journal |
-| `task_claim` | write | `bundle` (required), `path` or `next: true` (the next ready task in the board's order: the lowest `rank` first — docs/tasks.md §1), `prefix`, `holder`, `session`, `harness`, `machine` | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, session, harness, machine, claimed_at, lease_expires_at, notes?[]} \| null, renewed?}` — `content` is the task's file (the work), windowed like a concept's; `notes` is the newest notes of the task's journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal (the head of the journal is read back inside the claim's own request); `renewed: true` when `path` named a task this token already holds (no version written). `task: null` when the queue has nothing ready — not an error. |
+| `task_claim` | write | `bundle` (required), `path` or `next: true` (the next ready task in the board's order: the lowest `rank` first — docs/tasks.md §1), `prefix`, `holder`, `session`, `harness`, `machine`, `context` (default `false`) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, session, harness, machine, claimed_at, lease_expires_at, notes?[]} \| null, renewed?, context?}` — `content` is the task's file (the work), windowed like a concept's; `notes` is the newest notes of the task's journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal (the head of the journal is read back inside the claim's own request); `renewed: true` when `path` named a task this token already holds (no version written). `task: null` when the queue has nothing ready — not an error. `context` stands beside `task` on a fresh claim that asked for it, and on a renewal never: `{mode, fallback_reason?, truncated?, related[{bundle, path, type, title, description?, status, trust_tier, score}], depends_on[{path, title, status, ready}], blocked_by[{path, title, status, ready}]}` — **what the memory holds on the task**, at the cost of one search of the task's **title**: the call `memory_search` makes, by the title alone and never by the body, with no reranker and no model but the search's own embedding; the query log holds no row of it, the claim being audited as `task.claim`. `related` is the five concepts nearest to the title — the task itself left out, and never a Task, a Task not being current knowledge; the token's bundle restriction holds as on every read. It is a way in, not the answer: no `text`, no `heading` — `memory_get` brings those. `depends_on` and `blocked_by` are the task's dependencies as `task_list` shows them. The block is fitted to 2 000 bytes of the byte budget: `related` whole first, then the lists cut from their end, and `truncated: true` when anything was cut. Without an embeddings provider `mode` is `fts` and `fallback_reason` says why; a task without a title answers no concept, with the reason. `next: true` answers the claimed task's (docs/tasks.md §4). |
 | `task_update` | write | `bundle`, `path`, `action`: `complete` \| `fail` \| `cancel` \| `release` \| `reopen`, `reason` (with `fail`), `handoff` (with `release` alone; 1–2 000 characters after trimming — the bound of `task_note`; with another action it is invalid and nothing is written) | `{bundle, path, status, version, note?{id, at}}`. A claimed task is closed, cancelled or released by its holder alone; an open task is cancelled — no lease involved — and a closed one (`done`, `failed`, `cancelled`) reopened by any token with `write`, as a new version. A lease another token left on the task refuses the write, as on every put. A release's `handoff` is a note of the task's journal (docs/tasks.md §1), written **with the release's version in one request** — under the same guards, the version and the lease — so a refused release leaves no version, no note and no row, and a retry after another token claimed the task changes nothing; the answer's `note` names what was written, absent without a handoff and when the release changed nothing. `task_claim` answers it first among the notes. The audit row is the release's own (`task.release`), identifiers only — never the text. |
 | `task_note` | write | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming; longer is refused) | `{bundle, path, note: {id, at}}` — a note in the task's journal: where a worker says where it stopped. The lease rule: the holder of the task's lease notes freely; a lease of another token refuses the note, naming the holder and the end of the lease; a token that holds no lease notes an open task. The audit row is `task.note`, identifiers only — never the text. |
 
