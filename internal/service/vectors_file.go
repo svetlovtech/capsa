@@ -252,8 +252,10 @@ func (vr *VectorsReader) Next() (c *ConceptVectors, vecs [][]float32, err error)
 		vr.end("the reading failed: %v", err)
 		return nil, nil, io.EOF
 	}
+	// A record is one only with a chunk: a page is bounded by its vectors,
+	// and records without chunks would pass through that bound uncounted.
 	c, ok := parseVectorsLine(b)
-	if !ok {
+	if !ok || len(c.Chunks) == 0 {
 		vr.Refused++
 		vr.end("line %d does not parse", vr.line)
 		return nil, nil, nil // nothing of the line is answered

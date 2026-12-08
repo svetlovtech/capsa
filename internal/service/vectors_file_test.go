@@ -110,6 +110,8 @@ func TestVectorsFileRefused(t *testing.T) {
 		{name: "no width", lines: []string{headerLine(VectorHeader{Format: "capsa-vectors", Version: 1, Dim: 0})}, openErr: ErrVectorsFormat},
 		{name: "no header", lines: nil, openErr: ErrVectorsFormat},
 		{name: "a line that does not parse", lines: []string{headerLine(ok), line(VectorRecord{Ord: 0, Input: "a", V: good}), "{not json"}, concepts: 1, refused: 1, note: true},
+		{name: "a record with no chunks", lines: []string{headerLine(ok), line(VectorRecord{Ord: 0, Input: "a", V: good}), line(), line(VectorRecord{Ord: 0, Input: "c", V: good})}, concepts: 1, refused: 1, note: true},
+		{name: "a record with an empty list of chunks", lines: []string{headerLine(ok), `{"path":"a.md","hash":"h","chunks":[]}`, line(VectorRecord{Ord: 0, Input: "c", V: good})}, concepts: 0, refused: 1, note: true},
 		{name: "a vector of another width", lines: []string{headerLine(ok), line(VectorRecord{Ord: 0, Input: "a", V: good}, VectorRecord{Ord: 1, Input: "b", V: wide}), line(VectorRecord{Ord: 0, Input: "c", V: good})}, concepts: 1, refused: 1, note: true},
 		{name: "a NaN vector", lines: []string{headerLine(ok), line(VectorRecord{Ord: 0, Input: "a", V: nan})}, concepts: 1, refused: 1, note: true},
 		{name: "a zero vector", lines: []string{headerLine(ok), line(VectorRecord{Ord: 0, Input: "a", V: zero})}, concepts: 1, refused: 1, note: true},
