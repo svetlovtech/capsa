@@ -100,7 +100,7 @@ capsa token create --name agent --scopes read,write
 capsa import --dir testdata/smoke --slug smoke && capsa stats   # pending_chunks reaches 0
 ```
 
-Every setting can also live in a `.env` file in the working directory (copy [.env.example](.env.example)); **the file wins over the environment.** Without an embeddings endpoint the server starts and a search answers on the words alone — a fallback, not a peer: 59 % against the vectors' 80 % R@5 on the benchmark ([quality and cost](#quality-and-cost)). Chunks left pending wait for an endpoint (`capsa stats` counts them), and a chunk the model cannot take does not hold the others back. The default model, [`pplx-embed-v2`](https://huggingface.co/perplexity-ai/pplx-embed-v2-context-0.6b), has its weights open under MIT and is hosted at [OpenRouter](https://openrouter.ai/perplexity/pplx-embed-v2-context-0.6b): nothing to name on the hosted path. The setup as a checklist for an agent is [skills/capsa-setup/SKILL.md](skills/capsa-setup/SKILL.md); a command that fails is in [docs/troubleshooting.md](docs/troubleshooting.md), with its cause and its fix.
+Every setting can also live in a `.env` file in the working directory (copy [.env.example](.env.example)); **the file wins over the environment.** Without an embeddings endpoint the server starts and a search answers on the words alone ([how a search answers](#how-a-search-answers)). Chunks left pending wait for an endpoint (`capsa stats` counts them), and a chunk the model cannot take does not hold the others back. The default model, [`pplx-embed-v2`](https://huggingface.co/perplexity-ai/pplx-embed-v2-context-0.6b), has its weights open under MIT and is hosted at [OpenRouter](https://openrouter.ai/perplexity/pplx-embed-v2-context-0.6b): nothing to name on the hosted path. The setup as a checklist for an agent is [skills/capsa-setup/SKILL.md](skills/capsa-setup/SKILL.md); a command that fails is in [docs/troubleshooting.md](docs/troubleshooting.md), with its cause and its fix.
 
 ### Connect an MCP client
 
@@ -165,7 +165,12 @@ The token is in the process's environment, so every process that client spawns c
 
 ## How a search answers
 
-One `memory_search`, from the query to the answer. No LLM anywhere on the path; the dashed edge is the fallback when no embedding provider is configured or it fails.
+One `memory_search`, two modes, and no model on the path:
+
+- **By words** (`mode: "fts"`) is always on. The query's words are matched whole on the engine's own index of every chunk: no stemming, no prefix, and a question in one language does not find an answer written in another.
+- **By meaning** (`mode: "vector"`) needs an embeddings endpoint. The query is embedded and searched over the chunks' vectors, and only a chunk whose vector the configured model made is ranked. Without an endpoint, or when it fails, the word search answers and the answer says why in `fallback_reason`.
+
+The reranker is off by default. With `CAPSA_RERANK_BASE_URL` set, a cross-encoder re-orders the best chunk of each of the first twenty concepts; when it fails, the search's own order stands. Both modes keep one chunk of a concept among the first eight hits, so a page of eight holds eight distinct files whenever the answer has them. Alone, the word search finds 59 % of the same questions; every figure of the two modes, with its day, is in [the benchmark](docs/benchmark.md).
 
 ```mermaid
 flowchart LR
@@ -181,11 +186,7 @@ flowchart LR
   D --> A["answer: JSON"]
 ```
 
-A configured reranker is asked first, on the hits of either mode, before anything is cut: its order replaces the search's. Without one the vectors keep their order under a key-term boost, and both modes take the per-concept cap: one chunk of a concept among the first eight hits, so a page of eight holds eight distinct files whenever the answer has them — the answer is of files, and the whole file is a `memory_get` away. The filter — bundle, type, tags, current concepts only and the token's bundle restriction — is one prefilter both modes share. In vector mode only the chunks whose vector the configured model made are ranked (the model is recorded per chunk; another model's vector is pending until `capsa index` makes it again). The word search matches a word whole, with no stemming and no prefix, on an index of the whole installation; a question in one language does not find an answer written in another.
-
-The answer is JSON: `mode`, `hits` — each with `bundle`, `path`, `type`, `title`, `description`, `status`, `trust_tier`, `stale`, `heading`, `text`, `score` and `version` — `low_confidence` (advisory: nothing abstains on a score), and `fallback_reason` when the fallback answered. `fields` projects each hit: `["path", "score"]` is the search-then-get pattern — search, then `memory_get` the concepts wanted. A search is logged (query text, mode, latency, result count, top score). The contract — every input schema, every answer's shape, the byte budget — is [docs/mcp.md](docs/mcp.md).
-
-An answer by words — no embeddings endpoint — to the query `how does the harbor monitoring stack deploy instances and read their telemetry`, over the three concepts of `testdata/smoke` alone on a server of their own, captured on 2026-12-06 on HelixDB 3.9.0. The scores are BM25's over that one index: on an installation that holds more, the same query scores other numbers. The first hit's text is trimmed and the other two are cut to some of their keys (`…`); every key and its order is the tool's:
+The answer is JSON: `mode`, `hits` — each with `bundle`, `path`, `type`, `title`, `description`, `status`, `trust_tier`, `stale`, `heading`, `text`, `score` and `version` — `low_confidence`, which is advisory, and `fallback_reason`. `fields` projects each hit: `["path", "score"]`, then `memory_get` the concepts wanted. Every input and every answer is in [docs/mcp.md](docs/mcp.md). An answer by words, over the three concepts of `testdata/smoke` alone, captured on 2026-12-06 — the first hit's text trimmed, the other two cut to some of their keys:
 
 ```json
 {
@@ -200,11 +201,9 @@ An answer by words — no embeddings endpoint — to the query `how does the har
 }
 ```
 
-The same search with `fields: ["path", "score"]` is 258 bytes of JSON. By vectors — an embeddings endpoint set — the same query answers `mode: "vector"`, without `fallback_reason`, in the vectors' own order — not the word search's.
+## A concept
 
-## OKF in 15 lines
-
-A concept is a markdown file with YAML frontmatter. Only `type` is required; the rest is what capsa reads into filters and the reader. This file imports as the concept `harbor-lighthouse` of its bundle:
+A concept is a Markdown file with YAML frontmatter. Only `type` is required. This file imports as the concept `harbor-lighthouse` of its bundle:
 
 ```markdown
 ---
@@ -224,17 +223,15 @@ Every deployed instance registers with the lighthouse once a minute.
 See [the telemetry pipeline](telemetry-pipeline.md) for who reads the registry.
 ```
 
+A directory of such files is a bundle:
+
 ```bash
 capsa lint --dir ~/notes/kb                      # 51 rules against OKF v0.3; an error means not conformant
-capsa import --dir ~/notes/kb --slug kb          # every .md with a type under the directory; --exclude PATTERN leaves the rest out
-capsa import --dir ~/notes/kb --slug kb --allow-secrets   # a line that looks like a secret refuses the import unless the flag is given
+capsa import --dir ~/notes/kb --slug kb          # every .md with a type under the directory
 capsa export --slug kb --dir /tmp/kb             # the same files back, plus a generated index.md
-capsa export --slug kb --dir /tmp/kb -c CURSOR -y # after changes: only what the change feed changed since the printed cursor
 ```
 
-Links in the generated index encode paths as OKF URI references. The concept filenames and contents keep their original bytes.
-
-`status` absent means `stable`; `draft` and `stable` are current knowledge and searchable, `deprecated` is kept for links and history. The trust tier comes from `verified` events (`human:` verifiers make `human-reviewed`, anything else `machine-confirmed`); a `verified` event that is added or changed takes the `admin` scope. Links between concepts become a graph that `memory_get` returns as neighbours. Unknown keys and types are kept as written. Plain markdown without frontmatter comes in with `--wrap`. A bundle goes in as files and comes back out as the same files: what the graph keeps is a projection — parsed properties to filter on, chunks to search, the edges between concepts, and the file verbatim to export.
+`status` absent means `stable`. `draft` and `stable` are current knowledge and are searched; `deprecated` is kept for links and history. The trust tier comes from `verified` events: a `human:` verifier makes `human-reviewed`, anything else `machine-confirmed`, and adding or changing one takes the `admin` scope. Links between concepts become a graph that `memory_get` returns as neighbours. Unknown keys and types are kept as written, and a file without frontmatter comes in with `--wrap`. A bundle goes in as files and comes back out as the same files.
 
 ### From Basic Memory
 
