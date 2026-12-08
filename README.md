@@ -444,7 +444,7 @@ The fourth kind runs over private material and skips without it, on purpose. Bef
 None of it dated:
 
 1. Files and assets: content-addressed blobs, text extraction, upload — no binary file has a door yet.
-2. Consolidation's second slice: restoring an old version and reopening an episode — no tool does either today; and the built-in worker behind an opt-in setting, a second caller of the same service methods, whose paragraph goes into [docs/design.md](docs/design.md) and SECURITY.md before any of its code.
+2. Consolidation's second slice: restoring an old version and reopening an episode — no tool does either today. It also brings the built-in worker behind an opt-in setting, a second caller of the same service methods. The worker's paragraph goes into [docs/design.md](docs/design.md) and SECURITY.md before any of its code.
 3. Skills as the standard MCP extension (`io.modelcontextprotocol/skills`), if anyone asks for them; a Kanban board in the admin console.
 4. The presets measured on the graph: which model, width and reranker earn their price.
 
