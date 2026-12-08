@@ -49,6 +49,8 @@ export function Failure({ error, onRetry, children }) {
 // it to the trigger, and Escape is the cancel; the safe answer is focused.
 // `locked` keeps it open while its request is in flight: Escape and the
 // backdrop do nothing then, so a dialog cannot leave before its answer comes.
+// Every dialog that runs a request passes it — the condition its own button
+// is disabled by, no state of its own.
 export function Dialog({ title, onClose, children, actions, locked = false }) {
   const ref = useRef(null)
   useEffect(() => {

@@ -208,8 +208,11 @@ beside its concepts so the share is read (a folder of 176 concepts with 156
 islands); then the unknown keys most used and the five most wanted missing
 targets. Every count is a way to where it can be acted on where a route
 exists — the rows to the catalogue, the backlog to Notes, an island to the
-map; the catalogue takes no prefix in its route, so a folder's row opens the
-bundle's catalogue whole. The tables sit in their wrapper with the cells'
+map; the catalogue's route carries its prefix and its type
+(`/admin/browse/<slug>?prefix=<folder>/`, `?type=<type>`; 2026-12-08 — before,
+every row opened the catalogue whole), so a folder's row opens the catalogue
+filtered to the folder and a type's row to the type; the root's row, which no
+prefix names, opens it whole. The tables sit in their wrapper with the cells'
 least widths («The narrow screen»), and the figures stack as Activity's do.
 **The findings live under the hygiene**, on the same screen (2026-12-08): a
 person who reads «471 islands» wants the findings next, not a fourth screen
@@ -843,7 +846,12 @@ catalogue on the left, a concept on the right. The catalogue is read whole —
 the concepts and the tasks — and filters in the page by type, status and
 prefix, with «Current only» (draft or stable, and not a Task; off by default):
 its columns are Path, Status, Type, Version, a column the pane cannot hold
-whole is not shown, and it sorts in place. A Task's chip is its lifecycle in
+whole is not shown, and it sorts in place. The prefix and the type are the
+route's query (`/browse/<slug>?prefix=<folder>/`, `?type=<type>`): the URL is
+the filter, as Pulse's `?day=` is — a link that names one opens the catalogue
+filtered (Hygiene's rows by folder and by type), typing writes the address in
+place, an empty value is the plain route, and Back and forward apply what an
+entry names. A Task's chip is its lifecycle in
 words — `open`, `in progress`, `done`, `failed` — with the colour as a second
 signal only. **The reader** is carried from the old page: the concept's body
 through a reading subset of CommonMark (headings, fenced code with its
@@ -1162,6 +1170,11 @@ than a day: the three older columns were seen as hairlines, never lit.
   request shows the API's `detail` with its status and a retry.
 - One question per decision. An action that already confirmed in the console's
   dialog must not hit the leave guard again.
+- A dialog stays while its request is in flight. Every dialog that runs a
+  request passes `locked` (`ui/src/ui.jsx`, `Dialog`) — the condition its own
+  button is disabled by — and Escape and the backdrop do nothing until the
+  answer comes; a confirm whose answer starts a request keeps its dialog from
+  that answer, and the answer closes it or tells the refusal.
 - Focus: one ring treatment (a 2px ink ring with a 2px gap); dialogs move
   focus in and return it to the trigger or the view heading; a render moves
   focus to the view heading; a contents link moves it to its heading.

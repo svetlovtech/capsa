@@ -686,6 +686,7 @@ function MarkBar({ slug, waiting, ticked, onTick, onMarked }) {
         <Dialog
           title={`Mark ${count(ticked.length)} note${ticked.length === 1 ? '' : 's'}`}
           onClose={close}
+          locked={busy}
           actions={
             <>
               <button type="button" className="btn btn-quiet" onClick={close} autoFocus>
