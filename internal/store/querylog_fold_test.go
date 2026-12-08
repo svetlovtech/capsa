@@ -77,7 +77,7 @@ func writeLog(t *testing.T, r *Repo) {
 		{toolAdminSearch, modeFTS, 8 * time.Millisecond, 1},
 		{toolMemorySearch, modeVector, 40 * time.Millisecond, 5},
 	} {
-		require.NoError(t, r.QueryLog(t.Context(), "", e.tool, "q", "", e.mode, e.latency, e.results, nil))
+		require.NoError(t, r.QueryLog(t.Context(), "", e.tool, "q", "", e.mode, e.latency, e.results, nil, nil))
 	}
 }
 
@@ -152,7 +152,7 @@ func TestQueryLogFoldKeepsTheStatisticsTrue(t *testing.T) {
 	assert.Equal(t, counters, again)
 
 	// A row written after the fold is the tail: counted, and folded next.
-	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "q", "", modeFTS, 7*time.Millisecond, 1, nil))
+	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "q", "", modeFTS, 7*time.Millisecond, 1, nil, nil))
 	agrees("a row after the fold is the tail")
 	n, err = r.FoldQueryLog(ctx, 1000, later)
 	require.NoError(t, err)
@@ -283,7 +283,7 @@ func TestQueryStatsWalksAnUnfoldedTailToEnd(t *testing.T) {
 		if i%3 == 0 {
 			mode = modeVector
 		}
-		require.NoError(t, r.QueryLog(ctx, "", tool, "q", "", mode, time.Duration(i%7)*time.Millisecond, i%4, nil, Unawaited()))
+		require.NoError(t, r.QueryLog(ctx, "", tool, "q", "", mode, time.Duration(i%7)*time.Millisecond, i%4, nil, nil, Unawaited()))
 	}
 	_, folded, err := r.queryLogWatermark(ctx)
 	require.NoError(t, err)
@@ -407,7 +407,7 @@ func TestPruneQueryLogDeletesFoldedRowsOnly(t *testing.T) {
 
 	// A row written after the fold is the tail: older than the bound as the
 	// clock sees it, it stays until a fold has counted it.
-	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "q", "", modeFTS, 7*time.Millisecond, 1, nil))
+	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "q", "", modeFTS, 7*time.Millisecond, 1, nil, nil))
 	n, err = r.PruneQueryLog(ctx, later, 1000)
 	require.NoError(t, err)
 	assert.Zero(t, n, "an unfolded row stays")

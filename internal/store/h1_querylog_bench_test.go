@@ -104,7 +104,7 @@ func h1LogRow(ctx context.Context, r *Repo, i int) error {
 		bundle = fmt.Sprintf("00000000-0000-4000-8000-%012d", i%3)
 	}
 	return r.QueryLog(ctx, "", tool, fmt.Sprintf("query %d", i), bundle, mode,
-		time.Duration(i%400+1)*time.Millisecond, i%7, &score, Unawaited())
+		time.Duration(i%400+1)*time.Millisecond, i%7, &score, nil, Unawaited())
 }
 
 // h1LogTool is the tool row i names, by the shares: nine of the search tool,
@@ -197,7 +197,7 @@ func h1LogTime(b *testing.B, n int, name string, call func() error) {
 // counter also grows one counter of the tool in the same request.
 func h1LogWrite(ctx context.Context, r *Repo, counter bool) error {
 	if !counter {
-		return r.QueryLog(ctx, "", h1LogTools[0].tool, "probe", "", modeVector, time.Millisecond, 0, nil, Unawaited())
+		return r.QueryLog(ctx, "", h1LogTools[0].tool, "probe", "", modeVector, time.Millisecond, 0, nil, nil, Unawaited())
 	}
 	w := newWrite("h1_log_counter")
 	w.Bind("q", helix.G().AddN(helixdb.LabelQueryLog, helix.Props{

@@ -51,7 +51,7 @@ func TestPulseCountsInsideTheTokensBundles(t *testing.T) {
 		{ids[fixtureBeta], 1, 40}, {ids[fixtureBeta], 1, 50}, {"", 1, 60},
 	} {
 		require.NoError(t, svc.repo.QueryLog(t.Context(), "", "memory_search", secret+string(rune('a'+i)), q.bundle, "vector",
-			time.Duration(q.latency)*time.Millisecond, q.results, nil))
+			time.Duration(q.latency)*time.Millisecond, q.results, nil, nil))
 	}
 
 	free := &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeAdmin}}
@@ -167,7 +167,7 @@ func TestPulseWindowLatencyHoldsBeyondTheListingsPage(t *testing.T) {
 			opts = nil
 		}
 		require.NoError(t, svc.repo.QueryLog(t.Context(), "", "memory_search", "q"+strconv.Itoa(i), "", "vector",
-			time.Duration(latency)*time.Millisecond, results, nil, opts...))
+			time.Duration(latency)*time.Millisecond, results, nil, nil, opts...))
 	}
 	rows, err := svc.repo.RecentQueries(t.Context(), 2*page)
 	require.NoError(t, err)

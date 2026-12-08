@@ -199,7 +199,7 @@ func TestLookups(t *testing.T) {
 func TestPageBoundAsATime(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
-	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "", "", modeFTS, time.Millisecond, 1, nil))
+	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "", "", modeFTS, time.Millisecond, 1, nil, nil))
 	logged, err := r.Rows(ctx, NewPage(helixdb.LabelQueryLog).Eq("mode", modeFTS).Limit(1).Props("at"))
 	require.NoError(t, err)
 	require.Len(t, logged, 1, "the row the search's log writes")

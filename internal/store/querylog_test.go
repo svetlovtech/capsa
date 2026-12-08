@@ -24,14 +24,14 @@ func TestQueryLogListsTheNewestAndCountsPerTool(t *testing.T) {
 	assert.Empty(t, queries)
 
 	score := float32(0.7)
-	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "как задеплоить", "", modeVector, 150*time.Millisecond, 3, &score))
-	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "деплой", "", modeFTS, 20*time.Millisecond, 0, nil))
-	require.NoError(t, r.QueryLog(ctx, tokenTok, toolAdminSearch, "x y", "bundle-id", modeVectorRerank, 5*time.Millisecond, 1, nil))
+	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "как задеплоить", "", modeVector, 150*time.Millisecond, 3, &score, nil))
+	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "деплой", "", modeFTS, 20*time.Millisecond, 0, nil, nil))
+	require.NoError(t, r.QueryLog(ctx, tokenTok, toolAdminSearch, "x y", "bundle-id", modeVectorRerank, 5*time.Millisecond, 1, nil, nil))
 
 	queries, err = r.RecentQueries(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, queries, 3)
-	assert.Equal(t, QueryLogEntry{ID: queries[0].ID, Tool: toolAdminSearch, Query: "x y", Mode: modeVectorRerank, LatencyMs: 5, Results: 1, CreatedAt: queries[0].CreatedAt}, queries[0], "newest first")
+	assert.Equal(t, QueryLogEntry{ID: queries[0].ID, Tool: toolAdminSearch, Query: "x y", Mode: modeVectorRerank, LatencyMs: 5, Results: 1, CreatedAt: queries[0].CreatedAt, TokenID: tokenTok, Bundle: "bundle-id"}, queries[0], "newest first")
 	assert.Nil(t, queries[0].TopScore)
 	assert.Equal(t, QueryLogEntry{ID: queries[2].ID, Tool: toolMemorySearch, Query: "как задеплоить", Mode: modeVector, LatencyMs: 150, Results: 3,
 		TopScore: &score, CreatedAt: queries[2].CreatedAt}, queries[2], "as written, the score kept")
@@ -69,7 +69,7 @@ func TestQueryLogListsTheNewestAndCountsPerTool(t *testing.T) {
 	assert.Equal(t, QueryStats{Tool: toolMemorySearch, Calls: 2, VectorCalls: 1, AvgLatencyMs: 85, AvgResults: 1.5, LastUsedAt: stats[1].LastUsedAt}, stats[1])
 
 	// A pass may write its rows without waiting for the write-ahead log.
-	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "ещё", "", modeFTS, 0, 0, nil, Unawaited()))
+	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "ещё", "", modeFTS, 0, 0, nil, nil, Unawaited()))
 	queries, err = r.RecentQueries(ctx, 10)
 	require.NoError(t, err)
 	assert.Len(t, queries, 4)
