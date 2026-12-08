@@ -1,11 +1,5 @@
-// Package testlock makes a server shared by test binaries one test's alone.
-//
-// A test harness that empties a server's graph before every test
-// (internal/testdb with HELIX_URL; internal/helixdb's live tests) must be
-// the only one on that server while a test runs — and `go test` runs the
-// packages in parallel, each binary a process. Hold takes a lock on a file
-// that stands for the server, and holds it to the test's end: binaries
-// wait, and interleave test by test.
+// Package testlock makes a server shared by test binaries one test's alone. `go test` runs the packages in
+// parallel, each binary a process: Hold locks a file that stands for the server, and holds it to the test's end.
 package testlock
 
 import (
@@ -17,17 +11,13 @@ import (
 	"testing"
 )
 
-// held is the servers this test binary holds a test's lock on.
 var held = struct {
 	sync.Mutex
 	byURL map[string]bool
 }{byURL: map[string]bool{}}
 
-// Hold makes the server at url the test's alone among test binaries: from
-// here to the test's end no other binary's Hold on the same server returns.
-// The lock is this test's once — a test that asks again shares it, and it
-// is never a wait on itself. A server the binary started itself is
-// contended by nobody: the lock costs nothing there.
+// Hold makes the server at url the test's alone among test binaries until the test's end. The lock is
+// taken once a test: a test that asks again shares it, and never waits on itself.
 func Hold(tb testing.TB, url string) {
 	tb.Helper()
 	held.Lock()
@@ -60,8 +50,7 @@ func Hold(tb testing.TB, url string) {
 	})
 }
 
-// Path is the lock file of the server at url, in the user's cache directory
-// beside the copied server binary.
+// Path is the lock file of the server at url, in the user's cache directory.
 func Path(url string) (string, error) {
 	dir, err := os.UserCacheDir()
 	if err != nil {
