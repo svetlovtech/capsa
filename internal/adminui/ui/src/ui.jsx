@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { icon } from './icons.jsx'
 
 // The shared pieces of every screen: the alert, the three states with a way
@@ -54,9 +54,13 @@ export function Failure({ error, onRetry, children }) {
 // answer is disabled by the same condition, where it is declared: the quiet
 // way out is held here, so a dialog cannot leave before its answer comes, and
 // a refusal told inside it finds its buttons back when the lock is lifted.
-export function Dialog({ title, onClose, children, actions, locked = false }) {
+// `className` stands beside `dialog` for the one dialog of another shape
+// (the palette). The open and the close run as layout effects: the browser
+// returns the focus to the trigger only from a dialog still in the tree, and a
+// passive effect's cleanup runs after the tree has let it go.
+export function Dialog({ title, onClose, children, actions, locked = false, className = '' }) {
   const ref = useRef(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current
     el.showModal()
     return () => el.close()
@@ -64,7 +68,7 @@ export function Dialog({ title, onClose, children, actions, locked = false }) {
   return (
     <dialog
       ref={ref}
-      className="dialog"
+      className={className ? `dialog ${className}` : 'dialog'}
       aria-labelledby="dialog-title"
       aria-busy={locked ? true : undefined}
       onCancel={(event) => {

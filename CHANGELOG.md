@@ -2,9 +2,21 @@
 
 ### Added
 
+- **adminui** — the palette: Ctrl+K (⌘K on a Mac), `/` outside a text control or «Find…» in the rail opens one field over every
+  screen, bundle and concept of every bundle — whatever their status and whatever a page's filter hides — found by path, title and
+  description, in the query's other writings too (the look-alikes of a path, the other keyboard's layout); a choice opens the
+  screen or the reader through the leave guard. Every dialog of the console now returns the focus to its trigger on Escape.
 - **mcp** — `memory_health`: the hygiene of a bundle over MCP — a bundle's islands, giants, dangling targets, stale
   and the rows by folder, by type and by writer, or one line of figures a bundle when no bundle is named. A read tool of
   the `lint` group: it shows no finding a line (`okf_lint`'s) and writes nothing.
+
+### Changed
+
+- **search** — a logged search keeps the concepts it found: its row of the query log stores the keys (`slug/path`) of the first eight
+  hits of its answer, a concept once, in the answer's order, and the admin API's `/queries` and `/queries/{id}` answer them as `hits`
+  beside `token_id` and `bundle` (each absent when the row has none). Identifiers only — no text, no score; a row written before
+  holds none. The write stays unawaited, without a counter and without an audit row; the fold, the statistics and the retention are
+  as they were.
 
 ## [0.3.6] - 2026-12-08
 

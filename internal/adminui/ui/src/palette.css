@@ -1,0 +1,160 @@
+/* The palette (palette.jsx): one field over every concept, bundle and screen,
+   in the browser's own dialog (ui.jsx, .dialog). */
+
+/* A key as the page names it: in the rail's button and in the dialog's hint. */
+.kbd {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid var(--color-border-strong);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--color-muted);
+}
+
+/* The rail's way to the palette without a keyboard. Under 760px the rail's
+   list carries it instead: the one control opens the list, «Find…» is in it. */
+.rail-find {
+  justify-content: space-between;
+}
+
+.rail-find-menu {
+  display: none;
+}
+
+/* The dialog: wider than a question's, as a list needs the width. */
+.palette {
+  width: min(640px, calc(100% - 32px));
+}
+
+.palette .dialog-body {
+  padding: var(--space-4);
+}
+
+/* The title is the field's label: a small one above it. */
+.palette .dialog-body h2 {
+  margin: 0 0 var(--space-2);
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.palette-field {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  font-family: var(--font-body);
+  font-size: var(--text-md);
+}
+
+/* The list scrolls inside the dialog; the page never does. */
+.palette-list {
+  max-height: min(60vh, 520px);
+  margin-top: var(--space-2);
+  overflow-y: auto;
+}
+
+.palette-group {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+/* A row is a link: the name on the left, cut with an ellipsis, what stands
+   beside it in the muted ink. The active one — the keyboard's — is marked
+   the way the rail marks its section. */
+.palette-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 32px;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--color-fg);
+  text-decoration: none;
+}
+
+.palette-row .mono {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.palette-row[aria-selected="true"] {
+  background: var(--color-accent-soft);
+  box-shadow: inset 2px 0 0 var(--color-accent);
+}
+
+.palette-note {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-muted);
+}
+
+.palette-row[aria-selected="true"] .palette-note {
+  color: var(--color-fg);
+}
+
+/* The matched part: a background that reads in both themes, the text in
+   its own colour. */
+.palette-mark {
+  background: var(--color-warning-soft);
+  color: inherit;
+  border-radius: 2px;
+}
+
+.palette-status {
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+}
+
+.palette-status .btn {
+  margin-left: var(--space-2);
+}
+
+.palette-list .failure {
+  margin-top: var(--space-3);
+}
+
+.palette-hint {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+}
+
+.palette .dialog-actions {
+  align-items: center;
+  justify-content: space-between;
+}
+
+@media (max-width: 760px) {
+  .rail-find {
+    display: none;
+  }
+
+  .rail-find-menu {
+    display: list-item;
+  }
+
+  .palette .dialog-actions {
+    padding: var(--space-3) var(--space-4);
+  }
+}

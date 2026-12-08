@@ -35,7 +35,7 @@ func TestStatsKeepTheQueryStatisticsTrue(t *testing.T) {
 		{toolAdminSearch, ftsMode, 8 * time.Millisecond, 1},
 		{toolMemorySearch, ModeVector, 40 * time.Millisecond, 5},
 	} {
-		require.NoError(t, repo.QueryLog(ctx, "", e.tool, "q", "", e.mode, e.latency, e.results, nil))
+		require.NoError(t, repo.QueryLog(ctx, "", e.tool, "q", "", e.mode, e.latency, e.results, nil, nil))
 	}
 	withoutTime := func(st *Stats) []store.QueryStats {
 		out := make([]store.QueryStats, len(st.Queries))
@@ -75,7 +75,7 @@ func TestStatsKeepTheQueryStatisticsTrue(t *testing.T) {
 	agrees("a log folded whole gives the fold nothing")
 
 	// A row written after the fold is the tail: counted by the next Stats.
-	require.NoError(t, repo.QueryLog(ctx, "", toolAdminSearch, "q", "", ftsMode, 3*time.Millisecond, 0, nil))
+	require.NoError(t, repo.QueryLog(ctx, "", toolAdminSearch, "q", "", ftsMode, 3*time.Millisecond, 0, nil, nil))
 	st, err := svc.Stats(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []store.QueryStats{
@@ -109,7 +109,7 @@ func TestPruneQueryLogKeepsTheStatisticsOfStats(t *testing.T) {
 	ctx := t.Context()
 	later := time.Now().Add(time.Hour)
 	for _, e := range queryLogRows {
-		require.NoError(t, repo.QueryLog(ctx, "", e.tool, "q", "", e.mode, e.latency, e.results, nil))
+		require.NoError(t, repo.QueryLog(ctx, "", e.tool, "q", "", e.mode, e.latency, e.results, nil, nil))
 	}
 	withoutTime := func(st *Stats) []store.QueryStats {
 		out := make([]store.QueryStats, len(st.Queries))
@@ -145,7 +145,7 @@ func TestPruneQueryLogKeepsTheStatisticsOfStats(t *testing.T) {
 			break
 		}
 	}
-	require.NoError(t, repo.QueryLog(ctx, "", toolMemorySearch, "q", "", ftsMode, 7*time.Millisecond, 1, nil))
+	require.NoError(t, repo.QueryLog(ctx, "", toolMemorySearch, "q", "", ftsMode, 7*time.Millisecond, 1, nil, nil))
 	n, err = svc.PruneQueryLog(ctx, later)
 	require.NoError(t, err)
 	assert.Equal(t, 7, n, "the seven folded rows; the eighth is not folded")
