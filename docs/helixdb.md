@@ -237,6 +237,56 @@ range)`, 135 queries; `Audit.at (node range)`, 90 queries» — and
 `queries.unbounded_scans` passed: the engine does not call these reads
 unbounded. `capsa doctor` reads the first line too (section 6).
 
+**The console's page through the seek (measured 2026-12-08).** The admin
+route of the episodes answers a window of one bundle's log — newest first,
+with the window's total — and read it from the head: a walk on `seq` with
+the window beside, and a count, in one request (`ListEpisodeStates`).
+`Repo.EpisodeLogInWindow` (`internal/store/episode_log_window.go`) reads
+it through the seek: the search opens the window — one seek finds its first
+row, a second the first row after `until` — ONE request reads the window's
+rows on `seq` above its floor, to the span of the counter between the two
+(every bundle's; a foreign bundle's are dropped in the store), and one more
+the citations of the page; the filters and the total are Go's over those
+rows. **Conditions**: the server and the seeding of the tables above —
+50,000 `Episode` rows over a year, in five bundles — and the route's own
+shape: one bundle's page of 50, 10,000 of the 50,000 rows; `since` at the
+point of the year, `until` a day or a month later; 3 calls a point from the
+head, 20 through the seek. The two readings answered the same rows and the
+same total at every point. p50 / p95 in ms.
+
+| The window (rows in the label, of the bundle) | The read | Beginning | Middle | Last month |
+|---|---|---|---|---|
+| a day (134, 27; the last month 167, 34) | from the head | 1158.09 / 1620.65 | 818.65 / 1119.67 | 798.26 / 879.90 |
+| | through the seek | 49.78 / 87.77 | 25.96 / 30.58 | 32.14 / 42.95 |
+| a month (4,091, 806; the last month 500, 100) | from the head | 856.98 / 1282.18 | 461.16 / 519.79 | 256.94 / 375.89 |
+| | through the seek | 161.95 / 180.52 | 121.69 / 136.12 | 45.02 / 64.07 |
+| a month, the text (45, 46 and 5 rows) | from the head | 313.19 / 325.92 | 327.64 / 330.72 | 326.57 / 391.52 |
+| | through the seek | 118.67 / 132.35 | 134.04 / 202.45 | 40.27 / 55.70 |
+| a month, an actor with waiting — no row matches | from the head | 490.39 / 515.73 | 490.50 / 548.85 | 530.40 / 550.21 |
+| | through the seek | 118.77 / 139.79 | 122.67 / 140.52 | 37.90 / 59.22 |
+
+From the head a day of one bundle costs about a second wherever it is: it
+holds 27–34 rows, fewer than a page, so the walk goes on from the window to
+the end of the log, the page and the count together — with the route's
+bundle filter a recent window is not the 9.95 ms of the table above, which
+was measured without it. A month's page is full, and the cost falls with
+the distance from the head: 857, 461 and 257 ms. Through the seek a day
+costs 26–50 ms at any point — two searches (about 36 requests a page) and
+two reads — and a month costs its rows: 4,091 read, 122–162 ms. Behind the
+text the old read pages through the bundle's 10,000 rows — 313–328 ms at
+every point; behind a filter no row matches it still costs half a second,
+and through the seek the window. **The whole year** (50,000 rows): through
+the seek 1213.25 / 1252.88 ms (3 calls), and from the head, no bound given,
+174.71 / 219.75 ms (20 calls) — the log's own page stays the read from the
+head (`Service.Episodes`): its count filters on the bundle's indexed id
+alone and its page is at the head. A first run, a minute before, said the same:
+from the head 814–1019 ms for a day (p50) and 259–919 ms for a month;
+through the seek 29–35 ms and 43–154 ms. The engine's
+`queries.missing_indexes` named the two properties the old read filters on —
+`Episode.happened_at (node range)` and `Episode.actor (node equality)` —
+and nothing the new read sends, which filters `seq` alone;
+`queries.unbounded_scans` passed.
+
 ## 4. The write path
 
 **One write is one native request**, and its entries run in order:
