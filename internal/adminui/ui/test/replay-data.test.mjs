@@ -1,0 +1,128 @@
+// The Replay's model from the rows the routes answer — pure functions, run
+// by `npm test` (node --test, no dependency). Every row below is fictional.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { CONSOLE, GONE, NO_ACTOR, buildReplay } from '../src/replay-data.js'
+
+// The hours are the sixth of December; NOW is two days later.
+const NOW = Date.parse('2026-12-08T12:00:00Z')
+const at = (hour) => new Date(Date.UTC(2026, 11, 6, hour)).toISOString()
+const star = (path, type, chunks) => ({ path, type, title: '', status: 'stable', trust_tier: '', chunks, links_in: 0, links_out: 0, version: 2, updated_at: at(1) })
+const change = (kind, path, hour, actor, extra = {}) => ({ cursor: hour, at: at(hour), kind, actor, bundle: 'guide', path, version: 3, ...extra })
+const search = (id, hour, extra = {}) => ({ id, created_at: at(hour), tool: 'memory_search', query: 'not kept', mode: 'fts', latency_ms: 4, results: 2, ...extra })
+const note = (id, arrived, consolidated, cited_by = []) => ({ id, content: 'not kept', actor: 'agent', happened_at: arrived, ...(consolidated ? { consolidated_at: consolidated, outcome: 'applied' } : {}), cited_by })
+
+const graph = {
+  nodes: [star('run', 'Concept', 4), star('print', 'How-to', 1), star('tasks/one', 'Task', 2)],
+  links: [{ from: 'run', to: 'print' }, { from: 'print', to: 'run' }, { from: 'run', to: 'nowhere' }],
+  truncated: false,
+  left_out: 0,
+  tasks: 1,
+}
+const rows = {
+  slug: 'guide',
+  days: 0,
+  graph,
+  changes: {
+    rows: [
+      change('bundle.import', '', 1, 'cli:user'),
+      change('concept.put', 'run', 1, 'agent'),
+      change('concept.put', 'gone-now', 2, 'agent'),
+      change('concept.edit', 'print', 3, 'second'),
+      change('concept.delete', 'gone-now', 4, 'agent'),
+      change('task.claim', 'tasks/one', 5, 'second'),
+    ],
+    cut: false,
+  },
+  queries: {
+    rows: [
+      search(9, 6, { bundle: 'guide', token_id: 't-agent', hits: ['guide/print', 'other/x', 'guide/nowhere'], results: 3 }),
+      search(8, 5, { results: 0 }),
+      search(7, 4, { bundle: 'other', results: 5 }),
+      search(6, 3, { bundle: 'guide', token_id: 't-second', results: 2 }),
+    ],
+    cut: true,
+  },
+  // Note 33 arrived the evening before and is marked on the fourth hour.
+  episodes: { total: 3, episodes: [note(31, at(2), at(5), ['run']), note(32, at(3)), note(33, '2026-12-05T23:00:00Z', at(4), ['print'])] },
+  tokens: [{ id: 't-agent', name: 'agent one' }, { id: 't-second', name: 'second agent' }],
+}
+
+test('the events stand in the order of their time, a kind each', () => {
+  const m = buildReplay({ ...rows, now: NOW })
+  assert.deepEqual(
+    m.events.map((e) => e.feed || e.kind),
+    ['note', 'bundle.import', 'concept.put', 'concept.put', 'note', 'concept.edit', 'note', 'search', 'concept.delete', 'consolidate', 'consolidate', 'search', 'task.claim', 'search'],
+  )
+  assert.deepEqual(m.cut, { changes: false, queries: true, notes: false })
+  // A link to a path outside the graph is not a line; two links between two stars are two lines.
+  assert.deepEqual(m.ends, [
+    [0, 1],
+    [1, 0],
+  ])
+})
+
+test('a star is born at its first write, and a concept gone from the graph is a star until its delete', () => {
+  const m = buildReplay({ ...rows, now: NOW })
+  assert.deepEqual([...m.born], [2, 5, -1, 3])
+  assert.deepEqual([...m.lastWrite], [2, 5, -1, 8])
+  assert.equal(m.nodes[3].type, GONE)
+  assert.equal(m.nodes[3].ghost, true)
+  // A task's row is the list's alone: its concept has no birth.
+  assert.equal(m.events[12].kind, 'row')
+})
+
+test('a search keeps this bundle alone, the console asks without a token, and a row of another bundle is dropped', () => {
+  const m = buildReplay({ ...rows, now: NOW })
+  const searches = m.events.filter((e) => e.kind === 'search')
+  assert.deepEqual(
+    searches.map((s) => [m.actors[s.actor].name, s.mode, s.results, s.hits]),
+    [
+      ['second agent', 'fts', 2, []],
+      [CONSOLE, 'fts', 0, []],
+      ['agent one', 'fts', 3, [1]],
+    ],
+  )
+  assert.equal(JSON.stringify(m).includes('not kept'), false)
+})
+
+test('a window opens on its own day: a note that arrived before it waits from the first frame', () => {
+  const day = buildReplay({ ...rows, days: 1, now: Date.parse('2026-12-07T00:00:00Z') })
+  assert.deepEqual(day.waiting, [33])
+  assert.deepEqual(
+    day.events.map((e) => e.kind),
+    ['row', 'write', 'write', 'note', 'write', 'note', 'search', 'delete', 'consolidate', 'consolidate', 'search', 'row', 'search'],
+  )
+  assert.deepEqual([...day.born], [1, 4, -1, 2])
+  assert.deepEqual(day.events[8].to, [1])
+  const none = buildReplay({ ...rows, days: 1, now: NOW })
+  assert.deepEqual(none.events, [])
+  // Note 32 arrived before the window and is not marked: it waits from the first frame.
+  assert.deepEqual(none.waiting, [32])
+  // No write falls in the window: no star is born, and none is a ghost.
+  assert.deepEqual([...none.born], [-1, -1, -1])
+})
+
+test('the actors are named once, each with its events counted, and a write without an actor is nobody’s', () => {
+  const m = buildReplay({
+    ...rows,
+    changes: { rows: [change('concept.put', 'run', 1, ''), change('concept.edit', 'guide/run', 2, 'agent')], cut: false },
+    queries: { rows: [], cut: false },
+    episodes: { episodes: [], total: 0 },
+  })
+  assert.deepEqual(
+    m.actors.map((a) => [a.name, a.events]),
+    [
+      [NO_ACTOR, 1],
+      ['agent', 1],
+    ],
+  )
+  assert.notEqual(m.actors[0].hue, m.actors[1].hue)
+})
+
+test('the cuts of the three listings are said, and the graph says what it left out', () => {
+  const m = buildReplay({ ...rows, changes: { rows: [], cut: true }, episodes: { episodes: [], total: 1 }, graph: { ...graph, truncated: true, left_out: 40 } })
+  assert.deepEqual(m.cut, { changes: true, queries: true, notes: true })
+  assert.equal(m.truncated, true)
+  assert.equal(m.leftOut, 40)
+})
