@@ -521,3 +521,59 @@ func vectorsOf(n int) [][]float32 {
 	}
 	return v
 }
+
+// TestVectorsVersionGuard is the store's own guard: a concept the store
+// finds at another version than the record's sets no vector and is not
+// counted; at its version every pending chunk is set once — a chunk that
+// carries the identity's vector is not written over.
+func TestVectorsVersionGuard(t *testing.T) {
+	ctx := t.Context()
+	src, _ := newService(t, embed.NewFake(store.VectorDim))
+	dir := writeFiles(t, map[string]string{
+		"guide/two.md": "---\ntype: Guide\ntitle: two\n---\n# One\n\nThe first text.\n\n# Two\n\nThe second text.\n",
+	})
+	_, err := src.ImportBundle(ctx, "agent", dir, "kb", false, false)
+	require.NoError(t, err)
+	identity := src.chunkIdentity()
+	page, _, _, err := src.repo.ListConceptChunks(ctx, &store.ChunkPage{Slug: "kb", Keys: []string{"kb/guide/two"}})
+	require.NoError(t, err)
+	require.Len(t, page, 1)
+	c := page[0]
+	n := len(c.Chunks)
+	require.Positive(t, n)
+	vectors := vectorsOfWidth(n, store.VectorDim)
+	one := store.ConceptVectorsIn{ID: c.ID, Ords: ordsOf(n), Vectors: vectors}
+
+	one.Version = c.Version + 1
+	set, err := src.repo.StoreChunkVectors(ctx, identity, []store.ConceptVectorsIn{one}, true)
+	require.NoError(t, err)
+	require.Equal(t, 0, set, "another version: nothing is set, and nothing is counted")
+
+	one.Version = c.Version
+	set, err = src.repo.StoreChunkVectors(ctx, identity, []store.ConceptVectorsIn{one}, true)
+	require.NoError(t, err)
+	require.Equal(t, n, set, "the chunks at their version are set")
+	set, err = src.repo.StoreChunkVectors(ctx, identity, []store.ConceptVectorsIn{one}, true)
+	require.NoError(t, err)
+	require.Equal(t, 0, set, "the identity's own vector is kept")
+
+	stored, _, _, err := src.repo.ListConceptChunks(ctx, &store.ChunkPage{Slug: "kb", Keys: []string{"kb/guide/two"}, Identity: identity})
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	require.Len(t, stored[0].Chunks, n, "every chunk is the identity's now")
+	for i := range stored[0].Chunks {
+		require.Equal(t, i, stored[0].Chunks[i].Ord)
+		require.Equal(t, vectors[i], stored[0].Chunks[i].Vector)
+	}
+}
+
+// vectorsOfWidth is n vectors of the width given, the store's: each with
+// one non-zero place, so the store takes them and tells them apart.
+func vectorsOfWidth(n, dim int) [][]float32 {
+	v := make([][]float32, n)
+	for i := range n {
+		v[i] = make([]float32, dim)
+		v[i][i%dim] = float32(i + 1)
+	}
+	return v
+}
