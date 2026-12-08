@@ -5,10 +5,11 @@
 //   A bundle with nothing to clean reads clean; the row opens its screen.
 // - /hygiene/<slug>: the counts as figures, each with its reason under it;
 //   the same counts by folder, by type and by writer — a row's counts beside
-//   its concepts, so the share is read; the unknown keys most used and the
-//   five most wanted missing targets; then the lint's findings — the report
-//   read once, fifty rows a page on the page, a filter by rule, every row a
-//   way to its concept — and the safe fixes in one button, behind the
+//   its concepts, so the share is read, and a folder's or a type's row a way
+//   to the catalogue filtered as the row names it; the unknown keys most used
+//   and the five most wanted missing targets; then the lint's findings — the
+//   report read once, fifty rows a page on the page, a filter by rule, every
+//   row a way to its concept — and the safe fixes in one button, behind the
 //   console's confirm.
 // A finding's message is the linter's own: it may quote a key, a heading or
 // a link target of the concept. Every string of the API is a text node.
@@ -266,9 +267,10 @@ function Count({ n, of }) {
 
 // GroupTable is one of the three tables — by folder, by type, by writer — the
 // rows in the API's order: the most concepts first, ten at most. The row's key
-// is a way to the catalogue where there is one (to is null for a writer: no
-// route names one).
-function GroupTable({ title, noun, rows, to }) {
+// is a way to the catalogue where the catalogue has the row's filter (link
+// gives the route, or null): a folder names the prefix, a type its type. A
+// writer has none — no route names one.
+function GroupTable({ title, noun, rows, link }) {
   return (
     <section className="hyg-section">
       <h2>{title}</h2>
@@ -289,15 +291,18 @@ function GroupTable({ title, noun, rows, to }) {
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
-                <tr key={r.key}>
-                  <td className="hyg-key">{to ? <Link to={to}>{r.key === ROOT ? '(root)' : r.key}</Link> : r.key}</td>
-                  <td className="num">{count(r.concepts)}</td>
-                  {GROUPS.map(([key]) => (
-                    <Count key={key} n={r[key]} of={r.concepts} />
-                  ))}
-                </tr>
-              ))}
+              {rows.map((r) => {
+                const to = link ? link(r.key) : null
+                return (
+                  <tr key={r.key}>
+                    <td className="hyg-key">{to ? <Link to={to}>{r.key === ROOT ? '(root)' : r.key}</Link> : r.key}</td>
+                    <td className="num">{count(r.concepts)}</td>
+                    {GROUPS.map(([key]) => (
+                      <Count key={key} n={r[key]} of={r.concepts} />
+                    ))}
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -392,9 +397,18 @@ function Summary({ slug, h, at, onRefresh }) {
           <code>capsa lint --slug {slug}</code> or <code>okf_lint</code>.
         </p>
       </section>
-      <GroupTable title="By folder" noun="Folder" rows={h.by_folder} to={catalogue} />
-      <GroupTable title="By type" noun="Type" rows={h.by_type} to={catalogue} />
-      <GroupTable title="By writer" noun="Writer" rows={h.by_writer} to={null} />
+      {/* A row opens the catalogue as the row names it: a folder is the prefix
+          of its concepts, a type the type's filter. The root has no prefix to
+          name — its concepts are the paths without a folder — and opens the
+          catalogue whole. */}
+      <GroupTable
+        title="By folder"
+        noun="Folder"
+        rows={h.by_folder}
+        link={(key) => (key === ROOT ? catalogue : `${catalogue}?${new URLSearchParams({ prefix: `${key}/` })}`)}
+      />
+      <GroupTable title="By type" noun="Type" rows={h.by_type} link={(key) => `${catalogue}?${new URLSearchParams({ type: key })}`} />
+      <GroupTable title="By writer" noun="Writer" rows={h.by_writer} link={null} />
       <div className="hyg-pairs">
         <PairTable title="Unknown keys most used" noun="Key" other="Concepts" rows={h.keys} />
         <PairTable title="Missing targets most wanted" noun="Target" other="References" rows={h.most_wanted} mono />

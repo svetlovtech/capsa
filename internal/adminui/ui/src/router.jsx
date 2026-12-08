@@ -1,10 +1,13 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 
 // The console is mounted at /admin and a route is the path under it, kept in
-// the History API so that a link to a screen survives a reload. A route's
-// state is the URL — and no URL carries a query or a token. What follows a
-// route — a fragment naming a row (#again-<id>) or a chunk (#chunk-<ord>) —
-// is not the route: the screen reads it and the router keeps it in the address.
+// the History API so that a link to a screen survives a reload. A route is
+// never read from a query, and no URL carries a token. A query may follow a
+// route — Pulse's ?day=, the catalogue's ?prefix= — and the URL is then that
+// screen's filter: a link's query is kept in the address, and the screen
+// reads it and writes it itself. What follows a route — a fragment naming a
+// row (#again-<id>) or a chunk (#chunk-<ord>) — is not the route: the screen
+// reads it and the router keeps it in the address.
 export const BASE = '/admin'
 
 export function routeOf(pathname) {

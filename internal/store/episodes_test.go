@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -535,6 +536,10 @@ func TestEpisodeMethodsAgainstADownServer(t *testing.T) {
 		"CitedBy":            func() error { _, err := r.CitedBy(ctx, "b", []int64{1}); return err },
 		"EpisodeIDsOfBundle": func() error { _, err := r.EpisodeIDsOfBundle(ctx, "b", []int64{1}); return err },
 		"ListEpisodeStates":  func() error { _, _, err := r.ListEpisodeStates(ctx, "b", EpisodeFilter{}, 1); return err },
+		"EpisodeLogInWindow": func() error {
+			_, _, _, err := r.EpisodeLogInWindow(ctx, []string{"b"}, time.Time{}, time.Time{}, EpisodeFilter{}, 0, 1)
+			return err
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.Error(t, call())
