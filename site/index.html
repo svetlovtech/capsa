@@ -491,7 +491,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             </ol>
             <noscript
               ><p class="flow-fallback">
-                For semantic search an embeddings endpoint returns a query vector to capsa, which searches the
+                For search by meaning an embeddings endpoint returns a query vector to capsa, which searches the
                 HelixDB vector index.
               </p></noscript
             >
@@ -707,7 +707,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             <details>
               <summary>What does a search cost?</summary>
               <p>
-                Word search uses your own server. Semantic search embeds the query and can reuse a cached
+                Word search uses your own server. Search by meaning embeds the query and can reuse a cached
                 embedding. A local model runs on your hardware. A hosted provider charges for embeddings
                 and, if enabled, reranking.
                 <a href="https://github.com/svetlovtech/capsa#quality-and-cost">See the measured costs per query and for indexing</a>.
@@ -716,7 +716,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             <details>
               <summary>What does the model provider see?</summary>
               <p>
-                Word search runs on the graph alone. For semantic search, the embeddings endpoint sees indexed
+                Word search runs on the graph alone. For search by meaning, the embeddings endpoint sees indexed
                 chunks and search queries, and embeds waiting episodes. An optional reranker receives
                 candidate text. Run the providers locally to keep that traffic on your machine. capsa calls no
                 generative model.
