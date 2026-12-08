@@ -76,13 +76,17 @@ func TestDocumentsCountTheCatalog(t *testing.T) {
 	cardinal, _ := countWord(t, onByDefault)
 	_, ordinal := countWord(t, withLiteral)
 	first := strings.ToUpper(cardinal[:1]) + cardinal[1:]
+	article := "a"
+	if strings.ContainsRune("aeiou", rune(ordinal[0])) {
+		article = "an"
+	}
 	for _, d := range []struct {
 		path    string
 		phrases []string
 	}{
 		{documentREADME, []string{
 			first + " tools on by default — four groups",
-			fmt.Sprintf("with %s tools on by default and an %s, `memory_grep`, opt-in", cardinal, ordinal),
+			fmt.Sprintf("with %s tools on by default and %s %s, `memory_grep`, opt-in", cardinal, article, ordinal),
 			fmt.Sprintf("a `read` token sees %d tools, `read` + `write` %d, every scope %d", reader, writer, every),
 		}},
 		{documentSetupSkill, []string{

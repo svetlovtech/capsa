@@ -257,7 +257,7 @@ var bare = map[string]bool{
 // readTools are the tools a host may auto-approve.
 var readTools = map[string]bool{
 	toolMemorySearch: true, toolMemoryGet: true, toolMemoryList: true, toolMemoryChanges: true, toolMemoryInbox: true,
-	toolTaskList: true, toolMemoryWhoami: true,
+	toolTaskList: true, toolMemoryHealth: true, toolMemoryWhoami: true,
 }
 
 // A token sees exactly the tools its scopes allow, in the house order, each
@@ -265,11 +265,11 @@ var readTools = map[string]bool{
 func TestToolsListPerScope(t *testing.T) {
 	f := newFixture(t)
 	for profile, want := range map[string][]string{
-		tokenReader: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryInbox, toolOKFLint, toolTaskList, toolMemoryWhoami},
+		tokenReader: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryInbox, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
 		tokenWriter: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate, toolMemoryRemember,
-			toolMemoryInbox, toolMemoryConsolidate, toolOKFLint, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
+			toolMemoryInbox, toolMemoryConsolidate, toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
 		tokenAdmin: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate, toolMemoryRemember,
-			toolMemoryInbox, toolMemoryConsolidate, toolOKFLint, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
+			toolMemoryInbox, toolMemoryConsolidate, toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
 	} {
 		t.Run(profile, func(t *testing.T) {
 			e := f.endpoint(t, f.plain[profile])
