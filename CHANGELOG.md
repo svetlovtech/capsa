@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+### Changed
+
+- **search** — a logged search keeps the concepts it found: its row of the query log stores the keys (`slug/path`) of the first eight
+  hits of its answer, a concept once, in the answer's order, and the admin API's `/queries` and `/queries/{id}` answer them as `hits`
+  beside `token_id` and `bundle` (each absent when the row has none). Identifiers only — no text, no score; a row written before
+  holds none. The write stays unawaited, without a counter and without an audit row; the fold, the statistics and the retention are
+  as they were.
+
+
 ## [0.3.6] - 2026-12-08
 
 `capsa init`, the secret gate at the import, the compose files of the published image and a checklist of a setup
@@ -68,18 +77,6 @@ and Fixed.
   skips — is pinned by tests, and `docs/helixdb.md` section 8 says what is measured and what is only pinned.
 
 ### Changed
-
-- **search** — a logged search keeps the concepts it found: its row of the query log stores the keys (`slug/path`) of the first eight
-  hits of its answer, a concept once, in the answer's order, and the admin API's `/queries` and `/queries/{id}` answer them as `hits`
-  beside `token_id` and `bundle` (each absent when the row has none). Identifiers only — no text, no score; a row written before
-  holds none. The write stays unawaited, without a counter and without an audit row; the fold, the statistics and the retention are
-  as they were.
-- **docs** — The setup skill is a checklist around `capsa init` — 146 lines against 927: preflight, the install in its
-  three cases, verify, the knowledge, a client, the hand-over, the ten failures an installer meets and the rules of the
-  agent. Its Troubleshooting table moves whole to `docs/troubleshooting.md`, which the README and AGENTS.md point to. The
-  README, the skill and the landing name no release's number: the current release is on `releases/latest`, and the commands
-  take `@latest`, `:latest` and the install script, which reads the page itself. Their counts are held by tests to what they
-  count — the tools on by default to `tools/list`, the lint rules to the registry (the README said 47 and 50 against 51).
 
 - **cli** — The compose file runs the published image (`ghcr.io/svetlovtech/capsa:<tag>`, the release's by default;
   `CAPSA_IMAGE_TAG` names another) and builds nothing: one file, fetched into an empty directory, is a whole install —
