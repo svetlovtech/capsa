@@ -172,15 +172,18 @@ release:
 
     A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, consolidated by the agent, served over MCP.
 
-    The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.3.1:**
+    The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.3.2:**
 
-    - **The console on a narrow screen.** Under 760px the rail is one control — «Menu · <the current section>» in the bar's one row — opening the seven sections as a list; the board is a list by a status, one column's cards as full-width rows; a table's first column stays while the rest scrolls inside its wrapper. Every route was walked at 390, 360 and 820: no sideways scroll, no page error.
-    - **Activity's latency is the server's.** `GET /api/admin/pulse?days=` answers `p50_ms` and `p95_ms` of the whole window — the nearest rank over every search counted, empty ones among them — and Activity's head reads its two figures there, on a cut listing too.
-    - **The roadmap says what the tree has** (AGENTS.md): the embedding recipe `v2` is the default since 0.2.0; **the reranker is not adopted** — it stays opt-in behind `CAPSA_RERANK_BASE_URL` and off by default.
+    - **A page of eight hits holds eight files.** `memory_search`'s default page keeps one chunk of a concept among its first eight hits, so it holds eight distinct files whenever its candidate pool has them — the answer is of files. A file's rank among the distinct ones of an answer does not move.
+    - **The linter sees the mess.** Five hygiene rules, none an error — an unknown frontmatter key, a body over 32 KiB, an island with no link in and no link out, a title of one word or shared — and the missing link targets ranked by the links that point at them: `capsa lint` names the five most wanted. The registry is 50 rules.
+    - **The hygiene of a bundle in one answer.** `capsa lint --slug` prints it and `GET /bundles/{slug}/hygiene` answers it: the counts by folder, by type and by writer — which is what tells whose template forgets links — with the keys most used, the targets most wanted and the backlog. **Hygiene is the console's third Memory screen** (`/admin/hygiene`).
+    - **A task hands itself on, and a claim gets its context.** `task_update` with `action: release` takes a `handoff` — written with the release, read by the next claim. `task_claim` with `context: true` also answers the concepts nearest to the task's title and its dependencies: one search, no model.
+    - **A table keeps its columns' width on a narrow screen** — every cell a floor of four characters.
 
     **Read this before you run it.**
 
-    - **Upgrading from 0.3.1:** the binary or the image replaced, and nothing else — there are no migrations; `capsa doctor` says `ready`.
+    - **Upgrading from 0.3.2:** the binary or the image replaced, and nothing else — there are no migrations, and no vector is made again: the search's page changed, not the vectors; `capsa doctor` says `ready`.
+    - **The linter is stricter:** a bundle that linted to a handful of warnings may lint to thousands — an unknown frontmatter key is a warning now (the spec asks `x-<producer>-<name>`), and an island, a giant body or a one-word title an info. `capsa lint --slug <bundle>` prints the hygiene; `capsa lint --fix` fixes what it always could.
     - **`v0.2.0` and `v0.3.0` are retracted:** the history was rewritten after them, so their tags point at commits that are not the ones their assets were built from — the code is the same. `go install …@latest` finds `@{{ .Version }}` first; a pin to one of the two keeps working from the Go module proxy, and `go get` warns that it is retracted. `v0.1.0` is retracted too — it ran on a store that is gone.
     - The HelixDB server is at 0.0.x: it has **no authentication of its own and no backup of its own**. Keep it on loopback or behind a proxy you trust, give it a `HELIX_DATA_DIR`, and back the volume up yourself.
     - capsa stores **plaintext**. There is no encryption setting.
