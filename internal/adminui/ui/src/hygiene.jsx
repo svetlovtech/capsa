@@ -561,6 +561,7 @@ function FixDialog({ slug, n, onClose, onFixed }) {
     <Dialog
       title={`Apply the safe fixes to ${slug}?`}
       onClose={close}
+      locked={busy}
       actions={
         <>
           <button type="button" className="btn btn-quiet" onClick={close} autoFocus disabled={busy}>
