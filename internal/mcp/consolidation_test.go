@@ -376,8 +376,8 @@ func TestConsolidationGroup(t *testing.T) {
 	oe := &endpoint{t: t, url: served(t, only), token: f.plain[tokenAdmin]}
 	assert.Equal(t, []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate, toolMemoryRemember,
 		toolMemoryInbox, toolMemoryConsolidate, toolMemoryWhoami}, mustNames(t, oe))
-	// Every group: seventeen, in the house order.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 17)
+	// Every group: eighteen, in the house order.
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 18)
 }
 
 // derived_from on the two writes records provenance: the key in the file,
