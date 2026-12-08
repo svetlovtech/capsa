@@ -562,14 +562,26 @@ code {
 
 /* ---------- the gate ---------- */
 
+/* The gate is the login: one card in the middle of the page — the brand,
+   the form and the one way to make a user. */
 .gate {
   display: grid;
   align-content: center;
-  gap: var(--space-4);
-  width: min(440px, 100%);
+  width: min(30rem, calc(100% - 2rem));
   min-height: 100vh;
   margin: 0 auto;
-  padding: var(--space-5);
+  padding: var(--space-4) 0;
+}
+
+.gate .view {
+  padding: clamp(20px, 4vw, 40px);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-raised);
+}
+
+.gate-brand {
+  margin-bottom: var(--space-5);
 }
 
 .gate-form {
@@ -789,8 +801,12 @@ code {
     padding: var(--space-2) 10px;
   }
 
-  .rail-find {
-    margin-top: var(--space-2);
+  .rail-find-menu {
+    display: list-item;
+  }
+
+  .rail .rail-find {
+    display: none;
   }
 
   .rail-foot .btn,
