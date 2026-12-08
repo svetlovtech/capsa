@@ -2,6 +2,11 @@
 
 ### Added
 
+- **mcp** — `memory_health`: the hygiene of a bundle over MCP — the block the console's Hygiene page reads (islands, giants,
+  dangling targets, stale, the unknown keys, the rows by folder, by type and by writer, the backlog) for a bundle named, or a line
+  of figures a bundle for every bundle the token may read when none is. A read tool of the `lint` group: no finding a line
+  (`okf_lint`'s), nothing written, no model called; the restriction holds as on every read, and the block's rows are fitted to
+  the byte budget. The catalog is eighteen tools on by default.
 - **cli** — `capsa init`: one command from nothing to a working capsa. The home's env file (`~/.config/capsa/.env`, mode
   `0600`) first — every later command on the host is given `ENV_FILE=<home>/.env` —, a server (`--docker` starts capsa and a
   HelixDB server from the two compose files the binary embeds and waits for `/readyz`; `--helix URL` starts nothing and writes
