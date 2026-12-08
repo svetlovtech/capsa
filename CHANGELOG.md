@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Added
+
+- **adminui** — the palette: Ctrl+K (⌘K on a Mac), `/` outside a text control or «Find…» in the rail opens one field over every
+  screen, bundle and concept of every bundle — whatever their status and whatever a page's filter hides — found by path, title and
+  description, in the query's other writings too (the look-alikes of a path, the other keyboard's layout); a choice opens the
+  screen or the reader through the leave guard. Every dialog of the console now returns the focus to its trigger on Escape.
+
 ### Changed
 
 - **search** — a logged search keeps the concepts it found: its row of the query log stores the keys (`slug/path`) of the first eight
@@ -7,7 +14,6 @@
   beside `token_id` and `bundle` (each absent when the row has none). Identifiers only — no text, no score; a row written before
   holds none. The write stays unawaited, without a counter and without an audit row; the fold, the statistics and the retention are
   as they were.
-
 
 ## [0.3.6] - 2026-12-08
 
@@ -44,10 +50,6 @@ and Fixed.
 
 ### Added
 
-- **adminui** — the palette: Ctrl+K (⌘K on a Mac), `/` outside a text control or «Find…» in the rail opens one field over every
-  screen, bundle and concept of every bundle — whatever their status and whatever a page's filter hides — found by path, title and
-  description, in the query's other writings too (the look-alikes of a path, the other keyboard's layout); a choice opens the
-  screen or the reader through the leave guard. Every dialog of the console now returns the focus to its trigger on Escape.
 - **cli** — `capsa init`: one command from nothing to a working capsa. The home's env file (`~/.config/capsa/.env`, mode
   `0600`) first — every later command on the host is given `ENV_FILE=<home>/.env` —, a server (`--docker` starts capsa and a
   HelixDB server from the two compose files the binary embeds and waits for `/readyz`; `--helix URL` starts nothing and writes
