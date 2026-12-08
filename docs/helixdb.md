@@ -738,13 +738,10 @@ v0.0.13–v0.0.21.
   `episode_log_window.go`, and written under "What the read assumes",
   section 3.
 
-- The product's own numbers on this store: the 80 % R@5 of the vectors and
-  the 56 % of the word search are PostgreSQL's, through `memory_search`. The
-  baseline is re-measured through the product before any of it is quoted for
-  HelixDB. **Measured 2026-12-05**, through the product on the
-  graph: the vectors 80.0 % R@5 and MRR@10 0.641, 90.0 % / 0.761 with
-  `rerank-3-lite`, the word search 58.6 % / 0.419 —
-  [the benchmark](benchmark.md).
+- The product's own numbers on a corpus of another size. **Measured
+  2026-12-05**, through the product on the graph (5,758 chunks): the vectors
+  80.0 % R@5 and MRR@10 0.641, 90.0 % / 0.761 with `rerank-3-lite`, the word
+  search 58.6 % / 0.419 — [the benchmark](benchmark.md).
 - A second bundle's weight in BM25: with one tenant partition per bundle the
   term statistics are the bundle's; on the corpus of one bundle there is
   nothing to compare.
