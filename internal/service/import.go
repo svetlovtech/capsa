@@ -3,6 +3,7 @@ package service
 // The import: a directory stored as a bundle, a sequence of requests whose audit row says whether it completed
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -31,13 +33,17 @@ type ImportStats struct {
 	ClaimedLeft int `json:"claimed_left"`
 	Edges       int `json:"edges"`
 	Pending     int `json:"pending_chunks"`
+	// Excluded is how many files the scan's Exclude patterns left out of
+	// the directory: they are not in the bundle as this import reads it,
+	// and under prune their stored concepts go.
+	Excluded int `json:"excluded"`
 	// Complete is false on a run that failed after it changed something:
 	// what it stored stands, the import's audit row says so, and the same
 	// command finishes the work. The stats come back with the error too.
 	Complete bool `json:"complete"`
 	// Lint counts what the linter found in the directory. It never blocks
 	// the import: the spec is permissive, and the concepts are stored.
-	Lint LintCounts `json:"lint"`
+	Lint ImportLint `json:"lint"`
 }
 
 // changed is how many concepts a run created, updated or removed: whether a
@@ -52,10 +58,47 @@ func (st *ImportStats) row(complete bool) (json.RawMessage, error) {
 	return raw, err              //nolint:wrapcheck // worded by every caller with its action
 }
 
-// LintCounts is the errors and warnings of a lint run.
+// LintCounts is the errors and warnings of a lint run over one file — what a
+// write answers beside its concept. The MCP tools' output schema is drawn
+// from this type: a field added here is bytes in every write's catalog, and
+// the catalog's byte budget is a ratchet.
 type LintCounts struct {
 	Errors   int `json:"errors"`
 	Warnings int `json:"warnings"`
+}
+
+// ImportLint is the lint of an import over its directory: the counts, and
+// TopRules — the rules most of the findings come from: at most topShown,
+// errors, warnings and infos counted together, the most first and a tie in
+// id order. Nil without a finding. An import alone answers them.
+type ImportLint struct {
+	LintCounts
+	TopRules []RuleCount `json:"top_rules,omitempty"`
+}
+
+// RuleCount is how many findings one rule has.
+type RuleCount struct {
+	ID       string       `json:"id"`
+	Severity okf.Severity `json:"severity"`
+	Count    int          `json:"count"`
+}
+
+// topShown is how many rules an import's lint names.
+const topShown = 5
+
+// ImportOptions is what an import is asked to do, beside the directory and
+// the slug.
+type ImportOptions struct {
+	// Prune removes the concepts of the bundle that the directory no longer
+	// holds.
+	Prune bool
+	// Wrap turns the directory's plain markdown files (no `type`) into
+	// concepts.
+	Wrap bool
+	// Exclude is the scan's (okf.ScanBundleOptions.Exclude): what its
+	// patterns name is not in the directory as the import reads it — never
+	// linted, never stored, and under Prune a stored concept of it goes.
+	Exclude []string
 }
 
 // ImportBundle stores the OKF bundle under dir as slug. Unchanged concepts
@@ -84,10 +127,17 @@ type LintCounts struct {
 // the next import the bundle is a prefix of the directory. The stats come
 // back with a failure's error too — what was stored, for the command to say.
 func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, prune, wrap bool) (*ImportStats, error) {
+	return s.ImportBundleWith(ctx, actor, dir, slug, ImportOptions{Prune: prune, Wrap: wrap})
+}
+
+// ImportBundleWith is ImportBundle under its options; the lint of the
+// directory is the scan's — an excluded file has no finding — and the stats
+// count what the patterns left out.
+func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string, opts ImportOptions) (*ImportStats, error) {
 	if !validSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
 	}
-	b, err := okf.ScanBundle(dir)
+	b, err := okf.ScanBundleWith(dir, okf.ScanBundleOptions{Exclude: opts.Exclude})
 	if err != nil {
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
@@ -100,7 +150,7 @@ func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, pru
 	if title == "" {
 		title = slug
 	}
-	return s.runImport(ctx, actor, src, b, slug, title, prune, wrap)
+	return s.runImport(ctx, actor, src, b, slug, title, opts.Prune, opts.Wrap)
 }
 
 // runImport is the body of an import: the sequence of its requests.
@@ -115,7 +165,7 @@ func (s *Service) runImport(ctx context.Context, actor string, src *os.Root, b *
 	}
 	r := &importRun{
 		s: s, actor: actor, slug: slug, root: b.Root, bundle: bundle,
-		st: &ImportStats{Concepts: len(concepts), Complete: true, Lint: lintCounts(b)},
+		st: &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: importLint(b)},
 	}
 	paths, left, err := r.storeConcepts(ctx, concepts, sourceHashes)
 	if err != nil {
@@ -156,14 +206,43 @@ func importConcepts(src *os.Root, b *okf.Bundle, wrap bool) (concepts []*okf.Con
 	return concepts, sourceHashes, nil
 }
 
-// lintCounts is what the linter found in the directory; it never blocks the
+// importLint is what the linter found in the directory; it never blocks the
 // import (LintBundle fails only on a nil bundle), so a lint that failed
 // counts nothing.
-func lintCounts(b *okf.Bundle) LintCounts {
+func importLint(b *okf.Bundle) ImportLint {
 	if rep, err := okf.LintBundle(b, okf.LintOptions{}); err == nil {
-		return LintCounts{Errors: rep.Errors, Warnings: rep.Warnings}
+		return ImportLint{Errors: rep.Errors, Warnings: rep.Warnings, TopRules: topRules(rep.Findings)}
 	}
-	return LintCounts{}
+	return ImportLint{}
+}
+
+// topRules ranks a report's findings by their rule: the topShown with the
+// most, errors, warnings and infos counted together, the most first and a
+// tie in id order. Nil without a finding.
+func topRules(findings []okf.Finding) []RuleCount {
+	counts := map[string]*RuleCount{}
+	for _, f := range findings {
+		c := counts[f.Rule]
+		if c == nil {
+			c = &RuleCount{ID: f.Rule, Severity: f.Severity}
+			counts[f.Rule] = c
+		}
+		c.Count++
+	}
+	out := make([]RuleCount, 0, len(counts))
+	for _, c := range counts {
+		out = append(out, *c)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	slices.SortFunc(out, func(a, b RuleCount) int {
+		if c := cmp.Compare(b.Count, a.Count); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	return out[:min(topShown, len(out))]
 }
 
 // importRun is an import's sequence of requests as it goes: who runs it, the
@@ -312,8 +391,18 @@ func (r *importRun) row(ctx context.Context) (*ImportStats, error) {
 	if err := r.s.repo.Audit(ctx, "", r.actor, "bundle.import", r.bundle.ID, r.root, detail); err != nil {
 		return r.st, fmt.Errorf("import bundle: %w", err)
 	}
-	r.s.logger.Info("capsa: bundle imported", "bundle", r.slug, "concepts", r.st.Concepts, "created", r.st.Created,
-		"updated", r.st.Updated, "pending", r.st.Pending, "claimed_left", r.st.ClaimedLeft, "lint_errors", r.st.Lint.Errors, "lint_warnings", r.st.Lint.Warnings)
+	args := []any{"bundle", r.slug, "concepts", r.st.Concepts, "created", r.st.Created, "updated", r.st.Updated, "pending", r.st.Pending,
+		"claimed_left", r.st.ClaimedLeft, "excluded", r.st.Excluded, "lint_errors", r.st.Lint.Errors, "lint_warnings", r.st.Lint.Warnings}
+	if top := r.st.Lint.TopRules; len(top) > 0 {
+		// What the counts come from, `id:count` a rule: without a finding
+		// there is nothing to name.
+		keys := make([]string, len(top))
+		for i, r := range top {
+			keys[i] = r.ID + ":" + strconv.Itoa(r.Count)
+		}
+		args = append(args, "lint_top", keys)
+	}
+	r.s.logger.Info("capsa: bundle imported", args...)
 	return r.st, nil
 }
 

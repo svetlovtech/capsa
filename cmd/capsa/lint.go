@@ -31,6 +31,7 @@ const cliLintActor = "cli:lint"
 // the fixes that are deterministic and lossless.
 func newLintCmd(c *cli) *cobra.Command {
 	var dir, slug, format string
+	var exclude []string
 	var listRules, strict, fix, yes bool
 	cmd := &cobra.Command{
 		Use:   "lint (--dir PATH | --slug SLUG) [--format text|json|sarif] [--strict] [--fix [--yes]]",
@@ -54,6 +55,9 @@ would change something; 2 for a usage error.`,
 			if err := lintTargetUsage(dir, slug); err != nil || slug == "" {
 				return err // a misuse; or a directory, which needs no configuration
 			}
+			if err := lintExcludeUsage(exclude, dir); err != nil {
+				return err
+			}
 			return cmd.Parent().PersistentPreRunE(cmd, nil)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -61,12 +65,14 @@ would change something; 2 for a usage error.`,
 				return printRules(cmd.OutOrStdout(), format)
 			}
 			if dir != "" {
-				return lintDirectory(cmd, dir, format, strict, fix, yes)
+				return lintDirectory(cmd, dir, exclude, format, strict, fix, yes)
 			}
 			return lintStored(c, cmd, slug, format, strict, fix, yes)
 		},
 	}
 	cmd.Flags().StringVarP(&dir, "dir", "d", "", "bundle directory (OKF markdown tree)")
+	cmd.Flags().StringArrayVarP(&exclude, "exclude", "e", nil,
+		"with --dir: leave what the pattern names out of the bundle (repeatable; a name at any depth, a directory with its tree)")
 	cmd.Flags().StringVarP(&slug, "slug", "s", "", "bundle slug (a stored bundle)")
 	cmd.Flags().StringVarP(&format, "format", "f", formatText, "output: text, json, or sarif (2.1.0, for code scanning)")
 	cmd.Flags().BoolVarP(&listRules, "rules", "r", false, "list the rules (id, severity, description) and exit")
@@ -136,10 +142,20 @@ func lintTargetUsage(dir, slug string) error {
 	return nil
 }
 
-// lintDirectory lints a bundle directory. A file the scan cannot read is a
-// finding, not the end of the lint.
-func lintDirectory(cmd *cobra.Command, dir, format string, strict, fix, yes bool) error {
-	b, err := okf.ScanBundleWith(dir, okf.ScanBundleOptions{Lenient: true})
+// lintExcludeUsage refuses --exclude without --dir: its patterns are read
+// against a directory, and a stored bundle has none.
+func lintExcludeUsage(exclude []string, dir string) error {
+	if len(exclude) > 0 && dir == "" {
+		return usagef("--exclude is read against --dir: its patterns name paths of a directory, and a stored bundle has none")
+	}
+	return nil
+}
+
+// lintDirectory lints a bundle directory — without what the excludes name,
+// which the scan leaves out before the lint and the hygiene both read it. A
+// file the scan cannot read is a finding, not the end of the lint.
+func lintDirectory(cmd *cobra.Command, dir string, exclude []string, format string, strict, fix, yes bool) error {
+	b, err := okf.ScanBundleWith(dir, okf.ScanBundleOptions{Lenient: true, Exclude: exclude})
 	if err != nil {
 		return fmt.Errorf("lint: %w", err)
 	}
@@ -153,7 +169,7 @@ func lintDirectory(cmd *cobra.Command, dir, format string, strict, fix, yes bool
 		h := okf.HygieneOf(dir, &report.LintReport, okf.FactsOf(b.Concepts))
 		return printWithHygiene(cmd.OutOrStdout(), format, report, h, nil, directoryReport{LintReport: report, Hygiene: h}, strict)
 	}
-	report, applied, err := fixDirectory(dir, report, yes)
+	report, applied, err := fixDirectory(dir, exclude, report, yes)
 	if err != nil {
 		return err
 	}
@@ -162,9 +178,9 @@ func lintDirectory(cmd *cobra.Command, dir, format string, strict, fix, yes bool
 
 // fixDirectory applies the fixes of a directory's report. Without yes
 // nothing is written: the report is the one linted and `applied` is the plan.
-// With it the fixed files are written, the directory is linted again, and the
-// report is what is left.
-func fixDirectory(dir string, report *service.LintReport, yes bool) (*service.LintReport, []string, error) {
+// With it the fixed files are written, the directory is linted again — the
+// same scan, the same excludes — and the report is what is left.
+func fixDirectory(dir string, exclude []string, report *service.LintReport, yes bool) (*service.LintReport, []string, error) {
 	rt, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("lint: %w", err)
@@ -188,7 +204,7 @@ func fixDirectory(dir string, report *service.LintReport, yes bool) (*service.Li
 	if err := writeChanged(rt, changed); err != nil {
 		return nil, nil, err
 	}
-	b, err := okf.ScanBundleWith(dir, okf.ScanBundleOptions{Lenient: true})
+	b, err := okf.ScanBundleWith(dir, okf.ScanBundleOptions{Lenient: true, Exclude: exclude})
 	if err != nil {
 		return nil, nil, fmt.Errorf("lint: %w", err)
 	}
