@@ -363,7 +363,7 @@ A call asks for it with `mode: vector+rerank` or `mode: fts+rerank` ([how a sear
 
 ## CLI reference
 
-Every command reads the `CAPSA_*` settings, prints indented JSON on stdout and its diagnostics on stderr, and exits `0` on success, `1` on failure, `2` on a usage error. Every command that opens the store ensures the graph's indexes first, so `import` works before the server has ever started.
+Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, its diagnostics on stderr. It exits `0` on success, `1` on failure, `2` on a usage error. Every command that opens the store ensures the graph's indexes first, so `import` works before the server has ever started.
 
 | Command | Flags | What it does |
 | --- | --- | --- |
