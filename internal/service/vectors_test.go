@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -15,6 +16,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // embeddingCounter counts the calls a service makes to its provider: what
@@ -166,6 +168,7 @@ func TestVectorsImportSkipped(t *testing.T) {
 	v, err = novectors.ImportVectors(ctx, "kb", t.TempDir())
 	require.NoError(t, err)
 	require.Contains(t, v.Skipped, "no such file")
+	require.Empty(t, v.Note, "a directory without a sidecar is the import of today: nothing is printed")
 }
 
 // TestVectorsImportStale is a file edited after the export: its vectors are
@@ -238,4 +241,78 @@ func TestVectorsImportRefused(t *testing.T) {
 	bundles, err := dst.ListBundles(ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, written, bundles[0].Pending, "nothing was taken")
+}
+
+// TestVectorsSidecarIsInvisible: the sidecar is a dot-path. An export
+// without the vectors writes the files an export with them writes, and
+// leaves a sidecar of an earlier export where it is; the scan, the lint,
+// the import's secret gate and the prune never read it — whatever it holds.
+func TestVectorsSidecarIsInvisible(t *testing.T) {
+	ctx := t.Context()
+	src, _ := newService(t, embed.NewFake(store.VectorDim))
+	_, err := src.ImportBundle(ctx, "agent", writeFiles(t, vectorFiles), "kb", false, false)
+	require.NoError(t, err)
+	_, err = src.IndexPass(ctx, 128)
+	require.NoError(t, err)
+	plain := filepath.Join(t.TempDir(), "plain")
+	_, err = src.ExportBundle(ctx, "kb", plain, false)
+	require.NoError(t, err)
+	with := filepath.Join(t.TempDir(), "with")
+	_, err = src.ExportBundle(ctx, "kb", with, false)
+	require.NoError(t, err)
+	n, err := src.ExportVectors(ctx, "kb", with)
+	require.NoError(t, err)
+	require.Positive(t, n)
+	files := treeOf(t, plain)
+	seen := treeOf(t, with)
+	_, has := seen[".capsa"]
+	require.True(t, has, "the sidecar is written under a directory of its own")
+	require.Equal(t, files, withoutKeys(seen, ".capsa", VectorsFile), "the sidecar changes no file beside it")
+
+	// A sidecar whose bytes would be named as a secret if anything read
+	// them — assembled here, so that no file of the tree holds it.
+	raw := []byte("-----BEGIN " + "PRIVATE KEY-----\n")
+	require.NotEmpty(t, okf.SecretsIn(VectorsFile, raw), "the test's bytes would be refused in a file of the bundle")
+	sidecar := filepath.Join(with, VectorsFile)
+	require.NoError(t, os.WriteFile(sidecar, raw, 0o600))
+
+	b, err := okf.ScanBundle(with)
+	require.NoError(t, err)
+	require.Len(t, b.Concepts, len(vectorFiles))
+	require.Empty(t, b.Assets)
+	require.Empty(t, b.Skipped)
+	report, err := okf.LintBundle(b, okf.LintOptions{})
+	require.NoError(t, err)
+	require.Empty(t, okf.SecretsOf(report))
+
+	// The import's gate reads the files alone; the prune finds no concept
+	// in the sidecar and removes no file.
+	dst := vectorService(t, embed.NewFake(store.VectorDim))
+	st, err := dst.ImportBundle(ctx, "agent", with, "kb", false, false)
+	require.NoError(t, err, "the sidecar is not stored, and does not refuse the directory")
+	require.Equal(t, len(vectorFiles), st.Concepts)
+	require.NoError(t, os.Remove(filepath.Join(with, "guide", "print.md")))
+	st, err = dst.ImportBundle(ctx, "agent", with, "kb", true, false)
+	require.NoError(t, err)
+	require.Equal(t, 1, st.Removed)
+	_, err = os.Stat(sidecar)
+	require.NoError(t, err, "the prune removes concepts, never a file")
+
+	// Exported again without the vectors, into the directory that holds
+	// one: no file capsa did not write in this run is touched.
+	_, err = src.ExportBundle(ctx, "kb", with, true)
+	require.NoError(t, err)
+	data, err := os.ReadFile(sidecar)
+	require.NoError(t, err)
+	require.Equal(t, raw, data, "a sidecar of an earlier export stays")
+}
+
+func withoutKeys(m map[string][]byte, keys ...string) map[string][]byte {
+	out := make(map[string][]byte, len(m))
+	for k, v := range m {
+		if !slices.Contains(keys, k) {
+			out[k] = v
+		}
+	}
+	return out
 }
