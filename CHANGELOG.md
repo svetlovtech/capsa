@@ -2,6 +2,8 @@
 
 ### Changed
 
+- **docs** — the release notes and `go.mod` say only what a reader does now: where the server listens, where the data
+  stands, how it is backed up.
 - **search** — a logged search keeps the concepts it found: its row of the query log stores the keys (`slug/path`) of the first eight
   hits of its answer, a concept once, in the answer's order, and the admin API's `/queries` and `/queries/{id}` answer them as `hits`
   beside `token_id` and `bundle` (each absent when the row has none). Identifiers only — no text, no score; a row written before
