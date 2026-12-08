@@ -147,7 +147,7 @@ function SaveProblem({ st }) {
           locked={st.busy}
           actions={
             <>
-              <button type="button" className="btn btn-quiet" onClick={() => st.setAsk(null)} autoFocus>
+              <button type="button" className="btn btn-quiet" onClick={() => st.setAsk(null)} autoFocus disabled={st.busy}>
                 Keep editing
               </button>
               <OverwriteButton st={st} />
@@ -440,7 +440,7 @@ function Versions({ slug, view, onSaved }) {
                   locked={st.busy}
                   actions={
                     <>
-                      <button type="button" className="btn btn-quiet" onClick={() => setConfirming(null)} autoFocus>
+                      <button type="button" className="btn btn-quiet" onClick={() => setConfirming(null)} autoFocus disabled={st.busy}>
                         Keep the current version
                       </button>
                       <button

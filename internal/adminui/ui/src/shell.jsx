@@ -195,7 +195,7 @@ export function Shell({ login, onSignOut, route }) {
           locked={leaving}
           actions={
             <>
-              <button type="button" className="btn btn-quiet" onClick={cancel} autoFocus>
+              <button type="button" className="btn btn-quiet" onClick={cancel} autoFocus disabled={leaving}>
                 Stay signed in
               </button>
               <button type="button" className="btn btn-danger" onClick={signOut}>

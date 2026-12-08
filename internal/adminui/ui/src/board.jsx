@@ -673,7 +673,7 @@ function Board({ slug, limit, lead, live, heading = 'h2', missing, reload, onRea
           locked={moving === dialog.card.path}
           actions={
             <>
-              <button type="button" className="btn btn-quiet" onClick={() => setDialog(null)} autoFocus>
+              <button type="button" className="btn btn-quiet" onClick={() => setDialog(null)} autoFocus disabled={moving === dialog.card.path}>
                 Keep it
               </button>
               <button type="button" className="btn btn-danger" onClick={() => closeAs('cancel', dialog.card)}>
@@ -984,7 +984,7 @@ function NewTask({ slug, base, tasks, onClose, onCreated }) {
       locked={busy}
       actions={
         <>
-          <button type="button" className="btn btn-quiet" onClick={onClose} autoFocus>
+          <button type="button" className="btn btn-quiet" onClick={onClose} autoFocus disabled={busy}>
             Cancel
           </button>
           <button type="submit" form="board-new" className="btn btn-primary" disabled={busy || title.trim() === ''}>
@@ -1097,7 +1097,7 @@ function EditTask({ base, card, tasks, onClose, onSaved }) {
       locked={busy}
       actions={
         <>
-          <button type="button" className="btn btn-quiet" onClick={onClose}>
+          <button type="button" className="btn btn-quiet" onClick={onClose} disabled={busy}>
             Close
           </button>
           <button type="submit" form="board-edit" className="btn btn-primary" disabled={cantSave}>
@@ -1163,7 +1163,7 @@ function FailTask({ card, locked, error, onClose, onFail }) {
       locked={locked}
       actions={
         <>
-          <button type="button" className="btn btn-quiet" onClick={onClose} autoFocus>
+          <button type="button" className="btn btn-quiet" onClick={onClose} autoFocus disabled={locked}>
             Keep it open
           </button>
           <button type="button" className="btn btn-danger" onClick={() => onFail(reason.trim())}>

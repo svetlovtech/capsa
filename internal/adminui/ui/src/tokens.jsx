@@ -324,7 +324,7 @@ function DeleteBundle({ bundle, busy, error, onClose, onRemove }) {
       locked={busy}
       actions={
         <>
-          <button type="button" className="btn btn-quiet" onClick={onClose}>
+          <button type="button" className="btn btn-quiet" onClick={onClose} disabled={busy}>
             Keep it
           </button>
           <button type="button" className="btn btn-danger" onClick={onRemove} disabled={busy || !sure}>
@@ -678,7 +678,7 @@ export default function TokensScreen() {
           locked={busy}
           actions={
             <>
-              <button type="button" className="btn btn-quiet" onClick={() => setRevoking(null)} autoFocus>
+              <button type="button" className="btn btn-quiet" onClick={() => setRevoking(null)} autoFocus disabled={busy}>
                 Keep it
               </button>
               <button type="button" className="btn btn-danger" onClick={revoke} disabled={busy}>
