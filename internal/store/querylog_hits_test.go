@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"maps"
 	"testing"
 	"time"
 
@@ -74,9 +75,7 @@ func TestQueryEntryOfReadsWhatARowHas(t *testing.T) {
 		"at":         json.RawMessage(`1796747193000`),
 	}
 	with := make(map[string]json.RawMessage, len(props)+3)
-	for k, v := range props {
-		with[k] = v
-	}
+	maps.Copy(with, props)
 	with["token_id"] = json.RawMessage(`"tok"`)
 	with["bundle"] = json.RawMessage(`"bun"`)
 	with["hits"] = json.RawMessage(`["a/one.md","a/two.md"]`)
