@@ -577,6 +577,7 @@ func (l *linter) logFile(r ReservedFile) {
 		l.findings = append(l.findings, *d.fatal)
 		return
 	}
+	l.secrets(d)
 	if d.hasFrontmatter {
 		l.emitf("OKF-E004", r.Path, 1, "log.md has no frontmatter (§9)")
 	}
@@ -599,6 +600,7 @@ func (l *linter) indexFile(r ReservedFile) {
 		l.findings = append(l.findings, *d.fatal)
 		return
 	}
+	l.secrets(d)
 	if root {
 		l.rootIndexVersion(d, r.Path)
 	} else if d.hasFrontmatter {

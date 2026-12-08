@@ -231,10 +231,12 @@ func (l *linter) file(id, dir string, raw []byte, c *Concept) {
 		l.findings = append(l.findings, *d.fatal)
 		return
 	}
+	// Before the parse: a file whose block never closes (OKF-E001) is
+	// stored by --wrap all the same, and a key in it is a key.
+	l.secrets(d)
 	if !l.parse(d) {
 		return
 	}
-	l.secrets(d)
 	if !d.hasFrontmatter {
 		l.emit("OKF-I014", p, 1, "not a concept: the file has no frontmatter; capsa skips it on import (import --wrap stores it as a Document) and memory_put refuses it (§3.2)", "")
 		return

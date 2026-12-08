@@ -185,26 +185,36 @@ func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string,
 	if err != nil {
 		return nil, err
 	}
+	// The plain files the import wraps are read once, here, and the gate asks
+	// of those very bytes: the lint read them a moment before, and one changed
+	// since would be stored as it stands now. A read that fails ends the import
+	// before anything is written.
+	wrapped, err := readWrapped(src, b, opts.Wrap)
+	if err != nil {
+		return nil, err
+	}
+	if err := gateWrapped(wrapped, opts.AllowSecrets); err != nil {
+		return nil, err
+	}
 	title := b.Title
 	if title == "" {
 		title = slug
 	}
-	return s.runImport(ctx, actor, src, b, slug, title, opts, lint, secrets)
+	return s.runImport(ctx, actor, b, slug, title, opts, lint, secrets, wrapped)
 }
 
 // runImport is the body of an import: the sequence of its requests. The
-// lint of the directory — and the gate over it — was made before it, by the
-// caller: lint is what it found and secrets what it let through under
-// AllowSecrets.
-func (s *Service) runImport(ctx context.Context, actor string, src *os.Root, b *okf.Bundle, slug, title string, opts ImportOptions, lint ImportLint, secrets int) (*ImportStats, error) {
+// lint of the directory — and the gate over it, and over the wrapped files'
+// bytes — was made before it, by the caller: lint is what it found, secrets
+// what it let through under AllowSecrets, and wrapped the bytes the wrapped
+// concepts are made from (nil when nothing is wrapped). Nothing is read from
+// the directory inside it: the first write stands after every read.
+func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, slug, title string, opts ImportOptions, lint ImportLint, secrets int, wrapped map[string][]byte) (*ImportStats, error) {
 	bundle, err := s.importTarget(ctx, slug, title, b.Description, b.Version)
 	if err != nil {
 		return nil, err
 	}
-	concepts, sourceHashes, err := importConcepts(src, b, opts.Wrap)
-	if err != nil {
-		return nil, err
-	}
+	concepts, sourceHashes := importConcepts(b, wrapped)
 	r := &importRun{
 		s: s, actor: actor, slug: slug, root: b.Root, bundle: bundle,
 		st: &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lint, SecretsAllowed: secrets},
@@ -230,22 +240,59 @@ func (s *Service) runImport(ctx context.Context, actor string, src *os.Root, b *
 // into concepts with synthesized frontmatter, each with the hash of the file
 // it was made from: their change detection is by the original file, so the
 // timestamp in the frontmatter does not make every re-import a new version.
-func importConcepts(src *os.Root, b *okf.Bundle, wrap bool) (concepts []*okf.Concept, sourceHashes map[string]string, err error) {
+func importConcepts(b *okf.Bundle, wrapped map[string][]byte) (concepts []*okf.Concept, sourceHashes map[string]string) {
 	concepts = b.Concepts
 	sourceHashes = map[string]string{}
-	if !wrap {
-		return concepts, sourceHashes, nil
+	if wrapped == nil {
+		return concepts, sourceHashes
 	}
 	for _, rel := range b.NonConcepts {
-		raw, err := src.ReadFile(rel) // confined to the bundle root, like the scan
-		if err != nil {
-			return nil, nil, fmt.Errorf("import bundle: %w", err)
-		}
+		raw := wrapped[rel] // read once, before the gate; never again
 		c := okf.WrapDocument(okf.ConceptID(rel), path.Dir(rel), raw, time.Now())
 		sourceHashes[c.ID] = hash(string(raw))
 		concepts = append(concepts, c)
 	}
-	return concepts, sourceHashes, nil
+	return concepts, sourceHashes
+}
+
+// readWrapped reads the plain markdown files the import wraps, each once and
+// before the first write: the wrapped concepts are made from these bytes and
+// from no later read. Without Wrap nothing is read and the answer is nil.
+func readWrapped(src *os.Root, b *okf.Bundle, wrap bool) (map[string][]byte, error) {
+	if !wrap {
+		return nil, nil
+	}
+	out := make(map[string][]byte, len(b.NonConcepts))
+	for _, rel := range b.NonConcepts {
+		raw, err := src.ReadFile(rel) // confined to the bundle root, like the scan
+		if err != nil {
+			return nil, fmt.Errorf("import bundle: %w", err)
+		}
+		out[rel] = raw
+	}
+	return out, nil
+}
+
+// gateWrapped is the secret gate over the bytes readWrapped captured: a line
+// that looks like a secret refuses the import unless allow is set. It counts
+// nothing — the lint counted the same files a moment before, and under
+// AllowSecrets its count is the document's. The findings are in path and line
+// order, so the error names the same first one every time.
+func gateWrapped(wrapped map[string][]byte, allow bool) error {
+	found := make([]okf.SecretFinding, 0, len(wrapped))
+	for rel, raw := range wrapped {
+		found = append(found, okf.SecretsIn(okf.ConceptID(rel), raw)...)
+	}
+	if len(found) == 0 || allow {
+		return nil
+	}
+	slices.SortFunc(found, func(a, b okf.SecretFinding) int {
+		if c := cmp.Compare(a.Path, b.Path); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Line, b.Line)
+	})
+	return &SecretsError{Findings: found}
 }
 
 // lintDirectory is the lint of an import over its directory — the counts,
