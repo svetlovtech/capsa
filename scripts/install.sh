@@ -63,6 +63,20 @@ fetch() {
   fi
 }
 
+# fetch_status URL FILE -> the status the server answered for this very
+# request, 000 when none did; the body goes to FILE. curl reports it; wget
+# does not, and its failed request is asked once more (http_status).
+fetch_status() {
+  if command -v curl >/dev/null 2>&1; then
+    status="$(curl -sSL -o "$2" -w '%{http_code}' "$1" 2>/dev/null)" || status=000
+    printf '%s' "${status:-000}"
+  elif command -v wget >/dev/null 2>&1; then
+    if wget -q -O "$2" "$1" 2>/dev/null; then printf '200'; else printf '%s' "$(http_status "$1")"; fi
+  else
+    printf '000'
+  fi
+}
+
 # http_status URL -> the status the server answered last, 000 when none did.
 # A redirect is followed: the download of a release answers 302 before its file.
 http_status() {
@@ -76,11 +90,15 @@ http_status() {
   fi
 }
 
-# explain URL -> why a request of it failed: the status the server answered,
-# or that none did.
+# explain URL -> why a request of it failed: the status the server answered
+# on a second request (wget alone: its first is not reported).
 explain() {
-  status="$(http_status "$1")"
-  case "${status:-000}" in
+  explain_status "$(http_status "$1")"
+}
+
+# explain_status STATUS -> the words of a status.
+explain_status() {
+  case "${1:-000}" in
     404) printf 'the server answered 404: does the release exist? pass --version vX.Y.Z' ;;
     403) printf 'the server answered 403: a limit on requests without an account; wait, or pass --version vX.Y.Z' ;;
     000) printf 'no answer: the network or a proxy; try again' ;;
@@ -148,8 +166,10 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 log "downloading $ARCHIVE"
-fetch "$BASE/$ARCHIVE" >"$tmp/$ARCHIVE" || fail "download failed: $BASE/$ARCHIVE — $(explain "$BASE/$ARCHIVE")"
-fetch "$BASE/checksums.txt" >"$tmp/checksums.txt" || fail "download failed: $BASE/checksums.txt — $(explain "$BASE/checksums.txt")"
+status="$(fetch_status "$BASE/$ARCHIVE" "$tmp/$ARCHIVE")"
+[ "$status" = 200 ] || fail "download failed: $BASE/$ARCHIVE — $(explain_status "$status")"
+status="$(fetch_status "$BASE/checksums.txt" "$tmp/checksums.txt")"
+[ "$status" = 200 ] || fail "download failed: $BASE/checksums.txt — $(explain_status "$status")"
 
 want="$(grep " $ARCHIVE\$" "$tmp/checksums.txt" | cut -d' ' -f1)"
 [ -n "$want" ] || fail "$ARCHIVE is not listed in checksums.txt"

@@ -25,7 +25,8 @@ Every message an installer meets, with its cause and its fix, is in
   or `go install github.com/svetlovtech/capsa/cmd/capsa@latest` (Go 1.27). The current release is
   [the latest one](https://github.com/svetlovtech/capsa/releases/latest) — no document of capsa names
   its number; to pin one, `@v<the release you read this at>`.
-- [ ] `ss -ltn | grep -E ':(8116|6969) ' || echo "8116 and 6969 free"` — a port taken is `--http-port` or `--helix-port` in step 2.
+- [ ] The ports, 8116 and 6969: Linux `ss -ltn | grep -E ':(8116|6969) '`, macOS `lsof -nP -iTCP:8116 -iTCP:6969 -sTCP:LISTEN` —
+  a line: taken (`--http-port` or `--helix-port` in step 2); none: free; neither command there: not checked — say so.
 - [ ] An embeddings endpoint — optional; without it a search answers on the words alone, a fallback.
   Ask which: hosted (every text of a bundle reaches that provider) or local. `CAPSA_EMBEDDINGS_BASE_URL`,
   `CAPSA_EMBEDDINGS_API_KEY` and `CAPSA_EMBEDDINGS_MODEL` in the environment when `capsa init` runs are
@@ -52,10 +53,10 @@ The flags, one a line:
 
 - [ ] With Docker: `capsa init --docker`
 - [ ] A server that exists: `capsa init --helix http://127.0.0.1:6969`
-- [ ] No Docker and no server: a HelixDB server on the host first, then the box above. Its binary is the
-  image's — a container runtime once (Linux amd64 and arm64; elsewhere carried from a Linux machine or
-  built from the engine's source). Nothing in that line is optional: the bare binary listens on every
-  interface, and the server has no authentication of its own. It runs in the foreground; a service unit keeps it running — ask before installing one.
+- [ ] No container runtime and no server: capsa walks no path to a server on that host — the engine's own is Docker
+  Compose (docs.helix-db.com). Run one where Docker is, then the box above. With a runtime but no Compose the server can be
+  native: the image's binary, taken out once (Linux amd64 and arm64) — it listens on every interface by default and has no
+  authentication of its own, so the line binds loopback; it runs in the foreground, and a service unit keeps it running — ask first.
 
   ```bash
   cid=$(docker create ghcr.io/helixdb/helixdb:v0.0.21)
@@ -66,16 +67,18 @@ The flags, one a line:
 
 - [ ] The document on stdout names the home, `env_file`, `server.url`, `server.console_url` and
   `tokens` — `admin` and `agent`, **shown once**: to the user's password manager now, never to a file
-  others read. `stopped: <step>` names where a run that exited 1 stopped; `capsa init --yes` takes it on.
+  others read. `stopped: <step>` names where a run that exited 1 stopped: the same command with `--yes` takes it
+  on — every option repeated (`--helix`, `--bundle`, the rest); an entry made and lost is made again in step 5.
 
 ## 3. Verify
 
-- [ ] `ENV_FILE=~/.config/capsa/.env capsa doctor` — `"ready": true`. A row with `"status": "warn"`
-  leaves it true: read its `fix`.
-- [ ] `ENV_FILE=~/.config/capsa/.env capsa ready` — `ok`.
-- [ ] The console: `server.console_url` of the document (`/admin/`) opens the login in a browser on the
-  host — the page and its login answer a loopback peer alone.
-- [ ] The agent's first call, with the `agent` token in `CAPSA_TOKEN`:
+- [ ] `export ENV_FILE=<env_file of the document>` (the default home's is `~/.config/capsa/.env`) — every later
+  capsa command on this host reads it; the steps below leave it out.
+- [ ] With `--helix` capsa itself is not started: Linux with systemd, `systemctl --user link <server.unit> &&
+  systemctl --user enable --now capsa`; elsewhere run it in the foreground, `capsa serve`, or ask before a service.
+- [ ] `capsa doctor` — `"ready": true` (a `"status": "warn"` row leaves it true: read its `fix`); `capsa ready` — `ok`.
+- [ ] The console: `server.console_url` of the document (`/admin/`) opens the login in a browser on the host — a loopback peer alone.
+- [ ] The agent's first call, with the `agent` token in `CAPSA_TOKEN`, at that address's host and port (8116 unless `--http-port` named another):
 
   ```bash
   curl -s http://127.0.0.1:8116/mcp -H "Authorization: Bearer $CAPSA_TOKEN" \
@@ -118,7 +121,7 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
   — loopback, the server's data directory, encrypted backups (an unencrypted backup is the whole
   knowledge base in the clear); which embeddings option is active and who sees the text; what was
   imported; and the one command to check it is alive: `capsa ready`.
-- [ ] A second machine on the same server: `capsa config export --out FILE` here (the server's address and the keys: mode `0600`, never into a repository), and there `ENV_FILE=FILE capsa config check`, then `ENV_FILE=FILE capsa token create --client <name>` where the client runs.
+- [ ] A second machine on the same server: `capsa config export --out FILE` here (the server's address and the keys: mode `0600`, never into a repository). There the file's `CAPSA_HELIX_URL` is a loopback address: make it reachable — a tunnel (`ssh -L 6969:127.0.0.1:6969`) or an authenticating proxy, never a published port — and edit it; then `ENV_FILE=FILE capsa config check`, and `ENV_FILE=FILE capsa token create --client <name>` with `--url` of a reachable address, or `--transport stdio` (the `capsa mcp` process there).
 
 ## 7. When something fails
 
