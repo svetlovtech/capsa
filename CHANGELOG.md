@@ -10,6 +10,11 @@
   and the rows by folder, by type and by writer, or one line of figures a bundle when no bundle is named. A read tool of
   the `lint` group: it shows no finding a line (`okf_lint`'s) and writes nothing.
 - **skills** — `capsa-resume` and `capsa-checkpoint`: an agent reads where the work stood at the start of a session, and writes it down before its context is lost.
+- **export** — `capsa export --vectors` (`-v`) writes a bundle's vectors beside its files, in
+  `.capsa/vectors.jsonl.gz`, and `capsa import` stores them instead of embedding the bundle again:
+  only the vectors of the configured identity, and only where their hashes equal the bytes the import
+  stored. The files are exported as before, byte for byte; `vectors` in both documents says what was
+  written and what was taken.
 
 ### Changed
 
@@ -77,12 +82,6 @@ and Fixed.
   `claude-code` or `codex` it runs the vendor's `mcp add` with a reference to `CAPSA_TOKEN` where the token goes, so
   the token is in neither the command line nor the file (Codex over stdio takes it in the arguments), and the answer's
   `applied` says what ran and how it ended — beside the entry, for a client that is not on `PATH` or that fails (exit 1).
-
-- **export** — `capsa export --vectors` (`-v`) writes a bundle's vectors beside its files, in
-  `.capsa/vectors.jsonl.gz`, and `capsa import` stores them instead of embedding the bundle again:
-  only the vectors of the configured identity, and only where their hashes equal the bytes the import
-  stored. The files are exported as before, byte for byte; `vectors` in both documents says what was
-  written and what was taken.
 - **lint** — `CAPSA-W007` names what looks like a secret: a private key's block, a JWT, an API key by its vendor's
   prefix, a long random-looking value assigned to a secret's name — a warning over every line of a file, frontmatter
   and fenced blocks alike. The finding names the line and the kind, never the value. The registry is 51 rules.
