@@ -424,9 +424,10 @@ The messages an installer meets, each with its cause and its fix, are in
   stays empty, and an explicit value is sent as written, its last space included.
   `.env.example` quotes the value on purpose: godotenv turns a `\n` into a newline only
   inside quotes.
-- **No text speaks of encryption** — neither a claim nor a disclaimer; a document
-  that mentions storage says how the data is protected, with a link to
-  `docs/hardening.md`, or says nothing. No setting takes a key.
+- **Storage is described by its protection, never by the absence of one.** A
+  document that mentions storage says how the data is protected, with a link to
+  `docs/hardening.md`, or says nothing; no sentence weighs what the store lacks.
+  No setting takes a key.
 - `capsa import` without an embeddings endpoint is not an error: chunks stay pending
   (`capsa stats`) until `CAPSA_EMBEDDINGS_BASE_URL` is set and `capsa index` runs. A
   local model on a CPU can be slower than the time an embeddings request gets
