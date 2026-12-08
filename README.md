@@ -290,7 +290,7 @@ Each of these is a setting of the server's or of its host's; [docker-compose.yml
 
 ### A copy of the data
 
-A copy of the server's data directory is the whole knowledge base: the concepts with their chunks and vectors, the episodes, the tokens, the users and the sessions, and the two logs. `capsa export` carries the concepts alone; an episode, a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the named volume `helixdata`. Keep the configuration beside the archive (`capsa config export`): after a restore, a vector made under another model, recipe or width waits as pending until `capsa index` makes it again. The backup and the restore, command by command, are in [docs/hardening.md](docs/hardening.md).
+A copy of the server's data directory is the whole knowledge base. It holds the concepts with their chunks and vectors, the episodes, the tokens, the users and the sessions, and the two logs. `capsa export` carries the concepts alone; an episode, a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the named volume `helixdata`. Keep the configuration beside the archive (`capsa config export`). After a restore, a vector made under another model, recipe or width stays pending until `capsa index` makes it again. The backup and the restore, command by command, are in [docs/hardening.md](docs/hardening.md).
 
 ### The model
 
