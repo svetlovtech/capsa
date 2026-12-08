@@ -172,16 +172,16 @@ release:
 
     A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, consolidated by the agent, served over MCP.
 
-    The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.3.3:**
+    The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.3.4:**
 
-    - **A write shows what it nearly repeats.** `memory_store` of a new path answers `near` — up to three existing concepts nearest to the new one, one search, no refusal: update one of them instead of writing beside.
-    - **The change feed opens at a time.** `memory_changes` takes `since_time` beside `since`: the feed opens at the first change at or after a time — a binary search over the log's counter, no index, 13 ms on 100,000 rows. The admin route of the episodes takes `until`.
-    - **The findings under the hygiene.** The console's Hygiene screen lists a bundle's lint findings by rule, fifty a page, each a way to its concept, with the safe fixes in one button.
-    - **`capsa doctor` reads the engine's missing indexes** — the line of its diagnostics it did not read before.
+    - **The console's old windows answer in milliseconds.** The page of the episodes inside a window reads through the seek instead of a scan from the head of the log: a day's window costs 26–50 ms at any point of a year of 50,000 episodes, where the scan took about a second. The route's answer does not move. The two searches assume the counter and the server's clock rise together; `docs/helixdb.md` says what a window does not read after the clock stepped back.
+    - **A dialog stays until its answer.** Every dialog of the console that runs a request stays while the request is in flight — Escape and the backdrop do nothing — and one that closes on its answer holds until the answer comes, so a refusal is told.
+    - **The catalogue opens filtered.** Its route carries the folder's prefix and the concept's type; a row on Hygiene opens it with its filter.
+    - **The hygiene of a directory.** `capsa lint --dir` ends with the block a stored bundle gets: where the mess is, by folder, by type and by writer — from one grouping the service shares.
 
     **Read this before you run it.**
 
-    - **Upgrading from 0.3.3:** the binary or the image replaced, and nothing else — no migration, no vector made again, no index built; `capsa doctor` says `ready`.
+    - **Upgrading from 0.3.4:** the binary or the image replaced, and nothing else — no migration, no vector made again, no index built; `capsa doctor` says `ready`.
     - **`v0.2.0` and `v0.3.0` are retracted:** the history was rewritten after them, so their tags point at commits that are not the ones their assets were built from — the code is the same. `go install …@latest` finds `@{{ .Version }}` first; a pin to one of the two keeps working from the Go module proxy, and `go get` warns that it is retracted. `v0.1.0` is retracted too — it ran on a store that is gone.
     - The HelixDB server is at 0.0.x: it has **no authentication of its own and no backup of its own**. Keep it on loopback or behind a proxy you trust, give it a `HELIX_DATA_DIR`, and back the volume up yourself.
     - capsa stores **plaintext**. There is no encryption setting.

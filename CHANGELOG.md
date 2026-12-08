@@ -1,5 +1,23 @@
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-08
+
+The console's old windows in milliseconds, every dialog that stays until its answer, a catalogue that opens
+filtered, and the hygiene of a bundle kept as files. **In short, by lane** — what a reader of the release looks
+for; the record of every line, written as it landed, follows below under Added, Changed and Fixed.
+
+- **store** — The console's episode page inside a window reads through the seek: two searches over the log's counter
+  open the window and one request reads its rows, each kept by its own time. A day's window costs 26–50 ms at any
+  point of a year of 50,000 episodes, where the read from the head took about a second (measured 2026-12-08,
+  `docs/helixdb.md`). The route's answer does not move: a test pins the two readings equal. What the two searches
+  assume is written beside the table: the counter and the server's clock rise together.
+- **adminui** — Every dialog that runs a request stays until its answer — Escape and the backdrop do nothing while it
+  is in flight, and a confirm that closes on its answer holds until it comes. The catalogue's route carries its
+  prefix and its type: a folder's row on Hygiene opens the catalogue filtered.
+- **lint** — The hygiene of a directory: `capsa lint --dir` ends with the block a stored bundle gets — the counts by
+  folder, by type and by writer, the keys most used, the targets most wanted — from one grouping in `okf` the
+  service shares.
+
 ### Added
 
 - **lint** — `capsa lint --dir` ends with the hygiene of the directory: the counts, the same by folder, by type and
@@ -855,7 +873,8 @@ First public preview.
 The release `v0.1.0` was removed on 2026-12-05 with its tag — it ran on a store that is gone, and `go.mod` retracts
 it; the section above is kept as the record.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.4...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.5...HEAD
+[0.3.5]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.5
 [0.3.4]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.4
 [0.3.3]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.3
 [0.3.2]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.2
