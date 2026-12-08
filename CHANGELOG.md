@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Added
+
+- **mcp** — `memory_store` of a new path answers `near`: up to three concepts of the bundle nearest to the new one —
+  a path and a title each, no text — so a writer sees what it nearly repeated and updates it instead of writing beside
+  it. One search by the new concept's title and description, the search's own embedding and no reranker; absent on an
+  update, never a refusal, fitted to 600 bytes with `truncated`. The server's instructions say what to do with it.
+
 ## [0.3.3] - 2026-12-08
 
 A search that answers files, a linter that sees the mess, the hygiene of a bundle in one answer and on a screen, and a
