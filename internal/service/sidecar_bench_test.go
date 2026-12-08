@@ -10,7 +10,6 @@ package service
 // alone: nothing here asserts a time.
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"io"
 	"log/slog"
