@@ -225,7 +225,7 @@ The **episode queue** is what an agent remembers. `memory_remember` appends a ra
 
 ## MCP tools
 
-Eighteen tools on by default — four groups (`CAPSA_TOOLS`) and `memory_whoami` — over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/). [docs/mcp.md](docs/mcp.md) is the contract: every input schema, every answer's shape and the byte budget.
+Eighteen tools on by default — four groups (`CAPSA_TOOLS`) and `memory_whoami` — over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/). A client that opens with the legacy `initialize` handshake is answered 2025-11-25: the SDK keeps it compatible, on the same URL ([docs/mcp.md](docs/mcp.md) §1). [docs/mcp.md](docs/mcp.md) is the contract: every input schema, every answer's shape and the byte budget.
 
 | Group (`CAPSA_TOOLS`) | Tools | Scope |
 | --- | --- | --- |
