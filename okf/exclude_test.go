@@ -9,9 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// excludedTree is one bundle the patterns of a scan are read against: four
-// concepts — two beside a subdirectory, one under a directory named drafts —
-// two assets, a file without a type, and a dot-path that was never in it.
+// excludedTree is one bundle the patterns of a scan are read against: four concepts, two assets, a file without a
+// type, and a dot-path that was never in it.
 func excludedTree(t *testing.T) string {
 	t.Helper()
 	return writeBundle(t, map[string]string{
@@ -28,13 +27,10 @@ func excludedTree(t *testing.T) string {
 	})
 }
 
-// The patterns as the scan reads them: a name at any depth, a directory and
-// everything under it, a trailing slash, a path from the root, and `*` that
-// does not cross `/`. The count is of the files left out — a concept, a file
-// without a type and an asset alike — and a dot-path is in no count.
+// The patterns as the scan reads them: a name at any depth, a directory and everything under it, a trailing slash,
+// a path from the root, and `*` that does not cross `/`. The count is of the files left out, a dot-path in none.
 func TestScanBundleExclude(t *testing.T) {
-	// The concepts stand in the walk's path order, and are compared as they
-	// stand: none is left out.
+	// The concepts stand in the walk's path order and are compared as they stand: none is left out.
 	full := []string{"drafts/old", "services/chat", "services/deep/run", "services/joy"}
 	tests := []struct {
 		name                          string
@@ -79,8 +75,7 @@ func TestScanBundleExclude(t *testing.T) {
 	}
 }
 
-// A pattern is not content: one that cannot be read fails the scan before
-// the root is opened, and the error names it.
+// A pattern is not content: one that cannot be read fails the scan before the root is opened, and the error names it.
 func TestScanBundleRefusesWhatItCannotReadOfExclude(t *testing.T) {
 	for _, pat := range []string{"", "/services", "../secrets", "./README.md", "!keep.md", "**/drafts", "a//b", "["} {
 		t.Run(pat, func(t *testing.T) {
@@ -94,9 +89,8 @@ func TestScanBundleRefusesWhatItCannotReadOfExclude(t *testing.T) {
 	assert.Contains(t, err.Error(), "open bundle root", "a pattern that reads is not what fails")
 }
 
-// A bundle kept beside other files is scanned without them: a file a pattern
-// left out is never read, so one that does not parse as OKF is not an error
-// of the scan — and one that would have been a concept is not one.
+// A bundle kept beside other files is scanned without them: a file a pattern left out is never read, so one that
+// does not parse as OKF is not an error of the scan, and one that would have been a concept is not one.
 func TestScanBundleExcludeLeavesAFileOutOfTheBundle(t *testing.T) {
 	root := writeBundle(t, map[string]string{"a.md": fmTypeXDoc, "bad.md": fmBadType, "pic.png": "png"})
 	b, err := ScanBundleWith(root, ScanBundleOptions{Exclude: []string{"bad.md", "pic.png"}})
@@ -106,8 +100,7 @@ func TestScanBundleExcludeLeavesAFileOutOfTheBundle(t *testing.T) {
 	assert.Equal(t, 2, b.Excluded)
 }
 
-// A symbolic link under a directory a pattern named is neither listed nor
-// counted: the walk counts the files under it and reads nothing there.
+// A symbolic link under a directory a pattern named is neither listed nor counted: the walk counts the files under it and reads nothing there.
 func TestScanBundleExcludeOfADirectoryCountsItsFilesAlone(t *testing.T) {
 	root := excludedTree(t)
 	require.NoError(t, os.Symlink(filepath.Join("..", "README.md"), filepath.Join(root, "drafts", "link.md")))
