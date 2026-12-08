@@ -730,6 +730,12 @@ paths:
           description: 'RFC 3339: the notes that happened at or after it'
           schema:
             type: string
+        - name: until
+          in: query
+          required: false
+          description: 'RFC 3339: the notes that happened at or before it'
+          schema:
+            type: string
         - name: limit
           in: query
           required: false
