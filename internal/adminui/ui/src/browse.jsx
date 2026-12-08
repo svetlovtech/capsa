@@ -100,11 +100,14 @@ function useSave(onSaved, onDiscard) {
 }
 
 // SaveProblem is a refused write: the API's detail, or a 409 with the two
-// ways out. Each asks once, here; the editor's guard does not ask again.
+// ways out. Each asks once, here; the editor's guard does not ask again. The
+// two dialogs stand on ask alone, outside the conflict's branch: the overwrite
+// clears the conflict as it starts, and its dialog stays, locked, until the
+// write is answered.
 function SaveProblem({ st }) {
-  if (st.conflict) {
-    return (
-      <>
+  return (
+    <>
+      {st.conflict && (
         <Alert tone="warn">
           <p>
             <strong>The concept changed while you edited it.</strong> {st.conflict.detail}
@@ -118,48 +121,48 @@ function SaveProblem({ st }) {
             </button>
           </div>
         </Alert>
-        {st.ask === 'reload' && (
-          <Dialog
-            title="Load the stored version?"
-            onClose={() => st.setAsk(null)}
-            actions={
-              <>
-                <button type="button" className="btn btn-quiet" onClick={() => st.setAsk(null)} autoFocus>
-                  Keep editing
-                </button>
-                <button type="button" className="btn btn-danger" onClick={st.discard}>
-                  Discard my edits
-                </button>
-              </>
-            }
-          >
-            <p>Your text in the editor is replaced by what is stored now. Copy anything you want to keep first.</p>
-          </Dialog>
-        )}
-        {st.ask === 'overwrite' && (
-          <Dialog
-            title="Overwrite anyway?"
-            onClose={() => st.setAsk(null)}
-            locked={st.busy}
-            actions={
-              <>
-                <button type="button" className="btn btn-quiet" onClick={() => st.setAsk(null)} autoFocus>
-                  Keep editing
-                </button>
-                <OverwriteButton st={st} />
-              </>
-            }
-          >
-            <p>Your text replaces the stored version as a new version. The version that changed meanwhile stays in the history.</p>
-          </Dialog>
-        )}
-      </>
-    )
-  }
-  return st.error ? <Failure error={st.error}>{
-    // The way forward is the same Save, once the cause is seen to.
-    null
-  }</Failure> : null
+      )}
+      {st.ask === 'reload' && (
+        <Dialog
+          title="Load the stored version?"
+          onClose={() => st.setAsk(null)}
+          actions={
+            <>
+              <button type="button" className="btn btn-quiet" onClick={() => st.setAsk(null)} autoFocus>
+                Keep editing
+              </button>
+              <button type="button" className="btn btn-danger" onClick={st.discard}>
+                Discard my edits
+              </button>
+            </>
+          }
+        >
+          <p>Your text in the editor is replaced by what is stored now. Copy anything you want to keep first.</p>
+        </Dialog>
+      )}
+      {st.ask === 'overwrite' && (
+        <Dialog
+          title="Overwrite anyway?"
+          onClose={() => st.setAsk(null)}
+          locked={st.busy}
+          actions={
+            <>
+              <button type="button" className="btn btn-quiet" onClick={() => st.setAsk(null)} autoFocus>
+                Keep editing
+              </button>
+              <OverwriteButton st={st} />
+            </>
+          }
+        >
+          <p>Your text replaces the stored version as a new version. The version that changed meanwhile stays in the history.</p>
+        </Dialog>
+      )}
+      {st.error ? <Failure error={st.error}>{
+        // The way forward is the same Save, once the cause is seen to.
+        null
+      }</Failure> : null}
+    </>
+  )
 }
 
 // OverwriteButton runs the overwrite st names; it lives in its own node so
@@ -206,7 +209,7 @@ function Editor({ slug, initial, onSaved, onClosed }) {
   // The overwrite needs the editor's text at the moment of the answer. The
   // dialog stays, locked, while the write is in flight: its answer closes it
   // — a saved concept closes the editor with it, a refusal is the editor's
-  // to tell, beside the conflict.
+  // to tell, where the conflict stood.
   const target = () => typed.trim().replace(/\\/g, '/').replace(/\.md$/i, '').replace(/^\/+|\/+$/g, '')
   const to = isNew ? target() : path
   st.runOverwrite = async () => {
