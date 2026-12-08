@@ -25,6 +25,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // revision is the protocol revision the tests speak.
@@ -256,7 +257,7 @@ var bare = map[string]bool{
 // readTools are the tools a host may auto-approve.
 var readTools = map[string]bool{
 	toolMemorySearch: true, toolMemoryGet: true, toolMemoryList: true, toolMemoryChanges: true, toolMemoryInbox: true,
-	toolTaskList: true, toolMemoryWhoami: true,
+	toolTaskList: true, toolMemoryHealth: true, toolMemoryWhoami: true,
 }
 
 // A token sees exactly the tools its scopes allow, in the house order, each
@@ -264,11 +265,11 @@ var readTools = map[string]bool{
 func TestToolsListPerScope(t *testing.T) {
 	f := newFixture(t)
 	for profile, want := range map[string][]string{
-		tokenReader: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryInbox, toolOKFLint, toolTaskList, toolMemoryWhoami},
+		tokenReader: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryInbox, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
 		tokenWriter: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate, toolMemoryRemember,
-			toolMemoryInbox, toolMemoryConsolidate, toolOKFLint, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
+			toolMemoryInbox, toolMemoryConsolidate, toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
 		tokenAdmin: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate, toolMemoryRemember,
-			toolMemoryInbox, toolMemoryConsolidate, toolOKFLint, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
+			toolMemoryInbox, toolMemoryConsolidate, toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
 	} {
 		t.Run(profile, func(t *testing.T) {
 			e := f.endpoint(t, f.plain[profile])
@@ -524,7 +525,7 @@ func TestToolGroups(t *testing.T) {
 		want []string
 	}{
 		"memory only":    {GroupMemory, memory},
-		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:8:8]), toolOKFLint, toolMemoryWhoami)},
+		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:8:8]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami)},
 		GroupCore:        {GroupCore, []string{toolMemorySearch, toolMemoryGet, toolMemoryEdit, toolMemoryStore, toolMemoryWhoami}},
 		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate, toolMemoryRemember,
 			toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami}},
@@ -534,7 +535,7 @@ func TestToolGroups(t *testing.T) {
 			e := &endpoint{t: t, url: served(t, srv), token: f.plain[tokenAdmin]}
 			assert.Equal(t, c.want, mustNames(t, e))
 			// A disabled group's tool is an unknown tool on this server.
-			for _, tool := range []string{toolOKFLint, toolTaskList, toolMemoryInbox, toolMemoryConsolidate} {
+			for _, tool := range []string{toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryInbox, toolMemoryConsolidate} {
 				if slices.Contains(c.want, tool) {
 					continue
 				}
@@ -547,8 +548,8 @@ func TestToolGroups(t *testing.T) {
 			assert.Equal(t, tokenAdmin, e.must(toolMemoryWhoami, `{}`)[keyName])
 		})
 	}
-	// Nothing given: every group, seventeen tools.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 17)
+	// Nothing given: every group, eighteen tools.
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 18)
 	all, err := ParseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)
@@ -1043,6 +1044,148 @@ func TestLintTool(t *testing.T) {
 	assert.Contains(t, e.fails(toolOKFLint, `{"bundle":"ops","content":"---\ntype: x\n---\n"}`), "not both")
 	assert.Contains(t, e.fails(toolOKFLint, `{"bundle":"ops","path":"ghost"}`), "not found")
 	assert.Contains(t, e.fails(toolOKFLint, `{"bundle":"ghost"}`), "bundle not found")
+}
+
+// memory_health answers the hygiene of a bundle — where the mess is, in
+// counts, never a finding — or a line a bundle, as the console's page reads
+// it. A foreign bundle is neither listed nor found, the lint group gates the
+// tool, and the block is fitted to the byte budget.
+func TestHealthTool(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+
+	// A read tool at its house place: after okf_lint, before the tasks.
+	_, listing := e.rpc("tools/list", "")
+	assert.Equal(t, []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryInbox, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
+		mustNames(t, e))
+	for _, tool := range listing.Result.Tools {
+		if tool.Name != toolMemoryHealth {
+			continue
+		}
+		assert.Equal(t, true, tool.Annotations["readOnlyHint"], "memory_health changes nothing")
+		// The block is the service's own document: its nested fields are the
+		// schema's, the backlog included.
+		props, _ := tool.OutputSchema["properties"].(map[string]any)
+		nested, _ := props["hygiene"].(map[string]any)
+		blockProps, _ := nested["properties"].(map[string]any)
+		assert.Contains(t, blockProps, "backlog")
+		assert.Contains(t, blockProps, "by_writer")
+		assert.Contains(t, props, "rest_in")
+	}
+
+	// Six concepts, each signal one: an island, a giant, a stale file and a
+	// dangling link; the block counts them and ranks the rows.
+	f.put(t, opsBundle, "howto/deploy", "---\ntype: How-to\n---\nDeploy it.\n")
+	f.put(t, opsBundle, "howto/clean", "---\ntype: How-to\ntitle: A clean file\ndescription: Nothing to report.\ngenerated:\n  by: human:alex\n  at: 2026-11-01T10:00:00Z\n---\n# Clean\n\nSee [deploy](deploy.md): nothing to report.\n")
+	f.put(t, opsBundle, "howto/wants", "---\ntype: How-to\ntitle: What the bundle wants\ndescription: D.\n---\n# Wants\n\nSee [clean](clean.md) and [gone](/gone.md).\n")
+	f.put(t, opsBundle, "howto/old", "---\ntype: How-to\ntitle: An old file\ndescription: D.\nstale_after: 2020-01-01\n---\n# Old\n\nSee [clean](clean.md).\n")
+	f.put(t, opsBundle, "notes/giant", "---\ntype: Note\ntitle: A giant\ndescription: D.\n---\n# Giant\n\n"+strings.Repeat("x", okf.GiantBodyBytes)+"\n")
+	f.put(t, opsBundle, "notes/orphan", "---\ntype: Note\ntitle: An orphan\ndescription: D.\n---\n# Orphan\n\nAlone.\n")
+	figures := map[string]any{"concepts": 6, "current": 6, "islands": 2, "giants": 1, "dangling_links": 1, "missing_targets": 1, "stale": 1, "no_description": 1}
+	lineFigures := []string{"concepts", "current", "islands", "giants", "dangling_links", "missing_targets", "stale"}
+	block := e.must(toolMemoryHealth, `{"bundle":"ops"}`)
+	hyg := block["hygiene"].(map[string]any)
+	assert.Equal(t, opsBundle, hyg["bundle"])
+	for k, want := range figures {
+		assert.EqualValues(t, want, hyg[k], k)
+	}
+	assert.Equal(t, []any{map[string]any{"target": "gone.md", "references": float64(1)}}, hyg["most_wanted"], "the missing targets, the most wanted first")
+	assert.Equal(t, map[string]any{"episodes_waiting": float64(0)}, hyg["backlog"])
+	assert.Equal(t, map[string]any{"key": "howto", "concepts": float64(4), "islands": float64(0), "unknown_keys": float64(0), "giants": float64(0), "one_word_titles": float64(0), "no_description": float64(1)},
+		hyg["by_folder"].([]any)[0], "the rows by folder, the most concepts first")
+	notes := groupRow(hyg["by_folder"], "notes")
+	assert.EqualValues(t, 2, notes["islands"], "the giant and the orphan, by folder")
+	assert.EqualValues(t, 1, notes["giants"])
+	alex := groupRow(hyg["by_writer"], "human:alex")
+	require.NotNil(t, alex, "whose template: by writer")
+	assert.Equal(t, "human:alex", alex["key"])
+	assert.EqualValues(t, 1, alex["concepts"])
+	assert.NotContains(t, block, "truncated", "the block is whole within the budget")
+	assert.NotContains(t, block, "bundles", "one shape alone")
+
+	// No bundle named: a line a bundle, the figures alone.
+	list := e.must(toolMemoryHealth, `{}`)
+	lines, ok := list["bundles"].([]any)
+	require.True(t, ok)
+	require.Len(t, lines, 1)
+	line, _ := lines[0].(map[string]any)
+	assert.Equal(t, opsBundle, line["bundle"])
+	for _, k := range lineFigures {
+		assert.Equal(t, hyg[k], line[k], "a line carries %s", k)
+	}
+	assert.NotContains(t, line, "by_folder", "the figures alone")
+	assert.NotContains(t, list, "hygiene")
+
+	// An empty bundle answers zeros, whole and as a line.
+	_, err := f.svc.CreateBundle(t.Context(), tokenWriter, "empty", "Empty", "Nothing in it")
+	require.NoError(t, err)
+	zero, _ := e.must(toolMemoryHealth, `{"bundle":"empty"}`)["hygiene"].(map[string]any)
+	for k := range figures {
+		assert.EqualValues(t, 0, zero[k], "an empty bundle's %s", k)
+	}
+	assert.Equal(t, []any{}, zero["by_folder"])
+	assert.Empty(t, zero["most_wanted"])
+	lines = e.must(toolMemoryHealth, `{}`)["bundles"].([]any)
+	assert.Len(t, lines, 2)
+
+	// The restriction holds as on every read: a foreign bundle is not found
+	// and not listed; an unknown one answers the same way.
+	assert.Contains(t, e.fails(toolMemoryHealth, `{"bundle":"ghost"}`), "bundle not found: ghost; memory_whoami lists")
+	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	require.NoError(t, err)
+	r := &endpoint{t: t, url: served(t, f.srv), token: restricted}
+	assert.Contains(t, r.fails(toolMemoryHealth, `{"bundle":"empty"}`), "bundle not found: empty; memory_whoami lists")
+	lines = r.must(toolMemoryHealth, `{}`)["bundles"].([]any)
+	require.Len(t, lines, 1)
+	assert.Equal(t, opsBundle, lines[0].(map[string]any)["bundle"])
+
+	// The scope it needs, and the group it lives in.
+	writeOnly, _, err := f.svc.CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	assert.Contains(t, f.endpoint(t, writeOnly).fails(toolMemoryHealth, `{}`), `this token (write-only) has no "read" scope`)
+	nolint := &endpoint{t: t, url: served(t, New(f.svc, Options{Version: testVersion, Groups: []string{GroupMemory}})), token: f.plain[tokenAdmin]}
+	assert.NotContains(t, mustNames(t, nolint), toolMemoryHealth)
+	status, unknown := nolint.rpc("tools/call", `{"name":"`+toolMemoryHealth+`","arguments":{}}`)
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Equal(t, -32602, unknown.Error.Code)
+	assert.Contains(t, unknown.Error.Message, "unknown tool")
+
+	// Over the byte budget the block's rows go first — by writer, by type,
+	// by folder — and the figures stay, with where the whole is read. A
+	// line is never cut under its figures: the lines that fit stay whole.
+	whole := len(compact(t, block))
+	small := &endpoint{t: t, url: served(t, New(f.svc, Options{Version: testVersion, MaxResultBytes: whole - 150})), token: f.plain[tokenReader]}
+	cutOut := small.must(toolMemoryHealth, `{"bundle":"ops"}`)
+	cut, _ := cutOut["hygiene"].(map[string]any)
+	assert.Equal(t, true, cutOut["truncated"])
+	assert.Equal(t, healthRestConsole, cutOut["rest_in"])
+	assert.LessOrEqual(t, len(compact(t, cutOut)), whole-150)
+	for k := range figures {
+		assert.Equal(t, hyg[k], cut[k], "the figures stay: %s", k)
+	}
+	assert.Empty(t, cut["by_writer"], "the first table to go")
+	assert.Len(t, cut["by_folder"], 2)
+
+	// A line is never cut under its figures: the lines that fit stay whole.
+	tiny := &endpoint{t: t, url: served(t, New(f.svc, Options{Version: testVersion, MaxResultBytes: len(compact(t, list)) + 110})), token: f.plain[tokenReader]}
+	cutList := tiny.must(toolMemoryHealth, `{}`)
+	kept := cutList["bundles"].([]any)
+	assert.Equal(t, true, cutList["truncated"])
+	assert.Equal(t, healthRestNamed, cutList["rest_in"])
+	require.Len(t, kept, 1)
+	for _, k := range lineFigures {
+		assert.Contains(t, kept[0], k, "a line keeps its figures")
+	}
+}
+
+// groupRow is the row of a hygiene table whose key is key, or nil.
+func groupRow(rows any, key string) map[string]any {
+	for _, r := range rows.([]any) {
+		if row, _ := r.(map[string]any); row["key"] == key {
+			return row
+		}
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1738,7 +1881,7 @@ func TestServeTransport(t *testing.T) {
 			require.NoError(t, err)
 			tools, err := cs.ListTools(ctx, nil)
 			require.NoError(t, err)
-			require.Len(t, tools.Tools, 17, "the writer's tools")
+			require.Len(t, tools.Tools, 18, "the writer's tools")
 			assert.Equal(t, toolMemorySearch, tools.Tools[0].Name, "in the house order")
 			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: toolMemoryGet, Arguments: map[string]any{keyBundle: opsBundle, keyPath: "hosts/contabo-main"}})
 			require.NoError(t, err)

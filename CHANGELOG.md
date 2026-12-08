@@ -6,6 +6,10 @@
   screen, bundle and concept of every bundle — whatever their status and whatever a page's filter hides — found by path, title and
   description, in the query's other writings too (the look-alikes of a path, the other keyboard's layout); a choice opens the
   screen or the reader through the leave guard. Every dialog of the console now returns the focus to its trigger on Escape.
+- **mcp** — `memory_health`: the hygiene of a bundle over MCP — a bundle's islands, giants, dangling targets, stale
+  and the rows by folder, by type and by writer, or one line of figures a bundle when no bundle is named. A read tool of
+  the `lint` group: it shows no finding a line (`okf_lint`'s) and writes nothing.
+- **skills** — `capsa-resume` and `capsa-checkpoint`: an agent reads where the work stood at the start of a session, and writes it down before its context is lost.
 
 ### Changed
 
@@ -14,7 +18,8 @@
   beside `token_id` and `bundle` (each absent when the row has none). Identifiers only — no text, no score; a row written before
   holds none. The write stays unawaited, without a counter and without an audit row; the fold, the statistics and the retention are
   as they were.
-
+- **docs** — the release notes and `go.mod` say only what a reader does now: where the server listens, where the data
+  stands, how it is backed up.
 - **adminui** — the console takes a new look: an indigo accent on warm neutrals in both themes, the system sans for
   the headings, cards with a border and one radius, a top bar with the place and the instance's address, and a rail
   in three groups with an icon each. Today is a page of cards: the knowledge index, the totals, the bundles, the

@@ -86,7 +86,7 @@ The flags, one a line:
     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
   ```
 
-  A `read,write` token sees seventeen tools on by default — `CAPSA_TOOLS` narrows the installation's
+  A `read,write` token sees eighteen tools on by default — `CAPSA_TOOLS` narrows the installation's
   groups, `token create --tools` a token's own.
 
 ## 4. Bring the knowledge in
@@ -112,6 +112,7 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
   `claude-desktop` takes it alone). The entry refers to `CAPSA_TOKEN` where the token goes: set it in
   the client's environment, as the answer's `applied.env` names. `applied: null` — the client is not
   on `PATH` or could not start: paste `client_config`.
+- [ ] The client's agent reads a skill when its moment comes: [capsa-resume](../capsa-resume/SKILL.md) at the start of a session, [capsa-checkpoint](../capsa-checkpoint/SKILL.md) before its context ends. Give both to the agent with this skill.
 - [ ] The client lists the tools and a search answers. `--bundles kb` limits a token to those bundles (the slugs must exist: mint it after step 4); a `read,write` token remembers things, `read` alone does not.
 
 ## 6. Hand over

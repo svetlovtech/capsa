@@ -72,6 +72,19 @@ func (s *Server) cut(text string, offset, limit, avail int) cutResult {
 	return c
 }
 
+// fitInto shortens rows to the longest prefix whose answer — the whole
+// answer, as build makes it with the rows in place — fits the byte budget,
+// and says whether any row went. The figures around them are the caller's:
+// they are never cut.
+func fitInto[T any](s *Server, build func() any, rows *[]T) bool {
+	whole := *rows
+	*rows = fitRows(s, whole, func(kept []T) any {
+		*rows = kept
+		return build()
+	})
+	return len(*rows) < len(whole)
+}
+
 // fitRows returns the longest prefix of rows whose answer — built by build,
 // which wraps the rows it is given — fits the byte budget. A page that does
 // not fit loses rows from its end, and the caller's cursor sends the client
