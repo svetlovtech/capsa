@@ -15,6 +15,10 @@
   holds none. The write stays unawaited, without a counter and without an audit row; the fold, the statistics and the retention are
   as they were.
 
+- **adminui** — the console takes a new look: an indigo accent on warm neutrals in both themes, the system sans for
+  the headings, and cards — a raised surface, a border, one radius — for the panes, the tables, the alerts and the
+  figures; the screens, their routes and the login are as they were.
+
 ## [0.3.6] - 2026-12-08
 
 `capsa init`, the secret gate at the import, the compose files of the published image and a checklist of a setup

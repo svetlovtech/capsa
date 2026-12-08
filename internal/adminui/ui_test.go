@@ -341,6 +341,30 @@ func TestReactSourcesRenderTextOnly(t *testing.T) {
 	}
 }
 
+var (
+	// A colour written as a value: a colour function with a number in it,
+	// or a hex triplet. A function whose every part is a var() is not one.
+	colourLiteral = regexp.MustCompile(`(?i)(?:oklch|rgba?|hsla?)\([^)]*\d|#[0-9a-f]{3,8}\b`)
+	cssComment    = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	cssVar        = regexp.MustCompile(`(?i)var\([^)]*\)`)
+	cssToken      = regexp.MustCompile(`^\s*--[\w-]+\s*:`)
+)
+
+// TestEveryColourIsAToken: a stylesheet names a colour through a custom
+// property alone — a literal stands only in the declaration of one, so a
+// theme changes the tokens and no component keeps a value of its own. A
+// colour built of tokens alone (a lightness, a chroma and a hue, each one)
+// is a token's too.
+func TestEveryColourIsAToken(t *testing.T) {
+	for name, text := range sources(t, ".css") {
+		for i, line := range strings.Split(cssComment.ReplaceAllString(text, ""), "\n") {
+			if colourLiteral.MatchString(cssVar.ReplaceAllString(line, "")) {
+				assert.Regexp(t, cssToken, line, fmt.Sprintf("%s: a colour literal outside a token, line %d", name, i+1))
+			}
+		}
+	}
+}
+
 // TestReactSourcesTalkToTheAdminRoutes guards the contract between the page
 // and the admin API: the login's three routes, and no absolute URL is ever
 // fetched.
