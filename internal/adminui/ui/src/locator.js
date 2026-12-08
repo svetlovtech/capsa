@@ -32,15 +32,40 @@ export function foldLookAlikes(query) {
   return out
 }
 
+// The keys of a keyboard written in Cyrillic (ЙЦУКЕН): the Latin letter or
+// sign of each key and the Cyrillic one beside it.
+const KEY = {
+  q: 'й', w: 'ц', e: 'у', r: 'к', t: 'е', y: 'н', u: 'г', i: 'ш', o: 'щ', p: 'з', '[': 'х', ']': 'ъ',
+  a: 'ф', s: 'ы', d: 'в', f: 'а', g: 'п', h: 'р', j: 'о', k: 'л', l: 'д', ';': 'ж', "'": 'э',
+  z: 'я', x: 'ч', c: 'с', v: 'м', b: 'и', n: 'т', m: 'ь', ',': 'б', '.': 'ю', '`': 'ё',
+}
+const KEY_OF = Object.fromEntries(Object.entries(KEY).map(([latin, cyrillic]) => [cyrillic, latin]))
+const LATIN_LETTER = /[A-Za-z]/
+
+// relayout reads a query typed on the other keyboard: an all-Cyrillic query
+// as the Latin of the same keys (кгт is run), an all-Latin one as the
+// Cyrillic of them. A query in both writings at once, or with no letter,
+// has no other reading: null.
+export function relayout(query) {
+  const s = String(query || '').trim().toLowerCase()
+  const letters = [...s].filter((ch) => CYRILLIC.test(ch) || LATIN_LETTER.test(ch))
+  if (!letters.length) return null
+  const cyrillic = letters.every((ch) => CYRILLIC.test(ch))
+  const latin = letters.every((ch) => LATIN_LETTER.test(ch))
+  if (!cyrillic && !latin) return null
+  return [...s].map((ch) => (cyrillic ? KEY_OF[ch] : KEY[ch]) || ch).join('')
+}
+
 // queryVariants is the query as typed, then each other writing it reads as —
-// each only when it differs from the ones before it — in lower case. The
-// ones after the first find only what the ones before did not (locateConcepts,
-// findRows), so their rows come after the as-typed ones.
+// the look-alikes, then the layout — each only when it differs from the ones
+// before it, in lower case. The ones after the first find only what the ones
+// before did not (locateConcepts, findRows), so their rows come after the
+// as-typed ones.
 export function queryVariants(query) {
   const typed = String(query || '').trim().toLowerCase()
   if (!typed) return []
   const out = [typed]
-  for (const other of [foldLookAlikes(typed)]) {
+  for (const other of [foldLookAlikes(typed), relayout(typed)]) {
     if (other && !out.includes(other)) out.push(other)
   }
   return out

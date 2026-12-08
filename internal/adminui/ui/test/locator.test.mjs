@@ -3,7 +3,7 @@
 // hits and the marking of the matched part. Every row below is fictional.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bare, fit, findRows, foldLookAlikes, locateConcepts, queryVariants, rowsOf, scoreConcept, scoreTexts, splitMatch } from '../src/locator.js'
+import { bare, fit, findRows, foldLookAlikes, locateConcepts, queryVariants, relayout, rowsOf, scoreConcept, scoreTexts, splitMatch } from '../src/locator.js'
 
 const concept = (bundle, path, title, description = '', extra = {}) => ({
   bundle,
@@ -50,12 +50,25 @@ test('the look-alikes fold a path typed on the wrong writing, and a Russian word
   assert.equal(foldLookAlikes(''), null)
 })
 
-test('a query is as typed, then its look-alikes — each once, in lower case', () => {
+test('the layout reads a query typed on the other keyboard, each way', () => {
+  assert.equal(relayout('кгт'), 'run')
+  assert.equal(relayout('ljv'), 'дом')
+  assert.equal(relayout('RUN'), 'кгт')
+  assert.equal(relayout('т19'), 'n19')
+  assert.equal(relayout('ру-1/а'), 'he-1/f')
+  assert.equal(relayout('хук'), '[er')
+  // Both writings at once, or no letter.
+  assert.equal(relayout('t19к'), null)
+  assert.equal(relayout('19-2'), null)
+  assert.equal(relayout(''), null)
+})
+
+test('a query is as typed, then its look-alikes, then its layout — each once, in lower case', () => {
   assert.deepEqual(queryVariants(''), [])
-  assert.deepEqual(queryVariants('  Печать '), ['печать'])
-  assert.deepEqual(queryVariants('Т19'), ['т19', 't19'])
-  assert.deepEqual(queryVariants('RUN'), ['run'])
-  assert.deepEqual(queryVariants('Олег-7'), ['олег-7'])
+  assert.deepEqual(queryVariants('  Печать '), ['печать', 'gtxfnm'])
+  assert.deepEqual(queryVariants('Т19'), ['т19', 't19', 'n19'])
+  assert.deepEqual(queryVariants('RUN'), ['run', 'кгт'])
+  assert.deepEqual(queryVariants('Олег-7'), ['олег-7', 'jktu-7'])
 })
 
 test('a concept\'s score against a variant', () => {
@@ -112,6 +125,16 @@ test('a concept found as typed comes before one another writing finds, and is li
   assert.equal(once.length, 1)
   assert.equal(once[0].tier, 0)
   assert.equal(once[0].score, 3)
+})
+
+test('a concept found by the layout alone comes under the as-typed ones', () => {
+  // Nothing is found as typed; «run» finds three — by score, in the order of the list on a tie.
+  const hits = locateConcepts([...all, concept('ops', 'ops/run', 'Run')], queryVariants('кгт'))
+  assert.deepEqual(paths(hits), ['guide/run', 'ops/run', 'guide/print-run'])
+  assert.deepEqual(hits.map((h) => h.tier), [1, 1, 1])
+  assert.deepEqual(splitMatch('ops/run', hits[0].needles), ['ops/', 'run', ''])
+  const both = locateConcepts([...all, concept('ops', 'ops/run', 'Run')], queryVariants('т19'))
+  assert.deepEqual(both.map((h) => h.tier), [0, 1])
 })
 
 test('a hit carries the needles its row marks with', () => {
