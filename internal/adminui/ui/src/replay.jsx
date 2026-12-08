@@ -623,6 +623,7 @@ function Replay({ slug }) {
   const q = useReplay(slug, days)
   const model = q.data
   const [layout, setLayout] = useState(null) // {x, y}: the stars at rest
+  const field = useRef(null) // the same arrays, for a canvas that changes its width
   const [box, setBox] = useState({ w: 0, h: 0 })
   const [under, setUnder] = useState(null)
   const [selected, setSelected] = useState(null)
@@ -674,6 +675,11 @@ function Replay({ slug }) {
       canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr))
       canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr))
       setBox({ w: canvas.width / dpr, h: canvas.height / dpr })
+      // A reader opened beside the field narrows the canvas: the field is fitted again.
+      if (field.current) {
+        const v = fitLayout(canvas, field.current.x, field.current.y, INSET)
+        if (v) view.current = v
+      }
     }
     size()
     const ro = new ResizeObserver(size)
@@ -717,9 +723,10 @@ function Replay({ slug }) {
         schedule()
         return
       }
+      field.current = { x: L.x, y: L.y }
       const v = fitLayout(canvasRef.current, L.x, L.y, INSET)
       if (v) view.current = v
-      setLayout({ x: L.x, y: L.y })
+      setLayout(field.current)
     }
     schedule()
     return () => {
