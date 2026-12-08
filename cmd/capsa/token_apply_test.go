@@ -90,7 +90,9 @@ func appliedOf(t *testing.T, got map[string]any) map[string]any {
 // the reference the vendor documents where the token goes: the token is in
 // neither the child's arguments nor its environment, the answer names the
 // variable to set before the client runs, and the child sees a small
-// environment — not capsa's own token, not the configuration.
+// environment — not capsa's own token, not the configuration. Codex over
+// stdio is the one row the other way: the token is one argument's value, and
+// the answer's note says so.
 func TestTokenCreateApply(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
