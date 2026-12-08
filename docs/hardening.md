@@ -1,10 +1,10 @@
 # Protect a self-hosted HelixDB
 
-HelixDB holds the graph in plaintext. Keep its port private. Give remote capsa
-clients an HTTPS endpoint that checks a bearer on every request. These examples
-use separate Docker networks for the client and database on one disposable
-Linux host. Only Caddy joins both networks. Use an encrypted filesystem for
-the database volume, object-store cache and any temporary sensitive files.
+Keep the server's port private. Give remote capsa clients an HTTPS endpoint
+that checks a bearer on every request. These examples use separate Docker
+networks for the client and database on one disposable Linux host. Only Caddy
+joins both networks. Use an encrypted filesystem for the database volume,
+object-store cache and any temporary sensitive files.
 
 ## Observed on 2026-12-05
 
@@ -162,8 +162,8 @@ a private bucket, enable versioning and default encryption before any writes,
 and give the writer an identity scoped to that bucket. For AWS S3 use the
 regional HTTPS endpoint and workload credentials. Across hosts, configure an
 HTTPS object-store endpoint with a trusted certificate. The HTTP opt-in below
-is only for the same-host Docker network. The local disk cache can contain
-readable content, so put its volume on encrypted storage.
+is only for the same-host Docker network. Put the local disk cache's volume on
+encrypted storage.
 
 ~~~bash
 export AWS_ACCESS_KEY_ID="$(openssl rand -hex 12)"

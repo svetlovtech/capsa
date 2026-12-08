@@ -250,19 +250,18 @@ From idle to that stage capsa goes from 16.2 MiB to 37.2 and HelixDB from 68.2 M
 
 `memory_put`, awaited, at 32 clients: p50 1651.72 ms on 1,000 concepts by words, 2870.61 by vectors, 5803.99 on 10,000 by words and 7640.92 by vectors — a write awaited seconds at that load.
 
-## The store before the graph
+## The figures of 2026-12-04
 
-History, under its own label and never beside a row above: the same corpus and questions through the product on 2026-12-04, pg_search 0.27.1 on PostgreSQL 17.12, the store the graph replaced.
+Under its own label and never beside a row above: the same corpus and questions through the product on 2026-12-04.
 
-| Arm — the store before the graph | R@1 | R@3 | R@5 | R@10 | MRR@10 |
+| Arm | R@1 | R@3 | R@5 | R@10 | MRR@10 |
 |---|---|---|---|---|---|
 | Vectors, no reranker | 51 % | 71 % | 80 % | 86 % | 0.634 |
 | + `rerank-3-lite`, the best chunk of 20 concepts | 63 % | 87 % | 89 % | 89 % | 0.746 |
 | + Cohere `rerank-5-fast`, 20 concepts | 60 % | 87 % | 87 % | 90 % | 0.725 |
 | + `qwen3-reranker-8b`, 20 concepts | 61 % | 81 % | 89 % | 89 % | 0.716 |
 | + `rerank-3-lite`, the first 20 chunks — the rule before | 61 % | 83 % | 84 % | 84 % | 0.720 |
-| The words: BM25 through pg_search | 29 % | 47 % | 56 % | 60 % | 0.390 |
-| The words: a `tsvector` with five-character prefixes (2026-12-03) | 9 % | 16 % | 24 % | 29 % | 0.142 |
+| The words, matched by a five-character prefix (2026-12-03) | 9 % | 16 % | 24 % | 29 % | 0.142 |
 | The words + `rerank-3-lite`, 20 concepts | 49 % | 69 % | 69 % | 69 % | 0.583 |
 
-No arm finds less on the graph. The reranker's bill, as the provider reported it that day: `rerank-3-lite` $0.010 a pass of 75 questions and $0.00014 a query, `cohere/rerank-5-fast` $0.00013, `qwen3-reranker-8b` $0.0017. Through the product there the vectors alone were 312–458 / 1770–2760 ms (p50 / p95), reranked 755–770 / 2370–2860 ms, the words with `rerank-3-lite` and no embeddings endpoint 316–377 / 390–520 ms.
+The reranker's bill, as the provider reported it that day: `rerank-3-lite` $0.010 a pass of 75 questions and $0.00014 a query, `cohere/rerank-5-fast` $0.00013, `qwen3-reranker-8b` $0.0017. Through the product the vectors alone were 312–458 / 1770–2760 ms (p50 / p95), reranked 755–770 / 2370–2860 ms, the words with `rerank-3-lite` and no embeddings endpoint 316–377 / 390–520 ms.
