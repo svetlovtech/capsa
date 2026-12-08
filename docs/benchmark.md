@@ -265,3 +265,135 @@ Under its own label and never beside a row above: the same corpus and questions 
 | The words + `rerank-3-lite`, 20 concepts | 49 % | 69 % | 69 % | 69 % | 0.583 |
 
 The reranker's bill, as the provider reported it that day: `rerank-3-lite` $0.010 a pass of 75 questions and $0.00014 a query, `cohere/rerank-5-fast` $0.00013, `qwen3-reranker-8b` $0.0017. Through the product the vectors alone were 312–458 / 1770–2760 ms (p50 / p95), reranked 755–770 / 2370–2860 ms, the words with `rerank-3-lite` and no embeddings endpoint 316–377 / 390–520 ms.
+
+## The repository-docs corpus
+
+75 questions over a repository-docs corpus: 70 answerable with a gold file each, 5
+unanswerable. Strict gold is the file the author named; lenient gold is any file that
+holds the answer. The categories: exact (15), morph (15), paraphrase (15), xling (10),
+multi (10), current (5), negative (5). Measured by a test harness over its own chunks, not
+through the product; the hit lists are of 2026-12-02, recomputed 2026-12-04. No table
+mixes this corpus with another. `or:` is the hosted router's name of a model. The question
+set is not published.
+
+Three rows of the same harness on `agentops-okf`, beside the product's rows of "The search
+modes on the graph":
+
+| method | R@1 | R@3 | R@5 | R@10 | MRR@10 | how |
+|---|---|---|---|---|---|---|
+| grep-literal (the harness's) | 13% | 27% | 36% | 51% | 0.236 | hit lists of 2026-12-02, recomputed 2026-12-04 |
+| the experiment's vectors, or:qwen3-8b, no rerank | 57% | 80% | 87% | 93% | 0.698 | the experiment's loader over its own chunks; recomputed 2026-12-04 |
+| or:qwen3-8b + qwen3-reranker-8b | 74% | 91% | 91% | 91% | 0.826 | the same |
+
+| method | R@1 | R@3 | R@5 | R@10 | MRR@10 | all-gold@10 | avg KB to answer | no-result |
+|---|---|---|---|---|---|---|---|---|
+| grep-literal | 6% | 29% | 37% | 61% | 0.224 | 53% | 420.7 | 0 |
+| vector (local bge-m3) | 60% | 86% | 91% | 96% | 0.727 | 90% | 3.3 | 0 |
+| or:pplx-0.6b | 61% | 84% | 89% | 93% | 0.742 | 89% | 3.3 | 0 |
+| or:bge-m3-hosted | 60% | 86% | 91% | 96% | 0.727 | 90% | 3.3 | 0 |
+| or:e5-large | 53% | 79% | 84% | 87% | 0.670 | 83% | 4.1 | 0 |
+| or:qwen3-8b | 70% | 89% | 93% | 97% | 0.804 | 96% | 2.2 | 0 |
+| or:qwen3-4b | 61% | 84% | 93% | 99% | 0.754 | 99% | 1.9 | 0 |
+| or:oai-3-small | 59% | 81% | 87% | 90% | 0.708 | 83% | 3.6 | 0 |
+| or:titan-v2 | 54% | 83% | 87% | 90% | 0.692 | 89% | 4.2 | 0 |
+| or:voyage-4-lite | 63% | 79% | 89% | 91% | 0.726 | 86% | 2.4 | 0 |
+Lenient gold set:
+| method | R@1 | R@3 | R@5 | R@10 | MRR@10 | all-gold@10 | avg KB to answer | no-result |
+|---|---|---|---|---|---|---|---|---|
+| grep-literal | 24% | 43% | 50% | 66% | 0.375 | 44% | 313.8 | 0 |
+| vector (local bge-m3) | 64% | 89% | 94% | 97% | 0.761 | 77% | 3.0 | 0 |
+| or:pplx-0.6b | 69% | 90% | 91% | 96% | 0.798 | 79% | 2.8 | 0 |
+| or:bge-m3-hosted | 64% | 89% | 94% | 97% | 0.761 | 77% | 3.0 | 0 |
+| or:e5-large | 60% | 84% | 90% | 91% | 0.729 | 71% | 3.1 | 0 |
+| or:qwen3-8b | 71% | 94% | 96% | 99% | 0.827 | 84% | 1.8 | 0 |
+| or:qwen3-4b | 69% | 89% | 94% | 99% | 0.802 | 83% | 1.8 | 0 |
+| or:oai-3-small | 64% | 86% | 93% | 94% | 0.757 | 71% | 2.7 | 0 |
+| or:titan-v2 | 60% | 90% | 93% | 93% | 0.748 | 76% | 3.0 | 0 |
+| or:voyage-4-lite | 66% | 84% | 93% | 96% | 0.762 | 71% | 1.9 | 0 |
+R@5 by category, strict:
+| category | n | grep-literal | vector (local bge-m3) | or:qwen3-8b | or:qwen3-4b |
+|---|---|---|---|---|---|
+| exact | 15 | 47% | 93% | 93% | 100% |
+| morph | 15 | 27% | 100% | 100% | 100% |
+| paraphrase | 15 | 33% | 67% | 87% | 93% |
+| xling | 10 | 20% | 100% | 90% | 100% |
+| multi | 10 | 50% | 100% | 100% | 90% |
+| current | 5 | 60% | 100% | 80% | 40% |
+| negative (returned anything) | 5 | 100% | 100% | 100% | 100% |
+The multimodal candidate (`pplx-embed-v2-context-0.6b`, text and image, needs `input_type`):
+| method | R@1 | R@3 | R@5 | R@10 | MRR@10 | all-gold@10 | avg KB to answer | no-result |
+|---|---|---|---|---|---|---|---|---|
+| grep-literal | 6% | 29% | 37% | 61% | 0.224 | 53% | 420.7 | 0 |
+| vector (local bge-m3) | 60% | 86% | 91% | 96% | 0.727 | 90% | 3.3 | 0 |
+| or:pplx-v2-ctx | 67% | 87% | 90% | 97% | 0.784 | 93% | 2.0 | 0 |
+Cost and time of a full indexation, with strict and lenient R@5 / MRR:
+| model | $/1M tokens | tokens | cost | time | strict R@5 / MRR | lenient R@5 / MRR |
+|---|---|---|---|---|---|---|
+| pplx-0.6b | $0.004 | 1151980 | ≈$0.005 | 36s | 89% / 0.742 | 91% / 0.798 |
+| bge-m3-hosted | $0.010 | 1307140 | ≈$0.013 | 1m50s | 91% / 0.727 | 94% / 0.761 |
+| e5-large | $0.010 | 1296074 | ≈$0.013 | 4m53s | 84% / 0.670 | 90% / 0.729 |
+| qwen3-8b | $0.010 | 1158397 | ≈$0.012 | 3m21s | 93% / 0.804 | 96% / 0.827 |
+| qwen3-4b | $0.020 | 1158397 | ≈$0.023 | 1m44s | 93% / 0.754 | 94% / 0.802 |
+| oai-3-small | $0.020 | 1155331 | ≈$0.023 | 49s | 87% / 0.708 | 93% / 0.757 |
+| titan-v2 | $0.020 | 1160344 | ≈$0.023 | 3m35s | 87% / 0.692 | 93% / 0.748 |
+| voyage-4-lite | $0.020 | 1151980 | ≈$0.023 | 55s | 89% / 0.726 | 93% / 0.762 |
+| pplx-v2-ctx | $0.020 | 1178062 | ≈$0.024 | 30s | 90% / 0.784 | 94% / 0.831 |
+Paired against local bge-m3 (70 answerable questions): wins / ties / losses and the 95 % CI of the R@5 difference, strict.
+| model | strict W/T/L | R@5 diff 95% CI |
+|---|---|---|
+| pplx-0.6b | 17 / 41 / 12 | -9…+3 p.p. |
+| bge-m3-hosted | 0 / 69 / 1 | +0…+0 p.p. |
+| e5-large | 15 / 36 / 19 | -14…+0 p.p. |
+| qwen3-8b | 19 / 42 / 9 | -4…+7 p.p. |
+| qwen3-4b | 19 / 37 / 14 | -7…+10 p.p. |
+| oai-3-small | 19 / 35 / 16 | -11…+3 p.p. |
+| titan-v2 | 11 / 42 / 17 | -11…+3 p.p. |
+| voyage-4-lite | 13 / 43 / 14 | -11…+6 p.p. |
+
+Paired against local bge-m3, the MRR advantage of `qwen3-8b` is real (95 % CI of the
+difference +0.012…+0.144, which excludes zero) and its R@5 difference is not
+distinguishable, because bge-m3 is already at 91 %. A query costs about 1.3 s for
+`qwen3-8b` against about 0.4 s for `bge-m3`; one full indexation is 0.005 to 0.024 USD,
+about 0.3 USD per million queries. `qwen3-8b` embeds the corpus in 1,158,397 tokens.
+
+What the numbers say (the tables above):
+
+1. Dense vectors beat grep by a wide margin: R@5 91 % against 37 %, MRR 0.727 against
+   0.224, and the agent reads about 3 KB instead of 400 KB. On the `exact` category
+   (identifiers) vectors lose nothing: 93 % against 47 %.
+2. Hosted bge-m3 equals local bge-m3 (0 / 69 / 1): compare in the cloud, run locally.
+3. `qwen3-embedding-8b` is the best quality at the cheapest paid tier (the same 0.010 USD
+   per 1M tokens as bge-m3): R@1 +10 p.p., paraphrase R@5 67 % against 87 %, all-gold@10
+   96 % against 90 %. It does not fit a small local box: it is a hosted model.
+4. `qwen3-embedding-4b` is worse than the 8b and dearer: 16 losses, 40 % on the `current`
+   category.
+5. The 0.020 USD tier (oai-3-small, titan-v2, voyage-4-lite) and e5-large are at bge-m3's
+   level or below for twice the price; e5-large truncates at 512 tokens (638 chunks cut).
+6. `pplx-embed-v2-context-0.6b` is at bge-m3's R@5 (90 %) with a better MRR (0.784) and
+   the same paraphrase score (67 %); it accepts images, which makes it the candidate for
+   a visual bundle (PDF pages, screenshots, searched without OCR) if that need is
+   confirmed. It requires `input_type`.
+7. No model abstains on cosine. Top-1 cosine, answerable against unanswerable: qwen3-8b
+   0.679 against 0.676; bge-m3 0.624 against 0.555 (the widest gap, still overlapping);
+   e5-large 0.853 against 0.848. Every method returned something for 100 % of the
+   negative questions.
+
+## The console's reads
+
+One engine on loopback, no embeddings endpoint unless said, curl's wall time over 60
+calls; the inbox and the board on 2026-12-06, the rest on 2026-12-05.
+
+| The read | Measured | The remedy |
+|---|---|---|
+| a bundle's catalogue, unpaged | 907 B and 3.0 ms at the median on `testdata/smoke`; 254 KB, 60.8 ms at the median and 98.2 ms at the 95th percentile on a synthetic bundle of 1,000 concepts (about 250 B a row) | `service.ListConceptsPage`, paged and on no route today, when a bundle outgrows it |
+| a concept's read in the browser | 961 B and 5.6 ms at the median on `testdata/smoke`; its chunks 143 B and its versions 176 B, each about 5 ms | — |
+| the inbox in vector mode | 10.1 KB and 63 ms at the median for 20 waiting episodes (16 groups, 25 requests a call); 24.3 KB and 838 ms at the median, 1.33 s at the 95th percentile, for 1,000 waiting in 38 groups behind `limit=100` | the page grows with its groups, not with its episodes |
+| the same inbox by time | 5.1 KB and 8.5 ms for 20 waiting (6 requests); 24.5 KB and 26 ms for 1,000 behind `limit=100` (12.7 KB and 22 ms behind the default 50) | — |
+| one episode | 236 B and 5 ms | — |
+| the board's route | 5.2 KB and 7.9 ms at the median for 20 tasks (12.0 ms at the 95th percentile); 31.8 KB and 91 ms at the median for 1,000 behind the default page, 99.0 KB and 103 ms behind `limit=200` | a column's count lists every task of the bundle: eleven times the latency for fifty times the tasks |
+| the board's poll (the audit's page of 5) | 1.7–1.8 KB and 3–4 ms with nothing changed, the same at 20 and at 1,000 tasks | — |
+| `GET /api/admin/status` | 167 B and 14–16 ms at the median at 1,003 chunks; 3,407 B and 97 ms with `rows=1`, which walks every chunk (75 ms); at 50 bundles the rows are 3,330 B | asked once a mount, never by the poll |
+| `GET /api/admin/tokens` | 874 B and 2.6 / 4.0 ms (p50 / p95) at 5 tokens; 17,395 B and 5.5 / 6.9 at 100 (174 B a token) | — |
+| `GET /api/admin/bundles` with the counts | 801 B and 2.7 / 4.0 ms at 2 bundles; 17,595 B and 6.2 / 9.7 at 50 (350 B a row) | — |
+| a poll of the change feed with nothing changed | 43–45 bytes and 5–7 ms at p50 (3 ms without a cursor), the same at 100 rows as at 10,000; a page of 100 rows is 13 KB (the feed) and 24 KB (the audit with its detail), 16 ms near the head and 27–37 ms at cursor 0 or under a bundle's filter at 10,000 rows | — |
+| `tools/list` at the start of a session, through `/mcp` | 26,497 B, 6,305 tokens for a catalog of 20 tools | — |
