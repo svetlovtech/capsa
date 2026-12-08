@@ -30,6 +30,7 @@
   in three groups with an icon each. Today is a page of cards: the knowledge index, the totals, the bundles, the
   newest changes and each bundle's newest notes; the other screens, their routes and the login are as they were.
 - **adminui** — the State screen's card of the content says how the data is protected ([docs/hardening.md](docs/hardening.md)).
+- **cli** — the help of `capsa` and `capsa init` says how a key is kept out of a flag and the output, and nothing of how the content is stored.
 
 ## [0.3.6] - 2026-12-08
 

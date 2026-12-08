@@ -2,7 +2,7 @@
 // bundles in HelixDB, search by meaning and by words over MCP (/mcp), an
 // admin API (/api/admin), bearer tokens with scopes, audit and query logs.
 // Nothing is hosted but the database: the binary builds the indexes of its
-// graph at every start. It stores plaintext.
+// graph at every start.
 //
 // Settings come from the environment or an env file (CAPSA_*); see
 // .env.example. CAPSA_HELIX_URL points at the HelixDB server.
