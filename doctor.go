@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
@@ -93,7 +94,7 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 		return nil, err
 	}
 	r.checkVectors(ctx, client, dim, cfg.identity, agree)
-	checks, read := r.checkDiagnostics(ctx, client)
+	checks, read := r.checkDiagnostics(ctx, client, dim)
 	if !read {
 		return r, nil
 	}
@@ -201,10 +202,12 @@ func (r *Report) checkVectors(ctx context.Context, client *helixdb.Client, dim u
 
 // checkDiagnostics reads the server's own checks and repeats each failure
 // and each warning here, a skipped check left out; the two storage ones are
-// said with capsa's words by storageChecks, and the one of the unbounded
-// scans by unboundedScans. The bool is false when the server's checks could
-// not be read — a warning, and the report stands as it is.
-func (r *Report) checkDiagnostics(ctx context.Context, client *helixdb.Client) ([]helixdb.Check, bool) {
+// said with capsa's words by storageChecks, the one of the unbounded scans by
+// unboundedScans and the one of the missing indexes by missingIndexes. The
+// bool is false when the server's checks could not be read — a warning, and
+// the report stands as it is. dim is the width of the embedding vectors: it
+// says which indexes of the contract are the server's.
+func (r *Report) checkDiagnostics(ctx context.Context, client *helixdb.Client, dim uint) ([]helixdb.Check, bool) {
 	checks, err := client.Diagnostics(ctx)
 	if err != nil {
 		r.add("diagnostics", StatusWarn, "the server's own checks could not be read: "+helixdb.CodeOf(err), "")
@@ -216,6 +219,9 @@ func (r *Report) checkDiagnostics(ctx context.Context, client *helixdb.Client) (
 			continue
 		case checkUnboundedScans:
 			r.unboundedScans(&c)
+			continue
+		case checkMissingIndexes:
+			r.missingIndexes(&c, dim)
 			continue
 		}
 		switch c.Status {
@@ -275,6 +281,83 @@ func (r *Report) unboundedWarned(c *helixdb.Check) {
 		return
 	}
 	r.add(checkUnboundedScans, StatusWarn, c.Summary+" — "+strings.Join(lines, "; "), c.Fix)
+}
+
+// checkMissingIndexes is the engine's own check of the reads that filter on
+// a property no index serves.
+const checkMissingIndexes = "queries.missing_indexes"
+
+// missingIndexes is the doctor's reading of `queries.missing_indexes`. The
+// engine names a read by the label and the property it filtered on, with the
+// index it wanted — never by a request. A line whose label and property the
+// contract indexes is said with the contract's name for it: a missing one is
+// built at the next start of a process — by this run already, when
+// IndexesBuilt carries it. Any other line is repeated as the engine wrote
+// it, and nothing is named to run: no index of the contract is to be built
+// for it (today `Audit.at` and `Episode.happened_at`: the seek by a time
+// needs none, docs/helixdb.md). The engine's warning is kept — a `warn`
+// that leaves the server ready — and so are its lines. A pass and a failure
+// are repeated as they are.
+func (r *Report) missingIndexes(c *helixdb.Check, dim uint) {
+	switch c.Status {
+	case "fail":
+		r.add(checkMissingIndexes, StatusFailed, c.Summary, c.Fix)
+	case "pass":
+		said := c.Detail
+		if said == "" {
+			said = c.Summary
+		}
+		r.add(checkMissingIndexes, StatusOK, said, "")
+	default:
+		r.missingWarned(c, dim)
+	}
+}
+
+// missingWarned reads a `warn` of the engine line by line: each one told
+// apart as the contract's or not, and the way out named when one is.
+func (r *Report) missingWarned(c *helixdb.Check, dim uint) {
+	contract := helixdb.Indexes(dim)
+	var lines []string
+	named := 0
+	for _, m := range store.MissingIndexes(c.Detail) {
+		ix, in := indexServing(contract, m.Label, m.Property)
+		switch {
+		case !in:
+			lines = append(lines, m.Line+" (not in the contract: nothing to run)")
+		case slices.Contains(r.IndexesBuilt, ix.Name):
+			named++
+			lines = append(lines, m.Line+" (in the contract as "+ix.Name+": built this run)")
+		default:
+			named++
+			lines = append(lines, m.Line+" (in the contract as "+ix.Name+")")
+		}
+	}
+	fix := ""
+	if named > 0 {
+		fix = "a missing index of the contract is built at the next start of a process, or by capsa doctor --fix at once; a line stays until its read runs under the index"
+	}
+	r.add(checkMissingIndexes, StatusWarn, c.Summary+" — "+strings.Join(lines, "; "), fix)
+}
+
+// indexServing is the index of the contract built over the label's
+// property — not its unique one while another serves the property too, as
+// the range index of Concept.key serves what its unique one cannot; in is
+// false when none is, and for a line this cannot read (""), which is
+// nobody's.
+func indexServing(contract []helixdb.Index, label, property string) (ix helixdb.Index, in bool) {
+	if label == "" {
+		return helixdb.Index{}, false
+	}
+	for _, candidate := range contract {
+		if candidate.Label() != label || candidate.Property() != property {
+			continue
+		}
+		if !candidate.Unique() {
+			return candidate, true
+		}
+		ix, in = candidate, true
+	}
+	return ix, in
 }
 
 // reasonOf is the reason a label stands on the list of capsa's whole-label

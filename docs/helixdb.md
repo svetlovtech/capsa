@@ -168,6 +168,75 @@ same 392 MiB once the benchmark's own objects stood in it, and 388 MiB after
 20,000 synthetic rows took it to 422 MiB (about 1.7 kB a row) and 2,000
 further lookups left it at 401 MiB.
 
+**The seek by a time (measured 2026-12-08).** The change feed and a window
+of the episodes open at an instant, and no index of a time is in the
+contract: `Repo.FirstChangeSince` and `Repo.EpisodesInWindow`
+(`internal/store/seek.go`) find the first row at or after it by a binary
+search over the counter. **Conditions of every number**: v0.0.21 — the pinned
+image's binary, in memory, `HELIX_WAL_FLUSH_INTERVAL_MS=1`, on a loopback
+port of its own, on a host other work shared. Synthetic rows through the
+graph's own indexes, in batches of 2,000: 100,000 `Audit` rows (a tenth
+hidden from the feed) and 50,000 `Episode` rows, their times over a year
+back from the run — nine tenths over the first eleven months, a tenth over
+the last month — written as the product writes them, an i64 of milliseconds.
+p50 / p95 in ms at three points of the year.
+
+*Without an index* (15 calls a point):
+
+| The request | Beginning | Middle | Last month |
+|---|---|---|---|
+| the first change: `at ≥ T`, `ORDER BY seq`, one row | 4492 / 6060 | 3760 / 4248 | 3816 / 4136 |
+| the same filter, no order (a label scan) | 4.4 / 8.0 | 1764 / 1852 | 3800 / 5588 |
+| episodes: the admin route's shape — on `seq` from the top, the window beside | 2170 / 2549 | 524 / 599 | 9.95 / 13.9 |
+
+A filter on a time reads every row of the label, whatever the point and
+however many rows match (the last month has 500): about 35 µs a row. *With a
+range index on the time* — `audit.at` and `episode.happened_at`, ascending,
+created as `Ensure` creates every index; 50 calls a point. The build over the
+seeded rows: 3.58 s and 2.76 s over 101,000 audit rows, 1.33 s over 50,000
+episodes; a read went out every 100 ms meanwhile and every one was answered,
+the slowest 9 ms.
+
+| The request | Beginning | Middle | Last month |
+|---|---|---|---|
+| the first change: `at ≥ T`, `ORDER BY at` — the seek | 0.72 / 1.04 | 0.69 / 1.40 | 0.72 / 2.96 |
+| the first change: `at ≥ T`, `ORDER BY seq` — not served (one point, 15 calls) | 4725 / 5569 | — | — |
+| episodes: two bounds, one day wide | 11.6 / 14.5 | 922 / 1010 | 1836 / 2386 |
+| episodes: the seek, then a page on `seq` | 3.62 / 4.63 | 3.69 / 4.51 | 3.58 / 4.36 |
+| episodes: the admin route's shape (3 calls) | 1882 / 1883 | 1782 / 1862 | 1795 / 1867 |
+
+Two bounds cost the position of the window, not its width, and the index on
+`happened_at` changes the plan of the admin route's own read — 9.95 ms to
+1.8 s for a recent window — measured without the route's `bundle_id` filter.
+**The ruling (2026-12-08): the binary search, and no index.**
+`Episode.happened_at` is held until every read that filters it is a one-bound
+seek, measured then with the bundle filter; `audit.at` is the one index worth
+adding when a seek must be one request.
+
+*The second way* (50 searches a point): the smallest `seq` whose `at` is at
+or after T, by ⌈log₂ N⌉ probes — `seq ≥ mid`, ordered by `seq`, one row, a
+hit of the `seq` index — **17 requests and 13.3 / 13.2 / 13.8 ms a search**
+at the beginning, the middle and the last month (0.78 ms a request), and
+every search found the row the index seek answers. No schema, no build, and
+the plan of no other read moves. Its assumption is the feed's own: `seq`
+follows commits and `at` is the server's clock inside the same request. The
+store adds the head (one row, read backwards) and one landing request when
+the last probe was not the row: a gap in the counter is answered by the row
+after it.
+
+The writes cost nothing measurable with the index (1,000 one-row writes, p50
+1.9 ms, p95 2.9–3.9 ms with and without), and the first start of every
+process would wait once for the build — 3.6 s + 1.3 s over 150,000 rows (36
+µs a row). **The types:** `ExprTimestamp()` stores an i64 of milliseconds and
+a datetime constant stores a datetime; with and without the index an i64
+bound matched the i64 rows alone and a datetime bound the datetime rows
+alone — a row of the other type in the same label is lost to every seek, and
+no build says so. **The diagnostics:** before, `queries.missing_indexes`
+warned — «2 filters scan without an index: `Episode.happened_at (node
+range)`, 135 queries; `Audit.at (node range)`, 90 queries» — and
+`queries.unbounded_scans` passed: the engine does not call these reads
+unbounded. `capsa doctor` reads the first line too (section 6).
+
 ## 4. The write path
 
 **One write is one native request**, and its entries run in order:
@@ -521,6 +590,14 @@ v0.0.13–v0.0.21.
   and their counts. The test of the product's paths reads the same list, so
   a read that comes over a whole label fails it, and a read that leaves the
   list takes its line with it.
+  Its `queries.missing_indexes` names a filter by the label and the property
+  it read — «Audit.at (node range): 90 queries, last seen 7 s ago» — never
+  by a request (measured 2026-12-08 on v0.0.21), and `capsa doctor` reads it
+  as it reads the scans: a `warn` that keeps the engine's lines; a line whose
+  label and property the contract indexes names the index and what builds it
+  — the next start of a process, or `capsa doctor --fix` at once — and any
+  other line is repeated and names nothing to run, as `Audit.at` and
+  `Episode.happened_at` do (section 3, "The seek by a time").
 - **The query log: counters for the statistics, a retention for the rows**
   (measured 2026-12-05, `BenchmarkH1QueryLog`, `BenchmarkH1SearchRows`,
   `BenchmarkH1StatsAfterFold` and `BenchmarkH1Prune` in the tree). Every
@@ -569,6 +646,14 @@ v0.0.13–v0.0.21.
 | v0.0.17 | done | Stored RFC 3339 strings became datetimes, one way; a property a text or vector index covers keeps its strings |
 
 ## 8. Not measured
+
+- The seek by a time (section 3): the binary search on a real graph and on a
+  clock that stepped back; a window wider than a day; a bundle with few
+  episodes among many on the page after the seek; many rows sharing one
+  millisecond (an import's batch); a million rows with the two indexes on
+  disk; two processes building one index at a start; v0.0.20 on a graph
+  holding them; the admin route's shape with its `bundle_id` filter, before
+  and after an index on `happened_at`.
 
 - The product's own numbers on this store: the 80 % R@5 of the vectors and
   the 56 % of the word search are PostgreSQL's, through `memory_search`. The

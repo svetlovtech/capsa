@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	helix "github.com/helixdb/helix-db/sdks/go"
 
@@ -181,6 +182,22 @@ func (r *Repo) AuditHead(ctx context.Context) (int64, error) {
 		return 0, nil
 	}
 	return row.Int64("value"), opErr("audit head", row.Err())
+}
+
+// FirstChangeSince answers the smallest seq of the audit log whose row is
+// at or after at — the cursor a time opens the feed at: `Changes` from
+// `seq - 1` shows every change from that time on. ok is false when no row
+// is at or after the time; a time before the first row answers the first
+// row's seq, and the first row is the first change's.
+//
+// No index of `at` is in the contract, and a filter by a time would read
+// every row of the label: the row is found by the binary search over the
+// counter (seek.go) — the head, ⌈log₂ N⌉ probes and at most one landing, each
+// a hit of the `seq` index. Every audit row is searched, the hidden ones
+// too: a row that changed nothing is at its time like any other, and the
+// feed's own filter is applied by the page that follows.
+func (r *Repo) FirstChangeSince(ctx context.Context, at time.Time) (seq int64, ok bool, err error) {
+	return r.seekByTime(ctx, helixdb.LabelAudit, "at", Millis(at))
 }
 
 // changedVisible keeps a row the feed shows: one that says nothing of

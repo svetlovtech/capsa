@@ -78,7 +78,11 @@
 //     a stored datetime, and nothing of capsa writes one any more: it
 //     compares with a datetime and never with an integer (no rows, no
 //     error). An instant that is absent is an absent property, never a zero
-//     time.
+//     time. No index of a time is in the contract: the first row at or
+//     after an instant is found by a binary search over the counter
+//     (`seek.go`), because a filter on a time reads the whole label and a
+//     range index on it moves the plan of other reads (docs/helixdb.md,
+//     "The seek by a time", measured 2026-12-08).
 //
 //  7. An edge is created inside the `for_each` body, from the lane's node to
 //     the row's node, bound in the body before it. A variable bound in the

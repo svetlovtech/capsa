@@ -417,7 +417,10 @@ a missing one built here as at every start; `storage` — a server that keeps
 every write in memory only gets a `warn` (the server's own device check may
 surface beside it as `storage.data_device`: a data directory on a rotating
 device — a warn, never a failure); then the server's own diagnostics,
-each a row of its own. `--fix` is accepted and adds nothing. `users` is a `warn` while no user of the
+each a row of its own. `queries.missing_indexes` is read line by line: a line
+whose label and property the contract indexes says that the next start of a
+process builds it (or `--fix` at once); any other is repeated and names
+nothing to run. `--fix` is accepted and adds nothing otherwise. `users` is a `warn` while no user of the
 console exists (nobody can sign in; its `fix` names `capsa user add --login
 NAME`) and `ok` with the count — a warn, never a failure: agents reach `/mcp`
 without a user. An index that
