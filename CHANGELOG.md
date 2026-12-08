@@ -6,6 +6,14 @@
   the clock stepped back — a row of a window above the ceiling or below the floor, a change the feed at a time
   skips — is pinned by tests, and `docs/helixdb.md` section 8 says what is measured and what is only pinned.
 
+### Changed
+
+- **cli** — The compose file runs the published image (`ghcr.io/svetlovtech/capsa:<tag>`, the release's by default;
+  `CAPSA_IMAGE_TAG` names another) and builds nothing: one file, fetched into an empty directory, is a whole install —
+  no clone, no Go build — and an update is a change of the tag. A second file, `docker-compose.host.yml`, puts capsa
+  on the host's network for the console in a browser on the host, which the published port answered 404; the CLI is
+  taken out of the image with `docker compose cp capsa:/capsa ./capsa`.
+
 ### Fixed
 
 - **adminui** — A locked dialog holds its quiet way out: while its request is in flight, the button that would close
