@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,6 +16,39 @@ import (
 
 // flagApply is the flag of `token create` that runs the client's own command.
 const flagApply = "--apply"
+
+// inToken stands for the token in a table's expected arguments.
+const inToken = "<the token>"
+
+// What the answer says of a token's way into a client's entry.
+const (
+	noteReadsEnv    = "the entry reads CAPSA_TOKEN from the client's environment: set it to this token before the client runs"
+	noteInArguments = "the token is in the command's arguments, and so in the client's file"
+)
+
+// interruptDelay is how long after the wait begins the test cancels the
+// context: a moment, as a signal would arrive. Which of the two right answers
+// comes out is not asserted.
+const interruptDelay = 100 * time.Millisecond
+
+// sleepingStub is a client that never ends on its own: it sleeps until it is
+// stopped. `exec` makes sleep the process itself, so nothing outlives it to
+// hold the output open.
+const sleepingStub = "#!/bin/sh\nexec /bin/sleep 30\n"
+
+// scriptOnPATH puts a script on the test's PATH under exe's name: the lookup
+// finds it, and what it does is the script's.
+func scriptOnPATH(t *testing.T, exe, script string) {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, exe), []byte(script), 0o700))
+	t.Setenv("PATH", dir)
+}
+
+// noSuchInterpreter is a client that cannot start: its interpreter line names
+// a program that is not there. The lookup finds the script; the start fails
+// with no exit status.
+const noSuchInterpreter = "#!/no-such-interpreter\n"
 
 // stubOnPATH puts a script on the test's PATH under exe's name: it writes its
 // arguments one a line to the file STUB_ARGS names, its environment to the
@@ -71,24 +105,37 @@ func TestTokenCreateApply(t *testing.T) {
 	tests := []struct {
 		name, stub string
 		args       []string // the client, then the flags after --client
-		want       []string // the child's arguments, one a line
-		command    string   // as the document shows it
+		want       []string // the child's arguments, one a line; inToken stands for the token
+		command    string   // as the document shows it: the token masked
+		env        []any    // the variables the entry reads from the client's environment
+		note       string
 	}{
 		{"opencode over http", clientOpencode, []string{clientOpencode},
 			[]string{"mcp", "add", "capsa", "--url", url, "--header", "Authorization=Bearer {env:CAPSA_TOKEN}"},
-			"opencode mcp add capsa --url " + url + " --header 'Authorization=Bearer {env:CAPSA_TOKEN}'"},
+			"opencode mcp add capsa --url " + url + " --header 'Authorization=Bearer {env:CAPSA_TOKEN}'",
+			[]any{tokenEnv}, noteReadsEnv},
 		{"claude code over http", "claude", []string{"claude-code"},
 			[]string{"mcp", "add", "--transport", "http", "capsa", url, "--header", "Authorization: Bearer ${CAPSA_TOKEN}"},
-			"claude mcp add --transport http capsa " + url + " --header 'Authorization: Bearer ${CAPSA_TOKEN}'"},
+			"claude mcp add --transport http capsa " + url + " --header 'Authorization: Bearer ${CAPSA_TOKEN}'",
+			[]any{tokenEnv}, noteReadsEnv},
 		{"codex over http", "codex", []string{"codex"},
 			[]string{"mcp", "add", "capsa", "--url", url, "--bearer-token-env-var", tokenEnv},
-			"codex mcp add capsa --url " + url + " --bearer-token-env-var " + tokenEnv},
+			"codex mcp add capsa --url " + url + " --bearer-token-env-var " + tokenEnv,
+			[]any{tokenEnv}, noteReadsEnv},
 		{"opencode over stdio", clientOpencode, []string{clientOpencode, flagTransport, transportStdio},
 			[]string{"mcp", "add", "capsa", "--env", "ENV_FILE=" + envFile, "--env", "CAPSA_TOKEN={env:CAPSA_TOKEN}", "--", exe, cmdMCP},
-			fmt.Sprintf("opencode mcp add capsa --env ENV_FILE=%s --env 'CAPSA_TOKEN={env:CAPSA_TOKEN}' -- %s mcp", envFile, exe)},
+			fmt.Sprintf("opencode mcp add capsa --env ENV_FILE=%s --env 'CAPSA_TOKEN={env:CAPSA_TOKEN}' -- %s mcp", envFile, exe),
+			[]any{tokenEnv}, noteReadsEnv},
 		{"claude code over stdio", "claude", []string{"claude-code", flagTransport, transportStdio},
 			[]string{"mcp", "add", "--transport", "stdio", "capsa", "--env", "ENV_FILE=" + envFile, "--env", "CAPSA_TOKEN=${CAPSA_TOKEN}", "--", exe, cmdMCP},
-			fmt.Sprintf("claude mcp add --transport stdio capsa --env ENV_FILE=%s --env 'CAPSA_TOKEN=${CAPSA_TOKEN}' -- %s mcp", envFile, exe)},
+			fmt.Sprintf("claude mcp add --transport stdio capsa --env ENV_FILE=%s --env 'CAPSA_TOKEN=${CAPSA_TOKEN}' -- %s mcp", envFile, exe),
+			[]any{tokenEnv}, noteReadsEnv},
+		// Codex over stdio documents no reference for the environment it
+		// sets: the token is one argument's value, `CAPSA_TOKEN=<token>`.
+		{"codex over stdio", "codex", []string{"codex", flagTransport, transportStdio},
+			[]string{"mcp", "add", "capsa", "--env", "ENV_FILE=" + envFile, "--env", "CAPSA_TOKEN=" + inToken, "--", exe, cmdMCP},
+			"codex mcp add capsa --env ENV_FILE=" + envFile + " --env CAPSA_TOKEN=" + maskedToken + " -- " + exe + " mcp",
+			nil, noteInArguments},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -100,16 +147,20 @@ func TestTokenCreateApply(t *testing.T) {
 			require.True(t, strings.HasPrefix(token, "mem_"))
 			require.Contains(t, got, "client_config", "the entry is printed whatever the apply ended in")
 			ap := appliedOf(t, got)
-			assert.Equal(t, tt.command, ap["command"], "as run: the reference where the token goes")
+			assert.Equal(t, tt.command, ap["command"], "as run: the reference where the token goes, the token masked")
 			assert.EqualValues(t, exitOK, ap["exit_code"])
-			assert.Equal(t, []any{tokenEnv}, ap["env"], "the variable to set before the client runs")
-			assert.Equal(t, "the entry reads CAPSA_TOKEN from the client's environment: set it to this token before the client runs", ap["note"])
+			if tt.env == nil {
+				assert.NotContains(t, ap, "env", "no variable to set: the token is in the command's arguments")
+			} else {
+				assert.Equal(t, tt.env, ap["env"], "the variable to set before the client runs")
+			}
+			assert.Equal(t, tt.note, ap["note"])
 			assert.NotContains(t, ap, "output", "a client that ended well shows nothing")
 			assert.NotContains(t, asJSON(t, ap), token)
-			assert.Equal(t, strings.Join(tt.want, "\n")+"\n", stubFile(t, argsFile), "the child's arguments")
+			assert.Equal(t, strings.ReplaceAll(strings.Join(tt.want, "\n"), inToken, token)+"\n", stubFile(t, argsFile), "the child's arguments")
 			env := stubFile(t, envPath)
 			assert.Contains(t, env, "STUB_ARGS="+argsFile+"\n", "the stub's own variables reach it")
-			assert.NotContains(t, env, token, "the token reaches the child in no way")
+			assert.NotContains(t, env, token, "the token does not reach the child's environment")
 			assert.NotContains(t, env, tokenEnv+"=", "capsa's own CAPSA_TOKEN does not reach it")
 			assert.NotContains(t, env, envHelixURL, "nor the configuration")
 		})
@@ -142,6 +193,26 @@ func TestTokenCreateApply(t *testing.T) {
 		assert.Contains(t, out.stderr, "is not on PATH")
 	})
 
+	// Found on PATH, and it cannot start: its interpreter is not there.
+	// Nothing ran, so there is no exit code to answer with — `applied: null`
+	// and the note carry the error, not `exit_code: 0` beside it.
+	t.Run("a client that cannot start", func(t *testing.T) {
+		scriptOnPATH(t, clientOpencode, noSuchInterpreter)
+		code, out := runArgs(t, cmdToken, cmdTokenCreate, flagName, "broken", flagApply, flagClient, clientOpencode)
+		assert.Equal(t, exitFail, code)
+		got := mustJSON(t, out)
+		token, _ := got[cmdToken].(string)
+		require.True(t, strings.HasPrefix(token, "mem_"), "the token is printed: the command ends in an error")
+		assert.Contains(t, got, "client_config", "the entry is printed, to be added by hand")
+		assert.Nil(t, got["applied"], "applied is null: nothing ran")
+		assert.Contains(t, got["note"], "opencode did not run: ")
+		assert.Contains(t, got["note"], "no such file", "the error's text")
+		assert.Contains(t, got["note"], "add the entry in client_config by hand")
+		assert.Contains(t, out.stderr, "opencode did not run")
+		assert.NotContains(t, out.stderr, token)
+		assert.NotContains(t, out.stderr, "exit_code")
+	})
+
 	t.Run("a refused token runs nothing", func(t *testing.T) {
 		_, _ = stubOnPATH(t, clientOpencode)
 		code, out := runArgs(t, cmdToken, cmdTokenCreate, flagName, "taken", flagApply, flagClient, clientOpencode)
@@ -152,6 +223,59 @@ func TestTokenCreateApply(t *testing.T) {
 		assert.Empty(t, out.stdout)
 		assert.NoFileExists(t, argsFile)
 	})
+}
+
+// An interrupt while the client's command runs does not lose the token: the
+// command is stopped, and the document — the token and applied together — is
+// printed before the command ends with exit 1. The context is cancelled a
+// moment after the wait begins, as a signal would cancel it: no test sends
+// one. The client never started, or was stopped: both are right — the first
+// on a slow machine — and no interval is asserted.
+func TestTokenCreateApplyInterrupted(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	t.Setenv(envHTTPAddr, addrLoopback8116)
+	scriptOnPATH(t, clientOpencode, sleepingStub)
+	prev := applyContext
+	applyContext = func(parent context.Context) (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(parent)
+		timer := time.AfterFunc(interruptDelay, cancel)
+		return ctx, func() { timer.Stop(); cancel() }
+	}
+	t.Cleanup(func() { applyContext = prev })
+
+	code, out := runArgs(t, cmdToken, cmdTokenCreate, flagName, "interrupted", flagApply, flagClient, clientOpencode)
+	assert.Equal(t, exitFail, code, "an interrupted wait fails the command")
+	got := mustJSON(t, out)
+	token, _ := got[cmdToken].(string)
+	assert.True(t, strings.HasPrefix(token, "mem_"), "the token is printed before the command ends")
+	assert.Contains(t, got, "client_config", "and the entry with it")
+	if ap, ok := got["applied"].(map[string]any); ok {
+		assert.NotEqualValues(t, exitOK, ap["exit_code"], "the client was stopped")
+		assert.NotContains(t, asJSON(t, ap), token)
+	} else {
+		assert.Nil(t, got["applied"], "applied is null: the client never started")
+		assert.Contains(t, got["note"], "interrupted")
+	}
+	assert.Contains(t, out.stderr, "interrupted")
+	assert.NotContains(t, out.stderr, token)
+}
+
+// Interrupted before the client could start, nothing ran: applied is nil,
+// the note says so, and the entry is to be added by hand — the answer a slow
+// machine gives in the test above.
+func TestApplyEntryInterruptedBeforeTheStart(t *testing.T) {
+	scriptOnPATH(t, clientOpencode, sleepingStub)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	e := &clientEntry{client: client{name: "plain", place: "p", command: func(clientArgs) []string {
+		return []string{clientOpencode}
+	}}, transport: transportHTTP}
+	ap, note, err := applyEntry(ctx, e, "mem_plaintext")
+	const want = "opencode did not run: interrupted before it started — add the entry in client_config by hand"
+	assert.Nil(t, ap)
+	assert.EqualError(t, err, want)
+	assert.Equal(t, want, note)
 }
 
 // A client whose documentation puts no reference where the token goes gets
