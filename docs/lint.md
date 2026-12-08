@@ -43,11 +43,13 @@ after the verdict — the missing targets, ranked by the links that point at the
 the first five: `3 link targets nobody wrote; the most wanted: gone.md (4
 references), pic.png (2 references), wants.md (1 reference)`.
 
-A stored bundle gets its hygiene after that line — [where the mess
-is](#the-hygiene-of-a-stored-bundle), in one block. `--format json` carries the
-same under a `hygiene` key beside the report's keys, an additive key: what read
-the report before reads it still. SARIF is as it was, and a `--fix` run prints
-the run alone.
+The hygiene comes after that line — [where the mess
+is](#the-hygiene-of-a-bundle), in one block, the same for a directory and for a
+stored bundle; a directory's block ends with `Backlog: none — a directory has no
+episode log.`, a stored bundle's with its waiting episodes. `--format json`
+carries the same under a `hygiene` key beside the report's keys — no `backlog`
+in a directory's — an additive key: what read the report before reads it still.
+SARIF is as it was, and a `--fix` run prints the run alone.
 
 A file whose frontmatter does not parse is a finding, not the end of the lint:
 the scan runs leniently for the linter (`okf.ScanBundleWith` with
@@ -213,12 +215,14 @@ ids, but:
 
 The report says which it is: `"source": "directory"` or `"source": "stored"`.
 
-### The hygiene of a stored bundle
+### The hygiene of a bundle
 
 A lint says what is wrong a line at a time; a bundle the linter calls clean can
-still be a mess ([Decisions](#decisions)). `capsa lint --slug SLUG` reads the
-stored bundle once — the report and a summary built over the report and the
-concepts' frontmatter — and the text format prints the block after its verdict:
+still be a mess ([Decisions](#decisions)). Both doors answer where: `capsa lint
+--dir DIR` over the scanned files and `capsa lint --slug SLUG` over the stored
+bundle read once — the report and a summary built over the report and the
+concepts' facts (a path, a type, a writer) — and the text format prints the
+block after its verdict:
 
 ```
 Hygiene of kb: 4 concepts (4 current); islands 2, unknown_keys 3, giants 0, one_word_titles 2, shared_titles 0, no_description 2, unverified 2, stale 0, dangling_links 1, missing_targets 1.
@@ -247,18 +251,22 @@ frontmatter's `type`; `(none)`) and by writer (`generated.by`; `(none)` when a
 concept has no `generated`), the rows by their concepts, the most first, ten at
 a time — and **the share is the row's to read**: a row carries its concepts, so
 a reader sees which folder's concepts are mostly islands, and whose template
-forgets links. The backlog is the consolidation queue — the waiting episodes and
-the oldest of them — read without a page of notes. The summary is asked for,
-never run by the worker: one lint reads every concept's content, as the lint
-route does.
+forgets links. The backlog is a stored bundle's alone: the consolidation queue —
+the waiting episodes and the oldest of them — read without a page of notes. The
+summary is asked for, never run by the worker: one lint reads every concept's
+content, as the lint route does.
 
 Counts and identifiers alone leave the service — a folder, a type, a key's name
 and a writer, as the change feed's are — never a body, a title or a description.
 `Service.Hygiene(ctx, tok, slug)` answers it, `LintHygieneAs` gives the report
 and the summary in one read to the CLI, and `GET /bundles/{slug}/hygiene`
 carries it to both doors ([the admin routes](#the-mcp-tool-and-the-admin-routes)).
-A directory gets no block: the summary is read from the store, and `--dir`
-prints the report alone.
+A directory gets the same block — from `okf.HygieneOf`, the one grouping, a
+pure function of a report and the concepts' facts (`okf.ConceptFacts`), which
+the service calls for a stored bundle and the command line for the files it
+scanned — and its last line says there is no backlog: `Backlog: none — a
+directory has no episode log.`; its JSON carries the summary with no `backlog`
+key.
 
 ### One file, no bundle
 
@@ -349,7 +357,7 @@ run unless the body says `{"apply": true}`, which stores the fixes. Both are
 behind the admin scope and answer 404 for a bundle the token may not read;
 the fix is refused with 403 for a bundle outside a restricted token's list.
 `GET /api/admin/bundles/{slug}/hygiene` — `/api/v1` has it behind `read` —
-answers [the hygiene of a stored bundle](#the-hygiene-of-a-stored-bundle) as
+answers [the hygiene of a stored bundle](#the-hygiene-of-a-bundle) as
 one JSON object: counts and identifiers only, 404 for a bundle the token may
 not read.
 
