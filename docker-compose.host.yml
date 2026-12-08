@@ -13,7 +13,13 @@
 # is the loopback peer the console answers.
 #
 # What it costs: nothing is published for capsa — the server is where the
-# host's own processes are, bound to loopback alone (CAPSA_HTTP_ADDR below).
+# host's own processes are, bound to loopback alone (CAPSA_HTTP_ADDR below),
+# on the port of the first file's published one: CAPSA_HTTP_PORT, 8116 by
+# default, set where CAPSA_HELIX_PORT is — the shell's environment first,
+# then the .env beside the compose file (`--env-file` names another file in
+# its place; docs.docker.com/compose/how-tos/environment-variables/
+# variable-interpolation, "Ways to set variables with interpolation", read
+# on 2026-12-08).
 # Reach it from another machine through a tunnel or a proxy on the host, as
 # the README says. HelixDB stays where the first file puts it — a container
 # on the bridge, its port published on loopback — and capsa reaches it where
@@ -41,9 +47,10 @@ services:
     environment:
       # The HelixDB container, where the first file publishes it on loopback.
       - CAPSA_HELIX_URL=http://127.0.0.1:${CAPSA_HELIX_PORT:-6969}
-      # Bound to loopback on the host. `:8116` as the first file has it would
-      # be every interface of the host.
-      - CAPSA_HTTP_ADDR=127.0.0.1:8116
+      # Bound to loopback on the host, on the port the first file publishes
+      # (CAPSA_HTTP_PORT, 8116 by default). `:8116` as the first file has it
+      # would be every interface of the host.
+      - CAPSA_HTTP_ADDR=127.0.0.1:${CAPSA_HTTP_PORT:-8116}
       # The profile's server, where the first file publishes it — the entry
       # written as the first file writes its own: the operator's variable
       # first, the profile's when COMPOSE_PROFILES names a profile, and
