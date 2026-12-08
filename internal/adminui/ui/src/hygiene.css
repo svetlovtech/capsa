@@ -1,5 +1,6 @@
 /* Memory, Hygiene: the list of bundles, a bundle's head of figures (the strip
-   of styles.css) and its tables — by folder, by type and by writer. */
+   of styles.css), its tables — by folder, by type and by writer — and the
+   lint's findings under them. */
 
 .hyg-back {
   margin: 0 0 var(--space-1);
@@ -101,4 +102,58 @@
 
 .hyg-lint code {
   color: var(--color-fg);
+}
+
+/* The findings: the lint's report under the tables. Its title and the button
+   of the safe fixes share the toolbar's row. */
+.hyg-findings > .hyg-toolbar {
+  margin-bottom: var(--space-2);
+}
+
+.hyg-findings > .hyg-toolbar > h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+/* The filter's select is whole on a narrow page — the board's own rule. */
+.hyg-findings .filters label,
+.hyg-findings .filters select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* A finding's cells and their least widths: a severity and a rule's id never
+   wrap — an id is nine characters; a path is a key (twelve, .hyg-key); the
+   message and the fix break anywhere, twenty-four and sixteen characters at
+   least. */
+.hyg-sev,
+.hyg-rule {
+  white-space: nowrap;
+}
+
+.hyg-rule {
+  min-width: calc(9ch + 2 * var(--cell-pad));
+}
+
+.hyg-msg {
+  min-width: calc(24ch + 2 * var(--cell-pad));
+  overflow-wrap: anywhere;
+}
+
+.hyg-fix {
+  min-width: calc(16ch + 2 * var(--cell-pad));
+  overflow-wrap: anywhere;
+  color: var(--color-muted);
+}
+
+/* The page's two ways on one line; the paths a run of the safe fixes changed
+   break anywhere. */
+.hyg-pager {
+  display: flex;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.hyg-paths {
+  overflow-wrap: anywhere;
 }
