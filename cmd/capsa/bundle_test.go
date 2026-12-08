@@ -713,3 +713,28 @@ func TestImportRefusesASecret(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.NotContains(t, out.stdout, "secrets_allowed")
 }
+
+// A file whose frontmatter block never closes is stored by --wrap as it is:
+// a key in it refuses the import like any other — the line is scanned before
+// the file is parsed. The fixture is invented: a pattern's shape and nothing
+// more.
+func TestImportRefusesASecretInAFileWhoseBlockNeverCloses(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	root := t.TempDir()
+	line := "ghp_" + "A1b2A1b2A1b2A1b2A1b2A1b2A1b2"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "unclosed.md"),
+		[]byte("---\ntitle: Never closes\n\nThe key is "+line+".\n"), 0o600))
+
+	code, out := runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--index=false", "--wrap")
+	require.Equal(t, exitFail, code, out.stderr)
+	assert.Empty(t, out.stdout, "no document: nothing was stored")
+	assert.Contains(t, out.stderr, "unclosed.md:4 (an API key)")
+	assert.NotContains(t, out.stderr, "A1b2", "the value never reaches stderr")
+
+	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--index=false", "--wrap", "--allow-secrets")
+	require.Equal(t, exitOK, code, out.stderr)
+	got := mustJSON(t, out)
+	assert.EqualValues(t, 1, got["created"])
+	assert.EqualValues(t, 1, got["secrets_allowed"], "counted once: the lint's finding and the bytes' are the same line")
+}
