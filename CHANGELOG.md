@@ -25,6 +25,11 @@
   in three groups with an icon each. Today is a page of cards: the knowledge index, the totals, the bundles, the
   newest changes and each bundle's newest notes; the other screens, their routes and the login are as they were.
 
+### Removed
+
+- **scripts** — five the repository no longer names: the LoCoMo runner and its reranker endpoint, the BEIR runner and the
+  resource table's two scripts. The figures they measured stay in `docs/benchmark.md` with their days.
+
 ## [0.3.6] - 2026-12-08
 
 `capsa init`, the secret gate at the import, the compose files of the published image and a checklist of a setup
