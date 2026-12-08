@@ -84,6 +84,8 @@ func serve(parent context.Context, c *cli) error {
 		defer cancel()
 		_ = httpSrv.Shutdown(shutdownCtx)
 	}()
+	// The line of the console's rule — the console and the login answer a
+	// loopback peer alone — is Start's, read before this one.
 	c.logger.InfoContext(ctx, "capsa: listening", "addr", c.cfg.HTTPAddr, "version", buildVersion(), "mcp", "/mcp", "admin", "/api/admin")
 	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("serve: %w", err)

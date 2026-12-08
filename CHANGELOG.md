@@ -20,6 +20,16 @@
 
 ### Fixed
 
+- **server** — A request for the console that is refused is one line in the log, and the root leads to the console from
+  loopback. The loopback gate takes an observer, and every refusal of a loopback-only route — the console, its files,
+  the root, the login's three — is one line at `warn`: the peer's address and the route's name, identifiers only, with
+  the clause that says why (a container's published port, or a proxy, makes the peer the gateway's address) and the way
+  in. At most one line a minute, the next line saying how many refusals it stands for; one slot, an injectable clock.
+  Before, an agent that reached the console through a compose file's published port read a 404 and a log without a line.
+  `GET` and `HEAD /` answer 302 to `/admin/` from loopback — the sixth loopback-only route, mounted as one method-less
+  `/`: `GET /` and the method-less twin of a route under it overlap with neither the more specific, which a mux refuses
+  — and from outside the bare 404 with the line. At start, when `CAPSA_HTTP_ADDR` binds an address whose host is not
+  loopback's, one line at `info` says the console and the login answer a loopback peer alone.
 - **adminui** — A locked dialog holds its quiet way out: while its request is in flight, the button that would close
   it without an answer — Cancel, Close, Keep it — is disabled on the condition that locks the dialog, as the hygiene's
   fix dialog already did, and the dialog says `aria-busy`. Before, a click on one closed the dialog mid-flight: the
