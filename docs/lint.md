@@ -24,6 +24,7 @@ capsa lint --dir PATH --fix --yes     # write the files (through the bundle root
 capsa lint --slug SLUG --fix --yes    # a new version of each fixed concept, actor cli:lint
 capsa lint --dir PATH --exclude PATTERN  # left out of the lint and of its hygiene (repeatable; capsa import's patterns)
 capsa lint --rules                    # id, severity, spec section, description
+```
 
 | Exit | When |
 | --- | --- |
@@ -160,7 +161,8 @@ by type (concepts, islands, unknown_keys, giants, one_word_titles, no_descriptio
 by writer (concepts, islands, unknown_keys, giants, one_word_titles, no_description):
   (none)              2    2    1    0    1    2
   agent:a             2    0    2    0    1    0
-Backlog: nothing waiting.```
+Backlog: nothing waiting.
+```
 
 One count a signal: the findings of `CAPSA-I015` (islands), `CAPSA-W005`
 (unknown keys — the keys most used, ten at a time), `CAPSA-W006` (giants),
