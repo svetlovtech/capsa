@@ -210,8 +210,15 @@ func composeConfig(t *testing.T, vars ...string) map[string]*string {
 // resolvedService is the capsa service as `docker compose config` writes it:
 // the two compose files merged, every variable resolved.
 type resolvedService struct {
-	NetworkMode string     `yaml:"network_mode"`
-	Ports       []struct{} `yaml:"ports"`
+	NetworkMode string `yaml:"network_mode"`
+	// The long syntax, once resolved: the port on the host (`published`, a
+	// string as `docker compose config` writes it) and the container's
+	// (`target`). Empty where nothing is published.
+	Ports []struct {
+		HostIP    string `yaml:"host_ip"`
+		Target    int    `yaml:"target"`
+		Published string `yaml:"published"`
+	} `yaml:"ports"`
 	ReadOnly    bool       `yaml:"read_only"`
 	CapDrop     []string   `yaml:"cap_drop"`
 	SecurityOpt []string   `yaml:"security_opt"`
@@ -373,13 +380,56 @@ func TestComposeRunsThePublishedImage(t *testing.T) {
 		"the published image, and the release this tree is as the tag's default")
 }
 
+// The port capsa is published on is the operator's: CAPSA_HTTP_PORT, 8116
+// by default, as CAPSA_HELIX_PORT is for the server's — a host whose 8116
+// is taken runs the same file. The container's own listener does not move
+// with it. This reads the entries as written; the resolution is
+// TestComposePublishedPortResolved, and the bind of the second file
+// TestComposeHostFileResolved.
+func TestComposePublishedPort(t *testing.T) {
+	raw, err := os.ReadFile("docker-compose.yml")
+	require.NoError(t, err)
+	var doc struct {
+		Services map[string]struct {
+			Ports       []string `yaml:"ports"`
+			Environment []string `yaml:"environment"`
+		} `yaml:"services"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &doc))
+	capsa := doc.Services["capsa"]
+	assert.Equal(t, []string{"127.0.0.1:${CAPSA_HTTP_PORT:-8116}:8116"}, capsa.Ports,
+		"published on loopback, on the operator's port, to the container's 8116")
+	assert.Contains(t, capsa.Environment, "CAPSA_HTTP_ADDR=:8116",
+		"the container's own listener does not move with the host's port")
+}
+
+// The same through `docker compose config`: without the variable the host's
+// port is 8116, with it the host's port alone moves — the container still
+// listens on 8116.
+func TestComposePublishedPortResolved(t *testing.T) {
+	files := []string{"docker-compose.yml"}
+	one := func(vars ...string) resolvedService {
+		t.Helper()
+		svc := composeResolved(t, files, vars...)
+		require.Len(t, svc.Ports, 1, "one port is published for capsa")
+		assert.Equal(t, "127.0.0.1", svc.Ports[0].HostIP, "published on loopback only")
+		assert.Equal(t, 8116, svc.Ports[0].Target, "the container's port is the image's")
+		require.NotNil(t, svc.Environment["CAPSA_HTTP_ADDR"])
+		assert.Equal(t, ":8116", *svc.Environment["CAPSA_HTTP_ADDR"])
+		return svc
+	}
+	assert.Equal(t, "8116", one().Ports[0].Published, "the default port on the host")
+	assert.Equal(t, "18116", one("CAPSA_HTTP_PORT=18116").Ports[0].Published, "the operator's port on the host")
+}
+
 // The console, its files and the login answer a loopback peer alone, and
 // behind the port the first file publishes the browser's request arrives
 // from the Docker bridge's gateway: 404. docker-compose.host.yml, used beside
 // the first file, puts capsa on the host's network — nothing published, the
 // server bound to loopback, the HelixDB container reached where the first
 // file publishes it, and the profile's server likewise — and writes nothing
-// else: what the first file gives the service stays. This reads the file as
+// else: what the first file gives the service stays. The bind takes the
+// operator's port, the one the first file publishes. This reads the file as
 // written; the merge as Compose makes it is TestComposeHostFileResolved.
 func TestComposeHostFile(t *testing.T) {
 	raw, err := os.ReadFile("docker-compose.host.yml")
@@ -408,7 +458,9 @@ func TestComposeHostFile(t *testing.T) {
 	assert.Equal(t, "!reset", svc.Ports.Tag, "the first file's 8116 is taken back: a service on the host's network publishes nothing")
 	assert.Equal(t, []string{
 		"CAPSA_HELIX_URL=http://127.0.0.1:${CAPSA_HELIX_PORT:-6969}",
-		"CAPSA_HTTP_ADDR=127.0.0.1:8116",
+		// Bound to loopback on the host, on the port the first file
+		// publishes.
+		"CAPSA_HTTP_ADDR=127.0.0.1:${CAPSA_HTTP_PORT:-8116}",
 		// The profile's entry as the first file writes its own: the operator's
 		// variable first, the profile's when COMPOSE_PROFILES names one.
 		"CAPSA_EMBEDDINGS_BASE_URL=${CAPSA_EMBEDDINGS_BASE_URL:-${COMPOSE_PROFILES:+http://127.0.0.1:${CAPSA_EMBEDDINGS_PORT:-8081}/v1}}",
@@ -463,14 +515,19 @@ func TestComposeHostFileResolved(t *testing.T) {
 	}
 	assert.Len(t, env, len(first.Services["capsa"].Environment), "no entry twice and none added")
 
-	// The ports are the operator's.
+	// The ports are the operator's: the two servers where the first file
+	// publishes them, and the bind of capsa on the host — on CAPSA_HTTP_PORT,
+	// with nothing published for it either way.
 	svc = composeResolved(t, files,
-		"COMPOSE_PROFILES=local-embeddings", "CAPSA_HELIX_PORT=7969", "CAPSA_EMBEDDINGS_PORT=9081")
+		"COMPOSE_PROFILES=local-embeddings", "CAPSA_HELIX_PORT=7969", "CAPSA_EMBEDDINGS_PORT=9081", "CAPSA_HTTP_PORT=18116")
+	assert.Empty(t, svc.Ports, "nothing is published, on the operator's port either")
 	env = svc.Environment
 	require.NotNil(t, env["CAPSA_HELIX_URL"])
 	assert.Equal(t, "http://127.0.0.1:7969", *env["CAPSA_HELIX_URL"])
 	require.NotNil(t, env[envEmbeddingsBaseURL])
 	assert.Equal(t, "http://127.0.0.1:9081/v1", *env[envEmbeddingsBaseURL])
+	require.NotNil(t, env["CAPSA_HTTP_ADDR"])
+	assert.Equal(t, "127.0.0.1:18116", *env["CAPSA_HTTP_ADDR"], "bound to loopback on the host, on the operator's port")
 	// Without the profile the endpoint is off, as in the first file.
 	env = composeResolved(t, files).Environment
 	require.NotNil(t, env[envEmbeddingsBaseURL])

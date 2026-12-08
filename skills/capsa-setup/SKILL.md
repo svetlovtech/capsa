@@ -60,8 +60,9 @@ not needed (`docker build -t ghcr.io/svetlovtech/capsa:local .` in a clone,
 then `CAPSA_IMAGE_TAG=local`). It starts the HelixDB 3.9.0 image
 (`ghcr.io/helixdb/helixdb:v0.0.21`) —
 the HelixDB server capsa is tested on, its graph on the named volume `helixdata`,
-telemetry off — and capsa on `127.0.0.1:8116`; the server itself is published
-on `127.0.0.1:6969` (`CAPSA_HELIX_PORT` overrides the port), for a CLI on the
+telemetry off — and capsa on `127.0.0.1:8116` (`CAPSA_HTTP_PORT` names
+another port); the server itself is published on `127.0.0.1:6969`
+(`CAPSA_HELIX_PORT` overrides the port), for a CLI on the
 host. These settings reach the container from `~/capsa/.env`:
 the embeddings block (`CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_API_KEY`,
 `CAPSA_EMBEDDINGS_MODEL`,
@@ -102,8 +103,9 @@ The console, its files and the login answer a loopback peer alone, and behind
 the port the first file publishes the browser's request arrives from the
 Docker bridge's gateway — not loopback — and gets 404. `docker-compose.host.yml`
 puts capsa on the host's network: nothing published, the server bound to
-`127.0.0.1:8116`, the HelixDB container reached where the first file
-publishes it, and the `local-embeddings` profile's server likewise:
+`127.0.0.1:8116` (`CAPSA_HTTP_PORT` names another port, as in the first
+file), the HelixDB container reached where the first file publishes it,
+and the `local-embeddings` profile's server likewise:
 
 ```bash
 curl -fsSL -o docker-compose.host.yml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.host.yml
@@ -837,7 +839,7 @@ names that machine's env file.
 | `capsa import` exits 1 with `context deadline exceeded` — or the server logs `indexing pending chunks` with the same error every interval | the model cannot embed *any* chunk within `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` (30 by default): a batch that runs out of the time is split in halves down to one text, the first eight are then tried alone, and when none is stored the provider is taken for down — one slow chunk alone does not end the pass (next row); the bundle is stored, its chunks are pending (on a CPU-only Ollama here `bge-m3` took 4–6 s a chunk, 2026-12-03) | raise `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` for a slow model; or give the model a GPU, use a smaller one (`qwen3-embedding:0.6b`) or a hosted endpoint, then `capsa index` — the worker retries on its own at every `CAPSA_INDEX_INTERVAL_SECONDS` |
 | the server logs `chunks the provider did not embed stay pending` with `failed=N paths=[…]`, or `capsa import`'s document shows `"failed": N` | N chunks the model cannot take — alone, after the batch that carried them was split to them — while it embeds the rest; they stay pending, and every pass tries them again, once | by design: everything else is embedded. The provider's reason is in the line (`error=…`): raise `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` for a timeout, or change the chunk's text; `capsa index` exits 1 while any stays pending |
 | `capsa index` exits 1: `no embeddings endpoint configured ... N chunks are pending` | no endpoint is set; the document on stdout says `"embedded": 0` | by design; the chunks wait for an endpoint |
-| `address already in use` | 8116 taken | the binary: `CAPSA_HTTP_ADDR=127.0.0.1:<other port>`. Compose: the published port is the compose file's `ports` line for the `capsa` service — edit it there (or stop what holds 8116) |
+| `address already in use` | 8116 taken | the binary: `CAPSA_HTTP_ADDR=127.0.0.1:<other port>`. Compose: set `CAPSA_HTTP_PORT=<other port>` — in the `.env` beside the compose file or in the shell's environment, which Compose reads first — with either file: the first publishes `<other port>` for the container's 8116, the second binds `127.0.0.1:<other port>` on the host (or stop what holds 8116) |
 | server log: `embedding provider failed, searching by words` | the embeddings endpoint is down, refuses the model, or returns another size | `curl` the endpoint's `/embeddings` with the model name; check `ollama show <model> \| grep embedding` says 1024 |
 | the endpoint answers `model not found` under Docker Compose | the model name does not reach the container, or the host's Ollama is not reachable from it | in the `.env` next to the compose file: `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` and `CAPSA_EMBEDDINGS_MODEL=<model>`; both pass through the compose file |
 | search answers `"mode": "vector"` though a reranker is configured, with a `fallback_reason` | the reranker failed (key, model name, endpoint down) | read the reason; `curl -X POST $CAPSA_RERANK_BASE_URL/rerank ...` by hand |
