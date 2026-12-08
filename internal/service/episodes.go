@@ -105,7 +105,16 @@ func (s *Service) Episodes(ctx context.Context, tok *store.Token, slug string, f
 	default:
 		limit = min(max(limit, 1), 200)
 	}
-	states, total, err := s.repo.ListEpisodeStates(ctx, b.ID, f, limit)
+	// A window is read through the seek — the page and its total cost the
+	// window's width, not its position in the log; the log's own page, with
+	// no bound, from the head as before.
+	var states []store.EpisodeState
+	var total int
+	if f.Since.IsZero() && f.Until.IsZero() {
+		states, total, err = s.repo.ListEpisodeStates(ctx, b.ID, f, limit)
+	} else {
+		states, total, _, err = s.repo.EpisodeLogInWindow(ctx, []string{b.ID}, f.Since, f.Until, f, 0, limit)
+	}
 	if err != nil {
 		return nil, wrap("list episode states", err)
 	}

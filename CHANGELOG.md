@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+### Changed
+
+- **store** — The console's episode page inside a window reads through the seek: `EpisodeLogInWindow` opens the window
+  by the binary search over the counter and reads its rows in one request, so the page and its total cost the window's
+  width and not its position in the log. The route's answer does not move: a test pins the two readings equal.
+
 ## [0.3.4] - 2026-12-08
 
 A write that shows what it nearly repeats, a feed that opens at a time, the findings of a bundle under its hygiene,
