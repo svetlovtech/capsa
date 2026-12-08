@@ -157,17 +157,15 @@ type VectorsOutcome struct {
 // the records whose hashes equal the very bytes the import stored — as a
 // sequence of pages: each read from the store, matched, and sent
 // unawaited, the last awaited. Nothing in the file fails an import: the
-// files were stored before it was read. No provider, another identity than
-// the configured one, no file or another format: skipped, and said why.
+// files were stored before it was read. No file: said in the document alone.
+// No provider, another identity than the configured one, another format:
+// skipped, and said why.
 func (s *Service) ImportVectors(ctx context.Context, slug, dir string) (out VectorsOutcome, err error) {
-	if !s.HasEmbeddings() {
-		return vectorsSkipped("no embeddings model (CAPSA_EMBEDDINGS_BASE_URL and CAPSA_EMBEDDINGS_MODEL)"), nil
-	}
 	vr, err := OpenVectors(filepath.Join(dir, VectorsFile))
 	switch {
 	case errors.Is(err, ErrNoVectorsFile):
-		// The import of every directory without a sidecar: said in the
-		// document alone, and nothing is printed.
+		// The import of every directory without a sidecar, with a model or
+		// without one: said in the document alone, and nothing is printed.
 		return VectorsOutcome{Skipped: "no such file: " + VectorsFile}, nil
 	case errors.Is(err, ErrVectorsFormat):
 		return vectorsSkipped("another format: " + err.Error()), nil
@@ -175,6 +173,11 @@ func (s *Service) ImportVectors(ctx context.Context, slug, dir string) (out Vect
 		return out, fmt.Errorf("import vectors: %w", err)
 	}
 	defer func() { _ = vr.Close() }()
+	if !s.HasEmbeddings() {
+		// A sidecar is there, and without a model no vector can be
+		// checked: the repository's width is the provider's.
+		return vectorsSkipped("no embeddings model (CAPSA_EMBEDDINGS_BASE_URL and CAPSA_EMBEDDINGS_MODEL)"), nil
+	}
 	identity := s.chunkIdentity()
 	if vr.Header.Identity != identity || vr.Header.Dim != s.embedDim() {
 		return vectorsSkipped(fmt.Sprintf("another identity: %s, the width %d; the configured one is %s", vr.Header.Identity, vr.Header.Dim, identity)), nil

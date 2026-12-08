@@ -255,7 +255,7 @@ func TestVectorsImportSkipped(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, v.Skipped, "another identity")
 
-	// No sidecar: the import of today.
+	// No sidecar: the import of today, with a model and without one.
 	novectors := vectorService(t, embed.NewFake(store.VectorDim))
 	_, err = novectors.ImportBundle(ctx, "agent", writeFiles(t, vectorFiles), "kb", false, false)
 	require.NoError(t, err)
@@ -263,6 +263,11 @@ func TestVectorsImportSkipped(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, v.Skipped, "no such file")
 	require.Empty(t, v.Note, "a directory without a sidecar is the import of today: nothing is printed")
+
+	v, err = plain.ImportVectors(ctx, "kb", t.TempDir())
+	require.NoError(t, err)
+	require.Contains(t, v.Skipped, "no such file")
+	require.Empty(t, v.Note, "and without an embeddings model")
 }
 
 // TestVectorsImportStale is a file edited after the export: its vectors are
