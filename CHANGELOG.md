@@ -7,6 +7,11 @@
 - **mcp** — `memory_changes` takes `path` with `bundle`: the changes of one concept alone, after a cursor or from a time, where an agent read the whole feed and kept its rows.
 - **mcp** — `memory_get` takes `section` (one section by its heading, as `memory_edit` names it) and `version` (the file as it was written then): a caller reads the part it needs instead of paging a file by bytes.
 
+### Fixed
+
+- **search** — the near pass asks a concept's own chunk count plus 13 rows, so a concept of many chunks gets its three nearest too, and a concept whose target was rewritten while a page was made waits again: one read follows each page's write.
+- **mcp** — `memory_get` answers content again once its neighbour and near rows are cut to the byte budget: the window of the content is made again after each cut.
+
 ## [0.3.8] - 2026-12-09
 
 Near edges on every concept and `near` on `memory_get`, two hooks for a host's session with a plugin for Claude Code, the `capsa-curate` skill, a card of the open work on Today, and an import that answers one document when its indexing step fails.
@@ -22,8 +27,6 @@ Near edges on every concept and `near` on `memory_get`, two hooks for a host's s
 
 ### Fixed
 
-- **search** — the near pass asks a concept's own chunk count plus 13 rows, so a concept of many chunks gets its three nearest too, and a concept whose target was rewritten while a page was made waits again: one read follows each page's write.
-- **mcp** — `memory_get` answers content again once its neighbour and near rows are cut to the byte budget: the window of the content is made again after each cut.
 - **import** — `capsa import` answers one document when its indexing step fails: the files are stored and the chunks that were embedded are counted in it.
 
 ## [0.3.7] - 2026-12-09
