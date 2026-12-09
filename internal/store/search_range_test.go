@@ -33,10 +33,11 @@ func datedAt(i, n int) time.Time {
 }
 
 // datedShare is the share x/n of the year, as a duration. The product is
-// made in uint64: in int64 nanoseconds a year overflows at 293 shares, and
-// the times wrap to other years.
+// made in whole milliseconds: in nanoseconds a year overflows — in int64 at
+// 293 shares, in uint64 at 585 — and the times land where they were not put.
 func datedShare(x, n int) time.Duration {
-	return time.Duration(uint64(datedYear) * uint64(x) / uint64(n))
+	const yearMillis = int64(datedYear / time.Millisecond)
+	return time.Duration(yearMillis*int64(x)/int64(n)) * time.Millisecond
 }
 
 // datedVec is concept i's chunk vector: as near to the query unit(0) as
@@ -213,75 +214,78 @@ func keptBy(i, n int, f Filter) bool {
 // The cost of the created range, on a server of the test's own (internal/
 // testdb): 300 concepts and 3,000, each one chunk, a range that keeps every
 // concept and one that keeps a tenth. Each figure is logged and never
-// asserted — no timing a slow machine can break.
-func TestCreatedRangeCost(t *testing.T) {
-	for _, n := range []int{300, 3000} {
-		r := newRepo(t)
-		ctx := t.Context()
-		kb := seedBundle(t, r, "kb")
-		seedDated(t, r, kb, n)
-		allAfter, allBefore := rangeOf(n, 0, n)
-		tenthAfter, tenthBefore := rangeOf(n, 0, n/10)
-		diagnosed := "Concept.created_at"
-		before := engineQueries(ctx, t, r.client, diagnosed)
-		for _, m := range datedModes(ctx, r) {
-			cases := []struct {
-				name  string
-				f     Filter
-				times []time.Duration
-				hits  []Hit
-			}{
-				{"no range", Filter{}, nil, nil},
-				{"every concept", Filter{CreatedAfter: allAfter, CreatedBefore: allBefore}, nil, nil},
-				{"a tenth", Filter{CreatedAfter: tenthAfter, CreatedBefore: tenthBefore}, nil, nil},
-				{"since the middle, one bound", Filter{CreatedAfter: datedBase.Add(datedYear / 2)}, nil, nil},
-				{"before the middle, one bound", Filter{CreatedBefore: datedBase.Add(datedYear / 2)}, nil, nil},
-			}
-			// Every case is warmed before any is measured: the first reads
-			// of a graph are the slow ones, and no case may pay for them alone.
-			for run := -2; run < 15; run++ {
-				for i := range cases {
-					start := time.Now()
-					hits, err := m.run(&cases[i].f, 20)
-					require.NoError(t, err, "%d: %s: %s", n, m.name, cases[i].name)
-					if run >= 0 {
-						cases[i].times = append(cases[i].times, time.Since(start))
-						cases[i].hits = hits
-					}
+// asserted — no timing a slow machine can break. One litter a test: the
+// server is emptied before a test and not inside one, and two litters of the
+// same paths answer a search together.
+func TestCreatedRangeCostOf300Concepts(t *testing.T)  { createdRangeCost(t, 300) }
+func TestCreatedRangeCostOf3000Concepts(t *testing.T) { createdRangeCost(t, 3000) }
+
+func createdRangeCost(t *testing.T, n int) {
+	r := newRepo(t)
+	ctx := t.Context()
+	kb := seedBundle(t, r, "kb")
+	seedDated(t, r, kb, n)
+	allAfter, allBefore := rangeOf(n, 0, n)
+	tenthAfter, tenthBefore := rangeOf(n, 0, n/10)
+	diagnosed := "Concept.created_at"
+	before := engineQueries(ctx, t, r.client, diagnosed)
+	for _, m := range datedModes(ctx, r) {
+		cases := []struct {
+			name  string
+			f     Filter
+			times []time.Duration
+			hits  []Hit
+		}{
+			{"no range", Filter{}, nil, nil},
+			{"every concept", Filter{CreatedAfter: allAfter, CreatedBefore: allBefore}, nil, nil},
+			{"a tenth", Filter{CreatedAfter: tenthAfter, CreatedBefore: tenthBefore}, nil, nil},
+			{"since the middle, one bound", Filter{CreatedAfter: datedBase.Add(datedYear / 2)}, nil, nil},
+			{"before the middle, one bound", Filter{CreatedBefore: datedBase.Add(datedYear / 2)}, nil, nil},
+		}
+		// Every case is warmed before any is measured: the first reads
+		// of a graph are the slow ones, and no case may pay for them alone.
+		for run := -2; run < 15; run++ {
+			for i := range cases {
+				start := time.Now()
+				hits, err := m.run(&cases[i].f, 20)
+				require.NoError(t, err, "%d: %s: %s", n, m.name, cases[i].name)
+				if run >= 0 {
+					cases[i].times = append(cases[i].times, time.Since(start))
+					cases[i].hits = hits
 				}
-			}
-			for _, c := range cases {
-				outside, found := 0, map[int]bool{}
-				exact := exactKept(n, 5, c.f)
-				for _, h := range c.hits {
-					i := datedIndex(t, h.Path)
-					if !keptBy(i, n, c.f) {
-						outside++
-					}
-					found[i] = true
-				}
-				recall := 0
-				for _, i := range exact {
-					if found[i] {
-						recall++
-					}
-				}
-				// Of the answer's rows, how many stand where the answer
-				// without the range has the same concept: 20 of 20 is the
-				// search's own answer.
-				same := 0
-				for j := range c.hits {
-					if j < len(cases[0].hits) && cases[0].hits[j].Path == c.hits[j].Path {
-						same++
-					}
-				}
-				t.Logf("n=%d %s, %s: p50 %s, p95 %s, hits outside the range %d, rows where the answer without the range has the same concept %d of %d, of the exact first five in range the answer holds %d, the answer is the exact order in range %t",
-					n, m.name, c.name, pct(c.times, 50), pct(c.times, 95), outside, same, len(c.hits), recall, slices.Equal(exactKept(n, len(c.hits), c.f), litterOf(t, c.hits)))
 			}
 		}
-		added := engineAdded(before, engineQueries(ctx, t, r.client, diagnosed))
-		t.Logf("n=%d: the diagnostics name %q: %v", n, diagnosed, added)
+		for _, c := range cases {
+			outside, found := 0, map[int]bool{}
+			exact := exactKept(n, 5, c.f)
+			for _, h := range c.hits {
+				i := datedIndex(t, h.Path)
+				if !keptBy(i, n, c.f) {
+					outside++
+				}
+				found[i] = true
+			}
+			recall := 0
+			for _, i := range exact {
+				if found[i] {
+					recall++
+				}
+			}
+			// Of the answer's rows, how many stand where the answer
+			// without the range has the same concept: 20 of 20 is the
+			// search's own answer.
+			same := 0
+			for j := range c.hits {
+				if j < len(cases[0].hits) && cases[0].hits[j].Path == c.hits[j].Path {
+					same++
+				}
+			}
+			t.Logf("n=%d %s, %s: p50 %s, p95 %s, hits outside the range %d, rows where the answer without the range has the same concept %d of %d, of the exact first five in range the answer holds %d, the answer is the exact order in range %t",
+				n, m.name, c.name, pct(c.times, 50), pct(c.times, 95), outside, same, len(c.hits), recall, slices.Equal(exactKept(n, len(c.hits), c.f), litterOf(t, c.hits)))
+		}
 	}
+	added := engineAdded(before, engineQueries(ctx, t, r.client, diagnosed))
+	t.Logf("n=%d: the diagnostics name %q: %v", n, diagnosed, added)
 }
 
 // exactKept is the exact order of a litter under the query unit(0) — i
