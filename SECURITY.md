@@ -168,10 +168,13 @@ so a chunk is findable by its words from the moment it is written.
   over by reference — an `ENV_FILE` naming the env file `capsa config export`
   writes (mode `0600`, never committed) — so the token and the API keys never
   enter a client's file.
-- **No answer is pushed, and none is larger than the byte budget.** The server
-  sends no notification of its own and exposes no MCP resources
-  ([docs/mcp.md](docs/mcp.md) §6a); `CAPSA_MCP_MAX_RESULT_BYTES` bounds every
-  answer as JSON.
+- **Nothing reaches a client outside its own request or stream, and no answer is
+  larger than the byte budget.** The server sends no notification of its own
+  over a session and exposes no MCP resources; an event stream is a
+  subscription the token asked for — its token looked up again at each delivery,
+  its bundle restriction held on every frame
+  ([docs/mcp.md](docs/mcp.md) §6a). `CAPSA_MCP_MAX_RESULT_BYTES` bounds every
+  answer as JSON, a stream's replayed page among them.
 - **There is no default token and no bootstrap token.** A fresh graph has none,
   and the only way to mint the first one is the CLI against the server (`capsa
   token create --name admin --scopes admin`): reaching the server is the real
