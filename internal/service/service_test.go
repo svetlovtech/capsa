@@ -276,12 +276,18 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	assert.ElementsMatch(t, []store.Neighbor{{Path: "notes/fact", Kind: okf.EdgeLink, Out: true}, {Path: "notes/fact", Kind: okf.EdgeLink, Out: false}}, nb,
 		"the stored file's links, both ways")
 
-	// The rows: the import's own, carrying the count; none for the task.
-	audit := mustAudit(t, repo, auditBundleImport, root)
-	assert.EqualValues(t, 1, mustKey(t, audit.Detail, "conflicts"))
+	// The rows: the import stored nothing, so it is no change and writes no row of its own, as the
+	// task writes none; the log still says what was left alone.
+	rows := 0
+	for _, a := range auditEntries(t, repo) {
+		if a.Action == auditBundleImport && a.Path == root {
+			rows++
+		}
+	}
+	assert.Equal(t, 1, rows, "the first import's row alone: the second changed nothing")
 	page, err := svc.Changes(t.Context(), holder, new(since.Next), "", 0)
 	require.NoError(t, err)
-	assert.Equal(t, []string{auditBundleImport}, kinds(page), "a kept or a conflicting task is no change: no row, in the feed or the log")
+	assert.Empty(t, kinds(page), "a kept or a conflicting task is no change: no row, in the feed or the log, and neither is the import")
 	assert.Contains(t, logs.String(), "import left files alone")
 	assert.Contains(t, logs.String(), "count=1")
 	assert.Contains(t, logs.String(), "paths=[tasks/held]")
@@ -306,7 +312,7 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	nb, err = repo.ListNeighbors(t.Context(), held.ID)
 	require.NoError(t, err)
 	assert.Len(t, nb, 2, "fact ↔ held still")
-	audit = mustAudit(t, repo, auditBundleImport, root)
+	audit := mustAudit(t, repo, auditBundleImport, root)
 	pruned, ok := mustKey(t, audit.Detail, "prune").(map[string]any)
 	require.True(t, ok)
 	assert.EqualValues(t, 1, pruned["kept_native"])
