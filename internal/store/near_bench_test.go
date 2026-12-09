@@ -26,11 +26,7 @@ const (
 	nearConcepts = 1500
 	nearChunks   = 4
 	nearSeedPage = 40
-	nearEdgePage = 16 // concepts whose edges go in one request
-	nearKeep     = 3  // the edges a concept keeps
-	nearK        = 13 // three concepts beside the chunks' own
-	nearEdge     = "NEAR"
-	nearModel    = "m"
+	nearModel    = "m" // the identity the seeded vectors carry
 )
 
 // nearVector is a unit vector from a fixed seed: every run asks the same
@@ -141,9 +137,9 @@ func nearVectorsOf(ctx context.Context, r *Repo, concept int64) (vecs [][]float3
 // nearSearch is one request of as many searches as vectors, each keyed by
 // its own parameter over the bundle's chunks with a vector of the model; it
 // answers the request and the names of the searches' answers.
-func nearSearch(bundleID string, vecs [][]float32) (*helix.ReadQueryBuilder, []string) {
-	q := helix.ReadQuery("near_search")
-	k := q.ParamI64("k", int64(nearK))
+func nearSearch(bundleID string, vecs [][]float32) (q *helix.ReadQueryBuilder, names []string) {
+	q = helix.ReadQuery("near_search")
+	k := q.ParamI64("k", int64(nearAsk))
 	of := helix.SourceEq("bundle_id", q.ParamString("_b", bundleID))
 	model := q.ParamString("model", nearModel)
 	chunks := func() *helix.Traversal {
@@ -152,7 +148,7 @@ func nearSearch(bundleID string, vecs [][]float32) (*helix.ReadQueryBuilder, []s
 			Out(helixdb.EdgeHasChunk).
 			Where(helix.PredAnd(helix.PredIsNotNull("embedding"), helix.PredEq("embedding_model", model)))
 	}
-	names := make([]string, 0, len(vecs))
+	names = make([]string, 0, len(vecs))
 	for i, v := range vecs {
 		name := fmt.Sprintf("hits%d", i)
 		names = append(names, name)
@@ -245,7 +241,7 @@ func nearEdges(b *testing.B, r *Repo, ids []int64) (pages, last time.Duration) {
 			for j := range nearKeep {
 				name := fmt.Sprintf("t%d_%d", i, j)
 				w.Bind(name, ByID(w.I64s("_"+name, []int64{ids[(i*7+j+1)%nearConcepts]})))
-				w.Edge("e"+name, source, source, nearEdge, name, helix.Props{
+				w.Edge("e"+name, source, source, helixdb.EdgeNear, name, helix.Props{
 					helix.Prop("score", w.F64("_s"+name, 0.5+float64((i+j)%7)/10)),
 					helix.Prop("embedding_model", w.Str("_m"+name, nearModel)),
 				})
@@ -282,13 +278,13 @@ func nearGraph(ctx context.Context, r *Repo, bundleID string, withNear bool) (to
 		helix.SourceAnd(ofBundle, helix.SourceEq("pending", true))).Out(helixdb.EdgeCites).GroupCount(propPath))
 	names := []string{"concepts", "edges", "chunks", "waiting"}
 	if withNear {
-		q.VarAs("near", under().OutE(nearEdge).ValueMap("$from", "$to", "score"))
+		q.VarAs("near", under().OutE(helixdb.EdgeNear).ValueMap("$from", "$to", "score"))
 		names = append(names, "near")
 	}
 	start := time.Now()
 	var out map[string]json.RawMessage
-	if err = r.read(ctx, q.Returning(names...), &out); err != nil {
-		return 0, 0, 0, err
+	if readErr := r.read(ctx, q.Returning(names...), &out); readErr != nil {
+		return 0, 0, 0, readErr
 	}
 	took = time.Since(start)
 	for _, n := range names {
@@ -325,7 +321,7 @@ func BenchmarkNearEdges(b *testing.B) {
 	for poll := range 60 {
 		q, names := nearSearch(bundle.ID, [][]float32{nearVector(0)})
 		whole := q.ParamArray("any", nearVector(0), helix.ParamTypeF32())
-		anyK := q.ParamI64("any_k", int64(nearK))
+		anyK := q.ParamI64("any_k", int64(nearAsk))
 		q.VarAs("whole", helix.G().NWithLabel(helixdb.LabelChunk).
 			VectorSearchNodesWithin(helixdb.LabelChunk, "embedding", whole, anyK).ValueMap(propID))
 		var out map[string]json.RawMessage
@@ -337,7 +333,7 @@ func BenchmarkNearEdges(b *testing.B) {
 		if poll%15 == 0 {
 			b.Logf("poll %d: the bundle's search %d bytes, %d rows, %v; the whole index %d rows, %v", poll, len(out[names[0]]), len(rows), err, len(all), allErr)
 		}
-		if err == nil && len(rows) == nearK {
+		if err == nil && len(rows) == nearAsk {
 			indexed = true
 			break
 		}
@@ -347,10 +343,7 @@ func BenchmarkNearEdges(b *testing.B) {
 		b.Fatal("the index did not take the pages in a minute")
 	}
 
-	each := func(bundleID string, vecs [][]float32) (*helix.ReadQueryBuilder, []string) {
-		return nearSearch(bundleID, vecs)
-	}
-	nearTime(b, r, bundle, ids, "each chunk's search in one request", each)
+	nearTime(b, r, bundle, ids, "each chunk's search in one request", nearSearch)
 	one := func(bundleID string, vecs [][]float32) (*helix.ReadQueryBuilder, []string) {
 		return nearSearch(bundleID, vecs[:1])
 	}

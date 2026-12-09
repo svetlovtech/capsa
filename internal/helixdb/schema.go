@@ -34,7 +34,7 @@ import (
 //	Label       | Properties | Indexes
 //	------------|------------|--------
 //	`Bundle`    | `id` (uuid), `slug`, `title`, `description`, `okf_version`, `settings` (JSON string), `created_at`, `updated_at` (i64 ms) | `slug` unique; `id` eq
-//	`Concept`   | `$id` = the concept id; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `path`, `key` = `slug + "/" + path`, `type`, `title`, `description`, `tags`[] (the export's), `status`, `stale_after`? (i64 ms), `stale_malformed`, `superseded_by`, `trust_tier`, `frontmatter` (JSON string), `body`, `content`, `content_hash`, `version` (i64), `created_by`, `created_at`, `updated_at` (i64 ms), `link_paths`[] (the bundle-relative paths its links name); for a Task only: `lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until` (i64 ms) — absent when nobody holds it — and, when the claim's source named them, `lease_session`, `lease_harness`, `lease_machine` (identifiers; absent when it did not); for a Task only, `rank` (i64: the order of the board — the file's `x-capsa-rank`, or the instant of `created_at` where nobody ordered it) | `key` unique AND range asc (the listing: one bound, cut to the bundle's prefix); `bundle_id` eq; `type` eq; `status` eq; `id` eq; `rank` range asc (the task queue's order: every task has one — the concept write gives it at the creation, a pass at the server's start gives the tasks written before it theirs) |
+//	`Concept`   | `$id` = the concept id; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `path`, `key` = `slug + "/" + path`, `type`, `title`, `description`, `tags`[] (the export's), `status`, `stale_after`? (i64 ms), `stale_malformed`, `superseded_by`, `trust_tier`, `frontmatter` (JSON string), `body`, `content`, `content_hash`, `version` (i64), `created_by`, `created_at`, `updated_at` (i64 ms), `link_paths`[] (the bundle-relative paths its links name), `near_model`? (the identity that made its `NEAR` edges), `near_queued`? (its key, only while it waits for the near pass: the page of the waiting walks it; gone with the edges); for a Task only: `lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until` (i64 ms) — absent when nobody holds it — and, when the claim's source named them, `lease_session`, `lease_harness`, `lease_machine` (identifiers; absent when it did not); for a Task only, `rank` (i64: the order of the board — the file's `x-capsa-rank`, or the instant of `created_at` where nobody ordered it) | `key` unique AND range asc (the listing: one bound, cut to the bundle's prefix); `bundle_id` eq; `type` eq; `status` eq; `id` eq; `rank` range asc (the task queue's order: every task has one — the concept write gives it at the creation, a pass at the server's start gives the tasks written before it theirs); `near_queued` range asc (the near pass's page: one bound) |
 //	`Chunk`     | `$id`; an edge from its concept; `ord` (i64), `heading`, `text`, `embedding`? (f32[]), `embedding_model`?, `pending` (bool: no vector yet, or one another known model made — it keeps that vector until it is made again), `queued`? (a string, only while pending: the concept's `key`, a space, the ordinal in six digits — the indexer's page walks it; gone with the flag) | `text` BM25; `embedding` vector cosine (dim = the model's); `pending` eq; `embedding_model` eq; `queued` range asc
 //	`Version`   | `$id`; an edge from its concept; `version` (i64), `content`, `content_hash`, `actor`, `created_at` (i64 ms) | —
 //	`Episode`   | `$id`; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `content`, `actor`, `happened_at` (i64 ms), `seq` (f64 from the episode counter: the episode's id and the queue's order), `pending` (bool: not consolidated), `consolidated_at`? (i64 ms), `outcome`, `paths`? (the concepts an applied mark wrote), `task`? (the task a review holds them for), `embedded` (bool), `embedding`?, `embedding_model`? | `bundle_id` eq; `pending` eq; `embedded` eq; `seq` range asc AND eq; `embedding_model` eq; `embedding` vector cosine; `content` BM25 (memory_inbox with `q` finds a waiting episode by its words: the index is there from the episode's write, and `pending` inside the request keeps a consolidated episode out of every answer)
@@ -69,9 +69,10 @@ import (
 // `HAS_VERSION` (Concept → Version),
 // `HAS_EPISODE` (Bundle → Episode), `CITES` (Episode → Concept), `LINKS`
 // (Concept → Concept, `kind` a property of the edge), `HAS_TAG`
-// (Concept → Tag), `HAS_NOTE` (Concept → TaskNote: a task's journal —
-// the note's choice was open, see the table) and `HAS_SESSION`
-// (User → Session).
+// (Concept → Tag), `NEAR` (Concept → Concept: the nearest concepts by the
+// vectors of the chunks; `score` and `embedding_model` are properties of the
+// edge), `HAS_NOTE` (Concept → TaskNote: a task's journal — the note's
+// choice was open, see the table) and `HAS_SESSION` (User → Session).
 //
 // A user and a session are the console's login: a `User` node holds a login, unique by index, and the hash
 // of its password; a `Session` node is bound to its user by `HAS_SESSION`
@@ -125,6 +126,8 @@ const (
 	EdgeCites      = "CITES"
 	EdgeLinks      = "LINKS"
 	EdgeHasTag     = "HAS_TAG"
+	// EdgeNear joins a concept to one of its nearest concepts of its bundle.
+	EdgeNear = "NEAR"
 	// EdgeHasNote leads from a task to a note of its journal (TaskNote).
 	EdgeHasNote = "HAS_NOTE"
 	// EdgeHasSession leads from a user to a session of theirs.
@@ -160,9 +163,10 @@ const (
 	IdxConceptBundleID       = "concept.bundle_id"
 	IdxConceptType           = "concept.type"
 	IdxConceptStatus         = "concept.status"
-	IdxConceptRank           = "concept.rank"    // the task queue's order
-	IdxChunkText             = "chunk.text"      // BM25: the word search
-	IdxChunkTextNorm         = "chunk.text_norm" // BM25: the word search's opt-in normalisation (CAPSA_FTS_NORM=1)
+	IdxConceptRank           = "concept.rank"        // the task queue's order
+	IdxConceptNearQueued     = "concept.near_queued" // the near pass's page: the concepts that wait for their edges
+	IdxChunkText             = "chunk.text"          // BM25: the word search
+	IdxChunkTextNorm         = "chunk.text_norm"     // BM25: the word search's opt-in normalisation (CAPSA_FTS_NORM=1)
 	IdxChunkPending          = "chunk.pending"
 	IdxChunkQueued           = "chunk.queued"          // the indexer's page: the pending chunks in the concept's key order
 	IdxChunkEmbeddingModel   = "chunk.embedding_model" // the model-switch pass finds the old model's chunks
@@ -253,6 +257,7 @@ func Indexes(dim uint) []Index {
 		eqIndex(IdxConceptType, LabelConcept, "type"),
 		eqIndex(IdxConceptStatus, LabelConcept, "status"),
 		rangeIndex(IdxConceptRank, LabelConcept, "rank"),
+		rangeIndex(IdxConceptNearQueued, LabelConcept, "near_queued"),
 		newIndex(IdxChunkText, LabelChunk, "text", helix.NodeTextIndex(LabelChunk, "text"), false),
 		eqIndex(IdxChunkPending, LabelChunk, "pending"),
 		rangeIndex(IdxChunkQueued, LabelChunk, "queued"),
