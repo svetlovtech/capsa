@@ -22,11 +22,9 @@ type renamedProvider struct{ embed.Provider }
 
 func (p renamedProvider) Name() string { return "other-model" }
 
-// With a provider the status pair's arithmetic changes twice: the write
-// indexed its chunks at once — indexed over all of them, nothing stale, and
-// the poll carries no rows — and a switch of the model's name makes every
-// stored vector another model's, none ranked and every one counted stale,
-// the bundle's row all pending, the totals unchanged.
+// TestAdminStatusWithAProvider: the write indexed its chunks at once, and a switch of the model's name
+// makes every stored vector another model's — none ranked, every one counted stale, the bundle's row
+// all pending, the totals unchanged.
 func TestAdminStatusWithAProvider(t *testing.T) {
 	repo := store.New(testdb.New(t))
 	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
@@ -110,13 +108,9 @@ func TestAdminStatusWithAProvider(t *testing.T) {
 	assert.InDelta(t, chunks2, row["pending"], 0, "every one waits for the index pass")
 }
 
-// A provider that is configured and fails is named by its class alone:
-// /status answers `provider_error` — one of the five — for each class the
-// last indexing pass failed by; it is absent before any pass and after a
-// pass that embedded everything it tried, while `embeddings` stays true,
-// since a provider is configured. And nothing more comes out: with the
-// client's own error — whose text carries the address it called and the key
-// it sent — the answer has the class and neither.
+// A provider that is configured and fails is named by its class alone: /status answers `provider_error`
+// for each class the last indexing pass failed by — absent before any pass and after a pass that
+// embedded everything it tried — while `embeddings` stays true, since a provider is configured.
 func TestAdminStatusNamesTheProviderFailureByClassAlone(t *testing.T) {
 	fake := embed.NewFake(store.VectorDim)
 	svc := service.New(store.New(testdb.New(t)), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})

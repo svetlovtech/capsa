@@ -48,11 +48,9 @@ func envCaller() service.Caller {
 	}
 }
 
-// namedHarness is how the client introduced itself: name@version. Over stdio
-// that is the handshake's clientInfo; over the stateless HTTP transport a
-// request carries no session of its own, and it is the clientInfo the
-// revision puts in the request's _meta (2026-07-28, SEP-2575) — unknown when
-// the client sends none. Nothing is guessed from another request.
+// namedHarness is how the client introduced itself: name@version — the handshake's clientInfo over stdio,
+// and over the stateless HTTP transport the clientInfo the revision puts in the request's _meta
+// (2026-07-28, SEP-2575); unknown when the client sends none. Nothing is guessed from another request.
 func namedHarness(req *gomcp.CallToolRequest) string {
 	ss, _ := req.GetSession().(*gomcp.ServerSession)
 	if ss == nil {
@@ -69,11 +67,10 @@ func namedHarness(req *gomcp.CallToolRequest) string {
 	return name
 }
 
-// caller is the context of a claim carrying who is calling: what the
-// transport knows (the context — the headers — then the environment of a
-// stdio server, then the client's own name), and what the call names of what
-// the transport left empty. Only a parameter's own value is refused: one
-// outside the grammar is invalid, for the caller chose it.
+// caller is the context of a claim carrying who is calling: what the transport knows (the headers, then
+// the environment of a stdio server, then the client's own name), and what the call names of what the
+// transport left empty. Only a parameter's own value is refused: one outside the grammar is invalid,
+// for the caller chose it.
 func (s *Server) caller(ctx context.Context, req *gomcp.CallToolRequest, in *taskClaimInput) (context.Context, error) {
 	c := service.CallerOf(ctx)
 	s.mu.Lock()

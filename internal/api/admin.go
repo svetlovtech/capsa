@@ -40,11 +40,9 @@ func (h *Handler) RefusalsTo(onRefusal bearer.Observer) *Handler {
 	return h
 }
 
-// Register mounts the table of routes (routes): a line of the admin API
-// under /api/admin behind the admin scope — route for route as before, the
-// console's tests the proof — and a line of /api/v1 under its own scope,
-// behind the bearer gate alone: the door of an automation reads no cookie.
-// GET /api/v1 answers the index.
+// Register mounts the table of routes (routes): a line of the admin API under /api/admin behind the
+// admin scope, and a line of /api/v1 under its own scope, behind the bearer gate alone: an automation
+// reads no cookie. GET /api/v1 answers the index.
 func (h *Handler) Register(mux *http.ServeMux) {
 	for _, rt := range h.routes() {
 		if rt.planned {
@@ -61,9 +59,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	h.registerLogin(mux) // the login's three routes, outside the bearer
 }
 
-// actorToken is the token under the name every write is audited and
-// versioned with: "admin:<name>" through the admin API, "api:<name>" through
-// /api/v1 — the door is named in the audit log, beside the token.
+// actorToken is the token under the name every write is audited and versioned with: "admin:<name>"
+// through the admin API, "api:<name>" through /api/v1 — the route is named in the audit log,
+// beside the token.
 func actorToken(r *http.Request) *store.Token {
 	tok := *adminToken(r)
 	tok.Name = adminActor(r)
@@ -77,9 +75,8 @@ func entryCaller() service.Caller {
 	return service.Caller{Harness: "admin-api"}
 }
 
-// callerOf is the caller of a task route both doors share: the one the
-// request came through — http-api through /api/v1, the admin API's own
-// otherwise.
+// callerOf is the caller of a task route both APIs share: the one the request came through — http-api
+// through /api/v1, the admin API's own otherwise.
 func callerOf(r *http.Request) service.Caller {
 	if viaV1(r) {
 		return service.Caller{Harness: "http-api"}
@@ -120,10 +117,9 @@ func (h *Handler) allowed(r *http.Request, slug string) error {
 	return fmt.Errorf("%w: %s", service.ErrNoBundle, slug)
 }
 
-// existingBundle checks the token's bundle restriction against a bundle named
-// by its slug for a write through the admin API, which unlike memory_put does
-// not create a bundle on first use: ErrNoBundle when there is no such bundle,
-// ErrForbidden for one outside a restricted token's list.
+// existingBundle checks the token's bundle restriction against a bundle named by its slug for a write
+// through the admin API, which does not create a bundle on first use: ErrNoBundle when there is no
+// such bundle, ErrForbidden for one outside a restricted token's list.
 func (h *Handler) existingBundle(r *http.Request, slug string) error {
 	if err := h.allowed(r, slug); err != nil {
 		return err
@@ -149,8 +145,8 @@ func adminToken(r *http.Request) *store.Token {
 	return bearer.From(r.Context())
 }
 
-// adminActor names the token in the audit log: the door, a colon, the
-// token's name.
+// adminActor names the token in the audit log: the API the request came through, a colon, the token's
+// name.
 func adminActor(r *http.Request) string {
 	door := "admin"
 	if viaV1(r) {

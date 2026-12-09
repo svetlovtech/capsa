@@ -11,9 +11,7 @@ import (
 // clusterEpisodes groups the episodes by the likeness of their backlog
 // vectors: greedy in id order — an episode joins the first cluster whose
 // centroid is within tau of it (cosine), else starts one. An episode
-// without a vector is a cluster of its own. Deterministic: the order is the
-// ids', the centroid is the mean of the members' vectors, and nothing is
-// random. Returns the groups as indexes into the episodes.
+// without a vector is a cluster of its own. Deterministic: nothing is random.
 func clusterEpisodes(episodes []store.QueueEpisode, tau float32) [][]int {
 	vectors := make([][]float32, len(episodes))
 	for i := range episodes {

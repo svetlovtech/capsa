@@ -13,9 +13,8 @@ import (
 // ListTasks lists the tasks of a bundle, in path order, a page at a time:
 // the open work by default, another status or all of them when asked, each
 // with its dependencies, the ones not done yet, whether it is ready, and the
-// lease when one is live. A task is not current knowledge (its status is
-// neither draft nor stable), so memory_list never shows it; this is its
-// listing.
+// lease when one is live. A task is not current knowledge, so memory_list
+// never shows it; this is its listing.
 func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, in TaskFilter) ([]TaskView, string, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
@@ -49,18 +48,16 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 
 // taskViews is the second half of a task listing and of the board: the
 // dependencies of the rows (the ones not done yet), whether each is ready,
-// the lease when one is live — the holder and the three identifiers a
-// source named — and how many notes the journal carries. Three
-// reads, whatever the rows: the rows' ids in one bound each.
+// the lease when one is live, and how many notes the journal carries. Three
+// reads, whatever the rows.
 func (s *Service) taskViews(ctx context.Context, b *store.Bundle, rows []store.TypedConcept) ([]TaskView, error) {
 	views, _, err := s.taskViewsWith(ctx, b, rows, false)
 	return views, err
 }
 
 // taskViewsWith is taskViews carrying the newest note of each row's journal
-// when heads is set: the board's cards show it beside the count
-// (service.TaskBoard), a listing shows the count alone. The notes come back
-// by the row's id; nil when heads is not set.
+// when heads is set: the board's cards show it beside the count, a listing
+// shows the count alone.
 func (s *Service) taskViewsWith(ctx context.Context, b *store.Bundle, rows []store.TypedConcept, heads bool) ([]TaskView, map[int64]store.TaskNote, error) {
 	ids := conceptIDs(rows)
 	deps, err := s.repo.ListDependsOn(ctx, ids)
@@ -93,8 +90,7 @@ func conceptIDs(rows []store.TypedConcept) []int64 {
 }
 
 // taskNotes is the journals of the rows: how many notes each carries, and
-// when heads is set the newest note of each — the board's cards show it
-// beside the count; nil otherwise.
+// when heads is set the newest note of each; nil otherwise.
 func (s *Service) taskNotes(ctx context.Context, ids []int64, heads bool) (counts map[int64]int, last map[int64]store.TaskNote, err error) {
 	if heads {
 		if counts, last, err = s.repo.TaskNoteHeads(ctx, ids); err != nil {
@@ -121,8 +117,7 @@ func liveLeases(leases []store.TaskLease) map[int64]store.TaskLease {
 }
 
 // taskView is one row as the listing shows it: its fields, its dependencies
-// with the ones not done yet, whether it is ready — open, nothing waited for
-// and no live lease — and the lease when one is live.
+// with the ones not done yet, whether it is ready, and the lease when one is live.
 func taskView(r *store.TypedConcept, notes int, deps []store.DependencyEdge, live map[int64]store.TaskLease) TaskView {
 	v := TaskView{Path: r.Path, Title: r.Title, Status: okf.TaskStatusOf(r.Status), Version: r.Version, DependsOn: []string{}, Notes: notes}
 	if r.Rank != nil {
@@ -146,8 +141,7 @@ func taskView(r *store.TypedConcept, notes int, deps []store.DependencyEdge, liv
 	return v
 }
 
-// validateTaskFilter refuses a status outside the vocabulary and a prefix or
-// cursor that cannot be a path.
+// validateTaskFilter refuses a status outside the vocabulary and a prefix or cursor that cannot be a path.
 func validateTaskFilter(in TaskFilter) error {
 	if in.Status != "" && in.Status != taskFilterAll && !okf.IsTaskStatus(in.Status) {
 		return fmt.Errorf("%w: unknown status %q", ErrInvalidTask, in.Status)
@@ -167,8 +161,7 @@ func validateTaskFilter(in TaskFilter) error {
 const taskFilterAll = "all"
 
 // taskStatuses is the status filter as the store compares it: the open work
-// by default ("open" is also what a task without a status reads as), every
-// status for "all".
+// by default, every status for "all".
 func taskStatuses(status string) []string {
 	switch status {
 	case "", okf.TaskOpen:

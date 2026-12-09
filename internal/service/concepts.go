@@ -32,10 +32,8 @@ type ConceptView struct {
 	Content      string           `json:"content"`
 	Neighbors    []store.Neighbor `json:"neighbors,omitempty"`
 	// Changed says whether the write that returns this view stored a new
-	// version. False for a write that changed nothing — the same content
-	// put again, a deprecation of what is deprecated, an edit that reads
-	// the same — which is a success, and an agent must see it as one. A
-	// read leaves it empty.
+	// version. False for a write that changed nothing, which is a success, and
+	// an agent must see it as one. A read leaves it empty.
 	Changed bool `json:"changed,omitempty"`
 }
 
@@ -94,8 +92,7 @@ type ConceptPage struct {
 
 // ListConceptsPage lists up to limit concepts of a bundle under a prefix, in
 // path order, starting after cursor (the path the previous page ended at).
-// limit 0 is DefaultListLimit; anything else is clamped to 1..MaxListLimit —
-// a small page is small, it is not raised to the default.
+// limit 0 is DefaultListLimit; anything else is clamped to 1..MaxListLimit.
 func (s *Service) ListConceptsPage(ctx context.Context, tok *store.Token, slug, prefix, cursor string, limit int, includeNotCurrent bool) (*ConceptPage, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
@@ -150,8 +147,8 @@ func ValidatePath(p string) error {
 }
 
 // ErrMalformedFrontmatter marks frontmatter that does not parse as YAML.
-// The parser's own message may quote the file — a key, an anchor name — so
-// it is never part of the error: the error names the path, nothing more.
+// The parser's own message may quote the file, so it is never part of the
+// error: the error names the path, nothing more.
 var ErrMalformedFrontmatter = errors.New("capsa: frontmatter does not parse")
 
 // parse reads a concept file; a file without a type is ErrInvalidConcept.

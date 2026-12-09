@@ -54,8 +54,7 @@ func auditRows(t *testing.T, f *v1Fix, action string) []store.AuditEntry {
 	return rows
 }
 
-// doorRows are the audit rows a write through /api/v1 left: the actor
-// names the door.
+// doorRows are the audit rows a write through /api/v1 left, the actor naming the API.
 func doorRows(rows []store.AuditEntry) []store.AuditEntry {
 	var mine []store.AuditEntry
 	for _, row := range rows {
@@ -66,11 +65,8 @@ func doorRows(rows []store.AuditEntry) []store.AuditEntry {
 	return mine
 }
 
-// TestV1Remember: an episode appended through the door answers 201 with its
-// id, lands in the bundle's log and leaves its audit row under api:<token>.
-// The refusals: an empty text 400, a malformed body 422, an unknown bundle
-// 404, one outside the token's list 403, no write scope 403; the admin API
-// never had the route.
+// TestV1Remember pins the remember of /api/v1: 201 with the episode's id, a row in the bundle's log
+// and in the audit under api:<token>, and its refusals: 400, 422, 404 and 403 twice.
 func TestV1Remember(t *testing.T) {
 	f := newV1WriteFix(t)
 	r := call(t, f.h, http.MethodPost, v1PathRemember, f.writer, `{"text":"a note remembered through the door"}`)
@@ -87,8 +83,8 @@ func TestV1Remember(t *testing.T) {
 		found = found || e.ID == int64(id)
 	}
 	assert.True(t, found, "the episode is in the bundle's log")
-	// The fixture's own episode is in the log too, under the service's
-	// name: the door's row is the one under api:<token>.
+	// The fixture's own episode is in the log too, under the service's name: the route's row is the one
+	// under api:<token>.
 	rows := doorRows(auditRows(t, &f, "episode.remember"))
 	require.Len(t, rows, 1)
 	assert.Equal(t, "api:writer", rows[0].Actor)
@@ -103,12 +99,8 @@ func TestV1Remember(t *testing.T) {
 	assert.Len(t, doorRows(auditRows(t, &f, "episode.remember")), 1, "a refused write leaves no row")
 }
 
-// TestV1Edit: a section replaced through the door answers the concept as
-// the edit left it, and expected_version means what it means everywhere:
-// absent is no check, 0 is refused on a concept that is there, n must match.
-// The service's refusals keep their statuses: a task's body 400, two
-// operations at once 400, a heading the body has not 404, a write that
-// cites episodes on a human-reviewed concept 409.
+// TestV1Edit pins the edit of /api/v1: the concept as the edit left it, expected_version as
+// everywhere, and the service's refusals with their statuses: 400, 400, 404 and 409.
 func TestV1Edit(t *testing.T) {
 	f := newV1WriteFix(t)
 	replace := `"section":"Rollback","content":"Run the rollback script, then verify."`
@@ -151,10 +143,8 @@ func TestV1Edit(t *testing.T) {
 	}
 }
 
-// TestV1Deprecate: a concept deprecated through the door answers the
-// concept and stays readable; superseded_by and expected_version are query
-// parameters. A deprecation needs a stored version: 0 is 400, n must match;
-// one that is deprecated already changes nothing.
+// TestV1Deprecate pins the deprecation of /api/v1: the concept stays readable, superseded_by and
+// expected_version are query parameters, 0 is 400 and n must match.
 func TestV1Deprecate(t *testing.T) {
 	f := newV1WriteFix(t)
 	r := call(t, f.h, http.MethodDelete, v1PathDeploy+"?superseded_by=howto/x", f.writer, "")
@@ -191,8 +181,8 @@ func TestV1Deprecate(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/else/concepts/howto/x", f.other, "").status, "a bundle outside the token's list")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, http.MethodDelete, v1PathDeploy, f.reader, "").status, "no write scope")
 
-	// A deprecation that changed nothing is still a write under the lane: its
-	// row is there, with the two that changed something.
+	// A deprecation that changed nothing is still a write: its row is there, with the two that changed
+	// something.
 	rows := doorRows(auditRows(t, &f, "concept.deprecate"))
 	require.Len(t, rows, 3)
 	assert.Equal(t, "api:writer", rows[0].Actor)

@@ -14,27 +14,20 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The substring arm: the word search's answer, with the concepts whose text
-// carries a question's identifier as it is written placed first — the
-// literal matches read from the engine's substring index (store.SearchGrep),
-// never found by a scan of ours. A question that carries no identifier is
-// answered as the word search answers it, in its own mode: the arm costs
-// such a question nothing by construction, and the measurement says whether
-// an ordinary question's tokens are taken for identifiers. Nothing here
-// changes a search, a default or a tool.
+// The substring arm: the word search's answer, with the concepts whose text carries a question's
+// identifier as it is written placed first — the literal matches read from the engine's substring index
+// (store.SearchGrep). A question that carries no identifier is answered as the word search answers it.
+// Nothing here changes a search, a default or a tool.
 
 const (
 	// ArmSubstring is the name `--arm` takes.
 	ArmSubstring = "substr"
-	// ArmSubstringRare is ArmSubstring over the needles few chunks carry: one
-	// whose lookup answers SubstrRare chunks or more is a word of the corpus,
-	// not an identifier, and lends the arm nothing.
+	// ArmSubstringRare is ArmSubstring over the needles few chunks carry: one whose lookup answers
+	// SubstrRare chunks or more is a word of the corpus, not an identifier, and lends the arm nothing.
 	ArmSubstringRare = "substr-rare"
-	// ArmSubstringFew is ArmSubstring over the needles that few concepts
-	// carry: one whose literal matches lie in more than SubstrFewConcepts
-	// concepts is a word of the corpus, not an identifier, and lends the arm
-	// nothing. Counted by concepts, not chunks: a needle of the identifier set
-	// sits in a median of fifteen sections, and SubstrRare's chunks kept none.
+	// ArmSubstringFew is ArmSubstring over the needles that few concepts carry: one whose literal
+	// matches lie in more than SubstrFewConcepts concepts is a word of the corpus, not an identifier.
+	// Counted by concepts, not chunks: a needle of the identifier set sits in a median of fifteen sections.
 	ArmSubstringFew = "substr-few"
 	// SubstrFewConcepts is how many concepts at most carry an identifier for
 	// the few arm — the identifier set's own bound (one to three).
@@ -54,33 +47,27 @@ const (
 // ErrNoLiteral: the arm without the engine's literal lookup.
 var ErrNoLiteral = errors.New("capsa eval: --arm substr needs the engine's literal lookup, and none is given")
 
-// Literal is where the arm reads the engine's literal matches from: the
-// chunks whose text carries needle, whatever the case (store.SearchGrep over
-// helixdb.EnsureSubstring's index).
+// Literal is where the arm reads the engine's literal matches from: the chunks whose text carries
+// needle, whatever the case (store.SearchGrep over helixdb.EnsureSubstring's index).
 type Literal func(ctx context.Context, needle string) ([]store.Hit, error)
 
-// SubstrArms is every substring arm `--arm` takes; IsSubstring says whether
-// an arm name is one of theirs.
+// SubstrArms is every substring arm `--arm` takes.
 var SubstrArms = []string{ArmSubstring, ArmSubstringRare, ArmSubstringFew}
 
 // IsSubstring says whether an arm name is the substring arm's.
 func IsSubstring(name string) bool { return slices.Contains(SubstrArms, name) }
 
-// SubstringWordsOnly says whether every arm of a list is over the word
-// search's answer: such a list needs no embeddings endpoint — `--mode fts`
-// is its door too.
+// SubstringWordsOnly says whether every arm of a list is over the word search's answer: such a
+// list needs no embeddings endpoint — `--mode fts` is its search mode too.
 func SubstringWordsOnly(arms []Fusion) bool {
 	return len(arms) > 0 && !slices.ContainsFunc(arms, func(a Fusion) bool { return !IsSubstring(a.Fusion) })
 }
 
-// Needles cuts the identifier-like tokens of a question, in their order and
-// once each: runs of letters, digits and `_` that carry an inner capital
-// (`memoryChanges`, `HTTPServer`), an underscore between letters
-// (`CAPSA_FTS_NORM`), a digit beside a letter (`bge3`, `E4021`) or a code of
-// capitals and digits apart by hyphens (`OKF-E-101`) — a name
-// the engine's tokeniser keeps whole, or cuts into words that are not the
-// name. An ordinary word, an acronym (`MCP`), a number and a token under
-// three characters are not identifiers.
+// Needles cuts the identifier-like tokens of a question, in their order and once each: runs of
+// letters, digits and `_` that carry an inner capital (`memoryChanges`, `HTTPServer`), an underscore
+// between letters (`CAPSA_FTS_NORM`), a digit beside a letter (`bge3`, `E4021`) or a code of
+// capitals and digits apart by hyphens (`OKF-E-101`). An ordinary word, an acronym (`MCP`), a number
+// and a token under three characters are not identifiers.
 func Needles(text string) []string {
 	var out []string
 	var b strings.Builder
@@ -102,10 +89,8 @@ func Needles(text string) []string {
 	return out
 }
 
-// codeLike says whether a token is written as a code: two parts or more
-// apart by hyphens, every part capitals alone or digits alone, a letter in
-// one and a digit in another (`OKF-E-101`, `CAPSA-W-003`, `ISO-8601`) — a
-// date, a word apart by hyphens and `AI-powered` are not.
+// codeLike says whether a token is written as a code: two parts or more apart by hyphens, every
+// part capitals alone or digits alone, a letter in one and a digit in another (`OKF-E-101`, `ISO-8601`).
 func codeLike(tok string) bool {
 	parts := strings.Split(tok, "-")
 	if len(parts) < 2 {
@@ -139,8 +124,8 @@ func allRunes(s string, is func(rune) bool) bool {
 	return true
 }
 
-// identifierLike says whether a token is written as an identifier: the
-// three shapes of Needles, read over runes so a letter of any script counts.
+// identifierLike says whether a token is written as an identifier: the three shapes of Needles,
+// read over runes so a letter of any script counts.
 func identifierLike(tok string) bool {
 	if codeLike(tok) {
 		return true
@@ -169,9 +154,8 @@ func identifierShape(rs []rune, i int) bool {
 	return i > 0 && caseBorder(rs, i)
 }
 
-// caseBorder says whether the rune at i, not the first, is written as an
-// identifier's: a capital after a small letter or a digit (memoryChanges,
-// HTTPServer), or a small letter after a run of capitals.
+// caseBorder says whether the rune at i, not the first, is written as an identifier's: a capital
+// after a small letter or a digit (memoryChanges, HTTPServer), or a small letter after a run of capitals.
 func caseBorder(rs []rune, i int) bool {
 	prev := rs[i-1]
 	if unicode.IsUpper(rs[i]) && (unicode.IsLower(prev) || unicode.IsDigit(prev)) {
@@ -180,7 +164,6 @@ func caseBorder(rs []rune, i int) bool {
 	return unicode.IsLower(rs[i]) && i > 1 && unicode.IsUpper(prev) && unicode.IsUpper(rs[i-2]) // HTTPServer: the word after a run of capitals
 }
 
-// conceptsOf is the distinct concepts of a lookup's chunks.
 func conceptsOf(hits []store.Hit) map[string]struct{} {
 	seen := make(map[string]struct{}, len(hits))
 	for i := range hits {
@@ -189,11 +172,10 @@ func conceptsOf(hits []store.Hit) map[string]struct{} {
 	return seen
 }
 
-// RankSubstring is the arm's order over the word search's answer: the
-// literal concepts it does not hold come first — the one with more matching
-// chunks before, then by path — each as its best-matching chunk; then the
-// answer's own hits of a literal concept, in the answer's order; then the
-// rest, in the answer's order. The answer keeps its size.
+// RankSubstring is the arm's order over the word search's answer: the literal concepts it does
+// not hold come first — the one with more matching chunks before, then by path — each as its
+// best-matching chunk; then the answer's own hits of a literal concept, in the answer's order; then
+// the rest, in the answer's order. The answer keeps its size.
 func RankSubstring(answer []service.Hit, matches []store.Hit) []service.Hit {
 	t := tallyMatches(matches)
 	fresh := freshPaths(t.count, answer)
@@ -211,15 +193,14 @@ func RankSubstring(answer []service.Hit, matches []store.Hit) []service.Hit {
 	return out
 }
 
-// matchTally is a literal lookup's chunks by concept: how many, and the
-// best-matching one of each.
+// matchTally is a literal lookup's chunks by concept: how many, and the best-matching one of each.
 type matchTally struct {
 	count map[string]int
 	best  map[string]store.Hit
 }
 
-// tallyMatches counts the lookup's chunks by concept and keeps each concept's
-// best-matching chunk: the higher score before, then the lower order.
+// tallyMatches counts the lookup's chunks by concept and keeps each concept's best-matching
+// chunk: the higher score before, then the lower order.
 func tallyMatches(matches []store.Hit) matchTally {
 	t := matchTally{count: map[string]int{}, best: map[string]store.Hit{}}
 	for i := range matches {
@@ -232,8 +213,8 @@ func tallyMatches(matches []store.Hit) matchTally {
 	return t
 }
 
-// freshPaths is the literal's concepts the answer does not hold — the one
-// with more matching chunks before, then by path.
+// freshPaths is the literal's concepts the answer does not hold — the one with more matching
+// chunks before, then by path.
 func freshPaths(count map[string]int, answer []service.Hit) []string {
 	inAnswer := map[string]bool{}
 	for i := range answer {
@@ -251,8 +232,8 @@ func freshPaths(count map[string]int, answer []service.Hit) []string {
 	return fresh
 }
 
-// splitByLiteral splits the answer's hits in two, each in the answer's order:
-// those of a concept the literal holds, then the rest.
+// splitByLiteral splits the answer's hits in two, each in the answer's order: those of a
+// concept the literal holds, then the rest.
 func splitByLiteral(answer []service.Hit, count map[string]int) (held, rest []service.Hit) {
 	for i := range answer {
 		if count[answer[i].Path] > 0 {
@@ -289,9 +270,8 @@ func askSubstring(ctx context.Context, svc *service.Service, tok *store.Token, t
 	return &service.Result{Mode: SubstrMode, Hits: RankSubstring(res.Hits, matches)}, nil
 }
 
-// literalMatchesOf is the literal lookup's chunks for a question's needles,
-// kept by the arm (leftOut): none when the question has no needle, or when
-// the arm left them all out.
+// literalMatchesOf is the literal lookup's chunks for a question's needles, kept by the arm
+// (leftOut): none when the question has no needle, or when the arm left them all out.
 func literalMatchesOf(ctx context.Context, text, arm string, lookup Literal) ([]store.Hit, error) {
 	needles := Needles(text)
 	if len(needles) == 0 {

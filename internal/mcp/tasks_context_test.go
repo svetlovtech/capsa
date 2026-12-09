@@ -103,9 +103,8 @@ func claimContextOf(t *testing.T, answer map[string]any) map[string]any {
 	return ctx
 }
 
-// task_claim with context answers, on a fresh claim alone, the concepts
-// nearest to the task's title and its dependencies; without the flag the
-// answer is the answer of before; the query log holds no row of it.
+// task_claim with context answers, on a fresh claim alone, the concepts nearest to the task's title and
+// its dependencies; without the flag the answer carries none; the query log holds no row of it.
 func TestTaskClaimContextAnswersTheNearestAndTheDependencies(t *testing.T) {
 	f := newFixture(t)
 	writer := seedClaimContext(t, f)
