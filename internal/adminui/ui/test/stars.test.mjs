@@ -53,8 +53,8 @@ test('nearestOf names the edges that leave a star, the nearest first, three at m
 
 test('nearSaid says what is not made, and how many stars wait, once each', () => {
   assert.equal(nearSaid(12, 0), '', 'nothing is said when no star waits')
-  assert.equal(nearSaid(0, 3), 'The near edges are not made yet: the pass makes them after the vectors.')
-  assert.equal(nearSaid(9, 4), '4 stars wait for the pass — their near edges are not made yet.')
-  assert.equal(nearSaid(9, 1), '1 star waits for the pass — their near edges are not made yet.')
+  assert.equal(nearSaid(0, 3), 'the near edges are not made yet: the pass makes them after the vectors')
+  assert.equal(nearSaid(9, 4), '4 stars wait for the pass — their near edges are not made yet')
+  assert.equal(nearSaid(9, 1), '1 star waits for the pass — their near edges are not made yet')
   assert.equal(nearSaid(0, 0), '', 'a bundle with one concept and nothing near is not a wait')
 })

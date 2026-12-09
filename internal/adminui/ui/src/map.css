@@ -211,12 +211,9 @@
 }
 
 /* A state of the canvas is written at its foot, over it: the layout's
-   progress, and — under Near — a read in flight, what is not made yet, how
-   many stars wait. There it is seen at the first fold whatever the canvas's
-   height. None of them takes the pointer from the canvas: a star under the
-   line stays one to click and to drag from. */
-.map-progress,
-.map-near {
+   progress, and — under Near — a read in flight. None of them takes the
+   pointer from the canvas. */
+.map-progress {
   position: absolute;
   pointer-events: none;
   bottom: var(--space-3);
@@ -231,7 +228,8 @@
   font-size: var(--text-sm);
 }
 
-/* What is said of the near edges is a state of the map, in the body's ink. */
+/* What is said of the near edges is a clause of the counts above the canvas,
+   in the body's ink. */
 .map-near {
   color: var(--color-fg);
 }

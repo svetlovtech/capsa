@@ -196,13 +196,13 @@ export function nearestOf(edges, path, most = 3) {
     .slice(0, most)
 }
 
-// nearSaid is the line at the canvas's foot while the near edges are the map's
+// nearSaid is the clause in the map's counts while the near edges are the map's
 // lines: what is not made yet, and how many stars wait for the pass. Nothing
 // is said once no star waits.
 export function nearSaid(count, pending) {
   if (!(pending > 0)) return ''
-  if (count === 0) return 'The near edges are not made yet: the pass makes them after the vectors.'
-  return `${pending} ${pending === 1 ? 'star waits' : 'stars wait'} for the pass — their near edges are not made yet.`
+  if (count === 0) return 'the near edges are not made yet: the pass makes them after the vectors'
+  return `${pending} ${pending === 1 ? 'star waits' : 'stars wait'} for the pass — their near edges are not made yet`
 }
 
 // starAt is the star under a point of the canvas, by the page's own

@@ -427,8 +427,9 @@ function StarMap({ slug }) {
   const showNear = kind === 'near' && Boolean(near) && near.status === 'ready'
   // A star's list under Near: its three nearest, the nearest first.
   const nearest = useMemo(() => (showNear ? nearestOf(near.edges, selected) : null), [showNear, near, selected])
-  // A line at the canvas's foot, once the layout is at rest: what is not made
-  // yet, how many stars wait.
+  // A clause of the counts, in the body's ink: what is not made yet, how many
+  // stars wait. It stands above the canvas, where it is seen at the first
+  // fold — the canvas's foot is under it on a screen a thousand high.
   const said = showNear ? nearSaid(nearLines.length, near.pending) : ''
   // The near edges are read when Near is chosen the first time, or asked for
   // again after a read that failed: never otherwise, and nothing is polled.
@@ -728,6 +729,12 @@ function StarMap({ slug }) {
           <p className="help">
             <span className="num">{nodes.length}</span> stars · <span className="num">{showNear ? nearLines.length : ends.length}</span>{' '}
             {showNear ? 'near edges' : 'lines'} · <span className="num">{g.islands}</span> islands
+            {said && (
+              <>
+                {' · '}
+                <span className="map-near">{said}</span>
+              </>
+            )}
             {g.tasks > 0 ? ` · ${g.tasks} tasks are on the Board, not here` : ''}
             {g.truncated ? ` · the ${nodes.length} most linked of ${g.total}: ${g.left_out} are left out, and a link to one ends in a stub` : ''}
           </p>
@@ -752,11 +759,10 @@ function StarMap({ slug }) {
                 </p>
               )}
               {layout && kind === 'near' && near && near.status === 'loading' && (
-                <p className="map-near" role="status">
+                <p className="map-progress" role="status">
                   Reading the near edges…
                 </p>
               )}
-              {layout && said && <p className="map-near">{said}</p>}
             </div>
             {star && (
               <StarReader
