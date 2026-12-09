@@ -132,8 +132,13 @@ failures of one login or one peer inside a minute are throttled with
 to the form, which keeps the route it came from.
 
 **Search** (`/search`). The legs — vector and word — are chosen side by side,
-with the limit and the bundle; the reranker is a control only while `/status`
-names one, and a leg without its provider is named and cannot be chosen. One
+with the limit and the bundle, and a leg without its provider is named and
+cannot be chosen. The reranker is a control only while `/status` names one,
+with three choices: Default, which sends no `rerank` and leaves each leg to
+the server's switch, and whose words are the switches as `/status` gives them
+(«Default — on for the words, off for the vectors»); On; Off. The choice stays
+with the screen's last state, and a search run again from the log keeps the
+reranker it was logged with. One
 table a leg, never merged or sorted across: the legs' scores are not comparable.
 A table's head names the mode, the reranker and the latency, and says when the
 answer is a fallback or is flagged low confidence. A hit: its place, its score
@@ -306,6 +311,16 @@ fails carries a class, never a message (a provider's message can echo a key); th
 class is the server's memory of its last indexing pass, and one the page does not
 know reads as `other`.
 
+Under «Search» a configured reranker is named with its two switches as the
+server has them — «Reranker: bge-reranker-v2-m3 · the words: on · the vectors:
+off» — in the ink, with no badge; the line's title names `CAPSA_RERANK_WORDS`
+and `CAPSA_RERANK_VECTOR`, for the console changes neither. Beside it a line
+names the installation's tool groups as `/status` gives them — «Tool groups:
+memory · tasks · lint», and with `core` alone «Tool groups: core — the five
+tools every agent needs»; its title names `CAPSA_TOOLS` and `capsa token
+create --tools`, for the console turns no group on or off. Both lines are the
+functions of `ui/src/status-lines.js` over `/status`.
+
 | `provider_error` | the Issue under «Search» |
 |---|---|
 | `unauthorized` | the embeddings endpoint refused the key. Set `CAPSA_EMBEDDINGS_API_KEY` to a key it takes, then run `capsa index`. |
@@ -419,7 +434,10 @@ clipped. A table's first column stays while the rest scrolls
 inside the wrapper (`position: sticky`); the wrapper's cut edge is a rule of the
 strong border; a cell's side padding is the small one, so the hours of the latency
 are whole on a 360 phone. A note's text is the row's full width; a figure and its
-reason stack; Pulse's timeline names its last day whole at every width.
+reason stack; Pulse's timeline names its last day whole at every width. The
+Search screen's reranker control stands on a row of its own, its name above
+the select, which takes the row's width: a native select cannot wrap, and the
+first choice is a sentence.
 
 ```
 ≡ capsa   Menu · Tasks         Sign out
