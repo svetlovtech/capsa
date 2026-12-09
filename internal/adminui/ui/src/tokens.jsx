@@ -21,7 +21,7 @@ import './tokens.css'
 // opens — the words of the store's constants.
 const SCOPES = [
   { name: 'read', help: 'memory_search, memory_get, memory_list' },
-  { name: 'write', help: 'memory_put, memory_remember, memory_deprecate' },
+  { name: 'write', help: 'memory_put, memory_deprecate' },
   { name: 'admin', help: 'the admin API: tokens, bundles, logs' },
 ]
 
@@ -38,7 +38,7 @@ const PRESETS = [
 // the screen's constant: no route lists the installation's groups. The API
 // answers them at the minting as `tools` and in the listing as `tool_groups`;
 // absent, the token has the server's own.
-const TOOL_GROUPS = ['memory', 'consolidate', 'tasks', 'lint', 'core', 'literal']
+const TOOL_GROUPS = ['memory', 'tasks', 'lint', 'core', 'literal']
 
 // split reads a comma-separated field: trimmed, the empty names dropped.
 const split = (text) =>
@@ -334,11 +334,10 @@ function DeleteBundle({ bundle, busy, error, onClose, onRemove }) {
       }
     >
       <p>
-        Delete “{bundle.slug}”? Its {count(bundle.concepts)} concepts, {count(bundle.chunks)} chunks and {count(bundle.episodes_waiting)} waiting
-        episodes go with it.
+        Delete “{bundle.slug}”? Its {count(bundle.concepts)} concepts and {count(bundle.chunks)} chunks go with it.
       </p>
       <p className="help">
-        The export is the portable copy: <code>capsa export</code> first, <code>capsa import</code> where it is wanted. Episodes do not travel.
+        The export is the portable copy: <code>capsa export</code> first, <code>capsa import</code> where it is wanted.
       </p>
       <div className="field">
         <label htmlFor="tokens-delete-slug">
@@ -507,8 +506,8 @@ function TokensTable({ tokens, slugs, onRevoke }) {
   )
 }
 
-// BundlesTable lists the bundles with their counts: the concepts, the chunks
-// (indexed of all) and the episodes waiting in the queue.
+// BundlesTable lists the bundles with their counts: the concepts and the
+// chunks (indexed of all).
 function BundlesTable({ bundles, onDelete }) {
   if (bundles.length === 0) return <p className="state">No bundle yet. Create one on the left, or import a directory with `capsa import`.</p>
   return (
@@ -523,9 +522,6 @@ function BundlesTable({ bundles, onDelete }) {
             </th>
             <th scope="col" className="num">
               Chunks indexed
-            </th>
-            <th scope="col" className="num">
-              Episodes waiting
             </th>
             <th scope="col">Created</th>
             <th scope="col">
@@ -546,7 +542,6 @@ function BundlesTable({ bundles, onDelete }) {
               <td className="num">
                 {count(b.indexed)} <span className="muted">of {count(b.chunks)}</span>
               </td>
-              <td className="num">{b.episodes_waiting > 0 ? <span className="chip chip-warn">{count(b.episodes_waiting)}</span> : '0'}</td>
               <td className="nowrap">
                 <When at={b.created_at} />
               </td>
@@ -658,8 +653,7 @@ export default function TokensScreen() {
               <NewBundle onCreated={refresh} onError={fail} />
               <h2>The portable copy</h2>
               <p className="help">
-                The files are what travels: <code>capsa export</code> here, <code>capsa import</code> there. Episodes, tokens and the logs do not
-                travel — a bundle deleted here takes its waiting notes with it.
+                The files are what travels: <code>capsa export</code> here, <code>capsa import</code> there. Tokens and the logs do not travel.
               </p>
             </>
           }

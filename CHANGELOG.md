@@ -13,6 +13,10 @@
 
 - **admin** — a session's token is named by the login of its user: a write made from the console is audited as `admin:user:<login>`, a lease it takes is held by `user:<login>` and its generation stamp is `capsa/user:<login>`; a session that carries no login keeps a name by the user's id.
 
+### Removed
+
+- **adminui** — the Queue, with Today's and the Map's notes: the console reads no episode log.
+
 ### Fixed
 
 - **search** — the near pass asks a concept's own chunk count plus 13 rows, so a concept of many chunks gets its three nearest too, and a concept whose target was rewritten while a page was made waits again: one read follows each page's write.
