@@ -1,0 +1,12 @@
+{
+  "name": "capsa",
+  "description": "Runs capsa hook session-start at the start of a session and capsa hook pre-compact before a compaction",
+  "author": {
+    "name": "svetlovtech",
+    "url": "https://github.com/svetlovtech"
+  },
+  "homepage": "https://github.com/svetlovtech/capsa",
+  "repository": "https://github.com/svetlovtech/capsa",
+  "license": "Apache-2.0",
+  "keywords": ["memory", "mcp", "resume"]
+}
