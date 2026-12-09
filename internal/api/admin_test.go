@@ -1148,7 +1148,7 @@ func TestAdminTokenNameTakenIs409(t *testing.T) {
 
 	r = call(t, h, methodPOST, "/api/admin/tokens", jwt, `{"name":"agent","scopes":["read"]}`)
 	require.Equal(t, http.StatusConflict, r.status, r.raw)
-	assert.Equal(t, map[string]any{"detail": `capsa: already exists: token name "agent"`}, r.body)
+	assert.Equal(t, map[string]any{"detail": `capsa: already exists: token name "agent" is taken by a live token: revoke it or choose another name`}, r.body)
 	assert.NotContains(t, r.raw, "Unique constraint", "the engine's message is not the answer")
 
 	assert.Equal(t, http.StatusBadRequest, call(t, h, methodPOST, "/api/admin/tokens", jwt, `{"name":"agent","scopes":["root"]}`).status)
