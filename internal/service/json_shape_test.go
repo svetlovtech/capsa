@@ -17,26 +17,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The tools and the admin API speak snake_case in both directions
-// (`trust_tier`, `lease_expires_at`, `depends_on`). A result struct that
-// carried only `db` tags broke that with its Go field names
-// (`{"Path":…,"Out":true}`); an input struct without tags dropped what was
-// sent to it — `TaskInput.depends_on` never arrived, and the task was
-// created without its dependency. This test finds every struct that crosses
-// JSON — the parameters and the results of the exported functions of the
-// service and of the repository, through slices, pointers, maps and embedded
-// fields — and holds each to one shape.
+// The tools and the admin API speak snake_case in both directions (`trust_tier`, `lease_expires_at`,
+// `depends_on`): a result struct that carries only `db` tags answers with its Go field names, and an
+// input struct without tags drops what was sent to it. This test finds every struct that crosses JSON —
+// the parameters and the results of the exported functions of the service and of the repository, through
+// slices, pointers, maps and embedded fields — and holds each to one shape.
 
 // snakeKey is a JSON key as every answer spells them.
 var snakeKey = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-// neverJSON are types that stay between the service and the repository: rows,
-// the signals the repository answers the service with, and the values the
-// service builds in code to ask it something. They carry text, or are never
-// handed to a transport, so they are given no JSON shape on purpose; a
-// transport that needs one of them gets a view built for it (ConceptView,
-// service.Hit, TaskView, LeaseView). A new entry needs a reason of the same
-// kind; an entry that leaves needs its tags.
+// neverJSON are types that stay between the service and the repository: rows, the signals the
+// repository answers the service with, and the values the service builds in code to ask it something.
+// They carry text, or are never handed to a transport, so they are given no JSON shape on purpose; a
+// transport that needs one of them gets a view built for it (ConceptView, service.Hit, TaskView,
+// LeaseView). A new entry needs a reason of the same kind; an entry that leaves needs its tags.
 var neverJSON = map[string]string{
 	"store.Concept":          "a concept row: the service builds ConceptView from it",
 	"store.PendingChunk":     "a chunk the indexer embeds: its text goes to the provider, not to a caller",
@@ -76,9 +70,8 @@ var neverJSON = map[string]string{
 	"store.ConceptVectorsIn": "a concept's vectors to store, built by the service from the sidecar; nothing marshals it",
 }
 
-// pkgSource is a package as this test reads it: its structs by type name,
-// and the types named in the parameters and the results of its exported
-// functions and methods.
+// pkgSource is a package as this test reads it: its structs by type name, and the types named in the
+// parameters and the results of its exported functions and methods.
 type pkgSource struct {
 	structs map[string]*ast.StructType
 	params  []ast.Expr
@@ -171,9 +164,8 @@ func splitQualifiedName(q string) (pkg, name string) {
 	return pkg, name
 }
 
-// jsonTypes walks from the parameters and the results of the exported
-// functions to every struct of the given packages they reach — through the
-// exported and the embedded fields, what encoding/json reads and writes.
+// jsonTypes walks from the parameters and the results of the exported functions to every struct of
+// the given packages they reach — through the exported and the embedded fields, what encoding/json reads and writes.
 func jsonTypes(pkgs map[string]*pkgSource) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -206,10 +198,9 @@ func jsonTypes(pkgs map[string]*pkgSource) []string {
 	return out
 }
 
-// shapeProblems lists the fields of the JSON types that break the rule: an
-// exported field without a snake_case `json` key, and a []byte that would go
-// out as base64 (a JSON column is json.RawMessage). `-` opts a field out, and
-// neverJSON opts a whole type out.
+// shapeProblems lists the fields of the JSON types that break the rule: an exported field without a
+// snake_case `json` key, and a []byte that would go out as base64 (a JSON column is json.RawMessage).
+// `-` opts a field out, and neverJSON opts a whole type out.
 func shapeProblems(pkgs map[string]*pkgSource, never map[string]string) []string {
 	var bad []string
 	for _, q := range jsonTypes(pkgs) {
@@ -302,9 +293,8 @@ func TestJSONShapeRule(t *testing.T) {
 	assertShape.Empty(shapeProblems(pkgs, map[string]string{fixtureShapeRow: fixtureOut, fixtureShapeEmbedded: fixtureOut, "shape.Param": fixtureOut}))
 }
 
-// The input types read what a transport hands them. TaskInput without tags
-// took a JSON body and silently dropped depends_on: the task was created
-// with no dependency, and the caller was told it was.
+// The input types read what a transport hands them: a TaskInput takes depends_on from a JSON body,
+// and the task is created with its dependency.
 func TestInputTypesReadJSON(t *testing.T) {
 	var in TaskInput
 	require.NoError(t, json.Unmarshal([]byte(`{"title":"x","path":"tasks/x","depends_on":["tasks/a","tasks/b"],"body":"b"}`), &in))
