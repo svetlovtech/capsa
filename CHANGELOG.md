@@ -14,6 +14,7 @@
 
 - **tasks** — a task held by another token is refused by its own words, the task and the holder; a refusal never says that a token may not access the bundle it is reading.
 
+- **eval** — `capsa eval run --rerank MODEL` asks the reranker on every question of its arm, whatever the switch of the mode says; the report names the model only when it ordered an answer, and a run where it ordered none exits 1.
 ## [0.4.0] - 2026-12-09
 
 The episode log is gone and an agent stores while the session lives — with events over the change feed, a bundle's manifest, a field that makes an edge and a narrower search.

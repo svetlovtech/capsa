@@ -248,7 +248,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.StringVar(&in.questions, "questions", "", "the question set: a JSON list of {id, question, category, gold}")
 	f.StringVar(&in.slug, "slug", "", "the bundle the corpus is imported under (default eval-<the directory's name>; required with --no-import and no --corpus)")
 	f.StringVarP(&in.mode, "mode", "m", eval.ModeVector, "the search asked: "+eval.ModeVector+" (the configured embeddings model) or "+eval.ModeFTS+" (the words, no endpoint)")
-	f.StringVar(&in.rerank, "rerank", "", "the reranker's model, on CAPSA_RERANK_BASE_URL; "+noRerank+" for none (default: as configured)")
+	f.StringVar(&in.rerank, "rerank", "", "the reranker's model, on CAPSA_RERANK_BASE_URL, asked for on every question whatever CAPSA_RERANK_VECTOR says; "+noRerank+" for none (default: as configured)")
 	f.IntVarP(&in.limit, "limit", "l", eval.DefaultLimit, "hits a question asks for, 1 to 50")
 	f.StringVarP(&in.out, "out", "o", "", "write <UTC time>-<mode>.json and last.json under this directory")
 	f.BoolVar(&in.noImport, "no-import", false, "the bundle is stored already: ask the questions, import nothing")
@@ -283,7 +283,9 @@ type evalRun struct {
 	slug  string
 	split *eval.Split
 	svc   *service.Service
-	// asked is the reranker named in a report: "" when none orders the answer.
+	// asked is the reranker the run named, "" for none: every question of the
+	// product's own arm asks for it, and the run is refused when no answer came
+	// in its order.
 	asked string
 	// recorded is the configuration the reports carry (secrets masked).
 	recorded map[string]string

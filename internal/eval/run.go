@@ -181,8 +181,9 @@ type Options struct {
 	// import left pending, embedded — run after the import and timed in the
 	// import's wall. nil: none, the word search's case.
 	IndexStep func(ctx context.Context) (IndexStep, error)
-	// Reranker names the model the run asked for, "" for none. What ordered
-	// the answers is the search's own word (Arm.Reranker).
+	// Reranker names the model the run asked for, "" for none: the product's
+	// own arm asks for it on every question, whatever the switch of the mode
+	// says. Arm.Reranker names it only when an answer came in its order.
 	Reranker string
 	// Version and Commit are the binary's.
 	Version string
@@ -224,6 +225,10 @@ type Options struct {
 // ErrNoBundle is a bundle that `--no-import` asked for and the store does not hold.
 var ErrNoBundle = errors.New("capsa eval: the bundle is not stored")
 
+// ErrRerankerOrderedNothing: a run named a reranker and no answer came in the
+// order it made. Its figures are not a measurement of what the run asked for.
+var ErrRerankerOrderedNothing = errors.New("capsa eval: the reranker ordered no answer")
+
 // Run measures one arm through the product, in process: the corpus is
 // imported (unless NoImport), every question is one search of the service —
 // the call `memory_search` makes, with no bundle named and Limit hits — and
@@ -255,12 +260,13 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	return runArm(ctx, svc, opts, rep)
 }
 
-// newReport is the report before anything ran: its arm as the options name
-// it, the hits asked (DefaultLimit for none), and the binary.
+// newReport is the report before anything ran: the mode as the options name
+// it, the hits asked (DefaultLimit for none), and the binary. The reranker is
+// not named here: an answer that came in its order names it.
 func newReport(opts *Options) *Report {
 	rep := &Report{
 		Schema: Schema, At: time.Now().UTC(),
-		Arm:    Arm{Mode: opts.Mode, Reranker: opts.Reranker, Limit: max(opts.Limit, 1), Modes: map[string]int{}, Configuration: opts.Configuration},
+		Arm:    Arm{Mode: opts.Mode, Limit: max(opts.Limit, 1), Modes: map[string]int{}, Configuration: opts.Configuration},
 		Binary: Binary{Version: opts.Version, Commit: opts.Commit},
 		Rank:   map[string]int{},
 	}
@@ -375,6 +381,9 @@ func runArm(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 	if err != nil {
 		return nil, err
 	}
+	if err := rerankerOrdered(opts, rep); err != nil {
+		return nil, err
+	}
 	s, err := Score(opts.Questions, a.arm)
 	if err != nil {
 		return nil, err
@@ -393,6 +402,22 @@ func runArm(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 		}
 	}
 	return rep, nil
+}
+
+// rerankerOrdered refuses the run that named a reranker and had no answer in
+// its order: the product falls back when the reranker fails, and a run where
+// every answer did measured nothing it asked for. The line names the model
+// and the modes' counts, never a question.
+func rerankerOrdered(opts *Options, rep *Report) error {
+	if opts.Reranker == "" || rep.Arm.Reranker != "" {
+		return nil
+	}
+	modes := make([]string, 0, len(rep.Arm.Modes))
+	for mode, n := range rep.Arm.Modes {
+		modes = append(modes, fmt.Sprintf("%s %d", mode, n))
+	}
+	slices.Sort(modes)
+	return fmt.Errorf("%w: %s; modes: %s", ErrRerankerOrderedNothing, opts.Reranker, strings.Join(modes, ", "))
 }
 
 // asked is what the questions' answers gave: each answer's paths and mode in
@@ -434,7 +459,7 @@ func askOne(ctx context.Context, svc *service.Service, tok *store.Token, q Quest
 	case opts.Arm != nil && IsShape(opts.Arm.Fusion):
 		return askShape(ctx, svc, tok, q, limit, opts.Arm.Fusion, opts.Shape)
 	default:
-		return ask(ctx, svc, tok, q.Question, limit, opts.Arm, opts.BM25Max)
+		return ask(ctx, svc, tok, q.Question, limit, opts.Arm, opts.BM25Max, opts.Reranker != "")
 	}
 }
 
@@ -448,7 +473,8 @@ func hiddenQuestion(i, n int, question string, err error) error {
 }
 
 // keep keeps one answer: its paths and its mode in the arm, its hits and its
-// bytes in the sums, and the reranker the search named.
+// bytes in the sums, and the model of the first answer that came in a
+// reranker's order: the arm names a reranker only when it ordered an answer.
 func (a *asked) keep(res *service.Result, id string, rep *Report) {
 	a.hits, a.bytes = a.hits+len(res.Hits), a.bytes+answerBytes(res.Hits)
 	paths := make([]string, 0, len(res.Hits))
@@ -458,6 +484,7 @@ func (a *asked) keep(res *service.Result, id string, rep *Report) {
 	a.arm[id] = Hits{Paths: paths, Mode: res.Mode}
 	rep.Arm.Modes[res.Mode]++
 	if res.Reranker != "" {
+		// An answer that fell back names none and takes nothing from an earlier one.
 		rep.Arm.Reranker = res.Reranker
 	}
 }

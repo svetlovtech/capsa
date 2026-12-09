@@ -274,13 +274,15 @@ func boundOK(bm25max float64) bool {
 type BM25Max func(ctx context.Context, text string) (float64, error)
 
 // ask is one question's search: the service's own, or — with a fusion — the
-// two legs asked apart and fused. The legs are asked as a server without a
-// reranker answers them (SkipRerank: the fusion is without a model), the
-// vector leg by name so that a fallback is seen, and a leg that answered as
-// another refuses the arm.
-func ask(ctx context.Context, svc *service.Service, tok *store.Token, text string, limit int, a *Fusion, bm25max BM25Max) (*service.Result, error) {
+// two legs asked apart and fused. The product's own arm asks for the reranker
+// the run named (rerankOn) on every question, whatever the switch of the mode
+// says; a run that named none asks the service as a server's search does. The
+// legs are asked as a server without a reranker answers them (SkipRerank: the
+// fusion is without a model), the vector leg by name so that a fallback is
+// seen, and a leg that answered as another refuses the arm.
+func ask(ctx context.Context, svc *service.Service, tok *store.Token, text string, limit int, a *Fusion, bm25max BM25Max, rerankOn bool) (*service.Result, error) {
 	if a == nil || a.Fusion == "" {
-		res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit})
+		res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, RerankOn: rerankOn})
 		if err != nil {
 			return nil, fmt.Errorf("the search: %w", err)
 		}
