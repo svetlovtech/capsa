@@ -81,12 +81,12 @@ func (r *Repo) NearPass(ctx context.Context, model, after string, limit int) (ma
 			continue
 		}
 		batch = append(batch, c)
-		made++
 		if len(batch) == nearEdgePage {
 			// A full page goes unawaited, unless it is the pass's last.
 			if err := r.writeNear(ctx, model, batch, i == len(page)-1); err != nil {
 				return made, next, opErr(op, err)
 			}
+			made += len(batch)
 			batch = batch[:0]
 		}
 	}
@@ -94,21 +94,27 @@ func (r *Repo) NearPass(ctx context.Context, model, after string, limit int) (ma
 		if err := r.writeNear(ctx, model, batch, true); err != nil {
 			return made, next, opErr(op, err)
 		}
+		made += len(batch)
 	}
 	return made, next, errors.Join(rowErr(page))
 }
 
 // nearMake is one waiting concept's edges as the pass makes them. ready is
 // true only when every chunk carries a vector of the model; a concept with
-// no chunk is made with no edge, and one with vectors gets one search by
-// their mean.
+// no chunk, or whose vectors cancel, is made with no edge, and one with
+// vectors gets one search by their mean.
 func (r *Repo) nearMake(ctx context.Context, c *Row, model string) (nearWrite, bool, error) {
 	n := nearWrite{id: c.ID(), version: c.Int64(propVersion)}
 	vecs, ready, err := r.nearVectors(ctx, c.ID(), model)
 	if err != nil || !ready || len(vecs) == 0 {
 		return n, ready, err
 	}
-	hits, err := r.nearHits(ctx, c.Str("bundle_id"), nearMean(vecs), model)
+	key := nearMean(vecs)
+	if key == nil {
+		// An error here would stop the pass at this concept at every tick.
+		return n, true, nil
+	}
+	hits, err := r.nearHits(ctx, c.Str("bundle_id"), key, model)
 	if err != nil {
 		return n, false, err
 	}
@@ -151,7 +157,7 @@ func (r *Repo) nearVectors(ctx context.Context, id int64, model string) (vecs []
 }
 
 // nearMean is the mean of the vectors, made a unit vector: the key of a
-// concept's search.
+// concept's search. Vectors that cancel have no direction: the key is nil.
 func nearMean(vecs [][]float32) []float32 {
 	mean := make([]float64, len(vecs[0]))
 	for _, v := range vecs {
@@ -164,6 +170,9 @@ func nearMean(vecs [][]float32) []float32 {
 		n += x * x
 	}
 	n = math.Sqrt(n)
+	if n == 0 || math.IsNaN(n) {
+		return nil
+	}
 	out := make([]float32, len(mean))
 	for i := range out {
 		out[i] = float32(mean[i] / n)

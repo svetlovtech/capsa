@@ -280,3 +280,10 @@ func TestCountNearWaitingCountsTheWaiting(t *testing.T) {
 	assert.EqualValues(t, 3, n)
 	assert.Len(t, nearWaiting(t, r), 3)
 }
+
+// Vectors that cancel have no mean direction: a concept built of them gets no search.
+func TestNearMeanOfVectorsThatCancelIsNoKey(t *testing.T) {
+	assert.Nil(t, nearMean([][]float32{{1, 0}, {-1, 0}, {0, 0}}), "opposite vectors cancel")
+	key := nearMean([][]float32{{2, 0}, {0, 2}})
+	assert.InDeltaSlice(t, []float32{nearCos, nearCos}, key, 1e-6, "otherwise the mean is a unit vector")
+}
