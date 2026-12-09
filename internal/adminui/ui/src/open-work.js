@@ -55,6 +55,11 @@ export function totalsOf(answered) {
   return totals
 }
 
+// countsLine says whether the card writes its heading line, «N in progress · M
+// open»: when a task is somewhere. With no task anywhere the card has one line
+// instead, «No task is open» — a count of zeros says nothing.
+export const countsLine = (totals) => totals.inProgress + totals.open > 0
+
 // leftOut is, a bundle, how many of its tasks the card does not show: the two
 // columns' counts less the rows of that bundle among the card's. A bundle that
 // shows all of them is not named.

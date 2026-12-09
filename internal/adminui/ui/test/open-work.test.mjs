@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { PAGE, ROWS, leftOut, rowsOf, totalsOf, workOf } from '../src/open-work.js'
+import { PAGE, ROWS, countsLine, leftOut, rowsOf, totalsOf, workOf } from '../src/open-work.js'
 
 // A board as the API answers it: the two columns the card reads, their counts
 // and their first cards.
@@ -100,6 +100,15 @@ test('a bundle that shows all of its work is not named; an empty one counts noth
 
 test('the page the card reads of a column is the Board\'s own of a group', () => {
   assert.equal(PAGE, 10)
+})
+
+test('no task anywhere: no heading line of zeros over the one quiet line', () => {
+  const quiet = [answered('guide', board([], [])), answered('paper', board([], []))]
+  assert.equal(countsLine(totalsOf(quiet)), false)
+  assert.equal(countsLine(totalsOf([answered('paper', board([held('tasks/a', 'proof', 1, 1)], []))])), true)
+  assert.equal(countsLine(totalsOf([answered('paper', board([], [open('tasks/b', 1)]))])), true)
+  const home = readFileSync(new URL('../src/home.jsx', import.meta.url), 'utf8')
+  assert.match(home, /read\.length > 0 && countsLine\(totals\)/)
 })
 
 // The card on the page: its place in Today's sources, after the changes and

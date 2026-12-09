@@ -3,7 +3,7 @@ import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { targetOf } from './logs.jsx'
-import { PAGE, leftOut, rowsOf, totalsOf, workOf } from './open-work.js'
+import { PAGE, countsLine, leftOut, rowsOf, totalsOf, workOf } from './open-work.js'
 import { Failure, View, When } from './ui.jsx'
 import './home.css'
 
@@ -355,7 +355,7 @@ function OpenWork() {
         {q.error && <Failure error={q.error} onRetry={q.again} />}
         {!q.error && !listed && <p className="muted">Reading…</p>}
         {listed && list.length === 0 && <p className="muted">No bundle yet: an import makes one.</p>}
-        {read.length > 0 && (
+        {read.length > 0 && countsLine(totals) && (
           <p className="today-counts">
             <span className="num">{count(totals.inProgress)}</span> in progress · <span className="num">{count(totals.open)}</span> open
           </p>
