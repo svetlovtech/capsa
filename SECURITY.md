@@ -78,6 +78,7 @@ Structural properties (the filters, the listings and the pages need them):
 | `Token` | `name`, `hash` (hex SHA-256 of the token), `prefix` (the token's first 12 characters), `scopes`, `bundle_ids`, timestamps | authentication and display |
 | `Audit` | `token_id`, `actor`, `action`, `bundle`, `path`, `changed`, `seq`, `at` | the audit trail, and the source of the change feed |
 | `QueryLog` | `token_id`, `tool`, `bundle`, `mode`, `latency_ms`, `results`, `top_score`, `hits` (at most eight keys `slug/path` — the concepts a search answered; identifiers, never a text), `at` | "do the agents use it?" |
+| `Usage` | `day`, `role`, `kind`, `model`, `host`, `calls`, `errors`, `texts`, `tokens`, `no_usage` | what the providers were asked, counted a day: a day, names and counts — `host` is hostname and port alone, never the user info of an address |
 | `User` | `id`, `login`, `password_hash`, `created_at`, `disabled_at` | the console's accounts; `password_hash` is PBKDF2-HMAC-SHA-256 of the password — a stored verifier, which lets whoever holds the server's data guess the password offline; `login` is unique by index |
 | `Session` | `id`, `user_id`, `hash`, `created_at`, `expires_at`, `last_seen_at` | a sign-in; `hash` is the SHA-256 of a 32-byte random token its holder alone carries, so nothing stored opens a session |
 | `Tag`, `Meta`, `Counter` | a tag's `name`; `embedding_model` (the model the store was last indexed with); the audit counter | the search by tag; the identity of the vectors; the order of the change feed |
@@ -129,6 +130,9 @@ so a chunk is findable by its words from the moment it is written.
   A restricted admin token never sees another bundle's slug, title or
   description, and never the audit or query logs. Give the `admin` scope only
   where that separation is acceptable.
+- A bundle's policy: `x-capsa-write: read_only` in the frontmatter of a bundle's root `index.md`
+  makes the bundle read-only for every token, whatever its scope — `admin` too. Only
+  `capsa import` writes it; a write through MCP answers `isError`, and the admin API 403.
 - Tool groups: `--tools a,b` (CLI), `"tools": ["a","b"]` (API) or the «Tool
   groups» field of the console's Tokens screen — `core` (the five tools every
   agent needs: `memory_search`, `memory_get`, `memory_store`, `memory_edit`,
@@ -312,7 +316,8 @@ Log lines carry identifiers — bundle slugs, concept paths, token names — and
 counts. They never carry content, query text, a token's value or a key. The
 query log stores the text of every search: a content property, in the server's
 care like the rest; the audit log stores who did what to which path, with the
-content hash and version as detail.
+content hash and version as detail. The usage rows are names and counts: a
+text sent to a provider is in none of them, as in no log line.
 
 ## Scope of this policy
 

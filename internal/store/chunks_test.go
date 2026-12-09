@@ -38,6 +38,19 @@ func putConcept(t *testing.T, r *Repo, b *Bundle, path string, texts ...string) 
 	return res
 }
 
+// putImported stores a concept with its chunks as an import does: the mark on its version is what lets the
+// prune take the concept back.
+func putImported(t *testing.T, r *Repo, b *Bundle, path string, texts ...string) UpsertConceptResult {
+	t.Helper()
+	in := make([]ChunkInput, len(texts))
+	for i, text := range texts {
+		in[i] = ChunkInput{Ord: i, Heading: path, Text: text}
+	}
+	res, err := r.UpsertConceptIf(t.Context(), concept(b.ID, path, path), "cli", WriteOptions{Chunks: in, Imported: true})
+	require.NoError(t, err)
+	return res
+}
+
 func TestSetChunkEmbeddingsStoresOnlyPendingChunks(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()

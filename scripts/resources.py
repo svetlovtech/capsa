@@ -25,7 +25,7 @@ coral creek delta dune elm fern field flint forest frost gate granite grove
 harbor hazel hill inlet iris juniper lake larch linen maple marsh meadow moss
 oak ocean olive pine pond quartz reed ridge river sand shale shore silver
 slate spruce stone stream tide trail valley walnut willow wind zinc""".split()
-TOOLS = ("memory_get", "memory_search", "memory_put", "task_create", "task_claim", "task_update")
+TOOLS = ("memory_get", "memory_search", "memory_store", "task_create", "task_claim", "task_update")
 VERSION = "2026-07-28"
 
 

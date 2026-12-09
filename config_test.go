@@ -60,6 +60,9 @@ const (
 
 	envRerankTimeoutSeconds = "CAPSA_RERANK_TIMEOUT_SECONDS"
 
+	envEmbeddingsUSDPerMTOK = "CAPSA_EMBEDDINGS_USD_PER_MTOK"
+	envRerankUSDPerMTOK     = "CAPSA_RERANK_USD_PER_MTOK"
+
 	envEmbeddingsFallbackURL = "CAPSA_EMBEDDINGS_FALLBACK_URL"
 	hostTei                  = "tei:8080"
 
@@ -69,6 +72,7 @@ const (
 	msgDimRange        = "must be from 64 to 4096"
 	msgNotAnInteger    = "must be an integer"
 	msgScoreRange      = "0 to 1"
+	msgPrice           = "must be a number of USD per million tokens, zero or more"
 	caseBaseURLNotHTTP = "a base URL that is not http(s)"
 )
 
@@ -77,10 +81,10 @@ var settings = []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HTTP_AD
 	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
-	envEmbeddingsRecipe, "CAPSA_FTS_NORM",
+	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM",
 	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI, envRerankWords, envRerankVector, envRerankTimeoutSeconds,
-	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, "CAPSA_UPDATE_CHECK"}
+	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, "CAPSA_UPDATE_CHECK"}
 
 // The release check is on until it is turned off; on and off are the only words it takes.
 func TestUpdateCheckConfig(t *testing.T) {
@@ -150,6 +154,8 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	assert.Equal(t, 2*time.Minute, cfg.IndexInterval)
 	assert.Equal(t, 20, cfg.RerankCandidates)
 	assert.Zero(t, cfg.RerankMinScore)
+	assert.Nil(t, cfg.EmbeddingsUSDPerMTok, "no price by default: the tokens stand alone")
+	assert.Nil(t, cfg.RerankUSDPerMTok)
 	assert.Equal(t, 15*time.Minute, cfg.TaskLease)
 	assert.Equal(t, 30, cfg.QueryLogRetentionDays, "the default: the number the documents proposed")
 	assert.Equal(t, embed.DefaultTimeout, cfg.EmbeddingsTimeout, "the default: 30 s a request")
@@ -491,7 +497,7 @@ func TestToolGroupsConfig(t *testing.T) {
 	}
 	assert.Contains(t, refusal(t, map[string]string{envTools: "memory,notes"}), `unknown tool group "notes"`)
 	assert.Contains(t, refusal(t, map[string]string{envTools: "Memory"}), `unknown tool group "Memory"`)
-	// A group that left — Skills, the consolidation queue — is an unknown one, and the message says it was removed.
+	// A group that left — `skills`, `consolidate` — is an unknown one, and the message says it was removed.
 	for _, gone := range []string{"skills", "consolidate"} {
 		removed := refusal(t, map[string]string{envTools: "memory," + gone})
 		assert.Contains(t, removed, `unknown tool group "`+gone+`"`)
@@ -594,6 +600,55 @@ func TestRerankConfig(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "rerank:127.0.0.1", rr.Name(), "the host stands in for the model")
 	})
+}
+
+// A price is a number of USD per million tokens, zero among them: unset names none, and NaN, an infinity, a
+// negative and a word are refused at load — as a Config built by hand is by Validate.
+func TestPrices(t *testing.T) {
+	tests := []struct {
+		name string
+		key  string
+		// field is where the price lives in a Config: read and written through it.
+		field func(*Config) **float64
+	}{
+		{"embeddings", envEmbeddingsUSDPerMTOK, func(c *Config) **float64 { return &c.EmbeddingsUSDPerMTok }},
+		{"rerank", envRerankUSDPerMTOK, func(c *Config) **float64 { return &c.RerankUSDPerMTok }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			withDatabase(t)
+			cfg, err := LoadConfig("")
+			require.NoError(t, err)
+			assert.Nil(t, *tt.field(&cfg), "unset: no price")
+
+			for _, ok := range []struct {
+				value string
+				want  float64
+			}{{"0", 0}, {" 0.02 ", 0.02}, {"1e-1", 0.1}} {
+				withDatabase(t)
+				t.Setenv(tt.key, ok.value)
+				cfg, err := LoadConfig("")
+				require.NoError(t, err, "%s=%q", tt.key, ok.value)
+				require.NotNil(t, *tt.field(&cfg))
+				assert.InDelta(t, ok.want, **tt.field(&cfg), 1e-9)
+			}
+			for _, value := range []string{"NaN", "Inf", "-1", "-0.5", "x"} {
+				err := refusal(t, map[string]string{tt.key: value})
+				assert.Contains(t, err, tt.key)
+				assert.Contains(t, err, msgPrice)
+			}
+
+			// A Config built by hand is held to the same.
+			withDatabase(t)
+			cfg, err = LoadConfig("")
+			require.NoError(t, err)
+			negative := -1.0
+			*tt.field(&cfg) = &negative
+			err = cfg.Validate()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), msgPrice)
+		})
+	}
 }
 
 // Validate is what the server and the commands run first: a hand-built configuration needs neither the defaults nor the env file.

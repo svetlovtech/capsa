@@ -288,7 +288,7 @@ func TestServiceLintContent(t *testing.T) {
 		rules = append(rules, f.Rule)
 	}
 	assert.Contains(t, rules, "OKF-W006")
-	assert.Equal(t, "concepts/deploy.md", findings[0].Path, "the .md is taken off the way memory_put does")
+	assert.Equal(t, "concepts/deploy.md", findings[0].Path, "the .md is taken off the way memory_store does")
 	assert.NotContains(t, rules, "OKF-I007")
 }
 

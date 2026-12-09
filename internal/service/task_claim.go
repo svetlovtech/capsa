@@ -29,7 +29,7 @@ func (s *Service) bundleForTaskWrite(ctx context.Context, tok *store.Token, slug
 	if err != nil {
 		return nil, err
 	}
-	return b, allowed(tok, b)
+	return b, bundlePolicy(tok, b)
 }
 
 // task returns the concept at path, which must be a Task; the concept is read by its key, alone.

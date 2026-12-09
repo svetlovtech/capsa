@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/svetlovtech/capsa/internal/usage"
 )
 
 // API is the request shape a provider expects.
@@ -50,6 +52,8 @@ type Config struct {
 	API API
 	// Timeout bounds one call (DefaultTimeout when zero).
 	Timeout time.Duration
+	// Report receives one usage.Call per HTTP exchange, after it has returned — answered or failed; nil counts nothing.
+	Report usage.Reporter
 }
 
 // DefaultTimeout is how long one reranker call gets when no setting names it (CAPSA_RERANK_TIMEOUT_SECONDS, 30 by default).
@@ -98,12 +102,14 @@ func New(cfg *Config) (Provider, error) {
 		timeout = DefaultTimeout
 	}
 	return &httpProvider{
-		base:   strings.TrimRight(u.String(), "/"),
-		host:   u.Hostname(),
-		key:    cfg.APIKey,
-		model:  cfg.Model,
-		api:    api,
-		client: &http.Client{Timeout: timeout},
+		base:     strings.TrimRight(u.String(), "/"),
+		host:     u.Hostname(),
+		key:      cfg.APIKey,
+		model:    cfg.Model,
+		api:      api,
+		client:   &http.Client{Timeout: timeout},
+		meter:    cfg.Report,
+		hostPort: usage.HostOf(cfg.BaseURL),
 	}, nil
 }
 
@@ -140,6 +146,10 @@ type httpProvider struct {
 	api   API
 	// client bounds one call.
 	client *http.Client
+	// meter receives one call per exchange; nil counts nothing.
+	meter usage.Reporter
+	// hostPort is the endpoint's host alone, hostname and port, reported with every call.
+	hostPort string
 }
 
 // Name is the model, or the host of an endpoint that serves whatever it serves (TEI, vLLM).
@@ -150,11 +160,28 @@ func (h *httpProvider) Name() string {
 	return "rerank:" + h.host
 }
 
-// Rerank posts the query and the texts and returns the provider's scores.
+// Rerank posts the query and the texts and returns the provider's scores. The exchange is counted once it has
+// returned, answered or failed.
 func (h *httpProvider) Rerank(ctx context.Context, query string, texts []string) ([]Score, error) {
 	if len(texts) == 0 {
 		return nil, nil
 	}
+	raw, err := h.exchange(ctx, query, texts)
+	if err != nil {
+		h.report(len(texts), nil, err)
+		return nil, err
+	}
+	scores, err := parse(raw)
+	if err != nil {
+		h.report(len(texts), raw, err)
+		return nil, fmt.Errorf("rerank %s: %w", h.host, err)
+	}
+	h.report(len(texts), raw, nil)
+	return scores, nil
+}
+
+// exchange posts the query and the texts and returns the body of an answer whose status is 200.
+func (h *httpProvider) exchange(ctx context.Context, query string, texts []string) ([]byte, error) {
 	body, err := h.request(query, texts)
 	if err != nil {
 		return nil, err
@@ -182,11 +209,23 @@ func (h *httpProvider) Rerank(ctx context.Context, query string, texts []string)
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("rerank %s: status %d: %s", h.host, resp.StatusCode, snippet(raw))
 	}
-	scores, err := parse(raw)
-	if err != nil {
-		return nil, fmt.Errorf("rerank %s: %w", h.host, err)
+	return raw, nil
+}
+
+// report counts one exchange: the usage of an answer is read in the provider's shape, and an answer without it
+// counts under NoUsage. Nothing of the query or the texts is in a call.
+func (h *httpProvider) report(texts int, raw []byte, err error) {
+	if h.meter == nil {
+		return
 	}
-	return scores, nil
+	tokens, ok := tokensIn(raw, h.api)
+	usage.Send(h.meter, usage.Call{Role: usage.RoleRerank, Kind: usage.KindSearch, Model: h.modelName(), Host: h.hostPort,
+		Texts: texts, Failed: err != nil, Tokens: tokens, NoUsage: !ok})
+}
+
+// modelName is the model an endpoint serves, or its host when it names none: what a call is reported with.
+func (h *httpProvider) modelName() string {
+	return strings.TrimPrefix(h.Name(), "rerank:")
 }
 
 // request builds the body in the provider's shape, from the generic one (Voyage's bound is `top_k`, not `top_n`).
@@ -273,6 +312,50 @@ func snippet(b []byte) string {
 		return s[:200] + "…"
 	}
 	return s
+}
+
+// tokensIn reads the usage of an answer in the provider's shape. A provider that reports none — the bare array of TEI
+// and vLLM among the generic — is counted without tokens. The fields, looked up in the providers' documentation:
+//   - voyage: usage.total_tokens, "the total number of tokens used for computing the reranking" (2026-12-09);
+//   - cohere: meta.tokens.input_tokens and output_tokens, "the number of tokens used as input to the model" (2026-12-09);
+//   - generic: usage.total_tokens, an endpoint's own.
+func tokensIn(raw []byte, api API) (int64, bool) {
+	var out struct {
+		Usage *struct {
+			TotalTokens *int64 `json:"total_tokens"`
+		} `json:"usage"`
+		Meta *struct {
+			Tokens *struct {
+				InputTokens  *int64 `json:"input_tokens"`
+				OutputTokens *int64 `json:"output_tokens"`
+			} `json:"tokens"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return 0, false
+	}
+	if api != APICohere {
+		if out.Usage == nil || out.Usage.TotalTokens == nil {
+			return 0, false
+		}
+		return *out.Usage.TotalTokens, true
+	}
+	if out.Meta == nil || out.Meta.Tokens == nil {
+		return 0, false
+	}
+	in, outp := out.Meta.Tokens.InputTokens, out.Meta.Tokens.OutputTokens
+	if in == nil && outp == nil {
+		return 0, false
+	}
+	return countOf(in) + countOf(outp), true
+}
+
+// countOf is a count an answer may leave out, zero then.
+func countOf(n *int64) int64 {
+	if n == nil {
+		return 0
+	}
+	return *n
 }
 
 // Compile-time check of the provider interface.

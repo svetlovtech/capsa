@@ -32,7 +32,7 @@ func (h *Handler) getConcept(w http.ResponseWriter, r *http.Request) {
 }
 
 // putConcept stores a concept's whole file, the way the console's editor
-// does. The bundle must exist: memory_put would create it on first use, but
+// does. The bundle must exist: memory_store would create it on first use, but
 // here bundles are made through POST /bundles, which audits. expected_version,
 // when sent, is the version the editor opened: a concept that changed since
 // (or, with 0, one that exists already) answers 409 and is left alone. The
