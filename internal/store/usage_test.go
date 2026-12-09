@@ -8,10 +8,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/internal/usage"
 )
 
-func delta(day string, calls int64) UsageDelta {
-	return UsageDelta{Day: day, Role: "embeddings", Kind: "document", Model: "m", Host: "stub:1", Calls: calls, Texts: calls * 2}
+var _ usage.Sink = (*Repo)(nil)
+
+func delta(day string, calls int64) usage.Delta {
+	return usage.Delta{Day: day, Role: "embeddings", Kind: "document", Model: "m", Host: "stub:1", Calls: calls, Texts: calls * 2}
 }
 
 // A row is looked up by its key and grown in the request; absent, it is made with the delta. Nothing else is written:
@@ -20,8 +23,8 @@ func TestGrowUsageMakesARowAndGrowsIt(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	require.NoError(t, r.GrowUsage(ctx, nil, Unawaited()))
-	require.NoError(t, r.GrowUsage(ctx, []UsageDelta{delta("2026-01-05", 3)}, Unawaited()))
-	require.NoError(t, r.GrowUsage(ctx, []UsageDelta{
+	require.NoError(t, r.GrowUsage(ctx, []usage.Delta{delta("2026-01-05", 3)}, Unawaited()))
+	require.NoError(t, r.GrowUsage(ctx, []usage.Delta{
 		{Day: "2026-01-05", Role: "embeddings", Kind: "document", Model: "m", Host: "stub:1", Calls: 2, Errors: 1, Texts: 4, Tokens: 9, NoUsage: 1},
 		{Day: "2026-01-05", Role: "rerank", Kind: "search", Model: "r", Host: "stub:2", Calls: 1, Texts: 3, Tokens: 7},
 	}, Unawaited()))
@@ -52,7 +55,7 @@ func TestTwoWritersGrowingOneRowLeaveTheSum(t *testing.T) {
 		for range writers {
 			go func() {
 				<-start
-				done <- r.GrowUsage(t.Context(), []UsageDelta{delta("2026-02-01", 1)}, Unawaited())
+				done <- r.GrowUsage(t.Context(), []usage.Delta{delta("2026-02-01", 1)}, Unawaited())
 			}()
 		}
 		close(start)
@@ -77,7 +80,7 @@ func TestUsageRowsAnswersTheDaysAskedAndNoOther(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	for _, day := range []string{"2026-01-01", "2026-01-05", "2026-01-09"} {
-		require.NoError(t, r.GrowUsage(ctx, []UsageDelta{delta(day, 1)}, Unawaited()))
+		require.NoError(t, r.GrowUsage(ctx, []usage.Delta{delta(day, 1)}, Unawaited()))
 	}
 	since := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
 	rows, err := r.UsageRows(ctx, since, 100)

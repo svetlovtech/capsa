@@ -10,6 +10,7 @@ import (
 	helix "github.com/helixdb/helix-db/sdks/go"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/internal/usage"
 )
 
 // The properties of a usage row, as the route reads them.
@@ -18,26 +19,9 @@ var usageProps = []string{"day", "role", "kind", "model", "host", "calls", "erro
 // usageKeySep joins a row's five names into its key.
 const usageKeySep = "|"
 
-// UsageDelta is what one flush adds to the row of a day, a role, a kind, a model and a host. The names are the
-// provider's and the endpoint's — a host is hostname and port alone — and the counts are what the clients reported.
-// Nothing here is a text that was sent to a provider.
-type UsageDelta struct {
-	// Day is a UTC day, `2006-01-02`.
-	Day   string
-	Role  string
-	Kind  string
-	Model string
-	Host  string
-	// Calls is the HTTP exchanges; Errors those that gave no usable answer.
-	Calls int64
-	// Errors is the calls that failed.
-	Errors int64
-	// Texts is how many texts the calls carried.
-	Texts int64
-	// Tokens is what the answers reported.
-	Tokens int64
-	// NoUsage is the calls whose answer reported no tokens, a failed one among them.
-	NoUsage int64
+// Grow is the meter's sink: what a flush holds, sent unawaited.
+func (r *Repo) Grow(ctx context.Context, deltas []usage.Delta) error {
+	return r.GrowUsage(ctx, deltas, Unawaited())
 }
 
 // UsageKey is the key of a row: its five names, in the order of the graph's contract.
@@ -45,13 +29,14 @@ func UsageKey(day, role, kind, model, host string) string {
 	return strings.Join([]string{day, role, kind, model, host}, usageKeySep)
 }
 
-// GrowUsage adds each delta to the row of its key — every row in ONE request: a row that stands is grown where it is
+// GrowUsage adds each delta (a usage.Delta: the day's, role's, kind's, model's and host's counts) to the row of its
+// key — every row in ONE request: a row that stands is grown where it is
 // looked up, and one that does not is made with the delta. A conflict between two writers is the sender's to send
 // again (Repo.Send): the request is whole or nothing, so two writers leave the sum of their deltas.
 //
 // The row records use, not knowledge: the caller sends it unawaited (Unawaited; doc.go, "A sequence of requests" —
 // the exception). It grows no counter and writes no audit row, so the change feed never shows it.
-func (r *Repo) GrowUsage(ctx context.Context, deltas []UsageDelta, opts ...SendOption) error {
+func (r *Repo) GrowUsage(ctx context.Context, deltas []usage.Delta, opts ...SendOption) error {
 	if len(deltas) == 0 {
 		return nil
 	}
