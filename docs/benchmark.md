@@ -1,18 +1,18 @@
 # The benchmark
 
-Every figure the README's «Quality and cost» quotes is held here, copied from the run that measured it: nothing is rounded anew and nothing is claimed that was not measured. A row names its conditions — the model, the width, the embedding recipe, the corpus and the day of the run; a measurement without its day is not one. No question's text, no path and no chunk is written here: aggregates and ids alone. A question set that references private documents is not in the tree and never was.
+Every figure the README's «Quality and cost» quotes is held here with its day and its conditions; nothing is rounded anew and nothing is claimed that was not measured. No question's text, no path and no chunk is written here: aggregates and ids alone. A question set that references private documents is not in the tree and never was.
 
 ## The method
 
-**Measured through the product.** A figure is the answer of the search an agent gets — the call `memory_search` makes, in process (`capsa eval run`), or over `/mcp` — never a spike's own loader over exported vectors. The import is the product's (`capsa import`), the chunker is the OKF one, and the scorer's definitions are those of `scripts/recompute_agentops.py`, ported to the letter in `internal/eval`.
+**Measured through the product.** A figure is the answer of the search an agent gets — the call `memory_search` makes, in process (`capsa eval run`) or over `/mcp` — never a spike's own loader. The import is the product's, the chunker is the OKF one, and the scorer is `internal/eval`, the definitions of `scripts/recompute_agentops.py`.
 
 **The corpora.** (1) A private OKF bundle — 899 files imported as 898 concepts, 5,758 chunks, 534 edges — and its 75 blind questions, written by an agent that knew none of the retrieval methods: 70 answerable, each with one gold file, and 5 unanswerable. The question set is not published. Two gold sets exist, *strict* (the file the author named) and *lenient* (any file that contains the answer); every figure here is on the strict one. Six categories: exact (15), morph (15), paraphrase (15), xling (10), multi (10), current (5). One question of 70 is 1.4 points. (2) LoCoMo: ten conversations, 272 sessions, 5,882 turns, 1,986 questions — 1,535 answerable and 446 adversarial — asked per conversation and pooled; the answer quality on a seeded sample of 160 questions. (3) Two test sets of BEIR: NFCorpus (323 questions, 3,633 documents, 5,897 chunks) and SciFact (300, 5,183, 7,608). (4) RuBQ 2.0: 56,952 paragraphs of Russian Wikipedia as 67,357 chunks, 2,138 questions.
 
-**The metrics.** R@k is file-level recall: a hit is a gold file among the first *k* distinct files of the answer, in answer order — the file, never the chunk. MRR@10 averages the reciprocal rank of the first hit over the answerable questions, zero for a miss or a rank past ten. A negative question is left out of the recall and counted when its answer returned anything. nDCG@10 (BEIR) keeps the order of a document's first hit and discounts it by the test split's own relevance grades. The answer accuracy is a judge's verdict: a generative model — the harness's to call (`scripts/locomo.py judge`), never capsa's — grades each answer against the release's reference answer and replies `CORRECT` or `WRONG`. Paired counts (W / T / L) set two arms' answers side by side, question by question.
+**The metrics.** R@k is file-level recall: a hit is a gold file among the first *k* distinct files of an answer. MRR@10 is the mean reciprocal rank of the first hit over the answerable questions, zero for a miss. nDCG@10 (BEIR) keeps the order of a document's first hit. The answer accuracy (LoCoMo) is a judge's verdict, `CORRECT` or `WRONG` — a generative model the harness calls ([scripts/locomo.py](../scripts/locomo.py) `judge`), never capsa. Paired counts (W / T / L) set two arms' answers side by side, question by question.
 
 **The splits.** A public set's figure is the whole set's. `eval/splits/<set>.json` says, before any run, which 20 % of a set is dev — where a recipe may be tuned — and which is holdout — where its number is read: seed 42, stratified by the category and, on LoCoMo, by the conversation (`scripts/eval_split.py`). One answerable question is 0.08 points of R@5 on LoCoMo, 0.4 on NFCorpus and on SciFact.
 
-**The gate.** A threshold is written before a run, never after its result is known. `capsa eval compare` exits 1 when R@5 or MRR@10 dropped by more than `--max-drop-r5` questions — 1 by default, the noise of a second import; 0 for a gate on one import. `--gate FILE` judges the holdout's questions by a file committed before the run it judges: a set, a metric (`R@5` or `MRR@10`), an arm, `max_drop_questions` and the decision either verdict brings; the run records the file's SHA-256 and refuses another content, another arm or another set. A gate is never edited after its run.
+**The gate.** A threshold is written before a run, never after its result is known. `capsa eval compare` exits 1 when R@5 or MRR@10 dropped by more than `--max-drop-r5` questions — 1 by default, the noise of a second import; 0 for a gate on one import. `--gate FILE` judges the holdout by a file committed before the run it judges; the run records its SHA-256 and refuses another content.
 
 **On a corpus of your own.** A question set is a JSON list of `{id, question, category, gold}`, passed by path. Measure the arm of today, change what you want judged, measure again, compare:
 
@@ -36,7 +36,7 @@ HelixDB 3.9.0 (the image `v0.0.21`), the private corpus, one `memory_search` a q
 | The word search: BM25 on the engine's own index, no embeddings endpoint | 30 % | 50 % | **59 %** | 67 % | 0.419 | no model, nothing billed |
 | The fusion of the two, reciprocal-rank fusion in Go — measured and not shipped | — | — | 75.7 % | — | 0.566 | `qwen3-embedding-8b`, 2026-12-05; the vectors of that run: 80.0 % / 0.637 |
 
-Through the product the word search is 30.0 / 58.6 / 67.1 % and MRR 0.419, and the engine's index asked outside the product on the same corpus gave the same figures (30 / 59 / 67 %, 0.419): the product adds nothing to the engine's BM25. The fusion is below the vectors at every cut, seven questions down at R@1, and is neither the default nor in the tree.
+Asked outside the product on the same corpus, the engine's index gave the same figures (30 / 59 / 67 %, 0.419): the product adds nothing to the engine's BM25. The fusion is below the vectors at every cut and is neither the default nor in the tree.
 
 R@5 by category (hits, of 15 · 15 · 15 · 10 · 10 · 5): vectors 10 · 11 · 13 · 8 · 10 · 4; with `rerank-3-lite` 11 · 14 · 14 · 10 · 10 · 4; the words 7 · 9 · 12 · 2 · 8 · 3. `xling` is the word search's limit: a question in one language whose answer is written in another is crossed by a shared identifier or not at all.
 
@@ -56,7 +56,7 @@ R@5 by category (hits, of 15 · 15 · 15 · 10 · 10 · 5): vectors 10 · 11 · 
 | the words, `CAPSA_FTS_NORM` on | 30.0 | 52.9 | 61.4 | 68.6 | 0.429 |
 | the words, on, + `rerank-3-lite` | 52.9 | 74.3 | 75.7 | 77.1 | 0.638 |
 
-The reranker inverts the order of the recipes (85.7 against 88.6 on `v2`) and is not below `v2` alone, so it stays out of the shipped values; the Russian normalisation of the words reads 61.4 against 58.6 and loses two questions where one is allowed, so it stays opt-in.
+With the cross-encoder `v2` reads 85.7 against 88.6 without it, so the reranker stays opt-in. The Russian normalisation of the words reads 61.4 against 58.6 and loses two questions where one is allowed, so it stays opt-in.
 
 **The presets** — a named choice of a recipe, a model, its width and a reranker or none; the private corpus on the graph, 2026-12-05 and 2026-12-06:
 
@@ -66,7 +66,7 @@ The reranker inverts the order of the recipes (85.7 against 88.6 on `v2`) and is
 | `cheap` | recipe `v2`, the default model `pplx-embed-v2` at 1024 wide — the shipped values, nothing to set | **84.3 % / 0.701** | 0.04 | 0.68 s / 0.91 s |
 | `best` | recipe `v1` of `qwen3-embedding-8b` with `rerank-3-lite` — the highest R@5 measured | 90.0 % / 0.761 | 0.14, plus the query's embedding | 1 434 ms / 9.5 s |
 
-`best` is the highest recall measured, whatever it costs — an arm with the cross-encoder, which is not adopted: it stays opt-in and off by default (the owner's decision of 2026-12-07). `cheap` is the default's arm, and **its rule is read among the first eight distinct files of an answer** (2026-12-05 and 2026-12-07, «The first eight distinct files» below): the arm that finds within one question of the best measured cut — 64 of 70 against 65 — at the lowest latency of the line-up, 679 ms at p50, with weights small enough to run on a CPU. Among the first five the default is three questions behind, 59 against 62. The page the tool answers by default is eight distinct files whenever the answer has them since 2026-12-07 — one chunk of a concept among its first eight hits — the cuts of the table are read from answers of fifty hits, whose pool is wider than a page of eight asks and is re-scored on its own, so the default page's own figures are not measured: its cut at eight is neither the table's nor bounded by it; under the rule before it such a page held as few as three distinct files, and was not measured either. It is **not** the least expensive arm a token: `qwen3-embedding-8b` lists at 0.01 USD per 1M against its 0.02. For the former default, `qwen3-embedding-8b`, `cheap` is 88.6 % / 0.749, 0.033 USD per 1,000 searches and 0.9 s / 1.8 s at 1024 wide under recipe `v2`. **The default model is `pplx-embed-v2` since 2026-12-06**, by the owner's decision of that day: open weights under MIT, so the same model runs on a host of one's own; the fastest arm of the line-up; about 0.02 USD a million tokens. **The owner's ruling of 2026-12-07 keeps it**: among the first five it finds R@5 84.3 % and MRR@10 0.701 against the former default's 88.6 % and 0.739 — one question won and four lost of 70 — and among the first eight distinct files no measured arm is ahead of it by more than one question, the 9b of its own family included (R@5 88.6 % and MRR@10 0.732; 63 of 70 at that cut; 688.5 ms at p50).
+`cheap` is the shipped values. Among the first eight distinct files of an answer it finds 64 of 70 against `best`'s 65 — within one question — at the lowest latency of the line-up, 679 ms at p50; among the first five it is three questions behind, 59 against 62 (2026-12-05 and 2026-12-07, «The first eight distinct files» below). Its rule is read among the first eight distinct files because that is the page `memory_search` answers by default; the table's cuts come from answers of fifty hits, and the default page's own figures are not measured. It is not the least expensive arm a token: `qwen3-embedding-8b` lists at 0.01 USD per 1M against its 0.02. On `qwen3-embedding-8b`, `cheap` is 88.6 % / 0.749, 0.033 USD per 1,000 searches and 0.9 s / 1.8 s at 1024 wide under recipe `v2`. The default model is `pplx-embed-v2`: open weights under MIT, the fastest arm of the line-up, about 0.02 USD a million tokens; among the first five it finds R@5 84.3 % and MRR@10 0.701 against `qwen3-embedding-8b`'s 88.6 % and 0.739, and among the first eight distinct files no measured arm is ahead of it by more than one question, the 9b of its own family included (63 of 70).
 
 **The local weights and the hosted service give the same vectors** (2026-12-06): a cosine of 0.997 at the median between the two on the probe's texts, and the same six of nine misses on the probe's questions — a difference of serving, named; no text reaches 0.999.
 
@@ -77,11 +77,11 @@ The reranker inverts the order of the recipes (85.7 against 88.6 on `v2`) and is
 | 1024 | 58.6 (41) | 78.6 (55) | 84.3 (59) | 92.9 (65) | 0.701 | 587 / 764 ms |
 | 512 | 48.6 (34) | 74.3 (52) | 81.4 (57) | 88.6 (62) | 0.633 | 474 / 615 ms |
 
-The first place is lost on seven questions of 70 and won on none (0 / 34 / 7 at R@1); MRR@10 is 0.065 lower at 512, a 95 % bootstrap interval of [−0.110, −0.027]. On the two public sets, recipe `v1` (the same day): NFCorpus nDCG@10 0.379 at 1024 against 0.369 at 512, SciFact 0.755 against 0.756 — 512 is never better and clearly worse on the private corpus. **1024 is the shipped width.** A vector half as wide: 11.8 MB for the benchmark's 5,758 chunks against 23.6 MB at 1024 (4 bytes × width × chunks — arithmetic, not a file the in-memory server wrote), and the store's vector search answers in 210 ms at p50 against 293 (−28 %) under `qwen3-embedding-8b`, recipe `v1`.
+The first place is lost on seven questions of 70 and won on none (0 / 34 / 7 at R@1); MRR@10 is 0.065 lower at 512 (a 95 % bootstrap interval of [−0.110, −0.027]). On the two public sets, recipe `v1`, the same day: NFCorpus nDCG@10 0.379 at 1024 against 0.369 at 512, SciFact 0.755 against 0.756 — 512 is never better. **1024 is the shipped width.** A vector half as wide: 11.8 MB for the benchmark's 5,758 chunks against 23.6 MB at 1024 (4 bytes × width × chunks — arithmetic), and the store's vector search answers in 210 ms at p50 against 293 (−28 %) under `qwen3-embedding-8b`, recipe `v1`.
 
 ## The line-up of embedding models
 
-Seven models on the graph, each on a server of its own; recipe `v2`, 1024 wide, no reranker, the private corpus; one run on 2026-12-05 (21:17–21:55 UTC), `google/gemini-embedding-001` the night after — and the 9b of the default's family on 2026-12-07 (21:37–21:42 UTC), one run under the same recipe, width and conditions. W / T / L is paired at R@5 against `qwen3-embedding-8b`, the default of that day, over the 70 answerable questions; the 9b's is against `pplx-embed-v2-context-0.6b`, the default. Prices are the hosted router's list, USD per 1M input tokens, read on 2026-12-05, the 9b's on 2026-12-07; tokens and cost are counted at the endpoint.
+Eight models on the graph, each on a server of its own; recipe `v2`, 1024 wide, no reranker, the private corpus; one run on 2026-12-05, `google/gemini-embedding-001` the night after, the 9b of the default's family on 2026-12-07. W / T / L is paired at R@5 against `qwen3-embedding-8b` over the 70 answerable questions, the 9b's against `pplx-embed-v2-context-0.6b`. Prices are the hosted router's list, USD per 1M input tokens, read on 2026-12-05 and on 2026-12-07; tokens and cost are counted at the endpoint.
 
 | Model | R@5 / MRR@10 | W / T / L of 70 | A search, p50 / p95 | The corpus embedded | USD per 1M | The query's embedding, USD per 1,000 |
 |---|---|---|---|---|---|---|
@@ -102,7 +102,7 @@ Every cut of the same run (R@1 · R@3 · R@5 · R@10, MRR@10): `qwen3-embedding-
 
 ### The first eight distinct files
 
-R@k counts a hit wherever the gold file sits among the first *k* **distinct files** of an answer (`internal/eval/score.go`: the rank of the gold among the distinct paths of the fifty hits a question gets with `limit: 50`). An agent reads a page, so the same runs are read again by that rank — hits of 70 at each cut, the private corpus, recipe `v2`, 1024 wide, no reranker, one `memory_search` a question with `limit: 50`: the line-up of 2026-12-05, the 9b on 2026-12-07. **A page of eight hits holds this cut's files since 2026-12-07.** `memory_search` answers chunk hits (`limit`, 1 to 50, eight by default: [mcp.md](mcp.md) §6), and `diversify` keeps one chunk of a concept among the first eight hits (`internal/service/search.go`), so the page the tool answers by default is eight distinct files whenever its candidate pool holds them. **The table's cuts are not the default page's own:** they are read from answers of fifty hits, whose pool (`limit × 4`: 200 candidates) is wider than a page of eight asks (32) — a concept that fills a page's pool leaves the page shorter than eight, and the re-scoring (`lexRerank`'s boost and the sort) orders each pool on its own, so a file can sit on the page and outside the table's cut, or the reverse: the page's own figures are not measured, and its cut at eight is neither the table's nor bounded by it. Under the rule before — two chunks of a concept among the first five, nothing capped after — such a page held as few as three distinct files, and was not measured either. A file's rank among the distinct ones of an answer does not move with the rule — a hit that is the first of its concept is never skipped under either — but the set of files in an answer can grow: a file the old rule's duplicates pushed past the fiftieth hit may enter it, so a figure can only rise, and none was measured again. The figures are read from the fifty-hit answers, whose candidate pool is wider than a page of eight asks (`limit × 4`, [design.md](design.md) §3): the page as the tool returns it is not measured apart from them.
+R@k counts a hit wherever the gold file sits among the first *k* **distinct files** of an answer (`internal/eval/score.go`: the rank of the gold among the distinct paths of the fifty hits of a `limit: 50` call). `memory_search` answers chunk hits, eight by default ([mcp.md](mcp.md) §6), and `diversify` keeps one chunk of a concept among the first eight hits, so the page the tool answers by default is eight distinct files whenever its candidate pool holds them. The tables' cuts are read from answers of fifty hits, whose candidate pool (`limit × 4`, [design.md](design.md) §3: 200 candidates) is wider than a page of eight asks (32), and each pool is re-scored on its own: the default page's own figures are not measured, and its cut at eight is neither the table's nor bounded by it. Hits of 70 at each cut — the private corpus, recipe `v2`, 1024 wide, no reranker, one `memory_search` a question with `limit: 50`: the line-up of 2026-12-05, the 9b on 2026-12-07.
 
 | Cut — the gold's rank among the distinct files, at most | `pplx-embed-v2-context-0.6b`, the default | `pplx-embed-v2-context-9b` | `qwen3-embedding-8b` |
 |---|---|---|---|
@@ -124,9 +124,9 @@ R@k counts a hit wherever the gold file sits among the first *k* **distinct file
 | `mongodb/voyage-4-lite` | 60 |
 | `qwen/qwen3-embedding-4b` | 58 |
 
-Paired at eight, the 9b against the 0.6b: one won, 67 tied, two lost. The word search (BM25) is 35 at three, 41 at five and 47 at ten — its R@3, R@5 and R@10 in the first table of this page. The arm of the cross-encoder — `qwen3-embedding-8b`, recipe `v1`, with `rerank-3-lite`, 2026-12-05: conditions no row of this section's tables has — finds 63 at five and 63 at ten. Two questions no arm of the line-up finds in its first fifty; at five, four.
+Paired at eight, the 9b against the 0.6b: one won, 67 tied, two lost. The word search (BM25) is 35 at three, 41 at five and 47 at ten. The cross-encoder's arm — `qwen3-embedding-8b`, recipe `v1`, `rerank-3-lite`, 2026-12-05 — finds 63 at five and 63 at ten. Two questions no arm finds in its first fifty; at five, four.
 
-**The reading.** The cuts up to five differ by where in the answer the gold file sits: at fifty the three arms find 66, 67 and 67 of 70, so a short cut measures the order as much as the finding. Among the first eight distinct files the default is behind `qwen3-embedding-8b` by one question (64 against 65) and ahead of every other arm; among the first five it is behind by three (59 against 62); and the page of eight hits the tool answers by default holds one chunk of a concept among its first eight since 2026-12-07; its own figures are not measured — the table's cuts are read from a wider pool — and under the rule before it was not measured either. The word search is eighteen questions behind it at ten (47 against 65).
+**The reading.** At fifty the three arms find 66, 67 and 67 of 70, so a short cut measures the order as much as the finding. The word search is eighteen questions behind the default at ten (47 against 65).
 
 ## Latency and price of a search
 
@@ -161,7 +161,7 @@ A write is 100 ms awaited and 1 ms unawaited, whatever the write: the engine's f
 
 ## The public sets
 
-**BEIR, hosted models** — recipe `v1`, 1024 wide, no reranker, `limit: 50`; one run on 2026-12-06 (08:06–09:27 UTC) for `qwen3-embedding-8b` and `bge-m3`, the default model's two rows from the width's arms of the same day. The BM25 is the BEIR paper's own (documents, not chunks); "the board" is the MTEB leaderboard's nDCG@10 for the model on that set, read on 2026-12-05.
+**BEIR, hosted models** — recipe `v1`, 1024 wide, no reranker, `limit: 50`; one run on 2026-12-06 (08:06–09:27 UTC) for `qwen3-embedding-8b` and `bge-m3`, the default model's two rows from the width's arms of the same day. The harness of the BEIR tables is [scripts/public-benchmark.sh](../scripts/public-benchmark.sh). The BM25 is the BEIR paper's own (documents, not chunks); "the board" is the MTEB leaderboard's nDCG@10 for the model on that set, read on 2026-12-05.
 
 | Set | Model | nDCG@10 | R@5 | R@10 | MRR@10 | BM25, published | The board's own |
 |---|---|---|---|---|---|---|---|
@@ -183,11 +183,11 @@ The default model is over the published BM25 on both sets and over `bge-m3` on b
 | SciFact · 300 claims | Word | 72.7 % | 79.0 % | 0.605 | 0.64156 | 0.665 |
 | SciFact · 300 claims | Vector | 75.3 % | 81.3 % | 0.635 | 0.67097 | 0.665 |
 
-A small local model reaches nDCG@10 0.325 and 0.671; the word search 0.297 and 0.642. Over dev and over holdout the vectors move by three questions of R@5 on NFCorpus and lose two on SciFact, the words by one and by none. These are English retrieval sets, not memory: they say where the search stands among retrieval systems, not how well it answers an agent.
+A small local model reaches nDCG@10 0.325 and 0.671; the word search 0.297 and 0.642. These are English retrieval sets, not memory: they say where the search stands among retrieval systems, not how well it answers an agent.
 
 ## LoCoMo: session retrieval and the answer quality
 
-**The retrieval** — 2026-12-05, `all-minilm:22m` at 384 wide on a CPU, recipe `v1`, 50 chunk hits; the reranked arm is a local 8-bit TinyBERT cross-encoder over the best chunk of each of up to 20 candidate documents; 1,535 answerable questions:
+**The retrieval** — the harness is [scripts/locomo-run.sh](../scripts/locomo-run.sh) with [scripts/locomo_ranker.py](../scripts/locomo_ranker.py); 2026-12-05, `all-minilm:22m` at 384 wide on a CPU, recipe `v1`, 50 chunk hits; the reranked arm is a local 8-bit TinyBERT cross-encoder over the best chunk of each of up to 20 candidate documents; 1,535 answerable questions:
 
 | Pool | Arm | R@5 | R@10 | MRR@10 |
 |---|---|---|---|---|
@@ -214,7 +214,7 @@ Given the evidence, both answer — capsa 114 of 128, the window 83 of 101 — a
 
 ## RuBQ 2.0
 
-56,952 paragraphs of Russian Wikipedia as 67,357 chunks in one bundle; 2,138 questions of 2,910 scored (444 of the development split, 1,694 of the test), asked in Russian verbatim; HelixDB `v0.0.21` with the compose file's 5 ms flush interval; the vector arm `intfloat/multilingual-e5-small` at 384 wide, recipe `v1`, with the model's own prefixes; the reranker a local multilingual cross-encoder; 2026-12-05:
+56,952 paragraphs of Russian Wikipedia as 67,357 chunks in one bundle; 2,138 questions of 2,910 scored (444 of the development split, 1,694 of the test), asked in Russian verbatim; HelixDB `v0.0.21` with the compose file's 5 ms flush interval; the vector arm `intfloat/multilingual-e5-small` at 384 wide, recipe `v1`, with the model's own prefixes; the reranker a local multilingual cross-encoder; 2026-12-05. The harness is [scripts/rubq.py](../scripts/rubq.py):
 
 | Arm | R@5 | R@10 | MRR@10 |
 |---|---|---|---|
@@ -228,7 +228,7 @@ The normalisation is worth 12.1 points of R@5 here and stays opt-in: on the priv
 
 ## The resources
 
-One GitHub Actions runner of four vCPUs, 15.61 GiB, synthetic bundles of 1,000 and 10,000 concepts, a fresh pair of servers and an empty data directory for each run, 1, 8 and 32 clients admitted for five minutes a level, every client on one connection to `/mcp`; the vector arms `all-minilm:22m` at 384 wide on a CPU; 2026-12-05. The table is the 32-client stage:
+One GitHub Actions runner of four vCPUs, 15.61 GiB, synthetic bundles of 1,000 and 10,000 concepts, a fresh pair of servers and an empty data directory for each run, 1, 8 and 32 clients admitted for five minutes a level, every client on one connection to `/mcp`; the vector arms `all-minilm:22m` at 384 wide on a CPU; 2026-12-05. The harness is [scripts/resources.sh](../scripts/resources.sh). The table is the 32-client stage:
 
 | Corpus | Search | capsa peak MiB | HelixDB peak MiB | Search p95 ms | Errors / calls |
 |---|---|---|---|---|---|
@@ -265,3 +265,135 @@ Under its own label and never beside a row above: the same corpus and questions 
 | The words + `rerank-3-lite`, 20 concepts | 49 % | 69 % | 69 % | 69 % | 0.583 |
 
 The reranker's bill, as the provider reported it that day: `rerank-3-lite` $0.010 a pass of 75 questions and $0.00014 a query, `cohere/rerank-5-fast` $0.00013, `qwen3-reranker-8b` $0.0017. Through the product the vectors alone were 312–458 / 1770–2760 ms (p50 / p95), reranked 755–770 / 2370–2860 ms, the words with `rerank-3-lite` and no embeddings endpoint 316–377 / 390–520 ms.
+
+## The repository-docs corpus
+
+75 questions over a repository-docs corpus: 70 answerable with a gold file each, 5
+unanswerable. Strict gold is the file the author named; lenient gold is any file that
+holds the answer. The categories: exact (15), morph (15), paraphrase (15), xling (10),
+multi (10), current (5), negative (5). Measured by a test harness over its own chunks, not
+through the product; the hit lists are of 2026-12-02, recomputed 2026-12-04. No table
+mixes this corpus with another. `or:` is the hosted router's name of a model. The question
+set is not published.
+
+Three rows of the same harness on `agentops-okf`, beside the product's rows of "The search
+modes on the graph":
+
+| method | R@1 | R@3 | R@5 | R@10 | MRR@10 | how |
+|---|---|---|---|---|---|---|
+| grep-literal (the harness's) | 13% | 27% | 36% | 51% | 0.236 | hit lists of 2026-12-02, recomputed 2026-12-04 |
+| the experiment's vectors, or:qwen3-8b, no rerank | 57% | 80% | 87% | 93% | 0.698 | the experiment's loader over its own chunks; recomputed 2026-12-04 |
+| or:qwen3-8b + qwen3-reranker-8b | 74% | 91% | 91% | 91% | 0.826 | the same |
+
+| method | R@1 | R@3 | R@5 | R@10 | MRR@10 | all-gold@10 | avg KB to answer | no-result |
+|---|---|---|---|---|---|---|---|---|
+| grep-literal | 6% | 29% | 37% | 61% | 0.224 | 53% | 420.7 | 0 |
+| vector (local bge-m3) | 60% | 86% | 91% | 96% | 0.727 | 90% | 3.3 | 0 |
+| or:pplx-0.6b | 61% | 84% | 89% | 93% | 0.742 | 89% | 3.3 | 0 |
+| or:bge-m3-hosted | 60% | 86% | 91% | 96% | 0.727 | 90% | 3.3 | 0 |
+| or:e5-large | 53% | 79% | 84% | 87% | 0.670 | 83% | 4.1 | 0 |
+| or:qwen3-8b | 70% | 89% | 93% | 97% | 0.804 | 96% | 2.2 | 0 |
+| or:qwen3-4b | 61% | 84% | 93% | 99% | 0.754 | 99% | 1.9 | 0 |
+| or:oai-3-small | 59% | 81% | 87% | 90% | 0.708 | 83% | 3.6 | 0 |
+| or:titan-v2 | 54% | 83% | 87% | 90% | 0.692 | 89% | 4.2 | 0 |
+| or:voyage-4-lite | 63% | 79% | 89% | 91% | 0.726 | 86% | 2.4 | 0 |
+Lenient gold set:
+| method | R@1 | R@3 | R@5 | R@10 | MRR@10 | all-gold@10 | avg KB to answer | no-result |
+|---|---|---|---|---|---|---|---|---|
+| grep-literal | 24% | 43% | 50% | 66% | 0.375 | 44% | 313.8 | 0 |
+| vector (local bge-m3) | 64% | 89% | 94% | 97% | 0.761 | 77% | 3.0 | 0 |
+| or:pplx-0.6b | 69% | 90% | 91% | 96% | 0.798 | 79% | 2.8 | 0 |
+| or:bge-m3-hosted | 64% | 89% | 94% | 97% | 0.761 | 77% | 3.0 | 0 |
+| or:e5-large | 60% | 84% | 90% | 91% | 0.729 | 71% | 3.1 | 0 |
+| or:qwen3-8b | 71% | 94% | 96% | 99% | 0.827 | 84% | 1.8 | 0 |
+| or:qwen3-4b | 69% | 89% | 94% | 99% | 0.802 | 83% | 1.8 | 0 |
+| or:oai-3-small | 64% | 86% | 93% | 94% | 0.757 | 71% | 2.7 | 0 |
+| or:titan-v2 | 60% | 90% | 93% | 93% | 0.748 | 76% | 3.0 | 0 |
+| or:voyage-4-lite | 66% | 84% | 93% | 96% | 0.762 | 71% | 1.9 | 0 |
+R@5 by category, strict:
+| category | n | grep-literal | vector (local bge-m3) | or:qwen3-8b | or:qwen3-4b |
+|---|---|---|---|---|---|
+| exact | 15 | 47% | 93% | 93% | 100% |
+| morph | 15 | 27% | 100% | 100% | 100% |
+| paraphrase | 15 | 33% | 67% | 87% | 93% |
+| xling | 10 | 20% | 100% | 90% | 100% |
+| multi | 10 | 50% | 100% | 100% | 90% |
+| current | 5 | 60% | 100% | 80% | 40% |
+| negative (returned anything) | 5 | 100% | 100% | 100% | 100% |
+The multimodal candidate (`pplx-embed-v2-context-0.6b`, text and image, needs `input_type`):
+| method | R@1 | R@3 | R@5 | R@10 | MRR@10 | all-gold@10 | avg KB to answer | no-result |
+|---|---|---|---|---|---|---|---|---|
+| grep-literal | 6% | 29% | 37% | 61% | 0.224 | 53% | 420.7 | 0 |
+| vector (local bge-m3) | 60% | 86% | 91% | 96% | 0.727 | 90% | 3.3 | 0 |
+| or:pplx-v2-ctx | 67% | 87% | 90% | 97% | 0.784 | 93% | 2.0 | 0 |
+Cost and time of a full indexation, with strict and lenient R@5 / MRR:
+| model | $/1M tokens | tokens | cost | time | strict R@5 / MRR | lenient R@5 / MRR |
+|---|---|---|---|---|---|---|
+| pplx-0.6b | $0.004 | 1151980 | ≈$0.005 | 36s | 89% / 0.742 | 91% / 0.798 |
+| bge-m3-hosted | $0.010 | 1307140 | ≈$0.013 | 1m50s | 91% / 0.727 | 94% / 0.761 |
+| e5-large | $0.010 | 1296074 | ≈$0.013 | 4m53s | 84% / 0.670 | 90% / 0.729 |
+| qwen3-8b | $0.010 | 1158397 | ≈$0.012 | 3m21s | 93% / 0.804 | 96% / 0.827 |
+| qwen3-4b | $0.020 | 1158397 | ≈$0.023 | 1m44s | 93% / 0.754 | 94% / 0.802 |
+| oai-3-small | $0.020 | 1155331 | ≈$0.023 | 49s | 87% / 0.708 | 93% / 0.757 |
+| titan-v2 | $0.020 | 1160344 | ≈$0.023 | 3m35s | 87% / 0.692 | 93% / 0.748 |
+| voyage-4-lite | $0.020 | 1151980 | ≈$0.023 | 55s | 89% / 0.726 | 93% / 0.762 |
+| pplx-v2-ctx | $0.020 | 1178062 | ≈$0.024 | 30s | 90% / 0.784 | 94% / 0.831 |
+Paired against local bge-m3 (70 answerable questions): wins / ties / losses and the 95 % CI of the R@5 difference, strict.
+| model | strict W/T/L | R@5 diff 95% CI |
+|---|---|---|
+| pplx-0.6b | 17 / 41 / 12 | -9…+3 p.p. |
+| bge-m3-hosted | 0 / 69 / 1 | +0…+0 p.p. |
+| e5-large | 15 / 36 / 19 | -14…+0 p.p. |
+| qwen3-8b | 19 / 42 / 9 | -4…+7 p.p. |
+| qwen3-4b | 19 / 37 / 14 | -7…+10 p.p. |
+| oai-3-small | 19 / 35 / 16 | -11…+3 p.p. |
+| titan-v2 | 11 / 42 / 17 | -11…+3 p.p. |
+| voyage-4-lite | 13 / 43 / 14 | -11…+6 p.p. |
+
+Paired against local bge-m3, the MRR advantage of `qwen3-8b` is real (95 % CI of the
+difference +0.012…+0.144, which excludes zero) and its R@5 difference is not
+distinguishable, because bge-m3 is already at 91 %. A query costs about 1.3 s for
+`qwen3-8b` against about 0.4 s for `bge-m3`; one full indexation is 0.005 to 0.024 USD,
+about 0.3 USD per million queries. `qwen3-8b` embeds the corpus in 1,158,397 tokens.
+
+What the numbers say (the tables above):
+
+1. Dense vectors beat grep by a wide margin: R@5 91 % against 37 %, MRR 0.727 against
+   0.224, and the agent reads about 3 KB instead of 400 KB. On the `exact` category
+   (identifiers) vectors lose nothing: 93 % against 47 %.
+2. Hosted bge-m3 equals local bge-m3 (0 / 69 / 1): compare in the cloud, run locally.
+3. `qwen3-embedding-8b` is the best quality at the cheapest paid tier (the same 0.010 USD
+   per 1M tokens as bge-m3): R@1 +10 p.p., paraphrase R@5 67 % against 87 %, all-gold@10
+   96 % against 90 %. It does not fit a small local box: it is a hosted model.
+4. `qwen3-embedding-4b` is worse than the 8b and dearer: 16 losses, 40 % on the `current`
+   category.
+5. The 0.020 USD tier (oai-3-small, titan-v2, voyage-4-lite) and e5-large are at bge-m3's
+   level or below for twice the price; e5-large truncates at 512 tokens (638 chunks cut).
+6. `pplx-embed-v2-context-0.6b` is at bge-m3's R@5 (90 %) with a better MRR (0.784) and
+   the same paraphrase score (67 %); it accepts images, which makes it the candidate for
+   a visual bundle (PDF pages, screenshots, searched without OCR) if that need is
+   confirmed. It requires `input_type`.
+7. No model abstains on cosine. Top-1 cosine, answerable against unanswerable: qwen3-8b
+   0.679 against 0.676; bge-m3 0.624 against 0.555 (the widest gap, still overlapping);
+   e5-large 0.853 against 0.848. Every method returned something for 100 % of the
+   negative questions.
+
+## The console's reads
+
+One engine on loopback, no embeddings endpoint unless said, curl's wall time over 60
+calls; the inbox and the board on 2026-12-06, the rest on 2026-12-05.
+
+| The read | Measured | The remedy |
+|---|---|---|
+| a bundle's catalogue, unpaged | 907 B and 3.0 ms at the median on `testdata/smoke`; 254 KB, 60.8 ms at the median and 98.2 ms at the 95th percentile on a synthetic bundle of 1,000 concepts (about 250 B a row) | `service.ListConceptsPage`, paged and on no route today, when a bundle outgrows it |
+| a concept's read in the browser | 961 B and 5.6 ms at the median on `testdata/smoke`; its chunks 143 B and its versions 176 B, each about 5 ms | — |
+| the inbox in vector mode | 10.1 KB and 63 ms at the median for 20 waiting episodes (16 groups, 25 requests a call); 24.3 KB and 838 ms at the median, 1.33 s at the 95th percentile, for 1,000 waiting in 38 groups behind `limit=100` (64 requests a call); 20.6 KB and 533 ms behind 50 (44 requests) | the page grows with its groups, not with its episodes |
+| the same inbox by time | 5.1 KB and 8.5 ms for 20 waiting (6 requests); 24.5 KB and 26 ms for 1,000 behind `limit=100` (12.7 KB and 22 ms behind the default 50) | — |
+| one episode | 236 B and 5 ms | — |
+| the board's route | 5.2 KB and 7.9 ms at the median for 20 tasks (12.0 ms at the 95th percentile; 6 requests a call); 31.8 KB and 91 ms at the median for 1,000 behind the default page (122 ms at the 95th percentile), 99.0 KB and 103 ms behind `limit=200` (8 requests a call) | a column's count lists every task of the bundle (52.6 KB and 73 ms for all 1,000 on its own): eleven times the latency for fifty times the tasks |
+| the board's poll (the audit's page of 5) | 1.7–1.8 KB and 3–4 ms with nothing changed, the same at 20 and at 1,000 tasks | — |
+| `GET /api/admin/status` | 167 B and 14–16 ms at the median at 1,003 chunks; 3,407 B and 97 ms with `rows=1`, which walks every chunk (75 ms); at 50 bundles the rows are 3,330 B | asked once a mount, never by the poll |
+| `GET /api/admin/tokens` | 874 B and 2.6 / 4.0 ms (p50 / p95) at 5 tokens; 17,395 B and 5.5 / 6.9 at 100 (174 B a token) | — |
+| `GET /api/admin/bundles` with the counts | 801 B and 2.7 / 4.0 ms at 2 bundles; 17,595 B and 6.2 / 9.7 at 50 (350 B a row) | — |
+| a poll of the change feed with nothing changed | 43–45 bytes and 5–7 ms at p50 (3 ms without a cursor), the same at 100 rows as at 10,000; a page of 100 rows is 13 KB (the feed) and 24 KB (the audit with its detail), 12–17 ms near the head at 1,000 rows, 16 ms near the head and 27–37 ms at cursor 0 or under a bundle's filter at 10,000 rows | — |
+| `tools/list` at the start of a session, through `/mcp` | 26,497 B, 6,305 tokens for a catalog of 20 tools | — |
