@@ -20,9 +20,10 @@ Tick a box when the call answered and its answer was read.
   - `islands`, `shared_titles`, `stale`, `dangling_links` and `giants` are the numbers the pass works through; `by_folder` says where they are.
   - `errors` above zero: the linter's box comes first. A bundle that is not conformant is fixed before it is tidied.
 - [ ] The findings: `okf_lint` with `bundle` and `fix: "none"`.
-  - Read `findings` by rule: `CAPSA-I015` names the concepts without a link, `OKF-I005` the stale ones, `OKF-I017` the pairs on one title, `OKF-I007` the links to a concept nobody wrote.
+  - Read `findings` by rule: `CAPSA-I015` names the concepts without a link, `OKF-I005` the stale ones, `CAPSA-I017` the pairs on one title, `OKF-I007` the links to a concept nobody wrote.
   - A finding with a `fix` is a line edit the linter makes by itself: a title, a description, a quoted version.
   - `truncated: true`: `findings_total` says how many are not in the page; the rest is read with `path`, a folder at a time.
+  - A finding names a file, with `.md`; `memory_get` takes its `path` as it is.
 
 ## 2. What is proposed
 
@@ -30,7 +31,7 @@ Tick a box when the call answered and its answer was read.
   - The first hits that are not the concept itself are the ones it belongs beside.
   - `memory_get` of a hit (`bundle`, `path`) before it is proposed: the link's text says why the two belong together.
   - A search with no hit beside it ends the line: a concept that stands alone is not a defect.
-- [ ] Two concepts on one subject: a pair of `OKF-I017`, or a hit of the search above that says what the other says.
+- [ ] Two concepts on one subject: a pair of `CAPSA-I017`, or a hit of the search above that says what the other says.
   - `memory_get` of both.
   - The proposed merge names the concept that stays, the sections it gains from the other, and the one that is deprecated, pointing to it with `superseded_by`.
 - [ ] What is stale: an `OKF-I005` finding. `memory_get` of the concept.
@@ -72,6 +73,7 @@ path), left (by path, and why: not approved, a conflict, a lease).
 - The plan comes first: no write before the user's answer.
 - Never another holder's task: a claimed task's file is its holder's. No link into it, no merge over it, no deprecation of it.
 - Never a `human-reviewed` concept: not edited, not merged, not deprecated. What it needs is a task for a person (`task_create`).
+- `fix: "apply"` takes the whole bundle. One path of the dry run's `fixes` is `human-reviewed` (`memory_get` says `trust_tier`): the fixes stay unapplied, and the report says so.
 - Never what the user did not approve, and nothing written to make the figures look better.
 - `memory_edit` leaves the frontmatter as it is: a `stale_after` moves through `memory_store` of the whole content.
 - One page a call. `has_more`, `next_cursor` and `truncated` say the pass is not whole: the report says so, and the next pass takes the rest.
