@@ -69,6 +69,7 @@ var neverJSON = map[string]string{
 	"store.ConceptChunks":    "a concept with its chunks and vectors, read for the sidecar; the service builds the file's lines from it",
 	"store.ChunkVector":      "a chunk of a ConceptChunks: its text goes to no caller",
 	"store.ConceptVectorsIn": "a concept's vectors to store, built by the service from the sidecar; nothing marshals it",
+	"store.ProposalDraft":    "what a proposal's insert stores — the file as a put would write it — built by the service; its content goes to no caller, and a page or a preview answers a store.Proposal",
 }
 
 // pkgSource is a package as this test reads it: its structs by type name, and the types named in the
