@@ -183,6 +183,7 @@ cause ends with what to do next and carries a slug and a path, never content.
 | any tool, an unknown bundle or one the token may not read | `Error: <tool>: capsa: bundle not found: <bundle>; memory_whoami lists the bundles this token may read` |
 | a version conflict | `Error: memory_store: <path> is at version 4, not 3; memory_get it, then write with expected_version 4` |
 | a token without the scope | `Error: this token (<name>) has no "<scope>" scope` |
+| any tool that writes, into a bundle whose manifest says `x-capsa-write: read_only` | `Error: <tool>: capsa: bundle <bundle> is read-only (x-capsa-write: read_only in its manifest): only capsa import writes it; change the bundle's files and import them`. Refused before any read: no row, no version, no lease. |
 
 An argument outside its schema (`limit: 0`) is refused by the SDK before any
 handler, in its own words (`validating "arguments": …`).

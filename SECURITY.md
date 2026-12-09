@@ -128,6 +128,9 @@ so a chunk is findable by its words from the moment it is written.
   A restricted admin token never sees another bundle's slug, title or
   description, and never the audit or query logs. Give the `admin` scope only
   where that separation is acceptable.
+- A bundle's policy: `x-capsa-write: read_only` in the frontmatter of a bundle's root `index.md`
+  makes the bundle read-only for every token, whatever its scope — `admin` too. Only
+  `capsa import` writes it; a write through MCP answers `isError`, and the admin API 403.
 - Tool groups: `--tools a,b` (CLI), `"tools": ["a","b"]` (API) or the «Tool
   groups» field of the console's Tokens screen — `core` (the five tools every
   agent needs: `memory_search`, `memory_get`, `memory_store`, `memory_edit`,
