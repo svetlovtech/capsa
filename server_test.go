@@ -326,7 +326,8 @@ func TestServerAnswersTheReleaseCheck(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 			require.NoError(t, srv.RunWorker(ctx), "the worker and the check's own goroutine end with ctx")
-			admin, _, err := srv.svc.CreateToken(context.Background(), "test", "admin", []string{store.ScopeAdmin}, nil)
+			// One name a sub-test: the graph is emptied between tests, not between them.
+			admin, _, err := srv.svc.CreateToken(context.Background(), "test", "admin-"+tc.state, []string{store.ScopeAdmin}, nil)
 			require.NoError(t, err)
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/api/admin/update", http.NoBody)
