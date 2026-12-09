@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
+The episode log is gone and an agent stores while the session lives — with events over the change feed, a bundle's manifest, a field that makes an edge and a narrower search.
+
 ### Added
 
 - **import** — a bundle's manifest, `x-capsa-links` and `x-capsa-write` in the frontmatter of its root `index.md`, is kept in the bundle's settings and written into the `index.md` an export makes: a bundle carries it through export and import.
@@ -310,7 +314,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.8...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.4.0]
 [0.3.8]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.8]
 [0.3.7]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.7
 [0.3.6]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.6
