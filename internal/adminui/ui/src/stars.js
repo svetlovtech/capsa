@@ -166,19 +166,21 @@ export function fitLayout(canvas, x, y, inset) {
   return { k, tx: left + w / 2 - ((x0 + x1) / 2) * k, ty: top + h / 2 - ((y0 + y1) / 2) * k }
 }
 
-// nearEnds is the map's near edges — {from, to, score}, by path — as pairs
-// by index, like a layout's: only an edge between two stars on the canvas,
-// and never one that leaves a star and comes back to it. The score is not
-// drawn: a star's list in the reader names it.
+// nearKept is an answer's near edges that join two stars the page draws, as
+// they are — {from, to, score}. An edge to a concept the page did not draw —
+// a bundle that changed between the graph's two reads — is left out here, of
+// the canvas and of a star's list in the reader alike, so the list names
+// stars alone. One that leaves a star and comes back to it is left out too.
+export function nearKept(edges, nodes) {
+  const at = new Set(nodes.map((n) => n.path))
+  return (edges || []).filter((e) => at.has(e.from) && at.has(e.to) && e.from !== e.to)
+}
+
+// nearEnds is the kept edges as pairs by index, like a layout's. The score is
+// not drawn: a star's list in the reader names it.
 export function nearEnds(edges, nodes) {
   const at = new Map(nodes.map((n, i) => [n.path, i]))
-  const out = []
-  for (const e of edges || []) {
-    const a = at.get(e.from)
-    const b = at.get(e.to)
-    if (a !== undefined && b !== undefined && a !== b) out.push([a, b])
-  }
-  return out
+  return nearKept(edges, nodes).map((e) => [at.get(e.from), at.get(e.to)])
 }
 
 // nearScore is a near edge's cosine as the reader prints it: two decimals, a

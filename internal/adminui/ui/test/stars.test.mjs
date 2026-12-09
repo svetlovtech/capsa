@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { nearEnds, nearScore, nearSaid, nearestOf } from '../src/stars.js'
+import { nearEnds, nearKept, nearScore, nearSaid, nearestOf } from '../src/stars.js'
 
 const nodes = [{ path: 'notes/a' }, { path: 'notes/b' }, { path: 'notes/c' }]
 
@@ -22,6 +22,17 @@ test('nearEnds keeps an edge between two stars drawn, by their indexes', () => {
   ])
   assert.deepEqual(nearEnds(null, nodes), [], 'no answer yet is no line')
   assert.deepEqual(nearEnds([], []), [])
+})
+
+test('nearKept leaves out an edge to a star the page does not draw, of a star\'s list too', () => {
+  const edges = [
+    { from: 'notes/a', to: 'notes/b', score: 0.9 },
+    { from: 'notes/a', to: 'notes/new', score: 0.99 },
+    { from: 'notes/a', to: 'notes/a', score: 1 },
+  ]
+  assert.deepEqual(nearKept(edges, nodes), [edges[0]])
+  assert.deepEqual(nearestOf(nearKept(edges, nodes), 'notes/a'), [{ path: 'notes/b', score: 0.9 }])
+  assert.deepEqual(nearKept(null, nodes), [], 'no answer yet is no edge')
 })
 
 test('nearScore prints a cosine with two decimals, never a negative zero', () => {

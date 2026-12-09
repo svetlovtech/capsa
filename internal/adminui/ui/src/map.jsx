@@ -19,7 +19,7 @@ import { Link, NavContext } from './router.jsx'
 import { Frontmatter, Reader, browseTo, splitFile, statusWord } from './reader.jsx'
 import { Failure, Loading, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
-import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearScore, nearSaid, nearestOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
+import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearKept, nearScore, nearSaid, nearestOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
 import * as walker from './walker.js'
 import './map.css'
 
@@ -437,7 +437,7 @@ function StarMap({ slug }) {
     if (!g) return
     setHeld({ for: g, status: 'loading' })
     api.get(`${apiBase(slug)}/graph?near=1`).then(
-      (d) => setHeld({ for: g, status: 'ready', edges: Array.isArray(d && d.near) ? d.near : [], pending: Number(d && d.near_pending) || 0 }),
+      (d) => setHeld({ for: g, status: 'ready', edges: nearKept(Array.isArray(d && d.near) ? d.near : [], g.nodes), pending: Number(d && d.near_pending) || 0 }),
       (error) => setHeld({ for: g, status: 'failed', error }),
     )
   }
