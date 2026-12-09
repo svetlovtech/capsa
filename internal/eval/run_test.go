@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/mcp"
+	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
@@ -226,6 +228,103 @@ func TestRunStopsAtAFailingSearch(t *testing.T) {
 	assert.Contains(t, err.Error(), "question 1 of 4")
 }
 
+// countingReranker keeps the search's order and counts its calls. One that is
+// down fails on every call; one that is uneven fails every second call, so an
+// answer that fell back comes after one in the reranker's order.
+type countingReranker struct {
+	calls  int
+	down   bool
+	uneven bool
+}
+
+func (r *countingReranker) Name() string { return "counting-reranker" }
+
+func (r *countingReranker) Rerank(_ context.Context, _ string, texts []string) ([]rerank.Score, error) {
+	r.calls++
+	if r.down || (r.uneven && r.calls%2 == 0) {
+		return nil, errors.New("the reranker is down")
+	}
+	out := make([]rerank.Score, 0, len(texts))
+	for i := range texts {
+		out = append(out, rerank.Score{Index: i, Value: float32(len(texts) - i)})
+	}
+	return out, nil
+}
+
+// answerable is the question set's two questions whose answer is in the corpus.
+var answerable = []Question{set[0], set[1]}
+
+// reranked is a service over the harness's server, with the fake embedder and a
+// reranker behind the two switches of the modes.
+func reranked(t *testing.T, rr rerank.Provider, words, vector bool) *service.Service {
+	t.Helper()
+	return service.New(store.New(testdb.New(t)), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)),
+		service.Config{Reranker: rr, RerankWords: words, RerankVector: vector})
+}
+
+// A run that names a reranker asks for it on every question of its arm, whatever
+// the switch of the mode says; the same run with no reranker named asks the service
+// as configured. The arm names a reranker only when an answer came in its order.
+func TestRunNamesARerankerOnlyWhenItOrderedAnAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name, reranker, mode string
+		calls                int
+	}{{"named", "counting-reranker", ModeVector + "+rerank", len(answerable)}, {"as configured", "", ModeVector, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			rr := &countingReranker{}
+			svc := reranked(t, rr, true, false)
+			stored(t, svc)
+			rep, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Questions: answerable, Slug: slugEvaltest, Mode: ModeVector, NoImport: true, Reranker: tc.reranker})
+			require.NoError(t, err)
+			assert.Equal(t, tc.calls, rr.calls)
+			assert.Equal(t, map[string]int{tc.mode: len(answerable)}, rep.Arm.Modes)
+			raw, err := json.Marshal(rep)
+			require.NoError(t, err)
+			if tc.reranker == "" {
+				assert.NotContains(t, string(raw), `"reranker"`, "no answer came in a reranker's order")
+				return
+			}
+			assert.Contains(t, string(raw), `"reranker":"counting-reranker"`)
+		})
+	}
+}
+
+// A run that named a reranker and had no answer in its order is refused: the
+// error names the model and the modes' counts, never a question. A run where
+// some answers fell back passes, and the modes show the mix.
+func TestRunIsRefusedWhenItsRerankerOrderedNothing(t *testing.T) {
+	down := &countingReranker{down: true}
+	svc := reranked(t, down, true, true)
+	stored(t, svc)
+	opts := &Options{Corpus: corpusDir(t), Questions: answerable, Slug: slugEvaltest, Mode: ModeVector, NoImport: true, Reranker: down.Name()}
+	_, err := Run(t.Context(), svc, opts)
+	require.ErrorIs(t, err, ErrRerankerOrderedNothing)
+	assert.EqualError(t, err, "capsa eval: the reranker ordered no answer: counting-reranker; modes: vector 2")
+	assert.Equal(t, len(answerable), down.calls, "asked on every question")
+
+	uneven := &countingReranker{uneven: true}
+	svc = reranked(t, uneven, false, false)
+	stored(t, svc)
+	rep, err := Run(t.Context(), svc, opts)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int{ModeVector: 1, ModeVector + "+rerank": 1}, rep.Arm.Modes)
+	assert.Equal(t, uneven.Name(), rep.Arm.Reranker, "one answer in its order names it, and a later fallback keeps the name")
+}
+
+// A fusion's legs are asked without a reranker, whatever the switches say: the
+// fusion ranks what the two searches returned.
+func TestRunAsksAFusionsLegsWithoutTheReranker(t *testing.T) {
+	rr := &countingReranker{}
+	svc := reranked(t, rr, true, true)
+	stored(t, svc)
+	rep, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Questions: answerable, Slug: slugEvaltest, Mode: ModeVector, NoImport: true,
+		Arm: &Fusion{Fusion: ArmRRF60}})
+	require.NoError(t, err)
+	assert.Zero(t, rr.calls)
+	assert.Equal(t, map[string]int{FusionMode: len(answerable)}, rep.Arm.Modes)
+	assert.Empty(t, rep.Arm.Reranker)
+}
+
 // The document is aggregates and ids: no question, no gold path, no answer
 // path and no mode's text of a file — on a made-up set, marshalled and read
 // back. The answers are written only where WriteRaw is told, 0600.
@@ -233,7 +332,7 @@ func TestReportCarriesNoPrivateMaterial(t *testing.T) {
 	svc := serviceOf(t, true)
 	stored(t, svc)
 	rep, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Questions: set, Slug: slugEvaltest, Mode: ModeVector, NoImport: true,
-		Reranker: "made/up-reranker", Version: nameTest, Commit: "0123abcd", Configuration: map[string]string{"CAPSA_EMBEDDINGS_MODEL": "made/model", "CAPSA_EMBEDDINGS_API_KEY": secretValue}})
+		Version: nameTest, Commit: "0123abcd", Configuration: map[string]string{"CAPSA_EMBEDDINGS_MODEL": "made/model", "CAPSA_EMBEDDINGS_API_KEY": secretValue}})
 	require.NoError(t, err)
 	require.NotEmpty(t, rep.raw["q1"].Paths, "the arm has paths to keep out")
 	raw, err := json.MarshalIndent(rep, "", "  ")
@@ -252,8 +351,9 @@ func TestReportCarriesNoPrivateMaterial(t *testing.T) {
 			assert.NotContains(t, doc, `"`+p+`.md`)
 		}
 	}
-	// The arm's knobs are what was configured, and a secret as "set".
-	assert.Contains(t, doc, `"reranker": "made/up-reranker"`)
+	// The arm's knobs are what was configured, and a secret as "set"; a reranker
+	// is named only when an answer came in its order.
+	assert.NotContains(t, doc, `"reranker"`)
 	assert.Contains(t, doc, `"commit": "0123abcd"`)
 	assert.Contains(t, doc, `"CAPSA_EMBEDDINGS_MODEL": "made/model"`)
 	assert.Contains(t, doc, `"CAPSA_EMBEDDINGS_API_KEY": "set"`)

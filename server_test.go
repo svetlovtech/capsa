@@ -372,7 +372,7 @@ func TestServerStartRefusals(t *testing.T) {
 	assert.Nil(t, fresh.Handler(), "no routes before Start")
 }
 
-// A configured reranker is said at startup with its name and how many candidates it sees.
+// A configured reranker is said at startup with its name, how many candidates it sees, and the switch of each mode.
 func TestServerWithReranker(t *testing.T) {
 	client := testdb.New(t)
 	cfg := &Config{HelixURL: urlLocalHelix, RerankBaseURL: "http://127.0.0.1:8080", RerankCandidates: 7}
@@ -382,6 +382,9 @@ func TestServerWithReranker(t *testing.T) {
 	assert.Contains(t, logs.String(), "capsa: reranker on")
 	assert.Contains(t, logs.String(), "reranker=rerank:127.0.0.1")
 	assert.Contains(t, logs.String(), "candidates=7")
+	// A configuration built by hand has both switches off.
+	assert.Contains(t, logs.String(), "CAPSA_RERANK_WORDS=false")
+	assert.Contains(t, logs.String(), "CAPSA_RERANK_VECTOR=false")
 }
 
 // One pass of the worker: nothing pending, a provider down, and the chunks embedded once it answers.
