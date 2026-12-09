@@ -226,7 +226,7 @@ capsa export --slug personal --dir ~/joined
 capsa export --slug work --dir ~/joined/work
 rm ~/joined/work/index.md
 capsa import --dir ~/joined --slug memory
-capsa token create --name agent --bundles memory
+capsa token create --name memory-agent --bundles memory
 capsa token revoke --name work-agent       # each old token
 ```
 
