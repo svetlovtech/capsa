@@ -2,6 +2,8 @@
 
 ### Added
 
+- **import** — a bundle's manifest, `x-capsa-links` and `x-capsa-write` in the frontmatter of its root `index.md`, is kept in the bundle's settings and written into the `index.md` an export makes: a bundle carries it through export and import.
+- **lint** — `CAPSA-W008` names a manifest value of the wrong shape (a warning: that import stores no manifest) and `CAPSA-I018` a key under capsa's prefix that capsa does not know (an info).
 - **adminui** — the Map's control «Links · Near»: a bundle's near edges on its canvas — each concept's three nearest by meaning, in the muted ink — read when Near is chosen the first time; a star's reader names its three nearest with their scores, and the graph's route answers them with `near=1`.
 
 ## [0.3.8] - 2026-12-09
