@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+
+
 ## [0.3.8] - 2026-12-09
 
 Near edges on every concept and `near` on `memory_get`, two hooks for a host's session with a plugin for Claude Code, the `capsa-curate` skill, a card of the open work on Today, and an import that answers one document when its indexing step fails.
