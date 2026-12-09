@@ -89,3 +89,49 @@ func TestSearchUnderOneHitOverMCP(t *testing.T) {
 	assert.Equal(t, true, answer["truncated"], "the answer says it was cut")
 	assert.EqualValues(t, 1, answer["hits_dropped"], "and how many hits it left out")
 }
+
+// TestConceptWindowIsMadeAgainAfterACut pins a concept answer on a small
+// budget: when the neighbour and near rows leave no room for content, the rows
+// are cut and the window is made again with what they freed — the answer holds
+// content, `truncated` stays true, and `next_offset` is where that content left off.
+func TestConceptWindowIsMadeAgainAfterACut(t *testing.T) {
+	content := strings.Repeat("word ", 400)
+	neighbours := make([]neighborView, 0, 40)
+	for i := range 40 {
+		neighbours = append(neighbours, neighborView{Path: "notes/neighbour-" + pad(i), Kind: "relates", Out: true})
+	}
+	near := []nearEdgeView{{Path: "notes/first", Title: "first", Score: 0.9}, {Path: "notes/second", Title: "second", Score: 0.8}, {Path: "notes/third", Title: "third", Score: 0.7}}
+	base := conceptOutput{Bundle: opsBundle, Path: "notes/hub", Type: typeNote, Title: "hub", Status: statusStable, TrustTier: tierUnverified,
+		Neighbors: neighbours, Near: near}
+	// measured is the answer as the cut of rows counts it: no content, the
+	// widest window, k neighbours and j near edges.
+	measured := func(k, j int) int {
+		c := widest(&base)
+		c.NeighborsTotal, c.Neighbors, c.Near = len(neighbours), neighbours[:k], near[:j]
+		return jsonBytes(c)
+	}
+	for name, tc := range map[string]struct {
+		budget, kept, edges int
+	}{
+		// Twenty neighbours are 30 bytes short of the budget: one more goes, and what it frees is the window's.
+		"the neighbours are cut, the near edges stay": {measured(20, 3) - 30, 19, 3},
+		// No neighbour fits beside three edges: every one goes, then the farthest edge, and the window is made again.
+		"the neighbours and the farthest near edge are cut": {measured(0, 2) + 20, 0, 2},
+	} {
+		s := New(nil, Options{MaxResultBytes: tc.budget})
+		out := s.concept(&base, content, 0, 0)
+		raw, err := json.Marshal(out)
+		require.NoError(t, err)
+		assert.LessOrEqual(t, len(raw), tc.budget, "%s: the answer is within the budget", name)
+		assert.Len(t, out.Neighbors, tc.kept, "%s: the neighbours kept", name)
+		assert.Equal(t, 40, out.NeighborsTotal, "%s: the answer says how many are linked", name)
+		require.Len(t, out.Near, tc.edges, "%s: the near edges kept", name)
+		assert.Equal(t, "notes/first", out.Near[0].Path, "%s: the nearest edge stays", name)
+		assert.True(t, out.Truncated, "%s: the answer says it was cut", name)
+		require.NotEmpty(t, out.Content, "%s: the window is made again after the cut", name)
+		assert.Equal(t, content[:len(out.Content)], out.Content, "%s: the window is the start of the content", name)
+		assert.Equal(t, len(out.Content), out.NextOffset, "%s: next_offset is where the content left off", name)
+		assert.Less(t, out.NextOffset, len(content), "%s: content is left for the next window", name)
+		assert.Equal(t, len(content), out.ContentBytes, name)
+	}
+}

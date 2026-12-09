@@ -149,6 +149,7 @@ vector yet, so it cannot wait for the pass. The figures are in
 | How a waiting concept is found | Two properties of the concept: `near_queued`, its key while it waits, and `near_model`, the identity that made its edges | A concept with no neighbour would be searched again at every pass |
 | A model switch | The adopt pass makes every concept wait again; an edge of another model is not answered meanwhile | An edge another model made is never answered, as such a vector is never ranked |
 | A changed write | Drops the concept's edges, out and in, and makes the concept and the concepts that pointed to it wait again | Its vectors are new, and so is the score of an edge that points to it |
+| A target rewritten while a page is made | After the page's write one read asks the targets again; a concept whose target moved waits again | A write before the search or after the page's write is seen without it |
 | A delete | The edges go with the concept | Nothing is left pointing at what is gone |
 | Where the pass runs | In the worker's interval after the vectors, a page of 256 concepts a tick; `capsa index` runs it to the end | The import already waits for the indexer |
 | A reranker | Never asked | No model in the pass |

@@ -27,12 +27,16 @@ import (
 // makes it wait again with the concepts its edges reached, and a model switch
 // makes every concept wait. The page of the waiting is one read on the range
 // of `near_queued`.
+//
+// A page's write is followed by one read of its targets' versions: a concept
+// whose target was rewritten while the page was made waits again.
 
 const (
 	// nearKeep is how many near edges a concept keeps.
 	nearKeep = 3
-	// nearAsk is how many chunks one search answers: a concept's own chunks
-	// come first, and three other concepts must stand behind them.
+	// nearAsk is how many other chunks one search answers at least. A
+	// concept's own chunks come first, so the bound is its own chunk count
+	// plus nearAsk: three other concepts stand behind them at any count.
 	nearAsk = 13
 	// nearEdgePage is how many concepts' edges go in one request.
 	nearEdgePage = 16
@@ -49,7 +53,8 @@ const (
 // limit concepts after the key after. A concept whose chunks all carry the
 // vectors of model gets its edges — one search by the mean of its vectors —
 // and a concept whose chunks are not ready stays waiting for a later pass.
-// The edges go in pages, unawaited, under one awaited write at the end.
+// The edges go in pages, unawaited, under one awaited write at the end, and
+// each page's write is followed by one read of its targets (nearSettle).
 //
 // It answers how many concepts were made and the key the next pass starts
 // after: "" when the page was short, and the next pass starts from the
@@ -114,7 +119,7 @@ func (r *Repo) nearMake(ctx context.Context, c *Row, model string) (nearWrite, b
 		// An error here would stop the pass at this concept at every tick.
 		return n, true, nil
 	}
-	hits, err := r.nearHits(ctx, c.Str("bundle_id"), key, model)
+	hits, err := r.nearHits(ctx, c.Str("bundle_id"), key, model, len(vecs)+nearAsk)
 	if err != nil {
 		return n, false, err
 	}
@@ -181,14 +186,15 @@ func nearMean(vecs [][]float32) []float32 {
 }
 
 // nearHits is one search: the chunks of the bundle's current concepts that
-// carry the model's vector, nearest to key — each with its concept and the
-// engine's distance, in the engine's order.
-func (r *Repo) nearHits(ctx context.Context, bundleID string, key []float32, model string) ([]Row, error) {
+// carry the model's vector, nearest to key — at most ask, a concept's own
+// chunk count plus nearAsk — each with its concept, the concept's version
+// and the engine's distance, in the engine's order.
+func (r *Repo) nearHits(ctx context.Context, bundleID string, key []float32, model string, ask int) ([]Row, error) {
 	if len(key) != r.dim || !validVector(key, r.dim) {
 		return nil, fmt.Errorf("near search: a stored vector is unusable (%d dimensions, want %d)", len(key), r.dim)
 	}
 	q := helix.ReadQuery("near_search")
-	k := q.ParamI64("k", int64(nearAsk))
+	k := q.ParamI64("k", int64(ask))
 	of := helix.SourceEq("bundle_id", q.ParamString("_b", bundleID))
 	m := q.ParamString("model", model)
 	q.VarAs("hits", helix.G().NWithLabelWhere(helixdb.LabelConcept, of).
@@ -199,7 +205,8 @@ func (r *Repo) nearHits(ctx context.Context, bundleID string, key []float32, mod
 		Bind("hit").In(helixdb.EdgeHasChunk).
 		ProjectBindings(
 			helix.ProjectNamedBinding("hit", "$distance", "score"),
-			helix.ProjectCurrentBinding(propID, propID)))
+			helix.ProjectCurrentBinding(propID, propID),
+			helix.ProjectCurrentBinding(propVersion, propVersion)))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("hits"), &out); err != nil {
 		// The server's message stays behind its code: the key is a parameter.
@@ -215,23 +222,25 @@ func (r *Repo) nearHits(ctx context.Context, bundleID string, key []float32, mod
 // nearEdgesOf is what a search answered, made the concept's edges: each other
 // concept once, by its nearest chunk, the best nearKeep first. Among equal
 // scores the lower id comes first. The score is the cosine the engine's
-// distance hides: `$distance` is (1 − cos) / 2.
+// distance hides: `$distance` is (1 − cos) / 2. Each edge carries the version
+// its target had in the answer.
 func nearEdgesOf(rows []Row, self int64) []nearEdge {
 	type best struct {
-		id    int64
-		score float64
+		id      int64
+		version int64
+		score   float64
 	}
-	seen := make(map[int64]float64, len(rows))
+	seen := make(map[int64]best, len(rows))
 	for i := range rows {
 		id := rows[i].Int64(propID)
 		if _, found := seen[id]; !found {
-			seen[id] = 1 - 2*rows[i].Float64("score")
+			seen[id] = best{id, rows[i].Int64(propVersion), 1 - 2*rows[i].Float64("score")}
 		}
 	}
 	all := make([]best, 0, len(seen))
-	for id, score := range seen {
+	for id, b := range seen {
 		if id != self {
-			all = append(all, best{id, score})
+			all = append(all, b)
 		}
 	}
 	slices.SortFunc(all, func(a, b best) int {
@@ -239,7 +248,7 @@ func nearEdgesOf(rows []Row, self int64) []nearEdge {
 	})
 	edges := make([]nearEdge, 0, min(nearKeep, len(all)))
 	for _, b := range all[:min(nearKeep, len(all))] {
-		edges = append(edges, nearEdge{to: b.id, score: b.score})
+		edges = append(edges, nearEdge{to: b.id, version: b.version, score: b.score})
 	}
 	return edges
 }
@@ -252,10 +261,12 @@ type nearWrite struct {
 	edges   []nearEdge
 }
 
-// nearEdge is one edge to make: the target concept and its score.
+// nearEdge is one edge to make: the target concept, the version the search
+// saw it at, and its score.
 type nearEdge struct {
-	to    int64
-	score float64
+	to      int64
+	version int64
+	score   float64
 }
 
 // writeNear stores the edges of a page of concepts. Each concept is a lane:
@@ -263,7 +274,8 @@ type nearEdge struct {
 // rewritten meanwhile is left as that write made it. Its old edges go first,
 // then one edge per target that is still a current concept; last `near_model`
 // is set and `near_queued` goes. The page is unawaited unless awaited: one
-// awaited write at the end of a pass makes the others durable (doc.go).
+// awaited write at the end of a pass makes the others durable (doc.go). The
+// write is followed by one read of the page's targets: nearSettle.
 func (r *Repo) writeNear(ctx context.Context, model string, page []nearWrite, awaited bool) error {
 	w := newWrite("near_edges")
 	m := w.Str("model", model)
@@ -285,6 +297,54 @@ func (r *Repo) writeNear(ctx context.Context, model string, page []nearWrite, aw
 		opts = append(opts, Unawaited())
 	}
 	_, err := r.Send(ctx, w, opts...)
+	if err != nil {
+		return err
+	}
+	return r.nearSettle(ctx, page)
+}
+
+// nearSettle is the read after a page's write. A target rewritten between a
+// source's search and the write gets an edge with the score the search saw,
+// and its own write — which makes the concepts pointing to it wait again —
+// ran before the edge existed. One read asks the page's targets for their
+// versions; a source whose target moved waits again, and the next pass makes
+// its edges from what stands. Nothing is sent when no target moved.
+func (r *Repo) nearSettle(ctx context.Context, page []nearWrite) error {
+	targets := make([]int64, 0, len(page)*nearKeep)
+	for i := range page {
+		for _, e := range page[i].edges {
+			targets = append(targets, e.to)
+		}
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+	q := helix.ReadQuery("near_versions")
+	ids := q.ParamArray("ids", targets, helix.ParamTypeI64())
+	q.VarAs("now", ByID(ids).ValueMap(propID, propVersion))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("now"), &out); err != nil {
+		return err
+	}
+	rows, err := Rows(out["now"])
+	if err != nil || rowErr(rows) != nil {
+		return errors.Join(err, rowErr(rows))
+	}
+	now := make(map[int64]int64, len(rows))
+	for i := range rows {
+		now[rows[i].ID()] = rows[i].Int64(propVersion)
+	}
+	moved := make([]int64, 0, len(page))
+	for i := range page {
+		if slices.ContainsFunc(page[i].edges, func(e nearEdge) bool { return now[e.to] != e.version }) {
+			moved = append(moved, page[i].id)
+		}
+	}
+	if len(moved) == 0 {
+		return nil
+	}
+	// Awaited: no awaited write of the pass follows an unawaited page.
+	_, err = r.Send(ctx, queueNearWrite(moved))
 	return err
 }
 
@@ -292,10 +352,16 @@ func (r *Repo) writeNear(ctx context.Context, model string, page []nearWrite, aw
 // each one's key, unawaited. The adoption's marker, written last and awaited,
 // makes it durable: after a model switch every concept's edges are made again.
 func (r *Repo) queueNear(ctx context.Context, ids []int64) error {
+	_, err := r.Send(ctx, queueNearWrite(ids), Unawaited())
+	return err
+}
+
+// queueNearWrite is the request that makes concepts wait: each one's
+// `near_queued` set to its own key.
+func queueNearWrite(ids []int64) *writeBatch {
 	w := newWrite("queue_near")
 	w.Bind("q", ByID(w.I64s("ids", ids)).SetProperty(propNearQueued, helix.ExprProp(propKey)))
-	_, err := r.Send(ctx, w, Unawaited())
-	return err
+	return w
 }
 
 // nearTarget is a target an edge may still reach: a current concept. One that

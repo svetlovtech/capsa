@@ -18,11 +18,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 const testPassword = "correct horse battery staple"
@@ -255,7 +257,7 @@ func TestLoginSessionAndLogout(t *testing.T) {
 	require.False(t, tok.HasScope(store.ScopeRead))
 	require.True(t, tok.AllowsBundle("any-bundle"))
 	require.Equal(t, sess.ID, tok.ID)
-	require.Equal(t, "user:"+u.ID, tok.Name)
+	require.Equal(t, "user:"+u.Login, tok.Name, "named by the login, in the one read of the session")
 	me, err := svc.UserOfSession(ctx, token)
 	require.NoError(t, err)
 	require.Equal(t, fixtureAlice, me.Login)
@@ -296,6 +298,73 @@ func TestLoginSessionAndLogout(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrLoginTaken)
 	_, _, err = svc.Login(ctx, fixtureAlice, testPassword, "")
 	require.NoError(t, err, "a login without a peer counts its login alone")
+}
+
+// A session's token is named by the login of its user when the session carries
+// one, and by the user's id when it does not: the absence of the property is
+// the default.
+func TestASessionsTokenIsNamedByTheLogin(t *testing.T) {
+	made := &store.Session{ID: "s-1", UserID: "u-1", UserLogin: "alice", CreatedAt: time.Unix(1_800_000_000, 0)}
+	before := &store.Session{ID: "s-2", UserID: "u-2"}
+	for _, tc := range []struct {
+		name string
+		sess *store.Session
+		want string
+	}{
+		{"a session that carries the login", made, "user:alice"},
+		{"a session of before", before, "user:u-2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tok := sessionToken(tc.sess)
+			assert.Equal(t, tc.want, tok.Name)
+			assert.Equal(t, []string{store.ScopeAdmin}, tok.Scopes, "the admin scope alone")
+			assert.True(t, tok.AllowsBundle("kb"), "no bundle restriction")
+			assert.Equal(t, tc.sess.ID, tok.ID, "held by the session")
+		})
+	}
+}
+
+// A write made under a session's token reads by the person in the three places
+// a token's name goes: the audit row's actor, the holder of a claim that names
+// none, and the `generated` stamp's `by`.
+func TestAWriteFromTheConsoleReadsByTheLogin(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := context.Background()
+	addUser(t, svc, fixtureAlice)
+	cookie, _, err := svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
+	require.NoError(t, err)
+	tok, err := svc.SessionToken(ctx, cookie)
+	require.NoError(t, err)
+	require.Equal(t, "user:alice", tok.Name, "the token of a session is named by the login of its user")
+
+	// The audit row of a write: the token's name. The door — `admin:` — is
+	// written before it by the admin API's handler, not here.
+	const reviewed = "---\ntype: Note\ntitle: Reviewed\ndescription: d\ngenerated: { at: 2026-01-01T00:00:00Z }\nverified:\n  - { by: human:bob, at: 2026-02-01T00:00:00Z }\n---\n# Reviewed\n\nOld text.\n"
+	_, _, err = svc.PutConcept(ctx, tok, "kb", "notes/reviewed", reviewed)
+	require.NoError(t, err)
+	var actors []string
+	for _, row := range recentRows(t, repo, 10) {
+		if row.Action == "concept.put" {
+			actors = append(actors, row.Actor)
+		}
+	}
+	assert.Equal(t, []string{"user:alice"}, actors, "a write from the console is audited as the token's name")
+
+	// The holder of a claim that names none.
+	task, err := svc.TaskCreate(ctx, tok, "kb", TaskInput{Title: "From the console"})
+	require.NoError(t, err)
+	claimed, err := svc.ClaimTask(ctx, tok, "kb", task.Path, "")
+	require.NoError(t, err)
+	assert.Equal(t, "user:alice", claimed.Holder, "held by the token's name")
+
+	// The `generated` stamp of a generation capsa authors: the file names no
+	// author of its own, so the stamp takes the token's name.
+	v, _, err := svc.PutConcept(ctx, tok, "kb", "notes/reviewed", strings.Replace(reviewed, "Old text.", "New text.", 1))
+	require.NoError(t, err)
+	c, err := okf.ParseConcept("notes/reviewed", "", []byte(v.Content))
+	require.NoError(t, err)
+	require.NotNil(t, c.Generated)
+	assert.Equal(t, "capsa/user:alice", c.Generated.By, "stamped by the token's name")
 }
 
 func TestLoginRefusalsAreAlikeAndTheirRows(t *testing.T) {

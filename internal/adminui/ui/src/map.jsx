@@ -31,7 +31,7 @@ const tokenOf = (canvas, name) => getComputedStyle(canvas).getPropertyValue(name
 const field = (obj, go, json) => (obj && typeof obj[go] !== 'undefined' ? obj[go] : obj ? obj[json] : undefined)
 
 // drawMap paints the map: the lines, the stubs that leave the view, the
-// stars with their halos and rings, and — under the pointer — a star's
+// stars with their rings, and — under the pointer — a star's
 // title and path. Everything is passed in; it asks nothing. The stars'
 // lightness and chroma are the canvas's tokens, so the dark mode is drawn,
 // not inverted. One kind of line is drawn: the links, or — near — the near
@@ -92,17 +92,6 @@ function drawMap(canvas, m) {
     const Y = sy(i)
     ctx.globalAlpha = match[i] ? 1 : 0.12
     drawStar(ctx, n, X, Y, r, paint)
-    if (n.waiting_episodes > 0) {
-      // A halo of small dots: the episodes waiting for the concept.
-      ctx.fillStyle = muted
-      const dots = Math.min(n.waiting_episodes, 6)
-      for (let d = 0; d < dots; d++) {
-        const a = (d / dots) * TAU - Math.PI / 2
-        ctx.beginPath()
-        ctx.arc(X + Math.cos(a) * (r + 5), Y + Math.sin(a) * (r + 5), 1.3, 0, TAU)
-        ctx.fill()
-      }
-    }
     if (RING.has(n.trust_tier)) {
       ctx.lineWidth = 1.25
       ctx.strokeStyle = accent
@@ -706,9 +695,6 @@ function StarMap({ slug }) {
             <li>
               <span className="map-key map-key-ring" aria-hidden="true" /> human-reviewed or verified
             </li>
-            <li>
-              <span className="map-key map-key-halo" aria-hidden="true" /> episodes waiting
-            </li>
             {showNear ? (
               <li>
                 <span className="map-key map-key-near" aria-hidden="true" /> a concept nearest by meaning
@@ -797,7 +783,6 @@ function StarMap({ slug }) {
                     <th scope="col" className="num">Chunks</th>
                     <th scope="col" className="num">In</th>
                     <th scope="col" className="num">Out</th>
-                    <th scope="col" className="num">Waiting</th>
                     <th scope="col" className="num">Out of view</th>
                   </tr>
                 </thead>
@@ -816,7 +801,6 @@ function StarMap({ slug }) {
                       <td className="num">{n.chunks}</td>
                       <td className="num">{n.links_in}</td>
                       <td className="num">{n.links_out}</td>
-                      <td className="num">{n.waiting_episodes}</td>
                       <td className="num">{n.stubs}</td>
                     </tr>
                   ))}

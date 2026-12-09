@@ -112,12 +112,14 @@ test('no task anywhere: no heading line of zeros over the one quiet line', () =>
 })
 
 // The card on the page: its place in Today's sources, after the changes and
-// before the notes; one read of a board, on a mount — no timer in the page.
-test('the card stands between the changes and the notes, and nothing is polled', () => {
+// alone in a row of its whole width; one read of a board, on a mount — no
+// timer in the page.
+test('the card stands after the changes, alone in its row, and nothing is polled', () => {
   const home = readFileSync(new URL('../src/home.jsx', import.meta.url), 'utf8')
   const body = home.slice(home.indexOf('export default function Home'))
   const at = (name) => body.indexOf(`<${name} `)
-  assert.ok(at('Changes') > -1 && at('OpenWork') > at('Changes') && at('Remembered') > at('OpenWork'))
+  assert.ok(at('Changes') > -1 && at('OpenWork') > at('Changes') && at('Sections') > at('OpenWork'))
+  assert.match(body, /className="today today-wide">\s*<OpenWork \/>\s*<\/div>/)
   assert.match(home, /\/tasks\/board\?limit=\$\{PAGE\}/)
   for (const timer of ['setInterval', 'setTimeout', 'requestAnimationFrame']) assert.ok(!home.includes(timer), timer)
 })
