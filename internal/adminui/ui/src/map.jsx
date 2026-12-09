@@ -420,14 +420,15 @@ function StarMap({ slug }) {
   }, [nodes, links])
   // The near edges on the canvas: those of the answer that join two stars
   // drawn. They are the lines while Near is chosen and the answer is in;
-  // until it is, the links stay, and the canvas is never empty of lines by
-  // a read that failed — the choice is one click away.
+  // until it is — or after a read that failed — the links stay on the canvas,
+  // and Links stays one choice away.
   const near = held && held.for === g ? held : null
   const nearLines = useMemo(() => nearEnds(near && near.status === 'ready' ? near.edges : null, nodes), [near, nodes])
   const showNear = kind === 'near' && Boolean(near) && near.status === 'ready'
   // A star's list under Near: its three nearest, the nearest first.
   const nearest = useMemo(() => (showNear ? nearestOf(near.edges, selected) : null), [showNear, near, selected])
-  // A line under the canvas: what is not made yet, how many stars wait.
+  // A line at the canvas's foot, once the layout is at rest: what is not made
+  // yet, how many stars wait.
   const said = showNear ? nearSaid(nearLines.length, near.pending) : ''
   // The near edges are read when Near is chosen the first time, or asked for
   // again after a read that failed: never otherwise, and nothing is polled.
@@ -750,6 +751,12 @@ function StarMap({ slug }) {
                   Laying out <span className="num">{nodes.length}</span> stars… <span ref={progressRef}>0 %</span>
                 </p>
               )}
+              {layout && kind === 'near' && near && near.status === 'loading' && (
+                <p className="map-near" role="status">
+                  Reading the near edges…
+                </p>
+              )}
+              {layout && said && <p className="map-near">{said}</p>}
             </div>
             {star && (
               <StarReader
@@ -765,13 +772,7 @@ function StarMap({ slug }) {
               />
             )}
           </div>
-          {kind === 'near' && near && near.status === 'loading' && (
-            <p className="map-near" role="status">
-              Reading the near edges…
-            </p>
-          )}
           {kind === 'near' && near && near.status === 'failed' && <Failure error={near.error} onRetry={readNear} />}
-          {said && <p className="map-near">{said}</p>}
           <p className="map-hover">{under ? `${under.title || under.path} — ${under.path}` : 'Hover a star for its title and path; click it to read the concept here, click empty space to close it. The wheel zooms, a drag moves the map.'}</p>
           <details className="map-list">
             <summary>

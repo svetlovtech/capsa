@@ -210,10 +210,16 @@
   outline-offset: -2px;
 }
 
-.map-progress {
+/* A state of the canvas is written at its foot, over it: the layout's
+   progress, and — under Near — a read in flight, what is not made yet, how
+   many stars wait. There it is seen at the first fold whatever the canvas's
+   height. */
+.map-progress,
+.map-near {
   position: absolute;
   bottom: var(--space-3);
   left: var(--space-3);
+  max-width: calc(100% - 2 * var(--space-3));
   margin: 0;
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--color-border);
@@ -223,18 +229,15 @@
   font-size: var(--text-sm);
 }
 
+/* What is said of the near edges is a state of the map, in the body's ink. */
+.map-near {
+  color: var(--color-fg);
+}
+
 .map-hover {
   min-height: 1.5em;
   margin: var(--space-2) 0 0;
   color: var(--color-muted);
-  font-size: var(--text-sm);
-}
-
-/* The line of the near edges under the canvas: a read in flight, what is not
-   made yet, how many stars wait. It is said once, in the body's ink — it is
-   a state of the map, not a hint beside the pointer. */
-.map-near {
-  margin: var(--space-2) 0 0;
   font-size: var(--text-sm);
 }
 

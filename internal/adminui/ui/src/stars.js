@@ -196,7 +196,7 @@ export function nearestOf(edges, path, most = 3) {
     .slice(0, most)
 }
 
-// nearSaid is the line under the canvas while the near edges are the map's
+// nearSaid is the line at the canvas's foot while the near edges are the map's
 // lines: what is not made yet, and how many stars wait for the pass. Nothing
 // is said once no star waits.
 export function nearSaid(count, pending) {
