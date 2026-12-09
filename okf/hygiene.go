@@ -33,6 +33,7 @@ const (
 	ruleUnverified    = "OKF-I003"
 	ruleStale         = "OKF-I005"
 	ruleDanglingLink  = "OKF-I007"
+	ruleMappedMissing = "CAPSA-W009"
 )
 
 // unknownKeyPrefix is how a CAPSA-W005 message begins: the key's name, quoted, comes first.
@@ -105,7 +106,7 @@ type HygieneSummary struct {
 	NoDescription int `json:"no_description"`
 	Unverified    int `json:"unverified"`
 	Stale         int `json:"stale"`
-	// DanglingLinks is how many OKF-I007 findings there are; MissingTargets is how many targets they resolve to; MostWanted is the first five.
+	// DanglingLinks is how many findings of a broken link (OKF-I007) and of a mapped field that names no concept (CAPSA-W009) there are; MissingTargets is how many targets they resolve to, MostWanted the first five.
 	DanglingLinks  int             `json:"dangling_links"`
 	MissingTargets int             `json:"missing_targets"`
 	MostWanted     []MissingTarget `json:"most_wanted"`
@@ -226,7 +227,7 @@ func (h *HygieneSummary) count(rule string) {
 		h.Unverified++
 	case ruleStale:
 		h.Stale++
-	case ruleDanglingLink:
+	case ruleDanglingLink, ruleMappedMissing:
 		h.DanglingLinks++
 	}
 }

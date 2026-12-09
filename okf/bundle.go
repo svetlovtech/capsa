@@ -41,6 +41,8 @@ type Bundle struct {
 	ByteOrderMark []string
 	// FileErrors are the files a lenient scan (ScanBundleOptions.Lenient) could not read as OKF; a strict scan fails on the first.
 	FileErrors []FileError
+	// Manifest is what the root index.md says of the bundle under capsa's keys, as an import keeps it; a bundle built in memory has the zero value.
+	Manifest Manifest
 }
 
 // ReservedFile is an index.md or log.md of a bundle, with its content.
@@ -205,6 +207,14 @@ func (b *Bundle) readRootIndex(raw []byte) {
 	b.Version = str(fm["okf_version"])
 	b.Title = str(fm["title"])
 	b.Description = str(fm["description"])
+	// A key of the wrong shape leaves the bundle no mapping: an import stores none then.
+	m, problems := manifestOf(fm)
+	for _, p := range problems {
+		if !p.Unknown {
+			return
+		}
+	}
+	b.Manifest = m
 }
 
 // indexFrontmatter decodes the frontmatter of a bundle root's index.md, every key as parsed. A file without
@@ -233,7 +243,7 @@ const (
 	EdgeBlocks = "blocks"
 )
 
-// Edge is a directed edge of the bundle graph (§6.4): a link from a concept to a concept, or a path field that resolves to one.
+// Edge is a directed edge of the bundle graph (§6.4): a link from a concept to a concept, a path field that resolves to one, or a field the manifest maps (ManifestLinksKey).
 type Edge struct {
 	From string
 	To   string
@@ -241,10 +251,11 @@ type Edge struct {
 }
 
 // Edges lists the bundle graph. A broken link is not an edge: its target is not a concept of the bundle
-// (§6.1), and neither is a link to an asset. The `blocks` edges are derived here from the `depends_on`
-// ones and never stored in a file: the frontmatter of a task names what it waits for once.
+// (§6.1), and neither is a link to an asset, and neither is a mapped field's value that is not. The `blocks`
+// edges are derived here from the `depends_on` ones and never stored in a file: the frontmatter of a task
+// names what it waits for once.
 func (b *Bundle) Edges() []Edge {
-	l := &edgeList{ids: make(map[string]bool, len(b.Concepts)), seen: map[Edge]bool{}}
+	l := &edgeList{ids: make(map[string]bool, len(b.Concepts)), seen: map[Edge]bool{}, links: b.Manifest.Links}
 	for _, c := range b.Concepts {
 		l.ids[c.ID] = true
 	}
@@ -255,9 +266,11 @@ func (b *Bundle) Edges() []Edge {
 }
 
 type edgeList struct {
-	ids  map[string]bool
-	seen map[Edge]bool
-	out  []Edge
+	ids map[string]bool
+	// links is the manifest's mapping of a frontmatter field to the kind of the edge it makes.
+	links map[string]string
+	seen  map[Edge]bool
+	out   []Edge
 }
 
 // add appends an edge unless its target is not a concept of the bundle (a broken link is not an edge, §6.1) or the edge is there already.
@@ -290,6 +303,9 @@ func (l *edgeList) of(c *Concept) {
 	}
 	for _, s := range c.Sources {
 		l.resolved(c, s.Resource, EdgeSource)
+	}
+	for _, m := range c.mappedLinks(l.links) {
+		l.add(c.ID, strings.TrimSuffix(m.path, ".md"), m.kind)
 	}
 	// A dependency is already a concept id (DependsOn normalizes it), so it needs no resolution, only the
 	// check that it is in the bundle. add makes that check on the target of an edge, which for the reverse

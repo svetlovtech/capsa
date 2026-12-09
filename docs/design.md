@@ -39,9 +39,8 @@ Goals:
 
 Non-goals:
 
-- Consolidation by capsa itself (§3): a built-in worker behind
-  `CAPSA_LLM_BASE_URL` is not built, and its paragraph comes here before its
-  code.
+- A model on a write (§3): an agent stores while the session lives, and no
+  worker of capsa's consolidates or rewrites behind an LLM endpoint.
 - Files and assets (PDF, images) and text extraction.
 - Typed relations in OKF (the spec defers them).
 - Agent-issued queries over the knowledge base.
@@ -59,9 +58,8 @@ The graph's shape — every label, property and index — is in one place, the
 
 A bundle is one OKF bundle, named by its `slug`. A concept is one Markdown file
     with YAML frontmatter, stored verbatim and parsed. A chunk is a piece of the
-    body under one heading, with its vector and the model that made it. An episode
-    is a raw note left through `memory_remember`, waiting in a queue with a
-    temporary vector. The two logs hold identifiers, never a body. One person's
+    body under one heading, with its vector and the model that made it. The two
+    logs hold identifiers, never a body. One person's
     memory is one bundle, and it splits only where an agent must not read the
     other part ([how many bundles](../README.md#how-many-bundles)).
 
@@ -97,7 +95,10 @@ What the OKF consumer does with a file (`okf/okf.go`):
   restriction holds whether or not a bundle is named
   (`TestTokenBundleRestrictionHoldsInEverySearchMode`). Only `draft` and
   `stable` concepts match by default (§2); a task's status is outside that
-  vocabulary.
+  vocabulary. `PathPrefix` keeps the concepts whose path starts with it, in
+  the same request and in both modes. `Stale` is not in the request:
+  staleness is under no index, so the service applies it to the candidates a
+  search read, before the reranker chooses its documents and the answer is cut.
 3. Vector search, when a provider is configured and answers. The service asks a
   pool of `limit × 4` candidates (wider with a reranker) from the engine's
   vector index, which orders by distance alone, and sets the order among equal
@@ -120,11 +121,24 @@ What the OKF consumer does with a file (`okf/okf.go`):
 7. Log. One `QueryLog` node (tool, query, mode, latency, result count, top
   score, the keys of at most eight concepts answered).
 
+The reranker is opt-in, behind `CAPSA_RERANK_BASE_URL`. Once one is
+configured, the switch of the mode that answered decides whether it runs:
+`CAPSA_RERANK_WORDS` for the word search, on by default, and
+`CAPSA_RERANK_VECTOR` for the vector search, off by default. It runs after
+`stale` is applied and before item 5, and judges the best chunk of each of the
+first twenty concepts. Its order is final — the lexical tweaks of item 5 do not
+touch it — and `mode` carries `+rerank`, with `reranker` naming the model, only
+when it ran. The admin route's `rerank=on` or `rerank=off` chooses over the
+switch for one search; `memory_search` takes the mode's default. One call is
+bounded by `CAPSA_RERANK_TIMEOUT_SECONDS` (30 s). A reranker that fails, or runs
+out of its bound, is a fallback in either mode: the leg's own order stands and
+`fallback_reason` says why.
+
 The writes, the optional reranker stage and the indexing worker are in
-    [mcp.md](mcp.md) and the README's configuration table. The episode log is
-    append-only and is never searched: `memory_inbox` lists what waits, an agent
-    consolidates it with a write that cites the episodes, and no model is called
-    on the way. Knowledge that must be found at once goes through `memory_put`.
+    [mcp.md](mcp.md) and the README's configuration table. No model is called on
+    a write. An agent stores while the session lives — `memory_store`, a draft
+    when its place is unsure, a task through `task_create` — and nothing waits for
+    a later pass. Knowledge that must be found later goes through `memory_store`.
 
 ### Near edges
 
@@ -184,11 +198,11 @@ How the data is protected is in [hardening.md](hardening.md): the server has no
     authentication of its own beyond the optional `CAPSA_HELIX_API_KEY`, so the
     boundary is the network.
 
-No setting takes a key: there is none to give. Episodes, tokens, the audit log
+No setting takes a key: there is none to give. Tokens, the audit log
     and the query log have no export.
 
 The embedding provider sees the text as written: the chunk texts the indexer
-    sends, a waiting episode's text, and a query as the agent wrote it.  A local
+    sends, and a query as the agent wrote it.  A local
     endpoint keeps it on the host; a hosted one does not, and
     `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers behind
     OpenRouter, not a guarantee.
@@ -236,6 +250,7 @@ A day is given where the decision has one. The tables behind the comparisons are
 | — | 1024 dimensions by default | The default model's own width, and the width the benchmark was measured at | 512: 28 % faster on `qwen3-embedding-8b` at an equal R@5 (2026-12-05), not measured for `pplx-embed-v2` |
 | — | Vectors with a key-term boost as the default ranking | Free, and identifiers stay findable | Vectors alone |
 | — | No LLM in retrieval; a cross-encoder reranker only as an opt-in second stage | An LLM rerank of the top 15: R@5 93 % against 91 %, for 5–30 s and tokens a query. `rerank-3-lite` through the product: 80.0 → 90.0 % R@5 (2026-12-05) | An LLM in retrieval; the reranker by default |
+| 2026-12-09 | A configured reranker is on for the words and off for the vectors; a request chooses | `rerank-3-lite` through the product (2026-12-05): the words under `CAPSA_FTS_NORM` 61.4 % R@5 without it and 75.7 % with it; the recipe `v2`'s vectors 88.6 % and 85.7 % ([the benchmark](benchmark.md)) | One switch for both modes; the reranker over the vectors by default |
 | 2026-12-03 | `memory_search` has no `mode` argument | The vectors beat the word search in every category, identifiers included (`exact` 87 % against 47 %) | A word search on demand; a literal search |
 | 2026-12-09 | Near edges are made from the vectors a concept already has, by the mean of its chunks' vectors; no model is asked | One search a concept costs what the first chunk's search does and every chunk counts | Every chunk's search (not measured, §3); a reranker |
 | — | No hybrid of vectors and words | Reciprocal rank fusion: 89 % against 91 % R@5 on the repository-docs corpus, 74–79 % against 87 % on `agentops-okf` (2026-12-04) | Reciprocal rank fusion |
@@ -256,6 +271,14 @@ the `index.md` it makes. The export makes that file again, so a key left only in
 lost, and one left only in the store would not travel. The store says what the last import's file
 said: an import without the keys takes them away, and a value of the wrong shape (`CAPSA-W008`)
 stores nothing. A bundle made through MCP was never imported and has no manifest.
+
+2026-12-09: a field the manifest maps is an edge. The mapping is the bundle's and not a setting of
+the installation: `about:` means one thing in one bundle and another in the next, and one server
+holds many bundles. A setting would also stay behind when the files travel, and the edges are made
+from the files. The edge goes from the concept that carries the field to the concept it names; no
+reverse edge is made. capsa defines no relation: the bundle names the kind, and capsa draws it. A
+mapped field is not an unknown key (`CAPSA-W005`), and the edge it makes counts for `CAPSA-I015`.
+Not built: a reverse edge by the mapping, an edge between bundles.
 
 Rejected outright: typed relations, MCP resources as a second read path for concepts
 (the `io.modelcontextprotocol/skills` extension alone may narrow this, if anyone
@@ -279,17 +302,16 @@ Rejected outright: typed relations, MCP resources as a second read path for conc
 - Near edges, made from the stored vectors and answered by `memory_get` with
   `near: true` — done (§3), and drawn by the console's Map, where a control chooses them or the links.
 
-- Consolidation and forgetting — the queue is done and capsa calls no model. Not
-  built: `memory_restore` and reopening an episode, the built-in worker behind
-  `CAPSA_LLM_BASE_URL` (a second caller of the same service methods), and
+- Memory and forgetting — an agent stores while the session lives and capsa
+  calls no model; no queue is built or planned. Not built: `memory_restore`, and
   forgetting: the sketch is a concept with no strength, no pin and no incoming
   link from a current concept for 14 days leaving the default search, deleted 90
   days later.
 
-A consolidation never deprecates and never edits a `human-reviewed` concept: a
-    contradiction with a verified concept is a new draft linked to the old one and
-    a review task for a person, and the service refuses the write
-    (`ErrHumanReviewed`).
+A `verified` event is an admin's to write, and a text that changes under the
+    mark reads as unverified until a person confirms it again. A contradiction
+    with a verified concept is a new draft linked to the old one and a task for a
+    person — the agent's own work, through the store and the task tools.
 
 ## 9. Tasks
 

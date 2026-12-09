@@ -1,6 +1,6 @@
 package service
 
-// A parsed concept onto the rows the store takes — the concept, its chunks, the episodes it cites, its links — and the links made again from stored files
+// A parsed concept onto the rows the store takes — the concept, its chunks, its links — and the links made again from stored files
 
 import (
 	"context"
@@ -44,23 +44,13 @@ func chunkInputs(body string) []store.ChunkInput {
 	return out
 }
 
-// citedEpisodes is the episodes a concept's file cites (x-capsa-derived-from): an
-// empty set, never nil, when it cites none. The store (concepts_write.go)
-// drops the old edges under a non-empty set only today, so an empty one
-// leaves them until that guard is widened.
-func citedEpisodes(c *okf.Concept) []int64 {
-	if ids := derivedFromOf(c.Frontmatter); ids != nil {
-		return ids
-	}
-	return []int64{}
-}
-
 // linkInputs is what a concept's file says its own links are: the kinds
 // okf.Bundle.Edges stores — link, source, resource, superseded_by and
-// depends_on — each target a bundle-relative concept path. A link to a path
-// that is not there is not an edge, and becomes one when the path is
-// written or the relink pass runs.
-func linkInputs(c *okf.Concept) []store.LinkInput {
+// depends_on — and the kinds the bundle's manifest maps a frontmatter field
+// to, each target a bundle-relative concept path. A link to a path that is
+// not there is not an edge, and becomes one when the path is written or the
+// relink pass runs.
+func linkInputs(c *okf.Concept, m okf.Manifest) []store.LinkInput {
 	var out []store.LinkInput
 	add := func(target, kind string) {
 		if p, ok := okf.ResolvePath(c.Dir, target); ok {
@@ -83,26 +73,44 @@ func linkInputs(c *okf.Concept) []store.LinkInput {
 	for _, dep := range c.DependsOn() {
 		out = append(out, store.LinkInput{Kind: okf.EdgeDependsOn, Path: dep})
 	}
+	for _, e := range c.MappedEdges(m.Links) {
+		out = append(out, store.LinkInput{Kind: e.Kind, Path: e.To})
+	}
 	return out
 }
 
 // linksOfStored is the parser the relink pass hands the store
-// (store.RelinkBundle): the links a stored file says its concept has.
-func linksOfStored(src store.RelinkSource) ([]store.LinkInput, error) {
+// (store.RelinkBundle): the links a stored file says its concept has, under
+// the bundle's manifest.
+func linksOfStored(src store.RelinkSource, m okf.Manifest) ([]store.LinkInput, error) {
 	c, err := okf.ParseConcept(src.Path, path.Dir(src.Path), []byte(src.Content))
 	if err != nil {
 		return []store.LinkInput{}, nil //nolint:nilerr // a stored non-concept (should not happen): no links to make edges
 	}
-	return linkInputs(c), nil
+	return linkInputs(c, m), nil
 }
 
-// relinkBundle links every concept of the bundle again from its stored file.
-// A concept's own links are replaced at its version inside one request, so
-// two passes agree and nothing is locked. It answers how many links became
-// edges. The mode is the caller's: a pass of its own (RelinkAll) sends
-// every request unawaited but the last; an import hands Unawaited.
+// relinkBundle links every concept of the bundle again from its stored file,
+// under the bundle's manifest.
 func (s *Service) relinkBundle(ctx context.Context, slug string, opts ...store.SendOption) (int, error) {
-	edges, err := s.repo.RelinkBundle(ctx, slug, "", linksOfStored, opts...)
+	m, err := s.Manifest(ctx, slug)
+	if err != nil {
+		return 0, wrap("relink bundle", err)
+	}
+	return s.relinkBundleWith(ctx, slug, m, opts...)
+}
+
+// relinkBundleWith links every concept of the bundle again from its stored
+// file, under the manifest the caller read: a pass over many bundles reads
+// each one's once, with its row. A concept's own links are replaced at its
+// version inside one request, so two passes agree and nothing is locked. It
+// answers how many links became edges. The mode is the caller's: a pass of
+// its own (RelinkAll) sends every request unawaited but the last; an import
+// hands Unawaited.
+func (s *Service) relinkBundleWith(ctx context.Context, slug string, m okf.Manifest, opts ...store.SendOption) (int, error) {
+	edges, err := s.repo.RelinkBundle(ctx, slug, "", func(src store.RelinkSource) ([]store.LinkInput, error) {
+		return linksOfStored(src, m)
+	}, opts...)
 	return edges, wrap("relink bundle", err)
 }
 
@@ -116,7 +124,7 @@ func (s *Service) RelinkAll(ctx context.Context) (bundles, edges int, err error)
 		return 0, 0, fmt.Errorf("list bundles: %w", err)
 	}
 	for i := range rows {
-		n, err := s.relinkBundle(ctx, rows[i].Slug)
+		n, err := s.relinkBundleWith(ctx, rows[i].Slug, bundleManifest(&rows[i].Bundle))
 		if err != nil {
 			return bundles, edges, fmt.Errorf("relink %s: %w", rows[i].Slug, err)
 		}

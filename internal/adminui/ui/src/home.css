@@ -15,6 +15,11 @@
   grid-template-columns: minmax(0, 1.45fr) minmax(16rem, 1fr);
 }
 
+/* A row of one card: the card takes the row's whole width. */
+.today-wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 /* The hero: its ground is the poster, its inks the poster's. A warning on it
    is the sheet's cream — a colour the theme's warning could not keep legible
    — and the words carry the meaning. The compound selector keeps the ground
@@ -189,16 +194,6 @@
   overflow-wrap: anywhere;
 }
 
-.today h3 {
-  margin: var(--space-4) 0 var(--space-2);
-  font-size: var(--text-base);
-  font-weight: 600;
-}
-
-.today-bundle:first-of-type h3 {
-  margin-top: var(--space-3);
-}
-
 /* A timeline: an age, an actor and what was written, the dot at the left and
    a rule from one event to the next. */
 .today-rows {
@@ -255,12 +250,6 @@
 .today-rows .num {
   color: var(--color-muted);
   font-variant-numeric: tabular-nums;
-}
-
-.today-rows .today-note {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* The open work: a row a task, one link to its bundle's board. Two tracks —
@@ -402,10 +391,6 @@
   .today-what {
     flex-wrap: wrap;
     gap: 0 var(--space-3);
-  }
-
-  .today-rows .today-note {
-    white-space: normal;
   }
 
   .index-stack {

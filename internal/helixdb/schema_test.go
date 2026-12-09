@@ -264,7 +264,7 @@ func TestIndexesKnowTheirProperty(t *testing.T) {
 	for name, unique := range map[string]bool{IdxConceptKey: true, IdxConceptKeyRange: false, IdxTokenHash: true, IdxAuditSeq: false, IdxCounterName: true, IdxCounterNameRange: false, IdxChunkText: false} {
 		require.Equal(t, unique, indexNamed(name).Unique(), name)
 	}
-	require.Len(t, VectorIndexes(8), 2)
+	require.Len(t, VectorIndexes(8), 1)
 	for _, ix := range VectorIndexes(8) {
 		require.Equal(t, "embedding", ix.Property())
 		require.False(t, ix.Unique())
@@ -315,9 +315,9 @@ func TestEnsureSendsTheChecksOfAStart(t *testing.T) {
 		optIn  []Index
 		checks int
 	}{
-		{name: "without a provider", checks: 45}, // 35 of the store, 7 of the task tools and the login (concept.rank, concept.near_queued and the users' and sessions'), episode.content and the usage rows' 2
-		{name: "with a provider: the two vector indexes beside", dim: 3, checks: 47},
-		{name: "with the opt-in index last", optIn: []Index{NormalisedIndex()}, checks: 46},
+		{name: "without a provider", checks: 38}, // 28 of the store, 7 of the task tools and the login (concept.rank, concept.near_queued and the users' and sessions'), and the usage rows' 2
+		{name: "with a provider: the vector index beside", dim: 3, checks: 39},
+		{name: "with the opt-in index last", optIn: []Index{NormalisedIndex()}, checks: 38},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex

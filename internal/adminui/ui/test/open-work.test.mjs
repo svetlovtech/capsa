@@ -5,8 +5,8 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { PAGE, ROWS, countsLine, leftOut, rowsOf, totalsOf, workOf } from '../src/open-work.js'
 
-// A board as the API answers it: the two columns the card reads, their counts
-// and their first cards.
+// A board as the API answers it: the lanes the card reads, their counts and
+// their first cards. An open task that waits stands in Waiting.
 const at = (minutesAgo) => new Date(Date.UTC(2026, 11, 9, 12, 0) - minutesAgo * 60000).toISOString()
 const held = (path, holder, minutesAgo, rank) => ({
   path,
@@ -24,24 +24,43 @@ const open = (path, rank, blocked = 0) => ({
   blocked_by: Array.from({ length: blocked }, (_, i) => `tasks/dep-${i}`),
 })
 function board(heldCards, openCards, moreHeld = 0, moreOpen = 0) {
+  const ready = openCards.filter((c) => c.blocked_by.length === 0)
   return {
-    columns: [
-      { status: 'open', count: openCards.length + moreOpen, cards: openCards },
-      { status: 'in_progress', count: heldCards.length + moreHeld, cards: heldCards },
-      { status: 'done', count: 0, cards: [] },
+    lanes: [
+      { lane: 'ready', count: ready.length + moreOpen, cards: ready },
+      { lane: 'waiting', count: openCards.length - ready.length, cards: openCards.filter((c) => !ready.includes(c)) },
+      { lane: 'in_progress', count: heldCards.length + moreHeld, cards: heldCards },
     ],
     total: heldCards.length + openCards.length + moreHeld + moreOpen,
   }
 }
 const answered = (slug, b) => ({ slug, work: workOf(b) })
 
-test('what is kept of a board: the two columns the card reads and their own counts', () => {
+test('what is kept of a board: the lanes the card reads and their own counts', () => {
   const w = workOf(board([held('tasks/a', 'proof', 3, 1)], [open('tasks/b', 1)], 4, 2))
   assert.deepEqual([w.held.length, w.open.length, w.inProgress, w.openCount], [1, 1, 5, 3])
 })
 
+test('a task in Needs a look is kept: one whose lease ran out among the held, one blocked by a closed task among the open', () => {
+  const b = board([held('tasks/a', 'proof', 3, 1)], [open('tasks/b', 1)])
+  b.lanes.push({ lane: 'attention', count: 3, attention: { in_progress: 1, open: 1, failed: 1 }, cards: [{ ...held('tasks/z', 'mapper', 90, 2), lane: 'attention', reason: 'lease_ran_out' }, { ...open('tasks/c', 3, 1), lane: 'attention', reason: 'blocked_by_a_closed_task' }, { path: 'tasks/f', title: 'F', status: 'failed', lane: 'attention', reason: 'failed' }] })
+  const w = workOf(b)
+  assert.deepEqual(w.held.map((c) => c.path), ['tasks/a', 'tasks/z'])
+  assert.deepEqual(w.open.map((c) => c.path), ['tasks/b', 'tasks/c'])
+  assert.deepEqual([w.inProgress, w.openCount], [2, 2])
+})
+
+test('the count of Needs a look is the server’s, over the whole lane: an open task past its page is counted', () => {
+  const b = board([], [])
+  const page = Array.from({ length: 10 }, (_, i) => ({ path: `tasks/f${i}`, title: `F${i}`, status: 'failed', lane: 'attention', reason: 'failed' }))
+  b.lanes.push({ lane: 'attention', count: 12, more: true, attention: { in_progress: 0, open: 1, failed: 11 }, cards: page })
+  const w = workOf(b)
+  assert.deepEqual([w.held, w.open, w.inProgress, w.openCount], [[], [], 0, 1])
+  assert.deepEqual(totalsOf([answered('guide', b)]), { inProgress: 0, open: 1 })
+})
+
 test('a board that is not an answer is empty, never a throw', () => {
-  for (const b of [undefined, null, {}, { columns: null }, { columns: [{ status: 'open' }] }]) {
+  for (const b of [undefined, null, {}, { lanes: null }, { lanes: [{ lane: 'ready' }] }]) {
     const w = workOf(b)
     assert.deepEqual([w.held, w.open, w.inProgress, w.openCount], [[], [], 0, 0])
   }
@@ -112,12 +131,14 @@ test('no task anywhere: no heading line of zeros over the one quiet line', () =>
 })
 
 // The card on the page: its place in Today's sources, after the changes and
-// before the notes; one read of a board, on a mount — no timer in the page.
-test('the card stands between the changes and the notes, and nothing is polled', () => {
+// alone in a row of its whole width; one read of a board, on a mount — no
+// timer in the page.
+test('the card stands after the changes, alone in its row, and nothing is polled', () => {
   const home = readFileSync(new URL('../src/home.jsx', import.meta.url), 'utf8')
   const body = home.slice(home.indexOf('export default function Home'))
   const at = (name) => body.indexOf(`<${name} `)
-  assert.ok(at('Changes') > -1 && at('OpenWork') > at('Changes') && at('Remembered') > at('OpenWork'))
+  assert.ok(at('Changes') > -1 && at('OpenWork') > at('Changes') && at('Sections') > at('OpenWork'))
+  assert.match(body, /className="today today-wide">\s*<OpenWork \/>\s*<\/div>/)
   assert.match(home, /\/tasks\/board\?limit=\$\{PAGE\}/)
   for (const timer of ['setInterval', 'setTimeout', 'requestAnimationFrame']) assert.ok(!home.includes(timer), timer)
 })

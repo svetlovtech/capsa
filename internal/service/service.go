@@ -41,10 +41,13 @@ type Config struct {
 	RerankCandidates int
 	// RerankMinScore drops reranked hits below this relevance (0: keep all).
 	RerankMinScore float32
+	// RerankWords is whether the configured reranker orders the answer of the word search and RerankVector
+	// of the vector search (CAPSA_RERANK_WORDS, CAPSA_RERANK_VECTOR). A request's own choice stands over
+	// both: Query.SkipRerank leaves the reranker out, Query.RerankOn asks for it.
+	RerankWords  bool
+	RerankVector bool
 	// TaskLease is how long a claim holds a task (0: DefaultTaskLease).
 	TaskLease time.Duration
-	// InboxPageBytes is the byte budget of one page of the consolidation queue, in its JSON form (0: DefaultInboxPageBytes).
-	InboxPageBytes int
 	// EmbeddingsTitleFirst is the embedding recipe v2 — the concept's title before the chunk's text —
 	// and false is recipe v1 (CAPSA_EMBEDDINGS_RECIPE names it). It is part of a vector's identity
 	// (Service.chunkIdentity).
@@ -102,9 +105,6 @@ func New(repo *store.Repo, provider embed.Provider, logger *slog.Logger, cfg Con
 	if cfg.RerankCandidates <= 0 {
 		cfg.RerankCandidates = defaultRerankCandidates
 	}
-	if cfg.InboxPageBytes <= 0 {
-		cfg.InboxPageBytes = DefaultInboxPageBytes
-	}
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -134,6 +134,10 @@ func (s *Service) Config() Config { return s.cfg }
 
 // RerankerName is the reranker's name, "" when none is configured.
 func (s *Service) RerankerName() string { return s.cfg.RerankerName() }
+
+// RerankSwitches is whether a configured reranker orders the answer of the word search and of the
+// vector search when a request leaves the choice to the server.
+func (s *Service) RerankSwitches() (words, vector bool) { return s.cfg.RerankWords, s.cfg.RerankVector }
 
 // HasEmbeddings reports whether vector search is available.
 func (s *Service) HasEmbeddings() bool { return s.embed != nil }

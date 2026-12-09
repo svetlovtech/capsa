@@ -143,6 +143,7 @@ func TestConfigShow(t *testing.T) {
 	assert.Equal(t, "http://u:***@127.0.0.1:5440/db?x=1", got[envHelixURL])
 	assert.Equal(t, "memory,tasks", got[envTools])
 	assert.Equal(t, "false", got["CAPSA_EMBEDDINGS_INPUT_TYPE"])
+	assert.Equal(t, "on", got["CAPSA_UPDATE_CHECK"], "the release check is on until it is turned off")
 	assert.Equal(t, "30", got["CAPSA_INDEX_INTERVAL_SECONDS"])
 	assert.Equal(t, "45", got["CAPSA_QUERYLOG_RETENTION_DAYS"])
 	assert.Equal(t, "passage: 'quoted' $x \\y", got["CAPSA_EMBEDDINGS_DOC_PREFIX"], "a value with a dollar, a quote and a backslash, as it is")

@@ -22,6 +22,9 @@ var ErrInvalidQuery = errors.New("capsa: query is empty")
 // ErrInvalidMode marks a mode that names no leg of the search.
 var ErrInvalidMode = errors.New("capsa: unknown search mode (vector or word)")
 
+// ErrInvalidStale marks a stale filter that names none of its three values.
+var ErrInvalidStale = errors.New("capsa: unknown stale filter (any, only or exclude)")
+
 const (
 	ModeVector = "vector"
 	ModeWord   = "word"
@@ -46,8 +49,14 @@ type Query struct {
 	// answers, the word search otherwise. A vector asked for without a provider is answered by the words;
 	// Fallback says so.
 	Mode string `json:"mode,omitempty"`
-	// SkipRerank leaves a configured reranker out of this one search.
+	// SkipRerank leaves a configured reranker out of this one search, whatever the switch of the mode says.
 	SkipRerank bool `json:"skip_rerank,omitempty"`
+	// RerankOn asks a configured reranker for this one search, whatever the switch of the mode says.
+	RerankOn bool `json:"rerank_on,omitempty"`
+	// PathPrefix narrows the search to the concepts whose path starts with it ("" — any).
+	PathPrefix string `json:"path_prefix,omitempty"`
+	// Stale keeps the stale hits (only), leaves them out (exclude) or either ("" — any).
+	Stale store.StaleFilter `json:"stale,omitempty"`
 	// Unlogged leaves the query log alone: a search the server made on its own is not one an agent asked
 	// for. No transport sets it.
 	Unlogged bool `json:"-"`
@@ -79,7 +88,8 @@ type Hit struct {
 }
 
 // Result is a search's answer. Mode is "vector", or "fts" when the word search answered instead,
-// with "+rerank" appended when a reranker ordered the candidates. The scores of the modes are not comparable.
+// with "+rerank" appended when a reranker ordered the candidates, and Reranker naming it then. The
+// scores of the modes are not comparable.
 type Result struct {
 	Mode          string `json:"mode"`
 	Hits          []Hit  `json:"hits"`
@@ -89,6 +99,9 @@ type Result struct {
 	Reranker string `json:"reranker,omitempty"`
 	// LatencyMs is how long the search took, the reranker included. The admin route's alone (`json:"-"`).
 	LatencyMs int `json:"-"`
+	// Filtered is how many candidates the stale filter (Query.Stale) took out of the pool before the
+	// answer was chosen. A short answer after many is the pool's end, not the bundle's.
+	Filtered int `json:"filtered,omitempty"`
 }
 
 type searchState struct {
@@ -96,6 +109,7 @@ type searchState struct {
 	mode     string
 	fallback string
 	before   map[[2]int64]float32
+	filtered int
 }
 
 // Search ranks the chunks of the allowed bundles against the query. Every
@@ -111,11 +125,12 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	if err != nil {
 		return nil, err
 	}
-	st, err := s.searchLeg(ctx, text, &filter, q.Mode, limit)
+	st, err := s.searchLeg(ctx, text, &filter, q, limit)
 	if err != nil {
 		return nil, err
 	}
-	s.rerankStage(ctx, text, &st, q.SkipRerank, limit)
+	st.keepStale(filter.Stale, start)
+	s.rerankStage(ctx, text, &st, q, limit)
 	st.order(text, limit)
 	res := s.hitsView(st, start)
 	if !q.Unlogged {
@@ -139,7 +154,13 @@ func (q *Query) textOf() (string, error) {
 // bundles searches only those, whether or not the request names a bundle: the restriction belongs to the
 // filter, never to a branch that resolves a bundle name.
 func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) (store.Filter, error) {
-	filter := store.Filter{Type: q.Type, Tags: q.Tags, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs}
+	filter := store.Filter{
+		Type: q.Type, Tags: q.Tags, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs,
+		PathPrefix: q.PathPrefix, Stale: q.Stale,
+	}
+	if !q.Stale.Valid() {
+		return filter, ErrInvalidStale
+	}
 	if q.Bundle == "" {
 		return filter, nil
 	}
@@ -156,11 +177,12 @@ func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) 
 
 // searchLeg is the leg that answers a search and how the answer will name it: the words when the
 // caller asked for them or no provider is configured, the vectors otherwise, falling to the words when
-// the provider fails. Only the vector leg names the identity whose chunks are ranked.
-func (s *Service) searchLeg(ctx context.Context, text string, filter *store.Filter, asked string, limit int) (searchState, error) {
+// the provider fails. Only the vector leg names the identity whose chunks are ranked. Each leg reads
+// as wide as its own reranker decision needs (candidateWidth).
+func (s *Service) searchLeg(ctx context.Context, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
 	var st searchState
 	switch {
-	case asked == ModeWord:
+	case q.Mode == ModeWord:
 		// The caller asked for the words: not a fallback, so no reason is named.
 		st.mode = modeFTS
 	case s.embed == nil:
@@ -173,7 +195,7 @@ func (s *Service) searchLeg(ctx context.Context, text string, filter *store.Filt
 			// left is refused (Filter.EmbeddingModel).
 			filter.EmbeddingModel = s.chunkIdentity()
 			st.mode = ModeVector
-			st.hits, err = s.repo.SearchVector(ctx, vecs[0], filter, s.candidateWidth(limit))
+			st.hits, err = s.repo.SearchVector(ctx, vecs[0], filter, s.candidateWidth(st.mode, q, limit))
 			return st, wrap("vector search", err)
 		}
 		st.mode, st.fallback = modeFTS, "embedding provider failed: "+shortErr(err)
@@ -181,16 +203,17 @@ func (s *Service) searchLeg(ctx context.Context, text string, filter *store.Filt
 	}
 	// The word search ranks no vector: a chunk waiting for one is still found by its words.
 	filter.EmbeddingModel = ""
-	hits, err := s.repo.SearchFTS(ctx, text, filter, s.candidateWidth(limit))
+	hits, err := s.repo.SearchFTS(ctx, text, filter, s.candidateWidth(st.mode, q, limit))
 	st.hits = hits
 	return st, wrap("word search", err)
 }
 
 // rerankStage lets the reranker order the best candidates before anything is cut to the limit; its
-// scores replace the leg's, which are kept by the chunk they belong to. When the reranker fails, the
+// scores replace the leg's, which are kept by the chunk they belong to. It runs when the request and
+// the switch of the mode that answered agree it does (rerankWanted). When the reranker fails, the
 // order stands and the answer says so.
-func (s *Service) rerankStage(ctx context.Context, text string, st *searchState, skip bool, limit int) {
-	if s.cfg.Reranker == nil || len(st.hits) <= 1 || skip {
+func (s *Service) rerankStage(ctx context.Context, text string, st *searchState, q *Query, limit int) {
+	if !s.rerankWanted(st.mode, q) || len(st.hits) <= 1 {
 		return
 	}
 	st.before = make(map[[2]int64]float32, len(st.hits))
@@ -204,6 +227,23 @@ func (s *Service) rerankStage(ctx context.Context, text string, st *searchState,
 		return
 	}
 	st.mode, st.hits = st.mode+rerankSuffix, reranked
+}
+
+// rerankWanted says whether the configured reranker runs over the answer of a mode: never when none
+// is configured or the request leaves it out (SkipRerank), always when the request asks for it
+// (RerankOn); otherwise the switch of the leg that answered decides — the words' when the word search
+// answered, the vectors' when the vector order did.
+func (s *Service) rerankWanted(mode string, q *Query) bool {
+	switch {
+	case s.cfg.Reranker == nil, q.SkipRerank:
+		return false
+	case q.RerankOn:
+		return true
+	case mode == ModeVector:
+		return s.cfg.RerankVector
+	default:
+		return s.cfg.RerankWords
+	}
 }
 
 // order cuts a leg's answer to the limit the way of its mode: the provider's order with the lexical
@@ -222,7 +262,7 @@ func (st *searchState) order(text string, limit int) {
 }
 
 func (s *Service) hitsView(st searchState, start time.Time) *Result {
-	res := &Result{Mode: st.mode, Hits: make([]Hit, 0, len(st.hits)), Fallback: st.fallback, Reranker: s.cfg.RerankerName()}
+	res := &Result{Mode: st.mode, Hits: make([]Hit, 0, len(st.hits)), Fallback: st.fallback, Reranker: s.rerankerOf(st.mode), Filtered: st.filtered}
 	source := ModeWord
 	if strings.TrimSuffix(st.mode, rerankSuffix) == ModeVector {
 		source = ModeVector
@@ -238,7 +278,7 @@ func (s *Service) hitsView(st searchState, start time.Time) *Result {
 		}
 		res.Hits = append(res.Hits, Hit{Bundle: h.BundleSlug, Path: h.Path, Type: h.Type, Title: h.Title,
 			Description: h.Description, Status: h.Status, TrustTier: h.TrustTier,
-			Stale:          h.StaleMalformed || (h.StaleAfter != nil && !start.Before(*h.StaleAfter)),
+			Stale:          h.StaleAt(start),
 			Heading:        h.Heading,
 			Text:           h.Text,
 			Score:          h.Score,
@@ -293,14 +333,43 @@ func (s *Service) answerLimit(n int) int {
 	return min(max(n, 1), s.cfg.MaxLimit)
 }
 
+// rerankerOf is the reranker's name when it ordered an answer of this mode, "" when it did not run:
+// not configured, left out by the request or by the switch of the mode, or failed.
+func (s *Service) rerankerOf(mode string) string {
+	if strings.HasSuffix(mode, rerankSuffix) {
+		return s.cfg.RerankerName()
+	}
+	return ""
+}
+
 // candidateWidth is how many chunks a search fetches: the pool the reranker and the lexical pass work
-// on. With a reranker the pool is five candidates wide: the first twenty concepts of a vector order sit
-// within its first hundred chunks (the benchmark corpus, 2026-12-04).
-func (s *Service) candidateWidth(limit int) int {
-	if s.cfg.Reranker == nil {
+// on. Under a reranker that will order this leg's answer the pool is five candidates wide: the first
+// twenty concepts of a vector order sit within its first hundred chunks (the benchmark corpus,
+// 2026-12-04). Without one — none configured, or left out of this search — the pool is as wide as
+// RerankCandidates and never under four times the limit: the answer is then the one of a server
+// that has no reranker.
+func (s *Service) candidateWidth(mode string, q *Query, limit int) int {
+	if !s.rerankWanted(mode, q) {
 		return max(limit*4, s.cfg.RerankCandidates)
 	}
 	return max(limit*4, 5*s.cfg.RerankCandidates)
+}
+
+// keepStale applies the stale filter to the candidates a search read, before the reranker chooses
+// its documents and before the answer is cut: a hit the filter refuses never takes a place among
+// them. The pool is read four times the limit wide, so the answer keeps its length while every
+// fourth candidate or fewer is refused; past that it comes short, and filtered says how many went.
+func (st *searchState) keepStale(keep store.StaleFilter, now time.Time) {
+	if keep.None() {
+		return
+	}
+	kept := make([]store.Hit, 0, len(st.hits))
+	for i := range st.hits {
+		if st.hits[i].StaleAt(now) == (keep == store.StaleOnly) {
+			kept = append(kept, st.hits[i])
+		}
+	}
+	st.filtered, st.hits = len(st.hits)-len(kept), kept
 }
 
 // lowConfidence flags a vector answer that may have nothing behind it: no hit, a weak best score,

@@ -28,7 +28,6 @@ const APIVersion = "v1"
 // The document's tags: the kind of resource a line of the table is about.
 const (
 	kindConcepts = "concepts"
-	kindEpisodes = "episodes"
 	kindTasks    = "tasks"
 )
 
@@ -89,22 +88,14 @@ func (h *Handler) routes() []route {
 		adminOnly("GET", "/bundles/{slug}/lease/{path...}", h.getLease),
 		adminOnly("GET", "/bundles/{slug}/graph", h.bundleGraph),
 		adminOnly("GET", "/pulse", h.pulse),
-		both("GET", "/bundles/{slug}/episodes", store.ScopeRead, h.listEpisodes, &opDoc{summary: "A bundle's episode log, the newest first", kind: kindEpisodes, answer: reflect.TypeFor[*service.EpisodeLog](),
-			query: []queryDoc{{"since", typeString, "RFC 3339: the notes that happened at or after it"}, {"until", typeString, "RFC 3339: the notes that happened at or before it"}, {paramLimit, typeInteger, "50 by default"},
-				{"actor", typeString, "one actor's notes"}, {"q", typeString, "the text is in the note, case-insensitive"}, {"waiting", typeBoolean, "true: the unconsolidated alone"}}}),
-		// The queue as the agent's inbox, then one waiting episode by its id.
-		both("GET", "/bundles/{slug}/episodes/inbox", store.ScopeRead, h.inbox, &opDoc{summary: "The consolidation queue as the agent's inbox reads it", kind: kindEpisodes, answer: reflect.TypeFor[*service.InboxPage](),
-			query: []queryDoc{{"after", typeInteger, "an episode id: the queue after it; 0 the start"}, {"q", typeString, "finds one page by words instead, with no cursor"}, {paramLimit, typeInteger, defaultPageDoc}}}),
-		adminOnly("GET", "/bundles/{slug}/episodes/funnel", h.funnel),
-		both("GET", "/bundles/{slug}/episodes/{id}", store.ScopeRead, h.inboxEpisode, &opDoc{summary: "One waiting episode in a window of its text", kind: kindEpisodes, answer: reflect.TypeFor[*service.InboxEpisode](),
-			query: []queryDoc{{"offset", typeInteger, "where the window starts, in characters"}, {paramLimit, typeInteger, "0: the window's size, 4 KiB at most"}}}),
-		both("POST", "/bundles/{slug}/episodes/consolidate", store.ScopeWrite, h.consolidateEpisodes, &opDoc{summary: "Episodes marked consolidated", kind: kindEpisodes,
-			body: reflect.TypeFor[consolidateBody](), answer: reflect.TypeFor[*service.ConsolidateResult]()}),
 		adminOnly("GET", "/search", h.search),
 		v1Only("GET", "/search", store.ScopeRead, h.searchV1, &opDoc{summary: "A search, the answer memory_search gives", kind: "search", answer: reflect.TypeFor[*service.Result](),
-			query: []queryDoc{{"q", typeString, "what to find"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, "0: the default"}, {"mode", typeString, "vector or word; empty is the server's choice"}, {"rerank", typeString, "on or off; empty is the server's"}}}),
+			query: []queryDoc{{"q", typeString, "what to find"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, "0: the default"}, {"mode", typeString, "vector or word; empty is the server's choice"}, {"rerank", typeString, "on asks a configured reranker, off leaves it out; empty is the mode's default"}}}),
 		adminOnly("GET", "/status", h.status),
 		adminOnly("GET", "/usage", h.usage),
+		// The release check: what the last check read, and one asked now.
+		adminOnly("GET", "/update", h.update),
+		adminOnly("POST", "/update/check", h.checkUpdate),
 		both("GET", "/bundles/{slug}/lint", store.ScopeRead, h.lintBundle, &opDoc{summary: "A stored bundle against the OKF rules", kind: "lint", answer: reflect.TypeFor[*service.LintReport]()}),
 		both("POST", "/bundles/{slug}/lint/fix", store.ScopeWrite, h.lintFix, &opDoc{summary: "The safe fixes: a dry run unless the body says apply", kind: "lint",
 			body: reflect.TypeFor[lintFixBody](), answer: reflect.TypeFor[lintFixView]()}),
@@ -144,10 +135,8 @@ func (h *Handler) routes() []route {
 		both("GET", "/changes", store.ScopeRead, h.changes, &opDoc{summary: "The change feed, one page", kind: "changes", answer: reflect.TypeFor[*service.ChangePage](),
 			query: []queryDoc{{"since", typeInteger, "the cursor; absent is a baseline at the head, 0 the beginning"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, defaultPageDoc}, {"newest", typeBoolean, "the newest rows first, with no cursor: true"}}}),
 		adminOnly("GET", "/audit", h.audit),
-		// The three writes MCP has and the admin API has not: /api/v1 alone, their bodies the memory tools'
+		// The two writes MCP has and the admin API has not: /api/v1 alone, their bodies the memory tools'
 		// inputs without the bundle.
-		v1Only("POST", "/bundles/{slug}/episodes", store.ScopeWrite, h.remember, &opDoc{summary: "An episode appended to the log (memory_remember)", kind: kindEpisodes, status: http.StatusCreated,
-			body: reflect.TypeFor[rememberBody](), answer: reflect.TypeFor[rememberView]()}),
 		v1Only("PATCH", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.editConcept, &opDoc{summary: "A section's edit (memory_edit)", kind: kindConcepts,
 			body: reflect.TypeFor[conceptPatchBody](), answer: reflect.TypeFor[conceptEditView]()}),
 		v1Only("DELETE", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.deprecateConcept, &opDoc{summary: "A concept deprecated, kept and readable (memory_deprecate)", kind: kindConcepts,
@@ -199,7 +188,7 @@ func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 	tok := bearer.From(r.Context())
 	view := v1IndexView{Version: APIVersion, Routes: []v1RouteView{},
 		NotInV1: []string{"CORS", "rate limits beyond the login's", "webhooks", "the console's session cookie",
-			"the installation's routes of /api/admin: tokens, status, stats, usage, queries, audit, the pulse, the graph, the funnel, the board, the reorder, creating and deleting a bundle"}}
+			"the installation's routes of /api/admin: tokens, status, the release check, stats, usage, queries, audit, the pulse, the graph, the board, the reorder, creating and deleting a bundle"}}
 	for _, rt := range h.routes() {
 		if !rt.v1 && !rt.planned {
 			continue
@@ -247,15 +236,6 @@ type conceptPutView struct {
 	Created   bool   `json:"created"`
 	Status    string `json:"status"`
 	TrustTier string `json:"trust_tier"`
-}
-
-// consolidateBody is the body of a consolidate: the episodes by their ids,
-// the outcome, and the concepts written from them.
-type consolidateBody struct {
-	Episodes []int64  `json:"episodes"`
-	Outcome  string   `json:"outcome"`
-	Paths    []string `json:"paths"`
-	Task     string   `json:"task"`
 }
 
 // lintFixBody is the body of the lint's fix: apply stores a new version of

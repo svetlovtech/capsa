@@ -589,3 +589,24 @@ func filesOf(t *testing.T, fsys fs.FS) []string {
 	}))
 	return files
 }
+
+// TestTheReleaseLinkIsGuarded pins the console's one way to a release: the
+// link's address is what the guard answers — an https address under the
+// project's releases and nothing else — and the anchor opens a new tab with
+// noopener noreferrer. The page calls GitHub nowhere.
+func TestTheReleaseLinkIsGuarded(t *testing.T) {
+	guard := sources(t, ".js")["ui/src/release.js"]
+	require.NotEmpty(t, guard)
+	assert.Contains(t, guard, "'https://github.com/svetlovtech/capsa/releases/'")
+	assert.Contains(t, guard, "at.href.startsWith(RELEASES)")
+
+	line := sources(t, ".jsx")["ui/src/release.jsx"]
+	require.NotEmpty(t, line)
+	assert.Contains(t, line, "releaseURL(update.url)")
+	assert.Regexp(t, `<a href=\{url\} target="_blank" rel="noopener noreferrer">`, line)
+	assert.Contains(t, line, "'/api/admin/update'")
+	assert.Contains(t, line, "'/api/admin/update/check'")
+	for name, text := range sources(t, ".jsx") {
+		assert.NotContains(t, text, "api.github.com", name)
+	}
+}

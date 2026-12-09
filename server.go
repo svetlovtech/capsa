@@ -22,6 +22,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/updatecheck"
 )
 
 // Version is the release the binary was built from; `dev` when a build set nothing.
@@ -51,7 +52,8 @@ func VersionOf(set string, info *debug.BuildInfo) string {
 	return "dev"
 }
 
-// Server is one capsa process: the MCP endpoint, the admin API, the health routes and the worker.
+// Server is one capsa process: the MCP endpoint, the admin API, the health
+// routes, the worker and the release check.
 type Server struct {
 	cfg              *Config
 	providerOverride embed.Provider
@@ -60,7 +62,10 @@ type Server struct {
 	client           *helixdb.Client
 	logger           *slog.Logger
 	mux              *http.ServeMux
-	// instructions is what the MCP server tells its clients: the file named by CAPSA_INSTRUCTIONS_FILE, or "" for the built-in text.
+	// checker asks GitHub whether a newer release is out (internal/updatecheck): the worker's
+	// goroutine runs its schedule, the admin API's update routes answer it. Nil until wire builds it.
+	checker *updatecheck.Checker
+	// instructions is the house's own text, sent after the MCP server's agreement: the file named by CAPSA_INSTRUCTIONS_FILE, or "" for the agreement alone.
 	instructions string
 	// prunedAt: when the worker last ran the query log's retention; the worker's goroutine alone touches it.
 	prunedAt time.Time
@@ -141,6 +146,9 @@ func (s *Server) wire(ctx context.Context, client *helixdb.Client, provider embe
 	if s.instructions, err = s.cfg.InstructionsText(); err != nil {
 		return err
 	}
+	// The release check is on unless CAPSA_UPDATE_CHECK is off; a Config built
+	// by hand is off, so no test asks GitHub.
+	s.checker = updatecheck.New(BuildVersion(), s.cfg.UpdateCheck)
 	noteConsoleLoopback(logger, s.cfg.HTTPAddr)
 	s.routes()
 	return nil
@@ -192,7 +200,7 @@ func (s *Server) routes() {
 	// The page is open; the data behind it is not: every /api/admin call carries
 	// a session's cookie or the admin token. The root leads to it from loopback.
 	refusals := bearer.NewRefusalLog(s.logger)
-	api.NewHandler(s.svc).RefusalsTo(refusals.See).Register(mux)
+	api.NewHandler(s.svc).ChecksFrom(s.checker).RefusalsTo(refusals.See).Register(mux)
 	bearer.MountLoopbackOnly(mux, bearer.RouteRoot, http.RedirectHandler("/admin/", http.StatusFound), refusals.See)
 	bearer.MountLoopbackOnly(mux, bearer.RouteConsole, http.RedirectHandler("/admin/", http.StatusMovedPermanently), refusals.See)
 	bearer.MountLoopbackOnly(mux, bearer.RouteConsoleTree, http.StripPrefix("/admin", adminui.Handler()), refusals.See)
@@ -207,8 +215,11 @@ func (s *Server) Handler() http.Handler {
 // RunWorker does the server's periodic work every IndexInterval until ctx is
 // done: the janitors always, the pending chunks and the near edges when there
 // is a provider, and the query log's fold and retention. The first pass runs at
-// start, so a restart releases what ran out while the server was down.
+// start, so a restart releases what ran out while the server was down. The
+// release check runs beside it on a schedule of its own — a minute after the
+// start, then once a day — in a goroutine that ends with the same ctx.
 func (s *Server) RunWorker(ctx context.Context) error {
+	go s.checker.Run(ctx)
 	// A hand-built Config may leave the interval at zero: then the start pass is the only one.
 	var ticks <-chan time.Time
 	if s.cfg.IndexInterval > 0 {
@@ -345,17 +356,9 @@ func (s *Server) expireSessions(ctx context.Context) {
 	}
 }
 
-// indexOnce embeds the pending chunks, the waiting episodes' backlog vectors
-// first: the consolidation queue is right soon after a burst. A failure is
-// logged and left for the next tick: the worker outlives a provider outage.
+// indexOnce embeds the pending chunks. A failure is logged and left for the
+// next tick: the worker outlives a provider outage.
 func (s *Server) indexOnce(ctx context.Context) {
-	if n, err := s.svc.EmbedEpisodes(ctx, 256); err != nil {
-		if !errors.Is(err, context.Canceled) {
-			s.logger.Warn("capsa: embedding waiting episodes", "error", err)
-		}
-	} else if n > 0 {
-		s.logger.Info("capsa: embedded waiting episodes", "count", n)
-	}
 	pass, err := s.svc.IndexPass(ctx, 256)
 	switch {
 	case errors.Is(err, context.Canceled):

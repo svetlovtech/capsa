@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"testing"
@@ -130,6 +131,10 @@ func TestSearchFiltersHoldInBothModes(t *testing.T) {
 	seedChunk(t, r, far, &chunkSpec{text: "сервисом тоже", vec: unit(4), model: "m"})
 	tagConcept(t, r, ssh, "prod")
 	tagConcept(t, r, port, "dev")
+	// The path prefix is a filter inside the traversal: the rows that ask for
+	// it name no property the engine reads without an index.
+	diagnosed := "Concept.path"
+	before := engineQueries(ctx, t, r.client, diagnosed)
 
 	modes := []struct {
 		name string
@@ -159,6 +164,11 @@ func TestSearchFiltersHoldInBothModes(t *testing.T) {
 		{"a bundle inside the restriction", Filter{BundleID: kb.ID, BundleIDs: []string{kb.ID, ops.ID}}, []string{pathConventionsDeploy, pathHostsContaboMain}},
 		{"a bundle outside the restriction", Filter{BundleID: kb.ID, BundleIDs: []string{ops.ID}}, nil},
 		{"a bundle nobody restricted", Filter{BundleID: ops.ID}, []string{pathElsewhere}},
+		{"a path prefix", Filter{PathPrefix: "conventions/"}, []string{pathConventionsDeploy}},
+		{"a path prefix with the not-current", Filter{PathPrefix: "conventions/", IncludeNotCurrent: true}, []string{pathConventionsDeploy, "conventions/old"}},
+		{"a path prefix that is a folder's own name", Filter{PathPrefix: "hosts"}, []string{pathHostsContaboMain}},
+		{"a path prefix inside the restriction", Filter{PathPrefix: "conventions/", BundleIDs: []string{kb.ID, ops.ID}}, []string{pathConventionsDeploy}},
+		{"a path prefix nothing is under", Filter{PathPrefix: "facts/"}, nil},
 	} {
 		for _, mode := range modes {
 			hits, err := mode.run(&tc.filter, 50)
@@ -171,6 +181,54 @@ func TestSearchFiltersHoldInBothModes(t *testing.T) {
 				assert.Contains(t, tc.want, narrow[0].Path)
 			}
 		}
+	}
+	assert.Empty(t, engineAdded(before, engineQueries(ctx, t, r.client, diagnosed)), "the path prefix asked for no scan of Concept.path")
+}
+
+// A path prefix that keeps every concept leaves the answer as it was: in both
+// modes the top hits, in their order, are the search's own.
+func TestAPrefixThatKeepsEveryConceptChangesNoHit(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	kb := seedBundle(t, r, "kb")
+	const concepts = 12
+	for i := range concepts {
+		c := seedFull(t, r, kb, &conceptSpec{path: fmt.Sprintf("notes/%02d", i), typ: typeNote})
+		// Near the query in proportion to i: no two as far, so the order is the distance's.
+		vec := unit(0)
+		vec[i+1] = float32(concepts-i) / concepts
+		seedChunk(t, r, c, &chunkSpec{text: fmt.Sprintf("строка номер %d", i), vec: vec, model: "m"})
+	}
+	order := func(hits []Hit) []string {
+		out := make([]string, 0, len(hits))
+		for _, h := range hits {
+			out = append(out, h.Path)
+		}
+		return out
+	}
+	modes := []struct {
+		name string
+		run  func(prefix string, limit int) ([]Hit, error)
+	}{
+		{modeVector, func(prefix string, limit int) ([]Hit, error) {
+			return r.SearchVector(ctx, unit(0), &Filter{EmbeddingModel: "m", PathPrefix: prefix}, limit)
+		}},
+		{"words", func(prefix string, limit int) ([]Hit, error) {
+			return r.SearchFTS(ctx, "строка номер", &Filter{PathPrefix: prefix}, limit)
+		}},
+	}
+	for _, m := range modes {
+		for _, limit := range []int{concepts, concepts / 2} {
+			plain, err := m.run("", limit)
+			require.NoError(t, err, m.name)
+			all, err := m.run("notes/", limit)
+			require.NoError(t, err, m.name)
+			require.Len(t, all, limit, "%s: limit %d", m.name, limit)
+			assert.Equal(t, order(plain), order(all), "%s: limit %d: a prefix that keeps every concept", m.name, limit)
+		}
+		none, err := m.run("facts/", concepts)
+		require.NoError(t, err, m.name)
+		assert.Empty(t, none, "%s: a prefix nothing is under is an empty answer", m.name)
 	}
 }
 

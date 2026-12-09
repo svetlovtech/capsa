@@ -4,7 +4,7 @@ package mcp
 // goconst asks for a name where a literal carries one meaning three times or
 // more. The same bytes in another role take another name of their own
 // (testVersion, testCompany, groupsAll beside tokenAll); a name the package
-// already has (GroupMemory, GroupCore, GroupTasks, listingEpisodes) is reused,
+// already has (GroupMemory, GroupCore, GroupTasks) is reused,
 // not redefined.
 const (
 	// The fixture server and its tokens.
@@ -23,50 +23,51 @@ const (
 	groupsCoreTasks   = "core,tasks"
 
 	// The JSON keys of the tools' answers and input schemas.
-	keyName         = "name"
-	keyTitle        = "title"
-	keyVersion      = "version"
-	keyType         = "type"
-	keyStatus       = "status"
-	keyBundle       = "bundle"
-	keyPath         = "path"
-	keyPaths        = "paths"
-	keyKind         = "kind"
-	keyFields       = "fields"
-	keyLimit        = "limit"
-	keyPut          = "put"
-	keyDescription  = "description"
-	keyInstructions = "instructions"
-	keyTasks        = "tasks" // the task_list answer's array, not the group
+	keyName              = "name"
+	keyTitle             = "title"
+	keyVersion           = "version"
+	keyType              = "type"
+	keyStatus            = "status"
+	keyBundle            = "bundle"
+	keyPath              = "path"
+	keyPaths             = "paths"
+	keyKind              = "kind"
+	keyFields            = "fields"
+	keyContent           = "content" // a write's, and a row's key in the ratchet's table
+	keyLimit             = "limit"
+	keyPut               = "put"
+	keyDescription       = "description"
+	keyInstructions      = "instructions"
+	keyInstructionsFour  = "instructions, four rules"
+	keyInstructionsThree = "instructions, three rules"
+	keyTasks             = "tasks" // the task_list answer's array, not the group
 
 	// The tools' names, as the catalog and the calls say them.
-	toolMemorySearch      = "memory_search"
-	toolMemoryGet         = "memory_get"
-	toolMemoryInbox       = "memory_inbox"
-	toolMemoryList        = "memory_list"
-	toolMemoryChanges     = "memory_changes"
-	toolMemoryWhoami      = "memory_whoami"
-	toolMemoryEdit        = "memory_edit"
-	toolMemoryDeprecate   = "memory_deprecate"
-	toolMemoryRemember    = "memory_remember"
-	toolMemoryStore       = "memory_store"
-	toolMemoryConsolidate = "memory_consolidate"
-	toolOKFLint           = "okf_lint"
-	toolMemoryHealth      = "memory_health"
-	toolTaskList          = "task_list"
-	toolTaskClaim         = "task_claim"
-	toolTaskCreate        = "task_create"
-	toolTaskUpdate        = "task_update"
-	toolTaskNote          = "task_note"
+	toolMemorySearch    = "memory_search"
+	toolMemoryGet       = "memory_get"
+	toolMemoryList      = "memory_list"
+	toolMemoryChanges   = "memory_changes"
+	toolMemoryWhoami    = "memory_whoami"
+	toolMemoryEdit      = "memory_edit"
+	toolMemoryDeprecate = "memory_deprecate"
+	toolMemoryStore     = "memory_store"
+	toolOKFLint         = "okf_lint"
+	toolMemoryHealth    = "memory_health"
+	toolTaskList        = "task_list"
+	toolTaskClaim       = "task_claim"
+	toolTaskCreate      = "task_create"
+	toolTaskUpdate      = "task_update"
+	toolTaskNote        = "task_note"
+
+	fieldExpectedVersion = "expected_version" // the two writes' argument
 
 	// The fixtures' other repeated strings.
-	hintBundlePath   = "bundle path"          // the required-arguments hint
-	fieldDerivedFrom = "derived_from"         // the memory_edit argument
-	typeNote         = "Note"                 // the fixture concepts' type
-	statusStable     = "stable"               // the fixture concepts' status
-	tierUnverified   = "unverified"           // the fixture concepts' trust tier
-	modeVector       = "vector"               // the search and inbox answer's mode
-	fmEnd            = "---"                  // the frontmatter's end line
-	baseVersion      = "1.2.3"                // the whoami identity test's version
-	errRunCancelled  = "server run cancelled" // the Run call's failure message
+	hintBundlePath  = "bundle path"          // the required-arguments hint
+	typeNote        = "Note"                 // the fixture concepts' type
+	statusStable    = "stable"               // the fixture concepts' status
+	tierUnverified  = "unverified"           // the fixture concepts' trust tier
+	modeVector      = "vector"               // the search answer's mode
+	fmEnd           = "---"                  // the frontmatter's end line
+	baseVersion     = "1.2.3"                // the whoami identity test's version
+	errRunCancelled = "server run cancelled" // the Run call's failure message
 )

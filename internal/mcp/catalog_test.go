@@ -57,7 +57,12 @@ var coreTools = []string{searchTool.Name, getTool.Name, putTool.Name, editTool.N
 // SDK's own transport: the exact bytes on the wire.
 func listedTools(t *testing.T, tok *store.Token, groups []string) (tools *gomcp.ListToolsResult, instructions string) {
 	t.Helper()
-	srv := New(nil, Options{Version: testVersion, Groups: groups})
+	return servedTools(t, New(nil, Options{Version: testVersion, Groups: groups}), tok)
+}
+
+// servedTools is tools/list and the instructions as a client of the token receives srv.
+func servedTools(t *testing.T, srv *Server, tok *store.Token) (tools *gomcp.ListToolsResult, instructions string) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	ct, st := gomcp.NewInMemoryTransports()
 	done := make(chan error, 1)
@@ -70,7 +75,7 @@ func listedTools(t *testing.T, tok *store.Token, groups []string) (tools *gomcp.
 	require.NoError(t, cs.Close())
 	cancel()
 	require.NoError(t, <-done)
-	return res, srv.opts.Instructions
+	return res, cs.InitializeResult().Instructions
 }
 
 // catalogSizes is a tool's entry, part by part, in compact JSON bytes.
@@ -126,7 +131,6 @@ var groupSets = []struct {
 }{
 	{groupsAll, nil, nil},
 	{GroupMemory, []string{GroupMemory}, []string{GroupMemory}},
-	{"memory+consolidate", []string{GroupMemory, GroupConsolidate}, []string{GroupMemory, GroupConsolidate}},
 	{groupsMemoryLint, []string{GroupMemory, GroupLint}, []string{GroupMemory, GroupLint}},
 	{"memory+tasks", []string{GroupMemory, GroupTasks}, []string{GroupMemory, GroupTasks}},
 	{GroupCore, []string{GroupCore}, []string{GroupCore}},
@@ -242,12 +246,12 @@ func TestCatalogTable(t *testing.T) {
 	fmt.Printf("  %-20s %s\n", GroupCore, strings.Join(coreCells, " | "))
 }
 
-// The ratchet: a description is within 50 words, and a group set's catalog
-// does not grow past its ceiling — the measured bytes plus a margin — as a
-// whole and part by part: descriptions, input schemas, output schemas and
-// annotations each have their own, so a diet in one cannot pay for growth in
-// another. A tool that needs more says so here, with its reason, and the
-// number moves.
+// The ratchet: a description is within 50 words and says when to reach for its
+// tool, and a group set's catalog does not grow past its ceiling — the measured
+// bytes plus a margin — as a whole and part by part: descriptions, input
+// schemas, output schemas and annotations each have their own, so a diet in one
+// cannot pay for growth in another. A tool that needs more says so here, with
+// its reason, and the number moves.
 const maxDescriptionWords = 50
 
 // catalogCeiling is one group set's ceilings, in compact JSON bytes. A
@@ -257,19 +261,17 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:            {31460, 4860, 10800, 12590, 1470}, // 30 542 B, 7 255 tokens at 4.21 B/t, 2026-12-09: descriptions 4 717, input 10 476, output 12 217, annotations 1 426
-	GroupMemory:          {13170, 2310, 5410, 4110, 710},    // 13 100 B, 3 112 tokens at 4.21 B/t, 2026-12-09: descriptions 2 234, input 5 250, output 3 982, annotations 686
-	"memory+consolidate": {18190, 3020, 7100, 6390, 870},    // 17 975 B, 4 270 tokens at 4.21 B/t, 2026-12-09: descriptions 2 929, input 6 885, output 6 196, annotations 841
-	groupsMemoryLint:     {18100, 2840, 6170, 7410, 870},    // 17 883 B, 4 248 tokens at 4.21 B/t, 2026-12-09: descriptions 2 749, input 5 990, output 7 187, annotations 842
-	"memory+tasks":       {21520, 3620, 8680, 7010, 1150},   // 21 203 B, 5 036 tokens at 4.21 B/t, 2026-12-09: descriptions 3 507, input 8 420, output 6 798, annotations 1 115
-	GroupCore:            {8770, 1360, 3390, 3030, 390},     // 8 512 B, 2 022 tokens at 4.21 B/t, 2026-12-09: descriptions 1 313, input 3 285, output 2 938, annotations 376
+	groupsAll:        {24880, 3730, 8700, 9820, 1180}, // 24 855 B, 5 904 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, and memory_search's reranker sentence; descriptions 3 728, input 8 694, output 9 811, annotations 1 180
+	GroupMemory:      {12390, 1970, 4970, 3950, 600},  // 12 338 B, 2 931 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, and memory_search's reranker sentence; descriptions 1 969, input 4 966, output 3 948, annotations 595
+	groupsMemoryLint: {17010, 2490, 5710, 7000, 760},  // 16 966 B, 4 030 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, and memory_search's reranker sentence; descriptions 2 487, input 5 706, output 6 995, annotations 751
+	"memory+tasks":   {20270, 3210, 7960, 6770, 1030}, // 20 227 B, 4 805 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, and memory_search's reranker sentence; descriptions 3 210, input 7 954, output 6 764, annotations 1 024
+	GroupCore:        {8450, 1250, 3220, 2970, 380},   // 8 406 B, 1 997 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, and memory_search's reranker sentence; descriptions 1 242, input 3 220, output 2 968, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
 // holds for the ones that will register too.
 func everyTool() []*gomcp.Tool {
-	return []*gomcp.Tool{searchTool, getTool, listTool, putTool, deprecateTool, rememberTool, whoamiTool, editTool, changesTool,
-		inboxTool, consolidateTool,
+	return []*gomcp.Tool{searchTool, getTool, listTool, putTool, deprecateTool, whoamiTool, editTool, changesTool,
 		lintTool, healthTool, taskListTool, taskClaimTool, taskCreateTool, taskUpdateTool, taskNoteTool}
 }
 
@@ -282,43 +284,57 @@ func TestCatalogRatchet(t *testing.T) {
 	// The sentences a model needs to pick a tool right, each one a wrong call it prevents: a diet must not
 	// bring a wrong call back.
 	for tool, needs := range map[*gomcp.Tool][]string{
-		searchTool:      {"episode log", "any language", "low_confidence"},
-		getTool:         {"trimmed", "offset=next_offset"},
-		rememberTool:    {"does not search", toolMemoryStore},
-		putTool:         {"frontmatter", "new version", "answers near"},
-		changesTool:     {"since a cursor", "never content"},
-		lintTool:        {"Changes nothing unless fix is apply"},
-		healthTool:      {"okf_lint", "changes nothing"},
-		taskClaimTool:   {"renewed", "task:null", "lease_expires_at"},
-		editTool:        {fieldDerivedFrom},
-		inboxTool:       {"suggestions, not decisions", "duplicates folded", "q: waiting episodes by words", "does not consolidate, search concepts or mark", "memory_consolidate marks"},
-		consolidateTool: {"Changes no concept", "deletes nothing", fieldDerivedFrom},
+		searchTool:     {"any language", "low_confidence"},
+		getTool:        {"trimmed", "offset=next_offset"},
+		putTool:        {"frontmatter", "new version", "answers near"},
+		changesTool:    {"since a cursor", "never content"},
+		lintTool:       {"Changes nothing unless fix is apply"},
+		healthTool:     {"okf_lint", "changes nothing"},
+		taskClaimTool:  {"renewed", "task:null", "lease_expires_at"},
+		editTool:       {"frontmatter stays"},
+		taskCreateTool: {toolTaskClaim},
 	} {
 		for _, need := range needs {
 			assert.Contains(t, tool.Description, need, "%s's description keeps %q", tool.Name, need)
 		}
+	}
+	// Every description opens with its when — the agreement (server.go) says why a tool is
+	// reached for, the catalog says when — and a diet must not take it away.
+	for tool, when := range map[*gomcp.Tool]string{
+		searchTool:     "at the start of any task",
+		getTool:        "when a search names its path",
+		listTool:       "To see what a folder holds",
+		changesTool:    "To refetch what moved",
+		putTool:        "Before a context is lost",
+		deprecateTool:  "When a concept is wrong or replaced",
+		whoamiTool:     "To learn the bundles this token reaches",
+		editTool:       "When one section changes",
+		lintTool:       "Before you store a draft",
+		healthTool:     "Before a cleanup",
+		taskCreateTool: "When the user speaks of a task",
+		taskListTool:   "To see what is open",
+		taskClaimTool:  "before you work it",
+		taskUpdateTool: "When the work is done, fails or changes hands",
+		taskNoteTool:   "As you work, under your claim",
+		grepTool:       "when the words are known",
+	} {
+		assert.Contains(t, tool.Description, when, "%s's description says when: %q", tool.Name, when)
 	}
 	assert.False(t, lintTool.Annotations.ReadOnlyHint, "okf_lint writes on fix: apply: not read-only")
 	assert.True(t, healthTool.Annotations.ReadOnlyHint, "memory_health reads alone")
 	for _, set := range groupSets {
 		t.Run(set.name, func(t *testing.T) {
 			tools, instructions, size := catalogBytes(t, set.groups)
-			// 845 measured, 2026-12-08: under the 850 the cap holds.
-			assert.LessOrEqual(t, len(instructions), 850, "the instructions stay short: 845 measured")
-			// The sentences a stand of agents needed and did not have: a diet must not bring that back.
-			for _, need := range []string{
-				// A stand with no provider searched by words; the
-				// instructions said «found by meaning».
-				"or by words when no embeddings provider is set",
-				// Eleven default pages of 100 rows and eighteen default
-				// search answers were a run's first read.
-				"fields keeps a page or a search small",
-				// The queue: an agent read everything and wrote nothing,
-				// twice.
-				toolMemoryInbox, fieldDerivedFrom, toolMemoryConsolidate,
-			} {
+			assert.LessOrEqual(t, len(instructions), maxInstructionsChars, "the instructions enter every client's context")
+			// The rules every scope set reads; the task's and the store's only where their tools are
+			// listed (TestAgreementNamesNoToolOutsideTheCatalog).
+			for _, need := range []string{ruleSearch, ruleTheStore, ruleNothingSensitive, agreementClosing} {
 				assert.Contains(t, instructions, need, "the instructions say %q", need)
 			}
+			if slices.ContainsFunc(tools.Tools, func(tool *gomcp.Tool) bool { return tool.Name == toolTaskCreate }) {
+				assert.Contains(t, instructions, ruleTask, "a set with task_create reads the task's rule")
+			}
+			assert.Contains(t, instructions, ruleStore, "a token that can store reads the store's rule")
 			sum := catalogSum(tools)
 			ceiling := catalogCeilings[set.name]
 			for _, part := range []struct {
@@ -370,24 +386,21 @@ func TestParameterRatchet(t *testing.T) {
 		taskCreateTool.Name: {keyDescription: "goes in body"},
 	}
 	table := map[string][2]string{
-		toolMemorySearch:      {"include_deprecated", "query"},
-		toolMemoryGet:         {hintBundlePath, hintBundlePath},
-		toolMemoryList:        {"bundle include_deprecated", keyBundle},
-		toolMemoryChanges:     {"", ""},
-		toolMemoryWhoami:      {"", ""},
-		toolMemoryEdit:        {hintBundlePath, "bundle path section"},
-		toolMemoryStore:       {hintBundlePath, "bundle path content"},
-		toolMemoryDeprecate:   {hintBundlePath, hintBundlePath},
-		toolMemoryRemember:    {keyBundle, "bundle text"},
-		toolMemoryInbox:       {keyBundle, keyBundle},
-		toolMemoryConsolidate: {keyBundle, "bundle episodes outcome"},
-		toolOKFLint:           {"", ""},
-		toolMemoryHealth:      {"", ""}, // the lint group's read: a bundle named or none
-		toolTaskList:          {keyBundle, keyBundle},
-		toolTaskClaim:         {keyBundle, keyBundle},
-		toolTaskCreate:        {keyBundle, "bundle title"},
-		toolTaskUpdate:        {"action bundle path", "bundle path action"},
-		toolTaskNote:          {hintBundlePath, "bundle path text"}, // the task journal's tool
+		toolMemorySearch:    {"include_deprecated", "query"},
+		toolMemoryGet:       {hintBundlePath, hintBundlePath},
+		toolMemoryList:      {"bundle include_deprecated", keyBundle},
+		toolMemoryChanges:   {"", ""},
+		toolMemoryWhoami:    {"", ""},
+		toolMemoryEdit:      {hintBundlePath, "bundle path section"},
+		toolMemoryStore:     {hintBundlePath, "bundle path content"},
+		toolMemoryDeprecate: {hintBundlePath, hintBundlePath},
+		toolOKFLint:         {"", ""},
+		toolMemoryHealth:    {"", ""}, // the lint group's read: a bundle named or none
+		toolTaskList:        {keyBundle, keyBundle},
+		toolTaskClaim:       {keyBundle, keyBundle},
+		toolTaskCreate:      {keyBundle, "bundle title"},
+		toolTaskUpdate:      {"action bundle path", "bundle path action"},
+		toolTaskNote:        {hintBundlePath, "bundle path text"}, // the task journal's tool
 	}
 	require.Len(t, table, len(everyTool()))
 	undescribed, withBundle := 0, 0
@@ -421,8 +434,8 @@ func TestParameterRatchet(t *testing.T) {
 			withBundle++
 		}
 	}
-	assert.Equal(t, 22, undescribed, "the parameters without a description") // 20 + task_note's bundle and path
-	assert.Equal(t, 13, withBundle, "the tools that require bundle")         // 12 + task_note
+	assert.Equal(t, 19, undescribed, "the parameters without a description") // 17 + task_note's bundle and path
+	assert.Equal(t, 10, withBundle, "the tools that require bundle")         // 9 + task_note
 }
 
 // catalogKept is the file the catalog's exact bytes are kept in: the instructions, and tools/list for
@@ -438,9 +451,15 @@ const docsFile = "../../docs/mcp.md"
 
 // catalogKeptFile is the kept file.
 type catalogKeptFile struct {
-	InstructionsBytes int           `json:"instructions_bytes"`
-	Instructions      string        `json:"instructions"`
-	Cells             []catalogCell `json:"cells"`
+	InstructionsBytes int    `json:"instructions_bytes"`
+	Instructions      string `json:"instructions"`
+	// The agreement as a token without the task tools reads it: four rules.
+	InstructionsFourBytes int    `json:"instructions_four_bytes"`
+	InstructionsFour      string `json:"instructions_four"`
+	// The agreement as a token that cannot store reads it: three rules.
+	InstructionsThreeBytes int           `json:"instructions_three_bytes"`
+	InstructionsThree      string        `json:"instructions_three"`
+	Cells                  []catalogCell `json:"cells"`
 }
 
 // cell is the profile's cell of the file, or nil.
@@ -474,6 +493,22 @@ func encodeKept(f catalogKeptFile) ([]byte, error) {
 		return nil, err
 	}
 	b.Write(instructions)
+	b.WriteString(",\n  \"instructions_four_bytes\": ")
+	fmt.Fprintf(&b, "%d", f.InstructionsFourBytes)
+	b.WriteString(",\n  \"instructions_four\": ")
+	four, err := json.Marshal(f.InstructionsFour)
+	if err != nil {
+		return nil, err
+	}
+	b.Write(four)
+	b.WriteString(",\n  \"instructions_three_bytes\": ")
+	fmt.Fprintf(&b, "%d", f.InstructionsThreeBytes)
+	b.WriteString(",\n  \"instructions_three\": ")
+	three, err := json.Marshal(f.InstructionsThree)
+	if err != nil {
+		return nil, err
+	}
+	b.Write(three)
 	b.WriteString(",\n  \"cells\": [\n")
 	for i, c := range f.Cells {
 		if i > 0 {
@@ -547,11 +582,22 @@ func catalogLive(t *testing.T, f *fixture) catalogKeptFile {
 			live.Cells = append(live.Cells, catalogCell{Set: set.name, Profile: p.name, Tools: count(raw), Bytes: len(raw), ToolsList: raw})
 		}
 	}
-	// The instructions are server/discover's answer (docs/mcp.md §1).
-	_, env := f.endpoint(t, f.plain[tokenReader]).rpc("server/discover", "")
-	require.False(t, env.Result.IsError, "server/discover answers")
-	require.NotEmpty(t, env.Result.Instructions, "server/discover carries the instructions")
-	live.Instructions, live.InstructionsBytes = env.Result.Instructions, len(env.Result.Instructions)
+	// The instructions are server/discover's answer (docs/mcp.md §1): the five rules to a token with
+	// the task tools and the store, the four to one without the task tools, the three to one that
+	// cannot store.
+	discover := func(srv *Server, token string) string {
+		t.Helper()
+		_, env := (&endpoint{t: t, url: served(t, srv), token: token}).rpc("server/discover", "")
+		require.False(t, env.Result.IsError, "server/discover answers")
+		require.NotEmpty(t, env.Result.Instructions, "server/discover carries the instructions")
+		return env.Result.Instructions
+	}
+	live.Instructions = discover(every, f.plain[tokenAdmin])
+	live.InstructionsBytes = len(live.Instructions)
+	live.InstructionsFour = discover(New(f.svc, Options{Version: testVersion, Groups: []string{GroupMemory}}), f.plain[tokenWriter])
+	live.InstructionsFourBytes = len(live.InstructionsFour)
+	live.InstructionsThree = discover(every, f.plain[tokenReader])
+	live.InstructionsThreeBytes = len(live.InstructionsThree)
 	return live
 }
 
@@ -618,6 +664,10 @@ func TestCatalogKeptBytes(t *testing.T) {
 	kept := readKept(t)
 	assert.Equal(t, kept.Instructions, live.Instructions, "the instructions")
 	assert.Equal(t, kept.InstructionsBytes, live.InstructionsBytes, "the instructions' bytes")
+	assert.Equal(t, kept.InstructionsFour, live.InstructionsFour, "the four rules")
+	assert.Equal(t, kept.InstructionsFourBytes, live.InstructionsFourBytes, "the four rules' bytes")
+	assert.Equal(t, kept.InstructionsThree, live.InstructionsThree, "the three rules")
+	assert.Equal(t, kept.InstructionsThreeBytes, live.InstructionsThreeBytes, "the three rules' bytes")
 	require.Len(t, kept.Cells, len(live.Cells), "a cell a profile")
 	for i := range live.Cells {
 		want, got := live.Cells[i], kept.Cells[i]
@@ -753,7 +803,15 @@ func TestCatalogBytesDocument(t *testing.T) {
 	}
 	line, ok := lines[[2]string{"—", keyInstructions}]
 	require.True(t, ok, "%s §3a has the line of the instructions", docsFile)
-	assert.Equal(t, kept.InstructionsBytes, line[1], "%s §3a: the instructions' bytes", docsFile)
+	assert.Equal(t, kept.InstructionsBytes, line[1], "%s §3a: the instructions' bytes")
 	delete(lines, [2]string{"—", keyInstructions})
+	line, ok = lines[[2]string{"—", keyInstructionsFour}]
+	require.True(t, ok, "%s §3a has the line of the four rules", docsFile)
+	assert.Equal(t, kept.InstructionsFourBytes, line[1], "%s §3a: the four rules' bytes", docsFile)
+	delete(lines, [2]string{"—", keyInstructionsFour})
+	line, ok = lines[[2]string{"—", keyInstructionsThree}]
+	require.True(t, ok, "%s §3a has the line of the three rules", docsFile)
+	assert.Equal(t, kept.InstructionsThreeBytes, line[1], "%s §3a: the three rules' bytes", docsFile)
+	delete(lines, [2]string{"—", keyInstructionsThree})
 	assert.Empty(t, lines, "%s §3a: every line is a profile of the kept file", docsFile)
 }

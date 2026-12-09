@@ -29,8 +29,6 @@ func seedConceptIn(t *testing.T, r *Repo, b *Bundle, path string) {
 	w.Bind("ke", helix.G().N(helix.NodeVar("c")).AddE(helixdb.EdgeHasChunk, helix.NodeVar("k"), nil))
 	w.Bind("v", helix.G().N(helix.NodeVar("c")).AddN(helixdb.LabelVersion, helix.Props{helix.Prop(extraVersion, helix.ExprVal(int64(1)))}))
 	w.Bind("ve", helix.G().N(helix.NodeVar("c")).AddE(helixdb.EdgeHasVersion, helix.NodeVar("v"), nil))
-	w.Bind("ep", helix.G().N(helix.NodeVar("b")).AddN(helixdb.LabelEpisode, helix.Props{helix.Prop(auditSeqProp, helix.ExprVal(float64(1)))}))
-	w.Bind("ee", helix.G().N(helix.NodeVar("b")).AddE(helixdb.EdgeHasEpisode, helix.NodeVar("ep"), nil))
 	mustSend(t, r, w)
 }
 
@@ -83,7 +81,7 @@ func TestBundlesAreCreatedRefreshedListedAndDeleted(t *testing.T) {
 
 	// The deletion takes everything that hung under the bundle, with its row.
 	require.NoError(t, r.DeleteBundle(ctx, "kb", &AuditRow{Actor: ScopeAdmin, Action: "bundle.delete", Extra: map[string]any{"slug": "kb"}}))
-	for _, label := range []string{helixdb.LabelConcept, helixdb.LabelChunk, helixdb.LabelVersion, helixdb.LabelEpisode} {
+	for _, label := range []string{helixdb.LabelConcept, helixdb.LabelChunk, helixdb.LabelVersion} {
 		assert.Zero(t, countNodes(ctx, t, r, label), "%s went with the bundle", label)
 	}
 	assert.Equal(t, int64(1), countNodes(ctx, t, r, helixdb.LabelBundle), "ops stands, alone")

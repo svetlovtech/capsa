@@ -23,14 +23,16 @@ type statusView struct {
 	// a class and never a message, which can echo a key or an address. Absent
 	// when the last pass embedded everything it tried.
 	ProviderError embed.FailureClass `json:"provider_error,omitempty"`
-	// EpisodesWaiting is how many episodes wait in the consolidation queue, over every bundle.
-	EpisodesWaiting int `json:"episodes_waiting"`
 	// StaleEmbeddings counts the chunks that carry a vector another model
 	// made than the configured one: not ranked until `capsa index` has made
 	// them again.
 	StaleEmbeddings int `json:"stale_embeddings"`
 	// Reranker is the configured reranker's name, "" when there is none: the console offers "rerank on" only when the server has one.
 	Reranker string `json:"reranker,omitempty"`
+	// Rerank is the reranker's switch per search mode — words and vector, the two legs a search answers
+	// by — for the console to say which answers a configured reranker orders by default, and to send the
+	// choice of a request against it. Absent when no reranker is configured: nothing is switched then.
+	Rerank *rerankSwitches `json:"rerank,omitempty"`
 	// ChunksIndexed is how many chunks carry a vector of the configured
 	// identity, ChunksTotal every chunk: the progress of the indexing.
 	ChunksIndexed int64 `json:"chunks_indexed"`
@@ -48,6 +50,13 @@ type statusView struct {
 type memoryView struct {
 	HeapInUse uint64 `json:"heap_in_use_bytes"`
 	Resident  uint64 `json:"resident_bytes"`
+}
+
+// rerankSwitches is whether a configured reranker orders the answer of each search mode when a
+// request leaves the choice to the server.
+type rerankSwitches struct {
+	Words  bool `json:"words"`
+	Vector bool `json:"vector"`
 }
 
 // processMemory reads the heap in use and the resident size (VmRSS of /proc/self/status, in bytes; zero where there is no /proc).
@@ -73,20 +82,15 @@ func processMemory() memoryView {
 	return view
 }
 
-// status reports whether vector search is available, how many episodes wait,
-// how many chunks carry a stale vector, the indexing and the process's
-// memory, and, when the provider refused something in the last indexing
-// pass, why it did not embed: a class, never a message. `?rows=1` adds a
+// status reports whether vector search is available, how many chunks carry a
+// stale vector, the indexing and the process's memory, and, when the
+// provider refused something in the last indexing pass, why it did not
+// embed: a class, never a message. `?rows=1` adds a
 // row a bundle, the listing that walks every chunk, which the screen asks
 // on a mount and on a refresh alone. It is whole-installation data: a
 // bundle-restricted token reads a bundle's row on /bundles alone.
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	if !wholeInstallation(w, r) {
-		return
-	}
-	waiting, err := h.svc.WaitingEpisodes(r.Context())
-	if err != nil {
-		respond(w, nil, err)
 		return
 	}
 	stale, err := h.svc.StaleEmbeddings(r.Context())
@@ -99,8 +103,12 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	view := statusView{Embeddings: h.svc.HasEmbeddings(), ProviderError: h.svc.ProviderFailure(), EpisodesWaiting: waiting, StaleEmbeddings: stale,
+	view := statusView{Embeddings: h.svc.HasEmbeddings(), ProviderError: h.svc.ProviderFailure(), StaleEmbeddings: stale,
 		Reranker: h.svc.RerankerName(), ChunksIndexed: indexed, ChunksTotal: total, Memory: processMemory()}
+	if view.Reranker != "" {
+		words, vector := h.svc.RerankSwitches()
+		view.Rerank = &rerankSwitches{Words: words, Vector: vector}
+	}
 	if r.URL.Query().Get("rows") == "1" {
 		if view.Bundles, err = h.svc.IndexingRows(r.Context()); err != nil {
 			respond(w, nil, err)

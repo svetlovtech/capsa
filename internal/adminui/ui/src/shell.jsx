@@ -8,7 +8,6 @@ import SearchScreen from './search.jsx'
 import BrowseScreen from './browse.jsx'
 import StateScreen from './state.jsx'
 import BoardScreen from './board.jsx'
-import QueueScreen from './queue.jsx'
 import MapScreen from './map.jsx'
 import HygieneScreen from './hygiene.jsx'
 import PulseScreen from './pulse.jsx'
@@ -17,8 +16,9 @@ import LogsScreen from './logs.jsx'
 import TokensScreen from './tokens.jsx'
 import { ACTIVITY_SCREENS, MEMORY_SCREENS, SYSTEM_SCREENS } from './switcher.jsx'
 import { Palette } from './palette.jsx'
+import { BarNews, FootRelease, useRelease } from './release.jsx'
 
-// The navigation is by the users' tasks, not by the API: seven sections in the
+// The navigation is by the users' tasks, not by the API: six sections in the
 // rail — the tasks of DESIGN.md's table, Today first — where nine listings
 // stood. A section of three screens (Activity, Memory) or two (System) keeps
 // every route as it was: the first is the
@@ -33,7 +33,7 @@ import { Palette } from './palette.jsx'
 // the right.
 //
 // Under 760px the rail is one control (styles.css): «Menu · <the current
-// section>» in the bar's one row, opening these seven as a list under it; over
+// section>» in the bar's one row, opening these six as a list under it; over
 // it the control is not drawn and the rail shows the list. Escape closes the
 // list and returns the focus to the control; a choice closes it, and the focus
 // goes to the screen's heading. The control's aria-expanded says the state.
@@ -48,7 +48,6 @@ const SECTIONS = [
     task: 'What is in it — find a concept, read it, fix it; a bundle at a glance.',
   },
   { path: '/board', label: 'Tasks', glyph: 'tasks', task: 'Who holds which task, until when; what is blocked by what.' },
-  { path: '/queue', label: 'Notes', glyph: 'notes', task: 'What did my agent remember; what waits, and triage it.' },
   {
     path: '/logs',
     label: 'Activity',
@@ -62,7 +61,7 @@ const SECTIONS = [
 // GROUPS is the rail's three groups, in the order of the navigation.
 const GROUPS = [
   { label: 'Workspace', paths: ['/', '/search', '/browse'] },
-  { label: 'Operations', paths: ['/board', '/queue', '/logs'] },
+  { label: 'Operations', paths: ['/board', '/logs'] },
   { label: 'Administration', paths: ['/state'] },
 ]
 
@@ -70,7 +69,7 @@ const GROUPS = [
 const screensOf = (section) => section.screens || [{ path: section.path }]
 
 // SCREENS maps every screen's path to its component: a section's second and third screens have one of their own.
-const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/map': MapScreen, '/hygiene': HygieneScreen, '/board': BoardScreen, '/queue': QueueScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/replay': ReplayScreen, '/state': StateScreen, '/tokens': TokensScreen }
+const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/map': MapScreen, '/hygiene': HygieneScreen, '/board': BoardScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/replay': ReplayScreen, '/state': StateScreen, '/tokens': TokensScreen }
 
 // isScreen says whether a route is a screen's own or runs under it (/browse/<slug>/<path…>, /map/<slug>, /hygiene/<slug>).
 const isScreen = (route, path) => route === path || route.startsWith(path + '/')
@@ -108,6 +107,9 @@ export function Shell({ login, onSignOut, route }) {
   const [palette, setPalette] = useState(false)
   const backToMenu = useRef(null)
   const section = sectionOf(route)
+  // The release check is read once a shell's mount and given to State, which
+  // asks a check through it: the foot says what that check read.
+  const release = useRelease()
   // The screen is the route's own: /map and /hygiene are Memory's, beside its first.
   const screen = section && screensOf(section).find((s) => isScreen(route, s.path))
   // The top bar names the screen only where the section has more than one.
@@ -198,7 +200,7 @@ export function Shell({ login, onSignOut, route }) {
 
   let content
   if (route === '/') content = <Home sections={SECTIONS} />
-  else if (Screen) content = <Screen route={route} />
+  else if (Screen) content = <Screen route={route} release={release} />
   else content = <NotFound key="not-found" route={route} />
 
   const current = (sectionOf(route) || {}).path
@@ -251,6 +253,7 @@ export function Shell({ login, onSignOut, route }) {
         <div className="rail-foot">
           <p className="who">
             Signed in as <span className="who-login">{login}</span>
+            <FootRelease release={release} />
           </p>
           <button
             type="button"
@@ -275,6 +278,7 @@ export function Shell({ login, onSignOut, route }) {
               <strong>{section ? section.label : 'capsa'}</strong>
             )}
           </p>
+          <BarNews release={release} />
           <p className="instance">{window.location.host}</p>
         </header>
         <main id="main" className="main" tabIndex={-1}>

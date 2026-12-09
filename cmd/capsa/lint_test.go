@@ -170,7 +170,7 @@ func TestLintFormats(t *testing.T) {
 	driver := log.Runs[0].Tool.Driver
 	assert.Equal(t, "capsa", driver.Name)
 	assert.Equal(t, buildVersion(), driver.Version)
-	require.Len(t, driver.Rules, 53)
+	require.Len(t, driver.Rules, 54)
 	assert.Equal(t, "OKF-E001", driver.Rules[0].ID)
 	assert.Equal(t, severityError, driver.Rules[0].DefaultConfiguration.Level)
 	require.Len(t, log.Runs[0].Results, 19)
@@ -275,13 +275,13 @@ func TestLintRulesFlag(t *testing.T) {
 	require.NoError(t, err)
 	assert.Regexp(t, `(?m)^OKF-E001 +error +§4, §11\.1 +The frontmatter block has no closing`, out)
 	assert.Contains(t, out, "CAPSA-W003 ")
-	assert.Equal(t, 53, strings.Count(out, "\n"))
+	assert.Equal(t, 54, strings.Count(out, "\n"))
 
 	out, err = cliRun(t, cmdLint, "--rules", flagFormat, "json")
 	require.NoError(t, err)
 	var rules []map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &rules))
-	require.Len(t, rules, 53)
+	require.Len(t, rules, 54)
 	assert.Equal(t, "OKF-W006", rules[10]["ID"])
 }
 
@@ -439,7 +439,7 @@ func TestLintStoredHygiene(t *testing.T) {
 		"How-to 2 2 1 0 1 2", "Service 2 0 2 0 1 0", // the types
 		"(none) 2 2 1 0 1 2", "agent:a 2 0 2 0 1 0", // the writers: a concept without generated is its own row
 	}, rows, "the three tables, the columns named once")
-	assert.True(t, strings.HasSuffix(block, "Backlog: nothing waiting.\n"), "the backlog ends the block")
+	assert.NotContains(t, block, "Backlog", "the block is the hygiene alone")
 	for _, secret := range []string{"The joy of the service", "Joy itself", "The bridge", "team-x", "high", "Field notes"} {
 		assert.NotContains(t, block, secret, "the block carries identifiers and counts alone")
 	}
@@ -459,8 +459,6 @@ func TestLintStoredHygiene(t *testing.T) {
 	assert.Equal(t, []service.HygieneKey{{Key: "owner", Concepts: 2}, {Key: "priority", Concepts: 1}}, doc.Hygiene.Keys)
 	assert.Equal(t, []service.HygieneGroup{{Key: "(none)", Concepts: 2, Islands: 2, UnknownKeys: 1, OneWordTitles: 1, NoDescription: 2},
 		{Key: "agent:a", Concepts: 2, UnknownKeys: 2, OneWordTitles: 1}}, doc.Hygiene.ByWriter)
-	assert.Zero(t, doc.Hygiene.Backlog.EpisodesWaiting)
-	assert.Nil(t, doc.Hygiene.Backlog.OldestAt)
 	assert.Less(t, strings.Index(out, "\"missing_targets\""), strings.Index(out, "\"hygiene\""),
 		"an additive key: the report's keys keep their order")
 
@@ -468,16 +466,14 @@ func TestLintStoredHygiene(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, out, "\"hygiene\"", "SARIF is as it was")
 
-	// The directory the bundle was imported from answers the same block, without a backlog.
+	// The directory the bundle was imported from answers the same block, line for line.
 	i = strings.Index(block, "Hygiene of kb:")
 	require.NotEqual(t, -1, i)
 	stored := block[i:]
-	require.True(t, strings.HasSuffix(stored, "Backlog: nothing waiting.\n"))
-	stored = strings.TrimSuffix(stored, "Backlog: nothing waiting.\n")
 	out, err = cliRun(t, cmdLint, flagDir, root)
 	require.NoError(t, err)
-	assert.Contains(t, out, strings.Replace(stored, "Hygiene of kb:", "Hygiene of "+root+":", 1), "the block, line for line but the last")
-	assert.True(t, strings.HasSuffix(out, hygieneOfNone), "the directory's line ends it")
+	assert.True(t, strings.HasSuffix(out, strings.Replace(stored, "Hygiene of kb:", "Hygiene of "+root+":", 1)),
+		"the block, line for line")
 	assert.Equal(t, 1, strings.Count(out, "nobody wrote"), "the line is in the block, not printed twice")
 
 	out, err = cliRun(t, cmdLint, flagSlug, "kb", "--fix", flagFormat, "json")
@@ -485,8 +481,8 @@ func TestLintStoredHygiene(t *testing.T) {
 	assert.NotContains(t, out, "\"hygiene\"", "a fix run prints the run, not the summary")
 }
 
-// `--dir` answers the hygiene after its verdict as `--slug` does, without a
-// backlog, and needs no server.
+// `--dir` answers the hygiene after its verdict as `--slug` does, and needs no
+// server.
 func TestLintDirectoryHygiene(t *testing.T) {
 	clearSettings(t)
 	root := hygieneRoot(t)
@@ -495,8 +491,9 @@ func TestLintDirectoryHygiene(t *testing.T) {
 	i := strings.Index(out, "Hygiene of "+root+": ")
 	require.NotEqual(t, -1, i, "the verdict line comes before the block")
 	assert.Contains(t, out[:i], "4 files checked: ")
-	assert.True(t, strings.HasSuffix(out, hygieneOfNone), "the directory's line ends the block")
 	block := out[i:]
+	last := block[strings.LastIndex(strings.TrimSuffix(block, "\n"), "\n")+1:]
+	assert.True(t, strings.HasPrefix(last, "  agent:a "), "the block ends with the writer table")
 	assert.Contains(t, block, "Hygiene of "+root+": 4 concepts (4 current); islands 2, unknown_keys 3, giants 0, one_word_titles 2, "+
 		"shared_titles 0, no_description 2, unverified 2, stale 0, dangling_links 1, missing_targets 1.\n")
 	assert.Contains(t, block, "unknown keys most used: owner (2 concepts), priority (1 concept)\n")
@@ -532,7 +529,6 @@ func TestLintDirectoryHygiene(t *testing.T) {
 	assert.Equal(t, []okf.HygieneGroup{{Key: "run", Concepts: 2, Islands: 2, UnknownKeys: 1, OneWordTitles: 1, NoDescription: 2},
 		{Key: "services", Concepts: 2, UnknownKeys: 2, OneWordTitles: 1}}, doc.Hygiene.ByFolder)
 	assert.Equal(t, []okf.MissingTarget{{Target: "run/gone.md", References: 1}}, doc.Hygiene.MostWanted)
-	assert.NotContains(t, out, "\"backlog\"", "a directory has no episode log")
 	assert.Less(t, strings.Index(out, "\"missing_targets\""), strings.Index(out, "\"hygiene\""),
 		"an additive key: the report's keys keep their order")
 

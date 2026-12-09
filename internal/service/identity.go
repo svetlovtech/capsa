@@ -9,7 +9,7 @@ import (
 )
 
 // VectorIdentity is what a stored vector is recorded with and ranked by —
-// the one rule, for a chunk's vector and for an episode's. It is the
+// the one rule for a chunk's vector. It is the
 // model's name; under recipe v2 the recipe after it (`<model>@v2`); and the
 // width after that at any other width (`<model>@768`, `<model>@v2@768`).
 // The bare names carry every graph stored before the width was a setting:
@@ -34,13 +34,6 @@ func (s *Service) embedDim() int {
 		return 0
 	}
 	return s.embed.Dim()
-}
-
-// episodeIdentity is what an episode's backlog vector is recorded with and
-// ranked by: the model and the width, and no recipe — an episode is embedded
-// as it was remembered.
-func (s *Service) episodeIdentity() string {
-	return VectorIdentity(s.embedName(), false, s.embedDim())
 }
 
 // embedName is the configured embedding model's name, or "" when there is no provider.

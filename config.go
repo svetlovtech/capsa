@@ -104,6 +104,10 @@ type Config struct {
 	// FTSNorm is the word search's opt-in normalisation (CAPSA_FTS_NORM=1): a chunk's
 	// words are normalised at the write into `text_norm`, under an index of their own.
 	FTSNorm bool
+	// UpdateCheck is whether `capsa serve` asks GitHub whether a newer release is
+	// out (CAPSA_UPDATE_CHECK=off turns it off): the one call capsa makes on its
+	// own to a third party — a GET that carries its version and nothing else.
+	UpdateCheck bool
 	// IndexInterval is how often the worker embeds chunks left pending and releases the leases that ran out.
 	IndexInterval time.Duration
 	// TaskLease is how long a claim holds a task (CAPSA_TASK_LEASE_SECONDS; 0: the default of 15 minutes).
@@ -118,6 +122,17 @@ type Config struct {
 	RerankAPIKey  string
 	RerankModel   string
 	RerankAPI     string
+	// RerankWords is whether a configured reranker orders the answer of the word search
+	// (CAPSA_RERANK_WORDS: unset or on — on; off — off).
+	RerankWords bool
+	// RerankVector is whether a configured reranker orders the answer of the vector search
+	// (CAPSA_RERANK_VECTOR: unset or off — off; on — on). The two switches are read while
+	// RerankBaseURL is set: with no reranker they order nothing.
+	RerankVector bool
+	// RerankTimeout is how long one reranker call gets, the whole exchange
+	// (CAPSA_RERANK_TIMEOUT_SECONDS; 0: the default of 30 s). A call that runs out
+	// of it is a failing reranker: the search's own order stands.
+	RerankTimeout time.Duration
 	// RerankCandidates is how many concepts the reranker sees, the best chunk of each (0 = 20).
 	RerankCandidates int
 	// RerankMinScore drops reranked hits below this relevance (0: keep all).
@@ -128,7 +143,8 @@ type Config struct {
 	EmbeddingsUSDPerMTok *float64
 	// RerankUSDPerMTok is the same for the reranker's tokens (CAPSA_RERANK_USD_PER_MTOK).
 	RerankUSDPerMTok *float64
-	// InstructionsFile names a file whose text replaces the MCP server's default instructions; empty: the built-in text.
+	// InstructionsFile names a file whose text is sent after the MCP server's built-in instructions, the
+	// agreement; empty: the agreement alone.
 	InstructionsFile string
 	// MaxResultBytes bounds every MCP tool answer, as JSON (CAPSA_MCP_MAX_RESULT_BYTES; 0: mcp.DefaultMaxResultBytes).
 	MaxResultBytes int
@@ -164,6 +180,7 @@ func LoadConfig(envFile string) (Config, error) {
 		(*Config).readSearch,
 		(*Config).readWorker,
 		(*Config).readRerank,
+		(*Config).readUpdateCheck,
 	} {
 		if err := read(&cfg); err != nil {
 			return cfg, err
@@ -202,6 +219,8 @@ func defaultConfig() Config {
 		RerankAPIKey:               os.Getenv("CAPSA_RERANK_API_KEY"),
 		RerankModel:                strings.TrimSpace(os.Getenv("CAPSA_RERANK_MODEL")),
 		RerankAPI:                  strings.TrimSpace(os.Getenv("CAPSA_RERANK_API")),
+		RerankWords:                true,
+		RerankTimeout:              rerank.DefaultTimeout,
 		RerankCandidates:           defaultRerankCandidates,
 		InstructionsFile:           strings.TrimSpace(os.Getenv("CAPSA_INSTRUCTIONS_FILE")),
 		MaxResultBytes:             mcp.DefaultMaxResultBytes,
@@ -307,6 +326,54 @@ func (c *Config) readRerank() error {
 		return err
 	}
 	c.RerankUSDPerMTok = price
+
+	// A call's time is a length, read as the embeddings' is: zero or a negative one is a mistake.
+	timeout, err := intEnv("CAPSA_RERANK_TIMEOUT_SECONDS", int(rerank.DefaultTimeout.Seconds()))
+	if err != nil {
+		return err
+	}
+	switch {
+	case timeout < 1:
+		return fmt.Errorf("CAPSA_RERANK_TIMEOUT_SECONDS must be at least 1, got %d", timeout)
+	case int64(timeout) > maxTimeoutSeconds:
+		return fmt.Errorf("CAPSA_RERANK_TIMEOUT_SECONDS must be at most %d, got %d", maxTimeoutSeconds, timeout)
+	}
+	c.RerankTimeout = time.Duration(timeout) * time.Second
+	if c.RerankBaseURL == "" {
+		// No reranker: the switches order nothing, so a value of theirs refuses no start.
+		return nil
+	}
+	if c.RerankWords, err = switchEnv("CAPSA_RERANK_WORDS", true); err != nil {
+		return err
+	}
+	c.RerankVector, err = switchEnv("CAPSA_RERANK_VECTOR", false)
+	return err
+}
+
+// switchEnv reads on or off; unset — or empty, as a compose file passes an unset variable — is the default.
+func switchEnv(name string, def bool) (bool, error) {
+	v := strings.TrimSpace(os.Getenv(name))
+	switch v {
+	case "":
+		return def, nil
+	case "on":
+		return true, nil
+	case "off":
+		return false, nil
+	}
+	return false, fmt.Errorf("%s must be on or off, got %q", name, v)
+}
+
+// readUpdateCheck reads whether the server asks GitHub about a newer release: unset or on is on, off is off.
+func (c *Config) readUpdateCheck() error {
+	switch v := os.Getenv("CAPSA_UPDATE_CHECK"); v {
+	case "", "on":
+		c.UpdateCheck = true
+	case "off":
+		c.UpdateCheck = false
+	default:
+		return fmt.Errorf("CAPSA_UPDATE_CHECK must be on or off, got %q", v)
+	}
 	return nil
 }
 
@@ -359,6 +426,10 @@ func (c *Config) Validate() error {
 	}
 	if err := c.validateRetention(); err != nil {
 		return err
+	}
+	// Zero is the default: a Config built by hand needs no timeout.
+	if c.RerankTimeout < 0 {
+		return fmt.Errorf("CAPSA_RERANK_TIMEOUT_SECONDS must be at least 1, got %d", int(c.RerankTimeout.Seconds()))
 	}
 	if err := c.validateMCP(); err != nil {
 		return err
@@ -504,8 +575,8 @@ func (c *Config) validateMCP() error {
 	return nil
 }
 
-// InstructionsText is the MCP server's instructions: the file named by
-// CAPSA_INSTRUCTIONS_FILE, or "" for the built-in text. An empty file is a mistake.
+// InstructionsText is the house's own text, sent after the MCP server's agreement: the file named
+// by CAPSA_INSTRUCTIONS_FILE, or "" when it names none. An empty file changes nothing.
 func (c *Config) InstructionsText() (string, error) {
 	if c.InstructionsFile == "" {
 		return "", nil
@@ -515,9 +586,6 @@ func (c *Config) InstructionsText() (string, error) {
 		return "", fmt.Errorf("CAPSA_INSTRUCTIONS_FILE: %w", err)
 	}
 	text := strings.TrimSpace(string(raw))
-	if text == "" {
-		return "", fmt.Errorf("CAPSA_INSTRUCTIONS_FILE: %s is empty", c.InstructionsFile)
-	}
 	if len(text) > maxInstructionsBytes {
 		return "", fmt.Errorf("CAPSA_INSTRUCTIONS_FILE: %s is %d bytes, at most %d", c.InstructionsFile, len(text), maxInstructionsBytes)
 	}
@@ -537,7 +605,7 @@ func (c *Config) reporter() usage.Reporter {
 
 // NewReranker builds the reranker of the configuration; nil (and no error) when no endpoint is set.
 func (c *Config) NewReranker() (rerank.Provider, error) {
-	p, err := rerank.New(&rerank.Config{BaseURL: c.RerankBaseURL, APIKey: c.RerankAPIKey, Model: c.RerankModel, API: rerank.API(c.RerankAPI), Report: c.reporter()})
+	p, err := rerank.New(&rerank.Config{BaseURL: c.RerankBaseURL, APIKey: c.RerankAPIKey, Model: c.RerankModel, API: rerank.API(c.RerankAPI), Timeout: c.RerankTimeout, Report: c.reporter()})
 	if err != nil {
 		return nil, fmt.Errorf("CAPSA_RERANK_BASE_URL: %w", err)
 	}
@@ -654,6 +722,7 @@ func (c *Config) NewService(repo *store.Repo, provider embed.Provider, logger *s
 	}
 	return service.New(repo, provider, logger, service.Config{
 		Reranker: reranker, RerankCandidates: c.RerankCandidates, RerankMinScore: c.RerankMinScore, TaskLease: c.TaskLease,
+		RerankWords: c.RerankWords, RerankVector: c.RerankVector,
 		EmbeddingsTitleFirst: c.EmbeddingsRecipe == service.RecipeV2,
 		NormalisedWords:      c.FTSNorm,
 		EmbeddingsUSDPerMTok: c.EmbeddingsUSDPerMTok, RerankUSDPerMTok: c.RerankUSDPerMTok,

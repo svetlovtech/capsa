@@ -21,37 +21,37 @@ import (
 var (
 	taskCreateTool = &gomcp.Tool{
 		Name: "task_create",
-		Description: "Leave work for later or for another agent: a title and the work as body; depends_on are tasks to finish first. " +
-			"derived_from cites the episodes it comes from. Does not claim it: task_claim does.",
+		Description: "When the user speaks of a task, leave work in capsa for later or for another agent; depends_on are tasks to finish first. " +
+			"Does not claim it: task_claim does.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskCreateSchema),
 	}
 	taskListTool = &gomcp.Tool{
 		Name: "task_list",
-		Description: "See a bundle's open tasks in path order, each with rank — the board's order task_claim next follows, lowest first: " +
+		Description: "To see what is open, a bundle's open tasks in path order, each with rank — the board's order task_claim next follows, lowest first: " +
 			"ready ones task_claim takes, blocked ones with blocked_by; other statuses with status (all for every one). " +
-			"Tasks are work, not knowledge: memory_search never shows them. Follow next_cursor.",
+			"memory_search never shows them. Follow next_cursor.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(taskListSchema),
 	}
 	taskClaimTool = &gomcp.Tool{
 		Name: "task_claim",
-		Description: "Take a task and read it: next:true takes the next ready task under prefix (task:null when nothing is ready), " +
-			"path that task; renewed:true when this token already holds it; atomically, under a lease. Call again before lease_expires_at; close with task_update. " +
-			"context:true adds what the memory holds on the task.",
+		Description: "Take and read a task before you work it: next:true takes the next ready task under prefix (task:null when nothing is ready), " +
+			"path that task; renewed:true when this token already holds it; under a lease. Call again before lease_expires_at; close with task_update. " +
+			"context:true adds what the memory holds on it.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskClaimSchema),
 	}
 	taskUpdateTool = &gomcp.Tool{
 		Name: "task_update",
-		Description: "Close a task: complete, fail with a reason, cancel, or release it back to open with a handoff for the next holder; " +
+		Description: "When the work is done, fails or changes hands, close the task: complete, fail, cancel, or release it to open with a handoff; " +
 			"reopen a done, failed or cancelled task. A claimed task is its holder's alone; an open one is cancelled and a closed one reopened by any writer.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskUpdateSchema),
 	}
 	taskNoteTool = &gomcp.Tool{
 		Name: "task_note",
-		Description: "Leave a note on a task — where you stopped, for the next holder; task_claim's answer carries the newest notes. " +
+		Description: "As you work, under your claim, leave a note on a task — where you stopped; task_claim's answer carries the newest notes. " +
 			"Refused while another token holds the task. Changes no status, writes no version.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskNoteSchema),
@@ -86,7 +86,6 @@ type taskCreateInput struct {
 	Path        string   `json:"path"`
 	DependsOn   []string `json:"depends_on"`
 	Body        string   `json:"body"`
-	DerivedFrom []int64  `json:"derived_from"`
 }
 
 type taskCreateOutput struct {
@@ -244,13 +243,9 @@ func (s *Server) taskCreate(ctx context.Context, _ *gomcp.CallToolRequest, in ta
 	if res != nil {
 		return res, out, nil
 	}
-	var opts []service.WriteOption
-	if len(in.DerivedFrom) > 0 {
-		opts = append(opts, service.DerivedFrom(in.DerivedFrom))
-	}
 	v, err := s.svc.TaskCreate(ctx, tok, in.Bundle, service.TaskInput{
 		Path: in.Path, Title: in.Title, Description: in.Description, DependsOn: in.DependsOn, Body: in.Body,
-	}, opts...)
+	})
 	if err != nil {
 		return fail("task_create", err), out, nil
 	}

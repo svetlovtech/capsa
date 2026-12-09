@@ -31,6 +31,7 @@ Every message an installer meets, with its cause and its fix, is in
   Ask which: hosted (the provider sees every text of a bundle) or local. `CAPSA_EMBEDDINGS_BASE_URL`,
   `CAPSA_EMBEDDINGS_API_KEY` and `CAPSA_EMBEDDINGS_MODEL` in the environment when `capsa init` runs are
   written into its env file; with Docker, `--local-embeddings` keeps the text on the machine.
+- [ ] Say that `capsa serve` asks GitHub once a day whether a newer release is out — the running version in its `User-Agent`, nothing else; `CAPSA_UPDATE_CHECK=off` in the env file turns it off.
 - [ ] A price for the providers' tokens — optional. `CAPSA_EMBEDDINGS_USD_PER_MTOK` and `CAPSA_RERANK_USD_PER_MTOK`
   are the operator's figures, in USD per million tokens: with one set, `/api/admin/usage` estimates the dollars
   beside the tokens it counted; unset, the tokens stand alone.
@@ -41,10 +42,8 @@ The flags, one a line:
 
 - `--docker` — Compose starts capsa and a HelixDB server from the embedded compose files (the default when
   `docker` is on the PATH and its daemon answers). `--data-dir DIR`: the server's data on an existing directory of the user's, on an encrypted disk by choice.
-- `--helix URL` — a server that already exists: nothing is started, and a systemd user unit is written
-  (not enabled).
-- `--home DIR`, `--http-port N`, `--helix-port N` — the home (default `~/.config/capsa`), and the two
-  ports, 8116 and 6969 on `127.0.0.1`.
+- `--helix URL` — a server that already exists: nothing is started, and a systemd user unit is written (not enabled).
+- `--home DIR`, `--http-port N`, `--helix-port N` — the home (default `~/.config/capsa`), and the two ports, 8116 and 6969 on `127.0.0.1`.
 - `--local-embeddings` — also start the local embeddings model (a 5 GB image is pulled).
 - `--login NAME` — the console's login, the OS user's name by default; `--password-stdin` reads the
   password from the first line of the input, without it a terminal asks twice.
@@ -90,21 +89,21 @@ The flags, one a line:
     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
   ```
 
-  A `read,write` token sees eighteen tools on by default — `CAPSA_TOOLS` narrows the installation's
+  A `read,write` token sees fifteen tools on by default — `CAPSA_TOOLS` narrows the installation's
   groups, `token create --tools` a token's own.
 
 ## 4. Bring the knowledge in
 
 A bundle is a directory of markdown: each concept carries YAML frontmatter with a `type:`, and links to other concepts by path; plain markdown becomes concepts with `--wrap`. Ask the user first: one bundle for all their memory, or work apart from personal? [How many bundles](../../README.md#how-many-bundles) says what each costs.
 
-- [ ] `capsa lint --dir ~/notes/kb` — 53 rules against OKF v0.3; an error means not conformant, a warning does not block the import.
+- [ ] `capsa lint --dir ~/notes/kb` — 54 rules against OKF v0.3; an error means not conformant, a warning does not block the import.
 - [ ] `capsa import --dir ~/notes/kb --slug kb` — the import refuses the directory while a line looks
   like a secret (exit 1, `path:line (the kind)`, never the value): the line goes out of the bundle, or
   the file stays out — `capsa import --dir ~/notes/kb --slug kb -e secrets.md` (`--exclude`,
   repeatable: a name at any depth, a folder with its tree); `--allow-secrets` stores it as written —
   only when the bundle's owner says so.
 - [ ] `capsa stats` — `pending_chunks` and `near_waiting` reach 0 once an endpoint embeds the chunks; `capsa index` does
-  both now (exit 1 while no endpoint is set). `export -v` moves a bundle with its vectors when both ends rank the same identity. A bundle's manifest (`x-capsa-links`, `x-capsa-write` in the frontmatter of its root `index.md`) travels with the files: an import keeps it, an export writes it back.
+  both now (exit 1 while no endpoint is set). `export -v` moves a bundle with its vectors when both ends rank the same identity. A bundle's manifest (`x-capsa-links`, `x-capsa-write` in the frontmatter of its root `index.md`) travels with the files: an import keeps it, an export writes it back. A field `x-capsa-links` maps is an edge of that kind: `about: ./x.md` under `about: about` is an `about` edge to `x`, made at the import. `CAPSA-W009` names a value that is no concept of the bundle.
 - [ ] The import's document says `lint: {errors, warnings, top_rules}` — the five rules most of its
   findings come from; `capsa lint --dir` prints them all, `capsa lint --rules` their meaning.
 
@@ -116,7 +115,7 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
   the client's environment, as the answer's `applied.env` says. `applied: null` — the client is not
   on `PATH` or could not start: add the answer's `client_config` by hand.
 - [ ] Give the agent three skills with this one: [capsa-resume](../capsa-resume/SKILL.md) at the start of a session, [capsa-checkpoint](../capsa-checkpoint/SKILL.md) before its context ends, [capsa-curate](../capsa-curate/SKILL.md) when a bundle needs tidying; a host's hook runs `capsa hook session-start` by itself ([docs/hooks.md](../../docs/hooks.md)).
-- [ ] The client lists the tools and a search answers. `--bundles kb` limits a token to those bundles (import them first, step 4); a `read,write` token writes notes, `read` alone does not.
+- [ ] The client lists the tools and a search answers. `--bundles kb` limits a token to those bundles (import them first, step 4); a `read,write` token writes concepts and tasks, `read` alone does not. capsa is the store: a concept, a task and a task's note go into it with its tools, never a file to import later — `capsa import` is a way in once and `capsa export` a way out.
 - [ ] The answer of step 4 sets the tokens: one bundle, and no token names `--bundles`; work apart from personal, and each agent's token names its own bundle with `--bundles`.
 
 ## 6. Hand over

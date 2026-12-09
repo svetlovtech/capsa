@@ -1,11 +1,13 @@
 ---
 name: capsa-checkpoint
-description: Write where the work stands into a capsa bundle before the context is lost — the concept that holds the topic first, then a task's note, and an episode only for what has no place yet. Use when the user asks to checkpoint, to wrap up or to hand off, before a context compaction, or at the end of a session.
+description: Write where the work stands into a capsa bundle while the session lives — the concept that holds the topic first, then a task's note, and a draft for what has no place yet. Use when the user asks to checkpoint, to wrap up or to hand off, before a context compaction, or at the end of a session.
 ---
 
-# Checkpoint: a note before the context is lost
+# Checkpoint: where the work stands, written now
 
-A checklist of writes, in this order: what has a place goes there now. The
+A checklist of writes, in this order, each one made while the session lives:
+what has a place goes there now. capsa is the store: a concept, a task and a
+task's note go into it with its tools, never a file to import later. The
 arguments of every tool are in [docs/mcp.md](../../docs/mcp.md) §6. A `read,write`
 token is needed.
 
@@ -16,12 +18,12 @@ Tick a box when the write answered and its `version` or `changed` was read.
   - A section that exists: `memory_edit` with `bundle`, `path`, `section`, `content` (the section's new text) and `expected_version` (the version just read).
   - A section that is new: `memory_edit` with `bundle`, `path`, `append: true`, `section` (a heading the concept does not have) and `content`.
   - A concept that is new: `memory_store` with `bundle`, `path`, `content` (frontmatter with a `type:`) and `expected_version: 0`.
-  - With episodes this session remembered: `derived_from` with their ids (`memory_remember` answered `episode_id`); with none, leave it out.
-- [ ] What has no place yet: `memory_remember` with `bundle` and `text`. A queue is not where what could be filed now goes: remember only what this session cannot place, and tell the user.
+- [ ] What has no place yet: `memory_store` with `bundle`, a `path` of its own (the day and the subject), `content` whose frontmatter carries a `type:` the bundle already uses (`Note` when it has none) and `status: draft`, and `expected_version: 0`.
+  - A draft is found from its write — by its words at once, by its vector after the worker's pass — and [capsa-curate](../capsa-curate/SKILL.md) tidies it later. Nothing is left for another pass; tell the user the path.
 - [ ] A task this session worked on: `task_note` with `bundle`, `path` and `text` (at most 2 000 characters) — what is done, what is next, what blocks.
   - Allowed under this token's claim, and on a task that is open. A claim another token holds refuses the note, and names the holder.
   - A task this session will not continue: `task_update` with `bundle`, `path`, `action: "release"` and `handoff` — the task is open again, and the next holder reads the handoff on its claim.
-- [ ] To the user: what was written, by path; what was only remembered; the task whose journal has the note.
+- [ ] To the user: what was written, by path; the drafts; the task whose journal has the note.
 
 ## Rules
 

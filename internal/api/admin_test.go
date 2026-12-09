@@ -137,7 +137,6 @@ func TestAdminRoutes(t *testing.T) {
 	assert.InDelta(t, float64(3), r.obj()["tokens"], 0)
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/queries?limit=5", jwt, "").status)
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/audit?limit=5", jwt, "").status)
-	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/episodes", jwt, "").status)
 
 	r = call(t, h, "DELETE", "/api/admin/tokens/"+id, jwt, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
@@ -165,7 +164,7 @@ func TestAdminRoutes(t *testing.T) {
 }
 
 // An admin token restricted to one bundle sees that bundle only: its
-// concepts and episodes yes, the whole-installation routes (statistics, logs,
+// concepts yes, the whole-installation routes (statistics, logs,
 // tokens, bundle creation) and the other bundle no.
 func TestAdminTokenBundleRestriction(t *testing.T) {
 	svc, h, admin := adminAPI(t)
@@ -184,14 +183,9 @@ func TestAdminTokenBundleRestriction(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/concepts", restricted, "").status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/beta/concepts", restricted, "").status, "a foreign bundle reads as not found")
-	// The episode log and the mark follow the same rule: a foreign queue is
-	// not found, a mark into it forbidden, its own open.
-	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/episodes", restricted, "").status)
-	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/beta/episodes", restricted, "").status)
-	note, err := svc.Remember(t.Context(), &store.Token{Name: nameTest, Scopes: []string{store.ScopeWrite}}, slugOps, "a note of its own bundle")
-	require.NoError(t, err)
-	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/bundles/beta/episodes/consolidate", restricted, fmt.Sprintf(`{"episodes":[%d],"outcome":"noop"}`, note)).status)
-	assert.Equal(t, http.StatusOK, call(t, h, methodPOST, "/api/admin/bundles/ops/episodes/consolidate", restricted, fmt.Sprintf(`{"episodes":[%d],"outcome":"noop"}`, note)).status, "its own bundle it may mark")
+	// The same rule on a write: a foreign bundle is refused, its own open.
+	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/bundles/beta/tasks", restricted, `{"path":"tasks/x","title":"t","body":"b"}`).status)
+	assert.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles/ops/tasks", restricted, `{"path":"tasks/x","title":"t","body":"b"}`).status, "its own bundle it may write")
 	assert.Equal(t, http.StatusForbidden, call(t, h, "DELETE", "/api/admin/bundles/beta", restricted, "").status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, "DELETE", "/api/admin/bundles/ghost", restricted, "").status)
 	assert.Equal(t, http.StatusOK, call(t, h, "DELETE", "/api/admin/bundles/ops", restricted, "").status, "its own bundle it may delete")
@@ -239,7 +233,7 @@ func (s *stubReranker) Rerank(_ context.Context, _ string, texts []string) ([]re
 func TestAdminSearchPlayground(t *testing.T) {
 	var logs bytes.Buffer
 	rr := &stubReranker{}
-	svc := service.New(store.New(testdb.New(t)), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(&logs, nil)), service.Config{Reranker: rr, RerankCandidates: 20})
+	svc := service.New(store.New(testdb.New(t)), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(&logs, nil)), service.Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
 	handler := NewHandler(svc)
 	h := http.NewServeMux()
 	handler.Register(h)
@@ -343,6 +337,53 @@ func TestAdminSearchPlayground(t *testing.T) {
 
 	assert.Contains(t, logs.String(), "stub is down", "the reranker's failure is logged")
 	assert.NotContains(t, logs.String(), "canary", "the query never reaches a log line")
+}
+
+// /status says a reranker's switch per mode beside its name, and neither when no reranker is
+// configured; the route's rerank chooses for one search over the switch of the mode that answers.
+func TestAdminSearchRerankSwitches(t *testing.T) {
+	client := testdb.New(t)
+	fake := embed.NewFake(store.VectorDim)
+	off := service.New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}})
+	admin, _, err := off.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	tok, err := off.Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	_, _, err = off.PutConcept(t.Context(), tok, slugOps, pathDeploy, "---\ntype: How-to\n---\nДеплой canary first\n")
+	require.NoError(t, err)
+	// Two concepts, both found: the reranker is asked only when a leg answers more than one hit.
+	_, _, err = off.PutConcept(t.Context(), tok, slugOps, pathRollback, "---\ntype: How-to\n---\nCanary rollback second\n")
+	require.NoError(t, err)
+	words := service.New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}, RerankWords: true})
+	plain := service.New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+
+	status := func(svc *service.Service) map[string]any {
+		h := http.NewServeMux()
+		NewHandler(svc).Register(h)
+		r := call(t, h, methodGET, "/api/admin/status", admin, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		return r.obj()
+	}
+	assert.Equal(t, map[string]any{"words": false, "vector": false}, status(off)["rerank"], "both switches off")
+	assert.Equal(t, map[string]any{"words": true, "vector": false}, status(words)["rerank"], "on for the words, off for the vectors")
+	none := status(plain)
+	assert.NotContains(t, none, "rerank", "no reranker configured: no switch is answered")
+	assert.NotContains(t, none, "reranker")
+
+	h := http.NewServeMux()
+	NewHandler(words).Register(h)
+	search := func(query string) map[string]any {
+		r := call(t, h, methodGET, "/api/admin/search?q=canary"+query, admin, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		return r.obj()
+	}
+	res := search("")
+	assert.Equal(t, "vector", res["mode"], "absent: the vector switch leaves the reranker out")
+	assert.NotContains(t, res, "reranker")
+	assert.Equal(t, "vector+rerank", search("&rerank=on")["mode"], "on asks for it over the switch")
+	assert.Equal(t, "fts+rerank", search("&mode=word")["mode"], "absent: the word switch lets it run")
+	assert.Equal(t, "fts", search("&mode=word&rerank=off")["mode"], "off leaves it out over the switch")
+	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, "/api/admin/search?q=canary&rerank=maybe", admin, "").status)
 }
 
 // The search preview answers what memory_search answers, with the admin token
@@ -504,8 +545,8 @@ func TestAdminPutConceptBundleRestriction(t *testing.T) {
 	assert.Empty(t, r.obj()["concepts"], "the refused write stored nothing")
 }
 
-// The status route is what the console's first screen reads: is vector search available, how many
-// episodes wait, and how many chunks carry a stale vector.
+// The status route is what the console's first screen reads: is vector search available, and how
+// many chunks carry a stale vector.
 func TestAdminStatus(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	tok, err := svc.Authenticate(t.Context(), admin)
@@ -516,16 +557,10 @@ func TestAdminStatus(t *testing.T) {
 	r := call(t, h, methodGET, "/api/admin/status", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, false, r.obj()["embeddings"], "no provider configured")
-	assert.InDelta(t, float64(0), r.obj()["episodes_waiting"], 0)
 	assert.InDelta(t, float64(0), r.obj()["stale_embeddings"], 0, "no model configured: no vector is another model's")
 	for _, gone := range []string{"key", "encrypted", "sealing", "content_key", "sealed_values", "plaintext_values"} {
 		assert.NotContains(t, r.raw, "\""+gone+"\"", "no field of the status speaks of sealing: %s", gone)
 	}
-	_, err = svc.Remember(t.Context(), tok, slugOps, "a note waiting in the queue")
-	require.NoError(t, err)
-	r = call(t, h, methodGET, "/api/admin/status", admin, "")
-	assert.InDelta(t, float64(1), r.obj()["episodes_waiting"], 0, "the queue's count is the console's figure")
-
 	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/status", restricted, "").status, "whole-installation data")
@@ -991,83 +1026,6 @@ func TestAdminLint(t *testing.T) {
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"beta"}`).status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/beta/lint", restricted, "").status, "a foreign bundle reads as not found")
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/bundles/beta/lint/fix", restricted, `{"apply":true}`).status, "a write into one is refused")
-}
-
-// The episode routes: the log with each episode's state, outcome and cited
-// by, and how many wait; and the mark — a person clears junk from the queue
-// with it — with the statuses of the mark's errors: 400 what cannot be
-// asked, 404 a foreign episode, 200 the answer of the service.
-func TestAdminEpisodes(t *testing.T) {
-	svc, h, admin := adminAPI(t)
-	tok, err := svc.Authenticate(t.Context(), admin)
-	require.NoError(t, err)
-	_, err = svc.CreateBundle(t.Context(), "admin", slugOps, "", "")
-	require.NoError(t, err)
-	one, err := svc.Remember(t.Context(), tok, slugOps, "the first note")
-	require.NoError(t, err)
-	two, err := svc.Remember(t.Context(), tok, slugOps, "the second note")
-	require.NoError(t, err)
-	_, _, err = svc.PutConcept(t.Context(), tok, slugOps, "notes/from-one", "---\ntype: Note\n---\nfrom the first note\n", service.DerivedFrom([]int64{one}))
-	require.NoError(t, err)
-	_, err = svc.Remember(t.Context(), tok, "other", "another bundle's note")
-	require.NoError(t, err)
-
-	r := call(t, h, methodGET, "/api/admin/bundles/ops/episodes", admin, "")
-	require.Equal(t, http.StatusOK, r.status, r.raw)
-	body := r.obj()
-	assert.Equal(t, slugOps, body["bundle"])
-	assert.InDelta(t, float64(2), body["remaining"], 0)
-	assert.Contains(t, body, "oldest_at")
-	episodes, _ := body["episodes"].([]any)
-	require.Len(t, episodes, 2)
-	first, _ := episodes[1].(map[string]any) // newest first
-	assert.InDelta(t, float64(one), first["id"], 0)
-	assert.Equal(t, "the first note", first["content"])
-	assert.Equal(t, []any{"notes/from-one"}, first["cited_by"])
-	assert.NotContains(t, first, "consolidated_at", "waiting")
-	assert.NotContains(t, first, "outcome")
-	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/ghost/episodes", admin, "").status)
-
-	// The mark: a person clears junk. The row is written as admin:<name>.
-	r = call(t, h, methodPOST, "/api/admin/bundles/ops/episodes/consolidate", admin, fmt.Sprintf(`{"episodes":[%d],"outcome":"noop"}`, two))
-	require.Equal(t, http.StatusOK, r.status, r.raw)
-	assert.Equal(t, slugOps, r.obj()["bundle"])
-	assert.Equal(t, []any{float64(two)}, r.obj()["marked"])
-	assert.InDelta(t, float64(1), r.obj()["remaining"], 0)
-	audit, err := svc.RecentAudit(t.Context(), 10)
-	require.NoError(t, err)
-	assert.Equal(t, "episode.consolidate", audit[0].Action)
-	assert.Equal(t, "admin:admin", audit[0].Actor)
-	// The same mark again: already, and no error.
-	r = call(t, h, methodPOST, "/api/admin/bundles/ops/episodes/consolidate", admin, fmt.Sprintf(`{"episodes":[%d],"outcome":"noop"}`, two))
-	require.Equal(t, http.StatusOK, r.status, r.raw)
-	assert.Equal(t, []any{float64(two)}, r.obj()["already"])
-	assert.Empty(t, r.obj()["marked"])
-
-	for name, tc := range map[string]struct {
-		body string
-		want int
-	}{
-		"no episodes":        {`{"outcome":"noop"}`, http.StatusBadRequest},
-		"an unknown outcome": {`{"episodes":[1],"outcome":"done"}`, http.StatusBadRequest},
-		"applied, no paths":  {`{"episodes":[1],"outcome":"applied"}`, http.StatusBadRequest},
-		"a foreign episode":  {fmt.Sprintf(`{"episodes":[%d],"outcome":"noop"}`, 1<<40), http.StatusNotFound},
-		"a malformed body":   {"{", http.StatusUnprocessableEntity},
-	} {
-		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tc.want, call(t, h, methodPOST, "/api/admin/bundles/ops/episodes/consolidate", admin, tc.body).status)
-		})
-	}
-	assert.Equal(t, http.StatusNotFound, call(t, h, methodPOST, "/api/admin/bundles/ghost/episodes/consolidate", admin, `{"episodes":[1],"outcome":"noop"}`).status,
-		"the admin API never creates a bundle")
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
-	require.NoError(t, err)
-	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/bundles/ops/episodes/consolidate", reader, `{"episodes":[1],"outcome":"noop"}`).status,
-		"the admin scope is the gate")
-	log, err := svc.Episodes(t.Context(), tok, slugOps, store.EpisodeFilter{}, 0)
-	require.NoError(t, err)
-	require.Len(t, log.Episodes, 2)
-	assert.Equal(t, "noop", log.Episodes[0].Outcome, "newest first: the second note was marked")
 }
 
 // A claim through the admin API names its entry: the lease's harness

@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,7 +44,7 @@ var hygieneSecrets = []string{
 }
 
 // A summary says where the mess is: the counts of the whole bundle, the rows by folder, by type and
-// by writer, the keys most used, the most wanted target and the backlog — and nothing else leaves the
+// by writer, the keys most used and the most wanted target — and nothing else leaves the
 // service. A foreign bundle answers like an unknown one.
 func TestHygieneOfAStoredBundle(t *testing.T) {
 	var logs bytes.Buffer
@@ -55,9 +54,7 @@ func TestHygieneOfAStoredBundle(t *testing.T) {
 		_, _, err := svc.PutConcept(t.Context(), writer, "kb", f.path, f.content)
 		require.NoError(t, err, f.path)
 	}
-	_, err := svc.Remember(t.Context(), writer, "kb", "a note that waits for its concept")
-	require.NoError(t, err)
-	_, _, err = svc.PutConcept(t.Context(), writer, "other", "notes/jotted", "---\ntype: Note\ntitle: jotted\n---\n# jotted\n")
+	_, _, err := svc.PutConcept(t.Context(), writer, "other", "notes/jotted", "---\ntype: Note\ntitle: jotted\n---\n# jotted\n")
 	require.NoError(t, err)
 	reader := token(t, svc, store.ScopeRead)
 
@@ -80,8 +77,6 @@ func TestHygieneOfAStoredBundle(t *testing.T) {
 	assert.Equal(t, 1, h.DanglingLinks)
 	assert.Equal(t, 1, h.MissingTargets)
 	assert.Equal(t, []okf.MissingTarget{{Target: "run/gone.md", References: 1}}, h.MostWanted)
-	assert.Equal(t, 1, h.Backlog.EpisodesWaiting)
-	require.NotNil(t, h.Backlog.OldestAt, "an episode waits")
 
 	// The share is the row's to read: a row carries its concepts.
 	assert.Equal(t, []HygieneGroup{
@@ -102,7 +97,7 @@ func TestHygieneOfAStoredBundle(t *testing.T) {
 		{Key: "human:b", Concepts: 1, Giants: 1},
 	}, h.ByWriter)
 
-	// The other bundle is summed on its own, with an empty backlog.
+	// The other bundle is summed on its own.
 	other, err := svc.Hygiene(t.Context(), reader, "other")
 	require.NoError(t, err)
 	assert.Equal(t, "other", other.Bundle)
@@ -117,7 +112,6 @@ func TestHygieneOfAStoredBundle(t *testing.T) {
 	assert.Equal(t, []HygieneGroup{{Key: "notes", Concepts: 1, Islands: 1, OneWordTitles: 1, NoDescription: 1}}, other.ByFolder)
 	assert.Equal(t, []HygieneGroup{{Key: "Note", Concepts: 1, Islands: 1, OneWordTitles: 1, NoDescription: 1}}, other.ByType)
 	assert.Equal(t, []HygieneGroup{{Key: "(none)", Concepts: 1, Islands: 1, OneWordTitles: 1, NoDescription: 1}}, other.ByWriter)
-	assert.Equal(t, HygieneBacklog{}, other.Backlog, "nothing waits")
 
 	// The token's restriction: a foreign bundle is not found.
 	_, restricted, err := svc.CreateToken(t.Context(), "admin", "other-only", []string{store.ScopeRead}, []string{"other"})
@@ -159,10 +153,8 @@ func TestLintHygieneAs(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoBundle)
 }
 
-// A stored bundle's answer is the summary okf.HygieneOf makes and the backlog after it — key for
-// key and in the same order, where an embedded struct alone would put the backlog first.
-func TestHygieneIsTheSummaryAndItsBacklog(t *testing.T) {
-	oldest := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
+// A stored bundle's answer is the summary okf.HygieneOf makes, key for key and in the same order.
+func TestHygieneIsTheSummary(t *testing.T) {
 	s := &okf.HygieneSummary{
 		Bundle: "kb", Concepts: 20, Current: 18, Errors: 1, Warnings: 2, Infos: 3,
 		Islands: 4, UnknownKeys: 5, Giants: 6, OneWordTitles: 7, SharedTitles: 8, NoDescription: 9, Unverified: 10, Stale: 11,
@@ -170,25 +162,9 @@ func TestHygieneIsTheSummaryAndItsBacklog(t *testing.T) {
 		Keys: []okf.HygieneKey{{Key: "owner", Concepts: 3}}, ByFolder: []okf.HygieneGroup{{Key: "run", Concepts: 2, Islands: 1}},
 		ByType: []okf.HygieneGroup{{Key: "Task"}}, ByWriter: []okf.HygieneGroup{{Key: "(none)"}},
 	}
-	row := `"unknown_keys":0,"giants":0,"one_word_titles":0,"no_description":0}`
-	backlog := `,"backlog":{"episodes_waiting":4,"oldest_at":"2026-12-01T09:30:00Z"}}`
-	raw, err := json.Marshal(&Hygiene{HygieneSummary: *s, Backlog: HygieneBacklog{EpisodesWaiting: 4, OldestAt: &oldest}})
+	raw, err := json.Marshal(&Hygiene{HygieneSummary: *s})
 	require.NoError(t, err)
-	assert.Equal(t, `{"bundle":"kb","concepts":20,"current":18,"errors":1,"warnings":2,"infos":3,"islands":4,"unknown_keys":5,"giants":6,`+
-		`"one_word_titles":7,"shared_titles":8,"no_description":9,"unverified":10,"stale":11,"dangling_links":12,"missing_targets":13,`+
-		`"most_wanted":[{"target":"gone.md","references":2}],"keys":[{"key":"owner","concepts":3}],`+
-		`"by_folder":[{"key":"run","concepts":2,"islands":1,`+row+`],"by_type":[{"key":"Task","concepts":0,"islands":0,`+row+`],`+
-		`"by_writer":[{"key":"(none)","concepts":0,"islands":0,`+row+`]`+backlog, string(raw))
-
-	// The summary's own document is the head of it: byte for byte, the
-	// closing brace and the backlog apart.
 	summary, err := json.Marshal(s)
 	require.NoError(t, err)
-	assert.Equal(t, string(raw), string(summary[:len(summary)-1])+backlog)
-
-	// Nothing waits, and no time is named: the backlog is answered still —
-	// a value in a view, as the route holds one.
-	raw, err = json.Marshal(struct{ Hygiene }{Hygiene{HygieneSummary: *s}})
-	require.NoError(t, err)
-	assert.True(t, strings.HasSuffix(string(raw), `"backlog":{"episodes_waiting":0}}`), string(raw))
+	assert.Equal(t, string(summary), string(raw), "nothing of the service's is added and nothing is reordered")
 }

@@ -45,7 +45,7 @@
 //     entry, under the same lane: a refused write writes no row. What hangs
 //     under a concept is written in the concept's own request.
 //
-//  4. The counter is the order. Every audit row and every episode takes its
+//  4. The counter is the order. Every audit row takes its
 //     number from a counter node read and grown inside the write's own
 //     request, so the numbers follow commits and have no gap, and a feed is a
 //     prefix read. The server's add makes an f64 and the first counter is made
@@ -111,7 +111,7 @@
 //     of its own.
 //
 //  10. Ids are the nodes' (`$id`, u64 → int64): a concept, a chunk, a
-//     version, an episode, a file. Tokens, bundles and users keep their uuid
+//     version, a file. Tokens, bundles and users keep their uuid
 //     strings (`id`, under an equality index). A lookup is by an indexed
 //     property or by `$id`: `N(NodeParam ids)` takes an i64 array.
 //

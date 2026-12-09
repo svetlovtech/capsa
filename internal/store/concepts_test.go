@@ -343,53 +343,13 @@ func TestConcurrentWritesOfOneKey(t *testing.T) {
 	assert.Equal(t, int64(2), countNodes(ctx, t, r, helixdb.LabelVersion))
 }
 
-// seedEpisode stores a bare Episode node — what a CITES edge starts from —
-// and answers the seq it was planted with: the lane binds by the bundle and
-// the seq, never by the engine's node id, and this fixture keeps the two
-// apart on purpose.
-func seedEpisode(t *testing.T, r *Repo, b *Bundle, seq int64) int64 {
-	t.Helper()
-	w := newWrite("seed_episode")
-	w.Bind("e", helix.G().AddN(helixdb.LabelEpisode, helix.Props{
-		helix.Prop("bundle_id", helix.ExprVal(b.ID)), helix.Prop(auditSeqProp, helix.ExprVal(seq))}))
-	mustSend(t, r, w)
-	return seq
-}
-
-// The citations: the episodes a write cites are replaced with the write.
-// The seqs are chosen apart from the engine's node ids on purpose: the
-// lane binds by bundle and seq, so a seq that only resembles an id must
-// still find its episode.
-func TestTheCitationsAreReplacedWithTheWrite(t *testing.T) {
+// An audit detail that does not marshal refuses the write before anything
+// is sent.
+func TestAnAuditDetailThatDoesNotMarshalRefusesTheWrite(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
-	one, two := seedEpisode(t, r, b, 101), seedEpisode(t, r, b, 202)
-	cited := func(ids ...int64) map[int64][]string {
-		t.Helper()
-		got, err := r.CitedBy(ctx, b.ID, ids)
-		require.NoError(t, err)
-		return got
-	}
-	_, err := r.UpsertConceptIf(ctx, concept(b.ID, "c", "cites one"), actorAgent, WriteOptions{DerivedFrom: []int64{one, goneID}})
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), countEdges(ctx, t, r, helixdb.EdgeCites), "an episode that is not there is no edge, and no dangling one")
-	assert.Equal(t, map[int64][]string{one: {"c"}}, cited(one, two, goneID))
-	// A write that says nothing about episodes (nil) leaves the edges.
-	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "c", "cites one, changed"), actorAgent, WriteOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), countEdges(ctx, t, r, helixdb.EdgeCites), "nil leaves the citations")
-	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "c", "cites two"), actorAgent, WriteOptions{DerivedFrom: []int64{two}})
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), countEdges(ctx, t, r, helixdb.EdgeCites), "replaced, not added to")
-	assert.Equal(t, map[int64][]string{two: {"c"}}, cited(one, two))
-	// An empty set is the file dropping the key: the edges go with it.
-	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "c", "cites none"), actorAgent, WriteOptions{DerivedFrom: []int64{}})
-	require.NoError(t, err)
-	assert.Equal(t, int64(0), countEdges(ctx, t, r, helixdb.EdgeCites), "an empty set empties the citations")
-
-	// An Extra that does not marshal: refused before anything is sent.
-	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "z", "z"), actorAgent,
+	_, err := r.UpsertConceptIf(ctx, concept(b.ID, "z", "z"), actorAgent,
 		WriteOptions{Audit: &AuditRow{Actor: actorAgent, Action: actionConceptPut, Extra: map[string]any{extraBad: make(chan int)}}})
 	require.ErrorContains(t, err, "the audit detail")
 	assert.Equal(t, int64(0), nodeVersion(ctx, r, "kb/z"), "nothing was written")

@@ -16,7 +16,7 @@ import (
 // The audit policy of the whole service, decided with the change feed in mind (the feed reads the
 // audit log): a write commits with its audit row or not at all. The row rides the write's own request,
 // so when it cannot be written the write does not happen and the caller is told — nothing half-landed,
-// no token minted without its record, no episode, no bundle, no task transition. The refusal here is
+// no token minted without its record, no bundle, no task transition. The refusal here is
 // the request's: one whose body carries the action's name is answered with an error before it leaves.
 // An import is the one sequence: its own row — the awaited one — can be refused while what it wrote
 // stands, and the run says so (import_tx_test.go).
@@ -33,17 +33,14 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", "import-target", "", "")
 	require.NoError(t, err)
-	earlyEpisode, err := svc.Remember(t.Context(), writer, "early-bundle", "a note remembered while the log works")
-	require.NoError(t, err)
 	const marker = "AUDIT-6f0c2b1e-content-never-in-a-log-line"
 
 	gun.refuse([]string{auditConceptPut}, []string{auditConceptEdit}, []string{"concept.deprecate"},
-		[]string{"episode.remember"}, []string{"episode.consolidate"},
 		[]string{"bundle.create"}, []string{auditBundleDelete}, []string{auditBundleImport},
 		[]string{"token.create"}, []string{"token.revoke"},
 		[]string{auditTaskCreate}, []string{auditTaskClaim}, []string{auditTaskComplete}, []string{auditTaskFail}, []string{auditTaskRelease})
 
-	// Concepts, edits, episodes.
+	// Concepts, edits.
 	_, created, err := svc.PutConcept(t.Context(), writer, "kb", "notes/x", "---\ntype: Note\n---\n"+marker+"\n")
 	require.Error(t, err, "a concept is not stored without its row")
 	assert.False(t, created)
@@ -51,19 +48,6 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	// there — the write that would have made it never reached the graph.
 	_, err = svc.bundle(t.Context(), "kb")
 	require.ErrorIs(t, err, ErrNoBundle, "no empty bundle is left behind by a refused write")
-	_, err = svc.Remember(t.Context(), writer, "early-bundle", marker)
-	require.Error(t, err, "no episode without its row")
-	episodes, err := svc.ListEpisodes(t.Context(), writer, "early-bundle", 10)
-	require.NoError(t, err)
-	assert.Len(t, episodes, 1, "the one remembered while the log worked, and no other")
-	// A mark is a write too: its row refused, the episode stays in the queue.
-	_, err = svc.Consolidate(t.Context(), writer, "early-bundle", []int64{earlyEpisode}, OutcomeNoop, nil, "")
-	require.Error(t, err, "no mark without its row")
-	states, err := svc.Episodes(t.Context(), writer, "early-bundle", store.EpisodeFilter{}, 10)
-	require.NoError(t, err)
-	require.Len(t, states.Episodes, 1)
-	assert.Nil(t, states.Episodes[0].ConsolidatedAt, "the mark went back")
-
 	// Tasks: every transition is its write's row.
 	_, err = svc.TaskCreate(t.Context(), writer, "tasks", TaskInput{Title: fixtureNew})
 	require.Error(t, err)
@@ -140,8 +124,6 @@ func TestAuditRowsAreWritten(t *testing.T) {
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), writer, "kb", "notes/x", "---\ntype: Note\n---\ntext\n")
 	require.NoError(t, err)
-	_, err = svc.Remember(t.Context(), writer, "kb", "a note")
-	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", "made", "", "")
 	require.NoError(t, err)
 	root := writeFiles(t, map[string]string{fileNameA: "---\ntype: Note\n---\ntext\n"})
@@ -166,7 +148,7 @@ func TestAuditRowsAreWritten(t *testing.T) {
 	for _, a := range audit {
 		actions[a.Action]++
 	}
-	assert.Equal(t, map[string]int{"token.create": 2, auditConceptPut: 2, "episode.remember": 1, "bundle.create": 1,
+	assert.Equal(t, map[string]int{"token.create": 2, auditConceptPut: 2, "bundle.create": 1,
 		auditBundleDelete: 1, "bundle.import": 1, "bundle.lint_fix": 1, "token.revoke": 1,
 		auditTaskCreate: 1, auditTaskClaim: 1, auditTaskComplete: 1}, actions,
 		"one row per write, named for what the write is: the lint fix is its concept.put plus the run's summary")

@@ -95,3 +95,13 @@ func TestCutLiteralContextIsTheFiles(t *testing.T) {
 		}
 	}
 }
+
+// underPrefix ends a batch at the first concept not under the prefix: the
+// paths are in the order of the keys, so none behind it is under it either.
+func TestUnderPrefixEndsABatchAtTheFirstConceptBeyondIt(t *testing.T) {
+	concepts := []literalConcept{{Path: "facts/a"}, {Path: "facts/b"}, {Path: "facts0/c"}, {Path: "g/d"}}
+	assert.Equal(t, concepts, underPrefix(concepts, ""), "no prefix: the batch as it is")
+	assert.Equal(t, concepts[:2], underPrefix(concepts, "facts/"))
+	assert.Equal(t, concepts[:3], underPrefix(concepts, "f"))
+	assert.Empty(t, underPrefix(concepts, "g/"))
+}

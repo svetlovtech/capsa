@@ -10,7 +10,7 @@
 import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api, ApiError } from './api.js'
 import { Link, NavContext, setLeaveGuard } from './router.jsx'
-import { Frontmatter, Reader, browseTo, derivedFrom, isCurrent, splitFile, statusKind, statusWord } from './reader.jsx'
+import { Frontmatter, Reader, browseTo, isCurrent, splitFile, statusKind, statusWord } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import * as walker from './walker.js'
@@ -475,7 +475,6 @@ function Versions({ slug, view, onSaved }) {
 // concepts it links to, and — a task — its lease as data.
 function Facts({ view, lease, leaseError }) {
   const file = splitFile(view.content)
-  const episodes = derivedFrom(file.frontmatter)
   return (
     <dl className="doc-facts">
       <dt className="mono">Path</dt>
@@ -496,12 +495,6 @@ function Facts({ view, lease, leaseError }) {
         <>
           <dt>Tags</dt>
           <dd>{view.tags.join(', ')}</dd>
-        </>
-      )}
-      {episodes.length > 0 && (
-        <>
-          <dt>Derived from episodes</dt>
-          <dd className="num">{episodes.join(', ')}</dd>
         </>
       )}
       {view.type === 'Task' && (

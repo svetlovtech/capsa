@@ -40,7 +40,6 @@ const (
 	fixtureOverAMonth         = "over_a_month"
 	fixtureUnderADay          = "under_a_day"
 	fixtureWeekToMonth        = "week_to_month"
-	fixtureDerivedFlow        = "---\ntype: Note\nx-capsa-derived-from: [7, 3]\n---\nbody\n"
 	fixtureDeploy             = "deploy"
 	fixtureDeploySentence     = "deploy the deploy thing"
 	fixtureDone               = "done"

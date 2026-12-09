@@ -57,7 +57,7 @@ capsa import --dir ~/notes/kb --slug kb
 capsa stats
 ```
 
-It becomes the bundle `kb`. `pending_chunks` in `capsa stats` reaches 0 once an embeddings endpoint embeds the chunks; `capsa index` embeds them now. Through the client: `memory_search` before a guess, `memory_store` for a decision, `memory_remember` for a raw note.
+It becomes the bundle `kb`. `pending_chunks` in `capsa stats` reaches 0 once an embeddings endpoint embeds the chunks; `capsa index` embeds them now. Through the client: `memory_search` before a guess and `memory_store` for a decision — a draft when its place is unsure.
 
 ## The tools
 
@@ -65,7 +65,6 @@ It becomes the bundle `kb`. `pending_chunks` in `capsa stats` reaches 0 once an 
 - `memory_get` (`read`): returns a concept whole.
 - `memory_list` (`read`): lists a bundle's concepts.
 - `memory_changes` (`read`): the feed of every write.
-- `memory_inbox` (`read`): lists the waiting notes.
 - `memory_health` (`read`): the hygiene of a bundle.
 - `okf_lint` (`read`): checks against OKF; `fix: "apply"` writes.
 - `task_list` (`read`): lists a bundle's tasks.
@@ -74,8 +73,6 @@ It becomes the bundle `kb`. `pending_chunks` in `capsa stats` reaches 0 once an 
 - `memory_store` (`write`): stores a concept.
 - `memory_edit` (`write`): edits one section.
 - `memory_deprecate` (`write`): retires a concept.
-- `memory_remember` (`write`): appends a raw note.
-- `memory_consolidate` (`write`): marks notes handled.
 - `task_create` (`write`): creates a task.
 - `task_claim` (`write`): claims a task under a lease.
 - `task_update` (`write`): closes or reopens a task.
@@ -83,7 +80,7 @@ It becomes the bundle `kb`. `pending_chunks` in `capsa stats` reaches 0 once an 
 
 ## The skills
 
-- [skills/capsa-setup/SKILL.md](skills/capsa-setup/SKILL.md), [skills/capsa-consolidate/SKILL.md](skills/capsa-consolidate/SKILL.md)
+- [skills/capsa-setup/SKILL.md](skills/capsa-setup/SKILL.md)
 - [skills/capsa-resume/SKILL.md](skills/capsa-resume/SKILL.md), [skills/capsa-checkpoint/SKILL.md](skills/capsa-checkpoint/SKILL.md)
 - [skills/capsa-curate/SKILL.md](skills/capsa-curate/SKILL.md)
 
