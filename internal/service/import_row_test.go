@@ -34,9 +34,9 @@ func rowService(t *testing.T) (*Service, *store.Repo, *helixdb.Client) {
 	return New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{}), repo, client
 }
 
-// assertImportRows holds the number of the import's rows: in the audit log, and in the change feed
+// assertImportRows holds the number of kb's import rows: in the audit log, and in the change feed
 // from its beginning, which is what memory_changes reads.
-func assertImportRows(t *testing.T, svc *Service, repo *store.Repo, slug string, want int) {
+func assertImportRows(t *testing.T, svc *Service, repo *store.Repo, want int) {
 	t.Helper()
 	logged := 0
 	for _, a := range auditEntries(t, repo) {
@@ -65,7 +65,7 @@ func TestAnImportThatChangesNothingWritesNoRow(t *testing.T) {
 	root := linkedNotes(t)
 	_, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err)
-	assertImportRows(t, svc, repo, "kb", 1)
+	assertImportRows(t, svc, repo, 1)
 
 	// The same directory again, and again under a prune that finds nothing to take back.
 	for _, prune := range []bool{false, true} {
@@ -76,7 +76,7 @@ func TestAnImportThatChangesNothingWritesNoRow(t *testing.T) {
 			want.Prune = &PruneOutcome{Of: 2}
 		}
 		assert.Equal(t, want, *st, "the numbers are what any run prints")
-		assertImportRows(t, svc, repo, "kb", 1)
+		assertImportRows(t, svc, repo, 1)
 	}
 
 	// A changed file.
@@ -84,7 +84,7 @@ func TestAnImportThatChangesNothingWritesNoRow(t *testing.T) {
 	st, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, st.Updated)
-	assertImportRows(t, svc, repo, "kb", 2)
+	assertImportRows(t, svc, repo, 2)
 
 	// The bundle's own record: index.md says a title the bundle does not carry.
 	require.NoError(t, os.WriteFile(filepath.Join(root, fileNameIndex), []byte("---\ntitle: KB\n---\n\n# KB\n"), 0o600))
@@ -94,21 +94,21 @@ func TestAnImportThatChangesNothingWritesNoRow(t *testing.T) {
 	b, err := svc.bundle(t.Context(), "kb")
 	require.NoError(t, err)
 	assert.Equal(t, "KB", b.Title, "the record says what the file says")
-	assertImportRows(t, svc, repo, "kb", 3)
+	assertImportRows(t, svc, repo, 3)
 
 	// The record again: a manifest index.md states. No note names the mapped field, so no edge comes of it.
 	require.NoError(t, os.WriteFile(filepath.Join(root, fileNameIndex), []byte("---\ntitle: KB\n"+aboutManifest+"---\n\n# KB\n"), 0o600))
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err)
 	assert.Zero(t, st.changed())
-	assertImportRows(t, svc, repo, "kb", 4)
+	assertImportRows(t, svc, repo, 4)
 
 	// A prune that took a concept back.
 	require.NoError(t, os.Remove(filepath.Join(root, fileNameB)))
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", true, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, st.Removed)
-	assertImportRows(t, svc, repo, "kb", 5)
+	assertImportRows(t, svc, repo, 5)
 }
 
 // A bundle whose edges were lost is linked again by the next import, unchanged as its directory is:
@@ -118,7 +118,7 @@ func TestAnImportThatMakesALostEdgeAgainWritesARow(t *testing.T) {
 	root := linkedNotes(t)
 	_, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err)
-	assertImportRows(t, svc, repo, "kb", 1)
+	assertImportRows(t, svc, repo, 1)
 	b, err := svc.bundle(t.Context(), "kb")
 	require.NoError(t, err)
 	_, err = client.Cypher(t.Context(), "drop_links", fmt.Sprintf("MATCH (c:Concept {bundle_id: $b})-[l:%s]->() DELETE l", helixdb.EdgeLinks), map[string]any{"b": b.ID})
@@ -128,7 +128,7 @@ func TestAnImportThatMakesALostEdgeAgainWritesARow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, st.changed(), "no concept was stored")
 	assert.Equal(t, 1, st.Edges, "the link is an edge again")
-	assertImportRows(t, svc, repo, "kb", 2)
+	assertImportRows(t, svc, repo, 2)
 	n, err := repo.CountLinks(t.Context(), b.ID)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
@@ -146,14 +146,14 @@ func TestAnImportThatFailsBeforeAnyWriteWritesNoRow(t *testing.T) {
 	})
 	_, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err)
-	assertImportRows(t, svc, repo, "kb", 1)
+	assertImportRows(t, svc, repo, 1)
 
 	gun.refuse([]string{stop})
 	st, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.Error(t, err, "the import fails on a's write")
 	require.NotNil(t, st)
 	assert.Zero(t, st.changed())
-	assertImportRows(t, svc, repo, "kb", 1)
+	assertImportRows(t, svc, repo, 1)
 }
 
 // An import that changes nothing between two exports of a delta leaves the delta as it was: no
