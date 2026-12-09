@@ -16,13 +16,10 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// A fault at the door of the graph, where a CHECK constraint used to be.
-// There is no constraint to add on the graph, so the refusal is the transport's:
-// a second client on the harness's own server whose RoundTripper answers an
-// any request whose JSON body carries every marker of one of the groups —
-// an audit action, a path, a chunk's word. Nothing reaches the server, which
-// is exactly the semantics the old constraint had: a refused row committed
-// nothing, and here nothing was even sent.
+// A fault where the graph's constraint would be. There is none to add on the graph, so the refusal
+// is the transport's: a second client on the harness's own server whose RoundTripper answers with
+// an error any request whose JSON body carries every marker of one of the groups — an audit action, a
+// path, a chunk's word. Nothing reaches the server: a refused row commits nothing.
 
 // faultTransport refuses marked requests and passes everything else to the
 // real transport, whose body it never consumes.
@@ -73,10 +70,9 @@ func (f *faultTransport) marked(req *http.Request) bool {
 	return false
 }
 
-// faultGun is the hand on the fault: it arms and disarms the refuser. The
-// markers are read on every request, so a test arms mid-flight — a first
-// import goes through whole, the second one is broken — and disarms to let
-// the same command finish the work.
+// faultGun is the hand on the fault: it arms and disarms the refuser. The markers are read on
+// every request, so a test arms mid-flight — a first import goes through whole, the second one is
+// broken — and disarms to let the same command finish the work.
 type faultGun struct {
 	tr *faultTransport
 }
@@ -105,11 +101,9 @@ func newFaultClient(t *testing.T) (*helixdb.Client, *faultGun) {
 	return client, &faultGun{tr: tr}
 }
 
-// faultService is a service over a fault client: the same graph as a plain
-// one, with the gun beside it. Writes and reads go through the one client,
-// so a marker on a read's body — a path a lookup names — is refused alike,
-// and every marker a test arms must be one no honest request of the test
-// carries.
+// faultService is a service over a fault client: the same graph as a plain one, with the gun beside
+// it. Reads and writes go through the one client, so a marker on a read's body is refused alike, and
+// every marker a test arms must be one no honest request of the test carries.
 func faultService(t *testing.T) (*Service, *store.Repo, *faultGun) {
 	t.Helper()
 	client, gun := newFaultClient(t)
