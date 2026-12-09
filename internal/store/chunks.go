@@ -15,24 +15,16 @@ import (
 
 // The chunks after the write: the vectors the indexer stores, the listing
 // it walks, and the counts a status page shows. A chunk is pending for a
-// model by an exact rule on its own properties (pendingFor) — never by the
-// `pending` flag alone — on every read that starts from a concept. The one
-// label-wide read, the indexer's page, walks a cursor of the store's own:
-// `queued`, a range-indexed string that stands on a chunk only while it is
-// pending (queuedOf) — beside the flag `pending`. The chunk nodes' `$id` is
-// no cursor: it has no index, and one built on it lists nothing.
-// So the page adopts the model first: when the marker of the
-// installation names another model, the stale chunks are flagged — the
-// concepts walked on their `key`, `queued` set with the flag — and the marker
-// is written last. The two label-wide walks page the concepts, never the
-// chunks: nothing here ranges over `Chunk.$id`.
+// model by an exact rule on its own properties (pendingFor), never by the
+// `pending` flag alone, on every read that starts from a concept. The one
+// label-wide read, the indexer's page, walks `queued` (queuedOf), a
+// range-indexed string beside the flag: the chunk nodes' `$id` is no cursor,
+// it has no index. The page adopts the model first (adoptModel), and the
+// two label-wide walks page the concepts, never the chunks.
 
 // embeddingModelMarker is the Meta node whose `model` is the one the
 // installation's chunks were last adopted to, and whose `replaced` is the
-// one that adoption replaced — the model the store was last indexed with.
-// The episodes' queue reads the same row: after a switch its stale page is
-// asked through the equality index on `embedding_model` by that model
-// (lastIndexedModel).
+// one that adoption replaced. The episodes' queue reads the same row (lastIndexedModel).
 const embeddingModelMarker = "embedding-model"
 
 // adoptFlags is how many stale chunks one request flags, and embedBatch how
@@ -48,9 +40,7 @@ const (
 // queuedOf is a pending chunk's place in the indexer's page: the concept's
 // key, a space, and the ordinal in six digits — fixed on both sides of the
 // last space, so the range orders a concept's chunks by their ordinal and
-// the concepts by their key. Two concepts written in one millisecond do not
-// tie, as a write time would make them. (An ordinal of a million or more
-// would break the width: no concept has so many chunks.)
+// the concepts by their key: two concepts written in one millisecond do not tie.
 func queuedOf(key string, ord int) string {
 	return fmt.Sprintf("%s %06d", key, ord)
 }
@@ -83,20 +73,14 @@ func (r *Repo) ListPendingChunks(ctx context.Context, limit int, model string) (
 }
 
 // ListPendingChunksAfter is ListPendingChunks from after key on, in the
-// order of `queued` — the concept's key, then the ordinal: every chunk comes
-// with its concept's path, version and title. A pass over the chunks resumes
-// after the last one it took, so a chunk the provider refused — still
-// pending — is left behind the pass and tried again by the next. The key
-// names a chunk by its concept and ordinal; one lookup translates it (the
-// concept's key), and a concept that is gone (its chunks were replaced) puts
-// the cursor back at the beginning.
+// order of `queued`. A pass over the chunks resumes after the last one it
+// took, so a chunk the provider refused is tried again by the next; a
+// concept that is gone puts the cursor back at the beginning.
 //
 // The page is the label-wide read of the flagged chunks on the range of
-// `queued` — one bound, a seek at every depth — and adopts the model first
-// (adoptModel). With no model named nothing is adopted, and a flagged chunk
-// counts as pending: with nobody to embed for, the flag is what the
-// installation marked. A chunk written before `queued` was kept is not
-// listed: its concept's next write gives it one.
+// `queued` — one bound — and adopts the model first (adoptModel). With no
+// model named nothing is adopted and a flagged chunk counts as pending. A
+// chunk written before `queued` was kept is not listed.
 func (r *Repo) ListPendingChunksAfter(ctx context.Context, limit int, model string, after ChunkKey) ([]PendingChunk, error) {
 	if err := r.adoptModel(ctx, model); err != nil {
 		return nil, err
@@ -110,9 +94,8 @@ func (r *Repo) ListPendingChunksAfter(ctx context.Context, limit int, model stri
 		helix.SourceEq("pending", q.ParamBool("flagged", true)),
 		helix.SourceGt("queued", q.ParamString("after", from)))).
 		OrderBy("queued", helix.OrderAsc).Limit(limit))
-	// Two projections of the page's nodes: the chunks, and — behind each, in
-	// the chunk's order — the one concept a chunk has. (A value_map'd
-	// variable is a scalar stream: the nodes are bound once, on their own.)
+	// Two projections of the page's nodes: the chunks, and behind each, in the
+	// chunk's order, the one concept a chunk has.
 	q.VarAs("kr", helix.G().N(helix.NodeVar("k")).ValueMap(propID, "ord", "heading", propText))
 	q.VarAs("cn", helix.G().N(helix.NodeVar("k")).In(helixdb.EdgeHasChunk).ValueMap(propID, propPath, propVersion, propTitle))
 	var out map[string]json.RawMessage
@@ -142,9 +125,7 @@ func (r *Repo) ListPendingChunksOf(ctx context.Context, conceptID int64, model s
 
 // pendingOf decodes a listing's answer: the chunk rows `chunks` and the
 // concept rows `concepts` behind them. one is the listing of a single
-// concept — its row is the one concept's, and every chunk is its; otherwise
-// a concept row stands behind each chunk, in the chunk's order, and a
-// chunk without one is the store's one invariant broken: an error, never a
+// concept; otherwise a chunk without its concept's row is an error, never a
 // page that pairs a chunk with another's concept.
 func pendingOf(out map[string]json.RawMessage, chunks, concepts string, one bool) ([]PendingChunk, error) {
 	k, cn, err := pendingRowsOf(out, chunks, concepts, one)
@@ -154,11 +135,8 @@ func pendingOf(out map[string]json.RawMessage, chunks, concepts string, one bool
 	return pendingListOf(k, cn, one)
 }
 
-// pendingRowsOf decodes a listing's answer — the chunk rows and the concept
-// rows behind them — and holds the pairing: under the listing of one concept
-// there is one concept's row, and under another listing a concept row stands
-// behind each chunk, in the chunk's order; the store's one invariant broken
-// is an error, never a page that pairs a chunk with another's concept.
+// pendingRowsOf is the rows of pendingOf's answer, the pairing held: the
+// store's one invariant broken is an error.
 func pendingRowsOf(out map[string]json.RawMessage, chunks, concepts string, one bool) (k, cn []Row, err error) {
 	k, err = Rows(out[chunks])
 	if err != nil {
@@ -205,9 +183,7 @@ func pendingListOf(k, cn []Row, one bool) ([]PendingChunk, error) {
 }
 
 // queuedAt is the cursor's place in the order of `queued`: "" for the zero
-// key and for a concept that is gone; otherwise the concept's key and the
-// ordinal — whether or not a chunk stands there, the place is the same one
-// the chunk was written with.
+// key and for a concept that is gone; otherwise the concept's key and the ordinal.
 func (r *Repo) queuedAt(ctx context.Context, after ChunkKey) (string, error) {
 	if after.ConceptID == 0 {
 		return "", nil
@@ -230,9 +206,8 @@ func (r *Repo) queuedAt(ctx context.Context, after ChunkKey) (string, error) {
 }
 
 // ChunkSummary is one chunk of a concept as a listing shows it: its place,
-// its heading, how large its text is and a fingerprint of what it says —
-// the heading and the text hashed — and the state of its vector: the model
-// that made it, or pending. Never the text, never the vector.
+// its heading, how large its text is, a fingerprint of the heading and the
+// text hashed, and the state of its vector. Never the text, never the vector.
 type ChunkSummary struct {
 	Ord            int    `json:"ord"`
 	Heading        string `json:"heading"`
@@ -244,10 +219,10 @@ type ChunkSummary struct {
 
 // ListChunksOf lists the chunks of one concept in ordinal order, after the
 // ordinal after (−1: from the first) — at most limit, every one when limit
-// is 0. One native read with one bound, read twice in the request: the page
-// with what it shows, and the ordinals that are pending for model — by the
-// exact rule (pendingFor), whatever the `pending` flag says. The texts cross
-// to capsa to be measured and hashed; only the size and the hash return.
+// is 0. One native read with one bound, read twice in the request: the page,
+// and the ordinals pending for model by the exact rule (pendingFor), whatever
+// the `pending` flag says. The texts cross to capsa to be hashed; only the
+// size and the hash return.
 func (r *Repo) ListChunksOf(ctx context.Context, conceptID int64, after, limit int, model string) ([]ChunkSummary, error) {
 	q := helix.ReadQuery("chunks_of")
 	ids := q.ParamArray("ids", []int64{conceptID}, helix.ParamTypeI64())

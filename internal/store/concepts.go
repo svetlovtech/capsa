@@ -12,10 +12,8 @@ import (
 )
 
 // storedChunk is a chunk as a read shows it: a reader's with its vector and
-// its flag, what it checks after a write; a write's with its ordinal, its
-// heading and its text alone (readConceptOf) — what plan compares the new
-// chunking against. A write sends no vector back: its request matches a row
-// by heading and text and keeps the node (the package's write, concepts_write.go).
+// its flag, a write's with its ordinal, heading and text alone, which the
+// plan compares the new chunking against. A write sends no vector back.
 type storedChunk struct {
 	ord           int
 	heading, text string
@@ -39,23 +37,17 @@ var conceptProps = []string{propID, "bundle_id", propPath, propType, propTitle, 
 	"stale_malformed", "superseded_by", "trust_tier", "frontmatter", "body", propContent, "content_hash",
 	propVersion, "created_by", propCreatedAt, propUpdatedAt, taskRank}
 
-// readConcept is the concept under the key with its chunks — their vectors
-// and the models that made them, in one snapshot: a seam for
-// the tests alone (chunks_test.go and concepts_test.go read what a write
-// stored per chunk). The product reads a concept's chunks without their
-// vectors (readConceptOf): 4.2 KB a chunk each way, and no read of the
-// product sends a vector back. A concept that is not there is a zero read,
-// not an error.
+// readConcept is the concept under the key with its chunks and their vectors
+// — a seam for the tests alone: no read of the product sends a vector back
+// (readConceptOf is the product's). A concept that is not there is a zero read, not an error.
 func (r *Repo) readConcept(ctx context.Context, key string) (conceptRead, error) { //nolint:unparam // a seam for the tests alone
 	return r.readConceptAs(ctx, key, "ord", "heading", propText, "embedding", "embedding_model", "pending")
 }
 
 // readConceptOf is readConcept as a write sends it: the concept and its
-// chunks without their vectors — each chunk's ordinal, heading and
-// text, what the plan sets the new chunking against. The read asked for
-// every vector to send it back: 4.2 KB a chunk each way. When the chunking
-// is the stored one the request carries no row at all; otherwise a row
-// takes a stored chunk of the lane's by its heading and text.
+// chunks without their vectors, which no read of the product sends back
+// (4.2 KB a chunk each way). When the chunking is the stored one the request
+// carries no row; otherwise a row takes a stored chunk by its heading and text.
 func (r *Repo) readConceptOf(ctx context.Context, key string) (conceptRead, error) {
 	return r.readConceptAs(ctx, key, "ord", "heading", propText)
 }
@@ -121,11 +113,9 @@ func conceptOf(row *Row) (*Concept, error) {
 }
 
 // GetConcept returns the concept by bundle and path: the bundle's slug by
-// its indexed id, then the concept by its key — two indexed lookups. (The
-// traversal from the bundle's node, filtered by the path, is the bundle's
-// whole size: measured 48 ms at 20,000 concepts, whatever the path.) A
-// bundle that is not there answers ErrNotFound too — there is no concept
-// of it.
+// its indexed id, then the concept by its key — two indexed lookups, never
+// the traversal from the bundle's node, which is the bundle's whole size.
+// A bundle that is not there answers ErrNotFound too.
 func (r *Repo) GetConcept(ctx context.Context, bundleID, path string) (*Concept, error) {
 	b, found, err := r.One(ctx, helixdb.LabelBundle, "id", bundleID, "slug")
 	if err != nil {
