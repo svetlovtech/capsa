@@ -78,10 +78,13 @@ func TestABundleWithoutAManifestIsWritable(t *testing.T) {
 	require.NoError(t, err)
 	tok := token(t, svc, store.ScopeWrite)
 
-	_, _, err := svc.PutConcept(t.Context(), tok, "kb", "notes/new", playbookFile())
+	_, _, err = svc.PutConcept(t.Context(), tok, "kb", "notes/new", playbookFile())
 	require.NoError(t, err)
 	_, err = svc.TaskCreate(t.Context(), tok, "kb", TaskInput{Title: "made"})
 	require.NoError(t, err)
+	notes, err := svc.ListTaskNotes(t.Context(), tok, "kb", "tasks/made", TaskNotesInput{})
+	require.NoError(t, err)
+	assert.Empty(t, notes)
 }
 
 // The policy is the last import's manifest: a file that takes the key away makes the bundle writable again.
