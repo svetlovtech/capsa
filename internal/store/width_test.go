@@ -90,15 +90,14 @@ func TestAVectorOfAnotherWidthIsPendingOnANarrowIndex(t *testing.T) {
 	require.ErrorContains(t, err, "unusable vector")
 }
 
-// What a change of width meets on the engine (v0.0.21, measured
-// 2026-12-05): an index is not built over stored vectors of another width —
-// the build is blocked — and the blocked build outlives the vectors: clearing
-// them does not unblock it, and the index cannot be dropped. So the vectors of
-// the old width must be gone BEFORE the index of the new width is built; no
-// path of capsa clears them yet. The server is the test's own (Another): its
-// blocked index ends with it. The vectors are the first width's (1024) and
-// the index 512's: what a stored graph meets when the shipped width is
-// narrower than the one it was made at.
+// What a change of width meets on the engine (v0.0.21): an index is not
+// built over stored vectors of another width — the build is blocked — and
+// the blocked build outlives the vectors: clearing them does not unblock it,
+// and the index cannot be dropped. So the vectors of the old width must be
+// gone BEFORE the index of the new width is built. The server is the test's
+// own (Another): its blocked index ends with it. The vectors are the first
+// width's (1024) and the index 512's: what a stored graph meets when the
+// shipped width is narrower than the one it was made at.
 func TestAnIndexIsNotBuiltOverVectorsOfAnotherWidth(t *testing.T) {
 	ctx := t.Context()
 	c := testdb.Another(t)

@@ -871,11 +871,10 @@ func TestClaimNextReadyTaskEndsPastAPageOfOneRank(t *testing.T) {
 // pass finds nothing. A task without a rank is claimed after the fill.
 //
 // Where such a task stands BEFORE the fill is the engine's to say, and it
-// said two things on v0.0.21 (2026-12-05): a page ordered by `rank` with no
-// bound handed the nodes without the property back first in one run, and
-// left them out in another. Nothing here asserts it: the server fills at
-// its start, before its first claim, so no claim through the server meets
-// a rank-less task.
+// says two things on v0.0.21: a page ordered by `rank` with no bound handed
+// the nodes without the property back first in one run, and left them out
+// in another. Nothing here asserts it: the server fills at its start, before
+// its first claim, so no claim through the server meets a rank-less task.
 func TestFillTaskRanks(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()

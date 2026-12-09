@@ -93,9 +93,7 @@ func TestNormWords(t *testing.T) {
 
 // With a server: the opt-in index is created on a graph where no node
 // carries the property yet — an installation turns the setting on after its
-// chunks are written — and the engine takes it (measured 2026-12-05 on
-// v0.0.21: created, nothing refused; `capsa doctor` with CAPSA_FTS_NORM=1 on
-// an empty graph answers ready, "31 of the graph's 31 indexes built").
+// chunks are written — and the engine takes it.
 // The index is dropped first: the harness empties the graph of nodes at
 // every test, an index is not a node, and an earlier test of this binary
 // may have built it — under -shuffle the order is theirs to decide.
