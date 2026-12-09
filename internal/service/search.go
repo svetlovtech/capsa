@@ -25,6 +25,21 @@ var ErrInvalidMode = errors.New("capsa: unknown search mode (vector or word)")
 // ErrInvalidStale marks a stale filter that names none of its three values.
 var ErrInvalidStale = errors.New("capsa: unknown stale filter (any, only or exclude)")
 
+// ErrInvalidTime marks a created range's bound that is neither an RFC 3339
+// stamp with its offset nor a full date.
+var ErrInvalidTime = errors.New("capsa: a time must be RFC 3339 with its offset, as 2026-01-02T15:04:05+03:00, or a full date, as 2026-11-01")
+
+// ParseTimeBound reads a created range's bound as memory_changes reads
+// since_time: an RFC 3339 stamp with its offset; a full date is its midnight UTC.
+func ParseTimeBound(s string) (time.Time, error) {
+	for _, layout := range []string{time.RFC3339, time.DateOnly} {
+		if at, err := time.Parse(layout, s); err == nil {
+			return at, nil
+		}
+	}
+	return time.Time{}, ErrInvalidTime
+}
+
 const (
 	ModeVector = "vector"
 	ModeWord   = "word"
@@ -55,6 +70,10 @@ type Query struct {
 	PathPrefix string `json:"path_prefix,omitempty"`
 	// Stale keeps the stale hits (only), leaves them out (exclude) or either ("" — any).
 	Stale store.StaleFilter `json:"stale,omitempty"`
+	// CreatedAfter and CreatedBefore narrow the search to the concepts first written at or after the one and at or
+	// before the other: the store's time of a first write, never a document's own date. The zero leaves that side open.
+	CreatedAfter  time.Time `json:"created_after,omitempty"`
+	CreatedBefore time.Time `json:"created_before,omitempty"`
 	// Unlogged leaves the query log alone: a search the server made on its own is not one an agent asked
 	// for. No transport sets it.
 	Unlogged bool `json:"-"`
@@ -153,7 +172,7 @@ func (q *Query) textOf() (string, error) {
 func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) (store.Filter, error) {
 	filter := store.Filter{
 		Type: q.Type, Tags: q.Tags, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs,
-		PathPrefix: q.PathPrefix, Stale: q.Stale,
+		PathPrefix: q.PathPrefix, Stale: q.Stale, CreatedAfter: q.CreatedAfter, CreatedBefore: q.CreatedBefore,
 	}
 	if !q.Stale.Valid() {
 		return filter, ErrInvalidStale

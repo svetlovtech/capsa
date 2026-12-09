@@ -67,8 +67,10 @@ func datedIndex(t *testing.T, path string) int {
 func datedChunk(i int) string { return "строка номер " + datedPath(i) }
 
 // seedDated stores n concepts of the bundle, each with one chunk made by
-// "m". `created_at` is the test's own write: the store takes the time of a
-// first write from the server's clock, which no test turns.
+// "m" and the chunk's text as its stored source, so the literal search
+// finds a line in each. `created_at` is the test's own write: the store
+// takes the time of a first write from the server's clock, which no test
+// turns.
 func seedDated(t *testing.T, r *Repo, b *Bundle, n int) {
 	t.Helper()
 	const per = 100
@@ -82,6 +84,7 @@ func seedDated(t *testing.T, r *Repo, b *Bundle, n int) {
 				helix.Prop("bundle_id", helix.ExprVal(b.ID)), helix.Prop("path", helix.ExprVal(path)),
 				helix.Prop("type", helix.ExprVal(typeNote)), helix.Prop("status", helix.ExprVal(okf.StatusStable)),
 				helix.Prop("title", helix.ExprVal(path)), helix.Prop(extraVersion, helix.ExprVal(int64(1))),
+				helix.Prop(propContent, helix.ExprVal(datedChunk(i))),
 				helix.Prop("created_at", helix.ExprVal(at)), helix.Prop("updated_at", helix.ExprVal(at)),
 			}))
 			w.Bind("e"+name, helix.G().N(helix.NodeVar("_b")).AddE(helixdb.EdgeHasConcept, helix.NodeVar(name), nil))
@@ -196,6 +199,48 @@ func TestASearchIsNarrowedToTheCreatedRange(t *testing.T) {
 		hits, err := m.run(&Filter{CreatedAfter: noneAfter}, 50)
 		require.NoError(t, err, m.name)
 		assert.Empty(t, hits, "%s: a range nothing was written in", m.name)
+	}
+}
+
+// The literal search is narrowed by the same range, as a filter of its own
+// request: the walk reads the concepts in range alone, in the order of
+// their keys, across its pages, and one bound alone keeps its side.
+func TestALiteralSearchIsNarrowedToTheCreatedRange(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	kb := seedBundle(t, r, "kb")
+	const concepts = 300
+	seedDated(t, r, kb, concepts)
+	after, before := rangeOf(concepts, 0, concepts/10)
+	mid := datedBase.Add(datedYear / 2)
+	q := LiteralQuery{Needle: "строка"}
+	for name, f := range map[string]Filter{
+		"a tenth of the year":              {CreatedAfter: after, CreatedBefore: before},
+		"written since the year's middle":  {CreatedAfter: mid},
+		"written before the year's middle": {CreatedBefore: mid},
+		"a range nothing was written in":   {CreatedAfter: datedBase.Add(datedYear)},
+	} {
+		in := f
+		in.BundleID = kb.ID
+		var want [][2]any
+		for i := range concepts {
+			if keptBy(i, concepts, f) {
+				want = append(want, [2]any{datedPath(i), 1})
+			}
+		}
+		var got [][2]any
+		pos, pages := LiteralPos{}, 0
+		for ; ; pages++ {
+			require.Less(t, pages, len(want)/7+2, "%s: the walk ends", name)
+			page, err := r.SearchLiteral(ctx, kb.Slug, q, &in, pos, 7)
+			require.NoError(t, err, name)
+			got = append(got, lines(page)...)
+			if page.Next == nil {
+				break
+			}
+			pos = *page.Next
+		}
+		assert.Equal(t, want, got, "%s: the lines of the concepts in range alone, in the order of the keys", name)
 	}
 }
 

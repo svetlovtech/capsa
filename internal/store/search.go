@@ -132,14 +132,8 @@ func searchQuery(f *Filter, limit int, m searchMode, allowed []string) *helix.Re
 	if f.PathPrefix != "" {
 		concepts = concepts.Where(helix.PredStartsWith(propPath, f.PathPrefix))
 	}
-	// The lower bound is a `>` of a millisecond less, the shape every bound
-	// from below takes in the store: `created_at > after − 1 ms` is at or
-	// after, for a property of whole milliseconds.
-	if !f.CreatedAfter.IsZero() {
-		concepts = concepts.Where(helix.PredGt(propCreatedAt, q.ParamI64("created_after", f.CreatedAfter.UnixMilli()-1)))
-	}
-	if !f.CreatedBefore.IsZero() {
-		concepts = concepts.Where(helix.PredLte(propCreatedAt, q.ParamI64("created_before", f.CreatedBefore.UnixMilli())))
+	for _, pred := range createdRangePreds(q, f) {
+		concepts = concepts.Where(pred)
 	}
 	chunks := concepts.Out(helixdb.EdgeHasChunk)
 	if m.keep != nil {
@@ -309,3 +303,20 @@ func (e codedError) Error() string {
 }
 
 func (e codedError) Unwrap() error { return e.err }
+
+// createdRangePreds are the comparisons of a created range on created_at —
+// at or after the one, at or before the other; the zero leaves that side
+// open. Both searches and the literal walk send the same two.
+func createdRangePreds(q *helix.ReadQueryBuilder, f *Filter) []helix.Predicate {
+	var preds []helix.Predicate
+	if !f.CreatedAfter.IsZero() {
+		// The lower bound is a `>` of a millisecond less, the shape every
+		// bound from below takes in the store: `created_at > after − 1 ms`
+		// is at or after, for a property of whole milliseconds.
+		preds = append(preds, helix.PredGt(propCreatedAt, q.ParamI64("created_after", f.CreatedAfter.UnixMilli()-1)))
+	}
+	if !f.CreatedBefore.IsZero() {
+		preds = append(preds, helix.PredLte(propCreatedAt, q.ParamI64("created_before", f.CreatedBefore.UnixMilli())))
+	}
+	return preds
+}
