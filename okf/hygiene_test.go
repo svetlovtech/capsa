@@ -45,6 +45,28 @@ func hygieneBundle(t *testing.T) (*Bundle, *LintReport) {
 	return b, rep
 }
 
+// A mapped field that names no concept counts with the dangling links and among the missing targets; a mapped
+// field is no unknown key, and the edge it makes is no island.
+func TestHygieneCountsAMappedTarget(t *testing.T) {
+	files := map[string]string{
+		indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: { about: about }\n")),
+		aName:     concept(cleanFM+"about: gone/note\n", "# A\n\nText.\n"),
+		bName:     concept(titled("B, a note")+"about: a\n", "# B\n\nText.\n"),
+		cName:     concept(titled("C, a note"), "# C\n\nSee [a](a.md).\n"),
+	}
+	b, err := ScanBundle(writeBundle(t, files))
+	require.NoError(t, err)
+	rep, err := LintBundle(b, LintOptions{Now: lintNow})
+	require.NoError(t, err)
+	h := HygieneOf("kb", rep, FactsOf(b.Concepts))
+	assert.Equal(t, 1, h.Warnings, "one finding, and no other")
+	assert.Equal(t, 1, h.DanglingLinks)
+	assert.Equal(t, 1, h.MissingTargets)
+	assert.Equal(t, []MissingTarget{{Target: "gone/note.md", References: 1}}, h.MostWanted)
+	assert.Zero(t, h.Islands, "a and b are joined by the mapped field")
+	assert.Zero(t, h.UnknownKeys, "a mapped field is a key capsa reads")
+}
+
 // A summary says where the mess of a bundle is: the counts of the whole bundle, one count a signal, the rows by
 // folder, by type and by writer (the most first, a tie in key order), the keys most used and the most wanted target.
 func TestHygieneOf(t *testing.T) {

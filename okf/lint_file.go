@@ -271,16 +271,17 @@ func (f *fileLint) frontmatter() {
 	f.tags()
 	f.typeKeys()
 	f.unknownKeys()
+	f.mapped()
 }
 
-// unknownKeys reports every top-level key that is neither OKF v0.3's nor an `x-` extension key (CAPSA-W005).
+// unknownKeys reports every top-level key that is neither OKF v0.3's, an `x-` extension key nor a field the manifest maps (CAPSA-W005).
 func (f *fileLint) unknownKeys() {
 	if f.d.root == nil {
 		return
 	}
 	for i := 0; i+1 < len(f.d.root.Content); i += 2 {
 		k := f.d.root.Content[i]
-		if !knownKeys[k.Value] && !strings.HasPrefix(k.Value, "x-") {
+		if !knownKeys[k.Value] && !strings.HasPrefix(k.Value, "x-") && !f.l.mapped[k.Value] {
 			f.l.emitf("CAPSA-W005", f.p, f.d.fileLine(k), "the key %q is neither in OKF v0.3's frontmatter vocabulary nor x-prefixed: capsa keeps it in the file as written and neither reads nor ranks it; name your own keys x-<producer>-<name> (§4.1)", k.Value)
 		}
 	}
@@ -547,6 +548,17 @@ func (f *fileLint) target(value, key string, line int, concept bool) {
 		f.l.emitf("OKF-W019", f.p, line, what+" resolves outside the bundle root: it is external, and capsa never resolves it (§6)", value)
 	case targetInBundle:
 		f.s.pending = append(f.s.pending, pendingTarget{key: key, target: value, line: line, concept: concept})
+	}
+}
+
+// mapped queues the values of the fields the manifest maps: each names a concept, as a link does, and is judged once the bundle is known.
+func (f *fileLint) mapped() {
+	for _, m := range f.c.mappedLinks(f.l.mapped) {
+		line := f.d.keyLine(m.field)
+		if _, v := f.d.key(m.field); v != nil && m.at >= 0 && m.at < len(v.Content) {
+			line = f.d.fileLine(v.Content[m.at]) // its own line in a list
+		}
+		f.s.pending = append(f.s.pending, pendingTarget{key: m.field, target: m.value, line: line, mapped: true})
 	}
 }
 

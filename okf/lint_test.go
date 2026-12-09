@@ -328,6 +328,29 @@ func TestLintRules(t *testing.T) {
 			want: []string{"index.md:5:CAPSA-W008"}},
 		{name: "a manifest key capsa does not know", files: map[string]string{indexName: string(index("okf_version: \"0.3\"\nx-capsa-vectors: dense\n"))},
 			want: []string{"index.md:3:CAPSA-I018"}, noWant: []string{"CAPSA-W008"}},
+
+		// ---- a field the manifest maps: an edge, or a warning ----
+		{name: "the manifest maps the dependency key", files: map[string]string{indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: { x-capsa-depends-on: waits_for }\n"))},
+			want: []string{"index.md:3:CAPSA-W008"}},
+		{name: "a manifest of the wrong shape maps no field", files: map[string]string{
+			indexName: string(index("okf_version: \"0.3\"\nx-capsa-links:\n  about: about\n  owner: 3\n")),
+			cName:     concept("type: x\nabout: /nope.md\n", "# T\n")},
+			want: append(bare("c", "c.md:3:CAPSA-W005"), "index.md:5:CAPSA-W008"), noWant: []string{"CAPSA-W009"}},
+		{name: "a mapped field names a concept that is not in the bundle", files: map[string]string{
+			indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: { about: about }\n")),
+			cName:     concept("type: x\nabout: /nope.md\n", "# T\n")},
+			want: bare("c", "c.md:3:CAPSA-W009"), noWant: []string{"CAPSA-W005"}},
+		{name: "a mapped field names a file that is no concept", files: map[string]string{
+			indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: { about: about }\n")),
+			cName:     concept("type: x\nabout:\n  - https://x.y\n  - refs/index.md\n  - refs/hub\n", "# T\n")},
+			want: bare("c", "c.md:4:CAPSA-W009", "c.md:5:CAPSA-W009"), noWant: []string{"OKF-W019", "OKF-W010"}},
+		{name: "a field makes an edge only when the manifest maps it", files: map[string]string{
+			uName: concept(titled("A note apart")+"about: refs/hub\n", "# Note\n\nText.\n")},
+			want: []string{"u.md:0:CAPSA-I015", "u.md:8:CAPSA-W005"}},
+		{name: "a mapped field joins a concept to the bundle", files: map[string]string{
+			indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: { about: about }\n")),
+			uName:     concept(titled("A note apart")+"about: refs/hub\n", "# Note\n\nText.\n")},
+			want: nil, noWant: []string{"CAPSA-I015", "CAPSA-W005", "CAPSA-W009"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -545,7 +568,7 @@ func TestLintContentHygiene(t *testing.T) {
 // The registry is the contract an agent filters on.
 func TestRulesRegistry(t *testing.T) {
 	rules := Rules()
-	require.Len(t, rules, 53)
+	require.Len(t, rules, 54)
 	seen := map[string]bool{}
 	for _, r := range rules {
 		assert.False(t, seen[r.ID], "%s is unique", r.ID)
