@@ -17,12 +17,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// statusField is the JSON field of an operation's status, as the server
-// spells it.
+// statusField is the JSON field of an operation's status, as the server spells it.
 const statusField = "status"
 
-// operationStatus is a server's answer to GET-the-status, shaped as the
-// server shapes it: every field the SDK requires.
+// operationStatus is the server's answer to a status request, with every field the SDK requires.
 func operationStatus(status string, extra map[string]any) map[string]any {
 	body := map[string]any{
 		statusField: status, "operation_id": "9d15bc54-da37-4558-9cef-6a947ac3d87a",
@@ -34,10 +32,8 @@ func operationStatus(status string, extra map[string]any) map[string]any {
 	return body
 }
 
-// TestEnsureWaitsForTheBuildAndEnds: the server's answer to a CREATE that
-// starts a build, the statuses it answers on the way, and what Ensure
-// returns for each. The statuses come as pointers from the SDK: a switch on
-// values polled forever (2026-12-04, the first live run).
+// What Ensure answers for each status of a build under way. The statuses come
+// as pointers from the SDK: the cases switch on them, not on values.
 func TestEnsureWaitsForTheBuildAndEnds(t *testing.T) {
 	const id = "9d15bc54-da37-4558-9cef-6a947ac3d87a"
 	for _, tc := range []struct {
@@ -83,8 +79,7 @@ func TestEnsureWaitsForTheBuildAndEnds(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// Every index is active on this server but token.hash, whose
-			// build is under way.
+			// Every index is active on this server but token.hash, whose build is under way.
 			var creates, polls int
 			position := 0
 			for i, ix := range Indexes(0) {
@@ -99,8 +94,7 @@ func TestEnsureWaitsForTheBuildAndEnds(t *testing.T) {
 				switch {
 				case strings.Contains(string(body), `"request_type":"write"`):
 					creates++
-					// token.hash by its label and its property: a session's hash
-					// builds like any other index here.
+					// token.hash, by its label and its property: the build under way.
 					if strings.Contains(string(body), `"label":"Token"`) && strings.Contains(string(body), `"property":"hash"`) {
 						_, _ = w.Write([]byte(`{"index": {"kind": "accepted", "operation_id": "` + id + `", "index_id": "1", "generation": "1"}}`))
 						return
@@ -124,8 +118,7 @@ func TestEnsureWaitsForTheBuildAndEnds(t *testing.T) {
 			if tc.assert != nil {
 				require.Error(t, err)
 				tc.assert(t, errors.Unwrap(err))
-				// The error stops Ensure at token.hash: every index
-				// before it answered already_active, none was built.
+				// The error stops Ensure at token.hash: none before it was built.
 				require.Empty(t, built)
 				require.Equal(t, position, creates)
 				return
@@ -151,9 +144,7 @@ func TestEnsureReportsAnotherDefinition(t *testing.T) {
 	var e *DefinitionConflictError
 	require.ErrorAs(t, err, &e)
 	require.Equal(t, IdxBundleSlug, e.Index)
-	// The way out leads; the drop is a person's decision, said last — never
-	// "must be dropped before it is built again" (the acceptance test of
-	// 2026-12-06).
+	// The way out comes first; the drop is a person's decision and comes last.
 	require.True(t, strings.HasPrefix(e.Error(), "helixdb: the index bundle.slug exists with another definition: the graph opens under the model and the width it was built with — set CAPSA_EMBEDDINGS_MODEL and CAPSA_EMBEDDINGS_DIM"), e.Error())
 	require.Contains(t, e.Error(), "CAPSA_EMBEDDINGS_MODEL=qwen/qwen3-embedding-8b CAPSA_EMBEDDINGS_DIM=512", "the message names the two variables that keep a graph")
 	require.Contains(t, e.Error(), "capsa index", "and the command that makes the vectors again")
@@ -221,10 +212,8 @@ func TestDropOfAMissingIndexIsNotAnError(t *testing.T) {
 	require.NoError(t, c.Drop(context.Background(), Index{Name: "probe.login", Spec: helix.NodeUniqueEqualityIndex(probeLabel, "login")}))
 }
 
-// The unique index is the one that refuses a value, so it is the one a
-// violation names when a property has two indexes (the key: unique and
-// range); a property without one is not found; and a server message of
-// another shape names nothing.
+// A violation names the unique index when a property has two indexes; a
+// property without one is not found; a message of another shape names nothing.
 func TestIndexOfAndConstraintOf(t *testing.T) {
 	ix, ok := IndexOf(LabelConcept, "key")
 	require.True(t, ok)
@@ -261,9 +250,8 @@ func TestIndexOfAndConstraintOf(t *testing.T) {
 	require.False(t, ok)
 }
 
-// Every index knows the label and the property it is built over, and its
-// name is built from them: what a violation's answer stands on. A second
-// index of one property says what it is for in a suffix.
+// Every index knows its label and property, and its name is built from them:
+// a violation's answer stands on that.
 func TestIndexesKnowTheirProperty(t *testing.T) {
 	for _, ix := range Indexes(vectorDim) {
 		require.NotEmpty(t, ix.Label(), ix.Name, "made by Indexes, described")
@@ -290,8 +278,7 @@ func TestIndexesKnowTheirProperty(t *testing.T) {
 	require.False(t, ok, "IndexOf knows the graph's indexes only")
 }
 
-// snake is a label as an index name spells it: lower-case, a word boundary
-// an underscore (QueryLog → query_log).
+// snake is a label as an index name spells it (QueryLog → query_log).
 func snake(label string) string {
 	var out []byte
 	for i := range len(label) {
@@ -317,14 +304,10 @@ func indexNamed(name string) Index {
 	return Index{}
 }
 
-// TestEnsureSendsTheChecksOfAStart: what every process sends at its start, on a
-// store that holds every index. The count is pinned, not read back from
-// Indexes: a forty-first check is a decision, not an accident — each is a
-// round trip of about a millisecond, and at the engine's default interval of
-// 100 ms two or three of them wait a flush when a start follows a write
-// (measured 2026-12-05: 234 ms p50, against 41 at the recipe's 5 ms). None carries
-// x-helix-await-durable: the server's default awaits a write, and a check is
-// one to the server.
+// What every process sends at its start, on a store that holds every index.
+// The count is pinned, not read back from Indexes: each check is a round trip
+// a start pays for, so a forty-first is a decision. None carries
+// x-helix-await-durable: the server's default already awaits a write.
 func TestEnsureSendsTheChecksOfAStart(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
