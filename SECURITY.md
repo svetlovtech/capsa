@@ -139,7 +139,8 @@ so a chunk is findable by its words from the moment it is written.
   leaves out is on no token's listing. They are set at creation alone — to
   change them, revoke the token and create it again.
 - Revocation: `capsa token revoke --name X` or `DELETE /api/admin/tokens/{id}`;
-  a revoked token answers 403 from then on. Revoking twice is not an error.
+  a revoked token answers 403 from then on. Revoking twice is not an error,
+  and the name is free again: the next token may take it.
   There is no expiry — revoke tokens you no longer need.
 - The MCP endpoint (`/mcp`, stateless) accepts any valid token at the gate; each
   tool then checks its own scope (`internal/mcp`, `require`) and answers an
@@ -175,8 +176,9 @@ so a chunk is findable by its words from the moment it is written.
   and the only way to mint the first one is the CLI against the server (`capsa
   token create --name admin --scopes admin`): reaching the server is the real
   root of the system.
-- Token names are unique, 1–100 characters, and shown in logs and in the audit
-  log. Name tokens after their owner (`agent`, `bob-laptop`).
+- Token names are 1–100 characters, may recur, and are shown in logs and in
+  the audit log: `id` tells two tokens of one name apart, and every audit row
+  carries both. Name tokens after their owner (`agent`, `bob-laptop`).
 
 ## The console's login and sessions
 

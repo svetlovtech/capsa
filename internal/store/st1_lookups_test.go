@@ -165,8 +165,8 @@ func TestExactLookupsAreIndexHits(t *testing.T) {
 	})
 }
 
-// st1Bound is what an exact lookup may cost at the median on a stand of the
-// corpus' size. Measured 2026-12-06 on v0.0.21: 0.5–3.3 ms p50 over 200
+// st1Bound is what an exact lookup may cost at the median on a server
+// holding the corpus. Measured 2026-12-06 on v0.0.21: 0.5–3.3 ms p50 over 200
 // sends on the benchmark corpus as the product imported it; the bound is
 // six times the slowest of them, so a host shared with other work does not
 // break it. A walk of a label is another order: 4.5 s a label-wide page
@@ -176,7 +176,7 @@ const st1Bound = 20 * time.Millisecond
 // TestExactLookupLatency is the second pin: with the server of the pinned
 // image — HELIX_BIN names it; without it the test skips and says so, the
 // bound being that image's — the p50 of each exact lookup stays under
-// st1Bound on a stand of the corpus' size (898 concepts of six chunks, by
+// st1Bound on a server holding the corpus (898 concepts of six chunks, by
 // the store's own write). A statement that changes from an index hit to a
 // walk of a label of this size grows past it.
 func TestExactLookupLatency(t *testing.T) {

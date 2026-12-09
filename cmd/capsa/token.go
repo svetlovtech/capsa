@@ -56,12 +56,12 @@ const httpScheme = "http"
 // address name.
 const loopbackHost = "127.0.0.1"
 
-// newTokenCmd is `capsa token create|revoke`.
+// newTokenCmd is `capsa token create|list|revoke`.
 func newTokenCmd(c *cli) *cobra.Command {
 	var tokenName, tokenScopes, tokenBundles, tokenTools string
 	cmd := &cobra.Command{
 		Use:   "token",
-		Short: "Create and revoke bearer tokens",
+		Short: "Create, list and revoke bearer tokens",
 		Args:  cobra.NoArgs,
 	}
 	var clientName, transport, mcpURL string
@@ -148,8 +148,58 @@ func newTokenCmd(c *cli) *cobra.Command {
 		},
 	}
 	revoke.Flags().StringVarP(&revokeName, "name", "n", "", "token name")
-	cmd.AddCommand(create, revoke)
+
+	list := &cobra.Command{
+		Use:   "list",
+		Short: "List the tokens, the revoked ones included",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			svc, err := c.service()
+			if err != nil {
+				return err
+			}
+			tokens, err := svc.ListTokens(cmd.Context())
+			if err != nil {
+				return fmt.Errorf("token list: %w", err)
+			}
+			printJSON(tokenLines(tokens))
+			return nil
+		},
+	}
+	cmd.AddCommand(create, revoke, list)
 	return cmd
+}
+
+// tokenLine is one token of `capsa token list`: the name it was called,
+// live or revoked, and nothing of its secret — no hash, no prefix.
+type tokenLine struct {
+	Name       string     `json:"name"`
+	ID         string     `json:"id"`
+	Scopes     []string   `json:"scopes"`
+	Bundles    any        `json:"bundles"` // the bundle ids, or "all"
+	ToolGroups []string   `json:"tool_groups,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+}
+
+// allBundles is what an unrestricted token's `bundles` says in the listing.
+const allBundles = "all"
+
+func tokenLines(tokens []store.Token) []tokenLine {
+	out := make([]tokenLine, len(tokens))
+	for i := range tokens {
+		t := &tokens[i]
+		line := tokenLine{
+			Name: t.DisplayName(), ID: t.ID, Scopes: t.Scopes, Bundles: t.BundleIDs, ToolGroups: t.ToolGroups,
+			CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt, RevokedAt: t.RevokedAt,
+		}
+		if t.AllBundles {
+			line.Bundles = allBundles
+		}
+		out[i] = line
+	}
+	return out
 }
 
 // tokenCreatePreRun checks the flags of `capsa token create` — a mistake in

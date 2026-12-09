@@ -32,30 +32,21 @@ type queueCandidate struct {
 	rank int64
 }
 
-// ClaimNextReadyTask claims the first ready task of the bundle in the
-// board's order — the lowest rank first (the board's order
-// is the agents' queue): open, every dependency done, no live lease. prefix
-// limits the candidates to a path prefix ("" is the whole bundle); an
-// unknown bundle is nothing ready.
+// // ClaimNextReadyTask claims the first ready task of the bundle in the
+// // board's order — the lowest rank first: open, every dependency done, no
+// // live lease. prefix limits the candidates to a path prefix ("" is the whole
+// // bundle); an unknown bundle is nothing ready.
 //
-// There is no skip-locked here: the queue is a page of candidates and then
-// the guarded claims. The candidates are the bundle's open
-// tasks under the prefix — a native page in the rank index's order — and
-// "ready" is judged in Go from the depends_on edges; each candidate in
-// order goes through the claim's own request. A claim that lost a race (the
-// lane empty) moves to the next candidate. A full page is followed by the
-// next one, which reads `rank >= ` its last row's rank — an inclusive bound,
-// so a tie on the boundary comes back and is not skipped: the rows shown
-// already are dropped here, and inside a page a tie is in path order. Two
-// workers pulling at once get two different tasks, never the same one; and
-// no two ever hold one task, whoever lost the race. What this is not is one
-// statement: a dependency reopened between the page and the claim is not
-// seen, and a caller that must be exact checks again after the claim. And a
-// page cannot tell apart more tasks than it holds at one rank: when a whole
-// page at one rank was shown already, the next page starts past that rank —
-// the tasks behind such a page wait for ranks of their own (a reorder). The
-// bundle's slug is looked up for the id: a caller that has the bundle calls
-// ClaimNextReadyTaskIn.
+// // There is no skip-locked here: the queue is a page of candidates and then
+// // the guarded claim of each, in order — never one statement. A dependency
+// // reopened between the page and the claim is not seen, and a caller that
+// // must be exact checks again after the claim. Two workers pulling at once
+// // get two different tasks, never the same one. A full page is followed from
+// // its last row's rank — an inclusive bound, so a tie on the boundary is not
+// // skipped — unless every row of it was shown already: a page cannot tell
+// // apart more tasks than it holds at one rank, and the tasks behind such a
+// // page wait for ranks of their own. The bundle's slug is looked up for the
+// // id: a caller that has the bundle calls ClaimNextReadyTaskIn.
 func (r *Repo) ClaimNextReadyTask(ctx context.Context, bundleID, prefix, tokenID, holder string, lease time.Duration) (ClaimedTaskRow, bool, error) {
 	return r.ClaimNextReadyTaskBy(ctx, bundleID, prefix, tokenID, Claimant{Holder: holder}, lease)
 }

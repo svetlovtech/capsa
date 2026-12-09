@@ -38,7 +38,7 @@ func TestStaleEpisodeListingAsksTheIndex(t *testing.T) {
 	}
 	require.NoError(t, r.SetEpisodeEmbeddings(ctx, all, "model-a", unitsOf(5)))
 
-	// A second door to the same server, behind the transport of the test.
+	// A second Repo on the same server, seen through the test's transport.
 	tr := &shapeTransport{base: http.DefaultTransport}
 	client, err := helixdb.New(base.URL(), helixdb.WithHTTPClient(&http.Client{Transport: tr}))
 	require.NoError(t, err)

@@ -7,9 +7,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The engine's line, as its check wrote it on 2026-12-07 (v0.0.21): a label
-// and a count, never a request. The parser is what the doctor and the tests
-// read the lines through.
+// The engine's line, as its check writes it (v0.0.21): a label and a count,
+// never a request. The parser is what the doctor and the tests read the
+// lines through.
 func TestUnboundedScansReadTheEnginesLines(t *testing.T) {
 	const detail = "every Bundle node: 5 queries, last seen 2 min ago\nevery Token node: 1 query, last seen 7 min ago\n"
 	assert.Equal(t, []UnboundedScan{

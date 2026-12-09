@@ -13,6 +13,7 @@
 - **adminui** — Replay, the third screen of Activity (`/admin/replay`): a bundle's concepts as the Map's stars, played event by event over
   its change feed, its notes and its searches, with Play, a speed, a scrubber and a window of 30 days, 90 days or all; the same frame is a list
   under the canvas.
+- **adminui** — a concept opened from the catalogue, the Search's hits or the Map's list has a line on its pane: where it stands in the list, and Previous and Next. `j` and `k` are the two ways; Escape returns to the list, the Search's results as they were.
 - **export** — `capsa export --vectors` (`-v`) writes a bundle's vectors beside its files, in `.capsa/vectors.jsonl.gz`. An import of that directory stores the vectors of its own configured identity — model, recipe and width — whose hashes equal the bytes it stored, instead of embedding the bundle again.
 
 ### Changed
@@ -34,6 +35,13 @@
 - **cli** — the help of `capsa` and `capsa init` says how a key is kept out of a flag and the output, and nothing of how the content is stored.
 - **docs** — the README, the landing page and the setup skill say it in plain words: what capsa is, how to get it
   and connect a client, then the tools, the settings and the commands as tables to look a thing up in.
+
+### Fixed
+
+- **tokens** — a name is free again once the token that held it is revoked: the next token may take it, `capsa init`
+  run again makes a token of its names again, and `id` tells two tokens of one name apart — on every audit row and as
+  `token_id` beside `actor` on a change of the feed. `capsa token list` lists every token under the name it was
+  called, the revoked ones included.
 
 ## [0.3.6] - 2026-12-08
 
