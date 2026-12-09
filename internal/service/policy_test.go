@@ -47,7 +47,7 @@ func TestAReadOnlyBundleIsWrittenByTheImportAlone(t *testing.T) {
 		"claim":      func() error { _, err := svc.ClaimTask(t.Context(), tok, "kb", "tasks/t", ""); return err },
 		"claim next": func() error { _, err := svc.ClaimNextTask(t.Context(), tok, "kb", "", ""); return err },
 		"task note":  func() error { _, err := svc.NoteTask(t.Context(), tok, "kb", "tasks/t", "a note"); return err },
-		"lint fix": func() error { _, _, err := svc.FixBundle(t.Context(), tok, "kb", true); return err },
+		"lint fix":   func() error { _, _, err := svc.FixBundle(t.Context(), tok, "kb", true); return err },
 	}
 	for name, call := range calls {
 		err := call()
