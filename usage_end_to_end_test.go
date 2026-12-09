@@ -83,7 +83,7 @@ func TestAProvidersCallsReachTheUsageRoute(t *testing.T) {
 	mux := http.NewServeMux()
 	h.Register(mux)
 	res := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/admin/usage?days=1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/usage?days=1", http.NoBody)
 	req.Header.Set("Authorization", "Bearer "+plaintext)
 	mux.ServeHTTP(res, req)
 	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
