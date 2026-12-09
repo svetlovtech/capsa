@@ -121,7 +121,7 @@ export function Frontmatter({ raw }) {
       </div>,
     )
   })
-  return <dl className="doc-facts doc-facts-wide fm">{rows}</dl>
+  return <dl className="doc-facts">{rows}</dl>
 }
 
 // inlineNodes is a run of text with its inline code, links and emphasis.

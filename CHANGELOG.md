@@ -37,6 +37,9 @@
   and connect a client, then the tools, the settings and the commands as tables to look a thing up in.
 - **adminui** — the console's code nothing uses is gone: three selectors no element wears, six exports nothing
   imports, two helpers nothing calls and an import never rendered. Nothing changes on a screen.
+- **adminui** — nine class names that no stylesheet defines and no script reads are off the console's elements: five on the
+  Notes screen (the queue), one in the browser and two in the reader, one on a search's hit, one on the pulse's table.
+  Nothing changes on a screen.
 
 ### Fixed
 
