@@ -22,12 +22,10 @@ var ErrInvalidQuery = errors.New("capsa: query is empty")
 // ErrInvalidMode marks a mode that names no leg of the search.
 var ErrInvalidMode = errors.New("capsa: unknown search mode (vector or word)")
 
-// The legs a search has; Query.Mode names one, or "" for the server's choice.
 const (
 	ModeVector = "vector"
 	ModeWord   = "word"
-	// modeFTS is what an answer calls the word search — Result.Mode and the
-	// query log's row — whoever chose it: the caller, or a missing provider.
+	// modeFTS is what an answer calls the word search — Result.Mode and the query log's row.
 	modeFTS = "fts"
 	// rerankSuffix closes the mode of an answer a reranker ordered.
 	rerankSuffix = "+rerank"
@@ -44,15 +42,14 @@ type Query struct {
 	IncludeNotCurrent bool `json:"include_deprecated"`
 	// Limit is 0 for DefaultLimit.
 	Limit int `json:"limit"`
-	// Mode is the leg the caller asks for: "" is the server's choice — the
-	// vector search when a provider answers, the word search otherwise. A vector
-	// asked for without a provider is answered by the words, and Fallback says so.
+	// Mode is the leg the caller asks for: "" is the server's choice, the vector search when a provider
+	// answers, the word search otherwise. A vector asked for without a provider is answered by the words;
+	// Fallback says so.
 	Mode string `json:"mode,omitempty"`
 	// SkipRerank leaves a configured reranker out of this one search.
 	SkipRerank bool `json:"skip_rerank,omitempty"`
-	// Unlogged leaves the query log alone: a search the server made on its own
-	// is not one an agent asked for. No transport sets it: `json:"-"` keeps the
-	// log the measure it is.
+	// Unlogged leaves the query log alone: a search the server made on its own is not one an agent asked
+	// for. No transport sets it.
 	Unlogged bool `json:"-"`
 }
 
@@ -70,37 +67,30 @@ type Hit struct {
 	Text        string  `json:"text"`
 	Score       float32 `json:"score"`
 	Version     int     `json:"version"`
-	// Ord is the chunk's place in its concept, from 0; Source is the leg that
-	// placed the hit ("vector" or "word"); SearchScore is the source's score
-	// before a reranker ordered the hits. The admin route's alone: `json:"-"`.
+	// Ord is the chunk's place in its concept, from 0; Source is the leg that placed the hit ("vector" or
+	// "word"); SearchScore is the source's score before a reranker ordered the hits. The admin route's alone.
 	Ord         int      `json:"-"`
 	Source      string   `json:"-"`
 	SearchScore *float32 `json:"-"`
-	// EmbeddingModel is the model recorded with the chunk's vector ("" for none
-	// recorded) and Pending says it is not the configured identity's: the index
-	// pass makes it again. The admin route's alone; the vector itself is read nowhere.
+	// EmbeddingModel is the model recorded with the chunk's vector ("" for none recorded); Pending says
+	// it is not the configured identity's. The admin route's alone; the vector itself is read nowhere.
 	EmbeddingModel string `json:"-"`
 	Pending        bool   `json:"-"`
 }
 
-// Result is a search's answer. Mode is "vector", or "fts" when the word
-// search (BM25) answered instead, with "+rerank" appended when a reranker
-// ordered the candidates. The scores of the modes are not comparable.
+// Result is a search's answer. Mode is "vector", or "fts" when the word search answered instead,
+// with "+rerank" appended when a reranker ordered the candidates. The scores of the modes are not comparable.
 type Result struct {
 	Mode          string `json:"mode"`
 	Hits          []Hit  `json:"hits"`
 	LowConfidence bool   `json:"low_confidence"`
-	// Fallback says why the word search answered or the reranker was
-	// skipped.
+	// Fallback says why the word search answered or the reranker was skipped.
 	Fallback string `json:"fallback_reason,omitempty"`
 	Reranker string `json:"reranker,omitempty"`
-	// LatencyMs is how long the search took, from its start to the answer, the
-	// reranker included. The admin route's alone (`json:"-"`).
+	// LatencyMs is how long the search took, the reranker included. The admin route's alone (`json:"-"`).
 	LatencyMs int `json:"-"`
 }
 
-// searchState is a search between its stages: the hits and the mode a leg
-// answered, the fallback reason, and the leg's score of every chunk under a reranker.
 type searchState struct {
 	hits     []store.Hit
 	mode     string
@@ -134,8 +124,6 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	return res, nil
 }
 
-// textOf is a query's text, trimmed: ErrInvalidQuery when nothing is left
-// of it, ErrInvalidMode for a mode that names no leg of the search.
 func (q *Query) textOf() (string, error) {
 	text := strings.TrimSpace(q.Text)
 	if text == "" {
@@ -147,11 +135,9 @@ func (q *Query) textOf() (string, error) {
 	return text, nil
 }
 
-// searchFilter is the one filter both legs of a search read through. A
-// token restricted to some bundles searches only those, whether or not the
-// request names a bundle: the restriction belongs to the filter, never to a
-// branch that resolves a bundle name. A bundle named narrows it, and the
-// token must be allowed to read that bundle.
+// searchFilter is the one filter both legs of a search read through. A token restricted to some
+// bundles searches only those, whether or not the request names a bundle: the restriction belongs to the
+// filter, never to a branch that resolves a bundle name.
 func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) (store.Filter, error) {
 	filter := store.Filter{Type: q.Type, Tags: q.Tags, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs}
 	if q.Bundle == "" {
@@ -168,10 +154,9 @@ func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) 
 	return filter, nil
 }
 
-// searchLeg is the leg that answers a search and how the answer will name
-// it: the words when the caller asked for them or no provider is configured,
-// the vectors otherwise, falling to the words when the provider fails. Only
-// the vector leg names the identity whose chunks are ranked.
+// searchLeg is the leg that answers a search and how the answer will name it: the words when the
+// caller asked for them or no provider is configured, the vectors otherwise, falling to the words when
+// the provider fails. Only the vector leg names the identity whose chunks are ranked.
 func (s *Service) searchLeg(ctx context.Context, text string, filter *store.Filter, asked string, limit int) (searchState, error) {
 	var st searchState
 	switch {
@@ -179,14 +164,13 @@ func (s *Service) searchLeg(ctx context.Context, text string, filter *store.Filt
 		// The caller asked for the words: not a fallback, so no reason is named.
 		st.mode = modeFTS
 	case s.embed == nil:
-		// The words alone answer: the word search index has every chunk
-		// (helixdb.Ensure, at every start), and the reason names what is off.
+		// No provider is configured: the word search index has every chunk (helixdb.Ensure, at every start).
 		st.mode, st.fallback = modeFTS, "no embedding provider configured"
 	default:
 		vecs, err := s.embed.Embed(ctx, []string{text}, embed.Query)
 		if err == nil {
-			// Chunks this identity — the model and the recipe — made, and those of no
-			// recorded model, are the candidates: a vector another left is refused (Filter.EmbeddingModel).
+			// Chunks this identity made, and those of no recorded model, are the candidates: a vector another
+			// left is refused (Filter.EmbeddingModel).
 			filter.EmbeddingModel = s.chunkIdentity()
 			st.mode = ModeVector
 			st.hits, err = s.repo.SearchVector(ctx, vecs[0], filter, s.candidateWidth(limit))
@@ -195,18 +179,16 @@ func (s *Service) searchLeg(ctx context.Context, text string, filter *store.Filt
 		st.mode, st.fallback = modeFTS, "embedding provider failed: "+shortErr(err)
 		s.logger.Warn("capsa: embedding provider failed, searching by words", "error", err)
 	}
-	// The word search ranks no vector: a chunk waiting for one is still found
-	// by its words. The index's tokeniser splits the query (store.SearchFTS).
+	// The word search ranks no vector: a chunk waiting for one is still found by its words.
 	filter.EmbeddingModel = ""
 	hits, err := s.repo.SearchFTS(ctx, text, filter, s.candidateWidth(limit))
 	st.hits = hits
 	return st, wrap("word search", err)
 }
 
-// rerankStage is the reranker's: it sees the best candidates before anything
-// is cut to the limit, and its scores replace the leg's. The leg's scores are
-// kept by the chunk they belong to, so a reranked hit shows both. When the
-// reranker fails the order stands and the answer says so.
+// rerankStage lets the reranker order the best candidates before anything is cut to the limit; its
+// scores replace the leg's, which are kept by the chunk they belong to. When the reranker fails, the
+// order stands and the answer says so.
 func (s *Service) rerankStage(ctx context.Context, text string, st *searchState, skip bool, limit int) {
 	if s.cfg.Reranker == nil || len(st.hits) <= 1 || skip {
 		return
@@ -224,26 +206,21 @@ func (s *Service) rerankStage(ctx context.Context, text string, st *searchState,
 	st.mode, st.hits = st.mode+rerankSuffix, reranked
 }
 
-// order cuts a leg's answer to the limit the way of its mode: the
-// provider's order with the lexical tweaks on top of it, or the diversity
-// rule alone under BM25. A reranked order is final.
+// order cuts a leg's answer to the limit the way of its mode: the provider's order with the lexical
+// tweaks on top of it, or the diversity rule alone under BM25. A reranked order is final.
 func (st *searchState) order(text string, limit int) {
 	switch {
 	case strings.HasSuffix(st.mode, rerankSuffix):
 		return
 	case st.mode == ModeVector:
-		// The provider's order, with the lexical tweaks on top of it.
 		st.hits = lexRerank(st.hits, Terms(text), limit)
 	default:
-		// BM25 is a ranking by the words themselves: the key-term boost is a
-		// vector-mode correction on a cosine's scale (+0.02 a term), and on a BM25
-		// score it would reorder what the score already weighs.
+		// BM25 is a ranking by the words themselves: the key-term boost is a vector-mode correction on a
+		// cosine's scale, and on a BM25 score it would reorder what the score already weighs.
 		st.hits = diversify(st.hits, limit)
 	}
 }
 
-// hitsView is the answer's hits: one Hit per chunk in the final order,
-// with what explains a hit's place.
 func (s *Service) hitsView(st searchState, start time.Time) *Result {
 	res := &Result{Mode: st.mode, Hits: make([]Hit, 0, len(st.hits)), Fallback: st.fallback, Reranker: s.cfg.RerankerName()}
 	source := ModeWord
@@ -278,9 +255,8 @@ func (s *Service) hitsView(st searchState, start time.Time) *Result {
 	return res
 }
 
-// logSearch writes what ends a search — a row of the query log and the
-// token's `last_used_at` — and both record use, so neither is awaited: a
-// flush of the write-ahead log on every search cost 78.5 ms p50 against
+// logSearch writes what ends a search — a row of the query log and the token's `last_used_at` —
+// and neither is awaited: a flush of the write-ahead log on every search cost 78.5 ms p50 against
 // 12.9 (2026-12-05). Nothing reads either back to decide anything.
 func (s *Service) logSearch(ctx context.Context, tok *store.Token, text, bundleID string, st searchState, answered int, start time.Time) {
 	var top *float32
@@ -291,9 +267,8 @@ func (s *Service) logSearch(ctx context.Context, tok *store.Token, text, bundleI
 	_ = s.repo.TouchToken(ctx, tok.ID)
 }
 
-// hitKeys are the concepts a search answered — the keys (`slug/path`) of
-// its first store.QueryLogHits hits, a concept once, in the answer's order:
-// identifiers alone, a hit's text never among them.
+// hitKeys are the concepts a search answered — the keys (`slug/path`) of its first
+// store.QueryLogHits hits, a concept once, in the answer's order: identifiers alone.
 func hitKeys(hits []store.Hit) []string {
 	if len(hits) > store.QueryLogHits {
 		hits = hits[:store.QueryLogHits]
@@ -310,8 +285,7 @@ func hitKeys(hits []store.Hit) []string {
 	return out
 }
 
-// answerLimit is how many hits a search answers with: the limit asked for,
-// 0 the default, nothing above MaxLimit. Only the answer is cut to it.
+// answerLimit is how many hits a search answers with: the limit asked for, 0 the default, nothing above MaxLimit.
 func (s *Service) answerLimit(n int) int {
 	if n == 0 {
 		return s.cfg.DefaultLimit
@@ -319,10 +293,9 @@ func (s *Service) answerLimit(n int) int {
 	return min(max(n, 1), s.cfg.MaxLimit)
 }
 
-// candidateWidth is how many chunks a search fetches: the pool the reranker
-// and the lexical pass work on. With a reranker the pool is five candidates
-// wide: the first twenty concepts of a vector order sit within its first
-// hundred chunks (the benchmark corpus, 2026-12-04).
+// candidateWidth is how many chunks a search fetches: the pool the reranker and the lexical pass work
+// on. With a reranker the pool is five candidates wide: the first twenty concepts of a vector order sit
+// within its first hundred chunks (the benchmark corpus, 2026-12-04).
 func (s *Service) candidateWidth(limit int) int {
 	if s.cfg.Reranker == nil {
 		return max(limit*4, s.cfg.RerankCandidates)
@@ -330,9 +303,8 @@ func (s *Service) candidateWidth(limit int) int {
 	return max(limit*4, 5*s.cfg.RerankCandidates)
 }
 
-// lowConfidence flags a vector answer that may have nothing behind it: no
-// hit, a weak best score, or two equally close candidates. It is an advisory
-// signal: a threshold cannot replace reading the chunks.
+// lowConfidence flags a vector answer that may have nothing behind it: no hit, a weak best score,
+// or two equally close candidates. It is an advisory signal: a threshold cannot replace reading the chunks.
 func lowConfidence(hits []store.Hit) bool {
 	switch {
 	case len(hits) == 0, hits[0].Score < 0.3:
@@ -347,16 +319,14 @@ func lowConfidence(hits []store.Hit) bool {
 const (
 	keyBoostPerTerm = 0.02
 	keyBoostMax     = 0.06
-	// maxPerConcept is how many chunks of one concept diversify lets among the
-	// first diversityWindow hits: one, so a default page of eight hits holds
-	// eight distinct files whenever the answer has them.
+	// maxPerConcept is how many chunks of one concept diversify lets among the first diversityWindow
+	// hits: one, so a default page of eight hits holds eight distinct files whenever the answer has them.
 	maxPerConcept   = 1
 	diversityWindow = 8
 )
 
-// lexRerank applies the cheap tweaks on top of the provider's order: a small
-// boost for chunks that literally contain query terms (identifiers and
-// numbers stay findable whatever the model makes of them), then one chunk a concept.
+// lexRerank applies the cheap tweaks on top of the provider's order: a small boost for chunks that
+// literally contain query terms (identifiers and numbers stay findable whatever the model makes of them).
 func lexRerank(hits []store.Hit, terms []string, limit int) []store.Hit {
 	long := make([]string, 0, len(terms))
 	for _, t := range terms {
@@ -382,9 +352,9 @@ func lexRerank(hits []store.Hit, terms []string, limit int) []store.Hit {
 	return diversify(hits, limit)
 }
 
-// rerank lets the configured reranker order the candidates: the best chunk of
-// each of the first RerankCandidates concepts goes to it with its heading,
-// hits under RerankMinScore are dropped, and the diversity rule still applies.
+// rerank lets the configured reranker order the candidates: the best chunk of each of the first
+// RerankCandidates concepts goes to it with its heading; hits under RerankMinScore are dropped, and the
+// diversity rule still applies.
 func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit, limit int) ([]store.Hit, error) {
 	cand := onePerConcept(hits, s.cfg.RerankCandidates)
 	n := len(cand)
@@ -413,9 +383,8 @@ func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit, li
 	return diversify(out, limit), nil
 }
 
-// onePerConcept keeps, of a search's chunks in their order, the best chunk of
-// each concept — the first n concepts. The reranker is shown documents, not
-// chunks (measured through the product, 2026-12-04).
+// onePerConcept keeps, of a search's chunks in their order, the best chunk of each of the first n
+// concepts: the reranker is shown documents, not chunks (2026-12-04).
 func onePerConcept(hits []store.Hit, n int) []store.Hit {
 	out := make([]store.Hit, 0, min(n, len(hits)))
 	seen := make(map[int64]struct{}, min(n, len(hits)))
@@ -432,10 +401,9 @@ func onePerConcept(hits []store.Hit, n int) []store.Hit {
 	return out
 }
 
-// diversify keeps at most maxPerConcept chunks of one concept among the
-// first diversityWindow hits, so one long document cannot fill the whole
-// answer. A hit that is the first of its concept is never skipped, so the
-// files of an answer stand in the order the search ranked them.
+// diversify keeps at most maxPerConcept chunks of one concept among the first diversityWindow
+// hits, so one long document cannot fill the whole answer. A hit that is the first of its concept is
+// never skipped.
 func diversify(hits []store.Hit, limit int) []store.Hit {
 	out := make([]store.Hit, 0, min(limit, len(hits)))
 	perConcept := map[int64]int{}
@@ -455,10 +423,9 @@ func diversify(hits []store.Hit, limit int) []store.Hit {
 	return out
 }
 
-// Terms splits a text into the words the key boost of the vector search
-// uses: lowercase runs of letters, digits and combining marks of at least
-// two characters, at most 32. A mark belongs to its word. It is not what
-// the word search matches (store.SearchFTS).
+// Terms splits a text into the words the key boost of the vector search uses: lowercase runs of
+// letters, digits and combining marks of at least two characters, at most 32. It is not what the word
+// search matches (store.SearchFTS).
 func Terms(text string) []string {
 	var out []string
 	seen := map[string]bool{}

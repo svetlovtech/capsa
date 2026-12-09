@@ -1,7 +1,5 @@
 package service
 
-// The consolidation queue as an agent reads it: a page of the waiting episodes, grouped by likeness, each group with its candidates — suggestions, not decisions — one episode's window, and the candidates a page's lookup collapses
-
 import (
 	"context"
 	"encoding/json"
@@ -12,7 +10,6 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// Page sizes and cuts of the inbox.
 const (
 	// DefaultInboxLimit is how many episodes a page holds when none is asked.
 	DefaultInboxLimit = 50
@@ -21,14 +18,11 @@ const (
 	// InboxQueryMax is the most characters memory_inbox's q may count.
 	InboxQueryMax = 200
 	// DefaultInboxPageBytes is the byte budget of a page, in its JSON form.
-	// A page that would be larger is cut and says so with Truncated and a cursor.
 	DefaultInboxPageBytes = 24 << 10
 	// MaxConsolidate is the most episodes one mark names.
 	MaxConsolidate = 200
 
-	// An episode of a listing is returned whole up to inboxEpisodeWhole
-	// bytes; a longer one shows its first inboxEpisodeWindow, and the rest
-	// comes through InboxEpisode.
+	// inboxEpisodeWhole is the most an episode of a listing shows; a longer one shows its first window.
 	inboxEpisodeWhole  = 4096
 	inboxEpisodeWindow = 2048
 	// maxEpisodeBytes is the longest episode Remember takes.
@@ -49,7 +43,6 @@ const (
 	embedEpisodeProbe = 8
 )
 
-// The thresholds of the queue: estimates, named constants and not settings.
 const (
 	// ClusterTau is how like a group's centroid an episode must be to join it (cosine).
 	ClusterTau = 0.80
@@ -62,16 +55,15 @@ const (
 // InboxPage is one page of a bundle's consolidation queue.
 type InboxPage struct {
 	Bundle string `json:"bundle"`
-	// Remaining is how many episodes of the bundle wait; OldestAt is when the
-	// oldest of them happened — an automation's trigger: a count, or an age.
+	// Remaining is how many episodes of the bundle wait; OldestAt is when the oldest of them happened.
 	Remaining int        `json:"remaining"`
 	OldestAt  *time.Time `json:"oldest_at,omitempty"`
 	// NextCursor is the id of the last episode on the page, set when the page was cut.
 	NextCursor int64 `json:"next_cursor,omitempty"`
 	// Truncated says the page was cut — by its size, or by the byte budget.
 	Truncated bool `json:"truncated,omitempty"`
-	// Mode is "vector" when the page was grouped by likeness, and "time"
-	// when no embedding provider answered: the episodes in id order, no candidates.
+	// Mode is "vector" when the page was grouped by likeness, "time" when no embedding provider answered:
+	// with the episodes in id order and no candidates.
 	Mode           string `json:"mode"`
 	FallbackReason string `json:"fallback_reason,omitempty"`
 	// Clusters groups the page's episodes; each names its nearest concepts, best first, as paths into Candidates.
@@ -84,15 +76,14 @@ type InboxPage struct {
 // EpisodeCluster is a group of waiting episodes that are near each other.
 type EpisodeCluster struct {
 	Episodes []int64 `json:"episodes"`
-	// Suggest is a heuristic: "update" when the group's best candidate scores
-	// at least UpdateTau, "new" otherwise; empty in time mode. The agent decides.
+	// Suggest is "update" when the group's best candidate scores at least UpdateTau, "new" otherwise;
+	// empty in time mode.
 	Suggest string `json:"suggest,omitempty"`
 	// Candidates are the paths of the group's nearest concepts, best first.
 	Candidates []string `json:"candidates"`
 }
 
-// InboxEpisodeItem is one episode of an inbox listing: whole up to
-// inboxEpisodeWhole bytes, else its first inboxEpisodeWindow with the way to the rest.
+// InboxEpisodeItem is one episode of a listing, whole or as its first window.
 type InboxEpisodeItem struct {
 	ID         int64     `json:"id"`
 	Actor      string    `json:"actor"`
@@ -125,9 +116,8 @@ type InboxEpisode struct {
 	CitedBy    []string           `json:"cited_by"`
 }
 
-// InboxCandidate is a concept the queue proposes beside a group of
-// episodes: current knowledge of the bundle (a task is never one), with the
-// heading of its best chunk and an excerpt of that chunk's text.
+// InboxCandidate is a concept the queue proposes beside a group of episodes, with the heading of its
+// best chunk and an excerpt of that chunk's text.
 type InboxCandidate struct {
 	Path        string  `json:"path"`
 	Type        string  `json:"type"`
@@ -141,13 +131,9 @@ type InboxCandidate struct {
 	Excerpt     string  `json:"excerpt"`
 }
 
-// Inbox lists a bundle's consolidation queue: the waiting episodes after the
-// cursor, oldest first, grouped by likeness, each group with its nearest
-// concepts as candidates. A provider embeds what has no vector yet (at most
-// inboxEmbedBatch in one call); without one the page is mode "time". The
-// page is the longest prefix whose answer fits Config.InboxPageBytes, and
-// its cursor is the last episode it kept, so no episode is skipped or
-// repeated across pages.
+// Inbox lists a bundle's consolidation queue after the cursor, oldest first, grouped by likeness, each
+// group with its nearest concepts as candidates; without an embedding provider the page is mode "time".
+// The page is the longest prefix whose answer fits Config.InboxPageBytes; its cursor is the last episode kept.
 func (s *Service) Inbox(ctx context.Context, tok *store.Token, slug string, after int64, limit int) (*InboxPage, error) {
 	if after < 0 {
 		return nil, fmt.Errorf("%w: the cursor is an episode id, 0 or more; got %d", ErrInvalidInbox, after)
@@ -168,11 +154,9 @@ func (s *Service) Inbox(ctx context.Context, tok *store.Token, slug string, afte
 	return s.inboxPage(ctx, tok, b, episodes, nil, more, embedRefused, embedErr)
 }
 
-// InboxWords is the inbox found by words: the waiting episodes the text
-// finds (store.SearchEpisodeWords), best first, grouped and with candidates
-// as any page is. One page of the best limit hits, no cursor: its order
-// moves with every write, and truncated says the words found more. One with
-// no letter or digit finds nothing.
+// InboxWords is the inbox found by words: the waiting episodes the text finds, best first, grouped and
+// with candidates as any page is. One page of the best limit hits and no cursor: its order moves with
+// every write. One with no letter or digit finds nothing.
 func (s *Service) InboxWords(ctx context.Context, tok *store.Token, slug, text string, limit int) (*InboxPage, error) {
 	if n := utf8.RuneCountInString(text); n == 0 || n > InboxQueryMax {
 		return nil, fmt.Errorf("%w: q is 1 to %d characters; got %d", ErrInvalidInbox, InboxQueryMax, n)
@@ -216,9 +200,8 @@ func inboxLimit(limit int) int {
 	return min(max(limit, 1), MaxInboxLimit)
 }
 
-// embedWaiting gives the un-embedded waiting episodes their backlog vector,
-// at most inboxEmbedBatch in one call, so the page is right before the
-// worker's pass. A provider that took nothing is down: its error is answered.
+// embedWaiting gives the un-embedded waiting episodes their backlog vector, at most inboxEmbedBatch in
+// one call, so the page is right before the worker's pass. A provider that took nothing answers its error.
 func (s *Service) embedWaiting(ctx context.Context, bundleID string) (refused int, err error) {
 	if s.embed == nil {
 		return 0, nil
@@ -227,11 +210,9 @@ func (s *Service) embedWaiting(ctx context.Context, bundleID string) (refused in
 	return refused, err
 }
 
-// inboxPage is the second half of both inbox reads: the episodes given,
-// grouped by likeness, each group with its nearest concepts as candidates,
-// cut to the byte budget. The candidates come from the one search filter
-// every mode shares, so the token's bundle restriction holds; a task is
-// never a candidate. The words' page is cut from its worst hit and has no cursor.
+// inboxPage is the second half of both inbox reads: the episodes given, grouped by likeness, each group
+// with its candidates, cut to the byte budget. The candidates come from the one search filter every mode
+// shares, so the token's bundle restriction holds.
 func (s *Service) inboxPage(ctx context.Context, tok *store.Token, b *store.Bundle, episodes []store.QueueEpisode,
 	scores []float32, more bool, embedRefused int, embedErr error,
 ) (*InboxPage, error) {
@@ -258,9 +239,8 @@ func (s *Service) inboxPage(ctx context.Context, tok *store.Token, b *store.Bund
 	return page, nil
 }
 
-// inboxMode is the mode a page is read in and, when it is not by likeness,
-// the reason it fell back to time: no provider, one that failed or refused
-// some episodes, or a page whose episodes have no vector to group by.
+// inboxMode is the mode a page is read in and, when it is not by likeness, the reason it fell back
+// to time: no provider, one that failed or refused some episodes, or episodes with no vector to group by.
 func (s *Service) inboxMode(b *store.Bundle, episodes []store.QueueEpisode, embedRefused int, embedErr error) (mode, fallback string) {
 	mode, fallback = ModeVector, ""
 	switch {
@@ -278,7 +258,6 @@ func (s *Service) inboxMode(b *store.Bundle, episodes []store.QueueEpisode, embe
 	return mode, fallback
 }
 
-// fillPage puts on a page what its episodes make: the items, the groups with their candidates, and the cut to the byte budget.
 func (s *Service) fillPage(ctx context.Context, tok *store.Token, b *store.Bundle, page *InboxPage,
 	episodes []store.QueueEpisode, scores []float32, stale map[int64]bool, more bool,
 ) error {
@@ -307,11 +286,9 @@ func (s *Service) fillPage(ctx context.Context, tok *store.Token, b *store.Bundl
 	return nil
 }
 
-// clusterCandidates is one group's candidates, the concepts nearest to its
-// centroid, and the suggestion they make: "new", or "update" when the best
-// scores UpdateTau or more. The candidates are the configured model's chunks:
-// the centroid is made of that model's vectors. A group with no vector to
-// search by has none and suggests nothing.
+// clusterCandidates is one group's candidates, the concepts nearest to its centroid, and the suggestion
+// they make. The candidates are the configured model's chunks: the centroid is made of that model's
+// vectors, so a group with no vector to search by has none.
 func (s *Service) clusterCandidates(ctx context.Context, tok *store.Token, b *store.Bundle,
 	episodes []store.QueueEpisode, group []int,
 ) ([]InboxCandidate, string, error) {
@@ -332,10 +309,8 @@ func (s *Service) clusterCandidates(ctx context.Context, tok *store.Token, b *st
 	return found, suggest, nil
 }
 
-// cutPage keeps the longest prefix of the window, in id order, whose answer
-// fits the byte budget, at least one episode. The groups are restricted to
-// the prefix, so a group that straddles the cut shows with the episodes it
-// has on the page and forms again on the next: no episode is skipped or repeated.
+// cutPage keeps the longest prefix of the window whose answer fits the byte budget, at least one
+// episode. A group that straddles the cut shows with the episodes it has on the page and forms again on the next.
 func (s *Service) cutPage(page *InboxPage, episodes []store.QueueEpisode, items []InboxEpisodeItem, groups [][]int,
 	found [][]InboxCandidate, suggest []string, more bool, scores []float32,
 ) {
@@ -353,8 +328,6 @@ func (s *Service) cutPage(page *InboxPage, episodes []store.QueueEpisode, items 
 	}
 }
 
-// assembleInbox is the page for the first kept episodes of the window:
-// their groups with the candidates, every candidate once with its best score.
 func assembleInbox(head *InboxPage, episodes []store.QueueEpisode, items []InboxEpisodeItem, groups [][]int,
 	found [][]InboxCandidate, suggest []string, kept int,
 ) *InboxPage {
@@ -423,8 +396,8 @@ func (s *Service) inboxItems(ctx context.Context, bundleID string, episodes []st
 	return items, nil
 }
 
-// staleEpisodes is the set of the page's episodes whose backlog vector
-// another model made; their vectors are cleared in the slice, so nothing groups by them.
+// staleEpisodes is the set of the page's episodes whose backlog vector another model made; their
+// vectors are cleared in the slice, so nothing groups by them.
 func staleEpisodes(episodes []store.QueueEpisode, model string) map[int64]bool {
 	var stale map[int64]bool
 	for i := range episodes {
@@ -439,9 +412,8 @@ func staleEpisodes(episodes []store.QueueEpisode, model string) map[int64]bool {
 	return stale
 }
 
-// withoutStaleRefs takes the siblings from the stale episodes of the page:
-// the neighbours statement names only vectors of the asked episode's model,
-// so a stale one's own siblings are no siblings.
+// withoutStaleRefs takes the siblings from the stale episodes of the page: the neighbours statement
+// names only vectors of the asked episode's model.
 func withoutStaleRefs(items []InboxEpisodeItem, stale map[int64]bool) {
 	for i := range items {
 		if stale[items[i].ID] {
@@ -450,7 +422,6 @@ func withoutStaleRefs(items []InboxEpisodeItem, stale map[int64]bool) {
 	}
 }
 
-// inboxItem is an episode of a listing: whole up to inboxEpisodeWhole bytes, else its first inboxEpisodeWindow, with the offset of the rest.
 func inboxItem(e *store.QueueEpisode) InboxEpisodeItem {
 	item := InboxEpisodeItem{ID: e.ID, Actor: e.Actor, HappenedAt: e.HappenedAt, Bytes: len(e.Content),
 		Text: e.Content, Related: []store.EpisodeRef{}, CitedBy: []string{}}
@@ -461,9 +432,8 @@ func inboxItem(e *store.QueueEpisode) InboxEpisodeItem {
 	return item
 }
 
-// InboxEpisode returns one waiting episode in a window of its text: from
-// offset, up to limit bytes (0: inboxEpisodeWhole), at a character's edge.
-// The episode must still wait in the bundle.
+// InboxEpisode returns one waiting episode in a window of its text: from offset, up to limit bytes
+// (0: inboxEpisodeWhole), at a character's edge. The episode must still wait in the bundle.
 func (s *Service) InboxEpisode(ctx context.Context, tok *store.Token, slug string, id int64, offset, limit int) (*InboxEpisode, error) {
 	if id <= 0 || offset < 0 || limit < 0 {
 		return nil, fmt.Errorf("%w: an episode id is 1 or more, an offset and a limit 0 or more; got id %d, offset %d, limit %d",
@@ -480,8 +450,8 @@ func (s *Service) InboxEpisode(ctx context.Context, tok *store.Token, slug strin
 	return s.episodeWindow(ctx, b, &e, offset, limit)
 }
 
-// queuedEpisode is the episode a bundle's queue names by id: the first
-// waiting episode at or after it must be it, so a consolidated one answers not found.
+// queuedEpisode is the episode a bundle's queue names by id: the first waiting episode at or after
+// it must be it, so a consolidated one answers not found.
 func (s *Service) queuedEpisode(ctx context.Context, b *store.Bundle, id int64) (store.QueueEpisode, error) {
 	queue, err := s.repo.ListEpisodeQueue(ctx, b.ID, id-1, 1)
 	if err != nil {
@@ -493,8 +463,6 @@ func (s *Service) queuedEpisode(ctx context.Context, b *store.Bundle, id int64) 
 	return queue[0], nil
 }
 
-// episodeWindow is one waiting episode's window of text with the episodes
-// near it and the concepts that cite it.
 func (s *Service) episodeWindow(ctx context.Context, b *store.Bundle, e *store.QueueEpisode, offset, limit int) (*InboxEpisode, error) {
 	if offset > len(e.Content) {
 		return nil, fmt.Errorf("%w: offset %d is past the end of the episode (%d bytes)", ErrInvalidInbox, offset, len(e.Content))
@@ -523,8 +491,8 @@ func (s *Service) episodeWindow(ctx context.Context, b *store.Bundle, e *store.Q
 	return out, nil
 }
 
-// relatedEpisodes is the episodes waiting within RelatedTau of one, by the
-// vector the configured model made of it; one without such a vector has none.
+// relatedEpisodes is the episodes waiting within RelatedTau of one; one without a vector of the
+// configured model has none.
 func (s *Service) relatedEpisodes(ctx context.Context, b *store.Bundle, e *store.QueueEpisode) ([]store.EpisodeRef, error) {
 	if len(e.Vector) == 0 || e.Model != s.episodeIdentity() {
 		return []store.EpisodeRef{}, nil
@@ -542,8 +510,6 @@ func (s *Service) relatedEpisodes(ctx context.Context, b *store.Bundle, e *store
 	return near, nil
 }
 
-// cutText is text[from:] cut to at most max bytes, ending at a character's
-// edge; it returns the window and the offset of what follows it.
 func cutText(text string, from, limit int) (window string, next int) {
 	end := min(from+limit, len(text))
 	for end > from && end < len(text) && !utf8.RuneStart(text[end]) {
@@ -552,8 +518,7 @@ func cutText(text string, from, limit int) (window string, next int) {
 	return text[from:end], end
 }
 
-// collapseCandidates is each concept of a search once, with its best chunk
-// (the first hit, a search being ordered) and an excerpt, best first.
+// collapseCandidates is each concept of a search once, with its first hit and an excerpt of it.
 func collapseCandidates(hits []store.Hit) []InboxCandidate {
 	out := make([]InboxCandidate, 0, len(hits))
 	seen := make(map[string]bool, len(hits))
