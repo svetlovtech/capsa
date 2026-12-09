@@ -1673,3 +1673,40 @@ a marker with its text label beside it, on a plain block — not a rounded
 card's side-tab; and the tokens table at 1440 is wider than its pane and
 scrolls inside its wrapper, the Status column's time cut at the edge until
 scrolled.
+
+## Replay
+
+Replay is Activity's third screen, beside The feed and Pulse: `/admin/replay`
+lists the bundles, and `/admin/replay/<slug>` plays one. It answers «how does
+the memory work» by playing a bundle's logs as events over the Map's stars.
+
+| What | Where it comes from | What is drawn |
+|---|---|---|
+| A star, its lines | the bundle's graph, as the Map draws it | the field at rest before the first event |
+| A write | the change feed: `concept.put`, `concept.edit`, `concept.deprecate` | an orb from the actor's mark to the star; the star is born at its first write |
+| A delete | the change feed: `concept.delete` | the star fades to a hollow ring that stays |
+| A note | the episode log: `happened_at` | a square on the band under the field, filled while it waits |
+| A consolidation | the episode log: `consolidated_at`, `cited_by`, or `paths` when nothing cites it | an orb from the square to each concept; the square empties when they land |
+| A search | the query log | counted and listed; the kept concepts are not lit yet |
+| A task's row, an import | the change feed | the list alone |
+
+Rules:
+
+- The clock walks the events, not the hours: the frame is «the memory after
+  event k», and the date beside the scrubber is that event's.
+- No model is called and no embeddings are read. A query's text and a note's
+  text are never kept by the screen and never drawn.
+- A search is placed by the bundle's id, since that is what a logged search
+  names; a row that searched every bundle is every screen's.
+- At most twenty pages of the feed and of the query log are read, and the
+  episode log's newest 200 notes. A window that holds more is played on its
+  newest, and the screen says so.
+- Under reduced motion an event lands at once, and the star it reached keeps
+  a light until the next event. A hidden tab pauses the clock.
+- The list under the canvas is the same frame as text: the last twenty
+  events, oldest first, so the screen reads without a canvas.
+
+States: an empty log says «No event in the window»; a bundle with no current
+or deprecated concept says there is nothing to draw and where its tasks are;
+a log that is cut, or a graph that is truncated, is said in one line above
+the canvas.
