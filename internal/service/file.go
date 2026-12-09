@@ -25,9 +25,12 @@ const OutcomeFile = "file"
 const FileFloor = UpdateTau
 
 // notesHeading is the section of a concept an episode's text is filed
-// under, and notesDir where an episode filed alone goes.
+// under — written as ATX when it is appended, named by its title when it is
+// addressed: an outline knows a heading by its title, never by its hashes —
+// and notesDir is where an episode filed alone goes.
 const (
 	notesHeading = "## Notes"
+	notesTitle   = "Notes"
 	notesDir     = "notes/"
 )
 
@@ -288,10 +291,10 @@ func notesEdit(content, bullet string) (*Edit, error) {
 		return nil, ErrInvalidConcept
 	}
 	o := okf.SplitSections(body)
-	matches := o.FindAll(notesHeading)
+	matches := o.FindAll(notesTitle)
 	switch len(matches) {
 	case 1:
-		return &Edit{Section: notesHeading, Content: ownText(body, o, matches[0]) + "\n\n" + bullet}, nil
+		return &Edit{Section: notesTitle, Content: ownText(body, o, matches[0]) + "\n\n" + bullet}, nil
 	case 0:
 		return &Edit{Section: notesHeading, Content: bullet, Append: true}, nil
 	}
