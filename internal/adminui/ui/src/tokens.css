@@ -31,6 +31,43 @@
   color: var(--color-muted);
 }
 
+/* A word in the warning ink: «read-only» on a bundle's row and in its
+   dialog. The word says it; the ink is the second signal. */
+.ink-warning {
+  color: var(--color-warning);
+}
+
+/* The button of a bundle's mapped fields: the whole of it on one line — «3
+   fields mapped» never breaks inside, so one row's height is every row's —
+   and a step after the word that may stand before it. */
+.manifest-pairs-button {
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+
+.ink-warning + .manifest-pairs-button {
+  margin-left: var(--space-2);
+}
+
+/* The dialog's parts stand a step apart: the write policy, the pairs, the way
+   to change the file. */
+.manifest-body {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* The mapped fields of a bundle, one pair a line: the field, a middle dot,
+   the kind of the edge it makes. */
+.manifest-pairs {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.manifest-pairs li + li {
+  margin-top: var(--space-1);
+}
+
 /* The Actions column is named for a screen reader and takes the width of
    its button. */
 .sr-only {

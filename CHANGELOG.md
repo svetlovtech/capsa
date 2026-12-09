@@ -2,6 +2,7 @@
 
 ### Added
 
+- **adminui** — the Bundles block of System — Tokens shows a bundle's manifest: a read-only bundle says «read-only», a bundle whose fields make edges says «N fields mapped» and opens the pairs with the write policy; nothing of it is changed there, the bundle's `index.md` is the way.
 - **server** — `capsa serve` says whether a newer release is out: it asks GitHub for the latest release once a day and `GET /api/admin/update` answers the running version, that release and whether it is greater (`POST /api/admin/update/check` asks again, at most once a minute); `CAPSA_UPDATE_CHECK=off` turns it off.
 - **adminui** — System — State has a Release figure and the shell's foot names the running version: a newer release is said once, in the accent ink, with a link to its page; «Check now» asks the check again, and a failure is a quiet clause.
 
