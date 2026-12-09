@@ -226,7 +226,9 @@ func (r *Repo) Changes(ctx context.Context, since int64, limit int, bundleIDs []
 // it is stored, and only its rows are read. A row of the bundle as a whole —
 // an import's, a deletion's — names a directory or nothing, so it is not one
 // of them. A path no row names is an empty page: the feed says whether rows
-// are there, never whether a concept is.
+// are there, never whether a concept is. The path has its equality index:
+// without one the page costs seventeen times a page of the bundle
+// (docs/helixdb.md §3).
 func (r *Repo) ChangesOf(ctx context.Context, since int64, limit int, bundleIDs []string, path string) ([]Change, int64, error) {
 	q := helix.ReadQuery("changes")
 	after := q.ParamI64("since", since)
