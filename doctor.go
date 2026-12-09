@@ -20,16 +20,13 @@ type Status string
 const (
 	// StatusOK: the check found what capsa needs.
 	StatusOK Status = "ok"
-	// StatusWarn: the server can be used, and something is worth knowing —
-	// a store that keeps its data in memory, a build the server is not done
-	// with. The check says what to run.
+	// StatusWarn: the server can be used, and the check says what to run.
 	StatusWarn Status = "warn"
 	// StatusFailed: a process of capsa cannot start against this server.
 	StatusFailed Status = "failed"
 )
 
-// Check is one line of the doctor's report: the check's name, its status,
-// what it found and the way to fix it.
+// Check is one line of the doctor's report: its name, status, what it found and the fix.
 type Check struct {
 	Name   string `json:"name"`
 	Status Status `json:"status"`
@@ -37,10 +34,8 @@ type Check struct {
 	Fix    string `json:"fix,omitempty"`
 }
 
-// Report is what `capsa doctor` answers. Ready is true when no check failed:
-// a warning leaves it ready and names what to do. IndexesBuilt names the
-// indexes this run created — the server cannot list its indexes, so the
-// doctor builds a missing one as every process does at its start.
+// Report is what `capsa doctor` answers. Ready is true when no check failed;
+// IndexesBuilt names the indexes this run created, which the server cannot list.
 type Report struct {
 	URL          string   `json:"url"`
 	Mode         string   `json:"mode,omitempty"`
@@ -53,16 +48,9 @@ type Report struct {
 // doctorReachFix is said when the server does not answer.
 const doctorReachFix = "check CAPSA_HELIX_URL and that the HelixDB server runs"
 
-// Doctor examines the HelixDB server the way every process of capsa uses it:
-// reached, ready, a writer, its storage, the indexes of the graph built, and
-// the console's users — no user is a warning that names `capsa user add`.
-// A missing index is created here as at every start — in both modes: fix is
-// accepted and adds nothing. The report comes back whole, with its failed
-// checks; the error is only for a report that could not be made, which is
-// never the case today — a server that does not answer is a failed check.
-//
-// dim is the width of the embedding vectors, 0 without a provider. An
-// option adds the vectors check (WithVectorIdentity).
+// Doctor examines the HelixDB server the way every process of capsa uses it and
+// builds a missing index as at every start: fix is accepted and adds nothing.
+// The error is only for a report that could not be made; a server that does not answer is a failed check.
 func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, logger *slog.Logger, opts ...DoctorOption) (*Report, error) {
 	if logger == nil {
 		logger = slog.Default()
@@ -73,8 +61,7 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 	}
 	r := &Report{Checks: []Check{}, IndexesBuilt: []string{}}
 	if client != nil {
-		// Masked: the address may carry a password, and the report is
-		// printed and logged.
+		// Masked: the address may carry a password, and the report is printed and logged.
 		r.URL = maskURL(client.URL())
 		r.checkTransport(client.URL())
 	}
@@ -103,9 +90,7 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 	return r, nil
 }
 
-// checkServer is the reach and the readiness: a server that does not answer,
-// or answers while its storage is closed, fails the check and ends the
-// report there. With the server ready it says the mode and the storage.
+// checkServer: a server that does not answer fails the check and ends the report there.
 func (r *Report) checkServer(ctx context.Context, client *helixdb.Client) (*helixdb.Health, bool) {
 	h, err := client.Reach(ctx)
 	if err != nil {
@@ -135,12 +120,9 @@ func (r *Report) checkMode(h *helixdb.Health) {
 	r.add("mode", StatusOK, "writer", "")
 }
 
-// checkIndexes has every index of the graph built, as every process builds
-// them at its start: a missing one is built here; one that exists with
-// another definition, or a build the server blocks, is a failed check with
-// its way out. A cancelled context is the error — the report cannot be made.
-// The bool says whether the indexes agree with the configuration: the
-// vectors are counted only while they do.
+// checkIndexes has every index of the graph built, as every process builds them
+// at its start. The bool says whether the indexes agree with the configuration:
+// the vectors are counted only while they do.
 func (r *Report) checkIndexes(ctx context.Context, client *helixdb.Client, dim uint) (bool, error) {
 	built, err := client.Ensure(ctx, dim)
 	if built != nil {
@@ -163,10 +145,8 @@ func (r *Report) checkIndexes(ctx context.Context, client *helixdb.Client, dim u
 	return err == nil, nil
 }
 
-// checkUsers is the console's login count. Nobody can sign in until
-// `capsa user add` made the first, and no route makes one — a warning, not
-// a failure: agents reach capsa over /mcp with bearer tokens all the same.
-// A cancelled context is the error.
+// checkUsers is the console's login count: no user is a warning, not a failure,
+// since agents reach capsa over /mcp with bearer tokens all the same.
 func (r *Report) checkUsers(ctx context.Context, client *helixdb.Client) error {
 	users, err := store.New(client).ListUsers(ctx)
 	switch {
@@ -182,13 +162,8 @@ func (r *Report) checkUsers(ctx context.Context, client *helixdb.Client) error {
 	return nil
 }
 
-// checkVectors is the `vectors` check, asked when an option gave it an
-// identity: how many chunks carry a vector that identity did not make. A
-// warning, never a failure — the server can be used, and the old vectors are
-// not ranked meanwhile. While the indexes disagree with the configuration
-// the stored vectors are not counted: under another definition `capsa index`
-// is refused as every process is, and a fix naming it would point at a shut
-// way out.
+// checkVectors is the `vectors` check, asked when an option gave it an identity.
+// While the indexes disagree with the configuration the stored vectors are not counted.
 func (r *Report) checkVectors(ctx context.Context, client *helixdb.Client, dim uint, identity string, agree bool) {
 	if identity == "" {
 		return
@@ -200,13 +175,9 @@ func (r *Report) checkVectors(ctx context.Context, client *helixdb.Client, dim u
 	r.vectors(ctx, client, dim, identity)
 }
 
-// checkDiagnostics reads the server's own checks and repeats each failure
-// and each warning here, a skipped check left out; the two storage ones are
-// said with capsa's words by storageChecks, the one of the unbounded scans by
-// unboundedScans and the one of the missing indexes by missingIndexes. The
-// bool is false when the server's checks could not be read — a warning, and
-// the report stands as it is. dim is the width of the embedding vectors: it
-// says which indexes of the contract are the server's.
+// checkDiagnostics reads the server's own checks and repeats each failure and
+// each warning here. The bool is false when they could not be read: a warning.
+// dim says which indexes of the contract are the server's.
 func (r *Report) checkDiagnostics(ctx context.Context, client *helixdb.Client, dim uint) ([]helixdb.Check, bool) {
 	checks, err := client.Diagnostics(ctx)
 	if err != nil {
@@ -234,19 +205,12 @@ func (r *Report) checkDiagnostics(ctx context.Context, client *helixdb.Client, d
 	return checks, true
 }
 
-// checkUnboundedScans is the engine's own check of the query shapes that
-// read every element of a label.
+// checkUnboundedScans is the engine's own check of the reads that take a whole label.
 const checkUnboundedScans = "queries.unbounded_scans"
 
-// unboundedScans is the doctor's reading of `queries.unbounded_scans`. The
-// engine names a query shape by the label it read whole — never by a
-// request — and its fix is for whoever writes the queries, which is capsa.
-// So the check is said in capsa's words: every line the engine names on the
-// list of capsa's whole-label reads (store.WholeLabelReads) is `ok`, the
-// labels and their reasons said and nothing to run; a line of any other
-// label — a read of capsa's that is not listed, or another client's query —
-// is a `warn` that keeps the engine's lines, the labels and their counts.
-// A failure is repeated as it is.
+// unboundedScans is the doctor's reading of `queries.unbounded_scans`, said in
+// capsa's words: a line of a label on the list of capsa's whole-label reads is
+// `ok`, any other is a `warn` that keeps the engine's lines.
 func (r *Report) unboundedScans(c *helixdb.Check) {
 	switch c.Status {
 	case "fail":
@@ -262,8 +226,7 @@ func (r *Report) unboundedScans(c *helixdb.Check) {
 	}
 }
 
-// unboundedWarned reads a `warn` of the engine line by line: capsa's own
-// line with its reason beside it, any other as the engine wrote it.
+// unboundedWarned reads a `warn` of the engine line by line: capsa's own with its reason, any other as written.
 func (r *Report) unboundedWarned(c *helixdb.Check) {
 	reads := store.WholeLabelReads()
 	var own, lines []string
@@ -283,21 +246,12 @@ func (r *Report) unboundedWarned(c *helixdb.Check) {
 	r.add(checkUnboundedScans, StatusWarn, c.Summary+" — "+strings.Join(lines, "; "), c.Fix)
 }
 
-// checkMissingIndexes is the engine's own check of the reads that filter on
-// a property no index serves.
+// checkMissingIndexes is the engine's own check of the reads that filter on a property no index serves.
 const checkMissingIndexes = "queries.missing_indexes"
 
-// missingIndexes is the doctor's reading of `queries.missing_indexes`. The
-// engine names a read by the label and the property it filtered on, with the
-// index it wanted — never by a request. A line whose label and property the
-// contract indexes is said with the contract's name for it: a missing one is
-// built at the next start of a process — by this run already, when
-// IndexesBuilt carries it. Any other line is repeated as the engine wrote
-// it, and nothing is named to run: no index of the contract is to be built
-// for it (today `Audit.at` and `Episode.happened_at`: the seek by a time
-// needs none, docs/helixdb.md). The engine's warning is kept — a `warn`
-// that leaves the server ready — and so are its lines. A pass and a failure
-// are repeated as they are.
+// missingIndexes is the doctor's reading of `queries.missing_indexes`. A line
+// whose label and property the contract indexes is said with the contract's
+// name for it; any other is repeated as the engine wrote it, nothing to run.
 func (r *Report) missingIndexes(c *helixdb.Check, dim uint) {
 	switch c.Status {
 	case "fail":
@@ -313,8 +267,7 @@ func (r *Report) missingIndexes(c *helixdb.Check, dim uint) {
 	}
 }
 
-// missingWarned reads a `warn` of the engine line by line: each one told
-// apart as the contract's or not, and the way out named when one is.
+// missingWarned reads a `warn` of the engine line by line, the way out named when one is.
 func (r *Report) missingWarned(c *helixdb.Check, dim uint) {
 	contract := helixdb.Indexes(dim)
 	var lines []string
@@ -339,11 +292,8 @@ func (r *Report) missingWarned(c *helixdb.Check, dim uint) {
 	r.add(checkMissingIndexes, StatusWarn, c.Summary+" — "+strings.Join(lines, "; "), fix)
 }
 
-// indexServing is the index of the contract built over the label's
-// property — not its unique one while another serves the property too, as
-// the range index of Concept.key serves what its unique one cannot; in is
-// false when none is, and for a line this cannot read (""), which is
-// nobody's.
+// indexServing is the index of the contract built over the label's property, not
+// its unique one while another serves the property too. in is false when none is.
 func indexServing(contract []helixdb.Index, label, property string) (ix helixdb.Index, in bool) {
 	if label == "" {
 		return helixdb.Index{}, false
@@ -360,9 +310,7 @@ func indexServing(contract []helixdb.Index, label, property string) (ix helixdb.
 	return ix, in
 }
 
-// reasonOf is the reason a label stands on the list of capsa's whole-label
-// reads; own is false for a label that is not there — and for one no line
-// named (""), which is nobody's.
+// reasonOf is the reason a label stands on the list of capsa's whole-label reads; own is false when it is not there.
 func reasonOf(reads []store.WholeLabelRead, label string) (reason string, own bool) {
 	if label == "" {
 		return "", false
@@ -385,8 +333,7 @@ func (r *Report) setReady() {
 	}
 }
 
-// checkTransport only inspects the configured address. It never resolves a name
-// or prints the URL, which can contain credentials.
+// checkTransport only inspects the configured address: a URL can contain credentials.
 func (r *Report) checkTransport(rawURL string) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Hostname() == "" {
@@ -417,23 +364,17 @@ type DoctorOption func(*doctorConfig)
 
 // doctorConfig is what the options set.
 type doctorConfig struct {
-	// identity is what a vector of the configured model, recipe and width
-	// is recorded with (Config.VectorIdentity). "": no vectors check.
+	// identity is what a vector of the configured model, recipe and width is recorded with; "": no vectors check.
 	identity string
 }
 
-// WithVectorIdentity adds the `vectors` check. identity is what a vector of
-// the configured model, recipe and width is recorded with; the chunks whose
-// stored vector is not that one's — another model's, another recipe's,
-// another width's, or one made before the model was recorded — are counted,
-// and a warning names `capsa index` while they wait: it makes them again.
+// WithVectorIdentity adds the `vectors` check: the chunks whose stored vector
+// the configured identity did not make are counted, and a warning names `capsa index`.
 func WithVectorIdentity(identity string) DoctorOption {
 	return func(c *doctorConfig) { c.identity = identity }
 }
 
-// vectors is the `vectors` check: how many chunks carry a vector the
-// configured identity did not make. A warning, never a failure: the server
-// can be used, and the old vectors are not ranked meanwhile.
+// vectors is the `vectors` check: a warning, never a failure; the old vectors are not ranked meanwhile.
 func (r *Report) vectors(ctx context.Context, client *helixdb.Client, dim uint, identity string) {
 	n, err := store.NewDim(client, dim).CountStaleEmbeddings(ctx, "", identity)
 	const op = "vectors"
@@ -448,10 +389,8 @@ func (r *Report) vectors(ctx context.Context, client *helixdb.Client, dim uint, 
 	}
 }
 
-// storageChecks says the two checks of the server's storage in capsa's
-// words: a store in memory loses every write at the stop — a warning, since
-// a throwaway server is a fair use — and a data device the server is not
-// happy with, as the server says.
+// storageChecks says the two checks of the server's storage in capsa's words: a
+// store in memory loses every write at the stop, a warning for a throwaway server.
 func (r *Report) storageChecks(checks []helixdb.Check) {
 	for _, c := range checks {
 		switch c.ID {
@@ -469,15 +408,12 @@ func (r *Report) storageChecks(checks []helixdb.Check) {
 	}
 }
 
-// add appends a check.
 func (r *Report) add(name string, status Status, detail, fix string) {
 	r.Checks = append(r.Checks, Check{Name: name, Status: status, Detail: strings.TrimSpace(detail), Fix: strings.TrimSpace(fix)})
 }
 
-// reachReason is the first line of the client's error: its text names the
-// path and the status, or the network's own reason. The client sends no body
-// back, and net/http cuts a password out of the address it names in its
-// errors — so no secret reaches the line.
+// reachReason is the first line of the client's error: its text names the path
+// and the status. No secret reaches the line.
 func reachReason(err error) string {
 	if reason := firstLine(err.Error()); reason != "" {
 		return reason
@@ -485,7 +421,6 @@ func reachReason(err error) string {
 	return helixdb.CodeOf(err)
 }
 
-// firstLine keeps the first line of a text.
 func firstLine(s string) string {
 	if line, _, found := strings.Cut(s, "\n"); found {
 		return line

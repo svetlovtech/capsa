@@ -19,11 +19,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// noRerank is what `--rerank` takes for no reranker at all: the vectors'
-// order stands, whatever CAPSA_RERANK_BASE_URL says.
+// noRerank is `--rerank`'s word for no reranker, whatever CAPSA_RERANK_BASE_URL says.
 const noRerank = "none"
 
-// newEvalCmd is `capsa eval`: measure retrieval through the product.
 func newEvalCmd(c *cli) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "eval",
@@ -34,18 +32,14 @@ func newEvalCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
-// newEvalScoreCmd is `capsa eval score`: a kept answer in the runner's shape
-// — evalrun.py's, `capsa eval run --raw`'s — is scored over a question set
-// by the same definitions, and becomes the document a comparison reads: how
-// the answers of a run before the command enter one. No server, no token.
+// newEvalScoreCmd is `capsa eval score`: no server, no token.
 func newEvalScoreCmd(_ *cli) *cobra.Command {
 	var questions, out, split string
 	cmd := &cobra.Command{
 		Use:   "score HITS.json",
 		Short: "Score a kept answer over a question set",
 		Args:  cobra.ExactArgs(1),
-		// Files alone: no configuration is read, as `capsa lint --dir` reads
-		// none.
+		// Files alone: no configuration is read.
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 		RunE: func(_ *cobra.Command, args []string) error {
 			if questions == "" {
@@ -112,15 +106,9 @@ func loadGate(path string) (*eval.Gate, error) {
 	return g, nil
 }
 
-// newEvalCompareCmd is `capsa eval compare`: one scored document against
-// another, after against before — a run's JSON, a scored hit list — every
-// metric with its difference, R@5 by category and the paired counts at R@1,
-// R@5 and R@10. The gate: exit 1 when R@5 or MRR@10 dropped by more than
-// --max-drop-r5 questions; 0 for a gate on one import. AFTER defaults to the
-// last run under BEFORE's directory. With --split FILE the gate is on the
-// holdout's column; with --gate FILE it is the gate file's — written before
-// the run — and the after document is refused when it was run under another
-// content of the file.
+// newEvalCompareCmd is `capsa eval compare`: AFTER defaults to the last run
+// under BEFORE's directory. With --gate FILE the gate is the file's, and an
+// after document run under another content of the file is refused.
 func newEvalCompareCmd(_ *cli) *cobra.Command {
 	var asJSON bool
 	var maxDrop float64
@@ -129,8 +117,7 @@ func newEvalCompareCmd(_ *cli) *cobra.Command {
 		Use:   "compare BEFORE.json [AFTER.json] [--split FILE.json] [--gate FILE.json]",
 		Short: "One scored document against another, with a gate",
 		Args:  cobra.RangeArgs(1, 2),
-		// Files alone: no configuration is read, as `capsa lint --dir` reads
-		// none.
+		// Files alone: no configuration is read.
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if maxDrop < 0 || math.IsNaN(maxDrop) || math.IsInf(maxDrop, 0) {
@@ -164,13 +151,10 @@ func newEvalCompareCmd(_ *cli) *cobra.Command {
 	return cmd
 }
 
-// compareUsage refuses a gate file without the split whose holdout it
-// judges, and a threshold given twice: the file's and the flag's.
 func compareUsage(g *eval.Gate, cmd *cobra.Command, split string) error {
 	switch {
 	case g != nil && cmd.Flags().Changed("max-drop-r5"):
-		// The threshold is written in one place: the file, before the run,
-		// or the command line.
+		// The threshold is written in one place: the file or the flag.
 		return usagef("--gate carries its threshold: --max-drop-r5 is not given with it")
 	case g != nil && split == "":
 		return usagef("--gate judges the holdout's column: name the split with --split")
@@ -178,9 +162,6 @@ func compareUsage(g *eval.Gate, cmd *cobra.Command, split string) error {
 	return nil
 }
 
-// compareDocuments compares BEFORE with AFTER — the second argument, or the
-// last run under BEFORE's directory — and judges the comparison by what the
-// flags name: the gate on the holdout's questions, and the gate file.
 func compareDocuments(args []string, split string, maxDrop float64, g *eval.Gate) (*eval.Comparison, error) {
 	before := args[0]
 	// AFTER defaults to the last run under BEFORE's directory.
@@ -207,9 +188,7 @@ func compareDocuments(args []string, split string, maxDrop float64, g *eval.Gate
 	return cmp, nil
 }
 
-// judge applies to a comparison what its files say: with a split, the gate
-// is on the holdout — the exit code is its verdict; with a gate file, its
-// threshold, on its metric, over the holdout.
+// judge: the gate on the holdout's questions, and the gate file's.
 func judge(cmp *eval.Comparison, a, b *eval.Scored, split string, maxDrop float64, g *eval.Gate) error {
 	sp, err := loadSplit(split)
 	if err != nil {
@@ -228,7 +207,6 @@ func judge(cmp *eval.Comparison, a, b *eval.Scored, split string, maxDrop float6
 	return nil
 }
 
-// printCompare prints the comparison: one JSON document, or its text.
 func printCompare(asJSON bool, cmp *eval.Comparison) error {
 	if asJSON {
 		printJSON(cmp)
@@ -240,20 +218,14 @@ func printCompare(asJSON bool, cmp *eval.Comparison) error {
 	return nil
 }
 
-// regressed tells whether the comparison's verdict is a regression — on the
-// holdout when there is one, else on the whole set: the exit code.
+// regressed is the exit code: on the holdout when there is one, else the whole set.
 func regressed(cmp *eval.Comparison) bool {
 	return cmp.Holdout != nil && cmp.Holdout.Regression || cmp.Holdout == nil && cmp.Regression
 }
 
-// newEvalRunCmd is `capsa eval run`: a corpus is imported under --slug and a
-// question set is asked of the service's search — the call `memory_search`
-// makes, in process: no server, no token — and the answers are scored by the
-// definitions of scripts/recompute_agentops.py. The arm's knobs are the
-// server's own settings: the command sets none, and its JSON records the
-// configuration it ran under (secrets masked). `--baseline` asks one of the
-// two arms beside the product's — no memory, the full context — and no
-// search (docs/benchmark.md, "The answer quality").
+// newEvalRunCmd is `capsa eval run`: the questions are asked of the service's
+// search in process, the call `memory_search` makes. The arm's knobs are the
+// server's own settings: the command sets none.
 func newEvalRunCmd(c *cli) *cobra.Command {
 	in := &evalRunFlags{mode: eval.ModeVector, wrap: true, limit: eval.DefaultLimit}
 	cmd := &cobra.Command{
@@ -292,15 +264,13 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
-// evalRunFlags is what `eval run` was given: the values of its flags.
 type evalRunFlags struct {
 	corpus, questions, slug, mode, rerank, out, raw, split, gate, arm, prior, baseline string
 	limit, contextTokens                                                               int
 	wrap, noImport, allowSecrets                                                       bool
 }
 
-// evalRun is one `eval run` in progress: its flags and what they resolve to
-// before the first question is asked.
+// evalRun is one `eval run` in progress.
 type evalRun struct {
 	flags evalRunFlags
 	// base is the baseline asked: "" for the product's arm.
@@ -323,21 +293,16 @@ type evalRun struct {
 	literal eval.Literal
 }
 
-// evalRunPrepared refuses what the usage rules out — before anything is read
-// or opened — then reads the gate files, the question set and the split, and
-// opens the service the questions are asked of and, for a substring arm, the
-// literal index's client. That client is the caller's to close: nothing is
-// opened when no arm needs it.
+// evalRunPrepared refuses what the usage rules out before anything is read or
+// opened. The client it answers is the caller's to close: nil when no arm needs it.
 func (c *cli) evalRunPrepared(cmd *cobra.Command, in *evalRunFlags) (*evalRun, func(), error) {
 	r := &evalRun{flags: *in, slug: in.slug}
 	base, err := parseBaseline(in.baseline)
 	if err != nil {
 		return nil, nil, usagef("%s", strings.TrimPrefix(err.Error(), "capsa eval: "))
 	}
-	// A baseline asks no search: it takes no door, no reranker and no
-	// fusion, and no memory needs no corpus at all — the full context is
-	// imported as any arm's bundle is (--corpus, or --no-import with --slug
-	// for one that is stored) and fills the window it is given.
+	// A baseline asks no search: it takes no reranker and no fusion. No memory
+	// needs no corpus; the full context is imported as any arm's bundle is.
 	if err := in.checkFlags(base, cmd.Flags().Changed); err != nil {
 		return nil, nil, err
 	}
@@ -356,16 +321,12 @@ func (c *cli) evalRunPrepared(cmd *cobra.Command, in *evalRunFlags) (*evalRun, f
 	if r.literal, closeLiteral, err = c.substringLiteral(cmd, r.fused, in.limit); err != nil {
 		return nil, nil, err
 	}
-	// Every arm in this one process: a question's vector is made once — the
-	// provider's query cache answers the arms after the first — and the
-	// import is the first arm's alone. A list writes each arm under --out's
-	// own directory of its name.
+	// Every arm in this one process: a question's vector is made once, and the
+	// import is the first arm's alone.
 	r.several = len(r.fused) > 1 || len(r.priors) > 1
 	return r, closeLiteral, nil
 }
 
-// checkFlags refuses a combination of flags the usage rules out: a baseline's
-// knobs, the inputs the run needs and the search's own range.
 func (in *evalRunFlags) checkFlags(base string, changed func(string) bool) error {
 	if err := in.checkBaseline(base, changed); err != nil {
 		return err
@@ -376,9 +337,6 @@ func (in *evalRunFlags) checkFlags(base string, changed func(string) bool) error
 	return in.checkSearch()
 }
 
-// checkBaseline: a baseline takes no --mode, no --limit, no --rerank model, no
-// --arm and no --prior; --context-tokens is the full-context arm's window, and
-// that arm needs it.
 func (in *evalRunFlags) checkBaseline(base string, changed func(string) bool) error {
 	if base == "" {
 		return nil
@@ -394,21 +352,15 @@ func (in *evalRunFlags) checkBaseline(base string, changed func(string) bool) er
 	return nil
 }
 
-// shapesSearch says whether a flag that shapes a search is set: an arm, a
-// prior, a reranker's model, or --mode or --limit given.
+// shapesSearch: --mode and --limit count only when given, not as defaults.
 func (in *evalRunFlags) shapesSearch(changed func(string) bool) bool {
 	return in.arm != "" || in.prior != "" || in.rerank != "" && in.rerank != noRerank || changed("mode") || changed("limit")
 }
 
-// evalRunNeedsCorpus is what `eval run` answers when its inputs are not named.
 const evalRunNeedsCorpus = "eval run needs --corpus and --questions; with --no-import, --questions and --slug ask a bundle that is stored already"
 
-// checkInputs: the questions are always needed; the corpus is too, unless
-// the bundle is stored and --no-import with --slug names it, or no memory is
-// asked at all — without a directory there is no default name.
+// checkInputs: without a directory there is no default name for the bundle.
 func (in *evalRunFlags) checkInputs(base string) error {
-	// With --no-import a bundle that is stored is asked: --corpus is
-	// optional there and --slug names it.
 	switch {
 	case in.questions == "":
 		return usagef("%s", evalRunNeedsCorpus)
@@ -418,7 +370,6 @@ func (in *evalRunFlags) checkInputs(base string) error {
 	return nil
 }
 
-// checkSearch: the mode is one of the two, and the limit 1 to 50.
 func (in *evalRunFlags) checkSearch() error {
 	switch {
 	case in.mode != eval.ModeVector && in.mode != eval.ModeFTS:
@@ -429,10 +380,7 @@ func (in *evalRunFlags) checkSearch() error {
 	return nil
 }
 
-// evalRunArms reads `--arm` and `--prior` — one fusion or one prior, or a
-// list of them apart by commas — and refuses what the usage rules out for
-// them. The reranker's endpoint is asked between the two, and a prior that the
-// dev half feeds is said to need the split.
+// evalRunArms reads `--arm` and `--prior` and refuses what the usage rules out for them.
 func (c *cli) evalRunArms(in *evalRunFlags) ([]eval.Fusion, []*eval.Prior, error) {
 	fused, err := parseArms(in.arm)
 	if err != nil {
@@ -451,9 +399,8 @@ func (c *cli) evalRunArms(in *evalRunFlags) ([]eval.Fusion, []*eval.Prior, error
 	return fused, priors, checkPriors(priors, in.split, fused)
 }
 
-// checkArms: the legs are asked of a service with a provider, as the vector
-// arm's is, and no reranker orders them — the fusion is without a model. The
-// PPR arms over the words alone need no provider (arms_ppr.go).
+// checkArms: the fusion is without a model, so it takes no reranker; the PPR
+// arms over the words alone need no provider.
 func (in *evalRunFlags) checkArms(fused []eval.Fusion) error {
 	if len(fused) == 0 {
 		return nil
@@ -467,13 +414,10 @@ func (in *evalRunFlags) checkArms(fused []eval.Fusion) error {
 	return nil
 }
 
-// wordsOnlyArms says whether every arm of the list reads the words alone.
 func wordsOnlyArms(fused []eval.Fusion) bool {
 	return eval.PPRWordsOnly(fused) || eval.SubstringWordsOnly(fused) || eval.ShapeWordsOnly(fused)
 }
 
-// checkRerankEndpoint: a reranker's model is asked of the endpoint, so the
-// endpoint is configured.
 func (c *cli) checkRerankEndpoint(in *evalRunFlags) error {
 	if in.rerank != "" && in.rerank != noRerank && c.cfg.RerankBaseURL == "" {
 		return errors.New("eval run: --rerank names a model of the rerank endpoint, and CAPSA_RERANK_BASE_URL is empty")
@@ -481,9 +425,7 @@ func (c *cli) checkRerankEndpoint(in *evalRunFlags) error {
 	return nil
 }
 
-// checkPriors: a second ranking over the door's own answer (arms_priors.go).
-// Use and age are fed by the dev half, so they need the split — said before
-// the import costs anything; and a prior ranks no fusion's answer.
+// checkPriors: a prior fed by the dev half needs the split, said before the import costs anything.
 func checkPriors(priors []*eval.Prior, split string, fused []eval.Fusion) error {
 	for _, p := range priors {
 		if p.NeedsSplit() && p.Lambda > 0 && split == "" {
@@ -496,10 +438,7 @@ func checkPriors(priors []*eval.Prior, split string, fused []eval.Fusion) error 
 	return nil
 }
 
-// readInputs reads what the run is judged and asked by — the gate files, the
-// question set and the split. The gate files are read before the
-// configuration is asked: with a list of arms or of priors there are as many
-// of them.
+// readInputs: the gate files are read first, as many as a list of arms names.
 func (r *evalRun) readInputs(c *cli) error {
 	var err error
 	if r.gates, err = loadGates(r.flags.gate, max(len(r.fused), len(r.priors))); err != nil {
@@ -520,8 +459,6 @@ func (r *evalRun) readInputs(c *cli) error {
 	return checkGateSets(r.gates, r.split)
 }
 
-// checkEmbeddingsEndpoint: a vector arm needs an embeddings endpoint; the
-// word search measures without one.
 func (c *cli) checkEmbeddingsEndpoint(in *evalRunFlags, base string) error {
 	if base == "" && in.mode == eval.ModeVector && c.cfg.EmbeddingsBaseURL == "" {
 		return fmt.Errorf("eval run: a vector arm needs an embeddings endpoint (CAPSA_EMBEDDINGS_BASE_URL); --mode %s measures the word search", eval.ModeFTS)
@@ -529,7 +466,6 @@ func (c *cli) checkEmbeddingsEndpoint(in *evalRunFlags, base string) error {
 	return nil
 }
 
-// checkGateSets: every gate file is written for the split's question set.
 func checkGateSets(gates []*eval.Gate, sp *eval.Split) error {
 	for _, g := range gates {
 		if g != nil && sp != nil && g.Set != sp.Set {
@@ -540,9 +476,7 @@ func checkGateSets(gates []*eval.Gate, sp *eval.Split) error {
 }
 
 // openService opens the service the questions are asked of. No memory opens
-// nothing: no server is needed, and a nil service is the run's to take. The
-// full context reads the bundle as the word search's service would, with no
-// embeddings asked; a baseline takes that service and no reranker.
+// nothing: a nil service is the run's to take.
 func (r *evalRun) openService(c *cli) error {
 	if r.base == eval.BaselineNone {
 		return nil
@@ -563,10 +497,8 @@ func (r *evalRun) openService(c *cli) error {
 	return nil
 }
 
-// substringLiteral opens the repository the substring arm reads the engine's
-// literal matches through, over the same server: the index is built here, on
-// a server a measurement runs on, never by a start. The client stays open
-// while the questions are asked — the returned function closes it.
+// substringLiteral opens the repository the substring arm reads through; the
+// index is built here, never by a start. The answered function closes the client.
 func (c *cli) substringLiteral(cmd *cobra.Command, fused []eval.Fusion, limit int) (eval.Literal, func(), error) {
 	if !slices.ContainsFunc(fused, func(a eval.Fusion) bool { return eval.IsSubstring(a.Fusion) }) {
 		return nil, nil, nil
@@ -591,8 +523,7 @@ func (c *cli) substringLiteral(cmd *cobra.Command, fused []eval.Fusion, limit in
 	return literal, func() { _ = client.Close() }, nil
 }
 
-// write asks every arm in this one process and prints the reports: one as it
-// is, a list as a list.
+// write asks every arm in this one process; a list prints as a list.
 func (r *evalRun) write(cmd *cobra.Command) error {
 	reps := make([]*eval.Report, 0, max(len(r.fused), len(r.priors)))
 	for i := range max(max(len(r.fused), len(r.priors)), 1) {
@@ -618,9 +549,7 @@ func (r *evalRun) write(cmd *cobra.Command) error {
 	return nil
 }
 
-// armAt is the i-th arm asked: a fusion or a prior with its gate — a shape
-// made for a fusion of that kind — or, with no list, the product's arm under
-// the one gate there is.
+// armAt is the i-th arm asked with its gate; with no list, the product's arm.
 func (r *evalRun) armAt(i int) (*eval.Fusion, *eval.Prior, *eval.Gate, *eval.Shape) {
 	var a *eval.Fusion
 	var p *eval.Prior
@@ -642,7 +571,6 @@ func (r *evalRun) armAt(i int) (*eval.Fusion, *eval.Prior, *eval.Gate, *eval.Sha
 	return a, p, g, shape
 }
 
-// armError names the arm a failed run was asking.
 func armError(a *eval.Fusion, p *eval.Prior, err error) error {
 	switch {
 	case a != nil:
@@ -664,7 +592,6 @@ func armName(a *eval.Fusion, p *eval.Prior) string {
 	return ""
 }
 
-// options is what `eval.Run` takes for one arm.
 func (r *evalRun) options(noImport bool, a *eval.Fusion, p *eval.Prior, g *eval.Gate, shape *eval.Shape) *eval.Options {
 	in := &r.flags
 	return &eval.Options{
@@ -672,9 +599,8 @@ func (r *evalRun) options(noImport bool, a *eval.Fusion, p *eval.Prior, g *eval.
 		AllowSecrets: in.allowSecrets,
 		Actor:        "cli:eval", Reranker: r.asked, Version: buildVersion(), Commit: buildCommit(), Configuration: r.recorded, Split: r.split, Gate: g, Arm: a,
 		Prior: p, Baseline: r.base, ContextTokens: in.contextTokens, Literal: r.literal, Shape: shape,
-		// The indexing step of `capsa import`: the chunks the import
-		// left pending are embedded before a question is asked. The
-		// word search waits for no vector: its note is not printed.
+		// The chunks the import left pending are embedded before a question is asked;
+		// the word search waits for no vector, so its note is not printed.
 		IndexStep: func(ctx context.Context) (eval.IndexStep, error) {
 			step, err := embedPending(ctx, r.svc, false)
 			if step.Note != "" && in.mode == eval.ModeVector {
@@ -686,8 +612,7 @@ func (r *evalRun) options(noImport bool, a *eval.Fusion, p *eval.Prior, g *eval.
 	}
 }
 
-// writeFiles writes one arm's report under --out and its answers under
-// --raw; a list's go to a directory of each arm's own name.
+// writeFiles: a list's files go to a directory of each arm's own name.
 func (r *evalRun) writeFiles(rep *eval.Report, name string) error {
 	if r.flags.out != "" {
 		dir := r.flags.out
@@ -710,8 +635,6 @@ func (r *evalRun) writeFiles(rep *eval.Report, name string) error {
 	return nil
 }
 
-// rawPath is the file one arm's answers are written to: --raw, or under it a
-// directory of each arm's own name, made here as -o's is.
 func (r *evalRun) rawPath(name string) (string, error) {
 	if !r.several {
 		return r.flags.raw, nil
@@ -722,7 +645,6 @@ func (r *evalRun) rawPath(name string) (string, error) {
 	return filepath.Join(r.flags.raw, name+".json"), nil
 }
 
-// parseBaseline reads what `--baseline` takes: nothing, or one of the two.
 func parseBaseline(s string) (string, error) {
 	b, err := eval.ParseBaseline(s)
 	if err != nil {
@@ -731,10 +653,6 @@ func parseBaseline(s string) (string, error) {
 	return b, nil
 }
 
-// parseArms reads what `--arm` takes: nothing, one fusion, or a list of them
-// apart by commas. A list is asked in one process — a question's vector is
-// made once, and the provider's query cache answers every arm after the
-// first — so the import is the first arm's alone.
 func parseArms(s string) ([]eval.Fusion, error) {
 	if s == "" {
 		return nil, nil
@@ -751,8 +669,6 @@ func parseArms(s string) ([]eval.Fusion, error) {
 	return arms, nil
 }
 
-// parsePriors reads what `--prior` takes: nothing, one prior, or a list of
-// them apart by commas — asked in one process, as `--arm`'s are.
 func parsePriors(s string) ([]*eval.Prior, error) {
 	priors, err := eval.ParsePriors(s)
 	if err != nil {
@@ -761,9 +677,8 @@ func parsePriors(s string) ([]*eval.Prior, error) {
 	return priors, nil
 }
 
-// loadGates reads --gate against the n arms `--arm` named: one file, or with
-// a list as many as arms — apart by commas, aligned with them, an empty one
-// naming none. The slice is n long, 1 with no arm.
+// loadGates reads --gate against the n arms named: with a list, as many files
+// as arms, aligned with them. The slice is n long, 1 with no arm.
 func loadGates(gate string, n int) ([]*eval.Gate, error) {
 	out := make([]*eval.Gate, max(n, 1))
 	if gate == "" {
@@ -783,11 +698,8 @@ func loadGates(gate string, n int) ([]*eval.Gate, error) {
 	return out, nil
 }
 
-// evalArmService opens the service of an arm over a configuration of the
-// run's own: the word search is a server with no embeddings endpoint,
-// `--rerank` names a model of the configured rerank endpoint or none. Every
-// other setting is the process's, and none is changed in it. It mirrors
-// c.wire step by step, which reads c.cfg itself.
+// evalArmService opens the service of an arm over a copy of the configuration:
+// no other setting of the process is changed. It mirrors c.wire step by step.
 func (c *cli) evalArmService(mode, rerank string) (*service.Service, error) {
 	if c.svc != nil {
 		return c.svc, nil
@@ -827,9 +739,8 @@ func (c *cli) evalArmService(mode, rerank string) (*service.Service, error) {
 	return svc, nil
 }
 
-// recordedConfiguration is every setting in effect as `capsa config show`
-// prints it: a secret as set or empty, the server's address with its
-// password masked — what a run's JSON records of the configuration.
+// recordedConfiguration is every setting as `capsa config show` prints it, a
+// secret as set or empty: what a run's JSON records of the configuration.
 func recordedConfiguration(cfg *capsa.Config) map[string]string {
 	shown := map[string]string{}
 	for _, k := range configSettings {
@@ -838,8 +749,7 @@ func recordedConfiguration(cfg *capsa.Config) map[string]string {
 	return shown
 }
 
-// buildCommit is the commit the binary was built from, as `go build` records
-// it (vcs.revision): "" for a binary built without the record.
+// buildCommit is the commit `go build` recorded; "" without the record.
 func buildCommit() string {
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, s := range info.Settings {

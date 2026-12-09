@@ -32,8 +32,7 @@ func runArgsStdin(t *testing.T, in string, args ...string) (int, captured) {
 	return code, out
 }
 
-// serviceOn is the service on the harness's server, for what the CLI has no
-// command for: signing in.
+// serviceOn is the service on the harness's server, for what the CLI has no command for.
 func serviceOn(t *testing.T, url string) *service.Service {
 	t.Helper()
 	client, err := helixdb.New(url)
@@ -42,10 +41,7 @@ func serviceOn(t *testing.T, url string) *service.Service {
 	return service.New(store.New(client), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 }
 
-// TestUserCommands is the console's logins from the command line: the
-// first user and its one line on how to sign in, a password on no flag and
-// in no output, the login in lowercase, a name taken however it is typed,
-// passwd, disable with its sessions gone, and enable.
+// The console's logins from the command line: a password on no flag and in no output.
 func TestUserCommands(t *testing.T) {
 	clearSettings(t)
 	url := scratch(t)
@@ -70,16 +66,13 @@ func TestUserCommands(t *testing.T) {
 	assert.Contains(t, out.stderr, "`capsa user add --login NAME`")
 	assert.Contains(t, out.stderr, urlAdminConsole)
 
-	// A standard input that is not a terminal: the password is refused with
-	// the way out, and nothing is written.
+	// A standard input that is not a terminal: refused with the way out, nothing written.
 	code, out = runArgs(t, cmdUser, cmdUserAdd, flagLogin, "alice")
 	assert.Equal(t, exitFail, code)
 	assert.Empty(t, out.stdout)
 	assert.Contains(t, out.stderr, flagPasswordStdin)
 
-	// The first user: read from the standard input with --password-stdin,
-	// stored in lowercase,
-	// with one line on how to sign in — and the password in no output.
+	// The first user: stored in lowercase, one line on how to sign in, the password in no output.
 	code, out = runArgsStdin(t, password+"\n", cmdUser, cmdUserAdd, flagLogin, "Alice", flagPasswordStdin)
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
@@ -121,8 +114,7 @@ func TestUserCommands(t *testing.T) {
 	assert.NotContains(t, out.stdout, other)
 	assert.Empty(t, out.stderr, "with a user, the list says nothing more")
 
-	// passwd: an unknown login is an error; a new password signs in where the
-	// service checks it — the command line has no login of its own.
+	// passwd: an unknown login is an error; a new password signs in.
 	svc := serviceOn(t, url)
 	code, out = runArgsStdin(t, other, cmdUser, "passwd", flagPasswordStdin, "nobody")
 	assert.Equal(t, exitFail, code)
@@ -138,8 +130,7 @@ func TestUserCommands(t *testing.T) {
 	_, _, err := svc.Login(t.Context(), "alice", other, "127.0.0.1")
 	require.NoError(t, err, "the new password signs in")
 
-	// disable: the user's sessions go in the same call, it cannot sign in
-	// from the call on, and the list carries the date.
+	// disable: the sessions go in the same call, and the list carries the date.
 	_, _, err = svc.Login(t.Context(), "alice", other, "127.0.0.1")
 	require.NoError(t, err)
 	code, out = runArgs(t, cmdUser, "disable", "Alice")
@@ -155,8 +146,7 @@ func TestUserCommands(t *testing.T) {
 	_, _, err = svc.Login(t.Context(), "alice", other, "127.0.0.1")
 	require.ErrorIs(t, err, service.ErrBadLogin, "a disabled user is refused like a wrong password")
 
-	// enable: the door back — the same password signs in again; its answer
-	// says `enabled`, and carries no `disabled`.
+	// enable: the same password signs in again; the answer says `enabled`.
 	code, out = runArgs(t, cmdUser, "enable", "alice")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
@@ -185,9 +175,7 @@ func usersOf(t *testing.T, out captured) []map[string]any {
 	return users
 }
 
-// TestConsoleAddress is where the command line says the console is: from
-// CAPSA_HTTP_ADDR, a wildcard read as loopback — the console answers a
-// loopback peer alone.
+// The console's address: from CAPSA_HTTP_ADDR, a wildcard read as loopback.
 func TestConsoleAddress(t *testing.T) {
 	for _, c := range []struct{ addr, want string }{
 		{addrLoopback8116, urlAdminConsole},

@@ -12,15 +12,11 @@ import (
 	"github.com/svetlovtech/capsa/internal/mcp"
 )
 
-// tokenEnv is where `capsa mcp` takes the token every call is made with.
 const tokenEnv = "CAPSA_TOKEN"
 
-// newMCPCmd is `capsa mcp`: the MCP server over stdio, for a client on the
-// same host as the database — an agent's local configuration that runs a
-// command instead of reaching a URL. The same tools as /mcp, made as one
-// token from CAPSA_TOKEN: a stdio server has no request to carry a bearer.
-// Without a token it is a usage error: the server never runs with more
-// rights than a token grants.
+// newMCPCmd is `capsa mcp`: the MCP server over stdio, for a client that runs
+// a command instead of reaching a URL, as the one token in CAPSA_TOKEN: the
+// server never runs with more rights than a token grants.
 func newMCPCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   mcpCommand,
@@ -48,8 +44,7 @@ func runMCP(cmd *cobra.Command, c *cli) error {
 	}
 	tok, err := svc.Authenticate(cmd.Context(), plain)
 	if err != nil {
-		// The error never carries the token: what reached the log is the
-		// reason, not the credential.
+		// The error carries the reason, never the token.
 		return fmt.Errorf("mcp: %s is not an active token: %w", tokenEnv, err)
 	}
 	instructions, err := c.cfg.InstructionsText()
