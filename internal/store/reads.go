@@ -73,11 +73,9 @@ func (r *Repo) growReadChunk(ctx context.Context, part []usage.Read, opts ...Sen
 			if f.n == 0 {
 				continue
 			}
-			// Absent, the figure is set with the read; there, it is grown by it — one way from its first value, an f64.
-			w.When("s"+f.name+n, "c"+n, Of("c"+n, helix.PredNot(helix.PredHasKey(f.prop))).Limit(1).
-				SetProperty(f.prop, helix.ExprVal(float64(f.n))))
-			w.When("g"+f.name+n, "c"+n, Of("c"+n, helix.PredHasKey(f.prop)).Limit(1).
-				SetProperty(f.prop, helix.ExprProp(f.prop).Add(helix.ExprVal(float64(f.n)))))
+			// One step a figure: two — set where absent, grow where there — both run for an absent one, the
+			// second seeing what the first wrote.
+			w.When("g"+f.name+n, "c"+n, Of("c"+n).Limit(1).SetProperty(f.prop, grown(f.prop, float64(f.n))))
 		}
 		w.When("l"+n, "c"+n, Of("c"+n).Limit(1).SetProperty(propReadLastAt, now()))
 	}
@@ -85,6 +83,13 @@ func (r *Repo) growReadChunk(ctx context.Context, part []usage.Read, opts ...Sen
 		return fmt.Errorf("concept reads: %w", mapErr(err))
 	}
 	return nil
+}
+
+// grown is a figure after a read: the stored one grown by the read, or the read alone where none is stored — an f64
+// from its first value, as the server's add writes it.
+func grown(prop string, n float64) helix.Expr {
+	set := helix.ExprVal(n)
+	return helix.ExprCase([]helix.WhenThen{{When: helix.PredHasKey(prop), Then: helix.ExprProp(prop).Add(helix.ExprVal(n))}}, &set)
 }
 
 // Reads is a concept's use as a listing and a view answer it: how many times it stood in an answer of the search by

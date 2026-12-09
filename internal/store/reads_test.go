@@ -55,6 +55,7 @@ func TestTwoWritersGrowingOneConceptLeaveTheSum(t *testing.T) {
 	b := seedBundle(t, r, "two")
 	id := seedFull(t, r, b, &conceptSpec{path: "a", typ: typeNote})
 	const writers, rounds = 2, 60
+	before := r.Resends().Writes
 	for range rounds {
 		start := make(chan struct{})
 		done := make(chan error, writers)
@@ -75,7 +76,7 @@ func TestTwoWritersGrowingOneConceptLeaveTheSum(t *testing.T) {
 	assert.Equal(t, int64(2*writers*rounds), after[0].Reads.Words)
 	assert.Equal(t, int64(3*writers*rounds), after[0].Reads.Direct)
 	stats := r.Resends()
-	assert.Equal(t, int64(writers*rounds), stats.Writes)
+	assert.Equal(t, int64(writers*rounds), stats.Writes-before)
 	// The resends are read, never assumed: a run that met no conflict is not a failure of the sum.
 	t.Logf("concept reads under two writers: writes %d, resends %d, exhausted %d", stats.Writes, stats.Resends, stats.Exhausted)
 }
@@ -87,9 +88,10 @@ func TestAConceptWriteLeavesTheReadsAndADeleteTakesThem(t *testing.T) {
 	ctx := t.Context()
 	b := seedBundle(t, r, "kept")
 	audit := AuditRow{Actor: actorAgent, Action: actionConceptPut, Extra: map[string]any{"op": "replace"}}
-	_, err := r.UpsertConceptIf(ctx, concept(b.ID, "a", "first body"), actorImport, WriteOptions{Chunks: chunks("first"), Audit: &audit})
+	// An import's write: what the prune takes back is what an import gave.
+	_, err := r.UpsertConceptIf(ctx, concept(b.ID, "a", "first body"), actorImport, WriteOptions{Chunks: chunks("first"), Audit: &audit, Imported: true})
 	require.NoError(t, err)
-	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "b", "other body"), actorImport, WriteOptions{Chunks: chunks("other"), Audit: &audit})
+	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "b", "other body"), actorImport, WriteOptions{Chunks: chunks("other"), Audit: &audit, Imported: true})
 	require.NoError(t, err)
 	ids := map[string]int64{}
 	for _, u := range mustUse(t, r, "kept") {
@@ -99,7 +101,7 @@ func TestAConceptWriteLeavesTheReadsAndADeleteTakesThem(t *testing.T) {
 	stood := mustUse(t, r, "kept")[0].Reads
 
 	// The write: a changed file is a new version, the figures the same.
-	changed, err := r.UpsertConceptIf(ctx, concept(b.ID, "a", "second body"), actorAgent, WriteOptions{Chunks: chunks("second"), Audit: &audit})
+	changed, err := r.UpsertConceptIf(ctx, concept(b.ID, "a", "second body"), actorImport, WriteOptions{Chunks: chunks("second"), Audit: &audit, Imported: true})
 	require.NoError(t, err)
 	assert.True(t, changed.Changed)
 	stored, err := r.GetConceptOf(ctx, b, "a")
@@ -145,7 +147,7 @@ func TestListConceptsByUseOrdersAndFilters(t *testing.T) {
 		{"the least answered first", UseQuery{Sort: UseByReads}, "d e c f b a"},
 		{"the most opened first", UseQuery{Sort: UseByOpened, Desc: true}, "e c a b d f"},
 		{"the never answered", UseQuery{Sort: UseByReads, Desc: true, Unread: true}, "d"},
-		{"the answered and never opened", UseQuery{Sort: UseByReads, Desc: true, Unopened: true}, "b f"},
+		{"the answered and never opened", UseQuery{Sort: UseByReads, Desc: true, Unopened: true}, "a b f"},
 		{"under a prefix", UseQuery{Sort: UseByReads, Desc: true, Prefix: "c"}, "c"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -157,7 +159,8 @@ func TestListConceptsByUseOrdersAndFilters(t *testing.T) {
 	got, err := r.ListConceptsByUse(ctx, "use", UseQuery{Sort: UseByReads, Desc: true, IncludeNotCurrent: true})
 	require.NoError(t, err)
 	assert.Equal(t, "a b c f d e g", usePaths(got), "a deprecated concept is listed only on request")
-	assert.Equal(t, Reads{Vector: 5}, got[0].Reads)
+	assert.Equal(t, int64(5), got[0].Reads.Vector)
+	require.NotNil(t, got[0].Reads.LastAt, "the time of the first read travels with the figures")
 }
 
 // The page in path order carries each row's reads, cut to the limit, with the cursor of the last row.
@@ -195,7 +198,7 @@ func TestReadCountsCountsTheUnreadAndTheUnopened(t *testing.T) {
 	require.NoError(t, r.GrowReads(ctx, []usage.Read{{ConceptID: id["b"], Words: 3}, {ConceptID: id["c"], Direct: 1}}))
 	never, unopened, err := r.ReadCounts(ctx, "counts")
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), never, "d alone was never answered")
+	assert.Equal(t, int64(2), never, "a and d were never answered")
 	assert.Equal(t, int64(1), unopened, "b alone was answered and never opened")
 }
 
