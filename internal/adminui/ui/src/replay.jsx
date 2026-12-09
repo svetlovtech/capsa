@@ -568,16 +568,18 @@ function useClock(model, reduced, paintRef, places) {
     C.centre.kind = !e.results ? EMPTY : seen ? 0 : COUNT
     C.centre.count = e.results
   }
+  // light marks the stars an event reached: under reduced motion they keep
+  // a light until the next event.
+  const light = (e) => {
+    C.lit.fill(0)
+    if (e.star !== undefined) C.lit[e.star] = 1
+    for (const i of e.to || []) C.lit[i] = 1
+    if (e.kind === 'search') reach(e, NEVER)
+  }
   // apply steps the frame by an event that has landed.
   const apply = (e) => {
     applyEvent(model, C.frame, e)
-    // The stars the event reached keep a light until the next event.
-    if (reduced) {
-      C.lit.fill(0)
-      if (e.star !== undefined) C.lit[e.star] = 1
-      for (const i of e.to || []) C.lit[i] = 1
-      if (e.kind === 'search') reach(e, NEVER)
-    }
+    if (reduced) light(e)
   }
   // land ends an orb: the event steps when the orb carried it, and the star
   // it reached is lit — a birth grows, a write swells, a consolidation glows.
@@ -661,8 +663,10 @@ function useClock(model, reduced, paintRef, places) {
     C.centre.kind = 0
     resetFrame(model, C.frame, k)
     C.k = k
-    C.lit.fill(0)
-    if (reduced && k >= 0) apply(events[k])
+    // The frame is already after event k: under reduced motion only its
+    // light is marked, and the event is not stepped a second time.
+    C.centre.kind = 0
+    if (reduced && k >= 0) light(events[k])
     wake()
   }
   const landAll = (now) => {
