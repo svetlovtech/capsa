@@ -125,10 +125,6 @@
   font-weight: 600;
 }
 
-.replay-below {
-  margin-top: var(--space-4);
-}
-
 /* The clock's controls: the buttons, the speed, the scrubber. The scrubber
    takes the width that is left and never widens the page. */
 .replay-controls {

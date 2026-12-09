@@ -11,11 +11,11 @@ import { hueOf } from './stars.js'
 export const PAGE = 1000
 // At most twenty pages of the feed and of the query log are read; a window
 // that holds more is played on its newest, and the screen says so.
-export const PAGES = 20
+const PAGES = 20
 // The episode log answers its newest notes, at most this many.
 export const NOTES = 200
 const DAY = 86400000
-export const WRITES = new Set(['concept.put', 'concept.edit', 'concept.deprecate'])
+const WRITES = new Set(['concept.put', 'concept.edit', 'concept.deprecate'])
 export const DELETE = 'concept.delete'
 // A search without a token is the console's own; a write without an actor
 // is nobody's.
