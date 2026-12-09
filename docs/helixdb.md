@@ -264,7 +264,7 @@ bundle beside it, on `proposal.state` and `proposal.bundle_id`, then
 `order_by`, `limit` and `value_map` of the row's identifiers; the point read
 is `N($id)`. Conditions: the pinned image's binary in memory, through the
 repository (`ListProposals`, `RecentProposals`, `ProposalByID`), a `-race`
-test binary on a host other lanes shared; 20,000 rows over 20 bundles, every
+test binary on a shared host; 20,000 rows over 20 bundles, every
 fifth row of a bundle pending — a bundle's pending rows are every hundredth
 of the label — each with a path, three episode ids and a content of 1,200 or
 4,096 bytes; 50 sends, p50 / p95 in ms.
