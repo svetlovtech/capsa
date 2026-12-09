@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -140,7 +141,9 @@ func TestCuratePassOverALitter(t *testing.T) {
 	assert.Equal(t, "replace", merged["op"])
 	deprecated := write(toolMemoryDeprecate, `{"bundle":"ops","path":"notes/collector-flow","superseded_by":"notes/collector","expected_version":1}`)
 	assert.Equal(t, "/notes/collector.md", deprecated["superseded_by"])
-	stored := write(toolMemoryStore, `{"bundle":"ops","path":"`+retention+`","expected_version":1,"content":"---\ntype: Note\ntitle: UDP retention\ndescription: How long the collector keeps a batch over UDP.\nstale_after: 2027-01-01\n---\n# UDP retention\n\nOne minute, since the collector's batch is. Per the [telemetry pipeline](/concepts/telemetry-pipeline.md).\n"}`)
+	// A year ahead of this run: a fixed date would turn stale and fail the refresh below.
+	renewed := time.Now().AddDate(1, 0, 0).Format("2006-01-02")
+	stored := write(toolMemoryStore, `{"bundle":"ops","path":"`+retention+`","expected_version":1,"content":"---\ntype: Note\ntitle: UDP retention\ndescription: How long the collector keeps a batch over UDP.\nstale_after: `+renewed+`\n---\n# UDP retention\n\nOne minute, since the collector's batch is. Per the [telemetry pipeline](/concepts/telemetry-pipeline.md).\n"}`)
 	assert.Equal(t, true, stored["changed"])
 	applied := write(toolOKFLint, `{"bundle":"ops","fix":"apply"}`)
 	assert.EqualValues(t, 1, len(applied["fixes"].([]any)))
