@@ -174,8 +174,8 @@ Dependency direction: `cmd/capsa` → `internal/{api,mcp,adminui}` → `internal
 **Add an MCP tool.** 1) `internal/mcp/schemas.go`: a schema constant — JSON Schema,
 `additionalProperties: false`, every property described, every bound written.
 2) In the tool family's file (`tools.go`, `tasks.go`, `lint.go`): the `*gomcp.Tool`
-(description within 50 words, saying what it does not do, with an example only
-where two arguments go together; `TestCatalogRatchet` holds the cap; `readOnly`
+(description within 50 words, saying when to reach for the tool and what it
+does not do, with an example only where two arguments go together; `TestCatalogRatchet` holds the cap; `readOnly`
 only on reads — not on `okf_lint`, whose `fix: apply` writes), a typed input
 struct that mirrors the schema, an output struct (the SDK derives the
 `outputSchema`), and a handler `func (s *Server) x(ctx, *gomcp.CallToolRequest,

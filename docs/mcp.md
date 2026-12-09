@@ -84,21 +84,21 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 8 | 14 567 | 14 567 |
-| `all` | `write` | 15 | 24 793 | 24 793 |
-| `all` | `all` | 15 | 24 793 | 24 793 |
-| `memory` | `read` | 5 | 8 352 | 8 352 |
-| `memory` | `write` | 8 | 12 317 | 12 317 |
-| `memory` | `all` | 8 | 12 317 | 12 317 |
-| `memory+lint` | `read` | 7 | 12 964 | 12 964 |
-| `memory+lint` | `write` | 10 | 16 929 | 16 929 |
-| `memory+lint` | `all` | 10 | 16 929 | 16 929 |
-| `memory+tasks` | `read` | 6 | 9 955 | 9 955 |
-| `memory+tasks` | `write` | 13 | 20 181 | 20 181 |
-| `memory+tasks` | `all` | 13 | 20 181 | 20 181 |
-| `core` | `read` | 3 | 5 254 | 5 254 |
-| `core` | `write` | 5 | 8 375 | 8 375 |
-| `core` | `all` | 5 | 8 375 | 8 375 |
+| `all` | `read` | 8 | 14 540 | 14 540 |
+| `all` | `write` | 15 | 24 772 | 24 772 |
+| `all` | `all` | 15 | 24 772 | 24 772 |
+| `memory` | `read` | 5 | 8 323 | 8 323 |
+| `memory` | `write` | 8 | 12 265 | 12 265 |
+| `memory` | `all` | 8 | 12 265 | 12 265 |
+| `memory+lint` | `read` | 7 | 12 951 | 12 951 |
+| `memory+lint` | `write` | 10 | 16 893 | 16 893 |
+| `memory+lint` | `all` | 10 | 16 893 | 16 893 |
+| `memory+tasks` | `read` | 6 | 9 912 | 9 912 |
+| `memory+tasks` | `write` | 13 | 20 144 | 20 144 |
+| `memory+tasks` | `all` | 13 | 20 144 | 20 144 |
+| `core` | `read` | 3 | 5 239 | 5 239 |
+| `core` | `write` | 5 | 8 333 | 8 333 |
+| `core` | `all` | 5 | 8 333 | 8 333 |
 | — | `instructions` | — | 1 208 |
 | — | `instructions, four rules` | — | 952 |
 | — | `instructions, three rules` | — | 666 |
@@ -139,8 +139,8 @@ A default `memory_list` page of more than 50 rows (neither `limit` nor
 ## 6. The tools
 
 Paths are concept ids: the bundle-relative file path without `.md`. Every
-description is within 50 words and says what the tool does not do
-(`TestCatalogRatchet`). A parameter carries a description only for a call an
+description is within 50 words and says when to reach for the tool and
+what it does not do (`TestCatalogRatchet`). A parameter carries a description only for a call an
 agent got wrong; `bundle` stays required wherever the tool's job is within one
 bundle (`TestParameterRatchet`).
 

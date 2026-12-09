@@ -246,12 +246,12 @@ func TestCatalogTable(t *testing.T) {
 	fmt.Printf("  %-20s %s\n", GroupCore, strings.Join(coreCells, " | "))
 }
 
-// The ratchet: a description is within 50 words, and a group set's catalog
-// does not grow past its ceiling — the measured bytes plus a margin — as a
-// whole and part by part: descriptions, input schemas, output schemas and
-// annotations each have their own, so a diet in one cannot pay for growth in
-// another. A tool that needs more says so here, with its reason, and the
-// number moves.
+// The ratchet: a description is within 50 words and says when to reach for its
+// tool, and a group set's catalog does not grow past its ceiling — the measured
+// bytes plus a margin — as a whole and part by part: descriptions, input
+// schemas, output schemas and annotations each have their own, so a diet in one
+// cannot pay for growth in another. A tool that needs more says so here, with
+// its reason, and the number moves.
 const maxDescriptionWords = 50
 
 // catalogCeiling is one group set's ceilings, in compact JSON bytes. A
@@ -297,6 +297,28 @@ func TestCatalogRatchet(t *testing.T) {
 		for _, need := range needs {
 			assert.Contains(t, tool.Description, need, "%s's description keeps %q", tool.Name, need)
 		}
+	}
+	// Every description opens with its when — the agreement (server.go) says why a tool is
+	// reached for, the catalog says when — and a diet must not take it away.
+	for tool, when := range map[*gomcp.Tool]string{
+		searchTool:     "at the start of any task",
+		getTool:        "when a search names its path",
+		listTool:       "To see what a folder holds",
+		changesTool:    "To refetch what moved",
+		putTool:        "Before a context is lost",
+		deprecateTool:  "When a concept is wrong or replaced",
+		whoamiTool:     "To learn the bundles this token reaches",
+		editTool:       "When one section changes",
+		lintTool:       "Before you store a draft",
+		healthTool:     "Before a cleanup",
+		taskCreateTool: "When the user speaks of a task",
+		taskListTool:   "To see what is open",
+		taskClaimTool:  "before you work it",
+		taskUpdateTool: "When the work is done, fails or changes hands",
+		taskNoteTool:   "As you work, under your claim",
+		grepTool:       "when the words are known",
+	} {
+		assert.Contains(t, tool.Description, when, "%s's description says when: %q", tool.Name, when)
 	}
 	assert.False(t, lintTool.Annotations.ReadOnlyHint, "okf_lint writes on fix: apply: not read-only")
 	assert.True(t, healthTool.Annotations.ReadOnlyHint, "memory_health reads alone")

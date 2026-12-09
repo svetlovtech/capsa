@@ -13,7 +13,7 @@
 
 ### Changed
 
-- **mcp** — the server's instructions are a working agreement: five rules — search before you decide, a task is a capsa task, store while the context lives, capsa is the store, no secrets — a rule that names a tool sent only to a token that has it (the task's needs `task_create`, the store's `memory_store`), and the text of `CAPSA_INSTRUCTIONS_FILE` standing after the agreement instead of replacing it.
+- **mcp** — the server's instructions are a working agreement: five rules — search before you decide, a task is a capsa task, store while the context lives, capsa is the store, no secrets — a rule that names a tool sent only to a token that has it (the task's needs `task_create`, the store's `memory_store`), the text of `CAPSA_INSTRUCTIONS_FILE` standing after the agreement instead of replacing it, and every tool's description saying when to reach for it.
 - **admin** — a session's token is named by the login of its user: a write made from the console is audited as `admin:user:<login>`, a lease it takes is held by `user:<login>` and its generation stamp is `capsa/user:<login>`; a session that carries no login keeps a name by the user's id.
 
 ### Fixed
