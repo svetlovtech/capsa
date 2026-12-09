@@ -62,13 +62,13 @@ const maxInstructionsChars = 2400
 // The agreement — the built-in instructions, by its sentences. The rules, their order and
 // their obligations are the contract; the words may be set in order to the house's grammar.
 const (
-	agreementOpening = "capsa is the memory of this workspace. Work with it by %s rules, whatever the task."
-	ruleSearch       = "**Search before you decide.** At the start of any task — a problem, a change, a question — call `memory_search` with what it is about, and read what it finds (`memory_get`) before you plan: what was hard to win once is written here."
-	ruleTask         = "**A task is a capsa task.** When the user speaks of a task, it lives in capsa: `task_create` with the context you gathered, `task_claim` to take it, `task_note` as you go, `task_update` to close it or hand it over. Never another tracker, never a file."
-	ruleStore        = "**Store while you still have the context.** At the end of a session, before a compaction, at a handoff: what someone must find later goes through `memory_store` — a concept with a path and a type, a draft (`status: draft`) when its place is unsure. Nothing waits for a later pass."
-	ruleTheStore     = "**capsa is the store.** Write into it with these tools; never a concept as a file to import later, never a sync."
-	ruleNoSecrets    = "**No secrets.** A key, a token, a password never enters capsa: name the variable or the account, not its value."
-	agreementClosing = "`memory_whoami` says which bundles this token reaches. Each tool's description says what it does not do."
+	agreementOpening     = "capsa is the memory of this workspace. Work with it by %s rules, whatever the task."
+	ruleSearch           = "**Search before you decide.** At the start of any task — a problem, a change, a question — call `memory_search` with what it is about, and read what it finds (`memory_get`) before you plan: what was hard to win once is written here."
+	ruleTask             = "**A task is a capsa task.** When the user speaks of a task, it lives in capsa: `task_create` with the context you gathered, `task_claim` to take it, `task_note` as you go, `task_update` to close it or hand it over. Never another tracker, never a file."
+	ruleStore            = "**Store while you still have the context.** At the end of a session, before a compaction, at a handoff: what someone must find later goes through `memory_store` — a concept with a path and a type, a draft (`status: draft`) when its place is unsure. Nothing waits for a later pass."
+	ruleTheStore         = "**capsa is the store.** Write into it with these tools; never a concept as a file to import later, never a sync."
+	ruleNothingSensitive = "**No secrets.** A key, a token, a password never enters capsa: name the variable or the account, not its value."
+	agreementClosing     = "`memory_whoami` says which bundles this token reaches. Each tool's description says what it does not do."
 )
 
 // ruleCountWords names a count of rules in the opening line.
@@ -84,15 +84,15 @@ var DefaultInstructions = agreement(true, true)
 // agreement is the built-in instructions of a scope set: its rules in their order, each
 // numbered in its place. The task's rule stands second and the store's after it, each only
 // when the set's catalog lists the tool it names.
-func agreement(tasks, store bool) string {
+func agreement(tasks, writing bool) string {
 	rules := []string{ruleSearch}
 	if tasks {
 		rules = append(rules, ruleTask)
 	}
-	if store {
+	if writing {
 		rules = append(rules, ruleStore)
 	}
-	rules = append(rules, ruleTheStore, ruleNoSecrets)
+	rules = append(rules, ruleTheStore, ruleNothingSensitive)
 	var b strings.Builder
 	fmt.Fprintf(&b, agreementOpening, ruleCountWords[len(rules)])
 	for i, rule := range rules {
@@ -107,8 +107,8 @@ func agreement(tasks, store bool) string {
 // text. The file stands after the agreement, never in its place.
 func (s *Server) instructionsFor(set scopes, eff groups) string {
 	// memory_store is a core tool of the write scope; the task tools need the scope and the group.
-	store := set&scWrite != 0
-	text := agreement(store && eff.has(GroupTasks), store)
+	writing := set&scWrite != 0
+	text := agreement(writing && eff.has(GroupTasks), writing)
 	if s.opts.Instructions != "" {
 		text += "\n\n" + s.opts.Instructions
 	}

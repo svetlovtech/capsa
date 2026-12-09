@@ -328,7 +328,7 @@ func TestCatalogRatchet(t *testing.T) {
 			assert.LessOrEqual(t, len(instructions), maxInstructionsChars, "the instructions enter every client's context")
 			// The rules every scope set reads; the task's and the store's only where their tools are
 			// listed (TestAgreementNamesNoToolOutsideTheCatalog).
-			for _, need := range []string{ruleSearch, ruleTheStore, ruleNoSecrets, agreementClosing} {
+			for _, need := range []string{ruleSearch, ruleTheStore, ruleNothingSensitive, agreementClosing} {
 				assert.Contains(t, instructions, need, "the instructions say %q", need)
 			}
 			if slices.ContainsFunc(tools.Tools, func(tool *gomcp.Tool) bool { return tool.Name == toolTaskCreate }) {
