@@ -1,0 +1,27 @@
+{
+  "description": "capsa: the brief at the start of a session, a line before a compaction",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "capsa hook session-start",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "capsa hook pre-compact",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,146 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// lines is what a command printed on stdout, a line an item.
+func lines(out captured) []string {
+	return strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n")
+}
+
+// TestHookSessionStartFailsOpen: no token, no configuration, no server, an inactive token: the last line
+// stands, the reason is one line on stderr, the exit is 0, and no secret is printed.
+func TestHookSessionStartFailsOpen(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("ENV_FILE", t.TempDir()+"/none.env")
+
+	code, out := runArgs(t, cmdHook, cmdHookSession)
+	assert.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, hookResumeLine+"\n", out.stdout)
+	assert.Equal(t, "capsa hook session-start: CAPSA_TOKEN is not set\n", out.stderr)
+
+	t.Setenv(tokenEnv, "mem_quietly_a_token")
+	code, out = runArgs(t, cmdHook, cmdHookSession)
+	assert.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, hookResumeLine+"\n", out.stdout)
+	assert.Equal(t, "capsa hook session-start: the configuration could not be read\n", out.stderr)
+
+	t.Setenv(envHelixURL, refusingURL(t))
+	code, out = runArgs(t, cmdHook, cmdHookSession)
+	assert.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, hookResumeLine+"\n", out.stdout)
+	assert.Equal(t, "capsa hook session-start: the database could not be reached\n", out.stderr)
+	assert.NotContains(t, out.stderr, "nobody", "the server's message is never the reason")
+
+	scratch(t)
+	code, out = runArgs(t, cmdHook, cmdHookSession)
+	assert.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, hookResumeLine+"\n", out.stdout)
+	assert.Equal(t, "capsa hook session-start: CAPSA_TOKEN is not an active token\n", out.stderr)
+	assert.NotContains(t, out.stderr+out.stdout, "mem_quietly_a_token")
+}
+
+// A token that is unknown or revoked is named; a read that failed names the database.
+func TestHookAuthReason(t *testing.T) {
+	unknown := fmt.Errorf("authenticate: %w", store.ErrNotFound)
+	revoked := fmt.Errorf("authenticate: %w: token agent is revoked", service.ErrForbidden)
+	assert.Equal(t, "CAPSA_TOKEN is not an active token", authReason(unknown))
+	assert.Equal(t, "CAPSA_TOKEN is not an active token", authReason(revoked))
+	assert.Equal(t, "the database could not be reached", authReason(errors.New("connection refused")))
+	assert.Equal(t, "the database could not be reached", authReason(context.DeadlineExceeded))
+}
+
+func TestHookUsageErrors(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("ENV_FILE", t.TempDir()+"/none.env")
+	cases := [][]string{
+		{cmdHook, cmdHookSession, flagFormat, "xml"},
+		{cmdHook, cmdHookSession, "--limit", "101"},
+		{cmdHook, cmdHookSession, "--limit", "-1"},
+		{cmdHook, "no-such-hook"},
+	}
+	for _, args := range cases {
+		code, out := runArgs(t, args...)
+		assert.Equal(t, exitUsage, code, "%v: %s", args, out.stderr)
+		assert.Empty(t, out.stdout, args)
+	}
+}
+
+// With a server and a token the brief names the token and the bundle's changes in both formats,
+// in at most 40 lines, and never the token itself.
+func TestHookSessionStartPrintsTheBrief(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	smoke, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	code, out := runArgs(t, cmdImport, flagDir, smoke, flagSlug, slugSmoke)
+	require.Equal(t, exitOK, code, out.stderr)
+	code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, "agent", "--scopes", "read")
+	require.Equal(t, exitOK, code, out.stderr)
+	plain, _ := mustJSON(t, out)[cmdToken].(string)
+	t.Setenv(tokenEnv, plain)
+
+	code, out = runArgs(t, cmdHook, cmdHookSession, flagBundle, slugSmoke)
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Empty(t, out.stderr)
+	got := lines(out)
+	assert.LessOrEqual(t, len(got), hookLines)
+	assert.Equal(t, hookResumeLine, got[len(got)-1])
+	assert.Contains(t, got[0], "token agent")
+	assert.Contains(t, out.stdout, slugSmoke+"/")
+	assert.NotContains(t, out.stdout, plain)
+
+	code, out = runArgs(t, cmdHook, cmdHookSession, flagBundle, slugSmoke, flagFormat, "json")
+	require.Equal(t, exitOK, code, out.stderr)
+	doc := mustJSON(t, out)
+	token, _ := doc["token"].(map[string]any)
+	assert.Equal(t, "agent", token["name"])
+	assert.NotEmpty(t, doc["changes"])
+	assert.NotContains(t, out.stdout, plain)
+}
+
+// A brief read at the largest limit still fits its lines: the two lists share what the others leave.
+func TestResumeTextFitsItsLines(t *testing.T) {
+	now := time.Date(2026, 12, 9, 6, 0, 0, 0, time.UTC)
+	at := now.Add(-3 * time.Hour)
+	b := &service.ResumeBrief{Token: service.ResumeToken{Name: "agent"}}
+	for i := range 40 {
+		b.Tasks = append(b.Tasks, service.ResumeTask{Path: fmt.Sprintf("tasks/%02d", i), Status: "open", ChangedAt: &at})
+		b.Changes = append(b.Changes, store.Change{At: at, Kind: "concept.put", Bundle: "kb", Path: fmt.Sprintf("concepts/%02d", i)})
+	}
+	b.Unread = []string{"waiting episodes: failed"}
+
+	got := strings.Split(strings.TrimSuffix(resumeText(b, service.MaxResumeLimit, now), "\n"), "\n")
+	require.Len(t, got, hookLines)
+	assert.Equal(t, hookResumeLine, got[len(got)-1])
+	assert.Contains(t, got[1], "tasks: 40, showing 17")
+	assert.Contains(t, got[2], "3h ago")
+	assert.Equal(t, "changes, newest first: 40, showing 17", got[19])
+	assert.Equal(t, "2026-12-09T03:00Z, 3h ago  concept.put  kb/concepts/00", strings.TrimSpace(got[20]))
+	assert.Equal(t, "not read: waiting episodes: failed", got[len(got)-2])
+
+	got = strings.Split(strings.TrimSuffix(resumeText(b, 0, now), "\n"), "\n")
+	assert.Len(t, got, 26, "the default limit: ten of each list")
+}
+
+func TestHookPreCompactNamesTheSkill(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("ENV_FILE", t.TempDir()+"/none.env")
+	code, out := runArgs(t, cmdHook, cmdHookPreCompact)
+	assert.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, hookCheckpointLine+"\n", out.stdout)
+	assert.Empty(t, out.stderr)
+}
