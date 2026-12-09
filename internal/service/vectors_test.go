@@ -255,6 +255,16 @@ func TestVectorsImportSkipped(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, v.Skipped, "another identity")
 
+	// The identity is the file's: a control sequence in it reaches stderr
+	// quoted, never raw.
+	quoted := vectorService(t, embed.NewFake(store.VectorDim))
+	dir := t.TempDir()
+	writeSidecar(t, dir, "other\x1b[31m", store.VectorDim)
+	v, err = quoted.ImportVectors(ctx, "kb", dir)
+	require.NoError(t, err)
+	require.Contains(t, v.Skipped, `another identity: "other\x1b[31m"`)
+	require.NotContains(t, v.Skipped+v.Note, "\x1b")
+
 	// No sidecar: the import of today, with a model and without one.
 	novectors := vectorService(t, embed.NewFake(store.VectorDim))
 	_, err = novectors.ImportBundle(ctx, "agent", writeFiles(t, vectorFiles), "kb", false, false)

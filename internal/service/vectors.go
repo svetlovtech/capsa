@@ -180,7 +180,9 @@ func (s *Service) ImportVectors(ctx context.Context, slug, dir string) (out Vect
 	}
 	identity := s.chunkIdentity()
 	if vr.Header.Identity != identity || vr.Header.Dim != s.embedDim() {
-		return vectorsSkipped(fmt.Sprintf("another identity: %s, the width %d; the configured one is %s", vr.Header.Identity, vr.Header.Dim, identity)), nil
+		// Both are quoted: the sidecar's identity is a file's, and a control
+		// character in it must move no terminal.
+		return vectorsSkipped(fmt.Sprintf("another identity: %q, the width %d; the configured one is %q", vr.Header.Identity, vr.Header.Dim, identity)), nil
 	}
 	st, err := s.takeVectors(ctx, slug, identity, vr)
 	out.VectorStats = st
