@@ -88,7 +88,7 @@ func TestWrapAdminAdmitsASession(t *testing.T) {
 			assert.NotEmpty(t, got.ID, "the session's id: a task it claims is held by that session")
 			assert.Equal(t, []string{store.ScopeAdmin}, got.Scopes, "the admin scope alone")
 			assert.True(t, got.AllBundles, "no bundle restriction")
-			assert.Equal(t, "user:", got.Name[:5], "named by the user's id, not read on the request path")
+			assert.Equal(t, "user:alice", got.Name, "named by the login of the session's user, in the one read of the session")
 			assert.Empty(t, rec.Header().Values("Set-Cookie"), "a live session is left as it is")
 		})
 	}
