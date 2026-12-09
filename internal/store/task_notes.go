@@ -38,6 +38,10 @@ const TaskNotePage = 50
 // bundle, the task's path and its id. It is how the change feed shows it.
 const ActionTaskNote = "task.note"
 
+// ActionTaskEntry is the audit action of an entry's write: a concept written
+// under its task (WriteOptions.UnderTask), with the row of a concept write.
+const ActionTaskEntry = "task.entry"
+
 // noteProps are what a read of the journal asks of a note.
 var noteProps = []string{propID, "nid", "at", "actor", propText}
 

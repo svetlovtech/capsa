@@ -191,6 +191,25 @@ type WriteOptions struct {
 	// token that notes (the note's actor); anything else, and a text outside
 	// the bound of a note, is ErrInvalidTaskNote before anything is sent.
 	Handoff string
+	// UnderTask, when set, hangs the write under a read of a task's node, as
+	// a note's hangs (task_notes.go): the task by its id must be a Task of
+	// the bundle at that path, and no lease of another token may sit on it.
+	// Every lane of the write hangs under that read, so a refused write
+	// leaves no node, no version and no row: ErrLeaseHeld — a
+	// LeaseHeldError naming the holder — or ErrNotFound when no task stands
+	// there. The write's own rule decides the lease (ExceptLeaseOf,
+	// AnyLeaseRefuses); a write with neither writes as its audit row's token,
+	// and one with no token is refused by any live lease. The concept the
+	// write stores gets a HAS_NOTE edge from the task, in the same request.
+	// The bundle must be stored.
+	UnderTask *UnderTask
+}
+
+// UnderTask names the task a write hangs under: its node, and the path the
+// request checks against it beside the bundle.
+type UnderTask struct {
+	ConceptID int64
+	Path      string
 }
 
 // AuditRow is the row a write records with itself, in the write's own

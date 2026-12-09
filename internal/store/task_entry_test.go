@@ -1,0 +1,268 @@
+package store
+
+import (
+	"encoding/json"
+	"testing"
+
+	helix "github.com/helixdb/helix-db/sdks/go"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// entryName is a ULID: what an entry's file is named by, under its task.
+const entryName = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+
+// entry is a concept of a task's journal, as a write hands it to the store.
+func entry(b *Bundle, path, body string) *Concept {
+	c := concept(b.ID, path, body)
+	c.Type, c.Status = okf.TaskEntryType, okf.StatusDraft
+	c.Frontmatter = []byte(`{"type":"TaskEntry","x-capsa-task":"../a.md"}`)
+	c.Content = "---\ntype: TaskEntry\nstatus: draft\nx-capsa-task: ../a.md\n---\n" + body
+	c.ContentHash = standInHash(c.Content)
+	return c
+}
+
+// writeEntry stores an entry as a creation under the task, with the audit row the token signs: the write
+// task_note makes.
+func writeEntry(t *testing.T, r *Repo, b *Bundle, path, token string, task UnderTask, o *WriteOptions) (UpsertConceptResult, error) {
+	t.Helper()
+	o.UnderTask, o.MustNotExist = &task, true
+	o.Audit = &AuditRow{TokenID: token, Actor: actorAgent, Action: ActionTaskEntry}
+	return r.UpsertConceptIf(t.Context(), entry(b, path, "step one"), actorAgent, *o)
+}
+
+// entriesOf is the ids of the nodes behind the task's HAS_NOTE edges, oldest first.
+func entriesOf(t *testing.T, r *Repo, task int64) []int64 {
+	t.Helper()
+	q := helix.ReadQuery("test_entries_of")
+	q.VarAs("entries", helix.G().N(helix.NodeID(uint64(task))).Out(helixdb.EdgeHasNote).
+		OrderBy("nid", helix.OrderAsc).ValueMap(propID))
+	var out map[string]json.RawMessage
+	require.NoError(t, r.read(t.Context(), q.Returning("entries"), &out))
+	rows, err := Rows(out["entries"])
+	require.NoError(t, err)
+	ids := make([]int64, 0, len(rows))
+	for i := range rows {
+		require.NoError(t, rows[i].Err())
+		ids = append(ids, rows[i].ID())
+	}
+	return ids
+}
+
+// storedAt is whether a concept stands under the bundle's path.
+func storedAt(t *testing.T, r *Repo, slug, path string) bool {
+	t.Helper()
+	row := nodeRow(t.Context(), r, slug+"/"+path, propID)
+	return row != nil && row.ID() != 0
+}
+
+// An entry is written under the task's lease, in one request: the holder writes freely, a lease of another
+// token — live or ran out — refuses the write and names the holder, and a task with no lease takes any token.
+// A refused write leaves no node, no edge and no row. Anything that is not the task of that bundle and path
+// is not found.
+func TestUpsertConceptUnderTask(t *testing.T) {
+	r := newRepo(t)
+	b := seedBundle(t, r, "journal")
+	me, other := tokenID(1), tokenID(2)
+
+	type arranged struct {
+		task int64
+		path string
+	}
+	cases := []struct {
+		name    string
+		arrange func(t *testing.T) arranged
+		options WriteOptions // the lease rule the write carries, beside its token
+		token   string       // "" writes with no token
+		refused error        // nil: the entry lands
+		held    bool         // the refusal names the holder and the end
+	}{
+		{name: "no lease", arrange: func(t *testing.T) arranged {
+			t.Helper()
+			id, _ := seedTask(t, r, b, "tasks/free")
+			return arranged{id, "tasks/free"}
+		}, token: me},
+		{name: "the holder's own", arrange: func(t *testing.T) arranged {
+			t.Helper()
+			id, _ := seedTask(t, r, b, "tasks/mine")
+			lease(t, r, id, me, 60_000)
+			return arranged{id, "tasks/mine"}
+		}, token: me},
+		{name: "the holder's own, ran out", arrange: func(t *testing.T) arranged {
+			t.Helper()
+			id, _ := seedTask(t, r, b, "tasks/ran-mine")
+			lease(t, r, id, me, 60_000)
+			expire(t, r, id)
+			return arranged{id, "tasks/ran-mine"}
+		}, token: me},
+		{name: "another token's live lease", arrange: func(t *testing.T) arranged {
+			t.Helper()
+			id, _ := seedTask(t, r, b, "tasks/theirs")
+			lease(t, r, id, other, 60_000)
+			return arranged{id, "tasks/theirs"}
+		}, token: me, refused: ErrLeaseHeld, held: true},
+		{name: "another token's lease, ran out", arrange: func(t *testing.T) arranged {
+			t.Helper()
+			id, _ := seedTask(t, r, b, "tasks/ran-theirs")
+			lease(t, r, id, other, 60_000)
+			expire(t, r, id)
+			return arranged{id, "tasks/ran-theirs"}
+		}, token: me, refused: ErrLeaseHeld, held: true},
+		{name: "no token, no lease", arrange: func(t *testing.T) arranged {
+			t.Helper()
+			id, _ := seedTask(t, r, b, "tasks/untokened")
+			return arranged{id, "tasks/untokened"}
+		}},
+		{name: "no token, a live lease", arrange: func(t *testing.T) arranged {
+			t.Helper()
+			id, _ := seedTask(t, r, b, "tasks/held")
+			lease(t, r, id, other, 60_000)
+			return arranged{id, "tasks/held"}
+		}, refused: ErrLeaseHeld, held: true},
+		{name: "any lease refuses, under a live one", arrange: func(t *testing.T) arranged {
+			t.Helper()
+			id, _ := seedTask(t, r, b, "tasks/janitor")
+			lease(t, r, id, other, 60_000)
+			return arranged{id, "tasks/janitor"}
+		}, options: WriteOptions{AnyLeaseRefuses: true}, token: me, refused: ErrLeaseHeld, held: true},
+		{name: "any lease refuses, under a ran-out one", arrange: func(t *testing.T) arranged {
+			t.Helper()
+			id, _ := seedTask(t, r, b, "tasks/ran-janitor")
+			lease(t, r, id, other, 60_000)
+			expire(t, r, id)
+			return arranged{id, "tasks/ran-janitor"}
+		}, options: WriteOptions{AnyLeaseRefuses: true}, token: me},
+		{name: "a concept that is not a task", arrange: func(t *testing.T) arranged {
+			t.Helper()
+			id := seedTyped(t, r, b, "notes/target", typePlaybook, okf.StatusStable)
+			return arranged{id, "notes/target"}
+		}, token: me, refused: ErrNotFound},
+		{name: "another path", arrange: func(t *testing.T) arranged {
+			t.Helper()
+			id, _ := seedTask(t, r, b, "tasks/elsewhere")
+			return arranged{id, "tasks/somewhere-else"}
+		}, token: me, refused: ErrNotFound},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := c.arrange(t)
+			path := got.path + "/" + entryName
+			rows := auditRowsOf(t, r, ActionTaskEntry)
+			res, err := writeEntry(t, r, b, path, c.token, UnderTask{ConceptID: got.task, Path: got.path}, &c.options)
+			if c.refused == nil {
+				require.NoError(t, err)
+				assert.Equal(t, UpsertConceptResult{ID: res.ID, Changed: true, Version: 1, Created: true}, res)
+				assert.Equal(t, []int64{res.ID}, entriesOf(t, r, got.task), "the entry is behind a HAS_NOTE edge from the task")
+				assert.Equal(t, rows+1, auditRowsOf(t, r, ActionTaskEntry), "one row, under the lane")
+				return
+			}
+			require.ErrorIs(t, err, c.refused)
+			var held *LeaseHeldError
+			if c.held {
+				require.ErrorAs(t, err, &held)
+				assert.Equal(t, claimantHolder, held.Holder)
+				assert.False(t, held.Until.IsZero())
+				assert.Contains(t, err.Error(), claimantHolder)
+			} else {
+				assert.NotErrorAs(t, err, &held)
+			}
+			assert.False(t, storedAt(t, r, b.Slug, path), "a refused entry leaves no node")
+			assert.Empty(t, entriesOf(t, r, got.task), "a refused entry is behind no edge")
+			assert.Equal(t, rows, auditRowsOf(t, r, ActionTaskEntry), "a refused entry writes no row")
+		})
+	}
+}
+
+// A later write of an entry's path stands under the same rule: the holder changes it, and the edge of its
+// task is made again — one stands; another token's lease refuses a write, changed or not.
+func TestUpsertConceptUnderTaskLaterWrites(t *testing.T) {
+	r := newRepo(t)
+	b := seedBundle(t, r, "journal")
+	me, other := tokenID(1), tokenID(2)
+	task, _ := seedTask(t, r, b, "tasks/mine")
+	const path = "tasks/mine"
+	under := UnderTask{ConceptID: task, Path: path}
+	ep := path + "/" + entryName
+	first, err := writeEntry(t, r, b, ep, me, under, &WriteOptions{})
+	require.NoError(t, err)
+
+	later := func(token, body string, version int) (UpsertConceptResult, error) {
+		o := WriteOptions{ExpectedVersion: version, UnderTask: &under,
+			Audit: &AuditRow{TokenID: token, Actor: actorAgent, Action: ActionTaskEntry}}
+		return r.UpsertConceptIf(t.Context(), entry(b, ep, body), actorAgent, o)
+	}
+	// The holder changes it: a new version, the edge made again — one stands.
+	res, err := later(me, "step two", 1)
+	require.NoError(t, err)
+	assert.Equal(t, 2, res.Version)
+	assert.Equal(t, []int64{first.ID}, entriesOf(t, r, task))
+	// Unchanged by the holder: a no-op.
+	res, err = later(me, "step two", 2)
+	require.NoError(t, err)
+	assert.Equal(t, UpsertConceptResult{ID: first.ID, Changed: false, Version: 2}, res, "a no-op answers the stored version")
+
+	// Another token's lease: nothing writes, changed or not, and no row.
+	lease(t, r, task, other, 60_000)
+	rows := auditRowsOf(t, r, ActionTaskEntry)
+	_, err = later(me, "step two", 2)
+	require.ErrorIs(t, err, ErrLeaseHeld)
+	_, err = later(me, "step three", 2)
+	require.ErrorIs(t, err, ErrLeaseHeld)
+	assert.Equal(t, rows, auditRowsOf(t, r, ActionTaskEntry), "a refused later write writes no row")
+	// The new holder does.
+	res, err = later(other, "step three", 2)
+	require.NoError(t, err)
+	assert.Equal(t, 3, res.Version)
+	assert.Equal(t, []int64{first.ID}, entriesOf(t, r, task))
+}
+
+// A write with no task is the write it was: no edge, and nothing under a key the rule refuses. No id, no
+// path or a bundle nobody wrote into is refused before anything is sent.
+func TestUpsertConceptUnderTaskRefusedBeforeSent(t *testing.T) {
+	r := newRepo(t)
+	b := seedBundle(t, r, "plain")
+	task, _ := seedTask(t, r, b, "tasks/one")
+	const path = "tasks/one"
+	ep := path + "/" + entryName
+	res, err := r.UpsertConceptIf(t.Context(), entry(b, ep, "step one"), actorAgent, WriteOptions{MustNotExist: true})
+	require.NoError(t, err)
+	assert.True(t, res.Created)
+	assert.Empty(t, entriesOf(t, r, task), "no task named, no edge")
+
+	_, err = writeEntry(t, r, b, path+"/02ARZ3NDEKTSV4RRFFQ69G5FAV", tokenID(1), UnderTask{}, &WriteOptions{})
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = r.UpsertConceptIf(t.Context(), entry(b, path+"/03ARZ3NDEKTSV4RRFFQ69G5FAV", "step one"), actorAgent,
+		WriteOptions{MustNotExist: true, UnderTask: &UnderTask{ConceptID: -1, Path: path}})
+	require.ErrorIs(t, err, ErrNotFound)
+	fresh := &Bundle{ID: newUUID(), Slug: "fresh", Title: "fresh", OKFVersion: "0.3", Settings: json.RawMessage(`{}`)}
+	_, err = r.UpsertConceptIn(t.Context(), entry(fresh, "tasks/one/x", "step one"), fresh, actorAgent,
+		WriteOptions{MustNotExist: true, UnderTask: &UnderTask{ConceptID: task, Path: path}})
+	require.ErrorIs(t, err, ErrNotFound)
+	_, found, err := r.One(t.Context(), helixdb.LabelBundle, "slug", "fresh", "id")
+	require.NoError(t, err)
+	assert.False(t, found, "a refused write leaves no bundle behind")
+}
+
+// A link of the kind has_note is no LINKS edge, and its path is among link_paths: the entry is a candidate
+// of the relink pass when its task is stored.
+func TestWriteKeepsAHasNoteLinkOutOfTheLinks(t *testing.T) {
+	r := newRepo(t)
+	b := seedBundle(t, r, "links")
+	_, _ = seedTask(t, r, b, "tasks/one")
+	const path = "tasks/one"
+	ep := "notes/an-entry"
+	_, err := r.UpsertConceptIf(t.Context(), entry(b, ep, "step one"), actorAgent, WriteOptions{
+		MustNotExist: true,
+		Links:        []LinkInput{{Kind: okf.EdgeLink, Path: "tasks/one"}, {Kind: okf.EdgeHasNote, Path: path}},
+	})
+	require.NoError(t, err)
+	row := nodeRow(t.Context(), r, b.Slug+"/"+ep, "link_paths")
+	require.NotNil(t, row)
+	assert.Equal(t, []string{path}, row.Strs("link_paths"), "a path is named once")
+	sources, err := r.RelinkSources(t.Context(), b.Slug, path)
+	require.NoError(t, err)
+	require.Len(t, sources, 1, "the entry names the task")
+}

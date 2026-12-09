@@ -160,6 +160,10 @@ func (p *conceptPlan) keptOrds(stays map[int]bool) {
 
 // addLinks is the concept's links, one per (kind, target), each with the key
 // of its target: a target of another bundle is never found, so never an edge.
+// A link of the kind has_note is no LINKS edge — it names the task a journal
+// entry belongs to, whose HAS_NOTE edge is made under the task's guarded
+// read (taskGuard) — but its path is among link_paths, so the relink pass
+// finds the entry when the task is stored.
 func (p *conceptPlan) addLinks(slug string, links []LinkInput) {
 	seen := map[string]bool{}
 	for _, l := range links {
@@ -168,10 +172,13 @@ func (p *conceptPlan) addLinks(slug string, links []LinkInput) {
 			continue
 		}
 		seen[k] = true
-		p.links = append(p.links, map[string]any{propKey: slug + "/" + l.Path, propKind: l.Kind})
 		if !slices.Contains(p.linkPaths, l.Path) {
 			p.linkPaths = append(p.linkPaths, l.Path)
 		}
+		if l.Kind == okf.EdgeHasNote {
+			continue
+		}
+		p.links = append(p.links, map[string]any{propKey: slug + "/" + l.Path, propKind: l.Kind})
 	}
 	slices.Sort(p.linkPaths)
 }
@@ -228,6 +235,10 @@ func (r *Repo) writeConcept(ctx context.Context, c *Concept, b *Bundle, draft bo
 	if err != nil {
 		return UpsertConceptResult{}, err
 	}
+	if o.UnderTask != nil && (draft || o.UnderTask.ConceptID <= 0 || o.UnderTask.Path == "") {
+		// No task stands in a bundle nobody wrote into, nor under no id or path.
+		return UpsertConceptResult{}, fmt.Errorf("upsert concept: no task of that bundle and path: %w", ErrNotFound)
+	}
 	var last int
 	for range writeRounds {
 		if draft {
@@ -281,6 +292,7 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	x := &conceptRequest{w: newWrite("upsert_concept"), c: c, b: b, draft: draft, o: o, p: p}
 	x.head()
 	x.params(actor)
+	x.taskGuard()
 	x.rows()
 	x.tagNodes()
 	x.createLane()
@@ -325,6 +337,54 @@ func (x *conceptRequest) head() {
 	// The concept, by its key: the arbiter of every lane.
 	w.Lookup("cn", helixdb.LabelConcept, propKey, x.key)
 	w.Project("cr", "cn", propID, propVersion, "content_hash")
+}
+
+// taskGuard is the read a write under a task begins with (WriteOptions.UnderTask): the task's node by
+// its id — a Task of the bundle at that path — under the lease rule of underTaskRule, in tk. Every
+// lane hangs under tk, so one that refused the write writes nothing. The lease that refused it is read
+// in the same request (held), for the answer to name the holder.
+func (x *conceptRequest) taskGuard() {
+	o := x.o
+	if o.UnderTask == nil {
+		return
+	}
+	w := x.w
+	token := o.ExceptLeaseOf
+	if o.Audit != nil {
+		token = o.Audit.TokenID
+	}
+	rule, refused := underTaskRule(token, o.AnyLeaseRefuses)
+	w.Bind("t", taskNode(o.UnderTask.ConceptID))
+	w.When("tk", "t", Of("t",
+		helix.PredEq(propType, okf.TaskType),
+		helix.PredEq("bundle", x.f.slug),
+		helix.PredEq(propPath, w.Str("task_path", o.UnderTask.Path)),
+		rule,
+	))
+	w.Bind("held", taskNode(o.UnderTask.ConceptID).
+		Where(helix.PredAnd(helix.PredEq(propType, okf.TaskType), refused)).
+		ValueMap(leaseHolder, leaseUntil))
+}
+
+// underTaskRule is the lease rule of a write under a task (taskGuard): the
+// token's that writes — the rule of a note, only the holder's token writes
+// and a lease of another token refusing it, ran out or not. A writer with no
+// token holds no lease, so any live lease refuses it; so does one the rule
+// says any lease refuses. The second answer reads the lease that refused.
+func underTaskRule(token string, anyRefuses bool) (rule, refused helix.Predicate) {
+	if anyRefuses || token == "" {
+		return anyLeaseRefuses(), leaseLive()
+	}
+	return exceptLeaseOf(token), leaseOfAnother(token)
+}
+
+// anchor is the variable a lane hangs under: the concept by its key, or —
+// under a task — the task's guarded read.
+func (x *conceptRequest) anchor() string {
+	if x.o.UnderTask != nil {
+		return "tk"
+	}
+	return "cn"
 }
 
 // params declares the parameters the lanes read; the optional ones only
@@ -391,9 +451,16 @@ func (x *conceptRequest) createLane() {
 		return
 	}
 	w := x.w
-	if x.draft {
+	source := "cx" // the concept hangs under the lane's node
+	switch {
+	case x.o.UnderTask != nil:
+		// Under a task the lane hangs under the task's guarded read; the
+		// concept hangs under the bundle, as every concept does.
+		w.Unless("cx", "cn", Of("tk"))
+		source = "b"
+	case x.draft:
 		w.Unless("cx", "cn", Of("bn"))
-	} else {
+	default:
 		w.Unless("cx", "cn", Of("b", helix.PredEq("id", x.f.id)))
 	}
 	props := append(helix.Props{
@@ -405,12 +472,26 @@ func (x *conceptRequest) createLane() {
 	props = append(props, taskRankProps(x.c, w, true)...)    // a Task's rank (task_rank.go)
 	props = append(props, helix.Prop(propNearQueued, x.key)) // a new concept waits for the near pass
 	w.When("n", "cx", helix.G().AddN(helixdb.LabelConcept, props))
-	w.Edge("ce", "n", "cx", helixdb.EdgeHasConcept, "n", nil)
+	w.Edge("ce", "n", source, helixdb.EdgeHasConcept, "n", nil)
 	x.under("n", false)
+	if x.o.UnderTask != nil {
+		// The node's own id orders the journal, newest last, as a note's does.
+		w.When("nid", "n", helix.G().N(helix.NodeVar("n")).SetProperty("nid", helix.ExprID()))
+	}
+	x.noteEdge("n")
 	if x.o.Audit != nil {
 		w.CounterIf("n", helixdb.AuditCounter)
 		w.AuditIf("n", *x.o.Audit, x.b, x.c.Path, x.detail(true, true, x.p.read+1))
 	}
+}
+
+// noteEdge is the HAS_NOTE edge from the task to the concept a write under it stores: the entry of a
+// journal behind its task, as a note is. It hangs under the lane, which hangs under the task's read.
+func (x *conceptRequest) noteEdge(lane string) {
+	if x.o.UnderTask == nil {
+		return
+	}
+	x.w.Edge("note_edge_"+lane, lane, "tk", helixdb.EdgeHasNote, lane, nil)
 }
 
 // optionalProps are the properties a lane writes only when the concept has
@@ -567,7 +648,7 @@ func (x *conceptRequest) tagRows(lane string) {
 func (x *conceptRequest) unchangedLanes() {
 	w := x.w
 	// The rows at the version the read saw.
-	w.When("u", "cn", Of("cn", helix.PredEq(propVersion, x.read)))
+	w.When("u", x.anchor(), Of("cn", helix.PredEq(propVersion, x.read)))
 	same := []helix.Predicate{helix.PredEq("content_hash", x.hash)}
 	if x.expected != nil {
 		same = append(same, helix.PredEq(propVersion, *x.expected))
@@ -601,6 +682,10 @@ func (x *conceptRequest) changedLane() {
 	// gone. The concept waits for the near pass again, and so does every
 	// concept whose edge reached it (near.go).
 	w.DropEdges("old_near", "uch", "uch", helixdb.EdgeNear)
+	if o.UnderTask != nil {
+		// The edges from the task the concept named before go: the lane makes the edge of its task again.
+		w.When("old_notes", "uch", helix.G().N(helix.NodeVar("uch")).InE(helixdb.EdgeHasNote).Drop())
+	}
 	w.When("near_in", "uch", helix.G().N(helix.NodeVar("uch")).In(helixdb.EdgeNear))
 	w.When("old_near_in", "uch", helix.G().N(helix.NodeVar("uch")).InE(helixdb.EdgeNear).Drop())
 	w.Set("near_in_wait", "near_in", "near_in", helix.Props{helix.Prop(propNearQueued, helix.ExprProp(propKey))})
@@ -613,6 +698,7 @@ func (x *conceptRequest) changedLane() {
 		w.Set("rk", "ur", "ur", helix.Props{helix.Prop(taskRank, w.I64("rank_r", Millis(*p.createdAt)))})
 	}
 	x.under("uch", true)
+	x.noteEdge("uch")
 	// The handoff, when the write carries one: after the version, before
 	// the row — one request holds them.
 	x.handoff("uch")
@@ -673,9 +759,34 @@ func interpret(ans *Answer, c *Concept, o WriteOptions, p *conceptPlan) (res Ups
 			res.ID = id("upast")
 		}
 	default:
+		if o.UnderTask != nil {
+			if err, refused := taskRefused(ans); refused {
+				return UpsertConceptResult{}, err, false
+			}
+		}
 		return nothingWrote(ans, c.Path, p.read, o.ExpectedVersion, o.MustNotExist)
 	}
 	return res, nil, false
+}
+
+// taskRefused is the answer of a write under a task (WriteOptions.UnderTask)
+// that no lane wrote: refused is false when the task let the write through —
+// the concept under the key is then the cause, and nothingWrote says which.
+// A lease of another token names the holder and the end (LeaseHeldError);
+// anything else is no task of that bundle and path.
+func taskRefused(ans *Answer) (err error, refused bool) {
+	if ans.Has("tk") {
+		return nil, false
+	}
+	if held, ok, err := ans.Row("held"); err != nil {
+		return fmt.Errorf("upsert concept: the lease that refused it: %w", err), true
+	} else if ok {
+		if err := held.Err(); err != nil {
+			return fmt.Errorf("upsert concept: the lease that refused it: %w", err), true
+		}
+		return &LeaseHeldError{Holder: held.Str(leaseHolder), Until: held.Time(leaseUntil)}, true
+	}
+	return fmt.Errorf("upsert concept: no task of that bundle and path: %w", ErrNotFound), true
 }
 
 // storedVersion is the version stored under the key when the request ran; 0
