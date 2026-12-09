@@ -12,8 +12,7 @@ import (
 
 // The literal search (memory_grep): the lines of one bundle's concepts that
 // hold a string as written. No ranking, no model and no query-log row — it
-// is a lookup by a name, a number, an error code or a setting, the way an
-// agent jumps to a line with grep; memory_search is for meaning.
+// is a lookup by a name, a number or an error code; memory_search is for meaning.
 
 // ErrInvalidNeedle marks a needle that is not looked for: empty, longer
 // than MaxNeedle characters, or holding a line break or another control
@@ -48,21 +47,18 @@ type GrepQuery struct {
 }
 
 // GrepPage is a literal search's answer: the lines — in the order of their
-// concepts' keys and their chunks, each with the position behind it
-// (store.LiteralMatch.Pos) — and Next, where a next page continues: nil
-// when the bundle was walked through and nothing follows.
+// concepts' keys and their chunks — and Next, where a next page continues:
+// nil when nothing follows.
 type GrepPage struct {
 	Matches []store.LiteralMatch `json:"matches"`
 	Next    *store.LiteralPos    `json:"next"`
 }
 
 // Grep finds the lines of the bundle's concepts that hold the needle as
-// written — current or not, a Task alike: a literal match has no
-// status. The needle's bounds are refused before any request. The token's
-// restriction holds as in every search: a bundle it may not read answers
-// ErrNoBundle, like an unknown one, and the store searches the bundle asked
-// for only inside the restriction. The needle is a parameter of the request:
-// an error of the server carries its code, never its message (rule 1).
+// written — current or not, a Task alike: a literal match has no status.
+// The token's restriction holds as in every search: a bundle it may not
+// read answers ErrNoBundle, like an unknown one. The needle is a parameter
+// of the request: an error of the server carries its code, never its message.
 func (s *Service) Grep(ctx context.Context, tok *store.Token, slug string, q *GrepQuery) (*GrepPage, error) {
 	if err := ValidNeedle(q.Needle); err != nil {
 		return nil, err
@@ -95,8 +91,7 @@ func (s *Service) Grep(ctx context.Context, tok *store.Token, slug string, q *Gr
 }
 
 // ValidNeedle reports whether a needle is looked for: 1 to MaxNeedle
-// characters (runes, as the schema counts them), none a control character —
-// a line break would match no line, since the lines are cut at theirs.
+// characters (runes, as the schema counts them), none a control character.
 func ValidNeedle(needle string) error {
 	n := utf8.RuneCountInString(needle)
 	if n < 1 || n > MaxNeedle {
