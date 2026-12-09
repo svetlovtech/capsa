@@ -435,6 +435,44 @@ spike's own loader): 75 questions, the product's own vectors.
 - No fusion and no reranking in the engine: the application fuses and reranks
   ([design.md](design.md)).
 
+A path prefix and a stale filter on a search (`path_prefix` and `stale` in
+[mcp.md](mcp.md) §6). Measured 2026-12-09 on a throwaway server of the
+pinned image, one process, without `-race`, through the store's two
+searches: one bundle of 300 concepts in 10 folders of 30, one chunk each
+with a unit vector of 1024 dimensions from a fixed seed; `limit = 20`; 15
+runs after 2 warm-ups. With a prefix that keeps every concept, the top 20
+are the search's own, in order, in both modes
+(`TestAPrefixThatKeepsEveryConceptChangesNoHit`).
+
+| Prefix | Concepts kept | Vector, p50 | Word, p50 | Hits outside the prefix |
+|---|---|---|---|---|
+| none | 300 | 10.2 ms | 7.1 ms | — |
+| `f` | 300 | 12.2 ms | 7.5 ms | 0 |
+| `f03` | 30 | 5.7 ms | 5.5 ms | 0 |
+
+- The prefix is a filter on the concept's `path` inside the traversal, and
+  `path` has no index: the engine's diagnostics name no scan of it.
+- One bound on the key alone is not exact. The same day, three bundles of
+  300 concepts and a prefix that keeps a tenth: 17 of the 20 hits sorted
+  after the prefix. A filter on the path needs no bundle's slug.
+
+The stale filter reads the candidates four times the limit wide. The same
+day and server: 200 concepts with one chunk each, the vectors of the test
+provider, `limit = 8` through the service, first with every concept fresh,
+then with every one stale.
+
+| The bundle's concepts | `stale` | Hits | `filtered` | p50 |
+|---|---|---|---|---|
+| fresh | none | 8 | 0 | 16.0 ms |
+| fresh | `exclude` | 8 | 0 | 16.3 ms |
+| fresh | `only` | 0 | 32 | 16.5 ms |
+| stale | none | 8 | 0 | 17.0 ms |
+| stale | `exclude` | 0 | 32 | 17.8 ms |
+| stale | `only` | 8 | 0 | 18.3 ms |
+
+The wider read costs nothing measurable: every row is within the spread of
+the runs.
+
 A concept's nearest concepts, for the near edges ([design.md](design.md), "Near
 edges"). Measured 2026-12-09 on a throwaway server of the pinned image, one
 process, without `-race`: one bundle of 1,500 concepts and 6,000 chunks, every
