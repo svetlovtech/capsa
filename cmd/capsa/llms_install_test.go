@@ -24,7 +24,7 @@ import (
 const (
 	installPage = "../../llms-install.md"
 	// installWords is the page's bound.
-	installWords = 700
+	installWords = 810
 	// installRevision is the protocol revision the catalog is asked under.
 	installRevision = "2026-07-28"
 	installMissing  = "llms-install.md names %s, which is not there"
@@ -222,7 +222,7 @@ func installHoldsPaths(t *testing.T, page string) {
 
 // TestLlmsInstallKeepsItsOrder holds the page to the order it is read in.
 func TestLlmsInstallKeepsItsOrder(t *testing.T) {
-	want := []string{"Install", "Check", "The client's entry", "The first five minutes", "The tools", "The skills", "The contract"}
+	want := []string{"Install", "Check", "Keep it safe", "The client's entry", "The first five minutes", "The tools", "The skills", "The contract"}
 	headings := installHeading.FindAllStringSubmatch(readmeBytes(t, installPage), -1)
 	got := make([]string, 0, len(headings))
 	for _, heading := range headings {
