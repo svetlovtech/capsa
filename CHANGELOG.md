@@ -7,6 +7,10 @@
 - **search** — near edges: each concept's three nearest of its bundle, made by the worker and by `capsa index` from the vectors it already has, with no provider and no model asked. `memory_get` answers them with `near: true` (`near_pending: true` until they are made), `capsa index` counts them as `near_edges` and `capsa stats` counts what waits as `near_waiting`.
 - **skills** — `capsa-curate`: a maintenance pass over a bundle — the concepts without a link, the pairs on one subject, what is stale and the linter's fixes — as one plan, and a write only after the user's yes.
 
+### Fixed
+
+- **import** — `capsa import` answers one document when its indexing step fails: the files are stored and the chunks embedded that were are counted in it.
+
 ## [0.3.7] - 2026-12-09
 
 The console's palette, its new look and Replay, `capsa init --data-dir`, `memory_health`, the export of a

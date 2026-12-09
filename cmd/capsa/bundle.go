@@ -67,6 +67,10 @@ func newImportCmd(c *cli) *cobra.Command {
 			}
 			if index {
 				if report.IndexResult, report.Pending, err = embedAfterImport(cmd, svc, slug); err != nil {
+					// The files are stored, and the chunks embedded that were: the document says how many wait still.
+					report.Pending = pendingOf(cmd.Context(), svc, slug)
+					report.Error = err.Error()
+					printJSON(report)
 					return fmt.Errorf("import: %w", err)
 				}
 			} else if report.Vectors.Taken > 0 {

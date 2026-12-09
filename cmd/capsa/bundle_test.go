@@ -384,16 +384,12 @@ func TestEmbedPending(t *testing.T) {
 	assert.Equal(t, -1, pendingOf(t.Context(), gone, "kb"))
 }
 
-// A provider that answers the first batches and refuses the next: `capsa index` prints its
-// document before it exits 1.
-func TestIndexAnswersWhatItDidBeforeItFails(t *testing.T) {
-	clearSettings(t)
-	scratch(t)
-	dir := longBundle(t) // before the first runArgs: each call changes the working directory
+// revokedKey answers the first two batches of 64 and refuses the third as a key that was revoked —
+// a client error, final at once.
+func revokedKey(t *testing.T) {
+	t.Helper()
 	var calls atomic.Int32
 	revoked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// The first two batches of 64 answer; the third meets a key that was revoked — a client
-		// error, final at once.
 		if calls.Add(1) > 2 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
@@ -419,6 +415,15 @@ func TestIndexAnswersWhatItDidBeforeItFails(t *testing.T) {
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", revoked.URL+"/v1")
 	t.Setenv(envEmbeddingsModel, "bge-m3")
 	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "")
+}
+
+// A provider that answers the first batches and refuses the next: `capsa index` prints its
+// document before it exits 1.
+func TestIndexAnswersWhatItDidBeforeItFails(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	dir := longBundle(t) // before the first runArgs: each call changes the working directory
+	revokedKey(t)
 
 	code, out := runArgs(t, cmdImport, flagDir, dir, flagSlug, "long", "--index=false")
 	require.Equal(t, exitOK, code, out.stderr)
@@ -437,6 +442,28 @@ func TestIndexAnswersWhatItDidBeforeItFails(t *testing.T) {
 	bundles, _ := mustJSON(t, out)["bundles"].([]any)
 	require.Len(t, bundles, 1)
 	assert.InDelta(t, pending-128, bundles[0].(map[string]any)["pending_chunks"], 1e-9, "the rest still waits")
+}
+
+// `capsa import` answers one document when its indexing step fails: the files are stored, the
+// chunks embedded that were are counted, and so are those that wait still.
+func TestImportAnswersOneDocumentWhenItsIndexingStepFails(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	dir := longBundle(t) // before the first runArgs: each call changes the working directory
+	revokedKey(t)
+
+	code, out := runArgs(t, cmdImport, flagDir, dir, flagSlug, "long", "--index=false")
+	require.Equal(t, exitOK, code, out.stderr)
+	pending := mustJSON(t, out)["pending_chunks"].(float64)
+	require.Greater(t, pending, float64(128), "more chunks than one indexing batch")
+
+	code, out = runArgs(t, cmdImport, flagDir, dir, flagSlug, "long")
+	assert.Equal(t, exitFail, code, "the provider refused a batch: the import fails")
+	assert.Contains(t, out.stderr, "status 401")
+	got := oneJSONDocument(t, out)
+	assert.EqualValues(t, 128, got["embedded"], "the batches embedded before the failure are in the document")
+	assert.InDelta(t, pending-128, got["pending_chunks"], 1e-9, "the rest still waits")
+	assert.NotEmpty(t, got["error"], "the document says the run stopped, and why")
 }
 
 // `capsa import` leaves a claimed task alone: the document counts it (`claimed_left`), stderr
