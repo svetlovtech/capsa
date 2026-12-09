@@ -54,19 +54,18 @@ type Graph struct {
 // GraphNode is a star: a concept and what the star encodes. LinksIn and LinksOut count the lines within
 // the view; Stubs the links with one end outside it.
 type GraphNode struct {
-	Path           string    `json:"path"`
-	Title          string    `json:"title"`
-	Type           string    `json:"type"`
-	Status         string    `json:"status"`
-	TrustTier      string    `json:"trust_tier"`
-	Chunks         int       `json:"chunks"`
-	LinksIn        int       `json:"links_in"`
-	LinksOut       int       `json:"links_out"`
-	Degree         int       `json:"degree"`
-	WaitingEpisode int       `json:"waiting_episodes"`
-	Stubs          int       `json:"stubs"`
-	Version        int       `json:"version"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	Path      string    `json:"path"`
+	Title     string    `json:"title"`
+	Type      string    `json:"type"`
+	Status    string    `json:"status"`
+	TrustTier string    `json:"trust_tier"`
+	Chunks    int       `json:"chunks"`
+	LinksIn   int       `json:"links_in"`
+	LinksOut  int       `json:"links_out"`
+	Degree    int       `json:"degree"`
+	Stubs     int       `json:"stubs"`
+	Version   int       `json:"version"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // GraphLink is a line: a link from one drawn concept to another, by their paths.
@@ -200,7 +199,7 @@ func graphStars(drawn []*store.GraphNode) (stars []GraphNode, at map[string]int)
 		at[n.Path] = i
 		stars[i] = GraphNode{
 			Path: n.Path, Title: n.Title, Type: n.Type, Status: n.Status, TrustTier: n.TrustTier,
-			Chunks: n.Chunks, WaitingEpisode: n.Waiting, Version: int(n.Version), UpdatedAt: n.UpdatedAt,
+			Chunks: n.Chunks, Version: int(n.Version), UpdatedAt: n.UpdatedAt,
 		}
 	}
 	return stars, at

@@ -68,15 +68,15 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 8 | 14 413 | 14 413 |
-| `all` | `write` | 15 | 24 639 | 24 639 |
-| `all` | `all` | 15 | 24 639 | 24 639 |
+| `all` | `read` | 8 | 14 242 | 14 242 |
+| `all` | `write` | 15 | 24 468 | 24 468 |
+| `all` | `all` | 15 | 24 468 | 24 468 |
 | `memory` | `read` | 5 | 8 027 | 8 027 |
 | `memory` | `write` | 8 | 11 992 | 11 992 |
 | `memory` | `all` | 8 | 11 992 | 11 992 |
-| `memory+lint` | `read` | 7 | 12 810 | 12 810 |
-| `memory+lint` | `write` | 10 | 16 775 | 16 775 |
-| `memory+lint` | `all` | 10 | 16 775 | 16 775 |
+| `memory+lint` | `read` | 7 | 12 639 | 12 639 |
+| `memory+lint` | `write` | 10 | 16 604 | 16 604 |
+| `memory+lint` | `all` | 10 | 16 604 | 16 604 |
 | `memory+tasks` | `read` | 6 | 9 630 | 9 630 |
 | `memory+tasks` | `write` | 13 | 19 856 | 19 856 |
 | `memory+tasks` | `all` | 13 | 19 856 | 19 856 |
@@ -147,7 +147,7 @@ bundle (`TestParameterRatchet`).
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
 | `okf_lint` | read; write for `fix: apply` | `bundle` or `content` (required, never together; `content` needs `path`), `path`, `fix`: `none` \| `dry_run` \| `apply` | `{bundle?, okf_version?, source, errors, warnings, infos, files, findings[{rule, severity, path, line, message, fix?}], missing_targets?[{target, references}], fixes?[{path, applied[], version}], truncated?, findings_total?}`. A draft runs one file's rules and cannot be fixed here ([lint.md](lint.md)). |
-| `memory_health` | read | `bundle` | With one, `{hygiene{…}}`: the counts of the bundle's hygiene, the keys most used, `by_folder`, `by_type`, `by_writer` and `backlog` — what the console's Hygiene page reads ([lint.md](lint.md)). Without one, `{bundles[{bundle, concepts, current, errors, warnings, islands, giants, dangling_links, missing_targets, stale, episodes_waiting}]}`. Counts and identifiers only. |
+| `memory_health` | read | `bundle` | With one, `{hygiene{…}}`: the counts of the bundle's hygiene, the keys most used, `by_folder`, `by_type`, `by_writer` — what the console's Hygiene page reads ([lint.md](lint.md)). Without one, `{bundles[{bundle, concepts, current, errors, warnings, islands, giants, dangling_links, missing_targets, stale}]}`. Counts and identifiers only. |
 
 ### Tasks
 

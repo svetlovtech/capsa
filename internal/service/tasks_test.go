@@ -837,8 +837,7 @@ func TestTaskClaimIsUndoneWhenTheWriteFails(t *testing.T) {
 	assert.False(t, has, "released by the token that holds it")
 }
 
-// The listing's default is the open work — a closed task is history — and a task
-// cites the episodes it came from as any write does.
+// The listing's default is the open work — a closed task is history.
 func TestTaskListDefaultsToTheOpenWork(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
@@ -875,15 +874,6 @@ func TestTaskListDefaultsToTheOpenWork(t *testing.T) {
 		assert.Equal(t, tc.paths, got, name)
 	}
 
-	// derived_from: the episodes a task came from are cited on it, and a
-	// foreign episode refuses the task.
-	ep, err := svc.Remember(t.Context(), writer, "kb", "The deploy script lost its lock again.")
-	require.NoError(t, err)
-	v, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "Fix the lock"}, DerivedFrom([]int64{ep}))
-	require.NoError(t, err)
-	assert.Contains(t, mustGet(t, svc, writer, "kb", v.Path).Content, DerivedFromKey+": ["+strconv.FormatInt(ep, 10)+"]")
-	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "Foreign"}, DerivedFrom([]int64{999}))
-	assert.ErrorIs(t, err, store.ErrNotFound)
 }
 
 // setStatusNative puts a task in a status with nothing else around it — as a

@@ -1,6 +1,6 @@
 package service
 
-// A parsed concept onto the rows the store takes — the concept, its chunks, the episodes it cites, its links — and the links made again from stored files
+// A parsed concept onto the rows the store takes — the concept, its chunks, its links — and the links made again from stored files
 
 import (
 	"context"

@@ -12,22 +12,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The bundles row carries the queue and the date: /bundles
-// answers, with the indexing's counts, how many of a bundle's episodes wait
-// and when the bundle was made — every bundle in one answer.
-func TestAdminBundlesCarryTheQueueAndTheDate(t *testing.T) {
-	svc, h, admin, _ := loggedAPI(t)
-	tok, err := svc.Authenticate(t.Context(), admin)
-	require.NoError(t, err)
+// The bundles row carries the date: /bundles answers, with the indexing's counts, when the bundle was
+// made — every bundle in one answer.
+func TestAdminBundlesCarryTheDate(t *testing.T) {
+	_, h, admin, _ := loggedAPI(t)
 	for _, slug := range []string{slugOps, "empty"} {
 		r := call(t, h, methodPOST, "/api/admin/bundles", admin, fmt.Sprintf(`{"slug":%q,"title":%q}`, slug, slug))
 		require.Equal(t, http.StatusCreated, r.status, r.raw)
 	}
-	for i := range 2 {
-		_, err = svc.Remember(t.Context(), tok, slugOps, fmt.Sprintf("note %d", i))
-		require.NoError(t, err)
-	}
-
 	r := call(t, h, methodGET, "/api/admin/bundles", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	list, _ := r.body.([]any)
@@ -37,8 +29,6 @@ func TestAdminBundlesCarryTheQueueAndTheDate(t *testing.T) {
 		row := item.(map[string]any)
 		bySlug[row["slug"].(string)] = row
 	}
-	assert.InDelta(t, float64(2), bySlug[slugOps]["episodes_waiting"], 0)
-	assert.InDelta(t, float64(0), bySlug["empty"]["episodes_waiting"], 0, "a bundle nothing waits under has no object: zero")
 	for slug, row := range bySlug {
 		assert.Regexp(t, `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}`, row["created_at"], "%s: the server's time of the making", slug)
 		for _, key := range []string{"concepts", "chunks", "indexed", "pending_chunks"} {

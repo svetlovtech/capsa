@@ -1017,11 +1017,10 @@ func TestHealthTool(t *testing.T) {
 		}
 		assert.Equal(t, true, tool.Annotations["readOnlyHint"], "memory_health changes nothing")
 		// The block is the service's own document: its nested fields are the
-		// schema's, the backlog included.
+		// schema's.
 		props, _ := tool.OutputSchema["properties"].(map[string]any)
 		nested, _ := props["hygiene"].(map[string]any)
 		blockProps, _ := nested["properties"].(map[string]any)
-		assert.Contains(t, blockProps, "backlog")
 		assert.Contains(t, blockProps, "by_writer")
 		assert.Contains(t, props, "rest_in")
 	}
@@ -1043,7 +1042,7 @@ func TestHealthTool(t *testing.T) {
 		assert.EqualValues(t, want, hyg[k], k)
 	}
 	assert.Equal(t, []any{map[string]any{"target": "gone.md", "references": float64(1)}}, hyg["most_wanted"], "the missing targets, the most wanted first")
-	assert.Equal(t, map[string]any{"episodes_waiting": float64(0)}, hyg["backlog"])
+	assert.NotContains(t, hyg, "backlog", "no queue waits behind a bundle")
 	assert.Equal(t, map[string]any{"key": "howto", "concepts": float64(4), "islands": float64(0), "unknown_keys": float64(0), "giants": float64(0), "one_word_titles": float64(0), "no_description": float64(1)},
 		hyg["by_folder"].([]any)[0], "the rows by folder, the most concepts first")
 	notes := groupRow(hyg["by_folder"], "notes")

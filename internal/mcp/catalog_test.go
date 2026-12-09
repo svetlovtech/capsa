@@ -256,9 +256,9 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:        {24660, 3700, 8400, 9940, 1180}, // 24 659 B, 5 857 tokens at 4.21 B/t, 2026-12-09: descriptions 3 699, input 8 399, output 9 939, annotations 1 180
+	groupsAll:        {24490, 3690, 8400, 9790, 1180}, // 24 488 B, 5 817 tokens at 4.21 B/t, 2026-12-09: descriptions 3 686, input 8 399, output 9 781, annotations 1 180
 	GroupMemory:      {12010, 1960, 4680, 3920, 600},  // 12 002 B, 2 851 tokens at 4.21 B/t, 2026-12-09: descriptions 1 958, input 4 671, output 3 918, annotations 595
-	groupsMemoryLint: {16790, 2480, 5420, 7130, 760},  // 16 785 B, 3 987 tokens at 4.21 B/t, 2026-12-09: descriptions 2 473, input 5 411, output 7 123, annotations 751
+	groupsMemoryLint: {16620, 2460, 5420, 6970, 760},  // 16 614 B, 3 946 tokens at 4.21 B/t, 2026-12-09: descriptions 2 460, input 5 411, output 6 965, annotations 751
 	"memory+tasks":   {19880, 3190, 7660, 6740, 1030}, // 19 876 B, 4 721 tokens at 4.21 B/t, 2026-12-09: descriptions 3 184, input 7 659, output 6 734, annotations 1 024
 	GroupCore:        {8060, 1230, 2930, 2940, 380},   // 8 060 B, 1 914 tokens at 4.21 B/t, 2026-12-09: descriptions 1 221, input 2 925, output 2 938, annotations 376
 }
