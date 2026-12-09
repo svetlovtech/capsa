@@ -246,8 +246,8 @@ func TestCodeOf(t *testing.T) {
 func TestIndexes(t *testing.T) {
 	plain := Indexes(0)
 	withVectors := Indexes(1024)
-	require.Len(t, plain, 42) // the store's 33, the task tools' and the login's 8 (concept.rank, concept.near_queued, the users and sessions) and episode.content
-	require.Len(t, withVectors, 44)
+	require.Len(t, plain, 45) // the store's 36, the task tools' and the login's 8 (concept.rank, concept.near_queued, the users and sessions) and episode.content
+	require.Len(t, withVectors, 47)
 
 	seen := map[string]bool{}
 	for _, ix := range withVectors {

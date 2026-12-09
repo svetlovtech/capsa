@@ -47,6 +47,13 @@ import (
 //	`TaskNote`  | `$id`; an edge from its task; `at` (i64 ms, the server's clock), `actor` (the token's id, as an audit row names it), `text` (1–2,000 characters), `nid` (the node's own id, set by the entry after the create — the journal's order: no counter) | — (read through the traversal from the task, never as a label scan)
 //	`User`      | `id` (uuid), `login`, `password_hash` (the string the service made of a password — `pbkdf2-sha256$600000$<salt>$<dk>`, base64: held, never read), `created_at` (i64 ms), `disabled_at`? (i64 ms — absent while the user may log in) | `login` unique AND range asc (the listing: one bound from the low end — the unique index alone serves no range); `id` eq
 //	`Session`   | `id` (uuid); an edge from its user; `user_id` (uuid), `hash` (the SHA-256 hex of a token of capsa's own: never the token), `created_at` (i64 ms), `expires_at` (the server's timestamp plus the ttl, as a lease's end: made by the server's add, an f64 there), `last_seen_at`? (i64 ms) | `hash` unique; `user_id` eq; `expires_at` range (the janitor's page: one bound, the server's clock)
+//	`Proposal`  | `$id`; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `path` (the target), `actor`, `token_id`, `created_at` (i64 ms), `expected_version` (i64; `0` a new concept), `episodes`[] (i64: the source episodes' `seq` — ids alone), `content` (the file as a put would write it), `op`? (an edit's `Edit` as JSON; absent for a whole file), `state` (`pending` | `published` | `refused`), `nid` (the node's own id, set by the entry after the create — the page's order: no counter), `decided_at`?, `decided_by`? (i64 ms, the actor — absent until a decision) | `nid` range asc; `state` eq; `bundle_id` eq
+//
+// A proposal is a change an agent asks a person to publish: the installation's
+// state, as an episode and an audit row are, and never OKF — it is no
+// `Concept`, because `draft` and `stable` are both searched, and no search,
+// listing or export reaches this label. The two writes are its insert and its
+// guarded decision; a target that moved is not a state of the node.
 //
 // A task's notes are separate nodes behind the task's node. A note is not
 // OKF content: it is not a property of the task, not a part of its body,
@@ -72,7 +79,9 @@ import (
 // (Concept → Tag), `NEAR` (Concept → Concept: the nearest concepts by the
 // vectors of the chunks; `score` and `embedding_model` are properties of the
 // edge), `HAS_NOTE` (Concept → TaskNote: a task's journal — the note's
-// choice was open, see the table) and `HAS_SESSION` (User → Session).
+// choice was open, see the table), `HAS_SESSION` (User → Session) and
+// `HAS_PROPOSAL` (Bundle → Proposal: a bundle's delete drops what hangs
+// under it through its edge, the proposals as the episodes).
 //
 // A user and a session are the console's login: a `User` node holds a login, unique by index, and the hash
 // of its password; a `Session` node is bound to its user by `HAS_SESSION`
@@ -98,13 +107,16 @@ const (
 	// of its logins, bound to the user by HAS_SESSION.
 	LabelUser    = "User"
 	LabelSession = "Session"
+	// LabelProposal is a change an agent asks a person to publish: the
+	// installation's state, hung under its bundle by HAS_PROPOSAL.
+	LabelProposal = "Proposal"
 )
 
 // Labels lists every label, for a store that is emptied or counted.
 var Labels = []string{
 	LabelBundle, LabelConcept, LabelChunk, LabelVersion, LabelEpisode,
 	LabelTag, LabelToken, LabelAudit, LabelQueryLog, LabelCounter, LabelMeta, LabelTaskNote,
-	LabelUser, LabelSession,
+	LabelUser, LabelSession, LabelProposal,
 }
 
 // Two names left this contract with the Skill feature (CHANGELOG,
@@ -132,6 +144,8 @@ const (
 	EdgeHasNote = "HAS_NOTE"
 	// EdgeHasSession leads from a user to a session of theirs.
 	EdgeHasSession = "HAS_SESSION"
+	// EdgeHasProposal leads from a bundle to a proposal of it.
+	EdgeHasProposal = "HAS_PROPOSAL"
 )
 
 // The names of the graph's counters. A counter is one node of the label
@@ -198,6 +212,9 @@ const (
 	IdxSessionHash           = "session.hash"     // unique: the SHA-256 of the token the holder sent
 	IdxSessionUserID         = "session.user_id"
 	IdxSessionExpiresAt      = "session.expires_at" // the janitor's page: the sessions that ran out
+	IdxProposalNid           = "proposal.nid"       // the page of a state: one bound, the order of the nodes' own ids
+	IdxProposalState         = "proposal.state"
+	IdxProposalBundleID      = "proposal.bundle_id" // a page never answers a row of another bundle
 	IdxChunkVector           = "chunk.embedding"
 	IdxEpisodeVec            = "episode.embedding"
 )
@@ -290,6 +307,9 @@ func Indexes(dim uint) []Index {
 		uniqueIndex(IdxSessionHash, LabelSession, "hash"),
 		eqIndex(IdxSessionUserID, LabelSession, "user_id"),
 		rangeIndex(IdxSessionExpiresAt, LabelSession, "expires_at"),
+		rangeIndex(IdxProposalNid, LabelProposal, "nid"),
+		eqIndex(IdxProposalState, LabelProposal, "state"),
+		eqIndex(IdxProposalBundleID, LabelProposal, "bundle_id"),
 	}
 	if dim > 0 {
 		indexes = append(indexes, VectorIndexes(dim)...)
