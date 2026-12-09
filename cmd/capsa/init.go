@@ -30,31 +30,26 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The ports of a home capsa init makes, as the compose files publish them on
-// loopback, and the bounds of its wait for the server.
+// The ports of a home, as the compose files publish them on loopback.
 const (
 	initHTTPPort  = "8116"
 	initHelixPort = "6969"
 
-	// initReadyTimeout bounds how long capsa init waits for the HTTP server
-	// after `up -d` — an image is pulled at the first start — and
-	// initReadyEvery is how often it says so while it waits.
+	// initReadyTimeout bounds the wait after `up -d`: an image is pulled at the
+	// first start.
 	initReadyTimeout = 2 * time.Minute
 	initReadyEvery   = 10 * time.Second
-	// initProbeEvery is how often readiness is probed between two lines: a
-	// server that is up costs two requests.
+
 	initProbeEvery = time.Second
 )
 
-// The modes of a home's server: `docker` — Compose starts capsa on a
-// HelixDB server of its own — and `helix` — a server that already exists.
+// The modes of a home's server: Compose starts one, or one already exists.
 const (
 	initModeDocker = "docker"
 	initModeHelix  = "helix"
 )
 
-// The two tokens capsa init makes, and the audit actor of what it writes
-// beside the login (the command line holds no token of its own).
+// The two tokens capsa init makes, and its audit actor: no token of its own.
 const (
 	initAdminToken = "admin"
 	initAdminScope = "admin"
@@ -64,9 +59,7 @@ const (
 )
 
 // The keys of the env file capsa init writes: the two addresses every later
-// command needs, Compose's own (a project reads the .env of its directory),
-// and — as they were in init's own environment — the settings a key may be
-// among. No flag names a key, and no output shows one.
+// command needs and Compose's own (a project reads the .env of its directory).
 const (
 	initKeyHTTPAddr  = "CAPSA_HTTP_ADDR"
 	initKeyHelixURL  = "CAPSA_HELIX_URL"
@@ -75,10 +68,9 @@ const (
 	initKeyHelixPort = "CAPSA_HELIX_PORT"
 	initKeyImageTag  = "CAPSA_IMAGE_TAG"
 	initKeyProfiles  = "COMPOSE_PROFILES"
-	// initFromEnv is the prefix of the settings written from init's own
-	// environment as they are: the embeddings ones.
+	// initFromEnv is the prefix of the settings written from init's environment as they are.
 	initFromEnv = "CAPSA_EMBEDDINGS_"
-	// initLocalProfile is the Compose profile of the local embeddings model.
+
 	initLocalProfile = "local-embeddings"
 )
 
@@ -89,25 +81,18 @@ const (
 	initHostName     = "docker-compose.host.yml"
 	initUnitName     = "capsa.service"
 	initBackupSuffix = ".bak"
-	// initDefaultLogin is the console's login when the OS names no user.
 	initDefaultLogin = "owner"
-	// initPasswordLength is the length of a generated password.
+
 	initPasswordLength = 24
 )
 
-// initDockerBinary is the Compose capsa init runs, and what its daemon is
-// asked.
+// initDockerBinary is the Compose capsa init runs; initServerInfo, what it asks of the daemon.
 const (
 	initDockerBinary = "docker"
 	initServerInfo   = "{{.ServerVersion}}"
 )
 
-// newInitCmd is `capsa init`: one command from nothing to a working capsa —
-// the home's env file, a server (Compose starts one, or a HelixDB server
-// that exists is named) waited for, the console's login, two tokens, an
-// import when a directory is given, and a client handed one of the tokens.
-// It runs on a host, never in a container; it asks nothing but a password at
-// a terminal, and generates one without a terminal.
+// newInitCmd is `capsa init`: it runs on a host, never in a container.
 func newInitCmd(c *cli) *cobra.Command {
 	in := &initOptions{}
 	cmd := &cobra.Command{
@@ -121,9 +106,8 @@ func newInitCmd(c *cli) *cobra.Command {
 			"file is written again with --yes alone. No key reaches a flag or the output.",
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
-			// The flags are parsed by now: a wrong invocation is answered
-			// before anything is written or read — the configuration is the
-			// home's own env file, read once it stands.
+			// The flags are parsed by now: a wrong invocation is answered before anything
+			// is written or read — the configuration is the home's own env file.
 			return in.check()
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -150,7 +134,6 @@ func newInitCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
-// initOptions is what the flags of `capsa init` say.
 type initOptions struct {
 	home            string
 	docker          bool
@@ -171,10 +154,7 @@ type initOptions struct {
 	yes             bool
 }
 
-// check refuses a wrong invocation before anything is written or read: a
-// container, two servers named, a port that is not one, a login that is not
-// one, a bundle without its slug, and the client's flags as `token create`
-// reads them.
+// check answers a wrong invocation before anything is written or read.
 func (in *initOptions) check() error {
 	if inContainer(initRoot) {
 		return usagef("capsa init runs on the host, not in a container")
@@ -203,9 +183,7 @@ func (in *initOptions) check() error {
 	return checkApplyFlag(in.apply, in.client)
 }
 
-// checkPorts refuses a port that is not one, and one port for both servers:
-// the compose files publish one on loopback, and the other binds loopback on
-// the host's network.
+// checkPorts: one port for both servers would collide on the loopback.
 func checkPorts(httpPort, helixPort string) error {
 	for _, p := range []string{httpPort, helixPort} {
 		if n, err := strconv.ParseUint(p, 10, 16); err != nil || n == 0 {
@@ -218,8 +196,6 @@ func checkPorts(httpPort, helixPort string) error {
 	return nil
 }
 
-// homePath is the home of this installation, absolute: --home's, or
-// <the OS home>/.config/capsa.
 func (in *initOptions) homePath() (string, error) {
 	if in.home == "" {
 		dir, err := os.UserHomeDir()
@@ -235,12 +211,10 @@ func (in *initOptions) homePath() (string, error) {
 	return abs, nil
 }
 
-// initRoot is the filesystem capsa init looks for a container's markers
-// under: the root. A test points it at a directory of its own.
+// initRoot is the root the container's markers are looked for under; a test points it elsewhere.
 var initRoot = "/"
 
-// inContainer reports whether capsa runs in a container: Docker's and
-// Podman's marker files under root, the one each keeps at its own root.
+// inContainer reports Docker's and Podman's marker files under root.
 func inContainer(root string) bool {
 	for _, marker := range []string{".dockerenv", "run/.containerenv"} {
 		if _, err := os.Stat(filepath.Join(root, marker)); err == nil {
@@ -250,9 +224,8 @@ func inContainer(root string) bool {
 	return false
 }
 
-// serverMode is how this home gets its server: --docker's, --helix's, or —
-// neither flag — Docker when its binary is on the PATH and its daemon
-// answers. Neither possible is a usage error naming the two flags.
+// serverMode is how this home gets its server; with neither flag, Docker when
+// its daemon answers.
 func (in *initOptions) serverMode(ctx context.Context, r initRunner) (string, error) {
 	switch {
 	case in.docker:
@@ -267,8 +240,7 @@ func (in *initOptions) serverMode(ctx context.Context, r initRunner) (string, er
 	return initModeDocker, nil
 }
 
-// helixAddr is the HelixDB server of this home: the one Compose publishes on
-// loopback, or the one --helix names, without a trailing slash.
+// helixAddr is the home's HelixDB server, without a trailing slash.
 func (in *initOptions) helixAddr() string {
 	if in.helix != "" {
 		return strings.TrimRight(in.helix, "/")
@@ -276,12 +248,9 @@ func (in *initOptions) helixAddr() string {
 	return "http://" + net.JoinHostPort(loopbackHost, in.helixPort)
 }
 
-// initProject is Compose's project of a home: the base name of its
-// directory, and — as two homes may share one, and a project is its
-// containers and volumes — eight hex digits of the absolute path's digest.
-// A rerun of the same home selects the same project; another home never this
-// one's. The name is kept to what Compose takes: lowercase letters, digits,
-// `-` and `_`.
+// initProject is Compose's project of a home: its directory's base name and
+// eight hex digits of the absolute path's digest, so two homes of one base
+// name never share containers and volumes.
 func initProject(home string) string {
 	sum := sha256.Sum256([]byte(home))
 	base := strings.ToLower(filepath.Base(home))
@@ -293,10 +262,9 @@ func initProject(home string) string {
 	}, base) + "-" + hex.EncodeToString(sum[:4])
 }
 
-// initMaskURL is a server's address as capsa shows it — in a usage error and
-// in the document: the password of a userinfo is ***, and a value that is
-// not an http(s) URL with a host is not echoed at all. The env file alone
-// holds the address as it was given.
+// initMaskURL is a server's address as capsa shows it: the password of a
+// userinfo is ***, and a value that is not an http(s) URL with a host is not
+// echoed at all. The env file alone holds the address as it was given.
 func initMaskURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
@@ -308,24 +276,20 @@ func initMaskURL(raw string) string {
 	if i := strings.Index(raw, u.User.String()); i >= 0 {
 		return raw[:i] + url.User(u.User.Username()).String() + ":***" + raw[i+len(u.User.String()):]
 	}
-	// The password was percent-encoded in the address: the masked form is
-	// written as a URL encodes it, and still says nothing of the password.
+	// A percent-encoded password: the masked form is written as a URL encodes it.
 	u.User = url.UserPassword(u.User.Username(), "***")
 	return strings.Replace(u.String(), "%2A%2A%2A", "***", 1)
 }
 
-// initRunner is how capsa init reaches Docker: whether its daemon answers,
-// and Compose run in the home, its output shown as it comes. A test records
-// what was asked and answers what the test needs.
+// initRunner is how capsa init reaches Docker; a test records what was asked
+// and answers what it needs.
 type initRunner interface {
 	Available(ctx context.Context) error
 	Up(ctx context.Context, dir, project string) error
 }
 
-// dockerCLI is the Docker of this machine.
 type dockerCLI struct{}
 
-// Available reports whether `docker` is on the PATH and its daemon answers.
 func (dockerCLI) Available(ctx context.Context) error {
 	path, err := exec.LookPath(initDockerBinary)
 	if err != nil {
@@ -340,9 +304,8 @@ func (dockerCLI) Available(ctx context.Context) error {
 	return nil
 }
 
-// Up runs `docker compose up -d` on the two files of the home, as the
-// home's project (initProject): Compose reads the home's .env for its
-// variables. What it prints goes to stderr as it comes.
+// Up runs Compose on the two files of the home: Compose reads the home's .env,
+// and what it prints goes to stderr as it comes.
 func (dockerCLI) Up(ctx context.Context, dir, project string) error {
 	path, err := exec.LookPath(initDockerBinary)
 	if err != nil {
@@ -358,9 +321,8 @@ func (dockerCLI) Up(ctx context.Context, dir, project string) error {
 	return nil
 }
 
-// dockerEnv is the environment Docker runs under: the path, the home, a
-// rootless daemon's runtime directory and Docker's own variables — nothing
-// of capsa's, which the home's env file decides.
+// dockerEnv is the environment Docker runs under: nothing of capsa's, which
+// the home's env file decides.
 func dockerEnv() []string {
 	out := envOf([]string{"PATH", "HOME", "XDG_RUNTIME_DIR"})
 	for _, kv := range os.Environ() {
@@ -371,17 +333,12 @@ func dockerEnv() []string {
 	return out
 }
 
-// envLine is one line of the env file: a key and its value as written.
 type envLine struct{ key, value string }
 
-// initEnv is the content of the env file: the two addresses every later
-// command needs, Compose's variables — the ports, the profile, the image tag
-// — and, as they were in init's own environment, the embeddings settings and
-// the key of a server behind an authenticating proxy. No key is in it that
-// was not in that environment — nor in the env file a rerun replaces (old):
-// a setting that reached capsa by the file alone is written again, as the
-// file held it. The environment's value stands over it when it has one: a
-// key held empty is no value.
+// initEnv is the content of the env file. A setting that reached capsa by the
+// file a rerun replaces is written again as the file held it, unless the
+// environment has a value for it; a key held empty is no value. No key is in
+// it that was in neither.
 func initEnv(in *initOptions, mode, helixAddr string, environ []string, old []envLine) []envLine {
 	lines := []envLine{{initKeyHelixURL, helixAddr}, {initKeyHTTPAddr, net.JoinHostPort(loopbackHost, in.httpPort)}}
 	if mode == initModeDocker {
@@ -423,9 +380,6 @@ func initEnv(in *initOptions, mode, helixAddr string, environ []string, old []en
 	return append(lines, passed...)
 }
 
-// initPassed is whether a setting reaches the env file as it was held — the
-// embeddings ones in both modes, the image tag in Docker's, a server's key
-// in the other.
 func initPassed(key, mode string) bool {
 	switch {
 	case strings.HasPrefix(key, initFromEnv):
@@ -438,9 +392,7 @@ func initPassed(key, mode string) bool {
 	return false
 }
 
-// oldEnv is the env file a rerun replaces, as it reads back, a line a key in
-// key order. A file that does not parse answers nothing: none of it is
-// written again.
+// oldEnv answers nothing for a file that does not parse: none of it is written again.
 func oldEnv(raw []byte) []envLine {
 	m, err := godotenv.Parse(bytes.NewReader(raw))
 	if err != nil {
@@ -454,8 +406,6 @@ func oldEnv(raw []byte) []envLine {
 	return out
 }
 
-// renderEnv is the env file's text: a comment saying what wrote it, then a
-// line a key, each value bare or quoted as an env file reads it.
 func renderInitEnv(lines []envLine) (string, error) {
 	var b strings.Builder
 	b.WriteString("# capsa: written by `capsa init`. The settings of every capsa command on this host\n" +
@@ -471,9 +421,8 @@ func renderInitEnv(lines []envLine) (string, error) {
 	return b.String(), nil
 }
 
-// envValue is a value as an env file holds it: bare when it is a word an env
-// file reads as itself, single-quoted otherwise. A value with a quote or a
-// newline is refused: an env file is a line a key.
+// envValue is a value as an env file holds it: bare or single-quoted. A value
+// with a quote or a newline is refused: an env file is a line a key.
 func envValue(key, v string) (string, error) {
 	if strings.ContainsAny(v, "'\n\r") {
 		return "", fmt.Errorf("%s cannot be written to the env file: a value with a quote or a newline is not an env file's line", key)
@@ -484,10 +433,8 @@ func envValue(key, v string) (string, error) {
 	return "'" + v + "'", nil
 }
 
-// initAgain is the rule of a home that holds an env file: refused (exit 1)
-// unless --yes. It answers the file that stands — kept as
-// .env.<the moment>.bak when the new one takes its place — for the settings
-// a rerun writes again.
+// initAgain is the rule of a home that holds an env file: refused unless
+// --yes. It answers the file that stands, for the settings a rerun writes again.
 func initAgain(envPath string, yes bool) ([]byte, error) {
 	raw, err := os.ReadFile(envPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -502,11 +449,9 @@ func initAgain(envPath string, yes bool) ([]byte, error) {
 	return raw, nil
 }
 
-// replaceEnvFile puts the env file in place, mode 0600 — it may hold a key.
-// The new text is written whole to a temporary file first; then the file
-// that stands, if one does, is kept as .env.<the moment>.bak and the
-// temporary one takes its name — a write that fails leaves what stood. The
-// backup's path is answered, empty when nothing stood.
+// replaceEnvFile puts the env file in place, mode 0600: it may hold a key. The
+// new text goes to a temporary file first, so a write that fails leaves what
+// stood; the backup's path is answered, empty when nothing stood.
 func replaceEnvFile(path, text string, now func() time.Time) (backup string, err error) {
 	tmp := path + ".tmp"
 	_ = os.Remove(tmp)
@@ -533,7 +478,6 @@ func replaceEnvFile(path, text string, now func() time.Time) (backup string, err
 	return backup, nil
 }
 
-// writeNewFile writes a file that does not stand, with the mode given.
 func writeNewFile(path, text string, perm os.FileMode) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
@@ -549,8 +493,7 @@ func writeNewFile(path, text string, perm os.FileMode) error {
 	return nil
 }
 
-// writeDefault puts a file of the binary's text in place: when one stands
-// and differs from it, the file is kept — true is answered — unless yes.
+// writeDefault: a file that stands and differs is kept (true) unless yes.
 func writeDefault(path, text string, yes bool) (bool, error) {
 	if old, err := os.ReadFile(path); err == nil && string(old) != text && !yes {
 		return true, nil
@@ -561,17 +504,13 @@ func writeDefault(path, text string, yes bool) (bool, error) {
 	return false, nil
 }
 
-// initComposeFiles is the two compose files of a home, out of the binary,
-// in the order they are written.
 var initComposeFiles = []struct{ name, text string }{
 	{initComposeName, capsa.ComposeYAML},
 	{initHostName, capsa.ComposeHostYAML},
 }
 
-// writeCompose writes the two compose files of a home, out of the binary. A
-// file that stands and differs from the binary's is kept — its name is
-// answered — unless yes: then it is written over. The env file decides
-// whether the home was made before: without one, yes is what writes over.
+// writeCompose writes the two compose files; a file that stands and differs
+// is kept, its name answered, unless yes.
 func writeCompose(home string, yes bool) (kept []string, err error) {
 	for _, f := range initComposeFiles {
 		k, err := writeDefault(filepath.Join(home, f.name), f.text, yes)
@@ -586,9 +525,7 @@ func writeCompose(home string, yes bool) (kept []string, err error) {
 }
 
 // writeUnit writes the systemd user unit of a home whose server is not
-// Compose's: `capsa serve` — this binary, by its absolute path — under the
-// home's env file. Enabled by nobody: the summary names the commands. A unit
-// that stands and differs is kept unless yes, as the compose files are.
+// Compose's; enabled by nobody: the summary names the commands.
 func writeUnit(path, envFile string, yes bool) (bool, error) {
 	unit, err := initUnit(envFile, capsaPath())
 	if err != nil {
@@ -615,19 +552,15 @@ func initUnit(envFile, exe string) (string, error) {
 // initDocker is how capsa init reaches Docker; a test replaces it.
 var initDocker initRunner = dockerCLI{}
 
-// The readiness probe and the clock of the wait for the server; tests
-// replace them — a probe that fails twice and answers, a clock that advances
-// without waiting.
+// The probe and the clock of the wait for the server; tests replace them.
 var (
 	initProbe = readinessCheck
 	initNow   = time.Now
 	initAfter = time.After
 )
 
-// awaitReady waits for the HTTP server on addr — `ready`'s own probe — for
-// at most initReadyTimeout: probed every initProbeEvery, a line on w when it
-// starts to wait and one every initReadyEvery after. A server that never
-// answers is an error naming the address and the last probe's reason.
+// awaitReady waits for the HTTP server on addr with `ready`'s own probe and
+// says so on w while it waits.
 func awaitReady(ctx context.Context, w io.Writer, probe func(string) error, addr string, now func() time.Time, after func(time.Duration) <-chan time.Time) error {
 	_, _ = fmt.Fprintf(w, "waiting for capsa on %s (up to %s)\n", addr, initReadyTimeout)
 	start := now()
@@ -653,9 +586,8 @@ func awaitReady(ctx context.Context, w io.Writer, probe func(string) error, addr
 	}
 }
 
-// init is `capsa init`: the steps in their order, each leaving what stands
-// when it fails. The document is printed whatever happens — with `stopped`,
-// the step it stopped at — and the command exits 1.
+// init is `capsa init`: the steps in their order, each leaving what stands when
+// it fails; the document is printed whatever happens.
 func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	home, err := in.homePath()
 	if err != nil {
@@ -728,9 +660,7 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	return c.initWrites(cmd, in, svc, doc, stop)
 }
 
-// awaitHelix waits for the server --helix names — `serve`'s own wait, through
-// the configuration's door — and writes the user unit of a home whose server
-// runs on this host.
+// awaitHelix waits for the server --helix names and writes the user unit.
 func (c *cli) awaitHelix(cmd *cobra.Command, in *initOptions, envPath string, doc *initDoc, stop func(string, error) error) error {
 	doc.Server.Unit = filepath.Join(doc.Home, initUnitName)
 	client, err := c.cfg.NewClient()
@@ -752,12 +682,9 @@ func (c *cli) awaitHelix(cmd *cobra.Command, in *initOptions, envPath string, do
 	return nil
 }
 
-// initWrites is what `capsa init` writes through the service: the console's
-// login, the two tokens, the import, the client's entry — last, as the one
-// step that can be done again with what the document shows. The interrupt
-// guard stands from before the login is made until the document is printed,
-// on every return path: an interrupt ends the step that runs, never the
-// print of what is shown once.
+// initWrites is the writes of `capsa init`, the client's entry last: the one
+// step that can be done again with what the document shows. Its interrupt
+// guard ends the step that runs, never the print of what is shown once.
 func (c *cli) initWrites(cmd *cobra.Command, in *initOptions, svc *service.Service, doc *initDoc, stop func(string, error) error) error {
 	ctx, stopGuard := applyContext(cmd.Context())
 	defer stopGuard()
@@ -790,10 +717,9 @@ func (c *cli) initWrites(cmd *cobra.Command, in *initOptions, svc *service.Servi
 	return nil
 }
 
-// initImport imports the directory through `capsa import`'s door. A refused
-// import undoes nothing that stands: the document is printed — the tokens
-// are in it, shown once — each finding on stderr, never a value, and the
-// command exits 1.
+// initImport imports the directory as `capsa import` does. A refused import
+// undoes nothing that stands: the document is printed, the tokens in it, each
+// finding on stderr and never a value.
 func initImport(ctx context.Context, cmd *cobra.Command, in *initOptions, svc *service.Service, doc *initDoc) error {
 	imp := initImportView{Slug: in.slug, Dir: in.bundle}
 	st, err := svc.ImportBundleWith(ctx, initActor, in.bundle, in.slug, service.ImportOptions{Wrap: in.wrap, Exclude: in.exclude, AllowSecrets: in.allowSecrets})
@@ -814,9 +740,8 @@ func initImport(ctx context.Context, cmd *cobra.Command, in *initOptions, svc *s
 	return nil
 }
 
-// initLogin makes the console's login unless it exists — kept, as on a rerun
-// with --yes. The password is read as `user add` reads it, or generated
-// without a terminal, and then shown once.
+// initLogin makes the console's login unless it exists, kept as on a rerun
+// with --yes.
 func initLogin(ctx context.Context, svc *service.Service, in *initOptions, users []store.User, doc *initDoc) error {
 	login := in.login
 	if login == "" {
@@ -845,10 +770,9 @@ func initLogin(ctx context.Context, svc *service.Service, in *initOptions, users
 	return nil
 }
 
-// initTokens makes the two tokens unless one of the names belongs to an
-// active token — kept, its secret shown once at its making. A name whose
-// token was revoked is free again: the token is made again under it. The
-// agent token's plaintext is answered for the client, empty when it was kept.
+// initTokens makes the two tokens unless one of the name is active, kept. A
+// name that belongs to a revoked token is free again: the token is made again under it.
+// The agent token's secret is answered for the client, empty when it was kept.
 func initTokens(ctx context.Context, svc *service.Service, tokens []store.Token, doc *initDoc) (string, error) {
 	var agent string
 	for _, t := range []struct{ name, scopes string }{{initAdminToken, initAdminScope}, {initAgentToken, initAgentScope}} {
@@ -869,10 +793,8 @@ func initTokens(ctx context.Context, svc *service.Service, tokens []store.Token,
 	return agent, nil
 }
 
-// initClient hands the agent token to the client: the entry `token create
-// --client` prints, applied with the client's own command under --apply —
-// under the guard of the command (ctx), a guard of its own for the wait, so
-// the interrupt that stops the client's command does not end capsa.
+// initClient hands the agent token to the client. Its wait has a guard of its
+// own: the interrupt that stops the client's command does not end capsa.
 func (c *cli) initClient(ctx context.Context, in *initOptions, agentToken string, doc *initDoc) error {
 	if agentToken == "" {
 		doc.Client = &clientConfig{Client: in.client, Note: "the token agent exists and is kept: its secret was shown once, at its making — " +
@@ -894,10 +816,8 @@ func (c *cli) initClient(ctx context.Context, in *initOptions, agentToken string
 	return err
 }
 
-// initPassword is the password of the console's login: with
-// --password-stdin the first line of the standard input, as `user add` reads
-// it; at a terminal, typed twice; without a terminal and without the flag,
-// generated — and then shown once, in the document.
+// initPassword is the console's password: read as `user add` reads it at a
+// terminal or with --password-stdin, else generated and shown once.
 func initPassword(fromStdin bool) (password string, generated bool, err error) {
 	if fromStdin || term.IsTerminal(int(os.Stdin.Fd())) {
 		password, err = readPassword(fromStdin)
@@ -912,7 +832,6 @@ func initPassword(fromStdin bool) (password string, generated bool, err error) {
 // initGeneratePassword makes a password: a test replaces it.
 var initGeneratePassword = generatePassword
 
-// generatePassword is initPasswordLength letters and digits of crypto/rand.
 func generatePassword() (string, error) {
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 	out := make([]byte, initPasswordLength)
@@ -926,9 +845,8 @@ func generatePassword() (string, error) {
 	return string(out), nil
 }
 
-// embeddings says what the env file holds for the vectors: `set` — an
-// endpoint of init's environment — `local` — the Compose profile — or
-// `none`: search by words alone until an endpoint is added.
+// embeddings says what the env file holds for the vectors: `set`, `local`, or
+// `none`, search by words alone until an endpoint is added.
 func (in *initOptions) embeddings(lines []envLine) string {
 	for _, l := range lines {
 		if l.key == initFromEnv+"BASE_URL" && l.value != "" {
@@ -941,10 +859,8 @@ func (in *initOptions) embeddings(lines []envLine) string {
 	return "none"
 }
 
-// printInitDoc prints the document on stdout and, on stderr, what a person
-// reads next: the home, where the console is, the login, what is not there
-// yet, and the next command. No secret is on stderr: the password generated
-// and the tokens are in the document, shown once.
+// printInitDoc prints the document on stdout and the next steps on stderr. No
+// secret is on stderr: the tokens are in the document, shown once.
 func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 	printJSON(doc)
 	w := cmd.ErrOrStderr()
@@ -975,10 +891,7 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 	_, _ = fmt.Fprintf(w, "next: %s capsa doctor\n", env)
 }
 
-// initDoc is the document `capsa init` prints: the home and its env file,
-// the server, the console's login (the password when capsa generated it —
-// shown once), the tokens (shown once), the client's entry when one was
-// asked for, the import, and the step it stopped at, when one failed.
+// initDoc is the document `capsa init` prints; a secret is in it once, at its making.
 type initDoc struct {
 	Home       string           `json:"home"`
 	EnvFile    string           `json:"env_file"`
@@ -995,10 +908,8 @@ type initDoc struct {
 	Stopped    string           `json:"stopped,omitempty"`
 }
 
-// initServerView is the server of a home: how it runs, where the HelixDB
-// server and the console are (the address without its password), and —
-// Compose's project, or the user unit. Kept names the files of the home
-// that stood and were not the binary's, and were left as they were.
+// initServerView is the server of a home; Kept names the files that stood,
+// were not the binary's, and were left as they were.
 type initServerView struct {
 	Mode       string   `json:"mode"`
 	URL        string   `json:"url"`
@@ -1008,8 +919,7 @@ type initServerView struct {
 	Kept       []string `json:"kept,omitempty"`
 }
 
-// initTokenView is a token of the document: its secret when capsa made it —
-// shown once — and `kept` when it existed.
+// initTokenView is a token of the document: its secret when capsa made it, or kept.
 type initTokenView struct {
 	Name   string   `json:"name"`
 	Scopes []string `json:"scopes"`
@@ -1017,8 +927,7 @@ type initTokenView struct {
 	Kept   bool     `json:"kept,omitempty"`
 }
 
-// initImportView is the import of the document: the stats when something
-// was stored, and false in `complete` when the run stopped.
+// initImportView: the stats when something was stored; complete is false when the run stopped.
 type initImportView struct {
 	Slug     string               `json:"slug"`
 	Dir      string               `json:"dir"`

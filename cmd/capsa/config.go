@@ -19,8 +19,6 @@ import (
 	"github.com/svetlovtech/capsa"
 )
 
-// newConfigCmd is `capsa config show|export|check`: the configuration of one
-// installation — seen, carried to another machine, and checked there.
 func newConfigCmd(c *cli) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "config",
@@ -31,34 +29,25 @@ func newConfigCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
-// ---------------------------------------------------------------------------
-// The settings, in one table
-// ---------------------------------------------------------------------------
-
 // scope is what `capsa config export` does with a setting.
 type scope uint8
 
 const (
-	// local is this machine's own — where the server listens, how it logs,
-	// a file's path. Never exported; the export names it as left out.
+	// local is this machine's own; an export never writes it.
 	local scope = iota
 	// shared must be the same for the same database to behave the same.
 	shared
-	// byFile is the path of a file the other machine may not have: written
-	// commented out, with the instruction to copy the file.
+	// byFile is a path the other machine may not have: written commented out.
 	byFile
 )
 
 // setting is one CAPSA_* variable the server reads, in the order of
-// .env.example. The table drives `config show` and `config export`; a test
-// binds it to that file and to the loader.
+// .env.example, which a test binds this table to.
 type setting struct {
 	name string
-	// value is the effective value — what LoadConfig resolved, the default
-	// included — or "" when there is none.
+	// value is the effective value, the default included; "" when there is none.
 	value func(c *capsa.Config) string
-	// secret is never shown as its value (set or empty) and is a placeholder
-	// in a redacted export. dsn is an address (the server's URL) whose
+	// secret is never shown as its value (set or empty). dsn is an address whose
 	// password is treated like one.
 	secret bool
 	dsn    bool
@@ -112,11 +101,9 @@ var configSettings = []setting{
 	{name: "CAPSA_TOOLS", value: func(c *capsa.Config) string { return strings.Join(c.Tools, ",") }, scope: shared},
 }
 
-// readinessAddrEnvName is not a server setting (`capsa ready` reads it), but
-// it belongs to the machine as the local settings do, and an export says so.
+// readinessAddrEnvName is not a setting, but belongs to the machine as the local ones do.
 const readinessAddrEnvName = "READINESS_ADDR"
 
-// keysOf are the names of the settings of one scope, in the table's order.
 func keysOf(s scope) []string {
 	var names []string
 	for _, k := range configSettings {
@@ -127,21 +114,13 @@ func keysOf(s scope) []string {
 	return names
 }
 
-// leftOutKeys are the keys an export never writes: the machine's own.
 func leftOutKeys() []string {
 	return append(keysOf(local), readinessAddrEnvName)
 }
 
 func seconds(d time.Duration) string { return strconv.Itoa(int(d.Seconds())) }
 
-// ---------------------------------------------------------------------------
-// config show
-// ---------------------------------------------------------------------------
-
-// newConfigShowCmd is `capsa config show`: every setting with the value in
-// effect — a secret as set or empty, the database password masked. It needs
-// a configuration that loads (the error of one that does not names the
-// setting) and never opens the database.
+// newConfigShowCmd is `capsa config show`: no server is opened.
 func newConfigShowCmd(c *cli) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
@@ -176,14 +155,12 @@ func newConfigShowCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
-// oneLine is a value with its line breaks written as \n: the default query
-// instruction holds one, and a table row is a line.
+// oneLine: a table row is a line, and the default query instruction holds a break.
 func oneLine(v string) string {
 	return strings.NewReplacer("\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(v)
 }
 
-// shownValue is a setting as `config show` prints it: a secret as set or
-// empty, a URL with its password masked, anything else as it is in effect.
+// shownValue: a secret as set or empty, a URL with its password masked.
 func shownValue(k setting, c *capsa.Config) string {
 	v := k.value(c)
 	switch {
@@ -198,16 +175,14 @@ func shownValue(k setting, c *capsa.Config) string {
 	return v
 }
 
-// isURL says whether an address is a URL with a host — the only form that
-// is ever echoed. Anything else may hold a password in a form nothing here
-// parses, so it is not echoed at all.
+// isURL says whether an address is a URL with a host, the only form that is
+// ever echoed: anything else may hold a password nothing here parses.
 func isURL(dsn string) bool {
 	u, err := url.Parse(dsn)
 	return err == nil && u.Host != ""
 }
 
-// maskDSN is the server's address with its password under *** — the way
-// `capsa doctor` shows one — or a word, when it is not a URL.
+// maskDSN is the server's address with its password under ***.
 func maskDSN(dsn string) string {
 	if !isURL(dsn) {
 		return "(not a URL)"
@@ -216,8 +191,7 @@ func maskDSN(dsn string) string {
 	return masked
 }
 
-// redactDSN is maskDSN with a placeholder instead of the password, for a
-// redacted export; changed says whether there was one to replace.
+// redactDSN is maskDSN with a placeholder; changed says whether there was one.
 func redactDSN(dsn string) (string, bool) {
 	if !isURL(dsn) {
 		return "(not a URL)", true
@@ -225,9 +199,7 @@ func redactDSN(dsn string) (string, bool) {
 	return dsnWithPassword(dsn, placeholderPassword)
 }
 
-// dsnWithPassword is an address with its password replaced by mark,
-// written as it is (not percent-encoded); changed says whether there was
-// one. A URL without a password comes back as it is.
+// dsnWithPassword is an address with its password replaced by mark, as it is written.
 func dsnWithPassword(dsn, mark string) (out string, changed bool) {
 	u, err := url.Parse(dsn)
 	if err != nil || u.User == nil {
@@ -240,8 +212,7 @@ func dsnWithPassword(dsn, mark string) (out string, changed bool) {
 	// url.String escapes what it does not let through; the doctor's form.
 	out = strings.ReplaceAll(u.String(), "%2A%2A%2A", "***")
 	if mark != "***" {
-		// After the scheme, `:***@` can only be the end of the userinfo:
-		// a username escapes a colon, an asterisk or an at-sign.
+		// After the scheme, `:***@` can only end the userinfo: a username escapes those characters.
 		i := strings.Index(out, "://")
 		j := strings.Index(out[i:], ":***@")
 		out = out[:i+j] + ":" + mark + "@" + out[i+j+len(":***@"):]
@@ -249,34 +220,24 @@ func dsnWithPassword(dsn, mark string) (out string, changed bool) {
 	return out, true
 }
 
-// ---------------------------------------------------------------------------
-// config export
-// ---------------------------------------------------------------------------
-
-// Formats of `capsa config export --format`.
 const (
 	exportEnv  = "env"
 	exportJSON = "json"
 )
 
-// Placeholders of a redacted export, in angle brackets: a server handed one
-// refuses to start rather than running with a wrong key or none at all. A
-// secret nobody set is not written at all — the file loads as it is, and the
-// other machine has no key to put back.
+// Placeholders of a redacted export: a server handed one refuses to start
+// rather than running with a wrong key or none at all. A secret nobody set
+// is not written at all.
 const (
 	placeholderSet      = "<set>"
 	placeholderPassword = "<password>"
 )
 
-// placeholderWarning is what `capsa config check` says of a setting whose
-// value in effect is a redacted export's placeholder: the file was used as it
-// was written, and this is the one to fill.
+// placeholderWarning is said of a setting that still holds a placeholder.
 func placeholderWarning(name string) string {
 	return name + " holds a redacted export's placeholder: put the real value back before use"
 }
 
-// placeholders names the settings whose value in effect is a placeholder of a
-// redacted export: a secret that was `<set>`, an address with `<password>`.
 func placeholders(c *capsa.Config) []string {
 	var names []string
 	for _, k := range configSettings {
@@ -288,8 +249,7 @@ func placeholders(c *capsa.Config) []string {
 	return names
 }
 
-// exportSummary is what `config export` prints on stdout once the file is
-// written.
+// exportSummary is what `config export` prints on stdout once the file is written.
 type exportSummary struct {
 	Path         string   `json:"path"`
 	Format       string   `json:"format"`
@@ -302,11 +262,8 @@ type exportSummary struct {
 	Note         string   `json:"note"`
 }
 
-// newConfigExportCmd is `capsa config export`: the shared settings as one
-// env file a second machine uses as it is — ENV_FILE=<file> capsa serve, or
-// copied as .env next to the binary. The file holds the database password
-// and the API keys in clear, so it goes to a file the command creates with
-// mode 0600 and never to stdout; --redact writes placeholders instead and
+// newConfigExportCmd is `capsa config export`: the shared settings as one env
+// file for another machine. It goes to a file of mode 0600; only --redact
 // may go to stdout.
 func newConfigExportCmd(c *cli) *cobra.Command {
 	var out, format string
@@ -316,8 +273,7 @@ func newConfigExportCmd(c *cli) *cobra.Command {
 		Short: "Write the shared settings as an env file for another machine",
 		Args:  cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			// The flags are parsed by now: a mistake in invoking the command
-			// is answered before any configuration is read.
+			// A wrong invocation is answered before any configuration is read.
 			if err := exportUsage(format, out, redact, force); err != nil {
 				return err
 			}
@@ -350,8 +306,6 @@ func newConfigExportCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
-// exportUsage refuses the flags of `capsa config export` as they cannot go
-// together: the format, and a file-less export that is not redacted.
 func exportUsage(format, out string, redact, force bool) error {
 	switch {
 	case format != exportEnv && format != exportJSON:
@@ -364,8 +318,7 @@ func exportUsage(format, out string, redact, force bool) error {
 	return nil
 }
 
-// printRedacted writes a redacted export to stdout — the file itself is the
-// output — and its summary to stderr as a diagnostic.
+// printRedacted: the file goes to stdout, its summary to stderr.
 func printRedacted(text string, sum *exportSummary) error {
 	if _, err := os.Stdout.WriteString(text); err != nil {
 		return fmt.Errorf("config export: %w", err)
@@ -375,9 +328,7 @@ func printRedacted(text string, sum *exportSummary) error {
 	return nil
 }
 
-// renderExport is the export in either format, and its summary. madeAt is
-// in the header: what the file is, when and by which capsa version it was
-// made.
+// renderExport is the export in either format, and its summary.
 func renderExport(c *capsa.Config, format string, redact bool, madeAt time.Time) (string, exportSummary, error) {
 	note := "use it with ENV_FILE set to the file (or copy it as .env next to the binary), then run `capsa config check` the same way on the other machine; "
 	if redact {
@@ -387,8 +338,7 @@ func renderExport(c *capsa.Config, format string, redact bool, madeAt time.Time)
 	}
 	sum := exportSummary{Format: format, Redacted: redact, LeftOut: leftOutKeys(),
 		RedactedKeys: []string{}, Commented: []string{}, Note: note}
-	// A value that is the default is written too: an explicit value travels,
-	// and a default can change between versions.
+	// A default is written too: it can change between versions.
 	values := map[string]string{}
 	for _, k := range configSettings {
 		switch k.scope {
@@ -418,11 +368,9 @@ func renderExport(c *capsa.Config, format string, redact bool, madeAt time.Time)
 	return text, sum, err
 }
 
-// exportValue is a shared setting's value in an export, whether it is a
-// placeholder, and whether it is written at all: under --redact a secret
-// that is set is <set>, a database password is <password>, and a secret
-// nobody set is not written — `<empty>` read back as a key, and the other
-// machine's check refused the file for a key beside no endpoint.
+// exportValue is a shared setting's value in an export. Under --redact a
+// secret nobody set is not written: `<empty>` reads back as a key beside no
+// endpoint.
 func exportValue(k setting, c *capsa.Config, redact bool) (value string, placeholder, written bool) {
 	v := k.value(c)
 	switch {
@@ -438,10 +386,8 @@ func exportValue(k setting, c *capsa.Config, redact bool) (value string, placeho
 	return v, false, true
 }
 
-// renderEnv is the env file: a header that says what it is, then the shared
-// settings in the table's order, each as a double-quoted value godotenv
-// reads back exactly — except one that ends with a backslash, which its
-// quoting cannot carry: that is an error, and the JSON format has it.
+// renderEnv is the env file. A value that ends with a backslash is an error:
+// the quoting cannot carry it, and the JSON format has it.
 func renderEnv(values map[string]string, sum *exportSummary, madeAt time.Time) (string, error) {
 	for _, k := range configSettings {
 		if v, written := values[k.name]; written && strings.HasSuffix(v, `\`) {
@@ -485,15 +431,13 @@ func renderEnv(values map[string]string, sum *exportSummary, madeAt time.Time) (
 	return b.String(), nil
 }
 
-// jsonExport is the JSON format of an export: the settings as one object,
-// and what the env format says in comments.
+// jsonExport is the JSON format of an export: the settings as one object.
 type jsonExport struct {
 	Export    exportAbout       `json:"export"`
 	Settings  map[string]string `json:"settings"`
 	Commented map[string]string `json:"commented,omitempty"`
 }
 
-// exportAbout is the header of a JSON export.
 type exportAbout struct {
 	Version  string   `json:"version"`
 	MadeAt   string   `json:"made_at"`
@@ -535,9 +479,7 @@ func renderJSONExport(values map[string]string, sum *exportSummary, madeAt time.
 }
 
 // envQuote writes v as a double-quoted value of an env file: the one form
-// godotenv reads back exactly. An unquoted value loses a `$` (it expands
-// variables) and everything after ` #`; in double quotes, backslash, quote,
-// newline, carriage return and dollar are the characters it reads.
+// godotenv reads back exactly. An unquoted value loses a `$` and what follows ` #`.
 func envQuote(v string) string {
 	var b strings.Builder
 	b.WriteByte('"')
@@ -561,10 +503,9 @@ func envQuote(v string) string {
 	return b.String()
 }
 
-// writePrivate writes text to path through a temporary file in the same
-// directory and a rename: the file is never half-written and is always mode
-// 0600 — CreateTemp's — even when it replaces one that was wider. Without
-// force an existing file is an error, never overwritten.
+// writePrivate writes text through a temporary file and a rename: the file is
+// never half-written and is always mode 0600, even when it replaces one that
+// was wider. Without force an existing file is an error.
 func writePrivate(path, text string, force bool) error {
 	if !force {
 		if _, err := os.Stat(path); err == nil {
@@ -592,21 +533,14 @@ func writePrivate(path, text string, force bool) error {
 	return nil
 }
 
-// ---------------------------------------------------------------------------
-// config check
-// ---------------------------------------------------------------------------
-
-// checkReport is what `capsa config check` answers: whether this machine, as
-// configured, can use the HelixDB server — reached, its indexes built, its
-// storage (the doctor's own checks). IndexesBuilt names the indexes this
-// check built, as every process does at its start.
+// checkReport is what `capsa config check` answers: whether this machine can
+// use the HelixDB server. IndexesBuilt names the indexes this check built.
 type checkReport struct {
 	OK           bool          `json:"ok"`
 	Version      string        `json:"version"`
 	Database     checkDatabase `json:"database"`
 	IndexesBuilt []string      `json:"indexes_built"`
-	// Warnings are the doctor's warnings: a server that keeps its data in
-	// memory, a build the server is not done with.
+	// Warnings are the doctor's warnings.
 	Warnings   []string        `json:"warnings"`
 	Embeddings checkEmbeddings `json:"embeddings"`
 	// Error is why the check failed: the doctor's failed checks, one a line.
@@ -628,19 +562,15 @@ type checkEmbeddings struct {
 	VectorSearch bool   `json:"vector_search"`
 }
 
-// modelWarning is said on every check: what a second machine can get wrong
-// without a word from the database. The model is recorded per chunk — a
-// vector another model made is not ranked, and `capsa index` makes it
-// again — but the instruction put before a query and the prefix put before
-// a document are not recorded anywhere.
+// modelWarning is said on every check: the model is recorded per chunk, but
+// the instruction put before a query and the prefix put before a document are
+// recorded nowhere.
 const modelWarning = "the database records which embedding model made each vector, but not the instruction or the prefix " +
 	"the texts were sent with: compare CAPSA_EMBEDDINGS_QUERY_INSTRUCTION and CAPSA_EMBEDDINGS_DOC_PREFIX with the export " +
 	"of the machine that indexed it — a query embedded under another instruction does not compare, and the search degrades without a word"
 
-// newConfigCheckCmd is `capsa config check`: on the other machine, after
-// ENV_FILE names the export — the HelixDB server reached, ready, with the
-// indexes of the graph built (the doctor's own checks), and the embedding
-// model this machine would use. Exit 1 when the server cannot be used.
+// newConfigCheckCmd is `capsa config check`: the doctor's own checks, and
+// the indexes of the graph built as every process builds them at its start.
 func newConfigCheckCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "check",
@@ -652,8 +582,7 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 				Embeddings: checkEmbeddings{BaseURL: c.cfg.EmbeddingsBaseURL, Model: c.cfg.EmbeddingsModel, Dim: c.cfg.EmbeddingsDim,
 					APIKey: "empty", VectorSearch: c.cfg.EmbeddingsBaseURL != ""},
 			}
-			// A redacted export used as it was written: each placeholder is
-			// named here as the one to fill, whatever the server answers.
+			// Each placeholder is named as the one to fill, whatever the server answers.
 			for _, name := range placeholders(&c.cfg) {
 				r.Warnings = append(r.Warnings, placeholderWarning(name))
 			}
@@ -684,10 +613,8 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 	}
 }
 
-// readChecks folds the doctor's checks into the report: a failed one is an
-// error (the server's own: the database is not reachable), a warning one a
-// warning; a passing one is said in full by `capsa doctor` and needs no word
-// here.
+// readChecks folds the doctor's checks into the report; a passing one is said
+// in full by `capsa doctor`.
 func (r *checkReport) readChecks(report *capsa.Report) {
 	for _, check := range report.Checks {
 		switch check.Status {

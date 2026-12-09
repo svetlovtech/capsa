@@ -21,8 +21,7 @@ import (
 	"github.com/svetlovtech/capsa"
 )
 
-// fakeDocker is the Docker of a test: what it was asked, and what it
-// answers. Nothing runs.
+// fakeDocker is the Docker of a test; nothing runs.
 type fakeDocker struct {
 	available error
 	upErr     error
@@ -44,9 +43,7 @@ func useDocker(t *testing.T, f *fakeDocker) {
 	t.Cleanup(func() { initDocker = prev })
 }
 
-// fastClock is a clock that advances initProbeEvery a call, and an after
-// that answers at once: the wait for the server runs its two minutes
-// without waiting.
+// fastClock: the wait for the server runs its two minutes without waiting.
 func fastClock() (now func() time.Time, after func(time.Duration) <-chan time.Time) {
 	clock := time.Unix(0, 0)
 	now = func() time.Time {
@@ -61,8 +58,7 @@ func fastClock() (now func() time.Time, after func(time.Duration) <-chan time.Ti
 	return now, after
 }
 
-// useProbe gives the command's wait for the server a probe of the test's
-// own and the fast clock.
+// useProbe gives the command's wait for the server a probe of the test's own and the fast clock.
 func useProbe(t *testing.T, probe func(string) error) {
 	t.Helper()
 	prevProbe, prevNow, prevAfter := initProbe, initNow, initAfter
@@ -84,8 +80,7 @@ func initRun(t *testing.T, args ...string) (int, captured, initDoc) {
 
 func refused(string) error { return errors.New("connection refused") }
 
-// A home without a server: the env file and the two compose files stand, the
-// wait for the server is bounded, and the document says where it stopped.
+// A home without a server: the env file and the two compose files stand, and the document says where it stopped.
 func TestInitDockerWritesTheHomeAndWaitsForTheServer(t *testing.T) {
 	clearSettings(t)
 	t.Setenv(envEmbeddingsAPIKey, "k")
@@ -110,9 +105,7 @@ func TestInitDockerWritesTheHomeAndWaitsForTheServer(t *testing.T) {
 	assert.Contains(t, out.stderr, "still waiting for capsa on 127.0.0.1:8116: 10s")
 	assert.Contains(t, out.stderr, "stopped at ready: the env file stands")
 
-	// The env file stands, 0600, with what the later commands need: the
-	// embeddings settings of init's environment — a key among them — and
-	// never the key of a server behind a proxy, which Compose's is not.
+	// The env file carries the embeddings settings, a key among them, and never the key of a server behind a proxy.
 	raw, err := os.ReadFile(filepath.Join(home, initEnvName))
 	require.NoError(t, err)
 	info, err := os.Stat(filepath.Join(home, initEnvName))
@@ -189,9 +182,7 @@ func TestInitRefusesAContainer(t *testing.T) {
 	assert.Contains(t, out.stderr, "not in a container")
 }
 
-// A home that holds an env file is refused until --yes; with it the file is
-// the backup and the new one stands — whole, with nothing temporary left,
-// and a setting that stood in the old file alone written again.
+// A home that holds an env file is refused until --yes; with it the file is the backup and its own settings are written again.
 func TestInitAgainKeepsTheEnvFile(t *testing.T) {
 	clearSettings(t)
 	home := t.TempDir()
@@ -234,9 +225,7 @@ func TestInitAgainKeepsTheEnvFile(t *testing.T) {
 	require.Len(t, docker.ups, 1, "`up -d` runs again: nothing moves in a running installation")
 }
 
-// A compose file of the home that is not the binary's is kept — named in the
-// document — and written over by --yes alone; the other one, untouched, is
-// the binary's.
+// A compose file that is not the binary's is kept until --yes, the other one untouched.
 func TestInitKeepsAComposeFileThatIsNotTheBinarys(t *testing.T) {
 	clearSettings(t)
 	home := filepath.Join(t.TempDir(), "home")
@@ -266,10 +255,7 @@ func TestInitKeepsAComposeFileThatIsNotTheBinarys(t *testing.T) {
 	assert.Equal(t, capsa.ComposeYAML, string(got), "--yes writes the binary's over it")
 }
 
-// The import runs before the client's step: on a rerun the agent token is
-// kept — its secret shown once, nothing to hand over — and the import goes
-// on all the same; the client's step is the one that stops, and names the
-// way back in.
+// On a rerun the agent token is kept and the import goes on; the client's step is the one that stops.
 func TestInitImportsBeforeTheClient(t *testing.T) {
 	clearSettings(t)
 	bundle, err := filepath.Abs(filepath.Join("..", "..", "testdata", "smoke"))
@@ -295,9 +281,7 @@ func TestInitImportsBeforeTheClient(t *testing.T) {
 	assert.Contains(t, out.stderr, "stopped at client")
 }
 
-// A token of the home's names that was revoked is made again under its name:
-// the rerun answers the new token's secret, the one that stayed active is
-// kept.
+// A revoked token's name is free again on a rerun: the token is made under it, its secret shown, the active one kept.
 func TestInitMakesATokenAgainUnderARevokedName(t *testing.T) {
 	clearSettings(t)
 	url := scratch(t)
@@ -320,10 +304,7 @@ func TestInitMakesATokenAgainUnderARevokedName(t *testing.T) {
 	assert.NotEmpty(t, doc.Tokens[1].Token, "shown once, at its making")
 }
 
-// The interrupt guard stands from before the login is made until the
-// document is printed: an interrupt in a step that writes through the
-// service ends that step — the document is printed, with no secret — and
-// the command exits 1.
+// An interrupt in a write through the service ends that step: the document is printed, with no secret.
 func TestInitInterruptedAfterTheServerPrintsTheDocument(t *testing.T) {
 	clearSettings(t)
 	url := scratch(t)
@@ -343,9 +324,7 @@ func TestInitInterruptedAfterTheServerPrintsTheDocument(t *testing.T) {
 	t.Cleanup(func() { applyContext = prev })
 	home := filepath.Join(t.TempDir(), "home")
 	useDocker(t, &fakeDocker{})
-	// The interrupt lands as the server is up: between the wait and the
-	// first write through the service. It reaches that step — the guard's
-	// context is the one it runs under.
+	// The interrupt lands between the wait and the first write through the service.
 	useProbe(t, func(string) error {
 		armed = true
 		return nil
@@ -362,8 +341,7 @@ func TestInitInterruptedAfterTheServerPrintsTheDocument(t *testing.T) {
 	require.NotNil(t, interrupt, "the guard stood over the writes")
 }
 
-// The import runs under the guard's context: cancelled, it stops at once —
-// nothing stored — and the document is printed with the step it stopped at.
+// An import under an interrupt stops at once: nothing stored, the document printed.
 func TestInitImportUnderAnInterruptPrintsTheDocument(t *testing.T) {
 	c := loadedCLI(t)
 	svc, err := c.service()
@@ -381,9 +359,7 @@ func TestInitImportUnderAnInterruptPrintsTheDocument(t *testing.T) {
 	assert.False(t, doc.Imports[0].Complete)
 }
 
-// The wait for the server: a probe that fails twice and answers costs three
-// calls and one line; one that never answers ends at two minutes, a line
-// every ten seconds; an interrupt ends it.
+// The wait for the server: three calls and one line, two minutes, an interrupt.
 func TestAwaitReady(t *testing.T) {
 	now, after := fastClock()
 	var out strings.Builder
@@ -415,8 +391,7 @@ func TestAwaitReady(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-// A value is written as an env file reads it back: bare or single-quoted;
-// a quote or a newline is refused.
+// A value is written as an env file reads it back; a quote or a newline is refused.
 func TestEnvValueIsReadBackAsWritten(t *testing.T) {
 	bare, err := envValue("CAPSA_A", "http://127.0.0.1:9/v1?a=b&c=d")
 	require.NoError(t, err)
@@ -436,8 +411,7 @@ func TestEnvValueIsReadBackAsWritten(t *testing.T) {
 	assert.Equal(t, map[string]string{"CAPSA_A": "word", "CAPSA_B": "a b#c=d$e\"f", "CAPSA_C": "", "CAPSA_D": "CAPSA_B=a b"}, got)
 }
 
-// The user unit names the env file twice and the binary; a `%` is doubled
-// and whitespace is refused.
+// The user unit names the env file twice and the binary; a `%` is doubled.
 func TestInitUnitText(t *testing.T) {
 	unit, err := initUnit("/home/o/100%/.env", "/usr/bin/capsa")
 	require.NoError(t, err)
@@ -447,10 +421,7 @@ func TestInitUnitText(t *testing.T) {
 	require.Error(t, err, "a unit's line is read as words")
 }
 
-// The settings of init's environment reach the env file as they were, in
-// key order, in the mode they belong to — and on a rerun a setting that
-// stood in the old file alone is written again, as the file held it; the
-// environment's value stands over it.
+// The settings of init's environment reach the env file as they were; on a rerun the environment's value stands over the old file's.
 func TestInitEnvPassesTheEnvironment(t *testing.T) {
 	in := &initOptions{httpPort: "8116", helixPort: "6969"}
 	environ := []string{"PATH=/bin", "CAPSA_EMBEDDINGS_MODEL=m", "CAPSA_EMBEDDINGS_BASE_URL=", initKeyImageTag + "=edge", initKeyHelixKey + "=k", "CAPSA_EMBEDDINGS_API_KEY=k"}
@@ -478,9 +449,7 @@ func TestInitEnvPassesTheEnvironment(t *testing.T) {
 	assert.Empty(t, oldEnv(nil), "no file: nothing to write again")
 }
 
-// Compose's project is a home's own: its name and the digest of its path —
-// the same on a rerun, another for another home of the same name, and
-// always a name Compose takes.
+// Compose's project is a home's own, and always a name Compose takes.
 func TestInitProject(t *testing.T) {
 	assert.Equal(t, initProject("/srv/a/capsa"), initProject("/srv/a/capsa"), "a rerun selects the same project")
 	assert.NotEqual(t, initProject("/srv/a/capsa"), initProject("/srv/b/capsa"), "two homes of one name: two projects")
@@ -488,9 +457,7 @@ func TestInitProject(t *testing.T) {
 	assert.Regexp(t, `^[a-z0-9_-]+-[0-9a-f]{8}$`, initProject("/srv/A/Capsa X"), "a name Compose would not take is kept to one it does")
 }
 
-// A server's address is shown without its password — in the document, on
-// every path that prints it — and a value that is refused is not echoed at
-// all. The env file alone holds the address as it was given.
+// A server's address is shown without its password; a refused value is not echoed.
 func TestInitShowsNoPasswordOfAServer(t *testing.T) {
 	assert.Equal(t, "http://u:***@helix.example:6969/v1", initMaskURL("http://u:secret-one@helix.example:6969/v1"))
 	assert.Equal(t, "https://helix.example:6969", initMaskURL("https://helix.example:6969"))
@@ -510,8 +477,7 @@ func TestInitShowsNoPasswordOfAServer(t *testing.T) {
 	url := scratch(t)
 	_, port, err := net.SplitHostPort(strings.TrimPrefix(url, "http://"))
 	require.NoError(t, err)
-	// The test's server takes the userinfo as it takes any request: whether
-	// it answers or not, the document prints the address without the password.
+	// Whether the test's server answers or not, the document prints no password.
 	code, out, doc := initRun(t, "init", "--home", home, "--helix", "http://u:secret-five@"+net.JoinHostPort("127.0.0.1", port))
 	assert.Contains(t, []int{exitOK, exitFail}, code, out.stderr)
 	assert.Equal(t, "http://u:***@"+net.JoinHostPort("127.0.0.1", port), doc.Server.URL)
@@ -522,9 +488,7 @@ func TestInitShowsNoPasswordOfAServer(t *testing.T) {
 	assert.Contains(t, got[initKeyHelixURL], "u:secret-five@", "the env file holds the address as it was given")
 }
 
-// On a server that exists: the env file, the unit, the login with a
-// generated password, the two tokens and the import — and again with --yes,
-// the login and the tokens kept.
+// On a server that exists: the home, the login, the two tokens and the import; again with --yes, the login and the tokens kept.
 func TestInitOnAnExistingServer(t *testing.T) {
 	clearSettings(t)
 	bundle, err := filepath.Abs(filepath.Join("..", "..", "testdata", "smoke"))
@@ -584,9 +548,7 @@ func TestInitOnAnExistingServer(t *testing.T) {
 	assert.EqualValues(t, 3, doc.Imports[0].Stats.Unchanged)
 }
 
-// Docker's mode on the test's server: the home's HelixDB port is the
-// server's, and the client's entry points a stdio server at the home's env
-// file, with the agent token.
+// Docker's mode on the test's server: the client's entry points a stdio server at the home's env file.
 func TestInitDockerModeOnTheTestServer(t *testing.T) {
 	clearSettings(t)
 	url := scratch(t)
@@ -618,9 +580,7 @@ func TestInitDockerModeOnTheTestServer(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(home, initUnitName))
 }
 
-// A directory the import refuses stops the command after everything else
-// stands: the tokens are in the document, shown once, each finding on
-// stderr and never a value.
+// A refused import stops the command after everything else stands; each finding is on stderr, never a value.
 func TestInitStopsAtARefusedImport(t *testing.T) {
 	clearSettings(t)
 	url := scratch(t)

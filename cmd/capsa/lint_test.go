@@ -22,9 +22,7 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// cliRun drives the CLI in process the way main does: stdout (the commands
-// that print JSON write to os.Stdout) and stderr land in one string, and
-// the exit status is 0 for nil, 2 for a usage error and 1 for anything else.
+// cliRun drives the CLI in process the way main does; the status is 0, 2 for a usage error, 1 for anything else.
 func cliRun(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	root := newRootCmd()
@@ -54,8 +52,7 @@ func exitCode(err error) int {
 	return 1
 }
 
-// Command and flag names of `capsa lint`, the lint severity level, and the
-// stray argument of the usage-error tests.
+// Command and flag names of `capsa lint`, a severity level, and a stray argument.
 const (
 	cmdLint       = "lint"
 	flagFormat    = "--format"
@@ -122,8 +119,7 @@ func TestLintFormats(t *testing.T) {
 		Message: "the frontmatter does not parse as YAML (§4)"}, rep.Findings[1])
 	assert.Equal(t, "add title from the first heading", rep.Fixable()[0].Fix)
 
-	// SARIF 2.1.0: one run, the registry as the driver's rules, every
-	// result pointing at its rule.
+	// SARIF 2.1.0: one run, the registry as the driver's rules, every result pointing at its rule.
 	out, err = cliRun(t, cmdLint, flagDir, fixtureMessy, flagFormat, "sarif")
 	assert.Equal(t, 1, exitCode(err), "the exit status does not depend on the format")
 	var log struct {
@@ -209,15 +205,12 @@ func TestLintTextOfBundleLevel(t *testing.T) {
 	assert.Contains(t, out, "-: info [OKF-I013] the bundle declares no okf_version")
 }
 
-// The missing targets make the bundle's demand visible: the text format names
-// the first five after the verdict, JSON carries the whole ranked list, and
-// SARIF is as it was — one result a finding, none for a target. A directory
-// of t.TempDir() is one a test, so each bundle sits in its own subdirectory.
+// The missing targets: the text format names the first five, JSON the whole
+// ranked list, SARIF none. Each bundle sits in its own subdirectory of t.TempDir().
 func TestLintMissingTargets(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "six")
 	require.NoError(t, os.MkdirAll(root, 0o755))
-	// Seven links, six targets: /a.md and a.md differ as written and resolve
-	// to one, so they are two findings and two references.
+	// Seven links, six targets: /a.md and a.md differ as written and resolve to one.
 	require.NoError(t, os.WriteFile(filepath.Join(root, "wants.md"), []byte("---\ntype: x\n---\n# Wanted\n\n"+
 		"See [a](/a.md), [a again](a.md), [b](/b.md), [c](/c.md), [d](/d.md), [e](/e.md) and [f](/f.md).\n"), 0o644))
 
@@ -292,8 +285,7 @@ func TestLintRulesFlag(t *testing.T) {
 	assert.Equal(t, "OKF-W006", rules[10]["ID"])
 }
 
-// --fix is a dry run unless --yes: it says what would change and exits 1;
-// with --yes it writes the files through the bundle root.
+// --fix is a dry run unless --yes: it says what would change and exits 1.
 func TestLintFixDirectory(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.CopyFS(root, os.DirFS(filepath.Join("..", "..", "testdata", "lint", "fixable"))))
@@ -343,8 +335,7 @@ func readFixture(t *testing.T, root, p string) string {
 	return string(raw)
 }
 
-// --slug lints a stored bundle through the service: an import reports what
-// the linter found, a dry run changes nothing, --yes stores new versions.
+// --slug lints a stored bundle through the service: a dry run changes nothing, --yes stores new versions.
 func TestLintStoredBundle(t *testing.T) {
 	client := testdb.New(t)
 	t.Setenv(envHelixURL, client.URL())
@@ -390,9 +381,8 @@ func TestLintStoredBundle(t *testing.T) {
 	assert.ErrorIs(t, err, service.ErrNoBundle)
 }
 
-// hygieneFiles is the bundle both doors lint — four concepts in two folders
-// under two types and two writers, every signal at least once but a giant
-// and a stale one — in path order. hygieneRoot lays it out.
+// hygieneFiles is the bundle both the directory and the stored lint read: four
+// concepts in two folders, two types and two writers, every signal but a giant and a stale one.
 var hygieneFiles = []struct{ path, content string }{
 	// One word and an unknown key, linked both ways with joy.
 	{"services/chat.md", "---\ntype: Service\ntitle: chat\ndescription: The bridge\nowner: team-x\ngenerated: { by: agent:a, at: \"2026-06-20T00:00:00Z\" }\n---\n# chat\n\nSee [joy](joy.md).\n"},
@@ -402,8 +392,7 @@ var hygieneFiles = []struct{ path, content string }{
 	{"run/notes.md", "---\ntype: How-to\ntitle: Field notes\n---\n# notes\n"},
 }
 
-// hygieneRoot lays hygieneFiles out in a directory of its own: what --dir
-// lints, and what an import stores.
+// hygieneRoot lays hygieneFiles out in a directory of its own: what --dir lints, and what an import stores.
 func hygieneRoot(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
@@ -414,11 +403,8 @@ func hygieneRoot(t *testing.T) string {
 	return root
 }
 
-// `--slug` answers the hygiene after the verdict: the counts a line, the
-// keys most used, the target nobody wrote, the three tables and the backlog
-// in the text format, a "hygiene" key in the JSON document — and nothing of
-// it for SARIF or under --fix. The block carries no title, no description
-// and no key's value.
+// `--slug` answers the hygiene after the verdict: a block in the text format,
+// a "hygiene" key in JSON, nothing for SARIF or under --fix, and no title, description or key's value.
 func TestLintStoredHygiene(t *testing.T) {
 	client := testdb.New(t)
 	t.Setenv(envHelixURL, client.URL())
@@ -482,9 +468,7 @@ func TestLintStoredHygiene(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, out, "\"hygiene\"", "SARIF is as it was")
 
-	// One grouping, two doors: the directory the bundle was imported from
-	// answers the same block — its path for the slug, and no backlog, which
-	// a directory has none of.
+	// The directory the bundle was imported from answers the same block, without a backlog.
 	i = strings.Index(block, "Hygiene of kb:")
 	require.NotEqual(t, -1, i)
 	stored := block[i:]
@@ -501,10 +485,8 @@ func TestLintStoredHygiene(t *testing.T) {
 	assert.NotContains(t, out, "\"hygiene\"", "a fix run prints the run, not the summary")
 }
 
-// `--dir` answers the hygiene after its verdict as `--slug` does — the same
-// lines, the directory for the name and its own last line: no backlog. The
-// JSON document carries the summary under "hygiene" with no "backlog" key;
-// SARIF and a --fix run print no block. No server: a directory needs none.
+// `--dir` answers the hygiene after its verdict as `--slug` does, without a
+// backlog, and needs no server.
 func TestLintDirectoryHygiene(t *testing.T) {
 	clearSettings(t)
 	root := hygieneRoot(t)
@@ -563,11 +545,8 @@ func TestLintDirectoryHygiene(t *testing.T) {
 	assert.NotContains(t, out, "\"hygiene\"", "a fix run prints the run, not the summary")
 }
 
-// The lease invariant holds for the CLI too. `capsa lint --slug --fix --yes`
-// writes as the process, with a token of no id, and a token of no id holds
-// no lease: a fix that would change a claimed task is refused with the
-// holder named — exit 1, the task at its version — where it used to land.
-// Once the task is free, the fix lands.
+// `capsa lint --slug --fix --yes` writes as the process, and a token of no id
+// holds no lease: a fix that would change a claimed task is refused, exit 1.
 func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 	clearSettings(t)
 	client := testdb.New(t)
@@ -623,11 +602,8 @@ func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 	assert.Contains(t, freed.Content, "title: Held\n")
 }
 
-// `capsa lint --dir --exclude`: what the patterns name is left out of the
-// lint and of its hygiene — the scan's, once, a name at any depth — and the
-// fixes are the lint's: an excluded file has none, before and after a fix.
-// With --slug the flag is a usage error: its patterns name paths of a
-// directory, and a stored bundle has none.
+// `capsa lint --dir --exclude`: what the patterns name is left out of the lint,
+// its hygiene and its fixes. With --slug the flag is a usage error.
 func TestLintExclude(t *testing.T) {
 	root := hygieneRoot(t)
 	out, err := cliRun(t, cmdLint, flagDir, root, "--exclude", "joy.md")
@@ -642,8 +618,7 @@ func TestLintExclude(t *testing.T) {
 	assert.Contains(t, out, "2 files checked: ")
 	assert.Contains(t, out, "Hygiene of "+root+": 2 concepts (2 current); ")
 
-	// The fixes of an excluded file are not offered; the others are. After
-	// a fix the lint is the same scan, and the excluded file is not written.
+	// The fixes of an excluded file are not offered, and it is not written.
 	out, err = cliRun(t, cmdLint, flagDir, fixtureFixable, "--fix", "--exclude", "a.md")
 	assert.Equal(t, 1, exitCode(err), "the index's own fix is still a change")
 	assert.NotContains(t, out, "concepts/a.md: ", "the excluded file's fixes are not offered")

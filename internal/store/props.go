@@ -1,10 +1,8 @@
 package store
 
-// The graph's names that more than one family reads or writes. A name that
-// one family alone uses stays where that family is (taskRank, the lease's,
-// PropTextNorm). The contract of the graph is the package comment of
-// internal/helixdb/schema.go; these are its names in the store's words, and
-// a request carries the same bytes as it did with the literals.
+// The graph's names that more than one family reads or writes; a name one
+// family alone uses stays with it. The contract is the package comment of
+// internal/helixdb/schema.go.
 const (
 	// $id is a node's id.
 	propID = "$id"
