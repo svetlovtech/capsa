@@ -102,7 +102,7 @@ with `bge-m3` on a local Ollama: `memory_search` 2 355 bytes, `memory_get`
 
 | Tool | What is cut, and how the rest is fetched |
 | --- | --- |
-| `memory_get`, `task_claim` | A content longer than the budget is a window from `offset` of at most `limit` bytes, with `truncated: true`, `next_offset` and `content_bytes`; the windows, end to end, are the file. A concept whose own fields are over the budget has its `neighbors` cut too, and says `neighbors_total`; its near edges go after them, the farthest first. |
+| `memory_get`, `task_claim` | A content longer than the budget is a window from `offset` of at most `limit` bytes, with `truncated: true`, `next_offset` and `content_bytes`; the windows, end to end, are the file. A concept whose own fields are over the budget has its `neighbors` cut too, and says `neighbors_total`; its near edges go after them, the farthest first; the window of the content is made again after each cut. |
 | `memory_search` | Every chunk text is shortened first, to the same number of bytes, each ending with ` …(+N bytes)`. When the hits' metadata does not fit, hits go from the end and `hits_dropped` says how many. |
 | `memory_list`, `task_list` | A page is cut to the budget and the cursor follows the last row kept. |
 | `okf_lint` | A cut report says `truncated: true` and `findings_total`; when the `missing_targets` alone are over the budget, the least wanted go. |

@@ -564,46 +564,62 @@ func nearViews(edges []store.NearEdge) []nearEdgeView {
 }
 
 // concept prepares a concept answer: its content as a window of the byte
-// budget, and — when even an empty window leaves the answer too large —
-// fewer neighbours, then fewer near edges, the farthest first.
+// budget, and — when no content fits while the file has more, or when even
+// an empty window leaves the answer too large — fewer neighbours, then fewer
+// near edges, the farthest first. The rows are cut against the widest window,
+// and the window is made again after each cut: the bytes a cut frees go to
+// the content.
 func (s *Server) concept(base *conceptOutput, v *service.ConceptView, offset, limit int) conceptOutput {
 	out := s.window(base, v.Content, offset, limit)
-	if !s.fits(&out) && len(out.Neighbors) > 0 {
+	if s.starved(&out) && len(out.Neighbors) > 0 {
 		out.NeighborsTotal = len(out.Neighbors)
+		wide := widest(&out)
 		out.Neighbors = fitRows(s, out.Neighbors, func(rows []neighborView) any {
-			c := out
+			c := wide
 			c.Neighbors = rows
 			return &c
 		})
+		out = s.window(&out, v.Content, offset, limit)
 		out.Truncated = true
 	}
-	if !s.fits(&out) && len(out.Near) > 0 {
+	if s.starved(&out) && len(out.Near) > 0 {
+		wide := widest(&out)
 		out.Near = fitRows(s, out.Near, func(rows []nearEdgeView) any {
-			c := out
+			c := wide
 			c.Near = rows
 			return &c
 		})
+		out = s.window(&out, v.Content, offset, limit)
 		out.Truncated = true
 	}
 	return out
+}
+
+// starved says the rows of a concept answer give way: the answer is over the
+// byte budget, or it holds no content and says there is more.
+func (s *Server) starved(out *conceptOutput) bool {
+	return !s.fits(out) || (out.Content == "" && out.Truncated)
 }
 
 // window fills a concept answer's content with a window of text: from offset, at most limit bytes,
 // within what the byte budget leaves once the answer's own fields are counted. base is the answer
 // with every other field set and its content ignored.
 func (s *Server) window(base *conceptOutput, content string, offset, limit int) conceptOutput {
-	// The overhead is the answer with no content and the widest window
-	// fields: the budget leaves the window what is left.
-	probe := *base
-	probe.Truncated, probe.NextOffset, probe.ContentBytes = true, 1<<30, 1<<31
-	probe.Content = ""
-	w := s.cut(content, offset, limit, s.opts.MaxResultBytes-jsonBytes(probe))
+	w := s.cut(content, offset, limit, s.opts.MaxResultBytes-jsonBytes(widest(base)))
 	out := *base
 	out.Content, out.Truncated, out.NextOffset, out.ContentBytes = w.part, w.more, 0, 0
 	if w.more {
 		out.NextOffset, out.ContentBytes = w.next, w.size
 	}
 	return out
+}
+
+// widest is an answer with no content and the widest window fields: what the byte budget leaves
+// to a window, and what a cut of rows is measured against — what it leaves is the window's.
+func widest(c *conceptOutput) conceptOutput {
+	w := *c
+	w.Truncated, w.NextOffset, w.ContentBytes, w.Content = true, 1<<30, 1<<31, ""
+	return w
 }
 
 func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInput) (*gomcp.CallToolResult, listOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value

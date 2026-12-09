@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- **mcp** — `memory_get` answers content again once its neighbour and near rows are cut to the byte budget: the window of the content is made again after each cut.
 - **import** — `capsa import` answers one document when its indexing step fails: the files are stored and the chunks embedded that were are counted in it.
 
 ## [0.3.7] - 2026-12-09
