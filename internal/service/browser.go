@@ -99,6 +99,22 @@ func (s *Service) ConceptVersion(ctx context.Context, tok *store.Token, slug, co
 	return v, nil
 }
 
+// ConceptAtVersion is a concept with the file of one of its versions: every field is the concept's as
+// it stands, and Content is what version n wrote. A version the concept never had answers ErrNotFound,
+// as a concept that is not there does.
+func (s *Service) ConceptAtVersion(ctx context.Context, tok *store.Token, slug, conceptPath string, n int) (*ConceptView, error) {
+	v, err := s.GetConcept(ctx, tok, slug, conceptPath)
+	if err != nil {
+		return nil, err
+	}
+	old, err := s.ConceptVersion(ctx, tok, slug, conceptPath, n)
+	if err != nil {
+		return nil, err
+	}
+	v.Content = old.Content
+	return v, nil
+}
+
 // ConceptChunks lists a concept's chunks in ordinal order after the ordinal
 // after (−1: from the first): the place, the heading, the size of the text,
 // a hash of the heading and the text, and the state of the vector — the
