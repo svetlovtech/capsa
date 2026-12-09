@@ -17,9 +17,7 @@ import (
 // was written from: a list of episode ids. An `x-` key, by the convention
 // x-capsa-depends-on set (OKF §4.1: a producer names its own keys
 // x-<producer>-<name>), and not `sources`: an entry there costs some 170
-// bytes an episode in every memory_get against about 15 for an id here, and
-// an episode is in no bundle directory that a `sources.resource` could name
-// until episodes export.
+// bytes an episode in every memory_get against about 15 for an id here.
 const DerivedFromKey = "x-capsa-derived-from"
 
 // MaxDerivedFrom is the most episodes one write may cite.
@@ -28,22 +26,18 @@ const MaxDerivedFrom = 200
 // ErrHumanReviewed marks a write refused because the concept it cites
 // episodes onto is human-reviewed. A whole-file put does not restamp
 // generated.at, so a verified concept could otherwise change
-// under a person's verification and keep its tier; the draft-and-task path
-// is the only one a consolidated write has to a verified concept.
+// under a person's verification and keep its tier.
 var ErrHumanReviewed = errors.New("capsa: a human-reviewed concept is not rewritten by a write that cites episodes")
 
 // DerivedFrom cites the episodes a write consolidates. Their ids are merged
 // into the file's x-capsa-derived-from as a line edit — the entries the
 // file already has stay in order, none is repeated, a CRLF file stays CRLF
-// — and the write records them in one transaction three times: in the file,
-// in memory_episode_sources (so the inbox shows cited_by and the console
-// lists a concept's episodes without opening sealed files) and in the audit
-// row's `episodes`. Every id must be an episode of the write's bundle,
-// whatever its state — citing an old, consolidated episode is legitimate
-// provenance; a foreign id refuses the write (store.ErrNotFound) and
-// nothing is stored. Onto a human-reviewed concept the write is refused
-// with ErrHumanReviewed. A later whole-file put that drops the key empties
-// the link rows: the table follows the file.
+// — and the write records them in one request three times: in the file,
+// in the CITES edges and in the audit row's `episodes`. Every id must be an
+// episode of the write's bundle, whatever its state; a foreign id refuses
+// the write (store.ErrNotFound) and nothing is stored. Onto a human-reviewed
+// concept the write is refused with ErrHumanReviewed. A later whole-file put
+// that drops the key empties the edges: they follow the file.
 func DerivedFrom(ids []int64) WriteOption {
 	return func(o *writeOptions) {
 		if len(ids) == 0 {
@@ -55,8 +49,7 @@ func DerivedFrom(ids []int64) WriteOption {
 	}
 }
 
-// ErrInvalidDerivedFrom marks cited episodes that make no sense: an id
-// that is not positive, or too many of them.
+// ErrInvalidDerivedFrom marks cited episodes that make no sense: an id that is not positive, or too many of them.
 var ErrInvalidDerivedFrom = errors.New("capsa: invalid derived_from")
 
 // checkDerivedFrom refuses ids that cannot be an episode's, or too many.
@@ -74,8 +67,7 @@ func checkDerivedFrom(ids []int64) error {
 
 // withDerivedFrom is the concept of a write read again with the cited
 // episodes merged into its file: the merged file is what is stored — one
-// version, one content hash. A file that cites them all already is read as
-// it is.
+// version, one content hash.
 func withDerivedFrom(p, content string, c *okf.Concept, o writeOptions) (*okf.Concept, error) {
 	ids := o.episodes()
 	if len(ids) == 0 {
@@ -98,10 +90,8 @@ func withDerivedFrom(p, content string, c *okf.Concept, o writeOptions) (*okf.Co
 // x-capsa-derived-from: the entries the file has stay first, in their
 // order, and each new id follows; none is repeated. A flow list is
 // rewritten on its own line, a block list gains item lines after its last
-// item, and a missing key gets a line where setFrontmatterKeys puts a new
-// one — right after `type:`, else at the end of the block. Everything else
-// stays byte for byte: the delimiters, a byte order mark, the body, the
-// file's line endings.
+// item, and a missing key gets a line right after `type:`, else at the end
+// of the block. Everything else stays byte for byte.
 func mergeDerivedFrom(content string, ids []int64) (string, error) {
 	existing := derivedFromOfContent(content)
 	merged := mergedIDs(existing, ids)
@@ -129,8 +119,7 @@ func mergedIDs(existing, ids []int64) []int64 {
 // citeEpisodes rewrites a frontmatter's x-capsa-derived-from to list ids, of
 // which added are new: a block list gains item lines after its last item, a
 // flow list is rewritten on its own line with a comment after the list kept,
-// and a missing key gets its line right after `type:`, else at the end of
-// the block, with the line break of the line it follows.
+// and a missing key gets its line right after `type:`, else at the end of the block.
 func citeEpisodes(lines []string, ids, added []int64, nl string) []string {
 	key := DerivedFromKey + ":"
 	i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, key) })
@@ -141,8 +130,7 @@ func citeEpisodes(lines []string, ids, added []int64, nl string) []string {
 	br := lineBreak(line)
 	value := strings.TrimSuffix(line[len(key):], br)
 	if strings.TrimSpace(value) == "" && i+1 < len(lines) && indented(lines[i+1]) {
-		// A block list: the new ids join as item lines, at the list's
-		// own indentation, after its last item.
+		// A block list: the new ids join as item lines, after its last item.
 		return appendCitationItems(lines, i, added, br)
 	}
 	// A flow list — or a scalar that should have been one: the line is
@@ -152,9 +140,9 @@ func citeEpisodes(lines []string, ids, added []int64, nl string) []string {
 	return lines
 }
 
-// appendCitationItems adds ids as item lines to a block
-// x-capsa-derived-from list — the indented lines after i — at the list's own
-// indentation, after its last item.
+// appendCitationItems adds ids as item lines to a block x-capsa-derived-from
+// list — the indented lines after i — at the list's own indentation, after
+// its last item.
 func appendCitationItems(lines []string, i int, ids []int64, br string) []string {
 	indent := indentation(lines[i+1])
 	at := i + 1
@@ -187,10 +175,8 @@ func derivedFromOfContent(content string) []int64 {
 }
 
 // derivedFromOf reads the ids in a frontmatter's x-capsa-derived-from, in
-// their order and without repeats. A list is a list; a bare value is a list
-// of one (§11.2 rule 2); an entry that is not a positive integer is dropped
-// — it cannot name an episode, as a dependency that does not normalize is
-// dropped.
+// their order and without repeats. A bare value is a list of one (§11.2
+// rule 2); an entry that is not a positive integer is dropped.
 func derivedFromOf(fm map[string]any) []int64 {
 	var out []int64
 	add := func(v any) {
@@ -210,8 +196,7 @@ func derivedFromOf(fm map[string]any) []int64 {
 }
 
 // episodeID is the episode an entry of x-capsa-derived-from names — a
-// number, or one written as text — and 0 when it names none: an entry that
-// is not a positive integer cannot name an episode.
+// number, or one written as text — and 0 when it names none.
 func episodeID(v any) int64 {
 	var id int64
 	switch t := v.(type) {
