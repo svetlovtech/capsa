@@ -257,12 +257,12 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:            {31460, 4860, 11230, 12590, 1470}, // 30 542 B, 7 255 tokens at 4.21 B/t, 2026-12-09: memory_search's path_prefix and stale; descriptions 4 717, input 10 899, output 12 217, annotations 1 426
-	GroupMemory:          {13240, 2310, 5410, 4110, 710},    // 13 234 B, 3 143 tokens at 4.21 B/t, 2026-12-09: memory_search's path_prefix and stale, and filtered in its answer; descriptions 2 234, input 5 354, output 4 013, annotations 686
-	"memory+consolidate": {18190, 3020, 7100, 6390, 870},    // 17 975 B, 4 270 tokens at 4.21 B/t, 2026-12-09: descriptions 2 929, input 6 885, output 6 196, annotations 841
-	groupsMemoryLint:     {18100, 2840, 6170, 7410, 870},    // 17 883 B, 4 248 tokens at 4.21 B/t, 2026-12-09: descriptions 2 749, input 5 990, output 7 187, annotations 842
-	"memory+tasks":       {21520, 3620, 8680, 7010, 1150},   // 21 203 B, 5 036 tokens at 4.21 B/t, 2026-12-09: descriptions 3 507, input 8 420, output 6 798, annotations 1 115
-	GroupCore:            {8770, 1360, 3390, 3030, 390},     // 8 512 B, 2 022 tokens at 4.21 B/t, 2026-12-09: descriptions 1 313, input 3 285, output 2 938, annotations 376
+	groupsAll:            {31460, 4860, 11230, 12590, 1470}, // 31 186 B, 7 408 tokens at 4.21 B/t, 2026-12-09: memory_search's path_prefix and stale, described, and filtered in its answer; descriptions 4 717, input 11 090, output 12 247, annotations 1 426
+	GroupMemory:          {13830, 2310, 5720, 4110, 710},    // 13 425 B, 3 189 tokens at 4.21 B/t, 2026-12-09: memory_search's two descriptions and filtered in its answer; descriptions 2 234, input 5 545, output 4 012, annotations 686
+	"memory+consolidate": {18850, 3020, 7400, 6390, 870},    // 18 300 B, 4 347 tokens at 4.21 B/t, 2026-12-09: memory_search's two descriptions and filtered in its answer; descriptions 2 929, input 7 180, output 6 226, annotations 841
+	groupsMemoryLint:     {18760, 2840, 6480, 7410, 870},    // 18 208 B, 4 325 tokens at 4.21 B/t, 2026-12-09: memory_search's two descriptions and filtered in its answer; descriptions 2 749, input 6 285, output 7 217, annotations 842
+	"memory+tasks":       {22180, 3620, 8980, 7010, 1150},   // 21 528 B, 5 114 tokens at 4.21 B/t, 2026-12-09: memory_search's two descriptions and filtered in its answer; descriptions 3 507, input 8 715, output 6 828, annotations 1 115
+	GroupCore:            {9110, 1360, 3690, 3030, 390},     // 8 837 B, 2 099 tokens at 4.21 B/t, 2026-12-09: memory_search's two descriptions and filtered in its answer; descriptions 1 313, input 3 580, output 2 968, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
@@ -370,7 +370,7 @@ func TestParameterRatchet(t *testing.T) {
 		taskCreateTool.Name: {keyDescription: "goes in body"},
 	}
 	table := map[string][2]string{
-		toolMemorySearch:      {"include_deprecated path_prefix stale", "query"},
+		toolMemorySearch:      {"include_deprecated", "query"},
 		toolMemoryGet:         {hintBundlePath, hintBundlePath},
 		toolMemoryList:        {"bundle include_deprecated", keyBundle},
 		toolMemoryChanges:     {"", ""},
@@ -421,7 +421,7 @@ func TestParameterRatchet(t *testing.T) {
 			withBundle++
 		}
 	}
-	assert.Equal(t, 24, undescribed, "the parameters without a description") // 22 + memory_search's path_prefix and stale
+	assert.Equal(t, 22, undescribed, "the parameters without a description") // 20 + task_note's bundle and path
 	assert.Equal(t, 13, withBundle, "the tools that require bundle")         // 12 + task_note
 }
 
