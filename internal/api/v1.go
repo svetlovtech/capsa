@@ -90,7 +90,9 @@ func (h *Handler) routes() []route {
 		adminOnly("GET", "/pulse", h.pulse),
 		adminOnly("GET", "/search", h.search),
 		v1Only("GET", "/search", store.ScopeRead, h.searchV1, &opDoc{summary: "A search, the answer memory_search gives", kind: "search", answer: reflect.TypeFor[*service.Result](),
-			query: []queryDoc{{"q", typeString, "what to find"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, "0: the default"}, {"mode", typeString, "vector or word; empty is the server's choice"}, {"rerank", typeString, "on asks a configured reranker, off leaves it out; empty is the mode's default"}}}),
+			query: []queryDoc{{"q", typeString, "what to find"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, "0: the default"}, {"mode", typeString, "vector or word; empty is the server's choice"}, {"rerank", typeString, "on asks a configured reranker, off leaves it out; empty is the mode's default"},
+			{paramPathPrefix, typeString, "only the concepts whose path starts with it; empty is any"}, {paramStale, typeString, "only, exclude, or empty: either"},
+			{paramCreatedAfter, typeString, "a stamp with its offset or a full date: first written at or after it"}, {paramCreatedBefore, typeString, "a stamp with its offset or a full date: first written at or before it"}}}),
 		adminOnly("GET", "/status", h.status),
 		// The release check: what the last check read, and one asked now.
 		adminOnly("GET", "/update", h.update),

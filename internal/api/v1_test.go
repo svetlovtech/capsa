@@ -270,5 +270,13 @@ func TestV1SearchIsTheAgentsAnswer(t *testing.T) {
 	require.Equal(t, http.StatusOK, admin.status, admin.raw)
 	assert.Contains(t, admin.raw, "agent_answer")
 	// An argument the schema could not refuse.
-	assert.Equal(t, http.StatusBadRequest, call(t, f.h, "GET", V1Prefix+"/search?q=x&rerank=maybe", f.reader, "").status)
+	for _, query := range []string{"&rerank=maybe", "&stale=maybe", "&created_before=2026-13-40", "&created_after=2999-01-01T00:00:00"} {
+		assert.Equal(t, http.StatusBadRequest, call(t, f.h, "GET", V1Prefix+"/search?q=x"+query, f.reader, "").status, query)
+	}
+	// What narrows the tool narrows the route: a path no concept has, a first write in the future.
+	for _, query := range []string{"&path_prefix=none/", "&created_after=2999-01-01", "&created_before=2000-01-01", "&stale=only"} {
+		r := call(t, f.h, "GET", V1Prefix+"/search?q=деплой&bundle=ops"+query, f.reader, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		assert.Empty(t, r.obj()["hits"], query)
+	}
 }

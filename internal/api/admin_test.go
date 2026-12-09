@@ -320,7 +320,7 @@ func TestAdminSearchPlayground(t *testing.T) {
 
 	// What the route refuses: a leg that is not one, a rerank that is not
 	// on or off.
-	for _, query := range []string{"&mode=hybrid", "&rerank=maybe"} {
+	for _, query := range []string{"&mode=hybrid", "&rerank=maybe", "&stale=maybe", "&created_after=yesterday", "&created_before="} {
 		assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, "/api/admin/search?q=canary"+query, admin, "").status, query)
 	}
 
