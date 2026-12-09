@@ -90,7 +90,7 @@ func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug str
 	b, err := s.bundle(ctx, slug)
 	switch {
 	case err == nil:
-		return b, allowed(tok, b)
+		return b, bundlePolicy(tok, b)
 	case !errors.Is(err, ErrNoBundle):
 		return nil, err
 	case len(tok.BundleIDs) > 0:
@@ -100,6 +100,16 @@ func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug str
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
 	}
 	return store.DraftBundle(slug, "", "", "0.3", s.bundleSettings()), nil
+}
+
+// bundlePolicy is what a write asks of a stored bundle before anything else: the token's restriction,
+// then the bundle's policy — refused before a lease is taken or a path is read, so that no step of a
+// task's claim is undone by it.
+func bundlePolicy(tok *store.Token, b *store.Bundle) error {
+	if err := allowed(tok, b); err != nil {
+		return err
+	}
+	return writable(b)
 }
 
 // fresh reports whether b is a draft: a bundle no request has stored yet.

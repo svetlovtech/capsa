@@ -99,10 +99,7 @@ func (s *Service) bundleToMark(ctx context.Context, tok *store.Token, slug strin
 	if err != nil {
 		return nil, err
 	}
-	if err := allowed(tok, b); err != nil {
-		return nil, err
-	}
-	return b, nil
+	return b, bundlePolicy(tok, b)
 }
 
 // checkMarkNames is what an outcome names, once the bundle is known: `applied` the concepts written
