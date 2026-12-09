@@ -50,13 +50,15 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 | Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's graph; the hygiene and the lint report |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | who holds which task, until when; what is blocked by what | the bundles, every bundle's board, the transitions, `/audit` for the poll |
 | Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay | who changed what, when; what the agents asked; is the memory alive; how does the memory work | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's graph, its change feed and the query log |
-| System | `/state` — State; `/tokens` — Tokens | is it healthy; a token; a bundle | `/healthz`, `/status`, `/stats`; `/tokens`, `/bundles` |
+| System | `/state` — State; `/tokens` — Tokens | is it healthy; a token; a bundle | `/healthz`, `/status`, `/stats`, `/update`; `/tokens`, `/bundles` |
 
 The rail, 220px wide at 960px and more:
 
 The rail, 220px wide at 960px and more: the brand, the sections with the current
 one marked (`aria-current`), who is signed in and Sign out at the foot, which asks
-once in the dialog. The switcher stands under a screen's lede and marks the route's
+once in the dialog. The foot's line names the running version beside the login;
+when a newer release is out, that line says so and is the way to State, and
+nothing else of the release is on every page. The switcher stands under a screen's lede and marks the route's
 own: **Catalogue · Map · Hygiene**, **The feed · Pulse · Replay**, **State · Tokens**. The
 route is the URL; a render moves the focus to the view's heading; an unknown route
 offers the way home. Under 960px the two panes stack. Under 760px the rail is one
@@ -273,9 +275,10 @@ WHAT WAS ASKED   Tool [Every tool ▾]   Mode [Every mode ▾]
 AUDIT ROWS   27 · user:owner · session.login · …
 ```
 
-**System — State** (`/state`). Eight figures, each read against the route's own
-answer, the age on every figure: search, chunks with a vector, the concepts, the
-bundles, the chunks pending, the tokens, capsa's memory, and the content's figure, which says how the data is protected — the host's way
+**System — State** (`/state`). Nine figures, each read against the route's own
+answer, the age on every figure: the release, search, chunks with a vector, the
+concepts, the bundles, the chunks pending, the tokens, capsa's memory, and the
+content's figure, which says how the data is protected — the host's way
 ([docs/hardening.md](../../docs/hardening.md)). Then the indexing a row a bundle
 and «Latency by tool» (`/stats`). Polled every 5 s while the tab is visible. One
 cause, one remedy: an «Issue:» line stands once, under the figure the cause
@@ -285,6 +288,25 @@ belongs to, and names a setting or a command only where it can do it. With no em
 fails carries a class, never a message (a provider's message can echo a key); the
 class is the server's memory of its last indexing pass, and one the page does not
 know reads as `other`.
+
+The Release figure says the running version and, under it, what the last check
+read (`/api/admin/update`, read once a mount and on a refresh; the shell's foot
+reads it too, and «Check now» moves both). No banner and nothing pulses.
+
+| `state` | the line under the version |
+|---|---|
+| `ok`, `newer` | «0.4.1 is out» in the accent ink, «the release» as a link, «checked 3 hours ago», «Check now» |
+| `ok` | «the latest · checked 3 hours ago», muted, and «Check now» |
+| `failed` | «GitHub was not reached at the last check · 3 hours ago», muted, and «Check now» |
+| `unchecked` | «Check now» alone |
+| `off` | nothing |
+
+«Check now» asks `POST /api/admin/update/check` and reads its answer back. A 429
+turns the button to «asked a minute ago» until `Retry-After` has passed. After
+the ask the line is a `status`, read as one sentence. The link is made only of an
+`https:` address under `github.com/svetlovtech/capsa/releases/`, with
+`rel="noopener noreferrer"`; anything else is said and never linked. The page
+calls GitHub nowhere.
 
 | `provider_error` | the Issue under «Search» |
 |---|---|
@@ -298,8 +320,9 @@ know reads as `other`.
 System
 State · Tokens
 capsa is answering. Version 0.2.1-… · Updated just now   Refresh
-SEARCH                 CHUNKS WITH A VECTOR
-words only             0 of 6
+RELEASE                SEARCH                 CHUNKS WITH A VECTOR
+capsa 0.4.0            words only             0 of 6
+0.4.1 is out — the release · checked 3 hours ago   Check now
 ⚠ No embeddings        the same cause
   provider is set.
   Set CAPSA_EMBEDDINGS_BASE_URL and CAPSA_EMBEDDINGS_MODEL, then run capsa index.
@@ -372,7 +395,7 @@ Every screen has each of the five.
 | Memory | «This bundle has no concept yet. New concept is the way in.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.» | the reader's measure is 72ch; the versions newest first |
 | Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first» | a column scrolls inside itself; a card's note is two lines |
 | Activity | no change in the window: the window named, «Widen»; «No search in the log yet» | the feed pages by its cursor; the query log the newest fifty |
-| System | «No search in the log yet» where «Latency by tool» has no row | eight figures in rows of three under 1024 |
+| System | «No search in the log yet» where «Latency by tool» has no row | nine figures in rows of three under 1024 |
 
 ### Density and type
 
