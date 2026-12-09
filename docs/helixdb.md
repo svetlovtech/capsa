@@ -288,6 +288,15 @@ text, and the client sets the new chunking against the stored one.
   fingerprint property on `Chunk` with an equality index — closes a full move;
   it is a change of the schema and is not built.
 
+**A property of the node a request looked up is carried into its add**
+(measured 2026-12-09 on the pinned image's binary, in memory, by
+`TestASessionCarriesItsUsersLogin`). In an `AddN` from a node variable, a
+property whose value is an expression — `Expr::Property("login")` on the
+wire — is read from the node the add starts from, the one the lookup
+answered. `CreateSession` writes a session's `user_login` from its user in
+that request and reads it back in its projection; the session's one read
+answers it. No second request, no index.
+
 The times on this shape (`BenchmarkH1UsagePreread`, 2026-12-05, in memory, a
 vector on every chunk, one run; p50 / p95 ms):
 
