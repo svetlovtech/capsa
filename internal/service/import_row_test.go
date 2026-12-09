@@ -46,7 +46,7 @@ func assertImportRows(t *testing.T, svc *Service, repo *store.Repo, want int) {
 	}
 	assert.Equal(t, want, logged, "rows of bundle.import in the audit log")
 	since := int64(0)
-	page, err := svc.Changes(t.Context(), systemToken("cli:import"), &since, slug, MaxChangesLimit)
+	page, err := svc.Changes(t.Context(), systemToken("cli:import"), &since, "kb", MaxChangesLimit)
 	require.NoError(t, err)
 	fed := 0
 	for _, c := range page.Changes {
