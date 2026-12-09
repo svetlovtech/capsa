@@ -355,6 +355,28 @@ The last row is for the order of magnitude only: what a real provider costs
 is not measured here. The page is bounded by concepts, not by vectors: a
 concept of many chunks makes one large answer.
 
+**An import's base (2026-12-09).** Before it writes, an import reads which
+stored concept differs from its file and what the last import stored of each:
+two requests, for the changed files alone. A prune reads the base of every
+concept of the bundle. Measured with `BenchmarkImportBase` on the test
+suite's server binary (`HELIX_BIN`), its graph in memory, without `-race`, on
+a host other work shared: one bundle of 1,000 concepts, a file each, no
+links; 21 sends a read, after 2 that are not timed. p50 / p95 in ms.
+
+| The read | Requests | p50 / p95 | Bytes answered |
+|---|---|---|---|
+| `StoredHashes`: the paths and content hashes of the 1,000 concepts | 1 | 11.7 / 17.2 | 115,641 |
+| `ImportBases`: the base of the 100 whose file changed | 1 | 8.5 / 13.5 | 15,916 |
+| `ImportBases`: the base of all 1,000, a prune's | 1 | 63.6 / 85.7 | 161,917 |
+| `MissingConcepts`, 900 paths kept: what a prune would take | 3 | 76.1 / 101.5 | 223,746 |
+
+The import that asked the first two reads — 100 files changed of 1,000 —
+sent 2,016 reads and 2,002 writes in 6.8 s: the base is two requests of
+4,018 and 20.2 ms of its time. The first import of the same files sent 2,016
+reads and 2,001 writes in 12.7 s. A file that did not change is sent again
+and changes nothing, so a second import sends what the first does, however
+few files changed.
+
 ## 5. Search
 
 On the benchmark corpus, through the engine and not through the product (a
