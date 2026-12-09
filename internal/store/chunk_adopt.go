@@ -65,6 +65,9 @@ func (r *Repo) flagForeignVectors(ctx context.Context, op, model string) error {
 		if err != nil {
 			return opErr(op, err)
 		}
+		if err := r.queueNear(ctx, ids); err != nil {
+			return opErr(op, err)
+		}
 		batch = append(batch, stale...)
 		if len(batch) >= adoptFlags {
 			if err := r.flagBatch(ctx, op, model, batch[:adoptFlags]); err != nil {
