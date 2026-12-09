@@ -75,6 +75,12 @@ func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug stri
 	if err != nil {
 		return nil, nil, err
 	}
+	if apply {
+		// Before a fix is written: the policy refuses the run, not the first fix it would store.
+		if err := writable(b); err != nil {
+			return nil, nil, err
+		}
+	}
 	// Nothing is written until every fix is known to apply: a refused write
 	// changes nothing — rather than the concepts before it, and no row for
 	// the run.
@@ -198,8 +204,8 @@ func (s *Service) storedConcept(ctx context.Context, tok *store.Token, slug, con
 	return p, c, nil
 }
 
-// LintContent is the inline check before a memory_put: the rules of one
-// file, without the bundle. conceptPath is what memory_put would take.
+// LintContent is the inline check before a memory_store: the rules of one
+// file, without the bundle. conceptPath is what memory_store would take.
 func (s *Service) LintContent(conceptPath, content string, opts okf.LintOptions) []okf.Finding {
 	p := NormalizePath(conceptPath)
 	return okf.LintContent(p, path.Dir(p), []byte(content), opts)

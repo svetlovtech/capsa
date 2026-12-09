@@ -44,8 +44,8 @@ func TestImportStopsAndIsFinishedByTheNext(t *testing.T) {
 	assert.True(t, st.Complete)
 	assert.Equal(t, 1, st.Created)
 
-	// A concept of the bundle the directory does not hold: prune's work to
-	// remove, once every write of a run succeeded.
+	// A concept written in capsa that the directory does not hold: the prune
+	// takes back only what an import gave, so this one stays.
 	_, _, err = svc.PutConcept(t.Context(), token(t, svc, store.ScopeWrite), "atomic", "notes/extra", "---\ntype: Note\n---\n# Extra\n\nIn the bundle, not in the directory.\n")
 	require.NoError(t, err)
 
@@ -82,14 +82,14 @@ func TestImportStopsAndIsFinishedByTheNext(t *testing.T) {
 	st, err = svc.ImportBundle(t.Context(), "import", root, "atomic", true, false)
 	require.NoError(t, err)
 	assert.True(t, st.Complete)
-	assert.Equal(t, ImportStats{Concepts: 2, Created: 1, Unchanged: 1, Removed: 1, Edges: 1, Pending: st.Pending, Lint: st.Lint, Complete: true,
-		Prune: &PruneOutcome{Of: 2, Deleted: 1}}, *st, "b written, extra pruned, a → b linked")
+	assert.Equal(t, ImportStats{Concepts: 2, Created: 1, Unchanged: 1, Edges: 1, Pending: st.Pending, Lint: st.Lint, Complete: true,
+		Prune: &PruneOutcome{Of: 1, KeptNative: 1}}, *st, "b written, extra kept as written in capsa, a → b linked")
 	assert.Equal(t, 1, mustGet(t, svc, reader, "atomic", "b").Version, "b is in, as the directory has it")
 	require.Len(t, mustGet(t, svc, reader, "atomic", "a").Neighbors, 1, "the late link, with the run that finished the work")
 	assert.Equal(t, "b", mustGet(t, svc, reader, "atomic", "a").Neighbors[0].Path)
 	_, err = svc.GetConcept(t.Context(), reader, "atomic", "notes/extra")
-	require.ErrorIs(t, err, store.ErrNotFound, "the prune ran, after every write succeeded")
-	assert.NotNil(t, auditOf(auditEntries(t, repo), "concept.delete", "notes/extra"))
+	require.NoError(t, err, "the prune ran after every write succeeded, and what was written in capsa stands")
+	assert.Nil(t, auditOf(auditEntries(t, repo), "concept.delete", "notes/extra"))
 	row = mustAudit(t, repo, "bundle.import", root)
 	assert.Equal(t, true, mustKey(t, row.Detail, "complete"))
 	assert.Equal(t, "import", row.Actor)

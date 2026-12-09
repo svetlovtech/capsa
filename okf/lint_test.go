@@ -432,7 +432,7 @@ func TestLintReportOrder(t *testing.T) {
 	assert.JSONEq(t, `{"rule":"OKF-W006","severity":"warning","path":"c.md","line":3,"message":"m"}`, string(raw), "no fix key without a fix")
 }
 
-// LintContent is the check before a memory_put: the rules of the file run, the rules that need the neighbours do not.
+// LintContent is the check before a memory_store: the rules of the file run, the rules that need the neighbours do not.
 func TestLintContent(t *testing.T) {
 	findings := LintContent("concepts/deploy", "concepts", []byte(concept("type: x\nstatus: Active\nsuperseded_by: /gone.md\n",
 		"# T\n\nSee [gone](./gone.md) and [up](../../x.md).\n")), LintOptions{Now: lintNow})

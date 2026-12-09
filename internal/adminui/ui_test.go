@@ -353,6 +353,22 @@ func TestStateDrawsItsLinesFromTheStatus(t *testing.T) {
 	assert.NotContains(t, search, "rerank: withRerank", "Default sends no rerank")
 }
 
+// TestTheReplaySetsTheRerankerControl: a search run again from the query log
+// sets the Search screen's reranker control to the reranker the row ran
+// with, before the search runs — the control says what ran. The select's own
+// change and the replay are the only writers of the choice: a hit's «more
+// like this» runs with the control's and sets none.
+func TestTheReplaySetsTheRerankerControl(t *testing.T) {
+	search := sources(t, ".jsx")["ui/src/search.jsx"]
+	assert.Contains(t, search, "String(row.mode).includes('rerank') ? 'on' : 'off'", "a row the reranker ordered is On, any other is Off")
+	set := strings.Index(search, "setRerank(withRerank)")
+	run := strings.Index(search, "again(row.query, chosen, withRerank)")
+	assert.True(t, 0 <= set && set < run, "the control is set before the replayed search runs")
+	assert.Equal(t, 2, strings.Count(search, "setRerank("), "the select's change and the replay alone set the choice")
+	assert.Contains(t, search, "onMore(hit.text)", "«more like this» hands again the text alone")
+	assert.Contains(t, search, "onMore={again}", "the leg's hits run again through again")
+}
+
 // TestStateDrawsTheUseOfTheModelsFromTheRoute: the block's rows and figures
 // are the functions of usage-rows.js over the answer of /api/admin/usage —
 // never a number a page writes itself, and no setting written from here.

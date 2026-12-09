@@ -69,6 +69,13 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 	if err != nil {
 		return nil, nil, res, err
 	}
+	// The policy stands before the lease is asked. The janitor is not refused: it undoes a lease that
+	// ran out, and a task left claimed would be left alone by the import for good.
+	if !o.anyLeaseRefuses {
+		if err := writable(b); err != nil {
+			return nil, nil, res, err
+		}
+	}
 	var row, stored *store.Concept
 	for range writeAttempts {
 		c, row, stored, err = s.decideConcept(ctx, tok, b, p, c, o, known, knownNow)

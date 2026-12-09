@@ -191,7 +191,7 @@ function HygieneBundles() {
       {q.error && <Failure error={q.error} onRetry={q.reload} />}
       {!q.error && !q.data && <Loading what="the bundles' hygiene" />}
       {q.data && q.data.length === 0 && (
-        <p className="state">No bundle to read yet. One is made behind a token that may — through memory_put, or the admin API&apos;s POST /bundles.</p>
+        <p className="state">No bundle to read yet. One is made behind a token that may — through memory_store, or the admin API&apos;s POST /bundles.</p>
       )}
       {q.data && q.data.length > 0 && (
         <>

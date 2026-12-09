@@ -25,7 +25,10 @@ func newImportCmd(c *cli) *cobra.Command {
 		Long: `Store an OKF bundle directory in the database.
 
 The manifest of the bundle, capsa's keys in the frontmatter of its root index.md (x-capsa-links and
-x-capsa-write), is kept in the bundle's settings: the last import's file says what it is.`,
+x-capsa-write), is kept in the bundle's settings: the last import's file says what it is.
+
+A file is not stored over a change made in capsa since the last import: the import counts it kept when
+the file did not change, a conflict when it did. --yes takes the files of a conflict.`,
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			// The prune rule is answered before any configuration is read.
@@ -47,7 +50,7 @@ x-capsa-write), is kept in the bundle's settings: the last import's file says wh
 			// leaves what it wrote, and its stats come back with the error.
 			st, err := svc.ImportBundleWith(cmd.Context(), "cli", dir, slug,
 				service.ImportOptions{Prune: prune, Wrap: wrap, Exclude: exclude, AllowSecrets: allowSecrets, Yes: yes})
-			// A prune above a tenth of the bundle is no failed import: the files are stored, the
+			// A prune above a tenth of what an import gave is no failed import: the files are stored, the
 			// document is answered whole, and the refusal is the command's error.
 			refused, aboveLine := errors.AsType[*service.PruneNeedsYesError](err)
 			if err != nil && !aboveLine {
@@ -94,8 +97,8 @@ x-capsa-write), is kept in the bundle's settings: the last import's file says wh
 	cmd.Flags().StringVarP(&slug, "slug", "s", "", "bundle slug")
 	cmd.Flags().StringArrayVarP(&exclude, "exclude", "e", nil,
 		"leave what the pattern names out of the directory (repeatable; a name at any depth, a directory with its tree)")
-	cmd.Flags().BoolVarP(&prune, "prune", "p", false, "remove concepts of the bundle that the directory no longer holds")
-	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "with --prune: delete more than a tenth of the bundle's concepts, and the concepts of the paths --exclude leaves out")
+	cmd.Flags().BoolVarP(&prune, "prune", "p", false, "remove the concepts the directory no longer holds when an import gave them; what was written in capsa stays")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "with --prune: delete more than a tenth of what an import gave, and the concepts of the paths --exclude leaves out; and take a file that conflicts with a change made in capsa")
 	cmd.Flags().BoolVarP(&index, "index", "i", true, "embed the chunks left pending after the import (the sidecar's vectors, .capsa/vectors.jsonl.gz, go in first)")
 	cmd.Flags().BoolVarP(&wrap, "wrap", "w", false, "also import the plain markdown files (no OKF type) as concepts with synthesized frontmatter")
 	cmd.Flags().BoolVar(&allowSecrets, "allow-secrets", false, "store the directory although a line looks like a secret (CAPSA-W007); the import refuses it otherwise, before anything is written")
@@ -114,7 +117,7 @@ func noteSecrets(w io.Writer, gate *service.SecretsError) {
 func importPruneUsage(exclude []string, prune, yes bool) error {
 	if len(exclude) > 0 && prune && !yes {
 		return usagef("--exclude with --prune needs --yes: an excluded path is not in the directory as capsa reads it, " +
-			"and prune would delete its concepts; without --yes a prune deletes at most a tenth of the bundle")
+			"and prune would delete its concepts; without --yes a prune deletes at most a tenth of what an import gave")
 	}
 	return nil
 }

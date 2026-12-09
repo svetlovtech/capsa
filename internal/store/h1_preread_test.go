@@ -391,9 +391,10 @@ func TestNoCreateLaneOnceTheReadFoundTheConcept(t *testing.T) {
 	stored := []ChunkInput{
 		{Ord: 0, Heading: "a", Text: textOne}, {Ord: 1, Heading: "a", Text: textTwo}, {Ord: 2, Heading: "a", Text: textThree}}
 
-	// No version expected: the read and the write, no row, no vector.
+	// No version expected: the read and the write, no row, no vector. The write carries an import's
+	// mark, so that the prune below may take the concept.
 	wire.reset()
-	out, err := r.UpsertConceptIn(ctx, concept(kb.ID, "a", "a, edited"), kb, actorAgent, WriteOptions{Chunks: stored})
+	out, err := r.UpsertConceptIn(ctx, concept(kb.ID, "a", "a, edited"), kb, actorAgent, WriteOptions{Chunks: stored, Imported: true})
 	require.NoError(t, err)
 	assert.False(t, out.Created)
 	assert.True(t, out.Changed)

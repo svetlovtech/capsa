@@ -164,6 +164,12 @@ type WriteOptions struct {
 	// it: the task is free, as it is to a claim. The two rules are journal
 	// 021's pair (lease.go).
 	AnyLeaseRefuses bool
+	// Imported marks the version the write makes as an import's. The content
+	// of the newest marked version is the base the next import decides by
+	// (ImportBases): the file alone changed, the store alone changed, or
+	// both. Only the import sets it; a version written without it has no
+	// such property, and absent reads as false.
+	Imported bool
 
 	// Chunks are the concept's new chunks, written in the same request as
 	// the concept (nil: only the concept).
