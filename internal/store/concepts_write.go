@@ -15,37 +15,32 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// The concept write: read–decide–write in one request (doc.go, rule 5).
+// The concept write: read, decide, write in one request (doc.go, rule 5).
 //
-// The READ sees the concept, in one snapshot — and not the chunks: no
-// vector crosses the wire to decide anything. The client decides on it:
-// the version the lanes are guarded by. The WRITE is one request whose
-// lanes are judged inside it, on what
-// stands when it runs — the key, the version the read saw, the lease rule of
-// the lease rule, and the chunks: each chunk row takes ONE stored chunk of the
-// lane's with its heading and text — kept as it stands, vector, model and
-// flag with it, under the row's ordinal — or, when none is left to take, a
-// new pending node is made for it; what no row took is dropped. So a write
-// that changed nothing under it writes nothing, and a write whose lane went
-// stale is read again and sent again, a bounded number of times.
+// The read sees the concept in one snapshot, and not the chunks: no vector
+// crosses the wire to decide anything. The request judges its lanes on what
+// stands when it runs: the key, the version the read saw, the lease rule
+// and the chunks.
 //
-//	n    the create lane: nothing under the key, and a bundle to hang it in —
-//	     carried by a request whose read found nothing under the key alone
-//	u    the rows at the version the read saw — for a checked write and an
-//	     unchecked one alike (the guard the row lock was: two writers that read
-//	     one version cannot both write v+1)
-//	uch  the rows of u with another content hash, at the expected version when
-//	     one was expected, that the lease rule lets through: the write
-//	usame the rows of u with the sent hash at the expected version: no-op
-//	upast the rows of u with the sent hash past the expected version: the
-//	     retried write whose answer was lost — a no-op with the stored version
+// 	n       the create lane: nothing under the key, and a bundle to hang it in
+// 	u       the rows at the version the read saw, for a checked write and an
+// 	        unchecked one alike: two writers that read one version cannot both
+// 	        write v+1
+// 	ouch     the rows of u with another content hash, at the expected version
+// 	        when one was expected, that the lease rule lets through
+// 	usame   the rows of u with the sent hash at the expected version: no-op
+// 	upast   the rows of u with the sent hash past the expected version: the
+// 	        retried write whose answer was lost — a no-op with the stored version
+//
+// A write that changed nothing under it writes nothing. A write whose lane
+// went stale is read again and sent again, a bounded number of times
+// (writeRounds).
 //
 // What hangs under the concept is dropped through the relationship streams of
-// the lane's node, never by ids from the read: a re-send converges. The
-// chunks go last among them, each the node no row took (conceptWrite's
-// `under`). An edge is removed alone (DropEdges), a child node with its
-// relationships (DropChildren). The audit rows are the last entries, under
-// their lanes.
+// the lane's node, never by ids from the read: a resend converges. The chunks
+// go last among them, each the node no row took. An edge is removed alone
+// (DropEdges), a child node with its relationships (DropChildren). The audit
+// rows are the last entries, under their lanes.
 
 // conceptPlan is what the client decides on the read: the rows the request
 // carries and the lanes it has.
@@ -54,19 +49,17 @@ type conceptPlan struct {
 	alike  bool // the new chunking is the stored one: the changed lane leaves every chunk node as it stands
 	create bool // the request carries the create lane: no version is expected and the read found nothing under the key
 	// chunks are the rows no stored chunk answers: a new pending node each.
-	// take are the rows that take a stored chunk — by its heading and text,
-	// in the request — and kept the stored ordinals that stay as they stand,
-	// marked by nobody. The create lane stands only when the read found
-	// nothing, so no row of it has a stored twin: it carries chunks alone.
+	// take are the rows that take a stored chunk, by its heading and text,
+	// inside the request. The create lane is carried only by a read that found
+	// nothing, so it has chunks alone.
 	chunks, take []map[string]any
 	kept         []int64
 	links        []map[string]any
 	tags         []map[string]any
 	cites        []map[string]any
 	linkPaths    []string // the distinct targets of its links, sorted
-	// normalise is the repository's own (Repo.SetNormalisedWords): with the
-	// word search's opt-in normalisation on, every chunk row carries its
-	// `text_norm` (fts_norm.go).
+	// normalise is the repository's (Repo.SetNormalisedWords): on, every chunk
+	// row carries its `text_norm` (fts_norm.go).
 	normalise bool
 	// createdAt is the stored node's when it carries one: a concept
 	// rewritten into a Task takes it as its default rank.
@@ -75,10 +68,6 @@ type conceptPlan struct {
 
 // plan decides, for a write of c under o, what the request carries.
 //
-// plan is what one write of the concept will ask: read beside the stored
-// concept. normalise is the repository's setting of the word search
-// (Repo.SetNormalisedWords): on, every chunk carries its `text_norm`.
-//
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func plan(c *Concept, o WriteOptions, rd conceptRead, slug string, normalise bool) *conceptPlan {
 	p := &conceptPlan{normalise: normalise, createdAt: rd.createdAt}
@@ -86,12 +75,9 @@ func plan(c *Concept, o WriteOptions, rd conceptRead, slug string, normalise boo
 		p.read = rd.version
 	}
 	p.planChunks(slug+"/"+c.Path, o.Chunks, rd.chunks, rd.found)
-	// The create lane is carried only when no expected version is given —
-	// and only when the read found nothing under the key. A concept the read
-	// found is written by the update lane alone: the create lane would stand
-	// beside it and be refused, its rows walked for nothing. A concept
-	// removed between the read and the write is read again, and made by the
-	// lane then (interpret's again) — one round more.
+	// The create lane is carried only when no version is expected and the read
+	// found nothing: beside a stored concept it would be refused and its rows
+	// walked for nothing.
 	p.create = o.ExpectedVersion <= 0 && !rd.found
 	p.addLinks(slug, o.Links)
 	for _, tag := range slices.Compact(slices.Sorted(slices.Values(c.Tags))) {
@@ -103,17 +89,14 @@ func plan(c *Concept, o WriteOptions, rd conceptRead, slug string, normalise boo
 	return p
 }
 
-// planChunks is the new chunking against the stored one: the rows the
-// request carries, the ordinals that stay as they stand, and alike — every
-// row stays and nothing is stored besides: the chunking is the stored one,
-// and the changed lane sends no row and marks no node.
+// planChunks sets the chunk rows the request carries and alike. A row on
+// the ordinal of a stored chunk, with its heading and text, stays as it
+// stands: no row, no mark. Another row with a stored twin takes its node
+// inside the request; a row without one is a new pending node.
 //
-// A row on the ordinal of a stored chunk, with its heading and its text,
-// stays as it stands: no row, no mark. Another row with a stored twin takes
-// its node — by the heading and the text, inside the request — and a row
-// without one is a new pending node. `queued` is the place in the indexer's
-// page a row has while it is pending: a new node's from its write, a kept
-// pending one's from this write, since its ordinal may have moved (chunks.go).
+// `queued` is a row's place in the indexer's page while it is pending. A
+// kept pending chunk gets it from this write, since its ordinal may have
+// moved (chunks.go).
 func (p *conceptPlan) planChunks(key string, rows []ChunkInput, storedChunks []storedChunk, found bool) {
 	stored := make(map[int]storedChunk, len(storedChunks))
 	for _, s := range storedChunks {
@@ -162,8 +145,8 @@ func twinOf(stored map[int]storedChunk, stays, taken map[int]bool, ch ChunkInput
 	return from
 }
 
-// chunkRow is a chunk's row in the request — its `text_norm` with it under
-// the word search's opt-in normalisation.
+// chunkRow is a chunk's row in the request, its `text_norm` with it when
+// the repository normalises.
 func (p *conceptPlan) chunkRow(key string, ch ChunkInput) map[string]any {
 	row := map[string]any{"ord": int64(ch.Ord), "heading": ch.Heading, propText: ch.Text, "queued": queuedOf(key, ch.Ord)}
 	if p.normalise {
@@ -179,9 +162,8 @@ func (p *conceptPlan) keptOrds(stays map[int]bool) {
 	}
 }
 
-// addLinks is the concept's links — one per (kind, target), each with the
-// key its target is looked up by (a target of another bundle is never found,
-// so never an edge) — and their distinct targets, sorted.
+// addLinks is the concept's links, one per (kind, target), each with the key
+// of its target: a target of another bundle is never found, so never an edge.
 func (p *conceptPlan) addLinks(slug string, links []LinkInput) {
 	seen := map[string]bool{}
 	for _, l := range links {
@@ -198,26 +180,24 @@ func (p *conceptPlan) addLinks(slug string, links []LinkInput) {
 	slices.Sort(p.linkPaths)
 }
 
-// UpsertConcept inserts the concept, or — when its content hash changed —
-// stores a new version of it; unchanged content is left alone. The actor is
-// recorded on the version node. It is UpsertConceptIf with no condition.
+// UpsertConcept is UpsertConceptIf with no condition: a new version, carrying
+// the actor, when the content hash changed; nothing when it did not.
 func (r *Repo) UpsertConcept(ctx context.Context, c *Concept, actor string) (UpsertConceptResult, error) {
 	return r.UpsertConceptIf(ctx, c, actor, WriteOptions{})
 }
 
-// UpsertConceptIfVersion is UpsertConcept for a caller that has read the
-// concept: a positive expectedVersion must be the stored one, and zero
-// means the concept must not exist yet — each is a VersionConflictError
-// otherwise.
+// UpsertConceptIfVersion is UpsertConcept under a read: a positive
+// expectedVersion must be the stored one, zero means the concept must not
+// exist yet — a VersionConflictError otherwise.
 func (r *Repo) UpsertConceptIfVersion(ctx context.Context, c *Concept, actor string, expectedVersion int) (UpsertConceptResult, error) {
 	return r.UpsertConceptIf(ctx, c, actor, WriteOptions{ExpectedVersion: expectedVersion, MustNotExist: expectedVersion == 0})
 }
 
 // UpsertConceptIf is UpsertConcept under WriteOptions: one request from one
-// read. A write of unchanged content at or past the version the caller read
-// is a no-op that answers the stored version; unchanged content below that
-// version is a conflict, as is changed content at any other version. The
-// bundle must be stored: a bundle nobody wrote into yet is UpsertConceptIn.
+// read. Unchanged content at or past the version the caller read is a no-op
+// that answers the stored version; unchanged content below it is a conflict,
+// as is changed content at any other version. The bundle must be stored: one
+// nobody wrote into yet is UpsertConceptIn.
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o WriteOptions) (UpsertConceptResult, error) {
@@ -228,14 +208,13 @@ func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o 
 	return r.writeConcept(ctx, c, &Bundle{ID: c.BundleID, Slug: slug}, false, actor, o)
 }
 
-// UpsertConceptIn is UpsertConceptIf into the bundle b — stored or not: when
+// UpsertConceptIn is UpsertConceptIf into the bundle b, stored or not: when
 // nothing stands under b's slug, the request creates the bundle itself, with
-// b's id and metadata, and hangs the concept in it. A refused write leaves
-// no empty bundle behind. A bundle that another request made meanwhile under
-// the same slug is the one written into — that is the draft's case, a bundle
-// no request has stored yet (CreatedAt is zero, as in the service's
-// bundleForWrite). A bundle the caller read as stored is written into as it
-// is: no request asks whether it stands.
+// b's id and metadata, and a refused write leaves no empty bundle behind. A
+// bundle is a draft while its CreatedAt is zero: one that another request
+// made meanwhile under the same slug is the one written into. A bundle the
+// caller read as stored is written into as it is: no request asks whether it
+// stands.
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func (r *Repo) UpsertConceptIn(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions) (UpsertConceptResult, error) {
@@ -319,8 +298,7 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 
 // conceptRequest is the one request of a content write while it is built:
 // the batch, what it is written for, and the parameters the lanes read. A
-// writeBatch's calls are the order of the request, so a method of it is
-// called where the lines it holds stood.
+// writeBatch's calls are made in the order of the request.
 type conceptRequest struct {
 	w                             *writeBatch
 	c                             *Concept
@@ -336,9 +314,8 @@ type conceptRequest struct {
 	expected                      *helix.ParamRef
 }
 
-// head is the start of the request: the bundle's parameters, the concept's
-// path and key, the bundle and the concept looked up — and, on a request
-// that can create the concept, the bundle a draft makes.
+// head is the start of the request — the parameters and the lookups — and,
+// when the request can create the concept, the bundle a draft makes.
 func (x *conceptRequest) head() {
 	w := x.w
 	x.f = w.bundleParams(x.b.ID, x.b.Slug, x.b.Title, x.b.Description, x.b.OKFVersion, x.b.Settings)
@@ -354,9 +331,8 @@ func (x *conceptRequest) head() {
 	w.Project("cr", "cn", propID, propVersion, "content_hash")
 }
 
-// params declares the parameters the lanes read: the content and its hash,
-// the properties every lane of the concept writes, the next version and the
-// one read, the actor — and the ones only a concept that has them carries.
+// params declares the parameters the lanes read; the optional ones only
+// when the concept has them.
 func (x *conceptRequest) params(actor string) {
 	w, c, p, o := x.w, x.c, x.p, x.o
 	x.content = w.Str(propContent, c.Content)
@@ -403,8 +379,7 @@ func (x *conceptRequest) rows() {
 
 // tagNodes is the tag nodes, one per tag, before anything hangs from them: a
 // tag that stands is looked up, a new one is created by its lane. Two first
-// writers of one tag are decided by the unique index, and the loser is
-// read again (isRace).
+// writers of one tag are decided by the unique index (isRace).
 func (x *conceptRequest) tagNodes() {
 	for i := range x.p.tags {
 		name := x.w.Str("tag_name_"+strconv.Itoa(i), x.p.tags[i][propName].(string))
@@ -510,12 +485,11 @@ func (x *conceptRequest) under(lane string, replaced bool) {
 	}
 }
 
-// chunksUnder is the lane's chunk rows. On the create lane every chunk is a
+// chunksUnder is the lane's chunk rows: on the create lane every chunk is a
 // new node. replaced: the lane stands on a stored concept — when the new
-// chunking is the stored one every node stays as it stands (no row, no
-// mark, nothing dropped); otherwise a row takes ONE stored chunk with its
-// heading and text and keeps it as it stands. It answers the parameter the
-// untaken chunks are marked with: the zero one when none is.
+// chunking is the stored one every node stays as it stands; otherwise a row
+// takes ONE stored chunk with its heading and text. It answers the parameter
+// the untaken chunks are marked with: the zero one when none is.
 func (x *conceptRequest) chunksUnder(lane string, replaced bool) helix.ParamRef {
 	w, p := x.w, x.p
 	var untaken helix.ParamRef // the ordinal of a stored chunk no row has taken
@@ -536,14 +510,12 @@ func (x *conceptRequest) chunksUnder(lane string, replaced bool) helix.ParamRef 
 	if p.alike {
 		return untaken
 	}
-	// The stored chunks are marked untaken first — the ordinal taken
-	// away — and the rows take theirs back: the first chunk of the
-	// lane's with the row's heading and text that nobody took, kept
-	// with its vector, its model and its flag, under the row's
-	// ordinal (a pending one's place in the indexer's page with it);
-	// a row that finds none gets a new pending node. So no vector
-	// crosses the wire twice, and a text that stands twice is taken
-	// by two rows, once each.
+	// Every stored chunk is first marked untaken, its ordinal taken away, and a
+	// row takes one back by heading and text: the node keeps its vector, its
+	// model and its flag and takes the row's ordinal and, when pending, its
+	// place in the indexer's page. A row that finds none gets a new pending
+	// node. So no vector crosses the wire twice, and a text that stands twice
+	// is taken by two rows, once each.
 	untaken = w.I64("untaken", -1)
 	storedChunks := helix.G().N(helix.NodeVar(lane)).Out(helixdb.EdgeHasChunk)
 	if len(p.kept) > 0 {
@@ -571,10 +543,8 @@ func (x *conceptRequest) chunksUnder(lane string, replaced bool) helix.ParamRef 
 }
 
 // linkRows are the lane's links: the target looked up by its key inside the
-// body, and the edge under the lookup. A lookup inside a body is under the
-// lane, and the edge under the lookup: a refused lane binds no target, and
-// an edge whose source is an empty stream and whose target is bound would be
-// a dangling one (measured: one per found target). The bodies run for both
+// body, and the edge under the lookup — an edge whose source is an empty
+// stream and whose target is bound would dangle. The bodies run for both
 // lanes; the refused one writes nothing.
 func (x *conceptRequest) linkRows(lane string) {
 	x.w.Each("link_rows", func(bd *writeBody) {
@@ -593,19 +563,16 @@ func (x *conceptRequest) tagRows(lane string) {
 	})
 }
 
-// citeRows are the lane's citations. The old ones hang under the episodes:
-// their edges alone go, first. A set that is empty empties them — the file
-// no longer names an episode — and a nil one leaves them (nothing here
-// runs): the caller that says nothing about episodes says nothing about the
-// edges.
+// citeRows is the lane's citations. The old ones hang under the episodes:
+// their edges alone go, first. An empty set empties them (the file no longer
+// names an episode); a nil one leaves them, since nothing here runs: a
+// caller that says nothing about episodes says nothing about the edges.
 func (x *conceptRequest) citeRows(lane string) {
 	x.w.When("old_cites_"+lane, lane, helix.G().N(helix.NodeVar(lane)).InE(helixdb.EdgeCites).Drop())
 	x.w.Each("cite_rows", func(bd *writeBody) {
-		// An id is an episode's seq, not the engine's node id: the
-		// episodes are bound by it, inside the bundle, the way the
-		// links are bound by their key. A seq that is not one of the
-		// bundle's binds nothing, and the edge lane under it writes
-		// nothing.
+		// An id is an episode's seq, not the engine's node id: the episode is
+		// bound by it inside the bundle, as a link's target is by its key. A seq
+		// that is not one of the bundle's binds nothing, so the edge writes nothing.
 		bd.When("ep", lane, helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceAnd(
 			helix.SourceEq("bundle_id", x.f.id), helix.SourceIsIn("seq", helix.ExprParam("ids")))))
 		bd.When("ce", "ep", helix.G().N(helix.NodeVar("ep")).AddE(helixdb.EdgeCites, helix.NodeVar(lane), nil))
@@ -651,10 +618,9 @@ func (x *conceptRequest) changedLane() {
 	w.DropEdges("old_tags", "uch", "uch", helixdb.EdgeHasTag)
 	w.Set("set", "uch", "uch", x.setProps(), x.clearedProps()...)
 	if c.Type == okf.TaskType && c.Rank == nil && p.createdAt != nil {
-		// A concept rewritten into a Task gets its default rank in the same
-		// write — the creation's instant, as the create lane gives it
-		// (task_rank.go): a task without a rank is on no page of the queue.
-		// Guarded by "no rank yet": one set meanwhile — a reorder's — stays.
+		// A concept rewritten into a Task gets its default rank in the same write,
+		// as the create lane gives it (task_rank.go): a task without a rank is on no
+		// page of the queue. One set meanwhile — a reorder's — stays.
 		w.When("ur", "set", Of("set", helix.PredNot(helix.PredHasKey(taskRank))))
 		w.Set("rk", "ur", "ur", helix.Props{helix.Prop(taskRank, w.I64("rank_r", Millis(*p.createdAt)))})
 	}
@@ -673,8 +639,8 @@ func (x *conceptRequest) changedLane() {
 	}
 }
 
-// atExpected is the version the caller expects, as a predicate on it —
-// none when nothing is expected.
+// atExpected is the expected version as a predicate on it, none when nothing
+// is expected.
 func (x *conceptRequest) atExpected() []helix.Predicate {
 	if x.expected == nil {
 		return nil
@@ -682,9 +648,8 @@ func (x *conceptRequest) atExpected() []helix.Predicate {
 	return []helix.Predicate{helix.PredEq(propVersion, *x.expected)}
 }
 
-// setProps are the properties the changed lane sets on the concept: the next
-// version and its instant, the properties every write of it carries, the
-// optional ones — and only a rank the file names.
+// setProps is what the changed lane sets on the concept: the next version,
+// the common and the optional properties, and only a rank the file names.
 func (x *conceptRequest) setProps() helix.Props {
 	sets := append(helix.Props{
 		helix.Prop(propVersion, x.next), helix.Prop(propUpdatedAt, helix.ExprTimestamp()),
@@ -725,8 +690,8 @@ func interpret(ans *Answer, c *Concept, o WriteOptions, p *conceptPlan) (res Ups
 	return res, nil, false
 }
 
-// storedVersion is the version stored under the key when the request ran —
-// the projected row of its lookup; 0 when nothing stood there.
+// storedVersion is the version stored under the key when the request ran; 0
+// when nothing stood there.
 func storedVersion(ans *Answer) (int, error) {
 	row, found, err := ans.Row("cr")
 	if err != nil {
