@@ -4,6 +4,7 @@ import { icon } from './icons.jsx'
 import { BASE, Link } from './router.jsx'
 import { Failure, Loading, View } from './ui.jsx'
 import { browseTo } from './reader.jsx'
+import * as walker from './walker.js'
 
 // The search playground: the query an agent sent, run leg by leg — the
 // vectors and the words — with every hit's score, its source and the search's
@@ -12,8 +13,12 @@ import { browseTo } from './reader.jsx'
 // The reranker is a control only while /status names one: an installation
 // without one shows nothing of it — no disabled select, no «On». The query
 // log lives in Activity alone; its «Run again» opens /search#again-<id>. The
-// query is content: it lives in this component's memory alone — never in the
+// query is content: it lives in the page's memory alone — never in the
 // URL, never in a storage.
+
+// shown is what the screen showed when it was left: the way back from a hit
+// (walker.js) finds its results as they were, and asks for nothing again.
+let shown = null
 
 const LEGS = [
   { id: 'vector', label: 'Vector' },
@@ -65,8 +70,9 @@ function Hit({ hit, place, onMore }) {
 
 // Leg is one table: its head names the mode the server answered with, the
 // reranker and the latency, and says when the answer is a fallback or is
-// flagged low confidence.
-function Leg({ leg, state, onMore }) {
+// flagged low confidence. onOpen stands on the table: a hit's link opens the
+// concept from this list.
+function Leg({ leg, state, onMore, onOpen }) {
   const res = state.result
   return (
     <section className="leg" aria-labelledby={`leg-${leg.id}`}>
@@ -94,7 +100,7 @@ function Leg({ leg, state, onMore }) {
               Try the other leg, or other words.
             </p>
           ) : (
-            <ol className="hits">
+            <ol className="hits" onClick={onOpen}>
               {res.hits.map((hit, i) => (
                 <Hit key={`${hit.bundle}/${hit.path}/${hit.ord}`} hit={hit} place={i + 1} onMore={onMore} />
               ))}
@@ -119,15 +125,21 @@ function Leg({ leg, state, onMore }) {
 }
 
 export default function SearchScreen() {
-  const [text, setText] = useState('')
-  const [legs, setLegs] = useState(['vector'])
-  const [rerank, setRerank] = useState('on')
-  const [limit, setLimit] = useState(5)
-  const [bundle, setBundle] = useState('')
-  const [server, setServer] = useState(null)
-  const [answers, setAnswers] = useState({})
+  // The way back from a hit finds the screen as it was (shown above); any
+  // other mount is a new one.
+  const [back] = useState(() => walker.returning('/search'))
+  const last = back ? shown : null
+  const [text, setText] = useState(() => (last ? last.text : ''))
+  const [legs, setLegs] = useState(() => (last ? last.legs : ['vector']))
+  const [rerank, setRerank] = useState(() => (last ? last.rerank : 'on'))
+  const [limit, setLimit] = useState(() => (last ? last.limit : 5))
+  const [bundle, setBundle] = useState(() => (last ? last.bundle : ''))
+  const [bundles, setBundles] = useState(() => (last ? last.bundles : null))
+  const [server, setServer] = useState(() => (last ? last.server : null))
+  const [answers, setAnswers] = useState(() => (last ? last.answers : {}))
 
   useEffect(() => {
+    if (last) return
     let live = true
     // /status says which legs the server can run; a restricted admin token
     // may not read it, and the playground then offers both legs.
@@ -139,10 +151,23 @@ export default function SearchScreen() {
         if (!s.embeddings) setLegs(['word'])
       })
       .catch(() => live && setServer({}))
+    api
+      .get('/api/admin/bundles')
+      .then((list) => live && setBundles(Array.isArray(list) ? list : []))
+      .catch(() => live && setBundles([]))
     return () => {
       live = false
     }
   }, [])
+
+  // The list a hit opens the concept from: the hits as the screen lists
+  // them. What the screen shows is kept while it has answered.
+  useEffect(() => {
+    const answered = legs.some((id) => answers[id] && (answers[id].result || answers[id].status === 'failed'))
+    shown = answered ? { text, legs, rerank, limit, bundle, bundles, server, answers } : null
+    walker.drawn({ kind: 'search', slug: bundle, items: walker.searchOrder(answers, legs) })
+  })
+  const fromHits = walker.openedBy({ kind: 'search', slug: bundle, back: '/search' })
 
   // A request of the user's own ends a replay in flight (below): its row
   // is not applied over what the user asked since.
@@ -269,7 +294,7 @@ export default function SearchScreen() {
               ))}
             </select>
           </label>
-          <BundlePicker value={bundle} onChange={setBundle} />
+          <BundlePicker value={bundle} onChange={setBundle} bundles={bundles} />
           <button type="submit" className="btn btn-primary">
             Search
           </button>
@@ -278,25 +303,14 @@ export default function SearchScreen() {
       {replayError && <Failure error={replayError} onRetry={() => lookup(replayID.current)} />}
       <div className="legs">
         {LEGS.filter((leg) => legs.includes(leg.id)).map((leg) => (
-          <Leg key={leg.id} leg={leg} state={answers[leg.id] || {}} onMore={again} />
+          <Leg key={leg.id} leg={leg} state={answers[leg.id] || {}} onMore={again} onOpen={fromHits} />
         ))}
       </div>
     </View>
   )
 }
 
-function BundlePicker({ value, onChange }) {
-  const [bundles, setBundles] = useState(null)
-  useEffect(() => {
-    let live = true
-    api
-      .get('/api/admin/bundles')
-      .then((list) => live && setBundles(Array.isArray(list) ? list : []))
-      .catch(() => live && setBundles([]))
-    return () => {
-      live = false
-    }
-  }, [])
+function BundlePicker({ value, onChange, bundles }) {
   return (
     <label>
       Bundle

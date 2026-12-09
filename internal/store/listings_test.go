@@ -166,8 +166,7 @@ const skillType = "Skill"
 
 // The listing of one type keeps the task listing's contract: path order,
 // every status unless some are named, the prefix and the keyset cursor — and
-// a limit of zero or less is every concept of the type, where the old
-// store's default of 50 capped the listing.
+// a limit of zero or less is every concept of the type.
 func TestListConceptsByTypeListsEveryStatusOfAType(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()

@@ -18,11 +18,11 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The lanes of a write, as the probes measured them (godump/wshape): a
-// lookup that finds nothing lets the create lane through and refuses it the
-// next time; an update lane holds the rows at the version the read saw; a
-// stale lane is empty and writes nothing; a projection inside the request
-// reads what the entries before it wrote.
+// The lanes of a write, as the engine answers them: a lookup that finds
+// nothing lets the create lane through and refuses it the next time; an
+// update lane holds the rows at the version the read saw; a stale lane is
+// empty and writes nothing; a projection inside the request reads what the
+// entries before it wrote.
 func TestWriteLanes(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()

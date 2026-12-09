@@ -45,7 +45,7 @@ type User struct {
 }
 
 // Session is one login of a user. Hash is the SHA-256 hex of the token its
-// holder carries — the key the cookie's doors open by — and never JSON.
+// holder carries, and never JSON.
 type Session struct {
 	ID         string     `json:"id"`
 	UserID     string     `json:"user_id"`
@@ -183,10 +183,8 @@ func (r *Repo) GetUserByLogin(ctx context.Context, login string) (*User, error) 
 }
 
 // ListUsers returns every user in login order — a native page on the
-// login's range index, one bound from the low end. (The login's unique index
-// serves an equality alone: a range over it is a scan of the label, named by
-// the server's diagnostics — measured on v0.0.21.) Disabled
-// users are included.
+// login's range index, one bound from the low end: the login's unique index
+// serves an equality alone. Disabled users are included.
 func (r *Repo) ListUsers(ctx context.Context) ([]User, error) {
 	const op = "list users"
 	rows, err := r.Rows(ctx, NewPage(helixdb.LabelUser).After("login", "").Asc("login").Props(userProps...))
@@ -414,12 +412,12 @@ func (r *Repo) DeleteUserSessions(ctx context.Context, userID string, audit *Aud
 // and it answers how many went. It is ONE request on one snapshot: the page
 // is the limit sessions that end first — read through the range index, by a
 // bound that is a parameter, the only bound the engine serves from it (a
-// bound of the request's clock is a scan of the label: measured on v0.0.21) — and
-// the lane keeps of them those that ran out on the
-// SERVER's clock, as a lease is judged. So nothing is deleted before its
-// end whatever clock the caller keeps, and a live session is never taken:
-// the sessions that ran out sort before every live one. No audit row: a
-// session is not content, and its end is not a decision.
+// bound of the request's clock is a scan of the label) — and the lane keeps
+// of them those that ran out on the server's clock, as a lease is judged. So
+// nothing is deleted before its end whatever clock the caller keeps, and a
+// live session is never taken: the sessions that ran out sort before every
+// live one. No audit row: a session is not content, and its end is not a
+// decision.
 func (r *Repo) ExpireSessions(ctx context.Context, limit int) (int, error) {
 	if limit <= 0 {
 		return 0, nil

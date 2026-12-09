@@ -154,7 +154,7 @@ func TestClaimTaskLifecycle(t *testing.T) {
 	_, ok, err := r.ClaimTask(ctx, done, tokenID(1), "", testLease)
 	require.NoError(t, err)
 	assert.False(t, ok, "a done task is not claimable")
-	_, ok, err = r.ClaimTask(ctx, 9999, tokenID(1), "", testLease)
+	_, ok, err = r.ClaimTask(ctx, goneID, tokenID(1), "", testLease)
 	require.NoError(t, err)
 	assert.False(t, ok, "an unknown id")
 
@@ -653,7 +653,7 @@ func TestListDependsOn(t *testing.T) {
 	deps, err = r.ListDependsOn(ctx, nil)
 	require.NoError(t, err)
 	assert.Empty(t, deps)
-	deps, err = r.ListDependsOn(ctx, []int64{9999})
+	deps, err = r.ListDependsOn(ctx, []int64{goneID})
 	require.NoError(t, err)
 	assert.Empty(t, deps, "an unknown id is no row")
 }
@@ -836,7 +836,7 @@ func TestClaimNextReadyTaskTieAcrossPages(t *testing.T) {
 // holds are handed out one by one; the ten behind the page are not reached
 // by the store alone — a task the store claimed stays on it, its status
 // being the service's to write — and come forward through the service,
-// whose claim takes each off the page (TestClaimNextDrainsAPageOfOneRank).
+// whose claim takes each off the page.
 func TestClaimNextReadyTaskEndsPastAPageOfOneRank(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
@@ -871,11 +871,10 @@ func TestClaimNextReadyTaskEndsPastAPageOfOneRank(t *testing.T) {
 // pass finds nothing. A task without a rank is claimed after the fill.
 //
 // Where such a task stands BEFORE the fill is the engine's to say, and it
-// said two things on v0.0.21 (2026-12-05): a page ordered by `rank` with no
-// bound handed the nodes without the property back first in one run, and
-// left them out in another. Nothing here asserts it: the server fills at
-// its start, before its first claim, so no claim through the server meets
-// a rank-less task.
+// says two things on v0.0.21: a page ordered by `rank` with no bound handed
+// the nodes without the property back first in one run, and left them out
+// in another. Nothing here asserts it: the server fills at its start, before
+// its first claim, so no claim through the server meets a rank-less task.
 func TestFillTaskRanks(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
