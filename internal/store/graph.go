@@ -15,10 +15,8 @@ import (
 
 // The graph of one bundle as the console's map draws it: every concept and
 // every link between them, read whole in one request. It is the store's one
-// listing that is not a page, on purpose — the map ranks by degree, and a
-// degree is known only once every link is. Its cost is measured and written
-// beside the route; past that scale a bundle asks for the top of a ranking
-// by a stored property, as a page does.
+// listing that is not a page, on purpose: the map ranks by degree, and a
+// degree is known only once every link is.
 
 // graphProps are what the map reads of a concept: identifiers, the facts a
 // star encodes and the time of its version — never its file.
@@ -51,13 +49,11 @@ type GraphLink struct {
 	Kind     string
 }
 
-// BundleGraph reads every concept of the bundle — a label scan by its
-// bundle_id, the equality index — and the links between them: one request of
-// four answers, the concepts, the LINKS edges that leave them, and two group
-// counts, the chunks of each concept and the waiting episodes that cite
-// each. The nodes are in path order; the links follow their edges, a
-// parallel edge of one kind once. No task is left out here: the service
-// decides what a view draws.
+// BundleGraph reads every concept of the bundle — by its bundle_id, the
+// equality index — and the links between them: one request of four answers,
+// the concepts, the LINKS edges that leave them, and two group counts, the
+// chunks of each concept and the waiting episodes that cite each. No task is
+// left out here: the service decides what a view draws.
 func (r *Repo) BundleGraph(ctx context.Context, bundleID string) ([]GraphNode, []GraphLink, error) {
 	const op = "bundle graph"
 	read, err := r.bundleGraphRead(ctx, bundleID)
@@ -92,9 +88,7 @@ type graphRead struct {
 	waiting map[string]int64
 }
 
-// bundleGraphRead is the bundle graph's request — the concepts, the LINKS
-// edges that leave them, and two group counts, the chunks of each concept and
-// the waiting episodes that cite each — and its four answers decoded.
+// bundleGraphRead is the bundle graph's request and its four answers decoded.
 func (r *Repo) bundleGraphRead(ctx context.Context, bundleID string) (*graphRead, error) {
 	const op = "bundle graph"
 	q := helix.ReadQuery("bundle_graph")

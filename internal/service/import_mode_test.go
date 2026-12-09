@@ -16,19 +16,15 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// An import is a sequence of requests with ONE awaited write — its audit row
-// (store/doc.go, "A sequence of requests"):
-// every awaited write costs one flush interval of the write-ahead log, about
-// 100 ms at the server's default. Counted through the product on 2026-12-05
-// an import of a new bundle awaited two — the relink pass's last
-// request and the row — and one into a stored bundle three, its metadata
-// refresh first. These tests count what leaves: one awaited write a run, the
-// row, and nothing else.
+// An import is a sequence of requests with ONE awaited write — its audit row (store/doc.go, "A
+// sequence of requests"): every awaited write costs one flush interval of the write-ahead log, about
+// 100 ms at the server's default. Counted through the product on 2026-12-05, an import of a new bundle
+// awaited two — the relink pass's last request and the row — and one into a stored bundle three. These
+// tests count what leaves: one awaited write a run, the row, and nothing else.
 
-// modeTransport notes every write that leaves: the write sender sets
-// X-Helix-Await-Durable on each (true, or false for Unawaited); a read
-// carries none and is not noted. The note says the mode and which of the
-// import actions the body names — identifiers, never a text.
+// modeTransport notes every write that leaves: the write sender sets X-Helix-Await-Durable on
+// each (true, or false for Unawaited); a read carries none and is not noted. The note says the mode
+// and which of the import actions the body names — identifiers, never a text.
 type modeTransport struct {
 	base http.RoundTripper
 
@@ -121,9 +117,8 @@ func TestImportOfANewBundleAwaitsOneWrite(t *testing.T) {
 	require.NoError(t, err)
 	oneAwaited(t, tr, auditBundleImport, 3+3)
 
-	// The same directory again: nothing changes in the graph, and the run
-	// still ends with its row — the refresh, three writes that change
-	// nothing and the pass under it.
+	// The same directory again: nothing changes in the graph, and the run still ends with its row —
+	// the refresh, three writes that change nothing and the pass under it.
 	_, err = svc.ImportBundle(t.Context(), "import", root, "new", false, false)
 	require.NoError(t, err)
 	oneAwaited(t, tr, auditBundleImport, 1+3+3)

@@ -16,8 +16,7 @@ var janitorToken = &store.Token{Name: JanitorActor, Scopes: []string{store.Scope
 
 // ReleaseExpiredTasks is the janitor: every in_progress task whose lease ran
 // out — or that has no lease at all — goes back to open, as a new version
-// written by JanitorActor, and its lease row is gone. A task never stays
-// in_progress because a worker died. Returns how many tasks went back.
+// written by JanitorActor. Returns how many tasks went back.
 func (s *Service) ReleaseExpiredTasks(ctx context.Context) (int, error) {
 	stale, err := s.repo.ExpireTaskLeases(ctx, taskJanitorBatch)
 	if err != nil {
@@ -39,9 +38,7 @@ func (s *Service) ReleaseExpiredTasks(ctx context.Context) (int, error) {
 // releaseStale is the janitor's write for one task whose lease it released:
 // `open`, as a new version of JanitorActor. It is a step of its own so that
 // a claim landing between the release and the write can be tested. The
-// write is conditional on no lease at all and on the version just read: a
-// token that claimed the task after the janitor released it keeps its
-// claim, and the janitor does not write `open` over it.
+// write is conditional on no lease at all and on the version just read.
 func (s *Service) releaseStale(ctx context.Context, st store.StaleTask) (bool, error) {
 	c, err := s.repo.GetConcept(ctx, st.BundleID, st.Path)
 	if errors.Is(err, store.ErrNotFound) {

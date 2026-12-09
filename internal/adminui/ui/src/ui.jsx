@@ -15,11 +15,12 @@ export function Alert({ tone = 'info', children }) {
   )
 }
 
-// Loading: what is waited for, named.
+// Loading: a line whose fill runs from end to end, and what is waited for,
+// named.
 export function Loading({ what }) {
   return (
     <p className="state" role="status">
-      <span className="spinner" aria-hidden="true" />
+      <span className="loading-line" aria-hidden="true" />
       Loading {what}…
     </p>
   )
@@ -94,7 +95,7 @@ export function Panes({ aside, children }) {
   return (
     <div className="panes">
       <aside className="pane-side">{aside}</aside>
-      <div className="pane-main">{children}</div>
+      <div>{children}</div>
     </div>
   )
 }

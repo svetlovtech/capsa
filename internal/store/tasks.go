@@ -41,8 +41,8 @@ var leaseProps = []string{propID, propPath, propVersion, leaseToken, leaseHolder
 // [A-Za-z0-9._@:-], 1 to 100 characters — or the claim is refused
 // (ErrBadClaimant); an empty one is absent on the task's node, and unknown
 // in a view — never guessed. The `@` is the transport's own form of a
-// harness, `clientInfo.name@version`: the planner's grammar left it out and
-// refused the one example given for it.
+// harness, `clientInfo.name@version`.
+//
 // It is a claim's input, never JSON: every field opts out of the shape rule.
 type Claimant struct {
 	Holder  string `json:"-"`
@@ -186,9 +186,9 @@ func (r *Repo) ClaimTaskRow(ctx context.Context, conceptID int64, tokenID, holde
 
 // ClaimTaskRowBy is ClaimTaskRow with the claimant whole: the holder and the
 // session, the harness and the machine, set in the claim's own lane beside the
-// four properties — one request, as before. An identifier outside its
-// grammar is refused before anything is sent (ErrBadClaimant). The claim is
-// sent with opts, as ClaimTask says.
+// four properties — one request. An identifier outside its grammar is refused
+// before anything is sent (ErrBadClaimant). The claim is sent with opts, as
+// ClaimTask says.
 func (r *Repo) ClaimTaskRowBy(ctx context.Context, conceptID int64, tokenID string, who Claimant, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error) {
 	return r.claim(ctx, conceptID, tokenID, who, lease, opts...)
 }
@@ -199,18 +199,12 @@ const claimNotes = 10
 
 // claimRetry is how a claim is sent again while the server answers a
 // transaction conflict — which committed nothing: within a budget of time,
-// never a count of sends. A claim is expected to take one
-// flush of the write-ahead log, about 100 ms; under 32 clients writing at
-// once the engine answered a conflict to each of thirty-two sends of one
-// claim, each send about half a second, and the claim came back an error
-// after 15–18 s while nothing contested the task (measured
-// 2026-12-05): the conflicts lasted as long as the other clients'
-// writes were in flight, and a count says nothing of that. The sends go on
-// while the context allows and 30 s has not run out since the first send —
-// three hundred flushes, longer than the 22 s in which every failure of
-// that load began — with a pause that doubles from 1 ms to 250 ms: at most
-// 128 sends in all, when the engine answers at once (helixdb.Pause). The
-// repository's field of the same name holds it: a test shortens it there.
+// never a count of sends, for a conflict lasts as long as other clients'
+// writes are in flight. The sends go on while the context allows and 30 s
+// has not run out since the first send, with a pause that doubles from 1 ms
+// to 250 ms: at most 128 sends in all, when the engine answers at once
+// (helixdb.Pause). The repository's field of the same name holds it: a test
+// shortens it there.
 var claimRetry = helixdb.RetryPolicy{Base: time.Millisecond, Max: 250 * time.Millisecond, Budget: 30 * time.Second}
 
 // claim is ClaimTaskRow: the task's path and version, as the claim's own

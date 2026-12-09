@@ -16,19 +16,16 @@ import (
 
 // The live bound of the episode queue: after a switch, over 2,000
 // embedded waiting episodes, the read behind the stale page costs the
-// page's, not the walk's. The walk read every embedded waiting episode of
-// the scope, two properties a row, on every page while the fresh page was
-// short — the marker the indexed page asks by was never written. Now a
-// chunk page writes it at the adoption: the model the store was last
-// indexed with, and the page is asked through the equality index on
-// `embedding_model`. The two reads are timed like for like, each in the
-// listing's own shape; the listing itself is logged and not asserted — its
-// time is its vectors', 64 of the stored width decoded a page, whichever
-// read found them. The samples are the minimum of fifteen, as in
-// TestThePendingPageIsASeekAtDepth: the quietest of them says what a call
-// costs. The diagnostics are logged: the walk names nothing there, so
-// nothing there tells the page from the walk; the page's own filter stands
-// under an index.
+// page's, not the walk's. The stale page asks by the marker a chunk page
+// writes at the adoption — the model the store was last indexed with —
+// through the equality index on `embedding_model`. The two reads are timed
+// like for like, each in the listing's own shape; the listing itself is
+// logged and not asserted — its time is its vectors', 64 of the stored
+// width decoded a page, whichever read found them. The samples are the
+// minimum of fifteen, as in TestThePendingPageIsASeekAtDepth: the quietest
+// of them says what a call costs. The diagnostics are logged: the walk
+// names nothing there, so nothing there tells the page from the walk; the
+// page's own filter stands under an index.
 func TestStaleEpisodesComeBackThroughTheIndex(t *testing.T) {
 	const p = 2000
 	r := newRepo(t)

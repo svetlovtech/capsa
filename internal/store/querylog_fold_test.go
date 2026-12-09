@@ -310,8 +310,8 @@ func TestQueryStatsWalksAnUnfoldedTailToEnd(t *testing.T) {
 // fold's page and write, the newest page and the row each have the index
 // they want (the counters' page runs on the range index beside the unique
 // one; on the unique one alone the diagnostics named «Counter.name (node
-// range)»). The control is the shape the store no longer sends — a count
-// over the whole label — and it is named.
+// range)»). The control is a count over the whole label, a shape the store
+// never sends, and it is named.
 func TestQueryLogRequestsNameNoMissingIndex(t *testing.T) {
 	ctx := t.Context()
 	c := testdb.Another(t)

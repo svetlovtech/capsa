@@ -3,8 +3,7 @@ package service
 // The funnel: a bundle's consolidation queue counted for the console — what
 // waits, by age, and what came out of it, by outcome and by day. The inbox's
 // listing cannot count it: a page holds episodes with their text and is cut
-// by a byte budget. Identifiers and counters only — a count, an age, a day,
-// an outcome's word — and no model is called.
+// by a byte budget. Identifiers and counters only, and no model is called.
 
 import (
 	"context"
@@ -24,8 +23,7 @@ const (
 
 // The four age classes of the waiting episodes, in the order the console
 // draws them: under a day, a day to a week, a week to a month, over a month.
-// An episode is of the first class its age is under; the last takes every
-// age.
+// An episode is of the first class its age is under.
 var funnelAges = []struct {
 	Age   string
 	Under time.Duration
@@ -42,8 +40,8 @@ type AgeCount struct {
 	Count int    `json:"count"`
 }
 
-// OutcomeDay is one day of the window, in UTC: how many episodes came out of
-// the queue that day, a count an outcome.
+// OutcomeDay is one day of the window, in UTC: how many episodes came out
+// of the queue that day, a count an outcome.
 type OutcomeDay struct {
 	Day      string         `json:"day"`
 	Outcomes map[string]int `json:"outcomes"`
@@ -52,9 +50,8 @@ type OutcomeDay struct {
 
 // QueueFunnel is a bundle's queue counted: what waits and what came out of
 // it. Ages is the four classes, the first first; Outcomes is the episodes the
-// marks took out over the window, a count an outcome (Marks the marks: one
-// audit row each); Days is the window's days, oldest first, the empty ones
-// among them.
+// marks took out over the window, a count an outcome; Days is the window's
+// days, oldest first, the empty ones among them.
 type QueueFunnel struct {
 	Bundle   string         `json:"bundle"`
 	Waiting  int            `json:"waiting"`
@@ -67,9 +64,8 @@ type QueueFunnel struct {
 	Cut      bool           `json:"cut"`
 }
 
-// ageClass is the index of the age class an age falls in: under a day, a day
-// to a week, a week to a month, else over a month. A negative age — a clock
-// ahead of the server's — is of the first class.
+// ageClass is the index of the age class an age falls in. A negative age —
+// a clock ahead of the server's — is of the first class.
 func ageClass(age time.Duration) int {
 	if age < 0 {
 		age = 0
@@ -83,17 +79,12 @@ func ageClass(age time.Duration) int {
 }
 
 // QueueFunnel counts a bundle's consolidation queue for the console: the
-// waiting episodes by age — against now, the caller's clock — with when the
-// oldest happened; and what came out of it over the window — the days asked,
-// today among them (0: DefaultFunnelDays; anything else is clamped to
-// 1..MaxFunnelDays), on the UTC calendar — from the audit rows of
-// `episode.consolidate`: the episodes the marks took out, by outcome and by
-// day, and no mark of a day after the window. A bundle the token may not
-// read answers not found, like an unknown one: it is in no count. When more
-// than MaxFunnelRows episodes wait, the ages are of the oldest and Cut is
-// true; when the window holds more marks than that, the outcomes are of the
-// newest and Cut is true. A count that reached the bound and left nothing
-// out is not cut.
+// waiting episodes by age, with when the oldest happened; and what came out
+// of it over the window (0: DefaultFunnelDays; anything else is clamped to
+// 1..MaxFunnelDays), from the audit rows of `episode.consolidate`, by
+// outcome and by day. A bundle the token may not read answers not found,
+// like an unknown one. Over MaxFunnelRows the ages are of the oldest, or
+// the outcomes of the newest, and Cut is true.
 func (s *Service) QueueFunnel(ctx context.Context, tok *store.Token, slug string, days int, now time.Time) (*QueueFunnel, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
@@ -132,7 +123,7 @@ func funnelDays(days int) (int, error) {
 	}
 	days = min(max(days, 1), MaxFunnelDays)
 	// The clamp holds; the check is made again where days sizes the two
-	// allocations of the window — a bound counts where it is spent.
+	// allocations of the window.
 	if days < 1 || days > MaxFunnelDays {
 		return 0, fmt.Errorf("queue funnel: a window of %d days", days)
 	}
@@ -140,7 +131,7 @@ func funnelDays(days int) (int, error) {
 }
 
 // funnelWindow is the funnel's window: its first day and the day after its
-// last, a count for each of its days, and each day's count by the day's name.
+// last, a count for each of its days.
 type funnelWindow struct {
 	since time.Time
 	until time.Time
@@ -149,9 +140,8 @@ type funnelWindow struct {
 }
 
 // dayWindow is the window of days ending today, now on the caller's clock
-// and on the UTC calendar whatever zone the server keeps: since is its first
-// day and until the day after its last — a mark of a day after the window is
-// not the window's.
+// and on the UTC calendar whatever zone the server keeps: since is its
+// first day and until the day after its last.
 func dayWindow(now time.Time, days int) funnelWindow {
 	u := now.UTC()
 	today := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
@@ -175,8 +165,8 @@ func ageCounts() []AgeCount {
 	return ages
 }
 
-// countWaiting sorts the waiting episodes into the queue's age classes —
-// their age against now — and names when the oldest happened.
+// countWaiting sorts the waiting episodes into the queue's age classes
+// and names when the oldest happened.
 func countWaiting(out *QueueFunnel, waiting []time.Time, now time.Time) {
 	for _, at := range waiting {
 		out.Ages[ageClass(now.Sub(at))].Count++
@@ -187,8 +177,8 @@ func countWaiting(out *QueueFunnel, waiting []time.Time, now time.Time) {
 	}
 }
 
-// countMarks counts the marks of the window by outcome, over the window and
-// on each of its days.
+// countMarks counts the marks of the window by outcome, over the window
+// and on each of its days.
 func countMarks(out *QueueFunnel, marks []store.MarkTick, byDay map[string]*OutcomeDay) {
 	for _, m := range marks {
 		out.Outcomes[m.Outcome] += m.Episodes

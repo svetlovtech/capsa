@@ -5,10 +5,6 @@
 
 /* ---------- shared bits the blocks use ---------- */
 
-.muted {
-  color: var(--color-muted);
-}
-
 .link {
   color: var(--color-fg);
   text-underline-offset: 3px;
@@ -160,7 +156,6 @@
 
 .doc-title {
   margin: 0;
-  font-family: var(--font-display);
   font-size: var(--text-xl);
   line-height: 1.25;
 }
@@ -309,7 +304,6 @@
 .reader {
   min-width: 0;
   max-width: 72ch;
-  font-family: var(--font-display);
   font-size: 1rem;
   line-height: 1.65;
 }

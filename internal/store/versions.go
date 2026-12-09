@@ -12,10 +12,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/helixdb"
 )
 
-// ListVersions lists the versions of a concept, newest first: the Version
-// nodes behind it, each the write that made it — the content as written,
-// under its own number, by its own actor. A concept that is not there, or
-// was never rewritten, has none.
+// ListVersions lists the versions of a concept, newest first: each the write
+// that made it, its content as written. A concept never rewritten has none.
 func (r *Repo) ListVersions(ctx context.Context, conceptID int64) ([]Version, error) {
 	q := helix.ReadQuery("list_versions")
 	ids := q.ParamArray("ids", []int64{conceptID}, helix.ParamTypeI64())
@@ -46,8 +44,7 @@ func (r *Repo) ListVersions(ctx context.Context, conceptID int64) ([]Version, er
 }
 
 // VersionSummary is one version of a concept as a listing shows it: the
-// write's number, who made it, when, and how large what it wrote is. What
-// it wrote is not here — GetVersion opens one version.
+// write's number, who made it, when, and how large — GetVersion opens one.
 type VersionSummary struct {
 	Version     int       `json:"version"`
 	Actor       string    `json:"actor"`
@@ -58,9 +55,7 @@ type VersionSummary struct {
 
 // ListVersionsPage lists a concept's versions, newest first, below before
 // (0: from the newest) — at most limit, every one when limit is 0. One
-// native read with one bound, in the order the listing is read. The content
-// crosses to capsa to be measured — the engine is asked for nothing but
-// what ListVersions asks — and only its size is returned.
+// native read with one bound; only the content's size crosses to capsa.
 func (r *Repo) ListVersionsPage(ctx context.Context, conceptID int64, before, limit int) ([]VersionSummary, error) {
 	q := helix.ReadQuery("list_versions_page")
 	ids := q.ParamArray("ids", []int64{conceptID}, helix.ParamTypeI64())
@@ -96,9 +91,8 @@ func (r *Repo) ListVersionsPage(ctx context.Context, conceptID int64, before, li
 	return versions, nil
 }
 
-// GetVersion returns one version of a concept — n — as it was written: the
-// content, by its actor, at its time. A concept that is not there, or a
-// version it never had, is ErrNotFound.
+// GetVersion returns one version of a concept, n, as it was written. A
+// concept that is not there, or a version it never had, is ErrNotFound.
 func (r *Repo) GetVersion(ctx context.Context, conceptID int64, n int) (*Version, error) {
 	q := helix.ReadQuery("get_version")
 	ids := q.ParamArray("ids", []int64{conceptID}, helix.ParamTypeI64())

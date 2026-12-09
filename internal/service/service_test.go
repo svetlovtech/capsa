@@ -111,8 +111,7 @@ func TestImportExportRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ImportStats{Concepts: 2, Created: 2, Pending: 2, Edges: 1, Complete: true}, withoutLint(st),
 		"two concepts with one chunk each, one edge chat -> joy")
-	// What the linter found is the directory's: the most of it is the two
-	// one-word titles, and a tie goes in id order.
+	// What the linter found is the directory's: mostly the two one-word titles, and a tie goes in id order.
 	assert.Equal(t, []RuleCount{{ID: "CAPSA-I016", Severity: okf.SeverityInfo, Count: 2}, {ID: "OKF-I002", Severity: okf.SeverityInfo, Count: 1},
 		{ID: "OKF-I003", Severity: okf.SeverityInfo, Count: 1}, {ID: "OKF-I014", Severity: okf.SeverityInfo, Count: 1}}, st.Lint.TopRules)
 
@@ -198,17 +197,10 @@ func TestImportExportRoundTrip(t *testing.T) {
 	assert.Equal(t, 1, c.Version)
 }
 
-// `capsa import` is a write path, and the lease invariant holds on it
-// (docs/tasks.md §3). The import writes with no token, so it holds no
-// lease, and a task a live lease sits on is left alone: a file that differs
-// from it is not written — no version, no row — the bundle's graph takes
-// the stored file for it and not the directory's, and prune does not delete
-// it when the directory loses it. The import counts what it left and names
-// the paths in a warning. A claim rewrites the status, so the directory the
-// task came from already differs: re-imported unchanged, it used to reset
-// every claimed task to open under its holder. A file that does not change
-// the claimed task is the no-op it always was, and a lease that ran out is
-// free: that file is written.
+// `capsa import` writes with no token, so it holds no lease: a task a live lease
+// sits on is left alone — not written, no version, no row, not pruned (docs/tasks.md
+// §3). A claim rewrites the status, so the directory the task came from differs
+// from it already: the file is left as its holder has it. A lease that ran out is free.
 func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	client := testdb.New(t)
 	repo := store.New(client)
@@ -250,8 +242,7 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	since, err := svc.Changes(t.Context(), holder, new(int64(0)), "", 0)
 	require.NoError(t, err)
 
-	// The directory goes on without the holder: held gains a dependency and
-	// another body. The import leaves it as its holder has it.
+	// The directory goes on without the holder; the import leaves the task as its holder has it.
 	changed := strings.Replace(heldFile, "status: open\n", "status: open\nx-capsa-depends-on: [tasks/free]\n", 1)
 	changed = strings.Replace(changed, "Do it, and see [fact](../notes/fact.md).", "Changed by the operator: do it differently.", 1)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "tasks", "held.md"), []byte(changed), 0o600))
@@ -275,8 +266,7 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	_, has = f.lease(t, "tasks/same")
 	assert.True(t, has, "and its lease too")
 
-	// The graph is the stored file's: held still links to fact both ways,
-	// and the dependency the directory gave it is not there.
+	// The graph is the stored file's, not the directory's.
 	deps, err := repo.ListDependsOn(t.Context(), []int64{held.ID})
 	require.NoError(t, err)
 	assert.Empty(t, deps, "x-capsa-depends-on from the directory's file is not stored")
@@ -285,8 +275,7 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	assert.ElementsMatch(t, []store.Neighbor{{Path: "notes/fact", Kind: okf.EdgeLink, Out: true}, {Path: "notes/fact", Kind: okf.EdgeLink, Out: false}}, nb,
 		"the stored file's links, both ways")
 
-	// The rows: the import's own, carrying the count; none for the task,
-	// since nothing of it changed.
+	// The rows: the import's own, carrying the count; none for the task.
 	audit := mustAudit(t, repo, auditBundleImport, root)
 	assert.EqualValues(t, 1, mustKey(t, audit.Detail, "claimed_left"))
 	page, err := svc.Changes(t.Context(), holder, new(since.Next), "", 0)
@@ -321,8 +310,7 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	assert.Nil(t, auditOf(auditEntries(t, repo), "concept.delete", "tasks/held"), "no delete row for a task that was not deleted")
 	assert.Contains(t, logs.String(), "paths=[tasks/held]")
 
-	// Once the task is free, the directory's file lands: the body and the
-	// dependency the operator wrote.
+	// Once the task is free, the directory's file lands: the body and the dependency.
 	_, err = svc.ReleaseTask(t.Context(), holder, "kb", "tasks/held", "")
 	require.NoError(t, err)
 	released := f.get(t, "tasks/held")
@@ -340,10 +328,8 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	assert.NotContains(t, logs.String(), "left claimed tasks")
 }
 
-// The commonest way the import's door opened: a task imported open, claimed
-// — the claim rewrites the status — and the same directory imported again,
-// unchanged. The file now differs from what is stored, and the old import
-// wrote it back: version 3, open, under the holder. It is left alone.
+// A task imported open, claimed — the claim rewrites the status — and the same
+// directory imported again, unchanged: it is left alone.
 func TestImportLeavesATaskTheDirectoryStillCallsOpen(t *testing.T) {
 	f := newServiceFixture(t)
 	holder := token(t, f.svc, store.ScopeWrite)
@@ -477,8 +463,7 @@ func TestSetFrontmatterKeys(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "---\r\ntype: x\r\n---\r\nbody\r\n", got, "a removed line takes its line break with it")
 
-	// What is not changed stays byte for byte: the blank line after the block
-	// used to be dropped, and the body's own indentation is kept.
+	// What is not changed stays byte for byte: the blank line after the block, and the body's own indentation.
 	got, err = setFrontmatterKeys("---\ntype: x\n---\n\n  indented body\n", map[string]string{fixtureStatus: okf.StatusDeprecated})
 	require.NoError(t, err)
 	assert.Equal(t, "---\ntype: x\nstatus: deprecated\n---\n\n  indented body\n", got)
@@ -702,10 +687,9 @@ func TestSearchAcrossBundlesAndFilters(t *testing.T) {
 	assert.False(t, lowConfidence([]store.Hit{{Score: 0.6}, {Score: 0.5}}))
 }
 
-// A token restricted to one bundle finds nothing from the other — in the
-// vector mode, in the full-text fallback, and when the request names no
-// bundle at all (the restriction must not live only in the branch that
-// resolves a bundle name).
+// A token restricted to one bundle finds nothing from the other — in the vector
+// mode, in the full-text fallback, and when the request names no bundle at all: the
+// restriction must not live only in the branch that resolves a bundle name.
 func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	fake := embed.NewFake(store.VectorDim)
 	svc, _ := newService(t, fake)
@@ -760,9 +744,9 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	_, _, err = svc.PutConcept(t.Context(), reader, fixtureAlpha, "x", "---\ntype: x\n---\nзапись\n")
 	require.NoError(t, err, "and the token's own bundle is open to its writes")
 
-	// The literal search (memory_grep) holds the same restriction: a line of
-	// the other bundle never shows, and a foreign bundle reads as not found.
-	// Its needle's bounds are refused before any request.
+	// The literal search (memory_grep) holds the same restriction: a line of the other bundle
+	// never shows, and a foreign bundle reads as not found. Its needle's bounds are
+	// refused before any request.
 	found, err := svc.Grep(t.Context(), reader, fixtureAlpha, &GrepQuery{Needle: fixtureDeployRu})
 	require.NoError(t, err)
 	require.NotEmpty(t, found.Matches)
@@ -780,10 +764,9 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	_, err = svc.Grep(t.Context(), reader, "no-such-bundle", &GrepQuery{Needle: fixtureDeployRu})
 	require.ErrorIs(t, err, ErrNoBundle)
 
-	// The same with the reranker on, in both modes: the candidates come from
-	// the filtered pool, so the reranker never sees — and never scores — a
-	// chunk of the other bundle. Every other filter applies beside the
-	// restriction: a type, tags, and deprecated concepts on request.
+	// The same with the reranker on, in both modes: the candidates come from the
+	// filtered pool, so the reranker never sees a chunk of the other bundle. Every
+	// other filter applies beside the restriction: a type, tags, deprecated on request.
 	rr := &fakeReranker{order: []int{0, 1, 2, 3, 4}}
 	_, _, err = svc.PutConcept(t.Context(), writer, fixtureBeta, "tagged", "---\ntype: Playbook\ntags: [prod]\nstatus: deprecated\n---\nБета-деплой\n")
 	require.NoError(t, err)
@@ -806,9 +789,8 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		assert.NotContains(t, only(res), fixtureBeta, "%s: the other bundle's never appears", name)
 		_, err = withRerank.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Bundle: fixtureBeta, IncludeNotCurrent: true})
 		require.ErrorIs(t, err, ErrNoBundle, "%s: a foreign bundle named is not found", name)
-		// The unrestricted writer sees both bundles' Playbooks, deprecated
-		// or not — and with four candidates the reranker does run, on a
-		// pool that was filtered before it.
+		// The unrestricted writer sees both bundles' Playbooks, deprecated or not — and with
+		// four candidates the reranker does run, on a pool that was filtered before it.
 		res, err = withRerank.Search(t.Context(), writer, &Query{Text: fixtureDeployRu, Limit: 50, IncludeNotCurrent: true, Type: "Playbook"})
 		require.NoError(t, err, name)
 		assert.Equal(t, name, res.Mode, "the reranker ran")
@@ -816,9 +798,8 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		assert.ElementsMatch(t, []string{fixtureAlpha, fixtureAlpha, fixtureBeta, fixtureBeta}, only(res))
 	}
 
-	// The feed is a read like the others: with no bundle named the
-	// restricted token never sees a change of the other bundle; a foreign
-	// bundle named is not found; its own narrows the feed and shows it.
+	// The feed is a read like the others: with no bundle named the restricted token never
+	// sees a change of the other bundle; a foreign bundle named is not found; its own narrows it.
 	feed, err := svc.Changes(t.Context(), reader, new(int64(0)), "", 0)
 	require.NoError(t, err)
 	require.NotEmpty(t, feed.Changes, "the token's own writes are changes")
@@ -834,10 +815,9 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		assert.Equal(t, fixtureAlpha, c.Bundle)
 	}
 
-	// The inbox is the search over the waiting episodes, and the restriction
-	// holds on it as on every search: the token sees no episode of the
-	// other bundle, a foreign bundle named is not found, and the candidates
-	// of its own page are its own bundle's — a task is never one.
+	// The inbox is the search over the waiting episodes, and the restriction holds on it as
+	// on every search: the token sees no episode of the other bundle, a foreign bundle named
+	// is not found, and the candidates of its own page are its own bundle's — never a task's.
 	alphaNote := remember(t, svc, writer, fixtureAlpha, "Альфа-деплой идёт через ansible на contabo-main")
 	remember(t, svc, writer, fixtureBeta, "Бета-деплой идёт через docker compose на rpi8gb")
 	_, err = svc.TaskCreate(t.Context(), writer, fixtureAlpha, TaskInput{Title: fixtureDeploy, Body: "Альфа-деплой идёт через ansible на contabo-main"})
@@ -917,9 +897,8 @@ func (f *fakeReranker) Rerank(_ context.Context, _ string, texts []string) ([]re
 	return out, nil
 }
 
-// The reranker orders the candidates and its scores are the answer's; when it
-// fails the search order stands and the answer says why; a floor drops the
-// weak ones.
+// The reranker orders the candidates and its scores are the answer's; when it fails
+// the search order stands and the answer says why; a floor drops the weak ones.
 func TestSearchWithReranker(t *testing.T) {
 	client := testdb.New(t)
 	fake := embed.NewFake(store.VectorDim)
@@ -971,10 +950,9 @@ func TestSearchWithReranker(t *testing.T) {
 	fake.Err = nil
 }
 
-// A put replaces its own links: a link into a path that is not there yet
-// waits — no edge to nothing — and the write that creates that path relinks
-// the sources that named it; a write that moves a link of its own replaces
-// it at once. The neighbours of nobody else move.
+// A put replaces its own links: a link into a path that is not there yet waits — no edge
+// to nothing — and the write that creates that path relinks the sources that named it; a
+// write that moves a link of its own replaces it at once. The neighbours of nobody else move.
 func TestAPutReplacesItsOwnLinks(t *testing.T) {
 	svc, _ := newService(t, nil)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)

@@ -13,7 +13,6 @@
 // and by day — from GET …/episodes/funnel: identifiers and counters only.
 import { Fragment, useEffect, useState } from 'react'
 import { api } from './api.js'
-import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { browseTo } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, View, When } from './ui.jsx'
@@ -294,7 +293,7 @@ function BundleQueue({ slug }) {
       )}
       {entry && (
         <>
-          <section className="notes-block" aria-labelledby="notes-h" aria-busy={log.busy}>
+          <section aria-labelledby="notes-h" aria-busy={log.busy}>
             <div className="notes-bar">
               <h2 id="notes-h">The notes</h2>
               <div className="notes-controls">
@@ -319,7 +318,7 @@ function BundleQueue({ slug }) {
                     ))}
                   </select>
                 </label>
-                <label className="bar-field bar-text">
+                <label className="bar-field">
                   <span>Text</span>
                   <input type="search" autoComplete="off" placeholder="words of the note" value={text} onChange={(e) => setText(e.target.value)} />
                 </label>
@@ -559,7 +558,7 @@ function NoteDialog({ slug, note, onClose }) {
         {data?.related?.length > 0 && (
           <>
             <dt>Near</dt>
-            <dd className="episode-near">
+            <dd>
               {data.related.map((r, i) => (
                 <span key={r.id} className="nowrap">
                   {i > 0 && ', '}#{count(r.id)} <span className="num">{typeof r.score === 'number' ? r.score.toFixed(2) : ''}</span>
@@ -652,7 +651,7 @@ function MarkBar({ slug, waiting, ticked, onTick, onMarked }) {
   }
 
   return (
-    <div className="mark-bar" role="group" aria-label="Mark waiting notes">
+    <div role="group" aria-label="Mark waiting notes">
       <p className="mark-lead num">
         <strong>{count(ticked.length)} selected</strong> of {count(waiting.length)} waiting
         <button type="button" className="btn btn-quiet btn-sm" disabled={waiting.length === 0} onClick={() => waiting.forEach((e) => onTick(e.id, ticked.length !== waiting.length))}>
@@ -664,7 +663,7 @@ function MarkBar({ slug, waiting, ticked, onTick, onMarked }) {
         {OUTCOMES.map((o) => (
           <label key={o.value} className={`mark-option${current.value === o.value ? ' mark-on' : ''}`}>
             <input type="radio" name="queue-outcome" value={o.value} checked={current.value === o.value} onChange={() => setOutcome(o.value)} />
-            <span className="mark-label">{o.label}</span>
+            <span>{o.label}</span>
             <span className="help" id={`queue-outcome-${o.value}-help`}>
               {o.help}
             </span>

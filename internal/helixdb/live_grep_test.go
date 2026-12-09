@@ -10,16 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The engine's grep step and its substring index, as the pinned image
-// answers them (v0.0.21, CLI 3.9.0; measured 2026-12-06): what the literal
-// search is built on (docs/helixdb.md §5). A literal is a literal — its
-// metacharacters match themselves. Over a label scan the step is a scan the
-// diagnostics name, and an index hit once the property has a substring
-// index. capsa sends another shape — the bundle's concepts, their chunks,
-// the grep over them — which the diagnostics call no scan with or without
-// the index, and which the index does not make faster (measured the same
-// day: 5,000 chunks, a needle that matches nothing, 30–46 ms both ways), so
-// capsa builds no substring index and sends this step as it is.
+// What the literal search is built on: a literal's metacharacters match
+// themselves, and an index hit is what the search answers once a substring
+// index exists. Why capsa builds none: docs/helixdb.md §5.
 func TestLiveGrepIsLiteralAndAnIndexHit(t *testing.T) {
 	c, ctx := live(t)
 	sub := Index{Name: "probe.text.substring", Spec: helix.NodeSubstringIndex(probeLabel, "text")}
@@ -36,8 +29,7 @@ func TestLiveGrepIsLiteralAndAnIndexHit(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	// grep answers the keys of the nodes whose text holds the needle, in
-	// the engine's order, and the count and the spans the step binds.
+	// grep answers the keys in the engine's order, the count and the spans the request binds.
 	grep := func(needle string, ci bool) (keys []string, n int64, span string) {
 		q := helix.ReadQuery("probe_grep")
 		q.ParamString("needle", needle)
@@ -87,14 +79,12 @@ func TestLiveGrepIsLiteralAndAnIndexHit(t *testing.T) {
 		keys, n, span := grep("CAPSA_EMBEDDINGS_MODEL", true)
 		require.Equal(t, []string{"a"}, keys)
 		require.EqualValues(t, 1, n)
-		// The spans' bytes: the start and the end are the meaning, and the
-		// JSON compare keeps it when the engine reorders the fields.
+		// JSONEq, not Equal: the engine may reorder the fields of a span.
 		require.JSONEq(t, `[{"end":45,"start":23,"text":"CAPSA_EMBEDDINGS_MODEL"}]`, span)
 	}
 
-	// scans is what the diagnostics say of unbounded scans: the shapes and
-	// their counts, without when each was last seen. A grep that scans moves
-	// the count of its shape; one that hits the index moves nothing.
+	// scans is what the diagnostics say of unbounded scans, a shape and its count.
+	// A grep that scans moves the count of its shape; an index hit moves nothing.
 	scans := func() string {
 		checks, err := c.Diagnostics(ctx)
 		require.NoError(t, err)

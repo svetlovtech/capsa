@@ -93,10 +93,9 @@ func (f *v1Fix) path(pattern, slug string) string {
 	return V1Prefix + path
 }
 
-// TestV1Routes walks every line of /api/v1: with a token that has its scope
-// the answer's status is the documented one and its body validates against
-// the document's schema; without the scope it is 403; and for a token
-// restricted to another bundle a read of it is 404 and a write into it 403.
+// TestV1Routes walks every line of /api/v1: with a token that has its scope the answer's status is
+// the documented one and its body validates against the document's schema; without the scope it is
+// 403; and for a token restricted to another bundle a read of it is 404 and a write into it 403.
 func TestV1Routes(t *testing.T) {
 	f := newV1Fix(t)
 	// The seeded flow's statuses where the task's state decides: the claim
@@ -244,7 +243,7 @@ func TestV1Index(t *testing.T) {
 	}
 	assert.Equal(t, http.StatusUnauthorized, call(t, f.h, "GET", V1Prefix+"/bundles", "", "").status, "no token")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, "GET", V1Prefix+"/bundles", "not-a-token", "").status, "an unknown token")
-	// A session cookie is nobody's on this door: a browser is not an automation.
+	// A session cookie is nobody's on /api/v1: a browser is not an automation.
 	req := httptest.NewRequest(http.MethodGet, V1Prefix+"/bundles", http.NoBody)
 	req.AddCookie(&http.Cookie{Name: "capsa_session", Value: "whatever"})
 	rec := httptest.NewRecorder()
@@ -252,9 +251,8 @@ func TestV1Index(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
-// TestV1Actor: a write through /api/v1 is audited and versioned under the
-// door's name — api:<token> — and a claim is held from http-api; through the
-// admin API the same write is admin:<token>, as before.
+// TestV1Actor: a write through /api/v1 is audited under the API's name, api:<token>, and a claim is
+// held from http-api; through the admin API the same write is admin:<token>.
 func TestV1Actor(t *testing.T) {
 	f := newV1Fix(t)
 	r := call(t, f.h, "PUT", f.path("/bundles/{slug}/concepts/{path...}", "ops"), f.full, `{"content":"---\ntype: How-to\n---\nДеплой\nШаг два.\n"}`)
@@ -272,9 +270,8 @@ func TestV1Actor(t *testing.T) {
 	assert.Equal(t, "http-api", task["harness"])
 }
 
-// TestV1SearchIsTheAgentsAnswer: /api/v1/search answers the service's Result
-// — what memory_search answers — and none of the playground's explanation,
-// which stays the admin route's.
+// TestV1SearchIsTheAgentsAnswer: /api/v1/search answers the service's Result — what memory_search
+// answers — and none of the playground's explanation.
 func TestV1SearchIsTheAgentsAnswer(t *testing.T) {
 	f := newV1Fix(t)
 	v1 := call(t, f.h, "GET", V1Prefix+"/search?q=деплой&bundle=ops", f.reader, "")

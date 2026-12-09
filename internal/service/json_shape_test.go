@@ -17,63 +17,61 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The tools and the admin API speak snake_case in both directions
-// (`trust_tier`, `lease_expires_at`, `depends_on`). A result struct that
-// carried only `db` tags broke that with its Go field names
-// (`{"Path":…,"Out":true}`); an input struct without tags dropped what was
-// sent to it — `TaskInput.depends_on` never arrived, and the task was
-// created without its dependency. This test finds every struct that crosses
-// JSON — the parameters and the results of the exported functions of the
-// service and of the repository, through slices, pointers, maps and embedded
-// fields — and holds each to one shape.
+// The tools and the admin API speak snake_case in both directions (`trust_tier`, `lease_expires_at`,
+// `depends_on`): a result struct that carries only `db` tags answers with its Go field names, and an
+// input struct without tags drops what was sent to it. This test finds every struct that crosses JSON —
+// the parameters and the results of the exported functions of the service and of the repository, through
+// slices, pointers, maps and embedded fields — and holds each to one shape.
 
 // snakeKey is a JSON key as every answer spells them.
 var snakeKey = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-// neverJSON are types that stay between the service and the repository: rows,
-// the signals the repository answers the service with, and the values the
-// service builds in code to ask it something. They carry text, or are never
-// handed to a transport, so they are given no JSON shape on purpose; a
-// transport that needs one of them gets a view built for it (ConceptView,
-// service.Hit, TaskView, LeaseView). A new entry needs a reason of the same
-// kind; an entry that leaves needs its tags.
+// neverJSON are types that stay between the service and the repository: rows, the signals the
+// repository answers the service with, and the values the service builds in code to ask it something.
+// They carry text, or are never handed to a transport, so they are given no JSON shape on purpose; a
+// transport that needs one of them gets a view built for it (ConceptView, service.Hit, TaskView,
+// LeaseView). A new entry needs a reason of the same kind; an entry that leaves needs its tags.
 var neverJSON = map[string]string{
-	"store.Concept":         "a concept row: the service builds ConceptView from it",
-	"store.PendingChunk":    "a chunk the indexer embeds: its text goes to the provider, not to a caller",
-	"store.ConceptContent":  "the files of a bundle, for the exporter and the edge rebuild",
-	"store.Hit":             "a search hit before the service scores it; service.Hit is the answer",
-	"store.HeldTask":        "a claimed task's stored file, for an import to leave it alone and name it; never a caller's",
-	"store.TaskLease":       "a lease row; LeaseView and ClaimedTask are what a caller sees",
-	"store.ClaimedTaskRow":  "the queue's lease and path, for the service to finish the claim",
-	"store.StaleTask":       "what the janitor writes back",
-	"store.TypedConcept":    "a row of the task listing; TaskView is the answer",
-	"store.DependencyEdge":  "a depends_on edge with its status; ListTasks folds it into TaskView",
-	"store.ChunkInput":      "a chunk to store, built by the service: its text goes to the embedding provider",
-	"store.ChunkKey":        "where a pass over the pending chunks resumes: a chunk's place, built by the service",
-	"store.EdgeInput":       "an edge to store, computed by the service",
-	"store.Filter":          "the parameters of the searches' WHERE clause, built by the service",
-	"store.EpisodeFilter":   "the episode log's window, actor, text and waiting flag: the route reads them from the query and builds it, and nothing marshals it",
-	"store.TypedQuery":      "the page of a typed listing, built by the service",
-	"store.WriteOptions":    "the conditions of a concept write, built by the service",
-	"store.AuditRow":        "what a write records with itself, built by the service",
-	"store.TaskRank":        "a renumber's row — the rank a task had and the one it takes; the service applies it and the reorder's row carries a count",
-	"store.WholeLabelRead":  "the list of capsa's whole-label reads: the doctor and the test of the product's paths read it, and the doctor says it in its own words",
-	"store.UnboundedScan":   "a line of the engine's diagnostics, read by the doctor and by the tests; the doctor keeps the engine's text",
-	"store.MissingIndex":    "a line of the engine's diagnostics, read by the doctor and by the tests; the doctor keeps the engine's text",
-	"service.Config":        "the constructor's configuration, built in code",
-	"service.ReorderInput":  "a reorder's two ways — a rank, or the task it goes before; the admin route decodes its own body and builds it",
-	"service.GraphOptions":  "what a view asks of the map; the admin route reads its limit from the query and builds it",
-	"store.ChangeTick":      "an audit row's when, kind and actor, for the pulse's counts; the service builds its ChangeDays from it",
-	"store.MarkTick":        "a mark's when, outcome and episode count, for the funnel's counts; the service builds its QueueFunnel from it",
-	"store.QueryTick":       "a query-log row's when, latency and result count — never its text — for the pulse's counts; the service builds its QueryHours from it",
-	"store.GraphNode":       "a concept's row for the map, with its counts; the service builds its GraphNode from it",
-	"store.GraphLink":       "a link between two concepts' ids; the service's GraphLink, by paths, is the answer",
-	"service.ImportOptions": "what a caller asks an import to do — flags of a command, never a document",
+	"store.Concept":          "a concept row: the service builds ConceptView from it",
+	"store.PendingChunk":     "a chunk the indexer embeds: its text goes to the provider, not to a caller",
+	"store.ConceptContent":   "the files of a bundle, for the exporter and the edge rebuild",
+	"store.Hit":              "a search hit before the service scores it; service.Hit is the answer",
+	"store.HeldTask":         "a claimed task's stored file, for an import to leave it alone and name it; never a caller's",
+	"store.TaskLease":        "a lease row; LeaseView and ClaimedTask are what a caller sees",
+	"store.ClaimedTaskRow":   "the queue's lease and path, for the service to finish the claim",
+	"store.StaleTask":        "what the janitor writes back",
+	"store.TypedConcept":     "a row of the task listing; TaskView is the answer",
+	"store.DependencyEdge":   "a depends_on edge with its status; ListTasks folds it into TaskView",
+	"store.ChunkInput":       "a chunk to store, built by the service: its text goes to the embedding provider",
+	"store.ChunkKey":         "where a pass over the pending chunks resumes: a chunk's place, built by the service",
+	"store.EdgeInput":        "an edge to store, computed by the service",
+	"store.Filter":           "the parameters of the searches' WHERE clause, built by the service",
+	"store.EpisodeFilter":    "the episode log's window, actor, text and waiting flag: the route reads them from the query and builds it, and nothing marshals it",
+	"store.TypedQuery":       "the page of a typed listing, built by the service",
+	"store.WriteOptions":     "the conditions of a concept write, built by the service",
+	"store.AuditRow":         "what a write records with itself, built by the service",
+	"store.TaskRank":         "a renumber's row — the rank a task had and the one it takes; the service applies it and the reorder's row carries a count",
+	"store.WholeLabelRead":   "the list of capsa's whole-label reads: the doctor and the test of the product's paths read it, and the doctor says it in its own words",
+	"store.UnboundedScan":    "a line of the engine's diagnostics, read by the doctor and by the tests; the doctor keeps the engine's text",
+	"store.MissingIndex":     "a line of the engine's diagnostics, read by the doctor and by the tests; the doctor keeps the engine's text",
+	"service.Config":         "the constructor's configuration, built in code",
+	"service.ReorderInput":   "a reorder's two ways — a rank, or the task it goes before; the admin route decodes its own body and builds it",
+	"service.GraphOptions":   "what a view asks of the map; the admin route reads its limit from the query and builds it",
+	"store.ChangeTick":       "an audit row's when, kind and actor, for the pulse's counts; the service builds its ChangeDays from it",
+	"store.MarkTick":         "a mark's when, outcome and episode count, for the funnel's counts; the service builds its QueueFunnel from it",
+	"store.QueryTick":        "a query-log row's when, latency and result count — never its text — for the pulse's counts; the service builds its QueryHours from it",
+	"store.GraphNode":        "a concept's row for the map, with its counts; the service builds its GraphNode from it",
+	"store.GraphLink":        "a link between two concepts' ids; the service's GraphLink, by paths, is the answer",
+	"service.ImportOptions":  "what a caller asks an import to do — flags of a command, never a document",
+	"service.VectorsReader":  "the sidecar's reader, while the import takes a file: its state is nobody's answer; the lines it reads are service.ConceptVectors",
+	"store.ChunkPage":        "the page of a bundle's concepts with their chunks, asked by the service for the vectors' sidecar; nothing marshals it",
+	"store.ConceptChunks":    "a concept with its chunks and vectors, read for the sidecar; the service builds the file's lines from it",
+	"store.ChunkVector":      "a chunk of a ConceptChunks: its text goes to no caller",
+	"store.ConceptVectorsIn": "a concept's vectors to store, built by the service from the sidecar; nothing marshals it",
 }
 
-// pkgSource is a package as this test reads it: its structs by type name,
-// and the types named in the parameters and the results of its exported
-// functions and methods.
+// pkgSource is a package as this test reads it: its structs by type name, and the types named in the
+// parameters and the results of its exported functions and methods.
 type pkgSource struct {
 	structs map[string]*ast.StructType
 	params  []ast.Expr
@@ -166,9 +164,8 @@ func splitQualifiedName(q string) (pkg, name string) {
 	return pkg, name
 }
 
-// jsonTypes walks from the parameters and the results of the exported
-// functions to every struct of the given packages they reach — through the
-// exported and the embedded fields, what encoding/json reads and writes.
+// jsonTypes walks from the parameters and the results of the exported functions to every struct of
+// the given packages they reach — through the exported and the embedded fields, what encoding/json reads and writes.
 func jsonTypes(pkgs map[string]*pkgSource) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -201,10 +198,9 @@ func jsonTypes(pkgs map[string]*pkgSource) []string {
 	return out
 }
 
-// shapeProblems lists the fields of the JSON types that break the rule: an
-// exported field without a snake_case `json` key, and a []byte that would go
-// out as base64 (a JSON column is json.RawMessage). `-` opts a field out, and
-// neverJSON opts a whole type out.
+// shapeProblems lists the fields of the JSON types that break the rule: an exported field without a
+// snake_case `json` key, and a []byte that would go out as base64 (a JSON column is json.RawMessage).
+// `-` opts a field out, and neverJSON opts a whole type out.
 func shapeProblems(pkgs map[string]*pkgSource, never map[string]string) []string {
 	var bad []string
 	for _, q := range jsonTypes(pkgs) {
@@ -297,9 +293,8 @@ func TestJSONShapeRule(t *testing.T) {
 	assertShape.Empty(shapeProblems(pkgs, map[string]string{fixtureShapeRow: fixtureOut, fixtureShapeEmbedded: fixtureOut, "shape.Param": fixtureOut}))
 }
 
-// The input types read what a transport hands them. TaskInput without tags
-// took a JSON body and silently dropped depends_on: the task was created
-// with no dependency, and the caller was told it was.
+// The input types read what a transport hands them: a TaskInput takes depends_on from a JSON body,
+// and the task is created with its dependency.
 func TestInputTypesReadJSON(t *testing.T) {
 	var in TaskInput
 	require.NoError(t, json.Unmarshal([]byte(`{"title":"x","path":"tasks/x","depends_on":["tasks/a","tasks/b"],"body":"b"}`), &in))

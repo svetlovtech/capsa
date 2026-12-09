@@ -1,6 +1,6 @@
-// The icons: one 16px grid, one 1.5px stroke, round caps (DESIGN.md), each
-// a list of path data. ui_test.go checks that every icon the pages name is
-// defined here.
+// The icons: one 16px grid (the mark alone is 20), one 1.5px stroke, round
+// caps (DESIGN.md), each a list of path data. ui_test.go checks that every
+// icon the pages name is defined here.
 const ICONS = {
   caps: ['M10 1.75a8.25 8.25 0 1 0 0 16.5a8.25 8.25 0 0 0 0-16.5', 'M6.5 6.5v7', 'M10 6.5v7', 'M13.5 6.5v7'],
   out: ['M6.5 3.5h-3A1.5 1.5 0 0 0 2 5v6a1.5 1.5 0 0 0 1.5 1.5h3', 'M10.5 5.5L13 8l-2.5 2.5', 'M13 8H6.5'],
@@ -8,6 +8,14 @@ const ICONS = {
   info: ['M8 2a6 6 0 1 0 0 12a6 6 0 0 0 0-12', 'M8 7.5v4', 'M8 5h.01'],
   refresh: ['M13.5 8a5.5 5.5 0 0 1-9.4 3.9', 'M2.5 8a5.5 5.5 0 0 1 9.4-3.9', 'M12 1.5v2.6h-2.6', 'M4 14.5v-2.6h2.6'],
   arrow: ['M3 8h10', 'M9 4l4 4l-4 4'],
+  today: ['M3 4.5h10v8.5H3z', 'M3 7.5h10', 'M5.5 2.5v3', 'M10.5 2.5v3'],
+  search: ['M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9', 'M10.5 10.5l3 3'],
+  stack: ['M2.5 5.5l5.5-3 5.5 3-5.5 3z', 'M2.5 8.5l5.5 3 5.5-3', 'M2.5 11.5l5.5 3 5.5-3'],
+  tasks: ['M3 3.5h10v9H3z', 'M5.5 8l2 2L10.5 6'],
+  notes: ['M4 2.5h5.5l3 3v8H4z', 'M9.5 2.5v3h3', 'M6 8.5h4', 'M6 11h2.5'],
+  activity: ['M2 8.5h2.5l1.5-4 2.5 7 1.5-3H14'],
+  system: ['M3 3h10v4H3z', 'M3 9h10v4H3z', 'M5.5 5h.01', 'M5.5 11h.01'],
+  folder: ['M2.5 4.5A1.5 1.5 0 0 1 4 3h2.5L8 4.5h4A1.5 1.5 0 0 1 13.5 6v4.5A1.5 1.5 0 0 1 12 12H4a1.5 1.5 0 0 1-1.5-1.5z'],
 }
 
 // icon renders one by name; it is decoration, named by the text beside it.

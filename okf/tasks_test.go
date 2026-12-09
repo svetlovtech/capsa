@@ -78,8 +78,7 @@ func TestDependsOn(t *testing.T) {
 			assert.Equal(t, tc.want, c.DependsOn())
 		})
 	}
-	// A task in a subdirectory: the values are ids, not links relative to the
-	// file, so "tasks/b" is tasks/b wherever the task lives.
+	// A task in a subdirectory: the values are ids, not links relative to the file, so "tasks/b" is tasks/b wherever the task lives.
 	c := parse(t, "work/2026/a", "---\ntype: Task\nx-capsa-depends-on: tasks/b\n---\n")
 	assert.Equal(t, []string{tasksB}, c.DependsOn())
 }
@@ -110,9 +109,8 @@ func TestTaskStatus(t *testing.T) {
 			assert.Equal(t, tc.want, c.TaskStatus())
 		})
 	}
-	// The parser's view stays untouched: a task without a status is "stable"
-	// to OKF, and so not current knowledge is false for it — the exclusion
-	// from the default listing comes from the type, not from the status.
+	// The parser's view stays untouched: a task without a status is "stable" to OKF; the exclusion from the default
+	// listing comes from the type, not from the status.
 	c := parse(t, tasksA, "---\ntype: Task\n---\n")
 	assert.Equal(t, StatusStable, c.Status)
 	assert.True(t, c.IsCurrent(), "an absent status is stable, which is current knowledge")
@@ -149,9 +147,7 @@ func TestEdgesDependsOn(t *testing.T) {
 		{From: tasksB, To: "ops/x", Kind: EdgeBlocks},
 	}, b.Edges(), "a dependency that is not a concept is not an edge; blocks is the reverse of depends_on and no file carries it")
 
-	// The export side of the round trip: the key survives a parse untouched,
-	// as written, because the frontmatter is kept as parsed and the file
-	// verbatim.
+	// The export side of the round trip: the key survives a parse untouched, since the frontmatter is kept as parsed.
 	var a *Concept
 	for _, c := range b.Concepts {
 		if c.ID == tasksA {

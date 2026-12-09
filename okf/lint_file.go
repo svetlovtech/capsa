@@ -10,17 +10,14 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// fileDoc is one file opened for linting: its lines (byte order mark
-// stripped, CRLF normalized, the way ParseConcept reads them), and — when
-// the frontmatter parses — the YAML node tree next to the decoded mapping.
-// The tree gives every key and value its file line; the mapping gives the
-// values the way the consumer reads them.
+// fileDoc is one file opened for linting. Its lines are read as ParseConcept reads them (byte order mark
+// stripped, CRLF normalized); the frontmatter is kept twice, as the YAML tree (a file line for every key) and
+// as the decoded mapping (the values as the consumer reads them).
 type fileDoc struct {
 	path, dir      string
 	lines          []string
 	hasFrontmatter bool
-	// close is the index of the closing "---" line; -1 when the block
-	// never closes.
+	// close is the index of the closing "---" line, -1 when the block never closes.
 	close int
 	root  *yaml.Node
 	fm    map[string]any
@@ -61,14 +58,12 @@ func (l *linter) openDoc(p, dir string, raw []byte) *fileDoc {
 	return d
 }
 
-// tagNull is the YAML tag of a null node: a key set to null or to `~` reads
-// the same as an absent key (§11.2 rule 1).
+// tagNull is the YAML tag of a null node: a key set to null or to `~` reads as absent (§11.2 rule 1).
 const tagNull = "!!null"
 
 var yamlLineRe = regexp.MustCompile(`line (\d+)`)
 
-// parse lints the frontmatter block (§4, §11.1) and reads it. It reports
-// false when the block cannot be read; a file without frontmatter parses.
+// parse lints the frontmatter block (§4, §11.1) and reads it; it reports false when the block cannot be read. A file without frontmatter parses.
 func (l *linter) parse(d *fileDoc) bool {
 	if !d.hasFrontmatter {
 		return true
@@ -104,8 +99,7 @@ func (l *linter) parse(d *fileDoc) bool {
 	return true
 }
 
-// duplicateKeys reports every top-level key the block repeats (§4: producers
-// MUST NOT write duplicate keys), and whether it found any.
+// duplicateKeys reports every top-level key the block repeats (§4) and whether it found any.
 func (l *linter) duplicateKeys(d *fileDoc, root *yaml.Node) bool {
 	seen, found := map[string]bool{}, false
 	for i := 0; i+1 < len(root.Content); i += 2 {
@@ -177,8 +171,7 @@ func (d *fileDoc) subLine(m *yaml.Node, k string, fallback int) int {
 	return fallback
 }
 
-// items lists the entries of a list field: a sequence as it is, a bare
-// mapping as one item (§11.2 rule 2), anything else as none.
+// items lists the entries of a list field (§11.2 rule 2): a sequence as it is, a bare mapping as one item, anything else as none.
 func items(v *yaml.Node) []*yaml.Node {
 	switch {
 	case v == nil:
@@ -191,9 +184,7 @@ func items(v *yaml.Node) []*yaml.Node {
 	return nil
 }
 
-// mappingsOf is items over the decoded value, index by index: nil marks an
-// entry that is not a mapping. (listOf in okf.go keeps the raw items; the
-// file rules need the mappings and their positions.)
+// mappingsOf is items over a decoded value, index by index; nil marks an entry that is not a mapping.
 func mappingsOf(v any) []map[string]any {
 	switch t := v.(type) {
 	case []any:
@@ -222,8 +213,7 @@ func (d *fileDoc) body() string { return strings.Join(d.bodyLines(), "\n") }
 // bodyLine is the file line of the first line after the frontmatter.
 func (d *fileDoc) bodyLine() int { return d.close + 2 }
 
-// file lints one Markdown file: id is the concept id, c the parsed concept
-// when the caller already has it (nil: it is parsed here).
+// file lints one Markdown file: id is the concept id, c the parsed concept when the caller has it (nil: parsed here).
 func (l *linter) file(id, dir string, raw []byte, c *Concept) {
 	p := id + ".md"
 	d := l.openDoc(p, dir, raw)
@@ -231,8 +221,7 @@ func (l *linter) file(id, dir string, raw []byte, c *Concept) {
 		l.findings = append(l.findings, *d.fatal)
 		return
 	}
-	// Before the parse: a file whose block never closes (OKF-E001) is
-	// stored by --wrap all the same, and a key in it is a key.
+	// Before the parse: a block that never closes (OKF-E001) is stored by --wrap all the same, and a key in it is a key.
 	l.secrets(d)
 	if !l.parse(d) {
 		return
@@ -269,11 +258,7 @@ type fileLint struct {
 	ids map[string]bool // the sources[].id of the concept
 }
 
-// frontmatter lints the frontmatter of one concept, a rule group at a time
-// and in the order of the spec: the title and the description (§4.1), the
-// status and its successor (§5.4), the freshness (§5.5), the trust (§5.2,
-// §5.3), the provenance (§5.1), the tags (§4.1), the keys of its type, and
-// last the keys that are nobody's (CAPSA-W005).
+// frontmatter lints the frontmatter of one concept, a rule group at a time, in the order of the spec.
 func (f *fileLint) frontmatter() {
 	f.identifiers()
 	f.status()
@@ -288,10 +273,7 @@ func (f *fileLint) frontmatter() {
 	f.unknownKeys()
 }
 
-// unknownKeys reports every top-level key that is neither in the vocabulary
-// of OKF v0.3 nor an `x-` extension key (CAPSA-W005). §4.1 asks producers
-// to name their own keys x-<producer>-<name>; a key with another name stays
-// in the file as written, and capsa neither reads nor ranks it.
+// unknownKeys reports every top-level key that is neither OKF v0.3's nor an `x-` extension key (CAPSA-W005).
 func (f *fileLint) unknownKeys() {
 	if f.d.root == nil {
 		return
@@ -304,8 +286,7 @@ func (f *fileLint) unknownKeys() {
 	}
 }
 
-// identifiers lints the title and the description (§4.1): recommended, and
-// both have a fix.
+// identifiers lints the title and the description (§4.1); both have a fix.
 func (f *fileLint) identifiers() {
 	l, d, c, p := f.l, f.d, f.c, f.p
 	if c.Title == "" {
@@ -326,8 +307,7 @@ func (f *fileLint) identifiers() {
 	}
 }
 
-// status lints the status (§5.4): a Task has the statuses of the capsa Task
-// model instead.
+// status lints the status (§5.4); a Task has the statuses of the Task model instead.
 func (f *fileLint) status() {
 	l, d, c, p := f.l, f.d, f.c, f.p
 	_, statusNode := d.key("status")
@@ -342,16 +322,14 @@ func (f *fileLint) status() {
 	}
 }
 
-// rank lints a Task's rank (x-capsa-rank): an integer, the lowest first;
-// any other value warns here, and the write leaves the stored rank alone.
+// rank lints a Task's rank (x-capsa-rank): an integer; any other value warns here and leaves the stored rank alone.
 func (f *fileLint) rank() {
 	if _, v := f.d.key(RankKey); v != nil && f.c.TaskRank() == nil {
 		f.l.emitf("CAPSA-W004", f.p, f.d.keyLine(RankKey), "task rank %s is not an integer", RankKey)
 	}
 }
 
-// successor lints superseded_by (§5.4): a deprecated concept names one, and
-// it has a meaning only under that status.
+// successor lints superseded_by (§5.4): it has a meaning only under status: deprecated.
 func (f *fileLint) successor() {
 	l, d, c, p := f.l, f.d, f.c, f.p
 	if c.Status == StatusDeprecated && c.SupersededBy == "" {
@@ -392,8 +370,7 @@ func (f *fileLint) generated() {
 	}
 }
 
-// verified lints every `verified` event (§5.2): an entry without both `by`
-// and `at` is ignored by a consumer (§11.2 rule 3).
+// verified lints every `verified` event (§5.2); an entry without both `by` and `at` is ignored by a consumer (§11.2 rule 3).
 func (f *fileLint) verified() {
 	l, d, p := f.l, f.d, f.p
 	_, vv := d.key("verified")
@@ -409,8 +386,7 @@ func (f *fileLint) verified() {
 	}
 }
 
-// verificationCurrent reports a concept none of whose verification events
-// is current (§5.3): every one is older than generated.at.
+// verificationCurrent reports a concept none of whose `verified` events is as late as generated.at (§5.3).
 func (f *fileLint) verificationCurrent() {
 	l, d, c, p := f.l, f.d, f.c, f.p
 	if len(c.Verified) == 0 || c.Generated == nil || !c.Generated.HasAt {
@@ -443,8 +419,7 @@ func (f *fileLint) provenance() {
 	}
 }
 
-// source lints one `sources` entry (§5.1) — item its node, m the decoded
-// mapping — and remembers its id for the footnotes of the body.
+// source lints one `sources` entry (§5.1) and remembers its id for the footnotes of the body.
 func (f *fileLint) source(i int, item *yaml.Node, m map[string]any) {
 	l, d, p := f.l, f.d, f.p
 	if id := str(m["id"]); id != "" {
@@ -469,8 +444,7 @@ func (f *fileLint) tags() {
 	}
 }
 
-// typeKeys lints the keys that only some types carry: an Attested
-// Computation's (§10), and a Task's dependencies.
+// typeKeys lints the keys only some types carry: an Attested Computation's (§10) and a Task's dependencies.
 func (f *fileLint) typeKeys() {
 	d := f.d
 	if f.c.Type == "Attested Computation" {
@@ -506,8 +480,7 @@ func (f *fileLint) computation() {
 	}
 }
 
-// parameters lints the `parameters` of an Attested Computation (§10.2): an
-// entry without `name` and `type` is ignored by a consumer.
+// parameters lints the `parameters` of an Attested Computation (§10.2); an entry without `name` and `type` is ignored by a consumer.
 func (f *fileLint) parameters() {
 	l, d, p := f.l, f.d, f.p
 	params := mappingsOf(d.fm["parameters"])
@@ -529,8 +502,7 @@ func (f *fileLint) actor(v any, field string, n *yaml.Node, fallback int) {
 	}
 }
 
-// timestamp checks one timestamp key (§5) against its scalar as written:
-// an RFC 3339 date-time with an offset, or a full-date.
+// timestamp checks one timestamp (§5) against its scalar as written, not against the parsed value.
 func (f *fileLint) timestamp(v any, field string, n *yaml.Node, fallback int) {
 	if isNull(v) || timestampOK(n) {
 		return
@@ -550,8 +522,7 @@ var (
 	timestampDateRe     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 )
 
-// timestampOK tells whether a timestamp node is written in one of the two
-// forms of §5, as the consumer that keeps text sees it.
+// timestampOK tells whether a timestamp node is written in one of the two forms of §5.
 func timestampOK(n *yaml.Node) bool {
 	if n == nil {
 		return true // an absent key is not a timestamp to check
@@ -570,7 +541,6 @@ func (f *fileLint) target(value, key string, line int, concept bool) {
 	state, _ := resolveTarget(f.d.dir, value)
 	switch state {
 	case targetSkip:
-		// an empty value, a fragment or an absolute URL: nothing to check
 	case targetBadEncoding:
 		f.l.emitf("OKF-W010", f.p, line, what+" contains an unencoded space or a bad escape: percent-encode it, as in my%%20concept.md (§6)", value)
 	case targetEscapes:
@@ -580,9 +550,7 @@ func (f *fileLint) target(value, key string, line int, concept bool) {
 	}
 }
 
-// body lints the body of one concept: an empty body, a body without a
-// heading, the headings (§4.2), a fence that never closes, the wikilinks
-// (§6.1), the footnotes (§5.1) and the links (§6).
+// body lints the body of one concept (§4.2, §5.1, §6).
 func (f *fileLint) body() {
 	l, d, p, sc := f.l, f.d, f.p, f.sc
 	if strings.TrimSpace(d.body()) == "" {
@@ -608,8 +576,7 @@ func (f *fileLint) body() {
 	}
 }
 
-// headingRules lints every heading of the body (§4.2): a level that skips
-// the one before, and a Citations section, the v0.1 form.
+// headingRules lints every heading of the body (§4.2).
 func (f *fileLint) headingRules() {
 	for _, h := range f.sc.headings {
 		if h.from > 0 && h.level > h.from+1 {
@@ -621,8 +588,7 @@ func (f *fileLint) headingRules() {
 	}
 }
 
-// footnoteRules lints the footnotes of the body (§5.1): a label is the id of
-// a `sources` entry. Each missing one is reported once.
+// footnoteRules lints the footnotes of the body (§5.1); each missing label is reported once.
 func (f *fileLint) footnoteRules() {
 	seen := map[string]bool{}
 	for _, fn := range f.sc.footnotes {
@@ -633,8 +599,7 @@ func (f *fileLint) footnoteRules() {
 	}
 }
 
-// A body scan: the headings, the links, the wikilinks and the footnote
-// references outside code, with their file lines.
+// A body scan: the headings, the links, the wikilinks and the footnote references outside code, with their file lines.
 type bodyScan struct {
 	headings []bodyHeading
 	links    []bodyLink
@@ -643,8 +608,7 @@ type bodyScan struct {
 	footnotes []bodyLink
 	// openFence is the line of a fence that never closes; 0 when they balance.
 	openFence int
-	// computationFence tells whether a fenced block sits in the Computation
-	// section (§10.3).
+	// computationFence is whether a fenced block sits in the Computation section (§10.3).
 	computationFence bool
 	// firstLine is the first non-blank line; 0 when all are blank.
 	firstLine int
@@ -666,8 +630,7 @@ type bodyLink struct {
 }
 
 var (
-	// lintInlineLink is the consumer's link, with a destination that may
-	// hold a space (the consumer's own regex cannot see those).
+	// lintInlineLink is the consumer's link, with a destination that may hold a space, which the consumer's own regex cannot see.
 	lintInlineLink = regexp.MustCompile(`\[[^\]]*\]\(\s*(<[^>]*>|[^)]*?)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)`)
 	lintRefDef     = regexp.MustCompile(`^ {0,3}\[([^\]^][^\]]*)\]:[ \t]*(.*)$`)
 	lintTitle      = regexp.MustCompile(`^(.*)[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\))$`)
@@ -676,8 +639,7 @@ var (
 	lintInlineCode = regexp.MustCompile("`[^`]*`")
 )
 
-// scanBody walks the lines of a body that start at file line first: a code
-// fence hides its lines from every rule, and so does indented code.
+// scanBody walks the lines of a body that start at file line first; a code fence and indented code hide their lines from every rule.
 func scanBody(lines []string, first int) *bodyScan {
 	sc := &bodyScan{firstLine: firstNonBlank(lines, first)}
 	w := &bodyWalk{}
@@ -706,8 +668,7 @@ func scanBody(lines []string, first int) *bodyScan {
 	return sc
 }
 
-// firstNonBlank is the file line of the first line that is not blank, the
-// first being at file line first; 0 when every line is blank.
+// firstNonBlank is the file line of the first line that is not blank (the first is at file line first); 0 when all are blank.
 func firstNonBlank(lines []string, first int) int {
 	for i, raw := range lines {
 		if strings.TrimSpace(raw) != "" {
@@ -717,9 +678,7 @@ func firstNonBlank(lines []string, first int) int {
 	return 0
 }
 
-// bodyWalk is the state of a walk through the lines of a body: the code
-// fence open at the line being read, the heading before it, and the
-// Computation section (§10.3) a fence may sit in.
+// bodyWalk is the state of a walk through a body: the fence open at the line being read, the heading before it, the Computation section (§10.3).
 type bodyWalk struct {
 	fenceChar byte
 	fenceLen  int
@@ -727,15 +686,13 @@ type bodyWalk struct {
 	openLine int
 	// prevLevel is the level of the heading before the line, 0 before the first.
 	prevLevel int
-	// inComputation tells whether the line is under a Computation heading of
-	// level computationLevel.
+	// inComputation tells whether the line is under a Computation heading of level computationLevel.
 	inComputation    bool
 	computationLevel int
 }
 
-// openFence reads a line that opens a fence: inside the Computation section
-// it is the computation's fenced block. The walk is outside a fence here, so
-// this fence is the one a line never closes.
+// openFence reads a line that opens a fence: inside the Computation section it is the computation's fenced block.
+// A fence is opened only from outside one, so the last opened is the one never closed.
 func (w *bodyWalk) openFence(t string, n int, sc *bodyScan) {
 	if w.inComputation {
 		sc.computationFence = true
@@ -743,9 +700,7 @@ func (w *bodyWalk) openFence(t string, n int, sc *bodyScan) {
 	w.fenceChar, w.fenceLen, w.openLine = t[0], fenceLength(t), n
 }
 
-// heading reads a heading line: it closes the Computation section when it
-// does not nest under it, opens one when it is the Computation heading, and
-// is recorded with the level of the heading before it.
+// heading reads a heading line: it closes or opens the Computation section and is recorded with the level of the heading before it.
 func (w *bodyWalk) heading(level int, text string, n int, sc *bodyScan) {
 	if w.inComputation && level <= w.computationLevel {
 		w.inComputation = false
@@ -757,9 +712,7 @@ func (w *bodyWalk) heading(level int, text string, n int, sc *bodyScan) {
 	w.prevLevel = level
 }
 
-// readLine collects what one line outside a fence carries: the wikilinks and
-// the footnote references wherever on it, and the links unless the line is
-// indented code. Inline code is not read.
+// readLine collects what one line outside a fence carries; inline code is not read, and indented code has no links.
 func (sc *bodyScan) readLine(raw string, indent, n int) {
 	line := lintInlineCode.ReplaceAllString(raw, "")
 	for _, m := range lintWiki.FindAllStringSubmatch(line, -1) {
@@ -780,8 +733,7 @@ func (sc *bodyScan) readLine(raw string, indent, n int) {
 	}
 }
 
-// refTarget is the destination of a reference definition, with its optional
-// title taken off.
+// refTarget is the destination of a reference definition, its optional title taken off.
 func refTarget(rest string) string {
 	s := strings.TrimSpace(rest)
 	if strings.HasPrefix(s, "<") {
@@ -806,8 +758,7 @@ func opensFence(t string) bool {
 	return t[0] == '~' || !strings.Contains(t[n:], "`") // the info string of a backtick fence has no backtick
 }
 
-// closesFence tells whether t closes the fence: the same character, at
-// least as long, and nothing else but spaces.
+// closesFence tells whether t closes the fence: the same character, at least as long, nothing else but spaces.
 func closesFence(t string, c byte, length int) bool {
 	if t == "" || t[0] != c || fenceLength(t) < length {
 		return false

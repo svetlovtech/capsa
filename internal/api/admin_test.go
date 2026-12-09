@@ -144,6 +144,21 @@ func TestAdminRoutes(t *testing.T) {
 	_, err = svc.Authenticate(t.Context(), plaintext)
 	require.ErrorIs(t, err, service.ErrForbidden)
 
+	// The revoked token is listed under the name it was called, under `name`.
+	r = call(t, h, methodGET, "/api/admin/tokens", jwt, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	kept := map[string]any{}
+	for _, item := range r.obj()["tokens"].([]any) {
+		if m := item.(map[string]any); m["id"] == id {
+			kept = m
+		}
+	}
+	assert.Equal(t, "agent", kept[keyName], "the name it was called")
+	assert.Equal(t, "agent", kept["called"])
+	assert.Contains(t, kept, "revoked_at")
+	r = call(t, h, methodPOST, "/api/admin/tokens", jwt, `{"name":"agent","scopes":["read"]}`)
+	assert.Equal(t, http.StatusCreated, r.status, "a name is free again once its token is revoked: %s", r.raw)
+
 	r = call(t, h, "DELETE", "/api/admin/bundles/ops", jwt, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, http.StatusNotFound, call(t, h, "DELETE", "/api/admin/bundles/ops", jwt, "").status)
@@ -217,11 +232,10 @@ func (s *stubReranker) Rerank(_ context.Context, _ string, texts []string) ([]re
 	return out, nil
 }
 
-// The playground's route: a leg may be named, the reranker left out, and the
-// answer says what placed each hit, the score before the reranker and how
-// long the search took; the token's bundle restriction holds on a named leg
-// as on the server's choice. No log line carries the query — not even the
-// warning of a reranker that failed, which names the error alone.
+// The playground's route: a leg may be named, the reranker left out, and the answer says what placed
+// each hit, the score before the reranker and how long the search took; the token's bundle restriction
+// holds on a named leg as on the server's choice. No log line carries the query, not even the warning
+// of a reranker that failed, which names the error alone.
 func TestAdminSearchPlayground(t *testing.T) {
 	var logs bytes.Buffer
 	rr := &stubReranker{}
@@ -490,10 +504,8 @@ func TestAdminPutConceptBundleRestriction(t *testing.T) {
 	assert.Empty(t, r.obj()["concepts"], "the refused write stored nothing")
 }
 
-// The status route is what the console's first screen reads: is vector search
-// available, how many episodes wait, and how many chunks carry a stale
-// vector. capsa stores plaintext and nothing seals: there is no content
-// state in the answer.
+// The status route is what the console's first screen reads: is vector search available, how many
+// episodes wait, and how many chunks carry a stale vector.
 func TestAdminStatus(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	tok, err := svc.Authenticate(t.Context(), admin)
@@ -1133,7 +1145,7 @@ func TestAdminTokenNameTakenIs409(t *testing.T) {
 
 	r = call(t, h, methodPOST, "/api/admin/tokens", jwt, `{"name":"agent","scopes":["read"]}`)
 	require.Equal(t, http.StatusConflict, r.status, r.raw)
-	assert.Equal(t, map[string]any{"detail": `capsa: already exists: token name "agent"`}, r.body)
+	assert.Equal(t, map[string]any{"detail": `capsa: already exists: token name "agent" is taken by a live token: revoke it or choose another name`}, r.body)
 	assert.NotContains(t, r.raw, "Unique constraint", "the engine's message is not the answer")
 
 	assert.Equal(t, http.StatusBadRequest, call(t, h, methodPOST, "/api/admin/tokens", jwt, `{"name":"agent","scopes":["root"]}`).status)

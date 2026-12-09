@@ -17,8 +17,7 @@ const removedLine = "\x00"
 // setFrontmatterKeys returns the content with the top-level frontmatter keys
 // set, rewriting only the lines that change so a diff stays small (§4:
 // a producer should not re-serialize what it did not change). An empty value
-// removes the key. Everything else — the delimiters, the body, the line
-// endings, a byte order mark — stays byte for byte.
+// removes the key. Everything else stays byte for byte.
 func setFrontmatterKeys(content string, kv map[string]string) (string, error) {
 	return editFrontmatter(content, func(lines []string, nl string) []string {
 		lines, missing := setKeyLines(lines, kv)
@@ -26,9 +25,9 @@ func setFrontmatterKeys(content string, kv map[string]string) (string, error) {
 	})
 }
 
-// setKeyLines rewrites the lines of the keys that are already there, in a
-// fixed order, and answers the lines without the removed ones and the keys
-// that are missing — `key: value`, to be inserted by insertKeyLines.
+// setKeyLines rewrites the lines of the keys that are already there, and
+// answers the lines without the removed ones and the keys that are missing
+// — `key: value`, to be inserted by insertKeyLines.
 func setKeyLines(lines []string, kv map[string]string) (out, missing []string) {
 	for _, key := range slices.Sorted(maps.Keys(kv)) {
 		val, found := kv[key], false
@@ -79,8 +78,8 @@ func insertKeyLines(out, missing []string, nl string) []string {
 // rewritten by fn. The delimiters, a byte order mark, the body and every
 // line fn leaves alone stay byte for byte, so a CRLF file stays CRLF. fn
 // receives the lines between the delimiters, each with its own line break,
-// and nl, the file's line break; it returns the lines to store in their
-// place. A file that is not a concept is ErrInvalidConcept.
+// and nl, the file's line break. A file that is not a concept is
+// ErrInvalidConcept.
 func editFrontmatter(content string, fn func(lines []string, nl string) []string) (string, error) {
 	front, body, ok := okf.SplitFrontmatter(content)
 	if !ok {
@@ -90,8 +89,8 @@ func editFrontmatter(content string, fn func(lines []string, nl string) []string
 	return front.String() + body, nil
 }
 
-// lineBreak is how a line ends: "\r\n" or "\n". A line without either (the
-// last line of a file) is taken to end like the others, with "\n".
+// lineBreak is how a line ends: "\r\n" or "\n". A line without either
+// (the last line of a file) is taken to end like the others, with "\n".
 func lineBreak(line string) string {
 	if strings.HasSuffix(line, "\r\n") {
 		return "\r\n"

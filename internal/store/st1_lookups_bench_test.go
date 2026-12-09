@@ -27,12 +27,12 @@ import (
 // latency grows with an unrelated label's size is a scan. A benchmark is
 // not a test: nothing here asserts a time.
 //
-// The stand is testdb's own server — empty, every index built — with a
-// stand of the corpus' size written by the store's own write (898 concepts
-// of 6 chunks), unless ST1_HELIX_URL names a server: then the lookups run
-// over that server's graph as it is, and ST1_BUNDLE is the slug of the
-// bundle the product imported. Either way the token, the user, the session,
-// the task and the versions are the benchmark's own, in a bundle of its own
+// The server is testdb's own — empty, every index built — and the store's
+// own write fills it to the benchmark corpus' size (898 concepts of 6
+// chunks), unless ST1_HELIX_URL names a server: then the lookups run over
+// that server's graph as it is, and ST1_BUNDLE is the slug of the bundle
+// the product imported. Either way the token, the user, the session, the
+// task and the versions are the benchmark's own, in a bundle of its own
 // (st1-bench), which it leaves behind. ST1_PID, the server's pid, adds the
 // server's resident set (VmRSS) at idle and after the sends.
 //
@@ -66,7 +66,7 @@ func BenchmarkST1Lookups(b *testing.B) {
 		b.Fatal(err)
 	}
 	if os.Getenv("ST1_BUNDLE") == "" {
-		// A stand of the corpus' size, by the store's own write.
+		// The corpus' size, by the store's own write.
 		for i := range st1Concepts {
 			if _, err := h1WriteChunks(ctx, r, seed.ID, fmt.Sprintf("notes/%04d", i), 6, i); err != nil {
 				b.Fatal(err)

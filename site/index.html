@@ -59,7 +59,7 @@
         "name": "capsa",
         "url": "https://svetlovtech.github.io/capsa/",
         "codeRepository": "https://github.com/svetlovtech/capsa",
-        "description": "Self-hosted memory and knowledge for AI agents over MCP. Stores plaintext OKF Markdown in HelixDB.",
+        "description": "Self-hosted memory and knowledge for AI agents over MCP: OKF Markdown files in one HelixDB server.",
         "operatingSystem": "Linux, macOS, Windows",
         "applicationCategory": "DeveloperApplication",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
@@ -193,7 +193,7 @@
         <section class="meaning" id="meaning" aria-labelledby="meaning-title">
           <div class="meaning-copy">
             <h2 id="meaning-title">A whole archive. <em>One answer.</em></h2>
-            <p>Ask the sample hiking guide in your own words. capsa finds passages with a similar meaning. Your assistant can follow a saved link for one more detail.</p>
+            <p>Ask the sample hiking guide in your own words. capsa finds chunks with a similar meaning. Your assistant can follow a saved link for one more detail.</p>
             <div class="meaning-queries" role="group" aria-label="Try a question from the sample hiking guide" hidden>
               <button type="button" data-search="gate" aria-pressed="true" aria-controls="meaning-results">Which gate are we looking for?</button>
               <button type="button" data-search="meeting" aria-pressed="false" aria-controls="meaning-results">Where do we gather?</button>
@@ -262,8 +262,8 @@
                 </g>
               </svg>
               <ul class="meaning-key" aria-label="Reading the illustration">
-                <li><i class="meaning-key-library" aria-hidden="true"></i>Saved passages</li>
-                  <li class="meaning-key-focus">Similar passages</li>
+                <li><i class="meaning-key-library" aria-hidden="true"></i>Saved chunks</li>
+                  <li class="meaning-key-focus">Similar chunks</li>
                 <li><i class="meaning-key-match" aria-hidden="true"></i>Closest note</li>
                 <li><i class="meaning-key-linked" aria-hidden="true"></i>Linked detail</li>
               </ul>
@@ -283,7 +283,7 @@
               </div>
             </figcaption>
           </figure>
-          <p class="meaning-benchmark">In a separate test, capsa searched <strong>5,758 passages</strong> across 898 notes. Median search time by meaning was <strong>829 ms</strong> over 75 questions. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/benchmark.md">See the measurements</a>.</p>
+          <p class="meaning-benchmark">In a separate test, capsa searched <strong>5,758 chunks</strong> in 898 notes. Median search time by meaning was <strong>829 ms</strong> over 75 questions. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/benchmark.md">See the measurements</a>.</p>
         </section>
         <section class="why-capsa" id="why-capsa" aria-labelledby="why-title">
           <h2 id="why-title">Why keep your project in capsa?</h2>
@@ -314,7 +314,7 @@
               </div>
               <pre tabindex="0"><code id="compose">git clone https://github.com/svetlovtech/capsa.git
 cd capsa
-docker compose up -d --build --wait
+docker compose up -d --wait
 docker compose exec capsa /capsa ready
 docker compose cp site/example/. capsa:/tmp/guide
 docker compose exec capsa /capsa import --dir /tmp/guide --slug guide
@@ -473,9 +473,9 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
                   ><strong>Find the decision</strong
                   ><span
                     ><span data-facet="words"
-                      >Your library checks saved passages for words in the question.</span
+                      >capsa checks the saved chunks for words in the question.</span
                     ><span data-facet="meaning" hidden
-                      >Your library finds passages with a related meaning.</span
+                      >capsa finds chunks with a similar meaning.</span
                     ></span
                   ></span
                 >
@@ -491,7 +491,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             </ol>
             <noscript
               ><p class="flow-fallback">
-                For semantic search an embeddings endpoint returns a query vector to capsa, which searches the
+                For search by meaning an embeddings endpoint returns a query vector to capsa, which searches the
                 HelixDB vector index.
               </p></noscript
             >
@@ -612,7 +612,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
               </div>
             </dl>
             <p>
-              898 concepts, 5,758 chunks. Each question went through <code>memory_search</code> over MCP. All
+              898 notes, 5,758 chunks. Each question went through <code>memory_search</code> over MCP. All
               three methods returned results for the five questions with no known answer. For results on
               public datasets, see the
               <a href="https://github.com/svetlovtech/capsa/blob/main/docs/benchmark.md"
@@ -682,10 +682,11 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
               </ul>
             </details>
             <details id="lint">
-              <summary>Lint<span>1 tool</span></summary>
-              <p>Check a concept or bundle against OKF rules. Applying fixes requires write access.</p>
+              <summary>Lint<span>2 tools</span></summary>
+              <p>Check a concept or bundle against OKF rules and read a bundle's hygiene. Applying fixes requires write access.</p>
               <ul>
                 <li><code>okf_lint</code></li>
+                <li><code>memory_health</code></li>
               </ul>
             </details>
           </div>
@@ -696,8 +697,8 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             <details id="sealed">
               <summary>Where does the data live?</summary>
               <p>
-                Your HelixDB holds the knowledge, vectors and episode queue in plaintext. Keep the server on
-                loopback or behind a trusted proxy and protect its data volume and backups.
+                Your HelixDB holds the knowledge, the vectors and the episode queue. Keep the server on
+                loopback or behind a trusted proxy, and protect its data volume and backups.
                 <a href="https://github.com/svetlovtech/capsa/blob/main/SECURITY.md"
                   >Read the security model</a
                 >.
@@ -706,7 +707,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             <details>
               <summary>What does a search cost?</summary>
               <p>
-                Word search uses your own server. Semantic search embeds the query and can reuse a cached
+                Word search uses your own server. Search by meaning embeds the query and can reuse a cached
                 embedding. A local model runs on your hardware. A hosted provider charges for embeddings
                 and, if enabled, reranking.
                 <a href="https://github.com/svetlovtech/capsa#quality-and-cost">See the measured costs per query and for indexing</a>.
@@ -715,7 +716,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             <details>
               <summary>What does the model provider see?</summary>
               <p>
-                Word search runs on the graph alone. For semantic search, the embeddings endpoint sees indexed
+                Word search runs on the graph alone. For search by meaning, the embeddings endpoint sees indexed
                 chunks and search queries, and embeds waiting episodes. An optional reranker receives
                 candidate text. Run the providers locally to keep that traffic on your machine. capsa calls no
                 generative model.

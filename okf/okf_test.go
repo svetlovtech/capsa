@@ -212,8 +212,7 @@ func TestWrapDocument(t *testing.T) {
 	assert.Equal(t, "draft", c.Title)
 	assert.Empty(t, c.Description)
 	assert.Empty(t, c.Links)
-	// An image line and a fence are not prose; a quote or a list item is,
-	// with its marker trimmed.
+	// An image line and a fence are not prose; a quote or a list item is, with its marker trimmed.
 	c = WrapDocument("x", "", []byte("![alt](pic.png)\n```\ncode\n```\n"), now)
 	assert.Empty(t, c.Description, "nothing that reads as prose")
 	c = WrapDocument("x", "", []byte("![alt](pic.png)\n> quoted\n"), now)
@@ -227,10 +226,8 @@ func TestWrapDocument(t *testing.T) {
 	assert.Len(t, []rune(c.Description), 200)
 }
 
-// SplitFrontmatter is the one definition of where the frontmatter block ends,
-// for every writer: the block comes back as the file holds it, line break by
-// line break, so a writer that changes one line puts the rest back byte for
-// byte.
+// SplitFrontmatter is the one definition of where the frontmatter block ends, for every writer: the block comes
+// back as the file holds it, line break by line break.
 func TestSplitFrontmatter(t *testing.T) {
 	cases := map[string]struct {
 		in    string
@@ -288,8 +285,7 @@ func TestSplitFrontmatter(t *testing.T) {
 	}
 }
 
-// A bundle index saved with CRLF line endings carries its metadata like any
-// other: the root index used to be read with a line-feed-only rule.
+// A bundle index saved with CRLF line endings carries its metadata like any other.
 func TestScanBundleReadsACRLFIndex(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, indexName),
@@ -300,9 +296,8 @@ func TestScanBundleReadsACRLFIndex(t *testing.T) {
 	assert.Equal(t, "Ops", b.Title)
 }
 
-// The heading rule is CommonMark's: a closing sequence of hashes counts as
-// one only when a space or a tab precedes it. `## C#` used to lose its last
-// hash, and `### ##` is an empty heading, not "##".
+// The heading rule is CommonMark's: a closing sequence of hashes counts as one only when a space or a tab precedes
+// it, so `## C#` keeps its last hash and `### ##` is an empty heading.
 func TestHeadingClosingSequence(t *testing.T) {
 	for _, tc := range []struct {
 		line  string
@@ -328,8 +323,7 @@ func TestHeadingClosingSequence(t *testing.T) {
 	assert.Equal(t, "C#", chunks[0].Heading, "the chunk is headed with the whole heading")
 }
 
-// An image is not a link: `![alt](x)` embeds an asset and Edges makes no
-// edge to it, whatever its target is named.
+// An image is not a link: `![alt](x)` embeds an asset and Edges makes no edge to it, whatever its target is named.
 func TestImagesAreNotLinks(t *testing.T) {
 	c, err := ParseConcept("a", "", []byte("---\ntype: Note\n---\n![diagram](diagram.md)\nSee [b](b.md) and ![x](b.md).\n"))
 	require.NoError(t, err)
@@ -339,8 +333,7 @@ func TestImagesAreNotLinks(t *testing.T) {
 	assert.Equal(t, []Edge{{From: "a", To: "b", Kind: EdgeLink}}, edges)
 }
 
-// A closing delimiter as the last line, without a newline after it, closes
-// the frontmatter; a file without one is not a concept.
+// A closing delimiter as the last line, without a newline after it, closes the frontmatter; a file without one is not a concept.
 func TestClosingDelimiterAtTheEnd(t *testing.T) {
 	c, err := ParseConcept("a", "", []byte("---\ntype: x\n---"))
 	require.NoError(t, err)
@@ -376,9 +369,8 @@ func TestFrontmatterValues(t *testing.T) {
 	assert.False(t, in, "an escape that does not decode resolves nothing")
 }
 
-// A link of every shape: inline, with a title, a reference definition. An
-// image is matched like a link (Edges drops it: its target is no concept); a
-// footnote definition is not one.
+// A link of every shape: inline, with a title, a reference definition. An image is matched like a link (Edges drops
+// it: its target is no concept); a footnote definition is not one.
 func TestLinksOf(t *testing.T) {
 	c, err := ParseConcept("a", "", []byte("---\ntype: x\n---\n[a](/a.md) [b](/b.md \"title\") [c](/c.md 'q')\n\n[ref]: /d.md\n[^fn]: footnote text\n![img](/i.png)\n"))
 	require.NoError(t, err)

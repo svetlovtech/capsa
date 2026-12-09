@@ -4,14 +4,8 @@ go 1.27.0
 
 toolchain go1.27.4
 
-// v0.1.0 (2026-12-02) ran on a store that is gone and carried a document that
-// was removed from the repository; its release and its tag were removed on
-// 2026-12-05. The Go module proxy keeps what it has fetched, so it is retracted.
-// v0.2.0 and v0.3.0 (2026-12-06 and 2026-12-07) were tagged before the
-// repository's history was rewritten on 2026-12-07 — the working documents
-// under docs/ left every commit — and their tags now point into the new
-// history. The code is 0.3.1's ancestor; the trees the proxy keeps are not
-// the repository's, so the two are retracted with the first.
+// These versions' sources, as the Go module proxy keeps them, differ from the
+// repository's: take a later one.
 retract (
 	v0.3.0
 	v0.2.0

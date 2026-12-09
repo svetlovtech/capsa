@@ -15,19 +15,16 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 )
 
-// cli carries what every command needs: the configuration and the logger,
-// loaded once before the command runs, and the service, opened lazily by the
-// commands that touch the database.
+// cli carries the configuration and the logger, loaded once, and the service,
+// opened lazily by the commands that touch the database.
 type cli struct {
 	cfg    capsa.Config
 	logger *slog.Logger
 	svc    *service.Service
-	// client is the connection to the HelixDB server of the lazily opened
-	// service.
+	// client is kept so close can release it.
 	client *helixdb.Client
 }
 
-// newRootCmd builds the command tree.
 func newRootCmd() *cobra.Command {
 	c := &cli{}
 	root := &cobra.Command{
@@ -35,13 +32,11 @@ func newRootCmd() *cobra.Command {
 		Short: "A memory and knowledge base for AI agents over HelixDB",
 		Long: "capsa keeps OKF knowledge bundles in HelixDB, and serves\n" +
 			"them to agents over MCP, searched by meaning and by words and consolidated by the agent.\n" +
-			"Nothing is hosted but the database: the binary builds the indexes of its graph at every start.\n" +
-			"It stores plaintext.",
+			"Nothing is hosted but the database: the binary builds the indexes of its graph at every start.\n",
 		Version:       buildVersion(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// `capsa` alone: help, without needing a database.
 			return cmd.Help()
 		},
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
@@ -63,8 +58,7 @@ func newRootCmd() *cobra.Command {
 	return root
 }
 
-// load reads the configuration and builds the logger. ENV_FILE names the env
-// file; .env in the working directory otherwise, when it exists.
+// load reads the configuration; LoadConfig finds the env file (ENV_FILE, else .env).
 func (c *cli) load(_ string) error {
 	cfg, err := capsa.LoadConfig(os.Getenv("ENV_FILE"))
 	if err != nil {
@@ -74,10 +68,8 @@ func (c *cli) load(_ string) error {
 	return nil
 }
 
-// service opens the connection to the HelixDB server, builds the indexes of
-// the graph that are missing (so an import works before the server has ever
-// started) and wires the service with the configured embeddings provider.
-// It is opened once per process.
+// service opens the service once per process: the indexes are built here, so
+// an import works before the server has ever started.
 func (c *cli) service() (*service.Service, error) {
 	if c.svc != nil {
 		return c.svc, nil
@@ -103,22 +95,18 @@ func (c *cli) wire(ctx context.Context, client *helixdb.Client) (*service.Servic
 	}
 	repo, err := c.cfg.NewRepo(ctx, client)
 	if err != nil {
-		// What NewRepo refuses is the server's to refuse — an index that
-		// exists with another definition, a build the server blocks — and
-		// the error is the doctor's own.
+		// What NewRepo refuses is the server's own refusal; capsa doctor names the remedy.
 		return nil, fmt.Errorf("configuration: %w", err)
 	}
 	return c.cfg.NewService(repo, provider, c.logger) //nolint:wrapcheck // its one error is the reranker's, worded with the setting's name already
 }
 
-// close releases the connection of a lazily opened service.
 func (c *cli) close() {
 	if c.client != nil {
 		_ = c.client.Close()
 	}
 }
 
-// newVersionCmd is `capsa version`.
 func newVersionCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
@@ -134,16 +122,13 @@ func newVersionCmd() *cobra.Command {
 	}
 }
 
-// printJSON writes v to stdout as indented JSON: the machine-readable output
-// of every command. Diagnostics go to stderr through the logger.
+// printJSON: a command's machine-readable output; diagnostics go to stderr.
 func printJSON(v any) {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(v)
 }
 
-// split breaks a comma-separated list, dropping blanks: `--scopes read, write`
-// is ["read", "write"].
 func split(s string) []string {
 	var out []string
 	for p := range strings.SplitSeq(s, ",") {

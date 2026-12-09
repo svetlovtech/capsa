@@ -18,8 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Command and flag names of `capsa eval`, the names of its two baselines and
-// of the search mode.
+// Command and flag names of `capsa eval`, its two baselines and the search mode.
 const (
 	fileQuestions       = "q.json"
 	flagQuestions       = "--questions"
@@ -56,8 +55,7 @@ func TestEvalRunUsageErrors(t *testing.T) {
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagLimit, "0"},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagLimit, "51"},
 		{cmdEval, cmdEvalRun, "--no-import", flagQuestions, fileQuestions},
-		// A fusion is one of the four arms, with its one switch at most
-		// once; it goes with the vectors' door and takes no reranker.
+		// A fusion goes with the vectors' search and takes no reranker.
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "vector"},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "rrf-60+cut-06"},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "rrf-60+cut-05+cut-05"},
@@ -65,13 +63,10 @@ func TestEvalRunUsageErrors(t *testing.T) {
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagMode, modeFTS, flagArm, "cap-2"},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "kw-min+cut-05"},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "w-06", "--rerank", "a-model"},
-		// A list of arms takes as many gate files as arms, apart by commas;
-		// every arm of it is one of the four.
+		// A list of arms takes as many gate files as arms, apart by commas.
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "rrf-60,w-06", "--gate", "one.json"},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "rrf-60,vector"},
-		// A baseline is one of the two; it asks no search, so it takes no
-		// door, no reranker and no fusion; the window is the full context's
-		// alone, and the full context does not run without it.
+		// A baseline asks no search; the window is the full context's alone, which does not run without it.
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagBaseline, "none"},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagBaseline, baselineFullContext},
 		{cmdEval, cmdEvalRun, flagQuestions, fileQuestions, flagBaseline, baselineFullContext, flagContextTokens, "0"},
@@ -85,8 +80,7 @@ func TestEvalRunUsageErrors(t *testing.T) {
 		code, out := runArgs(t, tc...)
 		assert.Equal(t, 2, code, "%s: %s", strings.Join(tc, " "), out.stderr)
 	}
-	// A fusion with everything as it should be fails on the configuration —
-	// no embeddings endpoint — and not on the flag; a list of them too.
+	// A fusion with everything as it should be fails on the configuration, not on the flag; a list too.
 	code, out := runArgs(t, cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "rrf-60+cut-05")
 	assert.Equal(t, 1, code, "%s", out.stderr)
 	assert.NotContains(t, out.stderr, flagArm)
@@ -96,9 +90,8 @@ func TestEvalRunUsageErrors(t *testing.T) {
 	assert.NotContains(t, out.stderr, "--gate")
 }
 
-// No memory is the baseline that needs nothing: no corpus, no embeddings
-// endpoint, no vector — the question set alone — and its document says so.
-// The full context over a stored bundle reads it once and records its window.
+// No memory is the baseline that needs nothing, the question set alone, and
+// its document says so. The full context over a stored bundle records its window.
 func TestEvalRunBaselines(t *testing.T) {
 	clearSettings(t)
 	url := scratch(t)
@@ -127,14 +120,12 @@ func TestEvalRunBaselines(t *testing.T) {
 	require.Zero(t, no.SearchN)
 	require.NotContains(t, out.stdout, "WHERE DOES")
 
-	// The full context of a bundle that is not stored is the same error as
-	// any arm's: the bundle is not there.
+	// The full context of a bundle that is not stored is the same error as any arm's.
 	code, out = runArgs(t, cmdEval, cmdEvalRun, "--no-import", "--slug", "nobody", flagQuestions, set, flagBaseline, baselineFullContext, flagContextTokens, "8000")
 	require.Equal(t, 1, code, out.stderr)
 }
 
-// evalQuestions is a made-up question set of two: one answerable, one
-// negative — a gold file of the smoke bundle, and a question it cannot answer.
+// evalQuestions is a made-up question set of two: one answerable, one negative.
 func evalQuestions(t *testing.T) string {
 	t.Helper()
 	set := filepath.Join(t.TempDir(), "questions.json")
@@ -145,9 +136,7 @@ func evalQuestions(t *testing.T) string {
 	return set
 }
 
-// Without an embeddings endpoint the word search answers, in process: the
-// document is on stdout, the two files are under --out and the answers under
-// --raw at 0600 — and neither a question nor a path is in the document.
+// Without an embeddings endpoint the word search answers; neither a question nor a path is in the document.
 func TestEvalRunByWords(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
@@ -178,10 +167,8 @@ func TestEvalRunByWords(t *testing.T) {
 	assert.Contains(t, string(answers), `"raw"`, "the runner's shape")
 }
 
-// A corpus with a line that looks like a secret is refused before anything
-// is written — `capsa eval run` imports through the import's door — each
-// finding on stderr, never a value, and the error naming the flag the run
-// takes; with --allow-secrets the run goes on. By words: no provider is needed.
+// A corpus with a line that looks like a secret is refused before anything is
+// written, each finding on stderr, never a value; with --allow-secrets the run goes on.
 func TestEvalRunRefusesWhatLooksLikeASecret(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
@@ -208,8 +195,7 @@ func TestEvalRunRefusesWhatLooksLikeASecret(t *testing.T) {
 	assert.Equal(t, "eval-leaky", doc["corpus"].(map[string]any)["slug"], "the default slug is the directory's name")
 }
 
-// The all arm rides the words: `--mode fts` is its door, and its figures are
-// the run's — the rare-word queries counted, never written.
+// The all arm rides the words through `--mode fts`; the rare-word queries are counted, never written.
 func TestEvalRunByWordsUnderTheAllArm(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
@@ -235,9 +221,7 @@ func TestEvalRunByWordsUnderTheAllArm(t *testing.T) {
 	assert.NotContains(t, printed.stdout, "WHERE DOES")
 }
 
-// With --no-import a stored bundle is asked by --slug alone: no --corpus is
-// demanded — the refusal ran before the flag was read — and nothing is
-// counted: the document says the bundle and no files.
+// With --no-import a stored bundle is asked by --slug alone: the document says the bundle and no files.
 func TestEvalRunNoImportWithoutACorpus(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
@@ -260,8 +244,7 @@ func TestEvalRunNoImportWithoutACorpus(t *testing.T) {
 	assert.Equal(t, false, stored["ran"])
 }
 
-// A vector arm needs an embeddings endpoint, and --rerank a rerank endpoint:
-// failures, not usage errors — the configuration says.
+// A vector arm needs an embeddings endpoint, and --rerank a rerank endpoint: failures, not usage errors.
 func TestEvalRunRefusesWhatTheConfigurationCannot(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
@@ -279,10 +262,8 @@ func TestEvalRunRefusesWhatTheConfigurationCannot(t *testing.T) {
 	assert.Contains(t, out.stderr, "CAPSA_RERANK_BASE_URL")
 }
 
-// evalKept writes, to a directory of the test's own, a made-up question set
-// of five answerable questions and one negative, and two hit lists in the
-// runner's shape: the second has one gold moved out of its first five (the
-// fourth file becomes the sixth). It answers the three paths.
+// evalKept writes a made-up question set and two hit lists: the second has one
+// gold moved out of its first five. It answers the three paths.
 func evalKept(t *testing.T) (set, before, after string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -305,12 +286,9 @@ func evalKept(t *testing.T) (set, before, after string) {
 	return set, before, after
 }
 
-// `capsa eval score` makes a document of a kept answer — on stdout and under
-// --out, one and the same — with no question in it; `capsa eval compare`
-// sets one against the other: the gate exits 1 at --max-drop-r5 0 and 0 at 1
-// for one question dropped; AFTER defaults to last.json; --json is one
-// document; a mistake in the invocation is a usage error and a file that is
-// no document a failure.
+// `capsa eval score` makes a document of a kept answer, with no question in it;
+// `capsa eval compare` sets one against the other: the gate exits 1 at
+// --max-drop-r5 0 and 0 at 1 for one question dropped.
 func TestEvalScoreAndCompare(t *testing.T) {
 	clearSettings(t)
 	set, before, after := evalKept(t)
@@ -374,8 +352,7 @@ func TestEvalScoreAndCompare(t *testing.T) {
 	assert.NotContains(t, out.stderr, "LIGHTHOUSE", "a private file is not quoted")
 }
 
-// `capsa eval --help` and the help of its three commands are each under 60
-// lines, and so is the four together.
+// The help of `capsa eval` and of its three commands is each under 60 lines.
 func TestEvalHelpIsShort(t *testing.T) {
 	total := 0
 	for _, args := range [][]string{{cmdEval}, {cmdEval, cmdEvalRun}, {cmdEval, cmdEvalScore}, {cmdEval, cmdEvalCompare}} {
@@ -388,11 +365,9 @@ func TestEvalHelpIsShort(t *testing.T) {
 	assert.Less(t, total, 60, "the four helps together")
 }
 
-// With --split a document carries three columns — dev, holdout and the whole
-// set — and the gate of a comparison is on the holdout's: the question that
-// dropped is the gate's when it is a holdout question, and nothing to it when
-// it is a dev one. A document split as another set than the file's is refused.
-// Files alone: no server, no configuration.
+// With --split a document carries three columns, and the gate of a comparison
+// is on the holdout's: a dropped question counts there, and not on the dev half.
+// A document split as another set than the file's is refused. Files alone.
 func TestEvalCompareGatesOnTheHoldout(t *testing.T) {
 	clearSettings(t)
 	set, before, after := evalKept(t)
@@ -448,12 +423,9 @@ func TestEvalCompareGatesOnTheHoldout(t *testing.T) {
 	assert.Contains(t, out.stderr, "another set")
 }
 
-// A gate file written before the run judges the comparison: the after
-// document records the file's SHA-256, the verdict is the file's threshold on
-// its metric over the holdout, and the exit code is that verdict; a document
-// run under another content of the file is refused, and so is a gate without
-// a split or beside a threshold on the command line. Files alone: no server,
-// no configuration.
+// A gate file written before the run judges the comparison, and the exit code
+// is its verdict. A document run under another content of the file is refused.
+// Files alone: no server, no configuration.
 func TestEvalCompareByAGateFile(t *testing.T) {
 	clearSettings(t)
 	set, before, after := evalKept(t)
@@ -466,8 +438,7 @@ func TestEvalCompareByAGateFile(t *testing.T) {
 	code, out = runArgs(t, cmdEval, cmdEvalScore, flagQuestions, set, after, "--out", a)
 	require.Equal(t, 0, code, out.stderr)
 
-	// A gate, and the after document as a run writes it under it: the arm
-	// and the record of the file as read at the start.
+	// A gate, and the after document as a run writes it under it.
 	const decision = `"decision":"a pass: nothing changes; a fail: the arm is not proposed"`
 	gate := func(threshold string) (path, body string) {
 		body = `{"schema":1,"name":"the words hold","set":"made","metric":"R@5","arm":"fts","max_drop_questions":` + threshold + `,` + decision + `}`
@@ -526,8 +497,7 @@ func TestEvalCompareByAGateFile(t *testing.T) {
 	code, out = runArgs(t, cmdEval, cmdEvalCompare, b, a, "--split", split, "--gate", one, "--max-drop-r5", "0")
 	assert.Equal(t, 2, code, out.stdout)
 	assert.Contains(t, out.stderr, "--gate carries its threshold")
-	// A gate for another set than the split's is refused by the run, before
-	// anything is asked of the store.
+	// A gate for another set than the split's is refused, before anything is asked of the store.
 	other := filepath.Join(dir, "other.json")
 	require.NoError(t, os.WriteFile(other, []byte(strings.Replace(body, `"set":"made"`, `"set":"another"`, 1)), 0o600))
 	// No store is asked: the address is one nothing listens on.
@@ -537,10 +507,8 @@ func TestEvalCompareByAGateFile(t *testing.T) {
 	assert.Contains(t, out.stderr, "--gate is written for the set another and --split is made's")
 }
 
-// quoted is a figure the README's «Quality and cost» takes from the benchmark
-// document (docs/benchmark.md): how the README writes it, and how the document
-// does. A price or a competitor's claim is not a measurement's to hold, and is
-// not here.
+// quoted is a figure the README takes from the benchmark document: how the
+// README writes it, and how the document does.
 var quoted = []struct{ readme, says string }{
 	{"| 30 % | 50 % | 59 % | 67 % | 0.419 |", "| 30 % | 50 % | **59 %** | 67 % | 0.419 |"},
 	{"| 51 % | 74 % | 80 % | 86 % | 0.641 |", "| 51 % | 74 % | **80 %** | 86 % | 0.641 |"},
@@ -559,11 +527,7 @@ var quoted = []struct{ readme, says string }{
 	{"829 ms", "the vector arm's 829 ms is the store's 293 ms"},
 	{"46 s", "The slowest call of that morning took 46 s"},
 	{"116 ms", "the word search is 116 ms through the product and 55 ms at the store"},
-	{"89 %", "| + `rerank-3-lite`, the best chunk of 20 concepts | 63 % | 87 % | 89 % | 89 % | 0.746 |"},
-	{"80 %", "| Vectors, no reranker | 51 % | 71 % | 80 % | 86 % | 0.634 |"},
-	{"56 %", "| The words: BM25 through pg_search | 29 % | 47 % | 56 % | 60 % | 0.390 |"},
-	// The `cheap` row is the default model's since 2026-12-06: its three figures
-	// and the `best` row's, as the benchmark's presets table writes them.
+	// The `cheap` row's three figures and the `best` row's, as the benchmark's presets table writes them.
 	{"1 434 ms", "| `v1` · 1024 · `rerank-3-lite` | 1 434 ms / 9.5 s |"},
 	{"84.3 % / 0.701", "| **84.3 % / 0.701** | 0.04 | 0.68 s / 0.91 s |"},
 	{"0.68 s / 0.91 s", "| **84.3 % / 0.701** | 0.04 | 0.68 s / 0.91 s |"},
@@ -572,15 +536,12 @@ var quoted = []struct{ readme, says string }{
 	{"11.8 MB", "11.8 MB for the benchmark's 5,758 chunks"},
 	{"23.6 MB", "against 23.6 MB at 1024"},
 	{"28 %", "293 (−28 %) under"},
-	// The width of the default model (512 against 1024, 2026-12-06): the
-	// README's reason for 1024, and the default model's two rows on the public
-	// sets beside the former default's.
+	// The width of the default model, and its two rows on the public sets beside the former default's.
 	{"the first place is lost on seven questions of 70 and won on none", "The first place is lost on seven questions of 70 and won on none (0 / 34 / 7 at R@1)"},
 	{"the default model reaches 0.379 and 0.755", "NFCorpus nDCG@10 0.379 at 1024 against 0.369 at 512, SciFact 0.755 against 0.756"},
 	{"0.379 against 0.369", "NFCorpus nDCG@10 0.379 at 1024 against 0.369 at 512"},
 	{"0.755 against 0.756", "SciFact 0.755 against 0.756"},
-	// The benchmark gives the public sets' nDCG@10 to more decimals than the
-	// README prints.
+	// The benchmark gives the public sets' nDCG@10 to more decimals than the README prints.
 	{"nDCG@10 0.297", "the word search 0.297 and 0.642"},
 	{"on SciFact 0.642", "and 0.642"},
 	{"reaches 0.325 and 0.671", "A small local model reaches nDCG@10 0.325 and 0.671"},
@@ -594,9 +555,8 @@ var quoted = []struct{ readme, says string }{
 var decimalFigure = regexp.MustCompile(`\d+(?:[ ,]\d{3})*\.\d+`)
 
 // decimalsAgree holds, for one quoted figure, that every decimal of the
-// README's form is the benchmark's: found in order in the document's string,
-// which may carry other figures between them, and equal to the decimals the
-// README prints — the document may carry decimals the README does not quote.
+// README's form is the benchmark's, found in order: the document may carry
+// decimals the README does not quote.
 func decimalsAgree(t *testing.T, q struct{ readme, says string }) {
 	t.Helper()
 	a, b := decimalFigure.FindAllString(q.readme, -1), decimalFigure.FindAllString(q.says, -1)
@@ -621,10 +581,9 @@ func figure(t *testing.T, s string) float64 {
 	return v
 }
 
-// The README's numbers are held by the benchmark document: each figure is
-// read in README.md and in docs/benchmark.md, written as each writes it
-// (spaces and a document's emphasis aside) — a number changed on one side
-// alone fails here and names both. Files alone: no server, no configuration.
+// The README's numbers are held by the benchmark document: a figure changed
+// on one side alone fails here and names both. Files alone: no server, no
+// configuration.
 func TestReadmeQuotesTheBenchmark(t *testing.T) {
 	readme := squashed(readmeBytes(t, "../../README.md"))
 	benchmark := squashed(readmeBytes(t, filepath.Join("..", "..", "docs", "benchmark.md")))
@@ -635,8 +594,7 @@ func TestReadmeQuotesTheBenchmark(t *testing.T) {
 	}
 }
 
-// readmeBytes reads a document of the tree; it fails the test when it is not
-// where the repository keeps it.
+// readmeBytes reads a document of the tree, or fails the test.
 func readmeBytes(t *testing.T, path string) string {
 	t.Helper()
 	raw, err := os.ReadFile(path)
@@ -644,8 +602,7 @@ func readmeBytes(t *testing.T, path string) string {
 	return string(raw)
 }
 
-// squashed is a text as a figure is compared in it: no space of any kind, no
-// markdown emphasis.
+// squashed is a text as a figure is compared in it: no space of any kind, no markdown emphasis.
 func squashed(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {

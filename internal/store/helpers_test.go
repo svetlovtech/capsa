@@ -14,6 +14,11 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
+// goneID is the id of a node that is not there: beyond any id the engine
+// gives a test binary. Ids grow from one counter across a run, so a small
+// number is met sooner or later.
+const goneID = int64(1) << 40
+
 // newRepo gives the test a repository on an empty graph with every index of
 // the schema built — the test's alone (internal/testdb).
 func newRepo(t *testing.T) *Repo {

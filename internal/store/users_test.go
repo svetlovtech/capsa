@@ -102,9 +102,9 @@ func TestATakenLoginIsAnsweredFromTheViolation(t *testing.T) {
 	assert.Same(t, other, takenFrom(other))
 }
 
-// A user is read back by every door, with its hash in Go and never in
-// JSON; a password is replaced without being read; the disabled state is
-// set once and cleared once, and its rows name the user by its id.
+// A user is read the same way by id and by login, with its hash in Go
+// and never in JSON; a password is replaced without being read; the disabled
+// state is set once and cleared once, and its rows name the user by its id.
 func TestUserIsReadByEveryDoor(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()

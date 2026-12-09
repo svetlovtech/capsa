@@ -1,11 +1,9 @@
 package helixdb
 
 // Tests against a live server: HELIX_URL names it, and without it they skip
-// — a skip is not a pass. They create nodes of the label HelixProbe and an
-// index over it, and remove both; one empties the whole graph and drops
-// every index. A test holds the server's lock (internal/testlock) while it
-// runs, so the test binaries that share a HELIX_URL server wait for one
-// another, test by test.
+// — a skip is not a pass. One empties the whole graph and drops every index,
+// so the server is a throwaway. A test holds the server's lock (internal/testlock)
+// while it runs, so binaries sharing a server wait for one another.
 
 import (
 	"context"
@@ -24,9 +22,8 @@ import (
 
 const probeLabel = "HelixProbe"
 
-// keyProp is the probe node's identifying property; probeFEdge and
-// probeEEdge are the edges the drop tests build and look for; toolProp is
-// the query log's property of the tool a row came from.
+// keyProp identifies a probe node; probeFEdge and probeEEdge are the edges
+// the drop tests build; toolProp is the query log's tool of a row.
 const (
 	keyProp    = "key"
 	toolProp   = "tool"
@@ -50,16 +47,14 @@ func live(t *testing.T) (*Client, context.Context) {
 	c, err := New(raw)
 	require.NoError(t, err)
 	testlock.Hold(t, c.URL())
-	// Two minutes: a build on an empty label takes far less, and a wait
-	// that does not end is a failure, not a hang.
+	// Two minutes: a wait that does not end is a failure, not a hang.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	return c, ctx
 }
 
-// wipeProbe removes every node of the probe label and the indexes its tests
-// built. It runs before and after a test, so a leftover of a killed run
-// never fails the next one.
+// wipeProbe removes the probe label's nodes and the indexes its tests built.
+// It runs before and after a test, so a leftover of a killed run fails no one.
 func wipeProbe(ctx context.Context, t *testing.T, c *Client, indexes ...Index) {
 	t.Helper()
 	if _, err := c.Cypher(ctx, "probe_wipe", "MATCH (n:"+probeLabel+") DETACH DELETE n", nil); err != nil {
@@ -105,9 +100,8 @@ func dropEveryIndex(ctx context.Context, t *testing.T, c *Client) {
 	}
 }
 
-// On a graph with no index at all, Ensure builds every index of the schema
-// but the two vector ones when no width is given, and exactly those two once
-// one is — and nothing more afterwards, whatever width it is asked for.
+// On a graph with no index, Ensure builds every index but the vector ones
+// when no width is given, exactly those two once one is, and nothing more afterwards.
 func TestLiveEnsureBuildsTheWholeSchema(t *testing.T) {
 	c, ctx := live(t)
 	dropEveryIndex(ctx, t, c)
@@ -148,8 +142,7 @@ func TestLiveEnsureIsIdempotent(t *testing.T) {
 func TestLiveEnsureReportsAnotherDefinition(t *testing.T) {
 	c, ctx := live(t)
 
-	// The vector indexes as another test left them (testdb builds them at
-	// 1024): gone, so that this test starts from none.
+	// The vector indexes another test left (testdb builds them at 1024) are dropped first.
 	for _, dim := range []uint{1024, 3, 4} {
 		for _, ix := range VectorIndexes(dim) {
 			require.NoError(t, c.Drop(ctx, ix))
@@ -221,8 +214,7 @@ func TestLiveCypherRoundTrip(t *testing.T) {
 	require.Equal(t, "parameter_missing", CodeOf(err))
 }
 
-// TestLiveUniqueIndexHoldsUnderConcurrentCreates is what the tokens' names
-// lean on: six clients create one key at once, and the store holds one node.
+// What a token's name stands on: six clients create one key at once, and one node is held.
 func TestLiveUniqueIndexHoldsUnderConcurrentCreates(t *testing.T) {
 	c, ctx := live(t)
 	wipeProbe(ctx, t, c, probeKey)
@@ -277,9 +269,9 @@ func TestLiveUniqueIndexHoldsUnderConcurrentCreates(t *testing.T) {
 	require.True(t, did)
 }
 
-// TestLiveRetryKeepsAHotNodeWritable: four writers update one node
-// twenty-five times each, through the store's retry, and every write ends
-// well. How many sends conflict is not asserted: it depends on timing.
+// Four writers update one node twenty-five times each, through the store's
+// retry, and every write ends well. How many sends conflict is not asserted:
+// it depends on timing.
 func TestLiveRetryKeepsAHotNodeWritable(t *testing.T) {
 	c, ctx := live(t)
 	wipeProbe(ctx, t, c)
@@ -367,12 +359,10 @@ func decimal(t *testing.T, raw json.RawMessage) float64 {
 	return f
 }
 
-// TestLiveNodeOwnID: how a node is given its own id as a property — what
-// the query log's `nid` stands on. ExprID() in an add_n property is not it:
-// a bare create has no current element and the request is refused, and a
-// create from a node gives the new node the SOURCE's id. What works is a
-// following entry of the same request that sets the property on the created
-// nodes' stream, one node at a time, inside a for_each body too.
+// How a node is given its own id as a property: what the query log's nid
+// stands on. ExprID() in an add_n is refused on a bare create, and a node
+// created from another gets the SOURCE's id. What works is a following entry
+// that sets the property on the created nodes' stream, inside a for_each body too.
 func TestLiveNodeOwnID(t *testing.T) {
 	c, ctx := live(t)
 	wipeProbe(ctx, t, c)
@@ -427,11 +417,9 @@ func TestLiveNodeOwnID(t *testing.T) {
 	}
 }
 
-// TestLiveDropEdgeRemovesTheEdgeAlone is what replaces a concept's links or
-// tags without touching the nodes at the other end: OutE(label).Drop()
-// removes the edges of that type — a parallel one too — and nothing else.
-// Drop() over Out(label) is the trap: it deletes the nodes the edges lead
-// to, with everything that hung under them.
+// What replaces a concept's links or tags without touching the nodes at the
+// other end: OutE(label).Drop() removes the edges of that type alone, a
+// parallel one too. Drop() over Out(label) deletes the nodes the edges lead to.
 func TestLiveDropEdgeRemovesTheEdgeAlone(t *testing.T) {
 	c, ctx := live(t)
 	wipeProbe(ctx, t, c)
@@ -524,8 +512,7 @@ func TestLiveDropEdgeRemovesTheEdgeAlone(t *testing.T) {
 		require.Empty(t, edges)
 	})
 
-	// After the trap: the same fixture, dropped by edges and built again in
-	// one request — the relink shape (drop the old edges, add the new).
+	// The relink shape: the edges dropped and built again in one request.
 	fixture()
 	w := helix.WriteQuery("probe_relink")
 	lookup(w, "a", "a")
@@ -537,12 +524,10 @@ func TestLiveDropEdgeRemovesTheEdgeAlone(t *testing.T) {
 	require.Equal(t, []string{"a-PROBE_E->c", probeFEdge, probeEEdge}, edges)
 }
 
-// TestLiveTimestampIsEpochMilliseconds: every instant in the graph is an
-// i64 of milliseconds since the epoch. ExprTimestamp() is the server's
-// clock, read once per request, and a duration is added to it as a number.
-// A datetime is what capsa no longer writes: a date_time parameter is how
-// one is compared, it never compares with an integer, and no duration can
-// be added to one.
+// Every instant in the graph is an i64 of milliseconds since the epoch.
+// ExprTimestamp() is the server's clock, read once per request, and a duration
+// is added to it as a number. A datetime compares with a date_time parameter,
+// never with an integer, and takes no duration.
 func TestLiveTimestampIsEpochMilliseconds(t *testing.T) {
 	c, ctx := live(t)
 	wipeProbe(ctx, t, c)
@@ -591,8 +576,7 @@ func TestLiveTimestampIsEpochMilliseconds(t *testing.T) {
 	require.NoError(t, c.Exec(ctx, w.Returning("c", "s"), &map[string]json.RawMessage{}))
 	require.JSONEq(t, `true`, string(readRow(ctx, t, c, "live", "seen_live")["seen_live"]), "a lease an hour ahead is live, judged in the request")
 
-	// What a datetime still is: a property no request of capsa writes. A
-	// date_time parameter compares with one, and with an integer never.
+	// A datetime no request of capsa writes: a date_time parameter compares with it.
 	w = helix.WriteQuery("probe_dt")
 	when := w.ParamDateTime("when", before.UTC())
 	w.VarAs("n", helix.G().AddN(probeLabel, helix.Props{helix.Prop(keyProp, helix.ExprVal("dt")), helix.Prop("at", when)}))
@@ -626,11 +610,9 @@ func TestLiveTimestampIsEpochMilliseconds(t *testing.T) {
 	require.Equal(t, "invalid_query", CodeOf(err), "%v", err)
 }
 
-// TestLiveRangeIndexAcceptsAnAbsentProperty is what a lease's `lease_until`
-// stands on: under a range index a node without the property is written,
-// and a null is refused — in an add_n and in a set_property alike — with
-// invalid_secondary_index_value; remove_property is accepted. A page over
-// the index lists the nodes that have the property and no other.
+// What a lease's lease_until stands on: under a range index a node without
+// the property is written, a null is refused with invalid_secondary_index_value
+// (add_n and set_property alike), and remove_property is accepted.
 func TestLiveRangeIndexAcceptsAnAbsentProperty(t *testing.T) {
 	c, ctx := live(t)
 	wipeProbe(ctx, t, c, probeUntil)
@@ -697,12 +679,9 @@ func mustInt(t *testing.T, v any) int64 {
 	return i
 }
 
-// TestLiveQueryLogPageByMode: the statistics read the query log split by
-// mode, and the engine's diagnostics name a filter without an index on
-// every call (`queries.missing_indexes`, measured 2026-12-04: "QueryLog.mode
-// (node equality): 1 query, last seen …"). The control drops the schema's
-// index and the read is named; built again, the same page runs and the
-// diagnostics keep quiet about the query log's mode.
+// The statistics read the query log split by mode, and the engine's
+// diagnostics name a filter without an index on every call
+// (`queries.missing_indexes`): the control drops the index and the read is named.
 func TestLiveQueryLogPageByMode(t *testing.T) {
 	c, ctx := live(t)
 	// The schema, whatever another test left behind — and back again at the

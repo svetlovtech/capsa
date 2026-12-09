@@ -79,6 +79,7 @@ func TestAdminChanges(t *testing.T) {
 	assert.Equal(t, "notes/a", first["path"])
 	assert.Equal(t, slugOps, first["bundle"])
 	assert.Equal(t, "admin", first["actor"], "the token's name, an identifier")
+	assert.Equal(t, tok.ID, first["token_id"], "the token's id beside its name")
 	assert.InDelta(t, float64(1), first["version"], 0)
 	assert.Contains(t, first, "cursor")
 	assert.Contains(t, first, "at")

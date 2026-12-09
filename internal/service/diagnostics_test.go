@@ -18,28 +18,21 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The rule — not one warning of the engine on the
-// path of a write and of a search — is held by this test (found once
-// by chance). The engine's diagnostics are always on (`GET /v2/diagnostics`) and
-// two of their checks speak of the requests: `queries.missing_indexes` ("N
-// filters scan without an index") and `queries.unbounded_scans` ("N query
-// shapes read every element of a label"). They are the server's current
-// state, not a ledger — a line stays until its shape runs under an index — so
-// the test has a server of its own and asks the engine after every call of
-// the product: the first call that leaves a line is the one named. A failure
-// carries the engine's own lines.
+// No warning of the engine on the path of a write and of a search. The engine's diagnostics are
+// always on (`GET /v2/diagnostics`) and two of their checks speak of the requests:
+// `queries.missing_indexes` and `queries.unbounded_scans`. They are the server's current state, not a
+// ledger — a line stays until its shape runs under an index — so the test has a server of its own and
+// asks the engine after every call of the product: the first call that leaves a line is the one named.
 
 const (
 	checkMissing   = "queries.missing_indexes"
 	checkUnbounded = "queries.unbounded_scans"
 )
 
-// labelWide is the allowlist: capsa's whole-label reads, each with its
-// reason — once, in production code (store.WholeLabelReads), read by this
-// test and by `capsa doctor`. A line stays while any read of the product
-// makes it, so the test fails two ways: on a label that is not here (a read
-// came over a whole label), and on a label of the list that no call made the
-// engine name (the read is gone: the line goes with its reason).
+// labelWide is the allowlist: capsa's whole-label reads, each with its reason — in production code
+// (store.WholeLabelReads), read by this test and by `capsa doctor`. A line stays while any read of
+// the product makes it, so the test fails two ways: on a label that is not here (a read came over a
+// whole label), and on a label of the list that no call made the engine name (the read is gone).
 var labelWide = labelWideOf()
 
 // labelWideOf is the allowlist as a map, for the test's lookups.
@@ -51,9 +44,8 @@ func labelWideOf() map[string]string {
 	return m
 }
 
-// NoWarningOnThePathsOfAWriteAndASearch drives the product's paths through
-// the service — the writes, the two searches, a listing, the feed, a claim
-// and its release — and reads the engine's diagnostics after each.
+// NoWarningOnThePathsOfAWriteAndASearch drives the product's paths through the service — the
+// writes, the two searches, a listing, the feed, a claim and its release — and reads the diagnostics after each.
 func TestNoWarningOnThePathsOfAWriteAndASearch(t *testing.T) {
 	c := testdb.Another(t) // a server of the test's own: the diagnostics are a server's state
 	fake := embed.NewFake(testdb.DefaultDim)
@@ -146,9 +138,8 @@ func TestNoWarningOnThePathsOfAWriteAndASearch(t *testing.T) {
 		assert.True(t, named[label], "the allowlist carries %q (%s), and no call of this test made the engine name it: the line goes", label, reason)
 	}
 
-	// The control: two shapes the product does not send — an equality on a
-	// property no index covers, and a page over a whole label. The engine
-	// names both, so its silence above is the product's.
+	// The control: two shapes the product does not send — an equality on a property no index covers,
+	// and a page over a whole label. The engine names both, so its silence above is the product's.
 	_, err := svc.repo.Rows(ctx, store.NewPage(helixdb.LabelConcept).Eq("version", 1).Limit(0).Props("path"))
 	require.NoError(t, err)
 	_, err = svc.repo.Rows(ctx, store.NewPage(helixdb.LabelVersion).Limit(0).Props("version"))
@@ -158,9 +149,8 @@ func TestNoWarningOnThePathsOfAWriteAndASearch(t *testing.T) {
 	assert.Contains(t, unbounded, "every Version node", "the control's page is named:\n%s", unbounded)
 }
 
-// quiet is the rule, asked of the engine after one call: `missing_indexes`
-// is `pass` — nothing filters without an index — and `unbounded_scans` names
-// no label the allowlist carries no reason for. A failure carries the
+// quiet is the rule, asked of the engine after one call: `missing_indexes` is `pass` and
+// `unbounded_scans` names no label the allowlist carries no reason for. A failure carries the
 // engine's own lines; the labels the allowlist names are noted in named.
 func quiet(ctx context.Context, t *testing.T, c *helixdb.Client, step string, named map[string]bool) {
 	t.Helper()
@@ -181,12 +171,9 @@ func quiet(ctx context.Context, t *testing.T, c *helixdb.Client, step string, na
 	}
 }
 
-// engineLines is what the engine wrote in the two checks that speak of the
-// requests: the lines of `queries.missing_indexes` and the detail of
-// `queries.unbounded_scans` — empty when a check is `pass` (its detail is
-// then the engine's own sentence, «No unbounded scan in 86 recent queries»).
-// The other checks are no business of these tests: an in-memory test server
-// always warns about its storage.
+// engineLines is what the engine wrote in the two checks that speak of the requests: the lines of
+// `queries.missing_indexes` and the detail of `queries.unbounded_scans` — empty when a check is `pass`.
+// The other checks are no business of these tests: an in-memory test server always warns about its storage.
 func engineLines(ctx context.Context, t *testing.T, c *helixdb.Client) (missing []string, unbounded string) {
 	t.Helper()
 	checks, err := c.Diagnostics(ctx)

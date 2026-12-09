@@ -22,13 +22,11 @@ func writeFile(root, rel, content string) error {
 	return os.WriteFile(p, []byte(content), 0o644)
 }
 
-// An import is a sequence of requests, not one transaction: a run that fails leaves what it wrote, its
-// audit row says so with the counts, the stats come back with the error,
-// and the same command again finishes the work — the late link of an edge
-// into a path it stores with it. The prune runs only after every write
-// succeeded, so a failed run never prunes. The failure here is the door's:
-// a request whose body carries one concept's marker word is refused before
-// it leaves — where a refused row used to take the whole transaction back.
+// An import is a sequence of requests, not one transaction: a run that fails leaves what it wrote,
+// its audit row says so with the counts, the stats come back with the error, and the same command
+// again finishes the work — the late link of an edge into a path it stores with it. The prune runs only
+// after every write succeeded, so a failed run never prunes. The failure here is the transport's: a
+// request whose body carries one concept's marker word is refused before it leaves.
 func TestImportStopsAndIsFinishedByTheNext(t *testing.T) {
 	svc, repo, gun := faultService(t)
 	svc.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -97,10 +95,9 @@ func TestImportStopsAndIsFinishedByTheNext(t *testing.T) {
 	assert.Equal(t, "import", row.Actor)
 }
 
-// A bundle this run was to create and stored nothing into is not there: the
-// write that would have made it and the concept ride one request, and the
-// request never landed. No bundle, no row, and the stats say nothing was
-// stored.
+// A bundle this run was to create and stored nothing into is not there: the write that would have
+// made it and the concept ride one request, and the request never landed. No bundle, no row, and
+// the stats say nothing was stored.
 func TestImportThatStoresNothingCreatesNothing(t *testing.T) {
 	svc, repo, gun := faultService(t)
 	svc.logger = slog.New(slog.NewTextHandler(io.Discard, nil))

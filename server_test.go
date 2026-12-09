@@ -31,9 +31,7 @@ func quietLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-// closedClient is a client of a server nothing runs: a connection to it is
-// refused at once. Where a closed pool stood, the tests now point at a
-// closed port.
+// closedClient is a client of a server nothing runs: a connection to it is refused at once.
 func closedClient(t *testing.T) *helixdb.Client {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -46,8 +44,7 @@ func closedClient(t *testing.T) *helixdb.Client {
 	return c
 }
 
-// logging builds a server logger over a buffer, with the handler the binary
-// uses, so a test can read what the server said.
+// logging builds a server logger over a buffer, with the handler the binary uses.
 func logging() (*slog.Logger, *bytes.Buffer) {
 	var logs bytes.Buffer
 	return slog.New(slog.NewTextHandler(&logs, nil)), &logs
@@ -61,9 +58,8 @@ func TestServerWiresEverything(t *testing.T) {
 	require.NoError(t, srv.Start(context.Background(), client, quietLogger()))
 	assert.True(t, srv.svc.HasEmbeddings())
 
-	// Routes: health open, the admin API behind the admin scope, MCP at /mcp.
-	// Every request is made from loopback — httptest's own peer is not, and
-	// the console answers a loopback peer alone.
+	// Routes: health open, the admin API behind the admin scope, MCP at /mcp. Every
+	// request is made from loopback: httptest's own peer is not, and the console answers a loopback peer alone.
 	get := func(method, path, token string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, http.NoBody)
@@ -78,8 +74,7 @@ func TestServerWiresEverything(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, get(http.MethodGet, "/api/admin/bundles", "").Code)
 	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/healthz", "").Code)
 	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/readyz", "").Code)
-	// The console is a React application: "/" and a route answer its page, and
-	// the page names the bundle it loads.
+	// The console is a React application: "/" and a route answer its page, which names the bundle it loads.
 	adminPage := get(http.MethodGet, "/admin/", "")
 	assert.Equal(t, http.StatusOK, adminPage.Code, "the admin page is served")
 	assert.Contains(t, adminPage.Body.String(), `id="root"`)
@@ -97,9 +92,7 @@ func TestServerWiresEverything(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, get(http.MethodGet, "/admin/assets/missing.js", "").Code)
 	assert.Equal(t, http.StatusNotFound, get(http.MethodGet, "/admin/.build-hash", "").Code)
 	assert.Equal(t, http.StatusMovedPermanently, get(http.MethodGet, "/admin", "").Code)
-	// The old page is removed with its mount: a bookmark of it answers the
-	// application's page (whose router says no screen lives there), and a
-	// bookmark of its script answers the same page — never a file.
+	// A bookmark of a removed page answers the application's page, never a file.
 	for _, path := range []string{"/admin/legacy", "/admin/legacy/"} {
 		legacy := get(http.MethodGet, path, "")
 		assert.Equal(t, http.StatusOK, legacy.Code, "a bookmark of the old page answers the application: %s", path)
@@ -108,9 +101,7 @@ func TestServerWiresEverything(t *testing.T) {
 	legacyScript := get(http.MethodGet, "/admin/legacy/static/app.js", "")
 	assert.Equal(t, http.StatusOK, legacyScript.Code)
 	assert.Equal(t, adminPage.Body.String(), legacyScript.Body.String())
-	// The console and the routes of its login answer a loopback peer alone:
-	// 404 from any other, with a session, with a bearer, with nothing. The
-	// bearer routes answer as they did.
+	// The console and its login answer a loopback peer alone, with a session, a bearer or nothing; the bearer routes answer as they did.
 	outside := func(method, path, token string) int {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, http.NoBody) // the peer: 192.0.2.1
@@ -130,8 +121,7 @@ func TestServerWiresEverything(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, outside(http.MethodPost, path, ""))
 	}
 	assert.Equal(t, http.StatusNotFound, outside(http.MethodGet, "/api/admin/me", ""))
-	// The console is the React shell: its page answers any path under /admin/ that
-	// is no file.
+	// Its page answers any path under /admin/ that is no file.
 	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/admin/", "").Code, "the console's page, from loopback")
 	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/admin/favicon.svg", "").Code, "the console's files, from loopback")
 	reader, _, err := srv.svc.CreateToken(context.Background(), "test", "reader", []string{store.ScopeRead}, nil)
@@ -139,8 +129,7 @@ func TestServerWiresEverything(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, get(http.MethodGet, "/api/admin/bundles", reader).Code, "a read token does not open the admin API")
 	assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, get(http.MethodPost, "/mcp", reader).Code, "a read token reaches the MCP endpoint")
 
-	// The worker embeds what a write left pending: simulate with a direct import
-	// of a bundle while the provider is down, then let the worker run.
+	// The worker embeds what a write left pending: an import while the provider is down, then a pass.
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "a.md"), []byte("---\ntype: x\n---\nalpha beta gamma\n"), 0o644))
 	fake.Err = context.DeadlineExceeded // any error: the import stores chunks, indexing fails
@@ -163,9 +152,7 @@ func TestServerWiresEverything(t *testing.T) {
 	cancel()
 	<-done
 
-	// A bad configuration is reported at startup, not at the first request —
-	// with an injected provider too: Validate always runs, and a fake provider
-	// needs no embeddings URL, only the server the client is built over.
+	// A bad configuration is reported at startup with an injected provider too: Validate always runs.
 	bad := NewServer(&Config{HelixURL: urlLocalHelix, EmbeddingsDim: 63}, embed.NewFake(store.VectorDim))
 	err = bad.Start(context.Background(), client, quietLogger())
 	require.Error(t, err)
@@ -177,11 +164,8 @@ func TestServerWiresEverything(t *testing.T) {
 	assert.Contains(t, err.Error(), "512")
 }
 
-// The gate before the method match: against the server, over
-// the bearer's one list, every method on every loopback-only route from a
-// peer that is not loopback reads as an unknown path — the status, the
-// headers, the body — and from loopback the route's own method reaches its
-// handler while another keeps the mux's 405, the Allow included.
+// From outside, every method on every loopback-only route reads as an unknown
+// path; from loopback a wrong method keeps the mux's 405, the Allow included.
 func TestLoopbackRoutesAnswerAsAnUnknownPathFromOutside(t *testing.T) {
 	client := testdb.New(t)
 	srv := NewServer(&Config{HelixURL: urlLocalHelix, EmbeddingsModel: providerFake}, embed.NewFake(store.VectorDim))
@@ -205,8 +189,7 @@ func TestLoopbackRoutesAnswerAsAnUnknownPathFromOutside(t *testing.T) {
 		if route.Pattern != "/" && strings.HasSuffix(route.Pattern, "/") {
 			paths = append(paths, route.Pattern+"favicon.svg") // the root has no path of its own
 		}
-		// A mux holding the route alone answers a wrong method as the
-		// server's does: its 405 is the one to keep.
+		// A mux holding the route alone: its 405 is the one to keep.
 		alone := http.NewServeMux()
 		alone.Handle(route.Method+" "+route.Pattern, http.NotFoundHandler())
 		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions} {
@@ -229,9 +212,7 @@ func TestLoopbackRoutesAnswerAsAnUnknownPathFromOutside(t *testing.T) {
 }
 
 // At start the server says, once, when it binds an address whose host is not
-// loopback's — the compose file's `:8116` does — that the console and the
-// login answer a loopback peer alone, naming the way in; a loopback bind
-// prints nothing. A unit test: the line is the server's, nowhere a listener.
+// loopback's; a loopback bind prints nothing. No listener: a unit test.
 func TestStartNamesTheConsoleLoopbackRule(t *testing.T) {
 	for _, tt := range []struct {
 		addr string
@@ -258,11 +239,9 @@ func TestStartNamesTheConsoleLoopbackRule(t *testing.T) {
 	}
 }
 
-// The root leads to the console from loopback — GET and HEAD answer 302 to
-// /admin/ — and from outside it is the mux's bare 404, as every route of the
-// console, with one line in the log: the peer and the route's name, and
-// nothing of the request. An unknown path and an open route are nobody's
-// refusal, and a wrong method on the root keeps the mux's 405.
+// The root leads to the console from loopback (302 to /admin/) and from outside
+// it is the mux's bare 404, with one line in the log: the peer and the route's
+// name, and nothing of the request. A wrong method keeps the mux's 405.
 func TestRootLeadsToTheConsoleFromLoopback(t *testing.T) {
 	client := testdb.New(t)
 	srv := NewServer(&Config{HelixURL: urlLocalHelix, EmbeddingsModel: providerFake}, embed.NewFake(store.VectorDim))
@@ -288,8 +267,7 @@ func TestRootLeadsToTheConsoleFromLoopback(t *testing.T) {
 	}
 	assert.Zero(t, refused(), "a request from loopback writes nothing")
 
-	// From outside: what an unknown path gets — the status, the headers, the
-	// body — and the line.
+	// From outside: what an unknown path gets, and the line.
 	unknown, root := get(http.MethodGet, "/no-such-path", outside), get(http.MethodGet, "/?q="+needle, outside)
 	assert.Equal(t, http.StatusNotFound, root.Code)
 	assert.Equal(t, unknown.Header(), root.Header())
@@ -326,8 +304,7 @@ func TestServerWithoutProvider(t *testing.T) {
 	require.NoError(t, srv.RunWorker(ctx), "nothing to index for: the worker returns at once")
 }
 
-// What Start refuses, before the first request: a provider or a reranker
-// that cannot be built, and a server that does not answer.
+// What Start refuses, before the first request: a provider or a reranker that cannot be built, a server that does not answer.
 func TestServerStartRefusals(t *testing.T) {
 	client := testdb.New(t)
 	tests := []struct {
@@ -347,8 +324,7 @@ func TestServerStartRefusals(t *testing.T) {
 		})
 	}
 
-	// A server that does not answer: the indexes cannot be ensured, and the
-	// refusal is the configuration's — the doctor's own words carry it.
+	// A server that does not answer: the refusal is the configuration's, in the doctor's own words.
 	refused := closedClient(t)
 	err := NewServer(&Config{HelixURL: refused.URL()}, nil).Start(t.Context(), refused, quietLogger())
 	require.Error(t, err, "a nil logger is the default one")
@@ -359,8 +335,7 @@ func TestServerStartRefusals(t *testing.T) {
 	assert.Nil(t, fresh.Handler(), "no routes before Start")
 }
 
-// A reranker that is configured is said at startup with its name and how
-// many candidates it sees.
+// A configured reranker is said at startup with its name and how many candidates it sees.
 func TestServerWithReranker(t *testing.T) {
 	client := testdb.New(t)
 	cfg := &Config{HelixURL: urlLocalHelix, RerankBaseURL: "http://127.0.0.1:8080", RerankCandidates: 7}
@@ -372,9 +347,7 @@ func TestServerWithReranker(t *testing.T) {
 	assert.Contains(t, logs.String(), "candidates=7")
 }
 
-// One pass of the worker: nothing pending is nothing to do; a provider that
-// is down is logged and left for the next pass; the chunks are embedded
-// once it answers.
+// One pass of the worker: nothing pending, a provider down, and the chunks embedded once it answers.
 func TestIndexOnce(t *testing.T) {
 	client := testdb.New(t)
 	fake := embed.NewFake(store.VectorDim)
@@ -414,8 +387,7 @@ func TestIndexOnce(t *testing.T) {
 	assert.Zero(t, pending())
 	assert.Contains(t, logs.String(), "capsa: embedded pending chunks", "count=1")
 
-	// A chunk the provider cannot take does not hold the others back: the
-	// pass embeds the rest, leaves it pending, and names its concept.
+	// A chunk the provider cannot take does not hold the others back: it stays pending, and is named.
 	logs.Reset()
 	picky := &picky{Fake: embed.NewFake(store.VectorDim)}
 	srv = NewServer(&Config{HelixURL: urlLocalHelix}, picky)
@@ -433,9 +405,7 @@ func TestIndexOnce(t *testing.T) {
 	assert.Contains(t, logs.String(), "paths=[b]")
 	assert.NotContains(t, logs.String(), pickyChunk, "not a byte of the chunk in the log")
 
-	// The steady state: the chunk is the whole batch, tried once and refused
-	// once; nothing was stored, so the pass gives up on the provider for this
-	// pass — and still names the chunk and the provider's reason.
+	// The steady state: tried once and refused once, the pass gives up on the provider, and still names the chunk.
 	logs.Reset()
 	srv.indexOnce(t.Context())
 	assert.Equal(t, 1, pending())
@@ -449,9 +419,7 @@ func TestIndexOnce(t *testing.T) {
 // pickyChunk marks a chunk the picky provider cannot take.
 const pickyChunk = "PICKY-CHUNK-5e1"
 
-// picky is a provider that refuses every text carrying the marker and
-// answers the others, at once: a model that cannot take one chunk. Its
-// error carries no word of the text.
+// picky refuses every text carrying the marker and answers the others; its error carries no word of the text.
 type picky struct {
 	*embed.Fake
 }

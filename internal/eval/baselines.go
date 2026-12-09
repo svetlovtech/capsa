@@ -14,13 +14,11 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 )
 
-// The two baselines beside the product's arm (docs/benchmark.md, "The answer
-// quality"). A baseline asks no search: its answer is the same for every
-// question, and what the run records is retrieval-only — the share of the
-// questions whose answer-bearing concept is in the answer, and what the
-// answer costs. The quality of an answer is a judge's to say, and a judge is
-// a generative model: the harness's to call, never the product's — capsa
-// calls no model.
+// The two baselines beside the product's arm (docs/benchmark.md, "The answer quality"). A baseline
+// asks no search: its answer is the same for every question, and what the run records is retrieval-only —
+// the share of the questions whose answer-bearing concept is in the answer, and what the answer costs.
+// The quality of an answer is a judge's to say, and a judge is a generative model: the harness's to call
+// — capsa calls no model.
 const (
 	// BaselineNone is no memory: the question and nothing else.
 	BaselineNone = "no-memory"
@@ -32,7 +30,6 @@ const (
 // Baselines is what `--baseline` takes.
 var Baselines = []string{BaselineNone, BaselineFull}
 
-// Errors of the baselines.
 var (
 	// ErrBaseline: a name that is not one of the two.
 	ErrBaseline = errors.New("capsa eval: --baseline is no-memory or full-context")
@@ -53,65 +50,58 @@ func ParseBaseline(s string) (string, error) {
 	return "", fmt.Errorf("%w: %s", ErrBaseline, s)
 }
 
-// EstimateTokens is what a text is taken to cost a model: its bytes over
-// four, rounded up. It is what the full-context arm fills a window by, and it
-// is an estimate, never a count — it is not measured for any model, and a
-// text not in the Latin script may cost more per byte. The tokens an answer
-// costs are the answering model's own usage, which the harness that asks it
-// records.
+// EstimateTokens is what a text is taken to cost a model: its bytes over four, rounded up. It is
+// an estimate, never a count — measured for no model — and a text not in the Latin script may cost
+// more per byte. The tokens an answer costs are the answering model's own usage, which the harness
+// that asks it records.
 func EstimateTokens(text string) int {
 	return (len(text) + 3) / 4
 }
 
-// Context is the full-context arm's window: what it holds and how much of
-// the corpus it holds.
+// Context is the full-context arm's window: what it holds and how much of the corpus it holds.
 type Context struct {
 	// Tokens is the window the run was given: the answering model's own.
 	Tokens int `json:"tokens"`
-	// EstimatedTokens is what the window holds by EstimateTokens — an
-	// estimate, not a model's count; Bytes is what it holds.
+	// EstimatedTokens is what the window holds by EstimateTokens — an estimate, not a model's count;
+	// Bytes is what it holds.
 	EstimatedTokens int `json:"estimated_tokens"`
 	Bytes           int `json:"bytes"`
-	// Concepts is how many of the corpus's concepts are in the window; Of
-	// is how many the corpus holds.
+	// Concepts is how many of the corpus's concepts are in the window; Of is how many the corpus holds.
 	Concepts int `json:"concepts"`
 	Of       int `json:"of"`
 }
 
-// FitScore is the share of the answerable questions of one category whose
-// answer-bearing concept is in the answer.
+// FitScore is the share of the answerable questions of one category whose answer-bearing concept
+// is in the answer.
 type FitScore struct {
 	Category string  `json:"category"`
 	Fits     float64 `json:"fits"`
 	N        int     `json:"n"`
 }
 
-// BaselineFigures is what a baseline's run records beside the scorer's
-// figures: the one answer, and the questions it serves.
+// BaselineFigures is what a baseline's run records beside the scorer's figures: the one answer,
+// and the questions it serves.
 type BaselineFigures struct {
 	// Name is the arm: BaselineNone or BaselineFull.
 	Name string `json:"name"`
 	// Window is the full-context arm's; nil for no memory.
 	Window *Context `json:"window,omitempty"`
-	// Fits is the share, in per cent, of the answerable questions with a
-	// gold concept in the answer — for the full context, in the window.
-	// FitsAll is the share with every gold concept of the question in it: a
-	// multi-hop question needs more than one.
+	// Fits is the share, in per cent, of the answerable questions with a gold concept in the answer —
+	// for the full context, in the window. FitsAll is the share with every gold concept of the question
+	// in it.
 	Fits    float64 `json:"fits"`
 	FitsAll float64 `json:"fits_all"`
-	// ByCategory is Fits over the answerable questions of one category, in
-	// the scorer's order.
+	// ByCategory is Fits over the answerable questions of one category, in the scorer's order.
 	ByCategory []FitScore `json:"fits_by_category"`
-	// AnswerTokens is what one answer costs by EstimateTokens: the window's
-	// for the full context, 0 for no memory. The question is not counted.
+	// AnswerTokens is what one answer costs by EstimateTokens: the window's for the full context, 0
+	// for no memory. The question is not counted.
 	AnswerTokens int `json:"answer_tokens"`
 }
 
-// fullContext is the full-context arm's answer: the concepts of the bundle
-// as the service exports them — the text an agent reads — longest first, the
-// first that does not fit ending the window. The export goes to a directory
-// of the run's own, removed here: nothing of it is kept, and none of it
-// reaches a log, an error or the report.
+// fullContext is the full-context arm's answer: the concepts of the bundle as the service exports
+// them — the text an agent reads — longest first, the first that does not fit ending the window.
+// The export goes to a directory of the run's own, removed here: none of it reaches a log, an error
+// or the report.
 func fullContext(ctx context.Context, svc *service.Service, slug string, window int) ([]string, Context, error) {
 	var c Context
 	if window < 1 {
@@ -132,9 +122,8 @@ func fullContext(ctx context.Context, svc *service.Service, slug string, window 
 	return fillWindow(dir, window)
 }
 
-// fillWindow is the window over an export: its concepts, longest first, from
-// the first — the first that does not fit ends the window. Nothing of the
-// export reaches a log, an error or the report.
+// fillWindow is the window over an export: its concepts, longest first from the first — the
+// first that does not fit ends the window.
 func fillWindow(dir string, window int) ([]string, Context, error) {
 	c := Context{Tokens: window}
 	// Every read below is the root's own, never a path opened again: the
@@ -163,17 +152,15 @@ func fillWindow(dir string, window int) ([]string, Context, error) {
 	return paths, c, nil
 }
 
-// exported is a concept of the export: its path as the tool spells it, its
-// estimated tokens and its bytes.
+// exported is a concept of the export: its path as the tool spells it, its estimated tokens and its bytes.
 type exported struct {
 	path         string
 	tokens, size int
 }
 
-// exportedConcepts walks the export's directory through its root. index.md is
-// the export's own — a listing it regenerates, not a stored concept: it is
-// not the corpus. A path of the walk is slash-separated and relative to the
-// root.
+// exportedConcepts walks the export's directory through its root; a path of the walk is
+// slash-separated and relative to the root. index.md is the export's own — a listing it regenerates,
+// not a stored concept: it is not the corpus.
 func exportedConcepts(root *os.Root) ([]exported, error) {
 	var all []exported
 	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
@@ -197,8 +184,7 @@ func exportedConcepts(root *os.Root) ([]exported, error) {
 	return all, nil
 }
 
-// longestFirst orders the export's concepts: the most estimated tokens
-// before, then by path.
+// longestFirst orders the export's concepts: the most estimated tokens before, then by path.
 func longestFirst(a, b exported) int {
 	if c := cmp.Compare(b.tokens, a.tokens); c != 0 {
 		return c
@@ -206,10 +192,9 @@ func longestFirst(a, b exported) int {
 	return cmp.Compare(a.path, b.path)
 }
 
-// baselineFigures is what a baseline's one answer means over a question set:
-// the share of the answerable questions whose gold is in it — one concept of
-// the question's, and every one — overall and by category, in the scorer's
-// order. window is nil for no memory.
+// baselineFigures is what a baseline's one answer means over a question set: the share of the
+// answerable questions whose gold is in it — one concept of the question's, and every one — overall and
+// by category, in the scorer's order.
 func baselineFigures(name string, qs []Question, window *Context, paths []string) *BaselineFigures {
 	in := make(map[string]struct{}, len(paths))
 	for _, p := range paths {
@@ -228,8 +213,7 @@ func baselineFigures(name string, qs []Question, window *Context, paths []string
 // answer holds a concept of the gold (any), and how many the whole gold (all).
 type fit struct{ n, any, all int }
 
-// add counts one question: asked; its gold in the answer by a concept (any),
-// or whole (all).
+// add counts one question: asked; its gold in the answer by a concept (any), or whole (all).
 func (t *fit) add(found, gold int) {
 	t.n++
 	if found > 0 {
@@ -240,9 +224,8 @@ func (t *fit) add(found, gold int) {
 	}
 }
 
-// fitCounts counts over the question set, on the whole and by category, the
-// questions whose gold is among the paths. A question without gold is not
-// asked.
+// fitCounts counts over the question set, on the whole and by category, the questions whose gold
+// is among the paths. A question without gold is not asked.
 func fitCounts(qs []Question, in map[string]struct{}) (tot fit, by map[string]*fit) {
 	by = map[string]*fit{}
 	for _, q := range qs {
@@ -261,13 +244,12 @@ func fitCounts(qs []Question, in map[string]struct{}) (tot fit, by map[string]*f
 	return tot, by
 }
 
-// goldIn is how many of a question's gold files are among the paths — as the
-// scorer matches a gold file: the bundle dropped, ".md" removed.
+// goldIn is how many of a question's gold files are among the paths — as the scorer matches a
+// gold file.
 func goldIn(gold []string, in map[string]struct{}) int {
 	found := 0
 	for _, g := range gold {
-		// As the scorer matches a gold file: the bundle dropped, ".md"
-		// removed.
+		// As the scorer matches a gold file: the bundle dropped, ".md" removed.
 		_, rest, _ := strings.Cut(g, "/")
 		if _, ok := in[strings.TrimSuffix(rest, ".md")]; ok {
 			found++
@@ -276,9 +258,8 @@ func goldIn(gold []string, in map[string]struct{}) int {
 	return found
 }
 
-// fitsByCategory is the count by category in the scorer's order: Categories
-// first, each with its share and its count; a category the scorer does not
-// name after them, by name.
+// fitsByCategory is the count by category in the scorer's order: Categories first, each with its
+// share and its count; a category the scorer does not name after them, by name.
 func fitsByCategory(by map[string]*fit) []FitScore {
 	var out []FitScore
 	for _, c := range Categories {

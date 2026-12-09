@@ -12,8 +12,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// Every test package that uses testdb has this TestMain — without it the
-// harness's server dies with the binary on Linux, but its directory stays.
+// Without this TestMain the harness's server dies with the binary, but its directory stays.
 func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }
 
 // Command names, the help header, and the `--name` flag of the usage tests.
@@ -25,8 +24,7 @@ const (
 	cmdUser     = "user"
 )
 
-// Every way of invoking capsa wrongly is exit 2 with the usage hint; a
-// command that fails is exit 1; help and version are exit 0.
+// A wrong invocation is exit 2, a failing command 1, help and version 0.
 func TestRunExitCodes(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -59,8 +57,7 @@ func TestRunExitCodes(t *testing.T) {
 			if tt.noURL {
 				t.Setenv(envHelixURL, "")
 			} else {
-				// The cases that reach the server are the ones that must
-				// fail on it: a closed port fails at once.
+				// The cases that reach the server must fail on it: a closed port fails at once.
 				t.Setenv(envHelixURL, refusingURL(t))
 			}
 			code, out := runArgs(t, tt.args...)

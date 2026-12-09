@@ -16,9 +16,8 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// hygieneFiles is the bundle the summary is read on, in path order: two
-// folders under two types and two writers, a concept at the root, a Task —
-// and every signal at least once. The path is the concept's id.
+// hygieneFiles is the bundle the summary is read on, in path order: two folders under two types
+// and two writers, a concept at the root, a Task — and every signal at least once. The path is the concept's id.
 var hygieneFiles = []struct{ path, content string }{
 	// One word, an unknown key, linked both ways with joy.
 	{"services/chat.md", "---\ntype: Service\ntitle: chat\ndescription: The bridge\nowner: team-x\ngenerated: { by: agent:a, at: \"2026-06-20T00:00:00Z\" }\n---\n# chat\n\nSee [joy](joy.md).\n"},
@@ -45,10 +44,9 @@ var hygieneSecrets = []string{
 	"Nobody links here", "No links at all", "team-x", "high", "lorem ipsum",
 }
 
-// A summary says where the mess is: the counts of the whole bundle, the rows
-// by folder, by type and by writer, the keys most used, the most wanted
-// target and the backlog — and nothing else leaves the service. A foreign
-// bundle answers like an unknown one.
+// A summary says where the mess is: the counts of the whole bundle, the rows by folder, by type and
+// by writer, the keys most used, the most wanted target and the backlog — and nothing else leaves the
+// service. A foreign bundle answers like an unknown one.
 func TestHygieneOfAStoredBundle(t *testing.T) {
 	var logs bytes.Buffer
 	svc := New(store.New(testdb.New(t)), nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
@@ -161,9 +159,8 @@ func TestLintHygieneAs(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoBundle)
 }
 
-// A stored bundle's answer is the summary okf.HygieneOf makes and the
-// backlog after it — the document HY2 answered, key for key and in the
-// same order, where an embedded struct alone would put the backlog first.
+// A stored bundle's answer is the summary okf.HygieneOf makes and the backlog after it — key for
+// key and in the same order, where an embedded struct alone would put the backlog first.
 func TestHygieneIsTheSummaryAndItsBacklog(t *testing.T) {
 	oldest := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
 	s := &okf.HygieneSummary{

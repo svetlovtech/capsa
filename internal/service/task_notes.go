@@ -14,16 +14,13 @@ import (
 )
 
 // NoteTask appends a note to the journal of a task: where a worker stopped,
-// for the next holder. A note is a node behind the task — the owner's choice
-// was open, and "a node behind the task" is the default taken (the store's,
-// task_notes.go) — never a part of the body, so an export writes none of it.
-// The lane is the lease rule of a put: the holder notes freely,
-// and while a lease of ANOTHER token sits on the task — ran out or not — the
-// note is refused with store.ErrLeaseHeld, naming the holder and the end. A
-// token that holds no lease notes an open task; one whose own lease ran out
-// notes still: the note is the record of where it stopped. The text is 1 to
-// store.MaxTaskNoteText characters after trimming; the audit row is
-// store.ActionTaskNote, with identifiers only — never the text.
+// for the next holder. A note is a node behind the task, never a part of the
+// body, so an export writes none of it. The lease rule of a put holds: the
+// holder notes freely, and while a lease of ANOTHER token sits on the task
+// the note is refused with store.ErrLeaseHeld, naming the holder and the
+// end. A token that holds no lease notes an open task; one whose own lease
+// ran out notes still. The text is 1 to store.MaxTaskNoteText characters
+// after trimming; the audit row carries identifiers only — never the text.
 func (s *Service) NoteTask(ctx context.Context, tok *store.Token, slug, conceptPath, text string) (store.TaskNote, error) {
 	text = strings.TrimSpace(text)
 	if text == "" || utf8.RuneCountInString(text) > store.MaxTaskNoteText {
@@ -58,8 +55,7 @@ type TaskNotesInput struct {
 }
 
 // ListTaskNotes reads a page of the task's journal, newest first: where the
-// holders before stopped. One native read with one bound, through the
-// traversal from the task; the next page starts at the last note's id
+// holders before stopped. The next page starts at the last note's id
 // (Before). The token's bundle restriction holds, as on every read.
 func (s *Service) ListTaskNotes(ctx context.Context, tok *store.Token, slug, conceptPath string, in TaskNotesInput) ([]store.TaskNote, error) {
 	b, err := s.bundle(ctx, slug)
@@ -86,9 +82,7 @@ const maxTaskNotePage = 200
 // TaskNotesPage reads a page of the task's journal the way a listing
 // answers it: the notes newest first, and the cursor of the page that
 // follows — the id of this page's last note — or 0 when the journal is read
-// to its first note. The page asks the store for one row more than its
-// bound to know which it is: an extra row is dropped, and its presence names
-// the cursor.
+// to its first note.
 func (s *Service) TaskNotesPage(ctx context.Context, tok *store.Token, slug, conceptPath string, in TaskNotesInput) ([]store.TaskNote, int64, error) {
 	limit := in.Limit
 	if limit <= 0 {

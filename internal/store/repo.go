@@ -40,15 +40,9 @@ type Repo struct {
 
 // writeRetry is how often a write is sent again while the server answers a
 // transaction conflict, and how the sends wait for each other. The audit
-// counter is a serialization point: measured 2026-12-04 with eight writers
-// each writing its own node and an audit row, 60 % of the raw sends
-// conflicted, and the client's default of eight sends failed two of 200
-// writes in one run where twenty and forty sent none. Thirty-two with a
-// pause of 1 ms doubling to 25 ms is about 0.9 s in the worst case.
-// Through the product (2026-12-05): 45 % of memory_put's requests
-// were resent at eight writers and 69 % at forty, none of 4,131 was lost,
-// and a write that carries no audit row was resent 0 times in 5,200.
-// Repo.Resends counts them.
+// counter is a serialization point, so under several writers most sends
+// conflict. Thirty-two sends with a pause of 1 ms doubling to 25 ms is about
+// 0.9 s in the worst case. Repo.Resends counts the sends.
 var writeRetry = helixdb.RetryPolicy{Attempts: 32, Base: time.Millisecond, Max: 25 * time.Millisecond}
 
 // New returns a repository over the server's client whose vectors are
@@ -76,10 +70,9 @@ var ErrVersionConflict = errors.New("capsa: version conflict")
 
 // VersionConflictError says which version the concept is at instead of the
 // one the caller expected. For a concept that does not exist, Stored is 0
-// and the error is also ErrNotFound: it says the concept is missing and
-// that the expected version was wrong, and a transport may answer either.
-// For a concept that was created while the write was on its way, Stored is
-// 1 and the text says so.
+// and the error is also ErrNotFound: a transport may answer either. For a
+// concept created while the write was on its way, Stored is 1 and the text
+// says so.
 type VersionConflictError struct {
 	Path     string
 	Stored   int
@@ -386,10 +379,8 @@ func (r *Repo) bundleSlug(ctx context.Context, bundleID string) (string, error) 
 }
 
 // SetNormalisedWords turns the word search's opt-in normalisation
-// (CAPSA_FTS_NORM=1) on or off: on, a write stores a chunk's `text_norm`,
-// and the word search reads that property, the query normalised the same
-// way (fts_norm.go). It is called when the repository is built, before the
-// first request: a repository is safe from several goroutines, this is not.
-// The index the search reads is built by Config.NewRepo beside the others
-// (helixdb.NormalisedIndex).
+// (CAPSA_FTS_NORM=1) on or off (fts_norm.go). It is called when the
+// repository is built, before the first request: a repository is safe from
+// several goroutines, this is not. The index the search reads is built by
+// Config.NewRepo beside the others (helixdb.NormalisedIndex).
 func (r *Repo) SetNormalisedWords(on bool) { r.norm = on }

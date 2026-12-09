@@ -16,10 +16,8 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// writeBundle writes through an os.Root and generates the index: the
-// metadata as frontmatter, the title (or the slug) as the heading, the
-// concepts in path order, each linked by its title. What cannot be written
-// is an error naming the step.
+// writeBundle writes through an os.Root and generates the index: the metadata as frontmatter, the
+// title (or the slug) as the heading, the concepts in path order, each linked by its title.
 func TestWriteBundle(t *testing.T) {
 	withMetadata := &store.Bundle{Slug: "kb", Title: "KB", Description: "The knowledge base", OKFVersion: "0.3"}
 	rows := []store.ConceptContent{
@@ -121,11 +119,9 @@ func linksOf(index string) []string {
 	return out
 }
 
-// The export's index.md links every concept by its title, as the bundle's
-// own index does. It is regenerated, not stored — a reserved file is never a
-// concept — so the links come in path order, and a hand-ordered index is not
-// reproduced byte for byte: every link of the source is a link of the
-// export, in another order.
+// The export's index.md links every concept by its title, as the bundle's own index does. It is
+// regenerated, not stored — a reserved file is never a concept — so the links come in path order, and
+// a hand-ordered index is not reproduced byte for byte: every link of the source is a link of the export.
 func TestExportIndexLinksByTitle(t *testing.T) {
 	svc, _ := newService(t, nil)
 	src, err := filepath.Abs("../../testdata/smoke")
@@ -154,11 +150,9 @@ func TestExportIndexLinksByTitle(t *testing.T) {
 	assert.Contains(t, string(exported), "- [Harbor Lighthouse](concepts/harbor-lighthouse.md)\n", "a title, not a path, is the link's text")
 }
 
-// The directory rule of an export (rule 4: a mass write does not go into a
-// directory that holds something else): a non-empty directory is refused
-// with nothing written, unless overwrite is set — and then only the files
-// of the same name are replaced. The bundle is looked up first: an unknown
-// one is "not found", whatever the directory holds.
+// The directory rule of an export (a mass write does not go into a directory that holds
+// something else): a non-empty directory is refused with nothing written, unless overwrite is set —
+// and then only the files of the same name are replaced. An unknown bundle is "not found" first.
 func TestExportBundleRefusesANonEmptyDirectory(t *testing.T) {
 	svc, _ := newService(t, nil)
 	src, err := filepath.Abs("../../testdata/smoke")
@@ -253,11 +247,9 @@ func modTime(t *testing.T, p string) time.Time {
 	return info.ModTime()
 }
 
-// An export with a cursor brings an earlier export in step with the change
-// feed: a concept the feed changed is written as it is stored now, a file
-// with the same bytes is left alone (its time of modification stays), a
-// deleted concept's file is removed, and the folder ends as a whole export
-// into an empty one writes it — byte for byte.
+// An export with a cursor brings an earlier export in step with the change feed: a concept the feed
+// changed is written as it is stored now, a file with the same bytes is left alone (its time of
+// modification stays), a deleted concept's file is removed, and the folder ends as a whole export writes it.
 func TestExportBundleSince(t *testing.T) {
 	svc, _ := newService(t, nil)
 	src, err := filepath.Abs("../../testdata/smoke")
@@ -307,9 +299,8 @@ func TestExportBundleSince(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "---\ntype: Note\ntitle: 'The [new] one'\n---\nnew\n", string(got), "as it is stored now")
 
-	// Again from the same cursor — the directory is not empty, so overwrite
-	// is asked, as on any later run of a mirror: the same bytes, nothing
-	// written; and from the new one: an empty window.
+	// Again from the same cursor — the directory is not empty, so overwrite is asked, as on any later
+	// run of a mirror: the same bytes, nothing written; and from the new one: an empty window.
 	still := mtimesOf(t, mirror)
 	d, err = svc.ExportBundleSince(t.Context(), "smoke", mirror, cursor, true)
 	require.NoError(t, err)
@@ -324,9 +315,8 @@ func TestExportBundleSince(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ExportDelta{Since: next, Cursor: next}, *d, "an empty window")
 
-	// A delete: an import with --prune of the bundle without one concept.
-	// Its own row names the whole bundle, so every concept is compared then
-	// (nothing differs); the deleted one has its file removed.
+	// A delete: an import with --prune of the bundle without one concept. Its own row names the whole
+	// bundle, so every concept is compared then; the deleted one has its file removed.
 	pruned := writeFiles(t, nil)
 	for rel, data := range treeOf(t, whole) {
 		if data == nil || rel == filepath.Join("concepts", "deploys.md") {
@@ -365,9 +355,8 @@ func TestExportBundleSince(t *testing.T) {
 	_, err = svc.ExportBundleSince(t.Context(), "ghost", t.TempDir(), 0, true)
 	require.ErrorIs(t, err, ErrNoBundle, "the bundle is looked up first")
 
-	// From the beginning: every concept the feed ever named is in the
-	// window — the first import's row among them — and what a file holds
-	// that differs is written.
+	// From the beginning: every concept the feed ever named is in the window — the first import's row
+	// among them — and what a file holds that differs is written.
 	for i := range 3 {
 		_, _, err = svc.PutConcept(t.Context(), writer, "smoke", "notes/many", fmt.Sprintf("---\ntype: Note\n---\n%d\n", i))
 		require.NoError(t, err)
@@ -386,9 +375,8 @@ func TestExportBundleSince(t *testing.T) {
 	assert.Equal(t, want, treeOf(t, mirror), "and as a whole export again, around what is not capsa's")
 }
 
-// The index an export with a cursor writes from the listing — the titles
-// the concepts are stored under — is the one a whole export writes from the
-// files: for a bundle of plain, quoted, bracketed and missing titles alike.
+// The index an export with a cursor writes from the listing — the titles the concepts are stored
+// under — is the one a whole export writes from the files: for plain, quoted, bracketed and missing titles alike.
 func TestExportSinceIndexMatchesAWholeExport(t *testing.T) {
 	svc, _ := newService(t, nil)
 	src := writeFiles(t, map[string]string{

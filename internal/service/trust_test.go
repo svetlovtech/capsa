@@ -33,11 +33,9 @@ func generatedAt(t *testing.T, v *ConceptView) string {
 	return c.Generated.At.Format("2006-01-02T15:04:05Z07:00")
 }
 
-// A `verified` event is a person's word that they read the text, and the
-// file is believed: a write that adds or changes one takes `admin`, on a
-// new concept and on a stored one. An unchanged list passes, and so does
-// a removal. Without the rule a token with `write` dressed its own text as
-// human-reviewed.
+// A `verified` event is a person's word that they read the text, and the file is believed: a
+// write that adds or changes one takes `admin`, on a new concept and on a stored one. An unchanged
+// list passes, and so does a removal: without the rule a token with `write` dressed its own text as human-reviewed.
 func TestVerifiedIsWrittenByAdminOnly(t *testing.T) {
 	svc, writer, _, f := newEditor(t)
 	admin := token(t, svc, store.ScopeWrite, store.ScopeAdmin)
@@ -46,8 +44,6 @@ func TestVerifiedIsWrittenByAdminOnly(t *testing.T) {
 	require.ErrorIs(t, err, ErrForbidden)
 	assert.Contains(t, err.Error(), "verified")
 	// The refusal names the scope and nothing else: it is not the bundle's.
-	// (Until 2026-12-03 it read "token may not access this bundle: a
-	// verified event is added or changed, …".)
 	assert.Equal(t, `capsa: a verified event is added or changed, and only an "admin" token writes one`, err.Error())
 	_, err = svc.GetConcept(t.Context(), writer, f.slug, "runbooks/restore")
 	require.ErrorIs(t, err, ErrNoBundle, "nothing was stored: not even the bundle, the refusal is inside the write's transaction")
@@ -81,14 +77,11 @@ func TestVerifiedIsWrittenByAdminOnly(t *testing.T) {
 	assert.Equal(t, okf.TrustUnverified, mustGet(t, svc, writer, f.slug, "runbooks/restore").TrustTier)
 }
 
-// A put whose text differs from the stored file while `generated.at` did
-// not move is a new generation capsa authors: it stamps generated.at, and
-// the concept reads as unverified until a person confirms it again. An
-// identical re-put is a no-op and keeps the badge; a re-publish that only
-// moved the stamp is stored as sent, not stamped again; a caller that moved
-// the stamp forward declared the generation itself; a file without
-// `verified` is never stamped; an admin's changed text loses the badge as
-// anyone's does.
+// A put whose text differs from the stored file while `generated.at` did not move is a new
+// generation capsa authors: it stamps generated.at, and the concept reads as unverified until a
+// person confirms it again. An identical re-put is a no-op and keeps the badge; a re-publish that only
+// moved the stamp is stored as sent; a caller that moved the stamp forward declared the generation;
+// a file without `verified` is never stamped; an admin's changed text loses the badge as anyone's does.
 func TestAChangedPutUnverifies(t *testing.T) {
 	svc, writer, _, f := newEditor(t)
 	admin := token(t, svc, store.ScopeWrite, store.ScopeAdmin)

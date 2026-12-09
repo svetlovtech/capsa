@@ -21,23 +21,16 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// serverName is what a printed client configuration calls the server.
 const serverName = "capsa"
 
-// Transports of a client configuration: the server at a URL, or the server
-// as a process the client starts (`capsa mcp`).
 const (
 	transportHTTP  = "http"
 	transportStdio = "stdio"
 )
 
-// mcpCommand is the name of the stdio server command, `capsa mcp`: what a
-// printed client configuration starts.
 const mcpCommand = "mcp"
 
-// The keys of a printed client configuration that read the same in every
-// client: its transport, the headers a request carries, the command a client
-// starts with its arguments, and the environment to set.
+// The keys of a client configuration that read the same in every client.
 const (
 	typeKey    = "type"
 	urlKey     = "url"
@@ -47,21 +40,17 @@ const (
 	envKey     = "env"
 )
 
-// httpScheme is the scheme of an address served without TLS (a client's
-// transport of the same name is transportHTTP).
 const httpScheme = "http"
 
-// loopbackHost is the IPv4 loopback address: what a wildcard bound reads as
-// in an address handed out, and the host `capsa ready` and the console's
-// address name.
+// loopbackHost is what a wildcard bound reads as in an address handed out.
 const loopbackHost = "127.0.0.1"
 
-// newTokenCmd is `capsa token create|revoke`.
+// newTokenCmd is `capsa token create|list|revoke`.
 func newTokenCmd(c *cli) *cobra.Command {
 	var tokenName, tokenScopes, tokenBundles, tokenTools string
 	cmd := &cobra.Command{
 		Use:   "token",
-		Short: "Create and revoke bearer tokens",
+		Short: "Create, list and revoke bearer tokens",
 		Args:  cobra.NoArgs,
 	}
 	var clientName, transport, mcpURL string
@@ -82,9 +71,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var entry *clientEntry
 			if clientName != "" {
-				// Everything that can fail is settled before the token is
-				// minted: a token made for an entry that cannot be printed
-				// would exist, and never be handed over.
+				// A token is not minted for an entry that cannot be printed.
 				e, err := planClientEntry(clientName, transport, mcpURL, c)
 				if err != nil {
 					return fmt.Errorf("token create: %w", err)
@@ -99,16 +86,12 @@ func newTokenCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("token create: %w", err)
 			}
-			// --apply runs the client's command after the token is made:
-			// whatever it ends in, the entry is printed, to be added by
-			// hand — through an interrupt too.
+			// Whatever --apply ends in, the entry is printed, to be added by hand.
 			var ap *applied
 			var note string
 			var applyErr error
 			if apply {
-				// The interrupt guard stands until this command returns: the
-				// document is printed inside it, and a second interrupt ends
-				// the process as before once it does.
+				// The interrupt guard stands until this return, so the document is printed inside it.
 				ctx, stop := applyContext(cmd.Context())
 				defer stop()
 				ap, note, applyErr = applyEntry(ctx, entry, plaintext)
@@ -148,13 +131,60 @@ func newTokenCmd(c *cli) *cobra.Command {
 		},
 	}
 	revoke.Flags().StringVarP(&revokeName, "name", "n", "", "token name")
-	cmd.AddCommand(create, revoke)
+
+	list := &cobra.Command{
+		Use:   "list",
+		Short: "List the tokens, the revoked ones included",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			svc, err := c.service()
+			if err != nil {
+				return err
+			}
+			tokens, err := svc.ListTokens(cmd.Context())
+			if err != nil {
+				return fmt.Errorf("token list: %w", err)
+			}
+			printJSON(tokenLines(tokens))
+			return nil
+		},
+	}
+	cmd.AddCommand(create, revoke, list)
 	return cmd
 }
 
-// tokenCreatePreRun checks the flags of `capsa token create` — a mistake in
-// invoking the command is answered before any configuration is read, the
-// transport is resolved in place — and then loads the configuration.
+// tokenLine is a token of `capsa token list`: a name, live or revoked, no part of its secret.
+type tokenLine struct {
+	Name       string     `json:"name"`
+	ID         string     `json:"id"`
+	Scopes     []string   `json:"scopes"`
+	Bundles    any        `json:"bundles"` // the bundle ids, or "all"
+	ToolGroups []string   `json:"tool_groups,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+}
+
+// allBundles is what an unrestricted token's `bundles` says in the listing.
+const allBundles = "all"
+
+func tokenLines(tokens []store.Token) []tokenLine {
+	out := make([]tokenLine, len(tokens))
+	for i := range tokens {
+		t := &tokens[i]
+		line := tokenLine{
+			Name: t.DisplayName(), ID: t.ID, Scopes: t.Scopes, Bundles: t.BundleIDs, ToolGroups: t.ToolGroups,
+			CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt, RevokedAt: t.RevokedAt,
+		}
+		if t.AllBundles {
+			line.Bundles = allBundles
+		}
+		out[i] = line
+	}
+	return out
+}
+
+// tokenCreatePreRun answers a mistake in the flags before any configuration is read.
 func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *string, mcpURL, tokenTools string, apply bool) error {
 	if err := checkClientFlags(clientName, transport, mcpURL); err != nil {
 		return err
@@ -173,9 +203,7 @@ func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *strin
 	return c.load(cmd.Name())
 }
 
-// printTokenCreated prints a minted token: its secret, shown once, the
-// token, the client's entry when one was asked for, and what --apply ran —
-// null when the client's command did not run, the note saying why.
+// printTokenCreated prints a minted token, its secret shown once, as one document.
 func printTokenCreated(entry *clientEntry, plaintext string, tok *store.Token, ap *applied, note string, apply bool) {
 	out := map[string]any{"token": plaintext, "note": strings.Join(nonEmpty("shown once; store it now", note), "; "),
 		"id": tok.ID, "name": tok.Name, "scopes": tok.Scopes, "bundles": tok.BundleIDs}
@@ -191,41 +219,20 @@ func printTokenCreated(entry *clientEntry, plaintext string, tok *store.Token, a
 	printJSON(out)
 }
 
-// ---------------------------------------------------------------------------
-// Client configurations
-// ---------------------------------------------------------------------------
-
-// client is one MCP client `--client` prints a configuration for. Every
-// shape was read in the vendor's documentation on 2026-12-03, never
-// recalled; the OpenCode ones were also run against OpenCode 2.4.1 that day
-// (`opencode mcp add` wrote them, and the server connected). What --apply
-// runs was read again on 2026-12-08: the commands of opencode and
-// claude-code and the reference each takes in the place of the token, on the
-// same two pages, and codex's command — which hands the token over by the
-// name of a variable — on its CLI reference.
-//
-//	opencode       opencode.ai/docs/mcp-servers: mcp.servers.<name> in opencode.json
-//	claude-code    code.claude.com/docs/en/mcp: `claude mcp add`; the entry is the one of .mcp.json
-//	claude-desktop modelcontextprotocol.io, "Connect to local MCP servers" (2026-07-28):
-//	               mcpServers.<name> in claude_desktop_config.json; a remote server is a
-//	               connector added in its settings — no shape to print
-//	cursor         cursor.com/docs/context/mcp: mcpServers.<name> in .cursor/mcp.json or ~/.cursor/mcp.json
-//	codex          developers.openai.com/codex/mcp and /codex/cli/reference: config.toml, `codex mcp add`
+// client is one MCP client `--client` prints a configuration for. A shape is
+// looked up in the vendor's documentation the day it is written, never recalled:
+// opencode.ai/docs/mcp-servers, code.claude.com/docs/en/mcp,
+// modelcontextprotocol.io, cursor.com/docs/context/mcp, developers.openai.com/codex/mcp.
 type client struct {
 	name      string
 	stdioOnly bool // documents no remote shape
-	// byEnvVar: the command takes the bearer by the name of a variable, so
-	// the token is handed over as the environment to set.
+	// byEnvVar: the command takes the token by the name of an environment variable.
 	byEnvVar bool
-	// place is where the entry goes.
+
 	place string
-	// command is the vendor's own command, where it documents one: its
-	// arguments as they are run.
+	// command is the vendor's own command, where it documents one.
 	command func(x clientArgs) []string
-	// reference is what the vendor documents in the place the token goes —
-	// a reference to an environment variable, read when the client runs —
-	// where it documents one: --apply writes it, and the token stays out of
-	// the command line and of the file.
+	// reference is the vendor's stand-in for the token, where it documents one: --apply writes it.
 	reference string
 	// entry is the entry itself as JSON, where the vendor documents one.
 	entry func(x clientArgs) any
@@ -235,8 +242,6 @@ type client struct {
 	note string
 }
 
-// clientArgs is what a shape is drawn from: the URL for a remote server, the
-// binary and the environment for a process, and the token.
 type clientArgs struct {
 	url   string
 	exe   string
@@ -257,8 +262,7 @@ var clients = []client{
 		},
 		entry: func(x clientArgs) any {
 			if x.url != "" {
-				// oauth: false is what the documentation says for a server
-				// that takes a header credential only.
+				// oauth: false is what the documentation says for a server with a header credential.
 				return map[string]any{typeKey: "remote", urlKey: x.url, "oauth": false, headersKey: bearer(x.token)}
 			}
 			return map[string]any{typeKey: "local", commandKey: []string{x.exe, mcpCommand}, "environment": x.env}
@@ -273,8 +277,7 @@ var clients = []client{
 			if x.url != "" {
 				return []string{"claude", "mcp", "add", "--transport", transportHTTP, serverName, x.url, "--header", "Authorization: Bearer " + x.token}
 			}
-			// The name comes before --env: right after --env the CLI reads
-			// the next word as another pair.
+			// The name comes before --env: right after --env the CLI reads the next word as another pair.
 			return slices.Concat([]string{"claude", "mcp", "add", "--transport", transportStdio, serverName}, envArgs("--env", x.env), []string{"--", x.exe, mcpCommand})
 		},
 		entry: func(x clientArgs) any {
@@ -310,8 +313,7 @@ var clients = []client{
 		place:    "[mcp_servers." + serverName + "] in ~/.codex/config.toml",
 		command: func(x clientArgs) []string {
 			if x.url != "" {
-				// The token is handed over by the name of a variable:
-				// over HTTP nothing of it is in the arguments.
+				// Over HTTP the token is in no argument: the command takes a variable's name.
 				return []string{"codex", "mcp", "add", serverName, "--url", x.url, "--bearer-token-env-var", tokenEnv}
 			}
 			return slices.Concat([]string{"codex", "mcp", "add", serverName}, envArgs("--env", x.env), []string{"--", x.exe, mcpCommand})
@@ -330,13 +332,9 @@ var clients = []client{
 	},
 }
 
-// envOrder is the order of a stdio entry's environment wherever it is
-// listed: the file first, then the token.
 var envOrder = []string{"ENV_FILE", tokenEnv}
 
-// clientConfig is the `client_config` of `token create --client`: what to
-// paste where, the vendor's own command where it has one, and the token in
-// it — shown once, like the token.
+// clientConfig is the `client_config` of `token create --client`, shown once like the token.
 type clientConfig struct {
 	Client    string            `json:"client"`
 	Transport string            `json:"transport"`
@@ -349,9 +347,7 @@ type clientConfig struct {
 	Note      string            `json:"note,omitempty"`
 }
 
-// clientEntry is a client configuration settled before the token exists:
-// everything in it that can fail is decided here, and forToken only draws
-// the shapes with the token in them.
+// clientEntry is settled before the token exists; forToken only draws the shapes with it.
 type clientEntry struct {
 	client    client
 	transport string
@@ -382,8 +378,7 @@ func (e *clientEntry) forToken(token string) clientConfig {
 		out.TOML = e.client.toml(x)
 	}
 	if e.client.byEnvVar && e.transport == transportHTTP {
-		// The command takes the bearer by the name of a variable: the token
-		// is handed over as the environment to set.
+		// planClientEntry settles what the entry needs from this machine: the URL or the env file.
 		out.Env = map[string]string{tokenEnv: token}
 		out.Note = "`codex mcp add` reads the bearer from the CAPSA_TOKEN of Codex's environment; the toml carries it instead"
 	}
@@ -419,10 +414,8 @@ func planClientEntry(clientName, transport, mcpURL string, c *cli) (*clientEntry
 	return e, nil
 }
 
-// checkClientFlags refuses a client configuration that cannot be printed,
-// as a usage error: an unknown client, a transport that is not one, --url
-// without --client or on stdio, a client that documents no shape for the
-// transport. The transport is resolved to what the entry will print.
+// checkClientFlags refuses, as a usage error, a client configuration that cannot
+// be printed, and resolves the transport to what the entry will print.
 func checkClientFlags(clientName, transport *string, mcpURL string) error {
 	if *transport != "" && *transport != transportHTTP && *transport != transportStdio {
 		return usagef("--transport is http or stdio, got %q", *transport)
@@ -441,8 +434,7 @@ func checkClientFlags(clientName, transport *string, mcpURL string) error {
 	return clientFlagsUsage(&cl, *transport, mcpURL)
 }
 
-// resolveTransport sets the transport a client's entry prints when the flag
-// is absent: http, or stdio for a client that documents no remote shape.
+// resolveTransport: http by default, or stdio for a client with no remote shape.
 func resolveTransport(transport *string, cl *client) {
 	if *transport != "" {
 		return
@@ -467,8 +459,7 @@ func clientFlagsUsage(cl *client, transport, mcpURL string) error {
 	return nil
 }
 
-// checkApplyFlag refuses --apply without a client, and with a client that
-// documents no command of its own: its entry goes into its file by hand.
+// checkApplyFlag refuses --apply with a client that documents no command of its own.
 func checkApplyFlag(apply bool, clientName string) error {
 	if !apply {
 		return nil
@@ -484,9 +475,7 @@ func checkApplyFlag(apply bool, clientName string) error {
 	return nil
 }
 
-// appliedNames is the clients --apply takes: those with a command of their
-// own — opencode and claude-code behind a reference to the variable, codex by
-// the variable's name on its command line.
+// appliedNames is the clients --apply takes: those with a command of their own.
 func appliedNames() []string {
 	var names []string
 	for _, cl := range clients {
@@ -497,9 +486,7 @@ func appliedNames() []string {
 	return names
 }
 
-// checkToolGroups refuses a tool group that is no group's name as a usage
-// error: before any configuration is read, and before a token is minted for
-// a list the service would refuse.
+// checkToolGroups refuses an unknown tool group as a usage error, before a token is minted.
 func checkToolGroups(flag string) error {
 	for _, name := range split(flag) {
 		if !slices.Contains(service.TokenGroups, name) {
@@ -509,7 +496,6 @@ func checkToolGroups(flag string) error {
 	return nil
 }
 
-// clientByName is a client of the list by its name.
 func clientByName(name string) (client, bool) {
 	for _, cl := range clients {
 		if cl.name == name {
@@ -528,10 +514,7 @@ func clientNames() []string {
 }
 
 // mcpAddress is the URL a remote client reaches the server on: --url, or
-// http://<host>:<port>/mcp from CAPSA_HTTP_ADDR, a wildcard bound read as
-// 127.0.0.1. The warnings say what the operator should know before the URL
-// is handed out: a loopback address reaches this machine only, and plain
-// http carries the bearer token in clear.
+// http://<host>:<port>/mcp from CAPSA_HTTP_ADDR, a wildcard bound read as 127.0.0.1.
 func mcpAddress(flag, addr string) (u string, warnings []string) {
 	if flag != "" {
 		return flag, urlWarnings(flag)
@@ -557,8 +540,7 @@ func mcpAddress(flag, addr string) (u string, warnings []string) {
 	return "http://" + target + "/mcp", warnings
 }
 
-// urlWarnings says what the operator should know about a --url: a plain
-// http address carries the bearer token in clear.
+// urlWarnings warns of a plain http address to a host that is not loopback.
 func urlWarnings(flag string) []string {
 	var warnings []string
 	parsed, _ := url.Parse(flag) // checkClientFlags refused what does not parse
@@ -577,12 +559,9 @@ func httpURL(s string) bool {
 	return err == nil && (u.Scheme == httpScheme || u.Scheme == "https") && u.Host != ""
 }
 
-// stdioEnvFile is the env file a stdio entry hands the server: the one this
-// process loaded its configuration from, by absolute path — the client
-// starts the server from its own working directory. The settings travel by
-// reference so that no secret is printed into the client's file, and so
-// that the entry never lists "what a stdio server needs" — a list that
-// rots.
+// stdioEnvFile is the env file a stdio entry hands the server, by absolute path: the
+// client starts the server from its own working directory. The settings travel by
+// reference, so no secret is printed into the client's file.
 func stdioEnvFile() (string, error) {
 	path := strings.TrimSpace(os.Getenv("ENV_FILE"))
 	if path == "" {
@@ -599,10 +578,8 @@ func stdioEnvFile() (string, error) {
 	return abs, nil
 }
 
-// envFileSetsToken reports whether the env file sets CAPSA_TOKEN. The file
-// wins over the environment, so the server would run as that token rather
-// than the one the entry passes: the least privilege the entry was minted
-// for would be undone.
+// envFileSetsToken reports whether the env file sets CAPSA_TOKEN: the file wins over
+// the environment, so the server would run as that token, not the entry's own.
 func envFileSetsToken(path string) (bool, error) {
 	raw, err := os.ReadFile(path) // #nosec G703 -- the operator's env file, read-only
 	if err != nil {
@@ -617,9 +594,8 @@ func envFileSetsToken(path string) (bool, error) {
 	return false, nil
 }
 
-// capsaPath is where the capsa that runs now is. A client may start its
-// servers with a bare PATH (a desktop app does), so a stdio entry names the
-// binary by path, not as `capsa`.
+// capsaPath is where the capsa that runs now is: a client may start its servers
+// with a bare PATH, so a stdio entry names the binary by path, not as `capsa`.
 func capsaPath() string {
 	exe, err := os.Executable()
 	if err != nil || !filepath.IsAbs(exe) {
@@ -628,12 +604,10 @@ func capsaPath() string {
 	return exe
 }
 
-// bearer is the one header capsa takes.
 func bearer(token string) map[string]string {
 	return map[string]string{"Authorization": "Bearer " + token}
 }
 
-// envArgs is a stdio entry's environment as repeated flag arguments.
 func envArgs(flag string, env map[string]string) []string {
 	out := make([]string, 0, 2*len(envOrder))
 	for _, k := range envOrder {
@@ -642,7 +616,6 @@ func envArgs(flag string, env map[string]string) []string {
 	return out
 }
 
-// shJoin is a command's arguments as the line that runs them.
 func shJoin(argv []string) string {
 	parts := make([]string, len(argv))
 	for i, a := range argv {
@@ -651,24 +624,16 @@ func shJoin(argv []string) string {
 	return strings.Join(parts, " ")
 }
 
-// ---------------------------------------------------------------------------
-// --apply: the client's own command
-// ---------------------------------------------------------------------------
-
-// applyEnvKeys is the whole environment a client's command runs with: PATH,
-// to find what it starts, and HOME, for the file it writes — never capsa's
-// own (a CAPSA_TOKEN of the shell, the keys of the configuration).
+// applyEnvKeys is the whole environment a client's command runs with — never capsa's own.
 var applyEnvKeys = []string{"PATH", "HOME"}
 
 // appliedLines is how many of the client's last lines a failed apply shows.
 const appliedLines = 5
 
-// maskedToken stands for the token where an applied command or a client's
-// line is shown.
+// maskedToken stands for the token where a command or a client's line is shown.
 const maskedToken = "<token>"
 
-// applied is what --apply ran for a token: the client's own command, as run
-// (the token masked), how it ended, and what the entry still needs.
+// applied is what --apply ran: the command, how it ended, and what the entry still needs.
 type applied struct {
 	Command  string   `json:"command"`
 	ExitCode int      `json:"exit_code"`
@@ -678,30 +643,20 @@ type applied struct {
 	Output   string   `json:"output,omitempty"` // the client's last lines, when it failed: the token redacted
 }
 
-// applyContext is the context the wait on a client's command runs under —
-// the house's pattern of `serve`: cancelled by SIGINT or SIGTERM, so an
-// interrupt stops the command instead of ending capsa, and the token — shown
-// once, and kept nowhere but as a hash — is printed before the command
-// returns its error. The command defers the stop to its own return: the
-// guard stands while the document is printed. A test replaces it with a
-// context it cancels itself: no test sends a signal.
+// applyContext is the context the wait on a client's command runs under, cancelled
+// by SIGINT or SIGTERM: an interrupt stops the command instead of ending capsa, and
+// the token is printed first. A variable, because no test sends a signal.
 var applyContext = func(parent context.Context) (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 }
 
 // applyWaitDelay bounds the wait for the client's output once its command has
-// ended or been stopped: a child of the client's — a wrapper's — that holds
-// the output open would hold the wait, and with it the print of the token,
-// until it ended. A test shortens it.
+// ended: a child holding the output open would hold the print of the token.
 var applyWaitDelay = 2 * time.Second
 
-// applyEntry runs the client's own command for a minted token: the vendor's
-// command with the reference it documents in the place of the token — the
-// token is then in neither the command line nor the file — or with the token
-// itself where it documents none. A client that is not on PATH, or that
-// cannot start, runs nothing: the note says so, and the answer is nil. A
-// client that exits non-zero, or is stopped by an interrupt, is an error
-// after the fact: the answer says how it ended.
+// applyEntry runs the client's own command with the reference it documents in
+// the place of the token, or with the token itself where it documents none. A client
+// that cannot start runs nothing; one that fails is an error that says how it ended.
 func applyEntry(ctx context.Context, e *clientEntry, plaintext string) (*applied, string, error) {
 	x := clientArgs{url: e.url, exe: e.exe, token: plaintext}
 	if e.client.reference != "" {
@@ -728,14 +683,12 @@ func applyEntry(ctx context.Context, e *clientEntry, plaintext string) (*applied
 	cmd.WaitDelay = applyWaitDelay
 	out, err := cmd.CombinedOutput()
 	if errors.Is(err, exec.ErrWaitDelay) {
-		// The client ended well, and a child of its held the output open past
-		// the bound: the wait is over, and what was read is the answer.
+		// The client ended well; a child's output held open past the bound is not waited for.
 		err = nil
 	}
 	_, exited := errors.AsType[*exec.ExitError](err)
 	if err != nil && !exited {
-		// Not an exit: the command was found and did not start — or the
-		// wait was interrupted before it could.
+		// Not an exit: the command was found and did not start.
 		note := notRunNote(ctx, argv[0], err, plaintext)
 		return nil, note, errors.New(note)
 	}
@@ -745,8 +698,7 @@ func applyEntry(ctx context.Context, e *clientEntry, plaintext string) (*applied
 	}
 	switch {
 	case ctx.Err() != nil:
-		// The wait was interrupted: the command was stopped, or had just
-		// ended. The answer says which, and the command fails either way.
+		// The wait was interrupted: the command was stopped or had just ended; it fails either way.
 		return ap, "", fmt.Errorf("interrupted while %s ran: the entry is in client_config — add it by hand", argv[0])
 	case ap.ExitCode != exitOK:
 		return ap, "", fmt.Errorf("%s exited %d: the entry is in client_config — add it by hand", argv[0], ap.ExitCode)
@@ -754,8 +706,7 @@ func applyEntry(ctx context.Context, e *clientEntry, plaintext string) (*applied
 	return ap, "", nil
 }
 
-// notRunNote says a command that was found did not run — why, with the
-// token nowhere in it — and that the entry is to be added by hand.
+// notRunNote says a command that was found did not run — why, with the token nowhere in it.
 func notRunNote(ctx context.Context, name string, err error, plaintext string) string {
 	why := mask(err.Error(), plaintext)
 	if ctx.Err() != nil {
@@ -764,10 +715,7 @@ func notRunNote(ctx context.Context, name string, err error, plaintext string) s
 	return fmt.Sprintf("%s did not run: %s — add the entry in client_config by hand", name, why)
 }
 
-// exitStatus is the exit status of a run command that ended: the code an
-// ExitError carries — -1 when a signal stopped it — and 0 for one that ended
-// well. It is read on the exit path alone: a command that did not start has
-// no status, and is answered `applied: null`.
+// exitStatus is -1 when a signal stopped the command and 0 when it ended well.
 func exitStatus(err error) int {
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exitErr.ExitCode()
@@ -775,8 +723,7 @@ func exitStatus(err error) int {
 	return exitOK
 }
 
-// envOf is a child's environment: the named variables of capsa's own, set
-// alone, and nothing else.
+// envOf is a child's environment: the named variables of capsa's own, and nothing else.
 func envOf(keys []string) []string {
 	var out []string
 	for _, k := range keys {
@@ -787,8 +734,7 @@ func envOf(keys []string) []string {
 	return out
 }
 
-// lastLines is the end of a client's output, trimmed: what explains a
-// failure is at its end.
+// lastLines is the end of a client's output, trimmed: what explains a failure is at its end.
 func lastLines(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	if len(lines) > appliedLines {
@@ -797,12 +743,11 @@ func lastLines(s string) string {
 	return strings.Join(lines, "\n")
 }
 
-// mask is s with the token's plaintext nowhere in it.
+// mask is s with the token nowhere in it.
 func mask(s, plaintext string) string {
 	return strings.ReplaceAll(s, plaintext, maskedToken)
 }
 
-// nonEmpty keeps the notes that are set, for one sentence.
 func nonEmpty(notes ...string) []string {
 	var out []string
 	for _, n := range notes {
@@ -813,8 +758,7 @@ func nonEmpty(notes ...string) []string {
 	return out
 }
 
-// shQuote quotes s for a POSIX shell when it holds a character the shell
-// would read; a bare word stays bare.
+// shQuote quotes s for a POSIX shell; a bare word stays bare.
 func shQuote(s string) string {
 	if s != "" && !strings.ContainsAny(s, " \t\n\"'`$\\|&;<>()*?[]{}#~!") {
 		return s

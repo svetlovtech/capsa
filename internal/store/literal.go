@@ -9,13 +9,10 @@ import (
 
 // The literal search (memory_grep): the lines of a bundle's concepts that
 // hold a string as written. No ranking and no model: the walk reads the
-// stored source of every concept of the bundle — what memory_get answers,
-// the frontmatter and the body, with the file's own line numbers — and
-// takes the lines that hold the needle, with their context. Never the
-// chunks' text: a chunk keeps its first heading apart from its text, a
-// concept that is one heading has no chunk, and a chunk's boundary cuts a
-// line. A literal match has no status: a concept is matched current or not,
-// like every concept the token may read.
+// stored source of every concept of the bundle, what memory_get answers, and
+// takes the lines that hold the needle, with their context — never the
+// chunks' text, whose boundary cuts a line. A literal match has no status: a
+// concept is matched current or not, like every concept the token may read.
 
 // LiteralQuery is what a literal search asks.
 type LiteralQuery struct {
@@ -83,14 +80,12 @@ func linesOf(text string) []string {
 func trimBreak(line string) string { return strings.TrimSuffix(line, "\r") }
 
 // cutLiteral takes at most limit matching lines out of the concepts the walk
-// read, in the order given — the concepts' keys. skip is where a cursor
-// continues, and the walk starts at the concept it names: its matching
-// lines are dropped up to their count. A page that stopped at the limit
-// answers more, and pos where to continue: the concept of the last line
-// shown and the count of its matching lines shown. A page that ran through
-// every concept answers the position behind the last of them, and no more:
-// whether the bundle has concepts beyond these is the caller's (a request
-// that brought fewer than its bound walked it through).
+// read, in the order given. skip is where a cursor continues: the walk
+// starts at the concept it names, its matching lines dropped up to their
+// count. A page that stopped at the limit answers more, and pos where to
+// continue. A page that ran through every concept answers the position
+// behind the last of them and no more: whether the bundle has concepts
+// beyond these is the caller's.
 func cutLiteral(concepts []literalConcept, q LiteralQuery, skip LiteralPos, limit int) (out []LiteralMatch, pos LiteralPos, more bool) {
 	shown := make([]int, len(concepts)) // the matching lines shown of each concept
 	last := -1                          // the concept of the last line shown
@@ -158,30 +153,24 @@ type LiteralPage struct {
 
 // literalBatch is how many concepts one request of the walk reads, with
 // their stored source; literalRounds bounds the requests one page makes. A
-// round that brought a full batch and fewer lines than the limit asks again
-// from the concept it ended behind — so the cost of a needle that is not
-// there is the walk of the bundle.
+// round that brought a full batch and fewer lines than the limit asks again.
 const (
 	literalBatch  = 128
 	literalRounds = 8
 )
 
 // SearchLiteral answers the lines of one bundle's concepts that hold the
-// needle as written — at most limit, with their context — current or not,
-// a Task alike: a literal match has no status. The token's
-// restriction holds as in every search: the bundle asked for is searched
-// only inside it, through Filter.BundleIDs (allowedBundles), and no request
-// is made for one outside.
+// needle as written — at most limit, with their context — current or not, a
+// Task alike. The token's restriction holds as in every search: the bundle
+// asked for is searched only inside it (allowedBundles), and no request is
+// made for one outside.
 //
-// It is a walk over the stored source of the bundle's concepts, read in the
-// order of the concepts' keys — the order of the cursor: a request starts
-// at one bound of the key index and is cut at literalBatch; the needle is
-// looked for here, in the store, line by line — a literal, never a pattern.
-// skip is where a cursor continues: the rest of the concept it names, then
-// the concepts after its key. A page ends at the limit (Next: behind its
-// last line) or at the end of the bundle (Next: nil); one whose rounds read
-// a full batch every time without filling the limit ends behind the last
-// concept read, and Next says so.
+// It is a walk over the stored source of the bundle's concepts, in the order
+// of the concepts' keys: a request starts at one bound of the key index and
+// is cut at literalBatch; the needle is looked for here, line by line — a
+// literal, never a pattern. skip is where a cursor continues. A page ends
+// at the limit (Next: behind its last line) or at the end of the bundle
+// (Next: nil).
 func (r *Repo) SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f *Filter, skip LiteralPos, limit int) (*LiteralPage, error) {
 	page := &LiteralPage{Matches: []LiteralMatch{}}
 	allowed, ok := allowedBundles(f)
@@ -207,10 +196,8 @@ func (r *Repo) SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f
 
 // literalRound is one round of the literal search: the next batch of the
 // bundle behind pos is read and cut at the limit, and its matches go onto the
-// page. When the limit is reached the page's Next is set — behind its last
-// line. It answers where a next round continues and whether one may bring
-// more: false when the limit is reached or the batch was not full (the bundle
-// was walked through), true when a full batch left the limit unmet.
+// page. It answers where a next round continues and whether one may bring
+// more: false when the limit is reached or the batch was not full.
 func (r *Repo) literalRound(ctx context.Context, slug string, allowed []string, q LiteralQuery, pos LiteralPos, limit int, page *LiteralPage) (LiteralPos, bool, error) {
 	concepts, err := r.literalConcepts(ctx, slug, allowed, pos)
 	if err != nil {
@@ -227,10 +214,9 @@ func (r *Repo) literalRound(ctx context.Context, slug string, allowed []string, 
 }
 
 // literalConcepts is one read: the next literalBatch concepts of the bundle
-// behind pos — the concept it names first — in the order of the keys, with
-// their stored source. It starts at one bound of the key index; the token's
-// restriction is a filter beside the bound, so a cursor's key — it is not
-// signed, and may be another bundle's — is a bound alone: no row of another
+// behind pos, in the order of the keys, with their stored source. The
+// token's restriction is a filter beside the bound, so a cursor's key — not
+// signed, it may be another bundle's — is a bound alone: no row of another
 // bundle comes back.
 func (r *Repo) literalConcepts(ctx context.Context, slug string, allowed []string, pos LiteralPos) ([]literalConcept, error) {
 	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).

@@ -17,9 +17,8 @@ const (
 // versionTag is the released version the tests of VersionOf write.
 const versionTag = "0.2.0"
 
-// The one rule of a version's text (capsa.VersionOf): what a build set with
-// -ldflags, and — only at the `dev` default — the main module's version of
-// the build info without its leading `v`.
+// A version's text (capsa.VersionOf): what a build set with -ldflags, and only
+// at the `dev` default the main module's version of the build info without `v`.
 func TestVersionOf(t *testing.T) {
 	info := func(mainVersion string) *debug.BuildInfo {
 		return &debug.BuildInfo{Main: debug.Module{Path: "github.com/svetlovtech/capsa", Version: mainVersion}}
@@ -48,11 +47,8 @@ func TestVersionOf(t *testing.T) {
 	}
 }
 
-// A test binary is linked without -ldflags and carries no module version
-// (a `go build` of a checkout is not like it: Go 1.27 stamps that one with
-// the commit's pseudo-version): both variables are the `dev` default, the
-// build info says `(devel)` or nothing, and every place that prints or
-// answers the version says `dev`.
+// A test binary is linked without -ldflags and carries no module version, so
+// every place that prints the version says `dev`.
 func TestATestBinarySaysDev(t *testing.T) {
 	require.Equal(t, versionDev, version, "the test binary was linked without -X")
 	require.Equal(t, versionDev, capsa.Version, "the test binary was linked without -X")

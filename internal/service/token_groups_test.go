@@ -9,11 +9,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// A token carries the tool groups it is given — trimmed, sorted, each of them
-// a group's name — and reads back with them by the bearer gate's own lookup
-// and in the list; its audit row names them. A token made without the field
-// has none of its own (the installation's groups), and a name that is no
-// group's is refused before anything is written.
+// A token carries the tool groups it is given — trimmed, sorted, each a group's name — and reads back
+// with them by the bearer gate's own lookup and in the list; its audit row names them. A token made
+// without the field has none of its own, and a name that is no group's is refused before anything is written.
 func TestATokenCarriesItsToolGroups(t *testing.T) {
 	svc, _ := newService(t, nil)
 	plain, tok, err := svc.CreateTokenWithGroups(t.Context(), "admin", "lean", []string{store.ScopeRead}, nil, []string{" tasks ", fixtureCore, fixtureCore, ""})

@@ -371,10 +371,10 @@ func TestTheCitationsAreReplacedWithTheWrite(t *testing.T) {
 		require.NoError(t, err)
 		return got
 	}
-	_, err := r.UpsertConceptIf(ctx, concept(b.ID, "c", "cites one"), actorAgent, WriteOptions{DerivedFrom: []int64{one, 9999}})
+	_, err := r.UpsertConceptIf(ctx, concept(b.ID, "c", "cites one"), actorAgent, WriteOptions{DerivedFrom: []int64{one, goneID}})
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), countEdges(ctx, t, r, helixdb.EdgeCites), "an episode that is not there is no edge, and no dangling one")
-	assert.Equal(t, map[int64][]string{one: {"c"}}, cited(one, two, 9999))
+	assert.Equal(t, map[int64][]string{one: {"c"}}, cited(one, two, goneID))
 	// A write that says nothing about episodes (nil) leaves the edges.
 	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "c", "cites one, changed"), actorAgent, WriteOptions{})
 	require.NoError(t, err)

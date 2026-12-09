@@ -17,13 +17,10 @@ import (
 // rows of.
 const h1Searches = 1000
 
-// BenchmarkH1SearchRows is what a thousand searches of the product add to
-// the query log: the service's own writes — one call of
-// Search each, in the two modes a search ends in without a reranker (the
-// vector mode through the fake provider, the word search with no provider;
-// the opt-in hybrid this benchmark also measured left the tree on
-// 2026-12-05) — and the time a search takes. Run by `-bench` alone:
-// nothing here asserts a time.
+// BenchmarkH1SearchRows is what a thousand searches of the product add to the query log: the
+// service's own writes — one call of Search each, in the two modes a search ends in without a reranker
+// (the vector mode through the fake provider, the word search with no provider) — and the time a search
+// takes. Run by `-bench` alone: nothing asserts a time.
 //
 //	go test ./internal/service/ -run '^$' -bench H1SearchRows -benchtime 1x -v
 func BenchmarkH1SearchRows(b *testing.B) {

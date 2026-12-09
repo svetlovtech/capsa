@@ -234,21 +234,12 @@ func assertEngineIndexed(ctx context.Context, t *testing.T, r *Repo, step string
 	t.Fatalf("after %s the engine's diagnostics carry no queries.missing_indexes", step)
 }
 
-// The feed at a time after a step of the server's clock: what the seek
-// answers over rows whose time does not rise with their seq, and what a feed
-// opened there shows — pinned as the code answers today, not as it should
-// (docs/helixdb.md, section 3, "What the read assumes"). The rows are seeded
-// as the clock would stamp them across a step back, and the feed is
-// `Changes` from `seq - 1`, the page `Service.ChangesAt` opens. In the first
-// log the search's first probe is the middle, seq 2 — the first row after
-// the step, before the time — so the search goes above it and never below:
-// it lands on seq 4, and change 1, written before the step at a time at or
-// after the bound, is never shown. In the second the search lands where an
-// exact scan does, on a row from before the step, and the feed shows change
-// 3 too — written after the step, before the time. So a feed opened by a
-// time skips a change or shows one the time would cut; it never opens on a
-// row before the time. A complete read at any point of the year needs an
-// index on the time, and none is in the contract.
+// The feed at a time after a step of the server's clock, over rows whose
+// time does not rise with their seq — pinned as the code answers today, not
+// as it should (docs/helixdb.md, section 3, "What the read assumes"). A feed
+// opened by a time skips a change or shows one the time would cut; it never
+// opens on a row before the time. A complete read at any point of the year
+// needs an index on the time, and none is in the contract.
 func TestFirstChangeSinceAfterAClockStepSkipsAChangeBeforeTheStep(t *testing.T) {
 	noon := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
 	at := func(ms int64) time.Time { return noon.Add(time.Duration(ms) * time.Millisecond) }
@@ -390,18 +381,11 @@ func TestEpisodesInWindowPagesTheLogBetweenTwoTimes(t *testing.T) {
 	assertEngineIndexed(ctx, t, r, "the window")
 }
 
-// The window of the agents' log (`EpisodesInWindow`) after the same step of
-// the server's clock: its first page is opened by the lower search alone and
+// The window of the agents' log (`EpisodesInWindow`) after a step of the
+// server's clock: its first page is opened by the lower search alone and
 // stops at its first row at or after `until`, so it loses a row of the
-// window on either side. With seq 1–4 at noon + [0, 20, 5, 30] ms and the
-// window [noon, noon + 10 ms], the search lands on seq 1 and the page stops
-// at seq 2, a row from before the step: seq 3, inside the window, stands
-// above the stop — the page [1], where the read from the head says [3, 1].
-// With seq 1–4 at noon + [25, 5, 10, 40] ms and the window from noon + 20 ms,
-// the search lands on seq 4, as it does for the console's page below its
-// floor: seq 1 stands below the start — the page [4], where the read from the
-// head says [4, 1]. Pinned as the code answers today; what would move it is
-// the index the tests of the console's page name.
+// window on either side. Pinned as the code answers today; what would move
+// it is the index the tests of the console's page name.
 func TestEpisodesInWindowAfterAClockStepMissesARowOfTheWindow(t *testing.T) {
 	noon := time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
 	at := func(ms int64) time.Time { return noon.Add(time.Duration(ms) * time.Millisecond) }

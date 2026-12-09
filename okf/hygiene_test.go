@@ -10,10 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// hygieneFiles is the bundle the summary is read on, in path order — the
-// same eight files the service's test of a stored bundle writes: two
-// folders under two types and two writers, a concept at the root, a Task —
-// and every signal at least once. The path is the concept's id.
+// hygieneFiles is the bundle the summary is read on, in path order: two folders under two types and two writers, a
+// concept at the root, a Task, and every signal at least once. The path is the concept's id.
 var hygieneFiles = []struct{ path, content string }{
 	// One word, an unknown key, linked both ways with joy.
 	{"services/chat.md", "---\ntype: Service\ntitle: chat\ndescription: The bridge\nowner: team-x\ngenerated: { by: agent:a, at: \"2026-06-20T00:00:00Z\" }\n---\n# chat\n\nSee [joy](joy.md).\n"},
@@ -33,8 +31,7 @@ var hygieneFiles = []struct{ path, content string }{
 	{"tasks/one.md", "---\ntype: Task\ntitle: Write the runbook\ndescription: The runbook of a deploy\nstatus: open\n---\n# one\n"},
 }
 
-// hygieneBundle lays the fixture out, scans it and lints it: the report and
-// the parsed concepts a caller hands to the summary.
+// hygieneBundle lays the fixture out, scans it and lints it, and answers the report and the parsed concepts.
 func hygieneBundle(t *testing.T) (*Bundle, *LintReport) {
 	t.Helper()
 	files := make(map[string]string, len(hygieneFiles))
@@ -48,11 +45,8 @@ func hygieneBundle(t *testing.T) (*Bundle, *LintReport) {
 	return b, rep
 }
 
-// A summary says where the mess of a bundle is: the counts of the whole
-// bundle, one count a signal, the rows by folder, by type and by writer —
-// the most concepts first, a tie in key order — the keys most used and the
-// most wanted target. The cases are those the service pinned on a stored
-// bundle: a concept in two folders under two types and two writers.
+// A summary says where the mess of a bundle is: the counts of the whole bundle, one count a signal, the rows by
+// folder, by type and by writer (the most first, a tie in key order), the keys most used and the most wanted target.
 func TestHygieneOf(t *testing.T) {
 	b, rep := hygieneBundle(t)
 	h := HygieneOf("kb", rep, FactsOf(b.Concepts))
@@ -95,14 +89,12 @@ func TestHygieneOf(t *testing.T) {
 		{Key: "human:b", Concepts: 1, Giants: 1},
 	}, h.ByWriter)
 
-	// The summary is the same over the same report and facts, whatever
-	// order the findings came in: nothing is kept but what was counted.
+	// The summary is the same over the same report and facts, whatever order the findings came in.
 	again := HygieneOf("kb", rep, FactsOf(b.Concepts))
 	assert.Equal(t, h, again)
 }
 
-// An empty bundle and a nil report answer an empty summary: every list is
-// a list, never null, and nothing carries a body, a title or a key's value.
+// An empty bundle and a nil report answer an empty summary: every list is a list, never null, and nothing carries a body, a title or a key's value.
 func TestHygieneOfNothing(t *testing.T) {
 	h := HygieneOf("empty", &LintReport{}, nil)
 	assert.Equal(t, "empty", h.Bundle)
@@ -116,8 +108,7 @@ func TestHygieneOfNothing(t *testing.T) {
 		"stale":0,"dangling_links":0,"missing_targets":0,"most_wanted":[],"keys":[],"by_folder":[],"by_type":[],"by_writer":[]}`, string(raw))
 }
 
-// The summary's JSON is the shape the service answers, in its key order,
-// and the backlog is not in it: the store adds that.
+// The summary's JSON is the shape the service answers, in its key order; the backlog is not in it, the store adds that.
 func TestHygieneSummaryJSON(t *testing.T) {
 	b, rep := hygieneBundle(t)
 	raw, err := json.Marshal(HygieneOf("kb", rep, FactsOf(b.Concepts)))
@@ -150,9 +141,7 @@ func TestHygieneSummaryJSON(t *testing.T) {
 	}
 }
 
-// The facts are what the summary reads of a concept: the path, whether it
-// is current, the type and the writer — from a parsed concept, scanned or
-// stored alike.
+// The facts are what the summary reads of a concept, from a parsed concept, scanned or stored alike.
 func TestFactsOf(t *testing.T) {
 	concepts := []*Concept{
 		parse(t, "glossary", concept("type: Term\ntitle: Glossary\n", "# G\n")),
@@ -169,8 +158,7 @@ func TestFactsOf(t *testing.T) {
 	assert.Empty(t, FactsOf(nil))
 }
 
-// The rows and the keys a summary keeps: the most first, a tie in key
-// order, ten at most.
+// The rows and the keys a summary keeps: the most first, a tie in key order, ten at most.
 func TestHygieneKeepsTenRows(t *testing.T) {
 	groups := map[string]*HygieneGroup{}
 	for i := range 12 {
@@ -208,8 +196,7 @@ func TestHygieneRowKeys(t *testing.T) {
 	}
 }
 
-// A key's name is read out of the message that quotes it — as %q wrote it,
-// escapes and all — and a message of another shape names nothing.
+// A key's name is read out of the message that quotes it, as %q wrote it; a message of another shape names nothing.
 func TestUnknownKeyOf(t *testing.T) {
 	cases := []struct{ message, want string }{
 		{`the key "owner" is neither in OKF v0.3's frontmatter vocabulary nor x-prefixed: capsa keeps it (§4.1)`, "owner"},

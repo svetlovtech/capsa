@@ -413,7 +413,7 @@ export default function PulseScreen() {
           <details className="pulse-cells-table">
             <summary>The same numbers: a day, its changes, a column a kind — and its rows</summary>
             <div className="table-wrap">
-              <table className="table pulse-days">
+              <table className="table">
                 <caption>The same numbers: a day, its changes, and a column a kind</caption>
                 <thead>
                   <tr>

@@ -32,7 +32,7 @@ const QueryLogHits = 8
 //
 // The row records use, not knowledge: the service sends it unawaited after
 // every search (Unawaited; doc.go, "A sequence of requests" — the
-// exception), and nothing waits for a flush of the write-ahead log on it.
+// exception).
 func (r *Repo) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, opts ...SendOption) error {
 	w := newWrite("query_log")
 	props := helix.Props{

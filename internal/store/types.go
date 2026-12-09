@@ -14,14 +14,12 @@ import (
 	"time"
 )
 
-// VectorDim is the shipped width of an embedding vector — 1024 since
-// 2026-12-06, the default model's own (512 from 2026-12-05 to then; 1024,
-// FirstVectorDim, before it) — what the provider is asked
-// for when CAPSA_EMBEDDINGS_DIM is unset, and what New gives a repository.
-// The width of a graph is the configured model's
-// (NewDim): the two vector indexes, chunk.embedding and episode.embedding,
-// are built at it, and a vector of another width is never stored, searched
-// or ranked there.
+// VectorDim is the shipped width of an embedding vector — 1024, the default
+// model's own — what the provider is asked for when CAPSA_EMBEDDINGS_DIM is
+// unset, and what New gives a repository. The width of a graph is the
+// configured model's (NewDim): the two vector indexes, chunk.embedding and
+// episode.embedding, are built at it, and a vector of another width is never
+// stored, searched or ranked there.
 const VectorDim = 1024
 
 // FirstVectorDim is the width every graph had before the width was a
@@ -31,10 +29,10 @@ const VectorDim = 1024
 // width becomes (VectorDim), so a graph stored at it stays valid — a graph
 // that holds its vectors cannot take a narrower index, and keeps
 // CAPSA_EMBEDDINGS_DIM=1024; the unrecorded vector is ranked there, and
-// only there. A graph stored at 512 while it was the shipped width (from
-// 2026-12-05 to 2026-12-06) keeps its index under CAPSA_EMBEDDINGS_DIM=512,
-// and the vectors it recorded under the bare names are another identity's
-// there now — pending, until `capsa index` has made them again.
+// only there. A graph stored at 512, while it was the shipped width, keeps
+// its index under CAPSA_EMBEDDINGS_DIM=512, and the vectors it recorded
+// under the bare names are another identity's there — pending, until
+// `capsa index` has made them again.
 const FirstVectorDim = 1024
 
 // validVector reports whether v can be stored and compared at the width dim:
@@ -373,6 +371,10 @@ type Change struct {
 	// content — so that a client can skip its own. Empty for a row that
 	// names nobody.
 	Actor string `json:"actor,omitempty"`
+	// TokenID is the id of the token whose write it was, beside its name:
+	// two tokens of one name are told apart by it. Empty for a row that
+	// carries none.
+	TokenID string `json:"token_id,omitempty"`
 	// Bundle is the bundle's slug — of a deleted bundle, the slug its row
 	// carries.
 	Bundle string `json:"bundle"`
@@ -447,6 +449,20 @@ type Token struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	// Called is what a revoked token was named. The revoke writes it and
+	// makes the node's name a form no create accepts, so the name is free
+	// again. It is absent on a live token and on a token revoked before it
+	// was kept: that one is named as it was called.
+	Called string `json:"called,omitempty"`
+}
+
+// DisplayName is the name to show: what a revoked token was called, and the
+// name itself of every other token.
+func (t *Token) DisplayName() string {
+	if t.Called != "" {
+		return t.Called
+	}
+	return t.Name
 }
 
 // HasScope reports whether the token carries the scope.
