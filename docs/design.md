@@ -267,7 +267,7 @@ Rejected outright: typed relations, MCP resources as a second read path for conc
   ([`lint.md`](lint.md)), the distribution chain ([`releases.md`](releases.md))
   — done.
 - Near edges, made from the stored vectors and answered by `memory_get` with
-  `near: true` — done (§3), and drawn by the console's Map beside the links.
+  `near: true` — done (§3), and drawn by the console's Map, where a control chooses them or the links.
 
 - Consolidation and forgetting — the queue is done and capsa calls no model. Not
   built: `memory_restore` and reopening an episode, the built-in worker behind
