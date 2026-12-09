@@ -166,6 +166,47 @@ export function fitLayout(canvas, x, y, inset) {
   return { k, tx: left + w / 2 - ((x0 + x1) / 2) * k, ty: top + h / 2 - ((y0 + y1) / 2) * k }
 }
 
+// nearKept is an answer's near edges that join two stars the page draws, as
+// they are — {from, to, score}. An edge to a concept the page did not draw —
+// a bundle that changed between the graph's two reads — is left out here, of
+// the canvas and of a star's list in the reader alike, so the list names
+// stars alone. One that leaves a star and comes back to it is left out too.
+export function nearKept(edges, nodes) {
+  const at = new Set(nodes.map((n) => n.path))
+  return (edges || []).filter((e) => at.has(e.from) && at.has(e.to) && e.from !== e.to)
+}
+
+// nearEnds is the kept edges as pairs by index, like a layout's. The score is
+// not drawn: a star's list in the reader names it.
+export function nearEnds(edges, nodes) {
+  const at = new Map(nodes.map((n, i) => [n.path, i]))
+  return nearKept(edges, nodes).map((e) => [at.get(e.from), at.get(e.to)])
+}
+
+// nearScore is a near edge's cosine as the reader prints it: two decimals, a
+// figure too small to round away from zero printed as 0.00, never -0.00.
+export const nearScore = (score) => (Math.abs(score) < 0.005 ? 0 : score).toFixed(2)
+
+// nearestOf is a star's list under Near: the edges that leave it, the nearest
+// first — a tie in path order — and at most the three the pass keeps. An edge
+// that comes back, or whose score is not a number, is not one of them.
+export function nearestOf(edges, path, most = 3) {
+  return (edges || [])
+    .filter((e) => e.from === path && e.to !== path && Number.isFinite(e.score))
+    .map((e) => ({ path: e.to, score: e.score }))
+    .sort((a, b) => b.score - a.score || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    .slice(0, most)
+}
+
+// nearSaid is the clause in the map's counts while the near edges are the map's
+// lines: what is not made yet, and how many stars wait for the pass. Nothing
+// is said once no star waits.
+export function nearSaid(count, pending) {
+  if (!(pending > 0)) return ''
+  if (count === 0) return 'the near edges are not made yet: the pass makes them after the vectors'
+  return `${pending} ${pending === 1 ? 'star waits' : 'stars wait'} for the pass — their near edges are not made yet`
+}
+
 // starAt is the star under a point of the canvas, by the page's own
 // arithmetic; -1 for empty space. A dimmed star (a search that does not
 // match it) is not under the pointer. `pad` widens every star's reach.

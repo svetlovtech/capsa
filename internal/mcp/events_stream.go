@@ -1,0 +1,357 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+
+	"github.com/svetlovtech/capsa/internal/bearer"
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The stream of events/stream on /mcp: one long-lived POST answered with SSE
+// frames. The frames carry identifiers only — a row of the change feed — and
+// every one is flushed as written. docs/mcp.md §6a is the contract.
+const (
+	methodStream = "events/stream"
+	// The messages of a stream.
+	rpcVersion       = "2.0"
+	notifyActive     = "notifications/events/active"
+	notifyEvent      = "notifications/events/event"
+	notifyHeartbeat  = "notifications/events/heartbeat"
+	notifyError      = "notifications/events/error"
+	notifyTerminated = "notifications/events/terminated"
+	// minHeartbeat and maxHeartbeat bound the interval a client suggests.
+	minHeartbeat = time.Second
+	maxHeartbeat = time.Minute
+	// defaultFrameDeadline is how long one frame may take to be written: a
+	// stream that cannot take it is closed, and the client returns with its
+	// cursor.
+	defaultFrameDeadline = 10 * time.Second
+	// codeInternal is the code of notifications/events/error: the feed could
+	// not be read, and the stream stays.
+	codeInternal = -32603
+	// reasonRevoked is what ends a stream whose token is gone.
+	reasonRevoked = "Access revoked"
+)
+
+// subscriptionMeta is the _meta of every message of one stream: the id of its
+// events/stream request, the correlation key of a subscription stream.
+type subscriptionMeta struct {
+	ID json.RawMessage `json:"io.modelcontextprotocol/subscriptionId"`
+}
+
+// activeParams confirms a stream: the position it starts from, whether that is
+// later than the cursor the client sent, and the heartbeat granted.
+type activeParams struct {
+	Cursor      string           `json:"cursor"`
+	Truncated   bool             `json:"truncated"`
+	HeartbeatMs int              `json:"heartbeatMs"`
+	Meta        subscriptionMeta `json:"_meta"`
+}
+
+// errorDetail is the extension's nested error of an error or a termination.
+type errorDetail struct {
+	Code    int64             `json:"code"`
+	Message string            `json:"message"`
+	Data    map[string]string `json:"data,omitempty"`
+}
+
+// errorParams is the payload of notifications/events/error and of
+// notifications/events/terminated.
+type errorParams struct {
+	Error errorDetail      `json:"error"`
+	Meta  subscriptionMeta `json:"_meta"`
+}
+
+// eventParams is one occurrence on a stream: the row under data, and the
+// position after it.
+type eventParams struct {
+	EventID   string           `json:"eventId"`
+	Name      string           `json:"name"`
+	Timestamp string           `json:"timestamp"`
+	Data      service.Change   `json:"data"`
+	Cursor    string           `json:"cursor"`
+	Meta      subscriptionMeta `json:"_meta"`
+}
+
+// heartbeatParams is the position the reader has checked the stream up to.
+type heartbeatParams struct {
+	Cursor string           `json:"cursor"`
+	Meta   subscriptionMeta `json:"_meta"`
+}
+
+// notification is one message of a stream.
+type notification struct {
+	JSONRPC string `json:"jsonrpc"`
+	Method  string `json:"method"`
+	Params  any    `json:"params"`
+}
+
+// finalMessage is the StreamEventsResult: an empty result that closes the
+// stream. It is sent when the server ends it; a client that aborted it gets
+// none.
+type finalMessage struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  struct {
+		ResultType string           `json:"resultType"`
+		Meta       subscriptionMeta `json:"_meta"`
+	} `json:"result"`
+}
+
+// stream is one open events/stream: what its handler and the reader share.
+// Every frame is written under writes — the handler's opening first, the
+// reader's after — so that none interleave, and a stream is never written to
+// once its handler has returned.
+type stream struct {
+	id   json.RawMessage
+	meta subscriptionMeta
+	// secret is the request's bearer: the token is looked up again before every
+	// delivery.
+	secret string
+	// bundle is the bundle the subscription named, empty for every one.
+	bundle    string
+	heartbeat time.Duration
+	// deadline bounds the writing of one frame.
+	deadline time.Duration
+	rc       *http.ResponseController
+	w        http.ResponseWriter
+	// done is closed when the stream ends from the server's side.
+	done chan struct{}
+
+	writes sync.Mutex
+	closed bool
+	cursor int64
+	// last is when the stream was last sent a message.
+	last time.Time
+}
+
+// streamRequested serves an events/stream request and says whether it was one:
+// a POST told by its Mcp-Method header and, without one, by the method its
+// body names. The name header is checked as for events/poll. The transport has
+// no events/stream: this handler is the stream, on /mcp alone.
+func (s *Server) streamRequested(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	method := r.Header.Get(headerMethod)
+	if method == "" {
+		method = bodyMethod(readBody(r))
+	}
+	if method != methodStream {
+		return false
+	}
+	names := r.Header.Values(headerName)
+	if len(names) != 1 {
+		names = []string{""}
+	}
+	body := readBody(r)
+	if !checkNameHeader(w, body, names[0]) {
+		return true
+	}
+	s.serveStream(w, r, body)
+	return true
+}
+
+// serveStream answers events/stream: a subscription is refused before its
+// stream opens — a JSON-RPC error, as the transport answers events/poll's —
+// and otherwise the response is the stream until the client aborts the request
+// or the reader ends it. No event is kept in memory: the feed is the record.
+func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, body []byte) {
+	var req struct {
+		ID     json.RawMessage `json:"id"`
+		Params struct {
+			Name        string             `json:"name"`
+			Arguments   *memoryChangedArgs `json:"arguments"`
+			Cursor      *string            `json:"cursor"`
+			HeartbeatMs int                `json:"heartbeatMs"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(body, &req) != nil || len(req.ID) == 0 || string(req.ID) == "null" {
+		req.ID = json.RawMessage("null")
+		refuseStream(w, req.ID, eventsError(jsonrpc.CodeInvalidParams, map[string]string{"reason": "one request with an id"}))
+		return
+	}
+	tok := bearer.From(r.Context())
+	if tok == nil || !tok.HasScope(store.ScopeRead) {
+		refuseStream(w, req.ID, eventsError(codeForbidden, map[string]string{"reason": "read scope"}))
+		return
+	}
+	if req.Params.Name != EventMemoryChanged {
+		refuseStream(w, req.ID, eventsError(codeNotFound, map[string]string{"kind": "event"}))
+		return
+	}
+	since, err := feedCursor(req.Params.Cursor)
+	if err != nil {
+		refuseStream(w, req.ID, err)
+		return
+	}
+	st := &stream{
+		id: req.ID, meta: subscriptionMeta{ID: req.ID},
+		secret: bearerSecret(r), heartbeat: s.grantedHeartbeat(req.Params.HeartbeatMs),
+		deadline: s.frameDeadline, rc: http.NewResponseController(w), w: w, done: make(chan struct{}),
+	}
+	if req.Params.Arguments != nil {
+		st.bundle = req.Params.Arguments.Bundle
+	}
+	position, truncated, backlog, err := s.opening(r.Context(), tok, st.bundle, since)
+	if err != nil {
+		refuseStream(w, req.ID, openingError(err))
+		return
+	}
+	// The confirmation carries the position the stream is read from — the
+	// cursor the client sent — so that a client keeps it until the events
+	// advance it; the reader's own position is past the backlog.
+	shown := position
+	if since != nil && !truncated {
+		shown = *since
+	}
+	st.cursor, st.last = position, time.Now()
+	st.writes.Lock()
+	s.reader.add(st) //nolint:contextcheck // the reader's context is its own: it outlives every request
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	if st.write(notification{JSONRPC: rpcVersion, Method: notifyActive, Params: activeParams{
+		Cursor: feedCursorText(shown), Truncated: truncated, HeartbeatMs: int(st.heartbeat / time.Millisecond), Meta: st.meta,
+	}}) {
+		for i := range backlog {
+			o := &backlog[i]
+			o.Cursor = feedCursorText(o.Data.Cursor)
+			if !st.write(notification{JSONRPC: rpcVersion, Method: notifyEvent, Params: eventParams{
+				EventID: o.EventID, Name: o.Name, Timestamp: o.Timestamp, Data: o.Data, Cursor: o.Cursor, Meta: st.meta,
+			}}) {
+				break
+			}
+		}
+	}
+	st.writes.Unlock()
+	select {
+	case <-st.done:
+	case <-r.Context().Done():
+	}
+	// The stream is over: no frame reaches it after this, and the connection's
+	// write deadline — the last frame's — must not outlive it.
+	st.writes.Lock()
+	st.shut()
+	_ = st.rc.SetWriteDeadline(time.Time{})
+	st.writes.Unlock()
+	s.reader.remove(st)
+}
+
+// opening is where a stream starts: a null cursor is the head, a baseline; a
+// cursor sent is replayed under the byte budget of a page, as events/poll
+// answers it — and when more follows that page, the stream starts at the head
+// and is told so: the backlog past a page is not replayed.
+func (s *Server) opening(ctx context.Context, tok *store.Token, bundle string, since *int64) (position int64, truncated bool, backlog []eventOccurrence, err error) {
+	if since == nil {
+		base, err := s.svc.Changes(ctx, tok, nil, bundle, 0)
+		if err != nil {
+			return 0, false, nil, fmt.Errorf("events/stream: %w", err)
+		}
+		return base.Next, false, nil, nil
+	}
+	page, err := s.pollPage(ctx, tok, bundle, since, 0)
+	if err != nil {
+		return 0, false, nil, fmt.Errorf("events/stream: %w", err)
+	}
+	if !page.HasMore {
+		position, err := strconv.ParseInt(page.Cursor, 10, 64) // the page's own cursor: its last row, or the head
+		if err != nil {
+			return 0, false, nil, fmt.Errorf("events/stream: the page's cursor: %w", err)
+		}
+		return position, false, page.Events, nil
+	}
+	base, err := s.svc.Changes(ctx, tok, nil, bundle, 0)
+	if err != nil {
+		return 0, false, nil, fmt.Errorf("events/stream: %w", err)
+	}
+	return base.Next, true, nil, nil
+}
+
+// openingError is a read that failed before the stream opened: a bundle the
+// token may not read is Forbidden, as on every read; anything else is an
+// internal error.
+func openingError(err error) error {
+	if errors.Is(err, service.ErrNoBundle) {
+		return eventsError(codeForbidden, map[string]string{"reason": "bundle"})
+	}
+	return eventsError(codeInternal, nil)
+}
+
+// grantedHeartbeat is the interval a stream is granted: the client's
+// suggestion within the bounds, the interval without one.
+func (s *Server) grantedHeartbeat(suggestMs int) time.Duration {
+	if suggestMs <= 0 {
+		return s.heartbeat
+	}
+	return min(max(time.Duration(suggestMs)*time.Millisecond, minHeartbeat), maxHeartbeat)
+}
+
+// bearerSecret is the bearer of an authenticated request, as its gate read it.
+func bearerSecret(r *http.Request) string {
+	_, secret, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	return strings.TrimSpace(secret)
+}
+
+// refuseStream answers an events/stream request that opens no stream: the
+// extension's error as the transport answers events/poll's — HTTP 400 for
+// InvalidParams, 503 for an internal one, 200 for the rest — in one JSON body.
+func refuseStream(w http.ResponseWriter, id json.RawMessage, err error) {
+	var rpc *jsonrpc.Error
+	if !errors.As(err, &rpc) || rpc == nil {
+		rpc = &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: codeName(jsonrpc.CodeInvalidParams)}
+	}
+	status := http.StatusOK
+	switch rpc.Code {
+	case jsonrpc.CodeInvalidParams:
+		status = http.StatusBadRequest
+	case codeInternal:
+		status = http.StatusServiceUnavailable
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": rpcVersion, "id": id, "error": rpc}) //nolint:errchkjson // the types are the wire's own
+}
+
+// write sends one message and flushes it, under the frame's deadline. ok is
+// false when the stream is closed: it was, or this message could not be
+// written and closed it. writes must be held.
+func (st *stream) write(v any) bool {
+	if st.closed {
+		return false
+	}
+	_ = st.rc.SetWriteDeadline(time.Now().Add(st.deadline))
+	frame, err := json.Marshal(v)
+	if err == nil {
+		_, err = fmt.Fprintf(st.w, "event: message\ndata: %s\n\n", frame)
+		if flushErr := st.rc.Flush(); err == nil {
+			err = flushErr
+		}
+	}
+	if err != nil {
+		st.shut()
+		return false
+	}
+	st.last = time.Now()
+	return true
+}
+
+// shut ends the stream from the server's side: its handler returns. writes
+// must be held.
+func (st *stream) shut() {
+	if !st.closed {
+		st.closed = true
+		close(st.done)
+	}
+}

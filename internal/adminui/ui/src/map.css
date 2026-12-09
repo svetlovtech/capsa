@@ -136,6 +136,16 @@
   vertical-align: 3px;
 }
 
+/* A near edge, as the canvas draws it under Near: the muted ink, thinner
+   than a link, and whole — none ends in a stub. */
+.map-key-near {
+  width: 16px;
+  height: 0;
+  border-radius: 0;
+  border-top: 1px solid var(--color-muted);
+  vertical-align: 3px;
+}
+
 .map-key-type {
   background: oklch(var(--star-key-l) var(--star-chroma) var(--star-hue));
 }
@@ -200,10 +210,15 @@
   outline-offset: -2px;
 }
 
+/* A state of the canvas is written at its foot, over it: the layout's
+   progress, and — under Near — a read in flight. None of them takes the
+   pointer from the canvas. */
 .map-progress {
   position: absolute;
+  pointer-events: none;
   bottom: var(--space-3);
   left: var(--space-3);
+  max-width: calc(100% - 2 * var(--space-3));
   margin: 0;
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--color-border);
@@ -211,6 +226,12 @@
   background: var(--color-raised);
   color: var(--color-muted);
   font-size: var(--text-sm);
+}
+
+/* What is said of the near edges is a clause of the counts above the canvas,
+   in the body's ink. */
+.map-near {
+  color: var(--color-fg);
 }
 
 .map-hover {

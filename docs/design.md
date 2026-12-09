@@ -244,7 +244,7 @@ A day is given where the decision has one. The tables behind the comparisons are
 | — | `low_confidence` is advisory | No model tells an unanswerable question from an answerable one by cosine ([the benchmark](benchmark.md), "The repository-docs corpus") | A threshold that refuses |
 | — | A task is a concept with a lease | The lifecycle is OKF's `status`, so a bundle with tasks exports 1:1 (§9) | A jobs table |
 | — | The linter is permissive | An error is non-conformance or a file that cannot be read; a fix is a line edit checked by re-parsing ([`lint.md`](lint.md)) | A strict linter |
-| — | Changes are pulled, not pushed | Push needs a notification the official Go SDK cannot send; a client polls the feed ([mcp.md](mcp.md) §6a) | Push; a private protocol |
+| — | Changes are pulled; push is a stream the client subscribes to | The official Go SDK cannot send a server's own notification over a session, so a subscription's stream carries each change as a row of the feed ([mcp.md](mcp.md) §6a) | A notification outside a subscription; a private protocol |
 | 2026-12-03 | No latent memory tokens | Useful only to the model whose embedding space they were trained for; capsa hands text to any model ([arXiv:2610.21375v3](https://arxiv.org/abs/2610.21375)) | Soft tokens in a decoder's embedding space |
 
 2026-12-09: a bundle's manifest is the frontmatter of its root `index.md`, under capsa's prefix
@@ -284,7 +284,7 @@ Rejected outright: typed relations, MCP resources as a second read path for conc
   ([`lint.md`](lint.md)), the distribution chain ([`releases.md`](releases.md))
   — done.
 - Near edges, made from the stored vectors and answered by `memory_get` with
-  `near: true` — done (§3). The console's map does not draw them yet.
+  `near: true` — done (§3), and drawn by the console's Map, where a control chooses them or the links.
 
 - Consolidation and forgetting — the queue is done and capsa calls no model. Not
   built: `memory_restore` and reopening an episode, the built-in worker behind

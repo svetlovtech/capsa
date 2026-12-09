@@ -23,6 +23,9 @@ const (
 type GraphOptions struct {
 	// Limit caps the concepts drawn; zero or less is the default, at most the largest.
 	Limit int
+	// Near asks for the near edges beside the links: the map's other kind of
+	// line, those the configured identity made.
+	Near bool
 }
 
 // Graph is the map of one bundle: its concepts as stars and its links as lines.
@@ -39,6 +42,13 @@ type Graph struct {
 	Islands int `json:"islands"`
 	// Tasks are the bundle's tasks: not current knowledge, and not drawn — the board has them.
 	Tasks int `json:"tasks"`
+	// Near is the map's other kind of line — a near edge the configured
+	// identity made between two drawn concepts, by their paths and with its
+	// score — in path order, when a view asks for it.
+	Near []GraphNearEdge `json:"near,omitempty"`
+	// NearPending is how many of the drawn concepts wait for the pass that
+	// makes the near edges.
+	NearPending int `json:"near_pending,omitempty"`
 }
 
 // GraphNode is a star: a concept and what the star encodes. LinksIn and LinksOut count the lines within
@@ -66,11 +76,21 @@ type GraphLink struct {
 	Kind string `json:"kind"`
 }
 
+// GraphNearEdge is the map's other kind of line: a near edge from one drawn
+// concept to another, by their paths, with the score the pass stored — the
+// cosine between the concept's mean vector and the neighbour's nearest chunk.
+type GraphNearEdge struct {
+	From  string  `json:"from"`
+	To    string  `json:"to"`
+	Score float64 `json:"score"`
+}
+
 // Graph answers the map of a bundle: every current and deprecated concept with its counts and the
 // links between them — in path order, whole, when the bundle is under the limit; ranked by degree (the
 // most linked first, a tie in path order) and cut when it is not. A task is not drawn and is counted
-// apart; its links do not count. One read of the store, and no model. A bundle the token may not read
-// answers ErrNoBundle, like an unknown one.
+// apart; its links do not count. Asked for the near edges, it answers those the configured identity
+// made between two drawn concepts, and how many of the drawn concepts wait for the pass. One read of
+// the store, and no model. A bundle the token may not read answers ErrNoBundle, like an unknown one.
 func (s *Service) Graph(ctx context.Context, tok *store.Token, slug string, opts GraphOptions) (*Graph, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
@@ -79,11 +99,11 @@ func (s *Service) Graph(ctx context.Context, tok *store.Token, slug string, opts
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
-	nodes, edges, err := s.repo.BundleGraph(ctx, b.ID)
+	nodes, edges, near, err := s.repo.BundleGraph(ctx, b.ID, store.GraphOptions{Near: opts.Near, Model: s.chunkIdentity()})
 	if err != nil {
 		return nil, wrap("graph", err)
 	}
-	return graphOf(b.Slug, nodes, edges, graphLimit(opts.Limit)), nil
+	return graphOf(b.Slug, nodes, edges, near, graphLimit(opts.Limit)), nil
 }
 
 // graphLimit is how many stars the map draws at most: the default for 0 or a negative number, never more than the largest.
@@ -95,7 +115,7 @@ func graphLimit(limit int) int {
 }
 
 // graphOf is the map of the graph the store read of a bundle.
-func graphOf(slug string, nodes []store.GraphNode, edges []store.GraphLink, limit int) *Graph {
+func graphOf(slug string, nodes []store.GraphNode, edges []store.GraphLink, near []store.GraphNearEdge, limit int) *Graph {
 	g := &Graph{Bundle: slug, Nodes: []GraphNode{}, Links: []GraphLink{}}
 	drawn, pathOf := drawnNodes(nodes, g)
 	rank := rankAmong(drawn, edges)
@@ -109,6 +129,8 @@ func graphOf(slug string, nodes []store.GraphNode, edges []store.GraphLink, limi
 	slices.SortFunc(g.Links, func(a, b GraphLink) int {
 		return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To), cmp.Compare(a.Kind, b.Kind))
 	})
+	g.Near = nearLines(near, pathOf, at)
+	g.NearPending = waitingStars(drawn)
 	g.Nodes = stars
 	return g
 }
@@ -221,4 +243,42 @@ func countStars(stars []GraphNode, g *Graph) {
 			g.Islands++
 		}
 	}
+}
+
+// nearLines is the map's near edges — only between two drawn concepts, an
+// edge the store answers twice once with its better score — in path order by
+// their ends. None leaves nil: the answer carries no empty list.
+func nearLines(edges []store.GraphNearEdge, pathOf map[int64]string, at map[string]int) []GraphNearEdge {
+	var lines []GraphNearEdge
+	seen := make(map[[2]string]int, len(edges))
+	for _, e := range edges {
+		from, to := pathOf[e.From], pathOf[e.To]
+		_, fromDrawn := at[from]
+		_, toDrawn := at[to]
+		if !fromDrawn || !toDrawn {
+			continue
+		}
+		ends := [2]string{from, to}
+		if i, again := seen[ends]; again {
+			lines[i].Score = max(lines[i].Score, e.Score)
+			continue
+		}
+		seen[ends] = len(lines)
+		lines = append(lines, GraphNearEdge{From: from, To: to, Score: e.Score})
+	}
+	slices.SortFunc(lines, func(a, b GraphNearEdge) int {
+		return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To))
+	})
+	return lines
+}
+
+// waitingStars is how many of the drawn concepts wait for the near pass.
+func waitingStars(drawn []*store.GraphNode) int {
+	n := 0
+	for _, c := range drawn {
+		if c.Waits {
+			n++
+		}
+	}
+	return n
 }
