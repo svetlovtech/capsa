@@ -18,6 +18,7 @@
 
 ### Changed
 
+- **cli** — `capsa import --prune` deletes more than a tenth of a bundle only with `--yes`: without it the files are stored, nothing is deleted and the command exits 1 naming the paths.
 - **adminui** — the last class name that no rule and no script read is gone from the console's shared view.
 - **docs** — the documents say the present: one store holds the graph, the vectors and the words, and how the data is protected
   is in [docs/hardening.md](docs/hardening.md); the figures of 2026-12-04 stand under their own label in the benchmark.

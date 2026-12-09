@@ -312,9 +312,9 @@ agent's run has ended — a clean tree proves nothing about a running one.
    reads a foreign bundle answers 404 like an unknown one (`visible`); writes 403.
 4. **Destructive mass operations need `--yes`** (or default to `--dry-run`):
    `capsa lint --fix` is the model — nothing is written without `--yes`. `capsa
-   import --prune` is opt-in, and `--exclude` beside it needs `--yes` (prune
-   would delete an excluded concept); `capsa export` refuses a non-empty
-   directory without `--yes`.
+   import --prune` is opt-in and asks `--yes` above a tenth of a bundle;
+   `--exclude` beside it needs `--yes` (prune would delete an excluded
+   concept); `capsa export` refuses a non-empty directory without `--yes`.
 5. **No setting takes a key.** Storage is described by its protection, never
    by the absence of one: a document that mentions storage says how the data is
    protected, with a link to `docs/hardening.md`, or says nothing.
@@ -383,8 +383,11 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   tried by the next pass (`indexProbe`, 8); only a provider that stores nothing
   after eight texts alone ends the import with an error.
 - `capsa import` leaves a claimed task alone: not written, not pruned, the paths
-  on stderr, counted `claimed_left`, exit 0. `--exclude` leaves its patterns out:
-  never linted, never stored, counted `excluded`; with `--prune` it needs `--yes`.
+  on stderr, counted `claimed_left`, exit 0. `--prune` without `--yes` deletes
+  at most a tenth of the bundle: above it the files are stored, nothing is
+  deleted, and the command exits 1 naming what would go. `--exclude` leaves its
+  patterns out: never linted, never stored, counted `excluded`; with `--prune`
+  it needs `--yes`.
 - `capsa doctor`: a `warn` leaves `ready` true and names what to run — a server
   without `HELIX_DATA_DIR` (all is lost at its stop), a query without its index
   under `queries.missing_indexes` (the seek by a time needs none). A server that
