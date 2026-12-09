@@ -459,6 +459,22 @@ service never sees a vector.
   the last awaited): the unawaited pages 1.428 s, the awaited write 12 ms.
 - The bundle graph with the edges as a fifth answer: 480 ms and 340,923 bytes
   against 331 ms and 171,254 bytes. One read each, not a median.
+- After a page's write one read asks its targets for their versions, 48 ids a
+  page: p50 1.56 ms, p95 2.91 ms, 1,233 bytes, 95 reads on the same corpus
+  (2026-12-09).
+
+A search answers a concept's own chunk count plus 13 rows: its own chunks
+come first, and 13 other rows stand behind them at any count. One search by
+the mean, 200 concepts a `k` on the same corpus (2026-12-09):
+
+| `k` | p50 | p95 |
+|---|---|---|
+| 13 | 171.3 ms | 207.6 ms |
+| 29 | 165.3 ms | 192.4 ms |
+| 141 | 175.5 ms | 207.5 ms |
+| 525 | 190.4 ms | 221.6 ms |
+
+There is no cap: at 525 a search costs what it costs at 13.
 
 ## 6. Durability and operations
 
@@ -651,6 +667,6 @@ each), against 31–45 ms at 1 ms and at 5, and sent unawaited they gained
 - Contention on the audit counter under a real load: four writers at one key
   is measured, forty writers over forty concepts are not.
 - The near edges (section 5): which key finds the neighbours a reader would
-  pick — the vectors were random, not a model's; how many distinct concepts 13
-  rows give when chunks of one concept are near each other; a bundle of another
-  size; a concept of many chunks.
+  pick — the vectors were random, not a model's; how many distinct concepts
+  stand behind a concept's own chunks when chunks of one concept are near each
+  other; a bundle of another size; a search past `k = 525`.
