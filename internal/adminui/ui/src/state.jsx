@@ -232,16 +232,6 @@ export default function StateScreen() {
               </Issue>
             )}
           </Figure>
-          <Figure term="Notes waiting" value={count(s.episodes_waiting)} at={status.at}>
-            {/* Notes waiting are the queue's normal state, never an issue: the figure is the way into them. */}
-            {s.episodes_waiting > 0 ? (
-              <p>
-                The queue&apos;s normal state — read them in <Link to="/queue">Notes</Link>.
-              </p>
-            ) : (
-              <p>Nothing waits.</p>
-            )}
-          </Figure>
           <Figure term="Content" value="as written" at={status.at}>
             <p>
               Stored as written. The server runs on loopback or behind a proxy with TLS, its data directory on an

@@ -1,7 +1,7 @@
 // Memory, Hygiene (/hygiene, /hygiene/<slug>): where the mess of a bundle is.
 // - /hygiene: one row a bundle the token may read — the slug, its concepts and
 //   the signals that say a mess at a glance (islands, unknown keys, giants,
-//   missing targets), the lint's errors and warnings and the episodes waiting.
+//   missing targets) and the lint's errors and warnings.
 //   A bundle with nothing to clean reads clean; the row opens its screen.
 // - /hygiene/<slug>: the counts as figures, each with its reason under it;
 //   the same counts by folder, by type and by writer — a row's counts beside
@@ -90,10 +90,10 @@ function useFetch(url) {
 }
 
 // clean says whether a bundle's summary holds nothing to clean: every signal
-// of the list is zero, the lint's errors and warnings and the backlog too.
+// of the list is zero and the lint's errors and warnings too.
 function clean(h) {
   const zero = (n) => !n
-  return SIGNALS.every(([key]) => zero(h[key])) && LINT.every(([key]) => zero(h[key])) && zero(h.backlog?.episodes_waiting)
+  return SIGNALS.every(([key]) => zero(h[key])) && LINT.every(([key]) => zero(h[key]))
 }
 
 // loadRows reads the list: the catalogue's bundles, then each one's summary —
@@ -140,8 +140,8 @@ function useRows() {
 
 // AFTER is how many columns of the list follow the bundle's slug; BESIDE is
 // how many follow its concepts: the cells one row spans to say one thing.
-const AFTER = 1 + SIGNALS.length + LINT.length + 1
-const BESIDE = SIGNALS.length + LINT.length + 1
+const AFTER = 1 + SIGNALS.length + LINT.length
+const BESIDE = SIGNALS.length + LINT.length
 
 // BundleRow is the list's row. A clean bundle's signals are one cell that says
 // so; a row whose summary failed says that instead of a count.
@@ -175,7 +175,6 @@ function BundleRow({ row }) {
           {LINT.map(([key]) => (
             <Signal key={key} n={h[key]} />
           ))}
-          <Signal n={h.backlog?.episodes_waiting} />
         </>
       )}
     </tr>
@@ -213,7 +212,6 @@ function HygieneBundles() {
                       {name}
                     </th>
                   ))}
-                  <th className="num">Episodes waiting</th>
                 </tr>
               </thead>
               <tbody>
@@ -349,9 +347,6 @@ function PairTable({ title, noun, other, rows, mono }) {
 function Summary({ slug, h, at, onRefresh }) {
   const catalogue = `/browse/${enc(slug)}`
   const map = `/map/${enc(slug)}`
-  const notes = `/queue/${enc(slug)}`
-  const waiting = h.backlog?.episodes_waiting
-  const oldest = h.backlog?.oldest_at
   return (
     <>
       <section className="hyg-head" aria-label="The counts of the bundle">
@@ -375,20 +370,6 @@ function Summary({ slug, h, at, onRefresh }) {
           <Figure term="Missing targets" value={count(h.missing_targets)} at={at}>
             <p>
               What {count(h.dangling_links)} links point at and nobody has written yet{h.missing_targets ? ' — the most wanted are below' : ''}.
-            </p>
-          </Figure>
-          <Figure term="Episodes waiting" value={count(waiting)} at={at}>
-            <p>
-              Notes an agent remembered and no one has consolidated yet
-              {oldest ? (
-                <>
-                  {' '}
-                  — the oldest <When at={oldest} />
-                </>
-              ) : (
-                ''
-              )}
-              . <Link to={notes}>Notes of this bundle</Link> triages them.
             </p>
           </Figure>
         </dl>
