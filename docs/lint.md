@@ -101,11 +101,13 @@ each edit is kept only when the result parses and holds the intended value.
 | `CAPSA-W005` | warning | §4.1 | A top-level frontmatter key is neither in OKF v0.3's vocabulary nor x-prefixed: capsa keeps it as written and never reads it. |  |
 | `CAPSA-W006` | warning | capsa: hygiene | The body is over 32 KiB: larger than one answer's budget, so a reader meets it in parts. |  |
 | `CAPSA-W007` | warning | capsa: hygiene | A line looks like a secret (a private key, a token by its prefix, a JWT, a value assigned to a secret's name): capsa stores it as written and sends it to the embeddings provider; the import refuses it unless told. |  |
+| `CAPSA-W008` | warning | capsa: hygiene | A value of the bundle's manifest (x-capsa-links, x-capsa-write in the root index.md) has the wrong shape: the import stores no manifest and the bundle keeps what it had. |  |
 | `CAPSA-I015` | info | capsa: hygiene | A current concept has no link in and no link out: it is found by its own words alone. |  |
 | `CAPSA-I016` | info | capsa: hygiene | The title is one word: not distinctive beside its likes in search and the console. |  |
 | `CAPSA-I017` | info | capsa: hygiene | Two current concepts share a title once case and whitespace are normalised. |  |
+| `CAPSA-I018` | info | capsa: hygiene | A key under x-capsa- in the bundle root's index.md is not one capsa knows: it is not kept at an import. |  |
 
-51 rules: 5 errors, 29 warnings, 17 infos. `capsa lint --rules` prints the same
+53 rules: 5 errors, 30 warnings, 18 infos. `capsa lint --rules` prints the same
 table from the registry (`okf.Rules()`); the ids never change and are never
 reused. The `OKF-` rules cite the spec; the `CAPSA-` rules cite the Task model
 of capsa or its hygiene (`capsa: hygiene`: what capsa knows of a bundle the
@@ -125,7 +127,8 @@ counts.
 | `CAPSA-W007` | A private key's block, a JWT, an API key by its vendor's prefix (the patterns are named beside each in `okf/lint_secret.go`), a long value assigned to a secret's name — over every line of every Markdown file, a fenced block as any line. A placeholder is not a finding; the message names the line and the kind, never the value. `capsa import` refuses a directory in which the rule finds something, before anything is written. |
 | `CAPSA-I015` | A current concept with no link in and no link out. An edge is a body link that resolves to a concept of the bundle; a path field, an index entry or a link to itself makes none. |
 | `CAPSA-I016` | A title of one field after trimming. No title at all is `OKF-I001`. |
-| `CAPSA-I017` | Two current concepts with the same title once case and whitespace are normalised; the finding is on each. |
+| `CAPSA-W008` | In the bundle root's index.md: `x-capsa-links` not a mapping of a frontmatter field to an edge kind, or `x-capsa-write` not `read_only` or `writable`. A field and a kind are a non-empty name of letters, digits, `-` and `_`. |
+| `CAPSA-I018` | A key under `x-capsa-` in the bundle root's index.md that is neither `x-capsa-links` nor `x-capsa-write`. |
 
 `LintReport.MissingTargets` counts each link target that is not in the bundle,
 with how many links point at it, the most wanted first. An absent list means
@@ -139,7 +142,7 @@ A stored bundle keeps concepts alone: `index.md`, `log.md`, assets and plain
 
 | Over a stored bundle | |
 | --- | --- |
-| Do not run | `OKF-E004`, `OKF-E005`, `OKF-W015`, `OKF-I008`, `OKF-I009` (the reserved files) and `OKF-I014` (a plain `.md` file); `OKF-W011` sees the concepts only. |
+| Do not run | `OKF-E004`, `OKF-E005`, `OKF-W015`, `OKF-I008`, `OKF-I009` (the reserved files), `CAPSA-W008` and `CAPSA-I018` (the manifest, in the root `index.md`) and `OKF-I014` (a plain `.md` file); `OKF-W011` sees the concepts only. |
 | Cannot fire | `OKF-W020` (no root `index.md`; the recorded version stands in for `OKF-W018`, `OKF-I013`); `OKF-I010` for a byte order mark. |
 | Read as broken (`OKF-I007`) | A link to an asset, a plain `.md` file, a directory, `index.md` or `log.md`. |
 
