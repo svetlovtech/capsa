@@ -14,18 +14,15 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The fusion arms: two legs the runner already asks — the vectors and the
-// words — fused by a formula with no model in it, and a cut on the fused
-// order. Nothing here changes the search. Each leg is the service's own
-// answer to `service.Query{Mode: …}`, scored as the service scores it, and
-// the fusion is a second ranking over the chunks of the two: a chunk found by
-// one leg alone has that leg's score and none of the other's. The vector
-// leg's score is the service's — the cosine with its key-term boost on top —
-// which is the vector arm every published number was measured on.
+// The fusion arms: two legs the runner already asks — the vectors and the words — fused by a formula
+// with no model in it, and a cut on the fused order. Nothing here changes the search. Each leg is the
+// service's own answer to `service.Query{Mode: …}`, scored as the service scores it, and the fusion is
+// a second ranking over the chunks of the two: a chunk found by one leg alone has that leg's score and
+// none of the other's. The vector leg's score is the service's — the cosine with its key-term boost on
+// top — which is the vector arm every published number was measured on.
 //
-// The arms are competitors' forms: fusion-abs is
-// MilaMem's `(1−w)·BM25_norm + w·cosine` at w = 0,5, rrf-60 the RRF of k = 60
-// that xerj measured, w-06 the 0,6 / 0,4 weighting of MemPalace and maxmin-03
+// The arms are competitors' forms: fusion-abs is MilaMem's `(1−w)·BM25_norm + w·cosine` at w = 0,5,
+// rrf-60 the RRF of k = 60 that xerj measured, w-06 the 0,6 / 0,4 weighting of MemPalace and maxmin-03
 // Basic Memory's `max(v,f) + 0,3·min(v,f)`. The ideas, never a line.
 
 // The fusions `--arm` takes.
@@ -160,16 +157,12 @@ func scoreBy(a Fusion, u []*candidate, bm25max, vmax, fmax float64) error {
 	return nil
 }
 
-// scoreAbs is fusion-abs: a half of the vector score in [0, 1] and a half of
-// the word score over the query's BM25 bound, in [0, 1].
 func scoreAbs(u []*candidate, bm25max float64) {
 	for _, c := range u {
 		c.score = 0.5*unit(c.v) + 0.5*unit(ratio(c.f, bm25max))
 	}
 }
 
-// scoreRRF is rrf-60: a reciprocal of each rank the chunk has in a leg — the
-// one it has none in adds nothing.
 func scoreRRF(u []*candidate) {
 	for _, c := range u {
 		if c.rv > 0 {
@@ -181,16 +174,12 @@ func scoreRRF(u []*candidate) {
 	}
 }
 
-// scoreWeighted is w-06: 0.6 of the vector score over the vector leg's best
-// and 0.4 of the word score over the word leg's.
 func scoreWeighted(u []*candidate, vmax, fmax float64) {
 	for _, c := range u {
 		c.score = 0.6*ratio(c.v, vmax) + 0.4*ratio(c.f, fmax)
 	}
 }
 
-// scoreMaxMin is max-min-03: the greater of the unit vector score and the word
-// score over the word leg's best, and three tenths of the lesser.
 func scoreMaxMin(u []*candidate, fmax float64) {
 	for _, c := range u {
 		v, f := unit(c.v), ratio(c.f, fmax)
@@ -321,11 +310,9 @@ func ask(ctx context.Context, svc *service.Service, tok *store.Token, text strin
 	return &service.Result{Mode: FusionMode, Hits: fused}, nil
 }
 
-// twoLegs asks a fusion's two legs apart: a leg is asked by the name the
-// query takes and answers by the service's own — the vector leg by name, so
-// that a fallback is seen — as a server without a reranker answers them
-// (SkipRerank: the fusion is without a model). A leg that answered as another
-// refuses the arm.
+// twoLegs asks a fusion's two legs apart, by name, as a server without a reranker answers them
+// (SkipRerank: the fusion is without a model): the vector leg by name, so that a fallback is seen. A
+// leg that answered as another refuses the arm.
 func twoLegs(ctx context.Context, svc *service.Service, tok *store.Token, text string, limit int) ([2][]service.Hit, error) {
 	var legs [2][]service.Hit
 	for i, leg := range [2][2]string{{service.ModeVector, ModeVector}, {service.ModeWord, ModeFTS}} {

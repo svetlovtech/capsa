@@ -18,7 +18,7 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// The doors a run can ask.
+// The modes a run can ask.
 const (
 	// ModeVector asks the search with the configured embeddings provider. A
 	// provider that fails is the product's own fallback: the words answer.
@@ -40,7 +40,7 @@ const DefaultLimit = 50
 
 // Arm is what a run asked and what answered.
 type Arm struct {
-	// Mode is the door asked: ModeVector or ModeFTS.
+	// Mode is the mode asked: ModeVector or ModeFTS.
 	Mode string `json:"mode"`
 	// Fusion, with `--arm`, is the arm as it names itself (`rrf-60`, `w-06+cut-05`): the two legs were asked and fused (arms_fusion.go).
 	Fusion string `json:"fusion,omitempty"`
