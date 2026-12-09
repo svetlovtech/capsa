@@ -65,7 +65,7 @@ type Server struct {
 	// checker asks GitHub whether a newer release is out (internal/updatecheck): the worker's
 	// goroutine runs its schedule, the admin API's update routes answer it. Nil until wire builds it.
 	checker *updatecheck.Checker
-	// instructions is what the MCP server tells its clients: the file named by CAPSA_INSTRUCTIONS_FILE, or "" for the built-in text.
+	// instructions is the house's own text, sent after the MCP server's agreement: the file named by CAPSA_INSTRUCTIONS_FILE, or "" for the agreement alone.
 	instructions string
 	// prunedAt: when the worker last ran the query log's retention; the worker's goroutine alone touches it.
 	prunedAt time.Time

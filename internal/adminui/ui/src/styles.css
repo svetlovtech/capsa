@@ -370,6 +370,32 @@ code {
   overflow-wrap: anywhere;
 }
 
+/* The foot's version is muted beside the login; each clause is whole on a
+   line. A newer release is the news: the accent ink, and the way to State. */
+.rail-foot .who-version,
+.rail-foot .who-news {
+  display: inline-block;
+}
+
+.rail-foot .who-version {
+  color: var(--color-muted);
+}
+
+.rail-foot .who-news {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+/* The news in the top bar, on a narrow screen alone: there the foot's line is
+   not drawn, and the rail stays one control in one row. */
+.bar-news {
+  display: none;
+  margin: 0;
+  color: var(--color-accent);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
 /* The top bar: where the person is — the section, then its screen where it
    has more than one — and, at the right, the address of the instance. */
 .topbar {
@@ -840,6 +866,10 @@ code {
 
   .rail-foot .who {
     display: none;
+  }
+
+  .bar-news {
+    display: block;
   }
 
   .rail .rail-nav {
@@ -1337,6 +1367,28 @@ code {
 
 .issue strong {
   color: var(--color-fg);
+}
+
+/* The release's line under State's figure: the news in the accent ink — 4.5:1
+   on the card in both themes — and everything else a quiet clause. The ask is
+   a quiet button; nothing pulses. */
+.release-note,
+.release-news {
+  margin: var(--space-1) 0 0;
+  color: var(--color-muted);
+}
+
+.release-news,
+.release-news strong {
+  color: var(--color-accent);
+}
+
+.release-news strong {
+  font-weight: 600;
+}
+
+.release-check {
+  margin-left: var(--space-2);
 }
 
 /* An age on every screen — the component When: the mono, small. */

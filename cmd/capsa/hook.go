@@ -42,7 +42,7 @@ const (
 // a compaction summary. The text is fixed: nothing is read and no model is called.
 var hookSummary = []string{
 	"Keep in the summary of this session:",
-	"- The task in progress: what it is, and the path of the file that holds it.",
+	"- The task in progress: what it is, and the path of its task in capsa.",
 	"- What this session changed last: each file, and what became of it.",
 	"- What is next: the steps that remain, in order.",
 	"- The decisions left open: each one, and the question it waits for.",
