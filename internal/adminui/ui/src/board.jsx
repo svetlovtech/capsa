@@ -77,6 +77,10 @@ function since(ms) {
   return `${Math.round(s / 3600)} h ago`
 }
 
+// closed ends the server's word of a refusal with a full stop when it has none, before the
+// line says who holds the card.
+const closed = (text) => (/[.!?]$/.test(text ?? '') ? '' : '.')
+
 // answerOf is what a read tells the page: the moment of the read and the paths it shows.
 const answerOf = (board) => ({ at: Date.now(), shown: pathsOf(board) })
 
@@ -649,6 +653,7 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
         <Alert tone="danger">
           <p>
             <strong>A card did not move:</strong> {notice.where}. <span className="mono">{notice.detail}</span>
+            {closed(notice.detail)}
             {notice.holder && ` Held by ${notice.holder}.`}
           </p>
         </Alert>
@@ -881,6 +886,7 @@ function Card({ card, lane, place, compact = false, bundleChip = false, keysId, 
   const title = card.title || card.path
   const closedAt = Date.parse(card.closed_at ?? '')
   const actions = actionsOf(card)
+  const blocked = card.reason === 'blocked_by_a_closed_task'
 
   // choose is an action of the menu: the menu shuts and the action goes.
   function choose(action) {
@@ -944,7 +950,7 @@ function Card({ card, lane, place, compact = false, bundleChip = false, keysId, 
           </>
         )}
         {card.reason === 'failed' && <span className="chip chip-danger">{REASON.failed}</span>}
-        {card.reason === 'blocked_by_a_closed_task' && <span className="chip chip-warn">{REASON.blocked_by_a_closed_task}</span>}
+        {blocked && card.waits_for?.length === 0 && <span className="chip chip-warn">{REASON.blocked_by_a_closed_task}</span>}
         {lane.lane === 'closed' && Number.isFinite(closedAt) && (
           <time className="card-time" dateTime={card.closed_at} data-stamp={stamp(card.closed_at)}>
             {card.status} {ago(Date.now() - closedAt)}
@@ -957,8 +963,8 @@ function Card({ card, lane, place, compact = false, bundleChip = false, keysId, 
         )}
       </div>
       {!compact && card.waits_for?.length > 0 && (
-        <div className="card-chips">
-          Waits for{' '}
+        <div className={`card-chips${blocked ? ' is-warn' : ''}`}>
+          {blocked ? 'Blocked by' : 'Waits for'}{' '}
           {card.waits_for.map((d) => (
             <Link key={d.path} className="chip card-chip" to={browseTo(card.bundle, d.path)}>
               {d.title || d.path}
@@ -974,6 +980,7 @@ function Card({ card, lane, place, compact = false, bundleChip = false, keysId, 
       {notice && (
         <p className="card-refusal" role="alert">
           Not moved: <span className="mono">{notice.detail}</span>
+          {closed(notice.detail)}
           {notice.holder ? ` Held by ${notice.holder}.` : ''}
         </p>
       )}
@@ -995,7 +1002,9 @@ function Card({ card, lane, place, compact = false, bundleChip = false, keysId, 
           aria-label={`Actions for ${title}`}
           aria-describedby={keysId}
           onKeyDown={(event) => {
-            if (event.key === 'ContextMenu') {
+            // Enter and the menu key open the actions and stand on the first of them: the
+            // card, the menu, the action.
+            if (event.key === 'ContextMenu' || event.key === 'Enter') {
               event.preventDefault()
               event.currentTarget.parentElement.open = true
               event.currentTarget.parentElement.querySelector('button')?.focus()
