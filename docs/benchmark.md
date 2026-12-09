@@ -22,7 +22,7 @@ The rows are in [The public sets](#the-public-sets) and in [RuBQ 2.0](#rubq-20).
 
 ## Measure on your own corpus
 
-**A question file.** A JSON list, one object a question, as `internal/eval` reads it (`LoadQuestions` in `score.go`): `id`, `question`, `category` and `gold`. `gold` is the list of the files that answer the question, each written `<bundle>/<path>.md`; a file without the bundle's name is refused. An empty `gold` makes a negative: a question no file answers, left out of the recall and counted only as «returned anything». `category` is any name; R@5 by category groups the questions by it, and an empty one is in no group. A file that is not a list of such objects is refused; a key the four do not name is ignored.
+**A question file.** A JSON list, one object a question, as `internal/eval` reads it (`LoadQuestions` in `score.go`): `id`, `question`, `category` and `gold`. `gold` is the list of the files that answer the question, each written `<bundle>/<path>.md`; a file without the bundle's name is refused. An empty `gold` makes a negative: a question no file answers, left out of the recall and counted only as «returned anything». `category` is any name; R@5 by category groups the questions by it, and an empty one is in no group. A file that is not a list, or a key of another type, is refused; a key the four do not name is ignored, and an absent one reads as empty.
 
 **The command.** Measure the arm of today, change what you want judged, measure again, compare:
 
