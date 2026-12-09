@@ -294,6 +294,8 @@ authentication, an encrypted volume, and a stopped-writer backup and restore.
   itself — keep it under a key ([the backup and the restore](docs/hardening.md)).
   `capsa export --slug X --dir D` writes a bundle as markdown (files `0600`,
   directories `0750`): treat the directory as you treat the server's data.
+  Its sidecar (`.capsa/vectors.jsonl.gz`, from `capsa export --vectors`) is derived
+  from that text: treat it the same.
   `capsa config export` writes an env file with the API keys in it: mode `0600`,
   never committed.
 - **Loopback by default.** `CAPSA_HTTP_ADDR` is `127.0.0.1:8116`. Bind another

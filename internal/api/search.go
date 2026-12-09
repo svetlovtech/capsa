@@ -50,11 +50,8 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// The agent's answer: the service's Result is what memory_search
-	// marshals (its explanation is `json:"-"`), before the tool's byte
-	// budget fits it. A client's library orders the keys its own way;
-	// TestSearchAnswerBytes pins the document and the count of bytes against
-	// /mcp on an answer that is under the budget.
+	// The agent's answer: the service's Result is what memory_search marshals (its explanation is
+	// `json:"-"`), before the tool's byte budget fits it. A client's library orders the keys its own way.
 	agent, err := json.Marshal(out)
 	if err != nil {
 		respond(w, nil, err)

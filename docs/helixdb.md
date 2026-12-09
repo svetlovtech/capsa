@@ -359,6 +359,24 @@ Cypher, for one-off fixes and for tests:
 - Returning a variable the request never bound: `internal_planner_error`,
   "return variable `u` has no executable binding".
 
+**The vectors' sidecar (2026-12-08).** `capsa export --vectors` reads a
+bundle's vectors in pages of 100 concepts, one native read each. `capsa
+import` stores a sidecar in requests of 200 vectors at most, sent unawaited,
+the last awaited. Measured with `BenchmarkVectorsSidecar` on the test suite's
+server binary (`HELIX_BIN`), its graph in memory, the fake embeddings provider
+at the width 1024, without `-race`:
+
+| What | Size | Time |
+|---|---|---|
+| the export's page: 50 concepts, 1,050 vectors | 1 request, 6290 KiB answered | 718 ms |
+| the file, gzip | 162 KiB: the fake's vectors compress; a model's are about 4.1 KiB a vector | — |
+| the import: 1,050 vectors taken, 0 pending after | 10 requests, 3464 KiB; the largest 693 KiB, and the engine took it | 2.559 s |
+| the indexer's pass on the same chunks, the same fake provider | 90 requests, 3460 KiB; the largest 69 KiB | 4.001 s |
+
+The last row is for the order of magnitude only: what a real provider costs
+is not measured here. The page is bounded by concepts, not by vectors: a
+concept of many chunks makes one large answer.
+
 ## 5. Search
 
 On the benchmark corpus, through the engine and not through the product (a

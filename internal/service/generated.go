@@ -16,11 +16,9 @@ import (
 // renewGenerated stamps generated.at with now on a file that carries
 // verification events: capsa changed the body, so the write is a new
 // generation, and a verification from before it is no longer current (OKF
-// §5.3). generated.by is kept, or set to by when the file has none. Only the
-// `generated` lines change — the frontmatter is edited line by line, never
-// re-marshalled — and a file without `verified` is returned untouched. The
-// result is read back before it is returned: a stamp that did not take is an
-// error, never a stored file.
+// §5.3). Only the `generated` lines change — the frontmatter is edited line
+// by line, never re-marshalled — and a file without `verified` is returned
+// untouched. The result is read back before it is returned.
 func renewGenerated(content, by string) (string, error) {
 	c, err := okf.ParseConcept("", "", []byte(content))
 	if err != nil {
@@ -48,9 +46,9 @@ func renewGenerated(content, by string) (string, error) {
 // stampGenerated rewrites the `generated` line of a frontmatter with the new
 // generation. A one-line mapping keeps its other entries and takes the
 // stamp; a block mapping has its `at:` line stamped, a missing `at:` or
-// `by:` line added; anything else on the line — a scalar, an empty value —
-// is replaced by a new one-line record. A frontmatter without the key gets
-// the line right after `type:`, else at the end of the block.
+// `by:` line added; anything else on the line is replaced by a new
+// one-line record. A frontmatter without the key gets the line right after
+// `type:`, else at the end of the block.
 func stampGenerated(lines []string, by, stamp, nl string) []string {
 	i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "generated:") })
 	if i < 0 {
@@ -118,8 +116,8 @@ func stampFlow(mapping, by, stamp string) string {
 }
 
 // stampBlock stamps a block `generated:` mapping — the indented lines after
-// i. Its `at:` line gets the stamp; a missing `at:` or `by:` line is added at
-// the mapping's own indentation, `by` first.
+// i. Its `at:` line gets the stamp; a missing `at:` or `by:` line is added
+// at the mapping's own indentation, `by` first.
 func stampBlock(lines []string, i int, by, stamp, nl string) []string {
 	indent := indentation(lines[i+1])
 	at, hasBy := -1, false

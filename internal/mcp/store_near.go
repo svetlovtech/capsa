@@ -1,8 +1,5 @@
 package mcp
 
-// The mirror of a create: the concepts nearest to the concept memory_store
-// created, as its answer carries them beside the lint.
-
 import (
 	"context"
 
@@ -20,9 +17,9 @@ const nearBytes = 600
 // is stored, and an error would read as a write that failed.
 const nearUnreadReason = "the nearest concepts could not be read"
 
-// nearView is the mirror of a create as the answer carries it: the mode of
-// the search that answered and why it fell back, and the concepts nearest
-// to the new one. truncated says the byte budget dropped a hit.
+// nearView is the concepts nearest to a concept memory_store just created, as its answer carries them
+// beside the lint: the mode of the search that answered and why it fell back. truncated says the byte
+// budget dropped a hit.
 type nearView struct {
 	Mode      string    `json:"mode"`
 	Fallback  string    `json:"fallback_reason,omitempty"`

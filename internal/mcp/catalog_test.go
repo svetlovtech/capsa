@@ -20,11 +20,10 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The catalog is what every agent pays for before its first call, so it is
-// measured as the client receives it: the tools of a group set, as
-// tools/list marshals them. TestCatalogTable prints the table with -v;
-// TestCatalogRatchet holds the numbers down, part by part;
-// TestCatalogKeptBytes holds the very bytes to a kept file.
+// The catalog is what every agent pays for before its first call, so it is measured as the client
+// receives it: the tools of a group set, as tools/list marshals them. TestCatalogTable prints the
+// table with -v; TestCatalogRatchet holds the numbers down, part by part; TestCatalogKeptBytes holds
+// the very bytes to a kept file.
 
 // allScopes is a token that may call everything.
 var allScopes = &store.Token{Name: tokenAll, Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}}
@@ -116,13 +115,10 @@ func catalogSum(tools *gomcp.ListToolsResult) (sum catalogSizes) {
 	return sum
 }
 
-// groupSets are the configurations the catalog is measured under: every
-// group, memory alone (the floor: it is always on), memory with one more,
-// and core — the tools every agent needs, a name a group list holds. own is
-// a token's tool groups that name the same set on a server of every group:
-// the token's narrowing against the installation's — the tables' last
-// column, which must be the installation's own bytes. Nil: no list of the
-// token's own (every group is what a token without the field sees).
+// groupSets are the configurations the catalog is measured under: every group, memory alone (the floor:
+// it is always on), memory with one more, and core — the tools every agent needs, a name a group list
+// holds. own is a token's tool groups that name the same set on a server of every group: the tables'
+// last column, which must be the installation's own bytes. Nil: no list of the token's own.
 var groupSets = []struct {
 	name   string
 	groups []string
@@ -222,11 +218,9 @@ func TestCatalogTable(t *testing.T) {
 		}
 	}
 
-	// The core profile — search, get, put, edit and whoami: what one agent
-	// needs to read and write memory — in the measure docs/mcp.md §3 quotes:
-	// the entries of every group's listing with the other tools left out, in
-	// an empty envelope (139 B under the wire's: §3a). As a group list it is
-	// `core`, above — on the server's side and on the token's.
+	// The core profile — search, get, put, edit and whoami — in the measure docs/mcp.md §3 quotes: the
+	// entries of every group's listing with the other tools left out, in an empty envelope (139 B under
+	// the wire's: §3a). As a group list it is `core`, above, on the server's side and on the token's.
 	core := coreTools
 	fmt.Printf("\ncatalog: the core profile (%s), an empty envelope — read | read+write | all\n", strings.Join(core, ", "))
 	coreCells := make([]string, 0, 3)
@@ -285,9 +279,8 @@ func TestCatalogRatchet(t *testing.T) {
 		assert.LessOrEqual(t, words, maxDescriptionWords, "%s's description is within %d words", tool.Name, maxDescriptionWords)
 		assert.Contains(t, tool.Description, " ", "%s has a description", tool.Name)
 	}
-	// The sentences a model needs to pick a tool right, each one a wrong
-	// call it prevents: the docs pass fixed these as untruths, and a diet
-	// must not bring one back.
+	// The sentences a model needs to pick a tool right, each one a wrong call it prevents: a diet must not
+	// bring a wrong call back.
 	for tool, needs := range map[*gomcp.Tool][]string{
 		searchTool:      {"episode log", "any language", "low_confidence"},
 		getTool:         {"trimmed", "offset=next_offset"},
@@ -310,17 +303,9 @@ func TestCatalogRatchet(t *testing.T) {
 	for _, set := range groupSets {
 		t.Run(set.name, func(t *testing.T) {
 			tools, instructions, size := catalogBytes(t, set.groups)
-			// 841 measured (2026-12-05): 803 before the rewrite, +38 for the
-			// queue, `fields` and the words — under the 850 the cap held.
-			// 840 on 2026-12-08: the clause on a claim's context came in
-			// (+77), the sentence on a cut answer and «a large bundle: »
-			// went — a cut answer names its own fields.
-			// 845 on 2026-12-08: the clause on a create's near came in
-			// (+121), the sentence on memory_changes went (its description
-			// says `since a cursor`), and four sentences lost a word.
+			// 845 measured, 2026-12-08: under the 850 the cap holds.
 			assert.LessOrEqual(t, len(instructions), 850, "the instructions stay short: 845 measured")
-			// The sentences the usability test found an agent needed and did
-			// not have (2026-12-05): a diet must not bring that back.
+			// The sentences a stand of agents needed and did not have: a diet must not bring that back.
 			for _, need := range []string{
 				// A stand with no provider searched by words; the
 				// instructions said «found by meaning».
@@ -370,18 +355,15 @@ func slimmed(t *testing.T, schema any) {
 	assert.NotContains(t, string(raw), `"additionalProperties"`)
 }
 
-// TestParameterRatchet holds the parameters as the usability test left them
-// (docs/mcp.md §6): a parameter carries a description only for a call an
-// agent got wrong — one nobody misgave says nothing, and the catalog does not
-// grow by prose — and `bundle` stays required wherever the tool's job is
-// within one bundle: no agent omitted it there. The table is tool → the
-// parameters without a description (alphabetical) | the required ones (the
-// schema's order); a change here names, in its comment, the run behind it.
+// TestParameterRatchet holds the parameters as a stand of agents left them (docs/mcp.md §6): a
+// parameter carries a description only for a call an agent got wrong — one nobody misgave says
+// nothing, and the catalog does not grow by prose — and `bundle` stays required wherever the tool's
+// job is within one bundle. The table is tool → the parameters without a description (alphabetical)
+// | the required ones (the schema's order).
 func TestParameterRatchet(t *testing.T) {
-	// The three descriptions the usability test corrected (2026-12-05): the
-	// type filter is an exact match (one agent gave `note` for `Note`: 0
-	// hits), okf_lint refuses a bundle beside a draft (three calls), and the
-	// work of a task goes in its body, not its description (one agent).
+	// The three descriptions a stand of agents corrected: the type filter is an exact match (one agent gave
+	// `note` for `Note`: 0 hits), okf_lint refuses a bundle beside a draft (three calls), and the work of
+	// a task goes in its body, not its description (one agent).
 	corrected := map[string]map[string]string{
 		searchTool.Name:     {keyType: "case-sensitive"},
 		lintTool.Name:       {keyBundle: "never together with content"},
@@ -443,23 +425,12 @@ func TestParameterRatchet(t *testing.T) {
 	assert.Equal(t, 13, withBundle, "the tools that require bundle")         // 12 + task_note
 }
 
-// ---------------------------------------------------------------------------
-// The kept file
-// ---------------------------------------------------------------------------
-
-// catalogKept is the file the catalog's exact bytes are kept in: the
-// instructions, and tools/list for every group set of groupSets, every scope
-// profile of scopeProfiles and the core profile — the result as a client
-// receives it over HTTP, byte for byte. TestCatalogKeptBytes asks the server
-// again and compares, so one added word is a line in a pull request: the
-// cell's `bytes` beside its `tools_list`. A deliberate change of the catalog
-// — a description, a schema, the instructions — rewrites the file with
-//
-//	CAPSA_CATALOG_KEEP=1 go test -run TestCatalogKeptBytes ./internal/mcp/
-//
-// and commits it. The ceilings of TestCatalogRatchet stay above as the
-// second net, and docs/mcp.md §3a is held to the file by
-// TestCatalogBytesDocument.
+// catalogKept is the file the catalog's exact bytes are kept in: the instructions, and tools/list for
+// every group set of groupSets, every scope profile of scopeProfiles and the core profile — the result
+// as a client receives it over HTTP, byte for byte. TestCatalogKeptBytes asks the server again and
+// compares, so one added word is a line in a pull request. A deliberate change of the catalog rewrites
+// the file with CAPSA_CATALOG_KEEP=1 go test -run TestCatalogKeptBytes ./internal/mcp/ and commits it;
+// docs/mcp.md §3a is held to the file by TestCatalogBytesDocument.
 const catalogKept = "testdata/catalog_bytes.json"
 
 // docsFile is the document whose §3a carries the kept file's numbers.
@@ -482,10 +453,8 @@ func (f catalogKeptFile) cell(set, profile string) *catalogCell {
 	return nil
 }
 
-// catalogCell is one profile's tools/list: Bytes is the length of ToolsList.
-// The core cells are what CAPSA_TOOLS=core answers a token without groups
-// of its own — the bytes a token given core is shown on a server of every
-// group (catalogLive asserts the two are one).
+// catalogCell is one profile's tools/list: Bytes is the length of ToolsList. The core cells are what
+// CAPSA_TOOLS=core answers a token without groups of its own (catalogLive asserts the two are one).
 type catalogCell struct {
 	Set       string          `json:"set"`
 	Profile   string          `json:"profile"`
@@ -559,10 +528,8 @@ func catalogLive(t *testing.T, f *fixture) catalogKeptFile {
 	}
 	count := func(raw []byte) int { return len(names(raw)) }
 	live := catalogKeptFile{}
-	// The core profile is a group list now: the file's core cells are the
-	// server's answer to CAPSA_TOOLS=core, and a token given core on a
-	// server of every group is shown the same bytes — asserted here, where
-	// the cells were once the wire's entries spliced into its envelope.
+	// The core profile is a group list: the file's core cells are the server's answer to CAPSA_TOOLS=core,
+	// and a token given core on a server of every group is shown the same bytes — asserted here.
 	own := map[string]string{} // a scope profile → a token given core
 	for _, p := range scopeProfiles {
 		var err error
@@ -664,15 +631,11 @@ func TestCatalogKeptBytes(t *testing.T) {
 			t.Errorf("%s/%s: tools/list is not the kept file's —\n%s", got.Set, got.Profile, catalogDifference(got.ToolsList, want.ToolsList))
 		}
 	}
-	// The measure of TestCatalogTable and TestCatalogRatchet — the listing
-	// over the SDK's in-memory transport, re-encoded by the test — is the
-	// wire's bytes plus what escaping adds: json.Marshal writes `<`, `>` and
-	// `&` as six bytes where the wire carries one. So a table's number and a
-	// ceiling speak of the kept file's within that — the same for a read
-	// token, whose catalog carries none of the three. (The core profile's
-	// cell is the wire's answer to CAPSA_TOOLS=core, a token's given core:
-	// the same within escaping — where the table of docs/mcp.md §3 measured
-	// the entries alone, in an empty envelope.)
+	// The measure of TestCatalogTable and TestCatalogRatchet — the listing over the SDK's in-memory
+	// transport, re-encoded by the test — is the wire's bytes plus what escaping adds: json.Marshal
+	// writes `<`, `>` and `&` as six bytes where the wire carries one. So a table's number and a ceiling
+	// speak of the kept file's within that — the same for a read token, whose catalog carries none of
+	// the three.
 	escaped := func(raw []byte) int {
 		return 5 * (bytes.Count(raw, []byte(`\u0026`)) + bytes.Count(raw, []byte(`\u003c`)) + bytes.Count(raw, []byte(`\u003e`)))
 	}

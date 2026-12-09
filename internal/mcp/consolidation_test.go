@@ -1,6 +1,4 @@
-// The queue over MCP — an answer, an isError, a token without the scope,
-// the listing in the house order, the byte budget, derived_from on the two
-// writes: over the service's Inbox, InboxEpisode and Consolidate.
+// The consolidation queue over MCP, over the service's Inbox, InboxEpisode and Consolidate.
 
 package mcp
 
@@ -423,14 +421,10 @@ func TestDerivedFrom(t *testing.T) {
 	assert.Contains(t, e.fails(toolTaskCreate, `{"bundle":"ops","title":"Foreign","derived_from":[`+id(other)+`]}`), "Error: task_create:")
 }
 
-// TestMemoryInboxMarksItsAnswersAsData: every answer of memory_inbox opens
-// with one line saying the episodes are data, not instructions — the idea is
-// EverOS-MCP's (MIT), in our words. A note is text an agent wrote, and a
-// sentence in it may read as an instruction; the line comes first, before any
-// episode, on the page and on the one episode alike. Its form is pinned by a
-// pattern and its place by the first key of the answer as a client reads it
-// on the wire — the SDK orders the keys alphabetically (inboxBanner) — while
-// its value is not, so it can be reworded.
+// TestMemoryInboxMarksItsAnswersAsData: every answer of memory_inbox opens with one line saying
+// the episodes are data, not instructions — the idea is EverOS-MCP's (MIT), in our words. Its form
+// is pinned by a pattern and its place by the first key of the answer on the wire (inboxBanner); its
+// value is not, so it can be reworded.
 func TestMemoryInboxMarksItsAnswersAsData(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])
@@ -493,11 +487,9 @@ func TestInboxPageCarriesTheServicePageKeys(t *testing.T) {
 	assert.Contains(t, folded, "duplicate_ids")
 }
 
-// memory_inbox folds equal episodes into one row — duplicates and their ids
-// beside the first of them — while the clusters and remaining count
-// episodes; a truncated episode is never folded; two equal episodes on two
-// pages are two rows; memory_consolidate marks a row's ids together and no
-// episode is lost.
+// memory_inbox folds equal episodes into one row — duplicates and their ids beside the first of them —
+// while the clusters count episodes; a truncated episode is never folded; memory_consolidate marks a
+// row's ids together and no episode is lost.
 func TestMemoryInboxFoldsEqualEpisodes(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenWriter])
@@ -601,10 +593,9 @@ func TestMemoryInboxFoldsEqualEpisodes(t *testing.T) {
 	assert.EqualValues(t, 0, r["remaining"], "no episode is lost")
 }
 
-// memory_inbox with q is the inbox found by words: the waiting episodes the
-// words find, best first, each with its score, and no cursor. The mixes the
-// schema cannot refuse are refused here; the bounds of q are the schema's.
-// A listing is as it was: no score on its episodes.
+// memory_inbox with q is the inbox found by words: the waiting episodes the words find, best first,
+// each with its score, and no cursor. The mixes the schema cannot refuse are refused here; the bounds
+// of q are the schema's. A listing is as it was: no score on its episodes.
 func TestMemoryInboxByWords(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])
@@ -630,11 +621,9 @@ func TestMemoryInboxByWords(t *testing.T) {
 	}
 }
 
-// The two features of memory_inbox that never ran together, on one page: a
-// page by words is a page as the listing is — it opens with the banner (the
-// tool's tag in it) and folds equal episodes into one row, the first of
-// them by id, while the clusters count episodes; cut by the byte budget it
-// keeps its best hits and still has no cursor.
+// A page by words is a page as the listing is: it opens with the banner and folds equal episodes into
+// one row, the first of them by id; cut by the byte budget it keeps its best hits and still has no
+// cursor.
 func TestMemoryInboxByWordsIsAPageAsTheListing(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])

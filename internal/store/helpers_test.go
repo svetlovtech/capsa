@@ -16,6 +16,11 @@ import (
 
 // newRepo gives the test a repository on an empty graph with every index of
 // the schema built — the test's alone (internal/testdb).
+// goneID is the id of a node that is not there: beyond any id the engine gives a test
+// binary. Ids grow from one counter across a run, so a small number is met sooner or
+// later — one test's second concept was 9999 once.
+const goneID = int64(1) << 40
+
 func newRepo(t *testing.T) *Repo {
 	t.Helper()
 	return New(testdb.New(t))

@@ -51,6 +51,17 @@ func writeBundle(dir string, b *store.Bundle, rows []store.ConceptContent) error
 	return err
 }
 
+// contentAsExported is a concept's file as an export writes it. A task's
+// carries its rank as x-capsa-rank — on every task, also one whose rank is
+// the default: else a round trip moves it behind its explicitly ranked
+// neighbours.
+func contentAsExported(r store.ConceptContent) (string, error) {
+	if r.Rank == nil {
+		return r.Content, nil
+	}
+	return setFrontmatterKeys(r.Content, map[string]string{okf.RankKey: strconv.FormatInt(*r.Rank, 10)})
+}
+
 // writeConceptFile writes a concept's file under root, through the
 // directories its path needs. With changedOnly, a file that is already there
 // with the same bytes is left alone — its time of modification stays, so a
@@ -58,15 +69,9 @@ func writeBundle(dir string, b *store.Bundle, rows []store.ConceptContent) error
 // whether a file was written.
 func writeConceptFile(root *os.Root, r store.ConceptContent, changedOnly bool) (bool, error) {
 	rel := r.Path + ".md"
-	content := r.Content
-	if r.Rank != nil {
-		// A task's rank travels as x-capsa-rank — on every task, also one
-		// whose rank is the default: else a round trip moves it behind
-		// its explicitly ranked neighbours.
-		var err error
-		if content, err = setFrontmatterKeys(content, map[string]string{okf.RankKey: strconv.FormatInt(*r.Rank, 10)}); err != nil {
-			return false, fmt.Errorf("export %s: %w", r.Path, err)
-		}
+	content, err := contentAsExported(r)
+	if err != nil {
+		return false, fmt.Errorf("export %s: %w", r.Path, err)
 	}
 	if changedOnly && holdsFile(root, rel, []byte(content)) {
 		return false, nil

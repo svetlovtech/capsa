@@ -11,21 +11,18 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// okf_lint over service/lint.go. The linter never refuses a concept; it
-// tells an agent what a consumer will make of a file, and offers the safe
-// fixes. It is not marked read-only because fix: apply writes: a host that
-// auto-approves reads must still ask before a fix is stored.
+// okf_lint over service/lint.go: the linter never refuses a concept; it tells an agent what a consumer
+// will make of a file, and offers the safe fixes. It is not marked read-only because fix: apply
+// writes: a host that auto-approves reads must still ask before a fix is stored.
 
 // lintSourceContent marks a report over a draft: the rules of one file, with
 // nothing of the bundle around it.
 const lintSourceContent = "content"
 
-// fixApply is the fix mode that stores the safe fixes; none and dry_run
-// only show them.
+// fixApply is the fix mode that stores the safe fixes; none and dry_run only show them.
 const fixApply = "apply"
 
-// fixDryRun is the fix mode that only shows the safe fixes; none shows
-// nothing.
+// fixDryRun is the fix mode that only shows the safe fixes.
 const fixDryRun = "dry_run"
 
 var lintTool = &gomcp.Tool{
@@ -151,10 +148,9 @@ func (s *Server) lintConcept(ctx context.Context, tok *store.Token, in lintInput
 	return nil
 }
 
-// fitFindings cuts the findings to the byte budget — the longest prefix that
-// fits — and says so with truncated and the count the lint found. The ranked
-// missing targets are a part of the answer's size: when they alone are over
-// the budget, the least wanted go first — from the end of the ranking.
+// fitFindings cuts the findings to the byte budget — the longest prefix that fits — and says so with
+// truncated and the count the lint found. When the ranked missing targets alone are over the budget,
+// the least wanted go first: from the end of the ranking.
 func (o *lintOutput) fitFindings(s *Server) {
 	if o.Findings == nil {
 		o.Findings = []okf.Finding{}
@@ -195,10 +191,9 @@ func (o *lintOutput) count(findings []okf.Finding) {
 	}
 }
 
-// onlyPath keeps the findings about one concept and counts them again: a
-// missing concept is an error, never an empty report that reads as clean.
-// The missing targets are the bundle's demand, not the concept's: they stay
-// with the report of the whole bundle.
+// onlyPath keeps the findings about one concept and counts them again: a missing concept is an error,
+// never an empty report that reads as clean. The missing targets are the bundle's demand, not the
+// concept's: they stay with the report of the whole bundle.
 func onlyPath(rep *service.LintReport, path string) {
 	rep.MissingTargets = nil
 	id := service.NormalizePath(path)

@@ -14,10 +14,10 @@ import (
 )
 
 // ErrInvalidEpisode marks an episode Remember cannot store: an empty text,
-// or one over its limit of 64 KiB. The HTTP door answers it 400.
+// or one over its limit of 64 KiB.
 var ErrInvalidEpisode = errors.New("capsa: invalid episode")
 
-// Remember stores a raw memory of an agent; a later phase consolidates
+// Remember stores a raw memory of an agent; a later pass consolidates
 // episodes into concepts.
 func (s *Service) Remember(ctx context.Context, tok *store.Token, slug, text string) (int64, error) {
 	text = strings.TrimSpace(text)
@@ -36,9 +36,8 @@ func (s *Service) Remember(ctx context.Context, tok *store.Token, slug, text str
 	}
 	if fresh(b) {
 		// The episode hangs under its bundle: a bundle that is not there is
-		// stored first, one request of its own — what the concept write does
-		// in its own. A refused episode leaves the empty bundle, as a refused
-		// concept leaves the one its request created.
+		// stored first, one request of its own. A refused episode leaves the empty
+		// bundle, as a refused concept leaves the one its request created.
 		if _, err := s.repo.UpsertBundle(ctx, slug, "", "", "0.3", s.bundleSettings()); err != nil {
 			return 0, fmt.Errorf("ensure bundle %s: %w", slug, err)
 		}
@@ -76,9 +75,9 @@ func (s *Service) WaitingEpisodes(ctx context.Context) (int, error) {
 }
 
 // EpisodeLog is a bundle's episode log as the console lists it: the newest
-// episodes behind a filter, waiting or not, each with its state and the
-// concepts that cite it, how many the filter matches without the limit, and
-// how many still wait in the bundle.
+// episodes behind a filter, each with its state and the concepts that cite
+// it, how many the filter matches without the limit, and how many still
+// wait in the bundle.
 type EpisodeLog struct {
 	Bundle    string               `json:"bundle"`
 	Episodes  []store.EpisodeState `json:"episodes"`
@@ -106,8 +105,7 @@ func (s *Service) Episodes(ctx context.Context, tok *store.Token, slug string, f
 		limit = min(max(limit, 1), 200)
 	}
 	// A window is read through the seek — the page and its total cost the
-	// window's width, not its position in the log; the log's own page, with
-	// no bound, from the head as before.
+	// window's width, not its position in the log.
 	var states []store.EpisodeState
 	var total int
 	if f.Since.IsZero() && f.Until.IsZero() {
