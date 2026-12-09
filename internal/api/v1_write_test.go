@@ -134,7 +134,7 @@ func TestV1Edit(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, http.MethodPatch, v1PathDeploy, f.reader, `{`+replace+`}`).status, "no write scope")
 	assert.Equal(t, http.StatusUnprocessableEntity, call(t, f.h, http.MethodPatch, v1PathDeploy, f.writer, `{`).status, "a malformed body")
 
-	// Two edits landed: two rows under the token's door name, identifiers only.
+	// Two edits landed: two rows under the token's name as this API writes it, identifiers only.
 	rows := doorRows(auditRows(t, &f, "concept.edit"))
 	require.Len(t, rows, 2, "the refused ones left no row")
 	for _, row := range rows {
