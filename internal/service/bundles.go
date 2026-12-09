@@ -110,21 +110,101 @@ func fresh(b *store.Bundle) bool { return b.CreatedAt.IsZero() }
 // refreshes, one request of its own — or a draft that the first concept it stores creates. The answer
 // carries the stored id. The refresh goes Unawaited: the sequence's one awaited write is the audit row
 // that ends it (store/doc.go).
-func (s *Service) importTarget(ctx context.Context, slug, title, description, version string) (*store.Bundle, error) {
+//
+// manifest is what the imported index.md states; nil is a file that stated none readably (CAPSA-W008),
+// and a stored bundle then keeps the manifest it had. The defaults take the bundle's away: the store
+// says what the last import's file said.
+func (s *Service) importTarget(ctx context.Context, slug, title, description, version string, manifest *okf.Manifest) (*store.Bundle, error) {
 	if version == "" {
 		version = "0.3"
 	}
 	b, err := s.bundle(ctx, slug)
 	switch {
 	case err == nil:
-		if _, err := s.repo.UpsertBundle(ctx, slug, title, description, version, s.bundleSettings(), store.Unawaited()); err != nil {
+		kept := manifestOf(b)
+		if manifest != nil {
+			kept = storedManifest(manifest)
+		}
+		settings, err := withManifest(s.bundleSettings(), kept)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.repo.UpsertBundle(ctx, slug, title, description, version, settings, store.Unawaited()); err != nil {
 			return nil, fmt.Errorf("ensure bundle %s: %w", slug, err)
 		}
 		return b, nil
 	case !errors.Is(err, ErrNoBundle):
 		return nil, err
 	}
-	return store.DraftBundle(slug, title, description, version, s.bundleSettings()), nil
+	settings, err := withManifest(s.bundleSettings(), storedManifest(manifest))
+	if err != nil {
+		return nil, err
+	}
+	return store.DraftBundle(slug, title, description, version, settings), nil
+}
+
+// Manifest is what the bundle slug names says of itself: the mapping of a frontmatter field to the
+// kind of the edge it makes, and whether the bundle is read-only. A bundle that was never imported
+// with a manifest answers the defaults: no mapping, writable.
+func (s *Service) Manifest(ctx context.Context, slug string) (okf.Manifest, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return okf.Manifest{}, err
+	}
+	return bundleManifest(b), nil
+}
+
+// bundleManifest reads a bundle's manifest out of its settings; the defaults when it has none, or
+// when what is there does not read as one.
+func bundleManifest(b *store.Bundle) okf.Manifest {
+	var m okf.Manifest
+	if raw := manifestOf(b); raw != nil {
+		_ = json.Unmarshal(raw, &m)
+	}
+	if m.Write != okf.WriteReadOnly {
+		m.Write = "" // any other policy is writable
+	}
+	return m
+}
+
+// manifestOf is the `manifest` of a bundle's settings as stored; nil when the bundle has none.
+func manifestOf(b *store.Bundle) json.RawMessage {
+	fields := map[string]json.RawMessage{}
+	if json.Unmarshal(b.Settings, &fields) != nil {
+		return nil
+	}
+	return fields["manifest"]
+}
+
+// storedManifest is a manifest as the settings hold it; nil for the defaults.
+func storedManifest(m *okf.Manifest) json.RawMessage {
+	if m == nil || m.IsDefault() {
+		return nil
+	}
+	raw, _ := json.Marshal(m) // a map of strings and a string: it cannot fail
+	return raw
+}
+
+// withManifest is settings with that under `manifest`: nil takes the key out. Settings with nothing to
+// change are answered as they are.
+func withManifest(settings, manifest json.RawMessage) (json.RawMessage, error) {
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(settings, &fields); err != nil {
+		return nil, fmt.Errorf("bundle settings: %w", err)
+	}
+	if manifest == nil {
+		if _, has := fields["manifest"]; !has {
+			return settings, nil
+		}
+		delete(fields, "manifest")
+	} else {
+		fields["manifest"] = manifest
+	}
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return nil, fmt.Errorf("bundle settings: %w", err)
+	}
+	return raw, nil
 }
 
 // CreateBundle makes an empty bundle.
