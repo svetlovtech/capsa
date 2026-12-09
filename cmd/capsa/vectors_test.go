@@ -18,16 +18,13 @@ func vectorsOf(t *testing.T, doc map[string]any) map[string]any {
 	return v
 }
 
-// `capsa export --vectors` and the import that takes the sidecar: the usage
-// error without a model, the two documents' `vectors`, and an import whose
-// indexing step embeds nothing because the vectors went in first.
+// The sidecar of an export is taken by an import before its indexing step.
 func TestExportVectorsCommand(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
 	smoke := smokeBundle(t) // before the first runArgs: each call changes the working directory
 
-	// Without an embeddings model the flag is a usage error, before
-	// anything is written.
+	// Without an embeddings model the flag is a usage error, before anything is written.
 	dir := filepath.Join(t.TempDir(), "out")
 	code, out := runArgs(t, cmdExport, flagSlug, slugSmoke, flagDir, dir, "--vectors")
 	assert.Equal(t, exitUsage, code)
@@ -51,8 +48,7 @@ func TestExportVectorsCommand(t *testing.T) {
 	_, err = os.Stat(filepath.Join(plain, ".capsa"))
 	assert.ErrorIs(t, err, fs.ErrNotExist)
 
-	// Indexed: the sidecar is written beside the files, and the document
-	// names it. An export with --since writes it whole.
+	// Indexed: the sidecar is written beside the files, whole under --since too.
 	code, out = runArgs(t, keyIndex)
 	require.Equal(t, exitOK, code, out.stderr)
 	with := filepath.Join(t.TempDir(), "with")
@@ -72,9 +68,7 @@ func TestExportVectorsCommand(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Equal(t, written, vectorsOf(t, mustJSON(t, out))["written"], "an export with --since writes the sidecar whole")
 
-	// The import takes it before its indexing step: with --index=false the
-	// vectors are stored and nothing is embedded; with the step there is
-	// nothing left to embed.
+	// The import takes the sidecar before its indexing step, so nothing is left to embed.
 	code, out = runArgs(t, cmdImport, flagDir, with, flagSlug, "copy", "--index=false")
 	require.Equal(t, exitOK, code, out.stderr)
 	doc = oneJSONDocument(t, out)
@@ -88,8 +82,7 @@ func TestExportVectorsCommand(t *testing.T) {
 	assert.EqualValues(t, written, vectorsOf(t, doc)["kept"], "a chunk that carries the identity's vector keeps it")
 	assert.EqualValues(t, 0, doc["embedded"])
 
-	// A directory without a sidecar is the import of today: the document
-	// says so, and nothing is printed.
+	// A directory without a sidecar: the document says so.
 	code, out = runArgs(t, cmdImport, flagDir, smoke, flagSlug, "bare", "--index=false")
 	require.Equal(t, exitOK, code, out.stderr)
 	doc = oneJSONDocument(t, out)

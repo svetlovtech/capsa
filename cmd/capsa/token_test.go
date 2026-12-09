@@ -12,11 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The `--name`, `--client`, `--transport` and `--url` flags of `capsa token
-// create`, the `--login` flag of `capsa user add`, the JSON keys of a client
-// entry, the client named Cursor, the scope of a plain reader, the
-// mcpAddress warnings, and the loopback and wildcard addresses of the test
-// server.
+// What the tests of `capsa token create` share: flags, clients, addresses.
 const (
 	cmdUserAdd           = "add"
 	cmdTokenCreate       = "create"
@@ -103,8 +99,7 @@ func TestTokenCommands(t *testing.T) {
 	assert.Equal(t, exitFail, code, "no name: nothing to revoke")
 	assert.Contains(t, out.stderr, "token revoke:")
 
-	// A revoked token frees its name: the next create under it is another
-	// token, and the list shows each under the name it was called.
+	// A revoked token frees its name: the next create under it is another token.
 	code, out = runArgs(t, cmdToken, "revoke", flagName, "agent")
 	require.Equal(t, exitOK, code, out.stderr, "a token revoked under that name: a success that writes nothing")
 	code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, "agent")
@@ -143,8 +138,7 @@ func mustJSONArray(t *testing.T, out captured) []map[string]any {
 	return rows
 }
 
-// clientEntryOf runs `token create --client` and returns the answer, its
-// client_config and stderr.
+// clientEntryOf runs `token create --client`: the answer, its client_config and stderr.
 func clientEntryOf(t *testing.T, name string, args ...string) (got, cc map[string]any, stderr string) {
 	t.Helper()
 	code, out := runArgs(t, append([]string{cmdToken, cmdTokenCreate, flagName, name}, args...)...)
@@ -168,8 +162,7 @@ func bearerOf(token string) map[string]any {
 	return map[string]any{"Authorization": "Bearer " + token}
 }
 
-// A client configuration that cannot be printed is a usage error, answered
-// before any configuration is read — here, with no database configured.
+// A client configuration that cannot be printed is a usage error, before any configuration is read.
 func TestTokenCreateClientUsage(t *testing.T) {
 	clearSettings(t)
 	tests := []struct {
@@ -200,10 +193,8 @@ func TestTokenCreateClientUsage(t *testing.T) {
 	}
 }
 
-// Over HTTP, every client gets the entry its documentation describes, with
-// the token in it, and the URL from --url or from CAPSA_HTTP_ADDR — with a
-// word on stderr when that address reaches this machine only, or when the
-// token would travel in clear.
+// Over HTTP every client gets the entry its documentation describes, with the URL from --url or
+// CAPSA_HTTP_ADDR, and a warning where the address reaches this machine only.
 func TestTokenCreateClientHTTP(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
@@ -284,10 +275,8 @@ func TestTokenCreateClientHTTP(t *testing.T) {
 	}
 }
 
-// Over stdio, the entry runs the capsa of this machine and hands it the env
-// file in use by absolute path, with the token: no secret of the
-// configuration reaches the client's configuration. An env file that sets
-// CAPSA_TOKEN is refused before a token is minted.
+// Over stdio the entry runs the capsa of this machine and names the env file in use by
+// absolute path; one that sets CAPSA_TOKEN is refused before a token is minted.
 func TestTokenCreateClientStdio(t *testing.T) {
 	clearSettings(t)
 	url := scratch(t)
@@ -349,8 +338,7 @@ func TestTokenCreateClientStdio(t *testing.T) {
 		})
 	}
 
-	// The file wins over the environment: one that sets CAPSA_TOKEN would
-	// have the server run as that token.
+	// The file wins over the environment: one that sets CAPSA_TOKEN is refused.
 	withToken := filepath.Join(t.TempDir(), "with-token.env")
 	require.NoError(t, os.WriteFile(withToken, []byte("CAPSA_HELIX_URL="+url+"\nexport CAPSA_TOKEN=mem_someoneelses\n"), 0o600))
 	t.Setenv("ENV_FILE", withToken)
@@ -411,8 +399,7 @@ func TestMCPAddress(t *testing.T) {
 	}
 }
 
-// The env file of a stdio entry is the one in use, by absolute path: ENV_FILE,
-// or .env here — or an error that says how to make one.
+// The env file of a stdio entry is the one in use, by absolute path.
 func TestStdioEnvFile(t *testing.T) {
 	clearSettings(t)
 	dir := t.TempDir()
