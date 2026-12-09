@@ -887,6 +887,9 @@ function Card({ card, lane, place, compact = false, bundleChip = false, keysId, 
   const closedAt = Date.parse(card.closed_at ?? '')
   const actions = actionsOf(card)
   const blocked = card.reason === 'blocked_by_a_closed_task'
+  // stamps are the absolute moments of the card's times: one line under the card while it is
+  // hovered or holds the focus. The times carry the same moments for what reads the page.
+  const stamps = compact ? stamp(card.closed_at) : (lease?.times.map((t) => t.stamp).join(' · ') ?? '')
 
   // choose is an action of the menu: the menu shuts and the action goes.
   function choose(action) {
@@ -943,7 +946,7 @@ function Card({ card, lane, place, compact = false, bundleChip = false, keysId, 
               {short(lease.session) && <span className="card-session">{short(lease.session)}</span>}
             </span>
             {lease.times.map((t) => (
-              <time key={t.stamp} className={`card-time${t.tone ? ` is-${t.tone}` : ''}`} dateTime={t.at} data-stamp={t.stamp}>
+              <time key={t.stamp} className={`card-time${t.tone ? ` is-${t.tone}` : ''}`} dateTime={t.at}>
                 {t.text}
               </time>
             ))}
@@ -952,7 +955,7 @@ function Card({ card, lane, place, compact = false, bundleChip = false, keysId, 
         {card.reason === 'failed' && <span className="chip chip-danger">{REASON.failed}</span>}
         {blocked && card.waits_for?.length === 0 && <span className="chip chip-warn">{REASON.blocked_by_a_closed_task}</span>}
         {lane.lane === 'closed' && Number.isFinite(closedAt) && (
-          <time className="card-time" dateTime={card.closed_at} data-stamp={stamp(card.closed_at)}>
+          <time className="card-time" dateTime={card.closed_at}>
             {card.status} {ago(Date.now() - closedAt)}
           </time>
         )}
@@ -975,6 +978,11 @@ function Card({ card, lane, place, compact = false, bundleChip = false, keysId, 
       {!compact && card.last_note && (
         <span className="card-note">
           {count(card.notes)} note{card.notes === 1 ? '' : 's'} · “{card.last_note.text}”
+        </span>
+      )}
+      {stamps && (
+        <span className="card-stamps" aria-hidden="true">
+          {stamps}
         </span>
       )}
       {notice && (
