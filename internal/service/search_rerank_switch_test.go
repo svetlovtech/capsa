@@ -1,12 +1,14 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,9 +22,27 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// quiet builds a service over the test's server, its graph left as it is.
-func searchOver(t *testing.T, client *helixdb.Client, provider embed.Provider, cfg Config) *Service {
-	t.Helper()
+// gammaFirst is a reranker that puts the text with "gamma" first, whatever order the leg gave it:
+// the two legs rank the three concepts differently, and the test is about the reranker's order.
+type gammaFirst struct{ calls int }
+
+func (g *gammaFirst) Name() string { return "fake-reranker" }
+
+func (g *gammaFirst) Rerank(_ context.Context, _ string, texts []string) ([]rerank.Score, error) {
+	g.calls++
+	out := make([]rerank.Score, 0, len(texts))
+	for i, text := range texts {
+		score := float32(0.5)
+		if strings.Contains(text, "gamma") {
+			score = 0.9
+		}
+		out = append(out, rerank.Score{Index: i, Value: score})
+	}
+	return out, nil
+}
+
+// searchOver builds a service over the test's server, its graph left as it is.
+func searchOver(client *helixdb.Client, provider embed.Provider, cfg Config) *Service {
 	return New(store.New(client), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg)
 }
 
@@ -46,8 +66,8 @@ func TestSearchRerankSwitchPerMode(t *testing.T) {
 		for _, on := range []bool{true, false} {
 			for _, ask := range []string{"absent", "on", "off"} {
 				t.Run(fmt.Sprintf("%s/switch=%t/rerank=%s", mode, on, ask), func(t *testing.T) {
-					rr := &fakeReranker{order: []int{2, 0, 1}}
-					svc := searchOver(t, client, fake, Config{Reranker: rr, RerankCandidates: 20, RerankWords: on, RerankVector: on})
+					rr := &gammaFirst{}
+					svc := searchOver(client, fake, Config{Reranker: rr, RerankCandidates: 20, RerankWords: on, RerankVector: on})
 					res, err := svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: mode,
 						RerankOn: ask == "on", SkipRerank: ask == "off"})
 					require.NoError(t, err)
@@ -64,7 +84,12 @@ func TestSearchRerankSwitchPerMode(t *testing.T) {
 						}
 						return
 					}
-					assert.Equal(t, mode+rerankSuffix, res.Mode)
+					// The word leg answers under its own name, fts; the vector leg under the mode's.
+					leg := mode
+					if mode == ModeWord {
+						leg = modeFTS
+					}
+					assert.Equal(t, leg+rerankSuffix, res.Mode)
 					assert.Equal(t, "fake-reranker", res.Reranker)
 					require.Len(t, res.Hits, 3)
 					assert.Equal(t, "c", res.Hits[0].Path, "the reranker's order is the answer's")
@@ -87,7 +112,7 @@ func TestSearchRerankerFailsInEachMode(t *testing.T) {
 		require.NoError(t, err)
 	}
 	for mode, leg := range map[string]string{ModeVector: ModeVector, ModeWord: modeFTS} {
-		svc := searchOver(t, client, fake, Config{Reranker: &fakeReranker{err: errors.New("down")}, RerankWords: true, RerankVector: true})
+		svc := searchOver(client, fake, Config{Reranker: &fakeReranker{err: errors.New("down")}, RerankWords: true, RerankVector: true})
 		res, err := svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: mode})
 		require.NoError(t, err, mode)
 		assert.Equal(t, leg, res.Mode, mode)
@@ -116,7 +141,7 @@ func TestSearchRerankerOverItsBound(t *testing.T) {
 	require.NoError(t, err)
 	client := testdb.New(t)
 	fake := embed.NewFake(store.VectorDim)
-	svc := searchOver(t, client, fake, Config{Reranker: bounded, RerankWords: true, RerankVector: true})
+	svc := searchOver(client, fake, Config{Reranker: bounded, RerankWords: true, RerankVector: true})
 	writer := token(t, svc, store.ScopeWrite)
 	for path, text := range map[string]string{"a": fixtureAlpha, "b": fixtureBeta, "c": "gamma"} {
 		_, _, err := svc.PutConcept(t.Context(), writer, "kb", path, "---\ntype: Note\n---\n"+text+"\n")

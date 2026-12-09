@@ -351,6 +351,9 @@ func TestAdminSearchRerankSwitches(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = off.PutConcept(t.Context(), tok, slugOps, pathDeploy, "---\ntype: How-to\n---\nДеплой canary first\n")
 	require.NoError(t, err)
+	// Two concepts, both found: the reranker is asked only when a leg answers more than one hit.
+	_, _, err = off.PutConcept(t.Context(), tok, slugOps, pathRollback, "---\ntype: How-to\n---\nCanary rollback second\n")
+	require.NoError(t, err)
 	words := service.New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}, RerankWords: true})
 	plain := service.New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 

@@ -29,6 +29,7 @@ const (
 	bodyTaskSecond = `{"title":"Second","path":"tasks/second"}`
 	pathTaskA      = "tasks/a"
 	pathDeploy     = "howto/deploy"
+	pathRollback   = "howto/rollback"
 	opsDeployPath  = "ops/howto/deploy"
 	// credentialSession and credentialBearer are the two credentials the
 	// login tests try.
