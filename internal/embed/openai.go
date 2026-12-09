@@ -14,8 +14,7 @@ import (
 	"time"
 )
 
-// OpenAIConfig configures an OpenAI-compatible /embeddings endpoint
-// (OpenRouter, Ollama's OpenAI layer, vLLM, ...).
+// OpenAIConfig configures an OpenAI-compatible /embeddings endpoint (OpenRouter, Ollama's OpenAI layer, vLLM).
 type OpenAIConfig struct {
 	// BaseURL is the API base, e.g. https://openrouter.ai/api/v1.
 	BaseURL string
@@ -23,33 +22,21 @@ type OpenAIConfig struct {
 	Model   string
 	// Dim is the stored vector size; sent as `dimensions` (MRL models).
 	Dim int
-	// QueryPrefix and DocPrefix are put before every text of that kind:
-	// Qwen3-Embedding expects an instruction before a query, e5 "query:" and
-	// "passage:".
+	// QueryPrefix and DocPrefix are put before every text of that kind: Qwen3-Embedding expects an instruction before a query.
 	QueryPrefix string
 	DocPrefix   string
-	// InputType sends input_type "query" / "document": Perplexity's
-	// embeddings refuse to answer without it.
+	// InputType sends input_type "query" / "document": Perplexity's embeddings refuse to answer without it.
 	InputType bool
-	// DataCollection is OpenRouter's provider.data_collection: "deny" asks
-	// that the text go only to providers that do not collect user data.
-	// Empty sends nothing — other OpenAI-compatible endpoints may refuse a
-	// field they do not know, so it is opt-in by setting, never by host. It
-	// is a request to the providers, not a guarantee: OpenRouter says its
-	// own data-policy tags are its best knowledge, not the providers' word.
-	// (OpenRouter's embeddings page, read 2026-12-03.)
+	// DataCollection is OpenRouter's provider.data_collection: "deny" asks that the text go only to providers that do not
+	// collect user data. Empty sends nothing, since another endpoint may refuse a field it does not know; it is a request, not a guarantee.
 	DataCollection string
 	// Batch is the number of texts per request (0 = 64).
 	Batch int
-	// Timeout is how long one request gets, the whole exchange from the
-	// call to the last byte of the answer (0 = DefaultTimeout). A request
-	// that runs out of it has its batch split in halves (embedBatch).
+	// Timeout is how long one request gets, the whole exchange (0 = DefaultTimeout); a request that runs out of it has its batch split (embedBatch).
 	Timeout time.Duration
 	// Client overrides the HTTP client (nil = Timeout applied).
 	Client *http.Client
-	// Attempts is how many times a request that failed in a way that can
-	// change is tried, with backoff, before its error is final (0 = 3). A
-	// failover's second endpoint takes 1: it is the one more try.
+	// Attempts is how many times a request that failed in a way that can change is tried, with backoff, before its error is final (0 = 3); a failover's second endpoint takes 1.
 	Attempts int
 }
 
@@ -57,7 +44,7 @@ type OpenAIConfig struct {
 type OpenAI struct {
 	cfg    OpenAIConfig
 	client *http.Client
-	// backoff is the base wait between retries (tests shorten it).
+	// backoff is the base wait between retries.
 	backoff time.Duration
 	// attempts is OpenAIConfig.Attempts, the default applied.
 	attempts int
@@ -68,8 +55,7 @@ const (
 	maxAttempts  = 3
 )
 
-// DefaultTimeout is how long one embeddings request gets when no setting
-// names it: `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, 30 by default.
+// DefaultTimeout is how long one embeddings request gets when no setting names it (CAPSA_EMBEDDINGS_TIMEOUT_SECONDS, 30 by default).
 const DefaultTimeout = 30 * time.Second
 
 // NewOpenAI validates the configuration and returns the provider.
@@ -108,12 +94,10 @@ func (p *OpenAI) Name() string { return p.cfg.Model }
 // Dim returns the stored vector size.
 func (p *OpenAI) Dim() int { return p.cfg.Dim }
 
-// Timeout is how long one of this provider's requests gets, the default
-// applied.
+// Timeout is how long one of this provider's requests gets, the default applied.
 func (p *OpenAI) Timeout() time.Duration { return p.cfg.Timeout }
 
-// DenyDataCollection is the one value of DataCollection: OpenRouter's
-// provider.data_collection "deny", the only routing preference capsa sends.
+// DenyDataCollection is the one value of DataCollection: OpenRouter's provider.data_collection "deny".
 const DenyDataCollection = "deny"
 
 type embeddingsRequest struct {
@@ -124,13 +108,10 @@ type embeddingsRequest struct {
 	Provider   *providerPref `json:"provider,omitempty"`
 }
 
-// providerPref is OpenRouter's provider object, with the one preference
-// capsa has a setting for.
 type providerPref struct {
 	DataCollection string `json:"data_collection"`
 }
 
-// embeddingItem is one vector of an embeddings answer.
 type embeddingItem struct {
 	Embedding []float32 `json:"embedding"`
 	Index     int       `json:"index"`
@@ -143,13 +124,9 @@ type embeddingsResponse struct {
 	} `json:"error"`
 }
 
-// Embed sends the texts in batches, with the kind's prefix, and returns one
-// vector per text in order. A rate limit, a server error or an exchange that
-// did not complete is retried with backoff; anything else is final and is
-// returned at once — a client error (bad key, unknown model), or an answer
-// that is not usable (a wrong dimension, a body that does not parse). A
-// request that runs out of time has its batch split and is asked again in
-// halves, down to one text (embedBatch).
+// Embed sends the texts in batches, with the kind's prefix, and returns one vector per text in order. A rate
+// limit, a server error or an exchange that did not complete is retried with backoff; anything else is final at
+// once. A request that runs out of time has its batch split in halves, down to one text (embedBatch).
 func (p *OpenAI) Embed(ctx context.Context, texts []string, kind Kind) ([][]float32, error) {
 	prefix, inputType := p.cfg.DocPrefix, "document"
 	if kind == Query {
@@ -171,14 +148,10 @@ func (p *OpenAI) Embed(ctx context.Context, texts []string, kind Kind) ([][]floa
 	return out, nil
 }
 
-// embedBatch embeds one batch within the time a request gets. A request that
-// runs out of time is not asked again as it was — the same texts take the
-// same time: the batch is split in halves and each half is asked on its own,
-// down to one text. A local model on a CPU can answer a few chunks where it
-// cannot answer sixty-four, and the smaller request fits the time. One text
-// that still runs out of time keeps the retries of any exchange that did not
-// complete; a caller whose own deadline has passed gets the error at once,
-// since every smaller request would fail alike.
+// embedBatch embeds one batch within the time a request gets: a request that runs out of time is not asked
+// again as it was, since the same texts take the same time. The batch is split in halves, down to one text. A
+// single text that still runs out of time keeps the retries of any exchange that did not complete; a caller whose
+// own deadline has passed gets the error at once.
 func (p *OpenAI) embedBatch(ctx context.Context, batch []string, inputType string) ([][]float32, error) {
 	vecs, err := p.request(ctx, batch, inputType)
 	if err == nil || !ranOutOfTime(ctx, err, len(batch)) {
@@ -196,19 +169,13 @@ func (p *OpenAI) embedBatch(ctx context.Context, batch []string, inputType strin
 	return append(first, second...), nil
 }
 
-// ranOutOfTime says whether a failed request has its batch split: it ended
-// with a timeout, the caller's context still lives, and there is more than
-// one text to halve. Only a deadline counts — the client's own timeout, or
-// a request's — not a dial or a handshake that timed out: an endpoint that
-// cannot be reached is not answered faster by a smaller request, and it
-// keeps the retries of an exchange that did not complete.
+// ranOutOfTime says whether a failed request has its batch split: a deadline, and not a dial or a handshake that
+// timed out, which a smaller request would not fix.
 func ranOutOfTime(ctx context.Context, err error, size int) bool {
 	return size > 1 && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded)
 }
 
-// request posts one batch and retries the failures worth retrying. A timeout
-// the caller can split by halving the batch is returned at once: asking for
-// the same texts again would run out of the same time.
+// request posts one batch and retries what can change; a timeout is returned at once for embedBatch to split.
 func (p *OpenAI) request(ctx context.Context, batch []string, inputType string) ([][]float32, error) {
 	body, err := p.requestBody(batch, inputType)
 	if err != nil {
@@ -217,9 +184,6 @@ func (p *OpenAI) request(ctx context.Context, batch []string, inputType string) 
 	return p.withRetries(ctx, body, len(batch))
 }
 
-// requestBody is the JSON of one batch: the model, the texts, the width, and
-// the two fields the configuration asks for — input_type and, under the
-// opt-in setting, the provider's data_collection.
 func (p *OpenAI) requestBody(batch []string, inputType string) ([]byte, error) {
 	req := embeddingsRequest{Model: p.cfg.Model, Input: batch, Dimensions: p.cfg.Dim}
 	if p.cfg.InputType {
@@ -235,8 +199,6 @@ func (p *OpenAI) requestBody(batch []string, inputType string) ([]byte, error) {
 	return body, nil
 }
 
-// withRetries asks the endpoint until the attempts run out, or until a
-// failure comes back that asking again cannot change.
 func (p *OpenAI) withRetries(ctx context.Context, body []byte, want int) ([][]float32, error) {
 	var lastErr error
 	for attempt := range p.attempts {
@@ -260,9 +222,7 @@ func (p *OpenAI) withRetries(ctx context.Context, body []byte, want int) ([][]fl
 	return nil, lastErr
 }
 
-// retryWait is how long the next attempt waits: the backoff doubled by the
-// attempt, but never under a Retry-After the endpoint named (at most ten
-// seconds of it).
+// retryWait is how long the next attempt waits: the backoff doubled by the attempt, never under a Retry-After the endpoint named (at most ten seconds of it).
 func retryWait(lastErr error, backoff time.Duration, attempt int) time.Duration {
 	wait := backoff * time.Duration(1<<(attempt-1))
 	if re, ok := errors.AsType[*statusError](lastErr); ok && re.retryAfter > 0 {
@@ -273,12 +233,8 @@ func retryWait(lastErr error, backoff time.Duration, attempt int) time.Duration 
 	return wait
 }
 
-// Retryable reports whether asking again can change the outcome: a rate
-// limit,
-// a server error, an answer with the wrong number of vectors, or an exchange
-// that did not complete. Anything else is final — a client error, a wrong
-// dimension, an index twice, a body that does not parse — and is returned at
-// once: the same answer came back after every backoff.
+// Retryable reports whether asking again can change the outcome: a rate limit, a server error, a wrong number of
+// vectors, an exchange that did not complete. Anything else is final: the same answer came back after every backoff.
 func Retryable(err error) bool {
 	if se, ok := errors.AsType[*statusError](err); ok {
 		return se.retryable
@@ -302,9 +258,7 @@ func (e *statusError) Error() string {
 	return fmt.Sprintf("embeddings API status %d: %s", e.status, e.message)
 }
 
-// transportError is an exchange that did not complete: the request never
-// reached the provider, or the answer was cut on its way back. No answer was
-// given, so the next attempt is worth making.
+// transportError is an exchange that did not complete: no answer was given, so the next attempt is worth making.
 type transportError struct{ err error }
 
 func (e *transportError) Error() string { return e.err.Error() }
@@ -312,10 +266,8 @@ func (e *transportError) Error() string { return e.err.Error() }
 func (e *transportError) Unwrap() error { return e.err }
 
 func (p *OpenAI) post(ctx context.Context, body []byte, want int) ([][]float32, error) {
-	// 64 vectors of 1024 floats come to about 1 MB of JSON text: a fixed
-	// 1 MiB cap truncated the answer of a first import, the cut JSON did
-	// not parse, and the client read that as "0 vectors". The cap follows
-	// the request: every float gets 32 bytes, plus slack.
+	// The cap follows the request: 64 vectors of 1024 floats come to about 1 MB, and a fixed 1 MiB cap truncated an
+	// answer, whose cut JSON did not parse. Every float gets 32 bytes, plus slack.
 	limit := int64(want)*int64(p.cfg.Dim)*32 + 1<<16
 	x, err := p.send(ctx, body, limit)
 	if err != nil {
@@ -324,22 +276,14 @@ func (p *OpenAI) post(ctx context.Context, body []byte, want int) ([][]float32, 
 	return p.decode(x, want)
 }
 
-// exchange is what an exchange yields once it has been read: the body up to
-// the cap, and the two things the judgement reads of the answer — the
-// status and the headers, a Retry-After among them. The connection is
-// closed before it is handed over.
+// exchange is an answer once read: the body up to the cap, the status and the headers (a Retry-After among them).
 type exchange struct {
 	raw    []byte
 	status int
 	header http.Header
 }
 
-// send is the exchange: the request built and sent, the answer read up to
-// the cap. Everything that went wrong before an answer could be judged — a
-// request that could not be built, an exchange that did not complete, an
-// answer cut on its way back — comes back as its own error, transport ones
-// as a transportError: no answer was given, so the next attempt is worth
-// making.
+// send is the exchange; everything that went wrong before an answer could be judged comes back as a transportError.
 func (p *OpenAI) send(ctx context.Context, body []byte, limit int64) (*exchange, error) {
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/embeddings", bytes.NewReader(body))
 	if err != nil {
@@ -361,10 +305,6 @@ func (p *OpenAI) send(ctx context.Context, body []byte, limit int64) (*exchange,
 	return &exchange{raw: raw, status: resp.StatusCode, header: resp.Header}, nil
 }
 
-// decode judges the answer: a status that is not 200 is the provider's
-// error, a 200 that says error the same, a 200 with fewer vectors than
-// texts a provider hiccup worth asking again, and a full 200 the vectors in
-// the request's order.
 func (p *OpenAI) decode(x *exchange, want int) ([][]float32, error) {
 	var out embeddingsResponse
 	if err := json.Unmarshal(x.raw, &out); err != nil && x.status == http.StatusOK {
@@ -376,10 +316,7 @@ func (p *OpenAI) decode(x *exchange, want int) ([][]float32, error) {
 	if out.Error != nil {
 		return nil, &statusError{status: x.status, message: truncate(out.Error.Message, 300)}
 	}
-	// A 200 with fewer vectors than texts is a provider hiccup, not an answer:
-	// OpenRouter routes one model to several providers and one of them
-	// sometimes answers an empty list. Retryable, so the next attempt lands
-	// on another provider.
+	// A 200 with fewer vectors than texts is a provider hiccup, not an answer: retryable, so that the next attempt lands elsewhere.
 	if len(out.Data) != want {
 		return nil, &statusError{status: x.status, retryable: true,
 			message: fmt.Sprintf("embeddings API returned %d vectors for %d texts", len(out.Data), want)}
@@ -387,9 +324,7 @@ func (p *OpenAI) decode(x *exchange, want int) ([][]float32, error) {
 	return p.vectors(out, want)
 }
 
-// statusError is the error of an answer whose status is not 200: the
-// provider's message, or the body where it said nothing. 429 and 5xx come
-// back retryable, 429 with the wait its header names.
+// statusError is the error of an answer whose status is not 200; 429 and 5xx come back retryable, 429 with the wait its header names.
 func (p *OpenAI) statusError(x *exchange, out embeddingsResponse) error {
 	message := ""
 	if out.Error != nil {
@@ -411,8 +346,6 @@ func (p *OpenAI) statusError(x *exchange, out embeddingsResponse) error {
 	return se
 }
 
-// vectors checks the answer's vectors: each index once, in the request's
-// order, and each as wide as the model was asked for.
 func (p *OpenAI) vectors(out embeddingsResponse, want int) ([][]float32, error) {
 	slices.SortFunc(out.Data, func(a, b embeddingItem) int { return a.Index - b.Index })
 	vecs := make([][]float32, want)

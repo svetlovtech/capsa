@@ -8,12 +8,8 @@ import (
 	"unicode"
 )
 
-// Fake is a deterministic Provider for tests and CI: a hashed bag of words,
-// so texts that share words land close together. It imitates a lexical
-// embedder, not a semantic one — a quality claim needs a real model. Err,
-// when set, makes Embed fail with it (the provider-down path); Class, when
-// set, makes Embed fail with an error of that class — why a provider fails,
-// as the client's own errors name it — and no message.
+// Fake is a deterministic Provider for tests and CI, a hashed bag of words: texts that share words land close together.
+// It imitates a lexical embedder, not a semantic one: a quality claim needs a real model.
 type Fake struct {
 	dim int
 	// Err is returned by Embed when it is not nil.
@@ -36,9 +32,7 @@ func (f *Fake) Name() string { return "fake" }
 // Dim returns the vector size.
 func (f *Fake) Dim() int { return f.dim }
 
-// Embed hashes the words of every text into a unit vector. The first five
-// runes of a word stand for the word, which is a crude stem in an inflected
-// language (two forms of one word collide).
+// Embed hashes the words of every text into a unit vector; the first five runes of a word stand for the word, a crude stem.
 func (f *Fake) Embed(_ context.Context, texts []string, _ Kind) ([][]float32, error) {
 	if f.Err != nil {
 		return nil, f.Err

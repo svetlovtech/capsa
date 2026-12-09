@@ -14,24 +14,15 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The console's session. A person signs in on the
-// admin API and gets a session in an HttpOnly cookie; the admin API alone
-// admits that cookie, and only to a request from the console's own origin
-// over loopback. /mcp keeps Wrap and never reads a cookie: a test pins it.
-
-// SessionCookie is the name of the cookie a console session rides.
+// SessionCookie is the name of the cookie a console session rides: HttpOnly, admitted by the admin API alone,
+// from the console's own origin over loopback. /mcp keeps Wrap and never reads a cookie.
 const SessionCookie = "capsa_session"
 
-// WrapAdmin is the gate of the admin API alone. A request that carries an
-// Authorization header goes through Wrap exactly as on /mcp — a bearer is
-// exempt from the origin check, since it rides no cookie. A request with no
-// Authorization header that carries the session cookie is admitted through
-// svc.SessionToken as a token with the admin scope, when it comes from the
-// console's own origin (SameOrigin; else 403, the session untouched) and
-// from loopback (Loopback): a session that ran out, or one of a disabled
-// user, is 401 with the cookie cleared; a store that fails is 503, as for a
-// token. A request with neither is Wrap's own 401. The scope is asked of a
-// session as of a token.
+// WrapAdmin is the gate of the admin API alone. A bearer goes through Wrap exactly as on /mcp, exempt from the
+// origin check. A session cookie is admitted through svc.SessionToken as a token with the admin scope when it comes
+// from the console's own origin (SameOrigin; else 403, the session untouched) and from loopback (Loopback): a session
+// that ran out or belongs to a disabled user is 401 with the cookie cleared, and a store that fails is 503. A request
+// with neither is Wrap's own 401.
 func WrapAdmin(svc *service.Service, scope string, next http.Handler) http.Handler {
 	asBearer := Wrap(svc, scope, next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -68,14 +59,10 @@ func WrapAdmin(svc *service.Service, scope string, next http.Handler) http.Handl
 	})
 }
 
-// SameOrigin tells whether r comes from the console's own origin. A browser
-// names its site on every request that carries one: `Sec-Fetch-Site` is
-// `same-origin`, or `none` — an address typed, a bookmark, no site at all.
-// A request without that header is judged by `Origin`: its host must be the
-// console's (`Host`). Anything else — `cross-site`, `same-site` (a sibling
-// on the same registrable domain, which SameSite=Strict does not stop), a
-// foreign Origin, `null`, or no header at all, which is not a browser — is
-// refused: a script has no origin, and scripts have bearer tokens.
+// SameOrigin tells whether r comes from the console's own origin: `Sec-Fetch-Site` is `same-origin` or `none`, or
+// a request without that header has `Origin` whose host is the console's (`Host`). Anything else is refused: `same-site`
+// is a sibling on the same registrable domain, which SameSite=Strict does not stop; no header at all is not a browser,
+// and scripts have bearer tokens.
 func SameOrigin(r *http.Request) bool {
 	switch r.Header.Get("Sec-Fetch-Site") {
 	case "same-origin", "none":
@@ -89,19 +76,15 @@ func SameOrigin(r *http.Request) bool {
 	return err == nil && u.Host != "" && strings.EqualFold(u.Host, r.Host)
 }
 
-// Loopback tells whether the request's peer is loopback: 127.0.0.0/8 or
-// ::1. The peer is the TCP peer and nothing a header says: behind the
-// operator's proxy every request is the proxy's, from loopback. An address
-// that is not an IP — a unix socket, nothing — is not loopback.
+// Loopback tells whether the request's peer is loopback (127.0.0.0/8, ::1): the TCP peer and nothing a header says,
+// so behind the operator's proxy every request is the proxy's. An address that is not an IP is not loopback.
 func Loopback(r *http.Request) bool {
 	addr, err := netip.ParseAddr(Peer(r))
 	return err == nil && addr.IsLoopback()
 }
 
-// Peer is the host of the request's peer: the TCP peer, never a header —
-// a forwarded address is whoever sent it. The login's throttle counts a
-// caller by it; behind the operator's proxy every browser is the proxy's,
-// one peer.
+// Peer is the host of the request's peer: the TCP peer, never a header, since a forwarded address is whoever sent
+// it. The login's throttle counts a caller by it.
 func Peer(r *http.Request) string {
 	host := r.RemoteAddr
 	if h, _, err := net.SplitHostPort(host); err == nil {
@@ -110,22 +93,14 @@ func Peer(r *http.Request) string {
 	return host
 }
 
-// LoopbackOnly answers 404 to a peer that is not loopback, before next runs:
-// the console, its files and the routes of the login are nobody's from
-// outside. capsa binds loopback by default; bound wider by mistake, these
-// are still not reached. The answer is the mux's own not-found — the same
-// status, body and Content-Type an unknown path gets — so a peer from
-// outside cannot tell a hidden route from one that is not there. The route
-// is mounted with MountLoopbackOnly, whose twin puts the other methods
-// behind this gate too. LoopbackOnly tells nobody of a refusal;
-// MountLoopbackOnly is given the server's Observer (RefusalLog).
+// LoopbackOnly answers 404 to a peer that is not loopback, before next runs: the console, its files and the routes
+// of the login are nobody's from outside. The answer is the mux's own not-found, so a peer from outside cannot tell a
+// hidden route from one that is not there. The route is mounted with MountLoopbackOnly, whose twin puts the other
+// methods behind this gate too; LoopbackOnly itself tells nobody of a refusal.
 func LoopbackOnly(next http.Handler) http.Handler {
 	return refusedOutside(nil, "", next)
 }
 
-// refusedOutside is the gate of the loopback-only routes, telling onRefusal
-// — when it is not nil — of each refusal with the route's name, after the
-// answer is written.
 func refusedOutside(onRefusal Observer, route string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !Loopback(r) {
@@ -139,11 +114,9 @@ func refusedOutside(onRefusal Observer, route string, next http.Handler) http.Ha
 	})
 }
 
-// SetSessionCookie writes the session's token into the cookie: HttpOnly,
-// SameSite=Strict, Path=/, for ttl — absolute, not renewed by use. Secure
-// is set when the request says it came over TLS (`X-Forwarded-Proto:
-// https`, the operator's proxy on loopback) and not otherwise: behind a
-// tunnel that does not say it, the cookie must still be sent.
+// SetSessionCookie writes the session's token into the cookie: HttpOnly, SameSite=Strict, Path=/, for ttl, which is
+// absolute and not renewed by use. Secure is set only when the request says it came over TLS (X-Forwarded-Proto:
+// https): behind a tunnel that does not say it, the cookie must still be sent.
 func SetSessionCookie(w http.ResponseWriter, r *http.Request, token string, ttl time.Duration) {
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is the proxy's word (X-Forwarded-Proto), not a constant: behind a tunnel that does not say it the cookie must still be sent
 		Name:     SessionCookie,
@@ -169,8 +142,7 @@ func ClearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// overTLS reads what the proxy in front of capsa says of the request's
-// scheme: the first of the list is the client's own.
+// overTLS reads what the proxy says of the request's scheme; the first of the list is the client's own.
 func overTLS(r *http.Request) bool {
 	proto, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
 	return strings.EqualFold(strings.TrimSpace(proto), "https")
