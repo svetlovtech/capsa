@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **server** — `capsa serve` says whether a newer release is out: it asks GitHub for the latest release once a day and `GET /api/admin/update` answers the running version, that release and whether it is greater (`POST /api/admin/update/check` asks again, at most once a minute); `CAPSA_UPDATE_CHECK=off` turns it off.
+
 ### Changed
 
 - **search** — a configured reranker has a switch per mode: `CAPSA_RERANK_WORDS` (on) and `CAPSA_RERANK_VECTOR` (off) decide whether it orders the answer of the word search and of the vector search, the admin route's `rerank=on|off` chooses for one search, and `CAPSA_RERANK_TIMEOUT_SECONDS` bounds one call (30 s by default).

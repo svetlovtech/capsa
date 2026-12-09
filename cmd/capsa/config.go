@@ -104,6 +104,16 @@ var configSettings = []setting{
 	{name: "CAPSA_MCP_MAX_RESULT_BYTES", value: func(c *capsa.Config) string { return strconv.Itoa(c.MaxResultBytes) }, scope: shared,
 		note: "the MCP server's own settings"},
 	{name: "CAPSA_TOOLS", value: func(c *capsa.Config) string { return strings.Join(c.Tools, ",") }, scope: shared},
+	{name: "CAPSA_UPDATE_CHECK", value: func(c *capsa.Config) string { return onOrOff(c.UpdateCheck) }, scope: shared,
+		note: "whether the server asks GitHub whether a newer release is out: off turns it off"},
+}
+
+// onOrOff is a setting that takes the two words, as the template writes them.
+func onOrOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
 }
 
 // readinessAddrEnvName is not a setting, but belongs to the machine as the local ones do.

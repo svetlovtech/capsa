@@ -31,6 +31,7 @@ Every message an installer meets, with its cause and its fix, is in
   Ask which: hosted (the provider sees every text of a bundle) or local. `CAPSA_EMBEDDINGS_BASE_URL`,
   `CAPSA_EMBEDDINGS_API_KEY` and `CAPSA_EMBEDDINGS_MODEL` in the environment when `capsa init` runs are
   written into its env file; with Docker, `--local-embeddings` keeps the text on the machine.
+- [ ] Say that `capsa serve` asks GitHub once a day whether a newer release is out — the running version in its `User-Agent`, nothing else; `CAPSA_UPDATE_CHECK=off` in the env file turns it off.
 
 ## 2. Install — `capsa init`
 
@@ -38,10 +39,8 @@ The flags, one a line:
 
 - `--docker` — Compose starts capsa and a HelixDB server from the embedded compose files (the default when
   `docker` is on the PATH and its daemon answers). `--data-dir DIR`: the server's data on an existing directory of the user's, on an encrypted disk by choice.
-- `--helix URL` — a server that already exists: nothing is started, and a systemd user unit is written
-  (not enabled).
-- `--home DIR`, `--http-port N`, `--helix-port N` — the home (default `~/.config/capsa`), and the two
-  ports, 8116 and 6969 on `127.0.0.1`.
+- `--helix URL` — a server that already exists: nothing is started, and a systemd user unit is written (not enabled).
+- `--home DIR`, `--http-port N`, `--helix-port N` — the home (default `~/.config/capsa`), and the two ports, 8116 and 6969 on `127.0.0.1`.
 - `--local-embeddings` — also start the local embeddings model (a 5 GB image is pulled).
 - `--login NAME` — the console's login, the OS user's name by default; `--password-stdin` reads the
   password from the first line of the input, without it a terminal asks twice.
