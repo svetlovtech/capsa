@@ -10,7 +10,7 @@ Start a new chat and pick up where you left off. Ask your assistant to save a pr
 
 ## What capsa is
 
-**capsa** is a memory and knowledge base for AI agents, over a HelixDB server you run yourself: nothing is hosted but the database. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and remembers raw notes into it. All of it goes over the Model Context Protocol: Streamable HTTP at `/mcp`, or stdio through `capsa mcp`.
+**capsa** is a memory and knowledge base for AI agents, over a HelixDB server you run yourself: nothing is hosted but the database. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and stores what it learns while the session lives. All of it goes over the Model Context Protocol: Streamable HTTP at `/mcp`, or stdio through `capsa mcp`.
 
 [![CI](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml/badge.svg)](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/svetlovtech/capsa)](https://github.com/svetlovtech/capsa/releases) [![License](https://img.shields.io/github/license/svetlovtech/capsa)](LICENSE) [![Go](https://img.shields.io/github/go-mod/go-version/svetlovtech/capsa)](https://go.dev/) [![Go Reference](https://pkg.go.dev/badge/github.com/svetlovtech/capsa.svg)](https://pkg.go.dev/github.com/svetlovtech/capsa) [![Codecov](https://codecov.io/gh/svetlovtech/capsa/graph/badge.svg)](https://codecov.io/gh/svetlovtech/capsa)
 
@@ -20,7 +20,7 @@ Start a new chat and pick up where you left off. Ask your assistant to save a pr
 
 Four things a reader can check:
 
-- **Files.** A knowledge base is a directory of [OKF](https://okf.md) Markdown: typed concepts with YAML frontmatter and links. `capsa import` takes the directory in, and `capsa export` gives the same files back, byte for byte.
+- **Files.** A knowledge base is a directory of [OKF](https://okf.md) Markdown: typed concepts with YAML frontmatter and links. `capsa import` takes the directory in, and `capsa export` gives the same files back, byte for byte. **capsa is the store**: an agent writes a concept, a task and a task's note into it with its tools, and never a file to import later; `capsa import` is a way in once and `capsa export` a way out.
 - **No model in retrieval.** A search costs one embeddings call and a sort. On the benchmark corpus, 80 % of the 70 answerable questions had the right file among the first five hits (2026-12-05; [the benchmark](docs/benchmark.md)). A raw note becomes a concept by the agent's own work and its own tokens. No model stands between a note and its store; capsa records the decision.
 - **One binary, one server.** OKF Markdown bundles live on one HelixDB server — the graph, the vectors and the words in one database, where others run one for each. `docker compose up -d` runs both, `capsa init` or the setup skill installs them, and one token connects an agent.
 - **Discipline.** Typed concepts and a linter of 53 rules. An audit feed lists every write (`memory_changes`), and no answer is larger than its budget (`CAPSA_MCP_MAX_RESULT_BYTES`).
@@ -167,7 +167,7 @@ The token is in the process's environment, so every process that client spawns c
 
 ### Hooks
 
-A host's hook puts the brief before the agent without being asked: `capsa hook session-start` prints where the work stood — the open and the held tasks of a bundle, the last changes and the count of the waiting episodes, identifiers alone — and `capsa hook pre-compact` prints the line that names the checkpoint skill, or with `--summary` the instruction for a compaction summary.
+A host's hook puts the brief before the agent without being asked: `capsa hook session-start` prints where the work stood — the open and the held tasks of a bundle, the last changes, identifiers alone — and `capsa hook pre-compact` prints the line that names the checkpoint skill, or with `--summary` the instruction for a compaction summary.
 Both fail open: without a token or a server they exit 0 and the session goes on. Claude Code installs the plugin with `claude plugin marketplace add svetlovtech/capsa` and `claude plugin install capsa@capsa`; Codex and OpenCode are configured as [docs/hooks.md](docs/hooks.md) says.
 
 ## How a search answers
@@ -224,7 +224,7 @@ A bundle is a boundary. Who may read: a token with `--bundles` sees its bundles.
 
 Keep one person's memory in one bundle. Areas are folders, tags and types in it: `work/aurora` and `personal/travel` link.
 
-Split only where an agent must not read the other part, as work from personal. The two have no link, and an inbox and tasks each. Each agent's token names its bundle (`capsa token create --bundles work`); an unrestricted token searches both.
+Split only where an agent must not read the other part, as work from personal. The two have no link, and tasks each. Each agent's token names its bundle (`capsa token create --bundles work`); an unrestricted token searches both.
 
 To join two (a second `index.md` fails the lint):
 
@@ -304,7 +304,7 @@ With a local embeddings endpoint nothing is billed; with a hosted one, the query
 
 ## Security
 
-capsa is as safe as the one HelixDB server that holds it. The concepts with their chunks and vectors, the episodes, the tokens' hashes and the two logs are that server's data. Whoever reaches the server reads all of it. The protection is the host's — the rules below, and the recipes in [docs/hardening.md](docs/hardening.md). [SECURITY.md](SECURITY.md) has the threat model, the exact property lists and how to report a vulnerability.
+capsa is as safe as the one HelixDB server that holds it. The concepts with their chunks and vectors, the tokens' hashes and the two logs are that server's data. Whoever reaches the server reads all of it. The protection is the host's — the rules below, and the recipes in [docs/hardening.md](docs/hardening.md). [SECURITY.md](SECURITY.md) has the threat model, the exact property lists and how to report a vulnerability.
 
 ### The server's protection
 
@@ -320,7 +320,7 @@ Each of these is a setting of the server's or of its host's; [docker-compose.yml
 
 ### A copy of the data
 
-A copy of the server's data directory is the whole knowledge base. It holds the concepts with their chunks and vectors, the episodes, the tokens, the users and the sessions, and the two logs. `capsa export` carries the concepts alone; an episode, a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the named volume `helixdata`. Keep the configuration beside the archive (`capsa config export`). After a restore, a vector made under another model, recipe or width stays pending until `capsa index` makes it again. The backup and the restore, command by command, are in [docs/hardening.md](docs/hardening.md).
+A copy of the server's data directory is the whole knowledge base. It holds the concepts with their chunks and vectors, the tokens, the users and the sessions, and the two logs. `capsa export` carries the concepts alone; a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the named volume `helixdata`. Keep the configuration beside the archive (`capsa config export`). After a restore, a vector made under another model, recipe or width stays pending until `capsa index` makes it again. The backup and the restore, command by command, are in [docs/hardening.md](docs/hardening.md).
 
 ### The model
 
@@ -329,13 +329,12 @@ A copy of the server's data directory is the whole knowledge base. It holds the 
 | The structure | Paths, types, tags, statuses, bundle titles and the link graph, readable to whoever reaches the server. |
 | The vectors | A function of the text: embedding inversion reconstructs part of a chunk's text (the measured rates are in [SECURITY.md](SECURITY.md)). Treat a stored vector as the text it came from. |
 | The capsa process | Holds the knowledge in memory: anyone who can run code as that user reads it and reaches the server as capsa. |
-| The embeddings provider | Sees the text of every chunk, every episode while it waits and every query — the first endpoint and the fallback alike; the reranker, when on, sees the query and the best chunk of each of its candidates. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers, not a guarantee. A local endpoint keeps the text on your host. |
-| A model | Is called by capsa nowhere — not in retrieval, not in consolidation. |
+| The embeddings provider | Sees the text of every chunk and every query — the first endpoint and the fallback alike; the reranker, when on, sees the query and the best chunk of each of its candidates. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers, not a guarantee. A local endpoint keeps the text on your host. |
+| A model | Is called by capsa nowhere — not in retrieval, not on a write. |
 | A token | Is the access control: anyone with a valid one reads the knowledge. A token is `mem_` plus 32 random base64url characters, shown once and stored as a hash; no default token exists, the first is made with the CLI. |
 | A scope | `read`, `write` or `admin`, with an optional bundle restriction that holds in every search mode and on every read and write: a foreign bundle answers 404 on reads, 403 on writes, and the routes of the whole installation answer 403 to a bundle-restricted admin token. |
 | The console's session | A token's equal on the admin API alone: the `admin` scope, no bundle restriction, loopback alone. |
 | The server | Speaks plain HTTP on loopback and has no TLS: expose it only behind a TLS reverse proxy. JSON bodies are capped at 4 MiB; nothing is rate limited but the console's login. |
-| A consolidation | Never deprecates and never edits a `human-reviewed` concept: a write that cites episodes onto one is refused. A `verified` event is an admin's to write. |
 
 ## Configuration
 
@@ -361,12 +360,12 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_EMBEDDINGS_DATA_COLLECTION` | *(empty)* | `deny` sends `provider.data_collection: deny` with every embeddings call — OpenRouter only, which then routes the text only to providers that do not collect user data. A request to the providers, not a guarantee. The field goes to a fallback endpoint too: it must accept it. |
 | `CAPSA_EMBEDDINGS_RECIPE` | `v2` | What text a chunk is embedded as: `v2`, the default, is the concept's title before the chunk's text; `v1` is the section's breadcrumb and the chunk's text. A switch makes every vector again at the next index pass ([the benchmark](docs/benchmark.md) has both measured). |
 | `CAPSA_FTS_NORM` | `0` | The word search's opt-in normalisation. `1`: a chunk's heading and text are stored normalised — lower case, `ё` → `е`, a Russian word reduced to its stem — under a BM25 index of its own. `0`: the engine's own index over the text. |
-| `CAPSA_INDEX_INTERVAL_SECONDS` | `120` | How often the worker embeds the chunks and the episodes left pending, makes a page of near edges, and returns `in_progress` tasks whose lease ran out to `open`. |
+| `CAPSA_INDEX_INTERVAL_SECONDS` | `120` | How often the worker embeds the chunks left pending, makes a page of near edges, and returns `in_progress` tasks whose lease ran out to `open`. |
 | `CAPSA_TASK_LEASE_SECONDS` | `900` | How long a claim holds a task; must be greater than 0. The server's clock decides when a lease has run out. |
 | `CAPSA_QUERYLOG_RETENTION_DAYS` | `30` | How long the query log keeps a logged search; `0` keeps every row, at most 3650. A row no fold of the statistics counted is never deleted. |
 | `CAPSA_INSTRUCTIONS_FILE` | *(empty)* | A file whose text replaces the MCP server's built-in instructions. Empty: the built-in text. At most 16 KiB. |
 | `CAPSA_MCP_MAX_RESULT_BYTES` | `32768` | No MCP answer is larger than this as JSON; a longer one is cut and says so. At least 1024. |
-| `CAPSA_TOOLS` | *(empty: all four)* | The MCP tool groups on, comma-separated: `memory`, `consolidate`, `tasks`, `lint`, and `core` — the five tools every agent needs, which narrows `memory` to them. `memory` is always on unless the list names `core`; an unknown name is refused at start. The fifth group, `literal` (`memory_grep`), is off by default: a list names it to turn it on. |
+| `CAPSA_TOOLS` | *(empty: all three)* | The MCP tool groups on, comma-separated: `memory`, `tasks`, `lint`, and `core` — the five tools every agent needs, which narrows `memory` to them. `memory` is always on unless the list names `core`; an unknown name is refused at start, and a removed one (`consolidate`, `skills`) as removed. The fifth group, `literal` (`memory_grep`), is off by default: a list names it to turn it on. |
 | `CAPSA_RERANK_BASE_URL` | *(empty)* | Optional reranker endpoint, any provider with an HTTP `/rerank` route. Empty: no reranking ([reranking](#reranking-optional)). |
 | `CAPSA_RERANK_API_KEY` | *(empty)* | Key for a hosted reranker; empty for a local one. |
 | `CAPSA_RERANK_MODEL` | *(empty)* | The reranker's model name, as the provider spells it. |
@@ -398,7 +397,7 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 | Command | Flags | What it does |
 | --- | --- | --- |
 | `capsa` | none | Prints help. |
-| `capsa serve` | none | The server — `/mcp`, `/api/admin`, `/admin/`, `/healthz`, `/readyz` — and the worker: it returns tasks whose lease ran out, and when there is an embeddings provider it embeds the chunks and episodes left pending and makes a page of near edges, at start and every `CAPSA_INDEX_INTERVAL_SECONDS`. |
+| `capsa serve` | none | The server — `/mcp`, `/api/admin`, `/admin/`, `/healthz`, `/readyz` — and the worker: it returns tasks whose lease ran out, and when there is an embeddings provider it embeds the chunks left pending and makes a page of near edges, at start and every `CAPSA_INDEX_INTERVAL_SECONDS`. |
 | `capsa ready` | none | Probes `/readyz` of a running server; the container healthcheck. Loopback only (`READINESS_ADDR` overrides). |
 | `capsa doctor` | `--fix` (accepted; changes nothing) | The server reached and ready, its storage, the graph's indexes and its own diagnostics. `warn` names what to run and keeps `ready` true; a server that does not answer, or an index of another definition, exits 1. |
 | `capsa init` | `--home` (default `~/.config/capsa`), `--docker`, `--data-dir DIR` (with `--docker`), `--helix URL`, `--http-port` (default 8116), `--helix-port` (default 6969), `--local-embeddings`, `--login`/`-l`, `--password-stdin`/`-p`, `--client`/`-c`, `--transport`/`-t`, `--apply`/`-a`, `--bundle`/`-b DIR`, `--slug`/`-s`, `--exclude`/`-e PATTERN` (repeatable), `--wrap`/`-w`, `--allow-secrets`, `--yes`/`-y` | Sets up capsa on a host (in a container: exit 2): the home's env file, a server, the console's login, two tokens (`admin`, `agent`) shown once, an import and a client's entry. `--docker` runs the compose files the binary carries — with `--data-dir DIR`, the server's data on that existing directory of the operator's, in place of the named volume; without it a systemd user unit is written, and `--helix URL` uses a server that exists. The document names the step it stopped at (exit 1, everything before it standing). An env file already in the home is refused (exit 1) unless `--yes`. |
@@ -416,7 +415,7 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 | `capsa index` | none | Embeds every pending chunk, then makes the near edges of the concepts whose vectors are all made, and prints `{"embedded": M, "near_edges": N}` (`near_edges` when any was made), with `failed: K` when the provider refused some. Exits 1 while any chunk is refused, or without an embeddings endpoint. |
 | `capsa stats` | none | Bundles with their indexing state (`pending_chunks`, `stale_embeddings`, `near_waiting`), query-log aggregates per tool, the token count, and this process's write counters under `resends`. |
 | `capsa mcp` | none; the token from `CAPSA_TOKEN` | The MCP server over stdio: the same tools as `/mcp`, every call made as that token. Exit 2 without it, exit 1 for a token that is not active. Only the protocol reaches stdout. |
-| `capsa hook` | `session-start`: `--bundle`/`-b SLUG`, `--limit`/`-n` (0 to 100; 0 is 10), `--format`/`-f` (`text`, the default; `json`); `pre-compact`: `--summary` | For a host's hook. `session-start` prints where the work stood — the token, the open and the held tasks of the bundle named, the last changes and the count of the waiting episodes — as at most 40 lines or one JSON document; `pre-compact` prints the line that names the checkpoint skill, or with `--summary` the instruction for a compaction summary. Both exit 0 whatever they meet, 2 on a usage error ([docs/hooks.md](docs/hooks.md)). |
+| `capsa hook` | `session-start`: `--bundle`/`-b SLUG`, `--limit`/`-n` (0 to 100; 0 is 10), `--format`/`-f` (`text`, the default; `json`); `pre-compact`: `--summary` | For a host's hook. `session-start` prints where the work stood — the token, the open and the held tasks of the bundle named, the last changes — as at most 40 lines or one JSON document; `pre-compact` prints the line that names the checkpoint skill, or with `--summary` the instruction for a compaction summary. Both exit 0 whatever they meet, 2 on a usage error ([docs/hooks.md](docs/hooks.md)). |
 | `capsa config show` | `--json`/`-j` | Every `CAPSA_*` setting with the value in effect — a table or one JSON document — secrets masked. No server. |
 | `capsa config export` | `--out`/`-o`, `--format`/`-f` (`env`, the default; `json`), `--redact`/`-r`, `--force` | The shared settings as one `0600` env file for another machine. The file holds the keys themselves, so without `--redact` `--out` is required. |
 | `capsa config check` | none | On the other machine, with `ENV_FILE` naming the export: the server reached and ready, its indexes built, the embedding model this machine would use. Exits 1 when the server could not be reached. |
@@ -477,7 +476,7 @@ The fourth kind runs over private material and skips without it, on purpose. Bef
 None of it dated:
 
 1. Files and assets: content-addressed blobs, text extraction, upload — no binary file has a door yet.
-2. Consolidation's second slice: restoring an old version and reopening an episode — no tool does either today. It also brings the built-in worker behind an opt-in setting, a second caller of the same service methods. The worker's paragraph goes into [docs/design.md](docs/design.md) and SECURITY.md before any of its code.
+2. Restoring an old version — `memory_restore`: no tool does it today.
 3. Skills as the standard MCP extension (`io.modelcontextprotocol/skills`), if anyone asks for them.
 
 **Decided:** push is the Events extension's stream — a subscription the client opens, since the official Go SDK cannot send a server notification outside one; no private protocol is built ([docs/mcp.md](docs/mcp.md) §6a).

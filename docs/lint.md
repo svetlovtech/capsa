@@ -165,7 +165,6 @@ by type (concepts, islands, unknown_keys, giants, one_word_titles, no_descriptio
 by writer (concepts, islands, unknown_keys, giants, one_word_titles, no_description):
   (none)              2    2    1    0    1    2
   agent:a             2    0    2    0    1    0
-Backlog: nothing waiting.
 ```
 
 One count a signal: the findings of `CAPSA-I015` (islands), `CAPSA-W005`
@@ -175,15 +174,13 @@ description), `OKF-I003` (unverified), `OKF-I005` (stale) and `OKF-I007`
 (dangling links). The same counts come by folder (the first segment of the
 path), by type and by writer (`generated.by`), ten rows at a time, the most
 first; a row carries its concepts, so a reader sees which folder's concepts
-are mostly islands. The backlog is a stored bundle's alone: the waiting
-episodes and the oldest of them.
+are mostly islands.
 
 Counts and identifiers alone leave the service — a folder, a type, a key's
 name and a writer, never a body, a title or a description:
 `Service.Hygiene(ctx, tok, slug)`, `LintHygieneAs` for the CLI, and `GET
 /bundles/{slug}/hygiene` on both doors. A directory gets the same block from
-`okf.HygieneOf`, and its last line says `Backlog: none — a directory has no
-episode log.`
+`okf.HygieneOf`.
 
 ### One file, no bundle
 
