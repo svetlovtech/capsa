@@ -4,13 +4,13 @@ A reference for a change to the console. `ui/src/styles.css` is this file's
 projection; where they differ, this file wins. The landing page has its own
 [site/DESIGN.md](../../site/DESIGN.md).
 
-The console is a React application with twelve screens behind a login: seven
+The console is a React application with eleven screens behind a login: six
 sections in the rail, a section of two screens (System) or three (Memory, Activity)
 carrying a switcher between them.
 
 ## The direction
 
-- A screen is a user's task. The rail names seven tasks, not the API's listings.
+- A screen is a user's task. The rail names six tasks, not the API's listings.
 - The first screen, Today, answers before a section is chosen.
 - A listing two screens showed has one home.
 - A figure that is wrong is said once, with its remedy.
@@ -27,17 +27,15 @@ carrying a switcher between them.
   and the document) and the hit's margin on Search — a figure in tabular type,
   never a coloured bar or a pulsing dot.
 
-## The seven tasks
+## The tasks
 
 | the task | where it goes |
 |---|---|
-| (a) what did my agent remember this week | Notes: the episode log is the list, with a window, an actor and a text filter; the tick on the same row |
-| (b) find the note about X | Notes' text filter; Search keeps to concepts, which the agent's tool answers |
-| (c) is the search any good for Y | Search |
-| (d) what waits, triage it | Notes: the mark on the row, the outcome in words |
-| (e) who holds which task | Tasks: `/board` is every bundle's board, a bundle's own under it |
-| (f) a token, the least scope | System — Tokens: a preset («reads only», «reads and writes»); the tool groups a field after Bundles |
-| (g) is it healthy; what did the last query cost | Today's sentence of health; System, one cause and one remedy; the last query is the first row of Activity's «What was asked» |
+| (a) is the search any good for Y | Search |
+| (b) find what is stored about X | Search: the concepts, which the agent's tool answers |
+| (c) who holds which task | Tasks: `/board` is every bundle's board, a bundle's own under it |
+| (d) a token, the least scope | System — Tokens: a preset («reads only», «reads and writes»); the tool groups a field after Bundles |
+| (e) is it healthy; what did the last query cost | Today's sentence of health; System, one cause and one remedy; the last query is the first row of Activity's «What was asked» |
 
 ## The navigation
 
@@ -47,12 +45,11 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 
 | section | routes, and the heading a screen keeps | the task | what it reads |
 |---|---|---|---|
-| Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board, a bundle's episodes |
+| Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board |
 | Search | `/search` — Search | is the search any good for Y; what the agent gets | `/search?mode=…`, `/status`, `/bundles`, `/queries` |
 | Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's graph; the hygiene and the lint report |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | who holds which task, until when; what is blocked by what | the bundles, every bundle's board, the transitions, `/audit` for the poll |
-| Notes | `/queue` — Queue; `/queue/<slug>` — `Notes · <slug>` | what did my agent remember; what waits, and triage it | `/status`, `/bundles`, a bundle's inbox and episodes, the mark |
-| Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay | who changed what, when; what the agents asked; is the memory alive; how does the memory work | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's graph, its change feed, its episode log and the query log |
+| Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay | who changed what, when; what the agents asked; is the memory alive; how does the memory work | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's graph, its change feed and the query log |
 | System | `/state` — State; `/tokens` — Tokens | is it healthy; a token; a bundle | `/healthz`, `/status`, `/stats`; `/tokens`, `/bundles` |
 
 The rail, 220px wide at 960px and more:
@@ -69,7 +66,7 @@ change of route closes it.
 
 **The palette** opens over any screen: Ctrl+K (⌘K on a Mac), which also closes it,
 `/` where no text control has the focus, or «Find…» in the rail and in the narrow
-menu. One field over the seven sections, the screens and every bundle's
+menu. One field over the six sections, the screens and every bundle's
 concepts, whatever their status; under two characters the screens alone, then at
 most five screens, three bundles and eight concepts, the best match of a path, a
 name, a title or a description first and on a tie a current concept. A query is
@@ -87,17 +84,17 @@ Capitals are a label, `monospace` a datum, `…` a row cut for the page.
 ```
 capsa admin                    <the screen>          127.0.0.1:8116
 WORKSPACE    Today ◀ · Search · Memory
-OPERATIONS   Tasks · Notes · Activity
+OPERATIONS   Tasks · Activity
 ADMIN        System
 owner · Sign out
 ```
 
 **Today** (`/`). One sentence of health from `/healthz` and `/status` — each figure
 a way to the screen that says more, the one that needs the person in the warning
-ink; a waiting note is the queue's normal state, never a warning. The hero's
-figure is the share of the chunks with a vector of the configured identity. Then
-the newest eight changes; **the open work**; each bundle's newest three notes and
-the sections. A mount reads, a reload reads again; nothing is polled.
+ink. The hero's figure is the share of the chunks with a vector of the configured
+identity. Then the newest eight changes; **the open work**, the whole width of its
+row; and the sections. A mount reads, a reload reads again; nothing is polled.
+
 
 The open work is the agent's brief made for a person: the tasks in progress of
 every bundle first, the oldest claim first — who holds each, since when, until
@@ -112,22 +109,20 @@ named in one line and the others stand.
 
 ```
 Today
-KNOWLEDGE INDEX   80%  [stack]   │ Totals: Bundles 3 · Concepts 412 · Notes waiting 6
+KNOWLEDGE INDEX   80%  [stack]   │ Totals: Bundles 3 · Concepts 412
 capsa is answering. Search by words alone — no embeddings provider; 400 of 500 chunks
-indexed; 6 notes wait. The index: System            (400 of 500 chunks indexed)
+indexed. The index: System            (400 of 500 chunks indexed)
 Bundles   Browse                  │ What the agents changed
 Name · Concepts · Indexed         │ 2 min  agent  task.claim
 guide  230  1,480 / 1,480         │ 2 min  agent  task.done
 paper  182    980 / 1,020         │ … (eight rows)
-The open work          Every board│ What the agents remembered  Notes
-2 in progress · 5 open            │ guide, 3 notes: 2 min agent The m…
-Write a legend         held by p… │ paper, 3 notes: 1 day agent A re…
-tasks/legend · guide since 22 min │
-Check the proofs             ready│ The sections: Search · Memory · Tasks ·
-tasks/proofs · guide              │ Activity · System
-Draft the index       blocked by 2
-tasks/index · paper
+The open work                                              Every board
+2 in progress · 5 open
+Write a legend         held by p…          tasks/legend · guide since 22 min
+Check the proofs             ready        tasks/proofs · guide
+Draft the index       blocked by 2        tasks/index · paper
 guide · and 4 more
+The sections: Search · Memory · Tasks · Activity · System
 ```
 
 **The login.** A form with two fields and one button; the focus lands on the
@@ -214,7 +209,7 @@ switcher and from the catalogue's head, never from the rail on its own.
 **Memory — Hygiene** (`/hygiene`, `/hygiene/<slug>`). Where the mess of a bundle
 is. `/hygiene` is one row a bundle the token may read — the slug, its concepts,
 the signals of a mess (islands, unknown keys, giants, missing targets), the
-lint's errors and warnings, the episodes waiting. `/hygiene/<slug>`: the counts
+lint's errors and warnings. `/hygiene/<slug>`: the counts
 as figures, then by folder, by type and by writer, the unknown keys most used
 and the five most wanted missing targets — every count a way to where it can be
 acted on. The findings are on the same screen: `GET /api/admin/bundles/{slug}/lint`,
@@ -251,35 +246,6 @@ OPEN 2 ────────────── IN PROGRESS 1 ─────�
 ┃  waits for Check the … │                          │
 ```
 
-**Notes** (`/queue`, `/queue/<slug>`). The head: how many wait and the oldest
-since when; the funnel's two figures as keys on one line. The bar — a window (a
-day, a week, a month, all), an actor, a text and «waiting only» — is the
-server's: the log's route takes `since`, `actor`, `q` and `waiting` and answers
-`total`, so the page says «the newest 50 of N». A row is a note with its text on
-it and the tick on the row; a marked note carries its outcome in words and the
-concept it became. The outcome is three radios: written into a concept, no
-change, review. «Nearby» — the groups by likeness that `memory_inbox` answers an
-agent — is open under the log when a provider makes them. The mark changes no
-concept, and the notes stay.
-
-```
-Notes
-Every bundle · guide · 6 notes wait, the oldest 5 minutes ago
-By age: 6 under a day · Out in 30 days: nothing
-Window [A week ▾]  Actor [Every actor ▾]  Text [         ]
-[x] waiting only
-[ ]  2 min  agent  The guide's map needs a new legend for the weekend routes: three
-                    symbols, one colour
-[ ]  2 min  agent  TODO for next week: ask the print shop …
-[ ]  2 min  agent  A reader wrote that the cover washed out …
-    1 day  agent  ✓ Written into a concept · decisions/secon…
-    1 day  proof  ? Review — a person should read it
-Mark selected   ( ) Written into a concept   ( ) No change
-                (•) Review — a person should read it   [Mark]
-▸ Nearby — the notes by likeness, with candidates
-More (the newest 50 of 212)
-```
-
 **Activity — the feed** (`/logs`). A head of figures over the last 30 days — the
 writes, the share of the searches that came back empty, the latency's p50 and
 p95 — and one timeline (a lane a kind, a column a day; a day opens Pulse on it).
@@ -307,15 +273,13 @@ WHAT WAS ASKED   Tool [Every tool ▾]   Mode [Every mode ▾]
 AUDIT ROWS   27 · user:owner · session.login · …
 ```
 
-**System — State** (`/state`). Nine figures, each read against the route's own
-answer, the age on every figure: search, chunks with a vector, notes waiting, the
-concepts, the bundles, the chunks pending, the tokens, capsa's memory, and the
-content's figure, which says how the data is protected — the host's way
+**System — State** (`/state`). Eight figures, each read against the route's own
+answer, the age on every figure: search, chunks with a vector, the concepts, the
+bundles, the chunks pending, the tokens, capsa's memory, and the content's figure, which says how the data is protected — the host's way
 ([docs/hardening.md](../../docs/hardening.md)). Then the indexing a row a bundle
 and «Latency by tool» (`/stats`). Polled every 5 s while the tab is visible. One
 cause, one remedy: an «Issue:» line stands once, under the figure the cause
-belongs to, and names a setting or a command only where it can do it; notes
-waiting are never an issue. With no embeddings provider the Search figure says
+belongs to, and names a setting or a command only where it can do it. With no embeddings provider the Search figure says
 «words only» and carries the Issue — the two settings, then `capsa index` — and
 «Chunks with a vector» says «the same cause as Search». A provider that is set and
 fails carries a class, never a message (a provider's message can echo a key); the
@@ -334,9 +298,9 @@ know reads as `other`.
 System
 State · Tokens
 capsa is answering. Version 0.2.1-… · Updated just now   Refresh
-SEARCH                 CHUNKS WITH A VECTOR   NOTES WAITING
-words only             0 of 6                 6
-⚠ No embeddings        the same cause         the queue's normal state →
+SEARCH                 CHUNKS WITH A VECTOR
+words only             0 of 6
+⚠ No embeddings        the same cause
   provider is set.
   Set CAPSA_EMBEDDINGS_BASE_URL and CAPSA_EMBEDDINGS_MODEL, then run capsa index.
 CONCEPTS 7 · CONTENT: how the data is protected · BUNDLES 1 · …
@@ -403,13 +367,12 @@ Every screen has each of the five.
 
 | the screen | empty | long |
 |---|---|---|
-| Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board; a bundle without a note shows no block | eight changes, eight tasks, three notes a bundle |
+| Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board | eight changes, eight tasks |
 | Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle» | a hit's text is the chunk as the agent gets it |
 | Memory | «This bundle has no concept yet. New concept is the way in.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.» | the reader's measure is 72ch; the versions newest first |
 | Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first» | a column scrolls inside itself; a card's note is two lines |
-| Notes | «Nothing waits in guide», the window named — an old note is found by widening it | the log the newest fifty |
 | Activity | no change in the window: the window named, «Widen»; «No search in the log yet» | the feed pages by its cursor; the query log the newest fifty |
-| System | «No search in the log yet» where «Latency by tool» has no row | nine figures in rows of three under 1024 |
+| System | «No search in the log yet» where «Latency by tool» has no row | eight figures in rows of three under 1024 |
 
 ### Density and type
 
@@ -423,8 +386,8 @@ Every screen has each of the five.
 | prose | the sans at 14px/1.65, a 72ch measure |
 
 Above the fold — 900px high at 1440 — a screen answers its task without a scroll:
-Today in its hero and its totals, Search in its form and first hits, Notes in its
-bar and first rows, System in its sentence and figures, Tasks in its first card of
+Today in its hero and its totals, Search in its form and first hits, System in its
+sentence and figures, Tasks in its first card of
 Open. Nothing decorative stands above a first row.
 
 ### The narrow screen
@@ -485,7 +448,7 @@ loading and the failure states, the two panes), `switcher.jsx` (a section's scre
 and the switcher), `palette.jsx` with `locator.js`, `app.jsx` (the session and the
 shell), and a file a screen — `login.jsx`, `shell.jsx`, `home.jsx` (Today),
 `search.jsx`, `browse.jsx` with `reader.jsx` (the catalogue, the reader and the
-editor), `map.jsx`, `hygiene.jsx`, `board.jsx`, `queue.jsx`, `logs.jsx`,
+editor), `map.jsx`, `hygiene.jsx`, `board.jsx`, `logs.jsx`,
 `pulse.jsx`, `state.jsx`, `tokens.jsx`. The tokens are the `:root` of
 `styles.css`, which carries the shared pieces; a screen whose own pieces outgrow
 it has a stylesheet beside it.
@@ -539,14 +502,13 @@ less saturated accent, borders lighter than the surface, off-white text.
 
 ## The views
 
-The screens that draw the data as a picture: the map, the pulse, the funnel. A
+The screens that draw the data as a picture: the map, the pulse, the replay. A
 mark whose meaning is not written here is not drawn.
 
 - A star is a concept: its size the square root of its chunks (3 to 12px), its hue
   its `type` (the name hashed, the same on every load), its lightness its status —
   `stable` bright, `draft` dim, `deprecated` an outline only. A ring marks
-  `human-reviewed` and `verified`; a halo of small dots is the episodes waiting
-  for it. A line is a link, and one with an end outside the view a faint dashed
+  `human-reviewed` and `verified`. A line is a link, and one with an end outside the view a faint dashed
   stub leaving the star. Under Near a line is a near edge — a concept's three
   nearest by meaning — in the muted ink, thinner than a link, and no stub.
 - Nothing moves unless the user asks, and nothing under `prefers-reduced-motion`.
@@ -594,20 +556,6 @@ them. What it leaves out: a write that changed nothing, a kind the feed does not
 carry, an import's concepts (an import is one `bundle.import` row), and a lone
 hour of searches, which draws no line.
 
-**The funnel** (`/queue/<slug>`). What waits in the queue, how old, and what came
-out. One read, `GET /api/admin/bundles/{slug}/episodes/funnel?days=` (thirty days
-by default, in UTC): identifiers and counters only. What waits is four columns, a
-class of age each — under a day, a day to a week, a week to a month, over a month
-— on a linear scale; a class is a disjoint count, not a threshold. What came out,
-a day, is the window's days on a square-root scale, in three colours from the
-bottom up — written into concepts, nothing to add, sent to review. A column keeps
-the episodes of its age in the list under it; a segment keeps the rows of its
-outcome in the episode log — both filter what the page holds, with no request.
-Three tables carry the same numbers, closed until a keyboard opens them. What it
-leaves out: a waiting episode beyond the walk's 100,000 oldest and a mark beyond
-its 100,000 newest (`cut`, said in a line). Measured on 2026-12-06 on the stand,
-a loaded host, 50 runs: 1,695 B, p50 8 ms, p95 13 ms.
-
 **The replay** (`/replay`, `/replay/<slug>`). Activity's third screen: `/admin/replay`
 lists the bundles, and `/admin/replay/<slug>` plays one. It answers «how does the
 memory work» by playing a bundle's logs as events over the map's stars.
@@ -617,22 +565,19 @@ memory work» by playing a bundle's logs as events over the map's stars.
 | a star, its lines | the bundle's graph, as the map draws it | the field at rest before the first event |
 | a write | the change feed: `concept.put`, `concept.edit`, `concept.deprecate` | an orb from the actor's mark to the star; the star is born at its first write |
 | a delete | the change feed: `concept.delete` | the star fades to a hollow ring that stays |
-| a note | the episode log: `happened_at` | a square on the band under the field, filled while it waits |
-| a consolidation | the episode log: `consolidated_at`, `cited_by`, or `paths` when nothing cites it | an orb from the square to each concept; the square empties when they land |
 | a search | the query log: `created_at`, `hits`, `results` | an orb from the asking token's mark to the centre; there the concepts its row kept light up in their order, the first brightest and the longest |
 | a task's row, an import | the change feed | the list alone |
 
 - The clock walks the events, not the hours: the frame is «the memory after event
   k», and the date beside the scrubber is that event's.
-- No model is called and no embeddings are read. A query's text and a note's text
-  are never kept by the screen and never drawn.
+- No model is called and no embeddings are read. A query's text is never kept by
+  the screen and never drawn.
 - A search is placed by the bundle's id, since that is what a logged search names;
   a row that searched every bundle is every screen's.
 - A search with no concept of its row in the frame lights the centre alone, with
   its count beside it. An empty answer is a hollow ring at the centre that fades.
-- At most twenty pages of the feed and of the query log are read, and the episode
-  log's newest 200 notes. A window that holds more is played on its newest, and the
-  screen says so.
+- At most twenty pages of the feed and of the query log are read. A window that
+  holds more is played on its newest, and the screen says so.
 - Under reduced motion an event lands at once, and the star it reached keeps a
   light until the next event; a search keeps its stars lit, or the centre, and
   nothing fades. A hidden tab pauses the clock.
@@ -719,16 +664,15 @@ Every drive checks:
   drive: 0.
 
 The counts of the drives on the bundle of 2026-12-06, the application alone: 245
-checks against the stubs and 315 against live instances, 0 failures.
+checks against the stubs and 272 against live instances, 0 failures.
 
 | the screen | against a stub | against a live instance |
 |---|---|---|
 | the login and the shell | 42 | 45 |
-| the search playground | 56 | the vector leg — 5, in the queue's drive |
+| the search playground | 56 | — |
 | the content browser | 57 | 53 |
 | the board | 47 | 67 |
 | the state | — | 30 |
-| the queue | — | 43 |
 | the logs | 43 | 36 |
 | tokens and bundles | — | 41 |
 
@@ -737,25 +681,23 @@ What each drive covers, and what no drive has run:
 What no drive has run:
 
 - Search: a vector leg through a real model's endpoint.
-- The state: the line after a model switch, an episodes backlog, the poll's pause in
-  a hidden tab, the page without JavaScript.
+- The state: the line after a model switch, the poll's pause in a hidden tab, the
+  page without JavaScript.
 - Tokens and bundles: a 400 on a delete; a copy a browser writes.
 - The map: a stub of the routes; the keyboard alone.
 - The pulse: the AA gate; a listing cut at its page against a live server.
-- The funnel: the three older columns lit; a hover; the AA gate.
 
 Later drives, each on its own stand and apart from the counts above, all on a
 loaded host (upper bounds, not latencies): the palette at 1440, 820 and 390 on
 2026-12-08, 36 checks a size; the map on 2026-12-06, 68 checks and 24 of the AA
 gate, 898 stars and 534 lines settling in 1.59–1.63 s after the navigation; the
-pulse on 2026-12-06, 122 checks, drawn 215–271 ms after the navigation; the
-funnel on 2026-12-06, 73 checks.
+pulse on 2026-12-06, 122 checks, drawn 215–271 ms after the navigation.
 
 ## The look
 
 The look is #122's — the owner chose it over the one the console had
 ([its pull request](https://github.com/svetlovtech/capsa/pull/122)); what was taken
-is the table below. What the console is stays: the seven sections and their twelve
+is the table below. What the console is stays: the six sections and their eleven
 screens, every route, the login by password, the two themes, the narrow screen.
 
 | taken from #122 | not taken |
@@ -763,7 +705,7 @@ screens, every route, the login by password, the two themes, the narrow screen.
 | the palette: an indigo accent with its tint, warm neutrals, a poster and its sheets for the hero card; the system sans for the body and the headings; three radii and one shadow | the gate by a pasted token and its session in the page: the login stays by password, with the cookie alone |
 | the shell: the brand mark and the wordmark, a top bar with the breadcrumb and the instance's address, the rail in three groups with an icon each | the «Classic console» link; the navigation by resource — the rail stays by task |
 | the card: a raised surface with a border and the one radius, a `<section>` with its heading and a list or a table in it | `bundles.jsx` and `management.jsx` as screens: their ideas are on the catalogue and on Tokens |
-| Today's cards, modelled on `overview.jsx`: the hero «Knowledge index» with `IndexStack`, the totals, the bundles' table, the newest changes, each bundle's newest notes | the sign-in's poster; `useRead` — Today reads with `useGet` |
+| Today's cards, modelled on `overview.jsx`: the hero «Knowledge index» with `IndexStack`, the totals, the bundles' table, the newest changes | the sign-in's poster; `useRead` — Today reads with `useGet` |
 
 The rail is the window's height and stays in view while the page scrolls. `Loading`
 is a line whose fill runs end to end, under reduced motion too; nothing else moves

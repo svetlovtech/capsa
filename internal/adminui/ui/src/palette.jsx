@@ -77,7 +77,7 @@ function screensOf(sections) {
 }
 
 // pageOf is what the field shows: nothing typed — the recent ones above the
-// rail's seven sections; under two characters — the screens alone; then
+// rail's six sections; under two characters — the screens alone; then
 // every group to its most.
 function pageOf(screens, kept, typed, variants) {
   const bundles = kept?.bundles || []

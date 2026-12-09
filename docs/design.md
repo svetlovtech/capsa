@@ -97,7 +97,10 @@ What the OKF consumer does with a file (`okf/okf.go`):
   restriction holds whether or not a bundle is named
   (`TestTokenBundleRestrictionHoldsInEverySearchMode`). Only `draft` and
   `stable` concepts match by default (§2); a task's status is outside that
-  vocabulary.
+  vocabulary. `PathPrefix` keeps the concepts whose path starts with it, in
+  the same request and in both modes. `Stale` is not in the request:
+  staleness is under no index, so the service applies it to the candidates a
+  search read, before the reranker chooses its documents and the answer is cut.
 3. Vector search, when a provider is configured and answers. The service asks a
   pool of `limit × 4` candidates (wider with a reranker) from the engine's
   vector index, which orders by distance alone, and sets the order among equal
@@ -256,6 +259,14 @@ the `index.md` it makes. The export makes that file again, so a key left only in
 lost, and one left only in the store would not travel. The store says what the last import's file
 said: an import without the keys takes them away, and a value of the wrong shape (`CAPSA-W008`)
 stores nothing. A bundle made through MCP was never imported and has no manifest.
+
+2026-12-09: a field the manifest maps is an edge. The mapping is the bundle's and not a setting of
+the installation: `about:` means one thing in one bundle and another in the next, and one server
+holds many bundles. A setting would also stay behind when the files travel, and the edges are made
+from the files. The edge goes from the concept that carries the field to the concept it names; no
+reverse edge is made. capsa defines no relation: the bundle names the kind, and capsa draws it. A
+mapped field is not an unknown key (`CAPSA-W005`), and the edge it makes counts for `CAPSA-I015`.
+Not built: a reverse edge by the mapping, an edge between bundles.
 
 Rejected outright: typed relations, MCP resources as a second read path for concepts
 (the `io.modelcontextprotocol/skills` extension alone may narrow this, if anyone

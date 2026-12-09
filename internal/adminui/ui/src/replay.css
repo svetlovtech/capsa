@@ -1,6 +1,6 @@
 /* The Replay (/replay): a bundle's stars played over its logs. The stars'
-   tokens are the Map's — map.css names them for this canvas too — and the
-   bands the canvas draws read the console's inks. The list under the canvas
+   tokens are the Map's — map.css names them for this canvas too — and what
+   the canvas draws reads the console's inks. The list under the canvas
    is the console's table. */
 
 .replay-bundles {

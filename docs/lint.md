@@ -102,12 +102,13 @@ each edit is kept only when the result parses and holds the intended value.
 | `CAPSA-W006` | warning | capsa: hygiene | The body is over 32 KiB: larger than one answer's budget, so a reader meets it in parts. |  |
 | `CAPSA-W007` | warning | capsa: hygiene | A line looks like a secret (a private key, a token by its prefix, a JWT, a value assigned to a secret's name): capsa stores it as written and sends it to the embeddings provider; the import refuses it unless told. |  |
 | `CAPSA-W008` | warning | capsa: hygiene | A value of the bundle's manifest (x-capsa-links, x-capsa-write in the root index.md) has the wrong shape: the import stores no manifest and the bundle keeps what it had. |  |
+| `CAPSA-W009` | warning | capsa: hygiene | A field the manifest maps (x-capsa-links) names a value that is not a concept of the bundle: no edge is made. |  |
 | `CAPSA-I015` | info | capsa: hygiene | A current concept has no link in and no link out: it is found by its own words alone. |  |
 | `CAPSA-I016` | info | capsa: hygiene | The title is one word: not distinctive beside its likes in search and the console. |  |
 | `CAPSA-I017` | info | capsa: hygiene | Two current concepts share a title once case and whitespace are normalised. |  |
 | `CAPSA-I018` | info | capsa: hygiene | A key under x-capsa- in the bundle root's index.md is not one capsa knows: it is not kept at an import. |  |
 
-53 rules: 5 errors, 30 warnings, 18 infos. `capsa lint --rules` prints the same
+54 rules: 5 errors, 31 warnings, 18 infos. `capsa lint --rules` prints the same
 table from the registry (`okf.Rules()`); the ids never change and are never
 reused. The `OKF-` rules cite the spec; the `CAPSA-` rules cite the Task model
 of capsa or its hygiene (`capsa: hygiene`: what capsa knows of a bundle the
@@ -122,7 +123,8 @@ counts.
 
 | Hygiene rule | What counts |
 | --- | --- |
-| `CAPSA-W005` | A top-level key outside the vocabulary: `type`, `title`, `description`, `resource`, `tags`, the families of §5 (`sources`, `generated`, `verified`, `status`, `superseded_by`, `stale_after`), the contract fields of §10.2 (`runtime`, `parameters`, `computation`, `executor`, `attester`), `usage_window` and `timestamp` — unless it starts with `x-`. One finding a key. |
+| `CAPSA-W005` | A top-level key outside the vocabulary: `type`, `title`, `description`, `resource`, `tags`, the families of §5 (`sources`, `generated`, `verified`, `status`, `superseded_by`, `stale_after`), the contract fields of §10.2 (`runtime`, `parameters`, `computation`, `executor`, `attester`), `usage_window` and `timestamp` — unless it starts with `x-` or the manifest maps it (`x-capsa-links`). One finding a key. |
+| `CAPSA-W009` | A value of a mapped field that is not a concept of the bundle. It counts with `OKF-I007` under `dangling_links`, and its target under `missing_targets`. |
 | `CAPSA-W006` | Over 32,768 bytes of body: the default byte budget of one answer (`CAPSA_MCP_MAX_RESULT_BYTES`). |
 | `CAPSA-W007` | A private key's block, a JWT, an API key by its vendor's prefix (the patterns are named beside each in `okf/lint_secret.go`), a long value assigned to a secret's name — over every line of every Markdown file, a fenced block as any line. A placeholder is not a finding; the message names the line and the kind, never the value. `capsa import` refuses a directory in which the rule finds something, before anything is written. |
 | `CAPSA-W008` | In the bundle root's index.md: `x-capsa-links` not a mapping of a frontmatter field to an edge kind, or `x-capsa-write` not `read_only` or `writable`. A field and a kind are a non-empty name of letters, digits, `-` and `_`. |
@@ -171,8 +173,8 @@ Backlog: nothing waiting.
 One count a signal: the findings of `CAPSA-I015` (islands), `CAPSA-W005`
 (unknown keys — the keys most used, ten at a time), `CAPSA-W006` (giants),
 `CAPSA-I016` (one-word titles), `CAPSA-I017` (shared titles), `OKF-I002` (no
-description), `OKF-I003` (unverified), `OKF-I005` (stale) and `OKF-I007`
-(dangling links). The same counts come by folder (the first segment of the
+description), `OKF-I003` (unverified), `OKF-I005` (stale), `OKF-I007` and
+`CAPSA-W009` (dangling links). The same counts come by folder (the first segment of the
 path), by type and by writer (`generated.by`), ten rows at a time, the most
 first; a row carries its concepts, so a reader sees which folder's concepts
 are mostly islands. The backlog is a stored bundle's alone: the waiting
@@ -242,7 +244,7 @@ the OKF repository).
 | `OKF-W020` | A warning: §4 says producers SHOULD quote what looks like a number, and `0.10` reads as `0.1` in every YAML reader. |
 | `OKF-I014` | An info: a `.md` file without frontmatter is what §3.2 allows; `OKF-W001` is for a file with frontmatter and no `type`. |
 | `OKF-W021`, `OKF-W022` | In because a consumer silently reads them wrong: one tag named `deploy, ansible`, a footnote that cannot tell two sources apart. |
-| The hygiene rules | Warnings and infos, never errors: an unknown key is conformant (§11.2), and the spec is silent on the rest. `CAPSA-W005` is a warning because §4.1 has a SHOULD; `CAPSA-W006` because a reader meets a giant in parts. |
+| The hygiene rules | Warnings and infos, never errors: an unknown key is conformant (§11.2), and the spec is silent on the rest. `CAPSA-W005` is a warning because §4.1 has a SHOULD; `CAPSA-W006` because a reader meets a giant in parts; `CAPSA-W009` because the edge a bundle's manifest promises is not made. |
 
 ## Go API
 

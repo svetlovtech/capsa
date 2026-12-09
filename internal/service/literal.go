@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -44,6 +45,11 @@ type GrepQuery struct {
 	Limit int `json:"limit"`
 	// After continues from a page's position; nil is the start.
 	After *store.LiteralPos `json:"after"`
+	// PathPrefix narrows the search to the concepts whose path starts with it ("" — any).
+	PathPrefix string `json:"path_prefix,omitempty"`
+	// Stale keeps the lines of the stale concepts (StaleOnly), of the rest
+	// (StaleExclude) or of both (StaleAny, the zero).
+	Stale store.StaleFilter `json:"stale,omitempty"`
 }
 
 // GrepPage is a literal search's answer: the lines — in the order of their
@@ -52,6 +58,9 @@ type GrepQuery struct {
 type GrepPage struct {
 	Matches []store.LiteralMatch `json:"matches"`
 	Next    *store.LiteralPos    `json:"next"`
+	// Filtered is how many lines the stale filter took out of the page before
+	// it was cut to the limit (Query.Stale).
+	Filtered int `json:"filtered,omitempty"`
 }
 
 // Grep finds the lines of the bundle's concepts that hold the needle as
@@ -77,17 +86,51 @@ func (s *Service) Grep(ctx context.Context, tok *store.Token, slug string, q *Gr
 	if limit == 0 {
 		limit = DefaultGrepLimit
 	}
+	if !q.Stale.Valid() {
+		return nil, ErrInvalidStale
+	}
 	limit = min(max(limit, 1), MaxGrepLimit)
 	var skip store.LiteralPos
 	if q.After != nil {
 		skip = *q.After
 	}
+	// A stale filter reads four times the limit, and never past MaxGrepLimit:
+	// staleness is under no index, so a line is kept or dropped here.
+	width := limit
+	if !q.Stale.None() {
+		width = min(limit*4, MaxGrepLimit)
+	}
 	page, err := s.repo.SearchLiteral(ctx, b.Slug, store.LiteralQuery{Needle: q.Needle, IgnoreCase: q.IgnoreCase, Context: q.Context},
-		&store.Filter{BundleID: b.ID, BundleIDs: tok.BundleIDs}, skip, limit)
+		&store.Filter{BundleID: b.ID, BundleIDs: tok.BundleIDs, PathPrefix: q.PathPrefix}, skip, width)
 	if err != nil {
 		return nil, wrap("literal search", err)
 	}
-	return &GrepPage{Matches: page.Matches, Next: page.Next}, nil
+	return keepStaleLines(page, q.Stale, limit, time.Now()), nil
+}
+
+// keepStaleLines applies the stale filter to a page the store cut at the
+// wider width, then cuts it to the limit. A next page starts behind the last
+// line kept; where none was, where the store's page ended.
+func keepStaleLines(page *store.LiteralPage, keep store.StaleFilter, limit int, now time.Time) *GrepPage {
+	res := &GrepPage{Matches: page.Matches, Next: page.Next}
+	if keep.None() {
+		return res
+	}
+	kept := make([]store.LiteralMatch, 0, len(page.Matches))
+	for i := range page.Matches {
+		if page.Matches[i].StaleAt(now) == (keep == store.StaleOnly) {
+			kept = append(kept, page.Matches[i])
+		}
+	}
+	res.Filtered = len(page.Matches) - len(kept)
+	if len(kept) > limit {
+		kept = kept[:limit]
+		res.Next = &kept[len(kept)-1].Pos
+	} else if len(kept) > 0 && page.Next != nil {
+		res.Next = &kept[len(kept)-1].Pos
+	}
+	res.Matches = kept
+	return res
 }
 
 // ValidNeedle reports whether a needle is looked for: 1 to MaxNeedle
