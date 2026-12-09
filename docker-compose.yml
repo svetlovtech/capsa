@@ -180,12 +180,17 @@ services:
       - CAPSA_EMBEDDINGS_DATA_COLLECTION=${CAPSA_EMBEDDINGS_DATA_COLLECTION:-}
       # The MCP tool groups exposed, comma-separated; empty is all five.
       - CAPSA_TOOLS=${CAPSA_TOOLS:-}
-      # Optional reranker: a cross-encoder over HTTP that re-orders the top
-      # vector candidates. Empty = off.
+      # Optional reranker: a cross-encoder over HTTP that re-orders the answers
+      # of the modes it is on for. Empty = off.
       - CAPSA_RERANK_BASE_URL=${CAPSA_RERANK_BASE_URL:-}
       - CAPSA_RERANK_API_KEY=${CAPSA_RERANK_API_KEY:-}
       - CAPSA_RERANK_MODEL=${CAPSA_RERANK_MODEL:-}
       - CAPSA_RERANK_API=${CAPSA_RERANK_API:-}
+      # Which searches a configured reranker orders, on or off; and the bound
+      # of one call, in seconds. Empty is the binary's default (on, off, 30).
+      - CAPSA_RERANK_WORDS=${CAPSA_RERANK_WORDS:-}
+      - CAPSA_RERANK_VECTOR=${CAPSA_RERANK_VECTOR:-}
+      - CAPSA_RERANK_TIMEOUT_SECONDS=${CAPSA_RERANK_TIMEOUT_SECONDS:-}
       # Optional tuning; empty is the binary's default (info, 900 seconds, 30 days).
       - CAPSA_LOG_LEVEL=${CAPSA_LOG_LEVEL:-}
       - CAPSA_TASK_LEASE_SECONDS=${CAPSA_TASK_LEASE_SECONDS:-}
