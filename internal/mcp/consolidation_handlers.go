@@ -371,6 +371,13 @@ func (s *Server) consolidate(ctx context.Context, _ *gomcp.CallToolRequest, in c
 	if msg, bad := consolidateRefusal(&in); bad {
 		return invalid("memory_consolidate", "%s", msg), out, nil
 	}
+	if in.Outcome == service.OutcomeFile {
+		r, err := s.svc.File(ctx, tok, in.Bundle, in.Episodes)
+		if err != nil {
+			return fail("memory_consolidate", err), out, nil
+		}
+		return nil, *r, nil
+	}
 	r, err := s.svc.Consolidate(ctx, tok, in.Bundle, in.Episodes, in.Outcome, in.Paths, in.Task)
 	if err != nil {
 		return fail("memory_consolidate", err), out, nil
@@ -379,8 +386,8 @@ func (s *Server) consolidate(ctx context.Context, _ *gomcp.CallToolRequest, in c
 }
 
 // consolidateRefusal says which cross-field rule a call breaks: applied
-// names the concepts written, review names the task, noop names neither,
-// and one call carries one outcome.
+// names the concepts written, review names the task, noop and file name
+// neither, and one call carries one outcome.
 func consolidateRefusal(in *consolidateInput) (string, bool) {
 	switch in.Outcome {
 	case "applied":
@@ -397,6 +404,10 @@ func consolidateRefusal(in *consolidateInput) (string, bool) {
 	case "noop":
 		if len(in.Paths) > 0 || in.Task != "" {
 			return "noop records that nothing was written: paths and task go with applied and review", true
+		}
+	case service.OutcomeFile:
+		if len(in.Paths) > 0 || in.Task != "" {
+			return "file stores each episode as it is: paths and task go with applied and review", true
 		}
 	}
 	return "", false

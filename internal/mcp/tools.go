@@ -106,7 +106,7 @@ var (
 	}
 	whoamiTool = &gomcp.Tool{
 		Name:        "memory_whoami",
-		Description: "Show this token: name, scopes, the bundles it may touch, the server's version and catalog_hash. Reads no concept.",
+		Description: "Show this token: name, scopes, the bundles it may touch, the server's version, catalog_hash and the episode queue (episodes_waiting, its oldest age in days). Reads no concept.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(whoamiSchema),
 	}
@@ -414,6 +414,11 @@ type whoamiOutput struct {
 	AllBundles bool     `json:"all_bundles"`
 	// Version is the server's: a client tells an upgrade from it.
 	Version string `json:"version"`
+	// EpisodesWaiting is how many episodes wait in the queue over the
+	// bundles the token may read; EpisodesOldestDays is the age of the
+	// oldest of them in whole days, absent when none waits.
+	EpisodesWaiting    int  `json:"episodes_waiting"`
+	EpisodesOldestDays *int `json:"episodes_oldest_days,omitempty"`
 	// CatalogHash covers what decides the catalog this token is shown, for telling a changed catalog
 	// (CAPSA_TOOLS edited, an upgrade) from the one a client cached, without fetching tools/list again.
 	CatalogHash string `json:"catalog_hash"`
@@ -885,6 +890,15 @@ func (s *Server) whoami(ctx context.Context, _ *gomcp.CallToolRequest, _ whoamiI
 		if tok.AllowsBundle(bundles[i].ID) {
 			out.Bundles = append(out.Bundles, bundles[i].Slug)
 		}
+	}
+	waiting, oldest, err := s.svc.EpisodeQueue(ctx, tok)
+	if err != nil {
+		return fail("memory_whoami", err), out, nil
+	}
+	out.EpisodesWaiting = waiting
+	if oldest != nil {
+		days := int(time.Since(*oldest).Hours() / 24)
+		out.EpisodesOldestDays = &days
 	}
 	return nil, out, nil
 }

@@ -257,12 +257,12 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:            {30730, 4720, 10570, 12230, 1470}, // 29 828 B (18 tools), 2026-12-08: memory_health came in — the lint group's read of a bundle's hygiene, 3 205 B (2 338 of it the output schema: the summary's own document): descriptions 4 573, input 10 255, output 11 868, annotations 1 426; every part moved to what it measured plus 3 %, as the parts' rule says. Before: 26 623 B (17 tools — memory_store's `near`, 2026-12-08)
-	GroupMemory:          {12180, 2110, 4860, 3750, 710},    // 11 820 (9 tools), 2026-12-08: memory_store's `near` on its output (output 3 633) and the clause in its description (2 041); input 4 710, annotations 686. The total and the output moved by what they measured; the input moved to 4 860 — memory_changes took `since_time` (4 710 measured) beside it
-	"memory+consolidate": {17200, 2820, 6540, 6030, 870},    // 16 695 (11 tools), 2026-12-08: memory_store's `near` on its output (output 5 847) and the clause in its description (2 736); input 6 345, annotations 841. The total and the output moved by what they measured; the input moved to 6 540 — memory_changes took `since_time` (6 345 measured) beside it
-	groupsMemoryLint:     {17360, 2690, 5620, 7050, 870},    // 16 850 B (11 tools), 2026-12-08: memory_health came in (3 205 B), the lint group's; every part moved to what it measured plus 3 %: descriptions 2 605, input 5 450, output 6 838, annotations 842. Before: 13 645 B (10 tools — memory_store's `near`, 2026-12-08)
-	"memory+tasks":       {20530, 3420, 7920, 6650, 1150},   // 19 923 (14 tools), 2026-12-08: memory_store's `near` on its output (output 6 449) and the clause in its description (3 314); input 7 682, annotations 1 115. The total and the output moved by what they measured. Before: 19 486 (task_claim took `context`, 2026-12-08)
-	GroupCore:            {7850, 1210, 2940, 2700, 390},     // 7 616 (5 tools: memory_search, memory_get, memory_edit, memory_store, memory_whoami), 2026-12-08: memory_store's `near` on its output (output 2 618) and the clause in its description (1 173); input 2 849, annotations 376. The total and the output moved by what they measured
+	groupsAll:            {31340, 4780, 10670, 12660, 1470}, // 30 420 B (18 tools), 2026-12-09: memory_consolidate's `file` and memory_whoami's queue (`filed`, `episodes_waiting`) — descriptions 4 638, input 10 360, output 12 290, annotations 1 426; every part at what it measured plus 3 %. Before: 29 828 B (memory_health, 2026-12-08)
+	GroupMemory:          {12620, 2220, 4860, 3870, 710},    // 12 247 (9 tools), 2026-12-09: memory_whoami's queue (output 3 751) and the clause in its description (2 152); input 4 710, annotations 686. Before: 11 820 (2026-12-08)
+	"memory+consolidate": {18060, 2940, 6650, 6460, 870},    // 17 534 (11 tools), 2026-12-09: memory_consolidate's `file` (input 6 450, output 6 269) and memory_whoami's queue; descriptions 2 850, annotations 841. Before: 16 695 (2026-12-08)
+	groupsMemoryLint:     {17540, 2750, 5620, 7170, 870},    // 17 030 B (11 tools), 2026-12-09: memory_whoami's queue (output 6 956) and the clause in its description (2 667); input 5 450, annotations 842. Before: 16 850 B (memory_health, 2026-12-08)
+	"memory+tasks":       {20960, 3530, 8120, 6770, 1150},   // 20 350 (14 tools), 2026-12-09: memory_whoami's queue (output 6 567) and the clause in its description (3 425); input 7 880, annotations 1 115. Before: 19 923 (2026-12-08)
+	GroupCore:            {8000, 1280, 2940, 2790, 390},     // 7 767 (5 tools: memory_search, memory_get, memory_edit, memory_store, memory_whoami), 2026-12-09: memory_whoami's queue — `episodes_waiting`, `episodes_oldest_days` (output 2 707) and the clause in its description (1 235); input 2 849, annotations 376. Before: 7 616 (2026-12-08)
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
@@ -292,7 +292,7 @@ func TestCatalogRatchet(t *testing.T) {
 		taskClaimTool:   {"renewed", "task:null", "lease_expires_at"},
 		editTool:        {fieldDerivedFrom},
 		inboxTool:       {"suggestions, not decisions", "duplicates folded", "q: waiting episodes by words", "does not consolidate, search concepts or mark", "memory_consolidate marks"},
-		consolidateTool: {"Changes no concept", "deletes nothing", fieldDerivedFrom},
+		consolidateTool: {"Only file writes a concept", "no model", fieldDerivedFrom},
 	} {
 		for _, need := range needs {
 			assert.Contains(t, tool.Description, need, "%s's description keeps %q", tool.Name, need)

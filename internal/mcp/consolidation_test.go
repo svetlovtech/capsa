@@ -329,6 +329,95 @@ func TestMemoryConsolidate(t *testing.T) {
 	assert.EqualValues(t, 1, w.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a"}`)[keyVersion])
 }
 
+// outcome file stores each episode's text as it is, with no model: an
+// episode like a concept goes under its Notes as a new version that cites
+// it, an unlike one becomes a draft under notes/. A write that is refused —
+// a human-reviewed concept, a Task — leaves its episode waiting, named with
+// its reason. The episodes written are marked, and a repeated call marks
+// nothing more.
+func TestMemoryConsolidateFiles(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	w := f.endpoint(t, f.plain[tokenWriter])
+	f.put(t, opsBundle, "notes/beacon", "---\ntype: Note\nstatus: draft\n---\nbeacon lantern logbook harbor master\n")
+	reviewed := "---\ntype: Playbook\ntitle: t\nstatus: stable\ngenerated: { by: process:x, at: 2026-01-01T00:00:00Z }\nverified: { by: human:anne, at: 2026-02-01T00:00:00Z }\n---\ngarden trellis compost mulch rows\n"
+	_, _, err := f.svc.PutConcept(t.Context(), f.token(t, tokenAdmin), opsBundle, "runbooks/garden", reviewed)
+	require.NoError(t, err)
+	// The Task sits where the episode's own draft would go: the path is
+	// taken, and the episode is left.
+	w.must(toolTaskCreate, `{"bundle":"ops","title":"Ferry timetable pier crossing","path":"notes/ferry-timetable-pier-crossing"}`)
+	like := f.remember(t, opsBundle, "beacon lantern logbook harbor master night shift")
+	ontoReviewed := f.remember(t, opsBundle, "garden trellis compost mulch rows spring")
+	ontoTask := f.remember(t, opsBundle, "Ferry timetable pier crossing")
+	alike := f.remember(t, opsBundle, "kite silk spool meadow breeze")
+
+	r := w.must(toolMemoryConsolidate, `{"bundle":"ops","episodes":[`+id(alike)+`,`+id(like)+`,`+id(ontoReviewed)+`,`+id(ontoTask)+`],"outcome":"file"}`)
+	assert.Equal(t, opsBundle, r[keyBundle])
+	assert.Equal(t, []any{float64(like), float64(alike)}, r["marked"], "in id order: the episodes a concept cites now")
+	assert.Empty(t, r["already"])
+	assert.EqualValues(t, 2, r["remaining"], "the refused ones still wait")
+	assert.Equal(t, []any{
+		map[string]any{"id": float64(like), "outcome": "appended", "path": "notes/beacon"},
+		map[string]any{"id": float64(ontoReviewed), "outcome": "left", "path": "runbooks/garden", "reason": "human-reviewed"},
+		map[string]any{"id": float64(ontoTask), "outcome": "left", "path": "notes/ferry-timetable-pier-crossing", "reason": "task"},
+		map[string]any{"id": float64(alike), "outcome": "created", "path": "notes/kite-silk-spool-meadow-breeze"},
+	}, r["filed"])
+
+	// Appended: the Notes section carries a dated bullet, the concept is a
+	// new version that cites the episode. Created: a draft of type Note.
+	beacon := w.must(toolMemoryGet, `{"bundle":"ops","path":"notes/beacon"}`)
+	assert.EqualValues(t, 2, beacon[keyVersion])
+	assert.Contains(t, beacon["content"], "\n## Notes\n\n- "+time.Now().UTC().Format("2006-01-02")+": beacon lantern logbook harbor master night shift\n")
+	assert.Contains(t, beacon["content"], "x-capsa-derived-from: ["+id(like)+"]")
+	draft := w.must(toolMemoryGet, `{"bundle":"ops","path":"notes/kite-silk-spool-meadow-breeze"}`)
+	assert.EqualValues(t, 1, draft[keyVersion])
+	assert.Equal(t, "Note", draft[keyType])
+	assert.Equal(t, "draft", draft[keyStatus])
+	assert.Contains(t, draft["content"], "kite silk spool meadow breeze")
+	assert.Equal(t, []int64{ontoReviewed, ontoTask}, episodeIDs(t, w.must(toolMemoryInbox, `{"bundle":"ops"}`)), "the filed episodes are out of the queue, the refused ones in it")
+
+	// A repeated call writes nothing more: every id is under already.
+	r = w.must(toolMemoryConsolidate, `{"bundle":"ops","episodes":[`+id(like)+`,`+id(alike)+`],"outcome":"file"}`)
+	assert.Empty(t, r["marked"])
+	assert.Equal(t, []any{float64(like), float64(alike)}, r["already"])
+	assert.NotContains(t, r, "filed")
+	assert.EqualValues(t, 2, w.must(toolMemoryGet, `{"bundle":"ops","path":"notes/beacon"}`)[keyVersion], "the note is not appended twice")
+
+	// file takes neither paths nor task; a reader is refused; the schema
+	// keeps its other rules.
+	for args, want := range map[string]string{
+		`"outcome":"file","paths":["notes/beacon"]`:                     "file stores each episode as it is: paths and task go with applied and review",
+		`"outcome":"file","task":"notes/ferry-timetable-pier-crossing"`: "file stores each episode as it is: paths and task go with applied and review",
+	} {
+		assert.Equal(t, "Error: memory_consolidate: "+want, w.fails(toolMemoryConsolidate, `{"bundle":"ops","episodes":[`+id(ontoReviewed)+`],`+args+`}`), args)
+	}
+	assert.Contains(t, e.fails(toolMemoryConsolidate, `{"bundle":"ops","episodes":[`+id(ontoReviewed)+`],"outcome":"file"}`), `this token (reader) has no "write" scope`)
+	assert.EqualValues(t, 2, w.must(toolMemoryInbox, `{"bundle":"ops"}`)["remaining"], "a refused call files nothing")
+}
+
+// memory_whoami carries the queue: how many episodes wait over the bundles
+// the token may read and the age of the oldest in whole days — absent when
+// none waits. A restricted token sees its own bundles' queue alone.
+func TestWhoamiShowsTheQueue(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	who := e.must(toolMemoryWhoami, `{}`)
+	assert.EqualValues(t, 0, who["episodes_waiting"])
+	assert.NotContains(t, who, "episodes_oldest_days", "no episode waits: no age")
+	f.put(t, "beta", "x", "---\ntype: Note\n---\nX.\n")
+	f.remember(t, opsBundle, "A note that waits in the queue of ops.")
+	f.remember(t, "beta", "A note that waits in the queue of beta.")
+	who = e.must(toolMemoryWhoami, `{}`)
+	assert.EqualValues(t, 2, who["episodes_waiting"])
+	assert.EqualValues(t, 0, who["episodes_oldest_days"], "the oldest happened today")
+
+	plain, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	require.NoError(t, err)
+	who = f.endpoint(t, plain).must(toolMemoryWhoami, `{}`)
+	assert.EqualValues(t, 1, who["episodes_waiting"], "the other bundle's queue is not counted")
+	assert.EqualValues(t, 0, who["episodes_oldest_days"])
+}
+
 // The two tools are a group of their own, after memory's and before the
 // lint's: a reader sees the queue and not the mark, a writer both; without
 // the group neither is listed and a call is an unknown tool.

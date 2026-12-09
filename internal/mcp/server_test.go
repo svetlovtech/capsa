@@ -381,7 +381,7 @@ func TestSchemas(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(consolidateSchema), &mark))
 	props := mark["properties"].(map[string]any)
 	assert.ElementsMatch(t, []string{keyBundle, listingEpisodes, "outcome", keyPaths, "task"}, keysOf(props))
-	assert.ElementsMatch(t, []any{"applied", "noop", "review"}, props["outcome"].(map[string]any)["enum"])
+	assert.ElementsMatch(t, []any{"applied", "noop", "review", "file"}, props["outcome"].(map[string]any)["enum"])
 	assert.EqualValues(t, 1, props[listingEpisodes].(map[string]any)["minItems"], "at least one id")
 	for _, list := range []string{listingEpisodes, keyPaths} {
 		prop := props[list].(map[string]any)

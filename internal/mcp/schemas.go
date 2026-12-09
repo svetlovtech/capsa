@@ -258,14 +258,14 @@ const inboxSchema = `{
 }`
 
 // consolidateSchema is memory_consolidate's input. The cross-field rules —
-// paths with applied, task with review, neither with noop — are the
+// paths with applied, task with review, neither with noop or file — are the
 // handler's: a schema cannot say them.
 const consolidateSchema = `{
   "type": "object",
   "properties": {
     "bundle": {"type": "string"},
     "episodes": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1, "maxItems": 200, "uniqueItems": true, "description": "The episode ids this outcome is for"},
-    "outcome": {"type": "string", "enum": ["applied", "noop", "review"], "description": "applied: concepts were written (paths). noop: nothing to add. review: a task holds it (task)"},
+    "outcome": {"type": "string", "enum": ["applied", "noop", "review", "file"], "description": "applied: concepts were written (paths). noop: nothing to add. review: a task holds it (task). file: capsa stores each episode's text as it is and marks it applied; takes no paths and no task"},
     "paths": {"type": "array", "items": {"type": "string", "minLength": 1}, "maxItems": 200, "uniqueItems": true, "description": "The concepts written for these episodes; required with applied"},
     "task": {"type": "string", "minLength": 1, "description": "The review task's path; required with review"}
   },
