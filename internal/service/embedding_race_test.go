@@ -16,9 +16,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// lateProvider embeds through another provider and holds its first call
-// until released: the provider that answers after a later write landed. Its
-// calls are counted; a call whose number is in fail gets an error instead.
+// lateProvider embeds through another provider and holds its first call until released: the
+// provider that answers after a later write landed. Its calls are counted; a call whose number is
+// in fail gets an error instead.
 type lateProvider struct {
 	embed.Provider
 	calls   atomic.Int32
@@ -42,12 +42,11 @@ func (p *lateProvider) Embed(ctx context.Context, texts []string, kind embed.Kin
 	return p.Provider.Embed(ctx, texts, kind)
 }
 
-// A provider's answer is stored only under the version its chunks were cut
-// from, and only on a chunk that has none. Writer A's write commits and its
-// indexing asks the provider, which holds the answer; writer B puts another
-// text at the same place — indexed to the end, or left pending when the
-// provider fails for it; A's answer arrives last. It lands on neither: one
-// text's vector is never stored under another text.
+// A provider's answer is stored only under the version its chunks were cut from, and only on a
+// chunk that has none. Writer A's write commits and its indexing asks the provider, which holds the
+// answer; writer B puts another text at the same place — indexed to the end, or left pending when the
+// provider fails for it; A's answer arrives last. It lands on neither: one text's vector is never
+// stored under another text.
 func TestALateEmbeddingDoesNotLandOnANewerText(t *testing.T) {
 	f := newServiceFixture(t)
 	late := &lateProvider{Provider: embed.NewFake(store.VectorDim), entered: make(chan struct{}), release: make(chan struct{})}
@@ -119,10 +118,9 @@ func sectionBody(middle string) string {
 	return "## One\n\n" + strings.Repeat("wordone ", 100) + "\n\n## Two\n\n" + middle + "\n\n## Three\n\n" + strings.Repeat("wordthree ", 100) + "\n"
 }
 
-// An edit re-embeds what it changed and nothing else: the chunks whose text
-// did not move keep their vectors, so the concept is never out of vector
-// search while the provider answers, and the provider is asked for one
-// text where it was asked for the whole concept.
+// An edit re-embeds what it changed and nothing else: the chunks whose text did not move keep
+// their vectors, so the concept is never out of vector search while the provider answers, and
+// the provider is asked for one text where it was asked for the whole concept.
 func TestAnEditReEmbedsOnlyTheChangedChunk(t *testing.T) {
 	f := newServiceFixture(t)
 	counting := &countingProvider{Provider: embed.NewFake(store.VectorDim)}
