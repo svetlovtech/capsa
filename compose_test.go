@@ -157,6 +157,12 @@ func TestComposeLocalEmbeddingsProfile(t *testing.T) {
 	assert.Empty(t, queryInstructionOf(served), "the profile's model needs no query instruction of its own")
 }
 
+// composeTestEnv is the least a command of a test runs with: no variable of
+// the host's reaches Compose's interpolation.
+func composeTestEnv() []string {
+	return []string{"PATH=" + os.Getenv("PATH")}
+}
+
 // composePlugin probes for the compose plugin once; the rendering below needs it and not the daemon.
 var composePlugin = sync.OnceValue(func() error {
 	return exec.Command("docker", "compose", "version").Run()
@@ -183,7 +189,10 @@ type resolvedService struct {
 	ReadOnly    bool       `yaml:"read_only"`
 	CapDrop     []string   `yaml:"cap_drop"`
 	SecurityOpt []string   `yaml:"security_opt"`
+	User        string     `yaml:"user"`
 	Volumes     []struct { // the long syntax, once resolved
+		Type   string `yaml:"type"`
+		Source string `yaml:"source"`
 		Target string `yaml:"target"`
 	} `yaml:"volumes"`
 	// The resolved file carries the environment as a map; a bare name whose variable is unset resolves to null.
@@ -192,6 +201,12 @@ type resolvedService struct {
 
 // composeResolved is composeConfig over the given files, in order, and answers the whole service.
 func composeResolved(t *testing.T, files []string, vars ...string) resolvedService {
+	t.Helper()
+	return composeResolvedService(t, "capsa", files, vars...)
+}
+
+// composeResolvedService is composeResolved for the service that is named.
+func composeResolvedService(t *testing.T, service string, files []string, vars ...string) resolvedService {
 	t.Helper()
 	if err := composePlugin(); err != nil {
 		t.Skipf("docker compose is not available: %v", err)
@@ -211,8 +226,8 @@ func composeResolved(t *testing.T, files []string, vars ...string) resolvedServi
 		Services map[string]resolvedService `yaml:"services"`
 	}
 	require.NoError(t, yaml.Unmarshal(out, &doc))
-	svc, ok := doc.Services["capsa"]
-	require.True(t, ok, "the capsa service is in the resolved file")
+	svc, ok := doc.Services[service]
+	require.True(t, ok, "the %s service is in the resolved file", service)
 	return svc
 }
 
@@ -465,6 +480,31 @@ func TestComposeHostFileResolved(t *testing.T) {
 	assert.Equal(t, "https://example.test/v1", *env[envEmbeddingsBaseURL])
 }
 
+// The data file beside the first two: the server's data is a bind mount on the
+// directory the operator named, in place of the named volume, and the service
+// runs as the operator's user.
+func TestComposeDataFileResolved(t *testing.T) {
+	files := []string{"docker-compose.yml", "docker-compose.host.yml", "docker-compose.data.yml"}
+	helix := composeResolvedService(t, "helix", files, "CAPSA_DATA_DIR=/srv/capsa-data", "CAPSA_DATA_UID=1000", "CAPSA_DATA_GID=1001")
+	assert.Equal(t, "1000:1001", helix.User, "the operator's own uid and gid")
+	require.Len(t, helix.Volumes, 1, "the named volume is replaced, not doubled")
+	assert.Equal(t, "bind", helix.Volumes[0].Type)
+	assert.Equal(t, "/srv/capsa-data", helix.Volumes[0].Source)
+	assert.Equal(t, "/var/lib/helix", helix.Volumes[0].Target, "where the image has its directory")
+	require.NotNil(t, helix.Environment["HELIX_DATA_DIR"])
+	assert.Equal(t, "/var/lib/helix", *helix.Environment["HELIX_DATA_DIR"], "the first file's setting stands")
+
+	// Without the directory the data file is refused: it is never used alone.
+	if err := composePlugin(); err != nil {
+		t.Skipf("docker compose is not available: %v", err)
+	}
+	cmd := exec.Command("docker", "compose", "--project-directory", t.TempDir(), "-f", files[2], "config")
+	cmd.Env = append(composeTestEnv(), "CAPSA_DATA_UID=1000", "CAPSA_DATA_GID=1001")
+	out, err := cmd.CombinedOutput()
+	require.Error(t, err)
+	assert.Contains(t, string(out), "CAPSA_DATA_DIR names the directory")
+}
+
 // The image is built from a context that .dockerignore narrows to what the build
 // needs, and a file the root package embeds is one of them. An allowlist that
 // misses one fails the image's build at the embed, and nothing on a developer's machine shows it.
@@ -477,7 +517,7 @@ func TestImageContextCarriesTheEmbeddedComposeFiles(t *testing.T) {
 			patterns = append(patterns, line)
 		}
 	}
-	for _, name := range []string{"docker-compose.yml", "docker-compose.host.yml"} {
+	for _, name := range []string{"docker-compose.yml", "docker-compose.host.yml", "docker-compose.data.yml"} {
 		in := false
 		for _, p := range patterns {
 			negated := strings.HasPrefix(p, "!")

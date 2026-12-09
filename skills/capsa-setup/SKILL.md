@@ -36,8 +36,8 @@ Every message an installer meets, with its cause and its fix, is in
 
 The flags, one a line:
 
-- `--docker` — Compose starts capsa and a HelixDB server from the two compose files the binary embeds
-  (the default when `docker` is on the PATH and its daemon answers).
+- `--docker` — Compose starts capsa and a HelixDB server from the embedded compose files (the default when
+  `docker` is on the PATH and its daemon answers). `--data-dir DIR`: the server's data on an existing directory of the user's, on an encrypted disk by choice.
 - `--helix URL` — a server that already exists: nothing is started, and a systemd user unit is written
   (not enabled).
 - `--home DIR`, `--http-port N`, `--helix-port N` — the home (default `~/.config/capsa`), and the two
