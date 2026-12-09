@@ -176,7 +176,7 @@ has the same five.
 | --- | --- | --- |
 | `docker compose ps`, then `ss -ltn \| grep -E ':(8116\|6969) '` | `127.0.0.1:8116->8116/tcp` and `127.0.0.1:6969->8080/tcp`; on `ss`, the two ports on `127.0.0.1` and no line on `0.0.0.0` or `[::]` | A port on another address answers every machine that reaches it. The server: stop it and bind it to loopback (`HELIX_HTTP_ADDR=127.0.0.1:6969`), or put the proxy that checks the bearer in front. capsa: loopback, or the TLS proxy. |
 | `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply` | A `read,write` token for the client, with `--bundles <slug>` for one knowledge base; the `admin` token for administration alone | A token with more than it needs: `capsa token revoke --name <name>`, then create it again with the least scopes. |
-| `capsa user list` | The console's login is there | `capsa user add`. |
+| `capsa user list` | The console's login is there | `capsa user add --login NAME`; `--password-stdin` where there is no terminal. |
 | `capsa doctor`: its `storage` row | No `warn`: the server keeps its data on a volume | The server keeps everything in memory and loses it at its stop: give it `HELIX_DATA_DIR` and [back it up](#back-up-the-stopped-server-and-restore-into-a-fresh-volume). |
 | `capsa doctor` | `"ready": true`, and no `warn` row | Read the row's `fix`; [docs/troubleshooting.md](troubleshooting.md) has the rest. |
 

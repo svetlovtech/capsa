@@ -111,9 +111,9 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
 
 | Run | Right when | When it is not |
 |---|---|---|
-| `docker compose ps`, then `ss -ltn \| grep -E ':(8116\|6969) '` | `127.0.0.1:8116->8116/tcp` and `127.0.0.1:6969->8080/tcp`; on `ss`, the two ports on `127.0.0.1` | A line on `0.0.0.0` or `[::]` is a port every machine can reach: the server stops and binds loopback (`HELIX_HTTP_ADDR=127.0.0.1:6969`), or goes behind the proxy that checks the bearer; capsa goes behind TLS — [docs/hardening.md](../../docs/hardening.md). |
+| `docker compose ps`, then `ss -ltn \| grep -E ':(8116\|6969) '` | `127.0.0.1:8116->8116/tcp` and `127.0.0.1:6969->8080/tcp`; on `ss`, the two ports on `127.0.0.1` and on no other address | A line on `[::]`, a star, or any address but `127.0.0.1` is a port other machines can reach: the server stops and binds loopback (`HELIX_HTTP_ADDR=127.0.0.1:6969`), or goes behind the proxy that checks the bearer; capsa goes behind TLS — [docs/hardening.md](../../docs/hardening.md). |
 | `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply` | A `read,write` token for the client, `--bundles <slug>` for one knowledge base, the `admin` token for administration alone | A token with more than it needs: `capsa token revoke --name <name>`, then create it again with the least scopes. |
-| `capsa user list` | The console's login is there | `capsa user add`. |
+| `capsa user list` | The console's login is there | `capsa user add --login NAME`. |
 | `capsa doctor`: its `storage` row | No `warn`: the server keeps its data on a volume | All is lost at the server's stop: give it `HELIX_DATA_DIR`, and back it up under a key ([the guide](../../docs/hardening.md)). |
 | `capsa doctor`, then `capsa ready` | `"ready": true`, no `warn` row; `ok` | Read the row's `fix`; [docs/troubleshooting.md](../../docs/troubleshooting.md) has the rest. |
 
