@@ -150,8 +150,9 @@ bundle (`TestParameterRatchet`).
 ### Consolidation
 
 The `consolidate` group. capsa proposes and records, the agent decides: no
-model is called by capsa, and no tool here writes a concept. The procedure is
-§6b's.
+model is called by capsa, and a concept is written by the agent's call alone —
+its own write, or `outcome: file`, which stores a note as it is. The procedure
+is §6b's.
 
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
