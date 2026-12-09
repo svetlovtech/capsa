@@ -42,8 +42,11 @@ func newImportCmd(c *cli) *cobra.Command {
 			// script reads stdout as one answer. An import is not atomic: a run that fails
 			// leaves what it wrote, and its stats come back with the error.
 			st, err := svc.ImportBundleWith(cmd.Context(), "cli", dir, slug,
-				service.ImportOptions{Prune: prune, Wrap: wrap, Exclude: exclude, AllowSecrets: allowSecrets})
-			if err != nil {
+				service.ImportOptions{Prune: prune, Wrap: wrap, Exclude: exclude, AllowSecrets: allowSecrets, Yes: yes})
+			// A prune above a tenth of the bundle is no failed import: the files are stored, the
+			// document is answered whole, and the refusal is the command's error.
+			refused, aboveLine := errors.AsType[*service.PruneNeedsYesError](err)
+			if err != nil && !aboveLine {
 				if gate, refused := errors.AsType[*service.SecretsError](err); refused {
 					noteSecrets(cmd.ErrOrStderr(), gate)
 				}
@@ -72,6 +75,10 @@ func newImportCmd(c *cli) *cobra.Command {
 			}
 			printJSON(report)
 			noteLint(cmd.ErrOrStderr(), st.Lint)
+			if aboveLine {
+				// err is the last step's by now: the refusal itself is the error, its paths after its line.
+				return fmt.Errorf("import: %w%s", refused, prunePaths(refused))
+			}
 			return nil
 		},
 	}
@@ -80,7 +87,7 @@ func newImportCmd(c *cli) *cobra.Command {
 	cmd.Flags().StringArrayVarP(&exclude, "exclude", "e", nil,
 		"leave what the pattern names out of the directory (repeatable; a name at any depth, a directory with its tree)")
 	cmd.Flags().BoolVarP(&prune, "prune", "p", false, "remove concepts of the bundle that the directory no longer holds")
-	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "with --exclude and --prune: prune the concepts of the excluded paths too")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "with --prune: delete more than a tenth of the bundle's concepts, and the concepts of the paths --exclude leaves out")
 	cmd.Flags().BoolVarP(&index, "index", "i", true, "embed the chunks left pending after the import (the sidecar's vectors, .capsa/vectors.jsonl.gz, go in first)")
 	cmd.Flags().BoolVarP(&wrap, "wrap", "w", false, "also import the plain markdown files (no OKF type) as concepts with synthesized frontmatter")
 	cmd.Flags().BoolVar(&allowSecrets, "allow-secrets", false, "store the directory although a line looks like a secret (CAPSA-W007); the import refuses it otherwise, before anything is written")
@@ -99,9 +106,22 @@ func noteSecrets(w io.Writer, gate *service.SecretsError) {
 func importPruneUsage(exclude []string, prune, yes bool) error {
 	if len(exclude) > 0 && prune && !yes {
 		return usagef("--exclude with --prune needs --yes: an excluded path is not in the directory as capsa reads it, " +
-			"and prune would delete its concepts")
+			"and prune would delete its concepts; without --yes a prune deletes at most a tenth of the bundle")
 	}
 	return nil
+}
+
+// prunePaths is what the refusal names after its line: the first paths, identifiers
+// alone, each on its own line, and how many more there are.
+func prunePaths(refused *service.PruneNeedsYesError) string {
+	var b strings.Builder
+	for _, p := range refused.Paths {
+		_, _ = fmt.Fprintf(&b, "\n  %s", p)
+	}
+	if more := refused.WouldDelete - len(refused.Paths); more > 0 {
+		_, _ = fmt.Fprintf(&b, "\n  … and %d more", more)
+	}
+	return b.String()
 }
 
 // noteLint says on stderr what the import's lint found: it blocked nothing.
