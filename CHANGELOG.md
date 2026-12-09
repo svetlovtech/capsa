@@ -11,7 +11,7 @@
   the `lint` group: it shows no finding a line (`okf_lint`'s) and writes nothing.
 - **skills** — `capsa-resume` and `capsa-checkpoint`: an agent reads where the work stood at the start of a session, and writes it down before its context is lost.
 - **adminui** — Replay, the third screen of Activity (`/admin/replay`): a bundle's concepts as the Map's stars, played event by event over
-  its change feed and its notes, with Play, a speed, a scrubber and a window of 30 days, 90 days or all; the same frame is a list
+  its change feed, its notes and its searches, with Play, a speed, a scrubber and a window of 30 days, 90 days or all; the same frame is a list
   under the canvas.
 
 ### Changed
