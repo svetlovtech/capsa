@@ -262,10 +262,10 @@ type catalogCeiling struct{ total, descriptions, input, output, annotations int 
 
 var catalogCeilings = map[string]catalogCeiling{
 	groupsAll:        {25190, 3730, 9010, 9820, 1180}, // 25 163 B, 5 977 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, memory_search's reranker sentence and its created_after and created_before, described; descriptions 3 728, input 9 002, output 9 811, annotations 1 180
-	GroupMemory:      {12700, 1970, 5280, 3950, 600}, // 12 646 B, 3 004 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, memory_search's reranker sentence and its created_after and created_before, described; descriptions 1 969, input 5 274, output 3 948, annotations 595
-	groupsMemoryLint: {17320, 2490, 6020, 7000, 760}, // 17 274 B, 4 103 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, memory_search's reranker sentence and its created_after and created_before, described; descriptions 2 487, input 6 014, output 6 995, annotations 751
+	GroupMemory:      {12700, 1970, 5280, 3950, 600},  // 12 646 B, 3 004 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, memory_search's reranker sentence and its created_after and created_before, described; descriptions 1 969, input 5 274, output 3 948, annotations 595
+	groupsMemoryLint: {17320, 2490, 6020, 7000, 760},  // 17 274 B, 4 103 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, memory_search's reranker sentence and its created_after and created_before, described; descriptions 2 487, input 6 014, output 6 995, annotations 751
 	"memory+tasks":   {20580, 3210, 8270, 6770, 1030}, // 20 535 B, 4 878 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, memory_search's reranker sentence and its created_after and created_before, described; descriptions 3 210, input 8 262, output 6 764, annotations 1 024
-	GroupCore:        {8760, 1250, 3530, 2970, 380}, // 8 714 B, 2 070 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, memory_search's reranker sentence and its created_after and created_before, described; descriptions 1 242, input 3 528, output 2 968, annotations 376
+	GroupCore:        {8760, 1250, 3530, 2970, 380},   // 8 714 B, 2 070 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, memory_search's reranker sentence and its created_after and created_before, described; descriptions 1 242, input 3 528, output 2 968, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
