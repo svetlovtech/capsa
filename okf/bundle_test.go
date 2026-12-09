@@ -251,3 +251,21 @@ func conceptIDs(b *Bundle) []string {
 	}
 	return ids
 }
+
+// An entry of a task's journal makes a has_note edge to a Task of the bundle alone.
+func TestEdgesHasNote(t *testing.T) {
+	root := writeBundle(t, map[string]string{
+		"tasks/a.md":                   "---\ntype: Task\nstatus: open\n---\nWork.\n",
+		"tasks/a/" + entryName + ".md": "---\ntype: TaskEntry\n" + TaskKey + ": ../a.md\n---\nStep one.\n",
+		"notes/b.md":                   "---\ntype: TaskEntry\n" + TaskKey + ": /tasks/a.md\n---\nStep two.\n",
+		"notes/c.md":                   "---\ntype: TaskEntry\n" + TaskKey + ": /notes/d.md\n---\nPointing at a note.\n",
+		"notes/d.md":                   "---\ntype: Note\n" + TaskKey + ": /tasks/gone.md\n---\nA note.\n",
+		indexName:                      "---\nokf_version: \"0.3\"\n---\n# KB\n",
+	})
+	b, err := ScanBundle(root)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []Edge{
+		{From: tasksA + "/" + entryName, To: tasksA, Kind: EdgeHasNote},
+		{From: "notes/b", To: tasksA, Kind: EdgeHasNote},
+	}, b.Edges(), "the edge goes to a Task of the bundle; a value that names a note or nothing makes none")
+}

@@ -336,6 +336,8 @@ func TestLintRules(t *testing.T) {
 			indexName: string(index("okf_version: \"0.3\"\nx-capsa-links:\n  about: about\n  owner: 3\n")),
 			cName:     concept("type: x\nabout: /nope.md\n", "# T\n")},
 			want: append(bare("c", "c.md:3:CAPSA-W005"), "index.md:5:CAPSA-W008"), noWant: []string{"CAPSA-W009"}},
+		{name: "the manifest maps the journal's key", files: map[string]string{indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: { x-capsa-task: has_note }\n"))},
+			want: []string{"index.md:3:CAPSA-W008"}},
 		{name: "a mapped field names a concept that is not in the bundle", files: map[string]string{
 			indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: { about: about }\n")),
 			cName:     concept("type: x\nabout: /nope.md\n", "# T\n")},
@@ -648,4 +650,35 @@ func TestScanBody(t *testing.T) {
 func TestHasDescription(t *testing.T) {
 	assert.False(t, hasDescription("") || hasDescription(" \n") || hasDescription(" - ") || hasDescription(" –.\n"))
 	assert.True(t, hasDescription(" - How to deploy.") && hasDescription(": the thing"))
+}
+
+// An entry of a journal names a Task of the bundle; anything else it names is dangling, and no task depends on it.
+func TestLintTaskEntry(t *testing.T) {
+	files := map[string]string{
+		indexName:                      "---\nokf_version: \"0.3\"\n---\n# KB\n",
+		"tasks/a.md":                   "---\ntype: Task\ntitle: A, a task\nstatus: open\n---\nWork.\n",
+		"tasks/a/" + entryName + ".md": "---\ntype: TaskEntry\ntitle: Step one\n" + TaskKey + ": ../a.md\n---\nDone.\n",
+		"notes/c.md":                   "---\ntype: TaskEntry\ntitle: C, an entry\n" + TaskKey + ": /tasks/gone.md\n---\nStep two.\n",
+		"notes/d.md":                   "---\ntype: TaskEntry\ntitle: D, an entry\n" + TaskKey + ": /refs/hub.md\n---\nStep three.\n",
+		"refs/hub.md":                  "---\ntype: Note\ntitle: Hub, a note\n---\nNotes.\n",
+		"refs/e.md":                    "---\ntype: TaskEntry\ntitle: E, an entry\n" + TaskKey + ": /refs/hub.md\n---\nStep four.\n",
+		"tasks/f.md":                   "---\ntype: Task\ntitle: F, a task\nx-capsa-depends-on: [tasks/a/" + entryName + "]\n---\nWork.\n",
+	}
+	rep := lintFiles(t, files, LintOptions{Now: lintNow})
+	var got []string
+	for _, f := range rep.Findings {
+		if f.Rule == "CAPSA-W009" || f.Rule == "CAPSA-W003" || f.Rule == "CAPSA-I015" || f.Rule == "CAPSA-W002" {
+			got = append(got, key(&f))
+		}
+	}
+	assert.ElementsMatch(t, []string{
+		"notes/c.md:4:CAPSA-W009",
+		"notes/d.md:4:CAPSA-W009",
+		"refs/e.md:4:CAPSA-W009",
+		"tasks/f.md:4:CAPSA-W003",
+		"notes/c.md:0:CAPSA-I015",
+		"notes/d.md:0:CAPSA-I015",
+		"refs/e.md:0:CAPSA-I015",
+		"refs/hub.md:0:CAPSA-I015",
+	}, got, "a value that names no Task of the bundle is dangling, and its entry stands alone; an entry joins its task to the bundle")
 }

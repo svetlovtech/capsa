@@ -126,7 +126,7 @@ func manifestLinks(v any, problems []ManifestProblem) (map[string]string, []Mani
 				"%s maps %q: a frontmatter field is a non-empty name of letters, digits, - and _%s", ManifestLinksKey, field, keptTail)})
 		case manifestOwnEdges:
 			problems = append(problems, ManifestProblem{Key: ManifestLinksKey, Field: field, Message: fmt.Sprintf(
-				"%s maps %s: that field makes the depends_on edges of its own and is never mapped%s", ManifestLinksKey, field, keptTail)})
+				"%s maps %s: that field makes edges of its own and is never mapped%s", ManifestLinksKey, field, keptTail)})
 		default:
 			problems = append(problems, ManifestProblem{Key: ManifestLinksKey, Field: field, Message: fmt.Sprintf(
 				"%s maps %q to %s: the kind of an edge is a non-empty string of letters, digits, - and _%s",
@@ -150,9 +150,10 @@ const (
 )
 
 // manifestLink reads one entry of x-capsa-links. A string that is not a name is "a string" to valueKind, which is
-// all a finding says of it: a value may not be quoted. The dependency key makes its own edges and is never mapped.
+// all a finding says of it: a value may not be quoted. The dependency key and the journal's make their own edges
+// and are never mapped.
 func manifestLink(field string, v any) (kind string, shape manifestShape) {
-	if field == dependsOnKey {
+	if field == dependsOnKey || field == TaskKey {
 		return "", manifestOwnEdges
 	}
 	if !manifestName(field) {

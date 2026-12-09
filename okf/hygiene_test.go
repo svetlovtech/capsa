@@ -233,3 +233,23 @@ func TestUnknownKeyOf(t *testing.T) {
 		assert.Equal(t, tc.want, unknownKeyOf(tc.message), tc.message)
 	}
 }
+
+// An entry that names no Task of the bundle counts with the dangling links; its target when it is missing.
+func TestHygieneCountsAnEntryOfNoTask(t *testing.T) {
+	files := map[string]string{
+		indexName:     "---\nokf_version: \"0.3\"\n---\n# KB\n",
+		"tasks/a.md":  "---\ntype: Task\ntitle: A, a task\nstatus: open\n---\nWork.\n",
+		"notes/b.md":  "---\ntype: TaskEntry\ntitle: B, an entry\n" + TaskKey + ": /tasks/gone.md\n---\nStep.\n",
+		"refs/hub.md": "---\ntype: Note\ntitle: Hub, a note\n---\nNotes.\n",
+		"notes/c.md":  "---\ntype: TaskEntry\ntitle: C, an entry\n" + TaskKey + ": /refs/hub.md\n---\nStep.\n",
+	}
+	b, err := ScanBundle(writeBundle(t, files))
+	require.NoError(t, err)
+	rep, err := LintBundle(b, LintOptions{Now: lintNow})
+	require.NoError(t, err)
+	h := HygieneOf("kb", rep, FactsOf(b.Concepts))
+	assert.Equal(t, 2, h.Warnings, "one finding an entry")
+	assert.Equal(t, 2, h.DanglingLinks)
+	assert.Equal(t, 1, h.MissingTargets, "the task that is not there; a note that stands is no missing target")
+	assert.Equal(t, 3, h.Islands, "the two entries that name no task, and the note nobody joins")
+}

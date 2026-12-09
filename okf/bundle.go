@@ -241,6 +241,8 @@ const (
 	EdgeDependsOn = "depends_on"
 	// EdgeBlocks is its reverse, from the dependency to the task it holds up; it is computed and never written to a file.
 	EdgeBlocks = "blocks"
+	// EdgeHasNote goes from an entry of a task's journal to the task it names (the TaskKey extension key).
+	EdgeHasNote = "has_note"
 )
 
 // Edge is a directed edge of the bundle graph (§6.4): a link from a concept to a concept, a path field that resolves to one, or a field the manifest maps (ManifestLinksKey).
@@ -253,11 +255,13 @@ type Edge struct {
 // Edges lists the bundle graph. A broken link is not an edge: its target is not a concept of the bundle
 // (§6.1), and neither is a link to an asset, and neither is a mapped field's value that is not. The `blocks`
 // edges are derived here from the `depends_on` ones and never stored in a file: the frontmatter of a task
-// names what it waits for once.
+// names what it waits for once. An entry's `has_note` edge is made to a Task of the bundle alone.
 func (b *Bundle) Edges() []Edge {
-	l := &edgeList{ids: make(map[string]bool, len(b.Concepts)), seen: map[Edge]bool{}, links: b.Manifest.Links}
+	l := &edgeList{ids: make(map[string]bool, len(b.Concepts)), types: make(map[string]string, len(b.Concepts)),
+		seen: map[Edge]bool{}, links: b.Manifest.Links}
 	for _, c := range b.Concepts {
 		l.ids[c.ID] = true
+		l.types[c.ID] = c.Type
 	}
 	for _, c := range b.Concepts {
 		l.of(c)
@@ -267,6 +271,8 @@ func (b *Bundle) Edges() []Edge {
 
 type edgeList struct {
 	ids map[string]bool
+	// types is each concept's type, by id.
+	types map[string]string
 	// links is the manifest's mapping of a frontmatter field to the kind of the edge it makes.
 	links map[string]string
 	seen  map[Edge]bool
@@ -316,5 +322,9 @@ func (l *edgeList) of(c *Concept) {
 		}
 		l.add(c.ID, dep, EdgeDependsOn)
 		l.add(dep, c.ID, EdgeBlocks)
+	}
+	// An entry of a journal points at its task: a Task of the bundle alone.
+	if task, ok := c.EntryTask(); ok && l.types[task] == TaskType {
+		l.add(c.ID, task, EdgeHasNote)
 	}
 }

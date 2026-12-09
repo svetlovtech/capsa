@@ -272,6 +272,7 @@ func (f *fileLint) frontmatter() {
 	f.typeKeys()
 	f.unknownKeys()
 	f.mapped()
+	f.taskEntry()
 }
 
 // unknownKeys reports every top-level key that is neither OKF v0.3's, an `x-` extension key nor a field the manifest maps (CAPSA-W005).
@@ -561,6 +562,15 @@ func (f *fileLint) mapped() {
 		}
 		f.s.pending = append(f.s.pending, pendingTarget{key: m.field, target: m.value, line: line, mapped: true})
 	}
+}
+
+// taskEntry queues the task an entry's x-capsa-task names: a Task of the bundle, judged once the bundle is known.
+func (f *fileLint) taskEntry() {
+	v, ok := f.c.Frontmatter[TaskKey].(string)
+	if !ok {
+		return
+	}
+	f.s.pending = append(f.s.pending, pendingTarget{key: TaskKey, target: v, line: f.d.keyLine(TaskKey), mapped: true, task: true})
 }
 
 // body lints the body of one concept (§4.2, §5.1, §6).

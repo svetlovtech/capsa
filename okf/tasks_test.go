@@ -159,3 +159,49 @@ func TestEdgesDependsOn(t *testing.T) {
 	assert.Equal(t, []any{"/tasks/b.md", tasksC, "/nope.md", "https://x.y/d.md"}, raw, "the key is kept exactly as written, broken entries included")
 	assert.Contains(t, a.Content, "x-capsa-depends-on: [/tasks/b.md, tasks/c, /nope.md, https://x.y/d.md]\n")
 }
+
+// entryName is a ULID: the 26 characters an entry's file is named by, under its task's directory.
+const entryName = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+
+// An entry names its task as a link does, from its own directory or the bundle root.
+func TestEntryTask(t *testing.T) {
+	for name, tc := range map[string]struct {
+		dir, fm string
+		want    string
+		ok      bool
+	}{
+		"from the bundle root":      {tasksA, TaskKey + ": /tasks/a.md\n", tasksA, true},
+		"from the entry's dir":      {tasksA, TaskKey + ": ../a.md\n", tasksA, true},
+		"without the suffix":        {tasksA, TaskKey + ": ../a\n", tasksA, true},
+		"another directory":         {"notes", TaskKey + ": /tasks/a\n", tasksA, true},
+		"an id, as a link reads it": {"notes", TaskKey + ": tasks/a\n", "notes/tasks/a", true},
+		wantAbsent:                  {"notes", "title: E\n", "", false},
+		"empty":                     {"notes", TaskKey + ": \"\"\n", "", false},
+		"a list":                    {"notes", TaskKey + ": [/tasks/a.md]\n", "", false},
+		"a number":                  {"notes", TaskKey + ": 3\n", "", false},
+		"external":                  {"notes", TaskKey + ": https://x.y/tasks/a.md\n", "", false},
+		"escaping the bundle":       {"notes", TaskKey + ": ../../tasks/a.md\n", "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := ParseConcept("notes/e", tc.dir, []byte("---\ntype: "+TaskEntryType+"\n"+tc.fm+"---\nStep.\n"))
+			require.NoError(t, err)
+			got, ok := c.EntryTask()
+			assert.Equal(t, tc.ok, ok, "names a task")
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// An entry is a concept of the task's directory under a ULID, and okf's path rules take it: not reserved, not a
+// dot-path, a concept file whose id drops the suffix. Its status is its file's, read as any concept's: the Task
+// rules — the lifecycle statuses, a rank — are not an entry's.
+func TestTaskEntryPathAndType(t *testing.T) {
+	p := tasksA + "/" + entryName
+	assert.True(t, IsConceptFile(p+".md"), "okf's path rules refuse nothing in an entry's path")
+	assert.Equal(t, p, ConceptID(p+".md"))
+	c := parse(t, p, "---\ntype: "+TaskEntryType+"\nstatus: "+StatusDraft+"\n"+TaskKey+": ../a.md\n---\nStep one.\n")
+	assert.Equal(t, StatusDraft, c.TaskStatus(), "an entry is a draft by its file, never by a task's rule")
+	assert.Nil(t, c.TaskRank(), "an entry has no place on a board")
+	assert.Equal(t, TaskEntryType, c.Type)
+	assert.NotEqual(t, TaskType, TaskEntryType, "the domain layer tells an entry by its type")
+}

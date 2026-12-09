@@ -10,6 +10,8 @@ import (
 const (
 	// TaskType is a task: a unit of work an agent claims with a lease, does, and closes.
 	TaskType = "Task"
+	// TaskEntryType is an entry of a task's journal: a concept under the task, whose TaskKey names it.
+	TaskEntryType = "TaskEntry"
 )
 
 // Task statuses live in the OKF `status` field, which keeps its vocabulary open: a value outside
@@ -48,6 +50,26 @@ func (c *Concept) TaskStatus() string {
 // DependsOnKey holds a task's dependencies: concept ids, bundle-relative, of the tasks this task
 // waits for. The reverse relation is never written to a file; Edges computes it from this key.
 const DependsOnKey = "x-capsa-depends-on"
+
+// TaskKey names, in the frontmatter of an entry of a task's journal, the task the entry belongs to: a path,
+// as a link names one. It makes the has_note edge and is never mapped (ManifestLinksKey).
+const TaskKey = "x-capsa-task"
+
+// EntryTask returns the task an entry's TaskKey names — its concept id, resolved as a link target is, from the
+// entry's directory or the bundle root — and whether the key names one. A concept without the key, a value that
+// is not a string and a value that resolves to nothing inside the bundle name no task. Whether what it names is
+// a Task of the bundle is the caller's to say.
+func (c *Concept) EntryTask() (string, bool) {
+	v, ok := c.Frontmatter[TaskKey].(string)
+	if !ok {
+		return "", false
+	}
+	p, ok := ResolvePath(c.Dir, v)
+	if !ok {
+		return "", false
+	}
+	return strings.TrimSuffix(p, ".md"), true
+}
 
 // RankKey holds a task's place in the board's order: an integer, the lowest first. A file that
 // carries none takes its creation time as its rank, the order of a board nobody arranged.

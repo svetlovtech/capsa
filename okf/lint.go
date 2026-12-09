@@ -165,7 +165,7 @@ var registry = []Rule{
 	{ID: "CAPSA-W008", Name: "manifest-value", Severity: SeverityWarning, Section: sectionHygiene,
 		Description: "A value of the bundle's manifest (x-capsa-links, x-capsa-write in the root index.md) has the wrong shape: the import stores no manifest and the bundle keeps what it had."},
 	{ID: "CAPSA-W009", Name: "mapped-target-missing", Severity: SeverityWarning, Section: sectionHygiene,
-		Description: "A field the manifest maps (x-capsa-links) names a value that is not a concept of the bundle: no edge is made."},
+		Description: "A field the manifest maps (x-capsa-links) names a value that is not a concept of the bundle, or x-capsa-task one that is not a Task: no edge is made."},
 	{ID: "CAPSA-I015", Name: "concept-island", Severity: SeverityInfo, Section: sectionHygiene,
 		Description: "A current concept has no link in and no link out: it is found by its own words alone."},
 	{ID: "CAPSA-I016", Name: "title-one-word", Severity: SeverityInfo, Section: sectionHygiene,
@@ -323,8 +323,10 @@ type pendingTarget struct {
 	line        int
 	// concept is set when the target must be a concept (superseded_by).
 	concept bool
-	// mapped is set for the value of a field the manifest maps.
+	// mapped is set for the value of a field the manifest maps, or for TaskKey: judged once the bundle is known.
 	mapped bool
+	// task is set for a value that must name a Task of the bundle.
+	task bool
 }
 
 // linter is one run: the findings so far and the bundle it lints against.
@@ -816,12 +818,19 @@ func (l *linter) pendingTarget(c *conceptSummary, t pendingTarget) {
 	}
 }
 
-// mappedTarget judges the value of a mapped field (CAPSA-W009): a concept of the bundle joins the two as a
-// body link does; anything else makes no edge. A target inside the bundle is counted with the missing ones.
+// mappedTarget judges the value of a mapped field (CAPSA-W009), and of TaskKey: a concept of the bundle — a
+// Task, when the field must name one — joins the two as a body link does; anything else makes no edge. A
+// target inside the bundle is counted with the missing ones.
 func (l *linter) mappedTarget(c *conceptSummary, t pendingTarget, state targetState, resolved string) {
 	if state == targetInBundle {
-		if l.isConcept(resolved) {
-			l.link(c.id, strings.TrimSuffix(resolved, ".md"))
+		id := strings.TrimSuffix(resolved, ".md")
+		target, ok := l.concepts[id]
+		switch {
+		case ok && (!t.task || target.typ == TaskType):
+			l.link(c.id, id)
+			return
+		case ok:
+			l.emitf(ruleMappedMissing, c.id+".md", t.line, "the field %s names %q, which is a concept of type %s, not a Task: no edge is made", t.key, t.target, target.typ)
 			return
 		}
 		l.missing[resolved]++

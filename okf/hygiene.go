@@ -106,7 +106,7 @@ type HygieneSummary struct {
 	NoDescription int `json:"no_description"`
 	Unverified    int `json:"unverified"`
 	Stale         int `json:"stale"`
-	// DanglingLinks is how many findings of a broken link (OKF-I007) and of a mapped field that names no concept (CAPSA-W009) there are; MissingTargets is how many targets they resolve to, MostWanted the first five.
+	// DanglingLinks is how many findings of a broken link (OKF-I007), of a mapped field that names no concept and of a journal entry that names no Task (CAPSA-W009) there are; MissingTargets is how many targets they resolve to, MostWanted the first five.
 	DanglingLinks  int             `json:"dangling_links"`
 	MissingTargets int             `json:"missing_targets"`
 	MostWanted     []MissingTarget `json:"most_wanted"`
