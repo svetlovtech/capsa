@@ -271,7 +271,7 @@ Eighteen tools on by default — four groups (`CAPSA_TOOLS`) and `memory_whoami`
 
 What a token sees in `tools/list` is the groups the configuration enables met with its scopes. With eighteen tools on by default and a nineteenth, `memory_grep`, opt-in, a `read` token sees 9 tools, `read` + `write` 18, every scope 18. A tool of a disabled group is unknown; a tool the scopes leave out answers with the scope it needs. No answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (32 KiB by default). A file comes back as a window with `truncated`; a page is cut with a cursor.
 
-`memory_store` is the tool for knowledge an agent must find later. A new path's answer carries `near`, the concepts of the bundle nearest to the new one, so a writer updates instead of writing beside. `memory_get` with `near: true` adds `near`, a concept's three nearest of its bundle by their vectors, the nearest first; it answers `near_pending: true` until they are made. Every write carries its audit row or does not happen. Each takes `expected_version`: absent is no check, `0` creates only, `n` must be the stored version. `memory_changes` is the feed of that log: identifiers and versions only, since a cursor or a time; `path` narrows it to one concept. capsa sends no push; [docs/mcp.md](docs/mcp.md) §6a says what a client does instead. Paths are OKF concept ids — the bundle-relative file path without `.md` (`services/chat`).
+`memory_store` is the tool for knowledge an agent must find later. A new path's answer carries `near`, the concepts of the bundle nearest to the new one, so a writer updates instead of writing beside. `memory_get` with `near: true` adds `near`, a concept's three nearest of its bundle by their vectors, the nearest first; it answers `near_pending: true` until they are made. Every write carries its audit row or does not happen. Each takes `expected_version`: absent is no check, `0` creates only, `n` must be the stored version. `memory_changes` is the feed of that log: identifiers and versions only, since a cursor or a time; `path` narrows it to one concept. A client that wants each change as it is written opens an event stream over the same feed; [docs/mcp.md](docs/mcp.md) §6a says how. Paths are OKF concept ids — the bundle-relative file path without `.md` (`services/chat`).
 
 ## Quality and cost
 
@@ -481,7 +481,7 @@ None of it dated:
 2. Consolidation's second slice: restoring an old version and reopening an episode — no tool does either today. It also brings the built-in worker behind an opt-in setting, a second caller of the same service methods. The worker's paragraph goes into [docs/design.md](docs/design.md) and SECURITY.md before any of its code.
 3. Skills as the standard MCP extension (`io.modelcontextprotocol/skills`), if anyone asks for them.
 
-**Decided, not built:** push. The official Go SDK cannot send a server notification yet, so the feed and the automation carry it; no private protocol is built ([docs/mcp.md](docs/mcp.md) §6a).
+**Decided:** push is the Events extension's stream — a subscription the client opens, since the official Go SDK cannot send a server notification outside one; no private protocol is built ([docs/mcp.md](docs/mcp.md) §6a).
 
 ## License
 

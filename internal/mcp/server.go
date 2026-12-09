@@ -15,11 +15,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/svetlovtech/capsa/internal/bearer"
+	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -36,6 +38,10 @@ type Options struct {
 	Groups []string
 	// Logger receives the transport's warnings; nil discards them.
 	Logger *slog.Logger
+	// Wake is the change feed's wake of this process: a write pings it, and the
+	// event streams (docs/mcp.md §6a) read the feed at once. Nil: they read on
+	// their heartbeat's tick alone.
+	Wake *feedsignal.Signal
 }
 
 // The cache hint is a minute: the catalog changes between deploys and with CAPSA_TOOLS.
@@ -69,6 +75,13 @@ type Server struct {
 	// where a request's headers name it.
 	env service.Caller
 
+	// heartbeat is the interval a stream is granted without a suggestion, and
+	// the reader's own tick; frameDeadline bounds the writing of one frame.
+	heartbeat     time.Duration
+	frameDeadline time.Duration
+	// reader is the one reader of the feed the event streams share.
+	reader feedReader
+
 	mu      sync.Mutex
 	servers map[catalogKey]*gomcp.Server
 }
@@ -94,12 +107,18 @@ func New(svc *service.Service, opts Options) *Server {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
-	return &Server{svc: svc, opts: opts, groups: normalizeGroups(opts.Groups), schemas: new(gomcp.SchemaCache), servers: map[catalogKey]*gomcp.Server{}}
+	srv := &Server{
+		svc: svc, opts: opts, groups: normalizeGroups(opts.Groups), schemas: new(gomcp.SchemaCache), servers: map[catalogKey]*gomcp.Server{},
+		heartbeat: heartbeatInterval, frameDeadline: defaultFrameDeadline, reader: feedReader{open: map[*stream]struct{}{}},
+	}
+	srv.reader.s = srv
+	return srv
 }
 
 // Handler is the authenticated /mcp endpoint: bearer.Wrap, then the origin check the revision
-// requires, then the stateless transport (POST only; nothing is kept between requests, so N
-// replicas serve one URL).
+// requires, then the Events extension: a stream is served here, beside the transport, and every
+// events/* request has its name header checked; then the stateless transport (POST only; nothing
+// is kept between requests, so N replicas serve one URL).
 func (s *Server) Handler() http.Handler {
 	transport := gomcp.NewStreamableHTTPHandler(func(r *http.Request) *gomcp.Server {
 		return s.serverFor(bearer.From(r.Context()))
@@ -117,6 +136,9 @@ func (s *Server) Handler() http.Handler {
 	// The SDK applies none by default; the standard library's protection rejects browser
 	// cross-origin requests and lets requests without browser metadata (agents, curl) through.
 	gate := http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.streamRequested(w, r) || !eventsNameChecked(w, r) {
+			return
+		}
 		transport.ServeHTTP(w, r.WithContext(service.WithCaller(r.Context(), headerCaller(r))))
 	}))
 	return bearer.Wrap(s.svc, "", gate)
@@ -163,16 +185,21 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 	}
 	sdk := gomcp.NewServer(&gomcp.Implementation{Name: "capsa", Title: "capsa memory", Version: s.opts.Version}, &gomcp.ServerOptions{
 		Instructions: s.opts.Instructions,
-		// No logging capability: the revision deprecates it.
-		Capabilities: &gomcp.ServerCapabilities{},
-		SchemaCache:  s.schemas,
-		Logger:       slog.New(sdkLog{s.opts.Logger.Handler()}),
+		Capabilities: &gomcp.ServerCapabilities{
+			// No logging capability: the revision deprecates it. The Events
+			// extension is advertised, with no list-change notification: its
+			// one event type never changes.
+			Extensions: map[string]any{eventsExtension: map[string]any{"listChanged": false}},
+		},
+		SchemaCache: s.schemas,
+		Logger:      slog.New(sdkLog{s.opts.Logger.Handler()}),
 		// Every cacheable result is one token's view: private, never the SDK's default of public.
 		SetCacheable: func(_ context.Context, _ gomcp.Request, c *gomcp.Cacheable) {
 			c.TTLMs, c.CacheScope = cacheTTL, cacheScopePrivate
 		},
 	})
 	order, skipped := s.registerTools(sdk, set, eff)
+	s.registerEvents(sdk)
 	sdk.AddReceivingMiddleware(orderTools(order))
 	if len(skipped) > 0 {
 		sdk.AddReceivingMiddleware(refuseUnlisted(skipped))
