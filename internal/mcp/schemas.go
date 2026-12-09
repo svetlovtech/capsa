@@ -28,6 +28,7 @@ const getSchema = `{
   "properties": {
     "bundle": {"type": "string"},
     "path": {"type": "string"},
+    "near": {"type": "boolean", "description": "Also answer the concept's three nearest by their vectors"},
     "offset": {"type": "integer", "minimum": 0, "description": "Byte offset; next_offset of a trimmed answer"},
     "limit": {"type": "integer", "minimum": 1, "description": "Max content bytes"},
     "section": {"type": "string", "minLength": 1},

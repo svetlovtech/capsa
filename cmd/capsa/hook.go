@@ -21,19 +21,36 @@ const (
 	cmdHookSession    = "session-start"
 	cmdHookPreCompact = "pre-compact"
 	flagBundle        = "--bundle"
+	flagSummary       = "--summary"
 )
 
 // hookLines bounds the text a hook prints: a host sets it before the agent's first message.
 const hookLines = 40
 
-// hookTimeout bounds the reads of the brief, so that a session never waits on it.
-const hookTimeout = 5 * time.Second
+// summaryLines bounds the instruction of `capsa hook pre-compact --summary`.
+const summaryLines = 10
 
 // The last line of each hook: where the skill it leads to is.
 const (
-	hookResumeLine     = "next: the skill capsa-resume (skills/capsa-resume/SKILL.md) finds the thread to take"
+	hookResumeSkill    = "skills/capsa-resume/SKILL.md"
+	hookResumeLine     = "next: the skill capsa-resume (" + hookResumeSkill + ") finds the thread to take"
 	hookCheckpointLine = "before the context is lost: the skill capsa-checkpoint (skills/capsa-checkpoint/SKILL.md) writes where the work stands"
+	hookSummaryLast    = "End the summary with: the skill capsa-resume (" + hookResumeSkill + ") finds the thread again after the compaction."
 )
+
+// hookSummary is what `capsa hook pre-compact --summary` prints: an instruction for the model that makes
+// a compaction summary. The text is fixed: nothing is read and no model is called.
+var hookSummary = []string{
+	"Keep in the summary of this session:",
+	"- The task in progress: what it is, and the path of the file that holds it.",
+	"- What this session changed last: each file, and what became of it.",
+	"- What is next: the steps that remain, in order.",
+	"- The decisions left open: each one, and the question it waits for.",
+	hookSummaryLast,
+}
+
+// hookTimeout bounds the reads of the brief, so that a session never waits on it.
+const hookTimeout = 5 * time.Second
 
 // hookSessionInput is what `capsa hook session-start` is given.
 type hookSessionInput struct {
@@ -79,15 +96,27 @@ func newHookSessionStartCmd(c *cli) *cobra.Command {
 }
 
 func newHookPreCompactCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   cmdHookPreCompact,
-		Short: "Print the line that names the checkpoint skill, before a compaction",
-		Args:  cobra.NoArgs,
+	var summary bool
+	cmd := &cobra.Command{
+		Use:   cmdHookPreCompact + " [" + flagSummary + "]",
+		Short: "Print the line that names the checkpoint skill, or with --summary the instruction for a compaction summary",
+		Long: "capsa hook pre-compact prints one line that names the checkpoint skill. With --summary it prints the\n" +
+			"instruction for the model that makes a compaction summary: what the summary keeps for the thread to\n" +
+			"survive, and the resume skill that finds the thread again. The text is fixed: nothing is read and\n" +
+			"no model is called. It exits 0 always.",
+		Args: cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
-			fmt.Println(hookCheckpointLine)
+			if summary {
+				fmt.Println(strings.Join(hookSummary, "\n"))
+			} else {
+				fmt.Println(hookCheckpointLine)
+			}
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&summary, "summary", false,
+		"print the instruction for the model that makes a compaction summary, instead of the line")
+	return cmd
 }
 
 // runHookSessionStart prints the brief, or the one line that always stands with the reason on stderr.

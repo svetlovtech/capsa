@@ -100,8 +100,8 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
   the file stays out — `capsa import --dir ~/notes/kb --slug kb -e secrets.md` (`--exclude`,
   repeatable: a name at any depth, a folder with its tree); `--allow-secrets` stores it as written —
   only when the bundle's owner says so.
-- [ ] `capsa stats` — `pending_chunks` reaches 0 once an endpoint embeds them; `capsa index` embeds
-  them now (exit 1 while no endpoint is set). `export -v` moves a bundle with its vectors when both ends rank the same identity.
+- [ ] `capsa stats` — `pending_chunks` and `near_waiting` reach 0 once an endpoint embeds the chunks; `capsa index` does
+  both now (exit 1 while no endpoint is set). `export -v` moves a bundle with its vectors when both ends rank the same identity.
 - [ ] The import's document says `lint: {errors, warnings, top_rules}` — the five rules most of its
   findings come from; `capsa lint --dir` prints them all, `capsa lint --rules` their meaning.
 
@@ -112,7 +112,7 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
   `claude-desktop` takes it alone). The entry names `CAPSA_TOKEN` where the token goes: set it in
   the client's environment, as the answer's `applied.env` says. `applied: null` — the client is not
   on `PATH` or could not start: add the answer's `client_config` by hand.
-- [ ] Give the agent two skills with this one: [capsa-resume](../capsa-resume/SKILL.md) at the start of a session, [capsa-checkpoint](../capsa-checkpoint/SKILL.md) before its context ends; a host's hook runs `capsa hook session-start` by itself ([docs/hooks.md](../../docs/hooks.md)).
+- [ ] Give the agent three skills with this one: [capsa-resume](../capsa-resume/SKILL.md) at the start of a session, [capsa-checkpoint](../capsa-checkpoint/SKILL.md) before its context ends, [capsa-curate](../capsa-curate/SKILL.md) when a bundle needs tidying; a host's hook runs `capsa hook session-start` by itself ([docs/hooks.md](../../docs/hooks.md)).
 - [ ] The client lists the tools and a search answers. `--bundles kb` limits a token to those bundles (import them first, step 4); a `read,write` token writes notes, `read` alone does not.
 - [ ] The answer of step 4 sets the tokens: one bundle, and no token names `--bundles`; work apart from personal, and each agent's token names its own bundle with `--bundles`.
 

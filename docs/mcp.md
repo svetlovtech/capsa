@@ -68,24 +68,24 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 9 | 17 231 | 17 231 |
-| `all` | `write` | 18 | 30 217 | 30 217 |
-| `all` | `all` | 18 | 30 217 | 30 217 |
-| `memory` | `read` | 5 | 7 454 | 7 454 |
-| `memory` | `write` | 9 | 12 466 | 12 466 |
-| `memory` | `all` | 9 | 12 466 | 12 466 |
-| `memory+consolidate` | `read` | 6 | 10 845 | 10 845 |
-| `memory+consolidate` | `write` | 11 | 17 341 | 17 341 |
-| `memory+consolidate` | `all` | 11 | 17 341 | 17 341 |
-| `memory+lint` | `read` | 7 | 12 237 | 12 237 |
-| `memory+lint` | `write` | 11 | 17 249 | 17 249 |
-| `memory+lint` | `all` | 11 | 17 249 | 17 249 |
-| `memory+tasks` | `read` | 6 | 9 057 | 9 057 |
-| `memory+tasks` | `write` | 14 | 20 559 | 20 559 |
-| `memory+tasks` | `all` | 14 | 20 559 | 20 559 |
-| `core` | `read` | 3 | 4 421 | 4 421 |
-| `core` | `write` | 5 | 7 943 | 7 943 |
-| `core` | `all` | 5 | 7 943 | 7 943 |
+| `all` | `read` | 9 | 17 541 | 17 541 |
+| `all` | `write` | 18 | 30 527 | 30 527 |
+| `all` | `all` | 18 | 30 527 | 30 527 |
+| `memory` | `read` | 5 | 7 764 | 7 764 |
+| `memory` | `write` | 9 | 12 776 | 12 776 |
+| `memory` | `all` | 9 | 12 776 | 12 776 |
+| `memory+consolidate` | `read` | 6 | 11 155 | 11 155 |
+| `memory+consolidate` | `write` | 11 | 17 651 | 17 651 |
+| `memory+consolidate` | `all` | 11 | 17 651 | 17 651 |
+| `memory+lint` | `read` | 7 | 12 547 | 12 547 |
+| `memory+lint` | `write` | 11 | 17 559 | 17 559 |
+| `memory+lint` | `all` | 11 | 17 559 | 17 559 |
+| `memory+tasks` | `read` | 6 | 9 367 | 9 367 |
+| `memory+tasks` | `write` | 14 | 20 869 | 20 869 |
+| `memory+tasks` | `all` | 14 | 20 869 | 20 869 |
+| `core` | `read` | 3 | 4 731 | 4 731 |
+| `core` | `write` | 5 | 8 253 | 8 253 |
+| `core` | `all` | 5 | 8 253 | 8 253 |
 | — | `instructions` | — | 845 |
 
 A group set is a value of `CAPSA_TOOLS` (`all` is every group, `+` adds a
@@ -102,7 +102,7 @@ with `bge-m3` on a local Ollama: `memory_search` 2 355 bytes, `memory_get`
 
 | Tool | What is cut, and how the rest is fetched |
 | --- | --- |
-| `memory_get`, `task_claim` | A content longer than the budget is a window from `offset` of at most `limit` bytes, with `truncated: true`, `next_offset` and `content_bytes`; the windows, end to end, are the file. A concept whose own fields are over the budget has its `neighbors` cut too, and says `neighbors_total`. With `section`, the windows, the offsets and `content_bytes` are the section's. |
+| `memory_get`, `task_claim` | A content longer than the budget is a window from `offset` of at most `limit` bytes, with `truncated: true`, `next_offset` and `content_bytes`; the windows, end to end, are the file. A concept whose own fields are over the budget has its `neighbors` cut too, and says `neighbors_total`; its near edges go after them, the farthest first. With `section`, the windows, the offsets and `content_bytes` are the section's. |
 | `memory_search` | Every chunk text is shortened first, to the same number of bytes, each ending with ` …(+N bytes)`. When the hits' metadata does not fit, hits go from the end and `hits_dropped` says how many. |
 | `memory_list`, `task_list` | A page is cut to the budget and the cursor follows the last row kept. |
 | `okf_lint` | A cut report says `truncated: true` and `findings_total`; when the `missing_targets` alone are over the budget, the least wanted go. |
@@ -134,7 +134,7 @@ bundle (`TestParameterRatchet`).
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
 | `memory_search` | read | `query` (required), `bundle`, `type` (an exact, case-sensitive match), `tags[]` (a concept carrying any of them), `limit` (1–50, default 8), `include_deprecated`, `fields[]` (the hit's keys; at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?}`. Does not search the episode log. `mode` is `vector`, or `fts` when no embeddings provider answered and the word search did (BM25), with `+rerank` when a reranker ordered the candidates. `score` is the cosine similarity in `vector` mode and the BM25 score in `fts`; the two are not comparable. `fields` projects each hit to the named keys. |
-| `memory_get` | read | `bundle`, `path` (required), `offset`, `limit`, `section` (a heading, as `memory_edit` names one: `Rollback`, or `Restore > Backup` when the text appears twice), `version` (minimum 1) | `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, truncated, next_offset?, content_bytes?, neighbors_total?, section?, next_section?, latest_version?, current?}`; a neighbour is `{path, kind, out}` — `out` true when the link leaves the concept. With neither: the file as it stands. With `section` (`{"bundle": "ops", "path": "runbooks/restore", "section": "Rollback"}`): the section's text alone — `section` is the heading as the file writes it and `next_section` the heading that follows it, absent at the last. With `version` (`"version": 1`): the file as it was written then, under the concept's fields as they stand — `version` is the one read, `latest_version` the concept's, `current` false when they differ. Both given: that version's section. |
+| `memory_get` | read | `bundle`, `path` (required), `near`, `offset`, `limit`, `section` (a heading, as `memory_edit` names one: `Rollback`, or `Restore > Backup` when the text appears twice), `version` (minimum 1) | `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, near?, near_pending?, truncated, next_offset?, content_bytes?, section?, next_section?, latest_version?, current?, neighbors_total?}`; a neighbour is `{path, kind, out}` — `out` true when the link leaves the concept. `near: true` adds `near`, the concept's three nearest of its bundle by their vectors, the nearest first — `{path, title, score}` — or `near_pending: true` while the pass has not made them. With neither `section` nor `version`: the file as it stands. With `section` (`{"bundle": "ops", "path": "runbooks/restore", "section": "Rollback"}`): the section's text alone — `section` is the heading as the file writes it and `next_section` the heading that follows it, absent at the last. With `version` (`"version": 1`): the file as it was written then, under the concept's fields as they stand — `version` is the one read, `latest_version` the concept's, `current` false when they differ. Both given: that version's section. |
 | `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `fields[]` (the row's keys) | `{concepts[…], next_cursor?, slim?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}`. Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search`. |
 | `memory_store` | write | `bundle`, `path`, `content` (required), `expected_version`, `derived_from[]` (1–200 episode ids) | `{bundle, path, version, created, status, trust_tier, changed, lint?, near?}`. `expected_version`: absent is no check; `0` creates only; `n` must be the stored version, else a conflict naming both. A retried write of the content already stored is a no-op success (`changed: false`). `lint` is what the linter found in the file as stored, `{errors, warnings}`; the write is never refused for it. `near`, on a create alone: `{mode, fallback_reason?, truncated?, related[{path, type, title, status, trust_tier, score}]}` — up to three nearest concepts of the bundle; a mirror, not a gate. `derived_from` goes into the file's `x-capsa-derived-from` and the audit row; every id must be an episode of the bundle, and on a `human-reviewed` concept a write with it is refused. |
 | `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version, changed}`. Nothing is deleted. Deprecating what is deprecated already changes nothing. |

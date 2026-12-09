@@ -172,6 +172,25 @@ func TestSkillsAreHeldToTheCatalog(t *testing.T) {
 	}
 }
 
+// TestCurateSkillPlansFirst holds the curate skill to its one promise: the
+// plan is a section before the writes, and no write goes before the user's
+// answer.
+func TestCurateSkillPlansFirst(t *testing.T) {
+	skill := document(t, "skills/capsa-curate/SKILL.md")
+	plan, _, ok := strings.Cut(skill, "## 4. What is written")
+	require.True(t, ok, "the skill has no section of the writes")
+	require.Contains(t, plan, "## 3. The plan", "the plan comes before the writes")
+	for _, rule := range []string{
+		"no write before the user's answer",
+		"Never another holder's task",
+		"Never a `human-reviewed` concept",
+		"Never what the user did not approve",
+		"A scheduler the client has can run the pass with this skill",
+	} {
+		require.Contains(t, skill, rule)
+	}
+}
+
 // skillPaths is the file of every skill: a directory under skills/ each.
 func skillPaths(t *testing.T) []string {
 	t.Helper()

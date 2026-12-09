@@ -72,7 +72,7 @@ var (
 	}
 	getTool = &gomcp.Tool{
 		Name: "memory_get",
-		Description: "Read one concept: its file, status, trust tier, version and linked concepts. section reads one section by its heading, as memory_edit names one; version reads the file of an earlier version. " +
+		Description: "Read one concept: its file, status, trust tier, version and linked concepts; near: true adds its three nearest by their vectors; section reads one section by its heading; version reads the file of an earlier version. " +
 			"Over the byte budget, content is trimmed — call again with offset=next_offset.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(getSchema),
@@ -214,6 +214,7 @@ type searchOutput struct {
 type getInput struct {
 	Bundle string `json:"bundle"`
 	Path   string `json:"path"`
+	Near   bool   `json:"near"`
 	Offset int    `json:"offset"`
 	Limit  int    `json:"limit"`
 	// Section is a heading of the body, as memory_edit names one; empty: the whole file. Offset and
@@ -241,8 +242,14 @@ type conceptOutput struct {
 	Version      int            `json:"version"`
 	Content      string         `json:"content"`
 	Neighbors    []neighborView `json:"neighbors,omitempty"`
+	// Near is the concept's nearest by their vectors, the nearest first: what
+	// near: true asks for, from the edges the worker's pass made.
+	Near []nearEdgeView `json:"near,omitempty"`
+	// NearPending says the near edges are not made yet.
+	NearPending bool `json:"near_pending,omitempty"`
 	// Truncated says the content continues after this window, or that the
-	// linked concepts were cut (neighbors_total says how many there are).
+	// linked concepts were cut (neighbors_total says how many there are), or
+	// that the near edges were.
 	Truncated bool `json:"truncated"`
 	// NextOffset is where the rest of the content starts: memory_get with
 	// this offset.
@@ -259,6 +266,14 @@ type conceptOutput struct {
 	Current       *bool `json:"current,omitempty"`
 	// NeighborsTotal is how many concepts are linked, when the list was cut.
 	NeighborsTotal int `json:"neighbors_total,omitempty"`
+}
+
+// nearEdgeView is one of a concept's nearest concepts, by their vectors: its
+// path, title and the cosine of the two.
+type nearEdgeView struct {
+	Path  string  `json:"path"`
+	Title string  `json:"title"`
+	Score float32 `json:"score"`
 }
 
 // neighborView is a concept one link away: its path, the link's kind, and
@@ -556,6 +571,13 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 		current := in.Version == v.Version
 		base.Version, base.LatestVersion, base.Current = in.Version, v.Version, &current
 	}
+	if in.Near {
+		edges, pending, err := s.svc.NearEdges(ctx, v)
+		if err != nil {
+			return fail("memory_get", err), out, nil
+		}
+		base.Near, base.NearPending = nearViews(edges), pending
+	}
 	out = s.concept(base, text, in.Offset, in.Limit)
 	return nil, out, nil
 }
@@ -612,8 +634,21 @@ func (s *Server) noHeading(rawPath, name string, headings []string) *gomcp.CallT
 	return answer(fitRows(s, headings, func(rows []string) any { return answer(rows) }))
 }
 
-// concept prepares a concept answer for the byte budget: its content as a window of what the budget
-// leaves, and — when even an empty window leaves the answer too large — fewer neighbours.
+// nearViews is a concept's near edges as memory_get answers them.
+func nearViews(edges []store.NearEdge) []nearEdgeView {
+	if len(edges) == 0 {
+		return nil
+	}
+	near := make([]nearEdgeView, 0, len(edges))
+	for _, e := range edges {
+		near = append(near, nearEdgeView{Path: e.Path, Title: e.Title, Score: e.Score})
+	}
+	return near
+}
+
+// concept prepares a concept answer: its content as a window of the byte
+// budget, and — when even an empty window leaves the answer too large —
+// fewer neighbours, then fewer near edges, the farthest first.
 func (s *Server) concept(base *conceptOutput, content string, offset, limit int) conceptOutput {
 	out := s.window(base, content, offset, limit)
 	if !s.fits(&out) && len(out.Neighbors) > 0 {
@@ -621,6 +656,14 @@ func (s *Server) concept(base *conceptOutput, content string, offset, limit int)
 		out.Neighbors = fitRows(s, out.Neighbors, func(rows []neighborView) any {
 			c := out
 			c.Neighbors = rows
+			return &c
+		})
+		out.Truncated = true
+	}
+	if !s.fits(&out) && len(out.Near) > 0 {
+		out.Near = fitRows(s, out.Near, func(rows []nearEdgeView) any {
+			c := out
+			c.Near = rows
 			return &c
 		})
 		out.Truncated = true
