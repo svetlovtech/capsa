@@ -11,6 +11,7 @@ import (
 	helix "github.com/helixdb/helix-db/sdks/go"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // RelinkSource is a concept whose links are to be made again: what names it,
@@ -141,12 +142,16 @@ func sourceOf(row *Row) (RelinkSource, error) {
 // RelinkTo makes a concept's links again from links: its LINKS edges are
 // dropped, and every link whose target is stored — looked up by its key,
 // `bundle + "/" + path` — becomes an edge of its kind; a target that is not
-// there is not an edge. The request is the concept's lane at the version the
-// file was read at: a concept rewritten meanwhile made its own links, and
-// nothing is written (relinked false). The node is touched too — its
-// link_paths are set again — so two link writers conflict and one is sent
-// again, instead of duplicating an edge. No audit row. edges is how many
-// links became edges.
+// there is not an edge. A link of the kind has_note is no LINKS edge: the
+// concept's incoming HAS_NOTE edges go, and the one from the task the link
+// names — a Task of the bundle at that key, and nothing else — is made
+// again, from the task to the concept. The request is the concept's lane at
+// the version the file was read at: a concept rewritten meanwhile made its
+// own links, and nothing is written (relinked false). The node is touched
+// too — its link_paths are set again — so two link writers conflict and one
+// is sent again, instead of duplicating an edge. No audit row, no lease: the
+// pass draws what the stored files say. edges is how many links became edges,
+// the task's among them.
 //
 // A pass over many sources is a sequence of requests (doc.go): every request
 // but the last Unawaited, the last awaited. RelinkBundle sends one so.
@@ -155,10 +160,16 @@ func (r *Repo) RelinkTo(ctx context.Context, src RelinkSource, links []LinkInput
 	seen := make(map[LinkInput]bool, len(links))
 	named := make(map[string]bool, len(links))
 	rows := make([]map[string]any, 0, len(links))
+	task := "" // the task the file names; "" when it names none
 	for _, l := range links {
 		if !seen[l] {
 			seen[l] = true
-			rows = append(rows, map[string]any{propKind: l.Kind, propKey: src.bundleKey(l.Path)})
+			switch {
+			case l.Kind != okf.EdgeHasNote:
+				rows = append(rows, map[string]any{propKind: l.Kind, propKey: src.bundleKey(l.Path)})
+			case task == "":
+				task = l.Path // one edge, of the first task named
+			}
 		}
 		named[l.Path] = true
 	}
@@ -167,6 +178,8 @@ func (r *Repo) RelinkTo(ctx context.Context, src RelinkSource, links []LinkInput
 	w.Lookup("c", helixdb.LabelConcept, propKey, w.Str("_source_key", src.Key))
 	w.When("u", "c", Of("c", helix.PredEq(propVersion, w.I64("_expected", int64(src.Version)))))
 	w.DropEdges("old", "u", "u", helixdb.EdgeLinks)
+	// The edge of the task the file named before goes; it is made again below when it names one.
+	w.When("old_notes", "u", helix.G().N(helix.NodeVar("u")).InE(helixdb.EdgeHasNote).Drop())
 	w.Set("t", "u", "u", helix.Props{helix.Prop("link_paths", w.Strs("_link_paths", paths))})
 	w.Rows("links", rows, helix.ParamTypeObjectFields(map[string]helix.QueryParamType{
 		propKind: helix.ParamTypeString(), propKey: helix.ParamTypeString(),
@@ -176,8 +189,15 @@ func (r *Repo) RelinkTo(ctx context.Context, src RelinkSource, links []LinkInput
 		b.When("e", "t", helix.G().N(helix.NodeVar("u")).AddE(helixdb.EdgeLinks, helix.NodeVar("t"),
 			helix.Props{helix.Prop(propKind, helix.ExprParam(propKind))}))
 	})
-	// The links the concept has now: as many rows as there are edges.
+	if task != "" {
+		// The task the file names is a Task at that key, alone: another type there is a dangling target.
+		w.When("tk", "u", helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq(propKey, w.Str("_task_key", src.bundleKey(task)))).
+			Where(helix.PredEq(propType, okf.TaskType)))
+		w.When("note_edge", "tk", helix.G().N(helix.NodeVar("tk")).AddE(helixdb.EdgeHasNote, helix.NodeVar("u"), nil))
+	}
+	// The links the concept has now: as many rows as there are edges, the task's edge among them.
 	w.Bind("made", helix.G().N(helix.NodeVar("u")).Out(helixdb.EdgeLinks).ValueMap(propID))
+	w.Bind("noted", helix.G().N(helix.NodeVar("u")).In(helixdb.EdgeHasNote).ValueMap(propID))
 	ans, err := r.Send(ctx, w, opts...)
 	if err != nil {
 		return 0, false, fmt.Errorf("relink %s: %w", src.Path, err)
@@ -185,7 +205,7 @@ func (r *Repo) RelinkTo(ctx context.Context, src RelinkSource, links []LinkInput
 	if !ans.Has("u") {
 		return 0, false, nil // a source rewritten meanwhile: its own write made its links
 	}
-	return ans.Len("made"), true, nil
+	return ans.Len("made") + ans.Len("noted"), true, nil
 }
 
 // bundleKey is the key of a link's target: the same bundle as the source's.

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // A concept that linked to a path while it was missing gets its edge when
@@ -156,4 +157,57 @@ func TestRelinkWritersConflictInsteadOfDuplicating(t *testing.T) {
 		require.NoError(t, err)
 	}
 	assert.Equal(t, int64(2), countEdges(ctx, t, r, helixdb.EdgeLinks), "two links, two edges: however many writers")
+}
+
+// A link of the kind has_note is no LINKS edge: the pass makes the HAS_NOTE edge from the task the link
+// names to the concept — a Task at that key alone — and drops the edge of the task the file named before.
+// A target that is no Task, or is not there, leaves no edge.
+func TestRelinkMakesTheTasksEdge(t *testing.T) {
+	r := newRepo(t)
+	kb := seedBundle(t, r, "kb")
+	one, _ := seedTask(t, r, kb, "tasks/one")
+	two, _ := seedTask(t, r, kb, "tasks/two")
+	seedTyped(t, r, kb, "notes/plain", typePlaybook, okf.StatusStable)
+	e := seedFull(t, r, kb, &conceptSpec{path: "notes/entry", linkPaths: []string{"tasks/one"}})
+	sources, err := r.RelinkSources(t.Context(), "kb", "tasks/one")
+	require.NoError(t, err)
+	require.Len(t, sources, 1, "the entry names the task while its link is dangling")
+	src := sources[0]
+	require.Equal(t, e, src.ID)
+
+	edges, relinked, err := r.RelinkTo(t.Context(), src, []LinkInput{{Kind: kindLink, Path: "notes/plain"}, {Kind: okf.EdgeHasNote, Path: "tasks/one"}})
+	require.NoError(t, err)
+	assert.True(t, relinked)
+	assert.Equal(t, 2, edges, "the link's edge and the task's")
+	assert.Equal(t, []int64{e}, entriesOf(t, r, one), "the edge runs from the task to the entry")
+	assert.Empty(t, entriesOf(t, r, two))
+	nb, err := r.ListNeighbors(t.Context(), one)
+	require.NoError(t, err)
+	assert.Empty(t, nb, "no LINKS edge of the kind has_note")
+
+	cases := []struct {
+		name     string
+		task     string // the task the file names; "" when it names none
+		edges    int
+		one, two int // how many entries stand behind each task
+	}{
+		{name: "another task", task: "tasks/two", edges: 1, two: 1},
+		{name: "a concept that is not a task", task: "notes/plain"},
+		{name: "a target that is gone", task: "tasks/gone"},
+		{name: "no task named"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var links []LinkInput
+			if c.task != "" {
+				links = append(links, LinkInput{Kind: okf.EdgeHasNote, Path: c.task})
+			}
+			edges, relinked, err := r.RelinkTo(t.Context(), src, links)
+			require.NoError(t, err)
+			assert.True(t, relinked)
+			assert.Equal(t, c.edges, edges)
+			assert.Len(t, entriesOf(t, r, one), c.one, "the edge of the task the file named before goes")
+			assert.Len(t, entriesOf(t, r, two), c.two)
+		})
+	}
 }

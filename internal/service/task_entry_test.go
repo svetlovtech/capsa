@@ -115,6 +115,26 @@ func TestImportWritesAnEntryUnderTheTasksLease(t *testing.T) {
 	assert.Equal(t, stored, mustVersion(t, f, entryPathA), "no version")
 }
 
+// An entry written while its task is not stored is an ordinary concept: the write that stores the task makes
+// the edge, by the relink pass, and so does a pass of the whole bundle. A file that comes to name no task leaves
+// its edge to the pass, which drops it.
+func TestTaskEntryIsLinkedWhenItsTaskIsStored(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	_, _, err := f.svc.PutConcept(t.Context(), writer, "kb", entryPathA, entryFile(taskPathA, "before the task"), MustNotExist())
+	require.NoError(t, err, "a dangling target is written")
+	_, err = f.svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Path: taskPathA, Title: "a", Body: "do a"})
+	require.NoError(t, err)
+	assert.Equal(t, 1, f.notesOf(t, taskPathA), "the write of the task links the entry that named it")
+
+	_, _, err = f.svc.PutConcept(t.Context(), writer, "kb", entryPathA, "---\ntype: TaskEntry\ntitle: an entry\nstatus: draft\n---\nno task named")
+	require.NoError(t, err)
+	assert.Equal(t, 1, f.notesOf(t, taskPathA), "the edge stands until a pass reads the file")
+	_, err = f.svc.relinkBundle(t.Context(), "kb")
+	require.NoError(t, err)
+	assert.Zero(t, f.notesOf(t, taskPathA), "the pass drops the edge of a file that names no task")
+}
+
 // readErr is the error of a read of the path; nil when the concept stands there.
 func readErr(t *testing.T, svc *Service, conceptPath string) error {
 	t.Helper()
