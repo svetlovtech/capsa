@@ -2,19 +2,29 @@
 
 Every figure the README's «Quality and cost» quotes is held here with its day and its conditions; nothing is rounded anew and nothing is claimed that was not measured. No question's text, no path and no chunk is written here: aggregates and ids alone. A question set that references private documents is not in the tree and never was.
 
-## The method
+## What these figures are
 
-**Measured through the product.** A figure is the answer of the search an agent gets — the call `memory_search` makes, in process (`capsa eval run`) or over `/mcp` — never a spike's own loader. The import is the product's, the chunker is the OKF one, and the scorer is `internal/eval`, the definitions of `scripts/recompute_agentops.py`. An arm that names a reranker (`--rerank MODEL`) asks for it on every question, whatever the switch of the mode says; its JSON names the model only when an answer came in its order, and a run where none did exits 1.
+Three kinds of figures stand here. Each says who measured it and what a reader can check.
 
-**The corpora.** (1) A private OKF bundle — 899 files imported as 898 concepts, 5,758 chunks, 534 edges — and its 75 blind questions, written by an agent that knew none of the retrieval methods: 70 answerable, each with one gold file, and 5 unanswerable. The question set is not published. Two gold sets exist, *strict* (the file the author named) and *lenient* (any file that contains the answer); every figure here is on the strict one. Six categories: exact (15), morph (15), paraphrase (15), xling (10), multi (10), current (5). One question of 70 is 1.4 points. (2) LoCoMo: ten conversations, 272 sessions, 5,882 turns, 1,986 questions — 1,535 answerable and 446 adversarial — asked per conversation and pooled; the answer quality on a seeded sample of 160 questions. (3) Two test sets of BEIR: NFCorpus (323 questions, 3,633 documents, 5,897 chunks) and SciFact (300, 5,183, 7,608). (4) RuBQ 2.0: 56,952 paragraphs of Russian Wikipedia as 67,357 chunks, 2,138 questions.
+**The public sets.** Anyone can rerun them from a clone: the harnesses are in the tree. Each figure below is the document's own row, with its day.
 
-**The metrics.** R@k is file-level recall: a hit is a gold file among the first *k* distinct files of an answer. MRR@10 is the mean reciprocal rank of the first hit over the answerable questions, zero for a miss. nDCG@10 (BEIR) keeps the order of a document's first hit. The answer accuracy (LoCoMo) is a judge's verdict, `CORRECT` or `WRONG` — a generative model the harness calls ([scripts/locomo.py](../scripts/locomo.py) `judge`), never capsa. Paired counts (W / T / L) set two arms' answers side by side, question by question.
+| Set | The figure | Its day | The commands | What it needs |
+|---|---|---|---|---|
+| NFCorpus (BEIR) | nDCG@10 0.379 by vectors, `pplx-embed-v2`, recipe `v1`, 1024 wide; 0.29745 by words | 2026-12-06; the words 2026-12-05 | `python3 scripts/public_benchmark.py prepare --out DIR`, then `bash scripts/public-benchmark.sh nfcorpus vector DIR OUT` (`fts` for the words) | vectors: an embeddings endpoint (a local model, or a hosted one and its key), the model's name and its width; words: no model |
+| SciFact (BEIR) | nDCG@10 0.755 by vectors, the same model and recipe; 0.64156 by words | the same two days | the same two commands with `scifact` | the same |
+| RuBQ 2.0 | R@5 57.3 % by vectors, `intfloat/multilingual-e5-small`, recipe `v1`; 40.1 % by words | 2026-12-05 | the workflow «Eval RuBQ» (`gh workflow run eval-rubq.yml`), or `python3 scripts/rubq.py prepare --out DIR` and `python3 scripts/rubq.py run --arm vector --prepared DIR --out OUT` | two local models in containers, on a CPU; no key |
 
-**The splits.** A public set's figure is the whole set's. `eval/splits/<set>.json` says, before any run, which 20 % of a set is dev — where a recipe may be tuned — and which is holdout — where its number is read: seed 42, stratified by the category and, on LoCoMo, by the conversation (`scripts/eval_split.py`). One answerable question is 0.08 points of R@5 on LoCoMo, 0.4 on NFCorpus and on SciFact.
+The rows are in [The public sets](#the-public-sets) and in [RuBQ 2.0](#rubq-20).
 
-**The gate.** A threshold is written before a run, never after its result is known. `capsa eval compare` exits 1 when R@5 or MRR@10 dropped by more than `--max-drop-r5` questions — 1 by default, the noise of a second import; 0 for a gate on one import. `--gate FILE` judges the holdout by a file committed before the run it judges; the run records its SHA-256 and refuses another content.
+**The private corpus.** Measured by the authors, through the product, retrieval alone. The corpus and its questions are not published, and nobody outside has reproduced these figures. The sections from «The search modes on the graph» to «The cost of one call at the store» are on it.
 
-**On a corpus of your own.** A question set is a JSON list of `{id, question, category, gold}`, passed by path. Measure the arm of today, change what you want judged, measure again, compare:
+**The answer's quality.** On the private corpus no figure is published: what is measured there is retrieval, and nothing is promised about how well a conversation is answered. One figure stands on a public set, LoCoMo: 75.9 % of 160 questions answered correctly from the word search's first five sessions, the verdict of a judge model the harness calls (2026-12-06, «LoCoMo: session retrieval and the answer quality»). One judge on one set is not a promise for another corpus.
+
+## Measure on your own corpus
+
+**A question file.** A JSON list, one object a question, as `internal/eval` reads it (`LoadQuestions` in `score.go`): `id`, `question`, `category` and `gold`. `gold` is the list of the files that answer the question, each written `<bundle>/<path>.md`; a file without the bundle's name is refused. An empty `gold` makes a negative: a question no file answers, left out of the recall and counted only as «returned anything». `category` is any name; R@5 by category groups the questions by it, and an empty one is in no group. A file that is not a list of such objects is refused; a key the four do not name is ignored.
+
+**The command.** Measure the arm of today, change what you want judged, measure again, compare:
 
 ```bash
 capsa eval run --corpus DIR --questions SET.json --slug NAME --mode vector -o out/before
@@ -24,6 +34,20 @@ capsa eval compare out/before/last.json out/after/last.json            # the pai
 capsa eval compare out/before/last.json out/after/last.json --split eval/splits/locomo.json --gate gate.json
 capsa eval score --questions SET.json HITS.json -o scored.json         # a kept answer, the same document
 ```
+
+**Where a result is shared.** An issue of this repository with the label [`benchmark`](https://github.com/svetlovtech/capsa/labels/benchmark). It carries aggregates alone: no question, no path, no chunk. It names the size of the corpus, the model, the day and the conditions.
+
+## The method
+
+**Measured through the product.** A figure is the answer of the search an agent gets — the call `memory_search` makes, in process (`capsa eval run`) or over `/mcp` — never a spike's own loader. The import is the product's, the chunker is the OKF one, and the scorer is `internal/eval`, the definitions of `scripts/recompute_agentops.py`. An arm that names a reranker (`--rerank MODEL`) asks for it on every question, whatever the switch of the mode says; its JSON names the model only when an answer came in its order, and a run where none did exits 1.
+
+**The corpora.** (1) A private OKF bundle — 899 files imported as 898 concepts, 5,758 chunks, 534 edges — and its 75 blind questions, written by an agent that knew none of the retrieval methods: 70 answerable, each with one gold file, and 5 unanswerable. One of the 70 names a gold file the corpus does not hold (q15, `exact`; measured 2026-12-09): no arm can find it, so a recall figure's ceiling is 69 of 70. The denominator stays 70. The question set is not published. Two gold sets exist, *strict* (the file the author named) and *lenient* (any file that contains the answer); every figure here is on the strict one. Six categories: exact (15), morph (15), paraphrase (15), xling (10), multi (10), current (5). One question of 70 is 1.4 points. (2) LoCoMo: ten conversations, 272 sessions, 5,882 turns, 1,986 questions — 1,535 answerable and 446 adversarial — asked per conversation and pooled; the answer quality on a seeded sample of 160 questions. (3) Two test sets of BEIR: NFCorpus (323 questions, 3,633 documents, 5,897 chunks) and SciFact (300, 5,183, 7,608). (4) RuBQ 2.0: 56,952 paragraphs of Russian Wikipedia as 67,357 chunks, 2,138 questions.
+
+**The metrics.** R@k is file-level recall: a hit is a gold file among the first *k* distinct files of an answer. MRR@10 is the mean reciprocal rank of the first hit over the answerable questions, zero for a miss. nDCG@10 (BEIR) keeps the order of a document's first hit. The answer accuracy (LoCoMo) is a judge's verdict, `CORRECT` or `WRONG` — a generative model the harness calls ([scripts/locomo.py](../scripts/locomo.py) `judge`), never capsa. Paired counts (W / T / L) set two arms' answers side by side, question by question.
+
+**The splits.** A public set's figure is the whole set's. `eval/splits/<set>.json` says, before any run, which 20 % of a set is dev — where a recipe may be tuned — and which is holdout — where its number is read: seed 42, stratified by the category and, on LoCoMo, by the conversation (`scripts/eval_split.py`). One answerable question is 0.08 points of R@5 on LoCoMo, 0.4 on NFCorpus and on SciFact.
+
+**The gate.** A threshold is written before a run, never after its result is known. `capsa eval compare` exits 1 when R@5 or MRR@10 dropped by more than `--max-drop-r5` questions — 1 by default, the noise of a second import; 0 for a gate on one import. `--gate FILE` judges the holdout by a file committed before the run it judges; the run records its SHA-256 and refuses another content.
 
 ## The search modes on the graph
 

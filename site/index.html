@@ -556,9 +556,10 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             <h2 id="proof-title">What does a search find?</h2>
             <p>
               On a private set of 75 questions, 70 had an answer in the corpus. The bars show how often a
-              relevant file appeared in the first five results for those 70.
+              relevant file appeared in the first five results for those 70 — a private corpus, the
+              authors' measure.
             </p>
-            <a href="https://github.com/svetlovtech/capsa/blob/main/docs/benchmark.md"
+            <a href="https://github.com/svetlovtech/capsa/blob/main/docs/benchmark.md#what-these-figures-are"
               >Read the measurement<span class="out" aria-hidden="true"></span
             ></a>
           </div>
@@ -572,7 +573,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
                 </dd>
               </div>
               <div>
-                <dt>Vector search <small>measured with Qwen3-Embedding-8B</small></dt>
+                <dt>Vector search <small>Qwen3-Embedding-8B on a private corpus, the authors' measure</small></dt>
                 <dd>
                   <meter min="0" max="100" value="80" aria-label="Vector search recall">80%</meter><b>80%</b>
                 </dd>
@@ -587,10 +588,10 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             </dl>
             <p>
               898 notes, 5,758 chunks. Each question went through <code>memory_search</code> over MCP. All
-              three methods returned results for the five questions with no known answer. For results on
-              public datasets, see the
-              <a href="https://github.com/svetlovtech/capsa/blob/main/docs/benchmark.md"
-                >NFCorpus and SciFact benchmark</a
+              three methods returned results for the five questions with no known answer. Anyone can rerun
+              the public sets, NFCorpus, SciFact and RuBQ 2.0:
+              <a href="https://github.com/svetlovtech/capsa/blob/main/docs/benchmark.md#what-these-figures-are"
+                >what is measured, and how to rerun it</a
               >.
             </p>
             <details>
