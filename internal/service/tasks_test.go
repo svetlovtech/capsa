@@ -20,10 +20,8 @@ import (
 )
 
 // serviceFixture is a service over a graph the tests can reach, bound to one
-// bundle slug: the task tests move a lease into the past through the graph,
-// as time passing would, and any test may arm the fixture's fault (see
-// fault_test.go) — a refusal at the door of requests whose body carries the
-// markers given.
+// bundle slug; the task tests move a lease into the past through the graph, and
+// any test may arm its fault (fault_test.go): a refusal of requests so marked.
 type serviceFixture struct {
 	svc    *Service
 	repo   *store.Repo
@@ -75,12 +73,9 @@ func (f serviceFixture) versions(t *testing.T, conceptPath string) []store.Versi
 	return vs
 }
 
-// expire moves a task's lease into the past: one statement on the graph, of
-// the kind the store has no way of its own to make — the server's clock
-// decides a lease's end, so a test borrows its clock by
-// writing an instant an hour back. The type is the store's own: a claim
-// writes `lease_until` as epoch milliseconds (a number), so the fixture
-// writes a number too — a datetime there would never compare Lte a number.
+// expire moves a task's lease into the past: the server's clock decides a
+// lease's end, so a test writes an instant an hour back, as epoch milliseconds —
+// the type a claim writes; a datetime there would never compare Lte a number.
 func (f serviceFixture) expire(t *testing.T, conceptPath string) {
 	t.Helper()
 	_, err := f.client.Cypher(t.Context(), "expire_lease",
@@ -163,8 +158,7 @@ func TestTaskCreateAndList(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, bundles, "a refused task creates no bundle")
 
-	// The path is the slug of the title unless given; dependencies normalize
-	// (a leading slash and a ".md" suffix go, a repeat is dropped).
+	// The path is the slug of the title unless given; a dependency is normalized.
 	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "dep"})
 	require.NoError(t, err)
 	a, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "Deploy: the thing", Description: "Once more, with feeling",
@@ -205,8 +199,7 @@ func TestTaskCreateAndList(t *testing.T) {
 	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "note", DependsOn: []string{"tasks/notes"}})
 	require.ErrorIs(t, err, store.ErrNotFound)
 
-	// A task is not current knowledge: memory_list and memory_search leave
-	// it out; ListTasks is its listing.
+	// A task is not current knowledge: memory_list and memory_search leave it out.
 	list, err := svc.ListConcepts(t.Context(), reader, "kb", "", false)
 	require.NoError(t, err)
 	require.Len(t, list, 1)
@@ -269,10 +262,7 @@ func TestTaskCreateAndList(t *testing.T) {
 	}
 	assert.Equal(t, []string{taskPathC, taskPathDep, taskPathDeployThing, workPathB}, pages, "path order, two per page, the cursor continues after the last one")
 
-	// The graph: depends_on one way, blocks the other.
-	// The graph: depends_on one way, and a task one edge away from both what
-	// it waits for and what waits for it. blocks is the reverse of depends_on
-	// and is computed, never stored: the neighbors show the one stored edge.
+	// The graph: depends_on one way, blocks the other — computed, never stored.
 	assert.ElementsMatch(t, []store.Neighbor{
 		{Path: taskPathDeployThing, Kind: okf.EdgeDependsOn, Out: true}, // b waits for a
 		{Path: taskPathC, Kind: okf.EdgeDependsOn, Out: false},          // c waits for b: b blocks c
@@ -321,8 +311,7 @@ func TestTaskLifecycle(t *testing.T) {
 	assert.Equal(t, worker.Name, lease.Actor)
 	assert.Equal(t, worker.Name, mustKey(t, lease.Detail, "holder"))
 
-	// Everything else is blocked or held: under a prefix that matches only
-	// such tasks, the queue has nothing.
+	// Under a prefix that matches only blocked or held tasks, the queue has nothing.
 	for _, prefix := range []string{taskPathA, taskPathB, taskPathC} {
 		next, err := svc.ClaimNextTask(t.Context(), worker, "kb", prefix, "")
 		require.NoError(t, err, prefix)
@@ -536,9 +525,8 @@ func TestTaskJanitor(t *testing.T) {
 	require.NotNil(t, claimed)
 	assert.Equal(t, taskPathA, claimed.Path)
 
-	// b's lease runs out: its holder cannot renew it any more (claim again),
-	// but work that is done can still be recorded until someone else takes
-	// the task.
+	// b's lease runs out: its holder cannot renew it any more, but work that is done
+	// can still be recorded until someone else takes the task.
 	f.expire(t, taskPathB)
 	_, err = svc.RenewTask(t.Context(), worker, "kb", taskPathB, "")
 	require.ErrorIs(t, err, ErrLeaseExpired)
@@ -643,11 +631,9 @@ func withoutRank(t *testing.T, text string) (body string, rank int64) {
 	return rest.String(), rank
 }
 
-// Export writes a task exactly as stored, extension key included — and its
-// rank as `x-capsa-rank` on every task, the default too, so that the
-// board's order survives the round trip. A file written without the key gains
-// the line once: an import of that export stores it, the rank kept, and from
-// then on the same bytes round-trip unchanged.
+// Export writes a task exactly as stored, extension key included, and its rank
+// as `x-capsa-rank` on every task, so that the board's order survives the round
+// trip; a file written without the key gains the line once.
 func TestTaskExportRoundTrip(t *testing.T) {
 	f := newServiceFixtureIn(t, "rt", Config{})
 	svc := f.svc
@@ -798,11 +784,9 @@ func TestSetOutcome(t *testing.T) {
 	assert.Contains(t, err.Error(), "2 sections named Outcome")
 }
 
-// The claim is two steps. When the status write fails after the lease is
-// taken, the lease is given back: a claim that did not complete leaves
-// nothing behind. The failure here is deterministic: a row whose file lost
-// its `type` (written around the service) reads back as a task — the column
-// says Task — and is refused by the writer, which reads the file again.
+// The claim is two steps. When the status write fails after the lease is taken,
+// the lease is given back. The failure is deterministic: a row whose file lost
+// its `type` reads back as a task — and is refused by the writer.
 func TestTaskClaimIsUndoneWhenTheWriteFails(t *testing.T) {
 	f := newServiceFixture(t)
 	svc, repo := f.svc, f.repo
@@ -853,9 +837,8 @@ func TestTaskClaimIsUndoneWhenTheWriteFails(t *testing.T) {
 	assert.False(t, has, "released by the token that holds it")
 }
 
-// The listing's default is the open work — a closed task is history, read
-// when it is asked for — and a task cites the episodes it came from as any
-// write does.
+// The listing's default is the open work — a closed task is history — and a task
+// cites the episodes it came from as any write does.
 func TestTaskListDefaultsToTheOpenWork(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
@@ -903,9 +886,8 @@ func TestTaskListDefaultsToTheOpenWork(t *testing.T) {
 	assert.ErrorIs(t, err, store.ErrNotFound)
 }
 
-// setStatusNative puts a task in a status with nothing else around it — the
-// way a crash between a status write and its lease's release would leave it:
-// a closed task still leased, an open one somebody holds.
+// setStatusNative puts a task in a status with nothing else around it — as a
+// crash between a status write and its lease's release would leave it.
 func (f serviceFixture) setStatusNative(t *testing.T, conceptPath, status string) {
 	t.Helper()
 	_, err := f.client.Cypher(t.Context(), "set_status",
@@ -914,12 +896,10 @@ func (f serviceFixture) setStatusNative(t *testing.T, conceptPath, status string
 	require.NoError(t, err)
 }
 
-// Cancel and reopen: both transitions from each status, by
-// whom, and what the lease rule says of them — table-driven over the state a
-// task is in before. An open task is cancelled by any writer; a claimed one
-// by its holder alone, ran out or not, and its lease goes with the write; a
-// closed task is reopened by any writer, unless a lease another token left
-// on it stands — then the janitor's hygiene clears the way.
+// Cancel and reopen from each status: by whom, and what the lease rule says. An
+// open task is cancelled by any writer, a claimed one by its holder alone, ran
+// out or not, and a closed one is reopened by any writer once no lease of
+// another token stands on it — the janitor's hygiene clears the way.
 func TestTaskCancelAndReopen(t *testing.T) {
 	f := newServiceFixtureIn(t, "kb", Config{TaskLease: 10 * time.Minute})
 	svc := f.svc
@@ -995,8 +975,7 @@ func TestTaskCancelAndReopen(t *testing.T) {
 		})
 	}
 
-	// An open task cancelled by its own holder: the audit row names the
-	// holder, as a close's does, and a closed task is out of every queue.
+	// An open task cancelled by its own holder names the holder in its audit row.
 	_, err := svc.TaskCreate(t.Context(), worker, "kb", TaskInput{Path: "tasks/cancel-mine", Title: "mine"})
 	require.NoError(t, err)
 	claimed, err := svc.ClaimTask(t.Context(), worker, "kb", "tasks/cancel-mine", "")
@@ -1068,8 +1047,7 @@ func TestTaskCancelAndReopen(t *testing.T) {
 		assert.Equal(t, before.Version, f.get(t, "tasks/cancel-mine").Version, "nothing was written")
 	}
 
-	// A lease another token left on a closed task refuses the reopen until
-	// the janitor's hygiene clears it: the rule of every put.
+	// A lease another token left on a closed task refuses the reopen: the rule of every put.
 	_, err = svc.TaskCreate(t.Context(), worker, "kb", TaskInput{Path: "tasks/reopen-leased", Title: "leased"})
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), rival, "kb", "tasks/reopen-leased", "")

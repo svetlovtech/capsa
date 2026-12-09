@@ -53,7 +53,6 @@ func newEditor(t *testing.T) (*Service, *store.Token, *store.Repo, *serviceFixtu
 }
 
 // editInfoOf reads what the newest concept.edit row of a concept says.
-// editInfoOf reads what the newest concept.edit row of "guide" says.
 func editInfoOf(t *testing.T, repo *store.Repo) (op string, heading any) {
 	t.Helper()
 	return editInfoOfPath(t, repo, "guide")
@@ -67,10 +66,9 @@ func editInfoOfPath(t *testing.T, repo *store.Repo, conceptPath string) (op stri
 	return opv, mustKey(t, e.Detail, "heading")
 }
 
-// The expected version of a write is checked in the transaction of the
-// write: a stale one is refused with the stored version in the error and
-// nothing is written; unchanged content with a stale version is refused too;
-// a concept that does not exist yet is a conflict that is also not found.
+// The expected version is checked in the transaction of the write: a stale
+// one is refused with the stored version in the error and nothing is
+// written; a concept that does not exist yet is a conflict that is not found.
 func TestPutConceptExpectedVersion(t *testing.T) {
 	svc, writer, repo, f := newEditor(t)
 	const note = "---\ntype: Note\n---\nfirst\n"
@@ -123,9 +121,7 @@ func TestPutConceptExpectedVersion(t *testing.T) {
 	_, err = svc.DeprecateConcept(t.Context(), writer, f.slug, "notes/a", "", ExpectVersion(2))
 	require.NoError(t, err)
 	assert.EqualValues(t, 3, mustKey(t, mustAudit(t, repo, "concept.deprecate", "notes/a").Detail, "version"))
-	// The put rows of notes/a, newest first: the retry's no-op, the write of
-	// version 2, the no-op at the right version before it, the creation;
-	// each carries the version after it.
+	// The put rows of notes/a, newest first, each carrying the version after it.
 	var puts []store.AuditEntry
 	for _, e := range auditEntries(t, repo) {
 		if e.Action == auditConceptPut && e.Path == "notes/a" {
@@ -143,10 +139,8 @@ func TestPutConceptExpectedVersion(t *testing.T) {
 }
 
 // expected_version means one thing on every surface: absent is no check,
-// 0 is "the concept must not exist yet", n is "must be at version n". A
-// creation-only write of a path that is taken is refused with the version
-// it is at — the same content does not make it pass — and is not worded as
-// "not found".
+// 0 creates only, n must match. A creation-only write of a taken path is refused
+// with the version it is at — not worded as not found — be the content the same.
 func TestPutConceptMustNotExist(t *testing.T) {
 	svc, writer, repo, f := newEditor(t)
 	const note = "---\ntype: Note\n---\nfirst\n"
@@ -157,8 +151,7 @@ func TestPutConceptMustNotExist(t *testing.T) {
 	assert.Equal(t, 1, v.Version)
 	assert.EqualValues(t, 0, mustKey(t, mustAudit(t, repo, auditConceptPut, "notes/new").Detail, "expected_version"))
 
-	// The same call again: the concept is there, with the very content —
-	// still refused; the caller asked for a creation.
+	// The same call again, with the very content: still refused: a creation was asked.
 	for name, opt := range map[string]WriteOption{"MustNotExist": MustNotExist(), "ExpectVersion(0)": ExpectVersion(0)} {
 		_, created, err = svc.PutConcept(t.Context(), writer, f.slug, "notes/new", note, opt)
 		require.ErrorIs(t, err, ErrVersionConflict, name)
@@ -189,18 +182,16 @@ func TestPutConceptMustNotExist(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidVersion)
 }
 
-// A retried write — the first landed and its answer was lost, which the
-// protocol makes a client re-issue — answers a no-op success with the stored
-// version, for a put and for an edit. A conflict only when the stored
-// content differs, or is below the version the caller read.
+// A retried write — the first landed and its answer was lost — answers a no-op
+// success with the stored version, for a put and for an edit. A conflict only
+// when the stored content differs, or is below the version the caller read.
 func TestRetriedWriteIsANoOp(t *testing.T) {
 	svc, writer, repo, f := newEditor(t)
 	const note = "---\ntype: Note\n---\nfirst\n"
 	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "notes/a", note)
 	require.NoError(t, err)
 
-	// The write lands as version 2; the same call comes again with the
-	// version it had read.
+	// The same call comes again with the version read before the write of version 2.
 	edit := note + "second\n"
 	v, _, err := svc.PutConcept(t.Context(), writer, f.slug, "notes/a", edit, ExpectVersion(1))
 	require.NoError(t, err)
@@ -226,8 +217,7 @@ func TestRetriedWriteIsANoOp(t *testing.T) {
 	assert.Equal(t, 2, stored)
 	assert.Equal(t, 1, expected)
 
-	// An edit the same way: it lands, the same call comes again with the
-	// version read before — a no-op; another text at that version — refused.
+	// An edit the same way: the same call again is a no-op; another text is refused.
 	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "guide", guideFile)
 	require.NoError(t, err)
 	change := &Edit{Section: fixtureNotes, Content: fixtureKeepThisInstead}
@@ -245,10 +235,9 @@ func TestRetriedWriteIsANoOp(t *testing.T) {
 	assert.Len(t, f.versions(t, "guide"), 2, "nothing was written for the stale version")
 }
 
-// duplicatedHeadings has "Notes" twice, under two parents, and ends under
-// one of them: the body in which a bare name is a guess and an append or a
-// rename can double a heading. Its headings, in order: Guide, Setup, Notes,
-// Top, Steps, Notes.
+// duplicatedHeadings has "Notes" twice, under two parents, and ends under one of
+// them — a bare name in it is a guess. Its headings: Guide, Setup, Notes, Top,
+// Steps, Notes.
 const duplicatedHeadings = `---
 type: Playbook
 title: Dup
@@ -272,11 +261,9 @@ text
 steps note
 `
 
-// An edit never doubles a heading and never guesses: an append or a rename
-// whose breadcrumb is taken is refused with the heading and its parent, a
-// name that addresses several sections is refused with the count. An
-// append whose text is already under the heading is a retried append — a
-// no-op.
+// An edit never doubles a heading and never guesses: an append or a rename whose
+// breadcrumb is taken is refused with the heading and its parent; a name that
+// addresses several sections is refused with the count; a retried append is a no-op.
 func TestEditConceptRefusesDuplicatesAndAmbiguity(t *testing.T) {
 	svc, writer, repo, f := newEditor(t)
 	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "dup", duplicatedHeadings)
@@ -309,9 +296,8 @@ func TestEditConceptRefusesDuplicatesAndAmbiguity(t *testing.T) {
 	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "dup", &Edit{Section: "### Notes", Append: true, Content: "x"})
 	assert.Contains(t, err.Error(), `the heading "Notes" exists under "Guide > Steps"`)
 
-	// An append at a free place lands; the same append again with the same
-	// text is the retry of one that landed — a no-op; with another text it
-	// is refused.
+	// An append at a free place lands; the same append again is a no-op, and with
+	// another text it is refused.
 	before := mustGet(t, svc, writer, f.slug, "dup").Version
 	add := &Edit{Section: fixtureNotes, Append: true, Content: "top note"}
 	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "dup", add)
@@ -363,11 +349,9 @@ func TestEditConceptAllowsWhatTheBodyAlreadyShares(t *testing.T) {
 	assert.Contains(t, err.Error(), `"Notes" names 2 sections`)
 }
 
-// The view of a write says whether it stored a version: an agent must see
-// a no-op success as one. The first write is changed: true; the identical
-// re-put is changed: false with the stored version; a deprecation of what
-// is deprecated already is changed: false; an edit answers the same in its
-// view and as its second value; a read leaves the field out.
+// The view of a write says whether it stored a version: the first write is changed: true;
+// an identical re-put or a repeat deprecation is changed: false; an edit answers the same
+// in its view and as its second value; a read leaves the field out.
 func TestConceptViewSaysChanged(t *testing.T) {
 	svc, writer, _, f := newEditor(t)
 	const note = "---\ntype: Note\n---\nfirst\n"
@@ -531,10 +515,9 @@ func TestEditConceptOperations(t *testing.T) {
 	assert.Contains(t, res.Hits[0].Text, "## Remarks\nKeep this.", "the small sections are packed into the chunk headed Guide, under the new name")
 	assert.NotContains(t, res.Hits[0].Text, "## Notes")
 
-	// The errors: a heading that is not there names the heading asked for
-	// and points at memory_get — and carries nothing of the body, whose
-	// headings are content; an edit that makes no sense; a concept or a
-	// bundle that is not there.
+	// The errors: a heading that is not there names the heading asked for and points
+	// at memory_get — and carries nothing of the body, whose headings are content;
+	// an edit that makes no sense; a concept or a bundle that is not there.
 	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: "Missing", Content: "x"})
 	var notFound *SectionNotFoundError
 	require.ErrorAs(t, err, &notFound)
@@ -668,11 +651,9 @@ func TestEditConceptCRLF(t *testing.T) {
 }
 
 // The generation stamp: an edit of a body stamps generated.at when the file
-// carries `verified` events, so the trust tier drops to unverified until a
-// person confirms the content again (OKF §5.3). A file without `verified`
-// keeps its frontmatter byte for byte. A whole-file put stamps too when its
-// text changed and its stamp did not move — and an identical re-put is a
-// no-op, which is what keeps a re-publish from becoming a new version.
+// carries `verified` events, so the trust tier drops to unverified until a person
+// confirms the content again (OKF §5.3). A whole-file put stamps too when its
+// text changed and its stamp did not move; an identical re-put is a no-op.
 func TestEditConceptStampsTheGeneration(t *testing.T) {
 	svc, writer, _, f := newEditor(t)
 	admin := token(t, svc, store.ScopeWrite, store.ScopeAdmin) // a verified file is an admin's to store
@@ -706,10 +687,9 @@ Old text.
 	assert.False(t, c.Generated.At.Before(before.Add(-time.Second)), "generated.at is the time of the write")
 	assert.Equal(t, okf.TrustUnverified, c.TrustTier())
 	assert.Contains(t, v.Content, "New text.\n")
-	// The original file put whole over the edit: its text differs from what
-	// is stored and its stamp did not move — a generation capsa authors, so
-	// it is stamped and the badge is gone. (It used to be stored as written,
-	// which kept a human-reviewed badge over text nobody had read.)
+	// The original file put whole over the edit: its text differs from what is
+	// stored and its stamp did not move — a generation capsa authors, so it is
+	// stamped and the badge is gone.
 	v, _, err = svc.PutConcept(t.Context(), admin, f.slug, "reviewed", reviewed)
 	require.NoError(t, err)
 	require.True(t, v.Changed)
@@ -775,9 +755,8 @@ func TestRenewGeneratedShapes(t *testing.T) {
 }
 
 // memory_list a page at a time: in path order, from a cursor, with the limit
-// asked for — 0 is the default of 200, anything else is clamped to 1..1000,
-// and a small page is small. The token's bundle restriction holds as on any
-// read.
+// asked for — 0 is the default of 200, anything else is clamped to 1..1000.
+// The token's bundle restriction holds as on any read.
 func TestListConceptsPage(t *testing.T) {
 	svc, writer, _, _ := newEditor(t)
 	seedMany(t, svc, 250)
