@@ -74,6 +74,16 @@ type Reporter interface {
 	Report(Call)
 }
 
+// Read is one concept's use as a process counts it: the concept's id, how many times it stood in an answer of the
+// search by meaning (Vector) and by words (Words), and how many times it was read directly (Direct). An id and
+// counts, never a text.
+type Read struct {
+	ConceptID int64
+	Vector    int64
+	Words     int64
+	Direct    int64
+}
+
 // Send reports a call to a reporter, which may be nil: nobody is told.
 func Send(r Reporter, c Call) {
 	if r != nil {

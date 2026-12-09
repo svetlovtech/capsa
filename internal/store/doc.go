@@ -136,7 +136,8 @@
 // last request of a sequence is always awaited. The mode is a per-call option
 // of the write sender, never a flag of the package: a request sent alone is
 // awaited. One exception: a write that records use — a query-log row, a
-// token's touch, a usage row (`GrowUsage`: what the providers were asked) — is
+// token's touch, a usage row (`GrowUsage`: what the providers were asked), a concept's
+// reads (`GrowReads`: how often it was answered or opened) — is
 // never awaited. It is not knowledge: the record is in the write-ahead log's
 // buffer when the call returns, durable at the next flush or with any awaited
 // write of any caller before it. What reads it is statistics (`QueryStats`,

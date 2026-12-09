@@ -1,9 +1,12 @@
 package usage
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 )
@@ -53,9 +56,18 @@ type Sink interface {
 	Grow(ctx context.Context, deltas []Delta) error
 }
 
-// Meter is a process's Reporter. It holds the calls its clients report in the memory and, when something is held and
-// Interval has passed since its last flush, grows the rows in one request; a request that fails leaves its deltas held
-// for the next call's flush or for Close, and is one log line of counts. Close is the last flush, under FlushTimeout;
+// ReadSink grows the figures of the concepts a flush holds, all in one request. An error leaves them the caller's.
+// The repository is both sinks; a sink that is no ReadSink has its reads held, never dropped.
+type ReadSink interface {
+	GrowReads(ctx context.Context, reads []Read) error
+}
+
+var errNoReadSink = errors.New("the sink grows no reads")
+
+// Meter is a process's Reporter. It holds the calls its clients report and the reads its readers count in the memory
+// and, when something is held and Interval has passed since its last flush, grows the rows and the figures, each in
+// one request; a request that fails leaves what it held for the next call's flush or for Close, and is one log line of
+// counts. Close is the last flush, under FlushTimeout;
 // a call reported after it is nobody's. A nil Meter counts nothing.
 //
 // The sink is the repository, bound once it stands (Bind): until then a meter holds what it is told and sends nothing.
@@ -66,12 +78,13 @@ type Meter struct {
 	timeout  time.Duration
 	now      func() time.Time
 
-	mu      sync.Mutex
-	held    map[Delta]Delta
-	last    time.Time // the last flush's start: the meter's own at first
-	running bool      // the runner is in its loop
-	failed  bool      // the last flush wrote nothing: a call, not the clock, wakes the next one
-	closed  bool
+	mu        sync.Mutex
+	held      map[Delta]Delta
+	heldReads map[int64]Read // by the concept's id, a concept once
+	last      time.Time      // the last flush's start: the meter's own at first
+	running   bool           // the runner is in its loop
+	failed    bool           // the last flush wrote nothing: a call, not the clock, wakes the next one
+	closed    bool
 
 	wake chan struct{}
 	done chan struct{}
@@ -93,7 +106,7 @@ func NewMeter(sink Sink, logger *slog.Logger, opts ...MeterOption) *Meter {
 		logger = slog.Default()
 	}
 	m := &Meter{sink: sink, logger: logger, interval: Interval, timeout: FlushTimeout, now: time.Now,
-		held: map[Delta]Delta{}, wake: make(chan struct{}, 1), done: make(chan struct{})}
+		held: map[Delta]Delta{}, heldReads: map[int64]Read{}, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	for _, opt := range opts {
 		opt(m)
 	}
@@ -139,6 +152,21 @@ func (m *Meter) Report(c Call) {
 	m.signal()
 }
 
+// Read adds a concept's reads to what the meter holds — a concept once, its figures summed — and wakes the runner.
+func (m *Meter) Read(r Read) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return
+	}
+	m.heldReads[r.ConceptID] = sumReads(m.heldReads[r.ConceptID], r)
+	m.failed = false
+	m.signal()
+}
+
 // hold adds a delta to what is held, under its row's key. The caller holds the lock.
 func (m *Meter) hold(d *Delta) {
 	k := keyOf(d)
@@ -153,7 +181,7 @@ func (m *Meter) hold(d *Delta) {
 // signal hands the held deltas to the runner when it is not in its loop and the last flush did not fail. The caller
 // holds the lock.
 func (m *Meter) signal() {
-	if m.running || m.failed || m.closed || m.sink == nil || len(m.held) == 0 {
+	if m.running || m.failed || m.closed || m.sink == nil || m.empty() {
 		return
 	}
 	m.running = true
@@ -185,7 +213,7 @@ func (m *Meter) run() {
 func (m *Meter) settle() {
 	for {
 		m.mu.Lock()
-		if m.closed || m.sink == nil || len(m.held) == 0 {
+		if m.closed || m.sink == nil || m.empty() {
 			m.mu.Unlock()
 			return
 		}
@@ -225,12 +253,12 @@ func (m *Meter) Flush(ctx context.Context) error {
 		return nil
 	}
 	m.mu.Lock()
-	if len(m.held) == 0 || m.sink == nil {
+	if m.empty() || m.sink == nil {
 		m.mu.Unlock()
 		return nil
 	}
-	held := m.held
-	m.held = map[Delta]Delta{}
+	held, heldReads := m.held, m.heldReads
+	m.held, m.heldReads = map[Delta]Delta{}, map[int64]Read{}
 	sink := m.sink
 	m.last = m.now()
 	m.mu.Unlock()
@@ -239,22 +267,77 @@ func (m *Meter) Flush(ctx context.Context) error {
 	for _, d := range held {
 		deltas = append(deltas, d)
 	}
-	err := sink.Grow(ctx, deltas)
+	// The rows and the figures: one request each, what is held of either.
+	errRows, errReads := error(nil), error(nil)
+	if len(deltas) > 0 {
+		errRows = sink.Grow(ctx, deltas)
+	}
+	if reads := sortedReads(heldReads); len(reads) > 0 {
+		if rs, ok := sink.(ReadSink); ok {
+			errReads = rs.GrowReads(ctx, reads)
+		} else {
+			errReads = errNoReadSink
+		}
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err != nil {
-		// What was not written is held again, beside what came in the meantime, and the clock alone does not retry it.
-		h := held
-		for k := range h {
-			d := h[k]
+	if errRows == nil && errReads == nil {
+		return nil
+	}
+	// What was not written is held again, beside what came in the meantime, and the clock alone does not retry it.
+	if errRows != nil {
+		for k := range held {
+			d := held[k]
 			m.hold(&d)
 		}
-		m.failed = true
-		m.logger.Warn("usage: a flush wrote nothing; its rows are held for the next one", "rows", len(held), "calls", callsOf(held))
-		return fmt.Errorf("usage: a flush wrote nothing: %w", err)
 	}
-	return nil
+	for id, r := range heldReads {
+		m.heldReads[id] = sumReads(m.heldReads[id], r)
+	}
+	m.failed = true
+	m.logger.Warn("usage: a flush wrote nothing; what it held is held for the next one", "rows", len(held), "calls", callsOf(held),
+		"concepts", len(heldReads), "reads", readsOf(heldReads))
+	return fmt.Errorf("usage: a flush wrote nothing: %w", errors.Join(errRows, errReads))
+}
+
+// sumReads adds a read's figures to a concept's held ones.
+func sumReads(held, r Read) Read {
+	return Read{ConceptID: r.ConceptID, Vector: held.Vector + r.Vector, Words: held.Words + r.Words, Direct: held.Direct + r.Direct}
+}
+
+// empty says nothing is held. The caller holds the lock.
+func (m *Meter) empty() bool {
+	return len(m.held) == 0 && len(m.heldReads) == 0
+}
+
+// sortedReads are the held reads by the concept's id: one order, so a request is always the same.
+func sortedReads(held map[int64]Read) []Read {
+	out := make([]Read, 0, len(held))
+	for _, r := range held {
+		out = append(out, r)
+	}
+	slices.SortFunc(out, func(a, b Read) int { return cmp.Compare(a.ConceptID, b.ConceptID) })
+	return out
+}
+
+// readsOf is how many reads the held figures add up to.
+func readsOf(held map[int64]Read) int64 {
+	var n int64
+	for _, r := range held {
+		n += r.Vector + r.Words + r.Direct
+	}
+	return n
+}
+
+// HeldReads is what the meter holds of the concepts' reads: the concepts and the reads among them — counts a test reads.
+func (m *Meter) HeldReads() (concepts, reads int64) {
+	if m == nil {
+		return 0, 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return int64(len(m.heldReads)), readsOf(m.heldReads)
 }
 
 // Close is the last flush, under FlushTimeout, after the runner has ended: a command's end, a stdio server's, a
