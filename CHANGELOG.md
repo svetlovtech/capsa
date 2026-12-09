@@ -5,6 +5,7 @@
 - **cli** — `capsa hook session-start` prints where the work stood for a host's hook — the open and the held tasks, the last changes and the count of the waiting episodes, identifiers alone — and `capsa hook pre-compact` prints the line that names the checkpoint skill; both fail open.
 - **cli** — the plugin of Claude Code installs the two hooks: `claude plugin marketplace add svetlovtech/capsa`, then `claude plugin install capsa@capsa`; [docs/hooks.md](docs/hooks.md) says what each host does with what they print.
 - **mcp** — `memory_changes` takes `path` with `bundle`: the changes of one concept alone, after a cursor or from a time, where an agent read the whole feed and kept its rows.
+- **mcp** — `memory_get` takes `section` (one section by its heading, as `memory_edit` names it) and `version` (the file as it was written then): a caller reads the part it needs instead of paging a file by bytes.
 
 ## [0.3.7] - 2026-12-09
 
