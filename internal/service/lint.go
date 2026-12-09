@@ -10,9 +10,8 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// LintSourceStored marks a report over stored concepts: the rules that need
-// the files capsa does not keep did not run, and a link to such a file
-// reads as broken.
+// LintSourceStored marks a report over stored concepts: the rules that need the files capsa does
+// not keep did not run, and a link to such a file reads as broken.
 const LintSourceStored = "stored"
 
 // LintSourceDirectory marks a report over a bundle directory, where every file of the bundle is there to be linted.
@@ -34,9 +33,8 @@ type FixedConcept struct {
 	Version int      `json:"version"`
 }
 
-// LintBundle lints a stored bundle: every concept, with the neighbors it
-// has in the store. A bundle the token may not read answers ErrNoBundle,
-// exactly like an unknown one.
+// LintBundle lints a stored bundle: every concept, with the neighbors it has in the store. A bundle
+// the token may not read answers ErrNoBundle, exactly like an unknown one.
 func (s *Service) LintBundle(ctx context.Context, tok *store.Token, slug string, opts okf.LintOptions) (*LintReport, error) {
 	b, scan, err := s.storedBundle(ctx, tok, slug)
 	if err != nil {
@@ -54,10 +52,9 @@ func (s *Service) LintBundleAs(ctx context.Context, slug string, opts okf.LintOp
 	return s.LintBundle(ctx, &store.Token{Name: "cli"}, slug, opts)
 }
 
-// FixBundle applies the safe fixes to a stored bundle: a dry run returns
-// what would change and writes nothing; apply stores each fixed concept as
-// a new version through PutConcept, under the calling token, and audits
-// bundle.lint_fix. Applying takes the write scope; the service checks it.
+// FixBundle applies the safe fixes to a stored bundle: a dry run returns what would change and
+// writes nothing; apply stores each fixed concept as a new version through PutConcept, under the
+// calling token, and audits bundle.lint_fix. Applying takes the write scope; the service checks it.
 func (s *Service) FixBundle(ctx context.Context, tok *store.Token, slug string, apply bool) (*LintReport, []FixedConcept, error) {
 	return s.fixBundleWith(ctx, tok, slug, apply)
 }
@@ -98,10 +95,8 @@ func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug stri
 	return report, fixed, nil
 }
 
-// planFixes is what a run would store, in the scan's order: every concept
-// with the fixes the linter's fixer applies to its content, and the file it
-// becomes. The first list is empty, not nil, when there is none: the
-// answer of a dry run.
+// planFixes is what a run would store, in the scan's order: every concept with the fixes the linter's
+// fixer applies to its content, and the file it becomes. The first list is empty, not nil, when there is none.
 func planFixes(scan *okf.Bundle) (fixed []FixedConcept, planned []plannedFix, err error) {
 	fixed, planned = []FixedConcept{}, []plannedFix{}
 	for _, r := range scan.Concepts {
@@ -118,9 +113,8 @@ func planFixes(scan *okf.Bundle) (fixed []FixedConcept, planned []plannedFix, er
 	return fixed, planned, nil
 }
 
-// storeFixes stores the planned fixes and records the run: one audit row
-// (bundle.lint_fix, the paths and their count) and a log line. It returns
-// how many were written.
+// storeFixes stores the planned fixes and records the run: one audit row (bundle.lint_fix, the
+// paths and their count) and a log line. It returns how many were written.
 func (s *Service) storeFixes(ctx context.Context, tok *store.Token, slug string, b *store.Bundle, planned []plannedFix, fixed []FixedConcept) (int, error) {
 	wrote, err := s.applyFixes(ctx, tok, slug, planned, fixed)
 	if err != nil {
@@ -141,9 +135,9 @@ type plannedFix struct {
 	content string
 }
 
-// applyFixes stores each planned fix as a new version under the token. Each
-// write carries the concept's own links in its request, so there is nothing
-// to rebuild at the end. When a write fails, the concepts before it stand.
+// applyFixes stores each planned fix as a new version under the token. Each write carries the
+// concept's own links in its request, so there is nothing to rebuild at the end. When a write fails,
+// the concepts before it stand.
 func (s *Service) applyFixes(ctx context.Context, tok *store.Token, slug string, planned []plannedFix, fixed []FixedConcept) (int, error) {
 	wrote := 0
 	for i, p := range planned {
@@ -157,10 +151,9 @@ func (s *Service) applyFixes(ctx context.Context, tok *store.Token, slug string,
 	return wrote, nil
 }
 
-// FixConcept applies the linter's safe fixes to one stored concept: a dry
-// run (apply false) returns what would change and writes nothing; apply
-// stores the fixed file as a new version through PutConcept, under the
-// calling token, which takes the write scope.
+// FixConcept applies the linter's safe fixes to one stored concept: a dry run (apply false)
+// returns what would change and writes nothing; apply stores the fixed file as a new version through
+// PutConcept, under the calling token, which takes the write scope.
 func (s *Service) FixConcept(ctx context.Context, tok *store.Token, slug, conceptPath string, apply bool) ([]string, error) {
 	if apply {
 		if err := mayWrite(tok); err != nil {
