@@ -13,7 +13,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// releaseDoor is one of the two doors the route of release is mounted on.
+// releaseDoor is one of the two APIs the route of release is mounted on.
 type releaseDoor struct {
 	name string
 	base string
@@ -21,7 +21,7 @@ type releaseDoor struct {
 	v1   bool
 }
 
-// claimedObj is the task of a claim's answer on either door: bare on the
+// claimedObj is the task of a claim's answer on either API: bare on the
 // admin API, under "task" on /api/v1.
 func (d releaseDoor) claimedObj(r resp) map[string]any {
 	if d.v1 {

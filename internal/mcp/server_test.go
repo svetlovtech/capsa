@@ -255,7 +255,7 @@ var readTools = map[string]bool{
 	toolTaskList: true, toolMemoryHealth: true, toolMemoryWhoami: true,
 }
 
-// A token sees exactly the tools its scopes allow, in the house order, each
+// A token sees exactly the tools its scopes allow, in the registration order, each
 // with an output schema and the annotations a host auto-approves reads on.
 func TestToolsListPerScope(t *testing.T) {
 	f := newFixture(t)

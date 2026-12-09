@@ -360,7 +360,7 @@ type picky struct {
 	at     int
 }
 
-// errRefused carries no word of the text it refuses (rule 1).
+// errRefused carries no word of the text it refuses: an error names no content.
 var errRefused = errors.New("provider refused the text")
 
 func (p *picky) Embed(ctx context.Context, texts []string, kind embed.Kind) ([][]float32, error) {

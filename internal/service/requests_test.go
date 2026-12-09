@@ -24,7 +24,7 @@ import (
 // 9, one of them the token's lookup, which is the bearer gate's and not the service's. These tests name
 // what the service sends, one line a request, and hold the list: a request more fails here. A name is
 // the request's own or, for a page, the label, the filtered property and the projected ones — never a
-// parameter's value (AGENTS.md, rule 1).
+// parameter's value, which can be content.
 
 // nameTransport notes every request that leaves: its name, and whether it
 // was awaited (the write sender sets X-Helix-Await-Durable on each write).
