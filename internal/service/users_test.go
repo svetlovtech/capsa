@@ -248,8 +248,7 @@ func TestLoginSessionAndLogout(t *testing.T) {
 	require.NotEqual(t, token, stored.Hash)
 	require.Len(t, stored.Hash, 64)
 
-	// A live session is a token with the admin scope alone and no bundle
-	// restriction.
+	// A live session is a token with the admin scope alone and no bundle restriction.
 	tok, err := svc.SessionToken(ctx, token)
 	require.NoError(t, err)
 	require.Equal(t, []string{store.ScopeAdmin}, tok.Scopes)
@@ -303,8 +302,7 @@ func TestLoginRefusalsAreAlikeAndTheirRows(t *testing.T) {
 	svc, _ := newService(t, nil)
 	ctx := context.Background()
 	addUser(t, svc, fixtureAlice)
-	// An unknown login, a wrong password and a disabled user answer the
-	// one error: which one is wrong is not told.
+	// An unknown login, a wrong password and a disabled user answer the one error: which one is wrong is not told.
 	_, _, err := svc.Login(ctx, "nobody", testPassword, "10.0.0.9")
 	require.ErrorIs(t, err, ErrBadLogin)
 	_, _, err = svc.Login(ctx, fixtureAlice, "wrong password", "10.0.0.9")
@@ -436,12 +434,8 @@ func TestExpireSessionsByTheJanitor(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// ---------------------------------------------------------------------------
-// The console's sign-in against SECURITY.md (2026-12-06): every claim of its
-// paragraph with the test that proves it. What is a property of the code's
-// shape — a comparison nobody else makes, a log call's arguments — is pinned
-// on the syntax tree; no timing is measured (a slow machine would break it).
-// ---------------------------------------------------------------------------
+// The console's sign-in against SECURITY.md: every claim of its paragraph with the test that
+// proves it. A property of the code's shape is pinned on the syntax tree; no timing is measured.
 
 // traced is a node of a function's syntax tree with its ancestors, the node's
 // parent last.
@@ -494,12 +488,10 @@ func exprText(e ast.Node) string {
 	return b.String()
 }
 
-// The known answers of PBKDF2-HMAC-SHA-256 are RFC 7914's, section 11 (read
-// 2026-12-06) — made by another implementation, so the name of the scheme is
-// the function: c = 1 checks the PRF and the padding, c = 80,000 the chain of
-// the iterations. The parameters are what `capsa user add` stores: OWASP's
-// count for PBKDF2-HMAC-SHA-256, 600,000 (its Password Storage Cheat Sheet,
-// read 2026-12-06), a random salt of 16 bytes and a key of 32.
+// The known answers of PBKDF2-HMAC-SHA-256 are RFC 7914's, section 11 (read 2026-12-06), made by
+// another implementation: c = 1 checks the PRF and the padding, c = 80,000 the chain of the iterations.
+// The parameters are what `capsa user add` stores: OWASP's count for PBKDF2-HMAC-SHA-256, 600,000 (its
+// Password Storage Cheat Sheet, read 2026-12-06), a random salt of 16 bytes and a key of 32.
 func TestThePasswordHashIsPBKDF2HMACSHA256(t *testing.T) {
 	known := []struct {
 		password string
@@ -544,11 +536,9 @@ func TestThePasswordHashIsPBKDF2HMACSHA256(t *testing.T) {
 	require.NotEqual(t, strings.Split(first, "$")[2], strings.Split(second, "$")[2])
 }
 
-// The key derived from the password and the key that was stored are touched
-// by nothing but crypto/subtle.ConstantTimeCompare — no `==` of Go's, no
-// bytes.Equal, no return, no log call — and the count read from the stored
-// string is bounded. That the comparison takes the same time whatever differs
-// is the standard library's word; this pins that it is the one comparison.
+// The key derived from the password and the key that was stored are touched by nothing but
+// crypto/subtle.ConstantTimeCompare — no `==` of Go's, no bytes.Equal, no return, no log call — and
+// the count read from the stored string is bounded. This pins that it is the one comparison.
 func TestThePasswordsKeyIsComparedInConstantTime(t *testing.T) {
 	const compare = "subtle.ConstantTimeCompare"
 	nodes := tracedFunc(t, "users.go", "verifyPassword")
@@ -597,11 +587,9 @@ func hashOf(t *testing.T, password string) string {
 	return h
 }
 
-// A password is verified against the user's hash or against the dummy's, and
-// against nothing else. The dummy is a hash of the same scheme, count and
-// lengths as a real one, so a login that does not exist costs the same work
-// as a wrong password — by construction, since no timing is measured — and
-// the one refusal tells nothing of whether the login exists.
+// A password is verified against the user's hash or against the dummy's, and against nothing else.
+// The dummy is a hash of the same scheme, count and lengths as a real one, so a login that does not
+// exist costs the same work as a wrong password — by construction, since no timing is measured.
 func TestAnUnknownLoginCostsTheSameWork(t *testing.T) {
 	dummy, made := dummyHash(), hashOf(t, testPassword)
 	d, m := strings.Split(dummy, "$"), strings.Split(made, "$")
@@ -653,11 +641,9 @@ func TestNoLogCallNamesThePasswordOrAToken(t *testing.T) {
 	require.Positive(t, logs, "the capture met the calls: %d", logs)
 }
 
-// A session is absolute: no use moves its end, and `last_seen_at` is written
-// by nothing — the store's request that would write it has no caller. Its key
-// in the store is the SHA-256 of what the cookie carries (the vector of FIPS
-// 180-2, made by another implementation too on 2026-12-06), and two sign-ins
-// are two sessions: no token is issued twice or fixed by another.
+// A session is absolute: no use moves its end, and `last_seen_at` is written by nothing. Its key in
+// the store is the SHA-256 of what the cookie carries (the vector of FIPS 180-2, made by another
+// implementation too on 2026-12-06), and two sign-ins are two sessions: no token is issued twice.
 func TestASessionIsAbsoluteAndItsHashIsSHA256(t *testing.T) {
 	require.Equal(t, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", hashToken("abc"),
 		"the vector of FIPS 180-2 for abc")
@@ -690,10 +676,9 @@ func TestASessionIsAbsoluteAndItsHashIsSHA256(t *testing.T) {
 	require.NoError(t, err, "one session ends alone")
 }
 
-// The throttle's count is in the memory of the one process: two processes on
-// one graph count apart, each as strictly — a deployment of replicas has no
-// shared count. And a login that does not exist is a key of its own: its
-// failures refuse it from every peer, as a real one's do.
+// The throttle's count is in the memory of the one process: two processes on one graph count
+// apart, each as strictly — a deployment of replicas has no shared count. And a login that does
+// not exist is a key of its own: its failures refuse it from every peer, as a real one's do.
 func TestTheThrottleIsOneProcessesState(t *testing.T) {
 	ctx := context.Background()
 	repo := store.New(testdb.New(t))
@@ -730,11 +715,9 @@ func closedStore(t *testing.T) *helixdb.Client {
 	return c
 }
 
-// No log line and no error of the service carries the password, the password
-// typed into the login's field or the session's token — on the paths that log
-// (a refused login whose audit row cannot be written) and on those that
-// answer an error (a store that fails). The capture is proven to see the
-// lines: it must hold the one the audit row's failure writes.
+// No log line and no error of the service carries the password, the password typed into the
+// login's field or the session's token — on the paths that log and on those that answer an error.
+// The capture is proven to see the lines: it must hold the one the audit row's failure writes.
 func TestNoLogLineOfTheServiceCarriesASecret(t *testing.T) {
 	var logs bytes.Buffer
 	svc, _, gun := faultService(t)
