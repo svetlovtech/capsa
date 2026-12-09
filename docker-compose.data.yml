@@ -13,7 +13,7 @@
 #
 # `volumes` is merged by the directory inside the container, so this mount
 # takes the named volume's place; `user` is one value, and the last file's
-# wins (docs.docker.com/reference/compose-file/merge, read on 2026-12-08, run
+# wins (docs.docker.com/reference/compose-file/merge, read on 2026-12-09, run
 # on Compose v2.40.3).
 
 services:
