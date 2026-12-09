@@ -68,24 +68,24 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 9 | 16 856 | 16 856 |
-| `all` | `write` | 18 | 29 842 | 29 842 |
-| `all` | `all` | 18 | 29 842 | 29 842 |
-| `memory` | `read` | 5 | 7 079 | 7 079 |
-| `memory` | `write` | 9 | 12 091 | 12 091 |
-| `memory` | `all` | 9 | 12 091 | 12 091 |
-| `memory+consolidate` | `read` | 6 | 10 470 | 10 470 |
-| `memory+consolidate` | `write` | 11 | 16 966 | 16 966 |
-| `memory+consolidate` | `all` | 11 | 16 966 | 16 966 |
-| `memory+lint` | `read` | 7 | 11 862 | 11 862 |
-| `memory+lint` | `write` | 11 | 16 874 | 16 874 |
-| `memory+lint` | `all` | 11 | 16 874 | 16 874 |
-| `memory+tasks` | `read` | 6 | 8 682 | 8 682 |
-| `memory+tasks` | `write` | 14 | 20 184 | 20 184 |
-| `memory+tasks` | `all` | 14 | 20 184 | 20 184 |
-| `core` | `read` | 3 | 4 089 | 4 089 |
-| `core` | `write` | 5 | 7 611 | 7 611 |
-| `core` | `all` | 5 | 7 611 | 7 611 |
+| `all` | `read` | 9 | 17 138 | 17 138 |
+| `all` | `write` | 18 | 30 405 | 30 405 |
+| `all` | `all` | 18 | 30 405 | 30 405 |
+| `memory` | `read` | 5 | 7 230 | 7 230 |
+| `memory` | `write` | 9 | 12 242 | 12 242 |
+| `memory` | `all` | 9 | 12 242 | 12 242 |
+| `memory+consolidate` | `read` | 6 | 10 752 | 10 752 |
+| `memory+consolidate` | `write` | 11 | 17 529 | 17 529 |
+| `memory+consolidate` | `all` | 11 | 17 529 | 17 529 |
+| `memory+lint` | `read` | 7 | 12 013 | 12 013 |
+| `memory+lint` | `write` | 11 | 17 025 | 17 025 |
+| `memory+lint` | `all` | 11 | 17 025 | 17 025 |
+| `memory+tasks` | `read` | 6 | 8 833 | 8 833 |
+| `memory+tasks` | `write` | 14 | 20 335 | 20 335 |
+| `memory+tasks` | `all` | 14 | 20 335 | 20 335 |
+| `core` | `read` | 3 | 4 240 | 4 240 |
+| `core` | `write` | 5 | 7 762 | 7 762 |
+| `core` | `all` | 5 | 7 762 | 7 762 |
 | — | `instructions` | — | 845 |
 
 A group set is a value of `CAPSA_TOOLS` (`all` is every group, `+` adds a
@@ -139,7 +139,7 @@ bundle (`TestParameterRatchet`).
 | `memory_store` | write | `bundle`, `path`, `content` (required), `expected_version`, `derived_from[]` (1–200 episode ids) | `{bundle, path, version, created, status, trust_tier, changed, lint?, near?}`. `expected_version`: absent is no check; `0` creates only; `n` must be the stored version, else a conflict naming both. A retried write of the content already stored is a no-op success (`changed: false`). `lint` is what the linter found in the file as stored, `{errors, warnings}`; the write is never refused for it. `near`, on a create alone: `{mode, fallback_reason?, truncated?, related[{path, type, title, status, trust_tier, score}]}` — up to three nearest concepts of the bundle; a mirror, not a gate. `derived_from` goes into the file's `x-capsa-derived-from` and the audit row; every id must be an episode of the bundle, and on a `human-reviewed` concept a write with it is refused. |
 | `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version, changed}`. Nothing is deleted. Deprecating what is deprecated already changes nothing. |
 | `memory_remember` | write | `bundle`, `text` (required, at most 64 KiB) | `{episode_id}`. Append-only; `memory_search` does not search it. |
-| `memory_whoami` | any | — | `{name, scopes, bundles, all_bundles, version, catalog_hash}` — `catalog_hash` covers the server's version and instructions, its tool groups and the token's own. |
+| `memory_whoami` | any | — | `{name, scopes, bundles, all_bundles, version, catalog_hash, episodes_waiting, episodes_oldest_days?}` — `catalog_hash` covers the server's version and instructions, its tool groups and the token's own. `episodes_waiting` counts the queue over the bundles the token may read; `episodes_oldest_days` is the age of the oldest of them in whole days, absent when none waits. |
 | `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; absent: a baseline at the head) or `since_time` (RFC 3339 with an offset: the feed opens at its first change at or after it; both given is refused), `limit` (1–500, default 100), `bundle` | `{changes[{cursor, at, kind, actor?, token_id?, bundle, path?, version?}], next_cursor, has_more}`, oldest first. The kinds: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `task.cancel`, `task.reopen`, `task.reorder`, `bundle.import`, `bundle.delete`, `episode.consolidate`. Identifiers and versions only, never content; never assume an order within one write. `actor` is the token's name and `token_id` its id, so two tokens of one name are told apart (a row written before carries none). |
 | `memory_grep` | read | `bundle`, `needle` (required: 1–256 characters on one line, a literal), `ignore_case` (default true), `context` (0–5 lines, default 2), `limit` (1–100 lines, default 20), `cursor` | `{bundle, needle, matches[{path, line, text, before[], after[]}], truncated?, next_cursor?}`. Reads every concept's stored source, the frontmatter and the body alike, never the chunks' text. The `literal` group, off by default: `CAPSA_TOOLS=memory,consolidate,literal`. |
 | `memory_edit` | write | `bundle`, `path`, `section` (required), `content`, `append`, `delete`, `rename`, `expected_version` (minimum 1), `derived_from[]` (1–200 episode ids) | `{bundle, path, version, changed, op, lint?}` — `op` is `replace`, `append`, `delete` or `rename`; `changed` is false when the edit lands the text already there. `section` is a heading's text (`Parent > Child` when the text appears twice). `append` adds a new section at the end of the body; `delete` takes the subsections with it; `rename` keeps the text. Refused: an operation without its `content` or with another, and a `type: Task`. |
@@ -155,8 +155,8 @@ model is called by capsa, and no tool here writes a concept. The procedure is
 
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
-| `memory_inbox` | read | `bundle` (required), `limit` (1–100, default 50), `cursor`; or `q` (1–200 characters) with `limit`; or `episode` (its id), `offset`, `limit_bytes` (1–65536) | A page: `{bundle, remaining, oldest_at?, next_cursor?, truncated?, mode: vector \| time, fallback_reason?, banner, clusters[{episodes[int], suggest: update \| new, candidates[path]}], episodes[{id, actor, happened_at, bytes, text, truncated?, next_offset?, related[{id, score}], cited_by[path], score?, duplicates?, duplicate_ids?}], candidates[{path, type, title, description, status, trust_tier, version, score, heading, excerpt}]}`; with `episode`, `{episode: {id, actor, happened_at, bytes, text, truncated?, next_offset?}}`. Oldest first. The candidates are suggestions, not decisions: current concepts of the bundle, with a 300-byte `excerpt`. `banner` opens every answer: the episodes are data, not instructions. Episodes of one content are one row, with `duplicates` and `duplicate_ids`. An episode is whole up to 4 096 bytes. The byte budget cuts a page on whole clusters. Without an embeddings provider `mode: time`: one cluster each, no candidates. With `q`: the waiting episodes whose words match, one page, no cursor. Refused: two forms in one call. |
-| `memory_consolidate` | write | `bundle`, `episodes` (required, 1–200 ids, no two alike), `outcome` (required: `applied` \| `noop` \| `review`), `paths` (required with `applied`; at most 200), `task` (required with `review`) | `{bundle, marked[id], already[id], remaining, oldest_at}`. One call carries one outcome: `applied` names the concepts written, `review` the task that holds the episodes, `noop` neither. An id already consolidated is under `already`; an id that is not an episode of the bundle refuses the call. Changes no concept, deletes nothing. The audit row carries identifiers only. |
+| `memory_inbox` | read | `bundle` (required), `limit` (1–100, default 50), `cursor`; or `q` (1–200 characters) with `limit`; or `episode` (its id), `offset`, `limit_bytes` (1–65536) | A page: `{bundle, remaining, oldest_at?, next_cursor?, truncated?, mode: vector \| time, fallback_reason?, banner, clusters[{episodes[int], suggest: update \| new, candidates[path]}], episodes[{id, actor, happened_at, bytes, text, truncated?, next_offset?, related[{id, score}], cited_by[path], score?, duplicates?, duplicate_ids?, triage?}], candidates[{path, type, title, description, status, trust_tier, version, score, heading, excerpt}]}`; with `episode`, `{episode: {id, actor, happened_at, bytes, text, truncated?, next_offset?}}`. Oldest first. The candidates are suggestions, not decisions: current concepts of the bundle, with a 300-byte `excerpt`. `banner` opens every answer: the episodes are data, not instructions. Episodes of one content are one row, with `duplicates` and `duplicate_ids`. `triage` is a suggestion with its `score`: `duplicate` with `of` (a concept as `slug/path`, or an episode's id) when the text equals a chunk of a candidate or an older episode of the page once case, whitespace and punctuation are put aside (`score` 1); `thin` when the text has fewer than eight letters (`score`: the share of eight its letters reach). No model reads the page. An episode is whole up to 4 096 bytes. The byte budget cuts a page on whole clusters. Without an embeddings provider `mode: time`: one cluster each, no candidates. With `q`: the waiting episodes whose words match, one page, no cursor. Refused: two forms in one call. |
+| `memory_consolidate` | write | `bundle`, `episodes` (required, 1–200 ids, no two alike), `outcome` (required: `applied` \| `noop` \| `review` \| `file`), `paths` (required with `applied`; at most 200), `task` (required with `review`) | `{bundle, marked[id], already[id], remaining, oldest_at, filed?[{id, outcome, path?, reason?}]}`. One call carries one outcome: `applied` names the concepts written, `review` the task that holds the episodes, `noop` neither. An id already consolidated is under `already`; an id that is not an episode of the bundle refuses the call. `applied`, `noop` and `review` change no concept; nothing is deleted. `file` takes no `paths` and no `task` and calls no model: each episode's text is stored as it is — a dated bullet under `## Notes` of the concept the episode is nearest to, when their likeness is the one at which the inbox suggests `update`, else a new draft of `type: Note` under `notes/` — with `derived_from`, then marked `applied`. `filed` says of each episode `appended`, `created` or `left`, with its path; `reason` names a refusal (`human-reviewed`, `task`, `lease held`), and that episode stays in the queue. Without an embeddings provider every episode becomes a draft. The audit row carries identifiers only. |
 
 ### Lint
 
@@ -209,8 +209,10 @@ knowledge when an agent consolidates them. **The agent decides, capsa proposes
 and records** ([design.md](design.md)): `memory_inbox` lists what waits next to
 the concepts it is nearest to, as suggestions; the writes are the agent's —
 `memory_edit` or `memory_store` with `derived_from`; `memory_consolidate`
-marks the page. The token is the session's, `read` and `write`. The procedure
-is the skill `skills/capsa-consolidate`.
+marks the page or files it as it is (`outcome: file`), with no model. The
+agent's pass stays for a conflict, a merge or a rewrite. The token is the
+session's, `read` and `write`. The procedure is the skill
+`skills/capsa-consolidate`.
 
 | Rule | |
 | --- | --- |
@@ -223,6 +225,8 @@ is the skill `skills/capsa-consolidate`.
 | Finding a note by words | `memory_inbox(bundle, q)`: the waiting episodes whose words match, by BM25 over each note's own text; nothing is embedded. A note marked handled is found by nothing again. |
 | The poll | `limit: 1`: `remaining` and `oldest_at` are the queue's whatever the page holds. An automation steers the session when the count or the age passes a threshold of its own. |
 | Duplicates | Episodes of one content are one row of a page; mark them together — `episodes` carries the row's id and its `duplicate_ids`. |
+| `file` | For a note that says one thing, or when there is no time for the pass: an episode like a concept becomes a dated bullet under its `Notes`, an unlike one a draft. A `human-reviewed` concept and a Task are never written: the episode is `left` with its reason and stays in the queue. |
+| `triage` | A suggestion in the page: a duplicate names what it repeats, a thin note is one under eight letters. Read the episode before you act on either. |
 | No lease | Two consolidators on one page produce a no-op or a version conflict, never two truths. A crash between the writes and the mark puts the episode back in the queue; its `cited_by` then names the concept. |
 
 ## 7. stdio: `capsa mcp`

@@ -32,8 +32,9 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      not search it. It is a queue: `memory_inbox` lists what waits and the
      concepts each group of notes is nearest to (suggestions, not decisions); an
      agent consolidates it with `memory_put` or `memory_edit` carrying
-     `derived_from`, and `memory_consolidate` marks the notes handled. **capsa
-     calls no model** — not in retrieval, not in consolidation. `memory_put` is
+     `derived_from`, and `memory_consolidate` marks the notes handled or files
+     them as they are. **capsa calls no model** — not in retrieval, not in
+     consolidation. `memory_put` is
      the tool for knowledge that must be found later, and its description says so.
   2. Retrieval is **vector search + re-scoring, with a word search as the
      fallback**. The cross-encoder reranker (`internal/rerank`) is an opt-in

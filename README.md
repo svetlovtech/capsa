@@ -224,7 +224,7 @@ capsa keeps the links in the Markdown and skips the files that are not Markdown,
 
 A **task** is a concept of `type: Task`: its lifecycle is in the OKF `status` field and its dependencies in `x-capsa-depends-on`. Two agents that claim the same task get one winner. A lease (`CAPSA_TASK_LEASE_SECONDS`, 900 by default) is renewed by `task_claim`. When its holder stops, the task returns to `open`; while the lease is live, no write path changes the task but its holder's. A task is not current knowledge: `memory_search` and the default `memory_list` leave tasks out, and `task_list` shows them. [docs/tasks.md](docs/tasks.md) has the model.
 
-The **episode queue** is what an agent remembers. `memory_remember` appends a raw note to a log that nothing searches. `memory_inbox` lists the notes that wait, each beside the concepts it is nearest to — suggestions, not decisions. An agent turns a note into knowledge by a write that cites it (`derived_from`), and `memory_consolidate` marks it handled. The procedure is the skill [skills/capsa-consolidate/SKILL.md](skills/capsa-consolidate/SKILL.md).
+The **episode queue** is what an agent remembers. `memory_remember` appends a raw note to a log that nothing searches. `memory_inbox` lists the notes that wait, each beside the concepts it is nearest to — suggestions, not decisions. An agent turns a note into knowledge by a write that cites it (`derived_from`), and `memory_consolidate` marks it handled or files it as it is (`outcome: file`): the note becomes a bullet under the nearest concept's `Notes` or a new draft, and no model is called. The procedure is the skill [skills/capsa-consolidate/SKILL.md](skills/capsa-consolidate/SKILL.md).
 
 ## MCP tools
 

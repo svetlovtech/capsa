@@ -124,14 +124,15 @@ that a person can see and undo.
 
 ## Marking
 
-`memory_consolidate` changes no concept and deletes nothing; it takes the
-episodes out of the queue and records the outcome.
+`memory_consolidate` takes the episodes out of the queue and records the
+outcome. `applied`, `noop` and `review` change no concept; `file` writes.
 
 | outcome | when | what else it takes |
 | --- | --- | --- |
 | `applied` | concepts were written for the episodes | `paths`: the concepts written |
 | `noop` | nothing to add | nothing |
 | `review` | a task holds them | `task`: the task's path |
+| `file` | no time, or a note that says one thing | nothing: capsa stores each episode's text as it is |
 
 An id that is not an episode of the bundle refuses the whole call and
 nothing is marked; an id marked already is reported under `already`, so a

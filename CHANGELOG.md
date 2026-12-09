@@ -2,6 +2,7 @@
 
 ### Added
 
+- **consolidate** — `memory_consolidate` with `outcome: file` stores each episode's text as it is, under the nearest concept's `Notes` or as a new draft, and marks it `applied`; no model is called. `memory_inbox` names a duplicate or a thin note in `triage`, and `memory_whoami` answers `episodes_waiting` with the age of the oldest.
 - **adminui** — the palette: Ctrl+K (⌘K on a Mac), `/` outside a text control or «Find…» in the rail opens one field over every
   screen, bundle and concept of every bundle — whatever their status and whatever a page's filter hides — found by path, title and
   description, in the query's other writings too (the look-alikes of a path, the other keyboard's layout); a choice opens the
