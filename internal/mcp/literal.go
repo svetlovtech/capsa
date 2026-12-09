@@ -18,8 +18,8 @@ import (
 // context. It is the one tool of the `literal` group, which is off by default (server.go).
 var grepTool = &gomcp.Tool{
 	Name: "memory_grep",
-	Description: "Find the lines that hold a string exactly as written — a name, a number, an error code, a setting — in a concept's stored file, frontmatter and body, with context and line numbers. " +
-		"For meaning, memory_search. A literal, never a pattern: a.b, ( and * match themselves. Follow next_cursor.",
+	Description: "Call it when the words are known, not the meaning — a name, a number, an error code: the lines that hold a string as written in a concept's frontmatter and body, with context and line numbers. " +
+		"A literal, never a pattern: a.b, ( and * match themselves. Follow next_cursor.",
 	Annotations: &readOnly,
 	InputSchema: json.RawMessage(grepSchema),
 }

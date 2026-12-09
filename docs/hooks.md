@@ -45,7 +45,7 @@ The reads end after 5 seconds. Both modes of `capsa hook pre-compact` read nothi
 ## The instruction of `--summary`
 
 The text is fixed and written for the model that makes the summary. It asks the summary to keep the task
-in progress and the path of the file that holds it, what the session changed last, what is next and the
+in progress and the path of its task in capsa, what the session changed last, what is next and the
 decisions left open, and to end with the resume skill ([skills/capsa-resume/SKILL.md](../skills/capsa-resume/SKILL.md)),
 which finds the thread again after the compaction. It names no tool and no host, and needs no token and no server.
 
