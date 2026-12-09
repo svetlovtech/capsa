@@ -31,8 +31,9 @@ import (
 const (
 	// nearKeep is how many near edges a concept keeps.
 	nearKeep = 3
-	// nearAsk is how many chunks one search answers: a concept's own chunks
-	// come first, and three other concepts must stand behind them.
+	// nearAsk is how many other chunks one search answers at least. A
+	// concept's own chunks come first, so the bound is its own chunk count
+	// plus nearAsk: three other concepts stand behind them at any count.
 	nearAsk = 13
 	// nearEdgePage is how many concepts' edges go in one request.
 	nearEdgePage = 16
@@ -114,7 +115,7 @@ func (r *Repo) nearMake(ctx context.Context, c *Row, model string) (nearWrite, b
 		// An error here would stop the pass at this concept at every tick.
 		return n, true, nil
 	}
-	hits, err := r.nearHits(ctx, c.Str("bundle_id"), key, model)
+	hits, err := r.nearHits(ctx, c.Str("bundle_id"), key, model, len(vecs)+nearAsk)
 	if err != nil {
 		return n, false, err
 	}
@@ -181,14 +182,15 @@ func nearMean(vecs [][]float32) []float32 {
 }
 
 // nearHits is one search: the chunks of the bundle's current concepts that
-// carry the model's vector, nearest to key — each with its concept and the
-// engine's distance, in the engine's order.
-func (r *Repo) nearHits(ctx context.Context, bundleID string, key []float32, model string) ([]Row, error) {
+// carry the model's vector, nearest to key — at most ask, a concept's own
+// chunk count plus nearAsk — each with its concept and the engine's
+// distance, in the engine's order.
+func (r *Repo) nearHits(ctx context.Context, bundleID string, key []float32, model string, ask int) ([]Row, error) {
 	if len(key) != r.dim || !validVector(key, r.dim) {
 		return nil, fmt.Errorf("near search: a stored vector is unusable (%d dimensions, want %d)", len(key), r.dim)
 	}
 	q := helix.ReadQuery("near_search")
-	k := q.ParamI64("k", int64(nearAsk))
+	k := q.ParamI64("k", int64(ask))
 	of := helix.SourceEq("bundle_id", q.ParamString("_b", bundleID))
 	m := q.ParamString("model", model)
 	q.VarAs("hits", helix.G().NWithLabelWhere(helixdb.LabelConcept, of).
