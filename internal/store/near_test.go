@@ -254,3 +254,29 @@ func TestDeleteTakesTheEdgesOfBothEnds(t *testing.T) {
 	require.True(t, ok, "%T came back, not a number", res.Rows[0][0])
 	assert.Equal(t, "2", n.String(), "a to m and m to a")
 }
+
+func TestCountNearWaitingCountsTheWaiting(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "near")
+	_, _, _ = nearThree(t, r, b)
+	n, err := r.CountNearWaiting(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, n, "a concept is created waiting")
+
+	_, _, err = r.NearPass(ctx, "m", "", 0)
+	require.NoError(t, err)
+	n, err = r.CountNearWaiting(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+
+	// A changed write makes the concept wait again, with the concepts that
+	// pointed to it.
+	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "d", "d, written again"), "seeder",
+		WriteOptions{Chunks: []ChunkInput{{Ord: 0, Heading: "d", Text: "d again"}}})
+	require.NoError(t, err)
+	n, err = r.CountNearWaiting(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, n)
+	assert.Len(t, nearWaiting(t, r), 3)
+}

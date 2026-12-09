@@ -351,3 +351,21 @@ func (r *Repo) NearOf(ctx context.Context, conceptID int64, model string, limit 
 	}
 	return edges, pending, errors.Join(rowErr(cn), rowErr(near), rowErr(to))
 }
+
+// CountNearWaiting returns how many concepts wait for the near pass:
+// `near_queued` is set. A count over the label alone in its request, as
+// CountChunks: a status read, and nothing is written.
+func (r *Repo) CountNearWaiting(ctx context.Context) (int64, error) {
+	const op = "count near waiting"
+	q := helix.ReadQuery("count_near_waiting")
+	q.VarAs("n", helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.PredIsNotNull(propNearQueued)).Count())
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("n"), &out); err != nil {
+		return 0, opErr(op, err)
+	}
+	n, err := countOf(out["n"])
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", op, err)
+	}
+	return n, nil
+}
