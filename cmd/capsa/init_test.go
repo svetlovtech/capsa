@@ -548,6 +548,30 @@ func TestInitOnAnExistingServer(t *testing.T) {
 	assert.EqualValues(t, 3, doc.Imports[0].Stats.Unchanged)
 }
 
+// The import that made a bundle says, once, how many bundles a memory needs and
+// where to read it; a rerun that stored nothing new does not say it again.
+func TestInitSaysHowManyBundlesAfterTheFirstImport(t *testing.T) {
+	clearSettings(t)
+	bundle, err := filepath.Abs(filepath.Join("..", "..", "testdata", "smoke"))
+	require.NoError(t, err)
+	url := scratch(t)
+	home := filepath.Join(t.TempDir(), "home")
+	args := []string{"--home", home, "--helix", url, "--login", "owner", "--bundle", bundle, "--slug", "smoke"}
+
+	code, out, doc := initRun(t, append([]string{"init"}, args...)...)
+	require.Equal(t, exitOK, code, out.stderr)
+	require.EqualValues(t, 3, doc.Imports[0].Stats.Created)
+	assert.Contains(t, out.stderr, `bundles: one bundle is enough for one person's memory; a split is for an agent that must not read the other part (README, "How many bundles")`+"\n")
+	assert.Equal(t, 1, strings.Count(out.stderr, "bundles: "), "one line")
+	assert.Less(t, strings.Index(out.stderr, "bundles: "), strings.Index(out.stderr, "next: "), "before the next steps")
+
+	// A rerun stores nothing new: the line is not said again.
+	code, out, doc = initRun(t, append([]string{"init"}, append(args, "--yes")...)...)
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.EqualValues(t, 3, doc.Imports[0].Stats.Unchanged)
+	assert.NotContains(t, out.stderr, "bundles: ")
+}
+
 // Docker's mode on the test's server: the client's entry points a stdio server at the home's env file.
 func TestInitDockerModeOnTheTestServer(t *testing.T) {
 	clearSettings(t)
