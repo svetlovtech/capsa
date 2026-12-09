@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/inst
 capsa init --docker --bundle <an OKF directory> --slug kb --client opencode --apply
 ```
 
-`capsa init` starts a HelixDB server and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the agent's token to the client.
+`capsa init` starts a HelixDB server and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the agent's token to the client. Its document names `env_file`, which every later command reads.
 
 Without a directory to import, drop `--bundle` and `--slug`. With a server that exists, `--docker` gives way to `--helix URL`. Without Docker and without a server, step 2 of [the setup skill](skills/capsa-setup/SKILL.md) starts one.
 
@@ -22,7 +22,8 @@ Search by meaning needs an embeddings endpoint. Set `CAPSA_EMBEDDINGS_BASE_URL` 
 ## Check
 
 ```bash
-ENV_FILE=~/.config/capsa/.env capsa doctor
+export ENV_FILE=<env_file of the document>
+capsa doctor
 capsa ready
 ```
 
