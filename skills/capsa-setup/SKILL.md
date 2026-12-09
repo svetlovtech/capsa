@@ -112,7 +112,7 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
   `claude-desktop` takes it alone). The entry names `CAPSA_TOKEN` where the token goes: set it in
   the client's environment, as the answer's `applied.env` says. `applied: null` — the client is not
   on `PATH` or could not start: add the answer's `client_config` by hand.
-- [ ] Give the agent two skills with this one: [capsa-resume](../capsa-resume/SKILL.md) at the start of a session, [capsa-checkpoint](../capsa-checkpoint/SKILL.md) before its context ends.
+- [ ] Give the agent three skills with this one: [capsa-resume](../capsa-resume/SKILL.md) at the start of a session, [capsa-checkpoint](../capsa-checkpoint/SKILL.md) before its context ends, [capsa-curate](../capsa-curate/SKILL.md) when a bundle needs tidying.
 - [ ] The client lists the tools and a search answers. `--bundles kb` limits a token to those bundles (import them first, step 4); a `read,write` token writes notes, `read` alone does not.
 - [ ] The answer of step 4 sets the tokens: one bundle, and no token names `--bundles`; work apart from personal, and each agent's token names its own bundle with `--bundles`.
 

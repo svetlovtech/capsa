@@ -17,6 +17,7 @@ bundle's vectors and a revoked token's name that is free again.
   and the rows by folder, by type and by writer, or one line of figures a bundle when no bundle is named. A read tool of
   the `lint` group: it shows no finding a line (`okf_lint`'s) and writes nothing.
 - **skills** — `capsa-resume` and `capsa-checkpoint`: an agent reads where the work stood at the start of a session, and writes it down before its context is lost.
+- **skills** — `capsa-curate`: a maintenance pass over a bundle — the concepts without a link, the pairs on one subject, what is stale and the linter's fixes — as one plan, and a write only after the user's yes.
 - **docs** — `llms-install.md`: one short page from which an agent installs capsa, from the install to the first search.
 - **docs** — how many bundles to make: one for a person's memory, a split only where an agent must not read the other part, and how two are joined; `capsa init` says it after the import that made a bundle.
 - **adminui** — Replay, the third screen of Activity (`/admin/replay`): a bundle's concepts as the Map's stars, played event by event over
