@@ -75,7 +75,27 @@ var settings = []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HTTP_AD
 	envEmbeddingsRecipe, "CAPSA_FTS_NORM",
 	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI,
-	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools}
+	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, "CAPSA_UPDATE_CHECK"}
+
+// The release check is on until it is turned off; on and off are the only words it takes.
+func TestUpdateCheckConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.True(t, cfg.UpdateCheck, "unset is on")
+
+	t.Setenv("CAPSA_UPDATE_CHECK", "off")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.False(t, cfg.UpdateCheck)
+
+	t.Setenv("CAPSA_UPDATE_CHECK", "on")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.True(t, cfg.UpdateCheck)
+
+	assert.Contains(t, refusal(t, map[string]string{"CAPSA_UPDATE_CHECK": "false"}), `CAPSA_UPDATE_CHECK must be on or off, got "false"`)
+}
 
 // clearEnv unsets every setting (for the query instruction, empty means set to empty) and points ENV_FILE at nothing.
 func clearEnv(t *testing.T) {
