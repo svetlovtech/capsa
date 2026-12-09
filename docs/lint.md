@@ -128,6 +128,7 @@ counts.
 | `CAPSA-W008` | In the bundle root's index.md: `x-capsa-links` not a mapping of a frontmatter field to an edge kind, or `x-capsa-write` not `read_only` or `writable`. A field and a kind are a non-empty name of letters, digits, `-` and `_`. |
 | `CAPSA-I015` | A current concept with no link in and no link out. An edge is a body link that resolves to a concept of the bundle; a path field, an index entry or a link to itself makes none. |
 | `CAPSA-I016` | A title of one field after trimming. No title at all is `OKF-I001`. |
+| `CAPSA-I017` | Two current concepts with the same title once case and whitespace are normalised; the finding is on each. |
 | `CAPSA-I018` | A key under `x-capsa-` in the bundle root's index.md that is neither `x-capsa-links` nor `x-capsa-write`. |
 
 `LintReport.MissingTargets` counts each link target that is not in the bundle,
