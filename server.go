@@ -344,17 +344,9 @@ func (s *Server) expireSessions(ctx context.Context) {
 	}
 }
 
-// indexOnce embeds the pending chunks, the waiting episodes' backlog vectors
-// first: the consolidation queue is right soon after a burst. A failure is
-// logged and left for the next tick: the worker outlives a provider outage.
+// indexOnce embeds the pending chunks. A failure is logged and left for the
+// next tick: the worker outlives a provider outage.
 func (s *Server) indexOnce(ctx context.Context) {
-	if n, err := s.svc.EmbedEpisodes(ctx, 256); err != nil {
-		if !errors.Is(err, context.Canceled) {
-			s.logger.Warn("capsa: embedding waiting episodes", "error", err)
-		}
-	} else if n > 0 {
-		s.logger.Info("capsa: embedded waiting episodes", "count", n)
-	}
 	pass, err := s.svc.IndexPass(ctx, 256)
 	switch {
 	case errors.Is(err, context.Canceled):
