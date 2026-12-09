@@ -119,7 +119,7 @@ func TestAdminBundleGraphAnswersTheNearEdges(t *testing.T) {
 	require.True(t, ok, "the edges are asked for and made: %s", r.raw)
 	assert.NotEmpty(t, near)
 	assert.NotContains(t, r.obj(), "near_pending", "no star waits: the pass ran")
-	var ends []string
+	ends := make([]string, 0, len(near))
 	for _, e := range near {
 		edge := e.(map[string]any)
 		assert.True(t, stars[edge["from"].(string)] && stars[edge["to"].(string)], "an edge joins two stars the map draws: %s", r.raw)
@@ -139,7 +139,7 @@ func TestAdminBundleGraphAnswersTheNearEdges(t *testing.T) {
 	for _, asked := range []string{"?near=0", "?near=true", "?near="} {
 		other := call(t, h, methodGET, "/api/admin/bundles/ops/graph"+asked, admin, "")
 		require.Equal(t, http.StatusOK, other.status, other.raw)
-		assert.Equal(t, strings.TrimSpace(plain.raw), other.raw, "%s is not the question", asked)
+		assert.Equal(t, strings.TrimSpace(plain.raw), strings.TrimSpace(other.raw), "%s is not the question", asked)
 	}
 }
 
