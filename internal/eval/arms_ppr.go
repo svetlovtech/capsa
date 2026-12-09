@@ -13,21 +13,15 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The Personalized PageRank arms: a term–chunk graph built by this file over
-// the candidates one leg of the product's search returned — never in the store
-// — and a PageRank seeded by capsa's own search. Nothing here changes the
-// search. The graph is bipartite: a node for every chunk of the leg's answer
-// and one for every term a chunk's text carries, an edge «a chunk carries a
-// term». The terms are cut as the engine's tokeniser cuts them
-// (docs/design.md §3): lowercased runs of Unicode letters and digits,
-// everything else separating terms; a test holds the rule against the engine
-// itself (arms_ppr_test.go). The forms are HippoRAG's as ideas, never a line.
+// The Personalized PageRank arms: a term–chunk graph built by this file over the candidates one
+// leg of the product's search returned — never in the store — and a PageRank seeded by capsa's own
+// search. The graph is bipartite: a node for every chunk of the leg's answer and one for every term a
+// chunk's text carries, an edge «a chunk carries a term». The terms are cut as the engine's tokeniser
+// cuts them (docs/design.md §3). The forms are HippoRAG's as ideas, never a line.
 //
-// How wide the graph is: the product answers at most 50 hits a call, so the
-// graph holds the leg's top 50 and their terms alone — a chunk outside them is
-// in no graph, and the second step re-ranks the candidates.
+// The product answers at most 50 hits a call, so the graph holds the leg's top 50 and their terms
+// alone — a chunk outside them is in no graph, and the second step re-ranks the candidates.
 
-// The PPR arms `--arm` takes.
 const (
 	// ArmPPRPassage seeds every chunk node of the vector leg with its own
 	// score — min–max inside the candidates — times PPRPassageSeed; the
@@ -45,10 +39,9 @@ const (
 	PPRWordMode    = "fts+ppr"
 )
 
-// PPRDamping is the damping of both arms, PPRPassageSeed the weight of a
-// chunk's seed in HippoRAG 2 (0,05: the best of five in its Table 5);
-// pprSteps is the most iterations and pprEpsilon the total change that ends
-// them.
+// PPRDamping is the damping of both arms; PPRPassageSeed is the weight of a chunk's seed in
+// HippoRAG 2 (0,05: the best of five in its Table 5); pprSteps is the most iterations and pprEpsilon
+// the total change that ends them.
 const (
 	PPRDamping     = 0.5
 	PPRPassageSeed = 0.05
@@ -66,9 +59,8 @@ var (
 // IsPPR says whether an arm name is a PPR arm's.
 func IsPPR(name string) bool { return slices.Contains(PPRArms, name) }
 
-// PPRWordsOnly says whether every arm of a list is one over the word leg's
-// candidates: such a list needs no embeddings endpoint — `--mode fts` is its
-// door too.
+// PPRWordsOnly says whether every arm of a list is one over the word leg's candidates: such a
+// list needs no embeddings endpoint — `--mode fts` is its search mode too.
 func PPRWordsOnly(arms []Fusion) bool {
 	return len(arms) > 0 && !slices.ContainsFunc(arms, func(a Fusion) bool { return !slices.Contains(pprWordArms, a.Fusion) })
 }
@@ -105,9 +97,8 @@ func termsOf(text string) []string {
 	return out
 }
 
-// pprGraph is the bipartite graph of a leg's candidates: node i under chunks
-// is the chunk of hits[i], the nodes after them are the terms; adj lists a
-// node's neighbours.
+// pprGraph is the bipartite graph of a leg's candidates: node i under chunks is the chunk of
+// hits[i], the nodes after them are the terms; adj lists a node's neighbours.
 type pprGraph struct {
 	chunks int
 	adj    [][]int
@@ -210,8 +201,7 @@ func Term(hits []service.Hit, query string) []service.Hit {
 	return rankPPR(hits, score)
 }
 
-// rankPPR is hits in the order of score, best first, a tie in the leg's
-// order; Score is the rank's.
+// rankPPR is hits in the order of score, best first, a tie in the leg's order; Score is the rank's.
 func rankPPR(hits []service.Hit, score []float64) []service.Hit {
 	order := make([]int, len(hits))
 	for i := range order {

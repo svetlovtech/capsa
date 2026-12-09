@@ -232,11 +232,10 @@ func (s *stubReranker) Rerank(_ context.Context, _ string, texts []string) ([]re
 	return out, nil
 }
 
-// The playground's route: a leg may be named, the reranker left out, and the
-// answer says what placed each hit, the score before the reranker and how
-// long the search took; the token's bundle restriction holds on a named leg
-// as on the server's choice. No log line carries the query — not even the
-// warning of a reranker that failed, which names the error alone.
+// The playground's route: a leg may be named, the reranker left out, and the answer says what placed
+// each hit, the score before the reranker and how long the search took; the token's bundle restriction
+// holds on a named leg as on the server's choice. No log line carries the query, not even the warning
+// of a reranker that failed, which names the error alone.
 func TestAdminSearchPlayground(t *testing.T) {
 	var logs bytes.Buffer
 	rr := &stubReranker{}
@@ -505,10 +504,8 @@ func TestAdminPutConceptBundleRestriction(t *testing.T) {
 	assert.Empty(t, r.obj()["concepts"], "the refused write stored nothing")
 }
 
-// The status route is what the console's first screen reads: is vector search
-// available, how many episodes wait, and how many chunks carry a stale
-// vector. capsa stores plaintext and nothing seals: there is no content
-// state in the answer.
+// The status route is what the console's first screen reads: is vector search available, how many
+// episodes wait, and how many chunks carry a stale vector.
 func TestAdminStatus(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	tok, err := svc.Authenticate(t.Context(), admin)

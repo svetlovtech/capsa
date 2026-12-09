@@ -12,21 +12,15 @@ import (
 // The audit policy of the service, decided with the change feed in mind (the
 // feed reads the audit log): a write commits with its audit row or not at
 // all. Every write that changes knowledge records its row in its own
-// request — a concept write (store.WriteOptions.Audit), an episode, a
-// token, a bundle, a task transition (the status write's row is the
-// transition's); an import is a sequence of such requests, and its row says
+// request; an import is a sequence of such requests, and its row says
 // whether it completed — so the row is there whenever the write is, and a
-// row that cannot be written takes the write back: the caller is told, and
-// nothing half-landed.
+// row that cannot be written takes the write back.
 //
 // audit is for the one row that is not the record of a change but a note
 // about a run whose every change already has its own row: the summary of a
-// lint fix (bundle.lint_fix; each fixed concept is a concept.put in its own
-// write). Such a row is best-effort: the run stands, and a failed row is
-// logged — a warning with the identifiers of the write (action, bundle,
-// path) and the database's error code, which is what tells an operator what
-// the log is missing. The row holds identifiers only, and so does the log
-// line. It runs without the caller's cancellation.
+// lint fix (bundle.lint_fix). Such a row is best-effort: the run stands, and
+// a failed row is logged. The row holds identifiers only, and so does the
+// log line. It runs without the caller's cancellation.
 func (s *Service) audit(ctx context.Context, tokenID, actor, action, bundleID, conceptPath string, detail any) {
 	var raw json.RawMessage
 	if detail != nil {

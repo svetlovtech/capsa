@@ -1,7 +1,5 @@
 package service
 
-// The options of a write — the audit row, the lease, the bundle, a concept just read — and the expected version of the concept written
-
 import (
 	"errors"
 	"maps"
@@ -15,48 +13,35 @@ type WriteOption func(*writeOptions)
 
 type writeOptions struct {
 	// expectedVersion is the version the caller read, when versionChecked:
-	// zero then means the concept must not exist yet, any other value must
-	// be the stored one.
+	// zero then means the concept must not exist yet, any other value must be the stored one.
 	expectedVersion int
 	versionChecked  bool
 	// anyLeaseRefuses is the janitor's rule (store.WriteOptions). It sits
 	// beside versionChecked on purpose: the two share one word, and the
 	// options travel by value through every write — under gocritic's line.
 	anyLeaseRefuses bool
-	// action is what the audit row of the write says: "concept.put" unless
-	// said otherwise.
+	// action is what the audit row of the write says: "concept.put" unless said otherwise.
 	action string
 	// exceptLeaseOf is the token a task transition belongs to.
 	exceptLeaseOf string
 	// detail holds identifiers the audit row adds to its own.
 	detail map[string]any
-	// derivedFrom is the episodes a write cites (DerivedFrom): distinct ids
-	// in id order, behind a pointer — the options travel by value through
-	// every write, and stay small (episodes reads them).
+	// derivedFrom is the episodes a write cites (DerivedFrom): distinct ids in id order, behind a pointer
+	// so the options stay small.
 	derivedFrom *[]int64
-	// resolved is what the caller resolved before the write — the bundle it
-	// checked the token against, and what it read of the path — behind a
-	// pointer, like derivedFrom: the options stay small. nil: the write
-	// resolves both itself.
+	// resolved is what the caller resolved before the write — the bundle, and what it read of the path;
+	// nil, the write resolves both itself.
 	resolved *resolved
-	// handoff is the note a release leaves with its version (WithHandoff):
-	// nil, none. Behind a pointer, like the two above, so the options stay
-	// under gocritic's line.
+	// handoff is the note a release leaves with its version (WithHandoff); nil, none.
 	handoff *string
 }
 
-// resolved is a write's knowledge from its caller (inBundle, justRead): the
-// write does not look up again what its caller just did.
+// resolved is a write's knowledge from its caller (inBundle, justRead): the write does not look up again what its caller just did.
 type resolved struct {
-	// bundle is the bundle of the write, resolved and checked against the
-	// token, as bundleForWrite does.
+	// bundle is the bundle of the write, resolved and checked against the token.
 	bundle *store.Bundle
-	// stored is what the caller read of the path a moment ago — the concept
-	// the write overwrites — and read says it was read: nil with read set
-	// means the path is free, not unknown. The write's first decision is made
-	// on it, not on a read of its own. A retried write reads again, so a
-	// pre-read that went stale is answered by the write's own condition,
-	// never written over.
+	// stored is what the caller read of the path a moment ago, and read says it was read: nil with read
+	// set means the path is free, not unknown. A pre-read that went stale is answered by the write's own condition.
 	stored *store.Concept
 	read   bool
 }
@@ -69,44 +54,33 @@ func (o *writeOptions) episodes() []int64 {
 	return *o.derivedFrom
 }
 
-// ExpectVersion makes the write conditional on the concept's version, the
-// way an agent read it: n == 0 creates only — a concept that is already
-// there is refused — and any other n must be the stored version. Without
-// the option nothing is checked. A refused write stores nothing
-// (ErrVersionConflict; StoredVersion reads the two versions out of the
-// error). The check is made in the transaction of the write itself, under
-// the row lock: two writers that read the same version cannot both pass,
-// and two creators of one path cannot both create it.
+// ExpectVersion makes the write conditional on the concept's version, the way an agent read it:
+// n == 0 creates only, and any other n must be the stored version. Without the option nothing is checked.
+// A refused write stores nothing (ErrVersionConflict; StoredVersion reads the two versions out of the error).
 func ExpectVersion(n int) WriteOption {
 	return func(o *writeOptions) { o.expectedVersion, o.versionChecked = n, true }
 }
 
-// MustNotExist is ExpectVersion(0), spelled out: the write creates the
-// concept and is refused when a concept of that path is already there.
+// MustNotExist is ExpectVersion(0): the write creates the concept and is refused when a concept of that path is already there.
 func MustNotExist() WriteOption { return ExpectVersion(0) }
 
 // ErrInvalidVersion marks an expected version that makes no sense where it
-// was given: negative, or "must not exist" on a write that needs the
-// concept.
+// was given: negative, or "must not exist" on a write that needs the concept.
 var ErrInvalidVersion = errors.New("capsa: invalid expected_version")
 
-// auditAs records the write under another action (an edit or a deprecation
-// is not a put), with identifiers to add to its detail.
+// auditAs records the write under another action (an edit or a deprecation is not a put), with identifiers to add to its detail.
 func auditAs(action string, detail map[string]any) WriteOption {
 	return func(o *writeOptions) { o.action, o.detail = action, detail }
 }
 
-// holdingLease is the write of a task transition by its holder: it is refused
-// (store.ErrLeaseHeld) when another token holds the lease of the concept.
+// holdingLease is the write of a task transition by its holder: it is refused (store.ErrLeaseHeld) when another token holds the lease of the concept.
 func holdingLease(tokenID string) WriteOption {
 	return func(o *writeOptions) { o.exceptLeaseOf = tokenID }
 }
 
-// WithHandoff is a task's transition that leaves a handoff: the text is a
-// note of the task's journal, written in the same request as the write —
-// under the write's own guards, the version read and the lease — so the next
-// holder reads it in the claim and a refused write leaves no note. An empty
-// text is none. The write answers the note in its result.
+// WithHandoff is a task's transition that leaves a handoff: the text is a note of the task's journal,
+// written in the same request as the write — under its own guards, the version read and the lease. An
+// empty text is none.
 func WithHandoff(text string) WriteOption {
 	return func(o *writeOptions) {
 		if text != "" {
@@ -120,16 +94,14 @@ func asJanitor() WriteOption {
 	return func(o *writeOptions) { o.anyLeaseRefuses = true }
 }
 
-// inBundle is a write whose bundle the caller resolved and checked the token
-// against: the write goes into it without a lookup of its own. A draft — no
-// request has stored it — still asks the store whether it stands by now.
+// inBundle is a write whose bundle the caller resolved and checked the token against: the write goes
+// into it without a lookup of its own. A draft still asks the store whether it stands by now.
 func inBundle(b *store.Bundle) WriteOption {
 	return func(o *writeOptions) { o.handed().bundle = b }
 }
 
-// justRead is a write that follows the caller's own read of the path: what
-// the caller saw — the concept, or nil when the path is free — is the
-// write's pre-read, the first round alone (resolved.stored).
+// justRead is a write that follows the caller's own read of the path: what the caller saw is the
+// write's pre-read (resolved.stored).
 func justRead(c *store.Concept) WriteOption {
 	return func(o *writeOptions) {
 		r := o.handed()
@@ -137,8 +109,7 @@ func justRead(c *store.Concept) WriteOption {
 	}
 }
 
-// handed is the options' record of what the caller handed the write
-// (inBundle, justRead), made on first use.
+// handed is the options' record of what the caller handed the write (inBundle, justRead), made on first use.
 func (o *writeOptions) handed() *resolved {
 	if o.resolved == nil {
 		o.resolved = &resolved{}
@@ -160,9 +131,8 @@ func writeOpts(opts []WriteOption) writeOptions {
 	return o
 }
 
-// storeOptions is the repository's view of the options of a write. The audit
-// row's detail carries the episodes a write cites, beside what the write
-// itself adds: identifiers, never a text.
+// storeOptions is the repository's view of the options of a write; the audit row's detail carries
+// identifiers, never a text.
 func (o *writeOptions) storeOptions(tok *store.Token) store.WriteOptions {
 	detail := o.detail
 	if o.derivedFrom != nil {
@@ -181,13 +151,11 @@ func (o *writeOptions) storeOptions(tok *store.Token) store.WriteOptions {
 	return so
 }
 
-// ErrVersionConflict marks a write refused because the concept is at another
-// version than the caller expected, or does not exist yet.
+// ErrVersionConflict marks a write refused because the concept is at another version than the caller expected, or does not exist yet.
 var ErrVersionConflict = store.ErrVersionConflict
 
 // StoredVersion returns the stored and the expected version of a version
-// conflict, and whether err is one. The stored version is 0 for a concept
-// that does not exist.
+// conflict, and whether err is one. The stored version is 0 for a concept that does not exist.
 func StoredVersion(err error) (stored, expected int, ok bool) {
 	if conflict, ok := errors.AsType[*store.VersionConflictError](err); ok {
 		return conflict.Stored, conflict.Expected, true
@@ -195,9 +163,8 @@ func StoredVersion(err error) (stored, expected int, ok bool) {
 	return 0, 0, false
 }
 
-// orExpected is the version a read-modify-write makes its write conditional
-// on: the caller's, or the version the service itself read when the caller
-// gave none — so that a deprecation or an edit never overwrites a change
+// orExpected is the version a read-modify-write makes its write conditional on: the caller's, or the
+// version the service itself read when the caller gave none, so that an edit never overwrites a change
 // that landed between its own read and its write.
 func orExpected(opts []WriteOption, read int) []WriteOption {
 	if writeOpts(opts).versionChecked {

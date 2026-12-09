@@ -16,15 +16,12 @@ type Stats struct {
 	Queries []store.QueryStats `json:"queries"`
 	Tokens  int                `json:"tokens"`
 	// StaleEmbeddings counts the chunks whose vector the configured model
-	// did not make — another model's (not ranked), or of no recorded model
-	// (ranked as if the configured model made it) — waiting to be made again
-	// by the worker or `capsa index`. Zero without a provider.
+	// did not make, waiting to be made again by the worker or `capsa index`.
+	// Zero without a provider.
 	StaleEmbeddings int `json:"stale_embeddings"`
 	// Resends is what this process's write sender counted: the requests it
-	// took, the sends that followed a transaction conflict (another writer
-	// grew the audit counter first), and the writes that ended in ErrConflict.
-	// A counter of the process — the server's own through the admin API, a
-	// command's own through `capsa stats` — never of the graph.
+	// took, the sends that followed a transaction conflict, and the writes that
+	// ended in ErrConflict. A counter of the process, never of the graph.
 	Resends store.ResendStats `json:"resends"`
 }
 
