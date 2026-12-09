@@ -477,7 +477,7 @@ function Facts({ view, lease, leaseError }) {
   const file = splitFile(view.content)
   const episodes = derivedFrom(file.frontmatter)
   return (
-    <dl className="doc-facts doc-facts-wide">
+    <dl className="doc-facts">
       <dt className="mono">Path</dt>
       <dd className="mono">{view.path}</dd>
       <dt>Type</dt>
