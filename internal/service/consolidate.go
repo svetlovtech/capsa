@@ -1,15 +1,12 @@
 package service
 
-// Consolidation: the agent decides, capsa proposes, and capsa calls no model
-// memory_remember appends an episode, and until now nothing
-// read the log back. From here the queue lists what waits — grouped by the
-// likeness of their backlog vectors, each group with the concepts it is
-// nearest to as candidates, which are suggestions and not decisions. An
-// agent reads a page, writes what it decides (memory_put or memory_edit
-// with DerivedFrom: a draft, an edit, a review task — never a deprecation),
-// and marks the page handled: applied, noop or review. Nothing here edits
-// a concept, retires one, or calls a model; a write that comes out of a page
-// goes through the write paths and their rules, like any other.
+// Consolidation: the agent decides, capsa proposes, and capsa calls no model.
+// The queue lists what waits — grouped by the likeness of their backlog
+// vectors, each group with the concepts it is nearest to as candidates, which
+// are suggestions and not decisions. An agent reads a page, writes what it
+// decides, and marks the page handled: applied, noop or review. Nothing here
+// edits a concept or calls a model: a write that comes out of a page goes
+// through the write paths and their rules, like any other.
 
 import (
 	"context"
@@ -32,12 +29,11 @@ const (
 // Consolidation errors. The transports map the invalid ones to 400,
 // ErrHumanReviewed to 409; a foreign episode is store.ErrNotFound.
 var (
-	// ErrInvalidInbox marks an inbox read that cannot be answered: a cursor
-	// or an offset that makes no sense.
+	// ErrInvalidInbox marks an inbox read that cannot be answered: a cursor or an offset that makes no sense.
 	ErrInvalidInbox = errors.New("capsa: invalid inbox request")
-	// ErrInvalidConsolidation marks a mark that cannot be made: an outcome
-	// that is not one of the three, no episodes or too many, `applied`
-	// without paths, `review` without a task.
+	// ErrInvalidConsolidation marks a mark that cannot be made: an outcome that
+	// is not one of the three, no episodes or too many, `applied` without
+	// paths, `review` without a task.
 	ErrInvalidConsolidation = errors.New("capsa: invalid consolidation request")
 )
 
@@ -45,23 +41,21 @@ var (
 type ConsolidateResult struct {
 	Bundle string `json:"bundle"`
 	// Marked is the episodes that waited and are consolidated now; Already
-	// those that were consolidated before — the call is idempotent, so a
-	// retried mark is safe.
+	// those that were consolidated before — the call is idempotent.
 	Marked    []int64    `json:"marked"`
 	Already   []int64    `json:"already"`
 	Remaining int        `json:"remaining"`
 	OldestAt  *time.Time `json:"oldest_at,omitempty"`
 }
 
-// Consolidate marks episodes consolidated, so the inbox stops listing them.
-// The outcome says what became of them: applied (concepts were written for
-// them, and every path is a concept of the bundle), noop (nothing to add),
-// review (a task of the bundle holds them). It changes no concept and
-// deletes nothing; the episode's text stays. All-or-nothing: an id that is
-// not an episode of the bundle refuses the call with nothing marked, and an
-// id consolidated already is reported under Already, so a retried mark is
-// safe. The mark and its audit row (`episode.consolidate`, identifiers
-// only) are one transaction.
+// Consolidate marks episodes consolidated, so the inbox stops listing them,
+// with an outcome: applied (concepts were written for them, and every path
+// is a concept of the bundle), noop (nothing to add), review (a task of the
+// bundle holds them). It changes no concept and deletes nothing.
+// All-or-nothing: an id that is not an episode of the bundle refuses the
+// call with nothing marked; an id consolidated already is reported under
+// Already. The mark and its audit row (`episode.consolidate`, identifiers
+// only) are one request.
 func (s *Service) Consolidate(ctx context.Context, tok *store.Token, slug string, ids []int64, outcome string, paths []string, task string) (*ConsolidateResult, error) {
 	if err := checkMark(ids, outcome); err != nil {
 		return nil, err
@@ -83,8 +77,7 @@ func (s *Service) Consolidate(ctx context.Context, tok *store.Token, slug string
 }
 
 // checkMark is what a mark must hold before anything is read: its episodes —
-// one to MaxConsolidate ids, each 1 or more — and its outcome, one of the
-// three.
+// one to MaxConsolidate ids, each 1 or more — and its outcome, one of the three.
 func checkMark(ids []int64, outcome string) error {
 	if len(ids) == 0 || len(ids) > MaxConsolidate {
 		return fmt.Errorf("%w: 1..%d episodes, got %d", ErrInvalidConsolidation, MaxConsolidate, len(ids))
@@ -103,8 +96,7 @@ func checkMark(ids []int64, outcome string) error {
 }
 
 // bundleToMark is the bundle a mark is of, for a token that may write and
-// may write in it: the scope first, then the bundle — an unknown one answers
-// not found — then the restriction, which refuses.
+// may write in it: the scope first, then the bundle, then the restriction.
 func (s *Service) bundleToMark(ctx context.Context, tok *store.Token, slug string) (*store.Bundle, error) {
 	if err := mayWrite(tok); err != nil {
 		return nil, err

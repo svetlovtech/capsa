@@ -22,10 +22,8 @@ type BundleInfo struct {
 	OKFVersion  string `json:"okf_version"`
 	Concepts    int64  `json:"concepts"`
 	// Pending counts the chunks waiting for the configured model: no vector
-	// yet, or one another model made, or one of no recorded model (they are
-	// made again, and count as pending until then — what a model switch or
-	// an upgrade looks like before `capsa index` has run;
-	// Stats.StaleEmbeddings says how many of them carry a stale vector).
+	// yet, or one another model made, or one of no recorded model — what a
+	// model switch looks like before `capsa index` has run.
 	Pending int `json:"pending_chunks"`
 	// Chunks is every chunk of the bundle; Indexed those with a vector of the
 	// configured identity — «chunks indexed of all» is the pair.
@@ -41,9 +39,8 @@ type BundleInfo struct {
 }
 
 // ListBundles returns every bundle with its counts. One request: the store's
-// listing answers the concepts, the pending and the indexed chunks and the
-// waiting episodes of every bundle together — never a count a bundle, which
-// was 1 + 2N requests for N bundles.
+// listing answers them for every bundle together — never a count a bundle,
+// which was 1 + 2N requests for N bundles.
 func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 	rows, err := s.repo.ListBundles(ctx, s.chunkIdentity())
 	if err != nil {
@@ -90,10 +87,10 @@ func (s *Service) bundle(ctx context.Context, slug string) (*store.Bundle, error
 
 // bundleForWrite resolves the bundle of a write and checks the token against
 // it. A bundle that does not exist yet is a draft — nothing is stored, and
-// its id is a fresh one no read can find: the write creates the bundle in its
-// own request (store.UpsertConceptIn), so a refused write leaves no empty
-// bundle behind. A token restricted to a list of bundles holds existing ones
-// by definition, so it may not write into a bundle that is not there.
+// its id is a fresh one no read can find: the write creates the bundle in
+// its own request, so a refused write leaves no empty bundle behind. A
+// token restricted to a list of bundles may not write into one that is
+// not there.
 func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug string) (*store.Bundle, error) {
 	b, err := s.bundle(ctx, slug)
 	switch {
@@ -110,21 +107,17 @@ func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug str
 	return store.DraftBundle(slug, "", "", "0.3", s.bundleSettings()), nil
 }
 
-// fresh reports whether b is a draft: a bundle no request has stored yet. A
-// stored one carries the instant the server made it.
+// fresh reports whether b is a draft: a bundle no request has stored yet.
+// A stored one carries the instant the server made it.
 func fresh(b *store.Bundle) bool { return b.CreatedAt.IsZero() }
 
 // importTarget is the bundle an import writes into: a stored one — whose
-// metadata the import refreshes, one request of its own, as it always did —
-// or a draft that the first concept it stores creates. An import that stores
-// nothing creates nothing. The answer carries the stored id, never the one
-// of a refresh: the request of a refresh keeps the node it found.
+// metadata the import refreshes, one request of its own — or a draft that
+// the first concept it stores creates. The answer carries the stored id.
 //
 // The refresh goes Unawaited: it is one of the import's own requests, and
-// the sequence's one awaited write is the audit row that ends it (store/doc.go,
-// "A sequence of requests"). A run that writes no row leaves the refresh to the
-// log's next flush, and nothing is lost that the next import does not write
-// again: the metadata as the directory has it.
+// the sequence's one awaited write is the audit row that ends it
+// (store/doc.go, "A sequence of requests").
 func (s *Service) importTarget(ctx context.Context, slug, title, description, version string) (*store.Bundle, error) {
 	if version == "" {
 		version = "0.3"
