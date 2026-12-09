@@ -13,16 +13,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// dead is an exchange that ends without an answer: the transport returns
-// the error and nothing else.
+// dead is an exchange that ends without an answer: the transport returns the error and nothing else.
 type dead struct{ err error }
 
 func (d *dead) RoundTrip(*http.Request) (*http.Response, error) { return nil, d.err }
 
-// The class is read off what came back through a real exchange, never off a
-// message: a refused key, a request the endpoint would not take, a server
-// error, an answer that is not usable, a closed port, an answer cut on its
-// way back, a request that ran out of its time — each lands in its class.
+// The class is read off what came back through a real exchange, never off a message: a refused key, a request the
+// endpoint would not take, a server error, an unusable answer, a closed port, an answer cut on its way back, a request out of time.
 func TestClassNamesWhatCameBack(t *testing.T) {
 	t.Run("the endpoint's answer", func(t *testing.T) {
 		for status, class := range map[int]FailureClass{
@@ -32,8 +29,7 @@ func TestClassNamesWhatCameBack(t *testing.T) {
 			http.StatusRequestTimeout: ClassTimeout, http.StatusGatewayTimeout: ClassTimeout,
 			http.StatusInternalServerError: ClassOther, http.StatusServiceUnavailable: ClassOther,
 		} {
-			// Every attempt answers alike: what asking again can change
-			// is tried three times before its error is final.
+			// Every attempt answers alike: what asking again can change is tried three times before its error is final.
 			p, _, _ := api(t, map[int]int{1: status, 2: status, 3: status})
 			_, err := p.Embed(t.Context(), []string{textOne}, Document)
 			require.Error(t, err, "status %d", status)
@@ -67,9 +63,7 @@ func TestClassNamesWhatCameBack(t *testing.T) {
 	})
 
 	t.Run("an exchange that did not complete", func(t *testing.T) {
-		// The transport's own errors, as the client wraps them: an answer
-		// cut on its way back is not a deadline; a deadline is the time a
-		// request gets.
+		// The transport's own errors, as the client wraps them: an answer cut on its way back is not a deadline.
 		for name, tc := range map[string]struct {
 			err   error
 			class FailureClass
@@ -99,9 +93,8 @@ func TestClassNamesWhatCameBack(t *testing.T) {
 	})
 }
 
-// The vocabulary is whole and closed: five classes, and every answer is one
-// of them — so what a status answers of a failure is a class and can carry no
-// message: a key or an address the provider echoed never gets out.
+// The vocabulary is whole and closed: five classes, and every answer is one of them, so what a status answers of
+// a failure is a class and can carry no message.
 func TestClassIsOneOfFiveAndNeverAMessage(t *testing.T) {
 	require.Len(t, Classes, 5)
 	assert.ElementsMatch(t, []FailureClass{"unauthorized", "timeout", "unreachable", "refused", "other"}, Classes)
@@ -121,8 +114,7 @@ func TestClassIsOneOfFiveAndNeverAMessage(t *testing.T) {
 	assert.Equal(t, FailureClass(""), Classify(nil), "no failure is no class")
 }
 
-// A Fake with a class fails as the client would: the same class comes back,
-// and it is one of the five.
+// A Fake with a class fails as the client would: the same class comes back, and it is one of the five.
 func TestFakeAnswersAClass(t *testing.T) {
 	for _, class := range Classes {
 		f := NewFake(3)

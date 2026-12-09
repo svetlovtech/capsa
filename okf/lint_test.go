@@ -27,8 +27,7 @@ func lintFiles(t *testing.T, files map[string]string, opts LintOptions) *LintRep
 // key is a finding as the tables write it: "path:line:rule".
 func key(f *Finding) string { return f.Path + ":" + strconv.Itoa(f.Line) + ":" + f.Rule }
 
-// keysOf lists the findings of the given files, and those of the bundle
-// itself, in report order; every finding when no file is named.
+// keysOf lists the findings of the given files, and of the bundle itself, in report order; every finding when no file is named.
 func keysOf(rep *LintReport, paths ...string) []string {
 	var out []string
 	for _, f := range rep.Findings {
@@ -51,8 +50,7 @@ func hasRule(rep *LintReport, id string) bool {
 // concept is a file: frontmatter lines, a closing delimiter, a body.
 func concept(fm, body string) string { return fmOpen + fm + fmOpen + body }
 
-// cleanFM is a concept that lints to nothing: every rule, the hygiene ones
-// included, is silent on it.
+// cleanFM is a concept that lints to nothing, the hygiene rules included.
 const cleanFM = `type: Playbook
 title: Deploy the playbook
 description: How to deploy.
@@ -61,8 +59,7 @@ generated: { by: human:alice, at: "2026-06-20T00:00:00Z" }
 verified: { by: process:nightly, at: "2026-06-21T00:00:00Z" }
 `
 
-// baseBundle is conformant and clean: it lints to no finding at all. The
-// hub in refs/ links to c.md, so that c.md is no island whatever a case
+// baseBundle is conformant and clean. The hub in refs/ links to c.md, so that c.md is no island whatever a case
 // writes into its body.
 func baseBundle() map[string]string {
 	return map[string]string{
@@ -78,13 +75,11 @@ verified: { by: process:nightly, at: "2026-06-21T00:00:00Z" }
 	}
 }
 
-// titled is cleanFM under another title: two concepts of one bundle that
-// both carry cleanFM would share a title (CAPSA-I017).
+// titled is cleanFM under another title: two concepts of one bundle that both carry cleanFM would share a title (CAPSA-I017).
 func titled(title string) string { return strings.Replace(cleanFM, "Deploy the playbook", title, 1) }
 
-// bare is what a concept with a type and nothing else gets: no generated
-// (line 1), no title and no description (the line of `type:`), then extra,
-// all in report order.
+// bare is what a concept with a type and nothing else gets: no generated (line 1), no title and no description
+// (the line of `type:`), then extra, in report order.
 func bare(p string, extra ...string) []string {
 	out := append([]string{p + ".md:1:OKF-I003", p + ".md:2:OKF-I001", p + ".md:2:OKF-I002"}, extra...)
 	slices.SortFunc(out, func(a, b string) int {
@@ -99,8 +94,7 @@ func bare(p string, extra ...string) []string {
 	return out
 }
 
-// A table per rule: every rule fires on its positive case at the exact
-// line, and the negative case next to it does not.
+// A table per rule: every rule fires on its positive case at the exact line, and the negative case next to it does not.
 func TestLintRules(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -267,9 +261,8 @@ func TestLintRules(t *testing.T) {
 			want: []string{findI013}},
 
 		// ---- the capsa Task model ----
-		// A type capsa gives no meaning is an ordinary concept: a stored `type: Skill` file
-		// lints by the spec's rules and the hygiene rules alone (the Skill rules are
-		// retired): its `name` is a key nobody knows, its title is one word.
+		// A type capsa gives no meaning is an ordinary concept: a stored `type: Skill` file lints by the spec's rules and
+		// the hygiene rules alone, so its `name` is a key nobody knows and its title is one word.
 		{name: "a type capsa gives no meaning (a stored Skill)", files: map[string]string{sName: concept("type: Skill\nname: deploy\ntitle: Deploy\ndescription: How to deploy.\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# Deploy\n\nRun.\n")},
 			want: []string{"s.md:0:CAPSA-I015", "s.md:3:CAPSA-W005", "s.md:4:CAPSA-I016"}},
 		{name: "the same file without a description: the spec's rule and the hygiene's, never a retired one", files: map[string]string{sName: concept("type: Skill\nname: deploy\ntitle: Deploy\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# Deploy\n\nRun.\n")},
@@ -358,8 +351,7 @@ func TestLintRules(t *testing.T) {
 	}
 }
 
-// A bundle may be ugly and still conformant: the spec is permissive on
-// purpose, so warnings and infos never add up to an error.
+// A bundle may be ugly and still conformant: warnings and infos never add up to an error.
 func TestLintConformantButUgly(t *testing.T) {
 	rep := lintFiles(t, map[string]string{
 		cName: concept("type: x\nstatus: Active\ntags: a, b\nsuperseded_by: /nope.md\nstale_after: soon\ngenerated: { by: Jane, at: 2026-01-01T00:00:00 }\nverified: { by: bob }\nsources:\n  - { title: no resource }\n",
@@ -373,8 +365,7 @@ func TestLintConformantButUgly(t *testing.T) {
 	assert.Positive(t, rep.Infos)
 }
 
-// The report is deterministic: ordered by path, line and rule, and equal
-// from one run to the next.
+// The report is deterministic: ordered by path, line and rule, and equal from one run to the next.
 func TestLintReportOrder(t *testing.T) {
 	files := map[string]string{
 		indexName:  "---\nokf_version: 0.3\n---\n# KB\n- [Deploy](c.md)\n- [Gone](gone.md)\n",
@@ -408,8 +399,7 @@ func TestLintReportOrder(t *testing.T) {
 	assert.JSONEq(t, `{"rule":"OKF-W006","severity":"warning","path":"c.md","line":3,"message":"m"}`, string(raw), "no fix key without a fix")
 }
 
-// LintContent is the check before a memory_put: the rules of the file run,
-// the rules that need the neighbors do not.
+// LintContent is the check before a memory_put: the rules of the file run, the rules that need the neighbours do not.
 func TestLintContent(t *testing.T) {
 	findings := LintContent("concepts/deploy", "concepts", []byte(concept("type: x\nstatus: Active\nsuperseded_by: /gone.md\n",
 		"# T\n\nSee [gone](./gone.md) and [up](../../x.md).\n")), LintOptions{Now: lintNow})
@@ -429,9 +419,8 @@ func TestLintContent(t *testing.T) {
 	assert.Equal(t, []string{"OKF-I014"}, got)
 }
 
-// A bundle of stored concepts has no root, no reserved files and no assets:
-// it lints with what it lists, and the recorded version stands in for the
-// root index.md.
+// A bundle of stored concepts has no root, no reserved files and no assets: it lints with what it lists, and the
+// recorded version stands in for the root index.md.
 func TestLintStoredBundle(t *testing.T) {
 	parse := func(p, c string) *Concept {
 		t.Helper()
@@ -456,8 +445,7 @@ func TestLintStoredBundle(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// ScanBundle fails on a file it cannot read; a lenient scan collects it with
-// its content; both keep the reserved files with theirs.
+// ScanBundle fails on a file it cannot read; a lenient scan collects it with its content; both keep the reserved files with theirs.
 func TestScanBundleLenient(t *testing.T) {
 	files := map[string]string{
 		indexName: "---\nokf_version: \"0.3\"\n---\n# KB\n",
@@ -489,9 +477,8 @@ func TestScanBundleLenient(t *testing.T) {
 	assert.Equal(t, "a/index.md", strict.Reserved[0].Path)
 }
 
-// The missing targets are the bundle's demand made visible: what OKF-I007
-// reports one finding at a time, counted per resolved path, the most wanted
-// first and a tie in target order; nothing when every link resolves.
+// The missing targets are what OKF-I007 reports one finding at a time, counted per resolved path, the most
+// wanted first and a tie in target order; nothing when every link resolves.
 func TestLintMissingTargets(t *testing.T) {
 	files := map[string]string{
 		indexName: "---\nokf_version: \"0.3\"\n---\n# KB\n",
@@ -524,7 +511,6 @@ func TestLintHygieneIsNeverAnError(t *testing.T) {
 	assert.Equal(t, []MissingTarget{{Target: "gone.md", References: 1}}, rep.MissingTargets)
 }
 
-// countRule counts the findings of one rule.
 func countRule(rep *LintReport, id string) int {
 	n := 0
 	for _, f := range rep.Findings {
@@ -535,8 +521,7 @@ func countRule(rep *LintReport, id string) int {
 	return n
 }
 
-// The hygiene rules of one file run on a draft — an unknown key, a giant
-// body, a title of one word — and those that need the neighbours do not.
+// The hygiene rules of one file run on a draft, and those that need the neighbours do not.
 func TestLintContentHygiene(t *testing.T) {
 	findings := LintContent("concepts/deploy", "concepts", []byte(concept("type: x\nkind: fact\ntitle: Mess\n", "# T\n\n"+strings.Repeat("a", GiantBodyBytes)+"\n")), LintOptions{Now: lintNow})
 	got := make([]string, 0, len(findings))
@@ -573,8 +558,7 @@ func TestRulesRegistry(t *testing.T) {
 	assert.NotEqual(t, "changed", got.Description, "Rules returns a copy")
 }
 
-// ruleOrder is the order of the registry: the spec's rules before capsa's,
-// errors before warnings before infos, then by number.
+// ruleOrder is the order of the registry: the spec's rules before capsa's, errors before warnings before infos, then by number.
 func ruleOrder(a, b *Rule) int {
 	sev := map[byte]int{'E': 0, 'W': 1, 'I': 2}
 	rank := func(r *Rule) [3]int {
