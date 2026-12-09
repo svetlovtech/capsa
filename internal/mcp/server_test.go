@@ -218,9 +218,8 @@ func (e *endpoint) fails(name, args string) string {
 	return text
 }
 
-// A tool's former name answers for one release: the call is the tool's —
-// the same scope, arguments and answer — with the hint beside it. The former
-// name is in no tools/list, so it costs the catalog nothing.
+// A tool's former name answers for one release: the call is the tool's — the same scope, arguments
+// and answer — with the hint beside it; the former name is in no tools/list.
 func TestFormerNameAnswersWithTheHint(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenWriter])
@@ -242,10 +241,6 @@ func TestFormerNameAnswersWithTheHint(t *testing.T) {
 	// And the scope rule is the tool's: a reader is refused as by the name.
 	assert.Contains(t, reader.fails("memory_put", `{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}`), `this token (reader) has no "write" scope`)
 }
-
-// ---------------------------------------------------------------------------
-// The catalog
-// ---------------------------------------------------------------------------
 
 // bare are the argument names that need no description: the name is the
 // description, and a catalog a model reads on every turn pays for every byte.
@@ -513,9 +508,8 @@ func TestMemoryTools(t *testing.T) {
 	assert.Contains(t, reader.fails(toolMemoryStore, `{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}`), `this token (reader) has no "write" scope`)
 }
 
-// The configuration's groups decide what every token sees on top of its
-// scopes: a disabled group's tool is absent from the catalog, and a call to
-// it is answered as a call to an unknown tool — it does not exist here.
+// The configuration's groups decide what every token sees on top of its scopes: a disabled group's tool
+// is absent from the catalog, and a call to it is answered as a call to an unknown tool.
 // memory_whoami is every server's.
 func TestToolGroups(t *testing.T) {
 	f := newFixture(t)
@@ -572,13 +566,9 @@ func mustNames(t *testing.T, e *endpoint) []string {
 	return names
 }
 
-// A neighbour is named as the contract names it — path, kind, out — in the
-// answer and in the output schema. The store's own type carries database
-// tags only, and an answer built from it as it was serialized with Go field
-// names.
-// memory_list pages through the service: a page of the limit, a cursor
-// bound to its listing, no row twice and none left out — across more pages
-// than one service page.
+// A neighbour is named as the contract names it — path, kind, out — in the answer and in the output
+// schema. memory_list pages through the service: a page of the limit, a cursor bound to its listing,
+// no row twice and none left out — across more pages than one service page.
 func TestListPagesThroughTheService(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])
@@ -669,11 +659,8 @@ func TestInputValidation(t *testing.T) {
 	assert.Contains(t, e.fails(toolOKFLint, `{}`), keyBundle)
 }
 
-// ---------------------------------------------------------------------------
-// `fields` projects each hit to the named keys. Without it the answer is
-// byte for byte what it was — the hit's keys in the service's order; with
-// path and score it is the search-then-get pattern, a tenth of the bytes;
-// a hit the budget cut still carries the keys it was asked for.
+// `fields` projects each hit to the named keys; without it the answer is the hit's keys in the
+// service's order, and a hit the budget cut still carries the keys it was asked for.
 func TestSearchFields(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])
@@ -699,8 +686,8 @@ func TestSearchFields(t *testing.T) {
 	fullText := compact(t, full)
 	require.Len(t, full["hits"].([]any), 8)
 	assert.Contains(t, fullText, `"description":"note 000"`, "every key by default")
-	// A hit on the wire is the service's hit, every key and value: the SDK
-	// encodes the object itself (its keys sorted), as it always did.
+	// A hit on the wire is the service's hit, every key and value: the SDK encodes the object itself
+	// (its keys sorted).
 	env2, rawAnswer := e.call(toolMemorySearch, `{"query":"реестр порта","bundle":"ops","limit":1}`)
 	var first struct {
 		Hits []json.RawMessage `json:"hits"`
@@ -770,11 +757,9 @@ func TestSearchFields(t *testing.T) {
 	assert.LessOrEqual(t, len(fullCut["hits"].([]any)), len(cut["hits"].([]any)), "a projection lets more hits fit the budget")
 }
 
-// memory_list takes the same fields: a page of described rows is 31 KB, as
-// much as the byte budget; path and title is a sixth of it. The cursor does
-// not depend on the projection. The default page — neither limit nor fields
-// — of more than 50 rows is slim: five keys a row, and the answer says so;
-// limit or fields gives the whole row.
+// memory_list takes the same fields: a page of described rows is 31 KB, as much as the byte budget;
+// path and title is a sixth of it. The cursor does not depend on the projection. The default page —
+// neither limit nor fields — of more than 50 rows is slim, and the answer says so.
 func TestListFields(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])
@@ -826,9 +811,8 @@ func TestListFields(t *testing.T) {
 	assert.NotContains(t, te.must(toolMemoryList, `{"bundle":"ops","fields":["path","title"]}`), "next_cursor", "projected, the page fits")
 }
 
-// A page says slim exactly when it has more than 50 rows and was asked for
-// by neither limit nor fields: the last page of a listing carries the whole
-// row, and so does a listing of exactly 50.
+// A page says slim exactly when it has more than 50 rows and was asked for by neither limit nor
+// fields: the last page of a listing carries the whole row, and so does a listing of exactly 50.
 func TestListSlimFollowsTheRowCount(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])
@@ -855,12 +839,8 @@ func TestListSlimFollowsTheRowCount(t *testing.T) {
 	assert.NotContains(t, many, "slim", "limit: the whole row")
 }
 
-// The byte budget
-// ---------------------------------------------------------------------------
-
-// An answer never exceeds the budget: a long file comes back as a window
-// with next_offset, the chunks of a search are shortened with a marker, and
-// a listing is a page with a cursor.
+// An answer never exceeds the budget: a long file comes back as a window with next_offset, the chunks
+// of a search are shortened with a marker, and a listing is a page with a cursor.
 func TestByteBudget(t *testing.T) {
 	f := newFixture(t)
 	f.srv = New(f.svc, Options{Version: testVersion, MaxResultBytes: 700})
@@ -922,10 +902,9 @@ func TestByteBudget(t *testing.T) {
 	assert.Contains(t, e.fails(toolMemoryList, `{"bundle":"ops","prefix":"other","cursor":`+js(cursor)+`}`), "another listing")
 	assert.Contains(t, e.fails(toolMemoryList, `{"bundle":"ops","cursor":"not-a-cursor"}`), "another listing")
 
-	// A search over the long file: five chunks, too much for the budget.
-	// The texts are shortened first, every hit kept; when even the metadata
-	// of five hits does not fit, hits go from the end and the answer says
-	// how many.
+	// A search over the long file: five chunks, too much for the budget. The texts are shortened first,
+	// every hit kept; when even the metadata of five hits does not fit, hits go from the end and the
+	// answer says how many.
 	search := e.must(toolMemorySearch, `{"query":"line with quotes","bundle":"ops","limit":5}`)
 	assert.Equal(t, true, search["truncated"])
 	assert.LessOrEqual(e.t, len(compact(t, search)), 700, "the answer is within the budget")
@@ -937,9 +916,8 @@ func TestByteBudget(t *testing.T) {
 	}
 }
 
-// fitSearch keeps every hit when the metadata fits — the texts shortened,
-// each with a marker — and gives hits up from the end only when even that
-// is too much, saying how many.
+// fitSearch keeps every hit when the metadata fits — the texts shortened, each with a marker — and
+// gives hits up from the end only when even that is too much, saying how many.
 func TestFitSearch(t *testing.T) {
 	answer := func() *searchOutput {
 		out := &searchOutput{}
@@ -976,10 +954,6 @@ func TestFitSearch(t *testing.T) {
 	assert.False(t, small.Truncated, "an answer within the budget is not touched")
 	assert.Equal(t, strings.Repeat("слово ", 50), small.Hits[0].Text)
 }
-
-// ---------------------------------------------------------------------------
-// okf_lint
-// ---------------------------------------------------------------------------
 
 func TestLintTool(t *testing.T) {
 	f := newFixture(t)
@@ -1046,10 +1020,9 @@ func TestLintTool(t *testing.T) {
 	assert.Contains(t, e.fails(toolOKFLint, `{"bundle":"ghost"}`), "bundle not found")
 }
 
-// memory_health answers the hygiene of a bundle — where the mess is, in
-// counts, never a finding — or a line a bundle, as the console's page reads
-// it. A foreign bundle is neither listed nor found, the lint group gates the
-// tool, and the block is fitted to the byte budget.
+// memory_health answers the hygiene of a bundle — where the mess is, in counts, never a finding — or a
+// line a bundle. A foreign bundle is neither listed nor found, the lint group gates the tool, and
+// the block is fitted to the byte budget.
 func TestHealthTool(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])
@@ -1150,9 +1123,8 @@ func TestHealthTool(t *testing.T) {
 	assert.Equal(t, -32602, unknown.Error.Code)
 	assert.Contains(t, unknown.Error.Message, "unknown tool")
 
-	// Over the byte budget the block's rows go first — by writer, by type,
-	// by folder — and the figures stay, with where the whole is read. A
-	// line is never cut under its figures: the lines that fit stay whole.
+	// Over the byte budget the block's rows go first — by writer, by type, by folder — and the figures
+	// stay, with where the whole is read. A line is never cut under its figures.
 	whole := len(compact(t, block))
 	small := &endpoint{t: t, url: served(t, New(f.svc, Options{Version: testVersion, MaxResultBytes: whole - 150})), token: f.plain[tokenReader]}
 	cutOut := small.must(toolMemoryHealth, `{"bundle":"ops"}`)
@@ -1187,10 +1159,6 @@ func groupRow(rows any, key string) map[string]any {
 	}
 	return nil
 }
-
-// ---------------------------------------------------------------------------
-// Tasks
-// ---------------------------------------------------------------------------
 
 func TestTaskTools(t *testing.T) {
 	f := newFixture(t)
@@ -1274,9 +1242,8 @@ func TestTaskTools(t *testing.T) {
 	assert.Contains(t, e.fails(toolTaskUpdate, `{"bundle":"ops","path":"notes/plain","action":"release"}`), "not a task: notes/plain")
 	assert.Contains(t, e.fails(toolTaskUpdate, `{"bundle":"ops","path":"notes/ghost","action":"release"}`), "not found")
 
-	// Tasks stay out of memory_list; a write-only... the reader reads tasks.
-	// notes/plain (put above) is current knowledge and the only concept
-	// memory_list shows: tasks are not current knowledge.
+	// Tasks stay out of memory_list: notes/plain (put above) is current knowledge and the only concept
+	// it shows — tasks are not current knowledge.
 	assert.Len(t, e.must(toolMemoryList, `{"bundle":"ops"}`)["concepts"].([]any), 1, "memory_list leaves tasks out")
 	assert.Len(t, e.must(toolMemoryList, `{"bundle":"ops","include_deprecated":true}`)["concepts"].([]any), 4, "and lists them on request")
 	reader := f.endpoint(t, f.plain[tokenReader])
@@ -1293,9 +1260,8 @@ func TestTaskTools(t *testing.T) {
 	assert.Equal(t, "open", reopened[keyStatus])
 	assert.Equal(t, intOf(released[keyVersion])+2, intOf(reopened[keyVersion]))
 
-	// The journal: a note is a node behind the task; the holder's
-	// lands, a fresh claim's answer carries the newest back, a read-scope
-	// token cannot leave one, another token's is refused with the holder
+	// The journal: a note is a node behind the task; the holder's lands, a fresh claim's answer carries
+	// the newest back, a read-scope token cannot leave one, another token's is refused with the holder
 	// named, and the byte budget cuts the last.
 	for i := range 12 {
 		note := e.must(toolTaskNote, fmt.Sprintf(`{"bundle":"ops","path":"tasks/third","text":"note %02d %s"}`, i, strings.Repeat("x", 200)))
@@ -1366,10 +1332,8 @@ func TestTaskTools(t *testing.T) {
 	assert.Contains(t, e.fails(toolTaskList, `{"bundle":"ops","status":"done","cursor":`+js(cursor)+`}`), "another listing")
 }
 
-// The listing carries the board's order: every task answers a numeric
-// rank, and a task created later ranks after an earlier one — a new task
-// takes its creation instant where nobody arranged it. The reorder itself is
-// the admin API's alone.
+// The listing carries the board's order: every task answers a numeric rank, and a task created
+// later ranks after an earlier one. The reorder itself is the admin API's alone.
 func TestTaskListCarriesRank(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenWriter])
@@ -1448,11 +1412,10 @@ func (f *fixture) served(t *testing.T, srv *Server, token string) *endpoint {
 	return &endpoint{t: t, url: served(t, srv), token: token}
 }
 
-// memory_edit replaces, appends, deletes or renames one section by its
-// heading, as a new version, with the frontmatter untouched; an edit that
-// changes nothing says so; a stale expected_version is refused with both
-// versions and nothing moves; the combinations the schema cannot refuse are
-// answered before anything is read.
+// memory_edit replaces, appends, deletes or renames one section by its heading, as a new version,
+// with the frontmatter untouched; an edit that changes nothing says so; a stale expected_version
+// is refused with both versions; the combinations the schema cannot refuse are answered before
+// anything is read.
 func TestMemoryEdit(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenWriter])
@@ -1550,9 +1513,8 @@ func TestDeprecateExpectedVersion(t *testing.T) {
 	assert.EqualValues(t, 2, dep[keyVersion])
 }
 
-// memory_changes is the feed over the audit log: a baseline at the head when
-// since is absent, a page oldest first with its cursor, the head when the
-// page is the last, the actor on a row, the bundle filter, the token's
+// memory_changes is the feed over the audit log: a baseline at the head when since is absent, a
+// page oldest first with its cursor, the actor on a row, the bundle filter, the token's
 // restriction, the byte budget, and a cursor past the head.
 func TestMemoryChanges(t *testing.T) {
 	f := newFixture(t)
@@ -1674,15 +1636,12 @@ func TestMemoryChanges(t *testing.T) {
 	// fourteen through the tools, the reorder's through the admin API.
 }
 
-// memory_changes opens at a time: since_time alone answers from the first
-// change at or after it — the rows the cursor before that change answers —
-// the beginning before the first change, the baseline's page after the
-// last; a cursor taken there pages on. Both ways given is refused, and a
-// time without its offset; a restricted token never sees a foreign bundle's
-// change; a row carries identifiers only. The rows are written one after
-// another — a row's `at` is the server's clock and no tool sets it — so the
-// times asked are the rows' own, a day before the first and an hour after
-// the last; the seek across hours and days is the store's own test.
+// memory_changes opens at a time: since_time alone answers from the first change at or after it —
+// the page the cursor before that change answers — the baseline's page after the last; a cursor
+// taken there pages on. Both ways given is refused, and a time without its offset; a restricted
+// token never sees a foreign bundle's change; a row carries identifiers only. The rows are written
+// one after another — a row's `at` is the server's clock — so the times asked are the rows' own;
+// the seek across hours and days is the store's own test.
 func TestMemoryChangesSinceTime(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenWriter])
@@ -1860,13 +1819,7 @@ func TestDeprecateChanged(t *testing.T) {
 	assert.EqualValues(t, 2, d[keyVersion])
 }
 
-// ---------------------------------------------------------------------------
-// stdio, and the client library
-// ---------------------------------------------------------------------------
-
-// The stdio server is the same tools with one fixed token, over the
-// transport a local client speaks; the SDK's own client connects on either
-// era.
+// The stdio server is the same tools with one fixed token, over the transport a local client speaks.
 func TestServeTransport(t *testing.T) {
 	f := newFixture(t)
 	f.put(t, opsBundle, "hosts/contabo-main", conceptFile)
@@ -1897,10 +1850,6 @@ func TestServeTransport(t *testing.T) {
 		})
 	}
 }
-
-// ---------------------------------------------------------------------------
-// The protocol
-// ---------------------------------------------------------------------------
 
 func TestDiscover(t *testing.T) {
 	f := newFixture(t)
@@ -1941,11 +1890,10 @@ func TestDiscover(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, status, raw)
 }
 
-// An unknown JSON-RPC method under the revision is answered as JSON-RPC — a
-// -32601 error over HTTP 404, as SEP-2575 asks — never as 400 in plain text.
-// A request that names no version at all is the SDK's: it is read as
-// 2025-03-26 and answered in plain text, before any middleware of ours runs
-// (the acceptance test of 2026-12-06 met that one).
+// An unknown JSON-RPC method under the revision is answered as JSON-RPC — a -32601 error over HTTP
+// 404, as SEP-2575 asks — never as 400 in plain text. A request that names no version at all is
+// the SDK's: it is read as 2025-03-26 and answered in plain text, before any middleware of ours
+// runs.
 func TestUnknownMethodIsAJSONRPCError(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])
@@ -2049,10 +1997,6 @@ func TestSDKLogger(t *testing.T) {
 	assert.Empty(t, logs.String())
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 func js(v string) string {
 	raw, _ := json.Marshal(v)
 	return string(raw)
@@ -2101,10 +2045,8 @@ func rules(findings []any) []string {
 	return out
 }
 
-// noted keeps the journal's head inside claimNotesBytes: the newest whole
-// notes that fit, the next cut to what fits — never splitting a character —
-// and nothing older after it; the bytes are measured on the typed values
-// the answer encodes.
+// noted keeps the journal's head inside claimNotesBytes: the newest whole notes that fit, the next
+// cut to what fits — never splitting a character — and nothing older after it.
 func TestNotedFitsTheByteBudgetOfNotes(t *testing.T) {
 	assert.Nil(t, noted(nil), "no notes, no field")
 	head := make([]store.TaskNote, 0, 40)
