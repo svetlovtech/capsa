@@ -34,6 +34,13 @@
 - **docs** — the README, the landing page and the setup skill say it in plain words: what capsa is, how to get it
   and connect a client, then the tools, the settings and the commands as tables to look a thing up in.
 
+### Fixed
+
+- **tokens** — a name is free again once the token that held it is revoked: the next token may take it, `capsa init`
+  run again makes a token of its names again, and `id` tells two tokens of one name apart — on every audit row and as
+  `token_id` beside `actor` on a change of the feed. `capsa token list` lists every token under the name it was
+  called, the revoked ones included.
+
 ## [0.3.6] - 2026-12-08
 
 `capsa init`, the secret gate at the import, the compose files of the published image and a checklist of a setup

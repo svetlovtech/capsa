@@ -1588,12 +1588,13 @@ func TestMemoryChanges(t *testing.T) {
 		kinds = append(kinds, m[keyKind].(string))
 		assert.Equal(t, opsBundle, m[keyBundle])
 		assert.Equal(t, tokenWriter, m["actor"], "the token's name, so a client can skip itself")
+		assert.Equal(t, f.token(t, tokenWriter).ID, m["token_id"], "the token's id beside its name: two tokens of one name are told apart")
 		assert.GreaterOrEqual(t, m["cursor"].(float64), last, "oldest first")
 		if i > 0 {
 			assert.Greater(t, m["cursor"].(float64), last)
 		}
 		last = m["cursor"].(float64)
-		for _, key := range []string{"cursor", "at", keyKind, "actor", keyBundle, keyPath, keyVersion} {
+		for _, key := range []string{"cursor", "at", keyKind, "actor", "token_id", keyBundle, keyPath, keyVersion} {
 			assert.Contains(t, m, key, key)
 		}
 		assert.NotContains(t, m, "content")
@@ -1706,7 +1707,7 @@ func TestMemoryChangesSinceTime(t *testing.T) {
 	}
 	for _, r := range rows {
 		for key := range r.(map[string]any) {
-			assert.Contains(t, []string{"cursor", "at", keyKind, "actor", keyBundle, keyPath, keyVersion}, key, "identifiers and versions only")
+			assert.Contains(t, []string{"cursor", "at", keyKind, "actor", "token_id", keyBundle, keyPath, keyVersion}, key, "identifiers and versions only")
 		}
 	}
 

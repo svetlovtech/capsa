@@ -373,6 +373,10 @@ type Change struct {
 	// content — so that a client can skip its own. Empty for a row that
 	// names nobody.
 	Actor string `json:"actor,omitempty"`
+	// TokenID is the id of the token whose write it was, beside its name:
+	// two tokens of one name are told apart by it. Empty for a row that
+	// carries none.
+	TokenID string `json:"token_id,omitempty"`
 	// Bundle is the bundle's slug — of a deleted bundle, the slug its row
 	// carries.
 	Bundle string `json:"bundle"`
@@ -447,6 +451,20 @@ type Token struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	// Called is what a revoked token was named. The revoke writes it and
+	// makes the node's name a form no create accepts, so the name is free
+	// again. It is absent on a live token and on a token revoked before it
+	// was kept: that one is named as it was called.
+	Called string `json:"called,omitempty"`
+}
+
+// DisplayName is the name to show: what a revoked token was called, and the
+// name itself of every other token.
+func (t *Token) DisplayName() string {
+	if t.Called != "" {
+		return t.Called
+	}
+	return t.Name
 }
 
 // HasScope reports whether the token carries the scope.
