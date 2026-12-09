@@ -299,9 +299,9 @@ func nearTarget() helix.Predicate {
 // title, and its score — the cosine between the concept's mean vector and the
 // neighbour's nearest chunk. No text is here.
 type NearEdge struct {
-	Path  string
-	Title string
-	Score float32
+	Path  string  `json:"path"`
+	Title string  `json:"title"`
+	Score float32 `json:"score"`
 }
 
 // NearOf reads the near edges of one concept that the identity model made,
