@@ -31,6 +31,9 @@ Every message an installer meets, with its cause and its fix, is in
   Ask which: hosted (the provider sees every text of a bundle) or local. `CAPSA_EMBEDDINGS_BASE_URL`,
   `CAPSA_EMBEDDINGS_API_KEY` and `CAPSA_EMBEDDINGS_MODEL` in the environment when `capsa init` runs are
   written into its env file; with Docker, `--local-embeddings` keeps the text on the machine.
+- [ ] A price for the providers' tokens — optional. `CAPSA_EMBEDDINGS_USD_PER_MTOK` and `CAPSA_RERANK_USD_PER_MTOK`
+  are the operator's figures, in USD per million tokens: with one set, `/api/admin/usage` estimates the dollars
+  beside the tokens it counted; unset, the tokens stand alone.
 
 ## 2. Install — `capsa init`
 

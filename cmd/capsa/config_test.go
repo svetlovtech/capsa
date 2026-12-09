@@ -66,6 +66,8 @@ func configured(t *testing.T) markers {
 		"CAPSA_INDEX_INTERVAL_SECONDS":       "30",
 		"CAPSA_TASK_LEASE_SECONDS":           "60",
 		"CAPSA_QUERYLOG_RETENTION_DAYS":      "45",
+		"CAPSA_EMBEDDINGS_USD_PER_MTOK":      "0.02",
+		"CAPSA_RERANK_USD_PER_MTOK":          "0",
 		"CAPSA_RERANK_BASE_URL":              "https://api.voyageai.com/v1",
 		envRerankAPIKey:                      m.rerankKey,
 		"CAPSA_RERANK_MODEL":                 "rerank-3-lite",
@@ -123,6 +125,8 @@ func TestConfigShow(t *testing.T) {
 	assert.Regexp(t, `(?m)^CAPSA_HELIX_URL\s+http://u:\*\*\*@127\.0\.0\.1:5440/db\?x=1$`, out.stdout)
 	assert.Regexp(t, `(?m)^CAPSA_HTTP_ADDR\s+10\.9\.8\.7:9000$`, out.stdout, "a local setting is shown too")
 	assert.Regexp(t, `(?m)^CAPSA_RERANK_MIN_SCORE\s+0\.85$`, out.stdout)
+	assert.Regexp(t, `(?m)^CAPSA_EMBEDDINGS_USD_PER_MTOK\s+0\.02$`, out.stdout, "a price is shown as it was named")
+	assert.Regexp(t, `(?m)^CAPSA_RERANK_USD_PER_MTOK\s+0$`, out.stdout, "zero is a price")
 	assert.Regexp(t, `(?m)^CAPSA_RERANK_BASE_URL\s+https://api\.voyageai\.com/v1$`, out.stdout)
 	assert.Regexp(t, `(?m)^CAPSA_EMBEDDINGS_QUERY_INSTRUCTION\s+Instruct: "find" \\ \$HOME # à\\nQuery: $`, out.stdout,
 		"a line break inside a value is written, so the row stays a row; the trailing space is part of the value and is written")

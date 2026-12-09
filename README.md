@@ -361,6 +361,7 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` | `30` | How long one embeddings request gets, in seconds; at least 1, both endpoints. A request that runs out of it is split in halves down to one text. |
 | `CAPSA_EMBEDDINGS_DATA_COLLECTION` | *(empty)* | `deny` sends `provider.data_collection: deny` with every embeddings call — OpenRouter only, which then routes the text only to providers that do not collect user data. A request to the providers, not a guarantee. The field goes to a fallback endpoint too: it must accept it. |
 | `CAPSA_EMBEDDINGS_RECIPE` | `v2` | What text a chunk is embedded as: `v2`, the default, is the concept's title before the chunk's text; `v1` is the section's breadcrumb and the chunk's text. A switch makes every vector again at the next index pass ([the benchmark](docs/benchmark.md) has both measured). |
+| `CAPSA_EMBEDDINGS_USD_PER_MTOK` | *(empty)* | The price the embeddings' tokens are counted at, in USD per million. Unset, `/api/admin/usage` answers the tokens alone. An operator's figure — capsa knows no provider's price — and the dollars the route shows are an estimate at it; the tokens are the provider's own count. |
 | `CAPSA_FTS_NORM` | `0` | The word search's opt-in normalisation. `1`: a chunk's heading and text are stored normalised — lower case, `ё` → `е`, a Russian word reduced to its stem — under a BM25 index of its own. `0`: the engine's own index over the text. |
 | `CAPSA_INDEX_INTERVAL_SECONDS` | `120` | How often the worker embeds the chunks and the episodes left pending, makes a page of near edges, and returns `in_progress` tasks whose lease ran out to `open`. |
 | `CAPSA_TASK_LEASE_SECONDS` | `900` | How long a claim holds a task; must be greater than 0. The server's clock decides when a lease has run out. |
@@ -374,6 +375,7 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_RERANK_API` | *inferred from the host* | Request shape: `generic`, `voyage` or `cohere`. Inferred: OpenRouter, Jina, vLLM and TEI become `generic`; `api.voyageai.com` `voyage`; `api.cohere.com` `cohere`. |
 | `CAPSA_RERANK_CANDIDATES` | `20` | How many concepts the reranker sees: the best chunk of each. |
 | `CAPSA_RERANK_MIN_SCORE` | `0` (off) | Drop reranked candidates below this relevance; `0` keeps everything the provider scored. |
+| `CAPSA_RERANK_USD_PER_MTOK` | *(empty)* | The price the reranker's tokens are counted at, in USD per million — an estimate at the operator's figure, as `CAPSA_EMBEDDINGS_USD_PER_MTOK`. |
 
 Three more variables, not server settings: `ENV_FILE` (another env file than `.env`), `READINESS_ADDR` (what `capsa ready` probes) and `CAPSA_TOKEN` (the token `capsa mcp` acts as). The tests find their server through `HELIX_URL` and `HELIX_BIN` instead ([development](#development)).
 

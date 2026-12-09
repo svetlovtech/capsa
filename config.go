@@ -122,6 +122,12 @@ type Config struct {
 	RerankCandidates int
 	// RerankMinScore drops reranked hits below this relevance (0: keep all).
 	RerankMinScore float32
+	// EmbeddingsUSDPerMTok is the price the embeddings' tokens are estimated at, in USD per million
+	// (CAPSA_EMBEDDINGS_USD_PER_MTOK): nil when none is named, and then the tokens stand alone. capsa
+	// knows no provider's price: the operator names the one to count with. Zero is a price.
+	EmbeddingsUSDPerMTok *float64
+	// RerankUSDPerMTok is the same for the reranker's tokens (CAPSA_RERANK_USD_PER_MTOK).
+	RerankUSDPerMTok *float64
 	// InstructionsFile names a file whose text replaces the MCP server's default instructions; empty: the built-in text.
 	InstructionsFile string
 	// MaxResultBytes bounds every MCP tool answer, as JSON (CAPSA_MCP_MAX_RESULT_BYTES; 0: mcp.DefaultMaxResultBytes).
@@ -237,6 +243,11 @@ func (c *Config) readEmbeddings() error {
 			return fmt.Errorf("CAPSA_EMBEDDINGS_INPUT_TYPE must be a boolean, got %q", v)
 		}
 	}
+	price, err := priceEnv("CAPSA_EMBEDDINGS_USD_PER_MTOK")
+	if err != nil {
+		return err
+	}
+	c.EmbeddingsUSDPerMTok = price
 	return nil
 }
 
@@ -291,7 +302,30 @@ func (c *Config) readRerank() error {
 		}
 		c.RerankMinScore = float32(f)
 	}
+	price, err := priceEnv("CAPSA_RERANK_USD_PER_MTOK")
+	if err != nil {
+		return err
+	}
+	c.RerankUSDPerMTok = price
 	return nil
+}
+
+// isPrice says whether a number is a price: finite and zero or more. NaN, an infinity and a negative are not.
+func isPrice(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 }
+
+// priceEnv reads a price in USD per million tokens: unset is nil, zero is a price, and anything that is not a
+// finite number of at least zero is refused. capsa owns no price list: the operator names the price the tokens
+// are estimated at, and an unset one leaves the tokens alone.
+func priceEnv(name string) (*float64, error) {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return nil, nil
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || !isPrice(f) {
+		return nil, fmt.Errorf("%s must be a number of USD per million tokens, zero or more, got %q", name, v)
+	}
+	return &f, nil
 }
 
 // durationEnv reads a setting in seconds: zero or a negative value keeps the default.
@@ -329,8 +363,24 @@ func (c *Config) Validate() error {
 	if err := c.validateMCP(); err != nil {
 		return err
 	}
+	if err := c.validatePrices(); err != nil {
+		return err
+	}
 	_, err := c.NewReranker()
 	return err
+}
+
+// validatePrices: a price is a finite number of at least zero, as at load. A Config built by hand is held to it too.
+func (c *Config) validatePrices() error {
+	for _, p := range []struct {
+		name  string
+		price *float64
+	}{{"CAPSA_EMBEDDINGS_USD_PER_MTOK", c.EmbeddingsUSDPerMTok}, {"CAPSA_RERANK_USD_PER_MTOK", c.RerankUSDPerMTok}} {
+		if p.price != nil && !isPrice(*p.price) {
+			return fmt.Errorf("%s must be a number of USD per million tokens, zero or more", p.name)
+		}
+	}
+	return nil
 }
 
 // validateDatabase: the graph's address is required and an http(s) URL with a host; the width is in the range a provider takes.
