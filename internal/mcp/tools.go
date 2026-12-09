@@ -33,8 +33,8 @@ const fieldVersion = "version"
 // refetches exactly what moved.
 var changesTool = &gomcp.Tool{
 	Name: "memory_changes",
-	Description: "List what changed since a cursor — or since_time, a time instead of the cursor — concepts put, edited, deprecated, removed; tasks, imports — oldest first: cursor, time, kind, actor, bundle, path, version. " +
-		"Identifiers only, never content; nothing is pushed. Neither given: a baseline at the head.",
+	Description: "List what changed since a cursor — or since_time, a time — concepts put, edited, deprecated, removed; tasks, imports — oldest first: cursor, time, kind, actor, bundle, path, version. " +
+		"Identifiers only, never content; nothing is pushed. path: one concept's rows. Neither given: a baseline at the head.",
 	Annotations: &readOnly,
 	InputSchema: json.RawMessage(changesSchema),
 }
@@ -71,8 +71,9 @@ var (
 		InputSchema: json.RawMessage(searchSchema),
 	}
 	getTool = &gomcp.Tool{
-		Name:        "memory_get",
-		Description: "Read one concept: its file, status, trust tier, version and linked concepts; near: true adds its three nearest concepts by their vectors. Over the byte budget, content is trimmed — call again with offset=next_offset.",
+		Name: "memory_get",
+		Description: "Read one concept: its file, status, trust tier, version and linked concepts; near: true adds its three nearest by their vectors; section reads one section by its heading; version reads the file of an earlier version. " +
+			"Over the byte budget, content is trimmed — call again with offset=next_offset.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(getSchema),
 	}
@@ -216,6 +217,11 @@ type getInput struct {
 	Near   bool   `json:"near"`
 	Offset int    `json:"offset"`
 	Limit  int    `json:"limit"`
+	// Section is a heading of the body, as memory_edit names one; empty: the whole file. Offset and
+	// limit are within the section then.
+	Section string `json:"section"`
+	// Version is the version of the file read; 0 is the latest.
+	Version int `json:"version"`
 }
 
 // conceptOutput is a concept as the service returns it, with the content window of the byte budget.
@@ -248,8 +254,16 @@ type conceptOutput struct {
 	// NextOffset is where the rest of the content starts: memory_get with
 	// this offset.
 	NextOffset int `json:"next_offset,omitempty"`
-	// ContentBytes is the whole file's length.
+	// ContentBytes is the whole file's length — of the section's text, when a section is named.
 	ContentBytes int `json:"content_bytes,omitempty"`
+	// Section is the heading read, as the file writes it, when the call named one; NextSection is the
+	// heading that follows it, absent at the last.
+	Section     string `json:"section,omitempty"`
+	NextSection string `json:"next_section,omitempty"`
+	// LatestVersion is the concept's version as it stands, and Current says whether the content shown
+	// is that version's. Both only when the call named a version.
+	LatestVersion int   `json:"latest_version,omitempty"`
+	Current       *bool `json:"current,omitempty"`
 	// NeighborsTotal is how many concepts are linked, when the list was cut.
 	NeighborsTotal int `json:"neighbors_total,omitempty"`
 }
@@ -442,6 +456,8 @@ type changesInput struct {
 	SinceTime *string `json:"since_time"`
 	Limit     int     `json:"limit"`
 	Bundle    string  `json:"bundle"`
+	// Path narrows the feed to one concept of the bundle; empty is every concept's.
+	Path string `json:"path"`
 }
 
 // changesOutput is a page of the feed, oldest first; a row is the store's Change, defined once.
@@ -532,14 +548,29 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 	if res != nil {
 		return res, out, nil
 	}
-	v, err := s.svc.GetConcept(ctx, tok, in.Bundle, in.Path)
-	if err != nil {
-		return orFail(notFound("memory_get", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err), "memory_get", err), out, nil
+	if in.Section != "" && !notBlank(in.Section) {
+		return invalid("memory_get", "section is a heading of the file, as it is written"), out, nil
 	}
-	if in.Offset > len(v.Content) {
-		return invalid("memory_get", "offset %d is past the end of the file (%d bytes)", in.Offset, len(v.Content)), out, nil
+	v, sec, res := s.readFile(ctx, tok, &in)
+	if res != nil {
+		return res, out, nil
+	}
+	text, part := v.Content, "file"
+	if sec != nil {
+		text, part = sec.Content, "section"
+	}
+	if in.Offset > len(text) {
+		return invalid("memory_get", "offset %d is past the end of the %s (%d bytes)", in.Offset, part, len(text)), out, nil
 	}
 	base := newView(v)
+	base.Content = text
+	if sec != nil {
+		base.Section, base.NextSection = sec.Heading, sec.Next
+	}
+	if in.Version > 0 {
+		current := in.Version == v.Version
+		base.Version, base.LatestVersion, base.Current = in.Version, v.Version, &current
+	}
 	if in.Near {
 		edges, pending, err := s.svc.NearEdges(ctx, v)
 		if err != nil {
@@ -547,8 +578,62 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 		}
 		base.Near, base.NearPending = nearViews(edges), pending
 	}
-	out = s.concept(base, v, in.Offset, in.Limit)
+	out = s.concept(base, text, in.Offset, in.Limit)
 	return nil, out, nil
+}
+
+// readFile is the read a call asks for — the file, the file of one version, or a section of either
+// — and the answer when it gives none: nil then. A call that names a section is read whole first,
+// at the version it names, and the section is taken from that file. Without a section the file is
+// read once: at a version through ConceptAtVersion, as it stands through GetConcept.
+func (s *Server) readFile(ctx context.Context, tok *store.Token, in *getInput) (*service.ConceptView, *service.SectionView, *gomcp.CallToolResult) {
+	if notBlank(in.Section) {
+		v, sec, err := s.svc.ConceptSection(ctx, tok, in.Bundle, in.Path, in.Section, in.Version)
+		return v, sec, s.readFailure(in, sec, err)
+	}
+	if in.Version > 0 {
+		v, err := s.svc.ConceptAtVersion(ctx, tok, in.Bundle, in.Path, in.Version)
+		return v, nil, s.readFailure(in, nil, err)
+	}
+	v, err := s.svc.GetConcept(ctx, tok, in.Bundle, in.Path)
+	return v, nil, s.readFailure(in, nil, err)
+}
+
+// readFailure is the answer to a read that gives no file: a concept not there for this token, a
+// version the concept never had, a heading its body does not have — the body's headings are named,
+// as many as the byte budget holds — and a name that addresses several sections. Nil when the read
+// gives a file.
+func (s *Server) readFailure(in *getInput, sec *service.SectionView, err error) *gomcp.CallToolResult {
+	var nv *service.NoVersionError
+	switch {
+	case err == nil && sec != nil && !sec.Found:
+		return s.noHeading(in.Path, in.Section, sec.Headings)
+	case errors.As(err, &nv):
+		return invalid("memory_get", "%s/%s has no version %d; its latest is %d", in.Bundle, service.NormalizePath(in.Path), nv.Asked, nv.Latest)
+	case errors.Is(err, store.ErrNotFound):
+		return fail("memory_get", fmt.Errorf("not found: %s/%s; memory_search or memory_list shows the paths of %s", in.Bundle, service.NormalizePath(in.Path), in.Bundle))
+	case err != nil:
+		return fail("memory_get", err)
+	}
+	return nil
+}
+
+// noHeading is the answer to a heading the file does not have: its headings, as many as the byte
+// budget holds, the rest counted.
+func (s *Server) noHeading(rawPath, name string, headings []string) *gomcp.CallToolResult {
+	answer := func(shown []string) *gomcp.CallToolResult {
+		text := fmt.Sprintf("no heading %q in %s", name, service.NormalizePath(rawPath))
+		if len(shown) > 0 {
+			text += "; its headings: " + strings.Join(shown, ", ")
+		} else {
+			text += "; it has no headings"
+		}
+		if more := len(headings) - len(shown); more > 0 {
+			text += fmt.Sprintf(" (and %d more)", more)
+		}
+		return invalid("memory_get", "%s", text)
+	}
+	return answer(fitRows(s, headings, func(rows []string) any { return answer(rows) }))
 }
 
 // nearViews is a concept's near edges as memory_get answers them.
@@ -563,14 +648,14 @@ func nearViews(edges []store.NearEdge) []nearEdgeView {
 	return near
 }
 
-// concept prepares a concept answer: its content as a window of the byte
-// budget, and — when no content fits while the file has more, or when even
-// an empty window leaves the answer too large — fewer neighbours, then fewer
-// near edges, the farthest first. The rows are cut against the widest window,
-// and the window is made again after each cut: the bytes a cut frees go to
-// the content.
-func (s *Server) concept(base *conceptOutput, v *service.ConceptView, offset, limit int) conceptOutput {
-	out := s.window(base, v.Content, offset, limit)
+// concept prepares a concept answer: its content, a file's or a section's, as
+// a window of the byte budget, and — when no content fits while there is
+// more, or when even an empty window leaves the answer too large — fewer
+// neighbours, then fewer near edges, the farthest first. The rows are cut
+// against the widest window, and the window is made again after each cut: the
+// bytes a cut frees go to the content.
+func (s *Server) concept(base *conceptOutput, content string, offset, limit int) conceptOutput {
+	out := s.window(base, content, offset, limit)
 	if s.starved(&out) && len(out.Neighbors) > 0 {
 		out.NeighborsTotal = len(out.Neighbors)
 		wide := widest(&out)
@@ -579,7 +664,7 @@ func (s *Server) concept(base *conceptOutput, v *service.ConceptView, offset, li
 			c.Neighbors = rows
 			return &c
 		})
-		out = s.window(&out, v.Content, offset, limit)
+		out = s.window(&out, content, offset, limit)
 		out.Truncated = true
 	}
 	if s.starved(&out) && len(out.Near) > 0 {
@@ -589,7 +674,7 @@ func (s *Server) concept(base *conceptOutput, v *service.ConceptView, offset, li
 			c.Near = rows
 			return &c
 		})
-		out = s.window(&out, v.Content, offset, limit)
+		out = s.window(&out, content, offset, limit)
 		out.Truncated = true
 	}
 	return out
@@ -866,27 +951,45 @@ const feedTime = time.RFC3339
 // openFeed is the page the arguments ask for: after a cursor, from a time, or the baseline at the
 // head. The two ways of opening are refused together, and a since_time that is not a stamp with
 // an offset is the tool's own refusal: the schema describes the shape and enforces none of it.
-// since_time is a pointer: a string given, empty or not, is not an absent one.
+// since_time is a pointer: a string given, empty or not, is not an absent one. A path narrows
+// either page to one concept; it needs the bundle, which the service refuses.
 func (s *Server) openFeed(ctx context.Context, tok *store.Token, in changesInput) (*gomcp.CallToolResult, *service.ChangePage) {
 	if in.Since != nil && in.SinceTime != nil {
 		return invalid("memory_changes", "since and since_time are both given: one opens the feed — a cursor or a time"), nil
 	}
 	if in.SinceTime == nil {
-		page, err := s.svc.Changes(ctx, tok, in.Since, in.Bundle, in.Limit)
-		if err != nil {
-			return fail("memory_changes", err), nil
-		}
-		return nil, page
+		page, res := s.feedFrom(ctx, tok, in, nil)
+		return res, page
 	}
 	at, err := time.Parse(feedTime, *in.SinceTime)
 	if err != nil {
 		return invalid("memory_changes", "since_time must be a time in RFC 3339 with its offset, as 2026-01-02T15:04:05+03:00"), nil
 	}
-	page, err := s.svc.ChangesAt(ctx, tok, at, in.Bundle, in.Limit)
-	if err != nil {
-		return fail("memory_changes", err), nil
+	page, res := s.feedFrom(ctx, tok, in, &at)
+	return res, page
+}
+
+// feedFrom is the service's page — from a time when one is given, else after a cursor or the baseline
+// — or the tool's refusal. A path named is one concept's rows.
+func (s *Server) feedFrom(ctx context.Context, tok *store.Token, in changesInput, at *time.Time) (*service.ChangePage, *gomcp.CallToolResult) {
+	var (
+		page *service.ChangePage
+		err  error
+	)
+	switch {
+	case at != nil && in.Path != "":
+		page, err = s.svc.ChangesAtOf(ctx, tok, *at, in.Bundle, in.Path, in.Limit)
+	case at != nil:
+		page, err = s.svc.ChangesAt(ctx, tok, *at, in.Bundle, in.Limit)
+	case in.Path != "":
+		page, err = s.svc.ChangesOf(ctx, tok, in.Since, in.Bundle, in.Path, in.Limit)
+	default:
+		page, err = s.svc.Changes(ctx, tok, in.Since, in.Bundle, in.Limit)
 	}
-	return nil, page
+	if err != nil {
+		return nil, fail("memory_changes", err)
+	}
+	return page, nil
 }
 
 // changes is the feed: a page after a cursor, from a time, or a baseline at the head, cut to the byte

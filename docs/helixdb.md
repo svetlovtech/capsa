@@ -241,6 +241,21 @@ after the step, is shown. The tests beside `internal/store/seek.go` and
 `episode_log_window.go` pin each answer; none of it is measured on the
 engine's own clock.
 
+The feed narrowed to one concept (measured 2026-12-09, `BenchmarkAuditPath`,
+the pinned image's binary in memory, 21 calls a point). `memory_changes` with
+`path` filters the audit rows by the concept's path beside the feed's own
+filters. At 5,000 audit rows of one bundle, twenty of them the concept's:
+
+| The page | p50 / p95, no index on `path` | p50 / p95, `audit.path` equality |
+|---|---|---|
+| one concept, 20 rows | 327.9 / 370.0 | 18.5 / 23.2 |
+| the whole bundle, 100 rows | 19.1 / 25.4 | 17.8 / 21.1 |
+
+Without the index the page of one concept costs seventeen times the bundle's,
+and `/v2/diagnostics` names `Audit.path (node equality)` under
+`queries.missing_indexes`; with it both pages cost the same. So `audit.path`
+is in the schema, and `Ensure` builds it at the next start.
+
 ## 4. The write path
 
 One write is one native request, and its entries run in order:

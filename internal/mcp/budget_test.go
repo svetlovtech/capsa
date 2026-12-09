@@ -103,7 +103,6 @@ func TestConceptWindowIsMadeAgainAfterACut(t *testing.T) {
 	near := []nearEdgeView{{Path: "notes/first", Title: "first", Score: 0.9}, {Path: "notes/second", Title: "second", Score: 0.8}, {Path: "notes/third", Title: "third", Score: 0.7}}
 	base := conceptOutput{Bundle: opsBundle, Path: "notes/hub", Type: typeNote, Title: "hub", Status: statusStable, TrustTier: tierUnverified,
 		Neighbors: neighbours, Near: near}
-	v := &service.ConceptView{Content: content}
 	// measured is the answer as the cut of rows counts it: no content, the
 	// widest window, k neighbours and j near edges.
 	measured := func(k, j int) int {
@@ -120,7 +119,7 @@ func TestConceptWindowIsMadeAgainAfterACut(t *testing.T) {
 		"the neighbours and the farthest near edge are cut": {measured(0, 2) + 20, 0, 2},
 	} {
 		s := New(nil, Options{MaxResultBytes: tc.budget})
-		out := s.concept(&base, v, 0, 0)
+		out := s.concept(&base, content, 0, 0)
 		raw, err := json.Marshal(out)
 		require.NoError(t, err)
 		assert.LessOrEqual(t, len(raw), tc.budget, "%s: the answer is within the budget", name)

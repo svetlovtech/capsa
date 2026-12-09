@@ -19,7 +19,7 @@ import (
 )
 
 // writeBundle writes the concepts as OKF files under dir and generates the root index.md from the
-// bundle metadata: its title and description as frontmatter, then one link per concept in path order,
+// bundle metadata: its title, description and manifest as frontmatter, then one link per concept in path order,
 // each with the concept's title as its text. It is the inverse of ImportBundle for concept files (stored
 // verbatim); index.md and log.md are not stored, so index.md is regenerated — without the prose the
 // original may have had — and log.md is not written.
@@ -115,13 +115,14 @@ type indexEntry struct {
 	title string
 }
 
-// bundleIndex is the root index.md of a bundle: its metadata as frontmatter, then one link per
-// concept in path order — as the bundle's own index would have it.
+// bundleIndex is the root index.md of a bundle: its metadata as frontmatter, the manifest's keys last,
+// then one link per concept in path order — as the bundle's own index would have it.
 func bundleIndex(b *store.Bundle, entries []indexEntry) []byte {
 	entries = slices.Clone(entries)
 	slices.SortFunc(entries, func(a, c indexEntry) int { return strings.Compare(a.path, c.path) })
 	var sb strings.Builder
-	if b.OKFVersion != "" || b.Title != "" || b.Description != "" {
+	manifest := bundleManifest(b).Frontmatter()
+	if b.OKFVersion != "" || b.Title != "" || b.Description != "" || manifest != "" {
 		sb.WriteString("---\n")
 		if b.OKFVersion != "" {
 			fmt.Fprintf(&sb, "okf_version: %q\n", b.OKFVersion)
@@ -132,6 +133,7 @@ func bundleIndex(b *store.Bundle, entries []indexEntry) []byte {
 		if b.Description != "" {
 			fmt.Fprintf(&sb, "description: %q\n", b.Description)
 		}
+		sb.WriteString(manifest)
 		sb.WriteString("---\n\n")
 	}
 	title := b.Title

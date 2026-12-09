@@ -257,12 +257,12 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:            {30730, 4780, 10670, 12450, 1470}, // 30 202 B, 7 174 tokens at 4.21 B/t, 2026-12-09: descriptions 4 634, input 10 354, output 12 082, annotations 1 426
-	GroupMemory:          {12740, 2220, 4960, 3970, 710},    // 12 441 B, 2 955 tokens at 4.21 B/t, 2026-12-09: descriptions 2 151, input 4 809, output 3 847, annotations 686
-	"memory+consolidate": {17770, 2940, 6640, 6250, 870},    // 17 316 B, 4 113 tokens at 4.21 B/t, 2026-12-09: descriptions 2 846, input 6 444, output 6 061, annotations 841
-	groupsMemoryLint:     {17360, 2750, 5720, 7270, 870},    // 17 224 B, 4 091 tokens at 4.21 B/t, 2026-12-09: descriptions 2 666, input 5 549, output 7 052, annotations 842
-	"memory+tasks":       {21090, 3530, 8220, 6870, 1150},   // 20 544 B, 4 880 tokens at 4.21 B/t, 2026-12-09: descriptions 3 424, input 7 979, output 6 663, annotations 1 115
-	GroupCore:            {8130, 1280, 3040, 2890, 390},     // 7 961 B, 1 891 tokens at 4.21 B/t, 2026-12-09: descriptions 1 234, input 2 948, output 2 803, annotations 376
+	groupsAll:            {31460, 4860, 10800, 12590, 1470}, // 30 542 B, 7 255 tokens at 4.21 B/t, 2026-12-09: descriptions 4 717, input 10 476, output 12 217, annotations 1 426
+	GroupMemory:          {13170, 2310, 5410, 4110, 710},    // 13 100 B, 3 112 tokens at 4.21 B/t, 2026-12-09: descriptions 2 234, input 5 250, output 3 982, annotations 686
+	"memory+consolidate": {18190, 3020, 7100, 6390, 870},    // 17 975 B, 4 270 tokens at 4.21 B/t, 2026-12-09: descriptions 2 929, input 6 885, output 6 196, annotations 841
+	groupsMemoryLint:     {18100, 2840, 6170, 7410, 870},    // 17 883 B, 4 248 tokens at 4.21 B/t, 2026-12-09: descriptions 2 749, input 5 990, output 7 187, annotations 842
+	"memory+tasks":       {21520, 3620, 8680, 7010, 1150},   // 21 203 B, 5 036 tokens at 4.21 B/t, 2026-12-09: descriptions 3 507, input 8 420, output 6 798, annotations 1 115
+	GroupCore:            {8770, 1360, 3390, 3030, 390},     // 8 512 B, 2 022 tokens at 4.21 B/t, 2026-12-09: descriptions 1 313, input 3 285, output 2 938, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap

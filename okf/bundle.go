@@ -198,17 +198,27 @@ func (s *bundleScanner) markdown(rel, name string) error {
 }
 
 func (b *Bundle) readRootIndex(raw []byte) {
-	front, _, ok := SplitFrontmatter(strings.TrimPrefix(string(raw), "\ufeff"))
-	if !ok {
-		return
-	}
-	var fm map[string]any
-	if err := yaml.Unmarshal([]byte(front.Text()), &fm); err != nil {
+	fm, err := indexFrontmatter(raw)
+	if err != nil {
 		return
 	}
 	b.Version = str(fm["okf_version"])
 	b.Title = str(fm["title"])
 	b.Description = str(fm["description"])
+}
+
+// indexFrontmatter decodes the frontmatter of a bundle root's index.md, every key as parsed. A file without
+// frontmatter has none; the error is a block that does not parse as a mapping.
+func indexFrontmatter(raw []byte) (map[string]any, error) {
+	front, _, ok := SplitFrontmatter(strings.TrimPrefix(string(raw), "\ufeff"))
+	if !ok {
+		return nil, nil
+	}
+	var fm map[string]any
+	if err := yaml.Unmarshal([]byte(front.Text()), &fm); err != nil {
+		return nil, fmt.Errorf("okf: index.md: frontmatter: %w", err)
+	}
+	return fm, nil
 }
 
 // Edge kinds of the bundle graph.

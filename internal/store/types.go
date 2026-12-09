@@ -61,7 +61,9 @@ type Bundle struct {
 	Title       string `json:"title"`
 	Description string `json:"description"`
 	OKFVersion  string `json:"okf_version"`
-	// Settings records how the bundle is indexed (embedding provider, model).
+	// Settings records how the bundle is indexed (embedding provider, model) and, under `manifest`,
+	// what the bundle's last import said of itself: a frontmatter field mapped to an edge kind, the
+	// write policy.
 	Settings  json.RawMessage `json:"settings"`
 	CreatedAt time.Time       `json:"created_at"`
 	UpdatedAt time.Time       `json:"updated_at"`
