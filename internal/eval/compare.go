@@ -13,57 +13,48 @@ import (
 	"time"
 )
 
-// Scored is what a comparison reads: the figures of one arm over a question
-// set and the rank of the gold of every answerable question, by id. A run's
-// JSON (Report, schema 1) carries these fields under these names, and
-// `capsa eval score` writes exactly them for a kept answer in the runner's
-// shape — one reader takes both. Aggregates and ids only.
+// Scored is what a comparison reads: the figures of one arm over a question set and the rank of the
+// gold of every answerable question, by id. A run's JSON (Report, schema 1) carries these fields under
+// these names, and `capsa eval score` writes exactly them for a kept answer — one reader takes both.
+// Aggregates and ids only.
 type Scored struct {
 	Schema int       `json:"schema"`
 	At     time.Time `json:"at"`
-	// Source is the hit list the document was scored from (its base name):
-	// "" for a run, whose arm is in its own document.
+	// Source is the hit list the document was scored from (its base name); "" for a run, whose arm is in its own document.
 	Source     string          `json:"source,omitempty"`
 	Answerable int             `json:"answerable"`
 	Negative   int             `json:"negative"`
 	Metrics    Figures         `json:"metrics"`
 	ByCategory []CategoryScore `json:"by_category"`
 	Rank       map[string]int  `json:"rank"`
-	// Modes counts, over a kept answer's questions, the mode each answer
-	// came in as the tool reported it.
+	// Modes counts, over a kept answer's questions, the mode each answer came in as the tool reported it.
 	Modes map[string]int `json:"modes,omitempty"`
 	// Split is the figures over dev, over holdout and over the whole set
 	// against a split file (--split): nil for a document scored without one.
 	Split *Columns `json:"split,omitempty"`
-	// Arm is the arm a run's JSON names — its door and its reranker — as a
-	// gate matches it: nil for a scored hit list, which names none.
+	// Arm is the arm a run's JSON names — its search mode and its reranker — as a gate matches it: nil for
+	// a scored hit list, which names none.
 	Arm *Arm `json:"arm,omitempty"`
-	// Gate is the gate file the run was run under (run --gate): nil for a
-	// run without one and for a scored hit list.
+	// Gate is the gate file the run was run under (run --gate): nil without one and for a scored hit list.
 	Gate *GateRecord `json:"gate,omitempty"`
 
-	// column says the document is one column of a split (OnHoldout): no
-	// negative is counted in it.
+	// column says the document is one column of a split (OnHoldout): no negative is counted in it.
 	column bool
 }
 
-// DefaultMaxDrop is the most a comparison lets a run drop, in questions:
-// one — the noise of a second import, which moves one or two questions. A
-// gate on one import asks for 0.
+// DefaultMaxDrop is the most a comparison lets a run drop, in questions: one — the noise of a second
+// import, which moves one or two questions. A gate on one import asks for 0.
 const DefaultMaxDrop = 1.0
 
-// Errors of a comparison.
 var (
-	// ErrNotScored: a file that is not a document of `capsa eval`, or one
-	// without the rank of every answerable question.
+	// ErrNotScored: a file that is not a document of `capsa eval`, or one without the rank of every answerable question.
 	ErrNotScored = errors.New("capsa eval: not a document of capsa eval")
 	// ErrDifferentQuestions: two documents that scored different questions.
 	ErrDifferentQuestions = errors.New("capsa eval: the two documents scored different questions")
 )
 
-// ScoreKept scores a kept answer in the runner's shape over a question set:
-// the document a comparison reads, as a run's JSON does. Source names the
-// hit list.
+// ScoreKept scores a kept answer in the runner's shape over a question set: the document a comparison
+// reads, as a run's JSON does. Source names the hit list.
 func ScoreKept(qs []Question, arm map[string]Hits, source string, at time.Time) (*Scored, error) {
 	s, err := Score(qs, arm)
 	if err != nil {
@@ -83,10 +74,9 @@ func ScoreKept(qs []Question, arm map[string]Hits, source string, at time.Time) 
 	return doc, nil
 }
 
-// LoadScored reads a run's JSON or a scored hit list. Unknown fields are
-// left alone: a run's document carries its arm, its import and its corpus.
-// A file without the rank of every answerable question is refused: the
-// paired counts and the gate are computed from the ranks.
+// LoadScored reads a run's JSON or a scored hit list. Unknown fields are left alone: a run's document
+// carries its arm, its import and its corpus. A file without the rank of every answerable question is
+// refused: the paired counts and the gate are computed from the ranks.
 func LoadScored(path string) (*Scored, error) {
 	raw, err := os.ReadFile(path) // #nosec G703 -- the operator's file, read-only
 	if err != nil {
@@ -116,10 +106,9 @@ func WriteScored(path string, doc *Scored) error {
 	return writeJSON(path, doc, 0o644)
 }
 
-// Comparison is one scored document against another: after against before.
-// The figures are the two documents' as they record them; the paired counts,
-// the ranks changed and the drop are computed from their ranks. A drop is
-// positive: what the after-document lost.
+// Comparison is one scored document against another: after against before. The figures are the two
+// documents' as they record them; the paired counts, the ranks changed and the drop are computed from
+// their ranks. A drop is positive: what the after-document lost.
 type Comparison struct {
 	Schema int `json:"schema"`
 	// Before and After are the two files' base names.
@@ -128,27 +117,22 @@ type Comparison struct {
 	Answerable int    `json:"answerable"`
 	// Metrics is every metric with its difference, after less before.
 	Metrics []MetricDiff `json:"metrics"`
-	// ByCategory is R@5 by category with its difference, for the categories
-	// both documents name.
+	// ByCategory is R@5 by category with its difference, for the categories both documents name.
 	ByCategory []CategoryDiff `json:"by_category"`
-	// Paired is, at each cut, how many questions are within it in both
-	// documents, in the before one alone and in the after one alone.
+	// Paired is, at each cut, how many questions are within it in both documents, in the before one alone and in the after one alone.
 	Paired []Paired `json:"paired"`
 	// RankChanged is how many questions have another rank.
 	RankChanged int  `json:"rank_changed"`
 	Drop        Drop `json:"drop"`
-	// MaxDrop is the most a run may drop, in questions (--max-drop-r5), and
-	// Regression says whether it did.
+	// MaxDrop is the most a run may drop, in questions (--max-drop-r5); Regression says whether it did.
 	MaxDrop    float64 `json:"max_drop_questions"`
 	Regression bool    `json:"regression"`
 	// Holdout is the same comparison over the holdout's questions alone
 	// (OnHoldout): nil without a split. The gate is its verdict when it is there.
 	Holdout *Comparison `json:"holdout,omitempty"`
-	// Split is the split the holdout was read by — on the holdout's own
-	// comparison alone.
+	// Split is the split the holdout was read by — on the holdout's own comparison alone.
 	Split string `json:"split,omitempty"`
-	// Judged is the verdict of a gate file on the holdout's comparison
-	// (Judge): nil without one.
+	// Judged is the verdict of a gate file on the holdout's comparison (Judge): nil without one.
 	Judged *GateVerdict `json:"gate,omitempty"`
 }
 
@@ -188,9 +172,8 @@ type Drop struct {
 // cuts are the cuts the paired counts are made at.
 var cuts = [3]int{1, 5, 10}
 
-// Compare sets after against before: the two documents must have scored the
-// same answerable questions, by id — a comparison of different questions
-// says nothing. The names are the files', for the document.
+// Compare sets after against before: the two documents must have scored the same answerable
+// questions, by id — a comparison of different questions says nothing. The names are the files', for the document.
 func Compare(before, after *Scored, beforeName, afterName string) (*Comparison, error) {
 	if len(before.Rank) != len(after.Rank) || !slices.Equal(slices.Sorted(maps.Keys(before.Rank)), slices.Sorted(maps.Keys(after.Rank))) {
 		return nil, fmt.Errorf("%w: %s and %s, %d ids in both", ErrDifferentQuestions, beforeName, afterName, common(before.Rank, after.Rank))
@@ -202,15 +185,13 @@ func Compare(before, after *Scored, beforeName, afterName string) (*Comparison, 
 	return c, nil
 }
 
-// metricDiff is one metric's value on each side.
 type metricDiff struct {
 	name          string
 	before, after float64
 }
 
-// metricDiffs is every metric before and after, with its difference at the
-// metric's decimals. A negative has no rank: a column of a split counts the
-// negatives returned as well.
+// metricDiffs is every metric before and after, with its difference at the metric's decimals. A
+// negative has no rank: a column of a split counts the negatives returned as well.
 func metricDiffs(before, after *Scored) []MetricDiff {
 	vals := []metricDiff{
 		{"R@1", before.Metrics.R1, after.Metrics.R1},
@@ -229,8 +210,7 @@ func metricDiffs(before, after *Scored) []MetricDiff {
 	return out
 }
 
-// categoryDiffs is R@5 by category for the categories both documents have, in
-// before's order.
+// categoryDiffs is R@5 by category for the categories both documents have, in before's order.
 func categoryDiffs(before, after *Scored) []CategoryDiff {
 	afterBy := make(map[string]CategoryScore, len(after.ByCategory))
 	for _, cat := range after.ByCategory {
@@ -271,12 +251,10 @@ func (c *Comparison) pair(before, after *Scored) {
 	c.Drop = Drop{R5: withinBefore[1] - withinAfter[1], MRR10: rounded(reciprocal[0]-reciprocal[1], 3)}
 }
 
-// OnHoldout sets the same comparison over the holdout's questions alone, by a
-// split: the paired counts, the ranks changed and the drop are the holdout
-// column's, and the gate — the exit code of `capsa eval compare` — is its
-// verdict. The documents are refused when a question of either is in neither
-// column of the split, or when one was split as another set. A comparison of
-// the whole set stays as it was: it is read beside the holdout's.
+// OnHoldout sets the same comparison over the holdout's questions alone, by a split: the paired
+// counts, the ranks changed and the drop are the holdout column's, and the gate — the exit code of
+// `capsa eval compare` — is its verdict. The documents are refused when a question of either is in
+// neither column of the split, or when one was split as another set.
 func (c *Comparison) OnHoldout(split *Split, before, after *Scored, maxDrop float64) error {
 	cb, err := split.Columns(before.Rank, before.Metrics, splitOf(before))
 	if err != nil {
@@ -296,8 +274,7 @@ func (c *Comparison) OnHoldout(split *Split, before, after *Scored, maxDrop floa
 	return nil
 }
 
-// splitOf is the set a document's own columns were made against: "" when it
-// was scored without a split.
+// splitOf is the set a document's own columns were made against: "" when it was scored without a split.
 func splitOf(doc *Scored) string {
 	if doc.Split == nil {
 		return ""
@@ -313,7 +290,6 @@ func (c *Comparison) Gate(maxDrop float64) {
 	c.MaxDrop, c.Regression = maxDrop, float64(c.Drop.R5) > maxDrop || rounded(c.Drop.MRR10, 3) > maxDrop
 }
 
-// common is how many ids the two maps share.
 func common(a, b map[string]int) int {
 	n := 0
 	for id := range a {
@@ -324,8 +300,7 @@ func common(a, b map[string]int) int {
 	return n
 }
 
-// difference is after less before, to the metric's decimals, and never a
-// negative zero.
+// difference is after less before, to the metric's decimals, and never a negative zero.
 func difference(after, before float64, decimals int) float64 {
 	if d := rounded(after-before, decimals); d != 0 {
 		return d
@@ -333,7 +308,6 @@ func difference(after, before float64, decimals int) float64 {
 	return 0
 }
 
-// within is 1 when the rank is within the cut (1 to k), else 0.
 func within(r, k int) int {
 	if r >= 1 && r <= k {
 		return 1
@@ -349,8 +323,8 @@ func reciprocalRank(r int) float64 {
 	return 0
 }
 
-// Text is the comparison as a person reads it: every metric with its
-// difference, R@5 by category, the paired counts, and the gate's verdict.
+// Text is the comparison as a person reads it: every metric with its difference, R@5 by category,
+// the paired counts, and the gate's verdict.
 func (c *Comparison) Text() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "before %s, after %s: %d answerable questions\n", c.Before, c.After, c.Answerable)
@@ -393,14 +367,11 @@ func (c *Comparison) Verdict() string {
 	return fmt.Sprintf("REGRESSION: R@5 dropped %d questions and MRR@10 %s; at most %s allowed\n", c.Drop.R5, figure(c.Drop.MRR10, 3), strconv.FormatFloat(c.MaxDrop, 'f', -1, 64))
 }
 
-// figure is a value to the metric's decimals: R@k one, MRR@10 three, a
-// count none.
+// figure is a value to the metric's decimals: R@k one, MRR@10 three, a count none.
 func figure(v float64, decimals int) string { return strconv.FormatFloat(v, 'f', decimals, 64) }
 
-// decimalsOf is the decimals a metric is recorded with: MRR@10 three, a
-// count none, a recall one.
-// mrr10Metric is the mean reciprocal rank at ten: the name a gate judges
-// it by, a comparison's column and the metric's decimals.
+// decimalsOf is the decimals a metric is recorded with: MRR@10 three, a count none, a recall one.
+// mrr10Metric is the mean reciprocal rank at ten: the name a gate judges it by.
 const mrr10Metric = "MRR@10"
 
 func decimalsOf(metric string) int {
