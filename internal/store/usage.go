@@ -71,20 +71,21 @@ func (r *Repo) GrowUsage(ctx context.Context, deltas []usage.Delta, opts ...Send
 	return nil
 }
 
-// UsageRow is one row of use: a day, a provider, a kind, a model and a host, with their counts.
+// UsageRow is one row of use — a day, a provider, a kind, a model and a host, with their counts — as the route
+// answers it.
 type UsageRow struct {
-	Day   string
-	Role  string
-	Kind  string
-	Model string
-	Host  string
+	Day   string `json:"day"`
+	Role  string `json:"role"`
+	Kind  string `json:"kind"`
+	Model string `json:"model"`
+	Host  string `json:"host"`
 	// Calls is the HTTP exchanges, Errors the ones that failed, Texts what they carried, Tokens what the answers
 	// reported and NoUsage the calls whose answer reported none.
-	Calls   int64
-	Errors  int64
-	Texts   int64
-	Tokens  int64
-	NoUsage int64
+	Calls   int64 `json:"calls"`
+	Errors  int64 `json:"errors"`
+	Texts   int64 `json:"texts"`
+	Tokens  int64 `json:"tokens"`
+	NoUsage int64 `json:"no_usage"`
 }
 
 // UsageRows returns the rows of the days from since on — a day is UTC's — the newest day first, cut to limit (zero or
