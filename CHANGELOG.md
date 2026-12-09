@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- **search** — a configured reranker has a switch per mode: `CAPSA_RERANK_WORDS` (on) and `CAPSA_RERANK_VECTOR` (off) decide whether it orders the answer of the word search and of the vector search, the admin route's `rerank=on|off` chooses for one search, and `CAPSA_RERANK_TIMEOUT_SECONDS` bounds one call (30 s by default).
+
 ## [0.4.0] - 2026-12-09
 
 The episode log is gone and an agent stores while the session lives — with events over the change feed, a bundle's manifest, a field that makes an edge and a narrower search.
@@ -17,7 +21,6 @@ The episode log is gone and an agent stores while the session lives — with eve
 
 ### Changed
 
-- **search** — a configured reranker has a switch per mode: `CAPSA_RERANK_WORDS` (on) and `CAPSA_RERANK_VECTOR` (off) decide whether it orders the answer of the word search and of the vector search, the admin route's `rerank=on|off` chooses for one search, and `CAPSA_RERANK_TIMEOUT_SECONDS` bounds one call (30 s by default).
 - **admin** — a session's token is named by the login of its user: a write made from the console is audited as `admin:user:<login>`, a lease it takes is held by `user:<login>` and its generation stamp is `capsa/user:<login>`; a session that carries no login keeps a name by the user's id.
 
 ### Fixed
