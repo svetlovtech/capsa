@@ -28,9 +28,9 @@ On capsa's port, every route:
 
 The two probes say nothing of the content. `/healthz` names the release that runs.
 
-A loopback peer is a request that comes from the host itself over loopback. Behind the port the compose file publishes, a
-browser on the host is not one: its request comes from the Docker bridge's address, and the
-console answers 404. [docker-compose.host.yml](../docker-compose.host.yml) beside the first file
+A loopback peer is a request that comes from the host itself over loopback. Behind the port
+the compose file publishes, a browser on the host is not one: its request comes from the Docker
+bridge's address, and the console answers 404. [docker-compose.host.yml](../docker-compose.host.yml) beside the first file
 puts capsa on the host's network, where the browser is a loopback peer. `capsa init --docker`
 uses both files.
 
@@ -42,8 +42,6 @@ uses both files.
 - capsa serves HTTP and has no TLS of its own. A bearer token travels in a header as it is
   written. On loopback it stays inside the host. On any other network it is read wherever that
   network is watched, unless the network is a tunnel's or a proxy's.
-- No security review of capsa's code has been made from outside. [SECURITY.md](../SECURITY.md)
-  has the threat model.
 
 ## The server's own port
 
@@ -174,7 +172,7 @@ has the same five.
 
 | Run | Right when | When it is not |
 | --- | --- | --- |
-| `docker compose ps`, then `ss -ltn \| grep -E ':(8116\|6969) '` | `127.0.0.1:8116->8116/tcp` and `127.0.0.1:6969->8080/tcp`; on `ss`, the two ports on `127.0.0.1` and no line on `0.0.0.0` or `[::]` | A port on another address answers every machine that reaches it. The server: stop it and bind it to loopback (`HELIX_HTTP_ADDR=127.0.0.1:6969`), or put the proxy that checks the bearer in front. capsa: loopback, or the TLS proxy. |
+| `docker compose ps`, then `ss -ltn \| grep -E ':(8116\|6969) '` | `127.0.0.1:8116->8116/tcp` and `127.0.0.1:6969->8080/tcp`; on `ss`, `127.0.0.1:8116` and `127.0.0.1:6969` as the local addresses | A local address of `0.0.0.0` or `[::]` is a port every machine reaches. The server: stop it and bind it to loopback (`HELIX_HTTP_ADDR=127.0.0.1:6969`), or put the proxy that checks the bearer in front. capsa: loopback, or the TLS proxy. |
 | `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply` | A `read,write` token for the client, with `--bundles <slug>` for one knowledge base; the `admin` token for administration alone | A token with more than it needs: `capsa token revoke --name <name>`, then create it again with the least scopes. |
 | `capsa user list` | The console's login is there | `capsa user add --login NAME`; `--password-stdin` where there is no terminal. |
 | `capsa doctor`: its `storage` row | No `warn`: the server keeps its data on a volume | The server keeps everything in memory and loses it at its stop: give it `HELIX_DATA_DIR` and [back it up](#back-up-the-stopped-server-and-restore-into-a-fresh-volume). |
