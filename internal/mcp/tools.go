@@ -494,8 +494,7 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 // createdRange reads a search's two bounds, created_after and created_before. Absent is the zero —
 // that side is open — and a string given, empty or not, is read or refused before anything is: the
 // schema describes the shapes and enforces none of them.
-func createdRange(tool string, after, before *string) (time.Time, time.Time, *gomcp.CallToolResult) {
-	var from, to time.Time
+func createdRange(tool string, after, before *string) (from, to time.Time, refused *gomcp.CallToolResult) {
 	for _, b := range []struct {
 		name  string
 		given *string

@@ -114,9 +114,7 @@ func (p *Page) Where(pred helix.SourcePredicate) *Page {
 // after the one and at or before the other — a search's created range on a
 // page's walk. The zero leaves that side open.
 func (p *Page) CreatedRange(after, before time.Time) *Page {
-	for _, pred := range createdRangePreds(p.q, &Filter{CreatedAfter: after, CreatedBefore: before}) {
-		p.preds = append(p.preds, pred)
-	}
+	p.preds = append(p.preds, createdRangePreds(p.q, &Filter{CreatedAfter: after, CreatedBefore: before})...)
 	return p
 }
 

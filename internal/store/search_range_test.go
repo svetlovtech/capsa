@@ -99,10 +99,10 @@ func seedDated(t *testing.T, r *Repo, b *Bundle, n int) {
 	}
 }
 
-// rangeOf is the range that keeps the shares [from, to) of a litter's year:
-// the share `to` opens at the instant its bound stops a millisecond short of.
-func rangeOf(n, from, to int) (after, before time.Time) {
-	return datedBase.Add(datedShare(from, n)), datedBase.Add(datedShare(to, n) - time.Millisecond)
+// rangeOf is the range that keeps the shares [0, to) of a litter's year: the
+// share `to` opens at the instant its bound stops a millisecond short of.
+func rangeOf(n, to int) (after, before time.Time) {
+	return datedBase.Add(datedShare(0, n)), datedBase.Add(datedShare(to, n) - time.Millisecond)
 }
 
 // datedModes are the store's two searches over one filter.
@@ -131,7 +131,7 @@ func TestARangeThatKeepsEveryConceptChangesNoHit(t *testing.T) {
 	kb := seedBundle(t, r, "kb")
 	const concepts = 12
 	seedDated(t, r, kb, concepts)
-	after, before := rangeOf(concepts, 0, concepts)
+	after, before := rangeOf(concepts, concepts)
 	for _, m := range datedModes(t.Context(), r) {
 		for _, limit := range []int{concepts, concepts / 2} {
 			plain, err := m.run(&Filter{}, limit)
@@ -156,7 +156,7 @@ func TestASearchIsNarrowedToTheCreatedRange(t *testing.T) {
 	const concepts = 30
 	seedDated(t, r, kb, concepts)
 	seedDated(t, r, ops, concepts)
-	after, before := rangeOf(concepts, 0, concepts/10)
+	after, before := rangeOf(concepts, concepts/10)
 	mid := datedBase.Add(datedYear / 2)
 	noneAfter := datedBase.Add(datedYear)
 	// 7 × 15 is the middle share of a litter of 30: a concept first written
@@ -176,7 +176,7 @@ func TestASearchIsNarrowedToTheCreatedRange(t *testing.T) {
 			// path's two bundles by the older concept first.
 			var want []string
 			for i := range concepts {
-				if keptBy(i, concepts, f) {
+				if keptBy(i, concepts, &f) {
 					want = append(want, datedPath(i), datedPath(i))
 				}
 			}
@@ -211,7 +211,7 @@ func TestALiteralSearchIsNarrowedToTheCreatedRange(t *testing.T) {
 	kb := seedBundle(t, r, "kb")
 	const concepts = 300
 	seedDated(t, r, kb, concepts)
-	after, before := rangeOf(concepts, 0, concepts/10)
+	after, before := rangeOf(concepts, concepts/10)
 	mid := datedBase.Add(datedYear / 2)
 	q := LiteralQuery{Needle: "строка"}
 	for name, f := range map[string]Filter{
@@ -224,7 +224,7 @@ func TestALiteralSearchIsNarrowedToTheCreatedRange(t *testing.T) {
 		in.BundleID = kb.ID
 		var want [][2]any
 		for i := range concepts {
-			if keptBy(i, concepts, f) {
+			if keptBy(i, concepts, &f) {
 				want = append(want, [2]any{datedPath(i), 1})
 			}
 		}
@@ -245,7 +245,7 @@ func TestALiteralSearchIsNarrowedToTheCreatedRange(t *testing.T) {
 }
 
 // keptBy reports whether the filter's range keeps concept i of a litter of n.
-func keptBy(i, n int, f Filter) bool {
+func keptBy(i, n int, f *Filter) bool {
 	at := datedAt(i, n)
 	if !f.CreatedAfter.IsZero() && at.Before(f.CreatedAfter) {
 		return false
@@ -266,12 +266,13 @@ func TestCreatedRangeCostOf300Concepts(t *testing.T)  { createdRangeCost(t, 300)
 func TestCreatedRangeCostOf3000Concepts(t *testing.T) { createdRangeCost(t, 3000) }
 
 func createdRangeCost(t *testing.T, n int) {
+	t.Helper()
 	r := newRepo(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
 	seedDated(t, r, kb, n)
-	allAfter, allBefore := rangeOf(n, 0, n)
-	tenthAfter, tenthBefore := rangeOf(n, 0, n/10)
+	allAfter, allBefore := rangeOf(n, n)
+	tenthAfter, tenthBefore := rangeOf(n, n/10)
 	diagnosed := "Concept.created_at"
 	before := engineQueries(ctx, t, r.client, diagnosed)
 	for _, m := range datedModes(ctx, r) {
@@ -300,12 +301,13 @@ func createdRangeCost(t *testing.T, n int) {
 				}
 			}
 		}
-		for _, c := range cases {
+		for ci := range cases {
+			c := &cases[ci]
 			outside, found := 0, map[int]bool{}
-			exact := exactKept(n, 5, c.f)
-			for _, h := range c.hits {
-				i := datedIndex(t, h.Path)
-				if !keptBy(i, n, c.f) {
+			exact := exactKept(n, 5, &c.f)
+			for hi := range c.hits {
+				i := datedIndex(t, c.hits[hi].Path)
+				if !keptBy(i, n, &c.f) {
 					outside++
 				}
 				found[i] = true
@@ -326,7 +328,7 @@ func createdRangeCost(t *testing.T, n int) {
 				}
 			}
 			t.Logf("n=%d %s, %s: p50 %s, p95 %s, hits outside the range %d, rows where the answer without the range has the same concept %d of %d, of the exact first five in range the answer holds %d, the answer is the exact order in range %t",
-				n, m.name, c.name, pct(c.times, 50), pct(c.times, 95), outside, same, len(c.hits), recall, slices.Equal(exactKept(n, len(c.hits), c.f), litterOf(t, c.hits)))
+				n, m.name, c.name, pct(c.times, 50), pct(c.times, 95), outside, same, len(c.hits), recall, slices.Equal(exactKept(n, len(c.hits), &c.f), litterOf(t, c.hits)))
 		}
 	}
 	added := engineAdded(before, engineQueries(ctx, t, r.client, diagnosed))
@@ -335,7 +337,7 @@ func createdRangeCost(t *testing.T, n int) {
 
 // exactKept is the exact order of a litter under the query unit(0) — i
 // ascending — cut to the concepts the filter keeps, the first k.
-func exactKept(n, k int, f Filter) []int {
+func exactKept(n, k int, f *Filter) []int {
 	var out []int
 	for i := 0; i < n && len(out) < k; i++ {
 		if keptBy(i, n, f) {
@@ -349,8 +351,8 @@ func exactKept(n, k int, f Filter) []int {
 func litterOf(t *testing.T, hits []Hit) []int {
 	t.Helper()
 	out := make([]int, 0, len(hits))
-	for _, h := range hits {
-		out = append(out, datedIndex(t, h.Path))
+	for i := range hits {
+		out = append(out, datedIndex(t, hits[i].Path))
 	}
 	return out
 }

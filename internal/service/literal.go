@@ -52,8 +52,8 @@ type GrepQuery struct {
 	Stale store.StaleFilter `json:"stale,omitempty"`
 	// CreatedAfter and CreatedBefore narrow the search to the concepts first written at or after the one and at or
 	// before the other, as in a search by meaning. The zero leaves that side open.
-	CreatedAfter  time.Time `json:"created_after,omitempty"`
-	CreatedBefore time.Time `json:"created_before,omitempty"`
+	CreatedAfter  time.Time `json:"created_after,omitzero"`
+	CreatedBefore time.Time `json:"created_before,omitzero"`
 }
 
 // GrepPage is a literal search's answer: the lines — in the order of their

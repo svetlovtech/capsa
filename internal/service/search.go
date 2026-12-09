@@ -74,8 +74,8 @@ type Query struct {
 	Stale store.StaleFilter `json:"stale,omitempty"`
 	// CreatedAfter and CreatedBefore narrow the search to the concepts first written at or after the one and at or
 	// before the other: the store's time of a first write, never a document's own date. The zero leaves that side open.
-	CreatedAfter  time.Time `json:"created_after,omitempty"`
-	CreatedBefore time.Time `json:"created_before,omitempty"`
+	CreatedAfter  time.Time `json:"created_after,omitzero"`
+	CreatedBefore time.Time `json:"created_before,omitzero"`
 	// Unlogged leaves the query log alone: a search the server made on its own is not one an agent asked
 	// for. No transport sets it.
 	Unlogged bool `json:"-"`
