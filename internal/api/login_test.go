@@ -128,6 +128,28 @@ func TestLoginSetsTheSessionCookie(t *testing.T) {
 	assert.True(t, sessionCookie(t, rec).Secure)
 }
 
+// A write made from the console is audited by the door and the login: the
+// token a cookie becomes is named by the session's user.
+func TestAWriteFromTheConsoleIsAuditedByTheLogin(t *testing.T) {
+	svc, h, _ := adminAPI(t)
+	add(t, svc, userAlice)
+	rec := write(h, from(t, http.MethodPost, "/api/admin/login", aliceGood))
+	token := sessionCookie(t, rec).Value
+	created := get(t, h, carrying(from(t, http.MethodPost, "/api/admin/bundles", `{"slug":"ops"}`), token))
+	require.Equal(t, http.StatusCreated, created.status, created.raw)
+
+	// The rows through the admin door alone: a sign-in's own name the user.
+	rows, err := svc.RecentAudit(t.Context(), 10)
+	require.NoError(t, err)
+	var actors []string
+	for _, row := range rows {
+		if strings.HasPrefix(row.Actor, "admin:") {
+			actors = append(actors, row.Actor)
+		}
+	}
+	assert.Equal(t, []string{"admin:user:alice"}, actors, "the door, then the token's name: the login of its user")
+}
+
 func TestLoginRefused(t *testing.T) {
 	svc, h, _ := adminAPI(t)
 	add(t, svc, userAlice)
