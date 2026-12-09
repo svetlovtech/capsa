@@ -25,11 +25,18 @@ var datedBase = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 // datedYear is how long a dated litter's writes are spread over.
 const datedYear = 365 * 24 * time.Hour
 
-// datedAt is when concept i of n was first written: the year's day
-// (7i mod n) — 7 shares no factor with a litter's size, so the days are a
+// datedAt is when concept i of n was first written: the year's share
+// (7i mod n) — 7 shares no factor with a litter's size, so the shares are a
 // permutation and any stretch of the year keeps its share of the ranking.
 func datedAt(i, n int) time.Time {
-	return datedBase.Add(datedYear * time.Duration((7*i)%n) / time.Duration(n))
+	return datedBase.Add(datedShare((7*i)%n, n))
+}
+
+// datedShare is the share x/n of the year, as a duration. The product is
+// made in uint64: in int64 nanoseconds a year overflows at 293 shares, and
+// the times wrap to other years.
+func datedShare(x, n int) time.Duration {
+	return time.Duration(uint64(datedYear) * uint64(x) / uint64(n))
 }
 
 // datedVec is concept i's chunk vector: as near to the query unit(0) as
@@ -88,17 +95,10 @@ func seedDated(t *testing.T, r *Repo, b *Bundle, n int) {
 	}
 }
 
-// rangeOf is the range that keeps the days [from, to) of the year: the day
-// `to` opens at the instant its bound stops a millisecond short of.
+// rangeOf is the range that keeps the shares [from, to) of a litter's year:
+// the share `to` opens at the instant its bound stops a millisecond short of.
 func rangeOf(n, from, to int) (after, before time.Time) {
-	return datedBase.Add(datedYear * time.Duration(from) / time.Duration(n)),
-		datedBase.Add(datedYear*time.Duration(to)/time.Duration(n) - time.Millisecond)
-}
-
-// inDays reports whether concept i was written on one of the days [from, to).
-func inDays(i, n, from, to int) bool {
-	d := (7 * i) % n
-	return d >= from && d < to
+	return datedBase.Add(datedShare(from, n)), datedBase.Add(datedShare(to, n) - time.Millisecond)
 }
 
 // datedModes are the store's two searches over one filter.
@@ -155,6 +155,9 @@ func TestASearchIsNarrowedToTheCreatedRange(t *testing.T) {
 	after, before := rangeOf(concepts, 0, concepts/10)
 	mid := datedBase.Add(datedYear / 2)
 	noneAfter := datedBase.Add(datedYear)
+	// 7 × 15 is the middle share of a litter of 30: a concept first written
+	// at the bound's own instant is kept — at or after.
+	require.True(t, datedAt(15, concepts).Equal(mid), "the fixture: a concept on the bound's instant")
 	for _, m := range datedModes(ctx, r) {
 		for name, f := range map[string]Filter{
 			"a tenth of the year":              {CreatedAfter: after, CreatedBefore: before},
@@ -272,8 +275,8 @@ func TestCreatedRangeCost(t *testing.T) {
 						same++
 					}
 				}
-				t.Logf("n=%d %s, %s: p50 %s, p95 %s, hits outside the range %d, rows where the answer without the range has the same concept %d of %d, of the exact first five in range the answer holds %d",
-					n, m.name, c.name, pct(c.times, 50), pct(c.times, 95), outside, same, len(c.hits), recall)
+				t.Logf("n=%d %s, %s: p50 %s, p95 %s, hits outside the range %d, rows where the answer without the range has the same concept %d of %d, of the exact first five in range the answer holds %d, the answer is the exact order in range %t",
+					n, m.name, c.name, pct(c.times, 50), pct(c.times, 95), outside, same, len(c.hits), recall, slices.Equal(exactKept(n, len(c.hits), c.f), litterOf(t, c.hits)))
 			}
 		}
 		added := engineAdded(before, engineQueries(ctx, t, r.client, diagnosed))
@@ -289,6 +292,16 @@ func exactKept(n, k int, f Filter) []int {
 		if keptBy(i, n, f) {
 			out = append(out, i)
 		}
+	}
+	return out
+}
+
+// litterOf is the answer's rows as the indexes of their concepts.
+func litterOf(t *testing.T, hits []Hit) []int {
+	t.Helper()
+	out := make([]int, 0, len(hits))
+	for _, h := range hits {
+		out = append(out, datedIndex(t, h.Path))
 	}
 	return out
 }
