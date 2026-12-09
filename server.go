@@ -182,6 +182,7 @@ func (s *Server) routes() {
 	})
 	mux.Handle("/mcp", mcp.New(s.svc, mcp.Options{
 		Version: BuildVersion(), Instructions: s.instructions, MaxResultBytes: s.cfg.MaxResultBytes, Groups: s.cfg.Tools, Logger: s.logger,
+		Wake: s.feed,
 	}).Handler())
 	// The console answers a loopback peer alone: 404 from any other, as the three
 	// routes of its login; access from outside is the operator's tunnel or proxy.

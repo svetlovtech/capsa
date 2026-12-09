@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
@@ -36,14 +37,18 @@ type fixture struct {
 	svc *service.Service
 	// plain is a plaintext token per scope profile, minted by newFixture.
 	plain map[string]string
+	// wake is the change feed's wake: the repository pings it after a write,
+	// and the event streams read the feed on it, as the server wires them.
+	wake *feedsignal.Signal
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	repo := store.New(testdb.New(t))
 	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	f := &fixture{svc: svc, plain: map[string]string{}}
-	f.srv = New(svc, Options{Version: testVersion})
+	f := &fixture{svc: svc, plain: map[string]string{}, wake: feedsignal.New()}
+	repo.SetWake(f.wake)
+	f.srv = New(svc, Options{Version: testVersion, Wake: f.wake})
 	for name, scopes := range map[string][]string{
 		tokenReader: {store.ScopeRead},
 		tokenWriter: {store.ScopeRead, store.ScopeWrite},
