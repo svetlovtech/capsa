@@ -10,6 +10,7 @@
   and the rows by folder, by type and by writer, or one line of figures a bundle when no bundle is named. A read tool of
   the `lint` group: it shows no finding a line (`okf_lint`'s) and writes nothing.
 - **skills** — `capsa-resume` and `capsa-checkpoint`: an agent reads where the work stood at the start of a session, and writes it down before its context is lost.
+- **docs** — `llms-install.md`: one short page from which an agent installs capsa, from the install to the first search.
 - **adminui** — Replay, the third screen of Activity (`/admin/replay`): a bundle's concepts as the Map's stars, played event by event over
   its change feed, its notes and its searches, with Play, a speed, a scrubber and a window of 30 days, 90 days or all; the same frame is a list
   under the canvas.
