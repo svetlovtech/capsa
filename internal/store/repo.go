@@ -13,6 +13,7 @@ import (
 
 	helix "github.com/helixdb/helix-db/sdks/go"
 
+	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/helixdb"
 )
 
@@ -36,6 +37,10 @@ type Repo struct {
 	// claimRetry is how a claim of this repository is sent again while the
 	// server answers a transaction conflict (tasks.go, claimRetry): by time.
 	claimRetry helixdb.RetryPolicy
+	// wake is the reader of the change feed: a write whose request carried
+	// audit rows pings it once the server answered (Send). nil: nothing reads
+	// the feed in this process, a command of the CLI's, and nothing is pinged.
+	wake *feedsignal.Signal
 }
 
 // writeRetry is how often a write is sent again while the server answers a
@@ -296,6 +301,13 @@ func (r *Repo) Send(ctx context.Context, w *writeBatch, opts ...SendOption) (*An
 		}
 		return nil, mapErr(err)
 	}
+	// The change feed's reader is woken after the write, never before: the
+	// rows are read from the feed, as the token behind each stream may see
+	// them. The ping says that something may have changed and never what: a
+	// write the server refused pings too, and the reader finds nothing.
+	if len(w.audits) > 0 {
+		r.wake.Ping()
+	}
 	return &Answer{raw: raw}, nil
 }
 
@@ -384,3 +396,11 @@ func (r *Repo) bundleSlug(ctx context.Context, bundleID string) (string, error) 
 // several goroutines, this is not. The index the search reads is built by
 // Config.NewRepo beside the others (helixdb.NormalisedIndex).
 func (r *Repo) SetNormalisedWords(on bool) { r.norm = on }
+
+// SetWake gives the repository the change feed's reader: from then, a write
+// whose request carried audit rows pings it once the server answered, and the event streams
+// read the feed without waiting for their tick. It is called when the
+// repository is built, before the first write, as SetNormalisedWords is. The
+// ping never blocks a write: a stream that cannot take a frame is closed by
+// its own deadline.
+func (r *Repo) SetWake(s *feedsignal.Signal) { r.wake = s }
