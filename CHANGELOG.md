@@ -10,6 +10,7 @@
 - **adminui** — the Map's control «Links · Near»: a bundle's near edges on its canvas — each concept's three nearest by meaning, in the muted ink — read when Near is chosen the first time; a star's reader names its three nearest with their scores, and the graph's route answers them with `near=1`.
 - **links** — a frontmatter field that `x-capsa-links` maps is an edge of that kind: made at an import, at a write and by the relink pass, and answered by the map and by `memory_get` with its kind. `CAPSA-W009` (a warning) names a value that is not a concept of the bundle.
 - **search** — `memory_search` and `memory_grep` take `path_prefix` (only the concepts under a path) and `stale` (`only` or `exclude`): both hold in the vector and in the word mode, and the answer's `filtered` says how many candidates `stale` took out.
+- **server** — `capsa serve` says whether a newer release is out: it asks GitHub for the latest release once a day and `GET /api/admin/update` answers the running version, that release and whether it is greater (`POST /api/admin/update/check` asks again, at most once a minute); `CAPSA_UPDATE_CHECK=off` turns it off.
 
 ### Changed
 

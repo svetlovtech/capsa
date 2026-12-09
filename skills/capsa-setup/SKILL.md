@@ -31,6 +31,9 @@ Every message an installer meets, with its cause and its fix, is in
   Ask which: hosted (the provider sees every text of a bundle) or local. `CAPSA_EMBEDDINGS_BASE_URL`,
   `CAPSA_EMBEDDINGS_API_KEY` and `CAPSA_EMBEDDINGS_MODEL` in the environment when `capsa init` runs are
   written into its env file; with Docker, `--local-embeddings` keeps the text on the machine.
+- [ ] The release check is on: `capsa serve` asks GitHub once a day whether a newer release is out, and the
+  running version leaves the host in the request's `User-Agent` — nothing else of the installation. Say so;
+  `CAPSA_UPDATE_CHECK=off` in the env file turns it off.
 
 ## 2. Install — `capsa init`
 
