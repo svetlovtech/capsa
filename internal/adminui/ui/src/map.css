@@ -213,10 +213,12 @@
 /* A state of the canvas is written at its foot, over it: the layout's
    progress, and — under Near — a read in flight, what is not made yet, how
    many stars wait. There it is seen at the first fold whatever the canvas's
-   height. */
+   height. None of them takes the pointer from the canvas: a star under the
+   line stays one to click and to drag from. */
 .map-progress,
 .map-near {
   position: absolute;
+  pointer-events: none;
   bottom: var(--space-3);
   left: var(--space-3);
   max-width: calc(100% - 2 * var(--space-3));
