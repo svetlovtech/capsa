@@ -103,7 +103,7 @@ so a chunk is findable by its words from the moment it is written.
   (`prefix`, to recognise a token in a listing).
 - Scopes: `read`, `write`, `admin`. `read` is the readers (`memory_search`,
   `memory_get`, `memory_list`, `memory_changes`, `task_list`, and
-  the report of `okf_lint`); `write` is the writers (`memory_put`, `memory_edit`,
+  the report of `okf_lint`); `write` is the writers (`memory_store`, `memory_edit`,
   `memory_deprecate`, the task tools,
   and `okf_lint` with `fix: "apply"`); `admin` is every `/api/admin` route. A
   token with no scope given gets `read`; an unknown scope is refused. The scope
@@ -268,7 +268,7 @@ minute. Every sentence of this section is held by a test, in
   reads as unverified until a person confirms it again (OKF §5.3). An identical
   re-put is still a no-op.
 - **A claimed task is its holder's to write** ([docs/tasks.md](docs/tasks.md)
-  §3): `memory_put`, `memory_edit`, a deprecation and a linter's fix over MCP or
+  §3): `memory_store`, `memory_edit`, a deprecation and a linter's fix over MCP or
   the admin API are refused while another token holds the lease. A writer with
   no token of its own holds no lease either, so any live lease on the task
   refuses its write — `capsa lint --slug --fix` leaves a claimed task alone, and

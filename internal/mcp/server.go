@@ -204,10 +204,6 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 	if len(skipped) > 0 {
 		sdk.AddReceivingMiddleware(refuseUnlisted(skipped))
 	}
-	// Added last, so run first: the SDK wraps the handler it has.
-	for from, to := range legacyNames {
-		sdk.AddReceivingMiddleware(legacyName(from, to))
-	}
 	s.servers[key] = sdk
 	return sdk
 }
@@ -420,32 +416,6 @@ func slimOutput(s *jsonschema.Schema) {
 	}
 	if s.Items != nil {
 		slimOutput(s.Items)
-	}
-}
-
-// legacyNames are a tool's former names, for the one release after a rename: memory_put was
-// renamed memory_store (docs/mcp.md §3). A call to a former name is the call to the tool
-// with the hint beside it; a former name is in no tools/list.
-var legacyNames = map[string]string{"memory_put": putTool.Name}
-
-// legacyName answers a call to from as the call to to, with the hint that
-// from is going. It is added after refuseUnlisted, which makes it run
-// before it: the call meets the scope rule under the tool's name.
-func legacyName(from, to string) gomcp.Middleware {
-	hint := fmt.Sprintf("%s is now %s and is removed in the next release: call %s.", from, to, to)
-	return func(next gomcp.MethodHandler) gomcp.MethodHandler {
-		return func(ctx context.Context, method string, req gomcp.Request) (gomcp.Result, error) {
-			call, ok := req.(*gomcp.CallToolRequest)
-			if !ok || call.Params == nil || call.Params.Name != from {
-				return next(ctx, method, req)
-			}
-			call.Params.Name = to
-			res, err := next(ctx, method, req)
-			if out, is := res.(*gomcp.CallToolResult); err == nil && is {
-				out.Content = append(out.Content, &gomcp.TextContent{Text: hint})
-			}
-			return res, err
-		}
 	}
 }
 

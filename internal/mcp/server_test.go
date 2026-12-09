@@ -223,30 +223,6 @@ func (e *endpoint) fails(name, args string) string {
 	return text
 }
 
-// A tool's former name answers for one release: the call is the tool's — the same scope, arguments
-// and answer — with the hint beside it; the former name is in no tools/list.
-func TestFormerNameAnswersWithTheHint(t *testing.T) {
-	f := newFixture(t)
-	e := f.endpoint(t, f.plain[tokenWriter])
-	reader := f.endpoint(t, f.plain[tokenReader])
-	_, list := e.rpc("tools/list", "{}")
-	for _, tool := range list.Result.Tools {
-		assert.NotContains(t, legacyNames, tool.Name, "a former name is not listed")
-	}
-	file := "---\ntype: Note\n---\n# Beacon\n\nChecked on Tuesdays.\n"
-	_, env := e.rpc("tools/call", `{"name":"memory_put","arguments":{"bundle":"ops","path":"notes/beacon","content":`+js(file)+`}}`)
-	require.False(t, env.Result.IsError)
-	require.Len(t, env.Result.Content, 2, "the answer and the hint")
-	stored := mustJSON(t, env.Result.Content[0]["text"].(string))
-	assert.Equal(t, "notes/beacon", stored[keyPath])
-	assert.EqualValues(t, 1, stored[keyVersion])
-	assert.Equal(t, "memory_put is now memory_store and is removed in the next release: call memory_store.", env.Result.Content[1]["text"])
-	// The write is the tool's own: a write under its name finds the version.
-	assert.EqualValues(t, 2, e.must(toolMemoryStore, `{"bundle":"ops","path":"notes/beacon","content":`+js(file+"More.\n")+`}`)[keyVersion])
-	// And the scope rule is the tool's: a reader is refused as by the name.
-	assert.Contains(t, reader.fails("memory_put", `{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}`), `this token (reader) has no "write" scope`)
-}
-
 // bare are the argument names that need no description: the name is the
 // description, and a catalog a model reads on every turn pays for every byte.
 var bare = map[string]bool{

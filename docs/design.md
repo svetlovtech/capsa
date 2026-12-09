@@ -125,7 +125,7 @@ The writes, the optional reranker stage and the indexing worker are in
     [mcp.md](mcp.md) and the README's configuration table. No model is called on
     a write. An agent stores while the session lives — `memory_store`, a draft
     when its place is unsure, a task through `task_create` — and nothing waits for
-    a later pass. Knowledge that must be found later goes through `memory_put`.
+    a later pass. Knowledge that must be found later goes through `memory_store`.
 
 ### Near edges
 

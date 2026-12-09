@@ -147,10 +147,6 @@ a short answer means the candidates ran out.
 | `memory_grep` | read | `bundle`, `needle` (required: 1–256 characters on one line, a literal), `ignore_case` (default true), `context` (0–5 lines, default 2), `limit` (1–100 lines, default 20), `cursor`, `path_prefix`, `stale` (both as `memory_search` takes them) | `{bundle, needle, matches[{path, line, text, before[], after[]}], truncated?, next_cursor?, filtered?}`. Reads every concept's stored source, the frontmatter and the body alike, never the chunks' text. The `literal` group, off by default: `CAPSA_TOOLS=memory,literal`. |
 | `memory_edit` | write | `bundle`, `path`, `section` (required), `content`, `append`, `delete`, `rename`, `expected_version` (minimum 1) | `{bundle, path, version, changed, op, lint?}` — `op` is `replace`, `append`, `delete` or `rename`; `changed` is false when the edit lands the text already there. `section` is a heading's text (`Parent > Child` when the text appears twice). `append` adds a new section at the end of the body; `delete` takes the subsections with it; `rename` keeps the text. Refused: an operation without its `content` or with another, and a `type: Task`. |
 
-
-`memory_put` is a former name of `memory_store`: the call is made as
-`memory_store`, the answer says so, and the name is in no `tools/list`.
-
 ### Lint
 
 | Tool | Scope | Parameters | Result |

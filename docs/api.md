@@ -79,7 +79,7 @@ a claimed task; an open task is cancelled, and a closed one reopened, by any tok
 
 ## The version check: `expected_version`
 
-It means on this door what it means on `memory_put` and `memory_edit`: **absent is no check,
+It means on this door what it means on `memory_store` and `memory_edit`: **absent is no check,
 `0` creates only, `n` must match.** A concept that changed since the caller read it answers
 **409** and is left alone; a write of unchanged content is a success (`created: false`), never a
 conflict. The check is a read before the write, not an atomic compare-and-set — it catches a

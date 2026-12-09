@@ -186,7 +186,7 @@ name and a writer, never a body, a title or a description:
 
 ### One file, no bundle
 
-`okf.LintContent` is the check before a `memory_put`. The rules of the file
+`okf.LintContent` is the check before a `memory_store`. The rules of the file
 run, and the rules that need the neighbours do not: a broken link, a path
 field that names a missing concept, Task dependencies, the index, the version,
 an island, a shared title, the missing targets.
@@ -210,7 +210,7 @@ auto-approved reads would store fixes without asking.
 |---|---|---|
 | `bundle` | string | a stored bundle: lint it |
 | `path` | string | with `bundle`: lint that concept only. With `content`: the draft's concept id |
-| `content` | string | a draft OKF file: the inline check, the rules of one file, without the bundle (cannot be fixed here; write the fixed text with `memory_put`) |
+| `content` | string | a draft OKF file: the inline check, the rules of one file, without the bundle (cannot be fixed here; write the fixed text with `memory_store`) |
 | `fix` | `"none"` (default) \| `"dry_run"` \| `"apply"` | `dry_run` says what apply would change; `apply` stores the safe fixes as new versions — the `write` scope, a whole bundle, with no `path` |
 
 Output: the `LintReport` — `source` `"stored"` or `"content"`, `errors`,
