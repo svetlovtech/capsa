@@ -98,8 +98,8 @@ func New(svc *service.Service, opts Options) *Server {
 }
 
 // Handler is the authenticated /mcp endpoint: bearer.Wrap, then the origin check the revision
-// requires, then the stateless transport (POST only; nothing is kept between requests, so N
-// replicas serve one URL).
+// requires, then the Events extension's check of the name header, then the stateless transport
+// (POST only; nothing is kept between requests, so N replicas serve one URL).
 func (s *Server) Handler() http.Handler {
 	transport := gomcp.NewStreamableHTTPHandler(func(r *http.Request) *gomcp.Server {
 		return s.serverFor(bearer.From(r.Context()))
@@ -117,6 +117,9 @@ func (s *Server) Handler() http.Handler {
 	// The SDK applies none by default; the standard library's protection rejects browser
 	// cross-origin requests and lets requests without browser metadata (agents, curl) through.
 	gate := http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !eventsNameChecked(w, r) {
+			return
+		}
 		transport.ServeHTTP(w, r.WithContext(service.WithCaller(r.Context(), headerCaller(r))))
 	}))
 	return bearer.Wrap(s.svc, "", gate)
@@ -163,16 +166,21 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 	}
 	sdk := gomcp.NewServer(&gomcp.Implementation{Name: "capsa", Title: "capsa memory", Version: s.opts.Version}, &gomcp.ServerOptions{
 		Instructions: s.opts.Instructions,
-		// No logging capability: the revision deprecates it.
-		Capabilities: &gomcp.ServerCapabilities{},
-		SchemaCache:  s.schemas,
-		Logger:       slog.New(sdkLog{s.opts.Logger.Handler()}),
+		Capabilities: &gomcp.ServerCapabilities{
+			// No logging capability: the revision deprecates it. The Events
+			// extension is advertised, with no list-change notification: its
+			// one event type never changes.
+			Extensions: map[string]any{eventsExtension: map[string]any{"listChanged": false}},
+		},
+		SchemaCache: s.schemas,
+		Logger:      slog.New(sdkLog{s.opts.Logger.Handler()}),
 		// Every cacheable result is one token's view: private, never the SDK's default of public.
 		SetCacheable: func(_ context.Context, _ gomcp.Request, c *gomcp.Cacheable) {
 			c.TTLMs, c.CacheScope = cacheTTL, cacheScopePrivate
 		},
 	})
 	order, skipped := s.registerTools(sdk, set, eff)
+	s.registerEvents(sdk)
 	sdk.AddReceivingMiddleware(orderTools(order))
 	if len(skipped) > 0 {
 		sdk.AddReceivingMiddleware(refuseUnlisted(skipped))
