@@ -17,7 +17,7 @@ import { Link } from './router.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { TAU, clamp, drawStar, fit, fitLayout, hueOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
-import { applyEvent, loadReplay, newFrame, onBand, resetFrame } from './replay-data.js'
+import { HIT, applyEvent, hitAlpha, hitLife, hitStagger, loadReplay, newFrame, onBand, resetFrame } from './replay-data.js'
 import './replay.css'
 
 const enc = encodeURIComponent
@@ -35,6 +35,11 @@ const SPEEDS = [2, 8, 32]
 // write's light, a delete's fade, a note's square arriving on the band.
 const FLIGHT = 440
 const EFFECT = 520
+// What a search leaves on the centre: a count beside it, a hollow ring that
+// fades when nothing was found. A star's ray from the centre when a search
+// lights it.
+const CENTRE = 700
+const RAY = 260
 // The orbs in flight at once; an event that finds none free lands at once.
 const ORBS = 96
 const NEVER = -1e12
@@ -46,6 +51,10 @@ const WRITE = 2
 const DELETE = 3
 // A consolidation's light on a star the note was written into.
 const LIGHT = 4
+// A search's light on the centre: its count, or a hollow ring for an empty
+// answer.
+const COUNT = 1
+const EMPTY = 2
 const ease = (p) => 1 - (1 - p) ** 3
 // drawnCount is the stars a frame draws.
 const drawnCount = (frame) => frame.visible.reduce((sum, v) => sum + v, 0)
@@ -122,9 +131,9 @@ function bandOf(w, h, n, j) {
 
 // drawReplay paints a frame: the actors' ring, the lines between the stars
 // that are drawn, the stars (a deleted one a hollow ring), the centre a
-// search travels to, and the log band with its notes — filled while one
-// waits, an outline once it is consolidated. Everything is passed in; it
-// asks nothing, and nothing is made while it paints.
+// search travels to and what it leaves there, the log band with its notes —
+// filled while one waits, an outline once it is consolidated. Everything is
+// passed in; it asks nothing, and nothing is made while it paints.
 function drawReplay(canvas, r) {
   const dpr = window.devicePixelRatio || 1
   const w = canvas.width / dpr
@@ -135,7 +144,7 @@ function drawReplay(canvas, r) {
   const fg = tokenOf(canvas, '--color-fg')
   const muted = tokenOf(canvas, '--color-muted')
   const body = tokenOf(canvas, '--font-body')
-  const { nodes, ends, pos, view, frame, actors, ring, band, bandFxAt, lit, under, selected, fx, flights, now } = r
+  const { nodes, ends, pos, view, frame, actors, ring, band, bandFxAt, lit, under, selected, fx, flights, hitAt, hitRank, hitOf, centre, now } = r
   const { visible, hollow } = frame
   const halo = (X, Y, r, p, hue) => {
     ctx.globalAlpha = 0.7 * (1 - p)
@@ -161,7 +170,9 @@ function drawReplay(canvas, r) {
   }
   ctx.stroke()
 
-  // The centre, where a search arrives.
+  // The centre, where a search arrives, and what the last one left there:
+  // its count when no star of its row is in the frame, a hollow ring that
+  // fades when nothing was found. Still, it is the next event that clears it.
   const cx = w / 2
   const cy = (TOP + h - BAND) / 2
   ctx.globalAlpha = 0.6
@@ -169,6 +180,28 @@ function drawReplay(canvas, r) {
   ctx.beginPath()
   ctx.arc(cx, cy, 3.5, 0, TAU)
   ctx.stroke()
+  if (centre.kind) {
+    const p = centre.at > NEVER ? clamp((now - centre.at) / CENTRE, 0, 1) : 0
+    if (p < 1) {
+      ctx.globalAlpha = 1 - p
+      ctx.strokeStyle = fg
+      ctx.fillStyle = fg
+      ctx.lineWidth = 1.5
+      if (centre.kind === EMPTY) {
+        ctx.beginPath()
+        ctx.arc(cx, cy, 6 + 14 * p, 0, TAU)
+        ctx.stroke()
+      } else {
+        ctx.beginPath()
+        ctx.arc(cx, cy, 4 + 3 * p, 0, TAU)
+        ctx.fill()
+        ctx.textAlign = 'left'
+        ctx.font = `11px ${body}`
+        ctx.fillText(`${centre.count} answered`, cx + 14, cy + 4)
+      }
+      ctx.globalAlpha = 1
+    }
+  }
 
   // The actors' ring and its marks.
   ctx.globalAlpha = 0.3
@@ -257,6 +290,34 @@ function drawReplay(canvas, r) {
       drawStar(ctx, n, X, Y, r0, paint, true)
       ctx.globalAlpha = 1
     } else drawStar(ctx, n, X, Y, r0, paint, Boolean(hollow[i]))
+    // A search's light on a star its row kept: a ray from the centre as it
+    // lights, then a glow that fades — the first of a row the brightest and
+    // the longest.
+    if (hitAt[i] > NEVER && now - hitAt[i] < HIT) {
+      const size = hitOf[i]
+      const t = now - hitAt[i]
+      const life = hitLife(hitRank[i], size)
+      if (t >= 0 && t < life) {
+        const colour = paint.colour(paint.light.stable, paint.chroma, hueOf(nodes[i].type))
+        const q = t / life
+        if (t < RAY) {
+          ctx.globalAlpha = 0.5 * (1 - t / RAY)
+          ctx.strokeStyle = colour
+          ctx.lineWidth = 1
+          ctx.beginPath()
+          ctx.moveTo(cx, cy)
+          ctx.lineTo(X, Y)
+          ctx.stroke()
+        }
+        ctx.globalAlpha = hitAlpha(hitRank[i], size) * (1 - q)
+        ctx.strokeStyle = colour
+        ctx.lineWidth = 2
+        ctx.beginPath()
+        ctx.arc(X, Y, r0 + 3 + 5 * q, 0, TAU)
+        ctx.stroke()
+        ctx.globalAlpha = 1
+      }
+    }
     // Under reduced motion a star the event reached keeps a light.
     if (lit && lit[i]) {
       ctx.strokeStyle = paint.colour(paint.light.stable, paint.chroma, hueOf(n.type))
@@ -456,6 +517,12 @@ function useClock(model, reduced, paintRef, places) {
       fxKind: new Uint8Array(model.nodes.length),
       bandFxAt: new Float64Array(model.band.length).fill(NEVER),
       lit: new Uint8Array(model.nodes.length),
+      // A search's light on each star: when it began, its place in the row
+      // and the row's size; and what the last search left on the centre.
+      hitAt: new Float64Array(model.nodes.length).fill(NEVER),
+      hitRank: new Uint16Array(model.nodes.length),
+      hitOf: new Uint16Array(model.nodes.length),
+      centre: { at: NEVER, kind: 0, count: 0 },
       shown: null,
     }
   }
@@ -472,7 +539,34 @@ function useClock(model, reduced, paintRef, places) {
   const moving = (now) => {
     for (let i = 0; i < C.fxKind.length; i++) if (C.fxKind[i] && now - C.fxAt[i] < EFFECT) return true
     for (let j = 0; j < C.bandFxAt.length; j++) if (C.bandFxAt[j] > NEVER && now - C.bandFxAt[j] < EFFECT) return true
+    if (C.centre.kind && C.centre.at > NEVER && now - C.centre.at < CENTRE) return true
+    // A light not yet begun is in the future; one begun lives under HIT.
+    const since = now - HIT
+    for (let i = 0; i < C.hitAt.length; i++) if (C.hitAt[i] > since) return true
     return false
+  }
+  // reach lights what a search answered: its stars that are in the frame,
+  // in their order — the first the brightest and the longest. A row with no
+  // star there, or an empty answer, lights the centre alone. at is NEVER
+  // when the light is still.
+  const reach = (e, at) => {
+    const n = e.hits.length
+    const stagger = hitStagger(n)
+    let seen = 0
+    for (let j = 0; j < n; j++) {
+      const i = e.hits[j]
+      if (!C.frame.visible[i]) continue
+      if (reduced) C.lit[i] = 1
+      else {
+        C.hitAt[i] = at + seen * stagger
+        C.hitRank[i] = j
+        C.hitOf[i] = n
+      }
+      seen++
+    }
+    C.centre.at = at
+    C.centre.kind = !e.results ? EMPTY : seen ? 0 : COUNT
+    C.centre.count = e.results
   }
   // apply steps the frame by an event that has landed.
   const apply = (e) => {
@@ -482,6 +576,7 @@ function useClock(model, reduced, paintRef, places) {
       C.lit.fill(0)
       if (e.star !== undefined) C.lit[e.star] = 1
       for (const i of e.to || []) C.lit[i] = 1
+      if (e.kind === 'search') reach(e, NEVER)
     }
   }
   // land ends an orb: the event steps when the orb carried it, and the star
@@ -490,22 +585,33 @@ function useClock(model, reduced, paintRef, places) {
     f.live = false
     const e = events[f.i]
     if (f.apply) apply(e)
+    if (f.search) return reach(e, now)
     if (f.star < 0 || reduced) return
     C.fxAt[f.star] = now
     C.fxKind[f.star] = f.consolidates ? LIGHT : e.kind === 'delete' ? DELETE : model.born[f.star] === f.i ? BIRTH : WRITE
   }
   // launch starts one orb of event i between two places. apply says the
-  // event waits for this orb; an orb that reaches a star lights it.
-  const launch = (i, now, from, to, apply, star, consolidates = false) => {
+  // event waits for this orb; an orb that reaches a star lights it; an orb
+  // that reaches the centre carries a search.
+  const launch = (i, now, from, to, apply, star, consolidates = false, search = false) => {
     const f = C.flights.find((o) => !o.live)
     if (!f || !from || !to) return false
-    Object.assign(f, { live: true, i, apply, star, consolidates, start: now, end: now + FLIGHT, x0: from[0], y0: from[1], x1: to[0], y1: to[1], colour: from[2] })
+    Object.assign(f, { live: true, i, apply, star, consolidates, search, start: now, end: now + FLIGHT, x0: from[0], y0: from[1], x1: to[0], y1: to[1], colour: from[2] })
     return true
   }
   // begin starts an event: its orb leaves, or the event lands at once —
   // under reduced motion, when no orb is free, or when it has nowhere to go.
   const begin = (i, now) => {
     const e = events[i]
+    // A search's orb reaches the centre, and what it answered lights then.
+    if (e.kind === 'search') {
+      if (reduced) return apply(e)
+      if (!launch(i, now, places.current.from(e), places.current.centre(e), true, -1, false, true)) {
+        apply(e)
+        reach(e, now)
+      }
+      return
+    }
     if (reduced || (e.kind !== 'write' && e.kind !== 'delete' && e.kind !== 'consolidate')) {
       apply(e)
       // A note's square grows into its place on the band.
@@ -551,6 +657,8 @@ function useClock(model, reduced, paintRef, places) {
     for (const f of C.flights) f.live = false
     C.fxKind.fill(0)
     C.bandFxAt.fill(NEVER)
+    C.hitAt.fill(NEVER)
+    C.centre.kind = 0
     resetFrame(model, C.frame, k)
     C.k = k
     C.lit.fill(0)
@@ -619,6 +727,10 @@ function useClock(model, reduced, paintRef, places) {
     bandFxAt: C.bandFxAt,
     lit: C.lit,
     flights: C.flights,
+    hitAt: C.hitAt,
+    hitRank: C.hitRank,
+    hitOf: C.hitOf,
+    centre: C.centre,
     toggle,
     goTo,
     next,
@@ -692,14 +804,17 @@ function Replay({ slug }) {
     const canvas = canvasRef.current
     if (!canvas || !layout || !box.w) return
     if (!paintOf.current) paintOf.current = starPaint(canvas.getContext('2d'))
-    drawReplay(canvas, { nodes, ends, pos: layout, view: view.current, frame: clock0.frame, actors, ring, band, bandFxAt: clock0.bandFxAt, lit: clock0.lit, under, selected: selectedIndex, fx: clock0.fx, flights: clock0.flights, now, paint: paintOf.current })
+    drawReplay(canvas, { nodes, ends, pos: layout, view: view.current, frame: clock0.frame, actors, ring, band, bandFxAt: clock0.bandFxAt, lit: clock0.lit, under, selected: selectedIndex, fx: clock0.fx, flights: clock0.flights, hitAt: clock0.hitAt, hitRank: clock0.hitRank, hitOf: clock0.hitOf, centre: clock0.centre, now, paint: paintOf.current })
   }
   const paintOf = useRef(null)
-  // An orb leaves the actor's mark or a note's square and reaches a star.
+  // An orb leaves the actor's mark or a note's square and reaches a star, or
+  // the centre.
   const placeOf = (i) => (layout ? [layout.x[i] * view.current.k + view.current.tx, layout.y[i] * view.current.k + view.current.ty] : null)
-  const places = useRef({ from: () => null, star: () => null, square: () => null })
+  const places = useRef({ from: () => null, star: () => null, square: () => null, centre: () => null })
   places.current = {
     star: placeOf,
+    // The centre of the field, where a search's orb arrives.
+    centre: () => (box.w ? [box.w / 2, (TOP + box.h - BAND) / 2] : null),
     // A note's square on the band, in the band's ink.
     square: (e) => {
       const j = clock0.frame.bandAt.get(e.note)
@@ -911,7 +1026,7 @@ function Replay({ slug }) {
               </div>
               <Hover model={model} frame={frame} under={under} />
               <p className="help">
-                Space plays and pauses when the canvas has the focus; the arrow keys step by one event. A mark on the ring above is an actor; a square on the band under the field is a note, filled while it waits and empty once its light has reached the concepts that cite it.
+                Space plays and pauses when the canvas has the focus; the arrow keys step by one event. A mark on the ring above is an actor; a square on the band under the field is a note, filled while it waits and empty once its light has reached the concepts that cite it. A search is an orb to the centre: the stars its row kept light up in their order, the first brightest and the longest; a hollow ring at the centre is an empty answer.
                 {model.tasks > 0 ? ` The ${model.tasks} tasks of the bundle are on the Board, and their rows are in the list alone.` : ''}
               </p>
               <div className="table-wrap">
