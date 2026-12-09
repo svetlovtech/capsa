@@ -31,7 +31,7 @@ func TestListVersionsIsNewestFirst(t *testing.T) {
 	assert.False(t, versions[1].CreatedAt.IsZero())
 	assert.False(t, versions[0].CreatedAt.Before(versions[1].CreatedAt), "the newer version is not older")
 
-	versions, err = r.ListVersions(ctx, 9999)
+	versions, err = r.ListVersions(ctx, goneID)
 	require.NoError(t, err)
 	assert.Empty(t, versions, "a concept that is not there has none")
 }
@@ -76,9 +76,9 @@ func TestListVersionsPageAndGetVersion(t *testing.T) {
 	_, err = r.GetVersion(ctx, res.ID, 9)
 	require.ErrorIs(t, err, ErrNotFound, "a version the concept never had")
 
-	none, err := r.ListVersionsPage(ctx, 9999, 0, 0)
+	none, err := r.ListVersionsPage(ctx, goneID, 0, 0)
 	require.NoError(t, err)
 	assert.Empty(t, none, "a concept that is not there has none")
-	_, err = r.GetVersion(ctx, 9999, 1)
+	_, err = r.GetVersion(ctx, goneID, 1)
 	assert.ErrorIs(t, err, ErrNotFound)
 }

@@ -46,7 +46,7 @@ func TestListNeighborsBothWays(t *testing.T) {
 	nb, err = r.ListNeighbors(ctx, d)
 	require.NoError(t, err)
 	assert.Equal(t, []Neighbor{{Path: "a", Kind: kindSource, Out: false}}, nb, "the link that reaches d, from a")
-	nb, err = r.ListNeighbors(ctx, 99999)
+	nb, err = r.ListNeighbors(ctx, goneID)
 	require.NoError(t, err)
 	assert.Empty(t, nb, "an unknown concept has no neighbours")
 }
@@ -82,7 +82,7 @@ func TestListDependsOnNamesTheStatusOfEachTarget(t *testing.T) {
 	deps, err = r.ListDependsOn(ctx, nil)
 	require.NoError(t, err)
 	assert.Empty(t, deps)
-	deps, err = r.ListDependsOn(ctx, []int64{99999})
+	deps, err = r.ListDependsOn(ctx, []int64{goneID})
 	require.NoError(t, err)
 	assert.Empty(t, deps, "an unknown id is no row")
 }
