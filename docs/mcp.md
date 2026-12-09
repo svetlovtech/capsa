@@ -68,24 +68,24 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 9 | 17 201 | 17 201 |
-| `all` | `write` | 18 | 30 187 | 30 187 |
-| `all` | `all` | 18 | 30 187 | 30 187 |
-| `memory` | `read` | 5 | 7 424 | 7 424 |
-| `memory` | `write` | 9 | 12 436 | 12 436 |
-| `memory` | `all` | 9 | 12 436 | 12 436 |
-| `memory+consolidate` | `read` | 6 | 10 815 | 10 815 |
-| `memory+consolidate` | `write` | 11 | 17 311 | 17 311 |
-| `memory+consolidate` | `all` | 11 | 17 311 | 17 311 |
-| `memory+lint` | `read` | 7 | 12 207 | 12 207 |
-| `memory+lint` | `write` | 11 | 17 219 | 17 219 |
-| `memory+lint` | `all` | 11 | 17 219 | 17 219 |
-| `memory+tasks` | `read` | 6 | 9 027 | 9 027 |
-| `memory+tasks` | `write` | 14 | 20 529 | 20 529 |
-| `memory+tasks` | `all` | 14 | 20 529 | 20 529 |
-| `core` | `read` | 3 | 4 434 | 4 434 |
-| `core` | `write` | 5 | 7 956 | 7 956 |
-| `core` | `all` | 5 | 7 956 | 7 956 |
+| `all` | `read` | 9 | 17 855 | 17 855 |
+| `all` | `write` | 18 | 30 841 | 30 841 |
+| `all` | `all` | 18 | 30 841 | 30 841 |
+| `memory` | `read` | 5 | 8 078 | 8 078 |
+| `memory` | `write` | 9 | 13 090 | 13 090 |
+| `memory` | `all` | 9 | 13 090 | 13 090 |
+| `memory+consolidate` | `read` | 6 | 11 469 | 11 469 |
+| `memory+consolidate` | `write` | 11 | 17 965 | 17 965 |
+| `memory+consolidate` | `all` | 11 | 17 965 | 17 965 |
+| `memory+lint` | `read` | 7 | 12 861 | 12 861 |
+| `memory+lint` | `write` | 11 | 17 873 | 17 873 |
+| `memory+lint` | `all` | 11 | 17 873 | 17 873 |
+| `memory+tasks` | `read` | 6 | 9 681 | 9 681 |
+| `memory+tasks` | `write` | 14 | 21 183 | 21 183 |
+| `memory+tasks` | `all` | 14 | 21 183 | 21 183 |
+| `core` | `read` | 3 | 4 980 | 4 980 |
+| `core` | `write` | 5 | 8 502 | 8 502 |
+| `core` | `all` | 5 | 8 502 | 8 502 |
 | — | `instructions` | — | 845 |
 
 A group set is a value of `CAPSA_TOOLS` (`all` is every group, `+` adds a
@@ -102,7 +102,7 @@ with `bge-m3` on a local Ollama: `memory_search` 2 355 bytes, `memory_get`
 
 | Tool | What is cut, and how the rest is fetched |
 | --- | --- |
-| `memory_get`, `task_claim` | A content longer than the budget is a window from `offset` of at most `limit` bytes, with `truncated: true`, `next_offset` and `content_bytes`; the windows, end to end, are the file. A concept whose own fields are over the budget has its `neighbors` cut too, and says `neighbors_total`; its near edges go after them, the farthest first. |
+| `memory_get`, `task_claim` | A content longer than the budget is a window from `offset` of at most `limit` bytes, with `truncated: true`, `next_offset` and `content_bytes`; the windows, end to end, are the file. A concept whose own fields are over the budget has its `neighbors` cut too, and says `neighbors_total`; its near edges go after them, the farthest first. With `section`, the windows, the offsets and `content_bytes` are the section's. |
 | `memory_search` | Every chunk text is shortened first, to the same number of bytes, each ending with ` …(+N bytes)`. When the hits' metadata does not fit, hits go from the end and `hits_dropped` says how many. |
 | `memory_list`, `task_list` | A page is cut to the budget and the cursor follows the last row kept. |
 | `okf_lint` | A cut report says `truncated: true` and `findings_total`; when the `missing_targets` alone are over the budget, the least wanted go. |
@@ -134,13 +134,13 @@ bundle (`TestParameterRatchet`).
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
 | `memory_search` | read | `query` (required), `bundle`, `type` (an exact, case-sensitive match), `tags[]` (a concept carrying any of them), `limit` (1–50, default 8), `include_deprecated`, `fields[]` (the hit's keys; at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?}`. Does not search the episode log. `mode` is `vector`, or `fts` when no embeddings provider answered and the word search did (BM25), with `+rerank` when a reranker ordered the candidates. `score` is the cosine similarity in `vector` mode and the BM25 score in `fts`; the two are not comparable. `fields` projects each hit to the named keys. |
-| `memory_get` | read | `bundle`, `path` (required), `near`, `offset`, `limit` | `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, near?, near_pending?, truncated, next_offset?, content_bytes?, neighbors_total?}`; a neighbour is `{path, kind, out}` — `out` true when the link leaves the concept. `near: true` adds `near`, the concept's three nearest of its bundle by their vectors, the nearest first — `{path, title, score}` — or `near_pending: true` while the pass has not made them. |
+| `memory_get` | read | `bundle`, `path` (required), `near`, `offset`, `limit`, `section` (a heading, as `memory_edit` names one: `Rollback`, or `Restore > Backup` when the text appears twice), `version` (minimum 1) | `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, near?, near_pending?, truncated, next_offset?, content_bytes?, section?, next_section?, latest_version?, current?, neighbors_total?}`; a neighbour is `{path, kind, out}` — `out` true when the link leaves the concept. `near: true` adds `near`, the concept's three nearest of its bundle by their vectors, the nearest first — `{path, title, score}` — or `near_pending: true` while the pass has not made them. With neither `section` nor `version`: the file as it stands. With `section` (`{"bundle": "ops", "path": "runbooks/restore", "section": "Rollback"}`): the section's text alone — `section` is the heading as the file writes it and `next_section` the heading that follows it, absent at the last. With `version` (`"version": 1`): the file as it was written then, under the concept's fields as they stand — `version` is the one read, `latest_version` the concept's, `current` false when they differ. Both given: that version's section. |
 | `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `fields[]` (the row's keys) | `{concepts[…], next_cursor?, slim?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}`. Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search`. |
 | `memory_store` | write | `bundle`, `path`, `content` (required), `expected_version`, `derived_from[]` (1–200 episode ids) | `{bundle, path, version, created, status, trust_tier, changed, lint?, near?}`. `expected_version`: absent is no check; `0` creates only; `n` must be the stored version, else a conflict naming both. A retried write of the content already stored is a no-op success (`changed: false`). `lint` is what the linter found in the file as stored, `{errors, warnings}`; the write is never refused for it. `near`, on a create alone: `{mode, fallback_reason?, truncated?, related[{path, type, title, status, trust_tier, score}]}` — up to three nearest concepts of the bundle; a mirror, not a gate. `derived_from` goes into the file's `x-capsa-derived-from` and the audit row; every id must be an episode of the bundle, and on a `human-reviewed` concept a write with it is refused. |
 | `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version, changed}`. Nothing is deleted. Deprecating what is deprecated already changes nothing. |
 | `memory_remember` | write | `bundle`, `text` (required, at most 64 KiB) | `{episode_id}`. Append-only; `memory_search` does not search it. |
 | `memory_whoami` | any | — | `{name, scopes, bundles, all_bundles, version, catalog_hash}` — `catalog_hash` covers the server's version and instructions, its tool groups and the token's own. |
-| `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; absent: a baseline at the head) or `since_time` (RFC 3339 with an offset: the feed opens at its first change at or after it; both given is refused), `limit` (1–500, default 100), `bundle` | `{changes[{cursor, at, kind, actor?, token_id?, bundle, path?, version?}], next_cursor, has_more}`, oldest first. The kinds: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `task.cancel`, `task.reopen`, `task.reorder`, `bundle.import`, `bundle.delete`, `episode.consolidate`. Identifiers and versions only, never content; never assume an order within one write. `actor` is the token's name and `token_id` its id, so two tokens of one name are told apart (a row written before carries none). |
+| `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; absent: a baseline at the head) or `since_time` (RFC 3339 with an offset: the feed opens at its first change at or after it; both given is refused), `limit` (1–500, default 100), `bundle`, `path` (with `bundle`: that concept's rows alone, oldest first — `memory_changes(bundle: "ops", path: "runbooks/restore", since: 0)`; a path the bundle does not hold is an empty page; an import's or a deletion's row names no path and is not among them) | `{changes[{cursor, at, kind, actor?, token_id?, bundle, path?, version?}], next_cursor, has_more}`, oldest first. The kinds: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `task.cancel`, `task.reopen`, `task.reorder`, `bundle.import`, `bundle.delete`, `episode.consolidate`. Identifiers and versions only, never content; never assume an order within one write. `actor` is the token's name and `token_id` its id, so two tokens of one name are told apart (a row written before carries none). |
 | `memory_grep` | read | `bundle`, `needle` (required: 1–256 characters on one line, a literal), `ignore_case` (default true), `context` (0–5 lines, default 2), `limit` (1–100 lines, default 20), `cursor` | `{bundle, needle, matches[{path, line, text, before[], after[]}], truncated?, next_cursor?}`. Reads every concept's stored source, the frontmatter and the body alike, never the chunks' text. The `literal` group, off by default: `CAPSA_TOOLS=memory,consolidate,literal`. |
 | `memory_edit` | write | `bundle`, `path`, `section` (required), `content`, `append`, `delete`, `rename`, `expected_version` (minimum 1), `derived_from[]` (1–200 episode ids) | `{bundle, path, version, changed, op, lint?}` — `op` is `replace`, `append`, `delete` or `rename`; `changed` is false when the edit lands the text already there. `section` is a heading's text (`Parent > Child` when the text appears twice). `append` adds a new section at the end of the body; `delete` takes the subsections with it; `rename` keeps the text. Refused: an operation without its `content` or with another, and a `type: Task`. |
 
@@ -185,6 +185,10 @@ cause ends with what to do next and carries a slug and a path, never content.
 | The call | The text |
 | --- | --- |
 | `memory_get`, `memory_edit`, `memory_deprecate` on a path the bundle does not hold | `Error: memory_get: not found: <bundle>/<path>; memory_search or memory_list shows the paths of <bundle>` |
+| `memory_get` on a heading the file does not have | `Error: memory_get: no heading "Ghost" in <path>; its headings: <each heading, as many as the byte budget holds, the rest counted>` |
+| `memory_get` on a heading that names two sections | `Error: memory_get: capsa: invalid section: "Notes" names 2 sections; name it as "Parent > Child"` |
+| `memory_get` on a version the concept never had | `Error: memory_get: <bundle>/<path> has no version 9; its latest is 3` |
+| `memory_changes` with a path and no bundle | `Error: memory_changes: capsa: a path narrows the feed to one bundle; name the bundle` |
 | `task_update` on a task this token does not hold | `Error: task_update: <bundle>/<path> is not claimed by this token; task_claim it first` |
 | `task_update` on a task that is not there | `Error: task_update: not found: <bundle>/<path>; task_list shows the tasks of <bundle>` |
 | any tool, an unknown bundle or one the token may not read | `Error: <tool>: capsa: bundle not found: <bundle>; memory_whoami lists the bundles this token may read` |
@@ -199,8 +203,57 @@ handler, in its own words (`validating "arguments": …`).
 | Way | What it is |
 | --- | --- |
 | The feed | `memory_changes` since a cursor (§6): identifiers and versions, so a client fetches the changed concepts by path and compares the version. `0` is the beginning; an absent `since` is a baseline at the head. |
+| The Events extension | `events/poll` reads the same feed by page; `events/stream` has each change sent as a frame while the stream is open: below. |
 | An automation | In OpenCode, a Code Mode script on an interval, with no model: it keeps `state` between runs and `send.prompt` steers the session only when something changed. In its code a tool's answer is an object already parsed and its `isError` is thrown. |
-| Push, resources | Not built (§9): the SDK cannot send a server's own notification, and a resource would give less than `memory_get`. |
+| Resources | Not built (§9): a resource would give less than `memory_get`. |
+
+### The Events extension
+
+capsa advertises `io.modelcontextprotocol/events` under `capabilities.extensions`,
+with `listChanged: false`. No tool is added and no setting governs the three
+methods: `events/poll` and `events/stream` ask the token's `read` scope. The
+one event type is `memory.changed`: an occurrence is a row of the change feed,
+in the shape `memory_changes` answers it — identifiers and versions, never
+content.
+
+| Method | Where | The call | The answer |
+| --- | --- | --- | --- |
+| `events/list` | `/mcp`, stdio | Nothing, or a page's `cursor` | `{resultType: "complete", events[{name, description, delivery: ["poll", "push"], inputSchema, payloadSchema}]}`, on one page. |
+| `events/poll` | `/mcp`, stdio | `name`; `arguments.bundle` (a slug: that bundle alone); `cursor` (null or absent: the head); `maxEvents` (1 to 1 000 rows; 100 without one) | `{resultType, events[{eventId, name, timestamp, data}], cursor, truncated, hasMore, nextPollMs}`, oldest first. The page is cut to the byte budget (§4) as any list is. `maxAgeMs` is accepted and not applied: the feed keeps every row, so `truncated` is false. |
+| `events/stream` | `/mcp` alone | As the poll's, and `heartbeatMs` | The stream, below. |
+
+An unknown event name is refused with `NotFound` (-32023), a token without the
+`read` scope with `Forbidden` (-32024) and a cursor that is not the feed's with
+`InvalidParams` (-32602). A bundle that is not there, or that the token may not
+read, is `Forbidden`. Over HTTP a POST names its method in `Mcp-Method` and its
+event in one `Mcp-Name` header; a header that does not match the body is HTTP
+400 with `HeaderMismatch` (-32020). A stream refused before it opens is answered as its
+`events/poll` call would be: the same error, the same HTTP status.
+
+**The stream.** A POST to `/mcp` for `events/stream` — a request with an
+`id` — is answered with `text/event-stream`. Every message is one frame,
+`event: message` and `data: <JSON>`, written and flushed at once. The client
+ends a stream by aborting the request; no final message follows.
+
+| Message | When |
+| --- | --- |
+| `notifications/events/active` | First: `{cursor, truncated, heartbeatMs, _meta}`. The request's `id` is the subscription id, under `_meta` in every message of the stream. |
+| `notifications/events/event` | One a row of the feed, in the feed's order: `{eventId, name, timestamp, data, cursor}` — `cursor` is the position after the event. |
+| `notifications/events/heartbeat` | When the granted interval passed with no other message: `{cursor}`. Thirty seconds; a `heartbeatMs` from 1 000 to 60 000 is granted as sent. |
+| `notifications/events/error` | The feed could not be read: `{error: {code: -32603, message: "InternalError"}}`. The stream stays. |
+| `notifications/events/terminated` | The token can no longer read — revoked, inactive or without the scope: `{error: {code: -32024, message: "Forbidden", data: {reason: "Access revoked"}}}`. |
+| The final message | After `terminated`, and it closes the stream: the answer to the request, `{result: {resultType: "complete", _meta}}`. |
+
+| Rule | |
+| --- | --- |
+| Where it starts | A null cursor is the head: nothing is replayed. A cursor sent is replayed from — one page, under the byte budget. When more follows that page, the stream begins at the head and `active` says `truncated: true`: the rows past the page are `events/poll`'s, from the cursor the client kept. `active`'s `cursor` is the cursor the client sent, until the first event moves it. |
+| After a break | A client that lost its stream — a restart, a closed connection — sends the cursor of the last message it took, and the rule above applies. Nothing is kept for it: the feed is the record. |
+| A frame that cannot be written | A frame has ten seconds. A stream that cannot take it is closed, and the client returns with its cursor. |
+| The token | Before every delivery and before every heartbeat the token is looked up again. A revoked one ends the stream with `terminated`; one whose bundles changed is answered under the new restriction. A frame carries nothing of a bundle the token may not read. |
+| Several streams | One reader of the feed serves every stream a process has open: the streams under one bundle restriction share a read, whatever their count. |
+| A second capsa process | A write on another process over the same graph reaches the streams at their next heartbeat. |
+| In front of capsa | A proxy holds a stream open longer than the heartbeat and buffers nothing of it. |
+| OpenCode's watch | The client's: an automation made by a hook at each session's start, or a session kept for it. capsa takes neither as its own. |
 
 ## 6b. Consolidation: how episodes become knowledge
 
@@ -257,9 +310,9 @@ that does not echo it.
 
 | Not built | Why |
 | --- | --- |
-| Push | §6a: the SDK cannot send a server's own notification. |
+| A notification outside a subscription | The SDK cannot send a server's own notification over a session; what a client asks for is the stream of the Events extension (§6a). |
 | A paged lint report | A large bundle is cut to the byte budget and the cut is said. |
-| `memory_restore` | No tool reads or restores a version; it is the consolidation's natural undo. |
+| `memory_restore` | No tool restores a version: `memory_get` reads one (`version`), and a restore is the consolidation's natural undo. |
 | Permanent episode vectors, `memory_search(episodes: true)` | A design of their own: a permanent vector would be in every copy of the data. |
 | The built-in worker behind `CAPSA_LLM_BASE_URL` | A generative model on the content: its paragraph goes into design.md §5, SECURITY.md and AGENTS.md §0 before any of its code. |
 | Resources | A second read path with less than `memory_get` gives. |

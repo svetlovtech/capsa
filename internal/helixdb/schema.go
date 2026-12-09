@@ -39,7 +39,7 @@ import (
 //	`Version`   | `$id`; an edge from its concept; `version` (i64), `content`, `content_hash`, `actor`, `created_at` (i64 ms) | —
 //	`Episode`   | `$id`; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `content`, `actor`, `happened_at` (i64 ms), `seq` (f64 from the episode counter: the episode's id and the queue's order), `pending` (bool: not consolidated), `consolidated_at`? (i64 ms), `outcome`, `paths`? (the concepts an applied mark wrote), `task`? (the task a review holds them for), `embedded` (bool), `embedding`?, `embedding_model`? | `bundle_id` eq; `pending` eq; `embedded` eq; `seq` range asc AND eq; `embedding_model` eq; `embedding` vector cosine; `content` BM25 (memory_inbox with `q` finds a waiting episode by its words: the index is there from the episode's write, and `pending` inside the request keeps a consolidated episode out of every answer)
 //	`Token`     | `id` (uuid), `name`, `hash` (SHA-256 hex), `prefix`, `scopes`[], `bundle_ids`[] (uuids; absent = all), `tool_groups`[]? (the token's own tool groups — `core` and the four groups; absent = the installation's `CAPSA_TOOLS`), `created_at`, `last_used_at`?, `revoked_at`? (i64 ms), `called`? (what a revoked token was named: the revoke writes it and makes `name` `<called>#revoked-<the first eight of the id>`, so the name is free again; absent on a live token and on a token revoked before it was kept) | `name` unique; `hash` unique; `id` eq
-//	`Audit`     | `seq` (f64 from the audit counter), `at` (i64 ms), `token_id`?, `actor`, `action`, `bundle`? (slug), `bundle_id`?, `path`?, `detail` (JSON string), `changed`? | `seq` range asc; `bundle_id` eq; `action` eq; `changed` eq
+//	`Audit`     | `seq` (f64 from the audit counter), `at` (i64 ms), `token_id`?, `actor`, `action`, `bundle`? (slug), `bundle_id`?, `path`?, `detail` (JSON string), `changed`? | `seq` range asc; `bundle_id` eq; `action` eq; `changed` eq; `path` eq
 //	`QueryLog`  | `$id`; `token_id`?, `tool`, `query`, `bundle`?, `mode`, `latency_ms`, `results`, `top_score`?, `hits`? (the keys `slug/path` of at most eight concepts the search answered, in their order — identifiers), `at` (i64 ms), `nid` (the node's own id, set by the entry after the create — a unique, monotonic sort key, because `at` ties at a millisecond) | `at` range; `nid` range asc; `tool` eq; `mode` eq
 //	`Counter`   | `name`, `value` (f64) — `audit` orders the change feed, `episode` numbers the episodes from 1; `query_log:` is the query log's watermark (`value`: the `at` of the last row folded, an i64) and `query_log:<tool>` a tool's sums (`calls`, `vector_calls`, `latency_sum`, `results_sum`: f64; `last_at`: i64 ms) | `name` unique; `name` range (the statistics read the query log's counters by one bound) |
 //	`Meta`      | `name`, `value` (strings) — `embedding_model`: the model the store was last indexed with | `name` unique
@@ -68,9 +68,11 @@ import (
 // property has none and is not listed until its concept is written again
 // (no backfill needed, AGENTS.md §4).
 //
-// Audit's `action` and `changed` are indexed because the change feed
-// filters on both beside its range: a filter without an index is named by
-// `/v2/diagnostics` (`queries.missing_indexes`) on every read.
+// Audit's `action`, `changed` and `path` are indexed because the change feed
+// filters on them beside its range: a filter without an index is named by
+// `/v2/diagnostics` (`queries.missing_indexes`) on every read, and a page of
+// one concept without `path` costs seventeen times a page of the bundle
+// (docs/helixdb.md §3).
 //
 // Edges: `HAS_CONCEPT` (Bundle → Concept), `HAS_CHUNK` (Concept → Chunk),
 // `HAS_VERSION` (Concept → Version),
@@ -200,6 +202,7 @@ const (
 	IdxAuditBundleID         = "audit.bundle_id"
 	IdxAuditAction           = "audit.action"       // the feed's fifteen kinds
 	IdxAuditChanged          = "audit.changed"      // the feed hides a write that changed nothing
+	IdxAuditPath             = "audit.path"         // the feed of one concept
 	IdxCounterName           = "counter.name"       // unique: the counters
 	IdxCounterNameRange      = "counter.name.range" // the query log's statistics read their counters: one bound after the watermark
 	IdxQueryLogAt            = "query_log.at"
@@ -295,6 +298,7 @@ func Indexes(dim uint) []Index {
 		eqIndex(IdxAuditBundleID, LabelAudit, "bundle_id"),
 		eqIndex(IdxAuditAction, LabelAudit, "action"),
 		eqIndex(IdxAuditChanged, LabelAudit, "changed"),
+		eqIndex(IdxAuditPath, LabelAudit, "path"),
 		uniqueIndex(IdxCounterName, LabelCounter, "name"),
 		rangeIndex(IdxCounterNameRange, LabelCounter, "name"),
 		rangeIndex(IdxQueryLogAt, LabelQueryLog, "at"),
