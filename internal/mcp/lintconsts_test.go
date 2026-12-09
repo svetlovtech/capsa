@@ -23,22 +23,24 @@ const (
 	groupsCoreTasks   = "core,tasks"
 
 	// The JSON keys of the tools' answers and input schemas.
-	keyName         = "name"
-	keyTitle        = "title"
-	keyVersion      = "version"
-	keyType         = "type"
-	keyStatus       = "status"
-	keyBundle       = "bundle"
-	keyPath         = "path"
-	keyPaths        = "paths"
-	keyKind         = "kind"
-	keyFields       = "fields"
-	keyContent      = "content" // a write's, and a row's key in the ratchet's table
-	keyLimit        = "limit"
-	keyPut          = "put"
-	keyDescription  = "description"
-	keyInstructions = "instructions"
-	keyTasks        = "tasks" // the task_list answer's array, not the group
+	keyName              = "name"
+	keyTitle             = "title"
+	keyVersion           = "version"
+	keyType              = "type"
+	keyStatus            = "status"
+	keyBundle            = "bundle"
+	keyPath              = "path"
+	keyPaths             = "paths"
+	keyKind              = "kind"
+	keyFields            = "fields"
+	keyContent           = "content" // a write's, and a row's key in the ratchet's table
+	keyLimit             = "limit"
+	keyPut               = "put"
+	keyDescription       = "description"
+	keyInstructions      = "instructions"
+	keyInstructionsFour  = "instructions, four rules"
+	keyInstructionsThree = "instructions, three rules"
+	keyTasks             = "tasks" // the task_list answer's array, not the group
 
 	// The tools' names, as the catalog and the calls say them.
 	toolMemorySearch    = "memory_search"
