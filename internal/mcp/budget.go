@@ -5,14 +5,12 @@ import (
 	"unicode/utf8"
 )
 
-// The byte budget: no tool answer is larger than MaxResultBytes once encoded
-// as JSON. Wire bytes are cheap; what reaches the model is not, and a host
-// that prints a result into a context pays for every byte. A field that can
-// grow — a concept's content, a page of a listing, a lint report — is cut to
-// fit and the answer says so, with the way to fetch the rest.
+// The byte budget: no tool answer is larger than MaxResultBytes once encoded as JSON. What reaches the
+// model is not cheap: a host that prints a result into a context pays for every byte. A field that can
+// grow is cut to fit and the answer says so, with the way to fetch the rest.
 //
-// The measure is the encoded size, because encoding grows a text: a newline
-// is two bytes as JSON, a quote two, and <, > and & become six.
+// The measure is the encoded size, because encoding grows a text: a newline is two bytes as JSON, a
+// quote two, and <, > and & become six.
 
 // jsonBytes is the size of v as the JSON an answer carries.
 func jsonBytes(v any) int {

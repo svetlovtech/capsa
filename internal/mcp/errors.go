@@ -28,10 +28,6 @@ func (s *Server) conflict(path string, err error) error {
 	return fmt.Errorf("%s is at version %d, not %d; memory_get it, then write with expected_version %d", path, stored, expected, stored)
 }
 
-// ---------------------------------------------------------------------------
-// Errors and the scope check
-// ---------------------------------------------------------------------------
-
 // errNoToken is the answer when no token reached the handler: the gate let a
 // request through without one, which is a wiring mistake, never a user error.
 var errNoToken = errors.New("no token in context")
@@ -49,11 +45,9 @@ func (s *Server) require(ctx context.Context, scope string) (*store.Token, *gomc
 	return tok, nil
 }
 
-// fail is the isError answer for a service error: its text names the tool and
-// the cause, and nothing else — no transport failure, no partial result. A
-// bundle that is unknown, or one the token may not read (the two answer
-// alike, rule 3), ends with where a slug comes from: the one reading that
-// lists them.
+// fail is the isError answer for a service error: its text names the tool and the cause, and nothing
+// else — no transport failure, no partial result. A bundle that is unknown, or one the token may not
+// read (the two answer alike), ends with where a slug comes from: the one reading that lists them.
 func fail(tool string, err error) *gomcp.CallToolResult {
 	if errors.Is(err, service.ErrNoBundle) {
 		err = fmt.Errorf("%w; memory_whoami lists the bundles this token may read", err)
@@ -68,11 +62,9 @@ func fail(tool string, err error) *gomcp.CallToolResult {
 	return res
 }
 
-// notFound words a not-found error the way a wrong call needs (MCP1a: it said
-// neither what was looked for nor the next step): the bundle and the path
-// asked — the path as it was looked up, without .md — and where a path comes
-// from, in hint. A slug and a path only: never content. Any other error is
-// nil, and orFail answers it as it is.
+// notFound words a not-found error the way a wrong call needs: the bundle and the path asked — the path
+// as it was looked up, without .md — and where a path comes from, in hint. A slug and a path only:
+// never content. Any other error is nil, and orFail answers it as it is.
 func notFound(tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult {
 	if !errors.Is(err, store.ErrNotFound) {
 		return nil
