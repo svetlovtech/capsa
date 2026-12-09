@@ -8,6 +8,7 @@
 - **mcp** — `memory_get` takes `section` (one section by its heading, as `memory_edit` names it) and `version` (the file as it was written then): a caller reads the part it needs instead of paging a file by bytes.
 - **mcp** — the Events extension (`io.modelcontextprotocol/events`) over the change feed: `events/list`, `events/poll` and, on `/mcp`, `events/stream` — each change sent as a frame of identifiers under the token's restriction, with a heartbeat; [docs/mcp.md](docs/mcp.md) §6a is the contract.
 - **adminui** — the Map's control «Links · Near»: a bundle's near edges on its canvas — each concept's three nearest by meaning, in the muted ink — read when Near is chosen the first time; a star's reader names its three nearest with their scores, and the graph's route answers them with `near=1`.
+- **admin** — every call to the embeddings endpoint and to the reranker is counted per day in the graph — the calls, the errors, the texts and the tokens the provider's answer reported — and `GET /api/admin/usage?days=N` answers the rows with their sums, in dollars at the operator's price where `CAPSA_EMBEDDINGS_USD_PER_MTOK` or `CAPSA_RERANK_USD_PER_MTOK` names one.
 
 ### Changed
 
