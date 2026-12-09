@@ -125,9 +125,9 @@ counts.
 | `CAPSA-W005` | A top-level key outside the vocabulary: `type`, `title`, `description`, `resource`, `tags`, the families of §5 (`sources`, `generated`, `verified`, `status`, `superseded_by`, `stale_after`), the contract fields of §10.2 (`runtime`, `parameters`, `computation`, `executor`, `attester`), `usage_window` and `timestamp` — unless it starts with `x-`. One finding a key. |
 | `CAPSA-W006` | Over 32,768 bytes of body: the default byte budget of one answer (`CAPSA_MCP_MAX_RESULT_BYTES`). |
 | `CAPSA-W007` | A private key's block, a JWT, an API key by its vendor's prefix (the patterns are named beside each in `okf/lint_secret.go`), a long value assigned to a secret's name — over every line of every Markdown file, a fenced block as any line. A placeholder is not a finding; the message names the line and the kind, never the value. `capsa import` refuses a directory in which the rule finds something, before anything is written. |
+| `CAPSA-W008` | In the bundle root's index.md: `x-capsa-links` not a mapping of a frontmatter field to an edge kind, or `x-capsa-write` not `read_only` or `writable`. A field and a kind are a non-empty name of letters, digits, `-` and `_`. |
 | `CAPSA-I015` | A current concept with no link in and no link out. An edge is a body link that resolves to a concept of the bundle; a path field, an index entry or a link to itself makes none. |
 | `CAPSA-I016` | A title of one field after trimming. No title at all is `OKF-I001`. |
-| `CAPSA-W008` | In the bundle root's index.md: `x-capsa-links` not a mapping of a frontmatter field to an edge kind, or `x-capsa-write` not `read_only` or `writable`. A field and a kind are a non-empty name of letters, digits, `-` and `_`. |
 | `CAPSA-I018` | A key under `x-capsa-` in the bundle root's index.md that is neither `x-capsa-links` nor `x-capsa-write`. |
 
 `LintReport.MissingTargets` counts each link target that is not in the bundle,
