@@ -341,6 +341,18 @@ func TestReactSourcesRenderTextOnly(t *testing.T) {
 	}
 }
 
+// TestStateDrawsItsLinesFromTheStatus: the line of the tool groups and the
+// words of the Search screen's Default are the functions of status-lines.js
+// over the answer of /status — never words a page writes itself.
+func TestStateDrawsItsLinesFromTheStatus(t *testing.T) {
+	jsx := sources(t, ".jsx")
+	assert.Contains(t, jsx["ui/src/state.jsx"], "toolGroups(s)", "the line of the tool groups")
+	assert.Contains(t, jsx["ui/src/state.jsx"], "switches(s.rerank)", "the reranker's switches")
+	search := jsx["ui/src/search.jsx"]
+	assert.Contains(t, search, "defaultChoice(server)", "the Default choice's words")
+	assert.NotContains(t, search, "rerank: withRerank", "Default sends no rerank")
+}
+
 var (
 	// A colour written as a value: a colour function with a number in it,
 	// or a hex triplet. A function whose every part is a var() is not one.

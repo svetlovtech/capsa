@@ -4,6 +4,7 @@ import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { SYSTEM_SCREENS, ScreenSwitch } from './switcher.jsx'
+import { switches, toolGroups } from './status-lines.js'
 
 // The state of the instance: the strip's figures, the indexing a bundle a
 // row, capsa's own memory and the tools' averages. A figure that is wrong
@@ -206,7 +207,19 @@ export default function StateScreen() {
       {s && (
         <dl className="figures">
           <Figure term="Search" value={s.embeddings ? 'vector and word' : 'words only'} at={status.at}>
-            {s.reranker ? <p>Reranker: {s.reranker}.</p> : <p>No reranker is configured.</p>}
+            {s.reranker ? (
+              <p title="The switches are the server's configuration, set by CAPSA_RERANK_WORDS and CAPSA_RERANK_VECTOR. The console changes neither.">
+                Reranker: {s.reranker}
+                {s.rerank && ` · ${switches(s.rerank)}`}
+              </p>
+            ) : (
+              <p>No reranker is configured.</p>
+            )}
+            {toolGroups(s) && (
+              <p title="The installation's tool groups, as CAPSA_TOOLS leaves them. A token's own are chosen by `capsa token create --tools`. The console turns no group on or off.">
+                {toolGroups(s)}
+              </p>
+            )}
             {!s.embeddings && (
               <Issue>
                 no embeddings provider is set. Set <code>CAPSA_EMBEDDINGS_BASE_URL</code> and <code>CAPSA_EMBEDDINGS_MODEL</code>, then run{' '}
