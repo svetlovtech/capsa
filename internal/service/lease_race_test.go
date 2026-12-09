@@ -11,12 +11,9 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// The lease races, interleaved by calling the steps of a transition in the
-// order that hurts — no goroutines, no timing. A transition is two steps,
-// the check (held) and the write (closeHeld), and a claim is two too, the
-// lease statement (the repository's) and the status write (claimed). The
-// invariant: a claim is one token's at a time, and nobody's write lands over
-// somebody else's claim.
+// The lease races, interleaved by calling the steps of a transition in the order that hurts — no
+// goroutines, no timing. A transition is two steps, the check (held) and the write (closeHeld), and
+// a claim is two too, the lease statement and the status write. Nobody's write lands over another's claim.
 
 // 1. The holder's last check passes, another token takes the lease over,
 // the holder writes its result: refused. The write is conditional on the
@@ -50,7 +47,7 @@ func TestLeaseRaceHolderWritesAfterAClaimTookOver(t *testing.T) {
 	row, has := f.lease(t, taskPathA)
 	require.True(t, has)
 	assert.Equal(t, rival.ID, row.TokenID, "and the other's claim stands")
-	// Through the front door, the completion is refused too.
+	// Through the service, the completion is refused too.
 	_, err = svc.CompleteTask(t.Context(), worker, f.slug, taskPathA, "")
 	require.ErrorIs(t, err, ErrForbidden)
 	// The holder of the day completes it.
@@ -91,10 +88,9 @@ func TestLeaseRaceJanitorWritesAfterAFreshClaim(t *testing.T) {
 	assert.Nil(t, auditOf(auditEntries(t, f.repo), auditTaskRelease, taskPathA), "nothing was released by the janitor")
 }
 
-// 3. A token took the lease, and the task is not as the claim read it when
-// the status write comes: closed, or moved by a put — the claim is undone,
-// its lease given back. A put that left the status as the claim writes it
-// makes the claim's write a no-op: the claim stands.
+// A token took the lease, and the task is not as the claim read it when the status write comes:
+// closed, or moved by a put — the claim is undone, its lease given back. A put that left the status
+// as the claim writes it makes the claim's write a no-op: the claim stands.
 func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
@@ -132,11 +128,9 @@ func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 		}
 	}
 
-	// Moved under the claim: the task is written back to open after the
-	// lease statement — around the service, since a put under a live lease
-	// is refused (the invariant, case 6) and this is the guard of the claim
-	// itself; the claim's write expected the version it read, and wants
-	// another status than the one stored.
+	// Moved under the claim: the task is written back to open after the lease statement — around the
+	// service, since a put under a live lease is refused; the claim's write expected the version it read,
+	// and wants another status than the one stored.
 	changed, ok, err := f.repo.ClaimTask(t.Context(), f.id(t, "tasks/changed"), rival.ID, rival.Name, time.Minute)
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -157,9 +151,8 @@ func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 	assert.Equal(t, before.Version+1, moved.Version, "and the put stands")
 	assert.Equal(t, okf.TaskOpen, moved.Status)
 
-	// A write that keeps the status the claim writes: the claim's write is
-	// what is stored already — a no-op, not a conflict over a version. The
-	// claim stands and so does the write.
+	// A write that keeps the status the claim writes: the claim's write is what is stored already —
+	// a no-op, not a conflict over a version. The claim stands and so does the write.
 	same, ok, err := f.repo.ClaimTask(t.Context(), f.id(t, "tasks/same"), rival.ID, rival.Name, time.Minute)
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -177,9 +170,8 @@ func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 	assert.Contains(t, kept.Content, "more work")
 }
 
-// 4. The whole story in its plain order: the holder renews, the lease runs
-// out, the janitor writes `open`, another token claims, the first holder
-// completes — refused; a late renewal is refused; the new holder completes.
+// The whole story in its plain order: the holder renews, the lease runs out, the janitor writes
+// `open`, another token claims, the first holder completes — refused; a late renewal is refused.
 func TestLeaseRaceInPlainOrder(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
@@ -211,19 +203,15 @@ func TestLeaseRaceInPlainOrder(t *testing.T) {
 	assert.Len(t, f.versions(t, taskPathA), 5, "create, claim, janitor, claim, complete: one version per change")
 }
 
-// taskRow is the stored form of a task with a status, for a write made
-// around the service.
+// taskRow is the stored form of a task with a status, for a write made around the service.
 func taskRow(bundleID, conceptPath, status, content string) *store.Concept {
 	return &store.Concept{BundleID: bundleID, Path: conceptPath, Type: okf.TaskType, Title: conceptPath, Status: status,
 		Frontmatter: []byte(`{"type": "Task", "status": "` + status + `"}`), Body: content, Content: content, ContentHash: hash(content)}
 }
 
-// 6. The invariant, whole: no write path changes a claimed task but its
-// holder's. A put of the task by another token, a Document put over it, a
-// deprecation — refused with the holder named; the same content passes
-// (nothing changes); the holder's own put lands; a section edit is refused
-// for the holder as well: the body is the task tools'. Once the task is
-// free, the other token writes it.
+// No write path changes a claimed task but its holder's. A put of the task by another token, a
+// Document put over it, a deprecation — refused with the holder named; the same content passes; the
+// holder's own put lands; a section edit is refused for the holder as well: the body is the task tools'.
 func TestLeaseInvariantAHeldTaskIsWrittenByItsHolderOnly(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc

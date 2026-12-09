@@ -32,10 +32,9 @@ func TestHitKeysKeepAConceptOnceInTheAnswersOrder(t *testing.T) {
 	assert.Empty(t, hitKeys(nil))
 }
 
-// A logged search keeps the concepts it answered: its row carries the keys of
-// its answer's first hits in the answer's order and no more than eight; a
-// limited answer keeps the limited hits alone; an empty answer makes no
-// hits at all. The row names who asked, and the bundle when one was searched.
+// A logged search keeps the concepts it answered: its row carries the keys of its answer's first
+// hits in the answer's order and no more than eight; a limited answer keeps the limited hits alone; an
+// empty answer makes no hits at all. The row names who asked, and the bundle when one was searched.
 func TestALoggedSearchKeepsTheConceptsItFound(t *testing.T) {
 	svc := quietService(t, embed.NewFake(store.VectorDim), Config{})
 	seedMany(t, svc, 12)

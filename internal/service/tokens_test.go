@@ -12,10 +12,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// A token under a name another token has is not minted: ErrExists — what the
-// admin API answers 409 — with the name in the reason, as the service trimmed
-// it; no plaintext exists, and the first token and the list are as they were.
-// The refusals before the write are unchanged, and none of them is ErrExists.
+// A token under a name another token has is not minted: ErrExists — what the admin API answers 409 —
+// with the name in the reason, as the service trimmed it; no value exists, and the first token and
+// the list are as they were. The refusals before the write are unchanged, and none is ErrExists.
 func TestATokenUnderATakenNameIsErrExists(t *testing.T) {
 	svc, _ := newService(t, nil)
 	plain, first, err := svc.CreateToken(t.Context(), "admin", "agent", []string{store.ScopeRead}, nil)
@@ -55,10 +54,9 @@ func TestATokenUnderATakenNameIsErrExists(t *testing.T) {
 	require.ErrorIs(t, err, ErrNoBundle)
 }
 
-// A name is free again once the token that held it is revoked: the next
-// create under it mints another token, and each is listed under that name.
-// A live holder keeps the name, and the refusal says so. The form a revoked
-// token's node takes is refused before anything is minted.
+// A name is free again once the token that held it is revoked: the next create under it mints another
+// token, and each is listed under that name. A live holder keeps the name, and the refusal says so.
+// The form a revoked token's node takes is refused before anything is minted.
 func TestANameIsFreeAgainOnceItsTokenIsRevoked(t *testing.T) {
 	svc, _ := newService(t, nil)
 	plain, first, err := svc.CreateToken(t.Context(), "admin", "agent", []string{store.ScopeRead}, nil)

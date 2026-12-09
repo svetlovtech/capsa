@@ -13,10 +13,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The pass over the chunks a write left without `text_norm` — the word
-// search's normalisation (CAPSA_FTS_NORM) turned on after them. Off, it does
-// nothing and writes nothing; on, it makes the property page by page behind
-// a cursor and answers how many it made; a second pass finds nothing left.
+// The pass over the chunks a write left without `text_norm` — the word search's normalisation
+// (CAPSA_FTS_NORM) turned on after them. Off, it does nothing and writes nothing; on, it makes the
+// property page by page behind a cursor and answers how many it made; a second pass finds nothing left.
 func TestNormalisedWordsPass(t *testing.T) {
 	svc, repo := newService(t, embed.NewFake(store.VectorDim))
 	seedMany(t, svc, 5)

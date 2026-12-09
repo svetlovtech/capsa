@@ -12,10 +12,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// cutter is a provider that, when asked to, cancels the caller's context and
-// answers with its error — a pass cut short by the one that asked for it.
-// refusals is how many calls more are answered first, as a refusal of the
-// Fake's class.
+// cutter is a provider that, when asked to, cancels the caller's context and answers with its
+// error — a pass cut short by the one that asked for it. refusals is how many calls more are
+// answered first, as a refusal of the Fake's class.
 type cutter struct {
 	*embed.Fake
 	cancel   context.CancelFunc
@@ -35,15 +34,12 @@ func (c *cutter) Embed(ctx context.Context, texts []string, kind embed.Kind) ([]
 	return c.Fake.Embed(ctx, texts, kind)
 }
 
-// The pass leaves behind the class of its first failure, for the status: a
-// class alone, in memory alone. Nothing is kept before a pass has run; a
-// pass whose provider refused everything keeps its class, and the next pass's
-// class replaces it; a pass that refused one chunk and stored the rest names
-// the class too, though the pass itself did not fail; a pass that embedded
-// everything it tried clears it; and a pass the caller cut short says
-// nothing — what was kept stays, since the provider was not the one that
-// stopped it — unless it refused a chunk before the cut: that refusal was the
-// provider's, and its class is kept.
+// The pass leaves behind the class of its first failure, for the status: a class alone, in memory
+// alone. Nothing is kept before a pass has run; a pass whose provider refused everything keeps its
+// class, and the next pass's class replaces it; a pass that refused one chunk and stored the rest
+// names the class too, though the pass itself did not fail; a pass that embedded everything it tried
+// clears it; and a pass the caller cut short says nothing — what was kept stays — unless it refused a
+// chunk before the cut: that refusal was the provider's, and its class is kept.
 func TestIndexPassKeepsTheClassOfItsFirstFailure(t *testing.T) {
 	provider := &cutter{Fake: embed.NewFake(store.VectorDim)}
 	svc, _ := newService(t, provider)
@@ -109,9 +105,8 @@ func TestIndexPassKeepsTheClassOfItsFirstFailure(t *testing.T) {
 	assert.Equal(t, embed.ClassUnauthorized, svc.ProviderFailure(), "a refusal the pass made before the cut is kept: the earlier class is not stale")
 }
 
-// A pass that stores what it takes and refuses one chunk did not fail — its
-// error is nil — and still names why: the class of the first chunk refused.
-// The pass after it, clean, clears the class.
+// A pass that stores what it takes and refuses one chunk did not fail — its error is nil — and
+// still names why: the class of the first chunk refused. The clean pass after it clears the class.
 func TestAPassThatRefusedOneChunkNamesTheClass(t *testing.T) {
 	picky := &picky{Fake: embed.NewFake(store.VectorDim)}
 	svc, _ := newService(t, picky)

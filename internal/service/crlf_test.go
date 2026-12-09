@@ -16,13 +16,10 @@ func crlf(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
 // onlyCRLF reports whether every line break of s is a CRLF.
 func onlyCRLF(s string) bool { return strings.Count(s, "\n") == strings.Count(s, "\r\n") }
 
-// A concept saved with CRLF line endings parses (the parser normalizes), but
-// the writers that rewrite one frontmatter line read only "---\n": such a
-// concept could not be deprecated, claimed, completed or fixed by the
-// linter ("capsa: not a concept"). It is, and its line endings come back as
-// they were written. A byte order mark goes the same way: the parser takes
-// it off before the file is stored, and nothing the writers do puts it back
-// or trips on it.
+// A concept saved with CRLF line endings parses (the parser normalizes), but the writers that rewrite
+// one frontmatter line read only "---\n": such a concept is deprecated, claimed, completed and fixed
+// by the linter, and its line endings come back as they were written. A byte order mark goes the same
+// way: the parser takes it off before the file is stored, and nothing the writers do puts it back.
 func TestWritersKeepCRLFLineEndings(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
@@ -61,9 +58,8 @@ func TestWritersKeepCRLFLineEndings(t *testing.T) {
 	}
 	assert.True(t, onlyCRLF(f.get(t, "tasks/crlf").Content), "every line break is still CRLF")
 
-	// The linter's fix: a How-to without a title gets one from its heading
-	// and a description from its first prose line, each with the file's own
-	// line break.
+	// The linter's fix: a How-to without a title gets one from its heading and a description from its
+	// first prose line, each with the file's own line break.
 	_, fixed, err := svc.FixBundle(t.Context(), writer, f.slug, true)
 	require.NoError(t, err)
 	require.Len(t, fixed, 2, "the two How-tos")

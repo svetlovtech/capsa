@@ -13,20 +13,13 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// The audit policy of the whole service, decided with the change feed in
-// mind (the feed reads the audit log): a write commits with its audit row
-// or not at all. The row rides the write's own request, so when it cannot
-// be written the write does not happen and the caller is told — nothing
-// half-landed, no token minted without its record, no episode, no bundle,
-// no task transition. The refusal here is the door's (there is no CHECK
-// constraint on the graph): a request whose body carries the action's name
-// is answered with an error before it leaves — the audit row is in every
-// write's body, and the reads carry no action names.
-//
-// An import is the one sequence: its concepts' requests carry no rows, and
-// its own row — the awaited one — is refused. What the sequence wrote
-// stands — an import is not atomic; only the row is lost, and
-// the run says so. import_tx_test.go holds the whole story.
+// The audit policy of the whole service, decided with the change feed in mind (the feed reads the
+// audit log): a write commits with its audit row or not at all. The row rides the write's own request,
+// so when it cannot be written the write does not happen and the caller is told — nothing half-landed,
+// no token minted without its record, no episode, no bundle, no task transition. The refusal here is
+// the request's: one whose body carries the action's name is answered with an error before it leaves.
+// An import is the one sequence: its own row — the awaited one — can be refused while what it wrote
+// stands, and the run says so (import_tx_test.go).
 func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	var logs bytes.Buffer
 	svc, repo, gun := faultService(t)
@@ -116,10 +109,8 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	assert.NotContains(t, logs.String(), marker, "content never reaches a log line")
 }
 
-// The one row that is a note rather than the record of a change — the lint
-// run's summary, when every fixed concept has its own row in its own write —
-// is best-effort: the run stands, and the failure is logged with
-// identifiers only.
+// The one row that is a note rather than the record of a change — the lint run's summary, when
+// every fixed concept has its own row — is best-effort: the run stands, and the failure is logged with identifiers only.
 func TestAuditFailureOfALintRunSummaryIsLogged(t *testing.T) {
 	var logs bytes.Buffer
 	svc, repo, gun := faultService(t)

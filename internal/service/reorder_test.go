@@ -21,10 +21,9 @@ func storedConcept(t *testing.T, f serviceFixture, slug, conceptPath string) *st
 	return c
 }
 
-// A task made on each path — task_create, memory_put and an import — has
-// its rank from the same write (ruling of 2026-12-05): the creation's
-// instant. Two readings of one clock in one request: within a millisecond
-// of each other, not always the same one.
+// A task made on each path — task_create, memory_put and an import — has its rank from the
+// same write: the creation's instant. Two readings of one clock in one request: within a
+// millisecond of each other, not always the same one.
 func TestTaskRankGivenOnEveryPath(t *testing.T) {
 	f := newServiceFixture(t)
 	writer := token(t, f.svc, store.ScopeWrite)
@@ -42,8 +41,7 @@ func TestTaskRankGivenOnEveryPath(t *testing.T) {
 	require.NoError(t, err)
 	creationInstant(storedConcept(t, f, f.slug, put.Path))
 
-	// A file that names its rank, written with no expected version: both
-	// lanes are built, and the rank is the file's.
+	// A file that names its rank, written with no expected version: the rank is the file's.
 	ranked, _, err := f.svc.PutConcept(ctx, writer, f.slug, "tasks/ranked.md", "---\ntype: Task\ntitle: Ranked\nx-capsa-rank: 77\n---\nDo it first.\n")
 	require.NoError(t, err)
 	got := storedConcept(t, f, f.slug, ranked.Path)
@@ -67,9 +65,8 @@ func diff64(a, b int64) int64 {
 	return a - b
 }
 
-// The reorder moves a task in the board's order, and the queue follows: an
-// absolute rank, a place before another task, and the renumber when the
-// neighbours leave no integer between them (ruling of 2026-12-05).
+// The reorder moves a task in the board's order, and the queue follows: an absolute rank, a
+// place before another task, and the renumber when the neighbours leave no integer between them.
 func TestReorderTask(t *testing.T) {
 	f := newServiceFixture(t)
 	writer := token(t, f.svc, store.ScopeWrite)

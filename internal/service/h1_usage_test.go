@@ -9,11 +9,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The listing of the bundles is one request whatever the bundles. It
-// was 1 + 2N: the store's page of every bundle and, a bundle, a
-// page of its concepts' ids; then, a bundle again, the count of its pending
-// chunks. The admin API's bundles, `memory_whoami` and Stats read it — Stats
-// at every call.
+// The listing of the bundles is one request whatever the bundles — once 1 + 2N: a page of every
+// bundle and, a bundle, a page of its concepts' ids and the count of its pending chunks. The admin
+// API's bundles, `memory_whoami` and Stats read it — Stats at every call.
 func TestListBundlesSendsOneRequest(t *testing.T) {
 	svc, tr := newNameService(t)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)

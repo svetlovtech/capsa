@@ -16,12 +16,10 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// fourScripts puts four concepts in a bundle, each holding one distinctive
-// word — in a Latin-script language, in a Cyrillic-script one, in a run
-// written without spaces, and in a right-to-left script — and returns the
-// word or run each is to be found by. The engine's rule for the unspaced
-// one (docs/helixdb.md §5): a run of Han characters is one term, so no part
-// of it is a word, and only the whole run is found.
+// fourScripts puts four concepts in a bundle, each holding one distinctive word — in a
+// Latin-script language, in a Cyrillic-script one, in a run written without spaces, and in a
+// right-to-left script — and returns the word or run each is to be found by. The engine's rule
+// for the unspaced one (docs/helixdb.md §5): a run of Han characters is one term, so only the whole run is found.
 func fourScripts(t *testing.T, svc *Service, slug string) map[string]string {
 	t.Helper()
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
@@ -44,11 +42,9 @@ func fourScripts(t *testing.T, svc *Service, slug string) map[string]string {
 	}
 }
 
-// The word search names no language: with no provider at all, a word in
-// three scripts is found the same way — in fts mode, one hit, its own
-// concept — an absent word finds nothing, and the engine's tokeniser decides
-// what a word is: a run of Han characters is one term, and no part of the
-// run finds the note that holds it.
+// The word search names no language: with no provider at all, a word in three scripts is found
+// the same way — in fts mode, one hit, its own concept — an absent word finds nothing, and the
+// engine's tokeniser decides what a word is: a run of Han characters is one term, and no part of it finds the note.
 func TestFullTextFallbackMatchesEveryScriptTheSameWay(t *testing.T) {
 	plain, _ := newService(t, nil)
 	writer := token(t, plain, store.ScopeRead, store.ScopeWrite)
@@ -80,8 +76,7 @@ func TestTermsKeepMarksInsideWords(t *testing.T) {
 	assert.Empty(t, Terms("a 1 ——"))
 }
 
-// seedUUID is a bundle id for the fixture's own bundle: a uuid of the shape
-// the writes mint (internal/store's newUUID is theirs).
+// seedUUID is a bundle id of the shape the writes mint (internal/store's newUUID).
 func seedUUID(t *testing.T) string {
 	t.Helper()
 	var b [16]byte
@@ -92,19 +87,14 @@ func seedUUID(t *testing.T) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-// seedBatch is how many concepts one seedChunks statement makes: a row is a
-// concept and its one chunk and the edge between them, and the text index's
-// queued work is a batch's to hold (docs/helixdb.md §4).
+// seedBatch is how many concepts one seedChunks statement makes: the text index's queued
+// work is a batch's to hold (docs/helixdb.md §4).
 const seedBatch = 500
 
-// seedChunks puts single-chunk concepts in a bundle of that slug, numbered
-// first to first+n-1 under "notes/", each carrying text with its number in
-// it (text is a format string, %s the number) — straight onto the graph,
-// one UNWIND statement per batch of seedBatch, for a fixture of thousands.
-// What they carry is what the search reads of a concept and a chunk: the
-// key, the bundle, the current status, and the chunk's text under
-// HAS_CHUNK. No bundle edge, no version, no audit row: a fixture, not a
-// write.
+// seedChunks puts single-chunk concepts in a bundle of that slug, numbered first to first+n-1
+// under "notes/", each carrying text with its number in it (text is a format string, %s the number) —
+// straight onto the graph, one UNWIND statement per batch of seedBatch. No bundle edge, no
+// version, no audit row: a fixture, not a write.
 func seedChunks(t *testing.T, client *helixdb.Client, slug, title string, first, n int, text string) {
 	t.Helper()
 	ctx := t.Context()
@@ -146,15 +136,11 @@ func seedChunks(t *testing.T, client *helixdb.Client, slug, title string, first,
 	}
 }
 
-// The word search is BM25 over one index — the installation's, not a
-// bundle's — so the bundle restriction of a token is what keeps another
-// bundle's rows out of an answer, exactly as in the vector search. Three
-// thousand chunks carrying the query's words in another bundle: a token of
-// the first bundle sees only its rows, a token of the decoys sees decoys,
-// and neither needs the request to name a bundle. What the decoys do change
-// is the score: the words grew common in the installation, and BM25 weighs
-// them less. How much less is the engine's statistics, not a number of ours
-// to pin: the same row is only ever weighed less.
+// The word search is BM25 over one index — the installation's, not a bundle's — so the bundle
+// restriction of a token is what keeps another bundle's rows out of an answer, as in the vector
+// search. Three thousand chunks carrying the query's words in another bundle: a token of the
+// first bundle sees only its rows, and neither needs the request to name a bundle. What the decoys
+// do change is the score — the words grew common in the installation, and BM25 weighs them less.
 func TestWordSearchHoldsTheBundleRestrictionAgainstDecoys(t *testing.T) {
 	client := testdb.New(t)
 	plain := New(store.New(client), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
@@ -201,8 +187,7 @@ func TestWordSearchHoldsTheBundleRestrictionAgainstDecoys(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, res.Hits, 1)
 
-	// Naming the other bundle is refused, as on any read: a foreign bundle
-	// reads like an unknown one.
+	// Naming the other bundle is refused, as on any read: a foreign bundle reads like an unknown one.
 	_, err = plain.Search(ctx, decoyToken, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb"})
 	require.Error(t, err)
 }

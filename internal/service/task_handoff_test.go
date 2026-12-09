@@ -46,13 +46,10 @@ func exportedFiles(t *testing.T, svc *Service, slug string) []string {
 	return texts
 }
 
-// The issue's story: token A claims a task, leaves a handoff on release, and
-// token B reads it when it claims the same task — first among the notes.
-// A foreign token and a stale release cannot write it: refused, with no
-// version, no note and no row; and a retry of the release after B claimed
-// changes nothing — not the note, not B's content. A release without a
-// handoff is the release of before; the handoff is never in the task's
-// content, and an export writes none of it.
+// Token A claims a task, leaves a handoff on release, and token B reads it when it claims the same
+// task — first among the notes. A foreign token and a stale release cannot write it: refused, with no
+// version, no note and no row; and a retry of the release after B claimed changes nothing. The handoff
+// is never in the task's content, and an export writes none of it.
 func TestReleaseCarriesAHandoffAndTheNextClaimReadsIt(t *testing.T) {
 	f := newServiceFixtureIn(t, "kb", Config{TaskLease: 10 * time.Minute})
 	svc := f.svc
@@ -104,9 +101,8 @@ func TestReleaseCarriesAHandoffAndTheNextClaimReadsIt(t *testing.T) {
 	assert.Equal(t, b.Name, next.Holder)
 	assert.Equal(t, okf.TaskInProgress, next.Status)
 
-	// The retry of A's release after B claimed: refused — through the step
-	// that was checked before the claim landed, and through the front door —
-	// and it changes nothing: not the note, not B's content.
+	// The retry of A's release after B claimed: refused — through the step that was checked before
+	// the claim landed, and through the service — and it changes nothing: not the note, not B's content.
 	audit = auditEntries(t, f.repo)
 	releases, notes = rowsOf(audit, "task.release", taskPathA), rowsOf(audit, store.ActionTaskNote, taskPathA)
 	_, err = svc.ReleaseTaskWithHandoff(t.Context(), a, f.slug, taskPathA, "A's late word")
@@ -151,8 +147,7 @@ func TestReleaseCarriesAHandoffAndTheNextClaimReadsIt(t *testing.T) {
 	assert.Equal(t, notes, rowsOf(audit, store.ActionTaskNote, taskPathB), "no note")
 	assert.Empty(t, mustNotes(t, svc, b, taskPathB), "no note in the journal")
 
-	// A release without a handoff is the release of before: the view, the
-	// version, no note.
+	// A release without a handoff: the view, the version, no note.
 	_, err = svc.ReleaseTask(t.Context(), b, f.slug, taskPathB, "")
 	require.NoError(t, err)
 	assert.Equal(t, okf.TaskOpen, f.get(t, taskPathB).Status)

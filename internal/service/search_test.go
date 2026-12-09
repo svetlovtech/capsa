@@ -36,9 +36,8 @@ func seedMany(t *testing.T, svc *Service, n int) {
 	}
 }
 
-// The answer honours the limit asked for: 0 is the default, anything else is
-// clamped to 1..MaxLimit (the tool schema promises 1–50). A limit below the
-// default used to be raised to it, so `limit: 1` answered eight hits.
+// The answer honours the limit asked for: 0 is the default, anything else is clamped
+// to 1..MaxLimit (the tool schema promises 1–50).
 func TestSearchHonoursTheLimitAskedFor(t *testing.T) {
 	fake := embed.NewFake(store.VectorDim)
 	svc := quietService(t, fake, Config{})
@@ -65,9 +64,8 @@ func TestSearchHonoursTheLimitAskedFor(t *testing.T) {
 	}
 }
 
-// The limit is the answer's, not the candidate pool's: the pool the reranker
-// and the diversifier work on stays as wide as before, and only the answer is
-// cut to the limit.
+// The limit is the answer's, not the candidate pool's: the pool the reranker and the
+// diversifier work on stays wide, and only the answer is cut to the limit.
 func TestSearchLimitCutsOnlyTheAnswer(t *testing.T) {
 	// The reranker sees the candidate pool, never the limit.
 	rr := &fakeReranker{order: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}}
@@ -82,9 +80,9 @@ func TestSearchLimitCutsOnlyTheAnswer(t *testing.T) {
 		assert.Equal(t, 20, rr.seen, "limit %d: twenty candidates went to the reranker", limit)
 	}
 
-	// The diversifier keeps its window on the real paths: three concepts of
-	// several equal chunks each answer three hits of five asked for — one a
-	// concept; a page of fewer distinct concepts ends shorter than the limit.
+	// The diversifier keeps its window on the real paths: three concepts of several equal
+	// chunks each answer three hits of five asked for — one a concept; a page of fewer
+	// distinct concepts ends shorter than the limit.
 	plain := quietService(t, embed.NewFake(store.VectorDim), Config{})
 	writer := token(t, plain, store.ScopeWrite)
 	body := strings.Repeat("Деплой идёт через ansible. ", 200)
@@ -130,9 +128,8 @@ func idsOf(hits []store.Hit) []int64 {
 	return out
 }
 
-// firstAppearances is the paths of a list of hits in the order their files
-// first appear in it — the rank the benchmark reads a file by
-// (internal/eval/score.go: distinct(hits.Paths)).
+// firstAppearances is the paths of a list of hits in the order their files first appear
+// in it — the rank the benchmark reads a file by (internal/eval/score.go: distinct).
 func firstAppearances(hits []store.Hit) []string {
 	seen := make(map[string]struct{}, len(hits))
 	out := make([]string, 0, len(hits))
@@ -147,10 +144,8 @@ func firstAppearances(hits []store.Hit) []string {
 	return out
 }
 
-// diversifyBefore is the rule as it was until the page became one of files:
-// two chunks of one concept among the first five hits of an answer. It is
-// kept for the invariance alone — the benchmark's figures were measured
-// under it.
+// diversifyBefore is the older rule — two chunks of one concept among the first five hits
+// of an answer — kept for the invariance alone: the benchmark's figures were measured under it.
 func diversifyBefore(hits []store.Hit, limit int) []store.Hit {
 	const window, perConceptMax = 5, 2
 	out := make([]store.Hit, 0, min(limit, len(hits)))
@@ -171,10 +166,9 @@ func diversifyBefore(hits []store.Hit, limit int) []store.Hit {
 	return out
 }
 
-// diversify keeps one chunk of a concept among the first eight hits of an
-// answer: a page of eight holds eight distinct files whenever the answer has
-// them, the ninth may repeat, and a list of fewer distinct concepts ends
-// shorter than the limit — one hit a concept, at any limit.
+// diversify keeps one chunk of a concept among the first eight hits of an answer: a page
+// of eight holds eight distinct files whenever the answer has them, the ninth may repeat,
+// and a list of fewer distinct concepts ends shorter than the limit.
 func TestDiversify(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -197,12 +191,9 @@ func TestDiversify(t *testing.T) {
 	}
 }
 
-// No figure of the benchmark moves with the rule. A hit that is the first of
-// its concept is never skipped — under the rule as it was (two chunks among
-// the first five) and under the rule of the page of files — so at the
-// benchmark's limit (50) a list's distinct paths stand in the same order
-// under both, the search's own; at a smaller limit the files both pages hold
-// stand in that order too. The rank R@k is read from is the search's.
+// No figure of the benchmark moves with the rule. A hit that is the first of its concept
+// is never skipped — under both rules — so the distinct paths of a list stand in the
+// search's own order under both, at the benchmark's limit (50) and at a smaller one.
 func TestDiversifyKeepsTheRankOfEveryFile(t *testing.T) {
 	// A long concept at the top of the order, then singles, with doubles
 	// scattered: the shape of a vector order over long files.
@@ -232,12 +223,10 @@ func TestDiversifyKeepsTheRankOfEveryFile(t *testing.T) {
 	}
 }
 
-// A page of eight hits holds eight files, on the server. Twelve concepts of
-// three chunks each, all near one query: with no limit the search answers
-// eight hits of eight distinct paths and `limit: 3` answers three, on the
-// vector leg and on the word leg. A hit's text is one chunk as the chunker
-// made it, so the page carries exactly as many chunks of text as it has
-// hits — the size eight hits always had; no text grew.
+// A page of eight hits holds eight files, on the server: twelve concepts of three chunks
+// each, all near one query — with no limit the search answers eight hits of eight distinct
+// paths and `limit: 3` answers three, on the vector leg and on the word leg. A hit's text is
+// one chunk as the chunker made it.
 func TestSearchPageHoldsOneChunkAConcept(t *testing.T) {
 	fake := embed.NewFake(store.VectorDim)
 	svc := quietService(t, fake, Config{})
@@ -309,11 +298,9 @@ func TestOnePerConcept(t *testing.T) {
 	}
 }
 
-// The reranker judges documents, not chunks: it is given the best chunk of
-// each of the first RerankCandidates concepts. A long concept whose chunks
-// fill the top of the vector order sends one chunk, and the other candidates
-// are other concepts — under the first-twenty-chunks rule they could not be
-// judged at all.
+// The reranker judges documents, not chunks: it is given the best chunk of each of the
+// first RerankCandidates concepts. A long concept whose chunks fill the top of the vector
+// order sends one chunk, and the other candidates are other concepts.
 func TestSearchRerankerSeesOneChunkPerConcept(t *testing.T) {
 	rr := &fakeReranker{order: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}}
 	svc := quietService(t, embed.NewFake(store.VectorDim), Config{Reranker: rr, RerankCandidates: 20})
@@ -360,12 +347,11 @@ func paragraph(t *testing.T, marker string) string {
 // stopChunk marks a chunk the provider cannot take.
 const stopChunk = "STOP-CHUNK-7d2"
 
-// picky is a provider that refuses every text carrying the marker — alone or
-// in a batch — and answers the others: what a model that cannot take one
-// text does, once the client's split has narrowed the batch to that one. It
-// answers at once, so no clock is involved. calls holds the size of every
-// call. off: the marker refuses nothing any more. With cancel set, the call
-// number at ends the caller's time, as a request's own deadline does.
+// picky is a provider that refuses every text carrying the marker — alone or in a batch —
+// and answers the others: what a model that cannot take one text does, once the client's
+// split has narrowed the batch to that one. It answers at once, so no clock is involved.
+// calls holds the size of every call; off: the marker refuses nothing; cancel: the call at ends
+// the caller's time.
 type picky struct {
 	*embed.Fake
 	calls  []int
@@ -410,13 +396,9 @@ func poisonBundle(t *testing.T, svc *Service) *store.Bundle {
 	return b
 }
 
-// One chunk the provider cannot take does not hold the queue back. The batch
-// that carries it fails; the pass tries that batch one chunk at a time,
-// stores what it takes, and leaves the chunk pending — for the next pass,
-// not for the rest of this one: the pass walks the pending chunks in order
-// and the refused one sits behind it. The result counts it and names its
-// concept. Before, the failed call stored nothing, and every chunk behind it
-// waited for a model that never came.
+// One chunk the provider cannot take does not hold the queue back: the batch that carries
+// it fails, the pass tries that batch one chunk at a time, stores what it takes, and leaves
+// the chunk pending for the next pass, not for the rest of this one. The result counts it.
 func TestIndexPassLeavesAPoisonChunkPending(t *testing.T) {
 	picky := &picky{Fake: embed.NewFake(store.VectorDim)}
 	svc, repo := newService(t, picky)
@@ -438,10 +420,8 @@ func TestIndexPassLeavesAPoisonChunkPending(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 
-	// The next pass tries it again — and this is the steady state: the chunk
-	// is the whole batch, tried once and refused once, and the pass says so,
-	// naming it. Nothing could be stored, so the pass gives up on the
-	// provider as it must; the chunk it refused is counted beside the error.
+	// The next pass tries it again — the steady state: the chunk is the whole batch, tried
+	// once and refused once, and the pass gives up on the provider, counting it beside the error.
 	picky.calls = nil
 	pass, err = svc.IndexPass(t.Context(), 3)
 	require.ErrorIs(t, err, errRefused)
@@ -458,11 +438,9 @@ func TestIndexPassLeavesAPoisonChunkPending(t *testing.T) {
 	assert.Zero(t, n)
 }
 
-// A provider that fails every text is down, and the pass ends with the
-// batch's error — after the first indexProbe chunks alone, not after all of
-// them: nothing could be stored, and against an endpoint that times out every
-// text alone would cost three timeouts. The chunks stay pending, and the
-// worker tries again at its next interval, as it always did.
+// A provider that fails every text is down, and the pass ends with the batch's error — after
+// the first indexProbe chunks alone, not after all of them: nothing could be stored, and every
+// text alone against an endpoint that times out would cost three timeouts. The chunks stay pending.
 func TestIndexPassGivesUpOnAProviderThatIsDown(t *testing.T) {
 	picky := &picky{Fake: embed.NewFake(store.VectorDim)}
 	svc, repo := newService(t, picky)
@@ -475,10 +453,8 @@ func TestIndexPassGivesUpOnAProviderThatIsDown(t *testing.T) {
 	down := errors.New("provider down")
 	picky.Err = down
 
-	// Fourteen chunks in batches of ten: the first batch, then eight alone,
-	// then the pass gives up — the last two of the batch are not tried alone,
-	// nor is the second batch. Nothing stored; the eight refused alone are
-	// counted and named beside the error.
+	// Fourteen chunks in batches of ten: the first batch, then eight alone, then the pass
+	// gives up — the last two of the batch are not tried alone, nor is the second batch.
 	pass, err := svc.IndexPass(t.Context(), 10)
 	require.Error(t, err)
 	require.ErrorIs(t, err, down)
@@ -489,8 +465,7 @@ func TestIndexPassGivesUpOnAProviderThatIsDown(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, n, 14, "every chunk still waits")
 
-	// Fewer chunks than the probe: every one is tried alone, and the pass
-	// ends the same way.
+	// Fewer chunks than the probe: every one is tried alone, and the pass ends the same way.
 	picky.calls = nil
 	pass, err = svc.IndexPass(t.Context(), 2)
 	require.Error(t, err)
@@ -532,8 +507,7 @@ func TestIndexPassEndsWithTheCallersContext(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 6, n, "what was stored stands")
 
-	// A deadline that has passed is the caller's time over too: nothing is
-	// asked for.
+	// A deadline that has passed is the caller's time over too: nothing is asked for.
 	picky.calls = nil
 	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()

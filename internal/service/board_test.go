@@ -16,11 +16,9 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// door is a transport that holds one request at the door of the graph: before
-// the first request whose body carries the marker goes on, it runs the step
-// once — a write of the test's own, through a client of its own. A change
-// lands between a read and the write that read meant, and it lands there
-// every time: no goroutines race for it.
+// door is a transport that holds one request before the graph: before the first request whose body
+// carries the marker goes on, it runs the step once — a write of the test's own, through a client of
+// its own. A change lands between a read and the write that read meant, every time: no goroutine races for it.
 type door struct {
 	http.RoundTripper
 	marker []byte
@@ -42,14 +40,12 @@ func (d *door) RoundTrip(req *http.Request) (*http.Response, error) {
 	return d.RoundTripper.RoundTrip(req)
 }
 
-// The editor's save is made to the task as it stands when its write lands.
-// A claim lands between EditTask's read of an open task and its first write —
-// deterministically, at the door. The same token's claim lets the edit
-// through the lease rule, and a file read before the claim wrote the task
-// back to `open` with the claim's lease still on it: without an expected
-// version the edit is now made again on the claimed task, and with one the
-// conflict is the caller's answer, nothing written. Another token's claim is
-// the refusal it always was, whoever lands between the read and the write.
+// The editor's save is made to the task as it stands when its write lands. A claim lands between
+// EditTask's read of an open task and its first write — deterministically, through the transport. The
+// same token's claim lets the edit through the lease rule, and a file read before the claim wrote the
+// task back to `open` with the claim's lease still on it: without an expected version the edit is made
+// again on the claimed task, and with one the conflict is the caller's answer, nothing written. Another
+// token's claim is the refusal it always was, whoever lands between the read and the write.
 func TestEditTaskIsMadeToTheTaskAsItStands(t *testing.T) {
 	type raced struct {
 		v    *ConceptView

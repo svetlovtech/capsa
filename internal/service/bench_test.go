@@ -11,13 +11,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// FixBundle on a bundle of a thousand concepts that all need a fix, each
-// linking to the next. Every fixed concept is a PutConcept, and a PutConcept
-// used to rebuild the edges of the whole bundle — a thousand reads, parses
-// and a replace of the graph, per fixed concept. The edges are rebuilt once
-// at the end now. Run with -benchtime=1x; the reset between the iterations
-// (storing the bundle without its fixes again, straight through the
-// repository) is not timed.
+// FixBundle on a bundle of a thousand concepts that all need a fix, each linking to the next. Every
+// fixed concept is a PutConcept, and the edges are rebuilt once at the end. Run with -benchtime=1x; the
+// reset between the iterations (storing the bundle without its fixes again) is not timed.
 func BenchmarkFixBundle1000(b *testing.B) {
 	client := testdb.New(b)
 	svc := New(store.New(client), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})

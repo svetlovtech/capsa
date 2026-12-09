@@ -11,10 +11,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The statistics of Stats answer what the log holds before anything is
-// folded (the tail is the whole log), after the service's own fold, and
-// after a page that landed already. Seven rows of two tools, as the store's
-// fold test writes them.
+// The statistics of Stats answer what the log holds before anything is folded (the tail is the
+// whole log), after the service's own fold, and after a page that landed already. Seven rows of two
+// tools, as the store's fold test writes them.
 func TestStatsKeepTheQueryStatisticsTrue(t *testing.T) {
 	svc, repo := newService(t, embed.NewFake(store.VectorDim))
 	ctx := t.Context()
@@ -56,8 +55,8 @@ func TestStatsKeepTheQueryStatisticsTrue(t *testing.T) {
 
 	agrees("nothing folded: Stats reads the whole log as the tail")
 
-	// Rows just written are within the grace: the service's fold takes
-	// nothing — on the clock of now, by either door — and Stats is unchanged.
+	// Rows just written are within the grace: the service's fold takes nothing — on the clock of now,
+	// by either path — and Stats is unchanged.
 	svc.foldQueryLogAt(ctx, time.Now())
 	n, err := svc.FoldQueryLog(ctx, 100)
 	require.NoError(t, err)
@@ -100,10 +99,8 @@ var queryLogRows = []struct {
 	{toolMemorySearch, ModeVector, 40 * time.Millisecond, 5},
 }
 
-// The janitor's retention through the service: the rows a fold counted are
-// deleted by a pass, the listing no longer has them, and the statistics of
-// Stats do not move. A row no fold counted stays, and a pass over nothing
-// deletes nothing.
+// The janitor's retention through the service: the rows a fold counted are deleted by a pass, the
+// listing no longer has them, and the statistics of Stats do not move. A row no fold counted stays.
 func TestPruneQueryLogKeepsTheStatisticsOfStats(t *testing.T) {
 	svc, repo := newService(t, embed.NewFake(store.VectorDim))
 	ctx := t.Context()

@@ -18,16 +18,13 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// Requests a call. One tool call is several HelixDB requests, and
-// every awaited write among them costs one flush interval of the write-ahead
-// log — 100 ms at the server's default. Counted by the engine's own counter
-// on 2026-12-05: `task_claim` 15, `task_create` 12,
-// `memory_put` of a new concept 9, one of them the token's lookup, which is
-// the bearer gate's and not the service's. These tests name what the service
-// sends, one line a request, and hold the list: a request more fails here.
-// The name is the request's own (a write's or a read's) or, for a page — they
-// are all named "page" — the label, the filtered property and the projected
-// ones; never a parameter's value (AGENTS.md, rule 1).
+// Requests a call. One tool call is several HelixDB requests, and every awaited write among them
+// costs one flush interval of the write-ahead log — 100 ms at the server's default. Counted by the
+// engine's own counter on 2026-12-05: `task_claim` 15, `task_create` 12, `memory_put` of a new concept
+// 9, one of them the token's lookup, which is the bearer gate's and not the service's. These tests name
+// what the service sends, one line a request, and hold the list: a request more fails here. A name is
+// the request's own or, for a page, the label, the filtered property and the projected ones — never a
+// parameter's value (AGENTS.md, rule 1).
 
 // nameTransport notes every request that leaves: its name, and whether it
 // was awaited (the write sender sets X-Helix-Await-Durable on each write).
@@ -67,11 +64,9 @@ func (n *nameTransport) take() []string {
 	return out
 }
 
-// requestName names a request by its body alone: the SDK's envelope carries
-// the query's name, and for a page — they are all named "page" — the root
-// says its shape: the label, the properties it filters on and how many it
-// projects. A write says so. `go test -run TestRequestsPerCall -v` prints the
-// three lists.
+// requestName names a request by its body alone: the SDK's envelope carries the query's name, and
+// for a page — they are all named "page" — the root says its shape: the label, the properties it
+// filters on and how many it projects. `go test -run TestRequestsPerCall -v` prints the three lists.
 func requestName(body []byte) string {
 	var top struct {
 		Type  string `json:"request_type"`
@@ -109,10 +104,9 @@ func requestName(body []byte) string {
 	return fmt.Sprintf("%s (%d props)", name, props)
 }
 
-// pageShape walks a page's root with the decoder's tokens — a map would lose
-// the body's order — and answers the label, the filtered properties in the
-// body's order, and how many properties it projects. Only names are read: a
-// page's values — a key, an id — sit under other keys and are never taken.
+// pageShape walks a page's root with the decoder's tokens — a map would lose the body's order — and
+// answers the label, the filtered properties in the body's order, and how many properties it projects.
+// Only names are read: a page's values — a key, an id — sit under other keys and are never taken.
 func pageShape(root []byte) (label string, by []string, props int) {
 	dec := json.NewDecoder(bytes.NewReader(root))
 	var (
@@ -193,9 +187,8 @@ func lines(names []string) string {
 	return b.String()
 }
 
-// The three heaviest calls, as the service sends them after the cuts of
-// 2026-12-05 (the bearer gate's lookup of the token is one request more,
-// and not the service's). What each one decides is in its line's comment.
+// The three heaviest calls, as the service sends them (the bearer gate's lookup of the token is
+// one request more, and not the service's). What each one decides is in its line's comment.
 func TestRequestsPerCall(t *testing.T) {
 	svc, tr := newNameService(t)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)

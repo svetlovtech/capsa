@@ -42,8 +42,7 @@ func (c *countingEmbedder) Embed(ctx context.Context, texts []string, kind embed
 	return c.Fake.Embed(ctx, texts, kind)
 }
 
-// inboxFixture is a service over the counting fake embedder, with its
-// repository and the harness client the store runs on.
+// inboxFixture is a service over the counting fake embedder, with its repository.
 type inboxFixture struct {
 	svc    *Service
 	repo   *store.Repo
@@ -66,10 +65,8 @@ func mustBundleID(ctx context.Context, t *testing.T, svc *Service, slug string) 
 	return b.ID
 }
 
-// episodeRow reads an episode's stored state through the store: what the
-// log says of it (its outcome, and whether it has left the queue), and —
-// from the queue — whether it still carries its backlog vector, which is
-// the mark's to null.
+// episodeRow reads an episode's stored state through the store: what the log says of it
+// (its outcome, whether it has left the queue) and whether it still carries its backlog vector.
 func episodeRow(ctx context.Context, t *testing.T, f *inboxFixture, id int64) (outcome string, consolidated, vector bool) {
 	t.Helper()
 	bundle := mustBundleID(ctx, t, f.svc, "kb")
@@ -90,8 +87,7 @@ func episodeRow(ctx context.Context, t *testing.T, f *inboxFixture, id int64) (o
 	return outcome, consolidated, vector
 }
 
-// queueVectors is, for each waiting episode of the bundle in id order,
-// whether it has its backlog vector.
+// queueVectors is, for each waiting episode of the bundle in id order, whether it has its backlog vector.
 func queueVectors(t *testing.T, svc *Service, slug string) []bool {
 	t.Helper()
 	queue, err := svc.repo.ListEpisodeQueue(t.Context(), mustBundleID(t.Context(), t, svc, slug), 0, 1000)
@@ -103,9 +99,8 @@ func queueVectors(t *testing.T, svc *Service, slug string) []bool {
 	return out
 }
 
-// The texts of the queue tests. The fake embedder hashes words, so two
-// texts that share most words are near each other (a cosine about 0.91),
-// and two that share none are orthogonal: a cluster, and two clusters.
+// The texts of the queue tests. The fake embedder hashes words, so two texts that share
+// most words are near each other (a cosine about 0.91), and two that share none are orthogonal.
 const (
 	harborNote  = "harbor lighthouse registry instance health"
 	harborMore  = "harbor lighthouse registry instance health fleet"
@@ -145,9 +140,8 @@ func itemsByID(page *InboxPage) map[int64]InboxEpisodeItem {
 	return out
 }
 
-// The queue lists what waits, oldest first, and a cursor resumes after the
-// last id kept. Without a provider the page is mode "time": one cluster an
-// episode, no candidates, and the reason.
+// The queue lists what waits, oldest first, and a cursor resumes after the last id kept.
+// Without a provider the page is mode "time": one cluster an episode, no candidates, and the reason.
 func TestInboxListsTheQueueInIdOrder(t *testing.T) {
 	f := newInboxFixture(t, Config{})
 	svc, writer := f.svc, token(t, f.svc, store.ScopeRead, store.ScopeWrite)
@@ -178,8 +172,7 @@ func TestInboxListsTheQueueInIdOrder(t *testing.T) {
 		assert.False(t, page.Episodes[i].Truncated)
 	}
 
-	// A page of one, and the cursor: the next page starts after the last
-	// episode it kept.
+	// A page of one, and the cursor: the next page starts after the last episode it kept.
 	page, err = svc.Inbox(ctx, writer, "kb", 0, 1)
 	require.NoError(t, err)
 	assert.Equal(t, []int64{first}, inboxIDs(page))
@@ -202,8 +195,7 @@ func TestInboxListsTheQueueInIdOrder(t *testing.T) {
 	_, err = svc.Inbox(ctx, writer, "kb", -1, 0)
 	require.ErrorIs(t, err, ErrInvalidInbox)
 
-	// Without a provider: by time — one cluster an episode, no candidates,
-	// no siblings, and the reason.
+	// Without a provider: by time — one cluster an episode, no candidates, and the reason.
 	plain, plainRepo := newService(t, nil)
 	plainWriter := token(t, plain, store.ScopeRead, store.ScopeWrite)
 	for _, text := range []string{harborNote, harborMore, rentNote} {
@@ -224,11 +216,9 @@ func TestInboxListsTheQueueInIdOrder(t *testing.T) {
 	assert.Len(t, unembedded, 3, "a read without a provider embeds nothing")
 }
 
-// Two episodes that share words land in one cluster, two that share none in
-// two; each cluster names the concepts it is nearest to — current knowledge
-// of the bundle, never a task, never retired knowledge, never another
-// bundle's — and suggests update or new; a sibling note still waiting is
-// named beside an episode.
+// Two episodes that share words land in one cluster, two that share none in two; each cluster
+// names the concepts it is nearest to — current knowledge of the bundle, never a task, never
+// retired knowledge, never another bundle's — and suggests update or new.
 func TestInboxClustersByLikeness(t *testing.T) {
 	f := newInboxFixture(t, Config{})
 	svc, writer := f.svc, token(t, f.svc, store.ScopeRead, store.ScopeWrite)
@@ -258,8 +248,7 @@ func TestInboxClustersByLikeness(t *testing.T) {
 	require.Len(t, page.Clusters, 2)
 	assert.Equal(t, "update", page.Clusters[0].Suggest, "its best candidate is the beacon service")
 	assert.Equal(t, "new", page.Clusters[1].Suggest, "nothing in the bundle is near the rent note")
-	// A group's k nearest concepts: the second is orthogonal to it, and
-	// still nearer than nothing — the suggestion is what says so.
+	// A group's k nearest concepts: the second is orthogonal to it, and still nearer than nothing.
 	assert.Equal(t, []string{beaconHarborLighthouse, conventionsPathDeploy}, page.Clusters[0].Candidates)
 	assert.Equal(t, []string{beaconHarborLighthouse, conventionsPathDeploy}, page.Clusters[1].Candidates)
 	assert.Equal(t, []string{beaconHarborLighthouse, conventionsPathDeploy}, candidatePaths(page), "each concept once")
@@ -280,8 +269,7 @@ func TestInboxClustersByLikeness(t *testing.T) {
 	assert.Contains(t, beacon.Excerpt, "harbor lighthouse registry", "its best chunk's text, as an excerpt")
 	assert.Zero(t, deploy.Score, "orthogonal to the harbor group")
 
-	// A sibling note still waiting is named beside an episode, with its
-	// cosine; the rent note has none that near.
+	// A sibling note still waiting is named beside an episode, with its cosine.
 	items := itemsByID(page)
 	require.Len(t, items[harbor].Related, 1)
 	assert.Equal(t, harborFleet, items[harbor].Related[0].ID)
@@ -291,11 +279,9 @@ func TestInboxClustersByLikeness(t *testing.T) {
 	assert.Empty(t, items[rent].Related, "nothing near enough")
 }
 
-// The rule of the cut, agreed with the transport: a page is a prefix of the
-// episodes in id order, and the clusters are restricted to it — so across
-// pages no episode is skipped or repeated, whatever the clusters are. Five
-// episodes in two clusters (the first cluster's third member is the last
-// id), pages of two: every id exactly once.
+// The rule of the cut, agreed with the transport: a page is a prefix of the episodes in id
+// order, and the clusters are restricted to it — so across pages no episode is skipped or
+// repeated, whatever the clusters are. Five episodes in two clusters, pages of two: every id once.
 func TestInboxCutIsAPrefixOfIds(t *testing.T) {
 	f := newInboxFixture(t, Config{})
 	svc, writer := f.svc, token(t, f.svc, store.ScopeRead, store.ScopeWrite)
@@ -366,10 +352,9 @@ func TestInboxCutIsAPrefixOfIds(t *testing.T) {
 	assert.Equal(t, map[int64]int{want[0]: 1, want[1]: 1, want[2]: 1, want[3]: 1, want[4]: 1, want[5]: 1}, seen)
 }
 
-// The `episode` form pages a long note the way memory_get pages a long
-// file: a window at a character's edge, the offset of the rest; a listing
-// shows the beginning of it. An episode that is not waiting — consolidated,
-// or another bundle's — is not the inbox's.
+// The `episode` form pages a long note the way memory_get pages a long file: a window at a
+// character's edge, the offset of the rest; a listing shows the beginning of it. An episode that
+// is not waiting — consolidated, or another bundle's — is not the inbox's.
 func TestInboxEpisodeWindowsALongNote(t *testing.T) {
 	f := newInboxFixture(t, Config{})
 	svc, writer := f.svc, token(t, f.svc, store.ScopeRead, store.ScopeWrite)
@@ -436,9 +421,8 @@ func TestInboxEpisodeWindowsALongNote(t *testing.T) {
 	assert.ErrorIs(t, err, store.ErrNotFound)
 }
 
-// A write with derived_from is named beside the episode it used: cited_by
-// comes from the link table, and an episode that a page already used shows
-// it, so the next pass marks it without writing.
+// A write with derived_from is named beside the episode it used: cited_by comes from the link
+// table, and an episode that a page already used shows it, so the next pass marks it without writing.
 func TestInboxCitedBy(t *testing.T) {
 	f := newInboxFixture(t, Config{})
 	svc, writer := f.svc, token(t, f.svc, store.ScopeRead, store.ScopeWrite)
@@ -457,9 +441,8 @@ func TestInboxCitedBy(t *testing.T) {
 	assert.Equal(t, []string{beaconX}, one2.CitedBy)
 }
 
-// The inbox's own provider cost, pinned: one request per 64 un-embedded
-// episodes on a read, none for the clusters (their centroids are the
-// queries), none once the queue has its vectors.
+// The inbox's own provider cost, pinned: one request per 64 un-embedded episodes on a read,
+// none for the clusters (their centroids are the queries), none once the queue has its vectors.
 func TestInboxProviderCost(t *testing.T) {
 	f := newInboxFixture(t, Config{})
 	svc, writer := f.svc, token(t, f.svc, store.ScopeRead, store.ScopeWrite)
@@ -481,8 +464,7 @@ func TestInboxProviderCost(t *testing.T) {
 	assert.Equal(t, 2, f.embeds.calls, "and then no request at all: not for a cluster, not for a read")
 }
 
-// A mark takes the episodes out of the queue, once, with its audit row; the
-// calls that cannot be made store nothing.
+// A mark takes the episodes out of the queue, once, with its audit row; the calls that cannot be made store nothing.
 func TestConsolidate(t *testing.T) {
 	f := newInboxFixture(t, Config{})
 	svc, writer := f.svc, token(t, f.svc, store.ScopeRead, store.ScopeWrite)
@@ -578,8 +560,7 @@ func TestConsolidate(t *testing.T) {
 		})
 	}
 
-	// The scope: a read token marks nothing; a token of another bundle sees
-	// this one's queue as not there, and a write into it is forbidden.
+	// The scope: a read token marks nothing; a foreign bundle's queue is not there, and a write into it is forbidden.
 	reader := token(t, svc, store.ScopeRead)
 	_, err = svc.Consolidate(ctx, reader, "kb", []int64{four}, OutcomeNoop, nil, "")
 	require.ErrorIs(t, err, ErrForbidden)
@@ -604,9 +585,8 @@ func TestConsolidate(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoBundle)
 }
 
-// The worker's pass gives every waiting episode its backlog vector, batch
-// by batch; one text an encoder refuses does not hold the queue back, and a
-// provider that is down is given up on after a few probes.
+// The worker's pass gives every waiting episode its backlog vector, batch by batch; one text
+// an encoder refuses does not hold the queue back, and a provider that is down is given up on.
 func TestEmbedEpisodes(t *testing.T) {
 	plain, _ := newService(t, nil)
 	plainWriter := token(t, plain, store.ScopeWrite)
@@ -629,8 +609,7 @@ func TestEmbedEpisodes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, n, "nothing waits for a vector")
 
-	// A text the provider refuses: the others are embedded, it stays
-	// un-embedded, and the error says so.
+	// A text the provider refuses: the others are embedded, it stays un-embedded, and the error says so.
 	picky := &countingEmbedder{Fake: embed.NewFake(store.VectorDim), refuse: func(s string) bool { return strings.Contains(s, "POISON") }}
 	broken := newInboxFixture(t, Config{})
 	broken.svc = New(store.New(broken.client), picky, slog.New(slog.DiscardHandler), Config{})
@@ -649,8 +628,7 @@ func TestEmbedEpisodes(t *testing.T) {
 	assert.Contains(t, page.FallbackReason, "refused", "and the page says that a note went without a vector")
 	assert.Len(t, page.Clusters, 3, "the un-embedded note is a cluster of its own")
 
-	// A provider that is down: one batch and a few probes — however many
-	// episodes wait — then the error; the inbox lists by time and says why.
+	// A provider that is down: one batch and a few probes — however many episodes wait — then the error.
 	for i := range 2 * embedEpisodeProbe {
 		remember(t, broken.svc, bw, "kb", fmt.Sprintf("%s %d", harborMore, i))
 	}
@@ -682,10 +660,9 @@ type namedEmbedder struct {
 
 func (n *namedEmbedder) Name() string { return n.name }
 
-// The model identity of the queue, as of the chunks': the candidate
-// lookup carries the configured model, and a backlog vector another model
-// made is made again — by the worker, or by the next read — and, until then,
-// groups nothing: two models' vectors are not comparable.
+// The model identity of the queue, as of the chunks': the candidate lookup carries the configured
+// model, and a backlog vector another model made is made again — by the worker, or by the next read —
+// and, until then, groups nothing: two models' vectors are not comparable.
 func TestInboxKeepsTheEmbeddingModel(t *testing.T) {
 	f := newInboxFixture(t, Config{})
 	writer := token(t, f.svc, store.ScopeRead, store.ScopeWrite)
@@ -715,11 +692,9 @@ func TestInboxKeepsTheEmbeddingModel(t *testing.T) {
 	assert.Equal(t, "vector", page.Mode)
 	assert.Len(t, itemsByID(page)[2].Related, 1, "near again, in the new model's space")
 
-	// A read embeds a batch of 64 from the front of the un-embedded queue
-	// before it lists. A page larger than that batch, right after a switch,
-	// still shows old vectors beyond it: there an old vector is no vector —
-	// its episode stands alone, a cluster of its own, until the next read or
-	// the worker makes it again — and the candidates cost no request.
+	// A read embeds a batch of 64 from the front of the un-embedded queue before it lists. A page
+	// larger than that batch, right after a switch, still shows old vectors beyond it: there an old
+	// vector is no vector — its episode stands alone — and the candidates cost no request.
 	many := newInboxFixture(t, Config{})
 	mw := token(t, many.svc, store.ScopeRead, store.ScopeWrite)
 	for i := range 150 {
@@ -750,8 +725,7 @@ func TestInboxKeepsTheEmbeddingModel(t *testing.T) {
 	assert.Equal(t, 1, renamed.calls, "the candidates cost no request")
 }
 
-// The listing of the console: state, outcome, cited by, and how many wait —
-// on the log and on the bundle.
+// The listing of the console: state, outcome, cited by, and how many wait — on the log and on the bundle.
 func TestEpisodesListing(t *testing.T) {
 	f := newInboxFixture(t, Config{})
 	svc, writer := f.svc, token(t, f.svc, store.ScopeRead, store.ScopeWrite)
@@ -785,8 +759,7 @@ func TestEpisodesListing(t *testing.T) {
 	assert.Len(t, log.Episodes, 1)
 	assert.Equal(t, 2, log.Total, "every note, though the page is one")
 
-	// The filter is the server's — the waiting alone, an actor, a text —
-	// and the total counts what it matches, not the page.
+	// The filter is the server's, and the total counts what it matches, not the page.
 	log, err = svc.Episodes(ctx, writer, "kb", store.EpisodeFilter{Waiting: true}, 0)
 	require.NoError(t, err)
 	require.Len(t, log.Episodes, 1)
@@ -826,13 +799,9 @@ func TestEpisodesListing(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoBundle)
 }
 
-// InboxWords is the inbox found by words: the waiting episodes the text
-// finds, best first, each with its score, in the page's groups — as many as
-// the words found of the bundle alone. The page has no cursor; truncated
-// says the words found more than the page shows. An episode marked handled
-// is in no answer. A text too long is refused; one with no word finds
-// nothing; a bundle outside the token's restriction answers like an unknown
-// one.
+// InboxWords is the inbox found by words: the waiting episodes the text finds, best first, each
+// with its score, in the page's groups — as many as the words found of the bundle alone. The page
+// has no cursor; truncated says the words found more than the page shows; a handled episode is in no answer.
 func TestInboxWordsFindsTheWaitingEpisodes(t *testing.T) {
 	f := newInboxFixture(t, Config{})
 	svc, writer := f.svc, token(t, f.svc, store.ScopeRead, store.ScopeWrite)
