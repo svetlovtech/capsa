@@ -96,7 +96,11 @@ What the OKF consumer does with a file (`okf/okf.go`):
   (`TestTokenBundleRestrictionHoldsInEverySearchMode`). Only `draft` and
   `stable` concepts match by default (§2); a task's status is outside that
   vocabulary. `PathPrefix` keeps the concepts whose path starts with it, in
-  the same request and in both modes. `Stale` is not in the request:
+  the same request and in both modes. `CreatedAfter` and `CreatedBefore` keep
+  the concepts whose first write in the store falls between them, in the same
+  request and in both modes. The time is the store's own: every node carries
+  it, and a first write does not move with a later one. The document's own
+  date is not on the node, so it is not a filter. `Stale` is not in the request:
   staleness is under no index, so the service applies it to the candidates a
   search read, before the reranker chooses its documents and the answer is cut.
 3. Vector search, when a provider is configured and answers. The service asks a
