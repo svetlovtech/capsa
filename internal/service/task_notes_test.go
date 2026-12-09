@@ -11,10 +11,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The task journal through the service: the holder's note lands, another
-// token's is refused with the holder and the end named, a claim carries the
-// head of the journal back, a page reads newest first, and the audit row
-// carries identifiers — never the text.
+// The task journal through the service: the holder's note lands, another token's is refused with
+// the holder and the end named, a claim carries the head of the journal back, a page reads newest
+// first, and the audit row carries identifiers — never the text.
 func TestTaskNotesThroughTheService(t *testing.T) {
 	f := newServiceFixtureIn(t, "kb", Config{TaskLease: 10 * time.Minute})
 	svc, repo := f.svc, f.repo

@@ -12,13 +12,10 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The scope matrix of the service, checked by the service itself so that no
-// transport can bypass it. `read` writes nothing. `write` writes concepts,
-// moves tasks, leaves episodes and applies lint fixes. `admin` writes as
-// `write` does (the admin API stores concepts and moves tasks through the
-// service with its token). A scope refusal is ErrForbidden naming the scope;
-// any other answer — a task nobody holds, a concept that is not there —
-// means the scope let the call through.
+// The scope matrix of the service, checked by the service itself so that no transport can bypass it.
+// `read` writes nothing. `write` writes concepts, moves tasks, leaves episodes and applies lint fixes.
+// `admin` writes as `write` does (the admin API stores concepts and moves tasks through the service).
+// A scope refusal is ErrForbidden naming the scope; any other answer means the scope let the call through.
 func TestScopeMatrix(t *testing.T) {
 	svc := newServiceFixture(t).svc
 	const playbook = "---\ntype: Playbook\n---\ntext\n"
@@ -76,8 +73,7 @@ func TestScopeMatrix(t *testing.T) {
 	}
 }
 
-// A scope refusal names the scope and nothing else: not the bundle, which is
-// one refusal among several (2026-12-03).
+// A scope refusal names the scope and nothing else: not the bundle, which is one refusal among several.
 func TestScopeRefusalsNameTheScope(t *testing.T) {
 	svc, _ := newService(t, nil)
 	reader := token(t, svc, store.ScopeRead)

@@ -10,10 +10,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// A claim names who holds it: what the transport put in the context,
-// sieved by the lease's grammar — a value outside it is unknown, never a
-// refused claim — on the claim, on the listing, on the audit row; a renewal
-// keeps the three, and a release clears them.
+// A claim names who holds it: what the transport put in the context, sieved by the lease's
+// grammar — a value outside it is unknown, never a refused claim — on the claim, on the listing, on
+// the audit row; a renewal keeps the three, and a release clears them.
 func TestTaskClaimNamesTheCaller(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc

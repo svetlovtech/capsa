@@ -35,12 +35,10 @@ func (r *recorder) sent() []string {
 	return append([]string(nil), r.texts...)
 }
 
-// The default is v1, and a vector's identity is the model AND the recipe: a
-// chunk is embedded as its breadcrumb and its text, and recorded with the
-// bare model's name — every graph already stored stays valid. Under v2 a
-// chunk is embedded as `title: … | text: …` and recorded as `<model>@v2`: a
-// server configured with v1 does not rank it and makes it again — with v1's
-// text, under v1's identity — at its next pass, as after a model switch.
+// The default is v1, and a vector's identity is the model AND the recipe: a chunk is embedded as its
+// breadcrumb and its text, and recorded with the bare model's name — every graph already stored stays
+// valid. Under v2 a chunk is embedded as `title: … | text: …` and recorded as `<model>@v2`: a server
+// configured with v1 does not rank it and makes it again at its next pass, as after a model switch.
 func TestRecipeIsPartOfTheVectorsIdentity(t *testing.T) {
 	rec := &recorder{Provider: embed.NewFake(store.VectorDim)}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
