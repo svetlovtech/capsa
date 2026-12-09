@@ -972,7 +972,20 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 		_, _ = fmt.Fprintf(w, "stopped at %s: the env file stands — %s capsa doctor says what is missing\n", doc.Stopped, env)
 		return
 	}
+	if madeBundle(doc) {
+		_, _ = fmt.Fprintln(w, initBundlesNote)
+	}
 	_, _ = fmt.Fprintf(w, "next: %s capsa doctor\n", env)
+}
+
+// initBundlesNote is said once, by the import that made a bundle: where to
+// read how many bundles a memory needs.
+const initBundlesNote = `bundles: one bundle is enough for one person's memory; a split is for an agent that must not read the other part (README, "How many bundles")`
+
+// madeBundle says whether an import of the document stored a concept for the
+// first time; a rerun that stored nothing new does not say it again.
+func madeBundle(doc *initDoc) bool {
+	return slices.ContainsFunc(doc.Imports, func(i initImportView) bool { return i.Stats != nil && i.Stats.Created > 0 })
 }
 
 // initDoc is the document `capsa init` prints; a secret is in it once, at its making.
