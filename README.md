@@ -436,8 +436,8 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 
 ## Admin page and admin API
 
-The admin page, `/admin/`, is a React application the binary serves. Its rail has seven sections: Today, Search, Memory, Tasks, Notes, Activity, System. A screen is a route, and a palette (Ctrl+K) reaches any screen and any concept.
-Under Activity, the replay plays a bundle's writes, notes and searches over time. Its sources are in `internal/adminui/ui/`; `npm run build` there writes the bundle the binary embeds, so `go build` and CI need no Node. The page loads nothing from another origin and runs no inline script.
+The admin page, `/admin/`, is a React application the binary serves. Its rail has six sections: Today, Search, Memory, Tasks, Activity, System. A screen is a route, and a palette (Ctrl+K) reaches any screen and any concept.
+Under Activity, the replay plays a bundle's writes and searches over time. Its sources are in `internal/adminui/ui/`; `npm run build` there writes the bundle the binary embeds, so `go build` and CI need no Node. The page loads nothing from another origin and runs no inline script.
 
 The admin API is under `/api/admin`. Every route needs a bearer token with the `admin` scope or, on the admin API alone, the session cookie of a login ([below](#the-console-behind-a-login)). A write is audited as `admin:<token name>`; made from the console, under a session's cookie, the name is `user:<login>`. [docs/api.md](docs/api.md) is the contract — every route, its parameters and its answers, generated from the code.
 

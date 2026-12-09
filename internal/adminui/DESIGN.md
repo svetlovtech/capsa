@@ -664,7 +664,7 @@ Every drive checks:
   drive: 0.
 
 The counts of the drives on the bundle of 2026-12-06, the application alone: 245
-checks against the stubs and 315 against live instances, 0 failures.
+checks against the stubs and 272 against live instances, 0 failures.
 
 | the screen | against a stub | against a live instance |
 |---|---|---|
