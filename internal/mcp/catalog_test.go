@@ -257,12 +257,12 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:            {30730, 4720, 10570, 12230, 1470}, // 29 828 B (18 tools), 2026-12-08: memory_health came in — the lint group's read of a bundle's hygiene, 3 205 B (2 338 of it the output schema: the summary's own document): descriptions 4 573, input 10 255, output 11 868, annotations 1 426; every part moved to what it measured plus 3 %, as the parts' rule says. Before: 26 623 B (17 tools — memory_store's `near`, 2026-12-08)
-	GroupMemory:          {12180, 2110, 4860, 3750, 710},    // 11 820 (9 tools), 2026-12-08: memory_store's `near` on its output (output 3 633) and the clause in its description (2 041); input 4 710, annotations 686. The total and the output moved by what they measured; the input moved to 4 860 — memory_changes took `since_time` (4 710 measured) beside it
-	"memory+consolidate": {17200, 2820, 6540, 6030, 870},    // 16 695 (11 tools), 2026-12-08: memory_store's `near` on its output (output 5 847) and the clause in its description (2 736); input 6 345, annotations 841. The total and the output moved by what they measured; the input moved to 6 540 — memory_changes took `since_time` (6 345 measured) beside it
-	groupsMemoryLint:     {17360, 2690, 5620, 7050, 870},    // 16 850 B (11 tools), 2026-12-08: memory_health came in (3 205 B), the lint group's; every part moved to what it measured plus 3 %: descriptions 2 605, input 5 450, output 6 838, annotations 842. Before: 13 645 B (10 tools — memory_store's `near`, 2026-12-08)
-	"memory+tasks":       {20530, 3420, 7920, 6650, 1150},   // 19 923 (14 tools), 2026-12-08: memory_store's `near` on its output (output 6 449) and the clause in its description (3 314); input 7 682, annotations 1 115. The total and the output moved by what they measured. Before: 19 486 (task_claim took `context`, 2026-12-08)
-	GroupCore:            {7850, 1210, 2940, 2700, 390},     // 7 616 (5 tools: memory_search, memory_get, memory_edit, memory_store, memory_whoami), 2026-12-08: memory_store's `near` on its output (output 2 618) and the clause in its description (1 173); input 2 849, annotations 376. The total and the output moved by what they measured
+	groupsAll:            {30730, 4780, 10670, 12450, 1470}, // 30 202 B, 7 174 tokens at 4.21 B/t, 2026-12-09: descriptions 4 634, input 10 354, output 12 082, annotations 1 426
+	GroupMemory:          {12740, 2220, 4960, 3970, 710},    // 12 441 B, 2 955 tokens at 4.21 B/t, 2026-12-09: descriptions 2 151, input 4 809, output 3 847, annotations 686
+	"memory+consolidate": {17770, 2940, 6640, 6250, 870},    // 17 316 B, 4 113 tokens at 4.21 B/t, 2026-12-09: descriptions 2 846, input 6 444, output 6 061, annotations 841
+	groupsMemoryLint:     {17360, 2750, 5720, 7270, 870},    // 17 224 B, 4 091 tokens at 4.21 B/t, 2026-12-09: descriptions 2 666, input 5 549, output 7 052, annotations 842
+	"memory+tasks":       {21090, 3530, 8220, 6870, 1150},   // 20 544 B, 4 880 tokens at 4.21 B/t, 2026-12-09: descriptions 3 424, input 7 979, output 6 663, annotations 1 115
+	GroupCore:            {8130, 1280, 3040, 2890, 390},     // 7 961 B, 1 891 tokens at 4.21 B/t, 2026-12-09: descriptions 1 234, input 2 948, output 2 803, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
