@@ -141,9 +141,10 @@ cannot be chosen. The reranker is a control only while `/status` names one,
 with three choices: Default, which sends no `rerank` and leaves each leg to
 the server's switch, and whose words are the switches as `/status` gives them
 («Default — on for the words, off for the vectors»); On; Off. The choice stays
-with the screen's last state, and a search run again from the log keeps the
-reranker it was logged with. One
-table a leg, never merged or sorted across: the legs' scores are not comparable.
+with the screen's last state. A search run again from the log runs with the
+reranker it was logged with, and the control follows it — On or Off — so the
+next search sends the same. One table a leg, never merged or sorted across:
+the legs' scores are not comparable.
 A table's head names the mode, the reranker and the latency, and says when the
 answer is a fallback or is flagged low confidence. A hit: its place, its score
 (the vector's in small under the reranker's), the source as a chip with a text

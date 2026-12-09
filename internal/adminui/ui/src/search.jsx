@@ -214,11 +214,10 @@ export default function SearchScreen() {
   // A row of Activity's «What was asked» re-runs by its number:
   // /search#again-<id>. The row is read by its id — the text travels in no
   // URL — and runs in the leg and with the reranker it was logged with, that
-  // leg alone shown: the log names the word search `fts`. The fragment
-  // leaves the address. A search of the user's own while the row is read
-  // ends the replay, and so does an unmount; the read's failure is the
-  // screen's to show, beside a way forward — never an answer of a leg the
-  // screen may not show.
+  // leg alone shown: the log names the word search `fts`. The reranker
+  // control follows the row — On for one the reranker ordered, Off for any
+  // other — so it says what ran, and the next search sends the same. The
+  // fragment leaves the address. A search of the user's own while the row is
   async function lookup(id) {
     const mine = ++replay.current
     setReplayError(null)
@@ -228,8 +227,10 @@ export default function SearchScreen() {
       const mode = String(row.mode || '').split('+')[0]
       const leg = mode === 'fts' ? 'word' : mode
       const chosen = LEGS.some((l) => l.id === leg) ? [leg] : undefined
+      const withRerank = String(row.mode).includes('rerank') ? 'on' : 'off'
       if (chosen) setLegs(chosen)
-      again(row.query, chosen, String(row.mode).includes('rerank') ? 'on' : 'off')
+      setRerank(withRerank)
+      again(row.query, chosen, withRerank)
     } catch (err) {
       if (mine === replay.current) setReplayError(err)
     }
