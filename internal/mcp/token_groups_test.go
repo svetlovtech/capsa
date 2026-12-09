@@ -36,6 +36,20 @@ func TestParseGroupsHoldsCore(t *testing.T) {
 	assert.Len(t, groupNames, len(AllGroups)+2) // beside the default groups: core, and literal — the one that is off by default
 }
 
+// A configuration built by hand is never normalized, so the service applies the server's rule itself —
+// it cannot import this package, which imports the service. List by list: the groups ToolGroups names
+// are the groups normalizeGroups has on, in the order of TokenGroups, which is not a parsed list's.
+func TestServiceNamesTheGroupsTheServerHasOn(t *testing.T) {
+	rank := func(name string) int { return slices.Index(service.TokenGroups, name) }
+	for _, list := range [][]string{{GroupTasks}, {GroupLiteral}, {GroupCore}, {GroupCore, GroupTasks}, nil} {
+		svc := service.New(nil, nil, nil, service.Config{Tools: list})
+		named := svc.ToolGroups()
+		assert.ElementsMatch(t, normalizeGroups(list), named, "%v", list)
+		assert.True(t, slices.IsSortedFunc(named, func(a, b string) int { return rank(a) - rank(b) }),
+			"%v: in the order of TokenGroups", list)
+	}
+}
+
 // The catalog a token sees is the installation's groups met with the
 // token's own. The meet, list by list — what each side holds, and what the
 // token is shown.
