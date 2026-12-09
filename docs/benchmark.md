@@ -8,7 +8,7 @@ Every figure the README's «Quality and cost» quotes is held here with its day 
 
 **The corpora.** (1) A private OKF bundle — 899 files imported as 898 concepts, 5,758 chunks, 534 edges — and its 75 blind questions, written by an agent that knew none of the retrieval methods: 70 answerable, each with one gold file, and 5 unanswerable. The question set is not published. Two gold sets exist, *strict* (the file the author named) and *lenient* (any file that contains the answer); every figure here is on the strict one. Six categories: exact (15), morph (15), paraphrase (15), xling (10), multi (10), current (5). One question of 70 is 1.4 points. (2) LoCoMo: ten conversations, 272 sessions, 5,882 turns, 1,986 questions — 1,535 answerable and 446 adversarial — asked per conversation and pooled; the answer quality on a seeded sample of 160 questions. (3) Two test sets of BEIR: NFCorpus (323 questions, 3,633 documents, 5,897 chunks) and SciFact (300, 5,183, 7,608). (4) RuBQ 2.0: 56,952 paragraphs of Russian Wikipedia as 67,357 chunks, 2,138 questions.
 
-**The metrics.** R@k is file-level recall: a hit is a gold file among the first *k* distinct files of an answer. MRR@10 is the mean reciprocal rank of the first hit over the answerable questions, zero for a miss. nDCG@10 (BEIR) keeps the order of a document's first hit. The answer accuracy (LoCoMo) is a judge's verdict, `CORRECT` or `WRONG` — a generative model the harness calls, never capsa. Paired counts (W / T / L) set two arms' answers side by side, question by question.
+**The metrics.** R@k is file-level recall: a hit is a gold file among the first *k* distinct files of an answer. MRR@10 is the mean reciprocal rank of the first hit over the answerable questions, zero for a miss. nDCG@10 (BEIR) keeps the order of a document's first hit. The answer accuracy (LoCoMo) is a judge's verdict, `CORRECT` or `WRONG` — a generative model the harness calls ([scripts/locomo.py](../scripts/locomo.py) `judge`), never capsa. Paired counts (W / T / L) set two arms' answers side by side, question by question.
 
 **The splits.** A public set's figure is the whole set's. `eval/splits/<set>.json` says, before any run, which 20 % of a set is dev — where a recipe may be tuned — and which is holdout — where its number is read: seed 42, stratified by the category and, on LoCoMo, by the conversation (`scripts/eval_split.py`). One answerable question is 0.08 points of R@5 on LoCoMo, 0.4 on NFCorpus and on SciFact.
 
@@ -161,7 +161,7 @@ A write is 100 ms awaited and 1 ms unawaited, whatever the write: the engine's f
 
 ## The public sets
 
-**BEIR, hosted models** — recipe `v1`, 1024 wide, no reranker, `limit: 50`; one run on 2026-12-06 (08:06–09:27 UTC) for `qwen3-embedding-8b` and `bge-m3`, the default model's two rows from the width's arms of the same day. The BM25 is the BEIR paper's own (documents, not chunks); "the board" is the MTEB leaderboard's nDCG@10 for the model on that set, read on 2026-12-05.
+**BEIR, hosted models** — recipe `v1`, 1024 wide, no reranker, `limit: 50`; one run on 2026-12-06 (08:06–09:27 UTC) for `qwen3-embedding-8b` and `bge-m3`, the default model's two rows from the width's arms of the same day. The harness of the BEIR tables is [scripts/public-benchmark.sh](../scripts/public-benchmark.sh). The BM25 is the BEIR paper's own (documents, not chunks); "the board" is the MTEB leaderboard's nDCG@10 for the model on that set, read on 2026-12-05.
 
 | Set | Model | nDCG@10 | R@5 | R@10 | MRR@10 | BM25, published | The board's own |
 |---|---|---|---|---|---|---|---|
@@ -187,7 +187,7 @@ A small local model reaches nDCG@10 0.325 and 0.671; the word search 0.297 and 0
 
 ## LoCoMo: session retrieval and the answer quality
 
-**The retrieval** — 2026-12-05, `all-minilm:22m` at 384 wide on a CPU, recipe `v1`, 50 chunk hits; the reranked arm is a local 8-bit TinyBERT cross-encoder over the best chunk of each of up to 20 candidate documents; 1,535 answerable questions:
+**The retrieval** — the harness is [scripts/locomo-run.sh](../scripts/locomo-run.sh) with [scripts/locomo_ranker.py](../scripts/locomo_ranker.py); 2026-12-05, `all-minilm:22m` at 384 wide on a CPU, recipe `v1`, 50 chunk hits; the reranked arm is a local 8-bit TinyBERT cross-encoder over the best chunk of each of up to 20 candidate documents; 1,535 answerable questions:
 
 | Pool | Arm | R@5 | R@10 | MRR@10 |
 |---|---|---|---|---|
@@ -214,7 +214,7 @@ Given the evidence, both answer — capsa 114 of 128, the window 83 of 101 — a
 
 ## RuBQ 2.0
 
-56,952 paragraphs of Russian Wikipedia as 67,357 chunks in one bundle; 2,138 questions of 2,910 scored (444 of the development split, 1,694 of the test), asked in Russian verbatim; HelixDB `v0.0.21` with the compose file's 5 ms flush interval; the vector arm `intfloat/multilingual-e5-small` at 384 wide, recipe `v1`, with the model's own prefixes; the reranker a local multilingual cross-encoder; 2026-12-05:
+56,952 paragraphs of Russian Wikipedia as 67,357 chunks in one bundle; 2,138 questions of 2,910 scored (444 of the development split, 1,694 of the test), asked in Russian verbatim; HelixDB `v0.0.21` with the compose file's 5 ms flush interval; the vector arm `intfloat/multilingual-e5-small` at 384 wide, recipe `v1`, with the model's own prefixes; the reranker a local multilingual cross-encoder; 2026-12-05. The harness is [scripts/rubq.py](../scripts/rubq.py):
 
 | Arm | R@5 | R@10 | MRR@10 |
 |---|---|---|---|
@@ -228,7 +228,7 @@ The normalisation is worth 12.1 points of R@5 here and stays opt-in: on the priv
 
 ## The resources
 
-One GitHub Actions runner of four vCPUs, 15.61 GiB, synthetic bundles of 1,000 and 10,000 concepts, a fresh pair of servers and an empty data directory for each run, 1, 8 and 32 clients admitted for five minutes a level, every client on one connection to `/mcp`; the vector arms `all-minilm:22m` at 384 wide on a CPU; 2026-12-05. The table is the 32-client stage:
+One GitHub Actions runner of four vCPUs, 15.61 GiB, synthetic bundles of 1,000 and 10,000 concepts, a fresh pair of servers and an empty data directory for each run, 1, 8 and 32 clients admitted for five minutes a level, every client on one connection to `/mcp`; the vector arms `all-minilm:22m` at 384 wide on a CPU; 2026-12-05. The harness is [scripts/resources.sh](../scripts/resources.sh). The table is the 32-client stage:
 
 | Corpus | Search | capsa peak MiB | HelixDB peak MiB | Search p95 ms | Errors / calls |
 |---|---|---|---|---|---|
