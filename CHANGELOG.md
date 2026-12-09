@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+## [0.3.7] - 2026-12-09
+
+The console's palette, its new look and Replay, `capsa init --data-dir`, `memory_health`, the export of a
+bundle's vectors and a revoked token's name that is free again.
+
 ### Added
 
 - **cli** — `capsa init --data-dir DIR`: the HelixDB server's data on a directory of the operator's, in place of the named volume,
@@ -258,7 +263,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.6...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.7...HEAD
+[0.3.7]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.7
 [0.3.6]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.6
 [0.3.5]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.5
 [0.3.4]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.4
