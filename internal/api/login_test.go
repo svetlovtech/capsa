@@ -151,9 +151,8 @@ func TestLoginRefused(t *testing.T) {
 		})
 	}
 
-	// The pin of the origin check: good credentials from another site, from
-	// a sandbox, from no site at all — a script — are refused, and nothing
-	// is read: no cookie is set.
+	// Good credentials from another site, from a sandbox, from no site at all — a script — are
+	// refused, and nothing is read: no cookie is set.
 	origins := [][]string{
 		{headerSecFetchSite, "cross-site"},
 		{headerSecFetchSite, "same-site"},
@@ -172,8 +171,7 @@ func TestLoginRefused(t *testing.T) {
 	req := from(t, http.MethodGet, "/api/admin/me", "", headerSecFetchSite, "cross-site")
 	assert.Equal(t, http.StatusForbidden, write(h, carrying(req, "anything")).Code)
 
-	// The pin of the loopback rule: good credentials from a peer outside are
-	// 404, and no session is made.
+	// Good credentials from a peer outside are 404, and no session is made.
 	outside := httptest.NewRequest(http.MethodPost, "/api/admin/login", strings.NewReader(aliceGood))
 	outside.Header.Set(headerSecFetchSite, "same-origin") // httptest's peer: 192.0.2.1, not loopback
 	rec := write(h, outside)
@@ -216,11 +214,8 @@ func TestLoginRoutesAnswerLoopbackAlone(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, outside(http.MethodGet, "/api/admin/bundles", "").Code)
 	assert.Equal(t, http.StatusOK, outside(http.MethodGet, "/api/admin/bundles", credentialBearer).Code)
 
-	// Every other method too: the mux's own 405 named the route
-	// before the gate ran. From outside each method now reads as an unknown
-	// path — the status, the headers, the body — and from loopback a wrong
-	// one keeps the mux's 405 with Allow. The routes are mounted from the
-	// bearer's one list.
+	// Every other method too: from outside each method reads as an unknown path — the status, the
+	// headers, the body — and from loopback a wrong one keeps the mux's 405 with Allow.
 	assert.Equal(t, Prefix+"/login", bearer.RouteLogin.Pattern)
 	assert.Equal(t, Prefix+"/logout", bearer.RouteLogout.Pattern)
 	assert.Equal(t, Prefix+"/me", bearer.RouteMe.Pattern)
@@ -261,10 +256,9 @@ func TestLoginRoutesAnswerLoopbackAlone(t *testing.T) {
 	assert.Negative(t, sessionCookie(t, rec).MaxAge)
 }
 
-// The pin of the throttle: the fifth failed login inside the minute is
-// refused for the rest of it — before its password is looked at, so the
-// right password is refused too. The login's key refuses it from every
-// peer; the peer's key is what refuses another login that never failed.
+// The fifth failed login inside the minute is refused for the rest of it — before its password is
+// looked at, so the right password is refused too. The login's key refuses it from every peer; the
+// peer's key is what refuses another login that never failed.
 func TestLoginIsThrottled(t *testing.T) {
 	svc, h, _ := adminAPI(t)
 	add(t, svc, userAlice)
@@ -324,12 +318,10 @@ func TestTheConsoleWithNoUser(t *testing.T) {
 	assert.Equal(t, map[string]any{fieldLogin: userAlice}, me.obj())
 }
 
-// A page of another site cannot spend a session. With the cookie, a write on
-// the admin API — a token minted, the session ended — from `cross-site`, from
-// a sibling on the same site, with a foreign `Origin`, or with no site named
-// at all (not a browser) is 403 before the route: nothing is minted and the
-// session is untouched. SameSite=Strict is the browser's half of this, and
-// the gate is capsa's.
+// A page of another site cannot spend a session: with the cookie, a write on the admin API from
+// `cross-site`, from a sibling on the same site, with a foreign `Origin`, or with no site named at
+// all is 403 before the route: nothing is minted and the session is untouched. SameSite=Strict is
+// the browser's half of this, and the gate is capsa's.
 func TestASessionIsNotSpentByAnotherSite(t *testing.T) {
 	svc, h, _ := adminAPI(t)
 	add(t, svc, userAlice)
@@ -408,13 +400,10 @@ func (m *markerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return m.base.RoundTrip(req)
 }
 
-// No answer and no log line of the login's routes carries a password or a
-// session's token — on the paths that say an error: a store that fails under
-// the login and under the gate (the cookie stays: a session that may live on
-// must not be forgotten), a logout whose delete fails, a /me whose read of
-// the user fails, and a body that is not JSON, cut inside the password. The
-// logger is the default one, which these routes log on; the capture must
-// hold the lines to prove anything.
+// No answer and no log line of the login's routes carries a password or a session's token — on the
+// paths that say an error: a store that fails under the login and under the gate, a logout whose
+// delete fails, a /me whose read of the user fails, and a body that is not JSON, cut inside the
+// password.
 func TestAFailingStoreCarriesNoSecretToTheLogOrTheAnswer(t *testing.T) {
 	var logs bytes.Buffer
 	previous := slog.Default()
