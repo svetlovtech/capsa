@@ -318,6 +318,16 @@ func TestLintRules(t *testing.T) {
 			aName: concept("type: Playbook\ntitle: Roll out the fleet\ndescription: A.\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# A\n\nSee [b](b.md).\n"),
 			bName: concept("type: Playbook\ntitle: Roll out the fleet\ndescription: B.\nstatus: deprecated\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# B\n")},
 			want: []string{"b.md:5:OKF-I006"}, noWant: []string{"CAPSA-I017", "CAPSA-I015"}},
+
+		// ---- the manifest: capsa's keys in the bundle root's index.md ----
+		{name: "a manifest in the root index.md", files: map[string]string{indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: { resource: supports }\nx-capsa-write: read_only\n"))},
+			want: nil, noWant: []string{"CAPSA-W008", "CAPSA-I018"}},
+		{name: "a manifest key of the wrong shape", files: map[string]string{indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: related\nx-capsa-write: readonly\n"))},
+			want: []string{"index.md:3:CAPSA-W008", "index.md:4:CAPSA-W008"}},
+		{name: "a manifest entry of the wrong shape", files: map[string]string{indexName: string(index("okf_version: \"0.3\"\nx-capsa-links:\n  resource: supports\n  owner: 3\n"))},
+			want: []string{"index.md:5:CAPSA-W008"}},
+		{name: "a manifest key capsa does not know", files: map[string]string{indexName: string(index("okf_version: \"0.3\"\nx-capsa-vectors: dense\n"))},
+			want: []string{"index.md:3:CAPSA-I018"}, noWant: []string{"CAPSA-W008"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -535,7 +545,7 @@ func TestLintContentHygiene(t *testing.T) {
 // The registry is the contract an agent filters on.
 func TestRulesRegistry(t *testing.T) {
 	rules := Rules()
-	require.Len(t, rules, 51)
+	require.Len(t, rules, 53)
 	seen := map[string]bool{}
 	for _, r := range rules {
 		assert.False(t, seen[r.ID], "%s is unique", r.ID)

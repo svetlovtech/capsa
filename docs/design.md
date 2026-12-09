@@ -247,6 +247,15 @@ A day is given where the decision has one. The tables behind the comparisons are
 | — | Changes are pulled; push is a stream the client subscribes to | The official Go SDK cannot send a server's own notification over a session, so a subscription's stream carries each change as a row of the feed ([mcp.md](mcp.md) §6a) | A notification outside a subscription; a private protocol |
 | 2026-12-03 | No latent memory tokens | Useful only to the model whose embedding space they were trained for; capsa hands text to any model ([arXiv:2610.21375v3](https://arxiv.org/abs/2610.21375)) | Soft tokens in a decoder's embedding space |
 
+2026-12-09: a bundle's manifest is the frontmatter of its root `index.md`, under capsa's prefix
+(`x-capsa-links`, `x-capsa-write`). It stands there because that file is the bundle's reserved entry
+(OKF §3.1) and a bundle travels as files: what stands in another place does not go with it. An
+import keeps the manifest under `manifest` in the bundle's `settings` and an export writes it into
+the `index.md` it makes. The export makes that file again, so a key left only in the file would be
+lost, and one left only in the store would not travel. The store says what the last import's file
+said: an import without the keys takes them away, and a value of the wrong shape (`CAPSA-W008`)
+stores nothing. A bundle made through MCP was never imported and has no manifest.
+
 Rejected outright: typed relations, MCP resources as a second read path for concepts
 (the `io.modelcontextprotocol/skills` extension alone may narrow this, if anyone
     asks for it, with a commit that says why), an LLM gateway and agent-issued

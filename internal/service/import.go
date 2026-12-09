@@ -185,13 +185,36 @@ func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string,
 	if title == "" {
 		title = slug
 	}
-	return s.runImport(ctx, actor, b, slug, title, opts, lint, secrets, wrapped)
+	// The manifest is read here, once, before the first write.
+	return s.runImport(ctx, actor, b, slug, title, indexManifest(b), opts, lint, secrets, wrapped)
+}
+
+// indexManifest is the manifest an import stores: what the bundle root's index.md states, the defaults
+// when it states none. Nil when a key has the wrong shape or the block does not parse: the bundle then
+// keeps what it had, and the lint names the key (CAPSA-W008).
+func indexManifest(b *okf.Bundle) *okf.Manifest {
+	var content []byte
+	for _, r := range b.Reserved {
+		if r.Path == "index.md" {
+			content = r.Content
+		}
+	}
+	m, problems, err := okf.ParseManifest(content)
+	if err != nil {
+		return nil
+	}
+	for _, p := range problems {
+		if !p.Unknown {
+			return nil
+		}
+	}
+	return &m
 }
 
 // runImport is the body of an import: the sequence of its requests. Nothing is
 // read from the directory inside it: the first write stands after every read.
-func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, slug, title string, opts ImportOptions, lint ImportLint, secrets int, wrapped map[string][]byte) (*ImportStats, error) {
-	bundle, err := s.importTarget(ctx, slug, title, b.Description, b.Version)
+func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, slug, title string, manifest *okf.Manifest, opts ImportOptions, lint ImportLint, secrets int, wrapped map[string][]byte) (*ImportStats, error) {
+	bundle, err := s.importTarget(ctx, slug, title, b.Description, b.Version, manifest)
 	if err != nil {
 		return nil, err
 	}
