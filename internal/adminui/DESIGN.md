@@ -1687,7 +1687,7 @@ the memory work» by playing a bundle's logs as events over the Map's stars.
 | A delete | the change feed: `concept.delete` | the star fades to a hollow ring that stays |
 | A note | the episode log: `happened_at` | a square on the band under the field, filled while it waits |
 | A consolidation | the episode log: `consolidated_at`, `cited_by`, or `paths` when nothing cites it | an orb from the square to each concept; the square empties when they land |
-| A search | the query log | counted and listed; the kept concepts are not lit yet |
+| A search | the query log: `created_at`, `hits`, `results` | an orb from the asking token's mark to the centre; there the concepts its row kept light up in their order, the first brightest and the longest |
 | A task's row, an import | the change feed | the list alone |
 
 Rules:
@@ -1701,8 +1701,12 @@ Rules:
 - At most twenty pages of the feed and of the query log are read, and the
   episode log's newest 200 notes. A window that holds more is played on its
   newest, and the screen says so.
+- A search with no concept of its row in the frame lights the centre alone,
+  with its count beside it. An empty answer is a hollow ring at the centre
+  that fades.
 - Under reduced motion an event lands at once, and the star it reached keeps
-  a light until the next event. A hidden tab pauses the clock.
+  a light until the next event; a search keeps its stars lit, or the centre,
+  and nothing fades. A hidden tab pauses the clock.
 - The list under the canvas is the same frame as text: the last twenty
   events, oldest first, so the screen reads without a canvas.
 
