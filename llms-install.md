@@ -82,10 +82,10 @@ It becomes the bundle `kb`. `pending_chunks` in `capsa stats` reaches 0 once an 
 
 ## The skills
 
-- [skills/capsa-setup/SKILL.md](skills/capsa-setup/SKILL.md): installs capsa, step by step.
-- [skills/capsa-consolidate/SKILL.md](skills/capsa-consolidate/SKILL.md): turns waiting notes into knowledge.
-- [skills/capsa-resume/SKILL.md](skills/capsa-resume/SKILL.md): says where the work stood.
-- [skills/capsa-checkpoint/SKILL.md](skills/capsa-checkpoint/SKILL.md): saves where the work stands.
+- [skills/capsa-setup/SKILL.md](skills/capsa-setup/SKILL.md)
+- [skills/capsa-consolidate/SKILL.md](skills/capsa-consolidate/SKILL.md)
+- [skills/capsa-resume/SKILL.md](skills/capsa-resume/SKILL.md)
+- [skills/capsa-checkpoint/SKILL.md](skills/capsa-checkpoint/SKILL.md)
 
 ## The contract
 
