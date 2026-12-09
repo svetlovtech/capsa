@@ -1,6 +1,7 @@
 package okf
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -110,9 +111,7 @@ func TestEdgesOfMappedFields(t *testing.T) {
 // withIndex is files under a bundle root's index.md.
 func withIndex(files map[string]string, fm string) map[string]string {
 	out := make(map[string]string, len(files)+1)
-	for p, c := range files {
-		out[p] = c
-	}
+	maps.Copy(out, files)
 	out[indexName] = fm
 	return out
 }

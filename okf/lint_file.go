@@ -281,7 +281,8 @@ func (f *fileLint) unknownKeys() {
 	}
 	for i := 0; i+1 < len(f.d.root.Content); i += 2 {
 		k := f.d.root.Content[i]
-		if !knownKeys[k.Value] && !strings.HasPrefix(k.Value, "x-") && !f.l.mapped[k.Value] {
+		_, mapped := f.l.mapped[k.Value]
+		if !knownKeys[k.Value] && !strings.HasPrefix(k.Value, "x-") && !mapped {
 			f.l.emitf("CAPSA-W005", f.p, f.d.fileLine(k), "the key %q is neither in OKF v0.3's frontmatter vocabulary nor x-prefixed: capsa keeps it in the file as written and neither reads nor ranks it; name your own keys x-<producer>-<name> (§4.1)", k.Value)
 		}
 	}

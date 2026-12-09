@@ -348,7 +348,7 @@ func TestLintRules(t *testing.T) {
 			uName: concept(titled("A note apart")+"about: refs/hub\n", "# Note\n\nText.\n")},
 			want: []string{"u.md:0:CAPSA-I015", "u.md:8:CAPSA-W005"}},
 		{name: "a mapped field joins a concept to the bundle", files: map[string]string{
-			indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: { about: about }\n")),
+			indexName: "---\nokf_version: \"0.3\"\nx-capsa-links: { about: about }\n---\n# KB\n\n- [Deploy](c.md) - How to deploy.\n- [A note apart](u.md) - A note that stands apart.\n",
 			uName:     concept(titled("A note apart")+"about: refs/hub\n", "# Note\n\nText.\n")},
 			want: nil, noWant: []string{"CAPSA-I015", "CAPSA-W005", "CAPSA-W009"}},
 	}

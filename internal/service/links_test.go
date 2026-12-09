@@ -27,12 +27,12 @@ func noteAbout(title, about string) string {
 
 // mappedSvc is a service on the test server and a directory whose manifest maps `about`: a is about b, b about c,
 // c about a concept nobody wrote. The import is done.
-func mappedSvc(t *testing.T) (*Service, string) {
+func mappedSvc(t *testing.T) (svc *Service, root string) {
 	t.Helper()
 	repo := store.New(testdb.New(t))
-	svc := New(repo, nil, slog.New(slog.NewTextHandler(&strings.Builder{}, nil)), Config{})
-	root := writeFiles(t, map[string]string{
-		"notes/a.md": noteAbout("A", "about: notes/b\n"),
+	svc = New(repo, nil, slog.New(slog.NewTextHandler(&strings.Builder{}, nil)), Config{})
+	root = writeFiles(t, map[string]string{
+		"notes/a.md": noteAbout("A", "about: ./b.md\n"),
 		"notes/b.md": noteAbout("B", "about: ./c.md\n"),
 		"notes/c.md": noteAbout("C", "about: /notes/gone.md\n"),
 	})
@@ -73,7 +73,7 @@ func TestAWriteRemakesTheEdgesOfAMappedField(t *testing.T) {
 	svc, _ := mappedSvc(t)
 	_, writer, err := svc.CreateToken(t.Context(), "admin", "agent", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "notes/a", noteAbout("A", "about: notes/c\n"))
+	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "notes/a", noteAbout("A", "about: ./c.md\n"))
 	require.NoError(t, err)
 	assert.Equal(t, []GraphLink{
 		{From: "notes/a", To: "notes/c", Kind: "about"},

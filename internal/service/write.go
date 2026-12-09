@@ -80,7 +80,7 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 		if err != nil {
 			return nil, nil, res, err
 		}
-		res, err = s.repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, o, c, stored, bundleManifest(b)))
+		res, err = s.repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, &o, c, stored, bundleManifest(b)))
 		if !errors.Is(err, store.ErrVersionConflict) || o.versionChecked {
 			break // the write's answer: a checked conflict, a lease, a failure — or the write itself
 		}
@@ -217,7 +217,7 @@ func (s *Service) rowToWrite(tok *store.Token, b *store.Bundle, p string, c *okf
 // storeWrite is the repository's view of the write: the caller's options,
 // what the write replaces in the same request, and the audit row. The detail
 // carries identifiers only.
-func storeWrite(tok *store.Token, o writeOptions, c *okf.Concept, stored *store.Concept, m okf.Manifest) store.WriteOptions {
+func storeWrite(tok *store.Token, o *writeOptions, c *okf.Concept, stored *store.Concept, m okf.Manifest) store.WriteOptions {
 	so := o.storeOptions(tok)
 	so.Chunks, so.Links, so.DerivedFrom = chunkInputs(c.Body), linkInputs(c, m), citedEpisodes(c)
 	if !o.versionChecked {

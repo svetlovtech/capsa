@@ -62,7 +62,7 @@ func TestHygieneCountsAMappedTarget(t *testing.T) {
 	assert.Equal(t, 1, h.Warnings, "one finding, and no other")
 	assert.Equal(t, 1, h.DanglingLinks)
 	assert.Equal(t, 1, h.MissingTargets)
-	assert.Equal(t, []MissingTarget{{Target: "gone/note.md", References: 1}}, h.MostWanted)
+	assert.Equal(t, []MissingTarget{{Target: "gone/note", References: 1}}, h.MostWanted, "a missing target is named as it resolves, without .md added")
 	assert.Zero(t, h.Islands, "a and b are joined by the mapped field")
 	assert.Zero(t, h.UnknownKeys, "a mapped field is a key capsa reads")
 }
