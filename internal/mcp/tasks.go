@@ -58,9 +58,8 @@ var (
 	}
 )
 
-// taskNoteInput is a note on a task: the journal is where a worker says
-// where it stopped (a node behind the task — the owner's choice was open,
-// and that is the default taken; never a part of the body, never exported).
+// taskNoteInput is a note on a task: the journal is where a worker says where it stopped (a node
+// behind the task — never a part of the body, never exported).
 type taskNoteInput struct {
 	Bundle string `json:"bundle"`
 	Path   string `json:"path"`
@@ -128,12 +127,10 @@ type taskClaimInput struct {
 	Context bool `json:"context"`
 }
 
-// claimedTask is a claimed task: the work (content, in a window of the byte
-// budget), where it is, its status and version, and the lease — who holds
-// it (the holder, and the session, the harness and the machine when a source
-// named them: the word unknown otherwise) and from when until when. It is
-// what a worker needs and nothing else — the concept's neighbours and
-// metadata are a memory_get away.
+// claimedTask is a claimed task: the work (content, in a window of the byte budget), where it is,
+// its status and version, and the lease — who holds it (the holder, and the session, the harness and
+// the machine when a source named them: the word unknown otherwise) and from when until when. It is
+// what a worker needs and nothing else: the concept's neighbours and metadata are a memory_get away.
 type claimedTask struct {
 	Bundle         string    `json:"bundle"`
 	Path           string    `json:"path"`
@@ -166,15 +163,13 @@ type taskNoteView struct {
 	Truncated bool      `json:"truncated,omitempty"`
 }
 
-// claimNotesBytes is how much of the byte budget a claim's answer spends on
-// the journal's notes (a bound of bytes): the newest that fit in it, the last one
-// cut with truncated.
+// claimNotesBytes is how much of the byte budget a claim's answer spends on the journal's notes:
+// the newest that fit in it, the last one cut with truncated.
 const claimNotesBytes = 1500
 
-// noted is the journal's head for a claim's answer: the notes newest first,
-// as many whole as fit in claimNotesBytes; the one that does not is cut to
-// the longest prefix of its text that fits — never splitting a character —
-// with truncated, and nothing older follows it. nil when there are none.
+// noted is the journal's head for a claim's answer: the notes newest first, as many whole as fit in
+// claimNotesBytes; the one that does not is cut to the longest prefix of its text that fits — never
+// splitting a character — and nothing older follows it. nil when there are none.
 func noted(notes []store.TaskNote) []taskNoteView {
 	if len(notes) == 0 {
 		return nil
@@ -187,9 +182,8 @@ func noted(notes []store.TaskNote) []taskNoteView {
 			out = next
 			continue
 		}
-		// The longest prefix that fits (the encoded length only grows with
-		// it), found by bisection as Server.cut finds its window. truncated
-		// is part of what the answer carries, so it is measured too.
+		// The longest prefix that fits (the encoded length only grows with it), found by bisection;
+		// truncated is part of what the answer carries, so it is measured too.
 		v.Truncated = true
 		next[len(next)-1] = v
 		lo, hi := 0, len(v.Text)
@@ -452,9 +446,8 @@ func (s *Server) taskTransition(ctx context.Context, tok *store.Token, in *taskU
 	return v, note, nil
 }
 
-// released is a release: with a handoff, through the release that writes
-// the note with its version — and the note for the answer; without one, the
-// release of before. A refusal or a failure is the answer instead.
+// released is a release: with a handoff, through the release that writes the note with its version —
+// and the note for the answer; without one, the plain release. A refusal or a failure is the answer.
 func (s *Server) released(ctx context.Context, tok *store.Token, in *taskUpdateInput) (*service.ConceptView, *noteRef, *gomcp.CallToolResult) {
 	if in.Handoff == "" {
 		v, err := s.svc.ReleaseTask(ctx, tok, in.Bundle, in.Path, "")

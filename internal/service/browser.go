@@ -11,11 +11,9 @@ import (
 )
 
 // The content browser's reads of one concept beside its file (GetConcept):
-// its versions and its chunks, each a page with one bound. Both go through
-// the bundle and the concept first, so a bundle outside the token's
-// restriction answers like an unknown one (rule 3), and neither returns what
-// a listing does not show: a version's content is one read of its own, a
-// chunk's text never leaves the store and no vector is read.
+// its versions and its chunks, each a page with one bound. A bundle outside
+// the token's restriction answers like an unknown one, a version's content
+// is one read of its own, and a chunk's text never leaves the store.
 
 // Page sizes of a concept's versions and chunks.
 const (
@@ -24,23 +22,20 @@ const (
 )
 
 // VersionPage is one page of a concept's versions, newest first. NextBefore
-// is the lowest version shown, "" on the last page: the next page is the
-// versions below it.
+// is the lowest version shown, "" on the last page.
 type VersionPage struct {
 	Versions   []store.VersionSummary `json:"versions"`
 	NextBefore string                 `json:"next_before,omitempty"`
 }
 
 // ChunkPage is one page of a concept's chunks, in ordinal order. NextAfter
-// is the last ordinal shown, "" on the last page: the next page is the
-// chunks after it.
+// is the last ordinal shown, "" on the last page.
 type ChunkPage struct {
 	Chunks    []store.ChunkSummary `json:"chunks"`
 	NextAfter string               `json:"next_after,omitempty"`
 }
 
-// partLimit is a page's size: 0 the default, anything else clamped to
-// 1..MaxPartLimit.
+// partLimit is a page's size: 0 the default, anything else clamped to 1..MaxPartLimit.
 func partLimit(limit int) int {
 	switch limit {
 	case 0:
@@ -50,8 +45,7 @@ func partLimit(limit int) int {
 	}
 }
 
-// browserConcept is the concept a browser read names: its bundle, then the
-// concept at its normalized path.
+// browserConcept is the concept a browser read names: its bundle, then the concept at its normalized path.
 func (s *Service) browserConcept(ctx context.Context, tok *store.Token, slug, conceptPath string) (*store.Concept, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
@@ -108,8 +102,7 @@ func (s *Service) ConceptVersion(ctx context.Context, tok *store.Token, slug, co
 // ConceptChunks lists a concept's chunks in ordinal order after the ordinal
 // after (−1: from the first): the place, the heading, the size of the text,
 // a hash of the heading and the text, and the state of the vector — the
-// model that made it, or pending, by the store's exact rule for the
-// configured identity.
+// model that made it, or pending.
 func (s *Service) ConceptChunks(ctx context.Context, tok *store.Token, slug, conceptPath string, after, limit int) (*ChunkPage, error) {
 	c, err := s.browserConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
@@ -129,8 +122,7 @@ func (s *Service) ConceptChunks(ctx context.Context, tok *store.Token, slug, con
 
 // LeaseFact is the lease on a task as the reader shows it: who holds it,
 // since when and until when, and whether it still runs — on the server's
-// clock, read in the same request as the lease. The holder is a name, as
-// task_list shows it; the token's id never leaves the store.
+// clock, read in the same request as the lease. The holder is a name.
 type LeaseFact struct {
 	Holder    string    `json:"holder"`
 	ClaimedAt time.Time `json:"claimed_at"`
@@ -139,9 +131,8 @@ type LeaseFact struct {
 }
 
 // ConceptLease answers the lease on a concept that is a task — nil when
-// none sits on it. A lease that ran out is answered too, with Live false:
-// it names its holder until a takeover or the janitor clears it. A concept
-// that is not a task is not found: only a task is claimed.
+// none sits on it. A lease that ran out is answered too, with Live false. A
+// concept that is not a task is not found: only a task is claimed.
 func (s *Service) ConceptLease(ctx context.Context, tok *store.Token, slug, conceptPath string) (*LeaseFact, error) {
 	c, err := s.browserConcept(ctx, tok, slug, conceptPath)
 	if err != nil {

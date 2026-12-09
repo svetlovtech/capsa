@@ -16,10 +16,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// conflictTransport answers a transaction conflict — what the server says
-// when another request wrote what this one had read (two writers on the
-// one audit counter) — to every request whose body carries a marker, and
-// passes everything else to the harness's own server.
+// conflictTransport answers a transaction conflict — what the server says when another request
+// wrote what this one had read (two writers on the one audit counter) — to every request whose body
+// carries a marker, and passes everything else to the harness's own server.
 type conflictTransport struct {
 	base    http.RoundTripper
 	markers []string
@@ -48,12 +47,10 @@ func (c *conflictTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	return c.base.RoundTrip(req)
 }
 
-// ErrConflict after the last attempt reaches the service's caller typed and
-// as a retryable answer: the error is the store's — ErrConflict, with
-// how many sends it was given — its text says nothing was written and that
-// it can be sent again, nothing of the write is in the graph, the repository
-// counted the resends and the exhaustion, and the same call made after the
-// conflicts end commits.
+// ErrConflict after the last attempt reaches the service's caller typed and as a retryable answer:
+// the error is the store's — ErrConflict, with how many sends it was given — its text says nothing was
+// written and that it can be sent again, nothing of the write is in the graph, the repository counted
+// the resends and the exhaustion, and the same call made after the conflicts end commits.
 func TestAWriteThatKeepsConflictingIsARetryableAnswer(t *testing.T) {
 	base := testdb.New(t)
 	tr := &conflictTransport{base: http.DefaultTransport}

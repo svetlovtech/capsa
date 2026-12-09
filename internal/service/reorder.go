@@ -14,15 +14,13 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// ReorderInput is a reorder of one task: the rank it takes, or the
-// task of its column it goes before — exactly one of the two.
+// ReorderInput is a reorder of one task: the rank it takes, or the task of its column it goes before — exactly one of the two.
 type ReorderInput struct {
 	Rank   *int64
 	Before *string
 }
 
-// ReorderResult is a reorder's answer: the rank the task has now, and how
-// many tasks of its column were renumbered to make room — bookkeeping.
+// ReorderResult is a reorder's answer: the rank the task has now, and how many tasks of its column were renumbered to make room.
 type ReorderResult struct {
 	Rank       int64 `json:"rank"`
 	Renumbered int   `json:"renumbered"`
@@ -31,18 +29,15 @@ type ReorderResult struct {
 // rankStep is the step of a renumbered column: 10 000 between neighbours.
 const rankStep = 10_000
 
-// ReorderTask moves a task in the board's order: the
-// board is the only hand that arranges the queue — agents honour it. A rank
-// given is taken as it is. A task named in Before stands for a place: the
-// moved task takes a rank between it and the task before it in the column —
-// the tasks of the moved task's status in its bundle, in the board's order,
-// ties in path order. When no integer is between the neighbours, or a task
-// of the column has no rank, the column is renumbered by rankStep in its
-// own order first, in the same call: bookkeeping — no row of the feed for a
-// renumbered task, and the reorder's own row carries the count (ruling of
-// 2026-12-05). The reorder is one guarded set of the property under the
-// lease rule: the holder's token passes, another token's lease refuses it
-// with ErrLeaseHeld. No version, no content.
+// ReorderTask moves a task in the board's order: the board is the only hand
+// that arranges the queue — agents honour it. A rank given is taken as it
+// is. A task named in Before stands for a place: the moved task takes a
+// rank between it and the task before it in the column. When no integer is
+// between the neighbours, or a task of the column has no rank, the column
+// is renumbered by rankStep in its own order first, in the same call: no
+// row of the feed for a renumbered task, and the reorder's own row carries
+// the count. The reorder is one guarded set of the property under the lease
+// rule: another token's lease refuses it with ErrLeaseHeld. No version, no content.
 func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conceptPath string, in ReorderInput) (*ReorderResult, error) {
 	b, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
@@ -78,8 +73,7 @@ func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conce
 // rankBefore is the rank a task takes to stand before `before` in the column
 // of its status, with how many tasks that renumbered and what the reorder's
 // audit row says of it: the task it goes before always, the count only when
-// the column was renumbered — no integer between the neighbours, or a task
-// without a rank.
+// the column was renumbered.
 func (s *Service) rankBefore(ctx context.Context, b *store.Bundle, status, before, path string) (target int64, renumbered int, extra map[string]any, err error) {
 	extra = map[string]any{"before": before}
 	rows, err := s.repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{Statuses: []string{status}})
@@ -109,8 +103,7 @@ func (s *Service) rankBefore(ctx context.Context, b *store.Bundle, status, befor
 }
 
 // rankBetween is the rank between a task of a column and the one ahead of
-// it. ok is false when there is none to take: no integer between the two, or
-// a task of the column without a rank — the column is renumbered then.
+// it. ok is false when there is none to take — the column is renumbered then.
 func rankBetween(prev, next *int64) (target int64, ok bool) {
 	switch {
 	case prev == nil && next != nil:
@@ -121,8 +114,7 @@ func rankBetween(prev, next *int64) (target int64, ok bool) {
 	return 0, false
 }
 
-// renumberColumn spreads a column by rankStep in its own order and returns
-// how many ranks it changed.
+// renumberColumn spreads a column by rankStep in its own order and returns how many ranks it changed.
 func (s *Service) renumberColumn(ctx context.Context, col []store.TypedConcept) (int, error) {
 	moves := make([]store.TaskRank, len(col))
 	for j := range col {
@@ -132,9 +124,8 @@ func (s *Service) renumberColumn(ctx context.Context, col []store.TypedConcept) 
 	return n, wrap("renumber the column", err)
 }
 
-// setTaskRank writes a task's rank with the reorder's audit row: the
-// holder's token passes, another token's lease refuses the write and the
-// refusal names the holder and when its lease runs out.
+// setTaskRank writes a task's rank with the reorder's audit row: another
+// token's lease refuses the write and the refusal names the holder.
 func (s *Service) setTaskRank(ctx context.Context, tok *store.Token, b *store.Bundle, c *store.Concept, target int64, extra map[string]any) error {
 	err := s.repo.SetTaskRank(ctx, c.ID, target, tok.ID, store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Extra: extra}, b, c.Path)
 	if held, ok := errors.AsType[*store.LeaseHeldError](err); ok {
@@ -145,8 +136,7 @@ func (s *Service) setTaskRank(ctx context.Context, tok *store.Token, b *store.Bu
 }
 
 // taskColumn is a column of the board in its order: the tasks by rank, a
-// tie in path order, and a task without a rank — a defect the next reorder
-// or the fill at the start mends — last, in path order.
+// tie in path order, and a task without a rank last.
 func taskColumn(rows []store.TypedConcept) []store.TypedConcept {
 	col := slices.Clone(rows)
 	slices.SortFunc(col, func(a, b store.TypedConcept) int {
@@ -167,10 +157,9 @@ func taskColumn(rows []store.TypedConcept) []store.TypedConcept {
 }
 
 // FillTaskRanks is the pass at the server's start that gives every task
-// written before the rank existed its rank: `created_at`, so the
-// board is in creation order where nobody arranged it — the queue hands out
-// the lowest rank first. Idempotent: a second start finds nothing. It
-// writes no content and no transition, so — as the relink pass — no row.
+// written before the rank existed its rank: `created_at`, so the board is
+// in creation order where nobody arranged it. It writes no content and no
+// transition, so no row.
 func (s *Service) FillTaskRanks(ctx context.Context) (int, error) {
 	n, err := s.repo.FillTaskRanks(ctx)
 	return n, wrap("fill task ranks", err)

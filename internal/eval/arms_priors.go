@@ -16,20 +16,15 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// The priors, without a model: three signals that need none — what the search
-// gave before (use), how old a concept is (age) and how many links point at
-// it (links) — added to the score of each hit of an answer, a second ranking
-// over what the search returned. Nothing here changes the search. The counter
-// lives in the run's memory alone and nothing is written to the store:
-// a counter in the store is a change of the
-// schema, the owner's to give.
+// The priors, without a model: three signals that need none — what the search gave before (use), how old
+// a concept is (age) and how many links point at it (links) — added to the score of each hit of an
+// answer, a second ranking over what the search returned. Nothing here changes the search. The counter
+// lives in the run's memory alone and nothing is written to the store: a counter in the store is a
+// change of the schema, the owner's to give.
 //
-// The forms are competitors': use is MemOS's `importance_score` (its own
-// weights, the rank 0,9 and the counters 0,05 each, are quoted beside the
-// result, whatever it is) and Honcho's `times_derived`; age is agentmemory's
-// `retention = min(1, salience·e^(−λ·days) + σ·Σ 1/days since an access)` with
-// salience 1 and no access term; links is PageRank's one step, by hand. The
-// ideas, never a line.
+// The forms are competitors': use is MemOS's `importance_score` and Honcho's `times_derived`; age is
+// agentmemory's `retention = min(1, salience·e^(−λ·days) + σ·Σ 1/days since an access)` with salience 1
+// and no access term; links is PageRank's one step, by hand. The ideas, never a line.
 
 // The priors `--prior` takes.
 const (
@@ -242,8 +237,7 @@ func (p *Prior) bonusOf(ctx context.Context, keys []string) (map[string]float64,
 	return p.countBonus(ctx, keys)
 }
 
-// countBonus is the count's or the links' bonus, each multiplied by λ and
-// divided by the answer's best.
+// countBonus is the count's or the links' bonus, each multiplied by λ and divided by the answer's best.
 func (p *Prior) countBonus(ctx context.Context, keys []string) (map[string]float64, error) {
 	bonus := make(map[string]float64, len(keys))
 	best := 0.0
@@ -367,9 +361,8 @@ func dateOf(svc *service.Service, tok *store.Token) func(context.Context, string
 	}
 }
 
-// dateLayouts are the ones a frontmatter date is read in. The last is
-// LoCoMo's own, a session's time and date as its corpus writes them: the
-// first run of the age arm read none of them — its layouts stopped short.
+// dateLayouts are the ones a frontmatter date is read in. The last is LoCoMo's own, a session's time
+// and date as its corpus writes them.
 var dateLayouts = []string{time.RFC3339, "2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02", "3:04 pm on 2 January, 2006"}
 
 // conceptDate reads the date of a concept's content: the frontmatter's, as

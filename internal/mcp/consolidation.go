@@ -6,17 +6,11 @@ import (
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// The consolidation queue (the `consolidate` group): an agent turns the
-// notes memory_remember appended into knowledge, and capsa proposes and
-// records. memory_inbox lists what waits, in groups of similar episodes,
-// each next to the concepts it is nearest to — suggestions, not decisions —
-// and memory_consolidate marks a page handled. No model is called by capsa;
-// the writes are memory_store and memory_edit with derived_from. The
-// procedure is docs/mcp.md §6b.
-//
-// The handlers wait for the service's Inbox, InboxEpisode, Consolidate and
-// DerivedFrom: they are in consolidation_handlers.go, out of the build until
-// that branch lands on main, and the two tools register with them.
+// The consolidation queue (the `consolidate` group): an agent turns the notes memory_remember appended
+// into knowledge, and capsa proposes and records — no model is called by capsa. memory_inbox lists what
+// waits, each group next to the concepts it is nearest to (suggestions, not decisions), and
+// memory_consolidate marks a page handled; the writes are memory_store and memory_edit with derived_from
+// (docs/mcp.md §6b).
 
 var (
 	inboxTool = &gomcp.Tool{

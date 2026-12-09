@@ -46,9 +46,8 @@ func newAnswering(t *testing.T, status int) *answering {
 	return a
 }
 
-// The service is told when the fallback endpoint answered — by host, an
-// identifier, at debug — and the line carries nothing of the query. The
-// fallback sits under the query cache, as the configuration builds it.
+// The service is told when the fallback endpoint answered — by host, an identifier, at debug —
+// and the line carries nothing of the query. The fallback sits under the query cache, as built.
 func TestServiceLogsTheFallbackHostAtDebug(t *testing.T) {
 	f := newServiceFixture(t)
 	down := newAnswering(t, 0)

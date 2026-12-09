@@ -186,13 +186,12 @@ func TestTheAdoptPassFlagsMoreChunksThanOneRequestHolds(t *testing.T) {
 }
 
 // The live bound of the indexer's cursor: over 2,000 pending chunks, a page
-// in the middle of the listing costs less than three pages at its start —
-// before the re-key every page walked the whole `pending` index from its
-// first row. The samples are the minimum of fifteen a depth: the quietest
-// of them says what the page costs, and whatever else runs on the host only
-// adds to the others. And the server's diagnostics name no `Chunk.$id`:
-// no query of the store ranges over it (what else they name — a warn of
-// their own, a lookup of another label — is not this page's).
+// in the middle of the listing costs less than three pages at its start.
+// The samples are the minimum of fifteen a depth: the quietest of them says
+// what the page costs, and whatever else runs on the host only adds to the
+// others. And the server's diagnostics name no `Chunk.$id`: no query of the
+// store ranges over it (what else they name — a warn of their own, a lookup
+// of another label — is not this page's).
 func TestThePendingPageIsASeekAtDepth(t *testing.T) {
 	const p = 2000
 	r := newRepo(t)

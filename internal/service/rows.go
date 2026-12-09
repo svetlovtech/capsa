@@ -45,11 +45,9 @@ func chunkInputs(body string) []store.ChunkInput {
 }
 
 // citedEpisodes is the episodes a concept's file cites (x-capsa-derived-from): an
-// empty set, never nil, when it cites none. A write replaces the CITES
-// edges with what the file says now — a put that drops the key empties
-// them, as ReplaceEpisodeSources once did. The service hands the set; the
-// store (concepts_write.go, the cites lane) drops the old edges under a non-empty
-// one only today, so an empty one leaves them until that guard is widened.
+// empty set, never nil, when it cites none. The store (concepts_write.go)
+// drops the old edges under a non-empty set only today, so an empty one
+// leaves them until that guard is widened.
 func citedEpisodes(c *okf.Concept) []int64 {
 	if ids := derivedFromOf(c.Frontmatter); ids != nil {
 		return ids
@@ -59,11 +57,9 @@ func citedEpisodes(c *okf.Concept) []int64 {
 
 // linkInputs is what a concept's file says its own links are: the kinds
 // okf.Bundle.Edges stores — link, source, resource, superseded_by and
-// depends_on (blocks is its reverse, derived and never stored) — each target
-// a bundle-relative concept path. Whether the target is stored is the
-// request's to decide: a link to a path that is not there is not an edge, as
-// a broken link never was, and becomes one when the path is written or the
-// relink pass runs.
+// depends_on — each target a bundle-relative concept path. A link to a path
+// that is not there is not an edge, and becomes one when the path is
+// written or the relink pass runs.
 func linkInputs(c *okf.Concept) []store.LinkInput {
 	var out []store.LinkInput
 	add := func(target, kind string) {
@@ -91,8 +87,7 @@ func linkInputs(c *okf.Concept) []store.LinkInput {
 }
 
 // linksOfStored is the parser the relink pass hands the store
-// (store.RelinkBundle): the links a stored file says its concept has. A
-// stored file that is not a concept has no links, as it never had an edge.
+// (store.RelinkBundle): the links a stored file says its concept has.
 func linksOfStored(src store.RelinkSource) ([]store.LinkInput, error) {
 	c, err := okf.ParseConcept(src.Path, path.Dir(src.Path), []byte(src.Content))
 	if err != nil {
@@ -101,13 +96,11 @@ func linksOfStored(src store.RelinkSource) ([]store.LinkInput, error) {
 	return linkInputs(c), nil
 }
 
-// relinkBundle links every concept of the bundle again from its stored file
-// — what an import ends with, and what a write that stopped between its two
-// steps leaves for the next pass. A concept's own links are replaced at its
-// version inside one request, so two passes agree and nothing is locked. It
-// answers how many links became edges. The mode is the caller's: a pass of
-// its own (RelinkAll) sends every request unawaited but the last; an import
-// hands Unawaited, and its audit row is the sequence's one awaited write.
+// relinkBundle links every concept of the bundle again from its stored file.
+// A concept's own links are replaced at its version inside one request, so
+// two passes agree and nothing is locked. It answers how many links became
+// edges. The mode is the caller's: a pass of its own (RelinkAll) sends
+// every request unawaited but the last; an import hands Unawaited.
 func (s *Service) relinkBundle(ctx context.Context, slug string, opts ...store.SendOption) (int, error) {
 	edges, err := s.repo.RelinkBundle(ctx, slug, "", linksOfStored, opts...)
 	return edges, wrap("relink bundle", err)
@@ -115,10 +108,8 @@ func (s *Service) relinkBundle(ctx context.Context, slug string, opts ...store.S
 
 // RelinkAll is the relink pass: every bundle is linked again from its stored
 // files — what the server runs once at its start, for a write that stopped
-// between its two steps (the concept stands; its inbound links waited for
-// this pass or for the next write of theirs). A bundle's failure ends the
-// pass with what was done before it — counted, as the answer says — and the
-// next start tries again.
+// between its two steps. A bundle's failure ends the pass with what was
+// done before it — counted, as the answer says — and the next start tries again.
 func (s *Service) RelinkAll(ctx context.Context) (bundles, edges int, err error) {
 	rows, err := s.repo.ListBundles(ctx, s.chunkIdentity())
 	if err != nil {

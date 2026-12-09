@@ -16,13 +16,10 @@ import (
 // mayVerify applies the scope rule to the verification events of a write. A
 // `verified` event is a person's word that they read this text, and
 // okf.TrustTier believes the file: a write that adds or changes one takes
-// `admin`, whatever path it takes — memory_put, the import. An
-// unchanged list passes (a re-publish of an exported file), and so does a
+// `admin`, whatever path it takes. An unchanged list passes, and so does a
 // removal: nobody is made more trusted by it. Without this rule a token
-// with `write` could dress its own text as human-reviewed by writing
-// `verified: [{by: human:alice, at: now}]`, which is the cheapest poisoning
-// path there is, and needs no prompt injection at all. stored is nil for a
-// new concept: its first verification is an admin's too.
+// with `write` could dress its own text as human-reviewed, which is the
+// cheapest poisoning path there is. stored is nil for a new concept.
 func mayVerify(tok *store.Token, stored *store.Concept, c *okf.Concept) error {
 	if tok.HasScope(store.ScopeAdmin) || len(c.Verified) == 0 {
 		return nil
@@ -50,15 +47,11 @@ func sameEvent(a, b okf.Event) bool {
 // newGeneration decides whether a put is a generation capsa authors, and
 // returns the file with its stamp when it is. A put whose text differs from
 // the stored file while `generated.at` did not move forward is a new
-// generation: capsa stamps generated.at (renewGenerated — a file without
-// `verified` is left as it is), so the concept reads as unverified until a
-// person confirms it again (OKF §5.3). Without the stamp a human-reviewed
-// runbook kept its badge over a paragraph nobody read. The two files are
-// compared with their generated lines set aside: a re-publish of an
-// exported file that only moved the stamp is not a generation, and a put
-// that moved the stamp forward itself declared one. An identical re-put is
-// a no-op before this is asked. A stamp that cannot be written refuses the
-// write: a file with events is never stored with a badge nobody confirmed.
+// generation: capsa stamps generated.at, so the concept reads as unverified
+// until a person confirms it again (OKF §5.3). The two files are compared
+// with their generated lines set aside: a re-publish of an exported file
+// that only moved the stamp is not a generation. A stamp that cannot be
+// written refuses the write.
 func (s *Service) newGeneration(tok *store.Token, stored *store.Concept, content string, c *okf.Concept) (stamped string, is bool, err error) {
 	if withoutGenerated(stored.Content) == withoutGenerated(content) {
 		return "", false, nil // only the stamp differs, or nothing does
@@ -83,8 +76,7 @@ func generatedMovedForward(before, after *okf.Event) bool {
 }
 
 // withoutGenerated is a concept file with its `generated` lines taken out:
-// the key line, and the indented lines of a block mapping under it. What
-// remains is the text a person reads.
+// the key line, and the indented lines of a block mapping under it.
 func withoutGenerated(content string) string {
 	stripped, err := editFrontmatter(content, func(lines []string, _ string) []string {
 		out := make([]string, 0, len(lines))

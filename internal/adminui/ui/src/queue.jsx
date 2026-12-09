@@ -13,7 +13,6 @@
 // and by day — from GET …/episodes/funnel: identifiers and counters only.
 import { Fragment, useEffect, useState } from 'react'
 import { api } from './api.js'
-import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { browseTo } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, View, When } from './ui.jsx'

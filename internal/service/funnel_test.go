@@ -10,11 +10,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The funnel counts a bundle's queue and that bundle's alone: a bundle
-// outside the token's list is in no count — it answers not found, like an
-// unknown one — and its marks are not in another bundle's outcomes. The
-// outcomes are the episodes the marks took out, a mark's audit row one mark;
-// the ages are against the clock the caller names.
+// The funnel counts a bundle's queue and that bundle's alone: a bundle outside the token's list is
+// in no count — it answers not found, like an unknown one — and its marks are not in another bundle's
+// outcomes. The outcomes are the episodes the marks took out; the ages are against the caller's clock.
 func TestQueueFunnelCountsInsideTheTokensBundles(t *testing.T) {
 	f := newInboxFixture(t, Config{})
 	svc, writer := f.svc, token(t, f.svc, store.ScopeRead, store.ScopeWrite)
@@ -58,9 +56,8 @@ func TestQueueFunnelCountsInsideTheTokensBundles(t *testing.T) {
 	assert.Equal(t, map[string]int{OutcomeApplied: 1, OutcomeReview: 1}, held.Outcomes)
 	assert.False(t, fun.Cut)
 
-	// The same queue three days on — a window of seven days still holds the
-	// marks — the episode is a day to a week old; forty days on, over a
-	// month, and the marks fell out of a window of thirty days.
+	// The same queue three days on — a window of seven days still holds the marks — the episode is
+	// a day to a week old; forty days on, over a month, and the marks fell out of a window of thirty days.
 	for _, c := range []struct {
 		days, window, marks int
 		want                []AgeCount
@@ -113,9 +110,8 @@ func sumFunnelDays(fun *QueueFunnel) int {
 	return sum
 }
 
-// An age falls in the first class it is under: a day, a week, a month; then
-// over a month. A negative age — a clock ahead of the server's — is of the
-// first class.
+// An age falls in the first class it is under: a day, a week, a month; then over a month. A
+// negative age — a clock ahead of the server's — is of the first class.
 func TestAgeClass(t *testing.T) {
 	day := 24 * time.Hour
 	for _, c := range []struct {
@@ -131,9 +127,8 @@ func TestAgeClass(t *testing.T) {
 	}
 }
 
-// The window's days are the UTC calendar's whatever zone the server keeps:
-// read from a zone whose date is a day away, the window is UTC's yesterday
-// and today, and the mark is on today.
+// The window's days are the UTC calendar's whatever zone the server keeps: read from a zone whose
+// date is a day away, the window is UTC's yesterday and today, and the mark is on today.
 func TestQueueFunnelCountsTheUTCDay(t *testing.T) {
 	f := newInboxFixture(t, Config{})
 	svc, writer := f.svc, token(t, f.svc, store.ScopeRead, store.ScopeWrite)

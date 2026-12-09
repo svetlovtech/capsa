@@ -27,9 +27,8 @@ func graphFile(title string, links ...string) string {
 	return file.String()
 }
 
-// graphFixture is a bundle of seven notes — hub links to b and c, a to hub,
-// and d, e, f stand alone — and a task that links to hub, as a writer stored
-// them.
+// graphFixture is a bundle of seven notes — hub links to b and c, a to hub, and d, e, f stand
+// alone — and a task that links to hub, as a writer stored them.
 func graphFixture(t *testing.T, svc *Service, slug string) {
 	t.Helper()
 	writer := &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeWrite}}
@@ -56,9 +55,8 @@ func byPath(g *Graph) map[string]GraphNode {
 	return out
 }
 
-// The map is the bundle's stars and lines: a concept's counts, a link by its
-// two paths and its kind, an island counted, a task left to the board — and
-// no text of a chunk anywhere in the answer.
+// The map is the bundle's stars and lines: a concept's counts, a link by its two paths and its
+// kind, an island counted, a task left to the board — and no text of a chunk anywhere in the answer.
 func TestGraphIsABundlesStarsAndLines(t *testing.T) {
 	svc, _ := newService(t, nil)
 	graphFixture(t, svc, "ops")
@@ -113,9 +111,8 @@ func TestGraphIsABundlesStarsAndLines(t *testing.T) {
 	assert.NotContains(t, string(raw), graphSecret, "a node carries no chunk's text")
 }
 
-// A limit under the count ranks the bundle by degree and says what it left
-// out: the most linked concept first, a tie in path order, the lines only
-// within the view, and a link that leaves it a stub.
+// A limit under the count ranks the bundle by degree and says what it left out: the most linked
+// concept first, a tie in path order, the lines only within the view, and a link that leaves it a stub.
 func TestGraphRanksByDegreeWhenCut(t *testing.T) {
 	svc, _ := newService(t, nil)
 	graphFixture(t, svc, "ops")
@@ -173,9 +170,8 @@ func starPaths(g *Graph) []string {
 	return out
 }
 
-// A link from a task does not lift a note over an unlinked one when the map
-// is cut: the rank is the links among the concepts the map draws, and a task
-// is not one of them — so the rank agrees with the degree the star shows.
+// A link from a task does not lift a note over an unlinked one when the map is cut: the rank is
+// the links among the concepts the map draws, and a task is not one of them.
 func TestGraphRanksByTheLinksItDraws(t *testing.T) {
 	svc, _ := newService(t, nil)
 	writer := &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeWrite}}
@@ -204,9 +200,8 @@ func TestGraphRanksByTheLinksItDraws(t *testing.T) {
 	assert.Equal(t, 1, g.LeftOut)
 }
 
-// A concept that is neither a task nor current nor deprecated is not a star
-// and is not counted: the map draws draft, stable and deprecated alone, and
-// its links end in a stub on the star at the other end.
+// A concept that is neither a task nor current nor deprecated is not a star and is not counted:
+// the map draws draft, stable and deprecated alone, and its links end in a stub on the other star.
 func TestGraphLeavesAnUnknownStatusOut(t *testing.T) {
 	svc, _ := newService(t, nil)
 	writer := &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeWrite}}
@@ -219,9 +214,8 @@ func TestGraphLeavesAnUnknownStatusOut(t *testing.T) {
 	put("notes/d", "---\ntype: Note\ntitle: D\nstatus: draft\n---\n# D\n\nThe body of d.\n")
 	put("notes/g", "---\ntype: Note\ntitle: G\nstatus: deprecated\nsuperseded_by: notes/b\n---\n# G\n\nThe body of g.\n")
 
-	// Whole, and cut to two of the three: a is in neither, and its link to
-	// b lifts b over nobody — a is not a star, so the rank of b is zero and
-	// the path decides.
+	// Whole, and cut to two of the three: a is in neither, and its link to b lifts b over nobody —
+	// a is not a star, so the rank of b is zero and the path decides.
 	want := []string{notePathB, "notes/d", "notes/g"}
 	for _, limit := range []int{0, 2} {
 		g, err := svc.Graph(t.Context(), &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeRead}}, "ops", GraphOptions{Limit: limit})

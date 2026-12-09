@@ -11,14 +11,11 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The shape arms: three shapes of an answer that cost no model — a cap on
-// how many hits one folder may take, the query's terms ANDed over the word
-// leg's own answer, and the query read as keywords, each embedded by itself.
-// Each rides one leg of the product's search, asked as a server without a
-// reranker answers it, and reorders or filters what the leg returned: nothing
-// here changes the search. The counter is the run's memory alone.
-// The forms are competitors' — agentmemory's
-// cap a session, engram's `match_mode: all / any`, codebase-memory-mcp's
+// The shape arms: three shapes of an answer that cost no model — a cap on how many hits one folder may
+// take, the query's terms ANDed over the word leg's own answer, and the query read as keywords, each
+// embedded by itself. Each rides one leg of the product's search, asked as a server without a reranker
+// answers it, and reorders or filters what the leg returned: nothing here changes the search. The forms
+// are competitors' — agentmemory's cap a session, engram's `match_mode: all / any`, codebase-memory-mcp's
 // minimum cosine over keywords — the ideas, never a line.
 
 // The shape arms `--arm` takes.
@@ -54,9 +51,8 @@ var (
 // IsShape says whether an arm name is a shape arm's.
 func IsShape(name string) bool { return slices.Contains(ShapeArms, name) }
 
-// ShapeWordsOnly says whether every arm of a list is the all arm: it rides
-// the words alone, so such a list needs no embeddings endpoint — `--mode fts`
-// is its door too.
+// ShapeWordsOnly says whether every arm of a list is the all arm: it rides the words alone, so such a
+// list needs no embeddings endpoint — `--mode fts` is its way too.
 func ShapeWordsOnly(arms []Fusion) bool {
 	return len(arms) > 0 && !slices.ContainsFunc(arms, func(a Fusion) bool { return a.Fusion != ArmAll })
 }
@@ -190,11 +186,10 @@ func carries(text string, terms []string) bool {
 	return true
 }
 
-// rareTerms is the n terms of a query that the fewest of a word leg's
-// candidates carry — the question's rare words, as no document frequency is
-// readable through the product — among the terms at least one candidate
-// carries: a term none carries is not a word of the answer. A tie keeps the
-// query's order; fewer when the query has fewer.
+// rareTerms is the n terms of a query that the fewest of a word leg's candidates carry — the question's
+// rare words, as no document frequency is readable through the product — among the terms at least one
+// candidate carries: a term none carries is not a word of the answer. A tie keeps the query's order;
+// fewer when the query has fewer.
 func rareTerms(query string, candidates []service.Hit, n int) []string {
 	count := map[string]int{}
 	for i := range candidates {
@@ -327,10 +322,8 @@ func shapeAll(ctx context.Context, svc *service.Service, tok *store.Token, q Que
 	return res, nil
 }
 
-// shapeKwMin is the keywords arm's answer: the vector leg asked for each
-// keyword of the question, the minimum over the answers. A keyword the
-// provider could not embed is counted, and the minimum is taken over the ones
-// embedded.
+// shapeKwMin is the keywords arm's answer: the vector leg asked for each keyword of the question, the
+// minimum over the answers.
 func shapeKwMin(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, sh *Shape) (*service.Result, error) {
 	var answers [][]service.Hit
 	for kw := range strings.FieldsSeq(q.Question) {

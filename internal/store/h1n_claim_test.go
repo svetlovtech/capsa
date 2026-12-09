@@ -19,14 +19,13 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// A claim is sent again within a budget of time, not a count of sends
-// under load the engine answers a transaction conflict to a
-// claim nobody contested, each send is slow, and thirty-two sends were 15–18
-// s and then an error. What is pinned here is the
-// retry's shape, on a server that answers what is scripted: the sends go on
-// while the budget lasts, a conflict that outlives it is a ConflictError
-// that names the sends, the time and the task, and the context ends them
-// first when it is the sooner bound.
+// A claim is sent again within a budget of time, not a count of sends:
+// under load the engine answers a transaction conflict to a claim nobody
+// contested, and each send is slow. What is pinned here is the retry's
+// shape, on a server that answers what is scripted: the sends go on while
+// the budget lasts, a conflict that outlives it is a ConflictError that
+// names the sends, the time and the task, and the context ends them first
+// when it is the sooner bound.
 func TestAClaimIsSentAgainWithinABudgetOfTime(t *testing.T) {
 	conflict := answer{status: http.StatusConflict, code: codeTransactionConflict}
 
@@ -162,13 +161,12 @@ func buildClaim(variant claimVariant, conceptID int64, tokenID string) *writeBat
 }
 
 // The claim under contention on one test server — the load of the benchmark
-// in little: claimers at one instant, a task each, while writers write OTHER
+// in little: claimers at one instant, a task each, while writers write other
 // nodes beside them. What the engine answered is recorded per cell (the
 // sends again, the longest claim), and what is asserted is the rule: no
 // claim comes back a ConflictError inside the claim's budget, and every
 // claimer holds its own task at the end. A cell whose writers make no
-// conflict is a measured fact too, not a skip: the loads that did and
-// those that did not were measured once.
+// conflict is a measured fact too, not a skip.
 func TestTheClaimUnderContentionLandsOnOneServer(t *testing.T) {
 	srv := testdb.New(t)
 	r := New(srv)

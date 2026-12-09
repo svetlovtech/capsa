@@ -18,28 +18,19 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// fieldPath is the concept's path as a field of an answer: of a hit, of a slim
-// row, of a listing row — the key the three lists below share by name alone.
+// The keys the hit, the slim row and the listing row share by name alone.
 const fieldPath = "path"
 
-// fieldStatus is the status as a field of an answer — a concept's, a task's: of a hit, of a slim
-// row, of a listing row.
 const fieldStatus = "status"
 
-// fieldTitle is the title as a field of an answer: of a hit, of a slim
-// row, of a listing row.
 const fieldTitle = "title"
 
-// fieldType is the type as a field of an answer — a concept's: of a hit, of a slim
-// row, of a listing row.
 const fieldType = "type"
 
-// fieldVersion is the version as a field of an answer: of a hit, of a slim
-// row, of a listing row.
 const fieldVersion = "version"
 
-// changesTool is memory_changes: the feed of what changed, for a client that
-// caches and refetches exactly what moved.
+// changesTool is memory_changes: the feed of what changed, for a client that caches and
+// refetches exactly what moved.
 var changesTool = &gomcp.Tool{
 	Name: "memory_changes",
 	Description: "List what changed since a cursor — or since_time, a time instead of the cursor — concepts put, edited, deprecated, removed; tasks, imports — oldest first: cursor, time, kind, actor, bundle, path, version. " +
@@ -48,10 +39,8 @@ var changesTool = &gomcp.Tool{
 	InputSchema: json.RawMessage(changesSchema),
 }
 
-// Annotations. A host may auto-approve a read; it asks before a write.
-// capsa's world is closed: nothing here talks to the open web. The two write
-// hints are meaningful only when readOnlyHint is false (the specification),
-// so the reads carry none: the catalog pays for every byte.
+// A host may auto-approve a read; it asks before a write. The two write hints are meaningful only
+// when readOnlyHint is false, so the reads carry none: the catalog pays for every byte.
 var (
 	readOnly = gomcp.ToolAnnotations{
 		ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: new(false),
@@ -64,10 +53,8 @@ var (
 	versionedAdditive = gomcp.ToolAnnotations{
 		IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false),
 	}
-	// edited is a section edit: a write that loses nothing (every change is a
-	// version — the house definition of destructiveHint: false), and not
-	// idempotent until the service refuses a repeated append and answers a
-	// repeated replace as a no-op for every operation.
+	// edited is a section edit: a write that loses nothing (every change is a version), and not
+	// idempotent until the service refuses a repeated append and answers a repeated replace as a no-op.
 	edited = gomcp.ToolAnnotations{DestructiveHint: new(false), OpenWorldHint: new(false)}
 	// destructive retires something; repeating it changes nothing more.
 	destructive = gomcp.ToolAnnotations{
@@ -134,10 +121,6 @@ var (
 	}
 )
 
-// ---------------------------------------------------------------------------
-// Inputs and outputs
-// ---------------------------------------------------------------------------
-
 type searchInput struct {
 	Query             string   `json:"query"`
 	Bundle            string   `json:"bundle"`
@@ -149,10 +132,8 @@ type searchInput struct {
 	Fields []string `json:"fields"`
 }
 
-// hitView is a search hit as the answer carries it: the service's hit, whole
-// by default — byte for byte what it was before `fields` — or projected to
-// the keys the caller named (project). The projection is a view over the
-// same values: the derived output schema stays the full hit, and a partial
+// hitView is a search hit as the answer carries it: the service's hit, whole or projected to the
+// keys the caller named (project). The derived output schema stays the full hit: a partial
 // object validates because the schema of the catalog carries no `required`.
 type hitView struct {
 	service.Hit
@@ -213,10 +194,9 @@ func project(v any, keys []string, keep map[string]bool) ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
-// searchOutput is the service's answer, declared field for field in its
-// order (so the default answer is byte for byte what it was), plus the
-// budget's word: shortened chunk texts, and — when even their metadata was
-// too much — the hits left out, counted. The full text is a memory_get away.
+// searchOutput is the service's answer, declared field for field in its order, plus the budget's
+// word: shortened chunk texts, and — when even their metadata was too much — the hits left out,
+// counted.
 type searchOutput struct {
 	Mode          string    `json:"mode"`
 	Hits          []hitView `json:"hits"`
@@ -237,12 +217,9 @@ type getInput struct {
 	Limit  int    `json:"limit"`
 }
 
-// conceptOutput is a concept as the service returns it — its fields, named
-// as the contract names them — with the content window of the byte budget.
-// The fields are declared here rather than embedded from the service's view
-// because the neighbours are a view of this package: the store's type carries
-// database tags only, and placed as it is into an answer it serialized with
-// Go field names (Path, Kind, Out) — a byte-level contract bug.
+// conceptOutput is a concept as the service returns it, with the content window of the byte budget.
+// The fields are declared here and not embedded from the service's view: the neighbours are a
+// view of this package, and a store type placed in an answer serializes with Go field names.
 type conceptOutput struct {
 	Bundle       string         `json:"bundle"`
 	Path         string         `json:"path"`
@@ -312,20 +289,15 @@ type listInput struct {
 type listOutput struct {
 	Concepts   []rowView `json:"concepts"`
 	NextCursor string    `json:"next_cursor,omitempty"`
-	// Slim says each row carries path, type, title, status and version
-	// alone: the default page's projection when it holds more than
-	// slimAbove rows. The rest of a row — description, updated_at,
-	// bundle_id — is `fields` away, the whole row `limit` away.
+	// Slim says each row carries path, type, title, status and version alone: the default page's
+	// projection when it holds more than slimAbove rows.
 	Slim bool `json:"slim,omitempty"`
 }
 
-// The default page's projection. A whole row was the dearest default answer
-// of the catalog — 19.3 KB for 100 rows on 120 short notes, `bundle_id` one
-// value on every row — and the agents it was measured with read the first
-// page whole and then narrowed. So the page keeps its 100 rows and, called
-// with neither limit nor fields, a page of more than slimAbove rows carries
-// slimKeys a row and says so: slim. A short page, and every page asked for
-// by limit or fields, is what it was.
+// A whole row was the dearest default answer of the catalog (19.3 KB for 100 rows on 120 short
+// notes), and the agents it was measured with read the first page whole, then narrowed. So a
+// page called with neither limit nor fields carries slim keys a row above this many rows; a short
+// page, and every page asked for by limit or fields, is what it was.
 const slimAbove = 50
 
 // slimKeys are a slim row's keys.
@@ -373,20 +345,15 @@ type putOutput struct {
 	Created   bool   `json:"created"`
 	Status    string `json:"status"`
 	TrustTier string `json:"trust_tier"`
-	// Changed is false when the write stored nothing — the same content put
-	// again, a retried write whose answer was lost: a success, not a
-	// conflict.
+	// Changed is false when the write stored nothing — the same content put again, a retried write
+	// whose answer was lost: a success, not a conflict.
 	Changed bool `json:"changed"`
-	// Lint counts what the linter found in what was stored — errors and
-	// warnings, as an import counts them — and is absent when it found
-	// neither: a clean write answers as it always did. A warning costs
-	// the write nothing; okf_lint shows the findings.
+	// Lint counts what the linter found in what was stored, errors and warnings; absent when it found
+	// neither. A warning costs the write nothing.
 	Lint *service.LintCounts `json:"lint,omitempty"`
-	// Near is the mirror of a create — the concepts of the bundle nearest
-	// to the new one, so a writer updates one instead of writing beside
-	// it — read after the write, never inside its request. Absent when the
-	// write updated, when the bundle holds nothing near, and — like lint —
-	// never on a write that changed nothing.
+	// Near is the mirror of a create: the concepts of the bundle nearest to the new one, so a writer
+	// updates one instead of writing beside it. Absent when the write updated, when the bundle holds
+	// nothing near, and never on a write that changed nothing.
 	Near *nearView `json:"near,omitempty"`
 }
 
@@ -447,18 +414,14 @@ type whoamiOutput struct {
 	AllBundles bool     `json:"all_bundles"`
 	// Version is the server's: a client tells an upgrade from it.
 	Version string `json:"version"`
-	// CatalogHash covers what decides the catalog this token is shown — the
-	// server's version, its instructions, its tool groups and the token's
-	// own — for telling a changed catalog (CAPSA_TOOLS edited, an upgrade)
-	// from the one a client cached, without fetching tools/list again.
+	// CatalogHash covers what decides the catalog this token is shown, for telling a changed catalog
+	// (CAPSA_TOOLS edited, an upgrade) from the one a client cached, without fetching tools/list again.
 	CatalogHash string `json:"catalog_hash"`
 }
 
-// changesInput is the feed's arguments: since nil is a baseline at the head,
-// 0 the beginning, n the cursor a page answered (an int64: the audit id).
-// SinceTime opens the feed at a time instead — for a client that kept no
-// cursor; empty is not given. Both given is refused by the handler: the
-// schema cannot say that one property excludes another.
+// changesInput is the feed's arguments: since nil is a baseline at the head, 0 the beginning, n the
+// cursor a page answered. Both since and since_time given is refused by the handler: the schema
+// cannot say that one property excludes another.
 type changesInput struct {
 	Since     *int64  `json:"since"`
 	SinceTime *string `json:"since_time"`
@@ -466,20 +429,14 @@ type changesInput struct {
 	Bundle    string  `json:"bundle"`
 }
 
-// changesOutput is a page of the feed, oldest first. A row is the store's
-// Change — cursor, at, kind, actor, bundle, path, version — defined once.
-// next_cursor is where the next page starts; has_more says whether one
-// follows. A page ends at the head of the log when nothing more follows, so
-// a client that polls moves past the rows the feed does not show.
+// changesOutput is a page of the feed, oldest first; a row is the store's Change, defined once.
+// A page ends at the head of the log when nothing more follows, so a client that polls moves
+// past the rows the feed does not show.
 type changesOutput struct {
 	Changes    []service.Change `json:"changes"`
 	NextCursor int64            `json:"next_cursor"`
 	HasMore    bool             `json:"has_more"`
 }
-
-// ---------------------------------------------------------------------------
-// Handlers
-// ---------------------------------------------------------------------------
 
 func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in searchInput) (*gomcp.CallToolResult, searchOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out searchOutput
@@ -505,13 +462,10 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	return nil, out, nil
 }
 
-// fitSearch brings a search answer within the byte budget in two steps:
-// first every chunk text is shortened, all to the same number of bytes, so
-// every hit stays with its path and score — the ranking is what a search
-// sells, and the whole file is a memory_get away; then, when even the hits'
-// metadata does not fit, hits go from the end and hits_dropped says how many.
-// A shortened text ends with a marker saying how many bytes were left out, so
-// a cut is never read for the end of a chunk.
+// fitSearch brings a search answer within the byte budget: first every chunk text is shortened,
+// all to the same number of bytes, so every hit stays with its path and score; then hits go from
+// the end, counted in hits_dropped. A shortened text ends with a marker saying how many bytes
+// were left out, so a cut is never read for the end of a chunk.
 func (s *Server) fitSearch(out *searchOutput) {
 	if s.fits(out) {
 		return
@@ -591,10 +545,9 @@ func (s *Server) concept(v *service.ConceptView, offset, limit int) conceptOutpu
 	return out
 }
 
-// window fills a concept answer's content with a window of text: from
-// offset, at most limit bytes, within what the byte budget leaves once the
-// answer's own fields are counted. A window that stops short says so. base
-// is the answer with every other field set and its content ignored.
+// window fills a concept answer's content with a window of text: from offset, at most limit bytes,
+// within what the byte budget leaves once the answer's own fields are counted. base is the answer
+// with every other field set and its content ignored.
 func (s *Server) window(base *conceptOutput, content string, offset, limit int) conceptOutput {
 	// The overhead is the answer with no content and the widest window
 	// fields: the budget leaves the window what is left.
@@ -646,12 +599,10 @@ func listAfter(in *listInput) (string, *gomcp.CallToolResult) {
 	return c.After, nil
 }
 
-// listPage is the listing's answer for the service's page: each row as the
-// call's fields name them — slim when neither limit nor fields came and the
-// page is long; decided on the service's page, so the answer says it even
-// when the budget cuts rows — then cut to the byte budget, the cursor
-// following the last row kept. A page the budget did not cut, that is the
-// service's last, has no cursor.
+// listPage is the listing's answer for the service's page: each row as the call's fields name them
+// — slim when neither limit nor fields came and the page is long; decided on the service's page, so
+// the answer says it even when the budget cuts rows — then cut to the byte budget, the cursor
+// following the last row kept.
 func listPage(s *Server, in *listInput, page *service.ConceptPage) *listOutput {
 	keep := projection(in.Fields)
 	slim := in.Limit <= 0 && len(in.Fields) == 0 && len(page.Concepts) > slimAbove
@@ -750,10 +701,8 @@ func (s *Server) deprecate(ctx context.Context, _ *gomcp.CallToolRequest, in dep
 	return nil, out, nil
 }
 
-// edit replaces, appends, deletes or renames one section. The combinations
-// the schema cannot refuse are refused here, before anything is read: a
-// replace with no text, an append with none, a delete or a rename that
-// carries text, two operations at once.
+// edit replaces, appends, deletes or renames one section. The combinations the schema cannot
+// refuse are refused here, before anything is read.
 func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInput) (*gomcp.CallToolResult, editOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out editOutput
 	tok, res := s.require(ctx, store.ScopeWrite)
@@ -783,9 +732,8 @@ func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInpu
 // notBlank says whether a string says something: not empty, not spaces only.
 func notBlank(s string) bool { return strings.TrimSpace(s) != "" }
 
-// refuseEdit is the answer to an edit the schema cannot refuse — two
-// operations at once, or text where there must be none and none where there
-// must be text — in that order; nil for an edit that says one thing.
+// refuseEdit is the answer to an edit the schema cannot refuse — two operations at once, or text
+// where there must be none and none where there must be text; nil for an edit that says one thing.
 func refuseEdit(in *editInput) *gomcp.CallToolResult {
 	if res := refuseEditOps(in); res != nil {
 		return res
@@ -823,9 +771,8 @@ func refuseEditText(in *editInput) *gomcp.CallToolResult {
 	return nil
 }
 
-// editFailure is the answer to an edit the service refused: a task's body,
-// a concept not there for this token — and any other error, a version
-// conflict in the words the caller needs. Nil when the edit was made.
+// editFailure is the answer to an edit the service refused — a task's body, a concept not there for
+// this token, a version conflict in the words the caller needs; nil when the edit was made.
 func (s *Server) editFailure(in *editInput, err error) *gomcp.CallToolResult {
 	switch {
 	case errors.Is(err, service.ErrTaskBody):
@@ -853,16 +800,14 @@ func editOperation(in *editInput) string {
 	}
 }
 
-// feedTime is the shape of since_time: an RFC 3339 stamp with its offset —
-// a time without one is not a moment and is refused.
+// feedTime is the shape of since_time: an RFC 3339 stamp with its offset — a time without one is
+// not a moment and is refused.
 const feedTime = time.RFC3339
 
-// openFeed is the page the arguments ask for: after a cursor, from a time,
-// or the baseline at the head. The two ways of opening are refused together,
-// and a since_time that is not a stamp with an offset — the schema describes
-// the shape and enforces none of it, so that the refusal is the tool's own
-// answer. since_time is a pointer: a string given, empty or not, is not an
-// absent one — a client that sends it is refused, not answered the baseline.
+// openFeed is the page the arguments ask for: after a cursor, from a time, or the baseline at the
+// head. The two ways of opening are refused together, and a since_time that is not a stamp with
+// an offset is the tool's own refusal: the schema describes the shape and enforces none of it.
+// since_time is a pointer: a string given, empty or not, is not an absent one.
 func (s *Server) openFeed(ctx context.Context, tok *store.Token, in changesInput) (*gomcp.CallToolResult, *service.ChangePage) {
 	if in.Since != nil && in.SinceTime != nil {
 		return invalid("memory_changes", "since and since_time are both given: one opens the feed — a cursor or a time"), nil
@@ -885,10 +830,9 @@ func (s *Server) openFeed(ctx context.Context, tok *store.Token, in changesInput
 	return nil, page
 }
 
-// changes is the feed: a page after a cursor, from a time, or a baseline at
-// the head. The page is cut to the byte budget like any list; the cursor
-// follows the last row kept. A budget that cannot hold one row is refused,
-// not answered with an empty page a client would read as "nothing changed".
+// changes is the feed: a page after a cursor, from a time, or a baseline at the head, cut to the byte
+// budget like any list. A budget that cannot hold one row is refused, not answered with an empty
+// page a client would read as "nothing changed".
 func (s *Server) changes(ctx context.Context, _ *gomcp.CallToolRequest, in changesInput) (*gomcp.CallToolResult, changesOutput, error) {
 	var out changesOutput
 	tok, res := s.require(ctx, store.ScopeRead)
@@ -945,20 +889,16 @@ func (s *Server) whoami(ctx context.Context, _ *gomcp.CallToolRequest, _ whoamiI
 	return nil, out, nil
 }
 
-// catalogHash is what decides the catalog a token is shown: the server's
-// version, its instructions, its tool groups and the token's own — the groups
-// its catalog is met with. A token's scopes and groups do not change, so for
-// one token the hash moves only between server starts.
+// catalogHash is what decides the catalog a token is shown: the server's version, its instructions,
+// its tool groups and the token's own. For one token the hash moves only between server starts.
 func (s *Server) catalogHash(tok *store.Token) string {
 	met := strings.Join(s.groups.met(toolGroupsOf(tok)), ",")
 	sum := sha256.Sum256([]byte(s.opts.Version + "\x00" + s.opts.Instructions + "\x00" + strings.Join(s.groups, ",") + "\x00" + met))
 	return hex.EncodeToString(sum[:8])
 }
 
-// lintCounts is what the linter found in what a write stored, as an import
-// counts it: the rules of the one file, without the bundle; errors and
-// warnings, never the infos. Nil when there are neither, so the answer of a
-// clean write carries nothing.
+// lintCounts is what the linter found in what a write stored, as an import counts it: errors and
+// warnings, never the infos. Nil when there are neither.
 func (s *Server) lintCounts(v *service.ConceptView) *service.LintCounts {
 	var c service.LintCounts
 	for _, f := range s.svc.LintContent(v.Path, v.Content, okf.LintOptions{}) {

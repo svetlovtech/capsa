@@ -76,9 +76,8 @@ func lintDir(t *testing.T, root string) *okf.LintReport {
 	return rep
 }
 
-// The fix path: a dry run changes nothing and says what would change; apply
-// stores a new version of each fixed concept through PutConcept, under the
-// calling token, and audits it.
+// The fix path: a dry run changes nothing and says what would change; apply stores a new version
+// of each fixed concept through PutConcept, under the calling token, and audits it.
 func TestFixStoredBundle(t *testing.T) {
 	svc, repo := newService(t, nil)
 	writer := token(t, svc, store.ScopeWrite)
@@ -146,14 +145,10 @@ func TestFixStoredBundle(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoBundle)
 }
 
-// The lease invariant has no door left open to the CLI. `FixBundleAs` writes
-// as the process, with a token of no id — and a token of no id holds no
-// lease, so its write is refused while any lease sits on the task: a fix
-// that would change a claimed task is refused with the holder named, the
-// fixes before it stand, and the run stops there. Any other write through
-// such a token is refused alike. The janitor writes without a token too,
-// and it is not refused — and no door: the lease that ran out is deleted
-// before its write, which finds none.
+// The lease invariant holds for `FixBundleAs`, which writes as the process, with a token of no id:
+// such a token holds no lease, so its write is refused while any lease sits on the task — a fix that
+// would change a claimed task is refused with the holder named, and the fixes before it stand. The
+// janitor writes without a token too and is not refused: the lease that ran out is deleted first.
 func TestFixBundleAsLeavesAClaimedTaskAlone(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
@@ -210,9 +205,8 @@ func TestFixBundleAsLeavesAClaimedTaskAlone(t *testing.T) {
 	assert.Equal(t, "cli:lint", f.versions(t, "tasks/held")[0].Actor, "the process writes it once it is free")
 	assert.Contains(t, f.get(t, "tasks/held").Content, "title: Held\n")
 
-	// The janitor: a lease that ran out is deleted before its write, and
-	// the write lands as the process's — the one id-less writer that may
-	// change a task somebody held.
+	// The janitor: a lease that ran out is deleted before its write, and the write lands as the
+	// process's — the one id-less writer that may change a task somebody held.
 	_, err = svc.ClaimTask(t.Context(), owner, f.slug, "tasks/held", "worker-b")
 	require.NoError(t, err)
 	f.expire(t, "tasks/held")
@@ -298,9 +292,8 @@ func TestServiceLintContent(t *testing.T) {
 	assert.NotContains(t, rules, "OKF-I007")
 }
 
-// FixConcept is the linter's fix for one concept: a dry run says what would
-// change and writes nothing; apply stores it as a new version under the
-// calling token, with the scope rules of any write.
+// FixConcept is the linter's fix for one concept: a dry run says what would change and writes
+// nothing; apply stores it as a new version under the calling token, as any write does.
 func TestFixConcept(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
@@ -336,9 +329,8 @@ func TestFixConcept(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoBundle)
 }
 
-// Two fixable concepts of one bundle: a dry run is a read — both are seen,
-// nothing is written, no row for the run — and a `write` token applies
-// both: each a version under its name, one row for the run.
+// Two fixable concepts of one bundle: a dry run is a read — both are seen, nothing is written,
+// no row for the run — and a `write` token applies both: each a version, one row for the run.
 func TestFixBundleMixedBundle(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
@@ -369,11 +361,9 @@ func TestFixBundleMixedBundle(t *testing.T) {
 	assert.Equal(t, agent.Name, mustAudit(t, f.repo, "bundle.lint_fix", "").Actor)
 }
 
-// A fix run whose write fails midway leaves the concepts before it as
-// complete versions, relinks what landed, and says where it stopped. The
-// failure is the door's (there is no CHECK constraint on the graph): a
-// request whose body carries both the audit action and one concept's marker
-// word is refused before it leaves — that concept's write commits nothing.
+// A fix run whose write fails midway leaves the concepts before it as complete versions, relinks
+// what landed, and says where it stopped. The failure is the request's: one whose body carries both
+// the audit action and a concept's marker word is refused before it leaves — its write commits nothing.
 func TestFixBundleStopsWhereAWriteFails(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
@@ -387,9 +377,8 @@ func TestFixBundleStopsWhereAWriteFails(t *testing.T) {
 		_, _, err := svc.PutConcept(t.Context(), owner, f.slug, path, content)
 		require.NoError(t, err)
 	}
-	// The fault: the fix of notes/b writes its content back with the marker
-	// word in it and its own row under it. The dry run is a read and passes;
-	// only the applying write of b is taken.
+	// The fault: the fix of notes/b writes its content back with the marker word in it and its own
+	// row under it. The dry run is a read and passes; only the applying write of b is taken.
 	f.gun.refuse([]string{auditConceptPut, stop})
 
 	_, fixed, err := svc.FixBundle(t.Context(), owner, f.slug, true)

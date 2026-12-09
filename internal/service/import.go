@@ -1,7 +1,5 @@
 package service
 
-// The import: a directory stored as a bundle, a sequence of requests whose audit row says whether it completed
-
 import (
 	"cmp"
 	"context"
@@ -25,58 +23,40 @@ type ImportStats struct {
 	Updated   int `json:"updated"`
 	Unchanged int `json:"unchanged"`
 	Removed   int `json:"removed"`
-	// ClaimedLeft counts the tasks the import left alone because a live
-	// lease sat on them: files that differ from what is stored and were not
-	// written, and — under prune — tasks the directory no longer holds and
-	// were not deleted. Their paths are named on stderr. A file that does
-	// not change a claimed task is unchanged, not left.
+	// ClaimedLeft counts the tasks a live lease kept the import from writing or, under prune, deleting; their paths are named on stderr.
 	ClaimedLeft int `json:"claimed_left"`
 	Edges       int `json:"edges"`
 	Pending     int `json:"pending_chunks"`
-	// Excluded is how many files the scan's Exclude patterns left out of
-	// the directory: they are not in the bundle as this import reads it,
-	// and under prune their stored concepts go.
+	// Excluded is how many files the scan's Exclude patterns left out; under prune their stored concepts go.
 	Excluded int `json:"excluded"`
-	// Complete is false on a run that failed after it changed something:
-	// what it stored stands, the import's audit row says so, and the same
-	// command finishes the work. The stats come back with the error too.
+	// Complete is false on a run that failed after it changed something; the same command finishes the work.
 	Complete bool `json:"complete"`
-	// Lint counts what the linter found in the directory. Nothing in it
-	// blocks the import — the spec is permissive, and the concepts are
-	// stored — but one rule's findings stand before the first write:
-	// CAPSA-W007, a line that looks like a secret (ErrSecrets).
+	// Lint is the linter's counts over the directory. Nothing in it blocks the
+	// import but CAPSA-W007, a line that looks like a secret (ErrSecrets).
 	Lint ImportLint `json:"lint"`
-	// SecretsAllowed is how many lines the import stored although they look
-	// like a secret (okf.RuleSecret): set only under AllowSecrets, and zero
-	// when the directory holds none.
+	// SecretsAllowed is how many lines that look like a secret were stored anyway; zero without AllowSecrets.
 	SecretsAllowed int `json:"secrets_allowed,omitempty"`
 }
 
-// changed is how many concepts a run created, updated or removed: whether a
-// failed run left anything behind that its row must speak for.
+// changed says whether a failed run left anything behind that its row must speak for.
 func (st *ImportStats) changed() int { return st.Created + st.Updated + st.Removed }
 
-// row is the import's audit document: the counts, saying whether the run is
-// complete.
+// row is the import's audit document: the counts, saying whether the run is complete.
 func (st *ImportStats) row(complete bool) (json.RawMessage, error) {
 	st.Complete = complete
 	raw, err := json.Marshal(st) //nolint:errchkjson // the error is checked below; counts and a bool
 	return raw, err              //nolint:wrapcheck // worded by every caller with its action
 }
 
-// LintCounts is the errors and warnings of a lint run over one file — what a
-// write answers beside its concept. The MCP tools' output schema is drawn
-// from this type: a field added here is bytes in every write's catalog, and
-// the catalog's byte budget is a ratchet.
+// LintCounts is the errors and warnings of a lint run over one file. The MCP tools' output schema is
+// drawn from this type: a field added here is bytes in every write's catalog.
 type LintCounts struct {
 	Errors   int `json:"errors"`
 	Warnings int `json:"warnings"`
 }
 
-// ImportLint is the lint of an import over its directory: the counts, and
-// TopRules — the rules most of the findings come from: at most topShown,
-// errors, warnings and infos counted together, the most first and a tie in
-// id order. Nil without a finding. An import alone answers them.
+// ImportLint is the lint of an import over its directory: the counts, and TopRules, at most topShown
+// rules with the most findings, the most first and a tie in id order. Nil without a finding.
 type ImportLint struct {
 	LintCounts
 	TopRules []RuleCount `json:"top_rules,omitempty"`
@@ -92,34 +72,26 @@ type RuleCount struct {
 // topShown is how many rules an import's lint names.
 const topShown = 5
 
-// ImportOptions is what an import is asked to do, beside the directory and
-// the slug.
+// ImportOptions is what an import is asked to do, beside the directory and the slug.
 type ImportOptions struct {
-	// Prune removes the concepts of the bundle that the directory no longer
-	// holds.
+	// Prune removes the concepts of the bundle that the directory no longer holds.
 	Prune bool
-	// Wrap turns the directory's plain markdown files (no `type`) into
-	// concepts.
+	// Wrap turns the directory's plain markdown files (no `type`) into concepts.
 	Wrap bool
-	// Exclude is the scan's (okf.ScanBundleOptions.Exclude): what its
-	// patterns name is not in the directory as the import reads it — never
-	// linted, never stored, and under Prune a stored concept of it goes.
+	// Exclude is the scan's patterns: what they name is never linted, never stored,
+	// and under Prune a stored concept of it goes.
 	Exclude []string
-	// AllowSecrets stores the directory although a line of it looks like a
-	// secret (okf.RuleSecret). Without it such a line is the import's gate:
-	// ErrSecrets, before anything is written.
+	// AllowSecrets stores the directory although a line of it looks like a secret
+	// (okf.RuleSecret); without it ErrSecrets refuses the import before anything is written.
 	AllowSecrets bool
 }
 
-// ErrSecrets is the import's gate: the directory holds what looks like a
-// secret — a finding of okf.RuleSecret — and the import was not told to
-// store it anyway (ImportOptions.AllowSecrets). capsa stores plaintext and
-// sends every chunk to the embeddings provider, so what such an import puts
-// in cannot be taken back; the gate stands before the first write.
+// ErrSecrets is the import's gate: the directory holds what looks like a secret (okf.RuleSecret) and
+// ImportOptions.AllowSecrets is not set. What is stored goes to the embeddings provider and cannot be
+// taken back, so the gate stands before the first write.
 var ErrSecrets = errors.New("the directory holds what looks like a secret")
 
-// SecretsError is ErrSecrets with what the linter named: a path, a line and
-// a kind for each finding — identifiers, never a value.
+// SecretsError is ErrSecrets with what the linter named: a path, a line and a kind for each finding — identifiers, never a value.
 type SecretsError struct {
 	Findings []okf.SecretFinding
 }
@@ -134,38 +106,16 @@ func (e *SecretsError) Error() string {
 
 func (e *SecretsError) Unwrap() error { return ErrSecrets }
 
-// ImportBundle stores the OKF bundle under dir as slug. Unchanged concepts
-// (same content hash) are left alone, so a re-import is cheap. prune removes
-// the concepts of the bundle that the directory no longer holds; wrap turns
-// the directory's plain markdown files (no `type`) into concepts. Chunks are
-// stored without embeddings; IndexPending (the worker, or the CLI's import)
-// embeds them.
+// ImportBundle stores the OKF bundle under dir as slug; an unchanged concept (same content hash) is left
+// alone, and chunks are stored without vectors.
 //
-// A claimed task is left alone (docs/tasks.md §3): the import writes
-// with no token, so it holds no lease. A file that differs from a task a
-// live lease sits on is not written, prune does not delete such a task, and
-// the graph takes the stored file for it. The import counts what it left
-// (ClaimedLeft) and names the paths in a warning; the rest of the directory
-// is imported, and the import succeeds.
-//
-// Not atomic: a sequence of requests, each its own commit — a
-// concept a request, unawaited, its chunks, links and cited episodes inside
-// it; the relink pass's requests unawaited too — ended by one awaited write,
-// the import's row. A run that fails leaves what it
-// wrote: the concepts before the failure stand, and when it changed anything
-// the row carries complete:false with the counts; the error names the path
-// and says how many of the directory are stored, and the same command
-// finishes the work. The prune runs only after every write succeeded, so a
-// failed run never prunes. A crash leaves what was written and no row: until
-// the next import the bundle is a prefix of the directory. The stats come
-// back with a failure's error too — what was stored, for the command to say.
+// A sequence of requests, not atomic: a run that fails leaves what it wrote, its audit row carries
+// complete:false, and the same command finishes the work; the prune runs only after every write succeeded.
 func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, prune, wrap bool) (*ImportStats, error) {
 	return s.ImportBundleWith(ctx, actor, dir, slug, ImportOptions{Prune: prune, Wrap: wrap})
 }
 
-// ImportBundleWith is ImportBundle under its options; the lint of the
-// directory is the scan's — an excluded file has no finding — and the stats
-// count what the patterns left out.
+// ImportBundleWith is ImportBundle under its options: an excluded file has no finding and counts as excluded.
 func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string, opts ImportOptions) (*ImportStats, error) {
 	if !validSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
@@ -179,16 +129,12 @@ func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string,
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
 	defer func() { _ = src.Close() }()
-	// The gate stands before the first write: the lint of the directory is
-	// made here, once, and what it says is the import's.
+	// The gate stands before the first write: the lint is made here, once.
 	lint, secrets, err := lintDirectory(b, opts.AllowSecrets)
 	if err != nil {
 		return nil, err
 	}
-	// The plain files the import wraps are read once, here, and the gate asks
-	// of those very bytes: the lint read them a moment before, and one changed
-	// since would be stored as it stands now. A read that fails ends the import
-	// before anything is written.
+	// The wrapped files are read once, here, so the gate asks of the very bytes that are stored.
 	wrapped, err := readWrapped(src, b, opts.Wrap)
 	if err != nil {
 		return nil, err
@@ -203,12 +149,8 @@ func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string,
 	return s.runImport(ctx, actor, b, slug, title, opts, lint, secrets, wrapped)
 }
 
-// runImport is the body of an import: the sequence of its requests. The
-// lint of the directory — and the gate over it, and over the wrapped files'
-// bytes — was made before it, by the caller: lint is what it found, secrets
-// what it let through under AllowSecrets, and wrapped the bytes the wrapped
-// concepts are made from (nil when nothing is wrapped). Nothing is read from
-// the directory inside it: the first write stands after every read.
+// runImport is the body of an import: the sequence of its requests. Nothing is
+// read from the directory inside it: the first write stands after every read.
 func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, slug, title string, opts ImportOptions, lint ImportLint, secrets int, wrapped map[string][]byte) (*ImportStats, error) {
 	bundle, err := s.importTarget(ctx, slug, title, b.Description, b.Version)
 	if err != nil {
@@ -224,8 +166,8 @@ func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, sl
 		return r.fail(ctx, err)
 	}
 	if fresh(bundle) {
-		// A bundle this run's first stored concept created — or nobody: an
-		// import that stores nothing creates nothing, and writes no row.
+		// A bundle is created by the run's first stored concept; an import that
+		// stores nothing creates nothing and writes no row.
 		if r.bundle, err = s.storedDraft(ctx, slug, bundle); errors.Is(err, ErrNoBundle) {
 			return r.st, nil
 		} else if err != nil {
@@ -235,11 +177,8 @@ func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, sl
 	return r.end(ctx, paths, left, opts.Prune)
 }
 
-// importConcepts is what the import stores: the bundle's concepts and, when
-// wrap is set, the plain markdown files of the directory (no `type`) turned
-// into concepts with synthesized frontmatter, each with the hash of the file
-// it was made from: their change detection is by the original file, so the
-// timestamp in the frontmatter does not make every re-import a new version.
+// importConcepts is what the import stores: the bundle's concepts and the wrapped plain files, each with
+// the hash of the file it was made from, so the synthesized timestamp does not make every re-import a new version.
 func importConcepts(b *okf.Bundle, wrapped map[string][]byte) (concepts []*okf.Concept, sourceHashes map[string]string) {
 	concepts = b.Concepts
 	sourceHashes = map[string]string{}
@@ -255,9 +194,7 @@ func importConcepts(b *okf.Bundle, wrapped map[string][]byte) (concepts []*okf.C
 	return concepts, sourceHashes
 }
 
-// readWrapped reads the plain markdown files the import wraps, each once and
-// before the first write: the wrapped concepts are made from these bytes and
-// from no later read. Without Wrap nothing is read and the answer is nil.
+// readWrapped reads the plain files the import wraps, each once; nil without Wrap.
 func readWrapped(src *os.Root, b *okf.Bundle, wrap bool) (map[string][]byte, error) {
 	if !wrap {
 		return nil, nil
@@ -273,11 +210,8 @@ func readWrapped(src *os.Root, b *okf.Bundle, wrap bool) (map[string][]byte, err
 	return out, nil
 }
 
-// gateWrapped is the secret gate over the bytes readWrapped captured: a line
-// that looks like a secret refuses the import unless allow is set. It counts
-// nothing — the lint counted the same files a moment before, and under
-// AllowSecrets its count is the document's. The findings are in path and line
-// order, so the error names the same first one every time.
+// gateWrapped is the secret gate over the bytes readWrapped captured. It counts nothing: the lint counted
+// the same files, and under allow that count is the document's.
 func gateWrapped(wrapped map[string][]byte, allow bool) error {
 	found := make([]okf.SecretFinding, 0, len(wrapped))
 	for rel, raw := range wrapped {
@@ -295,11 +229,8 @@ func gateWrapped(wrapped map[string][]byte, allow bool) error {
 	return &SecretsError{Findings: found}
 }
 
-// lintDirectory is the lint of an import over its directory — the counts,
-// and the top rules — and the import's gate over it: the findings of
-// okf.RuleSecret refuse the import unless allow is set, and under it they
-// are counted. Nothing else in the lint blocks the import. LintBundle fails
-// only on a nil bundle, so a lint that failed counts nothing.
+// lintDirectory is the lint of an import over its directory, and its gate: a finding of okf.RuleSecret
+// refuses the import unless allow is set. Nothing else blocks it.
 func lintDirectory(b *okf.Bundle, allow bool) (ImportLint, int, error) {
 	rep := lintOrNothing(b)
 	if rep == nil {
@@ -312,9 +243,7 @@ func lintDirectory(b *okf.Bundle, allow bool) (ImportLint, int, error) {
 	return ImportLint{Errors: rep.Errors, Warnings: rep.Warnings, TopRules: topRules(rep.Findings)}, len(secrets), nil
 }
 
-// lintOrNothing is the linter's report over a directory; nil when the lint
-// failed — LintBundle fails on a nil bundle alone — so a lint that failed
-// counts nothing and gates nothing.
+// lintOrNothing is the linter's report over a directory; nil when the lint failed, so it counts nothing.
 func lintOrNothing(b *okf.Bundle) *okf.LintReport {
 	rep, err := okf.LintBundle(b, okf.LintOptions{})
 	if err != nil {
@@ -323,9 +252,6 @@ func lintOrNothing(b *okf.Bundle) *okf.LintReport {
 	return rep
 }
 
-// topRules ranks a report's findings by their rule: the topShown with the
-// most, errors, warnings and infos counted together, the most first and a
-// tie in id order. Nil without a finding.
 func topRules(findings []okf.Finding) []RuleCount {
 	counts := map[string]*RuleCount{}
 	for _, f := range findings {
@@ -352,9 +278,6 @@ func topRules(findings []okf.Finding) []RuleCount {
 	return out[:min(topShown, len(out))]
 }
 
-// importRun is an import's sequence of requests as it goes: who runs it, the
-// bundle it writes into and the directory it read, the numbers it answers,
-// and the bundle as it is stored — which changes when a draft becomes one.
 type importRun struct {
 	s      *Service
 	actor  string
@@ -364,28 +287,14 @@ type importRun struct {
 	bundle *store.Bundle
 }
 
-// fail ends a run that failed after it changed something: what it wrote
-// stands, and its row — the awaited write of the sequence — says so.
+// fail ends a run that failed after it changed something: what it wrote stands, and its row says so.
 func (r *importRun) fail(ctx context.Context, err error) (*ImportStats, error) {
 	return importFailed(ctx, r.s, r.actor, "bundle.import", r.slug, r.bundle, r.root, r.st, err)
 }
 
-// storeConcepts is the import's writes, one request a concept: the row, its
-// chunks, its links, the episodes its x-capsa-derived-from cites (for ids
-// that are episodes of this bundle — a directory exported from another
-// installation carries none that are) and no row of its own, as ever.
-// Unawaited: the sequence's last request, the import's row, makes them
-// durable.
-//
-// The lease invariant: the import writes with no token, so it holds no
-// lease, and a task a live lease sits on is not its file to change. The
-// decision is the write's own (store.WriteOptions.AnyLeaseRefuses, in the
-// request, on the server's clock), so a claim the import could not have read
-// is met. A file that does not change the claimed task is the no-op it
-// always was: nothing to write is never refused.
-//
-// It answers the paths stored — the prune keeps those — and the ones left
-// alone, their holders'. A write that fails names what is stored so far.
+// storeConcepts is the import's writes, one request a concept, unawaited: the import's row makes them
+// durable. The import holds no lease, and a task a live lease sits on is not its file to change: the
+// write's own condition decides (store.WriteOptions.AnyLeaseRefuses), and an unchanged file is never refused.
 func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, sourceHashes map[string]string) (paths, left []string, err error) {
 	paths = make([]string, 0, len(concepts))
 	for _, c := range concepts {
@@ -418,9 +327,6 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 	return paths, left, nil
 }
 
-// end is the run after its writes: what was left alone is counted, the prune
-// when it was asked for, what follows the stored files, the row of the import
-// and its log line.
 func (r *importRun) end(ctx context.Context, paths, left []string, prune bool) (*ImportStats, error) {
 	r.st.ClaimedLeft = len(left)
 	if prune {
@@ -439,13 +345,8 @@ func (r *importRun) end(ctx context.Context, paths, left []string, prune bool) (
 	return r.st, nil
 }
 
-// prune removes what the directory no longer holds, only after every write
-// succeeded. Each pruned concept gets its concept.delete row in the delete's
-// own request: a client of the change feed drops what it cached. A task a
-// live lease sits on is kept by the delete itself — the same request decides,
-// so a claim that landed meanwhile is seen — and is counted with the files
-// left alone. gone comes with an error midway: what it deleted stands, and
-// the failed run's row must speak for it.
+// prune removes what the directory no longer holds, only after every write succeeded. A task a live lease
+// sits on is kept by the delete itself and counted with the files left alone.
 func (r *importRun) prune(ctx context.Context, paths, left []string) error {
 	gone, kept, err := r.s.repo.DeleteConceptsNotIn(ctx, r.bundle.ID, paths, &store.AuditRow{Actor: r.actor, Action: "concept.delete"})
 	r.st.Removed, r.st.ClaimedLeft = int(gone), len(left)+int(kept)
@@ -455,18 +356,8 @@ func (r *importRun) prune(ctx context.Context, paths, left []string) error {
 	return nil
 }
 
-// follow is what follows the stored files. The graph follows them: a task a
-// live lease sits on keeps the file that is stored, so its links are that
-// file's and not the directory's, which was refused; a held task the
-// directory lost keeps its edges, as prune keeps its row. lost names those.
-//
-// The pass is the import's own sequence of requests: every one unawaited,
-// under the row that ends the run. Awaited-last, as a pass of its own is, it
-// was a second flush of the write-ahead log before the row (measured
-// 2026-12-05). A run that fails after the pass and changed nothing
-// writes no row: what the pass wrote — the same edges again — waits for the
-// log's next flush, and the pass at the server's start makes it again if a
-// crash takes it.
+// follow is what follows the stored files: a task a live lease sits on keeps the file that is stored, so
+// its links are that file's; lost names the held tasks the directory lost.
 func (r *importRun) follow(ctx context.Context, paths []string) (lost []string, err error) {
 	held, err := r.s.repo.ListHeldTasks(ctx, r.bundle.ID)
 	if err != nil {
@@ -486,10 +377,8 @@ func (r *importRun) follow(ctx context.Context, paths []string) (lost []string, 
 	return lost, nil
 }
 
-// row is the import's row — the sequence's one awaited write: what the run
-// wrote unawaited is durable with it — and the log line of the import. A row
-// that cannot be made answers no stats; a row the store refuses answers them
-// with the error.
+// row is the import's row, the sequence's one awaited write: what the run wrote unawaited is durable
+// with it. A row the store refuses answers the stats with the error.
 func (r *importRun) row(ctx context.Context) (*ImportStats, error) {
 	detail, err := r.st.row(true)
 	if err != nil {
@@ -501,12 +390,9 @@ func (r *importRun) row(ctx context.Context) (*ImportStats, error) {
 	args := []any{"bundle", r.slug, "concepts", r.st.Concepts, "created", r.st.Created, "updated", r.st.Updated, "pending", r.st.Pending,
 		"claimed_left", r.st.ClaimedLeft, "excluded", r.st.Excluded, "lint_errors", r.st.Lint.Errors, "lint_warnings", r.st.Lint.Warnings}
 	if r.st.SecretsAllowed > 0 {
-		// A count: what the import stored although it looks like a secret.
 		args = append(args, "secrets_allowed", r.st.SecretsAllowed)
 	}
 	if top := r.st.Lint.TopRules; len(top) > 0 {
-		// What the counts come from, `id:count` a rule: without a finding
-		// there is nothing to name.
 		keys := make([]string, len(top))
 		for i, r := range top {
 			keys[i] = r.ID + ":" + strconv.Itoa(r.Count)
@@ -517,8 +403,7 @@ func (r *importRun) row(ctx context.Context) (*ImportStats, error) {
 	return r.st, nil
 }
 
-// storedDraft answers the bundle a draft stood for, once a write of this run
-// created it; ErrNoBundle when nobody did.
+// storedDraft answers the bundle a draft stood for once a write of this run created it; ErrNoBundle when nobody did.
 func (s *Service) storedDraft(ctx context.Context, slug string, draft *store.Bundle) (*store.Bundle, error) {
 	stored, err := s.bundle(ctx, slug)
 	if errors.Is(err, ErrNoBundle) {
@@ -530,19 +415,14 @@ func (s *Service) storedDraft(ctx context.Context, slug string, draft *store.Bun
 	return stored, nil
 }
 
-// importProgress is what a failed import says of itself: whether the run
-// changed anything, and its row's document, the run complete or not.
+// importProgress is what a failed import says of itself: whether the run changed anything, and its row's document.
 type importProgress interface {
 	changed() int
 	row(complete bool) (json.RawMessage, error)
 }
 
-// importFailed ends an import that failed after it began to write: what was
-// stored stands. When the run changed something, its row is written with the
-// counts and complete:false — the awaited write that makes the run's
-// unawaited ones durable; a run that changed nothing writes none. A bundle
-// the run was to create and did not is left uncreated. The stats come back
-// with the error, for the command to say what was stored.
+// importFailed ends an import that failed after it began to write. A run that changed something writes
+// its row with complete:false, the awaited write that makes the rest durable; a run that changed nothing writes none.
 func importFailed[P importProgress](ctx context.Context, s *Service, actor, action, slug string, bundle *store.Bundle, root string, st P, err error) (P, error) {
 	if fresh(bundle) {
 		stored, derr := s.storedDraft(ctx, slug, bundle)
@@ -569,11 +449,8 @@ func importFailed[P importProgress](ctx context.Context, s *Service, actor, acti
 	return st, err
 }
 
-// importLeftAlone names, in a warning, the tasks the import did not touch:
-// those a live lease kept it from writing, and those prune kept. Identifiers
-// only (rule 1), so an operator knows where the directory and the bundle
-// disagree. The names come from reads beside the writes; a lease that ran
-// out in the instant between is counted and not named.
+// importLeftAlone warns of the tasks the import did not touch, by path
+// alone. A lease that ran out between the read and the write is counted and not named.
 func (s *Service) importLeftAlone(slug string, st *ImportStats, left, lost []string) {
 	if st.ClaimedLeft == 0 && len(lost) == 0 {
 		return
@@ -583,8 +460,7 @@ func (s *Service) importLeftAlone(slug string, st *ImportStats, left, lost []str
 		"bundle", slug, "count", st.ClaimedLeft, "paths", slices.Sorted(slices.Values(named)))
 }
 
-// lostPaths names the held tasks the directory no longer holds: a live lease
-// sits on them, the prune kept them, and the graph keeps their stored file.
+// lostPaths names the held tasks the directory no longer holds: the prune kept them, the graph keeps their stored file.
 func lostPaths(held []store.HeldTask, paths []string) []string {
 	inDirectory := make(map[string]bool, len(paths))
 	for _, p := range paths {

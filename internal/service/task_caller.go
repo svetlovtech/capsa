@@ -10,12 +10,9 @@ import (
 
 // Caller is what the transport knows of who is calling, for the lease a
 // claim takes: a session, a harness and a machine. The transport puts
-// it in the context with WithCaller — the three headers of a remote client,
-// the environment a stdio server was given, the entry's own name
-// (admin-api, cli) or what the call's parameter passed; the first that is
-// not empty wins. An empty one is unknown on the node and in every view.
-// It rides a context and is never JSON: every field opts out of the shape
-// rule.
+// it in the context with WithCaller; the first source that is not empty
+// wins. An empty one is unknown on the node and in every view. It rides a
+// context and is never JSON: every field opts out of the shape rule.
 type Caller struct {
 	Session string `json:"-"`
 	Harness string `json:"-"`
@@ -37,8 +34,7 @@ func CallerOf(ctx context.Context) Caller {
 
 // claimant is who takes a lease: the holder, and the three identifiers the
 // transport named. A value outside the grammar is dropped here — unknown,
-// never a refused claim — because the caller did not choose it: a
-// parameter's own value is refused by the transport that read it, by default.
+// never a refused claim — because the caller did not choose it.
 func claimant(ctx context.Context, holder string) store.Claimant {
 	c := CallerOf(ctx)
 	who := store.Claimant{Holder: holder}

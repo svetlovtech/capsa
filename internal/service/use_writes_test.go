@@ -9,15 +9,12 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// A search and an inbox call send no awaited request (store/doc.go, "A sequence of requests"). Both end with writes
-// that record use — a row of the query log (a search alone) and the token's
-// `last_used_at` — and a write that records use is never awaited
-// (store/doc.go, "A sequence of requests"): an awaited one costs a flush
-// interval of the write-ahead log on every call, 100 ms at the server's
-// default — measured 2026-12-05, a search 78.5 ms p50 against 12.9. The
-// transport reads X-Helix-Await-Durable on every write that leaves; a read
-// carries none. What writes knowledge still ends awaited: a put is the
-// control.
+// A search and an inbox call send no awaited request (store/doc.go, "A sequence of requests"). Both end
+// with writes that record use — a row of the query log (a search alone) and the token's `last_used_at` —
+// and a write that records use is never awaited: an awaited one costs a flush interval of the write-ahead
+// log on every call, 100 ms at the server's default — measured 2026-12-05, a search 78.5 ms p50 against 12.9.
+// The transport reads X-Helix-Await-Durable on every write that leaves; a read carries none. What writes
+// knowledge still ends awaited: a put is the control.
 func TestSearchAndInboxSendNoAwaitedWrite(t *testing.T) {
 	svc, tr := newModeService(t)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
