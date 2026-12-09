@@ -3,21 +3,24 @@
 // so `npm test` runs them.
 
 // ROWS is how many tasks the card shows, at most. PAGE is how many cards a
-// column the card reads of a bundle's board: as a group of the Board's
-// every-bundle page does.
+// lane the card reads of a bundle's board, as the every-bundle Board does.
 export const ROWS = 8
 export const PAGE = 10
 
-// workOf is what the card keeps of a bundle's board: the tasks in progress
-// and the open ones the read shows, and how many each column holds — the
-// count is the column's own, whatever the page.
+// workOf is what the card keeps of a bundle's board: the tasks in progress and the open ones
+// the read shows — Ready, Waiting and those of Needs a look — and how many each is. A task
+// in the attention lane is known by the cards the read shows: past the lane's page its tasks
+// are not counted.
 export function workOf(board) {
-  const column = (status) => (board?.columns ?? []).find((c) => c.status === status)
+  const lane = (name) => (board?.lanes ?? []).find((l) => l.lane === name)
+  const cards = (name) => lane(name)?.cards ?? []
+  const ranOut = cards('attention').filter((c) => c.status === 'in_progress')
+  const stuck = cards('attention').filter((c) => c.status === 'open')
   return {
-    held: column('in_progress')?.cards ?? [],
-    open: column('open')?.cards ?? [],
-    inProgress: column('in_progress')?.count ?? 0,
-    openCount: column('open')?.count ?? 0,
+    held: [...cards('in_progress'), ...ranOut],
+    open: [...cards('ready'), ...cards('waiting'), ...stuck],
+    inProgress: (lane('in_progress')?.count ?? 0) + ranOut.length,
+    openCount: ['ready', 'waiting'].reduce((n, name) => n + (lane(name)?.count ?? 0), 0) + stuck.length,
   }
 }
 
