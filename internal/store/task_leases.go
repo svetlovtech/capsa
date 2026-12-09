@@ -21,9 +21,8 @@ type leaseRead struct {
 	live []Row
 }
 
-// readLeases sends a read of two entries: `all` is the nodes of the
-// traversal that hold a lease, `live` those whose lease has not run out —
-// the same properties asked of each. nodes is given the predicate.
+// readLeases sends a read of two entries: `all`, the nodes of the traversal that
+// hold a lease, and `live`, those whose lease has not run out.
 func (r *Repo) readLeases(ctx context.Context, nodes func(pred helix.Predicate) *helix.Traversal, op string) (leaseRead, error) {
 	q := helix.ReadQuery("task_leases")
 	q.VarAs("all", nodes(hasLease()).ValueMap(leaseProps...))
@@ -43,8 +42,7 @@ func (r *Repo) readLeases(ctx context.Context, nodes func(pred helix.Predicate) 
 	return leaseRead{all: all, live: live}, nil
 }
 
-// leases assembles the leases of a read: each row of all, with Live from the
-// live rows — in the order of all.
+// leases assembles the leases of a read: each row of all, with Live from the live rows.
 func (l leaseRead) leases() ([]TaskLease, error) {
 	isLive := map[int64]bool{}
 	for i := range l.live {
@@ -64,10 +62,9 @@ func (l leaseRead) leases() ([]TaskLease, error) {
 	return out, nil
 }
 
-// GetTaskLease returns the lease of the task, false when it has none. A
-// lease that ran out is returned too, with Live false: it names its holder
-// until a takeover or the janitor clears it. Live is the server's judgement,
-// read in the same request as the lease.
+// GetTaskLease returns the lease of the task, false when it has none. A lease
+// that ran out is returned too, with Live false: it names its holder until a
+// takeover or the janitor clears it.
 func (r *Repo) GetTaskLease(ctx context.Context, conceptID int64) (TaskLease, bool, error) {
 	read, err := r.readLeases(ctx, func(pred helix.Predicate) *helix.Traversal {
 		return taskNode(conceptID).Where(pred)
@@ -104,11 +101,8 @@ func (r *Repo) ListTaskLeases(ctx context.Context, bundleID string) ([]TaskLease
 const heldPage = 100
 
 // ListHeldTasks returns the tasks of the bundle a live lease sits on, in
-// path order, with their stored file: what an import reads to leave the
-// task alone — its graph is rebuilt from the stored file, not from the
-// directory's. A lease that ran out is not listed: the task is free. This
-// is a read for the caller's next steps; whether a write lands is decided
-// in the write's own request. An unknown bundle is an empty list.
+// path order, with their stored file: what an import reads to leave the task
+// alone. A lease that ran out is not listed: the task is free.
 func (r *Repo) ListHeldTasks(ctx context.Context, bundleID string) ([]HeldTask, error) {
 	const op = "list held tasks"
 	slug, err := r.bundleSlug(ctx, bundleID)

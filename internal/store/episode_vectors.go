@@ -15,13 +15,10 @@ import (
 )
 
 // SetEpisodeEmbeddings stores the backlog vector of each episode, with the
-// model that made it. Every vector is checked before anything is written,
-// as the chunk embeddings are: one unusable vector would fail a whole batch
-// and look like a queue that never embeds. A vector lands only on an
-// episode that still waits and has no vector of this model yet: one embedded
-// meanwhile by the same model keeps its vector (a late answer of the provider
-// is a no-op), one of another model gets this one — the re-embedding a model
-// switch needs — and a marked episode keeps none.
+// model that made it. Every vector is checked before anything is written:
+// one unusable would fail a whole batch. A vector lands only on an episode
+// that still waits and has no vector of this model — a late answer is a
+// no-op, a vector of another model is replaced — and a marked episode keeps none.
 func (r *Repo) SetEpisodeEmbeddings(ctx context.Context, ids []int64, model string, vecs [][]float32) error {
 	if len(ids) != len(vecs) {
 		return fmt.Errorf("episode embeddings: %d ids for %d vectors", len(ids), len(vecs))
@@ -66,14 +63,10 @@ func (r *Repo) setEpisodeVectors(ctx context.Context, ids []int64, model string,
 }
 
 // EpisodeNeighbors returns, for each of the ids, its k nearest other waiting
-// episodes of the bundle that have a vector, best first, with the cosine
-// between their backlog vectors. Waiting episodes only — a consolidated one
-// is no sibling, its vector is gone — and of the model of the episode asked
-// about: two models' vectors are not comparable. The search ranks the
-// bundle's waiting vectors within the candidate set (exact up to
-// episodeSearchCap's note), one search per asked episode, because the query
-// is that episode's own vector; the asked episode is its own nearest hit and
-// is dropped. An asked episode without a vector gets no entry.
+// episodes of the bundle that have a vector of the same model, best first,
+// with the cosine between their backlog vectors: two models' vectors are not
+// comparable, and a consolidated episode's is gone. One search per asked
+// episode, whose own hit is dropped; an asked episode without a vector gets no entry.
 func (r *Repo) EpisodeNeighbors(ctx context.Context, bundleID string, ids []int64, k int) (map[int64][]EpisodeRef, error) {
 	out := make(map[int64][]EpisodeRef, len(ids))
 	if len(ids) == 0 || k <= 0 {
@@ -98,10 +91,8 @@ func (r *Repo) EpisodeNeighbors(ctx context.Context, bundleID string, ids []int6
 	return neighborRefs(hits, asked, k)
 }
 
-// neighborQuery is the neighbors' request: the bundle's waiting episodes
-// that have a vector are the candidates, and each asked episode that has a
-// vector of its own gets one search entry — named for its row, and kept by
-// the episode it was made for. An asked episode without a vector gets none.
+// neighborQuery is the neighbors' request: the bundle's waiting episodes that
+// have a vector are the candidates; each asked episode with a vector gets one search entry.
 func neighborQuery(bundleID string, rows []Row, k int) (q *helix.ReadQueryBuilder, asked map[string]int64, names []string, err error) {
 	q = helix.ReadQuery("episode_neighbors")
 	candidates := helix.SourceAnd(
@@ -128,8 +119,7 @@ func neighborQuery(bundleID string, rows []Row, k int) (q *helix.ReadQueryBuilde
 }
 
 // neighborRefs is the neighbors' answer: for each search entry, the other
-// episodes it found — the asked one dropped — best first by the likeness,
-// a tie broken by id, k at most.
+// episodes it found, best first, a tie broken by id, k at most.
 func neighborRefs(hits map[string]json.RawMessage, asked map[string]int64, k int) (map[int64][]EpisodeRef, error) {
 	out := make(map[int64][]EpisodeRef, len(asked))
 	for name, id := range asked {

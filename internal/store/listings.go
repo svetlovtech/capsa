@@ -21,9 +21,8 @@ type ConceptSummary struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
-// How many rows a request of a listing carries while the listing has no
-// limit of its own: rows without a file, and rows with one (measured
-// 2026-12-04: 100 concepts with their content are 354 KB on the wire).
+// How many rows a request of a listing carries while the listing has no limit
+// of its own: rows without a file, and rows with one.
 const (
 	listingPage = 500
 	contentPage = 100
@@ -76,8 +75,7 @@ func (r *Repo) ListConceptsPage(ctx context.Context, slug, prefix, after string,
 // TypedQuery.Statuses (none given: every status — a task's status is its
 // lifecycle, not its currency, so not-current concepts are listed here on
 // purpose), after the cursor TypedQuery.After. TypedQuery.Limit caps the
-// page; zero or less is every concept of the type (the old store's default of
-// 50 capped the listing, inventory ⚠5).
+// page; zero or less is every concept of the type.
 func (r *Repo) ListConceptsByType(ctx context.Context, slug, typ string, q TypedQuery) ([]TypedConcept, error) {
 	l := bundleListing[TypedConcept]{
 		page: func() *Page {
@@ -145,10 +143,8 @@ type bundleListing[T any] struct {
 //
 // The key is `slug + "/" + path`, and a bundle's keys are contiguous, so the
 // lower bound is the cursor's — the prefix's when the cursor is before it —
-// and the first row outside `slug + "/"` ends the listing. A path prefix is a
-// raw string prefix, as LIKE was. The concept whose path is the prefix itself
-// sorts before that bound; it is read first, by its key, through the page's
-// own filters.
+// and the first row outside `slug + "/"` ends the listing. The concept whose
+// path is the prefix itself sorts before that bound; it is read first, by its key.
 func (l bundleListing[T]) read(ctx context.Context, r *Repo, slug, prefix, after string, limit int) ([]T, error) {
 	w := listingWalk[T]{l: l, r: r, prefixKey: slug + "/", prefix: prefix, after: after, limit: limit}
 	if prefix != "" && prefix > after {
