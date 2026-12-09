@@ -30,7 +30,7 @@ func (c *calls) Report(call usage.Call) {
 // metered is a provider over an endpoint that answers every request with one status (0 = 200) and one body, its
 // calls kept by rec. The address is prefixed, so that a test can put a user info before the host. The host alone —
 // what a call is reported with — is returned.
-func metered(t *testing.T, rec *calls, prefix string, status int, answer string, cfg OpenAIConfig) (*OpenAI, string) {
+func metered(t *testing.T, rec *calls, prefix string, status int, answer string, cfg *OpenAIConfig) (p *OpenAI, host string) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if status != 0 {
@@ -39,12 +39,13 @@ func metered(t *testing.T, rec *calls, prefix string, status int, answer string,
 		_, _ = w.Write([]byte(answer))
 	}))
 	t.Cleanup(srv.Close)
-	host := srv.URL[len("http://"):]
+	host = srv.URL[len("http://"):]
 	cfg.BaseURL = "http://" + prefix + host + "/v1"
 	cfg.Model = "m"
 	cfg.Dim = 3
 	cfg.Report = rec
-	p, err := NewOpenAI(&cfg)
+	var err error
+	p, err = NewOpenAI(cfg)
 	require.NoError(t, err)
 	p.backoff = time.Millisecond
 	return p, host
@@ -77,7 +78,7 @@ func TestOpenAICountsOneCallPerExchange(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := &calls{}
-			p, host := metered(t, rec, person+":"+word+"@", tc.status, tc.answer, OpenAIConfig{})
+			p, host := metered(t, rec, person+":"+word+"@", tc.status, tc.answer, &OpenAIConfig{})
 			_, _ = p.Embed(context.Background(), []string{"one text"}, tc.kind)
 			require.Len(t, rec.got, len(tc.want))
 			for i, want := range tc.want {
@@ -109,7 +110,7 @@ func TestOpenAICountsASplitAsItsExchanges(t *testing.T) {
 // A query answered from the cache sends nothing and counts nothing; the first asking is one call, of the query's kind.
 func TestOpenAICachedQueryIsNotAskedAgain(t *testing.T) {
 	rec := &calls{}
-	p, host := metered(t, rec, "", 0, `{"data":[{"index":0,"embedding":[1,0,0]}]}`, OpenAIConfig{})
+	p, host := metered(t, rec, "", 0, `{"data":[{"index":0,"embedding":[1,0,0]}]}`, &OpenAIConfig{})
 	c := NewCached(p, 8)
 	_, err := c.Embed(context.Background(), []string{"a query"}, Query)
 	require.NoError(t, err)
@@ -122,8 +123,8 @@ func TestOpenAICachedQueryIsNotAskedAgain(t *testing.T) {
 // The fallback endpoint's exchange is a call of its own host.
 func TestOpenAIFallbackCountsOnItsOwnHost(t *testing.T) {
 	rec := &calls{}
-	primary, first := metered(t, rec, "", http.StatusServiceUnavailable, `{"error":{"message":"down"}}`, OpenAIConfig{Attempts: 1})
-	secondary, second := metered(t, rec, "", 0, `{"data":[{"index":0,"embedding":[1,0,0]}]}`, OpenAIConfig{Attempts: 1})
+	primary, first := metered(t, rec, "", http.StatusServiceUnavailable, `{"error":{"message":"down"}}`, &OpenAIConfig{Attempts: 1})
+	secondary, second := metered(t, rec, "", 0, `{"data":[{"index":0,"embedding":[1,0,0]}]}`, &OpenAIConfig{Attempts: 1})
 	_, err := NewFailover(primary, secondary, second).Embed(context.Background(), []string{"one text"}, Document)
 	require.NoError(t, err)
 	one := usage.Call{Role: usage.RoleEmbeddings, Kind: usage.KindDocument, Model: "m", Texts: 1}
@@ -134,7 +135,7 @@ func TestOpenAIFallbackCountsOnItsOwnHost(t *testing.T) {
 func TestOpenAICallCarriesNoText(t *testing.T) {
 	const text = "a text nobody else may read"
 	rec := &calls{}
-	p, _ := metered(t, rec, "", http.StatusForbidden, `{"error":{"message":"refused"}}`, OpenAIConfig{})
+	p, _ := metered(t, rec, "", http.StatusForbidden, `{"error":{"message":"refused"}}`, &OpenAIConfig{})
 	vecs, err := p.Embed(context.Background(), []string{text}, Document)
 	require.Error(t, err)
 	require.Len(t, rec.got, 1)

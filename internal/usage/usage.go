@@ -5,27 +5,51 @@ package usage
 
 import "net/url"
 
-// Role is the provider a call went to.
-type Role string
+// Role is the provider a call went to: a small value, because a Call travels by value.
+type Role uint8
 
 const (
 	// RoleEmbeddings is the embeddings endpoint.
-	RoleEmbeddings Role = "embeddings"
+	RoleEmbeddings Role = iota + 1
 	// RoleRerank is the reranker.
-	RoleRerank Role = "rerank"
+	RoleRerank
 )
 
-// Kind is what a call asked for.
-type Kind string
+// String is the role's name; a value that is neither has none.
+func (r Role) String() string {
+	switch r {
+	case RoleEmbeddings:
+		return "embeddings"
+	case RoleRerank:
+		return "rerank"
+	}
+	return ""
+}
+
+// Kind is what a call asked for: a small value, like Role.
+type Kind uint8
 
 const (
 	// KindDocument is a batch of a concept's texts, sent to be embedded.
-	KindDocument Kind = "document"
+	KindDocument Kind = iota + 1
 	// KindQuery is a query, sent to be embedded.
-	KindQuery Kind = "query"
+	KindQuery
 	// KindSearch is a search's candidates, sent to be reranked.
-	KindSearch Kind = "search"
+	KindSearch
 )
+
+// String is the kind's name; a value that is neither has none.
+func (k Kind) String() string {
+	switch k {
+	case KindDocument:
+		return "document"
+	case KindQuery:
+		return "query"
+	case KindSearch:
+		return "search"
+	}
+	return ""
+}
 
 // Call is one HTTP exchange with a provider, reported by the client that sent it once it has returned. It carries
 // names and counts, never a text. Host is the endpoint's host alone, so that the user info of an address never

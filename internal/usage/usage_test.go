@@ -2,6 +2,7 @@ package usage
 
 import (
 	"testing"
+	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -38,9 +39,16 @@ func TestSendToNobodyReportsNothing(t *testing.T) {
 }
 
 func TestRoleAndKindAreTheVocabulary(t *testing.T) {
-	assert.Equal(t, Role("embeddings"), RoleEmbeddings)
-	assert.Equal(t, Role("rerank"), RoleRerank)
-	assert.Equal(t, Kind("document"), KindDocument)
-	assert.Equal(t, Kind("query"), KindQuery)
-	assert.Equal(t, Kind("search"), KindSearch)
+	assert.Equal(t, "embeddings", RoleEmbeddings.String())
+	assert.Equal(t, "rerank", RoleRerank.String())
+	assert.Equal(t, "document", KindDocument.String())
+	assert.Equal(t, "query", KindQuery.String())
+	assert.Equal(t, "search", KindSearch.String())
+	assert.Empty(t, Role(0).String())
+	assert.Empty(t, Kind(0).String())
+}
+
+// A Call is passed by value on the path of a search: it stays under the size the linter holds a parameter to.
+func TestCallIsSmall(t *testing.T) {
+	assert.Less(t, unsafe.Sizeof(Call{}), uintptr(80))
 }
