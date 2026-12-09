@@ -15,7 +15,6 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// Errors the API and MCP layers map to responses.
 var (
 	ErrNoBundle  = errors.New("capsa: bundle not found")
 	ErrForbidden = errors.New("capsa: token may not access this bundle")
@@ -23,9 +22,8 @@ var (
 	ErrInvalidConcept = errors.New("capsa: not a concept")
 	ErrInvalidScope   = errors.New("capsa: unknown scope")
 	ErrInvalidPath    = errors.New("capsa: invalid concept path")
-	// ErrExists marks a thing another already holds — a bundle's slug, a concept
-	// at a task's path, or a token's name. errors.Is is what the admin API and
-	// the tools match on; the maker's tail says which of the three it was.
+	// ErrExists marks a thing another already holds — a bundle's slug, a concept at a task's path, or a
+	// token's name; the maker's tail says which of the three it was.
 	ErrExists = errors.New("capsa: already exists")
 	// ErrNoEmbeddings is returned by IndexPending when no provider is configured.
 	ErrNoEmbeddings = errors.New("capsa: no embedding provider configured")
@@ -45,33 +43,27 @@ type Config struct {
 	RerankMinScore float32
 	// TaskLease is how long a claim holds a task (0: DefaultTaskLease).
 	TaskLease time.Duration
-	// InboxPageBytes is the byte budget of one page of the consolidation
-	// queue, in its JSON form (0: DefaultInboxPageBytes). A page is cut to
-	// it before a transport's own budget sees it.
+	// InboxPageBytes is the byte budget of one page of the consolidation queue, in its JSON form (0: DefaultInboxPageBytes).
 	InboxPageBytes int
-	// EmbeddingsTitleFirst is the embedding recipe v2 — the concept's title
-	// before the chunk's text — and false is recipe v1 (CAPSA_EMBEDDINGS_RECIPE
-	// names it). It is part of a vector's identity (Service.chunkIdentity): a
-	// recipe switch makes every chunk again.
+	// EmbeddingsTitleFirst is the embedding recipe v2 — the concept's title before the chunk's text —
+	// and false is recipe v1 (CAPSA_EMBEDDINGS_RECIPE names it). It is part of a vector's identity
+	// (Service.chunkIdentity).
 	EmbeddingsTitleFirst bool
-	// NormalisedWords is the word search's opt-in normalisation
-	// (CAPSA_FTS_NORM=1): `capsa index` makes the `text_norm` of the chunks a
-	// write left without it (NormalisedWordsPass). Off, nothing of it is on any path.
+	// NormalisedWords is the word search's opt-in normalisation (CAPSA_FTS_NORM=1): `capsa index`
+	// makes the `text_norm` of the chunks a write left without it (NormalisedWordsPass). Off, nothing of
+	// it is on any path.
 	NormalisedWords bool
 }
 
-// The embedding recipes — what text a chunk is embedded as. RecipeV1 is
-// the chunk's breadcrumb and its text (okf.Chunk.Input); RecipeV2 puts the
-// concept's title before the chunk's text. A query has no title: its text
-// is the same under both. RecipeV2 is the default (docs/benchmark.md).
+// The embedding recipes — what text a chunk is embedded as. RecipeV1 is the chunk's breadcrumb and
+// its text (okf.Chunk.Input); RecipeV2 puts the concept's title before the chunk's text. RecipeV2 is
+// the default.
 const (
 	RecipeV1 = "v1"
 	RecipeV2 = "v2"
 )
 
-// defaultRerankCandidates is what the benchmark settled on: the reranker
-// sees the best chunk of each of the first 20 concepts, fewer cost several
-// points of recall.
+// defaultRerankCandidates is how many concepts the reranker sees when Config.RerankCandidates is 0.
 const defaultRerankCandidates = 20
 
 // RerankerName is the reranker's name for the answer, "" when there is none.
@@ -90,9 +82,8 @@ type Service struct {
 	cfg    Config
 	// throttle counts the failed logins (users.go).
 	throttle *loginThrottle
-	// providerFailure is the class of the last indexing pass's first
-	// failure, an embed.FailureClass ("" when the pass refused nothing):
-	// read by the status from under any request, written by the worker.
+	// providerFailure is the class of the last indexing pass's first failure ("" when the pass refused
+	// nothing): read by the status from under any request, written by the worker.
 	providerFailure atomic.Value
 }
 

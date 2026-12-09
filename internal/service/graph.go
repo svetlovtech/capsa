@@ -10,13 +10,10 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// The map of a bundle: what is in it, how it is connected and where the
-// islands are — before any search. The service ranks by degree when the
-// view's limit is under the count. A node carries identifiers and counters,
-// never a chunk's text, and no model is called.
+// The map of a bundle: what is in it, how it is connected and where the islands are. A node carries
+// identifiers and counters, never a chunk's text, and no model is called.
 
-// How many stars the map draws: the view's limit. A bundle under it is drawn
-// whole; a larger one keeps its most linked concepts.
+// How many stars the map draws: the view's limit.
 const (
 	defaultGraphNodes = 2000
 	maxGraphNodes     = 5000
@@ -44,9 +41,8 @@ type Graph struct {
 	Tasks int `json:"tasks"`
 }
 
-// GraphNode is a star: a concept and what the star encodes. LinksIn and
-// LinksOut count the lines within the view; Stubs the links with one end
-// outside it.
+// GraphNode is a star: a concept and what the star encodes. LinksIn and LinksOut count the lines within
+// the view; Stubs the links with one end outside it.
 type GraphNode struct {
 	Path           string    `json:"path"`
 	Title          string    `json:"title"`
@@ -70,13 +66,11 @@ type GraphLink struct {
 	Kind string `json:"kind"`
 }
 
-// Graph answers the map of a bundle: every current and deprecated concept
-// with its counts and the links between them — in path order, whole, when
-// the bundle is under the limit; ranked by degree (the most linked first, a
-// tie in path order) and cut when it is not. A task is not drawn and is
-// counted apart; its links do not count before or after the cut. One read
-// of the store, and no model. A bundle the token may not read answers
-// ErrNoBundle, like an unknown one.
+// Graph answers the map of a bundle: every current and deprecated concept with its counts and the
+// links between them — in path order, whole, when the bundle is under the limit; ranked by degree (the
+// most linked first, a tie in path order) and cut when it is not. A task is not drawn and is counted
+// apart; its links do not count. One read of the store, and no model. A bundle the token may not read
+// answers ErrNoBundle, like an unknown one.
 func (s *Service) Graph(ctx context.Context, tok *store.Token, slug string, opts GraphOptions) (*Graph, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
@@ -100,8 +94,7 @@ func graphLimit(limit int) int {
 	return min(limit, maxGraphNodes)
 }
 
-// graphOf is the map of a bundle's graph as the store read it: whole and in
-// path order under the limit, ranked by degree and cut over it.
+// graphOf is the map of the graph the store read of a bundle.
 func graphOf(slug string, nodes []store.GraphNode, edges []store.GraphLink, limit int) *Graph {
 	g := &Graph{Bundle: slug, Nodes: []GraphNode{}, Links: []GraphLink{}}
 	drawn, pathOf := drawnNodes(nodes, g)
@@ -120,9 +113,8 @@ func graphOf(slug string, nodes []store.GraphNode, edges []store.GraphLink, limi
 	return g
 }
 
-// drawnNodes is the concepts the map draws — current or deprecated, in the
-// store's order — and every node's path by its id, which a line needs for an
-// end that is not drawn. A task is counted apart, in the map's Tasks.
+// drawnNodes is the concepts the map draws — current or deprecated — and every node's path by its id,
+// which a line needs for an end that is not drawn. A task is counted apart, in the map's Tasks.
 func drawnNodes(nodes []store.GraphNode, g *Graph) (drawn []*store.GraphNode, pathOf map[int64]string) {
 	pathOf = make(map[int64]string, len(nodes))
 	drawn = make([]*store.GraphNode, 0, len(nodes))
@@ -145,10 +137,9 @@ func isDrawn(status string) bool {
 	return status == okf.StatusDraft || status == okf.StatusStable || status == okf.StatusDeprecated
 }
 
-// rankAmong is a concept's links to the other concepts the map draws — tasks
-// apart and before anything is cut — the degree the map shows, and what the
-// cut ranks by. The store's own counts include the links to and from a task.
-// An edge the store answers twice counts once.
+// rankAmong is a concept's links to the other concepts the map draws — tasks apart and before anything
+// is cut — the degree the map shows, and what the cut ranks by. The store's own counts include the
+// links to and from a task; an edge the store answers twice counts once.
 func rankAmong(drawn []*store.GraphNode, edges []store.GraphLink) map[int64]int {
 	aStar := make(map[int64]bool, len(drawn))
 	for _, n := range drawn {
@@ -167,9 +158,8 @@ func rankAmong(drawn []*store.GraphNode, edges []store.GraphLink) map[int64]int 
 	return rank
 }
 
-// cutDrawn is the concepts the map draws when the bundle is over the limit:
-// ranked by degree — the most linked first, a tie in path order — and cut to
-// the limit, the map saying so (truncated). Under it they stay in path order.
+// cutDrawn is the concepts the map draws when the bundle is over the limit: ranked by degree — the
+// most linked first, a tie in path order — and cut to the limit, the map saying so (truncated).
 func cutDrawn(drawn []*store.GraphNode, rank map[int64]int, limit int, g *Graph) []*store.GraphNode {
 	g.Truncated = len(drawn) > limit
 	if !g.Truncated {
@@ -181,7 +171,6 @@ func cutDrawn(drawn []*store.GraphNode, rank map[int64]int, limit int, g *Graph)
 	return drawn[:limit]
 }
 
-// graphStars is one star per concept drawn, in their order, and each star's place by the concept's path.
 func graphStars(drawn []*store.GraphNode) (stars []GraphNode, at map[string]int) {
 	at = make(map[string]int, len(drawn))
 	stars = make([]GraphNode, len(drawn))
@@ -195,9 +184,9 @@ func graphStars(drawn []*store.GraphNode) (stars []GraphNode, at map[string]int)
 	return stars, at
 }
 
-// linkLines is the map's lines — only between two drawn concepts, an edge
-// the store answers twice once — and each star's ends counted with them: a
-// link in, a link out, and a stub for an edge with one end outside the map.
+// linkLines is the map's lines — only between two drawn concepts, an edge the store answers twice
+// once — and each star's ends counted with them: a link in, a link out, and a stub for an edge with one
+// end outside the map.
 func linkLines(edges []store.GraphLink, pathOf map[int64]string, at map[string]int, stars []GraphNode) []GraphLink {
 	seen := make(map[GraphLink]bool, len(edges))
 	links := []GraphLink{}

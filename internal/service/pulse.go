@@ -1,9 +1,7 @@
 package service
 
-// The pulse: a window of the change feed and of the query log, counted for
-// the console when its two listings do not hold the rows — identifiers and
-// counters only: a day, a kind, an actor's name, an hour, a latency; never
-// a path's content, never a query's text.
+// The pulse: a window of the change feed and of the query log, counted for the console — identifiers
+// and counters only: a day, a kind, an actor's name, an hour, a latency; never a path's content, never a query's text.
 
 import (
 	"context"
@@ -16,7 +14,6 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The pulse's window and its bounds.
 const (
 	DefaultPulseDays = 30
 	MaxPulseDays     = 366
@@ -57,9 +54,8 @@ type HourCell struct {
 	Empty   int `json:"empty"`
 }
 
-// HourLine is one hour of the day over the window: what the two lines under
-// the heat map draw — the latency's p50 and p95 (the nearest rank) and the
-// empty answers' share.
+// HourLine is one hour of the day over the window: what the two lines under the heat map draw — the
+// latency's p50 and p95 (the nearest rank) and the empty answers' share.
 type HourLine struct {
 	Hour    int `json:"hour"`
 	Queries int `json:"queries"`
@@ -68,10 +64,9 @@ type HourLine struct {
 	P95Ms   int `json:"p95_ms"`
 }
 
-// QueryHours is the query log counted by weekday and hour and by hour of the
-// day, and — P50Ms and P95Ms — the latency of the window whole: the nearest
-// rank over every search the count holds. A row that searched every bundle
-// is in the count of an unrestricted token alone.
+// QueryHours is the query log counted by weekday and hour and by hour of the day, and — P50Ms and
+// P95Ms — the latency of the window whole: the nearest rank over every search the count holds. A row
+// that searched every bundle is in the count of an unrestricted token alone.
 type QueryHours struct {
 	From   string     `json:"from"`
 	Cells  []HourCell `json:"cells"`
@@ -83,10 +78,9 @@ type QueryHours struct {
 	Oldest string     `json:"oldest,omitempty"`
 }
 
-// pulseWindow is the window the pulse counts: the token's bundles — a
-// bundle outside its list is in no count — and the window's first day: the
-// UTC calendar's, whatever zone the server keeps. No token is no count:
-// ErrForbidden.
+// pulseWindow is the window the pulse counts: the token's bundles — a bundle outside its list is in
+// no count — and the window's first day: the UTC calendar's, whatever zone the server keeps. No token
+// is no count: ErrForbidden.
 func pulseWindow(tok *store.Token, days int, now time.Time) (bundleIDs []string, since time.Time, n int, err error) {
 	if tok == nil {
 		return nil, time.Time{}, 0, fmt.Errorf("the pulse: %w", ErrForbidden)
@@ -100,11 +94,9 @@ func pulseWindow(tok *store.Token, days int, now time.Time) (bundleIDs []string,
 	return tok.BundleIDs, today.AddDate(0, 0, -(days - 1)), days, nil
 }
 
-// ChangesByDay counts the change feed by day and by kind from the window's
-// first day to today — the rows the feed shows, in the token's bundles. The
-// window is taken against now, the caller's clock. Days is oldest first,
-// the empty days among them. When the window holds more rows than the walk
-// reads, Cut is true and the rows counted are the newest.
+// ChangesByDay counts the change feed by day and by kind from the window's first day to today, in
+// the token's bundles; the window is taken against now, the caller's clock. Days is oldest first, the
+// empty days among them. When the window holds more rows than the walk reads, Cut is true and the rows are the newest.
 func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int, now time.Time) (*ChangeDays, error) {
 	bundleIDs, since, n, err := pulseWindow(tok, days, now)
 	if err != nil {
@@ -121,10 +113,9 @@ func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int, 
 	return countChanges(ticks, since, n, cut), nil
 }
 
-// countChanges is the feed's ticks counted: the days of the window laid out
-// first, oldest first, the empty days among them; a day by its kinds, in
-// the feed's order; who wrote, the busiest first, PulseActors at most. A
-// tick of a day the window does not hold is not drawn, and is counted all the same.
+// countChanges is the feed's ticks counted: the days of the window laid out first, oldest first,
+// the empty days among them; a day by its kinds, in the feed's order; who wrote, the busiest first,
+// PulseActors at most. A tick of a day the window does not hold is not drawn, and is counted all the same.
 func countChanges(ticks []store.ChangeTick, since time.Time, n int, cut bool) *ChangeDays {
 	out := &ChangeDays{
 		From:  since.Format(pulseDay),
@@ -176,10 +167,9 @@ func busiestActors(actors map[string]int) []ActorCount {
 	return out[:min(len(out), PulseActors)]
 }
 
-// QueriesByHour counts the query log by weekday and hour and by hour of the
-// day over the window, in the token's bundles, and the latency of the window
-// whole. Cells is 7 × 24, the weekday first; Hours is the 24 lines under
-// the heat map. Cut and Oldest are as in ChangesByDay.
+// QueriesByHour counts the query log by weekday and hour and by hour of the day over the window, in
+// the token's bundles, and the latency of the window whole. Cells is 7 × 24, the weekday first; Hours
+// is the 24 lines under the heat map. Cut and Oldest are as in ChangesByDay.
 func (s *Service) QueriesByHour(ctx context.Context, tok *store.Token, days int, now time.Time) (*QueryHours, error) {
 	bundleIDs, since, _, err := pulseWindow(tok, days, now)
 	if err != nil {
@@ -192,10 +182,8 @@ func (s *Service) QueriesByHour(ctx context.Context, tok *store.Token, days int,
 	return countQueries(ticks, since, cut), nil
 }
 
-// countQueries is the log's ticks counted: a cell a weekday and hour, the
-// lines of hourLines over them, and the latency of the window whole: P50Ms
-// and P95Ms, the nearest rank over every tick the hours count, the empty
-// searches among them.
+// countQueries is the log's ticks counted: a cell a weekday and hour, the lines of hourLines over
+// them, and the latency of the window whole: the nearest rank over every tick, the empty searches among them.
 func countQueries(ticks []store.QueryTick, since time.Time, cut bool) *QueryHours {
 	out := &QueryHours{
 		From:  since.Format(pulseDay),
@@ -229,9 +217,8 @@ func countQueries(ticks []store.QueryTick, since time.Time, cut bool) *QueryHour
 	return out
 }
 
-// hourLines is the 24 lines under the heat map: an hour's queries and empty
-// answers over the week, and its latency's p50 and p95 (the nearest rank)
-// over the window.
+// hourLines is the 24 lines under the heat map: an hour's queries and empty answers over the week,
+// and its latency's p50 and p95 (the nearest rank) over the window.
 func hourLines(cells []HourCell, latency [][]int) []HourLine {
 	hours := make([]HourLine, 24)
 	for h := range hours {
