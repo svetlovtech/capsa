@@ -28,7 +28,7 @@ var bundleActions = []string{"bundle.import", "bundle.import_skills", "bundle.de
 // `skill.put`, `skill.replace_files` and `bundle.import_skills` are of the
 // Skill feature, which left capsa: no write records them any more. The three
 // names stay so that a row of a past build is a change in the feed, never an
-// error (changes_past_test.go of the service).
+// error.
 var changeActions = []string{
 	"concept.put", "concept.edit", "concept.deprecate", "concept.delete",
 	"task.create", "task.claim", "task.complete", "task.fail", "task.release",
