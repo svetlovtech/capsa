@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strconv"
 	"strings"
 	"testing"
@@ -377,4 +379,11 @@ func TestGrepIsNarrowedToACreatedRange(t *testing.T) {
 	assert.Contains(t, e.fails("memory_grep", `{"bundle":"ops","needle":"реестр порта","limit":1,"cursor":"`+cursor+`"}`), "not a cursor of this search")
 	assert.Contains(t, e.fails("memory_grep", `{"bundle":"ops","needle":"реестр порта","created_before":"yesterday"}`), "Error: memory_grep: created_before")
 	assert.Contains(t, e.fails("memory_grep", `{"bundle":"ops","needle":"реестр порта","created_after":"2026-01-02T15:04:05"}`), "Error: memory_grep: created_after")
+}
+
+// A literal search with no created range digests as it did before the range was added: a cursor made then is
+// still its own.
+func TestAGrepWithNoRangeDigestsAsBefore(t *testing.T) {
+	sum := sha256.Sum256([]byte("ops\x00реестр порта\x00true\x00facts/\x00any"))
+	assert.Equal(t, hex.EncodeToString(sum[:8]), grepOf(&grepInput{Bundle: "ops", Needle: "реестр порта", PathPrefix: "facts/", Stale: "any"}))
 }

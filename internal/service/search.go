@@ -34,6 +34,11 @@ var ErrInvalidTime = errors.New("capsa: a time must be RFC 3339 with its offset,
 func ParseTimeBound(s string) (time.Time, error) {
 	for _, layout := range []string{time.RFC3339, time.DateOnly} {
 		if at, err := time.Parse(layout, s); err == nil {
+			// The zero time is a filter's "this side is open": a bound that names it is refused, never
+			// read as one that was not given.
+			if at.IsZero() {
+				return time.Time{}, ErrInvalidTime
+			}
 			return at, nil
 		}
 	}

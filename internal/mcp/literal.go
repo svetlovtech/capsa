@@ -92,10 +92,15 @@ func grepCursor(in *grepInput, pos *store.LiteralPos) *cursor {
 	return c
 }
 
-// grepOf binds a cursor to its search: the bundle, the needle, its folding and its filters, digested.
+// grepOf binds a cursor to its search: the bundle, the needle, its folding and its filters, digested. A search
+// with no created range digests as it did before the range was added, so a cursor made then is still its own;
+// the two bounds join the digest only when one is given.
 func grepOf(in *grepInput) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%t\x00%s\x00%s\x00%s\x00%s", in.Bundle, in.Needle, in.ignoreCase(), in.PathPrefix, in.Stale,
-		given(in.CreatedAfter), given(in.CreatedBefore))))
+	text := fmt.Sprintf("%s\x00%s\x00%t\x00%s\x00%s", in.Bundle, in.Needle, in.ignoreCase(), in.PathPrefix, in.Stale)
+	if in.CreatedAfter != nil || in.CreatedBefore != nil {
+		text += fmt.Sprintf("\x00%s\x00%s", given(in.CreatedAfter), given(in.CreatedBefore))
+	}
+	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:8])
 }
 

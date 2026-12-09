@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 	"unicode"
 
 	helix "github.com/helixdb/helix-db/sdks/go"
@@ -304,16 +305,25 @@ func (e codedError) Error() string {
 
 func (e codedError) Unwrap() error { return e.err }
 
+// lowerBoundMs is what a created range's lower bound compares `created_at` with: the bound less a millisecond,
+// the shape every bound from below takes in the store — `created_at > after − 1 ms` is at or after, for a
+// property of whole milliseconds. A bound with a fraction of a millisecond is taken up to the next one first:
+// the millisecond it falls in is before it, and is not admitted.
+func lowerBoundMs(after time.Time) int64 {
+	ms := after.UnixMilli()
+	if after.Nanosecond()%int(time.Millisecond) != 0 {
+		ms++
+	}
+	return ms - 1
+}
+
 // createdRangePreds are the comparisons of a created range on created_at —
 // at or after the one, at or before the other; the zero leaves that side
 // open. Both searches and the literal walk send the same two.
 func createdRangePreds(q *helix.ReadQueryBuilder, f *Filter) []helix.Predicate {
 	var preds []helix.Predicate
 	if !f.CreatedAfter.IsZero() {
-		// The lower bound is a `>` of a millisecond less, the shape every
-		// bound from below takes in the store: `created_at > after − 1 ms`
-		// is at or after, for a property of whole milliseconds.
-		preds = append(preds, helix.PredGt(propCreatedAt, q.ParamI64("created_after", f.CreatedAfter.UnixMilli()-1)))
+		preds = append(preds, helix.PredGt(propCreatedAt, q.ParamI64("created_after", lowerBoundMs(f.CreatedAfter))))
 	}
 	if !f.CreatedBefore.IsZero() {
 		preds = append(preds, helix.PredLte(propCreatedAt, q.ParamI64("created_before", f.CreatedBefore.UnixMilli())))

@@ -754,13 +754,15 @@ paths:
         - name: created_after
           in: query
           required: false
-          description: 'a stamp with its offset or a full date: first written at or after it'
+          description: >-
+            a stamp with its offset, or a full date read as midnight UTC: first written at or after it; any other value is refused
           schema:
             type: string
         - name: created_before
           in: query
           required: false
-          description: 'a stamp with its offset or a full date: first written at or before it'
+          description: >-
+            a stamp with its offset, or a full date read as midnight UTC: first written at or before it; any other value is refused
           schema:
             type: string
       responses:

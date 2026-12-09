@@ -25,7 +25,8 @@ func TestParseTimeBound(t *testing.T) {
 		require.NoError(t, err, tc.in)
 		assert.True(t, tc.want.Equal(got), "%s: %s, want %s", tc.in, got, tc.want)
 	}
-	for _, in := range []string{"", "2026-01-02T15:04:05", "yesterday", "2026-13-01", "01/02/2026", "2026-11-01T25:00:00Z", "2026-11"} {
+	for _, in := range []string{"", "2026-01-02T15:04:05", "yesterday", "2026-13-01", "01/02/2026", "2026-11-01T25:00:00Z", "2026-11",
+		"0001-01-01T00:00:00Z", "0001-01-01"} { // the zero time is the filter's open side: never a bound
 		_, err := ParseTimeBound(in)
 		require.ErrorIs(t, err, ErrInvalidTime, "%q", in)
 	}

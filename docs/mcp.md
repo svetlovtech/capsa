@@ -159,8 +159,9 @@ it does not move with a later write. Each is an RFC 3339 stamp with its offset,
 as `memory_changes` takes `since_time`, or a full date, which is its midnight
 UTC; a value that is neither is refused before anything is read, and absent
 leaves that side open. `{"query": "where the backups are kept", "created_after": "2026-11-01", "created_before": "2026-12-01"}`
-is only what entered the memory in November: the bounds are inclusive, so a
-month ends at the next month's first day.
+is what entered the memory in November and the first millisecond of December 1, since
+both bounds are inclusive. A range that ends with November's last instant takes
+`"created_before": "2026-11-30T23:59:59.999Z"`.
 
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |

@@ -362,3 +362,12 @@ func pct(times []time.Duration, p int) time.Duration {
 	slices.Sort(times)
 	return times[len(times)*p/100]
 }
+
+// A lower bound with a fraction of a millisecond is taken up to the next one: the millisecond it falls in is
+// before it. A whole millisecond compares with the one below, as every bound from below does.
+func TestALowerBoundWithAFractionOfAMillisecondGoesUpToTheNext(t *testing.T) {
+	whole := time.Date(2026, 3, 4, 5, 6, 7, 800_000_000, time.UTC)
+	assert.Equal(t, whole.UnixMilli()-1, lowerBoundMs(whole), "a whole millisecond: the millisecond below")
+	assert.Equal(t, whole.UnixMilli(), lowerBoundMs(whole.Add(500*time.Microsecond)), "half a millisecond more: its own millisecond is not admitted")
+	assert.Equal(t, whole.UnixMilli(), lowerBoundMs(whole.Add(time.Microsecond)), "a microsecond more: the same")
+}
