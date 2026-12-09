@@ -7,14 +7,13 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// Tasks: concepts of type Task with a lifecycle in the OKF status field
-// (open → in_progress → done | failed | cancelled), dependencies in the
-// x-capsa-depends-on key, and a lease that makes a claim atomic. Every
-// write goes through PutConcept: one version per transition is the history.
+// Tasks are concepts of type Task: a lifecycle in the OKF status field, dependencies in
+// x-capsa-depends-on, and a lease that makes a claim atomic. Every write goes through PutConcept: one
+// version a transition.
 
-// Task errors. The transports map them: ErrNoBundle and store.ErrNotFound to
-// 404, ErrForbidden to 403, the invalid ones and ErrNotATask, ErrTaskNotReady
-// to 400, the conflicts (claimed, not claimed, expired) to 409.
+// Task errors. The transports map them: ErrNoBundle and store.ErrNotFound to 404, ErrForbidden to
+// 403, the invalid ones and ErrNotATask, ErrTaskNotReady to 400, and the conflicts (claimed, not
+// claimed, expired) to 409.
 var (
 	ErrNotATask       = errors.New("capsa: not a task")
 	ErrTaskNotReady   = errors.New("capsa: task is not ready")
@@ -31,9 +30,9 @@ const (
 	JanitorActor = "process:lease-janitor"
 	// taskJanitorBatch is how many stale tasks one janitor pass handles.
 	taskJanitorBatch = 1000
-	// maxHolder bounds the holder name: an identifier, stored unsealed.
+	// maxHolder bounds the holder name: an identifier.
 	maxHolder = 100
-	// Pages of ListTasks.
+
 	defaultTaskPage = 50
 	maxTaskPage     = 200
 
@@ -70,9 +69,8 @@ type TaskFilter struct {
 // Unknown is what a view says of an identifier no source named: never guessed, and never an empty cell on the board.
 const Unknown = "unknown"
 
-// LeaseView is the live lease of a task: who holds it — the holder's name,
-// the session, the harness and the machine when a source named them — and
-// from when until when.
+// LeaseView is the live lease of a task: who holds it — the holder's name, the session, the
+// harness and the machine when a source named them — and from when until when.
 type LeaseView struct {
 	Holder    string    `json:"holder"`
 	Session   string    `json:"session"`
@@ -82,21 +80,18 @@ type LeaseView struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-// leaseView is the lease's view.
 func leaseView(l *store.TaskLease) LeaseView {
 	return LeaseView{Holder: l.Holder, Session: known(l.Session), Harness: known(l.Harness), Machine: known(l.Machine),
 		ClaimedAt: l.ClaimedAt, ExpiresAt: l.LeaseUntil}
 }
 
-// withLease is d with one entry more: what an audit row says of a lease
-// beside its identifiers — when it runs out, why it went.
+// withLease is d with one entry more: when a lease runs out, why it went.
 func withLease(d map[string]any, key string, value any) map[string]any {
 	d[key] = value
 	return d
 }
 
-// leaseDetail is what the audit rows of a claim and a release carry of a
-// lease: identifiers only, the three when a source named them.
+// leaseDetail is what the audit rows of a claim and a release carry of a lease: identifiers only.
 func leaseDetail(l *store.TaskLease) map[string]any {
 	d := map[string]any{"holder": l.Holder}
 	for _, id := range []struct{ name, value string }{{"session", l.Session}, {"harness", l.Harness}, {"machine", l.Machine}} {
@@ -116,21 +111,18 @@ type TaskView struct {
 	// DependsOn are the dependencies' paths; BlockedBy the ones not done yet.
 	DependsOn []string `json:"depends_on"`
 	BlockedBy []string `json:"blocked_by"`
-	// Ready is true of an open task with every dependency done and no live
-	// lease: what ClaimNextTask hands out.
+	// Ready is true of an open task with every dependency done and no live lease: what ClaimNextTask hands out.
 	Ready bool       `json:"ready"`
 	Lease *LeaseView `json:"lease,omitempty"`
-	// Notes is how many notes the task's journal carries. A count, never the
-	// notes: task_claim's answer carries the newest, the admin API a page, and
-	// the board's card the newest beside it (BoardCard.LastNote).
+	// Notes is how many notes the task's journal carries: a count, never the notes.
 	Notes int `json:"notes"`
-	// Rank is the task's place in the board's order — its `x-capsa-rank`:
-	// the lowest ready one is task_claim next's. 0 before a rank was given.
+	// Rank is the task's place in the board's order (`x-capsa-rank`): the lowest ready one is
+	// task_claim next's.
 	Rank int64 `json:"rank"`
 }
 
-// ClaimedTask is a task together with the lease that holds it. The view is
-// the concept, content included: that is the work.
+// ClaimedTask is a task together with the lease that holds it; the view is the concept, content
+// included: that is the work.
 type ClaimedTask struct {
 	*ConceptView
 	Holder  string `json:"holder"`
@@ -140,8 +132,7 @@ type ClaimedTask struct {
 	// ClaimedAt is when the lease was taken; LeaseExpiresAt when it runs out.
 	ClaimedAt      time.Time `json:"claimed_at"`
 	LeaseExpiresAt time.Time `json:"lease_expires_at"`
-	// Notes is the head of the task's journal as the claim's own request
-	// read it back: the newest notes, newest first. Absent when the task has
-	// none or when no claim read it (a renewal).
+	// Notes is the head of the task's journal as the claim's own request read it back: the newest
+	// notes, newest first. Absent when the task has none or when no claim read it (a renewal).
 	Notes []store.TaskNote `json:"notes,omitempty"`
 }
