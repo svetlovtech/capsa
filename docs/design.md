@@ -357,3 +357,18 @@ The presets and the price of a call at the store are in [the
 - One build or one test at a time, with `-p 1`: a test run leaves about 1.4 GB
   available with the swap full.
 - Not measured: the query-vector cache's share of hits on a real load.
+
+What the providers are asked is counted, and nothing is estimated. Every HTTP
+exchange with the embeddings endpoint and with the reranker is reported by the
+client that sent it and lands on a row in the graph — a node per day, role,
+kind, model and host, with its calls, errors, texts and the tokens the
+provider's answer reported. The rows are in the graph because the counts must
+outlive the process: a server that restarts and the command line's short-lived
+processes keep them. A provider that reports no usage has its calls counted and
+its tokens not; capsa owns no tokeniser, so it estimates none. The money is a
+setting — a price in USD per million tokens for each role — because capsa knows
+no provider's price list and a number remembered is a wrong number; unset, the
+tokens stand alone. The meter holds its deltas in memory and grows the rows in
+one request, unawaited, ten seconds after its last flush, and once more before
+a process ends: contention is the price of a counter, and one request a call
+would pay it for nothing. `GET /api/admin/usage` answers the rows.

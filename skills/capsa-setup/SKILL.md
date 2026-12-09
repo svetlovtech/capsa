@@ -32,6 +32,7 @@ Every message an installer meets, with its cause and its fix, is in
   `CAPSA_EMBEDDINGS_API_KEY` and `CAPSA_EMBEDDINGS_MODEL` in the environment when `capsa init` runs are
   written into its env file; with Docker, `--local-embeddings` keeps the text on the machine.
 - [ ] Say that `capsa serve` asks GitHub once a day whether a newer release is out — the running version in its `User-Agent`, nothing else; `CAPSA_UPDATE_CHECK=off` in the env file turns it off.
+- [ ] A price for the providers' tokens — optional: `CAPSA_EMBEDDINGS_USD_PER_MTOK` and `CAPSA_RERANK_USD_PER_MTOK`, the operator's figures in USD per million tokens — capsa knows no provider's price; with one set, `/api/admin/usage` estimates the dollars beside the tokens it counted; unset, the tokens stand alone.
 
 ## 2. Install — `capsa init`
 

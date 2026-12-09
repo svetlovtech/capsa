@@ -24,6 +24,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/usage"
 )
 
 // Defaults. The embeddings model is pplx-embed-v2 at its own width; a local
@@ -136,6 +137,12 @@ type Config struct {
 	RerankCandidates int
 	// RerankMinScore drops reranked hits below this relevance (0: keep all).
 	RerankMinScore float32
+	// EmbeddingsUSDPerMTok is the price the embeddings' tokens are estimated at, in USD per million
+	// (CAPSA_EMBEDDINGS_USD_PER_MTOK): nil when none is named, and then the tokens stand alone. capsa
+	// knows no provider's price: the operator names the one to count with. Zero is a price.
+	EmbeddingsUSDPerMTok *float64
+	// RerankUSDPerMTok is the same for the reranker's tokens (CAPSA_RERANK_USD_PER_MTOK).
+	RerankUSDPerMTok *float64
 	// InstructionsFile names a file whose text is sent after the MCP server's built-in instructions, the
 	// agreement; empty: the agreement alone.
 	InstructionsFile string
@@ -143,6 +150,9 @@ type Config struct {
 	MaxResultBytes int
 	// Tools is the MCP tool groups the server exposes (CAPSA_TOOLS); empty: all of them, and memory is always on.
 	Tools []string
+	// Meter counts the calls the provider clients make: made once per process, bound to the repository once it
+	// stands, and flushed at the process's end. A Config without one counts nothing.
+	Meter *usage.Meter
 }
 
 // Limits of the MCP settings: instructions go into every client's context, so a
@@ -252,6 +262,11 @@ func (c *Config) readEmbeddings() error {
 			return fmt.Errorf("CAPSA_EMBEDDINGS_INPUT_TYPE must be a boolean, got %q", v)
 		}
 	}
+	price, err := priceEnv("CAPSA_EMBEDDINGS_USD_PER_MTOK")
+	if err != nil {
+		return err
+	}
+	c.EmbeddingsUSDPerMTok = price
 	return nil
 }
 
@@ -306,6 +321,12 @@ func (c *Config) readRerank() error {
 		}
 		c.RerankMinScore = float32(f)
 	}
+	price, err := priceEnv("CAPSA_RERANK_USD_PER_MTOK")
+	if err != nil {
+		return err
+	}
+	c.RerankUSDPerMTok = price
+
 	// A call's time is a length, read as the embeddings' is: zero or a negative one is a mistake.
 	timeout, err := intEnv("CAPSA_RERANK_TIMEOUT_SECONDS", int(rerank.DefaultTimeout.Seconds()))
 	if err != nil {
@@ -356,6 +377,24 @@ func (c *Config) readUpdateCheck() error {
 	return nil
 }
 
+// isPrice says whether a number is a price: finite and zero or more. NaN, an infinity and a negative are not.
+func isPrice(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 }
+
+// priceEnv reads a price in USD per million tokens: unset is nil, zero is a price, and anything that is not a
+// finite number of at least zero is refused. capsa owns no price list: the operator names the price the tokens
+// are estimated at, and an unset one leaves the tokens alone.
+func priceEnv(name string) (*float64, error) {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return nil, nil
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || !isPrice(f) {
+		return nil, fmt.Errorf("%s must be a number of USD per million tokens, zero or more, got %q", name, v)
+	}
+	return &f, nil
+}
+
 // durationEnv reads a setting in seconds: zero or a negative value keeps the default.
 func durationEnv(name string, fallback time.Duration) (time.Duration, error) {
 	n, err := intEnv(name, int(fallback.Seconds()))
@@ -395,8 +434,24 @@ func (c *Config) Validate() error {
 	if err := c.validateMCP(); err != nil {
 		return err
 	}
+	if err := c.validatePrices(); err != nil {
+		return err
+	}
 	_, err := c.NewReranker()
 	return err
+}
+
+// validatePrices: a price is a finite number of at least zero, as at load. A Config built by hand is held to it too.
+func (c *Config) validatePrices() error {
+	for _, p := range []struct {
+		name  string
+		price *float64
+	}{{"CAPSA_EMBEDDINGS_USD_PER_MTOK", c.EmbeddingsUSDPerMTok}, {"CAPSA_RERANK_USD_PER_MTOK", c.RerankUSDPerMTok}} {
+		if p.price != nil && !isPrice(*p.price) {
+			return fmt.Errorf("%s must be a number of USD per million tokens, zero or more", p.name)
+		}
+	}
+	return nil
 }
 
 // validateDatabase: the graph's address is required and an http(s) URL with a host; the width is in the range a provider takes.
@@ -540,9 +595,17 @@ func (c *Config) InstructionsText() (string, error) {
 // defaultRerankCandidates is what the benchmark settled on.
 const defaultRerankCandidates = 20
 
+// reporter is what the provider clients report their calls to: the process's meter, nobody without one.
+func (c *Config) reporter() usage.Reporter {
+	if c.Meter == nil {
+		return nil
+	}
+	return c.Meter
+}
+
 // NewReranker builds the reranker of the configuration; nil (and no error) when no endpoint is set.
 func (c *Config) NewReranker() (rerank.Provider, error) {
-	p, err := rerank.New(&rerank.Config{BaseURL: c.RerankBaseURL, APIKey: c.RerankAPIKey, Model: c.RerankModel, API: rerank.API(c.RerankAPI), Timeout: c.RerankTimeout})
+	p, err := rerank.New(&rerank.Config{BaseURL: c.RerankBaseURL, APIKey: c.RerankAPIKey, Model: c.RerankModel, API: rerank.API(c.RerankAPI), Timeout: c.RerankTimeout, Report: c.reporter()})
 	if err != nil {
 		return nil, fmt.Errorf("CAPSA_RERANK_BASE_URL: %w", err)
 	}
@@ -660,8 +723,10 @@ func (c *Config) NewService(repo *store.Repo, provider embed.Provider, logger *s
 	return service.New(repo, provider, logger, service.Config{
 		Reranker: reranker, RerankCandidates: c.RerankCandidates, RerankMinScore: c.RerankMinScore, TaskLease: c.TaskLease,
 		RerankWords: c.RerankWords, RerankVector: c.RerankVector,
+		Tools:                c.Tools,
 		EmbeddingsTitleFirst: c.EmbeddingsRecipe == service.RecipeV2,
 		NormalisedWords:      c.FTSNorm,
+		EmbeddingsUSDPerMTok: c.EmbeddingsUSDPerMTok, RerankUSDPerMTok: c.RerankUSDPerMTok,
 	}), nil
 }
 
@@ -683,6 +748,7 @@ func (c *Config) NewProvider() (embed.Provider, error) {
 		DataCollection: c.EmbeddingsDataCollection,
 		// Zero is the client's default (embed.DefaultTimeout).
 		Timeout: c.EmbeddingsTimeout,
+		Report:  c.reporter(),
 	}
 	openai, err := embed.NewOpenAI(cfg)
 	if err != nil {

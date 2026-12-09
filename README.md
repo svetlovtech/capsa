@@ -305,6 +305,8 @@ The memory, CPU, disk and the latency of every tool under 1, 8 and 32 concurrent
 
 With a local embeddings endpoint nothing is billed; with a hosted one, the query's embedding is — a repeated query reuses a cached vector.
 
+What the two providers are asked is counted: every call to the embeddings endpoint and to the reranker leaves its calls, errors, texts and the tokens the provider's answer reported on a row a day, and `GET /api/admin/usage` answers them ([the admin API](#admin-page-and-admin-api)). capsa estimates no token and knows no price: the dollars are an estimate at the price the operator names (`CAPSA_EMBEDDINGS_USD_PER_MTOK`, `CAPSA_RERANK_USD_PER_MTOK`); unset, the tokens stand alone.
+
 ## Security
 
 capsa is as safe as the one HelixDB server that holds it. The concepts with their chunks and vectors, the tokens' hashes and the two logs are that server's data. Whoever reaches the server reads all of it. The protection is the host's — the rules below, and the recipes in [docs/hardening.md](docs/hardening.md). [SECURITY.md](SECURITY.md) has the threat model, the exact property lists and how to report a vulnerability.
@@ -362,6 +364,7 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` | `30` | How long one embeddings request gets, in seconds; at least 1, both endpoints. A request that runs out of it is split in halves down to one text. |
 | `CAPSA_EMBEDDINGS_DATA_COLLECTION` | *(empty)* | `deny` sends `provider.data_collection: deny` with every embeddings call — OpenRouter only, which then routes the text only to providers that do not collect user data. A request to the providers, not a guarantee. The field goes to a fallback endpoint too: it must accept it. |
 | `CAPSA_EMBEDDINGS_RECIPE` | `v2` | What text a chunk is embedded as: `v2`, the default, is the concept's title before the chunk's text; `v1` is the section's breadcrumb and the chunk's text. A switch makes every vector again at the next index pass ([the benchmark](docs/benchmark.md) has both measured). |
+| `CAPSA_EMBEDDINGS_USD_PER_MTOK` | *(empty)* | The price the embeddings' tokens are counted at, in USD per million. Unset, `/api/admin/usage` answers the tokens alone. An operator's figure — capsa knows no provider's price — and the dollars the route shows are an estimate at it; the tokens are the provider's own count. |
 | `CAPSA_FTS_NORM` | `0` | The word search's opt-in normalisation. `1`: a chunk's heading and text are stored normalised — lower case, `ё` → `е`, a Russian word reduced to its stem — under a BM25 index of its own. `0`: the engine's own index over the text. |
 | `CAPSA_INDEX_INTERVAL_SECONDS` | `120` | How often the worker embeds the chunks left pending, makes a page of near edges, and returns `in_progress` tasks whose lease ran out to `open`. |
 | `CAPSA_TASK_LEASE_SECONDS` | `900` | How long a claim holds a task; must be greater than 0. The server's clock decides when a lease has run out. |
@@ -379,6 +382,7 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_RERANK_TIMEOUT_SECONDS` | `30` | How long one reranker call gets, in seconds; at least 1. A call that runs out of it is a failing reranker: the search's own order stands. |
 | `CAPSA_RERANK_CANDIDATES` | `20` | How many concepts the reranker sees: the best chunk of each. |
 | `CAPSA_RERANK_MIN_SCORE` | `0` (off) | Drop reranked candidates below this relevance; `0` keeps everything the provider scored. |
+| `CAPSA_RERANK_USD_PER_MTOK` | *(empty)* | The price the reranker's tokens are counted at, in USD per million — an estimate at the operator's figure, as `CAPSA_EMBEDDINGS_USD_PER_MTOK`. |
 
 Three more variables, not server settings: `ENV_FILE` (another env file than `.env`), `READINESS_ADDR` (what `capsa ready` probes) and `CAPSA_TOKEN` (the token `capsa mcp` acts as). The tests find their server through `HELIX_URL` and `HELIX_BIN` instead ([development](#development)).
 
@@ -444,7 +448,7 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 The admin page, `/admin/`, is a React application the binary serves. Its rail has six sections: Today, Search, Memory, Tasks, Activity, System. A screen is a route, and a palette (Ctrl+K) reaches any screen and any concept.
 Under Activity, the replay plays a bundle's writes and searches over time. Its sources are in `internal/adminui/ui/`; `npm run build` there writes the bundle the binary embeds, so `go build` and CI need no Node. The page loads nothing from another origin and runs no inline script.
 
-The admin API is under `/api/admin`. Every route needs a bearer token with the `admin` scope or, on the admin API alone, the session cookie of a login ([below](#the-console-behind-a-login)). A write is audited as `admin:<token name>`; made from the console, under a session's cookie, the name is `user:<login>`. [docs/api.md](docs/api.md) is the contract — every route, its parameters and its answers, generated from the code.
+The admin API is under `/api/admin`. Every route needs a bearer token with the `admin` scope or, on the admin API alone, the session cookie of a login ([below](#the-console-behind-a-login)). A write is audited as `admin:<token name>`; made from the console, under a session's cookie, the name is `user:<login>`. `GET /api/admin/usage?days=N` answers what the providers were asked over the last N days (30 by default, 366 at most): a row a day, role, kind, model and host with its calls, errors, texts and tokens, the sums per role and kind, and the dollars at the operator's prices where they are set ([quality and cost](#quality-and-cost)). [docs/api.md](docs/api.md) is the contract — every route, its parameters and its answers, generated from the code.
 
 `GET /api/admin/update` says whether a newer release is out: the running version, the latest release GitHub names and whether it is a greater one — a `dev` build is never told it is behind. `POST /api/admin/update/check` asks again, at most once a minute: inside the minute it is 429 with `Retry-After`. `capsa serve` asks on its own, once a day, unless `CAPSA_UPDATE_CHECK` is `off`.
 

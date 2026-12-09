@@ -315,9 +315,9 @@ func TestEnsureSendsTheChecksOfAStart(t *testing.T) {
 		optIn  []Index
 		checks int
 	}{
-		{name: "without a provider", checks: 36}, // 28 of the store, 7 of the task tools and the login (concept.rank, concept.near_queued and the users' and sessions')
-		{name: "with a provider: the vector index beside", dim: 3, checks: 37},
-		{name: "with the opt-in index last", optIn: []Index{NormalisedIndex()}, checks: 37},
+		{name: "without a provider", checks: 38}, // 28 of the store, 7 of the task tools and the login (concept.rank, concept.near_queued and the users' and sessions'), and the usage rows' 2
+		{name: "with a provider: the vector index beside", dim: 3, checks: 39},
+		{name: "with the opt-in index last", optIn: []Index{NormalisedIndex()}, checks: 39},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex

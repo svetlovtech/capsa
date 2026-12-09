@@ -46,6 +46,9 @@ type Config struct {
 	// both: Query.SkipRerank leaves the reranker out, Query.RerankOn asks for it.
 	RerankWords  bool
 	RerankVector bool
+	// Tools is the installation's tool groups as CAPSA_TOOLS leaves them (mcp.ParseGroups); empty: the
+	// three on by default. A token's own groups narrow its catalog and are not among them (ToolGroups).
+	Tools []string
 	// TaskLease is how long a claim holds a task (0: DefaultTaskLease).
 	TaskLease time.Duration
 	// EmbeddingsTitleFirst is the embedding recipe v2 — the concept's title before the chunk's text —
@@ -56,6 +59,10 @@ type Config struct {
 	// makes the `text_norm` of the chunks a write left without it (NormalisedWordsPass). Off, nothing of
 	// it is on any path.
 	NormalisedWords bool
+	// EmbeddingsUSDPerMTok and RerankUSDPerMTok are the prices the usage's tokens are estimated at, in USD per
+	// million (CAPSA_EMBEDDINGS_USD_PER_MTOK, CAPSA_RERANK_USD_PER_MTOK): nil names none, and the tokens stand alone.
+	EmbeddingsUSDPerMTok *float64
+	RerankUSDPerMTok     *float64
 }
 
 // The embedding recipes — what text a chunk is embedded as. RecipeV1 is the chunk's breadcrumb and

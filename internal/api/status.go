@@ -33,6 +33,9 @@ type statusView struct {
 	// by — for the console to say which answers a configured reranker orders by default, and to send the
 	// choice of a request against it. Absent when no reranker is configured: nothing is switched then.
 	Rerank *rerankSwitches `json:"rerank,omitempty"`
+	// Tools is the installation's tool groups that are on, in the order the README documents them: what CAPSA_TOOLS
+	// leaves, for the console to name them. A token's own groups are not among them.
+	Tools []string `json:"tools"`
 	// ChunksIndexed is how many chunks carry a vector of the configured
 	// identity, ChunksTotal every chunk: the progress of the indexing.
 	ChunksIndexed int64 `json:"chunks_indexed"`
@@ -104,7 +107,7 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := statusView{Embeddings: h.svc.HasEmbeddings(), ProviderError: h.svc.ProviderFailure(), StaleEmbeddings: stale,
-		Reranker: h.svc.RerankerName(), ChunksIndexed: indexed, ChunksTotal: total, Memory: processMemory()}
+		Reranker: h.svc.RerankerName(), Tools: h.svc.ToolGroups(), ChunksIndexed: indexed, ChunksTotal: total, Memory: processMemory()}
 	if view.Reranker != "" {
 		words, vector := h.svc.RerankSwitches()
 		view.Rerank = &rerankSwitches{Words: words, Vector: vector}
