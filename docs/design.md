@@ -61,7 +61,9 @@ A bundle is one OKF bundle, named by its `slug`. A concept is one Markdown file
     with YAML frontmatter, stored verbatim and parsed. A chunk is a piece of the
     body under one heading, with its vector and the model that made it. An episode
     is a raw note left through `memory_remember`, waiting in a queue with a
-    temporary vector. The two logs hold identifiers, never a body.
+    temporary vector. The two logs hold identifiers, never a body. One person's
+    memory is one bundle, and it splits only where an agent must not read the
+    other part ([how many bundles](../README.md#how-many-bundles)).
 
 What the OKF consumer does with a file (`okf/okf.go`):
 

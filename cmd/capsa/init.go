@@ -68,6 +68,9 @@ const (
 	initKeyHelixPort = "CAPSA_HELIX_PORT"
 	initKeyImageTag  = "CAPSA_IMAGE_TAG"
 	initKeyProfiles  = "COMPOSE_PROFILES"
+	initKeyDataDir   = "CAPSA_DATA_DIR"
+	initKeyDataUID   = "CAPSA_DATA_UID"
+	initKeyDataGID   = "CAPSA_DATA_GID"
 	// initFromEnv is the prefix of the settings written from init's environment as they are.
 	initFromEnv = "CAPSA_EMBEDDINGS_"
 
@@ -79,6 +82,7 @@ const (
 	initEnvName      = ".env"
 	initComposeName  = "compose.yaml"
 	initHostName     = "docker-compose.host.yml"
+	initDataName     = "docker-compose.data.yml"
 	initUnitName     = "capsa.service"
 	initBackupSuffix = ".bak"
 	initDefaultLogin = "owner"
@@ -99,8 +103,9 @@ func newInitCmd(c *cli) *cobra.Command {
 		Use:   "init",
 		Short: "Make a working capsa from nothing: the env file, a server, the console's login, two tokens, an import",
 		Long: "The home is ~/.config/capsa (--home names another): the env file every later capsa command on this\n" +
-			"host is given (ENV_FILE=<home>/.env); with --docker the two compose files too, and the server they\n" +
-			"start; with --helix URL nothing is started, and a systemd user unit is written for capsa serve.\n" +
+			"host is given (ENV_FILE=<home>/.env); with --docker the compose files too, and the server they\n" +
+			"start — its data on a named volume, or with --data-dir on a directory of yours; with --helix URL\n" +
+			"nothing is started, and a systemd user unit is written for capsa serve.\n" +
 			"It makes the console's login — the password read with --password-stdin, or generated without a\n" +
 			"terminal and shown once — and two tokens, admin and agent, shown once. A home that holds an env\n" +
 			"file is written again with --yes alone. No key reaches a flag or the output.",
@@ -119,6 +124,7 @@ func newInitCmd(c *cli) *cobra.Command {
 	cmd.Flags().StringVar(&in.helix, "helix", "", "a HelixDB server that already exists, as an http(s) URL: nothing is started, and a systemd user unit is written")
 	cmd.Flags().StringVar(&in.httpPort, "http-port", initHTTPPort, "the port capsa answers on, on 127.0.0.1 (CAPSA_HTTP_PORT: the console and MCP at /mcp)")
 	cmd.Flags().StringVar(&in.helixPort, "helix-port", initHelixPort, "the port the HelixDB server is published on, on 127.0.0.1 (CAPSA_HELIX_PORT; with --docker)")
+	cmd.Flags().StringVar(&in.dataDir, "data-dir", "", "with --docker: the server's data on this existing directory of yours (CAPSA_DATA_DIR), on an encrypted disk by choice, in place of the named volume; the summary says whether the disk is encrypted")
 	cmd.Flags().BoolVar(&in.localEmbeddings, "local-embeddings", false, "also start the local embeddings model (COMPOSE_PROFILES=local-embeddings: a 5 GB image is pulled at up)")
 	cmd.Flags().StringVarP(&in.login, "login", "l", "", "the console's login (default: the OS user's name; none, "+initDefaultLogin+")")
 	cmd.Flags().BoolVarP(&in.passwordStdin, "password-stdin", "p", false, "read the password from the first line of the standard input (default: a terminal asks twice; without one the password is generated and shown once)")
@@ -140,6 +146,7 @@ type initOptions struct {
 	helix           string
 	httpPort        string
 	helixPort       string
+	dataDir         string
 	localEmbeddings bool
 	login           string
 	passwordStdin   bool
@@ -167,6 +174,16 @@ func (in *initOptions) check() error {
 	}
 	if in.localEmbeddings && in.helix != "" {
 		return usagef("--local-embeddings starts a container with Compose: it goes with --docker")
+	}
+	if in.dataDir != "" && in.helix != "" {
+		return usagef("--data-dir is where the server Compose starts keeps its data: it goes with --docker")
+	}
+	if in.dataDir != "" {
+		dir, err := dataDirOf(in.dataDir)
+		if err != nil {
+			return usagef("%v", err)
+		}
+		in.dataDir = dir
 	}
 	if err := checkPorts(in.httpPort, in.helixPort); err != nil {
 		return err
@@ -285,7 +302,7 @@ func initMaskURL(raw string) string {
 // and answers what it needs.
 type initRunner interface {
 	Available(ctx context.Context) error
-	Up(ctx context.Context, dir, project string) error
+	Up(ctx context.Context, dir, project string, files []string) error
 }
 
 type dockerCLI struct{}
@@ -304,14 +321,18 @@ func (dockerCLI) Available(ctx context.Context) error {
 	return nil
 }
 
-// Up runs Compose on the two files of the home: Compose reads the home's .env,
+// Up runs Compose on the files of the home: Compose reads the home's .env,
 // and what it prints goes to stderr as it comes.
-func (dockerCLI) Up(ctx context.Context, dir, project string) error {
+func (dockerCLI) Up(ctx context.Context, dir, project string, files []string) error {
 	path, err := exec.LookPath(initDockerBinary)
 	if err != nil {
 		return errors.New("`docker` is not on the PATH")
 	}
-	cmd := exec.CommandContext(ctx, path, "compose", "-p", project, "-f", initComposeName, "-f", initHostName, "up", "-d") // #nosec G204 -- Compose, arguments built here
+	args := []string{"compose", "-p", project}
+	for _, f := range files {
+		args = append(args, "-f", f)
+	}
+	cmd := exec.CommandContext(ctx, path, append(args, "up", "-d")...) // #nosec G204 -- Compose, arguments built here
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	cmd.Env = dockerEnv()
@@ -345,6 +366,10 @@ func initEnv(in *initOptions, mode, helixAddr string, environ []string, old []en
 		lines = append(lines, envLine{initKeyHTTPPort, in.httpPort}, envLine{initKeyHelixPort, in.helixPort})
 		if in.localEmbeddings {
 			lines = append(lines, envLine{initKeyProfiles, initLocalProfile})
+		}
+		if in.dataDir != "" {
+			lines = append(lines, envLine{initKeyDataDir, in.dataDir},
+				envLine{initKeyDataUID, strconv.Itoa(os.Getuid())}, envLine{initKeyDataGID, strconv.Itoa(os.Getgid())})
 		}
 	}
 	var passed []envLine
@@ -509,10 +534,28 @@ var initComposeFiles = []struct{ name, text string }{
 	{initHostName, capsa.ComposeHostYAML},
 }
 
-// writeCompose writes the two compose files; a file that stands and differs
-// is kept, its name answered, unless yes.
-func writeCompose(home string, yes bool) (kept []string, err error) {
-	for _, f := range initComposeFiles {
+// composeFiles is what Compose is given: the two files of every home, and the
+// data file when the server's data is a directory of the operator's.
+func composeFiles(dataDir bool) []struct{ name, text string } {
+	if !dataDir {
+		return initComposeFiles
+	}
+	return append(slices.Clone(initComposeFiles), struct{ name, text string }{initDataName, capsa.ComposeDataYAML})
+}
+
+// composeNames answers the files' names, in their order.
+func composeNames(files []struct{ name, text string }) []string {
+	names := make([]string, 0, len(files))
+	for _, f := range files {
+		names = append(names, f.name)
+	}
+	return names
+}
+
+// writeCompose writes the compose files; a file that stands and differs is
+// kept, its name answered, unless yes.
+func writeCompose(home string, files []struct{ name, text string }, yes bool) (kept []string, err error) {
+	for _, f := range files {
 		k, err := writeDefault(filepath.Join(home, f.name), f.text, yes)
 		if err != nil {
 			return kept, err
@@ -532,6 +575,34 @@ func writeUnit(path, envFile string, yes bool) (bool, error) {
 		return false, err
 	}
 	return writeDefault(path, unit, yes)
+}
+
+// keepDataDir: a rerun without --data-dir keeps the directory the env file
+// names, as it keeps the file's other settings; another directory than the
+// file's is refused, since the server would start on another directory.
+func (in *initOptions) keepDataDir(old []envLine) error {
+	kept := ""
+	for _, l := range old {
+		if l.key == initKeyDataDir {
+			kept = l.value
+		}
+	}
+	if in.dataDir == "" {
+		if kept == "" {
+			return nil
+		}
+		dir, err := dataDirOf(kept)
+		if err != nil {
+			return fmt.Errorf("%s in the env file: %w", initKeyDataDir, err)
+		}
+		in.dataDir = dir
+		return nil
+	}
+	if kept != "" && kept != in.dataDir {
+		return usagef("--data-dir names %s, and the home's env file names %s: the server would start on another directory — "+
+			"move the data first and change %s in the env file", in.dataDir, kept, initKeyDataDir)
+	}
+	return nil
 }
 
 // initUnit is the unit's text. A path with whitespace is refused: a unit's
@@ -603,7 +674,11 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 		return err
 	}
 	helixAddr := in.helixAddr()
-	lines := initEnv(in, mode, helixAddr, os.Environ(), oldEnv(old))
+	parsed := oldEnv(old)
+	if err := in.keepDataDir(parsed); err != nil {
+		return err
+	}
+	lines := initEnv(in, mode, helixAddr, os.Environ(), parsed)
 	text, err := renderInitEnv(lines)
 	if err != nil {
 		return err
@@ -616,7 +691,12 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	if err != nil {
 		return err
 	}
+	encrypted := ""
+	if in.dataDir != "" {
+		encrypted = diskEncryption(initMountTable, initBlockDir, in.dataDir)
+	}
 	doc := &initDoc{Home: home, EnvFile: envPath, Backup: backup, Embeddings: in.embeddings(lines),
+		Server: initServerView{DataDir: in.dataDir, Encrypted: encrypted},
 		Tokens: []initTokenView{}, Imports: []initImportView{}}
 	stop := func(step string, err error) error {
 		doc.Stopped = step
@@ -624,7 +704,7 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 		return fmt.Errorf("init stopped at %s: %w", step, err)
 	}
 	httpAddr := net.JoinHostPort(loopbackHost, in.httpPort)
-	doc.Server = initServerView{Mode: mode, URL: initMaskURL(helixAddr), ConsoleURL: consoleAddress(httpAddr)}
+	doc.Server.Mode, doc.Server.URL, doc.Server.ConsoleURL = mode, initMaskURL(helixAddr), consoleAddress(httpAddr)
 	if mode == initModeDocker {
 		doc.Server.Project = initProject(home)
 	}
@@ -637,12 +717,13 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	}
 	switch mode {
 	case initModeDocker:
-		kept, err := writeCompose(home, in.yes)
+		files := composeFiles(in.dataDir != "")
+		kept, err := writeCompose(home, files, in.yes)
 		doc.Server.Kept = kept
 		if err != nil {
 			return stop("compose files", err)
 		}
-		if err := initDocker.Up(cmd.Context(), home, doc.Server.Project); err != nil {
+		if err := initDocker.Up(cmd.Context(), home, doc.Server.Project, composeNames(files)); err != nil {
 			return stop("compose", err)
 		}
 		if err := awaitReady(cmd.Context(), cmd.ErrOrStderr(), initProbe, httpAddr, initNow, initAfter); err != nil {
@@ -871,6 +952,9 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 		_, _ = fmt.Fprintf(w, " (once the server runs: systemctl --user link %s && systemctl --user enable --now capsa)", shQuote(doc.Server.Unit))
 	}
 	_, _ = fmt.Fprintln(w)
+	if doc.Server.DataDir != "" {
+		_, _ = fmt.Fprintf(w, "the server's data: %s — on an encrypted filesystem: %s\n", doc.Server.DataDir, doc.Server.Encrypted)
+	}
 	switch doc.Embeddings {
 	case "none":
 		_, _ = fmt.Fprintf(w, "embeddings: none set — search is by words alone until CAPSA_EMBEDDINGS_BASE_URL, CAPSA_EMBEDDINGS_MODEL "+
@@ -888,7 +972,20 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 		_, _ = fmt.Fprintf(w, "stopped at %s: the env file stands — %s capsa doctor says what is missing\n", doc.Stopped, env)
 		return
 	}
+	if madeBundle(doc) {
+		_, _ = fmt.Fprintln(w, initBundlesNote)
+	}
 	_, _ = fmt.Fprintf(w, "next: %s capsa doctor\n", env)
+}
+
+// initBundlesNote is said once, by the import that made a bundle: where to
+// read how many bundles a memory needs.
+const initBundlesNote = `bundles: one bundle is enough for one person's memory; a split is for an agent that must not read the other part (README, "How many bundles")`
+
+// madeBundle says whether an import of the document stored a concept for the
+// first time; a rerun that stored nothing new does not say it again.
+func madeBundle(doc *initDoc) bool {
+	return slices.ContainsFunc(doc.Imports, func(i initImportView) bool { return i.Stats != nil && i.Stats.Created > 0 })
 }
 
 // initDoc is the document `capsa init` prints; a secret is in it once, at its making.
@@ -917,6 +1014,10 @@ type initServerView struct {
 	Project    string   `json:"project,omitempty"`
 	Unit       string   `json:"unit,omitempty"`
 	Kept       []string `json:"kept,omitempty"`
+	// DataDir is the directory of the operator's the server's data stands on;
+	// Encrypted says whether its disk is: yes, no or unknown.
+	DataDir   string `json:"data_dir,omitempty"`
+	Encrypted string `json:"encrypted,omitempty"`
 }
 
 // initTokenView is a token of the document: its secret when capsa made it, or kept.
