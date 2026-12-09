@@ -196,7 +196,7 @@ func TestAdminTokenBundleRestriction(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, call(t, h, "DELETE", "/api/admin/bundles/ghost", restricted, "").status)
 	assert.Equal(t, http.StatusOK, call(t, h, "DELETE", "/api/admin/bundles/ops", restricted, "").status, "its own bundle it may delete")
 
-	for _, path := range []string{"stats", "status", "queries", "audit", "tokens"} {
+	for _, path := range []string{"stats", "status", "usage", "queries", "audit", "tokens"} {
 		assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/"+path, restricted, "").status, path)
 	}
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/bundles", restricted, `{"slug":"x"}`).status)

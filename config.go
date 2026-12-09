@@ -656,6 +656,7 @@ func (c *Config) NewService(repo *store.Repo, provider embed.Provider, logger *s
 		Reranker: reranker, RerankCandidates: c.RerankCandidates, RerankMinScore: c.RerankMinScore, TaskLease: c.TaskLease,
 		EmbeddingsTitleFirst: c.EmbeddingsRecipe == service.RecipeV2,
 		NormalisedWords:      c.FTSNorm,
+		EmbeddingsUSDPerMTok: c.EmbeddingsUSDPerMTok, RerankUSDPerMTok: c.RerankUSDPerMTok,
 	}), nil
 }
 

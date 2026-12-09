@@ -3,8 +3,8 @@
 // and the audit log. Every route needs a bearer token with the admin scope. A
 // token restricted to some bundles sees only those bundles, their concepts
 // and episodes; the routes that show the whole installation (status,
-// statistics, queries, audit, tokens, creating bundles) need an unrestricted
-// admin token.
+// statistics, usage, queries, audit, tokens, creating bundles) need an
+// unrestricted admin token.
 package api
 
 import (
@@ -174,7 +174,8 @@ func respond(w http.ResponseWriter, v any, err error) {
 // method: ErrInvalidVersion is an expected_version that makes no sense
 // where it was given, ErrInvalidSection an edit that cannot be made,
 // ErrTaskBody a section edit of a task, ErrInvalidEpisode a text
-// memory_remember cannot store; ErrSectionNotFound — a heading the body
+// memory_remember cannot store, ErrInvalidUsageDays a number of days the
+// usage route does not answer; ErrSectionNotFound — a heading the body
 // does not have — is 404, like a version that is no version.
 func errorStatus(err error) int {
 	status := http.StatusInternalServerError
@@ -193,7 +194,8 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrInvalidConsolidation), errors.Is(err, service.ErrInvalidDerivedFrom),
 		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup), errors.Is(err, service.ErrInvalidTokenName),
 		errors.Is(err, service.ErrInvalidVersion), errors.Is(err, service.ErrTaskBody),
-		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidEpisode):
+		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidEpisode),
+		errors.Is(err, service.ErrInvalidUsageDays):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
