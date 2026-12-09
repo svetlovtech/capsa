@@ -33,8 +33,9 @@ func TestTwoBundlesConnectByNothing(t *testing.T) {
 
 	// The link escapes the bundle: the lint names the line, and no edge is made.
 	lint := e.must(toolOKFLint, `{"bundle":"personal"}`)
-	var rules []string
-	for _, finding := range lint["findings"].([]any) {
+	findings := lint["findings"].([]any)
+	rules := make([]string, 0, len(findings))
+	for _, finding := range findings {
 		rules = append(rules, finding.(map[string]any)["rule"].(string))
 	}
 	assert.Contains(t, rules, "OKF-W019")
