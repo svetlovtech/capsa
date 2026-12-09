@@ -4,17 +4,12 @@
 // reaches for an HTML sink — every string is a text node (the policy has no
 // unsafe-inline, and ui_test.go guards the bundle).
 import { Fragment, useId } from 'react'
-import { BASE, Link } from './router.jsx'
+import { Link } from './router.jsx'
 
 // browseTo is the route of a concept in the browser, under the console's
 // base: its bundle and its path, each segment its own.
 export function browseTo(slug, path) {
   return `/browse/${encodeURIComponent(slug)}/${String(path || '').split('/').map(encodeURIComponent).join('/')}`
-}
-
-// browsePath is the same route as an address.
-function browsePath(slug, path) {
-  return BASE + browseTo(slug, path)
 }
 
 const INLINE_CODE = /(`[^`\n]+`)/
@@ -79,16 +74,6 @@ export function splitFile(content) {
   const match = /^\ufeff?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(content)
   if (!match) return { frontmatter: '', body: content }
   return { frontmatter: match[1], body: content.slice(match[0].length) }
-}
-
-// frontmatterValue is the scalar value of a top-level key of a frontmatter
-// block, with its quotes dropped; undefined when the key is absent.
-function frontmatterValue(raw, key) {
-  for (const line of String(raw || '').split('\n')) {
-    const top = /^([^\s:#][^:]*):(?:\s+(.*))?$/.exec(line)
-    if (top && top[1] === key) return (top[2] || '').trim().replace(/^["'](.*)["']$/, '$1')
-  }
-  return undefined
 }
 
 // derivedFrom is the episodes a concept was written from (x-capsa-derived-from):
