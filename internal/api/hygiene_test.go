@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The hygiene route on both doors: where the mess of a stored bundle is,
+// The hygiene route on both APIs: where the mess of a stored bundle is,
 // behind the read scope — counts and identifiers only. A foreign bundle and
 // an unknown one answer 404.
 func TestHygieneRoute(t *testing.T) {

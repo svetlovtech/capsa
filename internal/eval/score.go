@@ -1,12 +1,10 @@
-// Package eval measures retrieval through the product: the file-level
-// metrics of `capsa eval` over hit lists, and the run behind `capsa eval run`.
+// Package eval measures retrieval through the product: the file-level metrics of `capsa eval` over hit
+// lists, and the run behind `capsa eval run`.
 //
-// The definitions are those of scripts/recompute_agentops.py, ported to the
-// letter — the rounding included — so that one arm stands in one table with
-// every figure that script computed; docs/benchmark.md, "The method", says
-// what each one means. A question set and a hit list are
-// private material (they reference private documents): nothing here logs
-// them, and what a run records is aggregates and ids.
+// The definitions are those of scripts/recompute_agentops.py, ported to the letter — the rounding included —
+// so that one arm stands in one table with every figure that script computed; what each one means is in
+// docs/benchmark.md. A question set and a hit list are private material: nothing here logs them, and what
+// a run records is aggregates and ids.
 package eval
 
 import (
@@ -20,14 +18,13 @@ import (
 	"strings"
 )
 
-// Categories preserves the original report order for the agentops set.
-// Additional categories in the input follow in lexical order.
+// Categories preserves the original report order for the agentops set; additional categories in the
+// input follow in lexical order.
 var Categories = []string{"exact", "morph", "paraphrase", "xling", "multi", "current"}
 
-// Question is one of a question set. Gold holds the files that answer it —
-// whole paths, `<bundle>/<path>.md` — and is empty for a negative: a question
-// whose answer is in no file, which is left out of the recall and counted
-// only as "returned anything".
+// Question is one of a question set. Gold holds the files that answer it — whole paths,
+// `<bundle>/<path>.md` — and is empty for a negative: a question whose answer is in no file, left out of
+// the recall and counted only as "returned anything".
 type Question struct {
 	ID       string   `json:"id"`
 	Question string   `json:"question"`
@@ -35,10 +32,9 @@ type Question struct {
 	Gold     []string `json:"gold"`
 }
 
-// Hits is one answer in the runner's shape (evalrun.py, `capsa eval run
-// --raw`): the files of a `memory_search` answer in answer order — a path
-// without the bundle and without ".md", as the tool spells it — and the mode
-// that answered.
+// Hits is one answer in the runner's shape (evalrun.py, `capsa eval run --raw`): the files of a
+// `memory_search` answer in answer order — a path without the bundle and without ".md", as the tool spells
+// it — and the mode that answered.
 type Hits struct {
 	Paths []string `json:"paths"`
 	Mode  string   `json:"mode,omitempty"`
@@ -51,8 +47,8 @@ type CategoryScore struct {
 	N        int     `json:"n"`
 }
 
-// Metrics are one arm's figures over a question set, as recompute_agentops.py
-// prints them: the recall at four cuts and MRR@10, rounded as it rounds them.
+// Metrics are one arm's figures over a question set, as recompute_agentops.py prints them: the recall
+// at four cuts and MRR@10, rounded as it rounds them.
 type Metrics struct {
 	Questions  int     `json:"questions"`
 	Answerable int     `json:"answerable"`
@@ -62,23 +58,21 @@ type Metrics struct {
 	R5         float64 `json:"R@5"`
 	R10        float64 `json:"R@10"`
 	MRR10      float64 `json:"MRR@10"`
-	// ByCategory is R@5 of every category that has an answerable question,
-	// in the original category order, followed by any additional named categories.
+	// ByCategory is R@5 of every category that has an answerable question, in the original category
+	// order, then any additional named categories.
 	ByCategory []CategoryScore `json:"R@5_by_category"`
 	// NegativesReturned is how many of the negatives got an answer.
 	NegativesReturned int `json:"negative_returned"`
 }
 
-// Result is one arm over a question set: the metrics, and the rank of the gold
-// file of every answerable question by id — its position among the first
-// distinct files of the answer, 0 when no gold file is among them. The ranks
-// are what two arms are compared on, question by question.
+// Result is one arm over a question set: the metrics, and the rank of the gold file of every
+// answerable question by id — its position among the first distinct files of the answer, 0 when no gold
+// file is among them. The ranks are what two arms are compared on, question by question.
 type Result struct {
 	Metrics
 	Ranks map[string]int `json:"rank"`
 }
 
-// Errors of the scorer.
 var (
 	// ErrDuplicateID: a question id twice in a set.
 	ErrDuplicateID = errors.New("capsa eval: a question id twice in the set")
@@ -90,12 +84,10 @@ var (
 	ErrNoAnswerable = errors.New("capsa eval: the question set has no answerable question")
 )
 
-// Score computes one arm over a question set, by recompute_agentops.py's
-// definitions: a hit is a gold file among the first k distinct files of the
-// answer, in answer order; MRR counts the ranks 1 to 10 over the answerable
-// questions; a negative is left out of the recall and counted when its
-// answer returned anything. A gold file is matched as the tool spells it: the
-// bundle dropped, ".md" removed.
+// Score computes one arm over a question set, by recompute_agentops.py's definitions: a hit is a
+// gold file among the first k distinct files of the answer, in answer order; MRR counts the ranks 1 to 10
+// over the answerable questions; a negative is left out of the recall and counted when its answer
+// returned anything. A gold file is matched as the tool spells it: the bundle dropped, ".md" removed.
 func Score(qs []Question, arm map[string]Hits) (*Result, error) {
 	m := Metrics{Questions: len(qs)}
 	answerable, err := answerables(qs)
@@ -133,8 +125,8 @@ func Score(qs []Question, arm map[string]Hits) (*Result, error) {
 	return s, nil
 }
 
-// answerables is the set's questions with a gold file, in the set's order; a
-// question id twice is refused at the second one.
+// answerables is the set's questions with a gold file, in the set's order; a question id twice is
+// refused at the second one.
 func answerables(qs []Question) ([]Question, error) {
 	var answerable []Question
 	seen := make(map[string]struct{}, len(qs))
@@ -150,8 +142,8 @@ func answerables(qs []Question) ([]Question, error) {
 	return answerable, nil
 }
 
-// goldFilesOf is a question's gold files as the tool spells them: the bundle
-// dropped, ".md" removed. A gold file without a bundle prefix is refused.
+// goldFilesOf is a question's gold files as the tool spells them: the bundle dropped, ".md"
+// removed. A gold file without a bundle prefix is refused.
 func goldFilesOf(q Question) (map[string]struct{}, error) {
 	want := make(map[string]struct{}, len(q.Gold))
 	for _, g := range q.Gold {
@@ -164,9 +156,8 @@ func goldFilesOf(q Question) (map[string]struct{}, error) {
 	return want, nil
 }
 
-// ranksOf is each answerable question's rank — the 1-based position of its
-// first gold file among the first distinct files of its answer, 0 when none
-// is one — and how many answers the arm lacks.
+// ranksOf is each answerable question's rank — the 1-based position of its first gold file among
+// the first distinct files of its answer, 0 when none is one — and how many answers the arm lacks.
 func ranksOf(answerable []Question, arm map[string]Hits) (byQuestion map[string]int, lacking int, err error) {
 	ranks := make(map[string]int, len(answerable))
 	var missing int
@@ -185,8 +176,7 @@ func ranksOf(answerable []Question, arm map[string]Hits) (byQuestion map[string]
 	return ranks, missing, nil
 }
 
-// recallByCategory is R@5 by category: the known ones in Categories' order,
-// then any other, by name.
+// recallByCategory is R@5 by category: the known ones in Categories' order, then any other, by name.
 func recallByCategory(answerable []Question, ranks map[string]int) []CategoryScore {
 	grouped := make(map[string][]int)
 	for _, q := range answerable {
@@ -219,8 +209,8 @@ func negativesReturned(qs []Question, arm map[string]Hits) int {
 	return n
 }
 
-// distinct keeps each file once, in the order of its first appearance: the
-// first k distinct files are what a hit is looked for among.
+// distinct keeps each file once, in the order of its first appearance: a hit is looked for among
+// the first k.
 func distinct(files []string) []string {
 	seen := make(map[string]struct{}, len(files))
 	out := make([]string, 0, len(files))
@@ -234,8 +224,7 @@ func distinct(files []string) []string {
 	return out
 }
 
-// rank is the 1-based position of the first gold file among the files, and 0
-// when none of them is one.
+// rank is the 1-based position of the first gold file among the files, and 0 when none of them is one.
 func rank(files []string, gold map[string]struct{}) int {
 	for i, f := range files {
 		if _, ok := gold[f]; ok {
@@ -245,8 +234,7 @@ func rank(files []string, gold map[string]struct{}) int {
 	return 0
 }
 
-// recall is the script's: a hundred times the share of the ranks within the
-// cut (1 to k), to one decimal.
+// recall is the script's: a hundred times the share of the ranks within the cut (1 to k), to one decimal.
 func recall(ranks []int, k int) float64 {
 	hits := 0
 	for _, r := range ranks {

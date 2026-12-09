@@ -9,8 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// `capsa mcp` without a token is a usage error that says where the token
-// comes from; with one that is not active, a failure that does not echo it.
+// Without a token `capsa mcp` is a usage error; with an inactive one, a failure that does not echo it.
 func TestMCPCmdNeedsAToken(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
@@ -29,9 +28,7 @@ func TestMCPCmdNeedsAToken(t *testing.T) {
 	assert.NotContains(t, out.stderr, "mem_not_a_token")
 }
 
-// The stdio server, end to end: the command's own stdin and stdout carry the
-// protocol, and the SDK's client — as a local MCP client would — lists the
-// token's tools and calls one. Closing the client ends the command.
+// The stdio server end to end: an SDK client lists the token's tools and calls one; closing it ends the command.
 func TestMCPCmdOverStdio(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
@@ -43,8 +40,7 @@ func TestMCPCmdOverStdio(t *testing.T) {
 	require.Greater(t, len(plain), 20)
 	t.Setenv(tokenEnv, plain)
 
-	// The command reads the protocol from a pipe we write to, and writes it
-	// to a pipe we read from.
+	// The command reads the protocol from a pipe we write to, and writes it to a pipe we read from.
 	inR, inW, err := os.Pipe()
 	require.NoError(t, err)
 	outR, outW, err := os.Pipe()
@@ -65,7 +61,7 @@ func TestMCPCmdOverStdio(t *testing.T) {
 	require.NoError(t, err)
 	tools, err := cs.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 17, "a read+write token's tools")
+	require.Len(t, tools.Tools, 18, "a read+write token's tools")
 	assert.Equal(t, "memory_search", tools.Tools[0].Name)
 	res, err := cs.CallTool(t.Context(), &gomcp.CallToolParams{Name: "memory_whoami", Arguments: map[string]any{}})
 	require.NoError(t, err)
@@ -74,8 +70,7 @@ func TestMCPCmdOverStdio(t *testing.T) {
 	_, err = cs.CallTool(t.Context(), &gomcp.CallToolParams{Name: "memory_grep", Arguments: map[string]any{}})
 	require.ErrorContains(t, err, "unknown tool", "a tool of a group the server does not hold is not callable")
 
-	// The client goes away (closing its ends of the pipes): the server ends
-	// with success.
+	// The client goes away (closing its ends of the pipes): the server ends with success.
 	require.NoError(t, cs.Close())
 	assert.Equal(t, exitOK, <-done)
 	_ = inR.Close()

@@ -22,8 +22,7 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// logSignal is a slog handler that hands every record to the test: a sync
-// point on what the worker did, instead of a sleep.
+// logSignal is a slog handler that hands every record to the test: a sync point instead of a sleep.
 type logSignal chan string
 
 func (h logSignal) Enabled(context.Context, slog.Level) bool { return true }
@@ -33,8 +32,7 @@ func (h logSignal) Handle(_ context.Context, r slog.Record) error { //nolint:goc
 	return nil
 }
 
-// attrsOf is a record's attributes after its message, ` key=value` each:
-// what a pass reports — a count, an error's text — never a query.
+// attrsOf is a record's attributes, ` key=value` each: what a pass reports, never a query.
 func attrsOf(r *slog.Record) string {
 	var b strings.Builder
 	r.Attrs(func(a slog.Attr) bool {
@@ -63,9 +61,7 @@ func (h logSignal) waitLog(t *testing.T, s string) {
 	}
 }
 
-// The worker runs the lease janitor with no embeddings provider configured
-// — at start, so a restart frees what ran out while the server was down, and
-// then at every interval, so a worker that goes silent loses its task.
+// The worker runs the lease janitor with no provider: at start, and then at every interval.
 func TestWorkerRunsTheJanitorWithoutAProvider(t *testing.T) {
 	client := testdb.New(t)
 	srv := NewServer(&Config{HelixURL: urlLocalHelix, IndexInterval: 40 * time.Millisecond}, nil)
@@ -74,9 +70,7 @@ func TestWorkerRunsTheJanitorWithoutAProvider(t *testing.T) {
 	assert.False(t, srv.svc.HasEmbeddings(), "word-search only: the worker used to return at once here")
 	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	// A claim stores `lease_until` as epoch millis; the test moves it into
-	// the past with the engine's own clock — the server's clock decides a
-	// lease's end, so the fixture borrows it — a number, as a claim writes.
+	// A claim stores `lease_until` as epoch millis; the fixture moves it into the past with the engine's own clock.
 	expire := func(conceptPath string) {
 		_, err := client.Cypher(t.Context(), "test_expire_lease",
 			"MATCH (c:Concept {key: $key}) SET c.lease_until = timestamp() - 3600000",
@@ -114,10 +108,7 @@ func TestWorkerRunsTheJanitorWithoutAProvider(t *testing.T) {
 	<-done
 }
 
-// The worker runs the session janitor beside the lease one, with no provider
-// a session whose end passed is removed at start, without waiting an
-// interval, and one that runs out while the server is up at the next pass. A
-// live one stands.
+// The session janitor runs beside the lease one: a session that ran out is removed at start or at the next pass; a live one stands.
 func TestWorkerExpiresSessions(t *testing.T) {
 	client := testdb.New(t)
 	srv := NewServer(&Config{HelixURL: urlLocalHelix, IndexInterval: 40 * time.Millisecond}, nil)
@@ -129,8 +120,7 @@ func TestWorkerExpiresSessions(t *testing.T) {
 	require.NoError(t, err)
 	live, _, err := srv.svc.Login(t.Context(), "alice", password, "127.0.0.1")
 	require.NoError(t, err)
-	// A session that ended before it was made, behind the service: the
-	// server's clock has it ran out — no sleep.
+	// A session that ended before it was made, behind the service: the server's clock has it ran out.
 	sum := sha256.Sum256([]byte("ran-out"))
 	dead := hex.EncodeToString(sum[:])
 	_, err = repo.CreateSession(t.Context(), u.ID, dead, -time.Second, nil)
@@ -161,10 +151,8 @@ func TestWorkerExpiresSessions(t *testing.T) {
 	assert.Equal(t, []string{store.ScopeAdmin}, tok.Scopes)
 }
 
-// With a provider the worker's pass gives the waiting episodes their backlog
-// vectors, before the pending chunks: an episode remembered while nobody
-// read the inbox is clustered by the first read after the next tick. The log
-// line says how many, never a note.
+// With a provider the pass gives the waiting episodes their backlog vectors
+// before the pending chunks. The log line says how many, never a note.
 func TestWorkerEmbedsWaitingEpisodes(t *testing.T) {
 	client := testdb.New(t)
 	srv := NewServer(&Config{HelixURL: urlLocalHelix, IndexInterval: 40 * time.Millisecond}, embed.NewFake(store.VectorDim))
@@ -191,8 +179,7 @@ func TestWorkerEmbedsWaitingEpisodes(t *testing.T) {
 		}
 	}
 drained:
-	// The backlog vector is the store's to read: the queue carries it once
-	// the pass gave it one (nil until then).
+	// The queue carries the backlog vector once the pass gave it one; nil until then.
 	repo := store.New(client)
 	b, err := repo.GetBundle(t.Context(), "kb")
 	require.NoError(t, err)
@@ -207,9 +194,7 @@ drained:
 	assert.Equal(t, 1, page.Remaining)
 }
 
-// With no user the start says once how the first is made — no route makes a
-// user — and says nothing once one exists. The line names a command, never a
-// secret.
+// With no user the start says once how the first is made; the line names a command, never a secret.
 func TestWorkerSaysWhenNobodyCanSignIn(t *testing.T) {
 	client := testdb.New(t)
 	srv := NewServer(&Config{HelixURL: urlLocalHelix, IndexInterval: time.Hour}, nil)
@@ -223,9 +208,7 @@ func TestWorkerSaysWhenNobodyCanSignIn(t *testing.T) {
 	cancel()
 	<-done
 
-	// A user made behind the service (no hash is computed here): the same
-	// call at the start is silent — the handler is called in line, so the
-	// channel is read the moment the call returns.
+	// A user made behind the service: the same call at the start is silent.
 	_, err := store.New(client).CreateUser(t.Context(), "alice", "not-a-hash", nil)
 	require.NoError(t, err)
 	srv.noteNoUser(t.Context())
@@ -233,11 +216,8 @@ func TestWorkerSaysWhenNobodyCanSignIn(t *testing.T) {
 }
 
 // seedQueryLog puts n rows of the query log straight onto the graph, a
-// millisecond apart and stamped `ago` back — one statement a batch, for a
-// fixture of a thousand and more. The fold and the prune cut by `at` on the
-// clock of now, so the fixture gives the stamps, as the lease one does, from
-// one base: a millisecond is never shared, which the fold's page cut reads.
-// A fixture, not a write: no nid, and a text of its own.
+// millisecond apart, one statement a batch. The stamps are the fixture's: a
+// millisecond is never shared, which the fold's page cut reads.
 func seedQueryLog(t *testing.T, client *helixdb.Client, n int, ago time.Duration) {
 	t.Helper()
 	base := time.Now().Add(-ago).UnixMilli()
@@ -256,8 +236,7 @@ func seedQueryLog(t *testing.T, client *helixdb.Client, n int, ago time.Duration
 	}
 }
 
-// queryLogShape is what the test reads of the query log: how many rows, and
-// the oldest and the youngest of them, as ages on the engine's clock.
+// queryLogShape: how many rows, and the oldest and the youngest, as ages on the engine's clock.
 type queryLogShape struct {
 	rows             int
 	oldest, youngest time.Duration
@@ -291,11 +270,8 @@ func queryLogNumber(t *testing.T, v any) int64 {
 	return i
 }
 
-// The worker keeps the query log: each pass folds a page of it into the
-// statistics' counters, and the retention deletes the folded rows older than
-// CAPSA_QUERYLOG_RETENTION_DAYS — on the first pass, then once an hour. The
-// stamps are the fixture's, on the engine's clock; the passes read the clock
-// of now. The lines say counts, never a query.
+// The worker keeps the query log: each pass folds a page of it, and the
+// retention deletes the folded rows older than CAPSA_QUERYLOG_RETENTION_DAYS. The lines say counts, never a query.
 func TestWorkerFoldsAndPrunesTheQueryLog(t *testing.T) {
 	const (
 		day       = 24 * time.Hour
@@ -334,10 +310,8 @@ func TestWorkerFoldsAndPrunesTheQueryLog(t *testing.T) {
 			name:      "a page a pass: a row the page left is never deleted before a fold counts it",
 			retention: 30,
 			seeded:    []seed{{1001, 31 * day}},
-			// A full page folds a thousand less one — the millisecond the row
-			// after it may share stays whole — and the prune takes what it
-			// folded: two stay, the next pass folds them, and no prune runs
-			// again that hour.
+			// A full page folds a thousand less one, and the prune takes what it folded:
+			// two stay, the next pass folds them, and no prune runs again that hour.
 			lines: []string{"capsa: query log rows pruned", "capsa: query log rows folded"},
 			want:  queryLogShape{rows: 1_001 - (store.QueryLogFoldPage - 1), oldest: 31 * day, youngest: 31 * day},
 		},

@@ -13,10 +13,10 @@ import (
 )
 
 // The log's route takes a window, an actor, a text and the waiting flag, on
-// both doors, and answers the total over every match: the console's bar is
-// the server's. The mark's concept is on the row; a restricted token's
-// foreign bundle is not found through the parameters, and a write alone
-// reads nothing.
+// /api/admin and /api/v1 alike, and answers the total over every match:
+// the console's bar is the server's. The mark's concept is on the row; a
+// restricted token's foreign bundle is not found through the parameters,
+// and a write alone reads nothing.
 func TestEpisodesLogFilterOnBothDoors(t *testing.T) {
 	const pathFromFive = "notes/from-five"
 	f := newV1Fix(t)
@@ -99,7 +99,7 @@ func TestEpisodesLogFilterOnBothDoors(t *testing.T) {
 	}
 
 	// The restriction holds through the parameters: a foreign bundle is not
-	// found, on both doors; a token that writes alone reads nothing.
+	// found, on either API; a token that writes alone reads nothing.
 	restricted, _, err := f.svc.CreateToken(t.Context(), "test", "restricted-admin", []string{store.ScopeAdmin, store.ScopeRead}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, methodGET, "/api/admin/bundles/else/episodes?waiting=true&actor=x&q=deploy", restricted, "").status)

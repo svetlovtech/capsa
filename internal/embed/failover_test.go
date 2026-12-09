@@ -22,8 +22,7 @@ const (
 	modelTheModel  = "the-model"
 )
 
-// endpoint is an embeddings server that records what it was asked: how many
-// times, with which model, texts and key. status 0 answers 200.
+// endpoint is an embeddings server that records what it was asked: how many times, with which model, texts and key. status 0 answers 200.
 type endpoint struct {
 	*httptest.Server
 	status int
@@ -66,17 +65,15 @@ func newEndpoint(t *testing.T, status int) *endpoint {
 	return e
 }
 
-// asked is how many calls the endpoint had, and the model names and keys
-// it was sent, comma-joined.
+// asked is how many calls the endpoint had, and the model names and keys it was sent, comma-joined.
 func (e *endpoint) asked() (calls int, models, keys string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.calls, strings.Join(e.models, ","), strings.Join(e.keys, ",")
 }
 
-// clients builds the two clients of a failover the way the configuration
-// does: one model, dimensions and flags; the second with its own key and a
-// single attempt. backoff is short so the retries do not slow the tests.
+// clients builds the two clients of a failover the way the configuration does: one model, dimensions and flags; the
+// second with its own key and a single attempt. backoff is short so the retries do not slow the tests.
 func clients(t *testing.T, primary, secondary *endpoint, primaryStatus int) (fo *Failover, told *[]string) {
 	t.Helper()
 	primary.status = primaryStatus
@@ -92,8 +89,7 @@ func clients(t *testing.T, primary, secondary *endpoint, primaryStatus int) (fo 
 	return fo, told
 }
 
-// The primary is down: the fallback answers, with the same model and texts
-// and under its own key, and says so by host.
+// The primary is down: the fallback answers, with the same model and texts and under its own key, and says so by host.
 func TestFailoverAnswersWhenThePrimaryIsDown(t *testing.T) {
 	down := newEndpoint(t, 0)
 	down.Close() // nothing listens: a connection error, retryable
@@ -112,8 +108,7 @@ func TestFailoverAnswersWhenThePrimaryIsDown(t *testing.T) {
 	assert.Equal(t, []string{"mirror.example"}, *told, "the log line's identifier is the host")
 }
 
-// A client error from the primary is final: the error is the primary's, and
-// the second endpoint is not asked the same impossible thing.
+// A client error from the primary is final: the error is the primary's, and the second endpoint is not asked the same impossible thing.
 func TestFailoverDoesNotRetryAClientError(t *testing.T) {
 	primary := newEndpoint(t, http.StatusBadRequest)
 	mirror := newEndpoint(t, 0)
@@ -137,8 +132,7 @@ func TestFailoverDoesNotRetryAClientError(t *testing.T) {
 	assert.Zero(t, calls)
 }
 
-// A rate limit and a server error are worth a second endpoint — after the
-// primary's own retries, which the primary still makes.
+// A rate limit and a server error are worth a second endpoint, after the primary's own retries, which the primary still makes.
 func TestFailoverAfterARateLimitOrAServerError(t *testing.T) {
 	for name, status := range map[string]int{"429": http.StatusTooManyRequests, "503": http.StatusServiceUnavailable, "500": http.StatusInternalServerError} {
 		primary := newEndpoint(t, status)
@@ -155,8 +149,7 @@ func TestFailoverAfterARateLimitOrAServerError(t *testing.T) {
 	}
 }
 
-// The fallback is the one more try, not a second client with its own
-// retries: asked once, and when it fails too its error is the answer.
+// The fallback is the one more try, not a second client with its own retries: asked once, and when it fails too its error is the answer.
 func TestFailoverIsOneTry(t *testing.T) {
 	primary := newEndpoint(t, 503)
 	mirror := newEndpoint(t, 500)
@@ -169,7 +162,7 @@ func TestFailoverIsOneTry(t *testing.T) {
 	calls, _, _ = mirror.asked()
 	assert.Equal(t, 1, calls, "once")
 	assert.Empty(t, *told)
-	// The next call starts with the primary again: nothing flaps.
+	// The next call starts with the primary again.
 	mirror.status = 0
 	_, err = fo.Embed(t.Context(), []string{textOne}, Query)
 	require.NoError(t, err)
@@ -177,9 +170,8 @@ func TestFailoverIsOneTry(t *testing.T) {
 	assert.Equal(t, 6, calls, "the primary first, every call")
 }
 
-// Both endpoints are sent the same request — model, texts, dimensions —
-// and each its own key: a mirror that served another model would be the
-// only way to mix vectors, and the chunk identity catches that.
+// Both endpoints are sent the same request, model, texts and dimensions, and each its own key: a mirror that served
+// another model would be the only way to mix vectors, and the chunk identity catches that.
 func TestFailoverSendsTheSameRequest(t *testing.T) {
 	primary := newEndpoint(t, 503)
 	mirror := newEndpoint(t, 0)
@@ -190,8 +182,7 @@ func TestFailoverSendsTheSameRequest(t *testing.T) {
 	second.cfg.InputType = true
 	_, err := fo.Embed(t.Context(), []string{"alpha", "beta"}, Query)
 	require.NoError(t, err)
-	// The primary was asked three times (a 503 is retried) and said no each
-	// time; the mirror answered.
+	// The primary was asked three times (a 503 is retried) and said no each time; the mirror answered.
 	_, models, keys := primary.asked()
 	assert.Equal(t, strings.Repeat("the-model,", 2)+modelTheModel, models)
 	assert.Equal(t, strings.Repeat("Bearer primary-key,", 2)+"Bearer primary-key", keys)
@@ -203,8 +194,7 @@ func TestFailoverSendsTheSameRequest(t *testing.T) {
 	assert.Equal(t, [][]string{{"alpha", "beta"}}, mirror.inputs, "and the fallback once")
 }
 
-// Without a fallback the client is what it was: the primary's attempts, then
-// its error; a single attempt only when configured so.
+// Without a fallback the client is what it was: the primary's attempts, then its error; a single attempt only when configured so.
 func TestNoFailoverIsToday(t *testing.T) {
 	down := newEndpoint(t, 0)
 	url := down.URL

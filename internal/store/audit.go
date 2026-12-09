@@ -28,7 +28,7 @@ var bundleActions = []string{"bundle.import", "bundle.import_skills", "bundle.de
 // `skill.put`, `skill.replace_files` and `bundle.import_skills` are of the
 // Skill feature, which left capsa: no write records them any more. The three
 // names stay so that a row of a past build is a change in the feed, never an
-// error (changes_past_test.go of the service).
+// error.
 var changeActions = []string{
 	"concept.put", "concept.edit", "concept.deprecate", "concept.delete",
 	"task.create", "task.claim", "task.complete", "task.fail", "task.release",
@@ -264,7 +264,7 @@ func (r *Repo) changesRead(ctx context.Context, q *helix.ReadQueryBuilder, sourc
 		rowsRead = rowsRead.OrderBy("seq", helix.OrderAsc)
 	}
 	q.VarAs("rows", rowsRead.Limit(lim).
-		ValueMap("seq", "at", "actor", "action", "bundle", propPath, "detail"))
+		ValueMap("seq", "at", "actor", "token_id", "action", "bundle", propPath, "detail"))
 	q.VarAs("head", helix.G().
 		NWithLabelWhere(helixdb.LabelCounter, helix.SourceEq(propName, q.ParamString("_counter", helixdb.AuditCounter))).
 		ValueMap("value"))
@@ -303,12 +303,13 @@ func (r *Repo) changesRead(ctx context.Context, q *helix.ReadQueryBuilder, sourc
 // changeOf is the feed's view of one audit row: identifiers and a version.
 func changeOf(row *Row) (Change, error) {
 	c := Change{
-		Cursor: row.Int64("seq"),
-		At:     row.Time("at"),
-		Kind:   row.Str("action"),
-		Actor:  row.Str("actor"),
-		Bundle: row.Str("bundle"),
-		Path:   row.Str(propPath),
+		Cursor:  row.Int64("seq"),
+		At:      row.Time("at"),
+		Kind:    row.Str("action"),
+		Actor:   row.Str("actor"),
+		TokenID: row.Str("token_id"),
+		Bundle:  row.Str("bundle"),
+		Path:    row.Str(propPath),
 	}
 	var detail map[string]any
 	if err := json.Unmarshal(row.JSON("detail"), &detail); err != nil {

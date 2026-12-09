@@ -19,22 +19,18 @@ import (
 	"github.com/svetlovtech/capsa/internal/helixdb"
 )
 
-// Timeouts of the server: a slow header is a stuck client, an idle keep-alive
-// connection is worth keeping for a while, and the shutdown after a signal
-// is bounded so a hung request cannot hold the process forever. There is no
-// write timeout: an MCP response may legitimately be slow.
+// Timeouts of the HTTP server. There is no write timeout: an MCP response may
+// be slow. The shutdown is bounded, so a hung request cannot hold the process.
 const (
 	readHeaderTimeout = 10 * time.Second
 	idleTimeout       = 2 * time.Minute
 	shutdownTimeout   = 10 * time.Second
-	// serverWaitTimeout bounds how long `capsa serve` waits for the HelixDB
-	// server to be ready: the compose file starts the two together, and a
-	// server on a volume takes a moment to open its storage.
+	// serverWaitTimeout bounds the wait for the HelixDB server: the compose file
+	// starts the two together, and a server on a volume takes a moment to open.
 	serverWaitTimeout = 30 * time.Second
 )
 
-// newServeCmd is `capsa serve`: the indexes first, then the HTTP routes and
-// the worker, until SIGINT or SIGTERM.
+// newServeCmd is `capsa serve`, until SIGINT or SIGTERM.
 func newServeCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "serve",
@@ -84,8 +80,6 @@ func serve(parent context.Context, c *cli) error {
 		defer cancel()
 		_ = httpSrv.Shutdown(shutdownCtx)
 	}()
-	// The line of the console's rule — the console and the login answer a
-	// loopback peer alone — is Start's, read before this one.
 	c.logger.InfoContext(ctx, "capsa: listening", "addr", c.cfg.HTTPAddr, "version", buildVersion(), "mcp", "/mcp", "admin", "/api/admin")
 	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("serve: %w", err)
@@ -96,9 +90,8 @@ func serve(parent context.Context, c *cli) error {
 	return nil
 }
 
-// waitReady waits for the HelixDB server to answer ready, for at most
-// serverWaitTimeout; a server that is ready at once costs one request. The
-// server's own words are not echoed: its address may carry a password.
+// waitReady waits for the HelixDB server to answer ready. Its own words are
+// not echoed: its address may carry a password.
 func waitReady(ctx context.Context, client *helixdb.Client) error {
 	deadline := time.Now().Add(serverWaitTimeout)
 	for {
@@ -120,8 +113,7 @@ func waitReady(ctx context.Context, client *helixdb.Client) error {
 	}
 }
 
-// newReadyCmd is `capsa ready`: probe /readyz of a running server and exit
-// with its answer — the container healthcheck.
+// newReadyCmd is `capsa ready`: the container's healthcheck.
 func newReadyCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "ready",
@@ -137,12 +129,10 @@ func newReadyCmd(c *cli) *cobra.Command {
 	}
 }
 
-// readinessAddrEnv names a full URL to probe instead of the configured
-// listen address (a container's healthcheck probing another container).
+// readinessAddrEnv names a URL to probe instead of the listen address.
 const readinessAddrEnv = "READINESS_ADDR"
 
-// readinessURL is the URL of the probe: the one READINESS_ADDR names, else
-// /readyz of addr. Only an http(s) URL of the loopback is taken.
+// readinessURL: the URL READINESS_ADDR names, else /readyz; loopback only.
 func readinessURL(addr string) (string, error) {
 	if probe := os.Getenv(readinessAddrEnv); probe != "" {
 		addr = probe
@@ -159,9 +149,7 @@ func readinessURL(addr string) (string, error) {
 	return addr, nil
 }
 
-// loopbackReadyURL is /readyz of the configured listen address, a host:port:
-// the default port when none is configured, and the loopback host for a
-// wildcard bind (":8116").
+// loopbackReadyURL is /readyz of a listen address; a wildcard bind is the loopback.
 func loopbackReadyURL(addr string) string {
 	if addr == "" {
 		addr = loopbackHost + ":8116"
@@ -172,8 +160,6 @@ func loopbackReadyURL(addr string) string {
 	return "http://" + addr + "/readyz"
 }
 
-// loopbackHTTP refuses a readiness address that is not http(s), or does not
-// target the loopback.
 func loopbackHTTP(u *url.URL) error {
 	if u.Scheme != httpScheme && u.Scheme != "https" {
 		return fmt.Errorf("readiness address must use http or https scheme: %s", u.Scheme)
@@ -184,9 +170,6 @@ func loopbackHTTP(u *url.URL) error {
 	return nil
 }
 
-// readinessCheck probes /readyz of the server on addr, a host:port; a URL in
-// READINESS_ADDR replaces it. Only a loopback address is probed: a wildcard
-// bind (":8116") is reached on 127.0.0.1.
 func readinessCheck(addr string) error {
 	target, err := readinessURL(addr)
 	if err != nil {

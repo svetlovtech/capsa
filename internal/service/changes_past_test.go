@@ -10,9 +10,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// Skills left capsa (#163) and no path writes skill.put, skill.replace_files
-// or bundle.import_skills any more: a row of a build before that reads in the
-// change feed as it was written — a kind like another, never an error.
+// No path writes skill.put, skill.replace_files or bundle.import_skills any more: a row of a past
+// build reads in the change feed as it was written — a kind like another, never an error.
 func TestChangesReadsTheRowsOfAPastBuild(t *testing.T) {
 	svc, repo := newService(t, embed.NewFake(store.VectorDim))
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)

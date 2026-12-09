@@ -21,10 +21,9 @@ func kinds(page *ChangePage) []string {
 	return out
 }
 
-// A nil cursor is a baseline at the head: no changes, and Next is the head
-// of the log, so that a client that starts there hears of what comes next
-// and replays nothing of the past. The baseline names a bundle it cannot
-// read like an unknown one.
+// A nil cursor is a baseline at the head: no changes, and Next is the head of the log, so that
+// a client that starts there hears of what comes next and replays nothing of the past. The
+// baseline names a bundle it cannot read like an unknown one.
 func TestChangesBaseline(t *testing.T) {
 	svc, _ := newService(t, nil)
 	writer := token(t, svc, store.ScopeWrite)
@@ -61,11 +60,9 @@ func TestChangesBaseline(t *testing.T) {
 	assert.Len(t, page.Changes, 3)
 }
 
-// The console's first page is the bundles' own newest, newest first: a
-// bundle's last change is shown although other bundles wrote after it — a
-// page read forward from a cursor of the whole log would pass it by. Next is
-// the head of the whole log, where a poll resumes; has_more when older rows
-// wait.
+// The console's first page is the bundles' own newest, newest first: a bundle's last change is
+// shown although other bundles wrote after it — a page read forward from a cursor of the whole log
+// would pass it by. Next is the head of the whole log, where a poll resumes; has_more when older rows wait.
 func TestRecentChangesIsTheBundlesOwnWindow(t *testing.T) {
 	svc, _ := newService(t, nil)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
@@ -115,11 +112,9 @@ func TestRecentChangesIsTheBundlesOwnWindow(t *testing.T) {
 	assert.Equal(t, notePathB, next.Changes[0].Path)
 }
 
-// The feed shows what changed the knowledge, in order, with the version
-// after each change: two writes of one concept are two rows with two
-// versions. It does not show what is not a change of knowledge — a token, an
-// episode, an empty bundle's creation, a lint run's summary (its concepts
-// are puts), a write that changed nothing.
+// The feed shows what changed the knowledge, in order, with the version after each change: two
+// writes of one concept are two rows with two versions. It does not show what is not a change of
+// knowledge — a token, an episode, an empty bundle's creation, a lint run's summary, a no-op write.
 func TestChangesShowsWhatChanged(t *testing.T) {
 	svc, _ := newService(t, embed.NewFake(store.VectorDim))
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
@@ -129,8 +124,7 @@ func TestChangesShowsWhatChanged(t *testing.T) {
 	assert.Positive(t, page.Next, "Next is the head of the log — the token's own row is there, and is not a change")
 	assert.False(t, page.HasMore)
 
-	// Both lint-clean, so that the linter's fix below touches the bare
-	// note only.
+	// Both lint-clean, so that the linter's fix below touches the bare note only.
 	const note = "---\ntype: Note\ntitle: N\ndescription: d\n---\n# N\n\nfirst\n"
 	v, _, err := svc.PutConcept(t.Context(), writer, "kb", notePathA, note)
 	require.NoError(t, err)
@@ -177,9 +171,8 @@ func TestChangesShowsWhatChanged(t *testing.T) {
 	assert.Equal(t, []int{1, 2, 3, 4}, versions, "the version after each change; the no-op put is not there")
 	assert.True(t, isSorted(cursors), "oldest first")
 	assert.False(t, page.HasMore, "one page holds them all")
-	// A page that is not full ends at the head of the log — past the rows
-	// after the last change, which are not the feed's — so a client that
-	// resumes from Next has nothing to see again.
+	// A page that is not full ends at the head of the log — past the rows after the last change,
+	// which are not the feed's — so a client that resumes from Next has nothing to see again.
 	assert.GreaterOrEqual(t, page.Next, cursors[len(cursors)-1])
 	resumed, err := svc.Changes(t.Context(), writer, new(page.Next), "", 0)
 	require.NoError(t, err)
@@ -229,10 +222,9 @@ func isSorted(xs []int64) bool {
 	return len(xs) > 1
 }
 
-// A token restricted to a bundle sees that bundle's changes only; a
-// read-only token reads the feed; the page is JSON in snake_case. A named
-// bundle narrows the feed and must be one the token may read; every change
-// carries the actor, a token's name.
+// A token restricted to a bundle sees that bundle's changes only; a read-only token reads the
+// feed; the page is JSON in snake_case. A named bundle narrows the feed and must be one the token
+// may read; every change carries the actor, a token's name.
 func TestChangesRestrictionAndScope(t *testing.T) {
 	svc, _ := newService(t, nil)
 	writer := token(t, svc, store.ScopeWrite)
@@ -256,8 +248,7 @@ func TestChangesRestrictionAndScope(t *testing.T) {
 	assert.Contains(t, string(raw), `"next":`)
 	assert.Contains(t, string(raw), `"has_more":false`)
 
-	// The bundle named: the token's own bundle narrows the feed; a bundle
-	// it may not read answers like an unknown one.
+	// The bundle named: the token's own bundle narrows the feed; one it may not read answers like an unknown one.
 	page, err = svc.Changes(t.Context(), restricted, new(int64(0)), fixtureAlpha, 0)
 	require.NoError(t, err)
 	require.Len(t, page.Changes, 1)
@@ -267,8 +258,7 @@ func TestChangesRestrictionAndScope(t *testing.T) {
 	_, err = svc.Changes(t.Context(), restricted, new(int64(0)), "ghost", 0)
 	require.ErrorIs(t, err, ErrNoBundle)
 
-	// The unrestricted token narrows to any bundle; and with no bundle
-	// named it sees both.
+	// The unrestricted token narrows to any bundle; with no bundle named it sees both.
 	page, err = svc.Changes(t.Context(), writer, new(int64(0)), fixtureBeta, 0)
 	require.NoError(t, err)
 	require.Len(t, page.Changes, 1)
@@ -278,10 +268,9 @@ func TestChangesRestrictionAndScope(t *testing.T) {
 	assert.Len(t, page.Changes, 2)
 }
 
-// A pruned concept appears as deleted, with the version it had; the prune
-// touches the imported bundle's concepts only — another bundle's concept of
-// the same path stands. A bundle's deletion is one change naming the bundle,
-// although the bundle row is gone.
+// A pruned concept appears as deleted, with the version it had; the prune touches the imported
+// bundle's concepts only — another bundle's concept of the same path stands. A bundle's deletion
+// is one change naming the bundle, although the bundle row is gone.
 func TestChangesDeletes(t *testing.T) {
 	svc, _ := newService(t, nil)
 	writer := token(t, svc, store.ScopeWrite)
@@ -291,8 +280,7 @@ func TestChangesDeletes(t *testing.T) {
 		_, _, err = svc.PutConcept(t.Context(), writer, slug, "notes/gone", "---\ntype: Note\n---\ngone\n")
 		require.NoError(t, err)
 	}
-	// The feed from the head before the import: the fixture's puts are
-	// behind it.
+	// The feed from the head before the import: the fixture's puts are behind it.
 	before, err := svc.Changes(t.Context(), writer, new(int64(0)), "", 0)
 	require.NoError(t, err)
 	since := before.Next
@@ -338,13 +326,10 @@ func TestChangesOpenNothing(t *testing.T) {
 	assert.NotContains(t, string(raw), marker)
 }
 
-// The feed opens at a time: the page from the first row at or after it —
-// the rows the cursor before that row answers — the beginning before the
-// first row, the baseline's page after the last; the token's restriction
-// holds as on every read. The rows are written one after another: their
-// `at` is the server's clock and nothing in the service sets it, so the
-// times asked are the rows' own, an hour before the first and a day after
-// the last (the seek across hours and days is the store's own test).
+// The feed opens at a time: the page from the first row at or after it — the rows the cursor before
+// that row answers — the beginning before the first row, the baseline's page after the last; the
+// token's restriction holds as on every read. The rows' `at` is the server's clock and nothing in the
+// service sets it, so the times asked are the rows' own (the seek itself is the store's own test).
 func TestChangesAt(t *testing.T) {
 	svc, _ := newService(t, nil)
 	writer := token(t, svc, store.ScopeWrite)
@@ -378,21 +363,18 @@ func TestChangesAt(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, base.Next, after.Next, "and the cursor is the head, where the baseline's is")
 
-	// A later row's time: from the first row at or after it on. The limit
-	// and the cursor are the feed's own: a page cut at the limit resumes
-	// after its last row.
-	// A bound inside a row's millisecond is after that row: the rows are
-	// stamped to the millisecond, and a bound rounded down would take the
-	// row of its own millisecond for one at it.
+	// A later row's time: from the first row at or after it on. The limit and the cursor are the
+	// feed's own: a page cut at the limit resumes after its last row. A bound inside a row's
+	// millisecond is after that row: the rows are stamped to the millisecond, and a bound rounded
+	// down would take the row of its own millisecond for one at it.
 	inside, err := svc.ChangesAt(t.Context(), writer, first.At.Add(time.Microsecond), "", 0)
 	require.NoError(t, err)
 	afterFirst, err := svc.Changes(t.Context(), writer, &first.Cursor, "", 0)
 	require.NoError(t, err)
 	assert.Equal(t, afterFirst.Changes, inside.Changes)
 
-	// The rows are stamped to the millisecond, and two may share one: the
-	// seek opens at the first row at or after the time, whichever shares
-	// the millisecond with it — the expectations come from that row.
+	// The rows are stamped to the millisecond, and two may share one: the seek opens at the first
+	// row at or after the time, whichever shares the millisecond with it.
 	second := whole.Changes[1]
 	for _, c := range whole.Changes {
 		if !c.At.Before(second.At) {
@@ -413,8 +395,7 @@ func TestChangesAt(t *testing.T) {
 		assert.Greater(t, c.Cursor, second.Cursor)
 	}
 
-	// The bundle named narrows, and one the token may not read answers as
-	// unknown; a restricted token's page never shows a foreign bundle.
+	// The bundle named narrows, and one the token may not read answers as unknown; a restricted token's page never shows a foreign bundle.
 	_, _, err = svc.PutConcept(t.Context(), writer, fixtureBeta, notePathB, "---\ntype: Note\n---\nbeta\n")
 	require.NoError(t, err)
 	_, restricted, err := svc.CreateToken(t.Context(), fixtureAdmin, "alpha-only", []string{store.ScopeRead}, []string{fixtureAlpha})

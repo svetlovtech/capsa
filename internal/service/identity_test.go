@@ -13,13 +13,10 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The identity of a vector carries its width beside the model and the
-// recipe, and one function decides it. At the shipped width and at the
-// first one (1024: what every graph had before the width was a setting) the
-// identity is the bare model's name, or `<model>@v2` — so every graph
-// already stored stays valid whatever the shipped width becomes; at another
-// width it is another identity, and a vector of another width is never ranked
-// with the configured one.
+// The identity of a vector carries its width beside the model and the recipe, and one function
+// decides it. At the shipped width and at the first one (1024: what every graph had before the width
+// was a setting) the identity is the bare model's name, or `<model>@v2` — so every graph already stored
+// stays valid whatever the shipped width becomes; at another width it is another identity, never ranked with the configured one.
 func TestVectorIdentityCarriesTheWidth(t *testing.T) {
 	assert.Empty(t, VectorIdentity("", false, 768), "no model: no identity")
 	assert.Equal(t, "m", VectorIdentity("m", false, store.VectorDim), "the shipped width keeps the bare name")
@@ -32,10 +29,9 @@ func TestVectorIdentityCarriesTheWidth(t *testing.T) {
 	assert.NotEqual(t, VectorIdentity("m", false, 768), VectorIdentity("m", false, 640), "two widths are two identities")
 }
 
-// A corpus of a 768-wide model is stored, searched and found at 768: the
-// service records every vector with the identity of that width, on the
-// store's and the server's width. A change of model at the same width is
-// what it always was — refused, counted, made again.
+// A corpus of a 768-wide model is stored, searched and found at 768: the service records every
+// vector with the identity of that width, on the store's and the server's width. A change of model
+// at the same width is refused, counted, made again.
 func TestACorpusIsSearchedAtTheConfiguredWidth(t *testing.T) {
 	client := testdb.NewDim(t, 768)
 	svc := New(store.NewDim(client, 768), embed.NewFake(768), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})

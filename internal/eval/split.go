@@ -13,11 +13,10 @@ import (
 // SplitSchema is the version of a split file (scripts/eval_split.py writes 1).
 const SplitSchema = 1
 
-// Split is a committed dev/holdout split of a public question set
-// (eval/splits): the id of every question of the set once — in Dev or in
-// Holdout — ids only, never a question's text, and the seed it was made with.
-// The columns say, before any run, which questions a recipe may be tuned on
-// (dev) and which ones its number is read on (holdout).
+// Split is a committed dev/holdout split of a public question set (eval/splits): the id of every
+// question of the set once — in Dev or in Holdout — ids only, never a question's text, and the seed it was
+// made with. The columns say, before any run, which questions a recipe may be tuned on (dev) and which ones
+// its number is read on (holdout).
 type Split struct {
 	Schema   int      `json:"schema"`
 	Set      string   `json:"set"`
@@ -31,10 +30,9 @@ type Split struct {
 	column map[string]string
 }
 
-// Column is the figures over the answerable questions of one part of a set:
-// the recall at four cuts and MRR@10, as the whole set's are. A negative has
-// no rank, so it is counted in no column: `negative` and `negative_returned`
-// stay figures of the whole set.
+// Column is the figures over the answerable questions of one part of a set: the recall at four cuts
+// and MRR@10, as the whole set's are. A negative has no rank, so it is counted in no column:
+// `negative` and `negative_returned` stay figures of the whole set.
 type Column struct {
 	Answerable int     `json:"answerable"`
 	R1         float64 `json:"R@1"`
@@ -44,11 +42,9 @@ type Column struct {
 	MRR10      float64 `json:"MRR@10"`
 }
 
-// Columns are a document's figures over dev, over holdout and over the whole
-// set. The whole set's are the document's own, as its `metrics` record them:
-// they are what the published tables show. The columns need the rank of the
-// answerable questions alone — a kept document holds them without its
-// answers — and R@5 by category is not among them: a rank says no category.
+// Columns are a document's figures over dev, over holdout and over the whole set — the document's
+// own, as its `metrics` record them: what the published tables show. The columns need the rank of the
+// answerable questions alone, and R@5 by category is not among them: a rank says no category.
 type Columns struct {
 	Set     string `json:"set"`
 	Seed    int    `json:"seed"`
@@ -57,20 +53,18 @@ type Columns struct {
 	All     Column `json:"all"`
 }
 
-// Errors of a split.
 var (
-	// ErrNotSplit: a file that is not a split, or one that is not whole —
-	// an id in both columns, or no question at all.
+	// ErrNotSplit: a file that is not a split, or one that is not whole — an id in both columns, or no question at all.
 	ErrNotSplit = errors.New("capsa eval: not a split file")
-	// ErrNotInSplit: a document that holds a question the split does not
-	// name — another set, or the set as another maker made it.
+	// ErrNotInSplit: a document that holds a question the split does not name — another set, or the
+	// set as another maker made it.
 	ErrNotInSplit = errors.New("capsa eval: a question of the document is in neither column of the split")
 	// ErrAnotherSplit: a document split as one set and a file naming another.
 	ErrAnotherSplit = errors.New("capsa eval: the document was split as another set")
 )
 
-// LoadSplit reads a split file and refuses one that is not whole: an id twice
-// — in both columns — or no question at all.
+// LoadSplit reads a split file and refuses one that is not whole: an id twice — in both columns —
+// or no question at all.
 func LoadSplit(path string) (*Split, error) {
 	raw, err := os.ReadFile(path) // #nosec G703 -- the operator's file, read-only
 	if err != nil {
@@ -101,11 +95,9 @@ func LoadSplit(path string) (*Split, error) {
 	return &s, nil
 }
 
-// Columns sets the ranks of a document against the split: every ranked id is
-// a question of the set, and the figures of each column are computed over its
-// questions in the order of their ids — a document carries the set's order
-// in no field. Whole is the document's own figures, kept as its All column.
-// A document already split as another set is refused.
+// Columns sets the ranks of a document against the split: every ranked id is a question of the
+// set, and the figures of each column are computed over its questions in the order of their ids — a
+// document carries the set's order in no field. Whole is the document's own figures, kept as its All column.
 func (s *Split) Columns(ranks map[string]int, whole Figures, splitAs string) (*Columns, error) {
 	if splitAs != "" && splitAs != s.Set {
 		return nil, fmt.Errorf("%w: %s, and the file names %s", ErrAnotherSplit, splitAs, s.Set)
@@ -145,10 +137,8 @@ func column(ranks map[string]int, ids []string) Column {
 	}
 }
 
-// OnHoldout is a document reduced to the holdout's questions: its ranks are
-// the holdout's and its figures the holdout column's — what a comparison
-// gates on. The document's other fields are not carried: it stands in a
-// comparison alone.
+// OnHoldout is a document reduced to the holdout's questions: its ranks are the holdout's and its
+// figures the holdout column's — what a comparison gates on. It stands in a comparison alone.
 func OnHoldout(doc *Scored, split *Split, cols *Columns) *Scored {
 	ranks := make(map[string]int, len(doc.Rank))
 	for id, r := range doc.Rank {
@@ -170,7 +160,6 @@ func (c *Columns) Text() string {
 		"dev      " + line(c.Dev) + "\nholdout  " + line(c.Holdout) + "\nall      " + line(c.All) + "\n"
 }
 
-// line is one column's figures under Text's headings.
 func line(col Column) string {
 	return fmt.Sprintf("%11d %10s %10s %10s %10s %10s", col.Answerable,
 		figure(col.R1, 1), figure(col.R3, 1), figure(col.R5, 1), figure(col.R10, 1), figure(col.MRR10, 3))

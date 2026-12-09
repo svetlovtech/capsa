@@ -91,9 +91,8 @@ func TestAdminTaskBoard(t *testing.T) {
 	assert.False(t, hasLease, "a card nobody holds carries no lease")
 	assert.NotContains(t, r.raw, "content", "the board carries no body")
 
-	// The journal on the card: the count and the newest note, as it is
-	// stored — the older ones are the journal's page, not the card's; a
-	// card without a note carries none.
+	// The journal on the card: the count and the newest note, as it is stored — the older ones are the
+	// journal's page, not the card's.
 	var newest map[string]any
 	for _, text := range []string{"first note", "the newest note"} {
 		n := call(t, h, methodPOST, urlTasksNotes, admin, fmt.Sprintf(`{"path":"tasks/b","text":%q}`, text))
@@ -124,11 +123,10 @@ func TestAdminTaskBoard(t *testing.T) {
 	assert.InDelta(t, float64(3), cols[statusOpen]["count"], 0, "the count is the column's, not the page's")
 }
 
-// A move is the transition its arrow means. The claim is the session's
-// (the audit row names the actor); a card an agent claimed does not move —
-// it comes back with the holder named; a completed task makes the blocked
-// one ready; cancel, reopen, fail and the double move of a closed card are
-// each a version through the service.
+// A move is the transition its arrow means. The claim is the session's; a card an agent claimed
+// does not move — it comes back with the holder named; a completed task makes the blocked one
+// ready; cancel, reopen, fail and the double move of a closed card are each a version through the
+// service.
 func TestAdminTaskMove(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
@@ -281,12 +279,10 @@ func TestAdminTaskBoardBundleRestriction(t *testing.T) {
 	assert.InDelta(t, float64(0), r.obj()["total"], 0)
 }
 
-// The card's editor: the form reads the task's fields and the version it read
-// them at; the save changes the fields given — an absent one stays — and the
-// type, the status and the rank stay as written. One audit row, concept.edit,
-// names the fields and never their text. A card another token holds is
-// refused with the holder, and a version that moved is a
-// conflict, never an overwrite.
+// The card's editor: the form reads the task's fields and the version it read them at; the save
+// changes the fields given — an absent one stays — and the type, the status and the rank stay as
+// written. One audit row, concept.edit, names the fields and never their text. A card another
+// token holds is refused with the holder, and a version that moved is a conflict, never an overwrite.
 func TestAdminTaskEdit(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops"}`).status)

@@ -14,15 +14,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// answer is what the fake server answers to one request.
 type answer struct {
 	status    int
 	code      string // the error code; "" for a success
 	retryable bool
 }
 
-// fakeServer answers POST /v2/query with answers in order, and with a
-// success once they are used up. It counts the requests it had.
+// fakeServer answers POST /v2/query with the answers in order, then a success,
+// and counts the requests.
 func fakeServer(t *testing.T, answers ...answer) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var calls atomic.Int32
@@ -47,8 +46,6 @@ func fakeServer(t *testing.T, answers ...answer) (*httptest.Server, *atomic.Int3
 	return srv, &calls
 }
 
-// The names the tests share: the server's two conflict codes and the
-// properties the schema's table reads.
 const (
 	codeConflict        = "transaction_conflict"
 	codeUniqueViolation = "unique_constraint_violation"
@@ -57,8 +54,7 @@ const (
 	modeProp            = "mode"
 )
 
-// The two 409s the server answers: one committed nothing and may be sent
-// again, the other fails again unchanged.
+// One 409 committed nothing and may be sent again; the other fails again unchanged.
 var (
 	conflict  = answer{status: http.StatusConflict, code: codeConflict, retryable: true}
 	duplicate = answer{status: http.StatusConflict, code: codeUniqueViolation}
@@ -276,8 +272,7 @@ func TestIndexes(t *testing.T) {
 	for _, name := range []string{IdxTokenHash, IdxTokenName, IdxConceptKey, IdxAuditSeq, IdxChunkText, IdxTagName} {
 		require.True(t, contains(plain, name))
 	}
-	// The console's login is on the graph: its two labels are
-	// the store's, and each of its reads has its index (users.go).
+	// The console's login is on the graph: its two labels are among the store's.
 	require.Contains(t, Labels, LabelUser)
 	require.Contains(t, Labels, LabelSession)
 	// A lookup has its index: by a name, by an id, by the model that made

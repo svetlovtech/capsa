@@ -12,49 +12,65 @@ import QueueScreen from './queue.jsx'
 import MapScreen from './map.jsx'
 import HygieneScreen from './hygiene.jsx'
 import PulseScreen from './pulse.jsx'
+import ReplayScreen from './replay.jsx'
 import LogsScreen from './logs.jsx'
 import TokensScreen from './tokens.jsx'
 import { ACTIVITY_SCREENS, MEMORY_SCREENS, SYSTEM_SCREENS } from './switcher.jsx'
+import { Palette } from './palette.jsx'
 
 // The navigation is by the users' tasks, not by the API: seven sections in the
 // rail — the tasks of DESIGN.md's table, Today first — where nine listings
-// stood. A section of two screens (Activity, System) or three (Memory:
-// Catalogue, Map and Hygiene) keeps every route as it was: the first is the
+// stood. A section of three screens (Activity, Memory) or two (System) keeps
+// every route as it was: the first is the
 // section's own, the others stand beside it in `screens`, the rail marks the
 // section on any of them, and the screen's switcher names them (switcher.jsx).
 // No path moved and no bookmark broke. The page
 // as it was before — one page at /admin/legacy/ behind a pasted token — is gone.
+//
+// The rail draws the sections in three groups, each with an icon (icons.jsx),
+// under a top bar that names where the person is: the section, then its
+// screen where the switcher has more than one, and the instance's address at
+// the right.
 //
 // Under 760px the rail is one control (styles.css): «Menu · <the current
 // section>» in the bar's one row, opening these seven as a list under it; over
 // it the control is not drawn and the rail shows the list. Escape closes the
 // list and returns the focus to the control; a choice closes it, and the focus
 // goes to the screen's heading. The control's aria-expanded says the state.
-export const SECTIONS = [
-  { path: '/', label: 'Today', task: 'What happened since I was here.' },
-  { path: '/search', label: 'Search', task: 'Is the search any good for Y; what the agent gets.' },
+const SECTIONS = [
+  { path: '/', label: 'Today', glyph: 'today', task: 'What happened since I was here.' },
+  { path: '/search', label: 'Search', glyph: 'search', task: 'Is the search any good for Y; what the agent gets.' },
   {
     path: '/browse',
     label: 'Memory',
+    glyph: 'stack',
     screens: MEMORY_SCREENS,
     task: 'What is in it — find a concept, read it, fix it; a bundle at a glance.',
   },
-  { path: '/board', label: 'Tasks', task: 'Who holds which task, until when; what is blocked by what.' },
-  { path: '/queue', label: 'Notes', task: 'What did my agent remember; what waits, and triage it.' },
+  { path: '/board', label: 'Tasks', glyph: 'tasks', task: 'Who holds which task, until when; what is blocked by what.' },
+  { path: '/queue', label: 'Notes', glyph: 'notes', task: 'What did my agent remember; what waits, and triage it.' },
   {
     path: '/logs',
     label: 'Activity',
+    glyph: 'activity',
     screens: ACTIVITY_SCREENS,
     task: 'Who changed what, when; what the agents asked; is the memory alive.',
   },
-  { path: '/state', label: 'System', screens: SYSTEM_SCREENS, task: 'Is it healthy; a token; a bundle.' },
+  { path: '/state', label: 'System', glyph: 'system', screens: SYSTEM_SCREENS, task: 'Is it healthy; a token; a bundle.' },
+]
+
+// GROUPS is the rail's three groups, in the order of the navigation.
+const GROUPS = [
+  { label: 'Workspace', paths: ['/', '/search', '/browse'] },
+  { label: 'Operations', paths: ['/board', '/queue', '/logs'] },
+  { label: 'Administration', paths: ['/state'] },
 ]
 
 // screensOf is a section's screens: its own route alone, or those of its switcher.
 const screensOf = (section) => section.screens || [{ path: section.path }]
 
 // SCREENS maps every screen's path to its component: a section's second and third screens have one of their own.
-const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/map': MapScreen, '/hygiene': HygieneScreen, '/board': BoardScreen, '/queue': QueueScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/state': StateScreen, '/tokens': TokensScreen }
+const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/map': MapScreen, '/hygiene': HygieneScreen, '/board': BoardScreen, '/queue': QueueScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/replay': ReplayScreen, '/state': StateScreen, '/tokens': TokensScreen }
 
 // isScreen says whether a route is a screen's own or runs under it (/browse/<slug>/<path…>, /map/<slug>, /hygiene/<slug>).
 const isScreen = (route, path) => route === path || route.startsWith(path + '/')
@@ -62,7 +78,7 @@ const isScreen = (route, path) => route === path || route.startsWith(path + '/')
 // sectionOf is the section a route belongs to: the section's own screen, a
 // screen beside it (/map and /hygiene are Memory's), or a route under any.
 // The nav marks the same.
-export function sectionOf(route) {
+function sectionOf(route) {
   return SECTIONS.find((section) => screensOf(section).some((screen) => isScreen(route, screen.path)))
 }
 
@@ -85,14 +101,52 @@ export function Shell({ login, onSignOut, route }) {
   // menuOpen: the narrow screen's list of sections, opened by its one control.
   const [menuOpen, setMenuOpen] = useState(false)
   const menuControl = useRef(null)
+  // palette: the palette's dialog, opened by its shortcuts or by «Find…»
+  // (palette.jsx). backToMenu: the narrow menu's control, which takes the
+  // focus back when the palette it opened closes — the item that opened it
+  // is not drawn then.
+  const [palette, setPalette] = useState(false)
+  const backToMenu = useRef(null)
   const section = sectionOf(route)
   // The screen is the route's own: /map and /hygiene are Memory's, beside its first.
   const screen = section && screensOf(section).find((s) => isScreen(route, s.path))
+  // The top bar names the screen only where the section has more than one.
+  const crumb = screen && screensOf(section).length > 1 ? screen.label : null
   const Screen = screen && SCREENS[screen.path]
 
-  // A route change closes the list: a choice made, the back button, a link of
-  // the screen — the bar is one row again.
-  useEffect(() => setMenuOpen(false), [route])
+  // A route change closes the list and the palette: a choice made, the back
+  // button, a link of the screen — the bar is one row again.
+  useEffect(() => {
+    setMenuOpen(false)
+    setPalette(false)
+  }, [route])
+
+  // The palette's shortcuts: Ctrl+K (⌘K on a Mac) opens it anywhere and
+  // closes it again; / opens it when the focus is not in a text control. A
+  // dialog of another question stays alone.
+  useEffect(() => {
+    function key(event) {
+      const showing = document.querySelector('dialog[open]')
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        if (showing && !showing.classList.contains('palette')) return
+        event.preventDefault()
+        setPalette((open) => !open)
+        return
+      }
+      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || showing) return
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
+      event.preventDefault()
+      setPalette(true)
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [])
+
+  useEffect(() => {
+    if (palette || !backToMenu.current) return
+    backToMenu.current.focus()
+    backToMenu.current = null
+  }, [palette])
 
   // escape closes the list from a link in it, and the focus returns to the
   // control — the browser's own for a menu.
@@ -112,6 +166,13 @@ export function Shell({ login, onSignOut, route }) {
     requestAnimationFrame(() => {
       if (document.activeElement === document.body) document.getElementById('view-title')?.focus()
     })
+  }
+
+  // «Find…» in the narrow menu's list: the list closes and the palette opens.
+  function findFromMenu() {
+    setMenuOpen(false)
+    backToMenu.current = menuControl.current
+    setPalette(true)
   }
 
   // The question closes on the answer of a sign-out that failed, said in the
@@ -140,33 +201,52 @@ export function Shell({ login, onSignOut, route }) {
   else if (Screen) content = <Screen route={route} />
   else content = <NotFound key="not-found" route={route} />
 
+  const current = (sectionOf(route) || {}).path
   return (
     <div className="shell">
       <aside className={menuOpen ? 'rail menu-open' : 'rail'}>
-        <p className="wordmark">
-          {icon('caps')}
-          capsa<span className="wordmark-sub">admin</span>
-        </p>
-        <button
-          type="button"
-          className="btn btn-quiet rail-menu"
-          aria-expanded={menuOpen}
-          aria-controls="sections"
-          ref={menuControl}
-          onClick={() => setMenuOpen((open) => !open)}
-        >
-          {section ? `Menu · ${section.label}` : 'Menu'}
-        </button>
+        <div className="rail-brand">
+          <p className="brand">
+            <span className="brand-mark">{icon('caps')}</span>
+            capsa<span className="wordmark-sub">admin</span>
+          </p>
+          <button
+            type="button"
+            className="btn btn-quiet rail-menu"
+            aria-expanded={menuOpen}
+            aria-controls="sections"
+            ref={menuControl}
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            {section ? `Menu · ${section.label}` : 'Menu'}
+          </button>
+        </div>
         <nav id="sections" className="rail-nav" aria-label="Sections" onKeyDown={escape} onClick={chose}>
+          {GROUPS.map((group) => (
+            <div className="nav-group" key={group.label}>
+              <p>{group.label}</p>
+              <ul className="nav">
+                {SECTIONS.filter((s) => group.paths.includes(s.path)).map((s) => (
+                  <li key={s.path}>
+                    <Link to={s.path} aria-current={s.path === current ? 'page' : undefined}>
+                      {icon(s.glyph)}
+                      {s.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
           <ul className="nav">
-            {SECTIONS.map((s) => (
-              <li key={s.path}>
-                <Link to={s.path} aria-current={s.path === (sectionOf(route) || {}).path ? 'page' : undefined}>
-                  {s.label}
-                </Link>
-              </li>
-            ))}
+            <li className="rail-find-menu">
+              <button type="button" className="btn btn-quiet" onClick={findFromMenu}>
+                Find…
+              </button>
+            </li>
           </ul>
+          <button type="button" className="btn btn-quiet rail-find" onClick={() => setPalette(true)}>
+            Find…<kbd className="kbd">Ctrl K</kbd>
+          </button>
         </nav>
         <div className="rail-foot">
           <p className="who">
@@ -184,10 +264,25 @@ export function Shell({ login, onSignOut, route }) {
           </button>
         </div>
       </aside>
-      <main id="main" className="main" tabIndex={-1}>
-        {error && <Failure error={error} />}
-        {content}
-      </main>
+      <div className="workspace">
+        <header className="topbar">
+          <p className="location">
+            {crumb ? (
+              <>
+                {section.label} <span aria-hidden="true">/</span> <strong>{crumb}</strong>
+              </>
+            ) : (
+              <strong>{section ? section.label : 'capsa'}</strong>
+            )}
+          </p>
+          <p className="instance">{window.location.host}</p>
+        </header>
+        <main id="main" className="main" tabIndex={-1}>
+          {error && <Failure error={error} />}
+          {content}
+        </main>
+      </div>
+      {palette && <Palette sections={SECTIONS} onClose={() => setPalette(false)} />}
       {asking && (
         <Dialog
           title="End the session?"

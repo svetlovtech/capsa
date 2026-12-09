@@ -4,11 +4,11 @@ import './switcher.css'
 // Three sections carry more screens than one — Memory, Activity, System — and
 // the rail gives each one name: the switcher is its links under the lede,
 // each with the screen's own name (the heading keeps it too), the one the
-// route opens marked. Activity and System are two screens each; Memory is
-// three — Catalogue, Map and Hygiene (DESIGN.md, «Hygiene») — and a section's
-// route is its first screen's; the others stand beside it, and the rail marks
-// the section on any of them (shell.jsx reads these). No path moved: a
-// bookmark of any opens its section.
+// route opens marked. Activity is three — The feed, Pulse and Replay — and
+// Memory three — Catalogue, Map and Hygiene (DESIGN.md, «Hygiene»); System is
+// two. A section's route is its first screen's; the others stand beside it,
+// and the rail marks the section on any of them (shell.jsx reads these). No
+// path moved: a bookmark of any opens its section.
 export const MEMORY_SCREENS = [
   { path: '/browse', label: 'Catalogue' },
   { path: '/map', label: 'Map' },
@@ -17,6 +17,7 @@ export const MEMORY_SCREENS = [
 export const ACTIVITY_SCREENS = [
   { path: '/logs', label: 'The feed' },
   { path: '/pulse', label: 'Pulse' },
+  { path: '/replay', label: 'Replay' },
 ]
 export const SYSTEM_SCREENS = [
   { path: '/state', label: 'State' },

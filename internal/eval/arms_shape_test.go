@@ -16,7 +16,7 @@ const pathATwo = "a/two.md"
 const pathBOne = "b/one.md"
 
 // `--arm` takes the three shape arms, without the cut; the all arm alone is
-// one over the words, the others need the vectors' door.
+// one over the words, the others need the vector search.
 func TestParseArmTakesTheShapeArmsWithoutTheCut(t *testing.T) {
 	for _, name := range ShapeArms {
 		a, err := ParseArm(name)

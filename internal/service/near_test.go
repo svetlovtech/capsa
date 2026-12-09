@@ -33,9 +33,9 @@ func storeNear(t *testing.T, svc *Service, reader *store.Token) *Near {
 	return n
 }
 
-// NearOf answers the concepts nearest to a concept a write created — one
-// search by its title and description, without the reranker, unlogged — the
-// three written like it first, never the new concept itself, never a Task.
+// NearOf answers the concepts nearest to a concept a write created — one search by its title
+// and description, without the reranker, unlogged — the three written like it first, never the
+// new concept itself, never a Task.
 func TestNearOfAnswersTheNearestConcepts(t *testing.T) {
 	rr := &fakeReranker{order: []int{0}}
 	svc, _ := newService(t, embed.NewFake(store.VectorDim))
@@ -58,11 +58,9 @@ func TestNearOfAnswersTheNearestConcepts(t *testing.T) {
 	assert.Zero(t, rr.seen, "the reranker saw nothing of the near search")
 }
 
-// Without an embeddings provider the word search answers, and the reason
-// says so; a concept with neither a title nor a description answers none,
-// with the reason; a token restricted to another bundle meets the bundle as
-// unknown, as on every read; an unknown path is not found; a search that
-// fails is an error, never an empty answer.
+// Without an embeddings provider the word search answers, and the reason says so; a concept with
+// neither a title nor a description answers none, with the reason; a token restricted to another bundle
+// meets the bundle as unknown; an unknown path is not found; a failed search is an error, never empty.
 func TestNearOfWithoutProviderTitleOrBundle(t *testing.T) {
 	f := newServiceFixtureIn(t, contextSlug, Config{})
 	seedContext(t, f.svc)
@@ -73,10 +71,8 @@ func TestNearOfWithoutProviderTitleOrBundle(t *testing.T) {
 	assert.Equal(t, "no embedding provider configured", got.Fallback)
 	assert.ElementsMatch(t, storedPaths(contextNotes), paths(got.Related), "found by the words whole: the three written like it, in their rank order")
 
-	// A file with a title and no description is stored as the write takes
-	// it; the title is blanked by a statement of the fixture's — the kind
-	// the store has no way of its own to make — as near must answer a
-	// concept written with neither.
+	// A file with a title and no description is stored as the write takes it; the title is blanked by
+	// a statement of the fixture's — the kind the store has no way of its own to make — as near must answer a concept written with neither.
 	_, err := f.client.Cypher(t.Context(), "blank_title", "MATCH (c:Concept {key: $key}) SET c.title = '', c.description = ''",
 		map[string]any{fixtureKey: contextSlug + "/" + nearPath})
 	require.NoError(t, err)

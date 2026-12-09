@@ -53,12 +53,11 @@
 # is not pointed at it (Compose v2.40.3, 2026-12-06). Without the profile
 # every entry resolves to what it did before the profile existed.
 #
-# capsa stores plaintext: the database holds the knowledge in the clear, and
-# its protection is this file's — a loopback port, a named volume — and the
-# operator's. What that is worth, and what to add to it (an encrypted volume,
-# encrypted backups), is the README's "Security model". A HelixDB server has
-# no authentication of its own: the server's port is published on loopback
-# only, as capsa's is — expose it to nothing but a proxy you trust.
+# The server's protection is this file's — a loopback port, a named volume —
+# and the operator's; docs/hardening.md says what to add to it (an encrypted
+# volume, encrypted backups). A HelixDB server has no authentication of its
+# own: the server's port is published on loopback only, as capsa's is — expose
+# it to nothing but a proxy you trust.
 #
 # The environment is a list on purpose. An entry with no `=` —
 # CAPSA_EMBEDDINGS_QUERY_INSTRUCTION below — is unset in the container unless

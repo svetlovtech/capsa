@@ -1,15 +1,12 @@
 package mcp
 
-// The input schemas of the tools, JSON Schema 2020-12 as the clients see
-// them. Each tool's arguments are validated against its schema before the
-// handler runs, then unmarshaled into the tool's input type (tools.go): the
-// two must agree on every property. additionalProperties is false on purpose:
-// a misspelled argument is an error, not a silently ignored one.
+// The input schemas of the tools, JSON Schema 2020-12 as the clients see them. Each tool's arguments are
+// validated against its schema before the handler runs, then unmarshaled into the tool's input type
+// (tools.go): the two must agree on every property. additionalProperties is false on purpose: a
+// misspelled argument is an error, not a silently ignored one.
 //
-// Output schemas are not written here: the SDK derives them from each
-// handler's output type, so they cannot drift from the code.
-//
-// A path is a concept id: the bundle-relative file path without ".md".
+// Output schemas are not written here: the SDK derives them from each handler's output type, so they
+// cannot drift from the code. A path is a concept id: the bundle-relative file path without ".md".
 
 const searchSchema = `{
   "type": "object",
@@ -85,18 +82,15 @@ const deprecateSchema = `{
   "additionalProperties": false
 }`
 
-// expectedVersion is memory_store's `expected_version` property: the three
-// states are the admin API's — absent is no check, 0 is create-only, n must
-// be the stored version. A deprecation or an edit makes no sense for a
-// concept that does not exist, so their properties have a minimum of 1.
+// expectedVersion is memory_store's `expected_version` property: absent is no check, 0 is create-only,
+// n must be the stored version. A deprecation or an edit makes no sense for a concept that does not
+// exist, so their properties have a minimum of 1.
 const expectedVersion = `,"expected_version": {"type": "integer", "minimum": 0, "description": "Absent: no check. 0: the concept must not exist. n: the stored version the write expects"}`
 
-// changesSchema is memory_changes' input: the feed of what changed, oldest
-// first, from a cursor — an integer, the audit row's id — or from a time
-// (since_time, for a client that kept no cursor). Neither given is a
-// baseline at the head; both is refused by the tool, as is a time that does
-// not parse — the schema names the shape and enforces none of it, so that
-// the refusal is the tool's answer and not the server's.
+// changesSchema is memory_changes' input: the feed of what changed, oldest first, from a cursor (an
+// integer, the audit row's id) or from a time (since_time, for a client that kept no cursor). Neither
+// given is a baseline at the head; both is refused by the tool, as is a time that does not parse: the
+// schema names the shape and enforces none of it.
 const changesSchema = `{
   "type": "object",
   "properties": {
@@ -111,6 +105,16 @@ const changesSchema = `{
 const whoamiSchema = `{
   "type": "object",
   "properties": {},
+  "additionalProperties": false
+}`
+
+// healthSchema is memory_health's input: a bundle's slug — or nothing, for
+// a line of figures a bundle, of every bundle the token may read.
+const healthSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string", "description": "The bundle's slug; absent: one line of figures a bundle, for every bundle this token may read"}
+  },
   "additionalProperties": false
 }`
 
@@ -132,7 +136,6 @@ const grepSchema = `{
 }`
 
 // editSchema is memory_edit's input: the service's Edit model field by field.
-// The tool is registered once the service has EditConcept.
 const editSchema = `{
   "type": "object",
   "properties": {
@@ -231,11 +234,9 @@ const taskNoteSchema = `{
   "additionalProperties": false
 }`
 
-// The consolidation queue (the `consolidate` group). capsa proposes and
-// records, the agent decides: the inbox lists what waits next to what it is
-// nearest to, the mark records the outcome. No schema here has a free-text
-// field — an audit row carries identifiers only, and a `note` would be
-// content.
+// The consolidation queue (the `consolidate` group). capsa proposes and records, the agent decides:
+// the inbox lists what waits next to what it is nearest to, the mark records the outcome. No schema
+// here has a free-text field — an audit row carries identifiers only.
 
 // inboxSchema is memory_inbox's input: a page of the queue (bundle, limit,
 // cursor), the waiting episodes found by words (bundle, q, limit), or one
@@ -272,7 +273,6 @@ const consolidateSchema = `{
   "additionalProperties": false
 }`
 
-// derivedFromProperty is `derived_from` on memory_store and memory_edit: the
-// episodes a write consolidates, stored in the file as x-capsa-derived-from,
-// in memory_episode_sources and in the audit row — the service's DerivedFrom.
+// derivedFromProperty is `derived_from` on memory_store and memory_edit: the episodes a write
+// consolidates, stored in the file as x-capsa-derived-from — the service's DerivedFrom.
 const derivedFromProperty = `,"derived_from": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1, "maxItems": 200, "description": "Episodes this write consolidates; stored as x-capsa-derived-from"}`

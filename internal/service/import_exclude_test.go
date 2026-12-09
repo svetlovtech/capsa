@@ -79,9 +79,8 @@ func TestImportLeavesExcludedFilesOut(t *testing.T) {
 	assert.Contains(t, err.Error(), `../outside.md`)
 }
 
-// The import's lint names the rules its findings come from — in the
-// document, and in the log line beside the counts. An info is a finding
-// too: a directory without an error or a warning names its infos.
+// The import's lint names the rules its findings come from — in the document, and in the log
+// line beside the counts. An info is a finding too.
 func TestImportNamesTheRulesOfItsLint(t *testing.T) {
 	client := testdb.New(t)
 	repo := store.New(client)
@@ -141,11 +140,9 @@ func importedLine(t *testing.T, logs string) string {
 	return last
 }
 
-// The import's gate: a line that looks like a secret refuses the directory
-// before anything is written — no bundle, no concept, no audit row — and the
-// error names where and what kind, never the value. Under AllowSecrets the
-// import goes on and its document counts what it let through. The fixture is
-// invented: a pattern's shape and nothing more.
+// The import's gate: a line that looks like a secret refuses the directory before anything is
+// written — no bundle, no concept, no audit row — and the error names where and what kind, never the
+// value. Under AllowSecrets the import goes on and its document counts what it let through.
 func TestImportRefusesWhatLooksLikeASecret(t *testing.T) {
 	client := testdb.New(t)
 	repo := store.New(client)
@@ -188,10 +185,9 @@ func TestImportRefusesWhatLooksLikeASecret(t *testing.T) {
 	assert.Contains(t, logs.String(), "secrets_allowed=1")
 }
 
-// The plain files the import wraps are read once, before the first write, and
-// the gate asks of those very bytes: what the import stores is what it
-// scanned, whoever changed a file after the lint's read. No server: the two
-// functions are the import's own.
+// The plain files the import wraps are read once, before the first write, and the gate asks of those
+// very bytes: what the import stores is what it scanned, whoever changed a file after the lint's read.
+// No server: the two functions are the import's own.
 func TestWrappedFilesAreGatedOnTheBytesStored(t *testing.T) {
 	line := "ghp_" + "A1b2A1b2A1b2A1b2A1b2A1b2A1b2"
 	root := writeFiles(t, map[string]string{
@@ -236,9 +232,8 @@ func TestWrappedFilesAreGatedOnTheBytesStored(t *testing.T) {
 	assert.Len(t, hashes, 2)
 }
 
-// The root index.md is gated like any file: the import stores its
-// description, and a key in it refuses the directory before anything is
-// written.
+// The root index.md is gated like any file: the import stores its description, and a key in it
+// refuses the directory before anything is written.
 func TestImportRefusesASecretInTheIndex(t *testing.T) {
 	client := testdb.New(t)
 	repo := store.New(client)

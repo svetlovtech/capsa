@@ -2707,6 +2707,8 @@ paths:
                           type: string
                         actor:
                           type: string
+                        token_id:
+                          type: string
                         bundle:
                           type: string
                         path:

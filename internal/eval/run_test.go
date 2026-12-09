@@ -147,7 +147,7 @@ func mcpSearch(t *testing.T, url, token, query string) []string {
 
 // The run asks what `memory_search` answers: for every question the command's
 // order is the handler's, through the service with the fake embedder and
-// through the one with no provider — the two doors of a run.
+// through the one with no provider — the two ways a run searches.
 func TestRunAsksWhatMemorySearchAnswers(t *testing.T) {
 	for _, tc := range []struct {
 		mode    string

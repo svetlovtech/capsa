@@ -7,13 +7,15 @@
 // Every string of the API is a text node; nothing here reaches for an HTML
 // sink. A write goes through the editor's path alone: the content with the
 // version the screen opened, a 409 answered with its two ways out.
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api, ApiError } from './api.js'
 import { Link, NavContext, setLeaveGuard } from './router.jsx'
 import { Frontmatter, Reader, browseTo, derivedFrom, isCurrent, splitFile, statusKind, statusWord } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
+import * as walker from './walker.js'
 import './browse.css'
+import './walker.css'
 
 const enc = (s) => encodeURIComponent(s)
 const encPath = (p) => String(p || '').split('/').map(enc).join('/')
@@ -475,7 +477,7 @@ function Facts({ view, lease, leaseError }) {
   const file = splitFile(view.content)
   const episodes = derivedFrom(file.frontmatter)
   return (
-    <dl className="doc-facts doc-facts-wide">
+    <dl className="doc-facts">
       <dt className="mono">Path</dt>
       <dd className="mono">{view.path}</dd>
       <dt>Type</dt>
@@ -539,6 +541,80 @@ function Facts({ view, lease, leaseError }) {
   )
 }
 
+// WalkerLine is the way through the list the concept was opened from: where
+// it stands, and Previous and Next by the list's order. j and k are the two
+// ways, Escape returns to the list, and the focus stays on the button a move
+// was made from. A key does nothing while the focus is in a text control or a
+// dialog is open. The editor never shows the line, so no key leaves unsaved
+// work behind.
+const TEXT = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
+
+function WalkerLine({ place, slug }) {
+  const navigate = useContext(NavContext)
+  const nav = useRef(null)
+  useEffect(() => {
+    const want = walker.takeFocus()
+    if (!want) return
+    requestAnimationFrame(() => {
+      const el = nav.current
+      const button = el && el.querySelector(`[data-way="${want}"]:not(:disabled)`)
+      ;(button || el)?.focus()
+    })
+  }, [])
+  const go = (delta) => {
+    const target = walker.step(delta)
+    if (target) navigate(browseTo(target.bundle, target.path))
+  }
+  useEffect(() => {
+    function key(event) {
+      if (document.querySelector('dialog[open]')) return
+      if (event.target instanceof Element && event.target.closest(TEXT)) return
+      if (event.key === 'Escape') {
+        const back = walker.leave()
+        if (!back) return
+        event.preventDefault()
+        if (back.route) navigate(back.route)
+        else document.querySelector('.catalogue a[aria-current="page"]')?.focus()
+        return
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey) return
+      if (event.key === 'j') go(1)
+      else if (event.key === 'k') go(-1)
+      else return
+      event.preventDefault()
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [navigate])
+  const named = (item) => (item.bundle === slug ? item.path : `${item.bundle}/${item.path}`)
+  const way = (which, word, keyName) => {
+    const item = place[which]
+    const name = item ? `${word}: ${named(item)} (${keyName})` : `Nothing ${which} in the list`
+    return (
+      <button
+        type="button"
+        className="btn btn-quiet btn-sm"
+        data-way={which}
+        disabled={!item}
+        aria-label={item ? `${word}: ${named(item)}` : word}
+        title={name}
+        onClick={() => go(which === 'next' ? 1 : -1)}
+      >
+        {word}
+      </button>
+    )
+  }
+  return (
+    <nav className="walker" aria-label="In the list" tabIndex={-1} ref={nav}>
+      <p className="walker-count num" title="Escape returns to the list">
+        {place.index + 1} of {place.count}
+      </p>
+      {way('previous', 'Previous', 'k')}
+      {way('next', 'Next', 'j')}
+    </nav>
+  )
+}
+
 // ConceptPane is one concept: the facts, the text (read, or the raw file),
 // the chunks and the versions; or the editor in its place.
 function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSaved, notice }) {
@@ -546,6 +622,17 @@ function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSav
   const lease = useFetch(q.data?.type === 'Task' ? `${apiBase(slug)}/lease/${encPath(path)}` : null)
   const [mode, setMode] = useState('read')
   useEffect(() => setMode('read'), [path])
+  // The list the concept was opened from is read on the first render, and
+  // again when that list draws another order. A concept with no list takes
+  // no focus a move left.
+  useSyncExternalStore(walker.subscribe, walker.current)
+  const item = { bundle: slug, path }
+  walker.arrive(item)
+  const place = walker.place(item)
+  useEffect(() => {
+    // A move to a concept that does not open leaves its focus unclaimed.
+    if (!walker.place(item) || q.error) walker.takeFocus()
+  }, [q.error])
   if (editing && q.data) {
     return (
       <Editor
@@ -593,6 +680,7 @@ function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSav
           </button>
         </div>
       </header>
+      {place && <WalkerLine place={place} slug={slug} />}
       {notice && <Alert tone="info">{notice}</Alert>}
       <Facts view={view} lease={lease.data} leaseError={lease.error} />
       {mode === 'raw' ? <pre className="raw mono">{view.content}</pre> : <Reader body={file.body} slug={slug} path={view.path} title={view.title} />}
@@ -660,6 +748,11 @@ function Catalogue({ slug, current, refreshKey }) {
       const cmp = typeof x === 'number' && typeof y === 'number' ? x - y : String(x ?? '').localeCompare(String(y ?? ''))
       return cmp * sort.dir
     })
+  // The walk follows the rows as they stand: sorted and filtered.
+  const order = rows.map((c) => c.path).join('\n')
+  useEffect(() => {
+    walker.drawn({ kind: 'catalogue', slug, items: rows.map((c) => ({ bundle: slug, path: c.path })) })
+  }, [slug, order])
   return (
     <nav className="catalogue" aria-label="Catalogue">
       <form
@@ -748,7 +841,7 @@ function Catalogue({ slug, current, refreshKey }) {
             <tbody>
               {rows.map((c) => (
                 <tr key={c.path} className={c.path === current ? 'is-current' : undefined}>
-                  <td>
+                  <td onClick={walker.openedBy({ kind: 'catalogue', slug, back: null })}>
                     <Link to={browseTo(slug, c.path)} aria-current={c.path === current ? 'page' : undefined}>
                       {c.title || c.path.split('/').pop()}
                     </Link>

@@ -1,8 +1,7 @@
 package mcp
 
-// The context of a claim: what the memory holds on the task — the concepts
-// nearest to its title and its dependencies — as task_claim answers it with
-// context:true, fitted to its bound of the byte budget.
+// The context of a claim: what the memory holds on the task — the concepts nearest to its title and its
+// dependencies — as task_claim answers it with context:true.
 
 import (
 	"context"
@@ -11,12 +10,10 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// claimContextBytes is how much of the byte budget a claim's answer spends
-// on the context (a bound of encoded bytes, as the notes' claimNotesBytes):
-// `related` whole first — a hit is never shortened, and the farthest go only
-// when the nearest alone cannot be held — then the lists of the dependencies
-// cut from their end, blocked_by before depends_on (it is a part of it: the
-// ones not done).
+// claimContextBytes is how much of the byte budget a claim's answer spends on the context (a bound of
+// encoded bytes, as the notes' claimNotesBytes): `related` whole first — a hit is never shortened, and
+// the farthest go only when the nearest alone cannot be held — then the lists of the dependencies cut
+// from their end, blocked_by before depends_on (the ones not done).
 const claimContextBytes = 2000
 
 // contextUnreadReason is what a context says when it could not be read: the
@@ -91,12 +88,9 @@ func contextView(c *service.TaskContext) *taskContextView {
 	return v
 }
 
-// fitContext brings a context within claimContextBytes encoded bytes and
-// says so with truncated when it cut anything: `related` is kept whole —
-// every hit as it is, the farthest dropped only while the nearest alone
-// cannot be held — and the lists are then cut to what remains, each to its
-// longest prefix that fits, blocked_by before depends_on. A context already
-// within the bound is returned as it is.
+// fitContext brings a context within claimContextBytes encoded bytes and says so with truncated when it
+// cut anything: `related` is kept whole, and the lists are then cut to what remains, each to its
+// longest prefix that fits, blocked_by before depends_on.
 func fitContext(c *taskContextView) *taskContextView {
 	if jsonBytes(c) <= claimContextBytes {
 		return c

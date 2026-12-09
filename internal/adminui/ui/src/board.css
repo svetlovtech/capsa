@@ -1,6 +1,6 @@
 /* The Kanban board (/board). A column is a zone under a rule — never a card
    grid; a card is a row between rules with its place in the margin, the
-   title in the serif and the facts in the monospace. Nothing is animated:
+   title in the sans and the facts in the monospace. Nothing is animated:
    no transition on a card, so nothing moves under prefers-reduced-motion
    either; a drag's target is marked by a wash and a rule. Tokens only
    (styles.css). */
@@ -117,7 +117,6 @@
   margin: 0 0 var(--space-2);
   padding-bottom: var(--space-2);
   border-bottom: 2px solid var(--color-fg);
-  font-family: var(--font-display);
   font-size: var(--text-lg);
   font-weight: 400;
 }
@@ -214,7 +213,6 @@
   display: block;
   min-height: 24px;
   overflow-wrap: anywhere;
-  font-family: var(--font-display);
   font-size: var(--text-md);
 }
 

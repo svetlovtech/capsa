@@ -27,8 +27,7 @@ func check(t *testing.T, got map[string]any, name string) map[string]any {
 func TestDoctorCommand(t *testing.T) {
 	clearSettings(t)
 
-	// A server that does not answer: the report is printed, the exit is 1,
-	// and the address — a password in it — is masked everywhere.
+	// A server that does not answer: the report is printed, the exit is 1, the address masked.
 	url := refusingURL(t)
 	t.Setenv("CAPSA_HELIX_URL", url)
 	code, out := runArgs(t, "doctor")
@@ -43,17 +42,14 @@ func TestDoctorCommand(t *testing.T) {
 	assert.Contains(t, out.stderr, "connection refused", "the network's own reason, never a secret")
 	assert.NotContains(t, out.stdout+out.stderr, "nothing@127.0.0.1", "the password is not echoed")
 
-	// A URL that is not a server address is refused by the configuration,
-	// not by a crash.
+	// A URL that is not a server address is refused, not a crash.
 	t.Setenv("CAPSA_HELIX_URL", "mysql://user@host/capsa")
 	code, out = runArgs(t, "doctor")
 	assert.Equal(t, exitFail, code)
 	assert.Empty(t, out.stdout)
 	assert.Contains(t, out.stderr, "CAPSA_HELIX_URL must be an http(s) URL with a host")
 
-	// The harness's server: reached, ready, a writer, the indexes built —
-	// and the storage worth a word, the test's server keeping its data in
-	// memory.
+	// The harness's server: reached, ready, a writer, the indexes built, and a word on its in-memory storage.
 	t.Setenv("CAPSA_HELIX_URL", scratch(t))
 	code, out = runArgs(t, "doctor")
 	require.Equal(t, exitOK, code, out.stderr)
@@ -68,17 +64,14 @@ func TestDoctorCommand(t *testing.T) {
 	assert.Equal(t, "warn", storage["status"], "a throwaway server is a fair use, and worth a word")
 	assert.Contains(t, storage["fix"], "HELIX_DATA_DIR")
 
-	// --fix is accepted and adds nothing: a missing index is built as at
-	// every start, and there is nothing left to build by hand.
+	// --fix is accepted and adds nothing.
 	code, out = runArgs(t, "doctor", "--fix")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, true, got["ready"])
 	assert.Equal(t, "ok", check(t, got, "indexes")["status"])
 
-	// The console's users: none is a warning that names the command —
-	// nobody can sign in and no route makes one — and ready stays true. With a
-	// user (made behind the service: no hash is computed here) it is ok.
+	// No user is a warning that names the command, and ready stays true.
 	users := check(t, got, "users")
 	assert.Equal(t, "warn", users["status"])
 	assert.Contains(t, users["detail"], "no user")

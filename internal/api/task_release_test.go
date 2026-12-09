@@ -13,7 +13,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// releaseDoor is one of the two doors the route of release is mounted on.
+// releaseDoor is one of the two APIs the route of release is mounted on.
 type releaseDoor struct {
 	name string
 	base string
@@ -21,7 +21,7 @@ type releaseDoor struct {
 	v1   bool
 }
 
-// claimedObj is the task of a claim's answer on either door: bare on the
+// claimedObj is the task of a claim's answer on either API: bare on the
 // admin API, under "task" on /api/v1.
 func (d releaseDoor) claimedObj(r resp) map[string]any {
 	if d.v1 {
@@ -62,16 +62,12 @@ func releaseRows(t *testing.T, svc *service.Service) map[string]int {
 	}
 }
 
-// The route of release takes a handoff, on both of its doors: token A
-// claims a task and leaves a handoff on release, and token B reads it when
-// it claims the same task — first in the journal, and in the claim's own
-// answer. A foreign token and a stale release cannot write it: refused, and
-// no version, no note and no row; a retry of the release after B claimed the
-// task changes nothing. A release without a handoff is the answer of before.
+// TestAdminTaskReleaseCarriesAHandoff: a handoff left on release is read by the next claim, in the
+// journal and in the claim's answer; a foreign token's and a stale release write nothing.
 func TestAdminTaskReleaseCarriesAHandoff(t *testing.T) {
 	svc, h, admin := adminAPI(t)
-	// The story's tokens hold the write scope the route names, and the
-	// admin scope the admin API's gate asks for on top of it.
+	// The tokens hold the write scope the route names and the admin scope the admin API's gate asks on
+	// top of it.
 	newToken := func(name string) string {
 		t.Helper()
 		plaintext, _, err := svc.CreateToken(t.Context(), "agent", name, []string{store.ScopeWrite, store.ScopeAdmin}, nil)
@@ -85,8 +81,7 @@ func TestAdminTaskReleaseCarriesAHandoff(t *testing.T) {
 	for _, door := range []releaseDoor{{name: "admin", base: "/api/admin", slug: slugOps}, {name: "v1", base: "/api/v1", slug: slugBeta, v1: true}} {
 		t.Run(door.name, func(t *testing.T) {
 			tasks := door.base + "/bundles/" + door.slug + "/tasks"
-			// The bundle and the task are created on the admin API; the
-			// story runs on the door under test, with tokens of their own.
+			// The bundle and the task are created on the admin API; the rest runs on the route under test.
 			require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, fmt.Sprintf(`{"slug":%q}`, door.slug)).status)
 			require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles/"+door.slug+"/tasks", admin, fmt.Sprintf(`{"title":%q}`, titleFirst)).status)
 			// The journal and the task are read on the admin API, where

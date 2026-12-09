@@ -1,11 +1,9 @@
 // Package okf is a consumer of Open Knowledge Format (OKF) v0.3 bundles.
 //
-// It implements the consumer side of the spec (SPEC.md §3–§6 and the consumer
-// rules of §11.2): finding the concepts of a bundle, parsing a concept
-// document (frontmatter + body) without ever rejecting unknown keys, resolving
-// links and path fields, and deriving the trust tier and staleness the spec
-// defines. Like the format it is minimally opinionated: only `type` is
-// required, unknown types and extension keys are kept as they are.
+// It implements the consumer side of the spec (SPEC.md §3–§6 and the consumer rules of §11.2): finding the
+// concepts of a bundle, parsing a concept document (frontmatter + body) without ever rejecting unknown keys,
+// resolving links and path fields, and deriving the trust tier and staleness the spec defines. Like the format
+// it is minimally opinionated: only `type` is required; unknown types and extension keys are kept as they are.
 package okf
 
 import (
@@ -35,8 +33,7 @@ const (
 	TrustHumanReviewed    = "human-reviewed"
 )
 
-// indexFile and logFile are the reserved filenames that are never concepts
-// (§3.1): the index of the bundle root (§8.1) or of a directory, and the log.
+// indexFile and logFile are the reserved filenames that are never concepts (§3.1): the index of the bundle root (§8.1) or of a directory, and the log.
 const (
 	indexFile = "index.md"
 	logFile   = "log.md"
@@ -45,27 +42,23 @@ const (
 // reserved marks the filenames that are never concepts (§3.1).
 var reserved = map[string]bool{indexFile: true, logFile: true}
 
-// ErrNotConcept marks a Markdown file that is not a concept: no frontmatter
-// or no `type` (§3.2 rule 2). It is not a bundle error — the file is skipped.
+// ErrNotConcept marks a Markdown file that is not a concept: no frontmatter or no `type` (§3.2 rule 2). It is not a bundle error: the file is skipped.
 var ErrNotConcept = errors.New("okf: not a concept")
 
 // Concept is one OKF concept document.
 type Concept struct {
 	// ID is the bundle-relative path without ".md": the concept id.
 	ID string
-	// Dir is the bundle-relative directory of the file; links and path
-	// fields without a leading "/" resolve from here (§6).
+	// Dir is the bundle-relative directory of the file; links and path fields without a leading "/" resolve from here (§6).
 	Dir   string
 	Type  string
 	Title string
 	// Description is the one-sentence summary of the frontmatter.
 	Description string
 	Tags        []string
-	// Status is never empty: "stable" when absent; an unknown value is kept
-	// raw (§5.4) and IsCurrent reports it as not current.
+	// Status is never empty: "stable" when absent; an unknown value is kept raw (§5.4) and is not current knowledge.
 	Status string
-	// StaleAfter is nil when absent or empty. StaleMalformed marks a value
-	// that did not parse: such a concept is never fresh (§5.5).
+	// StaleAfter is nil when absent or empty. StaleMalformed marks a value that did not parse: such a concept is never fresh (§5.5).
 	StaleAfter     *time.Time
 	StaleMalformed bool
 	SupersededBy   string
@@ -73,8 +66,7 @@ type Concept struct {
 	Frontmatter map[string]any
 	// Generated is nil when the frontmatter has no `generated.by`.
 	Generated *Event
-	// Verified holds the events that have both `by` and `at`; a bare mapping
-	// is one event (§5.2).
+	// Verified holds the events that have both `by` and `at`; a bare mapping is one event (§5.2).
 	Verified []Event
 	// Sources holds the entries that have a `resource` (§5.1).
 	Sources []Source
@@ -101,18 +93,15 @@ type Source struct {
 }
 
 var (
-	// inlineLink matches [text](target) and [text](target "title"). An image
-	// is matched too, with its "!" in the first group, so that linksOf can
-	// leave it out: an embedded asset is not a link to a concept.
+	// inlineLink matches [text](target) and [text](target "title"). An image is matched too, with its "!" in
+	// the first group, so that linksOf can leave it out: an embedded asset is not a link to a concept.
 	inlineLink = regexp.MustCompile(`(!?)\[[^\]]*\]\(\s*([^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)`)
-	// refDef matches a reference-style definition, `[id]: target`. A
-	// footnote definition (`[^id]: text`) is not one.
+	// refDef matches a reference-style definition, `[id]: target`; a footnote definition (`[^id]: text`) is not one.
 	refDef = regexp.MustCompile(`(?m)^ {0,3}\[[^\]^][^\]]*\]:\s*(\S+)`)
 )
 
-// ParseConcept parses one concept document. id is the concept id (the
-// bundle-relative path without ".md") and dir the bundle-relative directory
-// of the file. ErrNotConcept is returned for a file that is not a concept;
+// ParseConcept parses one concept document. id is the concept id (the bundle-relative path without ".md")
+// and dir the bundle-relative directory of the file. ErrNotConcept is returned for a file that is not a concept;
 // any other error is malformed frontmatter of a file that claims to be one.
 func ParseConcept(id, dir string, content []byte) (*Concept, error) {
 	raw := strings.TrimPrefix(string(content), "\ufeff")
@@ -159,18 +148,13 @@ func ParseConcept(id, dir string, content []byte) (*Concept, error) {
 	return c, nil
 }
 
-// Frontmatter is the frontmatter block of a concept file, cut the way a
-// writer needs it: the two delimiter lines and the lines between them, each
-// with the line break it was written with.
+// Frontmatter is the frontmatter block of a concept file, cut the way a writer needs it: the two delimiter lines and the lines between them, each with the line break it was written with.
 type Frontmatter struct {
-	// Open is the opening line, "---" with its line break. A byte order mark
-	// before it stays in front of it, as the file was written.
+	// Open is the opening line, "---" with its line break; a byte order mark before it stays in front of it, as the file was written.
 	Open string
-	// Lines are the lines between the delimiters, each ending with its own
-	// line break.
+	// Lines are the lines between the delimiters, each ending with its own line break.
 	Lines []string
-	// Close is the closing line, "---" with its line break when the file has
-	// one after it.
+	// Close is the closing line, "---" with its line break when the file has one after it.
 	Close string
 }
 
@@ -179,8 +163,7 @@ func (f Frontmatter) String() string {
 	return f.Open + strings.Join(f.Lines, "") + f.Close
 }
 
-// Text is the block as a YAML reader wants it: the lines between the
-// delimiters, each ending with a line feed.
+// Text is the block as a YAML reader wants it: the lines between the delimiters, each ending with a line feed.
 func (f Frontmatter) Text() string {
 	var b strings.Builder
 	for _, l := range f.Lines {
@@ -190,14 +173,11 @@ func (f Frontmatter) Text() string {
 	return b.String()
 }
 
-// SplitFrontmatter divides a concept file into its frontmatter block and the
-// body that follows it, both as the file holds them: line feeds, CRLF line
-// breaks and a byte order mark stay where they are, so a writer that changes
-// one line can put everything else back byte for byte. ok is false for a
-// file that is not a concept (§4): no first line that is exactly "---", or
-// a block that never closes. This is the one definition of where the block
-// ends — the parser, the bundle index, the linter and the fixers, and every
-// writer of the service go through it.
+// SplitFrontmatter divides a concept file into its frontmatter block and the body that follows it, both as
+// the file holds them: line feeds, CRLF line breaks and a byte order mark stay where they are, so a writer that
+// changes one line can put everything else back byte for byte. ok is false for a file that is not a concept (§4):
+// no first line that is exactly "---", or a block that never closes. This is the one definition of where the
+// block ends: the parser, the linter, the fixers and every writer of the service go through it.
 func SplitFrontmatter(content string) (front Frontmatter, body string, ok bool) {
 	sp, ok := findFrontmatter(content)
 	if !ok {
@@ -211,16 +191,12 @@ func SplitFrontmatter(content string) (front Frontmatter, body string, ok bool) 
 	return front, content[sp.body:], true
 }
 
-// fmSpan is where the frontmatter block of a file is, in bytes of the text:
-// after the byte order mark, past the opening line, at the closing line, and
-// where the body starts.
+// fmSpan is where the frontmatter block of a file is, in bytes of the text: after the byte order mark, past the opening line, at the closing line, and where the body starts.
 type fmSpan struct{ bom, open, closeAt, body int }
 
-// findFrontmatter locates the frontmatter block of a file as written (§4):
-// a byte order mark, a first line that is exactly "---", and the next line
-// that is exactly "---" again. A carriage return before the line feed is not
-// part of a line. ok is false when the block does not close; open is then
-// past the opening line when the file has one, and 0 when it has none.
+// findFrontmatter locates the frontmatter block of a file as written (§4): a byte order mark, a first line
+// that is exactly "---", and the next line that is exactly "---" again. A carriage return before the line feed is
+// not part of a line. ok is false when the block does not close; open is then past the opening line when the file has one, and 0 when it has none.
 func findFrontmatter(s string) (sp fmSpan, ok bool) {
 	if strings.HasPrefix(s, "\ufeff") {
 		sp.bom = len("\ufeff")
@@ -256,8 +232,8 @@ func findFrontmatter(s string) (sp fmSpan, ok bool) {
 	}
 }
 
-// splitKeep cuts s at its line feeds and keeps them: every piece but the
-// last ends with "\n".
+// splitKeep cuts s at its line feeds and keeps them: every piece but the last ends with "
+// ".
 func splitKeep(s string) []string {
 	var out []string
 	for s != "" {
@@ -270,8 +246,7 @@ func splitKeep(s string) []string {
 	return out
 }
 
-// ConceptID turns a bundle-relative file path into a concept id: the path
-// without its ".md" suffix. A path outside the bundle yields "".
+// ConceptID turns a bundle-relative file path into a concept id: the path without its ".md" suffix. A path outside the bundle yields "".
 func ConceptID(rel string) string {
 	if strings.HasPrefix(rel, "../") || rel == ".." || strings.HasPrefix(rel, "/") {
 		return ""
@@ -279,8 +254,7 @@ func ConceptID(rel string) string {
 	return strings.TrimSuffix(filepathSlash(rel), ".md")
 }
 
-// IsConceptFile reports whether the bundle-relative path may hold a concept:
-// a Markdown file that is not reserved and not under a dot-path (§3.2).
+// IsConceptFile reports whether the bundle-relative path may hold a concept: a Markdown file that is not reserved and not under a dot-path (§3.2).
 func IsConceptFile(rel string) bool {
 	rel = filepathSlash(rel)
 	for part := range strings.SplitSeq(rel, "/") {
@@ -292,11 +266,9 @@ func IsConceptFile(rel string) bool {
 	return strings.HasSuffix(strings.ToLower(base), ".md") && !reserved[strings.ToLower(base)]
 }
 
-// ResolvePath resolves a link target or a path field value (§6): an absolute
-// URL stays external, "/x" resolves from the bundle root, anything else from
-// the directory of the file. The result is a clean slash-separated bundle
-// path. inBundle is false for a value that is empty or escapes the bundle
-// root: a consumer must not read it from the file system.
+// ResolvePath resolves a link target or a path field value (§6): an absolute URL stays external, "/x" resolves
+// from the bundle root, anything else from the directory of the file. The result is a clean slash-separated bundle
+// path. inBundle is false for a value that is empty or escapes the bundle root: a consumer must not read it from the file system.
 func ResolvePath(fileDir, target string) (p string, inBundle bool) {
 	t, _, _ := strings.Cut(target, "#")
 	t = strings.TrimSpace(t)
@@ -322,15 +294,13 @@ func ResolvePath(fileDir, target string) (p string, inBundle bool) {
 	return p, true
 }
 
-// escapesRoot reports whether a cleaned bundle path is not a path inside the
-// bundle: empty, the root itself, or a path above it.
+// escapesRoot reports whether a cleaned bundle path is not a path inside the bundle: empty, the root itself, or a path above it.
 func escapesRoot(p string) bool {
 	return p == "" || p == "." || p == ".." || strings.HasPrefix(p, "../")
 }
 
-// TrustTier derives the trust tier from the CURRENT verification events
-// only: an event is current when its `at` is not before `generated.at`, or
-// when there is no `generated.at` (§5.3).
+// TrustTier derives the trust tier from the CURRENT verification events only: an event is current when its
+// `at` is not before `generated.at`, or when there is no `generated.at` (§5.3).
 func (c *Concept) TrustTier() string {
 	var generated time.Time
 	hasGenerated := c.Generated != nil && c.Generated.HasAt
@@ -358,15 +328,12 @@ func (c *Concept) TrustTier() string {
 	}
 }
 
-// isCurrentAt reports whether a verification event is current (§5.3): it has
-// an `at`, and that is not before the generated time — when the concept has
-// one (hasGenerated).
+// isCurrentAt reports whether a verification event is current (§5.3): it has an `at`, and that is not before the generated time, when the concept has one.
 func (e Event) isCurrentAt(generated time.Time, hasGenerated bool) bool {
 	return e.HasAt && (!hasGenerated || !e.At.Before(generated))
 }
 
-// IsStale reports the staleness decision of §5.5: a concept is stale when
-// now >= stale_after, and a stale_after that did not parse is never fresh.
+// IsStale reports the staleness decision of §5.5: a concept is stale when now >= stale_after, and a stale_after that did not parse is never fresh.
 func (c *Concept) IsStale(now time.Time) bool {
 	if c.StaleMalformed {
 		return true
@@ -374,8 +341,7 @@ func (c *Concept) IsStale(now time.Time) bool {
 	return c.StaleAfter != nil && !now.Before(*c.StaleAfter)
 }
 
-// IsCurrent reports whether the concept belongs to current knowledge: draft
-// and stable do, deprecated and unknown statuses do not (§5.4).
+// IsCurrent reports whether the concept belongs to current knowledge: draft and stable do, deprecated and unknown statuses do not (§5.4).
 func (c *Concept) IsCurrent() bool {
 	return c.Status == StatusStable || c.Status == StatusDraft
 }
@@ -383,12 +349,10 @@ func (c *Concept) IsCurrent() bool {
 // DocumentType is the type WrapDocument gives a plain markdown file.
 const DocumentType = "Document"
 
-// WrapDocument turns a plain markdown file (no OKF frontmatter) into a
-// concept: frontmatter with a type, a title from the first ATX heading (or
-// the path), a description from the first prose line, and `generated` by the
-// importing process. The body is the file as it is. Such a concept is a
-// projection of a document that is not maintained as OKF — a README, an
-// AGENTS.md — and keeps the file's own text untouched below the frontmatter.
+// WrapDocument turns a plain markdown file (no OKF frontmatter) into a concept: frontmatter with a type, a
+// title from the first ATX heading (or the path), a description from the first prose line, and `generated` by
+// the importing process. Such a concept is a projection of a document that is not maintained as OKF (a README,
+// an AGENTS.md) and keeps the file's own text untouched below the frontmatter. The body is the file as it is.
 func WrapDocument(id, dir string, raw []byte, now time.Time) *Concept {
 	text := strings.TrimPrefix(string(raw), "\ufeff")
 	title := path.Base(id)
@@ -416,8 +380,7 @@ func WrapDocument(id, dir string, raw []byte, now time.Time) *Concept {
 	return c
 }
 
-// firstProseLine is the first line of the body that reads as text: not
-// blank, not a heading, not a table row, not code, cut to 200 runes.
+// firstProseLine is the first line of the body that reads as text: not blank, not a heading, not a table row, not code, cut to 200 runes.
 func firstProseLine(text string) string {
 	inFence := false
 	for line := range strings.SplitSeq(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
@@ -442,8 +405,7 @@ func firstProseLine(text string) string {
 	return ""
 }
 
-// isProseLine reports whether a trimmed line is not blank and not a heading,
-// a table row or an image: what is left may be prose.
+// isProseLine reports whether a trimmed line is not blank and not a heading, a table row or an image: what is left may be prose.
 func isProseLine(t string) bool {
 	return t != "" && !strings.HasPrefix(t, "#") && !strings.HasPrefix(t, "|") && !strings.HasPrefix(t, "![")
 }
@@ -485,8 +447,7 @@ func eventOf(v any) *Event {
 	return e
 }
 
-// listOf applies §11.2 rule 2 to a list field: a list is itself, a bare
-// mapping is a list of one item, anything else is no list.
+// listOf applies §11.2 rule 2 to a list field: a list is itself, a bare mapping is a list of one item, anything else is no list.
 func listOf(v any) []any {
 	switch t := v.(type) {
 	case []any:
@@ -497,8 +458,7 @@ func listOf(v any) []any {
 	return nil
 }
 
-// eventsOf reads the `verified` events (§5.2): an entry without both `by`
-// and `at` is ignored (§11.2 rule 3).
+// eventsOf reads the `verified` events (§5.2): an entry without both `by` and `at` is ignored (§11.2 rule 3).
 func eventsOf(v any) []Event {
 	var out []Event
 	for _, it := range listOf(v) {
@@ -524,8 +484,7 @@ func sourcesOf(v any) []Source {
 	return out
 }
 
-// parseTime accepts a YAML-native timestamp and the two RFC 3339 forms of
-// §5: a date-time, or a full-date (the start of that day in UTC).
+// parseTime accepts a YAML-native timestamp and the two RFC 3339 forms of §5: a date-time, or a full-date (the start of that day in UTC).
 func parseTime(v any) (time.Time, bool) {
 	switch t := v.(type) {
 	case time.Time:
@@ -541,8 +500,7 @@ func parseTime(v any) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// strList applies §11.2 rule 2: a list field accepts one item as a list of
-// one; a scalar `tags` value is one tag and is never split at commas.
+// strList applies §11.2 rule 2: a list field accepts one item as a list of one; a scalar `tags` value is one tag and is never split at commas.
 func strList(v any) []string {
 	var out []string
 	switch t := v.(type) {

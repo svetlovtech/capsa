@@ -12,8 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fixFiles lays out a bundle, lints it and applies what can be fixed: the
-// report, the changed files and what was applied.
+// fixFiles lays out a bundle, lints it and applies what can be fixed: the report, the changed files and what was applied.
 func fixFiles(t *testing.T, files map[string]string) (rep *LintReport, changed map[string][]byte, applied []string) {
 	t.Helper()
 	root := writeBundle(t, files)
@@ -52,10 +51,8 @@ func readTree(t *testing.T, root string) map[string][]byte {
 	return files
 }
 
-// Every fix is a line edit: a key inserted after `type:` (after `title:`
-// for a description), or the value of an empty key set in place. Unknown
-// keys, the order of the other lines, the body and the line endings are
-// kept byte for byte.
+// Every fix is a line edit: a key inserted after `type:` (after `title:` for a description), or the value of an
+// empty key set in place. Unknown keys, the order of the other lines, the body and the line endings are kept byte for byte.
 func TestApplyFixes(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -143,8 +140,7 @@ func repFind(rep *LintReport, id string) Finding {
 	return Finding{}
 }
 
-// Each fix is idempotent: a fixed file lints to no fixable finding, and
-// fixing it again changes nothing.
+// Each fix is idempotent: a fixed file lints to no fixable finding, and fixing it again changes nothing.
 func TestFixIdempotent(t *testing.T) {
 	files := map[string]string{
 		indexName: "---\nokf_version: 0.3\n---\n# KB\n- [a](a.md)\n",
@@ -165,8 +161,7 @@ func TestFixIdempotent(t *testing.T) {
 		assert.Equal(t, before[p], readTree(t, root)[p], "%s: ApplyFixes writes nothing and does not touch files", p)
 	}
 
-	// The fixed files lint to nothing fixable, and the same findings applied
-	// again change nothing.
+	// The fixed files lint to nothing fixable, and the same findings applied again change nothing.
 	fixed := writeBundle(t, map[string]string{})
 	for p, c := range changed {
 		require.NoError(t, os.WriteFile(filepath.Join(fixed, filepath.FromSlash(p)), c, 0o644))
@@ -184,8 +179,7 @@ func TestFixIdempotent(t *testing.T) {
 	assert.Empty(t, once)
 	assert.Empty(t, applied2)
 
-	// The second pass produced no new finding of any kind: the fixes repair
-	// and do not introduce.
+	// The second pass produced no new finding: the fixes repair and do not introduce.
 	var introduced []string
 	for _, k := range keysOf(again) {
 		if !slices.Contains(keysOf(rep), k) {
@@ -221,8 +215,7 @@ func TestFixRefuses(t *testing.T) {
 	_, _, err = ApplyFixes([]Finding{{Rule: ruleI001, Path: aName, Line: 99, Fix: "x"}}, files)
 	require.NoError(t, err)
 
-	// A finding without a fix is skipped, and a fix that is not possible
-	// changes nothing instead of inventing a value.
+	// A finding without a fix is skipped, and a fix that is not possible changes nothing instead of inventing a value.
 	changed, applied, err := ApplyFixes([]Finding{
 		{Rule: ruleW006, Path: aName},
 		{Rule: ruleI002, Path: bName, Fix: fixDescription}, // no prose to take it from

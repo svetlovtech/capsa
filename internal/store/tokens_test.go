@@ -347,3 +347,112 @@ func TestScopesAreWhatTheBearerGateChecks(t *testing.T) {
 	assert.NotContains(t, string(raw), "secret-hash", "what an attacker would need is never shown")
 	assert.Contains(t, string(raw), `"all_bundles":false`)
 }
+
+// auditTokenIDs is the token each of the audit rows names by its id.
+func auditTokenIDs(t *testing.T, r *Repo, entries []AuditEntry) []string {
+	t.Helper()
+	out := make([]string, len(entries))
+	for i := range entries {
+		row, found, err := r.One(t.Context(), helixdb.LabelAudit, auditSeqProp, entries[i].ID, "token_id")
+		require.NoError(t, err)
+		require.True(t, found)
+		out[i] = row.Str("token_id")
+	}
+	return out
+}
+
+// A revoke frees the name: the node is renamed to a form no create takes,
+// `called` keeps what it was named, and the next token under that name is
+// another token. The rows of the two name each its own token by the id.
+func TestARevokedTokenFreesItsName(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	row := &AuditRow{Actor: ScopeAdmin, Action: "token.create"}
+	first, err := r.CreateToken(ctx, "agent", "hash-1", "mem_", []string{ScopeRead}, nil, row)
+	require.NoError(t, err)
+	require.NoError(t, r.RevokeToken(ctx, first.ID, &AuditRow{Actor: ScopeAdmin, Action: "token.revoke"}))
+
+	old, err := r.GetToken(ctx, first.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "agent"+RevokedMark+first.ID[:8], old.Name, "the node's name is the form no create accepts")
+	assert.Equal(t, "agent", old.Called)
+	assert.Equal(t, "agent", old.DisplayName(), "a listing answers the name it was called")
+	assert.False(t, old.Active())
+	_, err = r.GetTokenByName(ctx, "agent")
+	require.ErrorIs(t, err, ErrNotFound, "the name is on no node now")
+
+	second, err := r.CreateToken(ctx, "agent", "hash-2", "mem_", []string{ScopeWrite}, nil, row)
+	require.NoError(t, err, "the name is free again")
+	assert.NotEqual(t, first.ID, second.ID)
+	assert.Empty(t, second.Called, "a live token has no `called`")
+	byName, err := r.GetTokenByName(ctx, "agent")
+	require.NoError(t, err)
+	assert.Equal(t, second.ID, byName.ID)
+	stored, found, err := r.One(ctx, helixdb.LabelToken, "id", second.ID, "called")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.False(t, stored.Has("called"), "an absent property, not an empty string")
+
+	tokens, err := r.ListTokens(ctx)
+	require.NoError(t, err)
+	require.Len(t, tokens, 2)
+	assert.Equal(t, []string{second.ID, first.ID}, tokenIDs(tokens))
+	assert.Equal(t, []string{"agent", "agent"}, []string{tokens[0].DisplayName(), tokens[1].DisplayName()},
+		"each is listed under the name it was called")
+
+	entries, err := r.RecentAudit(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, entries, 3)
+	assert.Equal(t, []string{second.ID, first.ID, first.ID}, auditTokenIDs(t, r, entries), "newest first: each row names its own token")
+	for _, e := range entries {
+		assert.Equal(t, ScopeAdmin, e.Actor)
+	}
+}
+
+// A token revoked before the revoke freed names keeps its plain name, and
+// the name's index refuses the next create under it. ReleaseTokenName is
+// the create's second chance: one guarded write renames the node as a
+// revoke does, and the create stands. A live token, one renamed already
+// and an unknown id answer false and write nothing.
+func TestReleaseTokenNameFreesTheNameOfAnOldRevokedToken(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	old, err := r.CreateToken(ctx, "agent", "hash-1", "mem_", []string{ScopeRead}, nil, nil)
+	require.NoError(t, err)
+	// Revoked as a build before the rename did: the time alone, no `called`.
+	w := newWrite("old_revoke")
+	w.Lookup("_t", helixdb.LabelToken, "id", w.Str("_id", old.ID))
+	w.Set("s", "_t", "_t", helix.Props{helix.Prop("revoked_at", helix.ExprTimestamp())})
+	mustSend(t, r, w)
+	holder, err := r.GetTokenByName(ctx, "agent")
+	require.NoError(t, err)
+	assert.False(t, holder.Active())
+	assert.Empty(t, holder.Called)
+	assert.Equal(t, "agent", holder.DisplayName(), "named as it was called")
+	_, err = r.CreateToken(ctx, "agent", "hash-2", "mem_", []string{ScopeRead}, nil, nil)
+	require.ErrorIs(t, err, ErrTokenNameTaken, "the index still refuses the name")
+
+	freed, err := r.ReleaseTokenName(ctx, holder.ID)
+	require.NoError(t, err)
+	assert.True(t, freed)
+	renamed, err := r.GetToken(ctx, holder.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "agent"+RevokedMark+holder.ID[:8], renamed.Name)
+	assert.Equal(t, "agent", renamed.Called)
+	assert.Zero(t, countNodes(ctx, t, r, helixdb.LabelAudit), "no row: the revoke's row named it already")
+
+	live, err := r.CreateToken(ctx, "agent", "hash-2", "mem_", []string{ScopeRead}, nil, nil)
+	require.NoError(t, err, "the name is free now")
+	for name, id := range map[string]string{
+		"renamed already": holder.ID,
+		"a live token":    live.ID,
+		"an unknown id":   "00000000-0000-0000-0000-000000000000",
+	} {
+		freed, err := r.ReleaseTokenName(ctx, id)
+		require.NoError(t, err, name)
+		assert.False(t, freed, name)
+	}
+	kept, err := r.GetTokenByName(ctx, "agent")
+	require.NoError(t, err)
+	assert.Equal(t, live.ID, kept.ID, "a live token keeps its name")
+}

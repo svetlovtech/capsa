@@ -37,10 +37,9 @@ func auditDetail(t *testing.T, svc *Service, action, conceptPath string) map[str
 	return detail
 }
 
-// mergeDerivedFrom is a line edit: the entries the file has stay in order,
-// each new id follows, none repeats, and everything else — the delimiters,
-// a byte order mark, the body, the line endings, a comment — stays byte for
-// byte. The forms a file's list can take are each met where they are.
+// mergeDerivedFrom is a line edit: the entries the file has stay in order, each new id follows,
+// none repeats, and everything else — the delimiters, a byte order mark, the body, the line endings,
+// a comment — stays byte for byte. The forms a file's list can take are each met where they are.
 func TestMergeDerivedFromIsALineEdit(t *testing.T) {
 	cases := map[string]struct {
 		content string
@@ -142,8 +141,7 @@ func TestDerivedFromWrite(t *testing.T) {
 	three := remember(t, svc, writer, "kb", "Аренда квартир, порт 8110")
 	foreign := remember(t, svc, writer, "ops", "another bundle's note")
 
-	// A new concept cites two episodes, unsorted and repeated: the file
-	// gets the sorted, distinct ids, the row and the link table the same.
+	// A new concept cites two episodes, unsorted and repeated: the file gets the sorted, distinct ids, the row and the link table the same.
 	v, created, err := svc.PutConcept(ctx, writer, "kb", runbookPathDeploy, "---\ntype: Playbook\nstatus: draft\n---\nДеплой через ansible.\n",
 		MustNotExist(), DerivedFrom([]int64{two, one, two}))
 	require.NoError(t, err)
@@ -161,8 +159,7 @@ func TestDerivedFromWrite(t *testing.T) {
 	assert.Equal(t, 1, again.Version)
 	assert.False(t, again.Changed)
 
-	// An edit cites a third episode beside the two: the list grows, the
-	// version moves, and the edit's row carries the ids it cited.
+	// An edit cites a third episode beside the two: the list grows, the version moves, and the edit's row carries the ids it cited.
 	edited, changed, err := svc.EditConcept(ctx, writer, "kb", runbookPathDeploy, &Edit{Section: fixtureDeployWord, Append: true, Content: "Canary first."}, DerivedFrom([]int64{three}))
 	require.NoError(t, err)
 	require.True(t, changed)
@@ -177,15 +174,13 @@ func TestDerivedFromWrite(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "---\r\ntype: Note\r\nx-capsa-derived-from: [1]\r\n---\r\nbody\r\n", crlf.Content)
 
-	// A later whole-file put that drops the key empties the link rows: the
-	// table follows the file.
+	// A later whole-file put that drops the key empties the link rows: the table follows the file.
 	_, _, err = svc.PutConcept(ctx, writer, "kb", "notes/crlf", "---\r\ntype: Note\r\n---\r\nbody, rewritten.\r\n")
 	require.NoError(t, err)
 	assert.NotContains(t, citedBy(t, svc, "kb", one)[one], "notes/crlf", "no key, no links; the runbook that keeps its key keeps its link")
 	assert.Len(t, citedBy(t, svc, "kb", one)[one], 1)
 
-	// A foreign id refuses the write and nothing is stored: the concept it
-	// would have changed did not change.
+	// A foreign id refuses the write and nothing is stored: the concept it would have changed did not change.
 	_, _, err = svc.PutConcept(ctx, writer, "kb", runbookPathDeploy, strings.Replace(edited.Content, "Canary first.", "Canary second.", 1), DerivedFrom([]int64{foreign}))
 	require.ErrorIs(t, err, store.ErrNotFound)
 	current := mustGet(t, svc, writer, "kb", runbookPathDeploy)
@@ -208,8 +203,7 @@ func TestDerivedFromWrite(t *testing.T) {
 	_, err = svc.bundle(ctx, "fresh")
 	require.ErrorIs(t, err, ErrNoBundle, "a refused write creates no bundle")
 
-	// An import follows the file: the ids that are episodes of the bundle
-	// are linked, those of another installation are not.
+	// An import follows the file: the ids that are episodes of the bundle are linked, those of another installation are not.
 	four := remember(t, svc, writer, "imported", "a note of the bundle an import lands in")
 	root := writeFiles(t, map[string]string{fileNameA: "---\ntype: Note\nx-capsa-derived-from: [" + strconv.FormatInt(four, 10) + ", 999999]\n---\nbody\n"})
 	_, err = svc.ImportBundle(ctx, "import", root, "imported", false, false)
@@ -217,11 +211,9 @@ func TestDerivedFromWrite(t *testing.T) {
 	assert.Equal(t, map[int64][]string{four: {"a"}}, citedBy(t, svc, "imported", four))
 }
 
-// The one hard rule of a consolidation write (design §3.5): it never raises
-// a trust tier. Onto a human-reviewed concept a write that cites episodes is
-// refused with the way to a task; onto a machine-confirmed one the tier
-// drops to unverified, as any edit does; a new concept is unverified; and a
-// write token cannot write a `verified` event, with or without episodes.
+// The one hard rule of a consolidation write (design §3.5): it never raises a trust tier. Onto a
+// human-reviewed concept a write that cites episodes is refused with the way to a task; onto a
+// machine-confirmed one the tier drops to unverified, as any edit does; a new concept is unverified.
 func TestDerivedFromNeverRaisesATrustTier(t *testing.T) {
 	svc := newServiceFixture(t).svc
 	ctx := t.Context()

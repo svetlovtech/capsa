@@ -83,9 +83,8 @@ func (h *Handler) claimNextTask(w http.ResponseWriter, r *http.Request) {
 	respond(w, claimedNext(r, task), err)
 }
 
-// claimed is a claim's answer as the door shapes it: the admin API answers
-// a claim and a renewal bare; /api/v1 answers under "task", as it answers
-// a claim-next — null when nothing is claimed.
+// claimed is a claim's answer as the route shapes it: the admin API answers a claim and a renewal
+// bare; /api/v1 answers under "task", as it answers a claim-next — null when nothing is claimed.
 func claimed(r *http.Request, task *service.ClaimedTask) any {
 	if viaV1(r) {
 		return claimView{Task: task}
@@ -93,7 +92,7 @@ func claimed(r *http.Request, task *service.ClaimedTask) any {
 	return task
 }
 
-// claimedNext is a claim-next's answer: under "task" on both doors.
+// claimedNext is a claim-next's answer: under "task" on both APIs.
 func claimedNext(r *http.Request, task *service.ClaimedTask) any {
 	if viaV1(r) {
 		return claimView{Task: task}
@@ -131,12 +130,10 @@ func (h *Handler) claimTask(w http.ResponseWriter, r *http.Request) {
 	respond(w, claimed(r, task), err)
 }
 
-// listTaskNotes reads a page of a task's journal, newest first: where the
-// workers before stopped. A note is a node behind the task — the owner's
-// choice was open, and that is the default taken (the store's,
-// task_notes.go). The page is limit rows (store.TaskNotePage) after the
-// note before (0: the head); next_before is the id of the page's last note
-// when more follow, absent on the last page.
+// listTaskNotes reads a page of a task's journal, newest first: where the holders before stopped. A
+// note is a node behind the task (the store's, task_notes.go). The page is limit rows
+// (store.TaskNotePage) after the note before (0: the head); next_before is the id of the page's last
+// note when more follow, absent on the last page.
 func (h *Handler) listTaskNotes(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	path := q.Get("path")
@@ -250,11 +247,10 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, taskTransitionView{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version})
 }
 
-// releaseTask gives a claimed task back; the body may carry a handoff —
-// where the holder stopped and what is next. It is written to the task's
-// journal in the same request as the release, so the next claim reads it and
-// a refused release leaves no version, no note and no row. Without one the
-// release is as it always was, and the answer names no note.
+// releaseTask gives a claimed task back; the body may carry a handoff — where the holder stopped and
+// what is next. It is written to the task's journal in the same request as the release, so the next
+// claim reads it and a refused release leaves no version, no note and no row. Without one the release
+// is the plain one, and the answer names no note.
 func (h *Handler) releaseTask(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if err := h.existingBundle(r, slug); err != nil {

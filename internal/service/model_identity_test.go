@@ -23,13 +23,10 @@ type renamedProvider struct {
 
 func (p *renamedProvider) Name() string { return p.name }
 
-// A model switch is refused, counted and healed. Once the configured model
-// is another one, the vectors the old model made are not ranked — the
-// search answers nothing by meaning rather than noise — `capsa stats` and
-// the admin status count them as stale and as pending, and the worker, or
-// `capsa index`, makes them again with no new command. A write to a concept
-// heals that concept on its own. The full-text search is untouched: a
-// chunk is found by its words whatever made its vector.
+// A model switch is refused, counted and healed. Once the configured model is another one, the
+// vectors the old model made are not ranked — the search answers nothing by meaning rather than
+// noise — `capsa stats` and the admin status count them as stale and as pending, and the worker, or
+// `capsa index`, makes them again with no new command. A write to a concept heals that concept on its own.
 func TestAModelSwitchIsRefusedThenHealed(t *testing.T) {
 	fake := embed.NewFake(store.VectorDim)
 	svc, _ := newService(t, fake)
@@ -117,10 +114,9 @@ func TestNoProviderMeansNoStaleVectors(t *testing.T) {
 	assert.Zero(t, st.StaleEmbeddings)
 }
 
-// A vector made before the model was recorded keeps being ranked, across a
-// model switch too: the mixing the identity stops is a vector of another
-// *known* model, and an unrecorded one is, in the common case, the very
-// model still configured. It is counted stale, and `capsa index` stamps it.
+// A vector made before the model was recorded keeps being ranked, across a model switch too: the
+// mixing the identity stops is a vector of another *known* model, and an unrecorded one is, in the
+// common case, the very model still configured. It is counted stale, and `capsa index` stamps it.
 func TestALegacyVectorKeepsBeingRanked(t *testing.T) {
 	// A graph made before the model was recorded is 1024 wide — the first
 	// width, where an unrecorded vector is ranked, and only there.

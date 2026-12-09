@@ -13,21 +13,16 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// What one `task_claim next` costs the
-// store, counted by the engine's own counter — the N of `/v2/diagnostics`
-// («… in N recent queries») before and after a call — on a
-// board of 20 and on 1,000 half blocked, and which task «next» takes in
-// three orders of a board. Printed with -v; asserted on what must hold in
-// every order (a drain takes each task once), never on a number: a count of
-// requests is a measurement, and the report gives both of its runs.
+// What one `task_claim next` costs the store, counted by the engine's own counter — the N of
+// `/v2/diagnostics` («… in N recent queries») before and after a call — on a board of 20 and on
+// 1,000 half blocked, and which task «next» takes in three orders of a board. Printed with -v;
+// asserted only on what must hold in every order (a drain takes each task once), never on a number.
 
 var recentQueriesRe = regexp.MustCompile(`in ([\d,]+) recent queries`)
 
-// recentQueries is the engine's counter of the queries it ran, or -1 when
-// the diagnostics do not carry it: once another test left the checks of
-// missing indexes or unbounded scans in their warning state, their text
-// names the scans and no longer the counter. The count is a measurement to
-// print, never an assertion — the report gives its runs.
+// recentQueries is the engine's counter of the queries it ran, or -1 when the diagnostics do not
+// carry it: once another test left a check in its warning state, the text names the scans and no
+// longer the counter. The count is a measurement to print, never an assertion.
 func recentQueries(t *testing.T, f serviceFixture) int {
 	t.Helper()
 	checks, err := f.client.Diagnostics(t.Context())
@@ -42,10 +37,9 @@ func recentQueries(t *testing.T, f serviceFixture) int {
 	return -1
 }
 
-// seedTaskNative writes an open task the way a concept write does, in one
-// request: with its creation time and — explicitly — a rank of the same
-// instant, so the board is the same before the queue reads the rank and
-// after (a task written before the rank existed would have none).
+// seedTaskNative writes an open task the way a concept write does, in one request: with its
+// creation time and — explicitly — a rank of the same instant, so the board is the same before the
+// queue reads the rank and after.
 func (f serviceFixture) seedTaskNative(t *testing.T, bundleID, path string) {
 	t.Helper()
 	_, err := f.client.Cypher(t.Context(), "seed_board_task",
@@ -136,10 +130,9 @@ func TestClaimNextRequestsMeasured(t *testing.T) {
 		})
 	}
 
-	// Three orders of one board of five: which task «next» takes, draining
-	// the queue. Creation order is the default; a rank set by the board
-	// (tasks/t0003 to the front, tasks/t0000 to the back) is the order the
-	// agents get; a tie — two tasks at one rank — is the engine's to break.
+	// Three orders of one board of five: which task «next» takes, draining the queue. Creation order
+	// is the default; a rank set by the board (tasks/t0003 to the front, tasks/t0000 to the back) is
+	// the order the agents get; a tie — two tasks at one rank — is the engine's to break.
 	for i, c := range []struct {
 		name  string
 		ranks map[string]int64
@@ -178,11 +171,9 @@ func TestClaimNextRequestsMeasured(t *testing.T) {
 		})
 	}
 
-	// What the server says of its queries once the boards were read: the
-	// lines of the `queries` checks, printed as the test runs. The diagnostics
-	// remember the queries of the whole test binary: run after other tests,
-	// they name those tests' scans too — the lines quoted here are from a run of
-	// this test alone.
+	// What the server says of its queries once the boards were read: the lines of the `queries` checks,
+	// printed as the test runs. The diagnostics remember the queries of the whole test binary: run
+	// after other tests, they name those tests' scans too.
 	f := newServiceFixture(t)
 	checks, err := f.client.Diagnostics(t.Context())
 	require.NoError(t, err)
@@ -193,10 +184,9 @@ func TestClaimNextRequestsMeasured(t *testing.T) {
 	}
 }
 
-// More tasks at one rank than a page holds, through the service: a claim
-// writes in_progress, which takes the task off the page, so the ones behind
-// it come forward — the store alone cannot tell them apart
-// (TestClaimNextReadyTaskEndsPastAPageOfOneRank).
+// More tasks at one rank than a page holds, through the service: a claim writes in_progress, which
+// takes the task off the page, so the ones behind it come forward — the store alone cannot tell
+// them apart (TestClaimNextReadyTaskEndsPastAPageOfOneRank).
 func TestClaimNextDrainsAPageOfOneRank(t *testing.T) {
 	f := newServiceFixtureIn(t, "flat", Config{})
 	b := f.bundleOf(t)

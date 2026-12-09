@@ -1,10 +1,9 @@
 package store
 
-// The measurements the episode queue's design rests on (2026-12-04):
-// what the engine answers to the shapes the episode files send (episodes.go,
+// What the engine answers to the shapes the episode files send (episodes.go,
 // episode_queue.go, episode_vectors.go, episode_cites.go). Each test pins a
 // shape — the answer's form, a refusal, a value — and logs its cost; a cost
-// is never asserted (rule 12: no timing).
+// is never asserted (no timing a slow machine can break).
 
 import (
 	"context"

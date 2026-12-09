@@ -8,17 +8,13 @@ import (
 	"time"
 )
 
-// The fuzz targets — where untrusted input enters the package: a bundle a
-// user imports, and a public package other projects call. The seeds run with
-// the suite on every `go test`; CI fuzzes each target for 20 seconds (ci.yml,
-// "Fuzz okf"). A crash is a failing input committed under
-// testdata/fuzz/<target>/ — never a disabled target.
+// The fuzz targets: where untrusted input enters the package. The seeds run with the suite; CI fuzzes each target
+// for 20 seconds (ci.yml, "Fuzz okf"); a crash is a failing input committed under testdata/fuzz/<target>/ — never a
+// disabled target.
 
-// assertInBundle is what ResolvePath promises for a target it says is in the
-// bundle (okf.go): a clean relative path that stays under the bundle root,
-// where a consumer may join it to the root and read. Anything else would let
-// a link line name a file outside the bundle. (A backslash is a legal byte
-// of a name on Unix, so only the target's own backslashes become slashes.)
+// assertInBundle is what ResolvePath promises for a target it says is in the bundle: a clean relative path that
+// stays under the bundle root, so a link line cannot name a file outside it. A backslash is a legal byte of a name
+// on Unix, so only the target's own backslashes become slashes.
 func assertInBundle(t *testing.T, dir, target, p string) {
 	t.Helper()
 	if p == "" || path.Clean(p) != p {
@@ -29,12 +25,9 @@ func assertInBundle(t *testing.T, dir, target, p string) {
 	}
 }
 
-// bundleDir is the directory ResolvePath is told about, the way every caller
-// of the product has it: a concept's Dir, a clean path under the bundle root
-// ("" for the root). A directory that is not one — absolute, or one that
-// leaves the bundle — is no input the product has, and an absolute one makes
-// an absolute answer (no bundle path) a true one: the target reads it from
-// the root instead, so the promise tested is the promise made.
+// bundleDir is the directory ResolvePath is told about, the way every caller has it: a concept's Dir, a clean path
+// under the bundle root ("" for the root). An absolute one makes an absolute answer true, so it is no input here:
+// the promise tested is the promise made.
 func bundleDir(dir string) string {
 	if dir != "" && (path.Clean(dir) != dir || !filepath.IsLocal(filepath.FromSlash(dir))) {
 		return ""
@@ -42,12 +35,8 @@ func bundleDir(dir string) string {
 	return dir
 }
 
-// FuzzParseConcept is a concept file: the frontmatter block and its YAML,
-// the body and the links in it, the chunker over the body, and every link
-// resolved from the file's directory. A file that parses must parse into
-// what the product reads: the identity it was given, a type, a body that is
-// the file's own text after the block, and links that resolve inside the
-// bundle to a path that cannot leave it.
+// FuzzParseConcept is a concept file. A file that parses must parse into what the product reads: the identity it was
+// given, a type, a body that is the file's own text after the block, and links that resolve inside the bundle.
 func FuzzParseConcept(f *testing.F) {
 	for _, seed := range []string{
 		sample,
@@ -76,8 +65,7 @@ func FuzzParseConcept(f *testing.F) {
 		if c.ID != id || c.Dir != dir || c.Type == "" || c.Type != strings.TrimSpace(c.Type) {
 			t.Fatalf("a parsed concept lost what it was given: id %q, dir %q, type %q", c.ID, c.Dir, c.Type)
 		}
-		// The body is the file's own text after the block — a tail of it,
-		// with the byte order mark and the CRLF line ends normalised.
+		// The body is the file's own text after the block, a tail of it, with the byte order mark and CRLF normalised.
 		text := strings.ReplaceAll(strings.TrimPrefix(string(content), "\ufeff"), "\r\n", "\n")
 		if !strings.HasSuffix(text, c.Body) {
 			t.Fatalf("the body is not a tail of the file: %d bytes of %d", len(c.Body), len(text))
@@ -106,11 +94,8 @@ func FuzzParseConcept(f *testing.F) {
 	})
 }
 
-// FuzzResolvePath is the target of a link line — the text a link names, as
-// the file's directory sees it. The contract (okf.go): the bundle root is
-// never left. testdata/fuzz/ holds the two inputs a stricter first oracle
-// cried wolf on — a directory named with a backslash, and an absolute one. A target out of the bundle answers no path at all, and one in
-// it answers a clean relative path under the root.
+// FuzzResolvePath is the target of a link line: a target out of the bundle answers no path at all, and one in it
+// a clean relative path under the root. testdata/fuzz/ holds the two inputs a stricter first oracle once refused.
 func FuzzResolvePath(f *testing.F) {
 	for _, seed := range [][2]string{
 		{servicesDir, "/tables/users.md"},
@@ -127,8 +112,7 @@ func FuzzResolvePath(f *testing.F) {
 		{servicesDir, "../../../etc/passwd"},
 		{"", "#fragment-only"},
 		{"", ""},
-		// The ways out a link line can try: encoded dots, a backslash, a
-		// Windows drive, a share, a percent that decodes to nothing.
+		// The ways out a link line can try: encoded dots, a backslash, a Windows drive, a share, a percent that decodes to nothing.
 		{servicesDir, "%2e%2e/%2e%2e/etc/passwd"},
 		{servicesDir, "..%2f..%2fetc/passwd"},
 		{servicesDir, "..\\..\\windows\\system32"},

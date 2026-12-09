@@ -11,10 +11,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// nearHits is how many concepts a create answers beside the new one: the
-// nearest, and no more. The search is asked for one more — the place the
-// new concept itself takes, nearest to its own title — and answers three
-// after it is left out.
+// nearHits is how many concepts a create answers beside the new one. The
+// search is asked for one more — the place the new concept itself takes —
+// and answers three after it is left out.
 const nearHits = 3
 
 // noTextReason is what near says when the concept has neither a title nor
@@ -22,15 +21,12 @@ const nearHits = 3
 const noTextReason = "the concept has neither a title nor a description to search by"
 
 // Near is what a write that created a concept answers beside its lint: the
-// concepts of its bundle nearest to it — a mirror, never a gate (a writer
-// that ignores it is the linter's to find). The concepts are one search by
-// the new concept's title and description — the frontmatter's, never the
-// body: it is long, and a query's vector is one call — the call
-// memory_search makes, with a configured reranker left out. No model is
-// called: the one embedding is the search's own. Mode and Fallback say
-// which leg answered as memory_search does ("fts" and the reason without
-// an embeddings provider); a concept with neither a title nor a description
-// answers none, with the reason.
+// concepts of its bundle nearest to it — a mirror, never a gate. The
+// concepts are one search by the new concept's title and description (never
+// the body: it is long, and a query's vector is one call), the call
+// memory_search makes, with a configured reranker left out. Mode and
+// Fallback say which leg answered; a concept with neither a title nor a
+// description answers none, with the reason.
 type Near struct {
 	Mode     string `json:"mode"`
 	Fallback string `json:"fallback_reason,omitempty"`
@@ -40,11 +36,8 @@ type Near struct {
 // NearOf reads the concepts nearest to the concept at path: a read of its
 // own, made after a write that created it and never inside its request. It
 // writes nothing — the search leaves the query log alone (Query.Unlogged),
-// the log being the searches an agent asked for, and the write being
-// audited already. What the search never shows it does not show: a Task is
-// not current knowledge. The token's bundle restriction holds as on every
-// read — a foreign bundle is ErrNoBundle, like an unknown one — and the new
-// concept itself is left out.
+// the write being audited already. The token's bundle restriction holds as
+// on every read, and the new concept itself is left out.
 func (s *Service) NearOf(ctx context.Context, tok *store.Token, slug, conceptPath string) (*Near, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {

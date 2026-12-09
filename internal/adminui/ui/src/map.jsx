@@ -15,120 +15,16 @@ import { Link, NavContext } from './router.jsx'
 import { Frontmatter, Reader, browseTo, splitFile, statusWord } from './reader.jsx'
 import { Failure, Loading, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
+import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
+import * as walker from './walker.js'
 import './map.css'
 
 const enc = encodeURIComponent
 const apiBase = (slug) => `/api/admin/bundles/${enc(slug)}`
 const apiConcept = (slug, path) => `${apiBase(slug)}/concepts/${String(path).split('/').map(enc).join('/')}`
-const TAU = Math.PI * 2
-const GOLDEN = Math.PI * (3 - Math.sqrt(5))
-// A ring marks these trust tiers (the grammar: human-reviewed and verified).
-const RING = new Set(['human-reviewed', 'verified'])
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
-// fit is a text with an ellipsis when it is wider than the box it is drawn in.
-const fit = (ctx, text, max) => {
-  if (ctx.measureText(text).width <= max) return text
-  let end = text.length
-  while (end > 1 && ctx.measureText(`${text.slice(0, end)}…`).width > max) end -= 1
-  return `${text.slice(0, end)}…`
-}
-// hueOf is a type's place around the wheel: its name, hashed — the same on
-// every load, and a type keeps its hue wherever it is drawn.
-const hueOf = (type) => {
-  let h = 0
-  for (const ch of String(type || '')) h = (h * 31 + ch.codePointAt(0)) % 360
-  return h
-}
-// A star's size is the square root of its chunks, clamped.
-const radiusOf = (star) => clamp(3 + 1.6 * Math.sqrt(star.chunks || 0), 3, 12)
+const tokenOf = (canvas, name) => getComputedStyle(canvas).getPropertyValue(name).trim()
 // field reads a view's field under both key shapes the API answers with.
 const field = (obj, go, json) => (obj && typeof obj[go] !== 'undefined' ? obj[go] : obj ? obj[json] : undefined)
-
-// newLayout seeds n stars on a phyllotaxis spiral — evenly spread, and the
-// same on every load: no randomness. pairs is [from, to] by index, a pair a
-// line. The layout cools from one step to the next and is at rest when a
-// step is too small to see; a large bundle is cooled faster, so the work is
-// bounded.
-export function newLayout(n, pairs) {
-  const x = new Float32Array(n)
-  const y = new Float32Array(n)
-  for (let i = 0; i < n; i++) {
-    const r = 12 * Math.sqrt(i + 0.5)
-    x[i] = r * Math.cos(i * GOLDEN)
-    y[i] = r * Math.sin(i * GOLDEN)
-  }
-  const decay = n > 2500 ? 0.9 : n > 1200 ? 0.94 : 0.96
-  return { n, pairs, x, y, dx: new Float32Array(n), dy: new Float32Array(n), k: 40, temp: 60, tick: 0, ticks: Math.ceil(Math.log(0.4 / 60) / Math.log(decay)), decay }
-}
-
-// tick runs one round of the layout in place and says whether it is at
-// rest: every pair of stars near each other repels (the ideal distance k),
-// a line is a spring, and a mild pull keeps the map about its centre.
-export function tick(L) {
-  const { n, pairs, x, y, dx, dy, k } = L
-  dx.fill(0)
-  dy.fill(0)
-  const cut = k * k * 25
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++) {
-      const ex = x[i] - x[j]
-      const ey = y[i] - y[j]
-      let d2 = ex * ex + ey * ey
-      if (d2 > cut) continue
-      if (d2 < 0.01) d2 = 0.01
-      const d = Math.sqrt(d2)
-      const f = (k * k) / d
-      dx[i] += (ex / d) * f
-      dy[i] += (ey / d) * f
-      dx[j] -= (ex / d) * f
-      dy[j] -= (ey / d) * f
-    }
-  }
-  for (let e = 0; e < pairs.length; e += 2) {
-    const a = pairs[e]
-    const b = pairs[e + 1]
-    const ex = x[b] - x[a]
-    const ey = y[b] - y[a]
-    const d = Math.sqrt(ex * ex + ey * ey) || 0.1
-    const f = (d * d) / k
-    dx[a] += (ex / d) * f
-    dy[a] += (ey / d) * f
-    dx[b] -= (ex / d) * f
-    dy[b] -= (ey / d) * f
-  }
-  for (let i = 0; i < n; i++) {
-    dx[i] -= x[i] * 0.02
-    dy[i] -= y[i] * 0.02
-  }
-  for (let i = 0; i < n; i++) {
-    const m = Math.sqrt(dx[i] * dx[i] + dy[i] * dy[i]) || 1
-    const step = Math.min(m, L.temp)
-    x[i] += (dx[i] / m) * step
-    y[i] += (dy[i] / m) * step
-  }
-  L.temp *= L.decay
-  L.tick++
-  return L.temp < 0.4
-}
-
-// starAt is the star under a point of the canvas, by the page's own
-// arithmetic; -1 for empty space. A dimmed star (a search that does not
-// match it) is not under the pointer.
-function starAt(nodes, pos, view, px, py, match) {
-  let best = -1
-  let bestD = Infinity
-  for (let i = 0; i < nodes.length; i++) {
-    if (match && !match[i]) continue
-    const dx = pos.x[i] * view.k + view.tx - px
-    const dy = pos.y[i] * view.k + view.ty - py
-    const d = Math.hypot(dx, dy)
-    if (d <= Math.max(radiusOf(nodes[i]), 6) + 2 && d < bestD) {
-      best = i
-      bestD = d
-    }
-  }
-  return best
-}
 
 // drawMap paints the map: the lines, the stubs that leave the view, the
 // stars with their halos and rings, and — under the pointer — a star's
@@ -141,21 +37,11 @@ function drawMap(canvas, m) {
   const h = canvas.height / dpr
   if (w < 1 || h < 1) return
   const ctx = canvas.getContext('2d')
-  const css = getComputedStyle(canvas)
-  const token = (name) => css.getPropertyValue(name).trim()
-  const fg = token('--color-fg')
-  const muted = token('--color-muted')
-  const accent = token('--color-accent')
-  const surface = token('--color-raised')
-  const border = token('--color-border-strong')
-  const chroma = parseFloat(token('--star-chroma')) || 0.11
-  const light = { stable: parseFloat(token('--star-stable-l')) || 0.6, draft: parseFloat(token('--star-draft-l')) || 0.8, gone: parseFloat(token('--star-gone-l')) || 0.66 }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-  // An engine that does not know oklch keeps the colour it had: hsl then.
-  ctx.fillStyle = '#000000'
-  ctx.fillStyle = `oklch(${light.stable} ${chroma} 140)`
-  const okl = ctx.fillStyle !== '#000000'
-  const colour = (l, c, hue) => (okl ? `oklch(${l} ${c} ${hue})` : `hsl(${hue} 72% ${Math.round(l * 100)}%)`)
+  const paint = starPaint(ctx)
+  const fg = tokenOf(canvas, '--color-fg')
+  const muted = tokenOf(canvas, '--color-muted')
+  const border = tokenOf(canvas, '--color-border-strong')
+  const surface = paint.surface
   const { nodes, ends, pos, view, match, hovered, selected } = m
   const sx = (i) => pos.x[i] * view.k + view.tx
   const sy = (i) => pos.y[i] * view.k + view.ty
@@ -197,22 +83,7 @@ function drawMap(canvas, m) {
     const X = sx(i)
     const Y = sy(i)
     ctx.globalAlpha = match[i] ? 1 : 0.12
-    const hue = hueOf(n.type)
-    if (n.status === 'deprecated') {
-      // An outline only: the map's ground shows through it.
-      ctx.lineWidth = 1.25
-      ctx.strokeStyle = colour(light.gone, chroma, hue)
-      ctx.fillStyle = surface
-      ctx.beginPath()
-      ctx.arc(X, Y, r - 0.6, 0, TAU)
-      ctx.fill()
-      ctx.stroke()
-    } else {
-      ctx.fillStyle = colour(n.status === 'draft' ? light.draft : light.stable, chroma, hue)
-      ctx.beginPath()
-      ctx.arc(X, Y, r, 0, TAU)
-      ctx.fill()
-    }
+    drawStar(ctx, n, X, Y, r, paint)
     if (n.waiting_episodes > 0) {
       // A halo of small dots: the episodes waiting for the concept.
       ctx.fillStyle = muted
@@ -244,8 +115,8 @@ function drawMap(canvas, m) {
     const n = nodes[hovered]
     const title = n.title || n.path
     const facts = `${statusWord(n.status, n.type)} · ${n.type} · ${n.chunks} chunks · ${n.degree} links`
-    const body = token('--font-body')
-    const mono = token('--font-mono')
+    const body = tokenOf(canvas, '--font-body')
+    const mono = tokenOf(canvas, '--font-mono')
     // The box is as wide as its longest line and no wider than the canvas, and
     // it stays inside it: a long title is cut with an ellipsis, never by the edge.
     const room = w - 36
@@ -354,8 +225,8 @@ function Ends({ paths, onOpen }) {
 // StarReader is the concept a click opened, in the reader the content
 // browser uses: one read of the concept, the star's own facts beside it and
 // its lines as text. The whole of it — the chunks, the versions, the editor
-// — is Browse's.
-function StarReader({ slug, path, star, lines, onClose, onOpen }) {
+// — is Browse's. The Replay opens the same reader beside its field.
+export function StarReader({ slug, path, star, lines, onClose, onOpen, onBrowse }) {
   const [st, setSt] = useState({ data: null, error: null, tick: 0 })
   const heading = useRef(null)
   useEffect(() => {
@@ -442,7 +313,7 @@ function StarReader({ slug, path, star, lines, onClose, onOpen }) {
           <Reader body={file.body} slug={slug} path={path} />
         </>
       )}
-      <p>
+      <p onClick={onBrowse}>
         <Link to={browseTo(slug, path)} className="btn btn-quiet">
           Open in Browse
         </Link>
@@ -592,28 +463,9 @@ function StarMap({ slug }) {
         schedule()
         return
       }
-      fit(L.x, L.y)
+      const v = fitLayout(canvasRef.current, L.x, L.y)
+      if (v) view.current = v
       setLayout({ x: L.x, y: L.y })
-    }
-    // fit centres the map in its box.
-    const fit = (x, y) => {
-      const canvas = canvasRef.current
-      if (!canvas) return
-      const dpr = window.devicePixelRatio || 1
-      const w = canvas.width / dpr
-      const h = canvas.height / dpr
-      let x0 = Infinity
-      let y0 = Infinity
-      let x1 = -Infinity
-      let y1 = -Infinity
-      for (let i = 0; i < x.length; i++) {
-        x0 = Math.min(x0, x[i])
-        y0 = Math.min(y0, y[i])
-        x1 = Math.max(x1, x[i])
-        y1 = Math.max(y1, y[i])
-      }
-      const k = Math.min(1.6, (0.9 * Math.min(w / Math.max(x1 - x0, 1), h / Math.max(y1 - y0, 1))))
-      view.current = { k, tx: w / 2 - ((x0 + x1) / 2) * k, ty: h / 2 - ((y0 + y1) / 2) * k }
     }
     schedule()
     return () => {
@@ -736,6 +588,11 @@ function StarMap({ slug }) {
   }
 
   const shown = nodes.filter((_, i) => match[i])
+  // The list under the canvas is the order a star opened from it is walked in.
+  const order = shown.map((n) => n.path).join('\n')
+  useEffect(() => {
+    walker.drawn({ kind: 'map', slug, items: shown.map((n) => ({ bundle: slug, path: n.path })) })
+  }, [slug, order])
   const selectedIndex = selected ? nodes.findIndex((n) => n.path === selected) : -1
   const star = selectedIndex >= 0 ? nodes[selectedIndex] : null
   const under = hovered >= 0 ? nodes[hovered] : null
@@ -821,7 +678,7 @@ function StarMap({ slug }) {
               )}
             </div>
             {star && (
-              <StarReader key={star.path} slug={slug} path={star.path} star={star} lines={lines} onClose={close} onOpen={setSelected} />
+              <StarReader key={star.path} slug={slug} path={star.path} star={star} lines={lines} onClose={close} onOpen={setSelected} onBrowse={walker.openedBy({ kind: 'map', slug, back: `/map/${enc(slug)}` })} />
             )}
           </div>
           <p className="map-hover">{under ? `${under.title || under.path} — ${under.path}` : 'Hover a star for its title and path; click it to read the concept here, click empty space to close it. The wheel zooms, a drag moves the map.'}</p>

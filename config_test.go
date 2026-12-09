@@ -77,8 +77,7 @@ var settings = []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HTTP_AD
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI,
 	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools}
 
-// clearEnv unsets every setting (an empty value means "set to empty" for the
-// query instruction, so unset, not blank) and points ENV_FILE at nothing.
+// clearEnv unsets every setting (for the query instruction, empty means set to empty) and points ENV_FILE at nothing.
 func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range settings {
@@ -88,16 +87,14 @@ func clearEnv(t *testing.T) {
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
 }
 
-// withDatabase is the environment of a loadable configuration: clear, with
-// the one setting capsa cannot default.
+// withDatabase is the environment of a loadable configuration: clear, with the one setting capsa cannot default.
 func withDatabase(t *testing.T) {
 	t.Helper()
 	clearEnv(t)
 	t.Setenv("CAPSA_HELIX_URL", urlLocalHelix)
 }
 
-// refusal loads a configuration of env, on top of a loadable one, and
-// returns the error that refused it.
+// refusal loads a configuration of env, on top of a loadable one, and returns the error that refused it.
 func refusal(t *testing.T, env map[string]string) string {
 	t.Helper()
 	withDatabase(t)
@@ -214,9 +211,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 			assert.Contains(t, refusal(t, tt.env), tt.want)
 		})
 	}
-	// An API key alone is fine: the model defaults, and the default is the
-	// one the key is for. The check that a key needs a model is Validate's,
-	// for a configuration built by hand (TestValidate).
+	// An API key alone is fine: the model defaults. That a key needs a model is Validate's, for a Config built by hand.
 	withDatabase(t)
 	t.Setenv(envEmbeddingsBaseURL, urlXV1)
 	t.Setenv("CAPSA_EMBEDDINGS_API_KEY", "k")
@@ -225,9 +220,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	assert.Equal(t, defaultEmbeddingsModel, cfg.EmbeddingsModel)
 }
 
-// The task lease is a length: the default is 15 minutes, any positive
-// number of seconds is taken, and zero or a negative one is refused — a
-// lease that ends at once would hand every task to whoever asks.
+// The task lease is a length: a lease that ends at once would hand every task to whoever asks.
 func TestTaskLeaseConfig(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("CAPSA_HELIX_URL", urlLocalHelix)
@@ -245,11 +238,7 @@ func TestTaskLeaseConfig(t *testing.T) {
 	require.ErrorContains(t, (&Config{HelixURL: urlLocalHelix, TaskLease: -time.Second}).Validate(), "greater than 0")
 }
 
-// The query log's retention is a number of days: the default is 30 — the
-// number the documents proposed — 0 keeps every row (the fold still runs),
-// ten years is the most, and outside is refused with the setting's name. A
-// Config built by hand at zero keeps every row: nothing is deleted by a
-// configuration nobody wrote.
+// The query log's retention is a number of days: 0 keeps every row, ten years is the most, outside is refused.
 func TestQueryLogRetentionConfig(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("CAPSA_HELIX_URL", urlLocalHelix)
@@ -277,11 +266,7 @@ func TestQueryLogRetentionConfig(t *testing.T) {
 	require.ErrorContains(t, (&Config{HelixURL: urlLocalHelix, QueryLogRetentionDays: maxQueryLogRetentionDays + 1}).Validate(), "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650")
 }
 
-// An embeddings request's time is a length too: the default is 30 seconds,
-// any positive number of seconds is taken, and zero or a negative one is
-// refused. The provider the configuration builds gets the value — the
-// fallback endpoint too — and a request that runs out of it has its batch
-// split (internal/embed).
+// An embeddings request's time is a length too: zero or a negative one is refused, and both endpoints get the value.
 func TestEmbeddingsTimeoutConfig(t *testing.T) {
 	withDatabase(t)
 	t.Setenv(envEmbeddingsBaseURL, "http://127.0.0.1:8080/v1")
@@ -317,9 +302,7 @@ func mustProvider(t *testing.T, cfg *Config) embed.Provider {
 	return p
 }
 
-// clientsOf is the embeddings client under a provider built by NewProvider —
-// the one the query cache wraps — and, under a failover, the second
-// endpoint's (nil without one).
+// clientsOf is the client under the provider's query cache and, under a failover, the second endpoint's.
 func clientsOf(t *testing.T, p embed.Provider) (primary, secondary *embed.OpenAI) {
 	t.Helper()
 	if cached, ok := p.(*embed.Cached); ok {
@@ -338,9 +321,7 @@ func openAIOf(t *testing.T, p embed.Provider) *embed.OpenAI {
 	return client
 }
 
-// The MCP settings: the instructions come from a file that must hold
-// something, and the byte budget has a floor — under it no answer's own
-// fields would fit.
+// The MCP settings: the instructions come from a file that must hold something, and the byte budget has a floor.
 func TestMCPConfig(t *testing.T) {
 	withDatabase(t)
 	cfg, err := LoadConfig("")
@@ -375,16 +356,14 @@ func TestMCPConfig(t *testing.T) {
 	require.ErrorContains(t, (&Config{HelixURL: urlLocalHelix, InstructionsFile: filepath.Join(t.TempDir(), "none")}).Validate(), "CAPSA_INSTRUCTIONS_FILE:")
 	assert.NoError(t, os.WriteFile(file, []byte("ok"), 0o600))
 
-	// A Config built by hand: zero is the default, a budget under the floor
-	// is refused at load, with a clear message.
+	// A Config built by hand: zero is the default; a budget under the floor is refused at load.
 	require.NoError(t, (&Config{HelixURL: urlLocalHelix}).Validate())
 	require.ErrorContains(t, (&Config{HelixURL: urlLocalHelix, MaxResultBytes: 512}).Validate(), "at least 1024")
 	assert.Contains(t, refusal(t, map[string]string{envMCPMaxResultBytes: "512"}), "at least 1024")
 	assert.Contains(t, refusal(t, map[string]string{envMCPMaxResultBytes: "many"}), msgNotAnInteger)
 }
 
-// The tool groups: every group by default, an allow-list when one is given,
-// memory always among them whatever is asked.
+// The tool groups: every group by default, an allow-list when one is given, memory always among them.
 func TestToolGroupsConfig(t *testing.T) {
 	withDatabase(t)
 	cfg, err := LoadConfig("")
@@ -399,8 +378,7 @@ func TestToolGroupsConfig(t *testing.T) {
 		"padded":     {" memory , lint ", []string{groupLint, groupMemory}},
 		"duplicate":  {"lint,lint", []string{groupLint, groupMemory}},
 		"two groups": {"tasks,lint", []string{groupLint, groupMemory, "tasks"}},
-		// The consolidation queue is a group of its own: on by default, out
-		// of the catalog for an installation whose agents never consolidate.
+		// The consolidation queue is a group of its own: on by default, out when an installation's agents never consolidate.
 		"the queue alone":   {" consolidate ,memory", []string{"consolidate", groupMemory}},
 		"without the queue": {"memory,tasks,lint", []string{groupLint, groupMemory, "tasks"}},
 		"empty":             {",", mcp.AllGroups},
@@ -423,8 +401,7 @@ func TestToolGroupsConfig(t *testing.T) {
 	require.ErrorContains(t, (&Config{HelixURL: urlLocalHelix, Tools: []string{groupMemory, "notes"}}).Validate(), "unknown tool group")
 }
 
-// .env.example is the template a local setup starts from. Every key it lists
-// must be read by LoadConfig, and every setting must be in it.
+// Every key of .env.example is read by LoadConfig, and every setting is in it.
 func TestEnvExampleListsOnlyWhatTheServerReads(t *testing.T) {
 	const path = ".env.example"
 	clearEnv(t)
@@ -457,8 +434,7 @@ func TestEnvExampleListsOnlyWhatTheServerReads(t *testing.T) {
 	require.NoError(t, err, "the template as shipped loads and validates once the server is set")
 }
 
-// Reranking is off until an endpoint is set; the request shape follows the
-// host unless said otherwise; a floor is a number from 0 to 1.
+// Reranking is off until an endpoint is set; the request shape follows the host; a floor is a number from 0 to 1.
 func TestRerankConfig(t *testing.T) {
 	withDatabase(t)
 	cfg, err := LoadConfig("")
@@ -519,8 +495,7 @@ func TestRerankConfig(t *testing.T) {
 	})
 }
 
-// Validate is what the server and the commands run before anything else: a
-// hand-built configuration needs neither the defaults nor the env file.
+// Validate is what the server and the commands run first: a hand-built configuration needs neither the defaults nor the env file.
 func TestValidate(t *testing.T) {
 	tests := []struct {
 		name string
@@ -585,9 +560,7 @@ func lowestLevel(logger *slog.Logger) slog.Level {
 	return slog.LevelError + 1
 }
 
-// NewProvider builds the configured provider or nothing; NewRepo a
-// repository that holds no key — capsa stores plaintext, and no setting
-// takes one.
+// NewProvider builds the configured provider or nothing; NewRepo a repository that takes no key from any setting.
 func TestConstructors(t *testing.T) {
 	cfg := &Config{HelixURL: urlLocalHelix}
 	p, err := cfg.NewProvider()
@@ -608,19 +581,15 @@ func TestConstructors(t *testing.T) {
 	cfg.EmbeddingsBaseURL = ""
 	assert.Zero(t, cfg.VectorWidth(), "without a provider no vector index is built, whatever the setting says")
 
-	// A nil client keeps the hand-built configuration's meaning: no index is
-	// asked of any server, and the repository comes back over it — the
-	// test that passes a client wires it over the harness's server itself.
+	// A nil client keeps the hand-built configuration's meaning: no index is asked
+	// of any server, and the repository comes back over it.
 	repo, err := cfg.NewRepo(t.Context(), nil)
 	require.NoError(t, err)
 	assert.NotNil(t, repo)
 }
 
-// The query instruction follows the model when the setting is left to
-// capsa: a Qwen3 embedding model takes Qwen's, any other model none. Unset
-// used to give Qwen's instruction to every model — bge-m3, e5, OpenAI's —
-// unless the user knew to set the variable to an empty string. An
-// explicitly empty value stays empty; an explicit value wins.
+// The query instruction follows the model when the setting is left to capsa:
+// a Qwen3 embedding model takes Qwen's, any other none. An explicit value wins.
 func TestQueryInstructionFollowsTheModel(t *testing.T) {
 	for name, tc := range map[string]struct {
 		model       string
@@ -637,9 +606,7 @@ func TestQueryInstructionFollowsTheModel(t *testing.T) {
 		"e5":                                {model: "intfloat/multilingual-e5-large", want: ""},
 		"OpenAI":                            {model: "text-embedding-3-small", want: ""},
 		"an unknown model":                  {model: "some/model-capsa-never-heard-of", want: ""},
-		// An explicit value is taken as written — its last space is part of
-		// it (e5's prefix is `query: ` then the passage); it used to be
-		// trimmed, and the model saw `query:` glued to the query.
+		// An explicit value is taken as written: its last space is part of it (e5's prefix is `query: `).
 		"bge-m3 with an explicit value":          {model: modelBGEM3, instruction: instructionQuery, explicit: true, want: instructionQuery},
 		"the former default's text, set by hand": {model: modelQwenEmbedding8B, instruction: qwenQueryInstruction, explicit: true, want: qwenQueryInstruction},
 		"only a line break at its ends":          {model: modelBGEM3, instruction: "\r\nquery: \n", explicit: true, want: instructionQuery},
@@ -660,9 +627,7 @@ func TestQueryInstructionFollowsTheModel(t *testing.T) {
 	}
 }
 
-// The provider the configuration builds caches queries: a repeated query
-// is not sent again, and the provider's name — the vectors' identity — is
-// the wrapped one's.
+// The provider the configuration builds caches queries, and names the wrapped provider's model.
 func TestNewProviderCachesQueries(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("CAPSA_HELIX_URL", urlLocalHelix)
@@ -678,10 +643,8 @@ func TestNewProviderCachesQueries(t *testing.T) {
 	assert.Equal(t, embed.DefaultQueryCacheEntries, 4096, "4,096 vectors in fp16: 8 MB")
 }
 
-// The fallback endpoint: read, validated, and built into the provider as
-// the one more try — the same model and flags, its own key, a single
-// attempt. Without the setting nothing changes: the provider is the plain
-// client under the query cache.
+// The fallback endpoint is built into the provider as the one more try: the
+// same model and flags, its own key, a single attempt. Without the setting, nothing changes.
 func TestEmbeddingsFallback(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("CAPSA_HELIX_URL", urlLocalHelix)
@@ -714,8 +677,7 @@ func TestEmbeddingsFallback(t *testing.T) {
 	assert.Contains(t, err.Error(), "needs a first endpoint")
 }
 
-// failoverUnder is the failover under a provider built by NewProvider, if
-// there is one: the provider itself, or the one its query cache wraps.
+// failoverUnder is the failover under a provider built by NewProvider, if there is one.
 func failoverUnder(p embed.Provider) *embed.Failover {
 	if cached, ok := p.(*embed.Cached); ok {
 		p = cached.Inner()
@@ -724,11 +686,8 @@ func failoverUnder(p embed.Provider) *embed.Failover {
 	return fo
 }
 
-// .env.example's query instruction means what the built-in default does.
-// godotenv turns a \n into a newline only inside quotes, and the template's
-// line used to be unquoted: a configuration copied from it sent the model a
-// backslash and an n where the default has a newline — two instructions in
-// one installation, and the template's the wrong one.
+// .env.example's query instruction means what the built-in default does:
+// godotenv turns a written backslash-n into a newline only inside quotes, so the template's line is quoted.
 func TestEnvExampleQueryInstructionMeansTheDefault(t *testing.T) {
 	clearEnv(t)
 	raw, err := os.ReadFile(".env.example")
@@ -738,10 +697,7 @@ func TestEnvExampleQueryInstructionMeansTheDefault(t *testing.T) {
 	got := values["CAPSA_EMBEDDINGS_QUERY_INSTRUCTION"]
 	assert.Empty(t, got, "the default model takes no instruction: the template's value is empty")
 	assert.Equal(t, queryInstructionOf(defaultEmbeddingsModel), got, "the template's value is the default, byte for byte")
-	// And through the loader, as an env file: the template loads with no
-	// instruction — the default model's own. The Qwen3 instruction the
-	// template spells in a comment is the former default's: a user who sets
-	// that model spells it.
+	// Through the loader: the template loads with no instruction, the default model's own.
 	assert.Contains(t, string(raw), `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION="Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "`, "the instruction a Qwen3 model needs is in the template, for a user who sets that model")
 	env := filepath.Join(t.TempDir(), ".env.template")
 	require.NoError(t, os.WriteFile(env, raw, 0o600))
@@ -752,10 +708,7 @@ func TestEnvExampleQueryInstructionMeansTheDefault(t *testing.T) {
 	assert.Equal(t, 1024, cfg.EmbeddingsDim, "at its own width")
 }
 
-// The defaults of an unset configuration are the owner's decision of
-// 2026-12-06, each pinned: the model, its own width, the
-// input_type field the measured row ran with, and no instruction and no
-// prefix — the model adds its own.
+// The defaults of an unset configuration, each pinned: the model, its own width, the input_type field, and no instruction and no prefix.
 func TestTheDefaultModelIsPplxEmbedV2(t *testing.T) {
 	clearEnv(t)
 	withDatabase(t)
@@ -763,8 +716,7 @@ func TestTheDefaultModelIsPplxEmbedV2(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "perplexity/pplx-embed-v2-context-0.6b", cfg.EmbeddingsModel)
 	assert.Equal(t, 1024, cfg.EmbeddingsDim, "the model's own width, the width its row was measured at")
-	// Without a provider there is no width: the two vector indexes exist
-	// only once one is set, and are built at the model's then.
+	// Without a provider there is no width: the vector indexes are built once one is set.
 	assert.Equal(t, uint(0), cfg.VectorWidth(), "no provider, no width")
 	assert.Equal(t, store.FirstVectorDim, VectorDim, "the shipped width is the first one: the bare identities stay valid")
 	assert.True(t, cfg.EmbeddingsInputType, "input_type query/document on every request: the measured row ran with it")
@@ -779,18 +731,15 @@ func TestTheDefaultModelIsPplxEmbedV2(t *testing.T) {
 	assert.Equal(t, 1024, int(cfg.VectorWidth()), "and the vector indexes are built at it")
 }
 
-// An installation that ran the former default — its graph 512 wide — is
-// refused at its start under the new defaults: the index exists with another
-// definition. The refusal names the way out, and under the two variables it
-// names the same graph opens: nothing in it is dropped.
+// A graph 512 wide is refused at its start under the defaults that follow: the
+// index exists with another definition. Under the two variables it names, the same graph opens.
 func TestAGraphOfTheFormerDefaultIsRefusedAndNamesTheWayOut(t *testing.T) {
 	client := testdb.New(t)
 	for _, vix := range helixdb.VectorIndexes(VectorDim) {
 		require.NoError(t, client.Drop(t.Context(), vix))
 	}
 	t.Cleanup(func() {
-		// The shipped width back for the next test: on a context of the
-		// cleanup's own, best effort — the next test's Ensure builds them.
+		// The shipped width back for the next test: best effort, on a context of the cleanup's own.
 		ctx := context.Background()
 		for _, vix := range helixdb.VectorIndexes(512) {
 			_ = client.Drop(ctx, vix)
@@ -802,9 +751,7 @@ func TestAGraphOfTheFormerDefaultIsRefusedAndNamesTheWayOut(t *testing.T) {
 	_, err := former.NewRepo(t.Context(), client)
 	require.NoError(t, err)
 
-	// The new binary, the two variables unset — and its provider, as an
-	// installation that embedded its chunks has: without one there is no
-	// width and no refusal —: refused at its start.
+	// The new binary, the two variables unset and its provider built: refused at its start.
 	clearEnv(t)
 	withDatabase(t)
 	t.Setenv(envEmbeddingsBaseURL, urlXV1)
@@ -846,10 +793,8 @@ func TestAGraphOfTheFormerDefaultIsRefusedAndNamesTheWayOut(t *testing.T) {
 	assert.Empty(t, built, "nothing was dropped and built again")
 }
 
-// The width is the configured model's. CAPSA_EMBEDDINGS_DIM takes 64 to
-// 4096; the provider is asked for that width, the vector indexes are built
-// at it — never at a constant — and the repository takes it from the
-// configuration. Unset is the shipped 1024.
+// The width is the configured model's: CAPSA_EMBEDDINGS_DIM takes 64 to 4096,
+// the provider is asked for it and the indexes are built at it. Unset is the shipped width.
 func TestTheWidthOfTheVectorsIsTheConfiguredOnes(t *testing.T) {
 	withDatabase(t)
 	for _, dim := range []string{"64", "512", "768", "4096"} {
@@ -867,15 +812,12 @@ func TestTheWidthOfTheVectorsIsTheConfiguredOnes(t *testing.T) {
 		assert.Equal(t, uint(n), cfg.VectorWidth(), "and the indexes are built at it")
 	}
 
-	// The index's dimension is the configured one, on a server with no
-	// vector index to start from: a configuration of 768 builds the two at
-	// 768, and one of the shipped width is then refused — the index exists
-	// with another definition — until they are dropped and built again.
+	// A configuration of 768 builds the two indexes at 768, and one of the shipped
+	// width is then refused until they are dropped and built again.
 	client := testdb.NewDim(t, 0)
 	narrow := helixdb.VectorIndexes(768)
 	defer func() {
-		// Best effort, on a context of the cleanup's own: the server is left
-		// with no vector index, as the harness remembers it.
+		// Best effort, on a context of the cleanup's own: the server is left with no vector index.
 		ctx := context.Background()
 		for _, vix := range helixdb.VectorIndexes(768) {
 			_ = client.Drop(ctx, vix)
@@ -909,9 +851,7 @@ func TestTheWidthOfTheVectorsIsTheConfiguredOnes(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// The doctor counts the stored vectors another identity made — another
-// model's, recipe's or width's — and names `capsa index` while they wait: a
-// warning, never a failure, and no check without an identity.
+// The doctor counts the stored vectors another identity made and names `capsa index`: a warning, never a failure.
 func TestDoctorCountsTheVectorsThatWait(t *testing.T) {
 	client := testdb.New(t)
 	cfg := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: urlXV1, EmbeddingsModel: providerFake}
@@ -947,10 +887,7 @@ func TestDoctorCountsTheVectorsThatWait(t *testing.T) {
 	assert.Equal(t, StatusWarn, check(WithVectorIdentity(narrow.VectorIdentity())).Status)
 }
 
-// NewRepo ensures the graph's indexes as every process does at its start:
-// one dropped through the public Drop is built again, and one that exists
-// with another definition is refused with the doctor's own words — the
-// index named, the way out said.
+// NewRepo ensures the graph's indexes: one dropped is built again, one of another definition is refused in the doctor's own words.
 func TestNewRepoEnsuresTheIndexes(t *testing.T) {
 	client := testdb.New(t)
 	cfg := &Config{HelixURL: client.URL()}
@@ -958,8 +895,7 @@ func TestNewRepoEnsuresTheIndexes(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, repo)
 
-	// An index dropped through the public Drop is built again by the next
-	// process's NewRepo: the server holds nothing to build afterwards.
+	// An index dropped is built again by the next process's NewRepo: the server holds nothing to build afterwards.
 	ix, ok := helixdb.IndexOf("Concept", "status")
 	require.True(t, ok)
 	require.NoError(t, client.Drop(t.Context(), ix))
@@ -969,17 +905,13 @@ func TestNewRepoEnsuresTheIndexes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, built, "NewRepo built the dropped index: nothing was left to build")
 
-	// A definition the binary does not ask for — the vector index at a width
-	// no model of ours may have — is a conflict, named: NewRepo's error is
-	// the doctor's own words, and the doctor fails the same check.
+	// A definition the binary does not ask for is a conflict, named: NewRepo's error is the doctor's own words.
 	for _, vix := range helixdb.VectorIndexes(VectorDim) {
 		require.NoError(t, client.Drop(t.Context(), vix))
 	}
 	narrow := helixdb.VectorIndexes(3)
 	defer func() {
-		// The test's context is canceled by the time this runs, and the
-		// drops may race the body's own: best effort, on a context of the
-		// cleanup's own — the next test's Ensure builds the width back.
+		// The test's context is canceled by the time this runs: best effort, on a context of the cleanup's own.
 		ctx := context.Background()
 		for _, vix := range narrow {
 			_ = client.Drop(ctx, vix)
@@ -1005,9 +937,7 @@ func TestNewRepoEnsuresTheIndexes(t *testing.T) {
 	require.NotNil(t, indexes, "the doctor examines the indexes: %v", report.Checks)
 	assert.Equal(t, StatusFailed, indexes.Status)
 	assert.Equal(t, refused.Error(), indexes.Detail, "NewRepo says what the doctor says")
-	// The `vectors` check names `capsa index` only while the indexes agree
-	// with the configuration: here that command is refused as every process
-	// is, so the check counts nothing and points at the `indexes` check.
+	// The `vectors` check names `capsa index` only while the indexes agree with the configuration.
 	named := func(report *Report) Check {
 		for _, c := range report.Checks {
 			if c.Name == "vectors" {
@@ -1021,16 +951,13 @@ func TestNewRepoEnsuresTheIndexes(t *testing.T) {
 	assert.Contains(t, shut.Detail, "not counted while the indexes disagree")
 	assert.NotContains(t, shut.Fix, "capsa index", "the fix would name a way out that is shut")
 
-	// Dropped, the narrow indexes are built again at the width the provider
-	// names — the way out the doctor's fix names.
+	// Dropped, the narrow indexes are built again at the width the provider names.
 	for _, vix := range narrow {
 		require.NoError(t, client.Drop(t.Context(), vix))
 	}
 	_, err = withProvider.NewRepo(t.Context(), client)
 	require.NoError(t, err)
-	// The indexes agree with the configuration again: the check counts —
-	// an empty graph answers that every stored vector is the configured
-	// one's, and a waiting one would name `capsa index` again.
+	// The indexes agree with the configuration again: an empty graph answers that every stored vector is the configured one's.
 	open := named(mustDoctor(t, client, WithVectorIdentity("m@v2")))
 	assert.Equal(t, StatusOK, open.Status, "%v", open)
 	assert.Contains(t, open.Detail, "every stored vector")
@@ -1044,10 +971,8 @@ func mustDoctor(t *testing.T, client *helixdb.Client, opts ...DoctorOption) *Rep
 	return report
 }
 
-// The shipped recipe is v2 — the concept's title before the chunk's text: on
-// the graph 88.6 % R@5 against 80.0 % for v1, MRR 0.749 against 0.641, one
-// question lost of 70 (docs/benchmark.md). v1 stays a setting away, and the
-// identity of a vector follows it.
+// The shipped recipe is v2, the concept's title before the chunk's text, as the
+// benchmark measured it (docs/benchmark.md). v1 stays a setting away.
 func TestTheShippedRecipeIsV2(t *testing.T) {
 	clearEnv(t)
 	withDatabase(t)

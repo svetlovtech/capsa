@@ -14,14 +14,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The doctor says whose an unbounded scan is. The engine names a query shape
-// by the label it read whole, never by a request; the reads of the product
-// that stand are on one list (store.WholeLabelReads). After one of them the
-// doctor's check of `queries.unbounded_scans` is `ok` and names the label
-// with its reason, and nothing is to be run. A line of another label — a
-// page over a whole label, as the control of the service's test sends — is
-// a `warn` that keeps the engine's lines, capsa's own told apart in them.
-// Before any of them the engine's check is `pass`, and the doctor says so.
+// The doctor says whose an unbounded scan is: after a read on the list of the
+// ones that stand (store.WholeLabelReads) its check is `ok`; a line of another
+// label is a `warn` that keeps the engine's lines, capsa's own told apart in them.
 func TestDoctorSaysWhoseUnboundedScanItIs(t *testing.T) {
 	client := testdb.Another(t) // a server of this test's own: the diagnostics are a server's state, and the binary's shared one keeps what another test made
 	cfg := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: urlXV1, EmbeddingsModel: providerFake}
@@ -54,8 +49,7 @@ func TestDoctorSaysWhoseUnboundedScanItIs(t *testing.T) {
 	require.Equal(t, StatusOK, quiet.Status, "%v", quiet)
 	assert.Contains(t, quiet.Detail, "No unbounded scan", "the engine's own sentence while nothing is named: %v", quiet)
 
-	// The read that stands: a search over every bundle with
-	// include_deprecated filters nothing.
+	// The read that stands: a search over every bundle, deprecated concepts included, filters nothing.
 	_, err = svc.Search(ctx, reader, &service.Query{Text: "alpha", IncludeNotCurrent: true})
 	require.NoError(t, err)
 	own := named()
@@ -68,8 +62,7 @@ func TestDoctorSaysWhoseUnboundedScanItIs(t *testing.T) {
 	assert.Contains(t, own.Detail, "Nothing is to be run")
 	assert.Empty(t, own.Fix, "nothing to run: %v", own)
 
-	// A line of another label: a warning that keeps the labels and their
-	// counts.
+	// A line of another label: a warning that keeps the labels and their counts.
 	_, err = store.New(client).Rows(ctx, store.NewPage(helixdb.LabelVersion).Limit(0).Props("version"))
 	require.NoError(t, err)
 	foreign := named()
