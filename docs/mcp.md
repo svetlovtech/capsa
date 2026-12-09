@@ -215,7 +215,7 @@ content.
 | Method | Where | The call | The answer |
 | --- | --- | --- | --- |
 | `events/list` | `/mcp`, stdio | Nothing, or a page's `cursor` | `{resultType: "complete", events[{name, description, delivery: ["poll", "push"], inputSchema, payloadSchema}]}`, on one page. |
-| `events/poll` | `/mcp`, stdio | `name`; `arguments.bundle` (a slug: that bundle alone); `cursor` (null or absent: the head); `maxEvents` | `{resultType, events[{eventId, name, timestamp, data}], cursor, truncated, hasMore, nextPollMs}`, oldest first. The page is cut to the byte budget (§4) as any list is. `maxAgeMs` is accepted and not applied: the feed keeps every row, so `truncated` is false. |
+| `events/poll` | `/mcp`, stdio | `name`; `arguments.bundle` (a slug: that bundle alone); `cursor` (null or absent: the head); `maxEvents` (1 to 1 000 rows; 100 without one) | `{resultType, events[{eventId, name, timestamp, data}], cursor, truncated, hasMore, nextPollMs}`, oldest first. The page is cut to the byte budget (§4) as any list is. `maxAgeMs` is accepted and not applied: the feed keeps every row, so `truncated` is false. |
 | `events/stream` | `/mcp` alone | As the poll's, and `heartbeatMs` | The stream, below. |
 
 An unknown event name is refused with `NotFound` (-32023), a token without the
