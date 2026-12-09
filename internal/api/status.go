@@ -23,8 +23,6 @@ type statusView struct {
 	// a class and never a message, which can echo a key or an address. Absent
 	// when the last pass embedded everything it tried.
 	ProviderError embed.FailureClass `json:"provider_error,omitempty"`
-	// EpisodesWaiting is how many episodes wait in the consolidation queue, over every bundle.
-	EpisodesWaiting int `json:"episodes_waiting"`
 	// StaleEmbeddings counts the chunks that carry a vector another model
 	// made than the configured one: not ranked until `capsa index` has made
 	// them again.
@@ -73,20 +71,15 @@ func processMemory() memoryView {
 	return view
 }
 
-// status reports whether vector search is available, how many episodes wait,
-// how many chunks carry a stale vector, the indexing and the process's
-// memory, and, when the provider refused something in the last indexing
-// pass, why it did not embed: a class, never a message. `?rows=1` adds a
+// status reports whether vector search is available, how many chunks carry a
+// stale vector, the indexing and the process's memory, and, when the
+// provider refused something in the last indexing pass, why it did not
+// embed: a class, never a message. `?rows=1` adds a
 // row a bundle, the listing that walks every chunk, which the screen asks
 // on a mount and on a refresh alone. It is whole-installation data: a
 // bundle-restricted token reads a bundle's row on /bundles alone.
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	if !wholeInstallation(w, r) {
-		return
-	}
-	waiting, err := h.svc.WaitingEpisodes(r.Context())
-	if err != nil {
-		respond(w, nil, err)
 		return
 	}
 	stale, err := h.svc.StaleEmbeddings(r.Context())
@@ -99,7 +92,7 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	view := statusView{Embeddings: h.svc.HasEmbeddings(), ProviderError: h.svc.ProviderFailure(), EpisodesWaiting: waiting, StaleEmbeddings: stale,
+	view := statusView{Embeddings: h.svc.HasEmbeddings(), ProviderError: h.svc.ProviderFailure(), StaleEmbeddings: stale,
 		Reranker: h.svc.RerankerName(), ChunksIndexed: indexed, ChunksTotal: total, Memory: processMemory()}
 	if r.URL.Query().Get("rows") == "1" {
 		if view.Bundles, err = h.svc.IndexingRows(r.Context()); err != nil {

@@ -2,7 +2,6 @@ package api
 
 import (
 	"net/http"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -12,30 +11,22 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The fixtures of the three writes of /api/v1: a concept with two headings
-// to edit, a human-reviewed one that a write citing episodes must leave
-// alone, and the episode the fixture remembered (f.episode), waiting in ops.
+// The fixtures of the writes of /api/v1: a concept with two headings to
+// edit, in ops.
 
 const (
 	v1ContentDeploy = "---\ntype: How-to\n---\nDeploy\n\n## Rollback\n\nRun the rollback script.\n\n## Verify\n\nCheck the row counts.\n"
-	v1ContentSeen   = "---\ntype: Playbook\ntitle: t\ngenerated: { by: process:x, at: 2026-01-01T00:00:00Z }\nverified: { by: human:anne, at: 2026-02-01T00:00:00Z }\n---\nBody.\n"
 	v1PathDeploy    = V1Prefix + "/bundles/ops/concepts/howto/deploy"
-	v1PathSeen      = V1Prefix + "/bundles/ops/concepts/runbooks/seen"
-	v1PathRemember  = V1Prefix + "/bundles/ops/episodes"
 )
 
-// newV1WriteFix is newV1Fix with the two concepts: the human-reviewed one is
-// put through the admin token — a verified event takes admin.
+// newV1WriteFix is newV1Fix with the concept to edit, put through the write
+// token.
 func newV1WriteFix(t *testing.T) v1Fix {
 	t.Helper()
 	f := newV1Fix(t)
 	w, err := f.svc.Authenticate(t.Context(), f.writer)
 	require.NoError(t, err)
 	_, _, err = f.svc.PutConcept(t.Context(), w, slugOps, "howto/deploy", v1ContentDeploy)
-	require.NoError(t, err)
-	a, err := f.svc.Authenticate(t.Context(), f.admin)
-	require.NoError(t, err)
-	_, _, err = f.svc.PutConcept(t.Context(), a, slugOps, "runbooks/seen", v1ContentSeen)
 	require.NoError(t, err)
 	return f
 }
@@ -65,40 +56,6 @@ func doorRows(rows []store.AuditEntry) []store.AuditEntry {
 	return mine
 }
 
-// TestV1Remember pins the remember of /api/v1: 201 with the episode's id, a row in the bundle's log
-// and in the audit under api:<token>, and its refusals: 400, 422, 404 and 403 twice.
-func TestV1Remember(t *testing.T) {
-	f := newV1WriteFix(t)
-	r := call(t, f.h, http.MethodPost, v1PathRemember, f.writer, `{"text":"a note remembered through the door"}`)
-	require.Equal(t, http.StatusCreated, r.status, r.raw)
-	id, ok := r.obj()["episode_id"].(float64)
-	require.True(t, ok, "the id: %s", r.raw)
-	assert.Greater(t, int64(id), f.episode, "a new episode, after the fixture's")
-	w, err := f.svc.Authenticate(t.Context(), f.writer)
-	require.NoError(t, err)
-	log, err := f.svc.Episodes(t.Context(), w, slugOps, store.EpisodeFilter{}, 50)
-	require.NoError(t, err)
-	found := false
-	for _, e := range log.Episodes {
-		found = found || e.ID == int64(id)
-	}
-	assert.True(t, found, "the episode is in the bundle's log")
-	// The fixture's own episode is in the log too, under the service's name: the route's row is the one
-	// under api:<token>.
-	rows := doorRows(auditRows(t, &f, "episode.remember"))
-	require.Len(t, rows, 1)
-	assert.Equal(t, "api:writer", rows[0].Actor)
-	assert.NotContains(t, string(rows[0].Detail), "a note remembered", "identifiers only")
-
-	assert.Equal(t, http.StatusBadRequest, call(t, f.h, http.MethodPost, v1PathRemember, f.writer, `{"text":"  "}`).status, "an empty text")
-	assert.Equal(t, http.StatusUnprocessableEntity, call(t, f.h, http.MethodPost, v1PathRemember, f.writer, `{`).status, "a malformed body")
-	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodPost, V1Prefix+"/bundles/ghost/episodes", f.writer, `{"text":"x"}`).status, "an unknown bundle: created on first use by memory_remember, not here")
-	assert.Equal(t, http.StatusForbidden, call(t, f.h, http.MethodPost, V1Prefix+"/bundles/else/episodes", f.other, `{"text":"x"}`).status, "a bundle outside the token's list")
-	assert.Equal(t, http.StatusForbidden, call(t, f.h, http.MethodPost, v1PathRemember, f.reader, `{"text":"x"}`).status, "no write scope")
-	assert.Equal(t, http.StatusMethodNotAllowed, call(t, f.h, http.MethodPost, Prefix+"/bundles/ops/episodes", f.admin, `{"text":"x"}`).status, "not under /api/admin: only its GET is there")
-	assert.Len(t, doorRows(auditRows(t, &f, "episode.remember")), 1, "a refused write leaves no row")
-}
-
 // TestV1Edit pins the edit of /api/v1: the concept as the edit left it, expected_version as
 // everywhere, and the service's refusals with their statuses: 400, 400, 404 and 409.
 func TestV1Edit(t *testing.T) {
@@ -125,8 +82,6 @@ func TestV1Edit(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, call(t, f.h, http.MethodPatch, v1PathDeploy, f.writer, `{"section":"Verify","delete":true,"content":"x"}`).status, "a delete takes no content")
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodPatch, v1PathDeploy, f.writer, `{"section":"Nowhere","content":"x"}`).status, "a heading the body has not")
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodPatch, V1Prefix+"/bundles/ops/concepts/howto/none", f.writer, `{`+replace+`}`).status, "a concept that is not there")
-	assert.Equal(t, http.StatusConflict, call(t, f.h, http.MethodPatch, v1PathSeen, f.writer,
-		`{"section":"More","append":true,"content":"x","derived_from":[`+itoa(f.episode)+`]}`).status, "a human-reviewed concept is not rewritten by a write that cites episodes")
 
 	// /api/v1's refusals: the bundle, the scope.
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodPatch, V1Prefix+"/bundles/ghost/concepts/a", f.writer, `{`+replace+`}`).status, "an unknown bundle")
@@ -188,7 +143,7 @@ func TestV1Deprecate(t *testing.T) {
 	assert.Equal(t, "api:writer", rows[0].Actor)
 }
 
-// TestV1WriteIndex: a token of the write scope alone sees the three among
+// TestV1WriteIndex: a token of the write scope alone sees the two among
 // the routes it may call, and nothing is planned.
 func TestV1WriteIndex(t *testing.T) {
 	f := newV1Fix(t)
@@ -200,12 +155,9 @@ func TestV1WriteIndex(t *testing.T) {
 		m := line.(map[string]any)
 		lines = append(lines, m["method"].(string)+" "+m["path"].(string))
 	}
-	for _, want := range []string{"POST /api/v1/bundles/{slug}/episodes", "PATCH /api/v1/bundles/{slug}/concepts/{path}", "DELETE /api/v1/bundles/{slug}/concepts/{path}"} {
+	for _, want := range []string{"PATCH /api/v1/bundles/{slug}/concepts/{path}", "DELETE /api/v1/bundles/{slug}/concepts/{path}"} {
 		assert.Contains(t, lines, want)
 	}
 	_, planned := r.obj()["planned"]
 	assert.False(t, planned, "nothing is planned")
 }
-
-// itoa is an episode's id in a body.
-func itoa(n int64) string { return strconv.FormatInt(n, 10) }

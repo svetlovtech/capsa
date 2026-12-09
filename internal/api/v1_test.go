@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -18,12 +17,11 @@ import (
 // v1Fix is a mounted server with two bundles and four tokens: full (read and
 // write), reader (read), writer (write) and other (read and write, restricted
 // to ops — else is a foreign bundle to it). A concept stands in each bundle,
-// a task and an episode in ops.
+// a task in ops.
 type v1Fix struct {
 	svc                                *service.Service
 	h                                  http.Handler
 	admin, full, reader, writer, other string
-	episode                            int64
 }
 
 func newV1Fix(t *testing.T) v1Fix {
@@ -52,8 +50,6 @@ func newV1Fix(t *testing.T) v1Fix {
 	}
 	_, err = svc.TaskCreate(t.Context(), tok, slugOps, service.TaskInput{Path: "tasks/first", Title: titleFirst, Body: "1. Do it"})
 	require.NoError(t, err)
-	f.episode, err = svc.Remember(t.Context(), tok, "ops", "a note waiting in the queue")
-	require.NoError(t, err)
 	return f
 }
 
@@ -62,14 +58,10 @@ func v1Body(rt route) string {
 	switch rt.pattern + " " + rt.method {
 	case "/bundles/{slug}/concepts/{path...} PUT":
 		return `{"content":"---\ntype: How-to\n---\nДеплой\nШаг один, изменён.\n","expected_version":1}`
-	case "/bundles/{slug}/episodes POST":
-		return `{"text":"a note remembered through the door"}`
 	case "/bundles/{slug}/concepts/{path...} PATCH": // the seeded concept has no heading to replace: an append
 		return `{"section":"Notes","append":true,"content":"A note from the door."}`
 	case "/bundles/{slug}/concepts/{path...} DELETE":
 		return ``
-	case "/bundles/{slug}/episodes/consolidate POST":
-		return `{}`
 	case "/bundles/{slug}/lint/fix POST":
 		return `{}`
 	case "/bundles/{slug}/tasks POST":
@@ -89,7 +81,6 @@ func (f *v1Fix) path(pattern, slug string) string {
 	path := strings.ReplaceAll(pattern, "{slug}", slug)
 	path = strings.ReplaceAll(path, "{path...}", "howto/x")
 	path = strings.ReplaceAll(path, "{n}", "1")
-	path = strings.ReplaceAll(path, "{id}", strconv.FormatInt(f.episode, 10))
 	return V1Prefix + path
 }
 
@@ -106,8 +97,6 @@ func TestV1Routes(t *testing.T) {
 		"POST /bundles/{slug}/tasks/reopen": http.StatusOK,
 		// the seeded concept exists: the put stores over it
 		"PUT /bundles/{slug}/concepts/{path...}": http.StatusOK,
-		// an empty list of episodes is refused: 1..200
-		"POST /bundles/{slug}/episodes/consolidate": http.StatusBadRequest,
 		// a task that is done is neither open nor in progress: an invalid request
 		"POST /bundles/{slug}/tasks/cancel": http.StatusBadRequest,
 	}
@@ -170,8 +159,6 @@ func v1Query(pattern string) string {
 		return "?since=0"
 	case "/bundles/{slug}/tasks/notes":
 		return "?path=tasks/first"
-	case "/bundles/{slug}/episodes/inbox":
-		return "?limit=5"
 	}
 	return ""
 }
@@ -219,7 +206,7 @@ func TestV1Index(t *testing.T) {
 	for _, tok := range []struct {
 		name, plaintext string
 		reads, writes   int
-	}{{"full", f.full, 15, 16}, {"reader", f.reader, 15, 0}, {"writer", f.writer, 0, 16}, {"other", f.other, 15, 16}} {
+	}{{"full", f.full, 12, 14}, {"reader", f.reader, 12, 0}, {"writer", f.writer, 0, 14}, {"other", f.other, 12, 14}} {
 		r := call(t, f.h, "GET", "/api/v1", tok.plaintext, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		require.Equal(t, APIVersion, r.obj()["version"], tok.name)
@@ -239,7 +226,7 @@ func TestV1Index(t *testing.T) {
 		assert.Equal(t, tok.reads, reads, "%s: the reads it may call", tok.name)
 		assert.Equal(t, tok.writes, writes, "%s: the writes it may call", tok.name)
 		_, planned := r.obj()["planned"]
-		assert.False(t, planned, "%s: nothing is planned; the three writes are among the routes", tok.name)
+		assert.False(t, planned, "%s: nothing is planned; the two writes are among the routes", tok.name)
 	}
 	assert.Equal(t, http.StatusUnauthorized, call(t, f.h, "GET", V1Prefix+"/bundles", "", "").status, "no token")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, "GET", V1Prefix+"/bundles", "not-a-token", "").status, "an unknown token")

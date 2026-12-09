@@ -1,8 +1,8 @@
 // Package api holds the admin HTTP handlers under /api/admin: the bundles,
 // concepts (read, written and searched), tokens, statistics, the query log
 // and the audit log. Every route needs a bearer token with the admin scope. A
-// token restricted to some bundles sees only those bundles, their concepts
-// and episodes; the routes that show the whole installation (status,
+// token restricted to some bundles sees only those bundles and their
+// concepts; the routes that show the whole installation (status,
 // statistics, queries, audit, tokens, creating bundles) need an unrestricted
 // admin token.
 package api

@@ -55,7 +55,7 @@ func queriesOf(t *testing.T, v any) []string {
 func TestAdminQueriesFiltered(t *testing.T) {
 	repo, svc, h, admin, _ := logsAPI(t)
 	logQuery(t, repo, "memory_search", "vector", "first")
-	logQuery(t, repo, "memory_inbox", "time", "second")
+	logQuery(t, repo, "memory_get", "id", "second")
 	logQuery(t, repo, "memory_search", "vector+rerank", "third")
 
 	r := call(t, h, methodGET, "/api/admin/queries?limit=2", admin, "")
@@ -84,7 +84,7 @@ func TestAdminQueriesFiltered(t *testing.T) {
 		"by tool":       {"tool=memory_search", "third,first"},
 		"by mode":       {"mode=vector", "first"},
 		"a joined mode": {"mode=vector%2Brerank", "third"},
-		"by both":       {"tool=memory_inbox&mode=time", "second"},
+		"by both":       {"tool=memory_get&mode=id", "second"},
 		"nobody's":      {"tool=nobody", ""},
 	} {
 		t.Run(name, func(t *testing.T) {

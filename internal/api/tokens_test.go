@@ -16,7 +16,7 @@ import (
 // answers, with the indexing's counts, how many of a bundle's episodes wait
 // and when the bundle was made — every bundle in one answer.
 func TestAdminBundlesCarryTheQueueAndTheDate(t *testing.T) {
-	svc, h, admin, _ := inboxAPI(t, nil)
+	svc, h, admin, _ := loggedAPI(t)
 	tok, err := svc.Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	for _, slug := range []string{slugOps, "empty"} {
@@ -52,7 +52,7 @@ func TestAdminBundlesCarryTheQueueAndTheDate(t *testing.T) {
 // carries the plaintext; the listing shows a prefix and when the token was
 // used last (a search moves it), never the hash.
 func TestAdminTokenRoutesLogNoSecret(t *testing.T) {
-	svc, h, admin, logs := inboxAPI(t, nil)
+	svc, h, admin, logs := loggedAPI(t)
 	r := call(t, h, methodPOST, "/api/admin/tokens", admin, `{"name":"agent","scopes":["read","admin"],"bundles":[]}`)
 	require.Equal(t, http.StatusCreated, r.status, r.raw)
 	body := r.obj()
