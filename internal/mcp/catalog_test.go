@@ -257,8 +257,8 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:            {31460, 4860, 10800, 12590, 1470}, // 30 542 B, 7 255 tokens at 4.21 B/t, 2026-12-09: descriptions 4 717, input 10 476, output 12 217, annotations 1 426
-	GroupMemory:          {13170, 2310, 5410, 4110, 710},    // 13 100 B, 3 112 tokens at 4.21 B/t, 2026-12-09: descriptions 2 234, input 5 250, output 3 982, annotations 686
+	groupsAll:            {31460, 4860, 11230, 12590, 1470}, // 30 542 B, 7 255 tokens at 4.21 B/t, 2026-12-09: memory_search's path_prefix and stale; descriptions 4 717, input 10 899, output 12 217, annotations 1 426
+	GroupMemory:          {13240, 2310, 5410, 4110, 710},    // 13 234 B, 3 143 tokens at 4.21 B/t, 2026-12-09: memory_search's path_prefix and stale, and filtered in its answer; descriptions 2 234, input 5 354, output 4 013, annotations 686
 	"memory+consolidate": {18190, 3020, 7100, 6390, 870},    // 17 975 B, 4 270 tokens at 4.21 B/t, 2026-12-09: descriptions 2 929, input 6 885, output 6 196, annotations 841
 	groupsMemoryLint:     {18100, 2840, 6170, 7410, 870},    // 17 883 B, 4 248 tokens at 4.21 B/t, 2026-12-09: descriptions 2 749, input 5 990, output 7 187, annotations 842
 	"memory+tasks":       {21520, 3620, 8680, 7010, 1150},   // 21 203 B, 5 036 tokens at 4.21 B/t, 2026-12-09: descriptions 3 507, input 8 420, output 6 798, annotations 1 115
@@ -370,7 +370,7 @@ func TestParameterRatchet(t *testing.T) {
 		taskCreateTool.Name: {keyDescription: "goes in body"},
 	}
 	table := map[string][2]string{
-		toolMemorySearch:      {"include_deprecated", "query"},
+		toolMemorySearch:      {"include_deprecated path_prefix stale", "query"},
 		toolMemoryGet:         {hintBundlePath, hintBundlePath},
 		toolMemoryList:        {"bundle include_deprecated", keyBundle},
 		toolMemoryChanges:     {"", ""},
@@ -421,7 +421,7 @@ func TestParameterRatchet(t *testing.T) {
 			withBundle++
 		}
 	}
-	assert.Equal(t, 22, undescribed, "the parameters without a description") // 20 + task_note's bundle and path
+	assert.Equal(t, 24, undescribed, "the parameters without a description") // 22 + memory_search's path_prefix and stale
 	assert.Equal(t, 13, withBundle, "the tools that require bundle")         // 12 + task_note
 }
 

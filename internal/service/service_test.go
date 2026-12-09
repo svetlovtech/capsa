@@ -800,6 +800,51 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		assert.ElementsMatch(t, []string{fixtureAlpha, fixtureAlpha, fixtureBeta, fixtureBeta}, only(res))
 	}
 
+	// A path prefix and a staleness filter hold beside the restriction in both modes: the prefix
+	// leaves out every concept that is not under it, and a stale hit never takes a place among
+	// the answer's — nor the other bundle's.
+	for slug, text := range map[string]string{
+		fixtureAlpha: "Альфа-деплой по-старому",
+		fixtureBeta:  "Бета-деплой по-старому",
+	} {
+		_, _, err = svc.PutConcept(t.Context(), writer, slug, "facts/deploy-old", "---\ntype: Playbook\nstale_after: 2020-01-01\n---\n"+text+"\n")
+		require.NoError(t, err)
+	}
+	fake.Err = nil
+	_, err = svc.IndexPending(t.Context(), 10)
+	require.NoError(t, err)
+	paths := func(res *Result) []string {
+		out := make([]string, 0, len(res.Hits))
+		for _, h := range res.Hits {
+			out = append(out, h.Path)
+		}
+		return out
+	}
+	for name, down := range map[string]bool{ModeVector: false, ftsMode: true} {
+		fake.Err = nil
+		if down {
+			fake.Err = errors.New("provider down")
+		}
+		res, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, PathPrefix: "facts/", Stale: store.StaleExclude})
+		require.NoError(t, err, name)
+		assert.Empty(t, res.Hits, "%s: every concept under the prefix is stale", name)
+		assert.Positive(t, res.Filtered, "%s: the answer says how many the filter took out", name)
+		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, PathPrefix: "facts/", Stale: store.StaleOnly})
+		require.NoError(t, err, name)
+		assert.ElementsMatch(t, []string{"facts/deploy-old"}, paths(res), "%s: the token's stale concept alone", name)
+		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Stale: store.StaleOnly})
+		require.NoError(t, err, name)
+		assert.ElementsMatch(t, []string{"facts/deploy-old"}, paths(res), "%s: stale only, no prefix: still the token's alone", name)
+		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Stale: store.StaleExclude})
+		require.NoError(t, err, name)
+		assert.NotContains(t, paths(res), "facts/deploy-old", "%s: a stale hit is never answered", name)
+		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, PathPrefix: "nowhere/"})
+		require.NoError(t, err, name)
+		assert.Empty(t, res.Hits, "%s: a prefix nothing is under answers an empty page", name)
+	}
+	_, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Stale: "sometimes"})
+	require.ErrorIs(t, err, ErrInvalidStale)
+
 	// The feed is a read like the others: with no bundle named the restricted token never
 	// sees a change of the other bundle; a foreign bundle named is not found; its own narrows it.
 	feed, err := svc.Changes(t.Context(), reader, new(int64(0)), "", 0)

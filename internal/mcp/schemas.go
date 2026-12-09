@@ -17,6 +17,8 @@ const searchSchema = `{
     "tags": {"type": "array", "items": {"type": "string"}, "description": "Any of these tags"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Chunks, 1 to 50; default 8"},
     "include_deprecated": {"type": "boolean"},
+    "path_prefix": {"type": "string", "minLength": 1},
+    "stale": {"type": "string", "enum": ["any", "only", "exclude"]},
     "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "heading", "text", "score", "version"]}, "uniqueItems": true, "minItems": 1, "description": "Only these keys of each hit; absent: every key. path and score is the search-then-get pattern"}
   },
   "required": ["query"],

@@ -159,6 +159,11 @@ func TestSearchFiltersHoldInBothModes(t *testing.T) {
 		{"a bundle inside the restriction", Filter{BundleID: kb.ID, BundleIDs: []string{kb.ID, ops.ID}}, []string{pathConventionsDeploy, pathHostsContaboMain}},
 		{"a bundle outside the restriction", Filter{BundleID: kb.ID, BundleIDs: []string{ops.ID}}, nil},
 		{"a bundle nobody restricted", Filter{BundleID: ops.ID}, []string{pathElsewhere}},
+		{"a path prefix", Filter{PathPrefix: "conventions/"}, []string{pathConventionsDeploy}},
+		{"a path prefix with the not-current", Filter{PathPrefix: "conventions/", IncludeNotCurrent: true}, []string{pathConventionsDeploy, "conventions/old"}},
+		{"a path prefix that is a folder's own name", Filter{PathPrefix: "hosts"}, []string{pathHostsContaboMain}},
+		{"a path prefix inside the restriction", Filter{PathPrefix: "conventions/", BundleIDs: []string{kb.ID, ops.ID}}, []string{pathConventionsDeploy}},
+		{"a path prefix nothing is under", Filter{PathPrefix: "facts/"}, nil},
 	} {
 		for _, mode := range modes {
 			hits, err := mode.run(&tc.filter, 50)

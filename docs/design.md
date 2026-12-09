@@ -97,7 +97,10 @@ What the OKF consumer does with a file (`okf/okf.go`):
   restriction holds whether or not a bundle is named
   (`TestTokenBundleRestrictionHoldsInEverySearchMode`). Only `draft` and
   `stable` concepts match by default (§2); a task's status is outside that
-  vocabulary.
+  vocabulary. `PathPrefix` keeps the concepts whose path starts with it, in
+  the same request and in both modes. `Stale` is not in the request:
+  staleness is under no index, so the service applies it to the candidates a
+  search read, before the reranker chooses its documents and the answer is cut.
 3. Vector search, when a provider is configured and answers. The service asks a
   pool of `limit × 4` candidates (wider with a reranker) from the engine's
   vector index, which orders by distance alone, and sets the order among equal

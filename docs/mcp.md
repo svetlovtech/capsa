@@ -68,24 +68,24 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 9 | 17 855 | 17 855 |
-| `all` | `write` | 18 | 30 841 | 30 841 |
-| `all` | `all` | 18 | 30 841 | 30 841 |
-| `memory` | `read` | 5 | 8 078 | 8 078 |
-| `memory` | `write` | 9 | 13 090 | 13 090 |
-| `memory` | `all` | 9 | 13 090 | 13 090 |
-| `memory+consolidate` | `read` | 6 | 11 469 | 11 469 |
-| `memory+consolidate` | `write` | 11 | 17 965 | 17 965 |
-| `memory+consolidate` | `all` | 11 | 17 965 | 17 965 |
-| `memory+lint` | `read` | 7 | 12 861 | 12 861 |
-| `memory+lint` | `write` | 11 | 17 873 | 17 873 |
-| `memory+lint` | `all` | 11 | 17 873 | 17 873 |
-| `memory+tasks` | `read` | 6 | 9 681 | 9 681 |
-| `memory+tasks` | `write` | 14 | 21 183 | 21 183 |
-| `memory+tasks` | `all` | 14 | 21 183 | 21 183 |
-| `core` | `read` | 3 | 4 980 | 4 980 |
-| `core` | `write` | 5 | 8 502 | 8 502 |
-| `core` | `all` | 5 | 8 502 | 8 502 |
+| `all` | `read` | 9 | 17 989 | 17 989 |
+| `all` | `write` | 18 | 30 975 | 30 975 |
+| `all` | `all` | 18 | 30 975 | 30 975 |
+| `memory` | `read` | 5 | 8 212 | 8 212 |
+| `memory` | `write` | 9 | 13 224 | 13 224 |
+| `memory` | `all` | 9 | 13 224 | 13 224 |
+| `memory+consolidate` | `read` | 6 | 11 603 | 11 603 |
+| `memory+consolidate` | `write` | 11 | 18 099 | 18 099 |
+| `memory+consolidate` | `all` | 11 | 18 099 | 18 099 |
+| `memory+lint` | `read` | 7 | 12 995 | 12 995 |
+| `memory+lint` | `write` | 11 | 18 007 | 18 007 |
+| `memory+lint` | `all` | 11 | 18 007 | 18 007 |
+| `memory+tasks` | `read` | 6 | 9 815 | 9 815 |
+| `memory+tasks` | `write` | 14 | 21 317 | 21 317 |
+| `memory+tasks` | `all` | 14 | 21 317 | 21 317 |
+| `core` | `read` | 3 | 5 114 | 5 114 |
+| `core` | `write` | 5 | 8 636 | 8 636 |
+| `core` | `all` | 5 | 8 636 | 8 636 |
 | — | `instructions` | — | 845 |
 
 A group set is a value of `CAPSA_TOOLS` (`all` is every group, `+` adds a
@@ -133,7 +133,7 @@ bundle (`TestParameterRatchet`).
 
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
-| `memory_search` | read | `query` (required), `bundle`, `type` (an exact, case-sensitive match), `tags[]` (a concept carrying any of them), `limit` (1–50, default 8), `include_deprecated`, `fields[]` (the hit's keys; at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?}`. Does not search the episode log. `mode` is `vector`, or `fts` when no embeddings provider answered and the word search did (BM25), with `+rerank` when a reranker ordered the candidates. `score` is the cosine similarity in `vector` mode and the BM25 score in `fts`; the two are not comparable. `fields` projects each hit to the named keys. |
+| `memory_search` | read | `query` (required), `bundle`, `type` (an exact, case-sensitive match), `tags[]` (a concept carrying any of them), `limit` (1–50, default 8), `include_deprecated`, `path_prefix` (only the concepts whose path starts with it, e.g. `facts/`), `stale` (`any`, the default; `only`: `stale_after` has passed; `exclude`: none of those), `fields[]` (the hit's keys; at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?, filtered?}`. Does not search the episode log. `filtered` is how many candidates `stale` took out of the pool before the answer was chosen; a short answer after many is the pool's end. `mode` is `vector`, or `fts` when no embeddings provider answered and the word search did (BM25), with `+rerank` when a reranker ordered the candidates. `score` is the cosine similarity in `vector` mode and the BM25 score in `fts`; the two are not comparable. `fields` projects each hit to the named keys. |
 | `memory_get` | read | `bundle`, `path` (required), `near`, `offset`, `limit`, `section` (a heading, as `memory_edit` names one: `Rollback`, or `Restore > Backup` when the text appears twice), `version` (minimum 1) | `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, near?, near_pending?, truncated, next_offset?, content_bytes?, section?, next_section?, latest_version?, current?, neighbors_total?}`; a neighbour is `{path, kind, out}` — `out` true when the link leaves the concept. `near: true` adds `near`, the concept's three nearest of its bundle by their vectors, the nearest first — `{path, title, score}` — or `near_pending: true` while the pass has not made them. With neither `section` nor `version`: the file as it stands. With `section` (`{"bundle": "ops", "path": "runbooks/restore", "section": "Rollback"}`): the section's text alone — `section` is the heading as the file writes it and `next_section` the heading that follows it, absent at the last. With `version` (`"version": 1`): the file as it was written then, under the concept's fields as they stand — `version` is the one read, `latest_version` the concept's, `current` false when they differ. Both given: that version's section. |
 | `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `fields[]` (the row's keys) | `{concepts[…], next_cursor?, slim?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}`. Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search`. |
 | `memory_store` | write | `bundle`, `path`, `content` (required), `expected_version`, `derived_from[]` (1–200 episode ids) | `{bundle, path, version, created, status, trust_tier, changed, lint?, near?}`. `expected_version`: absent is no check; `0` creates only; `n` must be the stored version, else a conflict naming both. A retried write of the content already stored is a no-op success (`changed: false`). `lint` is what the linter found in the file as stored, `{errors, warnings}`; the write is never refused for it. `near`, on a create alone: `{mode, fallback_reason?, truncated?, related[{path, type, title, status, trust_tier, score}]}` — up to three nearest concepts of the bundle; a mirror, not a gate. `derived_from` goes into the file's `x-capsa-derived-from` and the audit row; every id must be an episode of the bundle, and on a `human-reviewed` concept a write with it is refused. |
