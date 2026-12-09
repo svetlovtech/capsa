@@ -127,7 +127,7 @@ The writes, the optional reranker stage and the indexing worker are in
 ### Near edges
 
 Study, not built (2026-12-09): nothing is stored and no tool answers an edge.
-The figures are in [helixdb.md](helixdb.md) §5.
+The figures and what is not measured are in [helixdb.md](helixdb.md) §5 and §8.
 
 A near edge goes from a concept to one of the three concepts of its bundle
 nearest to it by the vectors of its chunks. The vectors are there already: the
@@ -135,7 +135,7 @@ pass that makes the edges calls no provider and no model, and a model switch
 makes them again as it makes the vectors. `memory_get` would answer them when
 asked (`near: true`). The answer a write gives (`memory_store`'s `near`) stays:
 it is asked at once, of a new path whose chunks have no vector yet, so it
-cannot wait for the pass. The two share a count and a rule for candidates.
+cannot wait for the pass. The two would share a count and a rule for candidates.
 
 | Question | Default | Reason |
 |---|---|---|
@@ -144,14 +144,11 @@ cannot wait for the pass. The two share a count and a rule for candidates.
 | The candidates | The bundle's `draft` and `stable` concepts; three are kept | The write's answer gives the same three |
 | The edge | `NEAR` from a concept to a concept, with `score` and `embedding_model` | The model that made an edge is read off the edge |
 | How a waiting concept is found | A property of the concept, `near_model`, written in the request that writes its edges | A concept with no neighbour would be searched again at every pass |
-| A model switch | The adopt pass leaves the edges of another model unanswered; the pass makes them again | An edge another model made is never answered, as such a vector is never ranked |
-| A changed write | Drops the concept's edges, out and in; the concepts that pointed to it are made again | Its vectors are new, and so are its neighbours' scores |
+| A model switch | The adopt pass marks the edges of another model; they are not answered, and the pass makes them again | An edge another model made is never answered, as such a vector is never ranked |
+| A changed write | Drops the concept's edges, out and in; the concepts that pointed to it are made again | Its vectors are new, and so is the score of an edge that points to it |
 | A delete | The edges go with the concept | Nothing is left pointing at what is gone |
 | Where the pass runs | In the worker's interval after the vectors, a page of 256 concepts a pass; `capsa index` runs it to the end | The import already waits for the indexer |
 | A reranker | Never asked | No model in the pass |
-
-Not measured: which key finds the neighbours a reader would pick. The vectors
-of the measurement were random, not a model's.
 
 ## 4. Embedding model
 
