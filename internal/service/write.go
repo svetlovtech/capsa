@@ -76,7 +76,7 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 		if err != nil {
 			return nil, nil, res, err
 		}
-		res, err = s.repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, o, c, stored))
+		res, err = s.repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, &o, c, stored, bundleManifest(b)))
 		if !errors.Is(err, store.ErrVersionConflict) || o.versionChecked {
 			break // the write's answer: a checked conflict, a lease, a failure — or the write itself
 		}
@@ -188,9 +188,10 @@ func (s *Service) rowToWrite(tok *store.Token, b *store.Bundle, p string, c *okf
 // storeWrite is the repository's view of the write: the caller's options,
 // what the write replaces in the same request, and the audit row. The detail
 // carries identifiers only.
-func storeWrite(tok *store.Token, o writeOptions, c *okf.Concept, stored *store.Concept) store.WriteOptions {
+func storeWrite(tok *store.Token, o *writeOptions, c *okf.Concept, stored *store.Concept, m okf.Manifest) store.WriteOptions {
 	so := o.storeOptions(tok)
-	so.Chunks, so.Links = chunkInputs(c.Body), linkInputs(c)
+	so.Chunks, so.Links = chunkInputs(c.Body), linkInputs(c, m)
+
 	if !o.versionChecked {
 		// The version the pre-read saw, create-only when it saw nothing: a write
 		// over another writer's version is refused and made again.
@@ -221,7 +222,10 @@ func storeWrite(tok *store.Token, o writeOptions, c *okf.Concept, stored *store.
 // when it changed.
 func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Concept, res store.UpsertConceptResult) (*ConceptView, bool, error) {
 	if res.Created {
-		if _, err := s.repo.RelinkBundle(ctx, b.Slug, row.Path, linksOfStored); err != nil {
+		m := bundleManifest(b)
+		if _, err := s.repo.RelinkBundle(ctx, b.Slug, row.Path, func(src store.RelinkSource) ([]store.LinkInput, error) {
+			return linksOfStored(src, m)
+		}); err != nil {
 			s.logger.Warn("capsa: concept stored, the links into it wait for the next write of theirs or the relink pass", "path", oneLine(row.Path), "error", oneLine(shortErr(err)))
 		}
 	}

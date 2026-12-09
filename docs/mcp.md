@@ -68,22 +68,23 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 8 | 14 242 | 14 242 |
-| `all` | `write` | 15 | 24 468 | 24 468 |
-| `all` | `all` | 15 | 24 468 | 24 468 |
-| `memory` | `read` | 5 | 8 027 | 8 027 |
-| `memory` | `write` | 8 | 11 992 | 11 992 |
-| `memory` | `all` | 8 | 11 992 | 11 992 |
-| `memory+lint` | `read` | 7 | 12 639 | 12 639 |
-| `memory+lint` | `write` | 10 | 16 604 | 16 604 |
-| `memory+lint` | `all` | 10 | 16 604 | 16 604 |
-| `memory+tasks` | `read` | 6 | 9 630 | 9 630 |
-| `memory+tasks` | `write` | 13 | 19 856 | 19 856 |
-| `memory+tasks` | `all` | 13 | 19 856 | 19 856 |
-| `core` | `read` | 3 | 4 929 | 4 929 |
-| `core` | `write` | 5 | 8 050 | 8 050 |
-| `core` | `all` | 5 | 8 050 | 8 050 |
+| `all` | `read` | 8 | 14 567 | 14 567 |
+| `all` | `write` | 15 | 24 793 | 24 793 |
+| `all` | `all` | 15 | 24 793 | 24 793 |
+| `memory` | `read` | 5 | 8 352 | 8 352 |
+| `memory` | `write` | 8 | 12 317 | 12 317 |
+| `memory` | `all` | 8 | 12 317 | 12 317 |
+| `memory+lint` | `read` | 7 | 12 964 | 12 964 |
+| `memory+lint` | `write` | 10 | 16 929 | 16 929 |
+| `memory+lint` | `all` | 10 | 16 929 | 16 929 |
+| `memory+tasks` | `read` | 6 | 9 955 | 9 955 |
+| `memory+tasks` | `write` | 13 | 20 181 | 20 181 |
+| `memory+tasks` | `all` | 13 | 20 181 | 20 181 |
+| `core` | `read` | 3 | 5 254 | 5 254 |
+| `core` | `write` | 5 | 8 375 | 8 375 |
+| `core` | `all` | 5 | 8 375 | 8 375 |
 | — | `instructions` | — | 844 |
+
 
 A group set is a value of `CAPSA_TOOLS` (`all` is every group, `+` adds a
 group); a scope profile is `read`, `write` (read and write) or `all`. The last
@@ -99,7 +100,7 @@ with `bge-m3` on a local Ollama: `memory_search` 2 355 bytes, `memory_get`
 
 | Tool | What is cut, and how the rest is fetched |
 | --- | --- |
-| `memory_get`, `task_claim` | A content longer than the budget is a window from `offset` of at most `limit` bytes, with `truncated: true`, `next_offset` and `content_bytes`; the windows, end to end, are the file. A concept whose own fields are over the budget has its `neighbors` cut too, and says `neighbors_total`; its near edges go after them, the farthest first. With `section`, the windows, the offsets and `content_bytes` are the section's. |
+| `memory_get`, `task_claim` | A content longer than the budget is a window from `offset` of at most `limit` bytes, with `truncated: true`, `next_offset` and `content_bytes`; the windows, end to end, are the file. A concept whose own fields are over the budget has its `neighbors` cut too, and says `neighbors_total`; its near edges go after them, the farthest first. With `section`, the windows, the offsets and `content_bytes` are the section's. The window of the content is made again after each cut. |
 | `memory_search` | Every chunk text is shortened first, to the same number of bytes, each ending with ` …(+N bytes)`. When the hits' metadata does not fit, hits go from the end and `hits_dropped` says how many. |
 | `memory_list`, `task_list` | A page is cut to the budget and the cursor follows the last row kept. |
 | `okf_lint` | A cut report says `truncated: true` and `findings_total`; when the `missing_targets` alone are over the budget, the least wanted go. |
@@ -127,17 +128,25 @@ bundle (`TestParameterRatchet`).
 
 ### Memory
 
+`path_prefix` and `stale` narrow `memory_search` and `memory_grep` the same
+way: `{"query": "where the backups are kept", "path_prefix": "facts/", "stale": "exclude"}`
+looks only in `facts/` and only among the concepts that are not stale. A
+stale filter reads wider and cuts; `filtered` says how many it took out, and
+a short answer means the candidates ran out.
+
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
-| `memory_search` | read | `query` (required), `bundle`, `type` (an exact, case-sensitive match), `tags[]` (a concept carrying any of them), `limit` (1–50, default 8), `include_deprecated`, `fields[]` (the hit's keys; at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], `low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?}`. `mode` is `vector`, or `fts` when no embeddings provider answered and the word search did (BM25), with `+rerank` when a reranker ordered the candidates. `score` is the cosine similarity in `vector` mode and the BM25 score in `fts`; the two are not comparable. `fields` projects each hit to the named keys. |
+| `memory_search` | read | `query` (required), `bundle`, `type` (an exact, case-sensitive match), `tags[]` (a concept carrying any of them), `limit` (1–50, default 8), `include_deprecated`, `path_prefix` (only the concepts whose path starts with it, e.g. `facts/`), `stale` (`any`, the default; `only`: `stale_after` has passed; `exclude`: none of those), `fields[]` (the hit's keys; at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?, filtered?}`. `filtered` is how many candidates `stale` took out of the pool before the answer was chosen; a short answer after many is the pool's end. `mode` is `vector`, or `fts` when no embeddings provider answered and the word search did (BM25), with `+rerank` when a reranker ordered the candidates. `score` is the cosine similarity in `vector` mode and the BM25 score in `fts`; the two are not comparable. `fields` projects each hit to the named keys. |
+
 | `memory_get` | read | `bundle`, `path` (required), `near`, `offset`, `limit`, `section` (a heading, as `memory_edit` names one: `Rollback`, or `Restore > Backup` when the text appears twice), `version` (minimum 1) | `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, near?, near_pending?, truncated, next_offset?, content_bytes?, section?, next_section?, latest_version?, current?, neighbors_total?}`; a neighbour is `{path, kind, out}` — `out` true when the link leaves the concept. `near: true` adds `near`, the concept's three nearest of its bundle by their vectors, the nearest first — `{path, title, score}` — or `near_pending: true` while the pass has not made them. With neither `section` nor `version`: the file as it stands. With `section` (`{"bundle": "ops", "path": "runbooks/restore", "section": "Rollback"}`): the section's text alone — `section` is the heading as the file writes it and `next_section` the heading that follows it, absent at the last. With `version` (`"version": 1`): the file as it was written then, under the concept's fields as they stand — `version` is the one read, `latest_version` the concept's, `current` false when they differ. Both given: that version's section. |
 | `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `fields[]` (the row's keys) | `{concepts[…], next_cursor?, slim?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}`. Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search`. |
 | `memory_store` | write | `bundle`, `path`, `content` (required), `expected_version` | `{bundle, path, version, created, status, trust_tier, changed, lint?, near?}`. `expected_version`: absent is no check; `0` creates only; `n` must be the stored version, else a conflict naming both. A retried write of the content already stored is a no-op success (`changed: false`). `lint` is what the linter found in the file as stored, `{errors, warnings}`; the write is never refused for it. `near`, on a create alone: `{mode, fallback_reason?, truncated?, related[{path, type, title, status, trust_tier, score}]}` — up to three nearest concepts of the bundle; a mirror, not a gate. What has no place yet is stored `status: draft` (§6b). |
 | `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version, changed}`. Nothing is deleted. Deprecating what is deprecated already changes nothing. |
 | `memory_whoami` | any | — | `{name, scopes, bundles, all_bundles, version, catalog_hash}` — `catalog_hash` covers the server's version and instructions, its tool groups and the token's own. |
 | `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; absent: a baseline at the head) or `since_time` (RFC 3339 with an offset: the feed opens at its first change at or after it; both given is refused), `limit` (1–500, default 100), `bundle`, `path` (with `bundle`: that concept's rows alone, oldest first — `memory_changes(bundle: "ops", path: "runbooks/restore", since: 0)`; a path the bundle does not hold is an empty page; an import's or a deletion's row names no path and is not among them) | `{changes[{cursor, at, kind, actor?, token_id?, bundle, path?, version?}], next_cursor, has_more}`, oldest first. The kinds: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `task.cancel`, `task.reopen`, `task.reorder`, `bundle.import`, `bundle.delete`. Identifiers and versions only, never content; never assume an order within one write. `actor` is the token's name and `token_id` its id, so two tokens of one name are told apart (a row written before carries none). |
-| `memory_grep` | read | `bundle`, `needle` (required: 1–256 characters on one line, a literal), `ignore_case` (default true), `context` (0–5 lines, default 2), `limit` (1–100 lines, default 20), `cursor` | `{bundle, needle, matches[{path, line, text, before[], after[]}], truncated?, next_cursor?}`. Reads every concept's stored source, the frontmatter and the body alike, never the chunks' text. The `literal` group, off by default: `CAPSA_TOOLS=memory,literal`. |
+| `memory_grep` | read | `bundle`, `needle` (required: 1–256 characters on one line, a literal), `ignore_case` (default true), `context` (0–5 lines, default 2), `limit` (1–100 lines, default 20), `cursor`, `path_prefix`, `stale` (both as `memory_search` takes them) | `{bundle, needle, matches[{path, line, text, before[], after[]}], truncated?, next_cursor?, filtered?}`. Reads every concept's stored source, the frontmatter and the body alike, never the chunks' text. The `literal` group, off by default: `CAPSA_TOOLS=memory,literal`. |
 | `memory_edit` | write | `bundle`, `path`, `section` (required), `content`, `append`, `delete`, `rename`, `expected_version` (minimum 1) | `{bundle, path, version, changed, op, lint?}` — `op` is `replace`, `append`, `delete` or `rename`; `changed` is false when the edit lands the text already there. `section` is a heading's text (`Parent > Child` when the text appears twice). `append` adds a new section at the end of the body; `delete` takes the subsections with it; `rename` keeps the text. Refused: an operation without its `content` or with another, and a `type: Task`. |
+
 
 `memory_put` is a former name of `memory_store`: the call is made as
 `memory_store`, the answer says so, and the name is in no `tools/list`.

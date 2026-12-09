@@ -38,7 +38,6 @@ const KINDS = [
   { group: 'Concepts', prefix: 'concept.', kinds: ['concept.put', 'concept.edit', 'concept.deprecate', 'concept.delete'] },
   { group: 'Tasks', prefix: 'task.', kinds: ['task.create', 'task.claim', 'task.complete', 'task.fail', 'task.release'] },
   { group: 'Bundles', prefix: 'bundle.', kinds: ['bundle.import', 'bundle.delete'] },
-  { group: 'Episodes', prefix: 'episode.', kinds: ['episode.consolidate'] },
 ]
 
 const count = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : '—')
@@ -76,7 +75,7 @@ export function targetOf(change) {
   if (kind.startsWith('bundle.')) return kind === 'bundle.delete' ? null : `/browse/${enc(bundle)}`
   if (!path) return null
   if (kind.startsWith('task.')) return `/board/${enc(bundle)}`
-  if (kind.startsWith('episode.')) return `/queue/${enc(bundle)}`
+  if (kind.startsWith('episode.')) return null
   return browseTo(bundle, path)
 }
 

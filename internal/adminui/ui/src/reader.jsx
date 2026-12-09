@@ -76,24 +76,6 @@ export function splitFile(content) {
   return { frontmatter: match[1], body: content.slice(match[0].length) }
 }
 
-// derivedFrom is the episodes a concept was written from (x-capsa-derived-from):
-// their ids, inline or as a list under the key.
-export function derivedFrom(raw) {
-  const lines = String(raw || '').split('\n')
-  for (let i = 0; i < lines.length; i++) {
-    const m = /^x-capsa-derived-from:(.*)$/.exec(lines[i])
-    if (!m) continue
-    const ids = m[1].match(/\d+/g) || []
-    if (ids.length) return ids
-    for (let j = i + 1; j < lines.length && /^\s+-\s*/.test(lines[j]); j++) {
-      const id = /\d+/.exec(lines[j])
-      if (id) ids.push(id[0])
-    }
-    return ids
-  }
-  return []
-}
-
 // Frontmatter is the frontmatter block as a key/value list: a top-level key
 // and its scalar value, then every indented line beneath it in monospace, in
 // order and indented as written.

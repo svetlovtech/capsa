@@ -1,6 +1,7 @@
 package okf
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -74,6 +75,66 @@ func TestEdges(t *testing.T) {
 		{From: "ops/deploy", To: joyLink, Kind: EdgeResource},
 		{From: "ops/deploy", To: chatPath, Kind: EdgeSource},
 	}, b.Edges(), "broken links, assets, URLs and scope descriptors are not edges")
+}
+
+// A field the manifest maps is an edge: the scan reads the mapping out of the root index.md.
+func TestEdgesOfMappedFields(t *testing.T) {
+	notes := map[string]string{
+		"a.md":     "---\ntype: Note\nclasses: [c.md, sub/b.md]\n---\n",
+		"sub/b.md": "---\ntype: Note\nabout: ../c\n---\n",
+		"c.md":     "---\ntype: Note\nabout: /nope.md\n---\n",
+		"d.md":     "---\ntype: Note\nabout: \"\"\nclasses: []\n---\n",
+	}
+	manifest := string(index("okf_version: \"0.3\"\nx-capsa-links: { about: about, classes: instance_of }\n"))
+	b, err := ScanBundle(writeBundle(t, withIndex(notes, manifest)))
+	require.NoError(t, err)
+	assert.Equal(t, Manifest{Links: map[string]string{"about": "about", "classes": "instance_of"}}, b.Manifest)
+	assert.ElementsMatch(t, []Edge{
+		{From: "a", To: "c", Kind: "instance_of"},
+		{From: "a", To: "sub/b", Kind: "instance_of"},
+		{From: "sub/b", To: "c", Kind: "about"},
+	}, b.Edges(), "a value that is not a concept of the bundle, and an empty value, make no edge")
+
+	// Without a mapping the same fields make no edge.
+	plain, err := ScanBundle(writeBundle(t, withIndex(notes, string(index("okf_version: \"0.3\"\n")))))
+	require.NoError(t, err)
+	assert.True(t, plain.Manifest.IsDefault())
+	assert.Empty(t, plain.Edges())
+
+	// A manifest of the wrong shape gives the bundle no mapping.
+	wrong, err := ScanBundle(writeBundle(t, withIndex(notes, string(index("x-capsa-links:\n  about: about\n  owner: 3\n")))))
+	require.NoError(t, err)
+	assert.True(t, wrong.Manifest.IsDefault())
+	assert.Empty(t, wrong.Edges())
+}
+
+// withIndex is files under a bundle root's index.md.
+func withIndex(files map[string]string, fm string) map[string]string {
+	out := make(map[string]string, len(files)+1)
+	maps.Copy(out, files)
+	out[indexName] = fm
+	return out
+}
+
+// MappedEdges is the same edges for a concept parsed alone, as a write hands it to the store.
+func TestMappedEdges(t *testing.T) {
+	c, err := ParseConcept("notes/a", "notes", []byte("---\ntype: Note\nabout: b\nclasses: [./c.md, /d.md, https://x.y, \"\"]\n---\n"))
+	require.NoError(t, err)
+	links := map[string]string{"about": "about", "classes": "instance_of", "x-none": "none"}
+	assert.Equal(t, []Edge{
+		{From: "notes/a", To: "notes/b", Kind: "about"},
+		{From: "notes/a", To: "notes/c", Kind: "instance_of"},
+		{From: "notes/a", To: "d", Kind: "instance_of"},
+	}, c.MappedEdges(links), "the fields in name order; an external or an empty value names nothing")
+	assert.Empty(t, c.MappedEdges(nil))
+	assert.Empty(t, parsedConcept(t, "---\ntype: Note\nabout: { path: b }\n---\n").MappedEdges(links), "only a string and a list of strings name anything")
+}
+
+func parsedConcept(t *testing.T, content string) *Concept {
+	t.Helper()
+	c, err := ParseConcept("x", "", []byte(content))
+	require.NoError(t, err)
+	return c
 }
 
 // A symbolic link under the root is a way out of the bundle: it is skipped and listed, never followed, while the root itself may be a link.

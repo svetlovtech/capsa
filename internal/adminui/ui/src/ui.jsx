@@ -101,7 +101,7 @@ export function Panes({ aside, children }) {
 }
 
 // Units of an age, the largest first, each with its plural; a month is thirty
-// days, as the queue's classes count it, and «min» takes no plural.
+// days, and «min» takes no plural.
 const AGE_UNITS = [
   [30 * 86400000, 'month', 'months'],
   [7 * 86400000, 'week', 'weeks'],

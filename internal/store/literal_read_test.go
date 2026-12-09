@@ -1,7 +1,9 @@
 package store
 
 import (
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -190,4 +192,68 @@ func TestSearchLiteralReadsTheStoredSource(t *testing.T) {
 			assert.Empty(t, page.Matches, "a bundle outside the restriction: no request, no line")
 		}
 	}
+}
+
+// SearchLiteral is narrowed to a path prefix: the walk starts at the prefix's
+// bound, ends at the first concept not under it — a full batch behind it
+// included — and a prefix nothing is under answers an empty page, not an
+// error. Each line says whether its concept is stale, for the service's
+// filter.
+func TestSearchLiteralIsNarrowedToAPathPrefix(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	kb := seedBundle(t, r, "kb")
+	plain := "---\ntype: Note\n---\nneedle here\n"
+	for _, spec := range []struct{ path, content string }{
+		{"facts-old.md", plain},
+		{"facts/alpha.md", plain},
+		{"facts0/after.md", plain},
+		{"runbooks/restore.md", plain},
+	} {
+		seedFull(t, r, kb, &conceptSpec{path: spec.path, typ: typeNote, title: spec.path, content: spec.content})
+	}
+	// A malformed stale_after is stale, as one that has passed.
+	seedFull(t, r, kb, &conceptSpec{path: "facts/omega.md", typ: typeNote, title: "omega", content: plain, staleMalformed: true})
+	// A full batch behind the prefix: the walk ends with the prefix.
+	for i := range literalBatch {
+		seedFull(t, r, kb, &conceptSpec{path: fmt.Sprintf("late/%03d.md", i), typ: typeNote, title: "late", content: plain})
+	}
+	q := LiteralQuery{Needle: "needle"}
+	line := func(path string) [2]any { return [2]any{path, 4} } // the line of the body
+	for _, tc := range []struct {
+		prefix string
+		want   [][2]any
+	}{
+		{"", nil},
+		{"facts/", [][2]any{line("facts/alpha.md"), line("facts/omega.md")}},
+		{"facts/o", [][2]any{line("facts/omega.md")}},
+		{"facts", [][2]any{line("facts-old.md"), line("facts/alpha.md"), line("facts/omega.md"), line("facts0/after.md")}},
+		{"notes/", nil},
+	} {
+		page, err := r.SearchLiteral(ctx, kb.Slug, q, &Filter{BundleID: kb.ID, PathPrefix: tc.prefix}, LiteralPos{}, 20)
+		require.NoError(t, err, tc.prefix)
+		if tc.prefix == "" {
+			assert.Len(t, page.Matches, 20, "every concept is the walk's: the page is cut at the limit")
+			require.NotNil(t, page.Next, "and more follow")
+			continue
+		}
+		assert.Equal(t, tc.want, lines(page), "%q", tc.prefix)
+		assert.Nil(t, page.Next, "%q: nothing follows the prefix", tc.prefix)
+	}
+
+	// A page cut at the limit under a prefix continues inside the prefix.
+	in := &Filter{BundleID: kb.ID, PathPrefix: "facts/"}
+	first, err := r.SearchLiteral(ctx, kb.Slug, q, in, LiteralPos{}, 1)
+	require.NoError(t, err)
+	require.Len(t, first.Matches, 1)
+	require.NotNil(t, first.Next)
+	assert.Equal(t, LiteralPos{Key: "kb/facts/alpha.md", Lines: 1}, *first.Next)
+	rest, err := r.SearchLiteral(ctx, kb.Slug, q, in, *first.Next, 5)
+	require.NoError(t, err)
+	assert.Equal(t, [][2]any{line("facts/omega.md")}, lines(rest))
+	assert.Nil(t, rest.Next)
+
+	now := time.Now()
+	assert.False(t, first.Matches[0].StaleAt(now), "no stale_after: not stale")
+	assert.True(t, rest.Matches[0].StaleAt(now), "a malformed stale_after")
 }

@@ -95,7 +95,10 @@ What the OKF consumer does with a file (`okf/okf.go`):
   restriction holds whether or not a bundle is named
   (`TestTokenBundleRestrictionHoldsInEverySearchMode`). Only `draft` and
   `stable` concepts match by default (§2); a task's status is outside that
-  vocabulary.
+  vocabulary. `PathPrefix` keeps the concepts whose path starts with it, in
+  the same request and in both modes. `Stale` is not in the request:
+  staleness is under no index, so the service applies it to the candidates a
+  search read, before the reranker chooses its documents and the answer is cut.
 3. Vector search, when a provider is configured and answers. The service asks a
   pool of `limit × 4` candidates (wider with a reranker) from the engine's
   vector index, which orders by distance alone, and sets the order among equal
@@ -147,6 +150,7 @@ vector yet, so it cannot wait for the pass. The figures are in
 | How a waiting concept is found | Two properties of the concept: `near_queued`, its key while it waits, and `near_model`, the identity that made its edges | A concept with no neighbour would be searched again at every pass |
 | A model switch | The adopt pass makes every concept wait again; an edge of another model is not answered meanwhile | An edge another model made is never answered, as such a vector is never ranked |
 | A changed write | Drops the concept's edges, out and in, and makes the concept and the concepts that pointed to it wait again | Its vectors are new, and so is the score of an edge that points to it |
+| A target rewritten while a page is made | After the page's write one read asks the targets again; a concept whose target moved waits again | A write before the search or after the page's write is seen without it |
 | A delete | The edges go with the concept | Nothing is left pointing at what is gone |
 | Where the pass runs | In the worker's interval after the vectors, a page of 256 concepts a tick; `capsa index` runs it to the end | The import already waits for the indexer |
 | A reranker | Never asked | No model in the pass |
@@ -253,6 +257,14 @@ the `index.md` it makes. The export makes that file again, so a key left only in
 lost, and one left only in the store would not travel. The store says what the last import's file
 said: an import without the keys takes them away, and a value of the wrong shape (`CAPSA-W008`)
 stores nothing. A bundle made through MCP was never imported and has no manifest.
+
+2026-12-09: a field the manifest maps is an edge. The mapping is the bundle's and not a setting of
+the installation: `about:` means one thing in one bundle and another in the next, and one server
+holds many bundles. A setting would also stay behind when the files travel, and the edges are made
+from the files. The edge goes from the concept that carries the field to the concept it names; no
+reverse edge is made. capsa defines no relation: the bundle names the kind, and capsa draws it. A
+mapped field is not an unknown key (`CAPSA-W005`), and the edge it makes counts for `CAPSA-I015`.
+Not built: a reverse edge by the mapping, an edge between bundles.
 
 Rejected outright: typed relations, MCP resources as a second read path for concepts
 (the `io.modelcontextprotocol/skills` extension alone may narrow this, if anyone

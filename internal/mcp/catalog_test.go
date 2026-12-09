@@ -256,11 +256,11 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:        {24490, 3690, 8400, 9790, 1180}, // 24 488 B, 5 817 tokens at 4.21 B/t, 2026-12-09: descriptions 3 686, input 8 399, output 9 781, annotations 1 180
-	GroupMemory:      {12010, 1960, 4680, 3920, 600},  // 12 002 B, 2 851 tokens at 4.21 B/t, 2026-12-09: descriptions 1 958, input 4 671, output 3 918, annotations 595
-	groupsMemoryLint: {16620, 2460, 5420, 6970, 760},  // 16 614 B, 3 946 tokens at 4.21 B/t, 2026-12-09: descriptions 2 460, input 5 411, output 6 965, annotations 751
-	"memory+tasks":   {19880, 3190, 7660, 6740, 1030}, // 19 876 B, 4 721 tokens at 4.21 B/t, 2026-12-09: descriptions 3 184, input 7 659, output 6 734, annotations 1 024
-	GroupCore:        {8060, 1230, 2930, 2940, 380},   // 8 060 B, 1 914 tokens at 4.21 B/t, 2026-12-09: descriptions 1 221, input 2 925, output 2 938, annotations 376
+	groupsAll:        {24820, 3690, 8700, 9820, 1180}, // 24 813 B, 5 894 tokens at 4.21 B/t, 2026-12-09: descriptions 3 686, input 8 694, output 9 811, annotations 1 180
+	GroupMemory:      {12330, 1960, 4970, 3950, 600},  // 12 327 B, 2 928 tokens at 4.21 B/t, 2026-12-09: descriptions 1 958, input 4 966, output 3 948, annotations 595
+	groupsMemoryLint: {16940, 2460, 5710, 7000, 760},  // 16 939 B, 4 024 tokens at 4.21 B/t, 2026-12-09: descriptions 2 460, input 5 706, output 6 995, annotations 751
+	"memory+tasks":   {20210, 3190, 7960, 6770, 1030}, // 20 201 B, 4 798 tokens at 4.21 B/t, 2026-12-09: descriptions 3 184, input 7 954, output 6 764, annotations 1 024
+	GroupCore:        {8390, 1230, 3220, 2970, 380},   // 8 385 B, 1 992 tokens at 4.21 B/t, 2026-12-09: descriptions 1 221, input 3 220, output 2 968, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap

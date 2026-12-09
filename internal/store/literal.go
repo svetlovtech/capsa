@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
 )
@@ -40,13 +41,26 @@ type LiteralMatch struct {
 	// (SearchLiteral), whoever cuts the page — the store at its limit, a
 	// transport at its byte budget.
 	Pos LiteralPos `json:"-"`
+
+	// StaleAfter and StaleMalformed are the concept's staleness, for the
+	// service's stale filter: staleness is under no index, so a page is cut
+	// by the caller, on what its rows carry.
+	StaleAfter     *time.Time `json:"-"`
+	StaleMalformed bool       `json:"-"`
+}
+
+// StaleAt says the line's concept is stale at now (Hit.StaleAt).
+func (m *LiteralMatch) StaleAt(now time.Time) bool {
+	return staleAt(m.StaleAfter, m.StaleMalformed, now)
 }
 
 // literalConcept is a concept the walk read: enough to take its lines.
 type literalConcept struct {
-	Key     string // the bundle's slug and the path
-	Path    string
-	Content string // the stored source, what memory_get answers
+	Key            string // the bundle's slug and the path
+	Path           string
+	Content        string // the stored source, what memory_get answers
+	StaleAfter     *time.Time
+	StaleMalformed bool
 }
 
 // LiteralPos is where a page of a literal search stopped: a concept, by its
@@ -105,6 +119,7 @@ func cutLiteral(concepts []literalConcept, q LiteralQuery, skip LiteralPos, limi
 			last = i
 			shown[i]++
 			out[len(out)-1].Pos = LiteralPos{Key: c.Key, Lines: shown[i]}
+			out[len(out)-1].StaleAfter, out[len(out)-1].StaleMalformed = c.StaleAfter, c.StaleMalformed
 		}
 	}
 	if len(concepts) == 0 {
@@ -163,14 +178,15 @@ const (
 // needle as written — at most limit, with their context — current or not, a
 // Task alike. The token's restriction holds as in every search: the bundle
 // asked for is searched only inside it (allowedBundles), and no request is
-// made for one outside.
+// made for one outside. Filter.PathPrefix narrows the walk to the concepts
+// under it.
 //
 // It is a walk over the stored source of the bundle's concepts, in the order
 // of the concepts' keys: a request starts at one bound of the key index and
 // is cut at literalBatch; the needle is looked for here, line by line — a
 // literal, never a pattern. skip is where a cursor continues. A page ends
-// at the limit (Next: behind its last line) or at the end of the bundle
-// (Next: nil).
+// at the limit (Next: behind its last line) or at the end of what the prefix
+// keeps (Next: nil).
 func (r *Repo) SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f *Filter, skip LiteralPos, limit int) (*LiteralPage, error) {
 	page := &LiteralPage{Matches: []LiteralMatch{}}
 	allowed, ok := allowedBundles(f)
@@ -179,7 +195,7 @@ func (r *Repo) SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f
 	}
 	pos := skip
 	for range literalRounds {
-		end, again, err := r.literalRound(ctx, slug, allowed, q, pos, limit, page)
+		end, again, err := r.literalRound(ctx, slug, allowed, q, pos, limit, f.PathPrefix, page)
 		if err != nil {
 			return nil, err
 		}
@@ -198,11 +214,12 @@ func (r *Repo) SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f
 // bundle behind pos is read and cut at the limit, and its matches go onto the
 // page. It answers where a next round continues and whether one may bring
 // more: false when the limit is reached or the batch was not full.
-func (r *Repo) literalRound(ctx context.Context, slug string, allowed []string, q LiteralQuery, pos LiteralPos, limit int, page *LiteralPage) (LiteralPos, bool, error) {
-	concepts, err := r.literalConcepts(ctx, slug, allowed, pos)
+func (r *Repo) literalRound(ctx context.Context, slug string, allowed []string, q LiteralQuery, pos LiteralPos, limit int, prefix string, page *LiteralPage) (LiteralPos, bool, error) {
+	concepts, err := r.literalConcepts(ctx, slug, allowed, pos, prefix)
 	if err != nil {
 		return pos, false, err
 	}
+	concepts = underPrefix(concepts, prefix)
 	out, end, full := cutLiteral(concepts, q, pos, limit)
 	page.Matches = append(page.Matches, out...)
 	if full {
@@ -213,18 +230,34 @@ func (r *Repo) literalRound(ctx context.Context, slug string, allowed []string, 
 	return end, len(concepts) == literalBatch, nil
 }
 
+// underPrefix is the concepts up to the first whose path is not under the
+// prefix: the paths are in the order of the keys, so nothing behind it is
+// under it either. A batch cut here is not full, and the walk ends.
+func underPrefix(concepts []literalConcept, prefix string) []literalConcept {
+	if prefix == "" {
+		return concepts
+	}
+	for i := range concepts {
+		if !strings.HasPrefix(concepts[i].Path, prefix) {
+			return concepts[:i]
+		}
+	}
+	return concepts
+}
+
 // literalConcepts is one read: the next literalBatch concepts of the bundle
 // behind pos, in the order of the keys, with their stored source. The
 // token's restriction is a filter beside the bound, so a cursor's key — not
 // signed, it may be another bundle's — is a bound alone: no row of another
-// bundle comes back.
-func (r *Repo) literalConcepts(ctx context.Context, slug string, allowed []string, pos LiteralPos) ([]literalConcept, error) {
+// bundle comes back. Under a prefix the bound is the prefix's start, so the
+// walk never reads what sorts before it.
+func (r *Repo) literalConcepts(ctx context.Context, slug string, allowed []string, pos LiteralPos, prefix string) ([]literalConcept, error) {
 	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).
 		In("bundle_id", allowed).
-		From(propKey, max(pos.Key, slug+"/")).
+		From(propKey, max(pos.Key, slug+"/"+prefix)).
 		Asc(propKey).
 		Limit(literalBatch).
-		Props(propKey, propPath, propContent))
+		Props(propKey, propPath, propContent, "stale_after", "stale_malformed"))
 	if err != nil {
 		return nil, opErr("literal search", err)
 	}
@@ -233,7 +266,8 @@ func (r *Repo) literalConcepts(ctx context.Context, slug string, allowed []strin
 		if err := rows[i].Err(); err != nil {
 			return nil, opErr("literal search", err)
 		}
-		concepts = append(concepts, literalConcept{Key: rows[i].Str(propKey), Path: rows[i].Str(propPath), Content: rows[i].Str(propContent)})
+		concepts = append(concepts, literalConcept{Key: rows[i].Str(propKey), Path: rows[i].Str(propPath), Content: rows[i].Str(propContent),
+			StaleAfter: rows[i].TimePtr("stale_after"), StaleMalformed: rows[i].Bool("stale_malformed")})
 	}
 	return concepts, nil
 }

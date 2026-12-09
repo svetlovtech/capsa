@@ -17,6 +17,8 @@ const searchSchema = `{
     "tags": {"type": "array", "items": {"type": "string"}, "description": "Any of these tags"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Chunks, 1 to 50; default 8"},
     "include_deprecated": {"type": "boolean"},
+    "path_prefix": {"type": "string", "minLength": 1, "description": "Only the concepts whose path starts with it, e.g. facts/"},
+    "stale": {"type": "string", "enum": ["any", "only", "exclude"], "description": "only: concepts whose stale_after has passed or is malformed; exclude: none of those; any, the default"},
     "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "heading", "text", "score", "version"]}, "uniqueItems": true, "minItems": 1, "description": "Only these keys of each hit; absent: every key. path and score is the search-then-get pattern"}
   },
   "required": ["query"],
@@ -123,7 +125,9 @@ const grepSchema = `{
     "ignore_case": {"type": "boolean", "description": "Fold the case of both sides; default true"},
     "context": {"type": "integer", "minimum": 0, "maximum": 5, "description": "Lines before and after each match; default 2"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Lines per page, 1 to 100; default 20"},
-    "cursor": {"type": "string", "description": "The last page's next_cursor; absent: from the start"}
+    "cursor": {"type": "string", "description": "The last page's next_cursor; absent: from the start"},
+    "path_prefix": {"type": "string", "minLength": 1, "description": "Only the concepts whose path starts with it, e.g. facts/"},
+    "stale": {"type": "string", "enum": ["any", "only", "exclude"], "description": "only: concepts whose stale_after has passed or is malformed; exclude: none of those; any, the default"}
   },
   "required": ["bundle", "needle"],
   "additionalProperties": false

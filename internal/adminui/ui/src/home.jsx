@@ -10,15 +10,14 @@ import './home.css'
 // Today — the first screen. The owner's case is a person who works through
 // agents and comes back weeks later: the page answers, before any section is
 // chosen, is it healthy, what the agents changed, which task is open and who
-// holds it, and what they remembered — each row a way into the screen that
-// holds the whole of it. The six sections after Today — this page is the
-// seventh — follow, with the task each answers.
+// holds it — each row a way into the screen that holds the whole of it. The
+// five sections after Today — this page is the sixth — follow, with the task
+// each answers.
 //
 // Nothing here is computed from a sample and nothing is stored: the figures
 // are /status's, the rows are the newest the routes answer, read on a mount
-// and on a refresh. The note's text is the API's string in a text node.
+// and on a refresh.
 const CHANGES = 8
-const NOTES = 3
 
 const enc = encodeURIComponent
 const count = (n) => n.toLocaleString()
@@ -66,7 +65,7 @@ function IndexStack() {
 }
 
 // Health is one sentence: capsa answering, the search's legs, the chunks with
-// a vector, the notes that wait — each a way to the screen that says more.
+// a vector, the open tasks — each a way to the screen that says more.
 function Health({ live, status }) {
   if (live.error) return <Failure error={live.error} onRetry={live.again} />
   if (!live.data || (status.data === null && !status.error)) return <p className="today-health">Asking capsa…</p>
@@ -91,10 +90,6 @@ function Health({ live, status }) {
               </Link>
             </>
           )}
-          {' · '}
-          <Link to="/queue">
-            {count(s.episodes_waiting)} {s.episodes_waiting === 1 ? 'note waits' : 'notes wait'}
-          </Link>
           {' · '}
           <Link to="/board">the tasks</Link>
         </>
@@ -128,12 +123,11 @@ function Index({ live, status }) {
   )
 }
 
-function Totals({ rows, waiting }) {
+function Totals({ rows }) {
   const concepts = rows.reduce((n, row) => n + row.concepts, 0)
   const metrics = [
     ['folder', 'Bundles', rows.length, '/browse'],
     ['stack', 'Concepts', concepts, '/browse'],
-    ['notes', 'Notes waiting', waiting, '/queue'],
   ]
   return (
     <section className="panel" aria-labelledby="today-totals">
@@ -402,59 +396,6 @@ function OpenWork() {
   )
 }
 
-// Notes is a bundle's newest remembered episodes: the first line of each, who
-// remembered it, how long ago — the queue holds the whole of them.
-function Notes({ slug }) {
-  const q = useGet(`/api/admin/bundles/${enc(slug)}/episodes?limit=${NOTES}`)
-  if (q.error) return <Failure error={q.error} onRetry={q.again} />
-  if (!q.data) return <p className="muted">Reading…</p>
-  if (q.data.episodes.length === 0) return <p className="muted">{slug}: nothing remembered yet.</p>
-  return (
-    <ol className="today-rows">
-      {q.data.episodes.map((e) => (
-        <li key={e.id}>
-          <When at={e.happened_at} className="num" />
-          <span className="mono">{e.actor || '—'}</span>
-          <Link to={`/queue/${enc(slug)}`} className="today-note">
-            {e.content.split('\n')[0]}
-          </Link>
-        </li>
-      ))}
-    </ol>
-  )
-}
-
-function Remembered({ waiting }) {
-  const bundles = useGet('/api/admin/bundles')
-  const slugs = (bundles.data || []).map((b) => b.slug)
-  return (
-    <section className="panel" aria-labelledby="today-notes">
-      <header className="panel-head">
-        <h2 id="today-notes">What the agents remembered</h2>
-        <Link to="/queue" className="text-action">
-          The notes of every bundle{icon('arrow')}
-        </Link>
-      </header>
-      <div className="panel-body">
-        <p className="muted">
-          The notes an agent left in the episode log: a queue for the agent that consolidates them, not knowledge yet
-          {waiting > 0 && ` — ${count(waiting)} waiting`}.
-        </p>
-        {bundles.error && <Failure error={bundles.error} onRetry={bundles.again} />}
-        {bundles.data && slugs.length === 0 && <p className="muted">No bundle yet: an import makes one.</p>}
-        {slugs.map((slug) => (
-          <div key={slug} className="today-bundle">
-            <h3>
-              <Link to={`/queue/${enc(slug)}`}>{slug}</Link>
-            </h3>
-            <Notes slug={slug} />
-          </div>
-        ))}
-      </div>
-    </section>
-  )
-}
-
 function Sections({ sections }) {
   return (
     <section className="panel" aria-labelledby="today-sections">
@@ -481,20 +422,18 @@ export default function Home({ sections }) {
   // alone, never on a poll.
   const status = useGet('/api/admin/status?rows=1')
   const rows = status.data?.bundles || []
-  const waiting = status.data?.episodes_waiting || 0
   return (
     <View title="Today">
       <div className="today today-top">
         <Index live={live} status={status} />
-        <Totals rows={rows} waiting={waiting} />
+        <Totals rows={rows} />
       </div>
       <div className="today">
         <Bundles rows={rows} />
         <Changes />
       </div>
-      <div className="today">
+      <div className="today today-wide">
         <OpenWork />
-        <Remembered waiting={waiting} />
       </div>
       <div className="today">
         <Sections sections={sections.filter((section) => section.path !== '/')} />

@@ -298,3 +298,45 @@ func TestGrepReadsTheStoredFile(t *testing.T) {
 		assert.Equal(t, tc.after, after, "%q: the file's lines after it", tc.needle)
 	}
 }
+
+// memory_grep is narrowed to a path prefix and to what is not stale, as
+// memory_search is, and a cursor goes with the filters it was answered for.
+func TestGrepIsNarrowedToAPathPrefixAndToStale(t *testing.T) {
+	f := newFixture(t)
+	f.put(t, opsBundle, "facts/one", "---\ntype: Note\n---\nреестр порта один\n")
+	f.put(t, opsBundle, "facts/old", "---\ntype: Note\nstale_after: 2020-01-01\n---\nреестр порта старый\n")
+	f.put(t, opsBundle, "glossary/two", "---\ntype: Note\n---\nреестр порта два\n")
+	e := f.grepServer(t, f.plain[tokenReader])
+	grep := func(extra string) map[string]any {
+		return e.must("memory_grep", `{"bundle":"ops","needle":"реестр порта"`+extra+`}`)
+	}
+	paths := func(out map[string]any) []string {
+		ms := matchesOf(t, out)
+		got := make([]string, 0, len(ms))
+		for _, m := range ms {
+			path, _, _, _, _ := grepLine(m)
+			got = append(got, path)
+		}
+		return got
+	}
+	assert.Equal(t, []string{"facts/old", "facts/one", "glossary/two"}, paths(grep("")))
+	assert.Equal(t, []string{"facts/old", "facts/one"}, paths(grep(`,"path_prefix":"facts/"`)))
+	nowhere := grep(`,"path_prefix":"nowhere/"`)
+	assert.Empty(t, matchesOf(t, nowhere), "a prefix nothing is under: an empty page, not an error")
+	_, ok := nowhere["next_cursor"]
+	assert.False(t, ok)
+
+	fresh := grep(`,"path_prefix":"facts/","stale":"exclude"`)
+	assert.Equal(t, []string{"facts/one"}, paths(fresh))
+	assert.EqualValues(t, 1, fresh["filtered"])
+	stale := grep(`,"stale":"only"`)
+	assert.Equal(t, []string{"facts/old"}, paths(stale))
+	assert.EqualValues(t, 2, stale["filtered"])
+
+	first := grep(`,"path_prefix":"facts/","limit":1`)
+	cursor, _ := first["next_cursor"].(string)
+	require.NotEmpty(t, cursor)
+	assert.Equal(t, []string{"facts/one"}, paths(e.must("memory_grep", `{"bundle":"ops","needle":"реестр порта","path_prefix":"facts/","limit":1,"cursor":"`+cursor+`"}`)), "the page continues behind the last line shown")
+	assert.Contains(t, e.fails("memory_grep", `{"bundle":"ops","needle":"реестр порта","path_prefix":"glossary/","limit":1,"cursor":"`+cursor+`"}`), "not a cursor of this search")
+	assert.NotEmpty(t, e.fails("memory_grep", `{"bundle":"ops","needle":"реестр порта","stale":"sometimes"}`), "a stale filter outside its three values is refused")
+}

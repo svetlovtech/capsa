@@ -147,7 +147,8 @@ so a chunk is findable by its words from the moment it is written.
   the tools its scopes and the configured groups (`CAPSA_TOOLS`) allow; `write`
   does not imply `read` on the listing. A browser request with a foreign
   `Origin` is answered 403. The admin API checks `admin` at the gate (403
-  otherwise); its task and lint routes are audited as `admin:<token name>`. A
+  otherwise); its task and lint routes are audited as `admin:<token name>`, and
+  a session's token is named `user:<login>`. A
   missing `Authorization` header is 401; an unknown or revoked token is 403; a
   token store that fails is 503, not "invalid token".
 - **The automation's API adds nothing to what a token's scopes allow.**
@@ -234,7 +235,9 @@ minute. Every sentence of this section is held by a test, in
 - **No log line, error or HTTP answer carries a password or a session's token**,
   and no log call of the service names one.
 - **The audit log records a sign-in by identifiers.** `session.login` names the
-  user as `user:<login>` when it opens; a refusal carries `reason: password`,
+  user as `user:<login>` when it opens, and a write made from the console is
+  audited as `admin:user:<login>`: the session carries the login of its user.
+  A refusal carries `reason: password`,
   `disabled` or `throttled` and the peer, and names the user only when the login
   exists — a password typed into the login's field reaches no row.
 - **The first user comes from `capsa user add` alone.** No route makes one, and

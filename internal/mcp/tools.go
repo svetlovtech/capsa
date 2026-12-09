@@ -123,6 +123,10 @@ type searchInput struct {
 	Tags              []string `json:"tags"`
 	Limit             int      `json:"limit"`
 	IncludeDeprecated bool     `json:"include_deprecated"`
+	// PathPrefix narrows the search to the concepts whose path starts with it; empty is every path.
+	PathPrefix string `json:"path_prefix"`
+	// Stale keeps the stale hits (only), leaves them out (exclude) or either (any, the default).
+	Stale store.StaleFilter `json:"stale"`
 	// Fields projects each hit to the named keys; empty is every key.
 	Fields []string `json:"fields"`
 }
@@ -203,6 +207,9 @@ type searchOutput struct {
 	// HitsDropped is how many of the lowest-ranked hits were left out; a
 	// shortened text ends with a marker saying how many bytes were cut.
 	HitsDropped int `json:"hits_dropped,omitempty"`
+	// Filtered is how many candidates the stale filter took out before the answer was chosen:
+	// a short answer after many is the candidate pool's end.
+	Filtered int `json:"filtered,omitempty"`
 }
 
 type getInput struct {
@@ -458,12 +465,12 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	}
 	r, err := s.svc.Search(ctx, tok, &service.Query{
 		Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags,
-		IncludeNotCurrent: in.IncludeDeprecated, Limit: in.Limit,
+		IncludeNotCurrent: in.IncludeDeprecated, Limit: in.Limit, PathPrefix: in.PathPrefix, Stale: in.Stale,
 	})
 	if err != nil {
 		return fail("memory_search", err), out, nil
 	}
-	out = searchOutput{Mode: r.Mode, Hits: make([]hitView, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Reranker: r.Reranker}
+	out = searchOutput{Mode: r.Mode, Hits: make([]hitView, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Reranker: r.Reranker, Filtered: r.Filtered}
 	keep := projection(in.Fields)
 	for i := range r.Hits {
 		out.Hits = append(out.Hits, hitView{Hit: r.Hits[i], keep: keep})
@@ -629,47 +636,63 @@ func nearViews(edges []store.NearEdge) []nearEdgeView {
 	return near
 }
 
-// concept prepares a concept answer: its content as a window of the byte
-// budget, and — when even an empty window leaves the answer too large —
-// fewer neighbours, then fewer near edges, the farthest first.
+// concept prepares a concept answer: its content, a file's or a section's, as
+// a window of the byte budget, and — when no content fits while there is
+// more, or when even an empty window leaves the answer too large — fewer
+// neighbours, then fewer near edges, the farthest first. The rows are cut
+// against the widest window, and the window is made again after each cut: the
+// bytes a cut frees go to the content.
 func (s *Server) concept(base *conceptOutput, content string, offset, limit int) conceptOutput {
 	out := s.window(base, content, offset, limit)
-	if !s.fits(&out) && len(out.Neighbors) > 0 {
+	if s.starved(&out) && len(out.Neighbors) > 0 {
 		out.NeighborsTotal = len(out.Neighbors)
+		wide := widest(&out)
 		out.Neighbors = fitRows(s, out.Neighbors, func(rows []neighborView) any {
-			c := out
+			c := wide
 			c.Neighbors = rows
 			return &c
 		})
+		out = s.window(&out, content, offset, limit)
 		out.Truncated = true
 	}
-	if !s.fits(&out) && len(out.Near) > 0 {
+	if s.starved(&out) && len(out.Near) > 0 {
+		wide := widest(&out)
 		out.Near = fitRows(s, out.Near, func(rows []nearEdgeView) any {
-			c := out
+			c := wide
 			c.Near = rows
 			return &c
 		})
+		out = s.window(&out, content, offset, limit)
 		out.Truncated = true
 	}
 	return out
+}
+
+// starved says the rows of a concept answer give way: the answer is over the
+// byte budget, or it holds no content and says there is more.
+func (s *Server) starved(out *conceptOutput) bool {
+	return !s.fits(out) || (out.Content == "" && out.Truncated)
 }
 
 // window fills a concept answer's content with a window of text: from offset, at most limit bytes,
 // within what the byte budget leaves once the answer's own fields are counted. base is the answer
 // with every other field set and its content ignored.
 func (s *Server) window(base *conceptOutput, content string, offset, limit int) conceptOutput {
-	// The overhead is the answer with no content and the widest window
-	// fields: the budget leaves the window what is left.
-	probe := *base
-	probe.Truncated, probe.NextOffset, probe.ContentBytes = true, 1<<30, 1<<31
-	probe.Content = ""
-	w := s.cut(content, offset, limit, s.opts.MaxResultBytes-jsonBytes(probe))
+	w := s.cut(content, offset, limit, s.opts.MaxResultBytes-jsonBytes(widest(base)))
 	out := *base
 	out.Content, out.Truncated, out.NextOffset, out.ContentBytes = w.part, w.more, 0, 0
 	if w.more {
 		out.NextOffset, out.ContentBytes = w.next, w.size
 	}
 	return out
+}
+
+// widest is an answer with no content and the widest window fields: what the byte budget leaves
+// to a window, and what a cut of rows is measured against — what it leaves is the window's.
+func widest(c *conceptOutput) conceptOutput {
+	w := *c
+	w.Truncated, w.NextOffset, w.ContentBytes, w.Content = true, 1<<30, 1<<31, ""
+	return w
 }
 
 func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInput) (*gomcp.CallToolResult, listOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value

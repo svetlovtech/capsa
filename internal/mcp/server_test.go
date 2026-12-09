@@ -252,7 +252,7 @@ func TestFormerNameAnswersWithTheHint(t *testing.T) {
 var bare = map[string]bool{
 	keyBundle: true, keyPath: true, keyName: true, keyTitle: true, keyDescription: true, "body": true, keyContent: true,
 	"reason": true, "superseded_by": true, keyStatus: true, "action": true, "include_deprecated": true,
-	"section": true, "version": true,
+	"section": true, "version": true, "path_prefix": true, "stale": true,
 }
 
 // readTools are the tools a host may auto-approve.
@@ -2226,4 +2226,37 @@ func TestMemoryGetSectionAndVersion(t *testing.T) {
 	for _, args := range []string{`"section":"Steps"`, `"version":1`, `"version":1,"section":"Steps"`} {
 		assert.Contains(t, rw.fails(toolMemoryGet, `{"bundle":"beta","path":"notes/a",`+args+`}`), "bundle not found: beta", args)
 	}
+}
+
+// memory_search is narrowed to a path prefix and to what is not stale: both are the search's
+// own filters, so an excluded concept never takes a place, and `filtered` says what stale took out.
+func TestSearchIsNarrowedToAPathPrefixAndToStale(t *testing.T) {
+	f := newFixture(t)
+	f.put(t, opsBundle, "facts/one", "---\ntype: Note\n---\nреестр порта один\n")
+	f.put(t, opsBundle, "facts/old", "---\ntype: Note\nstale_after: 2020-01-01\n---\nреестр порта старый\n")
+	f.put(t, opsBundle, "glossary/two", "---\ntype: Note\n---\nреестр порта два\n")
+	_, err := f.svc.IndexPending(t.Context(), 10)
+	require.NoError(t, err)
+	e := f.endpoint(t, f.plain[tokenReader])
+	search := func(extra string) map[string]any {
+		return e.must(toolMemorySearch, `{"query":"реестр порта","bundle":"ops"`+extra+`}`)
+	}
+	paths := func(page map[string]any) []string {
+		hits := page["hits"].([]any)
+		out := make([]string, 0, len(hits))
+		for _, hit := range hits {
+			out = append(out, hit.(map[string]any)["path"].(string))
+		}
+		return out
+	}
+	assert.ElementsMatch(t, []string{"facts/one", "facts/old", "glossary/two"}, paths(search("")))
+	assert.ElementsMatch(t, []string{"facts/one", "facts/old"}, paths(search(`,"path_prefix":"facts/"`)))
+	assert.Empty(t, paths(search(`,"path_prefix":"nowhere/"`)), "a prefix nothing is under: an empty page, not an error")
+
+	fresh := search(`,"path_prefix":"facts/","stale":"exclude"`)
+	assert.Equal(t, []string{"facts/one"}, paths(fresh))
+	assert.EqualValues(t, 1, fresh["filtered"])
+	stale := search(`,"stale":"only"`)
+	assert.Equal(t, []string{"facts/old"}, paths(stale))
+	assert.EqualValues(t, 2, stale["filtered"])
 }
