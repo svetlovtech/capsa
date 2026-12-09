@@ -47,7 +47,7 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 
 | section | routes, and the heading a screen keeps | the task | what it reads |
 |---|---|---|---|
-| Today | `/` — Today | what happened since I was here | `/healthz`, `/status`, `/changes`, `/bundles`, a bundle's episodes |
+| Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board, a bundle's episodes |
 | Search | `/search` — Search | is the search any good for Y; what the agent gets | `/search?mode=…`, `/status`, `/bundles`, `/queries` |
 | Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's graph; the hygiene and the lint report |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | who holds which task, until when; what is blocked by what | the bundles, every bundle's board, the transitions, `/audit` for the poll |
@@ -96,8 +96,19 @@ owner · Sign out
 a way to the screen that says more, the one that needs the person in the warning
 ink; a waiting note is the queue's normal state, never a warning. The hero's
 figure is the share of the chunks with a vector of the configured identity. Then
-the newest eight changes, each bundle's newest three notes and the sections. A
-mount reads, a reload reads again; nothing is polled.
+the newest eight changes; **the open work**; each bundle's newest three notes and
+the sections. A mount reads, a reload reads again; nothing is polled.
+
+The open work is the agent's brief made for a person: the tasks in progress of
+every bundle first, the oldest claim first — who holds each, since when, until
+when — then the open ones in the board's order, «ready» or «blocked by N». At
+most eight rows, each a link to its bundle's board; a bundle with more than the
+card shows says «and K more», the way there too. The heading line is «N in
+progress · M open» over the bundles that answered; with no task anywhere the
+card says «No task is open» and names the Board — no dead end. Nothing is
+claimed here: a claim is the Board's. The card reads `/bundles`, then each
+bundle's board once, as a group of `/board` does; a bundle whose read failed is
+named in one line and the others stand.
 
 ```
 Today
@@ -108,8 +119,15 @@ Bundles   Browse                  │ What the agents changed
 Name · Concepts · Indexed         │ 2 min  agent  task.claim
 guide  230  1,480 / 1,480         │ 2 min  agent  task.done
 paper  182    980 / 1,020         │ … (eight rows)
-What the agents remembered  Notes │ The sections: Search · Memory · Tasks · Notes ·
-guide, 3 notes: 2 min agent The m…                   Activity · System
+The open work          Every board│ What the agents remembered  Notes
+2 in progress · 5 open            │ guide, 3 notes: 2 min agent The m…
+Write a legend         held by p… │ paper, 3 notes: 1 day agent A re…
+tasks/legend · guide since 22 min │
+Check the proofs             ready│ The sections: Search · Memory · Tasks ·
+tasks/proofs · guide              │ Activity · System
+Draft the index       blocked by 2
+tasks/index · paper
+guide · and 4 more
 ```
 
 **The login.** A form with two fields and one button; the focus lands on the
@@ -385,7 +403,7 @@ Every screen has each of the five.
 
 | the screen | empty | long |
 |---|---|---|
-| Today | «Nothing has changed since the bundle was made»; a bundle without a note shows no block | eight changes, three notes a bundle |
+| Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board; a bundle without a note shows no block | eight changes, eight tasks, three notes a bundle |
 | Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle» | a hit's text is the chunk as the agent gets it |
 | Memory | «This bundle has no concept yet. New concept is the way in.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.» | the reader's measure is 72ch; the versions newest first |
 | Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first» | a column scrolls inside itself; a card's note is two lines |
