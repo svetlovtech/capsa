@@ -3,6 +3,7 @@ package capsa
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -302,6 +303,42 @@ func TestServerWithoutProvider(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	require.NoError(t, srv.RunWorker(ctx), "nothing to index for: the worker returns at once")
+}
+
+// The server builds the release checker and hands it to the admin API's two
+// update routes. A Config built by hand is off, so no test asks GitHub; on,
+// the route says `unchecked` until the schedule's first check, a minute after
+// the start, which nothing here waits for: the worker ends before it.
+func TestServerAnswersTheReleaseCheck(t *testing.T) {
+	client := testdb.New(t)
+	tests := []struct {
+		name  string
+		on    bool
+		state string
+	}{
+		{"a Config built by hand: off", false, "off"},
+		{"CAPSA_UPDATE_CHECK on", true, "unchecked"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := NewServer(&Config{HelixURL: urlLocalHelix, UpdateCheck: tc.on}, nil)
+			require.NoError(t, srv.Start(context.Background(), client, quietLogger()))
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			require.NoError(t, srv.RunWorker(ctx), "the worker and the check's own goroutine end with ctx")
+			// One name a sub-test: the graph is emptied between tests, not between them.
+			admin, _, err := srv.svc.CreateToken(context.Background(), "test", "admin-"+tc.state, []string{store.ScopeAdmin}, nil)
+			require.NoError(t, err)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/admin/update", http.NoBody)
+			req.Header.Set("Authorization", "Bearer "+admin)
+			srv.Handler().ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var got map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+			assert.Equal(t, map[string]any{"current": BuildVersion(), "state": tc.state, "newer": false}, got)
+		})
+	}
 }
 
 // What Start refuses, before the first request: a provider or a reranker that cannot be built, a server that does not answer.
