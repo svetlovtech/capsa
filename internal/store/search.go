@@ -132,8 +132,11 @@ func searchQuery(f *Filter, limit int, m searchMode, allowed []string) *helix.Re
 	if f.PathPrefix != "" {
 		concepts = concepts.Where(helix.PredStartsWith(propPath, f.PathPrefix))
 	}
+	// The lower bound is a `>` of a millisecond less, the shape every bound
+	// from below takes in the store: `created_at > after − 1 ms` is at or
+	// after, for a property of whole milliseconds.
 	if !f.CreatedAfter.IsZero() {
-		concepts = concepts.Where(helix.PredGte(propCreatedAt, q.ParamI64("created_after", f.CreatedAfter.UnixMilli())))
+		concepts = concepts.Where(helix.PredGt(propCreatedAt, q.ParamI64("created_after", f.CreatedAfter.UnixMilli()-1)))
 	}
 	if !f.CreatedBefore.IsZero() {
 		concepts = concepts.Where(helix.PredLte(propCreatedAt, q.ParamI64("created_before", f.CreatedBefore.UnixMilli())))
