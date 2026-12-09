@@ -27,6 +27,7 @@ The body is the work: what to do, in which order, what "done" means.
 | Not current knowledge | A task's status is outside `draft \| stable \| deprecated`: `memory_search` and the default `memory_list` never show it; `task_list` does. |
 | Dependencies | `x-capsa-depends-on`, a list of bundle-relative concept ids; a leading `/`, a `#fragment` and a `.md` suffix are normalised. A dependency that is not a task of the bundle is refused at creation. |
 | Edges | `depends_on` alone is stored; `blocks` is computed from it. `memory_get` shows both. |
+| The journal | Its entries are concepts behind the task's `HAS_NOTE` edge ([the journal](#the-journal)). |
 | Ready | Status `open`, every dependency `done`, no live lease. Only `done` satisfies a dependency: a `failed` or `cancelled` one blocks its dependents until an agent replans. |
 | Cancel | An `open` task, by any token with `write`, no lease involved; a claimed one by its holder alone, the lease released with it. |
 | Reopen | `done`, `failed` or `cancelled` back to `open`, by any token with `write`. A reopened task is work again; the reopen touches no lease. |
@@ -50,6 +51,20 @@ Two agents race for a task; exactly one wins, and a task never stays
 | The janitor | `ReleaseExpiredTasks` runs at the server's start and at every `CAPSA_INDEX_INTERVAL_SECONDS`. An `in_progress` task with no live lease goes back to `open` as a new version whose actor is `process:lease-janitor`; the lease's properties are gone. Two replicas may run it at once: each clear is its own guarded request. |
 
 ### The journal
+
+An entry of the journal is a concept, and a note is a node behind the task.
+
+An entry is a concept of `type: TaskEntry` at a path of its own under the task. Its frontmatter names the task
+in `x-capsa-task`, and the edge `HAS_NOTE` goes from the task to the entry.
+
+| Rule | |
+| --- | --- |
+| The type | `TaskEntry` is a name of capsa's own: `task_create` refuses it as the type of a task and as a dependency. A value of `x-capsa-task` that names no task of the bundle is `CAPSA-W009`; the manifest never maps the key. |
+| The path | `<the task's path without .md>/<26 characters>.md`, a ULID of the write: unique under parallel writers, ordered by time. |
+| The edge | Made in the write of the entry, by an import and by the relink pass, where `x-capsa-depends-on` makes `depends_on`. It is no `LINKS` edge. |
+| The order | The node's own id, newest last. |
+| The lease | The write hangs under the task's lease, in one request. The holder writes freely; a lease of another token, live or run out, refuses the write naming the holder; a task with no lease takes any token with `write`. A later write of the entry's path stands under the same rule while its frontmatter names the task: `memory_store`, `memory_edit` and a file of an import. |
+| A refusal | No version and no row. |
 
 A note is where a worker says where it stopped: a separate node (label
 `TaskNote`, the edge `HAS_NOTE` from the task), never a part of the body.

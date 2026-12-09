@@ -57,7 +57,11 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      show it; `task_list` does. A claimed task is its holder's to write: no
      write path changes it but the holder's ([docs/tasks.md](docs/tasks.md) §3).
      A stored `type: Skill` concept is an ordinary one; the name `skills` (a
-     scope, a tool group) is refused as removed, never silently.
+     scope, a tool group) is refused as removed, never silently. An entry of
+     a task's journal is a concept of `type: TaskEntry` whose `x-capsa-task`
+     names the task: the edge `HAS_NOTE` goes from the task to the entry, and
+     every write of the entry hangs under the task's lease
+     (`WriteOptions.UnderTask`), in one request.
   4. **The change feed is the audit log** (`memory_changes` reads it). **A write
      carries its audit row or not at all**: one request, the row its last entry
      under the same condition — a refused write writes no row, a request commits
