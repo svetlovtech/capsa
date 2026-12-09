@@ -24,7 +24,7 @@ cask "capsa" do
   end
 
   name "capsa"
-  desc "A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, consolidated by the agent, served over MCP."
+  desc "A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP."
   homepage "https://svetlovtech.github.io/capsa/"
 
   livecheck do
