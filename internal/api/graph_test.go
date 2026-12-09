@@ -15,6 +15,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 // graphToday is the map's answer as it stands without near=1: the keys the
@@ -81,16 +82,17 @@ func TestAdminBundleGraph(t *testing.T) {
 // nearAPI mounts the admin routes over a service with an embeddings provider,
 // on a bundle of three notes whose vectors and near edges are made, and
 // answers the mux, an admin token and the notes' paths.
-func nearAPI(t *testing.T) (http.Handler, string, []string) {
+func nearAPI(t *testing.T) (mux *http.ServeMux, admin string, paths []string) {
 	t.Helper()
 	svc := service.New(store.New(testdb.New(t)), embed.NewFake(store.VectorDim),
 		slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	h := NewHandler(svc)
-	mux := http.NewServeMux()
+	mux = http.NewServeMux()
 	h.Register(mux)
-	admin, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	var err error
+	admin, _, err = svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
-	paths := []string{"notes/a", "notes/b", "notes/c"}
+	paths = []string{"notes/a", "notes/b", "notes/c"}
 	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeWrite}}
 	for i, p := range paths {
 		_, _, err := svc.PutConcept(t.Context(), writer, slugOps, p, "---\ntype: Note\n---\n# "+p+"\n\n"+p+" the note number "+string(rune('a'+i))+"\n")
@@ -117,7 +119,7 @@ func TestAdminBundleGraphAnswersTheNearEdges(t *testing.T) {
 	require.True(t, ok, "the edges are asked for and made: %s", r.raw)
 	assert.NotEmpty(t, near)
 	assert.NotContains(t, r.obj(), "near_pending", "no star waits: the pass ran")
-	inPathOrder := ""
+	var ends []string
 	for _, e := range near {
 		edge := e.(map[string]any)
 		assert.True(t, stars[edge["from"].(string)] && stars[edge["to"].(string)], "an edge joins two stars the map draws: %s", r.raw)
@@ -125,11 +127,10 @@ func TestAdminBundleGraphAnswersTheNearEdges(t *testing.T) {
 		score := edge["score"].(float64)
 		assert.GreaterOrEqual(t, score, float64(-1), "a cosine")
 		assert.LessOrEqual(t, score, float64(1))
-		inPathOrder += edge["from"].(string) + " " + edge["to"].(string) + "\n"
+		ends = append(ends, edge["from"].(string)+" "+edge["to"].(string))
 	}
 	assert.LessOrEqual(t, len(near), 3*len(paths), "a concept keeps three edges at most")
-	sorted := strings.Split(strings.TrimSuffix(inPathOrder, "\n"), "\n")
-	assert.True(t, slices.IsSorted(sorted), "the edges are in path order, by their ends: %s", inPathOrder)
+	assert.True(t, slices.IsSorted(ends), "the edges are in path order, by their ends: %v", ends)
 
 	plain := call(t, h, methodGET, "/api/admin/bundles/ops/graph", admin, "")
 	require.Equal(t, http.StatusOK, plain.status, plain.raw)
