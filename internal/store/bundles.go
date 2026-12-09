@@ -282,16 +282,17 @@ func grouped(raw json.RawMessage) (map[string]int64, error) {
 }
 
 // DeleteBundle removes a bundle with everything that hangs under it — its
-// concepts with their chunks, versions, files and links, its episodes — and
-// records its row in the same request: a row that cannot be written takes
-// the deletion back with it. The row is written before the bundle's node
-// goes. An unknown slug is ErrNotFound; the audit rows and the Tag nodes
-// outlive the bundle.
+// concepts with their chunks, versions, files and links, its episodes and its
+// proposals — and records its row in the same request: a row that cannot be
+// written takes the deletion back with it. The row is written before the
+// bundle's node goes. An unknown slug is ErrNotFound; the audit rows and the
+// Tag nodes outlive the bundle.
 func (r *Repo) DeleteBundle(ctx context.Context, slug string, audit *AuditRow) error {
 	w := newWrite("delete_bundle")
 	w.Lookup("b", helixdb.LabelBundle, "slug", w.Str("bundle_slug", slug))
 	// What hangs under the bundle goes by what exists when the entry runs:
-	// the children of its concepts first, then the concepts, then the episodes.
+	// the children of its concepts first, then the concepts, then the episodes
+	// and the proposals.
 	for _, e := range []struct{ name, edge string }{
 		{"chunks", helixdb.EdgeHasChunk}, {"versions", helixdb.EdgeHasVersion},
 	} {
@@ -299,6 +300,7 @@ func (r *Repo) DeleteBundle(ctx context.Context, slug string, audit *AuditRow) e
 	}
 	w.When("concepts", "b", helix.G().N(helix.NodeVar("b")).Out(helixdb.EdgeHasConcept).Drop())
 	w.When("episodes", "b", helix.G().N(helix.NodeVar("b")).Out(helixdb.EdgeHasEpisode).Drop())
+	w.When("proposals", "b", helix.G().N(helix.NodeVar("b")).Out(helixdb.EdgeHasProposal).Drop())
 	if audit != nil {
 		w.CounterIf("b", helixdb.AuditCounter)
 		w.AuditIf("b", *audit, &Bundle{Slug: slug}, slug, audit.Extra)
