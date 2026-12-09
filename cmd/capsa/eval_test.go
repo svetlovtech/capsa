@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -260,6 +262,27 @@ func TestEvalRunRefusesWhatTheConfigurationCannot(t *testing.T) {
 	code, out = runArgs(t, cmdEval, cmdEvalRun, flagCorpus, smoke, flagQuestions, set, flagMode, modeFTS, "--rerank", "made/model")
 	assert.Equal(t, 1, code, out.stderr)
 	assert.Contains(t, out.stderr, "CAPSA_RERANK_BASE_URL")
+}
+
+// A run that named a reranker and had no answer in its order exits 1 with one
+// line — the model and the modes' counts, never a question — and writes no document.
+func TestEvalRunExitsOneWhenItsRerankerOrderedNothing(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	smoke, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(endpoint.Close)
+	t.Setenv("CAPSA_RERANK_BASE_URL", endpoint.URL+"/v1")
+	out := filepath.Join(t.TempDir(), "out")
+	code, printed := runArgs(t, cmdEval, cmdEvalRun, flagCorpus, smoke, flagQuestions, evalQuestions(t), flagMode, modeFTS, "--rerank", "made/model", "--out", out)
+	assert.Equal(t, 1, code, printed.stderr)
+	assert.Empty(t, printed.stdout)
+	assert.Contains(t, printed.stderr, "the reranker ordered no answer: made/model; modes: fts 2\n")
+	assert.NotContains(t, printed.stderr, "WHERE DOES")
+	assert.NoFileExists(t, filepath.Join(out, "last.json"), "a figure without what the run asked for is not kept")
 }
 
 // evalKept writes a made-up question set and two hit lists: the second has one
