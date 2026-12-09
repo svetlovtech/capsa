@@ -73,7 +73,7 @@ func TestImportPruneAsksYesAboveATenth(t *testing.T) {
 	st, err = f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{Prune: true})
 	require.ErrorIs(t, err, ErrPruneNeedsYes, "a quarter of the bundle waits for Yes")
 	require.NotNil(t, st, "the files are imported all the same")
-	refused, is := errors.AsType[*PruneNeedsYes](err)
+	refused, is := errors.AsType[*PruneNeedsYesError](err)
 	require.True(t, is)
 	assert.EqualError(t, err, "prune would delete 25 of 100 concepts (more than a tenth): rerun with --yes to delete them")
 	assert.Equal(t, &PruneOutcome{WouldDelete: 25, Of: 100, Deleted: 0, NeedsYes: true}, st.Prune)

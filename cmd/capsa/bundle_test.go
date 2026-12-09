@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -480,6 +481,7 @@ func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	got = oneJSONDocument(t, out)
 	assert.EqualValues(t, 1, got["claimed_left"], "kept though the directory lost it")
 	assert.EqualValues(t, 0, got["removed"], "and nothing else was there to remove")
+	assert.Equal(t, map[string]any{"of": float64(1), "deleted": float64(0)}, got["prune"], "a held task is left out of the count")
 	code, out = runArgs(t, "stats")
 	require.Equal(t, exitOK, code, out.stderr)
 	bundles, _ := mustJSON(t, out)["bundles"].([]any)
@@ -699,4 +701,92 @@ func TestImportRefusesASecretInAFileWhoseBlockNeverCloses(t *testing.T) {
 	got := mustJSON(t, out)
 	assert.EqualValues(t, 1, got["created"])
 	assert.EqualValues(t, 1, got["secrets_allowed"], "counted once: the lint's finding and the bytes' are the same line")
+}
+
+// noteFiles is a directory of n notes, notes/n000.md onward: a concept each, in number order.
+func noteFiles(t *testing.T, n int) string {
+	t.Helper()
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "notes"), 0o750))
+	for i := range n {
+		note := fmt.Sprintf("---\ntype: Note\ntitle: Note %03d\ndescription: A note of the bundle.\n---\n# Note %03d\n\nText %03d.\n", i, i, i)
+		require.NoError(t, os.WriteFile(filepath.Join(root, "notes", fmt.Sprintf("n%03d.md", i)), []byte(note), 0o600))
+	}
+	return root
+}
+
+// noteGone removes the notes from first up to, but not including, last from the directory.
+func noteGone(t *testing.T, root string, first, last int) {
+	t.Helper()
+	for i := first; i < last; i++ {
+		require.NoError(t, os.Remove(filepath.Join(root, "notes", fmt.Sprintf("n%03d.md", i))))
+	}
+}
+
+// `capsa import --prune` deletes at most a tenth of a bundle without --yes, and says nothing of it. Above
+// it the files are imported, nothing is deleted, the document says what it would have taken, the first
+// paths are on stderr and the command exits 1; with --yes they go.
+func TestImportPruneAsksYesAboveATenth(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+
+	// Ten of a hundred: a tenth, deleted without --yes.
+	ten := noteFiles(t, 100)
+	code, out := runArgs(t, cmdImport, flagDir, ten, flagSlug, "ten", "--index=false")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.NotContains(t, out.stdout, `"prune"`, "no prune asked for: no prune in the document")
+	noteGone(t, ten, 0, 10)
+	code, out = runArgs(t, cmdImport, flagDir, ten, flagSlug, "ten", "--index=false", "--prune")
+	require.Equal(t, exitOK, code, out.stderr)
+	got := oneJSONDocument(t, out)
+	assert.Equal(t, map[string]any{"of": float64(100), "deleted": float64(10)}, got["prune"])
+	assert.EqualValues(t, 10, got["removed"])
+	assert.NotContains(t, out.stderr, "prune would delete", "a tenth is an edit: no line")
+
+	// Nothing to prune: the document says so, and no line.
+	code, out = runArgs(t, cmdImport, flagDir, ten, flagSlug, "ten", "--index=false", "--prune")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = oneJSONDocument(t, out)
+	assert.Equal(t, map[string]any{"of": float64(90), "deleted": float64(0)}, got["prune"])
+	assert.NotContains(t, out.stderr, "prune")
+
+	// Eleven of a hundred, and one of the rest changed: refused, the files imported.
+	eleven := noteFiles(t, 100)
+	code, out = runArgs(t, cmdImport, flagDir, eleven, flagSlug, "eleven", "--index=false")
+	require.Equal(t, exitOK, code, out.stderr)
+	noteGone(t, eleven, 0, 11)
+	require.NoError(t, os.WriteFile(filepath.Join(eleven, "notes", "n050.md"),
+		[]byte("---\ntype: Note\ntitle: Note 050\n---\n# Note 050\n\nChanged.\n"), 0o600))
+	code, out = runArgs(t, cmdImport, flagDir, eleven, flagSlug, "eleven", "--index=false", "--prune")
+	assert.Equal(t, exitFail, code, "above a tenth nothing is deleted without --yes")
+	got = oneJSONDocument(t, out)
+	assert.Equal(t, map[string]any{"would_delete": float64(11), "of": float64(100), "deleted": float64(0), "needs_yes": true}, got["prune"])
+	assert.EqualValues(t, 1, got["updated"], "the changed file is stored")
+	assert.EqualValues(t, 0, got["removed"])
+	assert.NotContains(t, got, "error", "the import did not fail: the prune was not allowed")
+	assert.Contains(t, out.stderr, "prune would delete 11 of 100 concepts (more than a tenth): rerun with --yes to delete them\n")
+	assert.Contains(t, out.stderr, "\n  notes/n000\n", "the paths are named on stderr")
+	assert.NotContains(t, out.stdout, "notes/n000", "and never in the document")
+	code, out = runArgs(t, cmdExport, flagSlug, "eleven", flagDir, filepath.Join(t.TempDir(), "mirror"))
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.EqualValues(t, 100, mustJSON(t, out)["concepts"], "every concept stands")
+
+	// With --yes they go.
+	code, out = runArgs(t, cmdImport, flagDir, eleven, flagSlug, "eleven", "--index=false", "--prune", "--yes")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = oneJSONDocument(t, out)
+	assert.Equal(t, map[string]any{"of": float64(100), "deleted": float64(11)}, got["prune"])
+	assert.EqualValues(t, 11, got["removed"])
+	assert.NotContains(t, out.stderr, "prune would delete")
+
+	// A directory without a concept against that bundle of 89: every concept, refused without --yes.
+	empty := t.TempDir()
+	code, out = runArgs(t, cmdImport, flagDir, empty, flagSlug, "eleven", "--index=false", "--prune")
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Contains(t, out.stderr, "prune would delete 89 of 89 concepts (more than a tenth): rerun with --yes to delete them\n")
+	assert.Contains(t, out.stderr, "  … and 69 more\n", "twenty paths are named, and how many more there are")
+	code, out = runArgs(t, cmdImport, flagDir, empty, flagSlug, "eleven", "--index=false", "--prune", "--yes")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = oneJSONDocument(t, out)
+	assert.Equal(t, map[string]any{"of": float64(89), "deleted": float64(89)}, got["prune"])
 }

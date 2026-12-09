@@ -60,19 +60,19 @@ const pruneNamed = 20
 // stored and nothing is deleted.
 var ErrPruneNeedsYes = errors.New("prune needs --yes")
 
-// PruneNeedsYes is ErrPruneNeedsYes with what the prune would have deleted; Paths are the first it names.
-type PruneNeedsYes struct {
+// PruneNeedsYesError is ErrPruneNeedsYes with what the prune would have deleted; Paths are the first it names.
+type PruneNeedsYesError struct {
 	WouldDelete int
 	Of          int
 	Paths       []string
 }
 
-func (e *PruneNeedsYes) Error() string {
+func (e *PruneNeedsYesError) Error() string {
 	return fmt.Sprintf("prune would delete %d of %d concepts (more than a tenth): rerun with --yes to delete them",
 		e.WouldDelete, e.Of)
 }
 
-func (e *PruneNeedsYes) Unwrap() error { return ErrPruneNeedsYes }
+func (e *PruneNeedsYesError) Unwrap() error { return ErrPruneNeedsYes }
 
 // changed says whether a failed run left anything behind that its row must speak for.
 func (st *ImportStats) changed() int { return st.Created + st.Updated + st.Removed }
@@ -440,7 +440,7 @@ func (r *importRun) decidePrune(opts ImportOptions) error {
 		return nil
 	}
 	r.st.Prune.WouldDelete, r.st.Prune.NeedsYes = len(r.plan.missing), true
-	return &PruneNeedsYes{WouldDelete: len(r.plan.missing), Of: r.plan.total, Paths: r.plan.named()}
+	return &PruneNeedsYesError{WouldDelete: len(r.plan.missing), Of: r.plan.total, Paths: r.plan.named()}
 }
 
 // prune removes what the directory no longer holds, only after every write succeeded. A task a live lease
