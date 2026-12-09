@@ -4,8 +4,8 @@ A reference for a change to the console. `ui/src/styles.css` is this file's
 projection; where they differ, this file wins. The landing page has its own
 [site/DESIGN.md](../../site/DESIGN.md).
 
-The console is a React application with eleven screens behind a login: seven
-sections in the rail, a section of two screens (Activity, System) or three (Memory)
+The console is a React application with twelve screens behind a login: seven
+sections in the rail, a section of two screens (System) or three (Memory, Activity)
 carrying a switcher between them.
 
 ## The direction
@@ -52,7 +52,7 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 | Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's graph; the hygiene and the lint report |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | who holds which task, until when; what is blocked by what | the bundles, every bundle's board, the transitions, `/audit` for the poll |
 | Notes | `/queue` — Queue; `/queue/<slug>` — `Notes · <slug>` | what did my agent remember; what waits, and triage it | `/status`, `/bundles`, a bundle's inbox and episodes, the mark |
-| Activity | `/logs` — Logs, the feed; `/pulse` — Pulse | who changed what, when; what the agents asked; is the memory alive | `/changes`, `/audit`, `/queries`; `/pulse` |
+| Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay | who changed what, when; what the agents asked; is the memory alive; how does the memory work | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's graph, its change feed, its episode log and the query log |
 | System | `/state` — State; `/tokens` — Tokens | is it healthy; a token; a bundle | `/healthz`, `/status`, `/stats`; `/tokens`, `/bundles` |
 
 The rail, 220px wide at 960px and more:
@@ -60,7 +60,7 @@ The rail, 220px wide at 960px and more:
 The rail, 220px wide at 960px and more: the brand, the sections with the current
 one marked (`aria-current`), who is signed in and Sign out at the foot, which asks
 once in the dialog. The switcher stands under a screen's lede and marks the route's
-own: **Catalogue · Map · Hygiene**, **The feed · Pulse**, **State · Tokens**. The
+own: **Catalogue · Map · Hygiene**, **The feed · Pulse · Replay**, **State · Tokens**. The
 route is the URL; a render moves the focus to the view's heading; an unknown route
 offers the way home. Under 960px the two panes stack. Under 760px the rail is one
 control in the bar's one row, «Menu · <the current section>», opening the sections
@@ -69,7 +69,7 @@ change of route closes it.
 
 **The palette** opens over any screen: Ctrl+K (⌘K on a Mac), which also closes it,
 `/` where no text control has the focus, or «Find…» in the rail and in the narrow
-menu. One field over the seven sections, the eleven screens and every bundle's
+menu. One field over the seven sections, the screens and every bundle's
 concepts, whatever their status; under two characters the screens alone, then at
 most five screens, three bundles and eight concepts, the best match of a path, a
 name, a title or a description first and on a tie a current concept. A query is
@@ -267,11 +267,12 @@ log's one home («Run again» opens Search at `/search#again-<id>`, the row read
 its number; no link carries a query text); and the audit rows, the
 installation's own (sessions, tokens, imports), which the feed does not carry.
 
-**Activity — Pulse** (`/pulse`): «The views».
+**Activity — Pulse** (`/pulse`) and **Activity — Replay** (`/replay`, `/replay/<slug>`):
+«The views».
 
 ```
 Activity ◀
-The feed · Pulse
+The feed · Pulse · Replay
 30 days: 41 writes · 12 % of the searches empty · p50 9 ms
 ▁▁▂▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁█   a column a day
 CHANGES   Kind [Every change ▾]  Bundle [Every ▾]  Actor [Every▾]
@@ -572,6 +573,39 @@ leaves out: a waiting episode beyond the walk's 100,000 oldest and a mark beyond
 its 100,000 newest (`cut`, said in a line). Measured on 2026-12-06 on the stand,
 a loaded host, 50 runs: 1,695 B, p50 8 ms, p95 13 ms.
 
+**The replay** (`/replay`, `/replay/<slug>`). Activity's third screen: `/admin/replay`
+lists the bundles, and `/admin/replay/<slug>` plays one. It answers «how does the
+memory work» by playing a bundle's logs as events over the map's stars.
+
+| what | where it comes from | what is drawn |
+|---|---|---|
+| a star, its lines | the bundle's graph, as the map draws it | the field at rest before the first event |
+| a write | the change feed: `concept.put`, `concept.edit`, `concept.deprecate` | an orb from the actor's mark to the star; the star is born at its first write |
+| a delete | the change feed: `concept.delete` | the star fades to a hollow ring that stays |
+| a note | the episode log: `happened_at` | a square on the band under the field, filled while it waits |
+| a consolidation | the episode log: `consolidated_at`, `cited_by`, or `paths` when nothing cites it | an orb from the square to each concept; the square empties when they land |
+| a search | the query log | counted and listed; the kept concepts are not lit yet |
+| a task's row, an import | the change feed | the list alone |
+
+- The clock walks the events, not the hours: the frame is «the memory after event
+  k», and the date beside the scrubber is that event's.
+- No model is called and no embeddings are read. A query's text and a note's text
+  are never kept by the screen and never drawn.
+- A search is placed by the bundle's id, since that is what a logged search names;
+  a row that searched every bundle is every screen's.
+- At most twenty pages of the feed and of the query log are read, and the episode
+  log's newest 200 notes. A window that holds more is played on its newest, and the
+  screen says so.
+- Under reduced motion an event lands at once, and the star it reached keeps a
+  light until the next event. A hidden tab pauses the clock.
+- The list under the canvas is the same frame as text: the last twenty events,
+  oldest first, so the screen reads without a canvas.
+
+Its empty states: a log with no event says «No event in the window»; a bundle with
+no current or deprecated concept says there is nothing to draw and where its tasks
+are; a log that is cut, or a graph that is truncated, is said in one line above
+the canvas.
+
 ## Rules for changes
 
 - No inline script or style: the Content-Security-Policy has no `unsafe-inline`.
@@ -683,7 +717,7 @@ funnel on 2026-12-06, 73 checks.
 
 The look is #122's — the owner chose it over the one the console had
 ([its pull request](https://github.com/svetlovtech/capsa/pull/122)); what was taken
-is the table below. What the console is stays: the seven sections and their eleven
+is the table below. What the console is stays: the seven sections and their twelve
 screens, every route, the login by password, the two themes, the narrow screen.
 
 | taken from #122 | not taken |
