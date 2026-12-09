@@ -123,10 +123,7 @@ func TestNoWarningOnThePathsOfAWriteAndASearch(t *testing.T) {
 		{"the relink pass", func() error { _, _, err := svc.RelinkAll(ctx); return err }},
 		{"the statistics", func() error { _, err := svc.Stats(ctx); return err }},
 		{"the recent queries", func() error { _, err := svc.RecentQueries(ctx, 10); return err }},
-		{"an episode is remembered", func() error { _, err := svc.Remember(ctx, writer, "kb", "a note"); return err }},
-		{"the inbox", func() error { _, err := svc.Inbox(ctx, reader, "kb", 0, 10); return err }},
 		{"the indexer's pass", func() error { _, err := svc.IndexPass(ctx, 10); return err }},
-		{"the episodes' pass", func() error { _, err := svc.EmbedEpisodes(ctx, 10); return err }},
 	}
 
 	named := map[string]bool{}

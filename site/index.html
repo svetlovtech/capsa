@@ -363,7 +363,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
               >
                 Find an answer
               </button>
-              <button type="button" data-flow-choice="remember" aria-controls="queue" aria-pressed="false">
+              <button type="button" data-flow-choice="remember" aria-controls="store" aria-pressed="false">
                 Save a note
               </button>
             </div>
@@ -402,21 +402,10 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
                 <path d="m13 24 19 9 24-13m-24 13v18" />
                 <path class="lit" d="m22 23 4 2m1-6 4 2m1-6 4 2m-11 10 4 2m1-6 4 2m1-6 4 2" />
               </symbol>
-              <symbol id="flow-icon-episode" viewBox="0 0 68 64">
+              <symbol id="flow-icon-note" viewBox="0 0 68 64">
                 <path class="sheet" d="m12 17 25-8 16 7v29l-30 9-11-7Z" />
                 <path d="m12 17 11 7 30-8m-30 8v30" />
                 <path class="lit" d="m28 31 17-5m-17 11 14-4m-14 10 11-3" />
-              </symbol>
-              <symbol id="flow-icon-inbox" viewBox="0 0 68 64">
-                <path class="sheet" d="m9 34 19-20 17-5 14 22-5 17-28 9-17-9Z" />
-                <path d="m9 34 16 8 8-3 4 3 11-4 1-5 10-2m-34 11 1 15" />
-                <path class="lit" d="m23 28 20-6m-16-2 12-4" />
-              </symbol>
-              <symbol id="flow-icon-review" viewBox="0 0 68 64">
-                <path class="sheet" d="m10 31 25-9 17 7-25 10Z" />
-                <path class="sheet" d="m10 31 17 8v14l-17-8Zm17 8 25-10v14l-25 10Z" />
-                <path class="lit" d="m26 29 2-7 17-13 5 6-18 13Z" />
-                <path d="m28 22 5 6m8-16 5 6" />
               </symbol>
             </defs>
           </svg>
@@ -504,52 +493,36 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
               ></a>
             </div>
           </article>
-          <article class="flow-panel" id="queue" aria-labelledby="route-remember-title">
+          <article class="flow-panel" id="store" aria-labelledby="route-store-title">
             <div class="flow-toolbar">
-              <h3 id="route-remember-title">Save a design decision</h3>
+              <h3 id="route-store-title">Save a design decision</h3>
               <button type="button" class="flow-play" hidden>
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8a6.5 6.5 0 1 1 .4 5M4 3v5h5" /></svg
                 >Replay
               </button>
             </div>
             <ol class="flow-stops">
-              <li class="flow-stop" data-detail="memory_remember · append an episode">
+              <li class="flow-stop" data-detail="memory_store · a draft, status: draft">
                 <span class="flow-glyph" aria-hidden="true"
                   ><svg viewBox="0 0 68 64" focusable="false">
-                    <use href="#flow-icon-episode"></use></svg></span
+                    <use href="#flow-icon-note"></use></svg></span
                 ><span class="flow-caption"
-                  ><strong>Save the note</strong
-                  ><span>“We picked the green cover with the mountain photo.”</span></span
+                  ><strong>Store the note</strong
+                  ><span>“We picked the green cover with the mountain photo.” The agent writes it into capsa at once, as a draft.</span></span
                 >
               </li>
-              <li class="flow-stop" data-detail="memory_inbox · episodes and suggested concepts">
-                <span class="flow-glyph" aria-hidden="true"
-                  ><svg viewBox="0 0 68 64" focusable="false"><use href="#flow-icon-inbox"></use></svg></span
-                ><span class="flow-caption"
-                  ><strong>Review the notes</strong
-                  ><span>Pending notes appear beside related files.</span></span
-                >
-              </li>
-              <li class="flow-stop" data-detail="memory_store / memory_edit · derived_from">
-                <span class="flow-glyph" aria-hidden="true"
-                  ><svg viewBox="0 0 68 64" focusable="false"><use href="#flow-icon-review"></use></svg></span
-                ><span class="flow-caption"
-                  ><strong>Update the file</strong
-                  ><span>The agent decides to add the cover choice and cites the note.</span></span
-                >
-              </li>
-              <li class="flow-stop" data-detail="memory_consolidate · mark reviewed episodes">
+              <li class="flow-stop" data-detail="memory_search · the draft is found from its write">
                 <span class="flow-glyph" aria-hidden="true"
                   ><svg viewBox="0 0 68 64" focusable="false"><use href="#flow-icon-result"></use></svg></span
                 ><span class="flow-caption"
                   ><strong>Find it next time</strong
-                  ><span>The decision is searchable. The agent marks the note as handled.</span></span
+                  ><span>Nothing waits for a later pass: the decision is searchable from the moment it is stored.</span></span
                 >
               </li>
             </ol>
             <div class="flow-readout">
               <span class="flow-readout-label">Example trace</span
-              ><output>memory_remember · append an episode</output
+              ><output>memory_store · a draft, status: draft</output
               ><a href="https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md"
                 >Technical details<span class="out" aria-hidden="true"></span
               ></a>
@@ -640,7 +613,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
           <div class="intro">
             <h2 id="tools-title">Inside the MCP catalog.</h2>
             <p>
-              One binary serves tools for knowledge, notes, tasks and linting. Each agent sees the
+              One binary serves tools for knowledge, tasks and linting. Each agent sees the
               groups its server enables and the tools its token permits.
             </p>
             <a href="https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md#6-the-tools"
@@ -649,7 +622,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
           </div>
           <div class="catalog">
             <details id="okf">
-              <summary>Memory<span>9 tools</span></summary>
+              <summary>Memory<span>8 tools</span></summary>
               <p>Search and read Markdown, write with a version check and follow the change feed.</p>
               <ul>
                 <li><code>memory_search</code></li>
@@ -658,17 +631,8 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
                 <li><code>memory_store</code></li>
                 <li><code>memory_edit</code></li>
                 <li><code>memory_deprecate</code></li>
-                <li><code>memory_remember</code></li>
                 <li><code>memory_changes</code></li>
                 <li><code>memory_whoami</code></li>
-              </ul>
-            </details>
-            <details id="consolidation">
-              <summary>Consolidation<span>2 tools</span></summary>
-              <p>Review queued observations and record which ones have been handled.</p>
-              <ul>
-                <li><code>memory_inbox</code></li>
-                <li><code>memory_consolidate</code></li>
               </ul>
             </details>
             <details id="tasks">
@@ -698,7 +662,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             <details id="sealed">
               <summary>Where does the data live?</summary>
               <p>
-                Your HelixDB holds the knowledge, the vectors and the episode queue. Keep the server on
+                Your HelixDB holds the knowledge and the vectors. Keep the server on
                 loopback or behind a trusted proxy, and protect its data volume and backups.
                 <a href="https://github.com/svetlovtech/capsa/blob/main/SECURITY.md"
                   >Read the security model</a
@@ -718,7 +682,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
               <summary>What does the model provider see?</summary>
               <p>
                 Word search runs on the graph alone. For search by meaning, the embeddings endpoint sees indexed
-                chunks and search queries, and embeds waiting episodes. An optional reranker receives
+                chunks and search queries. An optional reranker receives
                 candidate text. Run the providers locally to keep that traffic on your machine. capsa calls no
                 generative model.
               </p>

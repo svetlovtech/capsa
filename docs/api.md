@@ -53,19 +53,14 @@ The authoritative list is the document; this is its map. Every path is under `/a
 | **concepts** | `GET /bundles/{slug}/concepts` (`?prefix=`, `?include_deprecated=true`) | `read` | `{concepts: […]}` |
 | | `GET /bundles/{slug}/concepts/{path}` | `read` | the current file: `content`, `version`, `status`, `trust_tier`, `neighbors` |
 | | `PUT /bundles/{slug}/concepts/{path}` — `{"content", "expected_version"}` | `write` | `bundle`, `path`, `version`, `created`, `status`, `trust_tier`; **201** when created, 200 when stored over |
-| | `PATCH /bundles/{slug}/concepts/{path}` — `memory_edit`'s `section`, `content`, `append`, `delete`, `rename`, with `expected_version`, `derived_from` | `write` | the same without `created`, and `changed`, `op` (`replace`, `append`, `delete`, `rename`); the edit of a task's body is 400 |
+| | `PATCH /bundles/{slug}/concepts/{path}` — `memory_edit`'s `section`, `content`, `append`, `delete`, `rename`, with `expected_version` | `write` | the same without `created`, and `changed`, `op` (`replace`, `append`, `delete`, `rename`); the edit of a task's body is 400 |
 | | `DELETE /bundles/{slug}/concepts/{path}` (`?superseded_by=`, `?expected_version=`) | `write` | the deprecated concept, still readable: `status: deprecated`, `superseded_by`, `version`; the parameters are in the query — a body on `DELETE` has no defined semantics |
 | | `GET /bundles/{slug}/versions/{path}` (`?before=`, `?limit=`) | `read` | `versions` — number, actor, time, size, hash; never the content |
 | | `GET /bundles/{slug}/version/{n}/{path}` | `read` | one version as it was written |
 | | `GET /bundles/{slug}/chunks/{path}` (`?after=`, `?limit=`) | `read` | `chunks` — ordinal, heading, size, hash, the state of the vector |
-| **episodes** | `GET /bundles/{slug}/episodes` (`?limit=`, `?since=`, `?until=`, `?actor=`, `?q=`, `?waiting=`) | `read` | the episode log behind a window — `since` and `until`, RFC 3339, both inclusive, each on its own — an actor, a text and the waiting alone, every one optional; the newest first, with `total` over every note the filters match; a start after an end matches nothing, as a start in the future does |
-| | `GET /bundles/{slug}/episodes/inbox` (`?after=`, `?limit=`; or `?q=` by words) | `read` | the consolidation queue as `memory_inbox` sees it: groups, a suggestion, candidates |
-| | `GET /bundles/{slug}/episodes/{id}` (`?offset=`, `?limit=`) | `read` | one waiting episode in a window of its text |
-| | `POST /bundles/{slug}/episodes` — `{"text"}` | `write` | `{"episode_id"}`; **201** — the episode waits in the queue for an agent; the bundle must exist |
-| | `POST /bundles/{slug}/episodes/consolidate` — `{"episodes", "outcome", "paths", "task"}` | `write` | what `memory_consolidate` answers |
 | **lint** | `GET /bundles/{slug}/lint` | `read` | a stored bundle against the OKF rules (`docs/lint.md`) |
 | | `POST /bundles/{slug}/lint/fix` — `{"apply": true}` | `write` | the report and `fixes`; without `apply` a dry run |
-| | `GET /bundles/{slug}/hygiene` | `read` | where the mess of a stored bundle is: the counts of the whole bundle, the same by folder, by type and by writer, the unknown keys most used, the most wanted missing targets and the backlog — identifiers and counts only (`docs/lint.md`) |
+| | `GET /bundles/{slug}/hygiene` | `read` | where the mess of a stored bundle is: the counts of the whole bundle, the same by folder, by type and by writer, the unknown keys most used and the most wanted missing targets — identifiers and counts only (`docs/lint.md`) |
 | **tasks** | `GET /bundles/{slug}/tasks` (`?status=`, `?prefix=`, `?limit=`, `?cursor=`) | `read` | `{tasks, next_cursor}` |
 | | `POST /bundles/{slug}/tasks` — the `task_create` arguments (`title`, `body`, `path`, `depends_on`) | `write` | `bundle`, `path`, `title`, `status`, `version`; **201** |
 | | `POST /bundles/{slug}/tasks/claim` — `{"path", "holder"}` | `write` | `{task: {…, holder, lease_expires_at}}`; 409 under another token's live lease |
@@ -84,7 +79,7 @@ a claimed task; an open task is cancelled, and a closed one reopened, by any tok
 
 ## The version check: `expected_version`
 
-It means on this door what it means on `memory_put` and `memory_edit`: **absent is no check,
+It means on this door what it means on `memory_store` and `memory_edit`: **absent is no check,
 `0` creates only, `n` must match.** A concept that changed since the caller read it answers
 **409** and is left alone; a write of unchanged content is a success (`created: false`), never a
 conflict. The check is a read before the write, not an atomic compare-and-set — it catches a
@@ -100,11 +95,11 @@ Every error is JSON `{"detail": "…"}`, with the status the admin API answers f
 
 | Status | When |
 | --- | --- |
-| 400 | an invalid argument (`rerank=maybe`, a cursor that is not a number, `newest` with `since`), an invalid concept, path or task body; an edit that cannot be made (two operations at once, a task's body); an episode text that is empty or over 64 KiB; an `expected_version` under `0` |
+| 400 | an invalid argument (`rerank=maybe`, a cursor that is not a number, `newest` with `since`), an invalid concept, path or task body; an edit that cannot be made (two operations at once, a task's body); an `expected_version` under `0` |
 | 401 | no `Authorization` header — a session cookie alone is 401 here: the door reads no cookie |
 | 403 | an inactive or unknown token; a token without the route's scope; a write into a bundle outside a restricted token's list |
 | 404 | a bundle or a concept not there — or outside the token's restriction, on a read: the same answer; a heading an edit names that the body has not |
-| 409 | a version conflict (`expected_version`), a task claimed or held under another token's lease, a transition the task's state refuses; a write citing episodes (`derived_from`) onto a human-reviewed concept |
+| 409 | a version conflict (`expected_version`), a task claimed or held under another token's lease, a transition the task's state refuses |
 | 413 / 422 | a body over 4 MiB / a malformed one |
 | 503 | the token store or the graph is not answering — the token is fine, try again |
 
@@ -140,7 +135,7 @@ that the line does not name is a defect of the line — caught in review, not by
 - **Rate limits** beyond the login's (SECURITY.md) and **webhooks**: nothing is pushed
   (`docs/mcp.md` §6a); an automation polls `GET /changes`.
 - **The installation's routes**, which stay under `/api/admin` alone behind `admin`: tokens,
-  the login, status, stats, the query log, the audit log, the pulse, the graph, the funnel,
+  the login, status, stats, the query log, the audit log, the pulse, the graph,
   the task board and its move, the reorder, and the creating and the deleting of a bundle.
 - **The lease route** (`GET …/lease/{path}`): the answer is the task's own through a claim.
 

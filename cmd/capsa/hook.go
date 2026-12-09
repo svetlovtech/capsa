@@ -78,9 +78,9 @@ func newHookSessionStartCmd(c *cli) *cobra.Command {
 	in := hookSessionInput{format: "text"}
 	cmd := &cobra.Command{
 		Use:   cmdHookSession,
-		Short: "Print where the work stood: the token, the open and the held tasks, the last changes, the waiting episodes",
+		Short: "Print where the work stood: the token, the open and the held tasks, the last changes",
 		Long: "capsa hook session-start prints a brief as the token in CAPSA_TOKEN — the open and the held tasks of\n" +
-			"the bundle named, the last changes of the token's reach and the count of the bundle's waiting episodes —\n" +
+			"the bundle named and the last changes of the token's reach —\n" +
 			"identifiers and times alone. It reads, writes nothing and calls no model. It fails open: without a\n" +
 			"server, without a token, on any error it prints what it could read, says why on stderr and exits 0.",
 		Args:         cobra.NoArgs,
@@ -89,7 +89,7 @@ func newHookSessionStartCmd(c *cli) *cobra.Command {
 			return runHookSessionStart(cmd, c, in)
 		},
 	}
-	cmd.Flags().StringVarP(&in.bundle, "bundle", "b", "", "the bundle whose tasks and waiting episodes the brief lists")
+	cmd.Flags().StringVarP(&in.bundle, "bundle", "b", "", "the bundle whose tasks the brief lists")
 	cmd.Flags().IntVarP(&in.limit, "limit", "n", 0, "how many tasks and how many changes at most (0 is "+strconv.Itoa(service.DefaultResumeLimit)+", at most "+strconv.Itoa(service.MaxResumeLimit)+")")
 	cmd.Flags().StringVarP(&in.format, "format", "f", "text", "text (at most 40 lines) or json (one document)")
 	return cmd
@@ -180,11 +180,11 @@ func (in hookSessionInput) validate() error {
 	return nil
 }
 
-// resumeText is the brief as text: the token, the two lists, the queue, what was not read, the skill.
+// resumeText is the brief as text: the token, the two lists, what was not read, the skill.
 // The two lists share the lines the others leave, at most limit each.
 func resumeText(b *service.ResumeBrief, limit int, now time.Time) string {
 	limit = max(limit, service.DefaultResumeLimit)
-	fixed := 5
+	fixed := 4
 	if len(b.Unread) > 0 {
 		fixed++
 	}
@@ -220,14 +220,6 @@ func resumeText(b *service.ResumeBrief, limit int, now time.Time) string {
 		}
 		return fmt.Sprintf("%s  %s  %s/%s", strings.TrimSpace(age(&c.At, now)), c.Kind, c.Bundle, c.Path) + by
 	})
-	switch {
-	case b.Waiting == nil:
-		line("waiting episodes: not read")
-	case b.Waiting.OldestAt != nil:
-		line("waiting episodes: %d, oldest %s", b.Waiting.Count, clockTime(*b.Waiting.OldestAt))
-	default:
-		line("waiting episodes: %d", b.Waiting.Count)
-	}
 	if len(b.Unread) > 0 {
 		line("not read: %s", strings.Join(b.Unread, "; "))
 	}

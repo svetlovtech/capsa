@@ -246,22 +246,23 @@ func TestCodeOf(t *testing.T) {
 func TestIndexes(t *testing.T) {
 	plain := Indexes(0)
 	withVectors := Indexes(1024)
-	require.Len(t, plain, 43) // the store's 34, the task tools' and the login's 8 (concept.rank, concept.near_queued, the users and sessions) and episode.content
-	require.Len(t, withVectors, 45)
+	require.Len(t, plain, 36) // by hand: the bundles' two, the concepts' eight, the chunks' four, the meta's and the
+	// tags' one each, the tokens' three, the audit's five, the counters' two, the query log's four, the users' and
+	// the sessions' three each
+	require.Len(t, withVectors, 37)
 
 	seen := map[string]bool{}
 	for _, ix := range withVectors {
 		require.False(t, seen[ix.Name], "the name %s is twice in the schema", ix.Name)
 		seen[ix.Name] = true
 	}
-	for _, name := range []string{IdxChunkVector, IdxEpisodeVec} {
+	for _, name := range []string{IdxChunkVector} {
 		require.False(t, contains(plain, name), "%s is built only once the width is known", name)
 		require.True(t, contains(withVectors, name))
 	}
 	for _, name := range []string{
 		IdxBundleSlug, IdxBundleID, IdxConceptKey, IdxConceptKeyRange, IdxConceptID, IdxConceptBundleID, IdxConceptType, IdxConceptStatus, IdxConceptRank, IdxConceptNearQueued,
 		IdxChunkText, IdxChunkPending, IdxChunkQueued, IdxChunkEmbeddingModel,
-		IdxEpisodeBundleID, IdxEpisodePending, IdxEpisodeEmbedded, IdxEpisodeSeq, IdxEpisodeSeqEq, IdxEpisodeEmbeddingModel, IdxEpisodeContent,
 		IdxMetaName, IdxTagName, IdxTokenName, IdxTokenHash, IdxTokenID,
 		IdxAuditSeq, IdxAuditBundleID, IdxAuditAction, IdxAuditChanged, IdxAuditPath, IdxCounterName, IdxCounterNameRange,
 		IdxQueryLogAt, IdxQueryLogTool, IdxQueryLogMode, IdxQueryLogNid,
@@ -280,9 +281,9 @@ func TestIndexes(t *testing.T) {
 	for _, tc := range []struct{ label, property, name string }{
 		{LabelTag, "name", IdxTagName}, {LabelMeta, "name", IdxMetaName}, {LabelAudit, bundleIDProp, IdxAuditBundleID},
 		{LabelAudit, "path", IdxAuditPath},
-		{LabelConcept, bundleIDProp, IdxConceptBundleID}, {LabelEpisode, bundleIDProp, IdxEpisodeBundleID},
-		{LabelChunk, "embedding_model", IdxChunkEmbeddingModel}, {LabelEpisode, "embedding_model", IdxEpisodeEmbeddingModel},
-		{LabelEpisode, "seq", IdxEpisodeSeq}, {LabelQueryLog, "nid", IdxQueryLogNid}, {LabelQueryLog, modeProp, IdxQueryLogMode},
+		{LabelConcept, bundleIDProp, IdxConceptBundleID},
+		{LabelChunk, "embedding_model", IdxChunkEmbeddingModel},
+		{LabelQueryLog, "nid", IdxQueryLogNid}, {LabelQueryLog, modeProp, IdxQueryLogMode},
 		{LabelUser, "login", IdxUserLogin}, // the unique one is named where two are built
 		{LabelSession, "expires_at", IdxSessionExpiresAt},
 	} {
@@ -291,7 +292,7 @@ func TestIndexes(t *testing.T) {
 		require.Equal(t, tc.name, ix.Name)
 	}
 	for _, tc := range []struct{ label, property string }{
-		{LabelConcept, bundleProp}, {LabelEpisode, bundleProp}, {LabelAudit, bundleProp}, {LabelConcept, "path"},
+		{LabelConcept, bundleProp}, {LabelAudit, bundleProp}, {LabelConcept, "path"},
 	} {
 		_, ok := IndexOf(tc.label, tc.property)
 		require.False(t, ok, "%s.%s has no index", tc.label, tc.property)

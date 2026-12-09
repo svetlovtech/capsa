@@ -36,10 +36,8 @@ type GraphOptions struct {
 
 // GraphNode is a concept of the map, with its counts. LinksIn and LinksOut
 // count the links between the bundle's concepts that reach it and leave it,
-// a parallel edge of one kind counted once. Waiting is how many of the
-// bundle's waiting episodes cite it (a CITES edge: a write with derived_from
-// made it, and no mark took the episode out of the queue yet). Waits says the
-// concept waits for the near pass — its edges are not the configured
+// a parallel edge of one kind counted once. Waits says the concept waits for
+// the near pass — its edges are not the configured
 // identity's — and is read when a view asks for the near edges. No text of
 // a chunk is here.
 type GraphNode struct {
@@ -54,7 +52,6 @@ type GraphNode struct {
 	Chunks    int
 	LinksIn   int
 	LinksOut  int
-	Waiting   int
 	Waits     bool
 }
 
@@ -74,11 +71,10 @@ type GraphNearEdge struct {
 }
 
 // BundleGraph reads every concept of the bundle — by its bundle_id, the
-// equality index — and the links between them: one request of four answers,
-// the concepts, the LINKS edges that leave them, and two group counts, the
-// chunks of each concept and the waiting episodes that cite each. Asked for
-// the near edges, the same request answers them as its fifth answer, and of
-// each concept whether it waits for the pass. No task is left out here: the
+// equality index — and the links between them: one request of three answers,
+// the concepts, the LINKS edges that leave them and the group count of the
+// chunks of each concept. Asked for the near edges, the same request answers
+// them as its fourth answer, and of each concept whether it waits for the pass. No task is left out here: the
 // service decides what a view draws.
 func (r *Repo) BundleGraph(ctx context.Context, bundleID string, opts GraphOptions) (nodes []GraphNode, links []GraphLink, near []GraphNearEdge, err error) {
 	const op = "bundle graph"
@@ -86,7 +82,7 @@ func (r *Repo) BundleGraph(ctx context.Context, bundleID string, opts GraphOptio
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	nodes, err = graphNodes(read.rows, read.chunks, read.waiting, opts)
+	nodes, err = graphNodes(read.rows, read.chunks, opts)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("%s: %w", op, err)
 	}
@@ -109,11 +105,10 @@ func (r *Repo) BundleGraph(ctx context.Context, bundleID string, opts GraphOptio
 
 // graphRead is what the bundle graph's one request brought back, decoded.
 type graphRead struct {
-	rows    []Row
-	edges   []linkEdge
-	chunks  map[string]int64
-	waiting map[string]int64
-	near    []GraphNearEdge
+	rows   []Row
+	edges  []linkEdge
+	chunks map[string]int64
+	near   []GraphNearEdge
 }
 
 // bundleGraphRead is the bundle graph's request and its answers decoded: four,
@@ -135,9 +130,7 @@ func (r *Repo) bundleGraphRead(ctx context.Context, bundleID string, opts GraphO
 	q.VarAs("concepts", under().ValueMap(props...))
 	q.VarAs("edges", under().OutE(helixdb.EdgeLinks).ValueMap("$from", "$to", propKind))
 	q.VarAs("chunks", under().Out(helixdb.EdgeHasChunk).In(helixdb.EdgeHasChunk).GroupCount(propPath))
-	q.VarAs("waiting", helix.G().NWithLabelWhere(helixdb.LabelEpisode,
-		helix.SourceAnd(ofBundle, helix.SourceEq("pending", true))).Out(helixdb.EdgeCites).GroupCount(propPath))
-	names := []string{"concepts", "edges", "chunks", "waiting"}
+	names := []string{"concepts", "edges", "chunks"}
 	if opts.Near {
 		q.VarAs("near", under().OutE(helixdb.EdgeNear).ValueMap("$from", "$to", "score", "embedding_model"))
 		names = append(names, "near")
@@ -158,22 +151,18 @@ func (r *Repo) bundleGraphRead(ctx context.Context, bundleID string, opts GraphO
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
-	waiting, err := countsBy(out["waiting"])
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", op, err)
-	}
 	near, err := nearEdgeRows(out["near"], opts.Near)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
-	return &graphRead{rows: rows, edges: edges, chunks: chunks, waiting: waiting, near: near}, nil
+	return &graphRead{rows: rows, edges: edges, chunks: chunks, near: near}, nil
 }
 
-// graphNodes is the graph's nodes: each concept with the counts of its chunks
-// and of the episodes waiting on it, in path order. A row that did not decode
+// graphNodes is the graph's nodes: each concept with the count of its
+// chunks, in path order. A row that did not decode
 // is an error. A concept waits for the near pass while near_queued is set, or
 // when the identity that made its edges is not the configured one.
-func graphNodes(rows []Row, chunks, waiting map[string]int64, opts GraphOptions) ([]GraphNode, error) {
+func graphNodes(rows []Row, chunks map[string]int64, opts GraphOptions) ([]GraphNode, error) {
 	nodes := make([]GraphNode, 0, len(rows))
 	for i := range rows {
 		n := GraphNode{
@@ -186,7 +175,6 @@ func graphNodes(rows []Row, chunks, waiting map[string]int64, opts GraphOptions)
 			Version:   rows[i].Int64(propVersion),
 			UpdatedAt: rows[i].Time(propUpdatedAt),
 			Chunks:    int(chunks[rows[i].Str(propPath)]),
-			Waiting:   int(waiting[rows[i].Str(propPath)]),
 		}
 		if opts.Near {
 			n.Waits = rows[i].Has(propNearQueued) || rows[i].Str(propNearModel) != opts.Model

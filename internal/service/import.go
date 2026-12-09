@@ -422,7 +422,7 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 			row.ContentHash = h
 		}
 		res, err := r.s.repo.UpsertConceptInSeq(ctx, row, r.bundle, r.actor, store.WriteOptions{
-			AnyLeaseRefuses: true, Chunks: chunkInputs(c.Body), Links: linkInputs(c, r.manifest), DerivedFrom: citedEpisodes(c),
+			AnyLeaseRefuses: true, Chunks: chunkInputs(c.Body), Links: linkInputs(c, r.manifest),
 		}, store.Unawaited())
 		switch {
 		case errors.Is(err, store.ErrLeaseHeld):

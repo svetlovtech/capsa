@@ -1,6 +1,6 @@
 package service
 
-// A parsed concept onto the rows the store takes — the concept, its chunks, the episodes it cites, its links — and the links made again from stored files
+// A parsed concept onto the rows the store takes — the concept, its chunks, its links — and the links made again from stored files
 
 import (
 	"context"
@@ -42,17 +42,6 @@ func chunkInputs(body string) []store.ChunkInput {
 		out = append(out, store.ChunkInput{Ord: c.Ord, Heading: c.Heading, Text: c.Text})
 	}
 	return out
-}
-
-// citedEpisodes is the episodes a concept's file cites (x-capsa-derived-from): an
-// empty set, never nil, when it cites none. The store (concepts_write.go)
-// drops the old edges under a non-empty set only today, so an empty one
-// leaves them until that guard is widened.
-func citedEpisodes(c *okf.Concept) []int64 {
-	if ids := derivedFromOf(c.Frontmatter); ids != nil {
-		return ids
-	}
-	return []int64{}
 }
 
 // linkInputs is what a concept's file says its own links are: the kinds

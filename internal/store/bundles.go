@@ -185,8 +185,8 @@ func (r *Repo) GetBundle(ctx context.Context, slug string) (*Bundle, error) {
 }
 
 // ListBundles returns every bundle with its counts — the concepts under it,
-// its chunks, among them the indexed and the pending ones for the model, and
-// its waiting episodes — by slug, in ONE request. The counts are the
+// its chunks, among them the indexed and the pending ones for the model — by
+// slug, in ONE request. The counts are the
 // engine's, a groupCount over the traversal bundle → concept → chunk, by the
 // concept's `bundle_id`: an object a bundle, never a concept's id over the
 // wire. A bundle nothing hangs under has no object: zero. model is the
@@ -217,11 +217,8 @@ func (r *Repo) ListBundles(ctx context.Context, model string) ([]BundleWithCount
 	q.VarAs("pending", chunksWhere(pendingFor(model, m)).GroupCount("bundle_id"))
 	q.VarAs("chunks", chunksOf().GroupCount("bundle_id"))
 	q.VarAs("indexed", chunksWhere(helix.PredNot(pendingFor(model, m))).GroupCount("bundle_id"))
-	// The waiting episodes are counted off the label, a bundle's queue being its
-	// bundle_id on the episode — never through a traversal from a bundle.
-	q.VarAs("waiting", helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceEq("pending", true)).GroupCount("bundle_id"))
 	var out map[string]json.RawMessage
-	if err := r.read(ctx, q.Returning("bundles", "concepts", "pending", "chunks", "indexed", "waiting"), &out); err != nil {
+	if err := r.read(ctx, q.Returning("bundles", "concepts", "pending", "chunks", "indexed"), &out); err != nil {
 		return nil, opErr(op, err)
 	}
 	rows, err := Rows(out["bundles"])
@@ -248,18 +245,13 @@ func (r *Repo) ListBundles(ctx context.Context, model string) ([]BundleWithCount
 	if err != nil {
 		return nil, fmt.Errorf("%s: the indexed counts: %w", op, err)
 	}
-	waiting, err := grouped(out["waiting"])
-	if err != nil {
-		return nil, fmt.Errorf("%s: the waiting episodes' counts: %w", op, err)
-	}
 	list := make([]BundleWithCount, 0, len(rows))
 	for i := range rows {
 		b, err := bundleRow(&rows[i])
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", op, err)
 		}
-		list = append(list, BundleWithCount{Bundle: *b, Concepts: concepts[b.ID], Pending: pending[b.ID], Chunks: chunks[b.ID], Indexed: indexed[b.ID],
-			Waiting: waiting[b.ID]})
+		list = append(list, BundleWithCount{Bundle: *b, Concepts: concepts[b.ID], Pending: pending[b.ID], Chunks: chunks[b.ID], Indexed: indexed[b.ID]})
 	}
 	return list, nil
 }
@@ -282,7 +274,7 @@ func grouped(raw json.RawMessage) (map[string]int64, error) {
 }
 
 // DeleteBundle removes a bundle with everything that hangs under it — its
-// concepts with their chunks, versions, files and links, its episodes — and
+// concepts with their chunks, versions, files and links — and
 // records its row in the same request: a row that cannot be written takes
 // the deletion back with it. The row is written before the bundle's node
 // goes. An unknown slug is ErrNotFound; the audit rows and the Tag nodes
@@ -291,14 +283,13 @@ func (r *Repo) DeleteBundle(ctx context.Context, slug string, audit *AuditRow) e
 	w := newWrite("delete_bundle")
 	w.Lookup("b", helixdb.LabelBundle, "slug", w.Str("bundle_slug", slug))
 	// What hangs under the bundle goes by what exists when the entry runs:
-	// the children of its concepts first, then the concepts, then the episodes.
+	// the children of its concepts first, then the concepts.
 	for _, e := range []struct{ name, edge string }{
 		{"chunks", helixdb.EdgeHasChunk}, {"versions", helixdb.EdgeHasVersion},
 	} {
 		w.When(e.name, "b", helix.G().N(helix.NodeVar("b")).Out(helixdb.EdgeHasConcept).Out(e.edge).Drop())
 	}
 	w.When("concepts", "b", helix.G().N(helix.NodeVar("b")).Out(helixdb.EdgeHasConcept).Drop())
-	w.When("episodes", "b", helix.G().N(helix.NodeVar("b")).Out(helixdb.EdgeHasEpisode).Drop())
 	if audit != nil {
 		w.CounterIf("b", helixdb.AuditCounter)
 		w.AuditIf("b", *audit, &Bundle{Slug: slug}, slug, audit.Extra)

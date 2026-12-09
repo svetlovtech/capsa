@@ -381,15 +381,12 @@ What the numbers say (the tables above):
 ## The console's reads
 
 One engine on loopback, no embeddings endpoint unless said, curl's wall time over 60
-calls; the inbox and the board on 2026-12-06, the rest on 2026-12-05.
+calls; the board on 2026-12-06, the rest on 2026-12-05.
 
 | The read | Measured | The remedy |
 |---|---|---|
 | a bundle's catalogue, unpaged | 907 B and 3.0 ms at the median on `testdata/smoke`; 254 KB, 60.8 ms at the median and 98.2 ms at the 95th percentile on a synthetic bundle of 1,000 concepts (about 250 B a row) | `service.ListConceptsPage`, paged and on no route today, when a bundle outgrows it |
 | a concept's read in the browser | 961 B and 5.6 ms at the median on `testdata/smoke`; its chunks 143 B and its versions 176 B, each about 5 ms | — |
-| the inbox in vector mode | 10.1 KB and 63 ms at the median for 20 waiting episodes (16 groups, 25 requests a call); 24.3 KB and 838 ms at the median, 1.33 s at the 95th percentile, for 1,000 waiting in 38 groups behind `limit=100` (64 requests a call); 20.6 KB and 533 ms behind 50 (44 requests) | the page grows with its groups, not with its episodes |
-| the same inbox by time | 5.1 KB and 8.5 ms for 20 waiting (6 requests); 24.5 KB and 26 ms for 1,000 behind `limit=100` (12.7 KB and 22 ms behind the default 50) | — |
-| one episode | 236 B and 5 ms | — |
 | the board's route | 5.2 KB and 7.9 ms at the median for 20 tasks (12.0 ms at the 95th percentile; 6 requests a call); 31.8 KB and 91 ms at the median for 1,000 behind the default page (122 ms at the 95th percentile), 99.0 KB and 103 ms behind `limit=200` (8 requests a call) | a column's count lists every task of the bundle (52.6 KB and 73 ms for all 1,000 on its own): eleven times the latency for fifty times the tasks |
 | the board's poll (the audit's page of 5) | 1.7–1.8 KB and 3–4 ms with nothing changed, the same at 20 and at 1,000 tasks | — |
 | `GET /api/admin/status` | 167 B and 14–16 ms at the median at 1,003 chunks; 3,407 B and 97 ms with `rows=1`, which walks every chunk (75 ms); at 50 bundles the rows are 3,330 B | asked once a mount, never by the poll |

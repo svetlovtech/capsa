@@ -69,7 +69,7 @@ func TestDocumentsCountTheCatalog(t *testing.T) {
 	reader := listedCount(t, scopeProfiles[0].token(), nil)
 	writer := listedCount(t, scopeProfiles[1].token(), nil)
 	every := listedCount(t, scopeProfiles[2].token(), nil)
-	withLiteral := listedCount(t, allScopes, []string{GroupMemory, GroupConsolidate, GroupTasks, GroupLint, GroupLiteral})
+	withLiteral := listedCount(t, allScopes, []string{GroupMemory, GroupTasks, GroupLint, GroupLiteral})
 	require.Equal(t, onByDefault+1, withLiteral, "memory_grep is the one tool that is off by default")
 
 	cardinal, _ := countWord(t, onByDefault)
@@ -84,7 +84,7 @@ func TestDocumentsCountTheCatalog(t *testing.T) {
 		phrases []string
 	}{
 		{documentREADME, []string{
-			first + " tools on by default — four groups",
+			first + " tools on by default — three groups",
 			fmt.Sprintf("with %s tools on by default and %s %s, `memory_grep`, opt-in", cardinal, article, ordinal),
 			fmt.Sprintf("a `read` token sees %d tools, `read` + `write` %d, every scope %d", reader, writer, every),
 		}},
@@ -147,7 +147,7 @@ var toolName = regexp.MustCompile(`\b(?:memory|task|okf)_[a-z_]+\b`)
 // opt-in one. A skill that names a tool that is not there sends an agent
 // into an unknown tool.
 func TestSkillsAreHeldToTheCatalog(t *testing.T) {
-	tools, _ := listedTools(t, allScopes, []string{GroupMemory, GroupConsolidate, GroupTasks, GroupLint, GroupLiteral})
+	tools, _ := listedTools(t, allScopes, []string{GroupMemory, GroupTasks, GroupLint, GroupLiteral})
 	known := map[string]bool{}
 	for _, tool := range tools.Tools {
 		known[tool.Name] = true
