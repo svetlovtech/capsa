@@ -243,7 +243,9 @@ the answer comes: a refused move is said on its card, with the reason and the ho
 the head filters by bundle — and `/board/<slug>` is one bundle's. The head is one line of
 figures, each a way to its lane. One timer polls `/audit` every 5 s while the tab is shown:
 «Updated N s ago», never a pulsing dot; there is no «Refresh», a write is followed by its
-own read.
+own read of the bundle written. On the Board of every bundle each bundle's answer is drawn
+as it comes — a bundle still being read is named in one line above the lanes — and only a
+bundle's newest read is drawn: one that ends after a write's reread puts nothing back.
 
 ```
 Tasks
