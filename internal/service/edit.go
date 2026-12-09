@@ -1,7 +1,5 @@
 package service
 
-// The section edits of a concept.
-
 import (
 	"context"
 	"errors"
@@ -13,18 +11,13 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// Section edits
-
-// Edit is a section-level change to the body of a concept: the text under one
-// heading is replaced, or a section is appended, deleted or renamed. The
-// frontmatter is left as it is.
+// Edit is a section-level change to the body of a concept: the text under one heading is replaced, or a
+// section is appended, deleted or renamed. The frontmatter is left as it is.
 type Edit struct {
-	// Section names the section by its heading text, matched
-	// case-insensitively at any level; a name that addresses more than one
-	// section is refused as ambiguous, and "Parent > Child" names the one
-	// meant. With Append it is the heading to add, with or without its hashes;
-	// a heading the body already has is refused — unless the text is the one
-	// under it, which is a retried append.
+	// Section names the section by its heading text, matched case-insensitively at any level; "Parent > Child"
+	// names the one meant, and a name that addresses more than one section is refused as ambiguous. With
+	// Append it is the heading to add, with or without its hashes; a heading the body already has is refused
+	// — unless the text is the one under it, which is a retried append.
 	Section string `json:"section"`
 	// Content is the new text of the section, without the heading line.
 	Content string `json:"content"`
@@ -43,16 +36,14 @@ var (
 	ErrInvalidSection = errors.New("capsa: invalid section")
 	// ErrSectionNotFound marks a heading the body does not have.
 	ErrSectionNotFound = errors.New("capsa: section not found")
-	// ErrTaskBody marks a section edit of a Task. Its body is the work and the
-	// outcome, not shared knowledge: the task tools write it, and a claimed task
-	// by its holder only.
+	// ErrTaskBody marks a section edit of a Task. Its body is the work and the outcome, not shared knowledge:
+	// the task tools write it, and a claimed task by its holder only.
 	ErrTaskBody = errors.New("capsa: the body of a task is written by the task tools")
 )
 
-// SectionNotFoundError names a section the body does not have. It carries
-// the name that was asked for and nothing of the body: a heading is
-// content, and an error travels wherever a transport sends it — to a token
-// that may hold `write` without `read`.
+// SectionNotFoundError names a section the body does not have. It carries the name that was asked for and
+// nothing of the body: a heading is content, and an error travels wherever a transport sends it — to a
+// token that may hold `write` without `read`.
 type SectionNotFoundError struct {
 	Section string
 }
@@ -63,17 +54,13 @@ func (e *SectionNotFoundError) Error() string {
 
 func (e *SectionNotFoundError) Unwrap() error { return ErrSectionNotFound }
 
-// EditConcept replaces the text of one section of a concept, appends,
-// deletes or renames a section, and stores the result the way PutConcept
-// does: one write path, a new version, one audit row (`concept.edit`,
-// identifiers only: the operation and the position of the heading). changed
-// is false when the body reads the same after the edit; the expected version
-// is still checked. A replace changes the text under the heading up to its
-// first subsection; a delete takes the subsections with it; a rename keeps
-// the text and changes the heading. The edit never touches the frontmatter;
-// when the file carries `verified` events and the body changed,
-// `generated.at` is stamped with the time of the write, so the concept reads
-// as unverified until a person confirms it again. The bundle must exist.
+// EditConcept replaces the text of one section of a concept, appends, deletes or renames a section, and
+// stores the result the way PutConcept does: one write path, a new version, one audit row (`concept.edit`,
+// identifiers only). changed is false when the body reads the same after the edit; the expected version
+// is still checked. A replace changes the text under the heading up to its first subsection; a delete
+// takes the subsections with it; a rename keeps the text and changes the heading. The frontmatter is
+// never touched; when the file carries `verified` events and the body changed, `generated.at` is stamped
+// anew, so the concept reads as unverified until a person confirms it again.
 func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conceptPath string, e *Edit, opts ...WriteOption) (*ConceptView, bool, error) {
 	if err := ValidatePath(conceptPath); err != nil {
 		return nil, false, err
@@ -99,9 +86,8 @@ type editInfo struct {
 	heading int
 }
 
-// editableConcept is the concept a section edit addresses: its bundle must
-// exist (an edit creates nothing), the token may write in it, and the
-// concept is not a Task — its body is its holder's.
+// editableConcept is the concept a section edit addresses: its bundle must exist (an edit creates nothing),
+// the token may write in it, and the concept is not a Task — its body is its holder's.
 func (s *Service) editableConcept(ctx context.Context, tok *store.Token, slug, conceptPath string) (*store.Concept, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
@@ -123,8 +109,6 @@ func (s *Service) editableConcept(ctx context.Context, tok *store.Token, slug, c
 	return c, nil
 }
 
-// editedContent is a concept's content with an edit applied, what the edit
-// did, and whether the content changed; when it did, the generation is stamped anew.
 func editedContent(c *store.Concept, e *Edit, by string) (content string, info editInfo, changed bool, err error) {
 	content, info, err = applyEdit(c.Content, e)
 	if err != nil {
@@ -137,8 +121,8 @@ func editedContent(c *store.Concept, e *Edit, by string) (content string, info e
 	return content, info, changed, nil
 }
 
-// renewIfChanged is the file as edited with a new generation when it differs
-// from the stored one — capsa changed the body — and as edited when it does not.
+// renewIfChanged is the file as edited with a new generation when it differs from the stored one, and as
+// edited when it does not.
 func renewIfChanged(stored, content, by string) (edited string, changed bool, err error) {
 	if content == stored {
 		return content, false, nil
@@ -150,8 +134,8 @@ func renewIfChanged(stored, content, by string) (edited string, changed bool, er
 	return edited, true, nil
 }
 
-// editDetail is what the audit row of a section edit says: the operation and
-// the position of the heading — identifiers, never a text.
+// editDetail is what the audit row of a section edit says: the operation and the position of the
+// heading — identifiers, never a text.
 func editDetail(info editInfo) map[string]any {
 	detail := map[string]any{"op": info.op}
 	if info.heading > 0 {
@@ -160,9 +144,8 @@ func editDetail(info editInfo) map[string]any {
 	return detail
 }
 
-// applyEdit returns the content with e applied to its body, and what was
-// done. Everything outside the edited range stays byte for byte, the file's
-// own line endings included.
+// applyEdit returns the content with e applied to its body, and what was done. Everything outside the
+// edited range stays byte for byte, the file's own line endings included.
 func applyEdit(content string, e *Edit) (string, editInfo, error) {
 	if err := checkEdit(e); err != nil {
 		return "", editInfo{}, err
@@ -179,9 +162,8 @@ func applyEdit(content string, e *Edit) (string, editInfo, error) {
 	return editSection(front, body, o, e, nl)
 }
 
-// checkEdit refuses an edit whose fields contradict one another: none given,
-// a section both deleted and renamed, an append that also deletes or
-// renames, and a delete or a rename that carries content.
+// checkEdit refuses an edit whose fields contradict one another: none given, a section both deleted and
+// renamed, an append that also deletes or renames, and a delete or a rename that carries content.
 func checkEdit(e *Edit) error {
 	if e == nil {
 		return fmt.Errorf("%w: no edit given", ErrInvalidSection)
@@ -201,9 +183,8 @@ func checkEdit(e *Edit) error {
 	return nil
 }
 
-// appendEdit is an edit that appends a section to the end of the body. The
-// heading must be new, so that a heading is never doubled — unless it has
-// the very text: then the append landed and its answer was lost, a no-op.
+// appendEdit is an edit that appends a section to the end of the body. The heading must be new, so that
+// a heading is never doubled — unless it has the very text: the append landed and its answer was lost, a no-op.
 func appendEdit(content string, front okf.Frontmatter, body string, o *okf.Outline, e *Edit, nl string) (string, editInfo, error) {
 	text := sectionText(e.Content, nl)
 	out, err := appendSection(body, o, e.Section, text, nl)
@@ -221,9 +202,8 @@ func appendEdit(content string, front okf.Frontmatter, body string, o *okf.Outli
 	return front.String() + out, editInfo{op: "append"}, nil
 }
 
-// editSection is an edit that addresses a section by its heading: a replace
-// of its text up to its first subsection, a delete with its subsections, or
-// a rename that keeps the text.
+// editSection is an edit that addresses a section by its heading: a replace of its text up to its first
+// subsection, a delete with its subsections, or a rename that keeps the text.
 func editSection(front okf.Frontmatter, body string, o *okf.Outline, e *Edit, nl string) (string, editInfo, error) {
 	i, heading, err := addressedSection(o, e.Section)
 	if err != nil {
@@ -246,9 +226,8 @@ func editSection(front okf.Frontmatter, body string, o *okf.Outline, e *Edit, nl
 	return front.String() + spliceSection(body, o, i, o.End(i), sectionText(e.Content, nl), nl), info, nil
 }
 
-// addressedSection is the one section a name addresses, with the 1-based
-// position of its heading. A name that addresses none is not found; one
-// that addresses several is refused: the first match would be a guess.
+// addressedSection is the one section a name addresses, with the 1-based position of its heading. A name
+// that addresses none is not found; one that addresses several is refused: the first match would be a guess.
 func addressedSection(o *okf.Outline, name string) (i, heading int, err error) {
 	matches := o.FindAll(name)
 	switch len(matches) {
@@ -264,8 +243,8 @@ func addressedSection(o *okf.Outline, name string) (i, heading int, err error) {
 	return matches[0], headingPosition(o, matches[0]), nil
 }
 
-// renamedSection is the body with section i's heading renamed: one no other
-// section under the same parent has, so that a heading is never doubled.
+// renamedSection is the body with section i's heading renamed: one no other section under the same
+// parent has, so that a heading is never doubled.
 func renamedSection(body string, o *okf.Outline, i int, name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if strings.ContainsAny(name, "\r\n") {
@@ -279,10 +258,9 @@ func renamedSection(body string, o *okf.Outline, i int, name string) (string, er
 	return out, nil
 }
 
-// newDuplicate returns the first breadcrumb — as a caller writes it,
-// "Parent > Child" — that an edit of a body turned into a duplicate: one
-// that appears at least twice afterwards and more often than before. A
-// body that already shared a heading text is not refused for it.
+// newDuplicate returns the first breadcrumb — as a caller writes it, "Parent > Child" — that an edit of
+// a body turned into a duplicate: one that appears at least twice afterwards and more often than before.
+// A body that already shared a heading text is not refused for it.
 func newDuplicate(before, after *okf.Outline) (string, bool) {
 	count := func(o *okf.Outline) map[string]int {
 		m := make(map[string]int)
@@ -301,7 +279,6 @@ func newDuplicate(before, after *okf.Outline) (string, bool) {
 	return "", false
 }
 
-// firstOf is the first section of an outline whose breadcrumb is bc.
 func firstOf(bc string, o *okf.Outline) int {
 	for i := range o.Len() {
 		if strings.EqualFold(strings.Join(o.At(i).Breadcrumb, " > "), bc) {
@@ -311,14 +288,13 @@ func firstOf(bc string, o *okf.Outline) int {
 	return 0
 }
 
-// ownText is the text of section i up to its first subsection, trimmed, with line feeds.
 func ownText(body string, o *okf.Outline, i int) string {
 	sec := o.At(i)
 	return strings.ReplaceAll(strings.TrimSpace(body[sec.Start+sec.HeadingLen:o.End(i)]), "\r\n", "\n")
 }
 
-// placeOf words where a breadcrumb's heading sits: its text and the place:
-// under the breadcrumb above it, or at the top of the body.
+// placeOf says where a breadcrumb's heading sits: its text, and under the breadcrumb above it or at
+// the top of the body.
 func placeOf(bc string) (heading, where string) {
 	if parent, heading, found := strings.CutLast(bc, " > "); found {
 		return heading, "under " + strconv.Quote(parent)
@@ -350,9 +326,8 @@ func bodyLineBreak(body string) string {
 	return "\n"
 }
 
-// spliceSection replaces the text of section i, from past its heading line
-// to end, with text. The heading line stays as written; a blank line
-// separates the new text from what comes after it.
+// spliceSection replaces the text of section i, from past its heading line to end, with text. The
+// heading line stays as written; a blank line separates the new text from what comes after it.
 func spliceSection(body string, o *okf.Outline, i, end int, text, nl string) string {
 	sec := o.At(i)
 	out := body[:sec.Start+sec.HeadingLen]
@@ -365,8 +340,8 @@ func spliceSection(body string, o *okf.Outline, i, end int, text, nl string) str
 	return out + body[end:]
 }
 
-// cutSection removes section i with everything under it. What follows the
-// removed range keeps the blank line that separated it.
+// cutSection removes section i with everything under it; what follows the removed range keeps the
+// blank line that separated it.
 func cutSection(body string, o *okf.Outline, i int) string {
 	sec := o.At(i)
 	before, after := body[:sec.Start], body[o.SubtreeEnd(i):]
@@ -387,9 +362,9 @@ func renameSection(body string, o *okf.Outline, i int, name string) string {
 	return body[:sec.Start] + strings.Repeat("#", sec.Level) + " " + name + line[len(text):] + body[sec.Start+sec.HeadingLen:]
 }
 
-// appendSection adds a section at the end of the body, after a blank line
-// (after one line break when the body is empty). A heading written with its
-// hashes ("### Notes") takes that level; a bare name takes okf.Outline.DocumentLevel.
+// appendSection adds a section at the end of the body, after a blank line (one line break when the
+// body is empty). A heading written with its hashes ("### Notes") takes that level; a bare name takes
+// okf.Outline.DocumentLevel.
 func appendSection(body string, o *okf.Outline, heading, text, nl string) (string, error) {
 	level, title, err := appendedHeading(heading, o)
 	if err != nil {
