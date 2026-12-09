@@ -35,11 +35,11 @@ const (
 	vectorsVersion = 1
 )
 
-// The reader's refusals. ErrNoVectorsFile: the directory holds no sidecar —
-// the import of today. ErrVectorsFormat: another format or version —
-// nothing is taken. ErrVectorsRefused: a line that does not parse, or a
-// vector that cannot be stored; the reading ended there, and what came
-// before is the caller's to take.
+// The reader's refusals. ErrNoVectorsFile: the directory holds no sidecar — an
+// export made without --vectors. ErrVectorsFormat: another format or version —
+// nothing is taken. ErrVectorsRefused: a line that does not parse, or a vector
+// that cannot be stored; the reading ended there, and what came before is the
+// caller's to take.
 var (
 	ErrNoVectorsFile  = errors.New("capsa: no vectors file")
 	ErrVectorsFormat  = errors.New("capsa: another vectors format")
@@ -235,8 +235,6 @@ func (vr *VectorsReader) readLine() ([]byte, error) {
 // parse answers no concept: nil), Refused counts the ones not taken (a line
 // as one), Note says why, and every later call is io.EOF — as after a
 // file that cannot be read to its end.
-// The files were stored before the sidecar was read; nothing in it fails
-// the import.
 func (vr *VectorsReader) Next() (c *ConceptVectors, vecs [][]float32, err error) {
 	if vr.done {
 		return nil, nil, io.EOF
