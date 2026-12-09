@@ -256,6 +256,14 @@ lost, and one left only in the store would not travel. The store says what the l
 said: an import without the keys takes them away, and a value of the wrong shape (`CAPSA-W008`)
 stores nothing. A bundle made through MCP was never imported and has no manifest.
 
+2026-12-09: a field the manifest maps is an edge. The mapping is the bundle's and not a setting of
+the installation: `about:` means one thing in one bundle and another in the next, and one server
+holds many bundles. A setting would also stay behind when the files travel, and the edges are made
+from the files. The edge goes from the concept that carries the field to the concept it names; no
+reverse edge is made. capsa defines no relation: the bundle names the kind, and capsa draws it. A
+mapped field is not an unknown key (`CAPSA-W005`), and the edge it makes counts for `CAPSA-I015`.
+Not built: a reverse edge by the mapping, an edge between bundles.
+
 Rejected outright: typed relations, MCP resources as a second read path for concepts
 (the `io.modelcontextprotocol/skills` extension alone may narrow this, if anyone
     asks for it, with a commit that says why), an LLM gateway and agent-issued

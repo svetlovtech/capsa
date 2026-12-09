@@ -101,7 +101,7 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
   repeatable: a name at any depth, a folder with its tree); `--allow-secrets` stores it as written —
   only when the bundle's owner says so.
 - [ ] `capsa stats` — `pending_chunks` and `near_waiting` reach 0 once an endpoint embeds the chunks; `capsa index` does
-  both now (exit 1 while no endpoint is set). `export -v` moves a bundle with its vectors when both ends rank the same identity. A bundle's manifest (`x-capsa-links`, `x-capsa-write` in the frontmatter of its root `index.md`) travels with the files: an import keeps it, an export writes it back.
+  both now (exit 1 while no endpoint is set). `export -v` moves a bundle with its vectors when both ends rank the same identity. A bundle's manifest (`x-capsa-links`, `x-capsa-write` in the frontmatter of its root `index.md`) travels with the files: an import keeps it, an export writes it back. A field `x-capsa-links` maps is an edge of that kind: `about: ./x.md` under `about: about` is an `about` edge to `x`, made at the import. `CAPSA-W009` names a value that is no concept of the bundle.
 - [ ] The import's document says `lint: {errors, warnings, top_rules}` — the five rules most of its
   findings come from; `capsa lint --dir` prints them all, `capsa lint --rules` their meaning.
 
