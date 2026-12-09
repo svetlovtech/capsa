@@ -137,6 +137,8 @@ func (s *Service) ConceptAtVersion(ctx context.Context, tok *store.Token, slug, 
 		return nil, err
 	}
 	v.Content = old.Content
+	// A version's file is a direct read too: memory_get asked for it.
+	s.CountRead(v)
 	return v, nil
 }
 
@@ -166,12 +168,12 @@ func (s *Service) ConceptSection(ctx context.Context, tok *store.Token, slug, co
 	return v, sec, nil
 }
 
-// fileAt is the concept with its latest file (n 0) or that of version n.
+// fileAt is the concept with its latest file (n 0) or that of version n. Both are direct reads.
 func (s *Service) fileAt(ctx context.Context, tok *store.Token, slug, conceptPath string, n int) (*ConceptView, error) {
 	if n > 0 {
 		return s.ConceptAtVersion(ctx, tok, slug, conceptPath, n)
 	}
-	return s.GetConcept(ctx, tok, slug, conceptPath)
+	return s.ReadConcept(ctx, tok, slug, conceptPath)
 }
 
 // sectionOf is the section a name addresses in a file, and the file's headings when it addresses none.

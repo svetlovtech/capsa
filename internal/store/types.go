@@ -112,6 +112,11 @@ type Concept struct {
 	// hands out the lowest rank first. A concept of another type
 	// carries none.
 	Rank *int64
+	// Reads is the concept's use as a view or a listing answers it (Reads,
+	// reads.go): three figures and the time of the last read, 0 and nil until
+	// the first one. A concept write neither sets nor removes them, and no
+	// export carries them.
+	Reads Reads `json:"-"`
 }
 
 // UpsertConceptResult tells what a concept write did.

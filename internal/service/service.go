@@ -13,6 +13,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/usage"
 )
 
 var (
@@ -63,6 +64,9 @@ type Config struct {
 	// million (CAPSA_EMBEDDINGS_USD_PER_MTOK, CAPSA_RERANK_USD_PER_MTOK): nil names none, and the tokens stand alone.
 	EmbeddingsUSDPerMTok *float64
 	RerankUSDPerMTok     *float64
+	// Meter counts the concepts' reads of a process beside the calls its clients make (the process's usage
+	// meter, usage.Meter); a Config built by hand has none and counts nothing.
+	Meter *usage.Meter
 }
 
 // The embedding recipes — what text a chunk is embedded as. RecipeV1 is the chunk's breadcrumb and

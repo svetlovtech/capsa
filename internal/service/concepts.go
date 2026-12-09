@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/usage"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -34,6 +35,9 @@ type ConceptView struct {
 	// id is the concept's id in the graph, for the service's own reads of a
 	// concept it just answered. Never answered.
 	id int64
+	// reads is the concept's figures and its last read, for the doors that
+	// answer them (the API's views). The tool's output does not carry them.
+	reads store.Reads
 	// Changed says whether the write that returns this view stored a new
 	// version. False for a write that changed nothing, which is a success, and
 	// an agent must see it as one. A read leaves it empty.
@@ -48,7 +52,7 @@ func (s *Service) view(ctx context.Context, b *store.Bundle, c *store.Concept) (
 	stale := c.StaleMalformed || (c.StaleAfter != nil && !time.Now().Before(*c.StaleAfter))
 	return &ConceptView{Bundle: b.Slug, Path: c.Path, Type: c.Type, Title: c.Title, Description: c.Description,
 		Tags: c.Tags, Status: c.Status, TrustTier: c.TrustTier, Stale: stale, StaleAfter: c.StaleAfter,
-		SupersededBy: c.SupersededBy, Version: c.Version, Content: c.Content, Neighbors: nb, id: c.ID}, nil
+		SupersededBy: c.SupersededBy, Version: c.Version, Content: c.Content, Neighbors: nb, id: c.ID, reads: c.Reads}, nil
 }
 
 // GetConcept returns a concept.
@@ -65,6 +69,135 @@ func (s *Service) GetConcept(ctx context.Context, tok *store.Token, slug, concep
 		return nil, fmt.Errorf("get concept: %w", err)
 	}
 	return s.view(ctx, b, c)
+}
+
+// ReadConcept is GetConcept as a direct read: a `GET` of one concept on an
+// HTTP door. The concept's figure of direct reads grows by one, through the
+// meter; a read that is refused counts nothing.
+func (s *Service) ReadConcept(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ConceptView, error) {
+	v, err := s.GetConcept(ctx, tok, slug, conceptPath)
+	if err != nil {
+		return nil, err
+	}
+	s.CountRead(v)
+	return v, nil
+}
+
+// ReadsOf is the view's reads, for a door that answers them beside the file.
+func (v *ConceptView) ReadsOf() store.Reads { return v.reads }
+
+// CountRead is a direct read of a concept the service just answered:
+// memory_get's, whatever part of the file it asked for. An id and a count,
+// never a text.
+func (s *Service) CountRead(v *ConceptView) {
+	s.cfg.Meter.Read(usage.Read{ConceptID: v.id, Direct: 1})
+}
+
+// The errors of a listing by use.
+var (
+	// ErrInvalidSort marks a sort that names neither figure.
+	ErrInvalidSort = errors.New("capsa: unknown sort (reads or opened)")
+	// ErrInvalidOrder marks an order that is neither asc nor desc.
+	ErrInvalidOrder = errors.New("capsa: unknown order (asc or desc)")
+	// ErrInvalidUseFilter marks both filters asked for at once.
+	ErrInvalidUseFilter = errors.New("capsa: one filter of a listing by use, unread or unopened")
+)
+
+// UseQuery is how a listing's order and filters are asked for. Sort is the
+// figure ordered by (reads: what a search answered; opened: the direct reads),
+// Order asc or desc (desc when absent); Unread keeps the concepts no search
+// answered and nobody opened, Unopened those a search answered and nobody
+// opened. The ties are by path. Without any of them the listing is in path
+// order, each row with its reads.
+type UseQuery struct {
+	Sort     string
+	Order    string
+	Unread   bool
+	Unopened bool
+}
+
+// byUse says the listing is ordered by a figure.
+func (q UseQuery) byUse() bool { return q.Sort != "" || q.Order != "" || q.Unread || q.Unopened }
+
+// storeQuery validates the query: an absent sort is reads when the order or a
+// filter is asked for.
+func (q UseQuery) storeQuery(includeNotCurrent bool) (store.UseQuery, error) {
+	sq := store.UseQuery{IncludeNotCurrent: includeNotCurrent, Desc: true, Unread: q.Unread, Unopened: q.Unopened}
+	if q.Unread && q.Unopened {
+		return sq, ErrInvalidUseFilter
+	}
+	switch q.Sort {
+	case "":
+		if q.Order != "" || q.Unread || q.Unopened {
+			sq.Sort = store.UseByReads
+		}
+	case string(store.UseByReads), string(store.UseByOpened):
+		sq.Sort = store.UseSort(q.Sort)
+	default:
+		return sq, fmt.Errorf("%w: %q", ErrInvalidSort, q.Sort)
+	}
+	switch q.Order {
+	case "":
+	case "asc":
+		sq.Desc = false
+	case "desc":
+	default:
+		return sq, fmt.Errorf("%w: %q", ErrInvalidOrder, q.Order)
+	}
+	return sq, nil
+}
+
+// ListConceptUse lists the concepts of a bundle under a prefix, each with its
+// reads: in path order, or — asked for a figure, an order or a filter — every
+// one of them ordered by the figure (ListConceptsByUse). A listing counts no
+// read.
+func (s *Service) ListConceptUse(ctx context.Context, tok *store.Token, slug, prefix string, includeNotCurrent bool, q UseQuery) ([]store.ConceptUse, error) {
+	sq, err := q.storeQuery(includeNotCurrent)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	if !q.byUse() {
+		rows, err := s.repo.ListConceptUsePage(ctx, b.Slug, NormalizePath(prefix), "", 0, includeNotCurrent)
+		return rows, wrap("list concepts", err)
+	}
+	rows, err := s.repo.ListConceptsByUse(ctx, b.Slug, sq)
+	if err != nil {
+		return nil, wrap("list concepts by use", err)
+	}
+	if prefix == "" {
+		return rows, nil
+	}
+	return slices.DeleteFunc(rows, func(u store.ConceptUse) bool { return !strings.HasPrefix(u.Path, NormalizePath(prefix)) }), nil
+}
+
+// BundleReadCounts is what a bundle's concepts were asked for: how many no
+// search answered and nobody opened (NeverReturned), and how many a search
+// answered and nobody opened (ReturnedNeverOpened). Among the concepts a
+// search answers by default.
+type BundleReadCounts struct {
+	Slug                string `json:"slug"`
+	NeverReturned       int64  `json:"never_returned"`
+	ReturnedNeverOpened int64  `json:"returned_never_opened"`
+}
+
+// BundleReadsOf is a bundle's two counts (BundleReadCounts). A bundle that is
+// not there answers ErrNoBundle.
+func (s *Service) BundleReadsOf(ctx context.Context, slug string) (*BundleReadCounts, error) {
+	if _, err := s.bundle(ctx, slug); err != nil {
+		return nil, err
+	}
+	never, neverOpened, err := s.repo.ReadCounts(ctx, slug)
+	if err != nil {
+		return nil, wrap("read counts", err)
+	}
+	return &BundleReadCounts{Slug: slug, NeverReturned: never, ReturnedNeverOpened: neverOpened}, nil
 }
 
 // ListConcepts lists the concepts of a bundle under a prefix.

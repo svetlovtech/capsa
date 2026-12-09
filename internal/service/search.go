@@ -14,6 +14,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/usage"
 )
 
 // ErrInvalidQuery marks an empty search.
@@ -135,8 +136,31 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	res := s.hitsView(st, start)
 	if !q.Unlogged {
 		s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
+		s.countReads(st)
 	}
 	return res, nil
+}
+
+// countReads tells the meter what a search answered: every concept of the
+// answer once, under the mode that answered — the vectors, or the words when
+// the words answered (the fallback or the only mode asked for). A search the
+// server made on its own counts nothing, as it logs nothing. The figures
+// record use; no search reads them.
+func (s *Service) countReads(st searchState) {
+	vector := strings.TrimSuffix(st.mode, rerankSuffix) == ModeVector
+	seen := make(map[int64]struct{}, len(st.hits))
+	for i := range st.hits {
+		id := st.hits[i].ConceptID
+		if _, twice := seen[id]; twice {
+			continue
+		}
+		seen[id] = struct{}{}
+		r := usage.Read{ConceptID: id, Words: 1}
+		if vector {
+			r.Vector, r.Words = 1, 0
+		}
+		s.cfg.Meter.Read(r)
+	}
 }
 
 func (q *Query) textOf() (string, error) {

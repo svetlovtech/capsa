@@ -573,7 +573,8 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 // readFile is the read a call asks for — the file, the file of one version, or a section of either
 // — and the answer when it gives none: nil then. A call that names a section is read whole first,
 // at the version it names, and the section is taken from that file. Without a section the file is
-// read once: at a version through ConceptAtVersion, as it stands through GetConcept.
+// read once: at a version through ConceptAtVersion, as it stands through ReadConcept. Each is a
+// direct read of the concept.
 func (s *Server) readFile(ctx context.Context, tok *store.Token, in *getInput) (*service.ConceptView, *service.SectionView, *gomcp.CallToolResult) {
 	if notBlank(in.Section) {
 		v, sec, err := s.svc.ConceptSection(ctx, tok, in.Bundle, in.Path, in.Section, in.Version)
@@ -583,7 +584,7 @@ func (s *Server) readFile(ctx context.Context, tok *store.Token, in *getInput) (
 		v, err := s.svc.ConceptAtVersion(ctx, tok, in.Bundle, in.Path, in.Version)
 		return v, nil, s.readFailure(in, nil, err)
 	}
-	v, err := s.svc.GetConcept(ctx, tok, in.Bundle, in.Path)
+	v, err := s.svc.ReadConcept(ctx, tok, in.Bundle, in.Path)
 	return v, nil, s.readFailure(in, nil, err)
 }
 

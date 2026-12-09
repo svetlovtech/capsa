@@ -35,7 +35,7 @@ type conceptRead struct {
 
 var conceptProps = []string{propID, "bundle_id", propPath, propType, propTitle, propDescription, "tags", propStatus, "stale_after",
 	"stale_malformed", "superseded_by", "trust_tier", "frontmatter", "body", propContent, "content_hash",
-	propVersion, "created_by", propCreatedAt, propUpdatedAt, taskRank}
+	propVersion, "created_by", propCreatedAt, propUpdatedAt, taskRank, propReadsVector, propReadsWords, propReadsDirect, propReadLastAt}
 
 // readConcept is the concept under the key with its chunks and their vectors
 // — a seam for the tests alone: no read of the product sends a vector back
@@ -109,6 +109,7 @@ func conceptOf(row *Row) (*Concept, error) {
 		rank := row.Int64(taskRank)
 		c.Rank = &rank
 	}
+	c.Reads = readsOf(row)
 	return c, row.Err()
 }
 
