@@ -977,6 +977,47 @@ code {
   font-weight: 600;
 }
 
+/* The created range reads as one line — written from a day to a day — and
+   wraps between its two days, never between a day's name and its control.
+   A date input is a control of the row's look; a refused day carries the
+   danger's edge beside the line under the form that says it. */
+.written {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+}
+
+.written-side {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.written input {
+  min-width: 0;
+  min-height: 36px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  font: inherit;
+  font-family: var(--font-mono);
+}
+
+.written input[aria-invalid='true'] {
+  border-color: var(--color-danger);
+}
+
+/* The refusal of a range stands under the form it answers, a step below it. */
+.range-refusal {
+  margin: var(--space-4) 0 0;
+}
+
 .check,
 .fields-row label {
   display: inline-flex;

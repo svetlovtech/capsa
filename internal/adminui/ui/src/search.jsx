@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { BASE, Link } from './router.jsx'
-import { Failure, Loading, View } from './ui.jsx'
+import { Failure, Alert, Loading, View } from './ui.jsx'
 import { browseTo } from './reader.jsx'
 import { defaultChoice } from './status-lines.js'
+import { rangeParams, rangeWords } from './search-range.js'
 import * as walker from './walker.js'
 
 // The search playground: the query an agent sent, run leg by leg — the
@@ -16,9 +17,12 @@ import * as walker from './walker.js'
 // choices are Default, On and Off: Default sends no `rerank`, and each leg is
 // left to the server's switch, which the option's words say as /status gives
 // them. The query log lives in Activity alone; its «Run again» opens
-// /search#again-<id>. The
-// query is content: it lives in the page's memory alone — never in the
-// URL, never in a storage.
+// /search#again-<id>. The query is content: it lives in the page's memory
+// alone — never in the URL, never in a storage.
+// The created range is two days, «Written from» and «to» (search-range.js):
+// a «to» day goes as the day after it, since the server holds both bounds
+// inclusive and reads a full date as its midnight UTC — the day whole. A
+// «from» later than its «to» is refused on the screen and never asked.
 
 // shown is what the screen showed when it was left: the way back from a hit
 // (walker.js) finds its results as they were, and asks for nothing again.
@@ -32,6 +36,15 @@ const LEGS = [
 const LIMITS = [1, 5, 10, 20, 50]
 
 const number = (n, digits = 3) => (typeof n === 'number' ? n.toFixed(digits) : '—')
+
+// noHit is what a leg with no hit says. Within a created range nothing was
+// written that matches — a state, not an error — and the range is the first
+// thing to widen.
+function noHit(id, words) {
+  const whole = id === 'word' ? 'A word is matched whole, with no prefix and no stemming — ' : ''
+  if (words) return `Nothing was written in this range that matches. ${whole}Widen the range, try the other leg, or other words.`
+  return `Nothing matched in this leg. ${whole}Try the other leg, or other words.`
+}
 
 function Hit({ hit, place, onMore }) {
   return (
@@ -73,9 +86,11 @@ function Hit({ hit, place, onMore }) {
 }
 
 // Leg is one table: its head names the mode the server answered with, the
-// reranker and the latency, and says when the answer is a fallback or is
-// flagged low confidence. onOpen stands on the table: a hit's link opens the
-// concept from this list.
+// range it ran with, the reranker and the latency, and says when the answer
+// is a fallback or is flagged low confidence. onOpen stands on the table: a
+// hit's link opens the concept from this list. words is the created range of
+// the answer, in the screen's words — kept with the answer, so a later change
+// of the days moves it not.
 function Leg({ leg, state, onMore, onOpen }) {
   const res = state.result
   return (
@@ -88,6 +103,7 @@ function Leg({ leg, state, onMore, onOpen }) {
         <>
           <p className="leg-head">
             <span className="mono">{res.mode}</span>
+            {state.words && ` · ${state.words}`}
             {res.reranker && <span> · reranked by {res.reranker}</span>}
             {' · '}
             <span className="num">{res.latency_ms}</span> ms · {res.hits.length} hit{res.hits.length === 1 ? '' : 's'}
@@ -99,10 +115,7 @@ function Leg({ leg, state, onMore, onOpen }) {
             </p>
           )}
           {res.hits.length === 0 ? (
-            <p className="state">
-              Nothing matched in this leg. {leg.id === 'word' ? 'A word is matched whole, with no prefix and no stemming — ' : ''}
-              Try the other leg, or other words.
-            </p>
+            <p className="state">{noHit(leg.id, state.words)}</p>
           ) : (
             <ol className="hits" onClick={onOpen}>
               {res.hits.map((hit, i) => (
@@ -138,6 +151,11 @@ export default function SearchScreen() {
   const [rerank, setRerank] = useState(() => (last ? last.rerank : 'default'))
   const [limit, setLimit] = useState(() => (last ? last.limit : 5))
   const [bundle, setBundle] = useState(() => (last ? last.bundle : ''))
+  // The created range — a day each side — stays with the screen's last state,
+  // as every choice of the screen does; refused is the range that was not
+  // asked for, until a day changes.
+  const [written, setWritten] = useState(() => (last ? last.written : { from: '', to: '' }))
+  const [refused, setRefused] = useState(false)
   const [bundles, setBundles] = useState(() => (last ? last.bundles : null))
   const [server, setServer] = useState(() => (last ? last.server : null))
   const [answers, setAnswers] = useState(() => (last ? last.answers : {}))
@@ -168,7 +186,7 @@ export default function SearchScreen() {
   // them. What the screen shows is kept while it has answered.
   useEffect(() => {
     const answered = legs.some((id) => answers[id] && (answers[id].result || answers[id].status === 'failed'))
-    shown = answered ? { text, legs, rerank, limit, bundle, bundles, server, answers } : null
+    shown = answered ? { text, legs, rerank, limit, bundle, written, bundles, server, answers } : null
     walker.drawn({ kind: 'search', slug: bundle, items: walker.searchOrder(answers, legs) })
   })
   const fromHits = walker.openedBy({ kind: 'search', slug: bundle, back: '/search' })
@@ -180,19 +198,31 @@ export default function SearchScreen() {
   const [replayError, setReplayError] = useState(null)
 
   async function run(query, chosen = legs, withRerank = rerank) {
+    // The created range is read before anything is asked: a «from» later than
+    // its «to» is refused here, whichever way run is reached — the form, a
+    // hit's «more like this», a row of the log — and never sent.
+    const range = rangeParams(written.from, written.to)
+    if (!range) {
+      setRefused(true)
+      return
+    }
     replay.current += 1
+    setRefused(false)
     const params = new URLSearchParams({ q: query, limit: String(limit) })
+    for (const [name, day] of Object.entries(range)) params.set(name, day)
     // Default sends no rerank: the switch of each leg that answers decides.
     if (withRerank === 'on' || withRerank === 'off') params.set('rerank', withRerank)
     if (bundle) params.set('bundle', bundle)
-    setAnswers(Object.fromEntries(chosen.map((id) => [id, { status: 'loading' }])))
+    // Each leg's answer carries the range it ran with, for its caption.
+    const words = rangeWords(written.from, written.to)
+    setAnswers(Object.fromEntries(chosen.map((id) => [id, { status: 'loading', words }])))
     await Promise.all(
       chosen.map(async (id) => {
         try {
           const result = await api.get(`/api/admin/search?${params}&mode=${id}`)
-          setAnswers((a) => ({ ...a, [id]: { status: 'done', result } }))
+          setAnswers((a) => ({ ...a, [id]: { status: 'done', result, words } }))
         } catch (err) {
-          setAnswers((a) => ({ ...a, [id]: { status: 'failed', error: err } }))
+          setAnswers((a) => ({ ...a, [id]: { status: 'failed', error: err, words } }))
         }
       }),
     )
@@ -202,6 +232,14 @@ export default function SearchScreen() {
     event.preventDefault()
     const query = text.trim()
     if (query && legs.length) run(query)
+  }
+
+  // A day of the range changed: what was refused is answered by the change.
+  function day(side) {
+    return (e) => {
+      setWritten((old) => ({ ...old, [side]: e.target.value }))
+      setRefused(false)
+    }
   }
 
   // A row of the log, or a hit's «more like this»: the text comes from what
@@ -281,6 +319,7 @@ export default function SearchScreen() {
             </label>
           ))}
         </fieldset>
+        <Written value={written} refused={refused} onChange={day} />
         <div className="fields-row">
           {server && server.reranker && (
             <label className="rerank" title="Default leaves each leg to the server's switch; On and Off choose for this search alone.">
@@ -308,6 +347,18 @@ export default function SearchScreen() {
           </button>
         </div>
       </form>
+      {refused && (
+        <div className="range-refusal">
+          <Alert tone="warn">
+            <p id="written-refusal">
+              <strong>
+                “Written from” {written.from} is later than “to” {written.to}.
+              </strong>{' '}
+              Nothing was sent — swap the two days, or clear one.
+            </p>
+          </Alert>
+        </div>
+      )}
       {replayError && <Failure error={replayError} onRetry={() => lookup(replayID.current)} />}
       <div className="legs">
         {LEGS.filter((leg) => legs.includes(leg.id)).map((leg) => (
@@ -315,6 +366,50 @@ export default function SearchScreen() {
         ))}
       </div>
     </View>
+  )
+}
+
+// Written is the created range: two days on one line, read as a sentence —
+// written from a day to a day. The days are the store's, the time of a
+// concept's first write; an empty one leaves its side open, and the «to» day
+// is whole. A refused range marks both days and names its line to them.
+function Written({ value, refused, onChange }) {
+  return (
+    <div className="written" role="group" aria-labelledby="written-name">
+      <span id="written-name">Written</span>
+      <span className="written-side">
+        <label id="written-from-name" htmlFor="written-from">
+          from
+        </label>
+        <input
+          id="written-from"
+          type="date"
+          autoComplete="off"
+          title="Only the concepts first written from this day on — the time of the first write, as the store keeps it. Empty leaves this side open."
+          value={value.from}
+          aria-labelledby="written-name written-from-name"
+          aria-invalid={refused || undefined}
+          aria-describedby={refused ? 'written-refusal' : undefined}
+          onChange={onChange('from')}
+        />
+      </span>
+      <span className="written-side">
+        <label id="written-to-name" htmlFor="written-to">
+          to
+        </label>
+        <input
+          id="written-to"
+          type="date"
+          autoComplete="off"
+          title="Only the concepts first written up to this day, the day whole. Empty leaves this side open."
+          value={value.to}
+          aria-labelledby="written-name written-to-name"
+          aria-invalid={refused || undefined}
+          aria-describedby={refused ? 'written-refusal' : undefined}
+          onChange={onChange('to')}
+        />
+      </span>
+    </div>
   )
 }
 

@@ -369,6 +369,41 @@ func TestTheReplaySetsTheRerankerControl(t *testing.T) {
 	assert.Contains(t, search, "onMore={again}", "the leg's hits run again through again")
 }
 
+// TestTheSearchScreenTakesACreatedRange: the Search screen sends the two days
+// of its created range through search-range.js — a «to» day as the day after
+// it, so the day is whole — and refuses on the screen, before anything is
+// asked, a «from» later than its «to», whichever way the search is reached.
+// Each leg's answer carries the range it ran with, for its caption, and the
+// last state keeps the days. The query log's row names no range: a search run
+// again from the log leaves the two days as they stand.
+func TestTheSearchScreenTakesACreatedRange(t *testing.T) {
+	search := sources(t, ".jsx")["ui/src/search.jsx"]
+	rng := sources(t, ".js")["ui/src/search-range.js"]
+	assert.Contains(t, search, "from './search-range.js'", "the range's functions are the module's, which the node tests hold")
+	assert.Contains(t, rng, "out.created_after = from")
+	assert.Contains(t, rng, "out.created_before = nextDay(to)", "a «to» day goes as the day after it")
+	assert.Contains(t, rng, "if (from && to && from > to) return null", "a «from» later than its «to» names no parameters")
+
+	// The refusal stands before the request, and one place asks the route.
+	refused := strings.Index(search, "if (!range) {")
+	asked := strings.Index(search, "api.get(`/api/admin/search?")
+	assert.Equal(t, 1, strings.Count(search, "api.get(`/api/admin/search?"), "one place asks the search route")
+	assert.True(t, 0 <= refused && refused < asked, "a refused range returns before the request is built")
+	assert.Contains(t, search, "Nothing was sent", "the refusal says that nothing was asked for")
+
+	// The caption names the range of the answer, kept with it.
+	assert.Contains(t, search, "{ status: 'done', result, words }", "a leg's answer carries the range it ran with")
+	assert.Contains(t, search, "{state.words && ` · ${state.words}`}", "the caption names the range beside the mode")
+	assert.Contains(t, search, "bundle, written, bundles, server, answers } : null", "the last state keeps the days")
+
+	// The change of a day alone sets the range: the replay is below the one
+	// setter and holds none.
+	set := strings.Index(search, "setWritten(")
+	lookup := strings.Index(search, "function lookup(id)")
+	assert.True(t, 0 <= set && set < lookup, "the one setter is the change of a day, above the replay")
+	assert.Equal(t, 1, strings.Count(search, "setWritten("), "the replay leaves the two days as they stand")
+}
+
 var (
 	// A colour written as a value: a colour function with a number in it,
 	// or a hex triplet. A function whose every part is a var() is not one.

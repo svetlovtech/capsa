@@ -143,9 +143,12 @@ the server's switch, and whose words are the switches as `/status` gives them
 («Default — on for the words, off for the vectors»); On; Off. The choice stays
 with the screen's last state. A search run again from the log runs with the
 reranker it was logged with, and the control follows it — On or Off — so the
-next search sends the same. One table a leg, never merged or sorted across:
+next search sends the same. The query log's row keeps no created range: a
+search run again leaves the two days as they stand and runs with them.
+One table a leg, never merged or sorted across:
 the legs' scores are not comparable.
-A table's head names the mode, the reranker and the latency, and says when the
+A table's head names the mode, the created range («written 2026-11-01 …
+2026-11-30»), the reranker and the latency, and says when the
 answer is a fallback or is flagged low confidence. A hit: its place, its score
 (the vector's in small under the reranker's), the source as a chip with a text
 label, the text as the agent reads it, the model that made the chunk's vector or
@@ -155,13 +158,26 @@ as `memory_search` shapes it. The query is content: it lives in the page's memor
 alone, never in the address, a link or a history row; the request is
 `GET /api/admin/search?q=`, whose query string carries the text.
 
+The created range is two day controls read as one line, «Written from» and
+«to»: only the concepts first written between the days, by the store's time
+of a first write — never a date of the document's. An empty day leaves that
+side open, and both send no parameter. A «to» day is whole: it goes as the
+next day's date, since the server reads a full date as its midnight UTC and
+holds both bounds inclusive. A «from» later than its «to» is refused on the
+screen before it is asked — one line under the form, naming the two days —
+and never sent, whichever way the search is started. The days stay with the
+screen's last state, and the caption names the range the answer ran with: the
+two days as they were chosen, a single day once («written 2026-11-15»), a
+side alone («written from 2026-11-01», «written up to 2026-11-30»).
+
 ```
 Search
 Run the query an agent sent and read each hit …
 Query  [ when do the proofs have to be checked          ]
 Legs   [ ] Vector — no embeddings provider    [x] Word
+       Written from [2026-11-01]  to [2026-11-30]
        Limit [5 ▾]   Bundle [Every bundle ▾]        [Search]
-Word   fts · 6 ms · 4 hits
+Word   fts · written 2026-11-01 … 2026-11-30 · 6 ms · 4 hits
      #1   1.835   Proof deadline
     (word)       Send the proof to the printer by Friday …
                   guide/proof-deadline · Decision · v1
@@ -435,7 +451,7 @@ Every screen has each of the five.
 | the screen | empty | long |
 |---|---|---|
 | Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board | eight changes, eight tasks |
-| Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle» | a hit's text is the chunk as the agent gets it |
+| Search | before the first search the lede says what to do; no hit: «Nothing matched in this leg»; within a created range: «Nothing was written in this range that matches» | a hit's text is the chunk as the agent gets it |
 | Memory | «This bundle has no concept yet. New concept is the way in.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.» | the reader's measure is 72ch; the versions newest first |
 | Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first» | a lane shows its first fifty cards (ten of a bundle on `/board`) and says «First N of M»; the rail lists the newest six and names the catalogue; a title stops at two lines, a path and a note at one |
 | Activity | no change in the window: the window named, «Widen»; «No search in the log yet» | the feed pages by its cursor; the query log the newest fifty |
@@ -469,7 +485,9 @@ are whole on a 360 phone. A note's text is the row's full width; a figure and it
 reason stack; Pulse's timeline names its last day whole at every width. The
 Search screen's reranker control stands on a row of its own, its name above
 the select, which takes the row's width: a native select cannot wrap, and the
-first choice is a sentence.
+first choice is a sentence. The Search screen's created range wraps between
+its two days: «Written from» and its day on one row, «to» and its day on the
+next; a day's name is never parted from its control.
 
 ```
 ≡ capsa   Menu · Tasks         Sign out
@@ -765,7 +783,9 @@ Later drives, each on its own stand and apart from the counts above, all on a
 loaded host (upper bounds, not latencies): the palette at 1440, 820 and 390 on
 2026-12-08, 36 checks a size; the map on 2026-12-06, 68 checks and 24 of the AA
 gate, 898 stars and 534 lines settling in 1.59–1.63 s after the navigation; the
-pulse on 2026-12-06, 122 checks, drawn 215–271 ms after the navigation.
+pulse on 2026-12-06, 122 checks, drawn 215–271 ms after the navigation; the
+Search's created range against a stub on 2026-12-09, 290 checks over 1440,
+1024, 768 and 390, light and dark.
 
 ## The look
 
