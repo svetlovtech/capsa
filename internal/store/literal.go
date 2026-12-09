@@ -179,7 +179,9 @@ const (
 // Task alike. The token's restriction holds as in every search: the bundle
 // asked for is searched only inside it (allowedBundles), and no request is
 // made for one outside. Filter.PathPrefix narrows the walk to the concepts
-// under it.
+// under it, and its created range to those first written between its two
+// times: both are filters of the request, so the walk reads the concepts
+// they keep alone.
 //
 // It is a walk over the stored source of the bundle's concepts, in the order
 // of the concepts' keys: a request starts at one bound of the key index and
@@ -195,7 +197,7 @@ func (r *Repo) SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f
 	}
 	pos := skip
 	for range literalRounds {
-		end, again, err := r.literalRound(ctx, slug, allowed, q, pos, limit, f.PathPrefix, page)
+		end, again, err := r.literalRound(ctx, slug, allowed, q, pos, limit, f, page)
 		if err != nil {
 			return nil, err
 		}
@@ -214,11 +216,12 @@ func (r *Repo) SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f
 // bundle behind pos is read and cut at the limit, and its matches go onto the
 // page. It answers where a next round continues and whether one may bring
 // more: false when the limit is reached or the batch was not full.
-func (r *Repo) literalRound(ctx context.Context, slug string, allowed []string, q LiteralQuery, pos LiteralPos, limit int, prefix string, page *LiteralPage) (LiteralPos, bool, error) {
-	concepts, err := r.literalConcepts(ctx, slug, allowed, pos, prefix)
+func (r *Repo) literalRound(ctx context.Context, slug string, allowed []string, q LiteralQuery, pos LiteralPos, limit int, f *Filter, page *LiteralPage) (LiteralPos, bool, error) {
+	concepts, err := r.literalConcepts(ctx, slug, allowed, pos, f)
 	if err != nil {
 		return pos, false, err
 	}
+	prefix := f.PathPrefix
 	concepts = underPrefix(concepts, prefix)
 	out, end, full := cutLiteral(concepts, q, pos, limit)
 	page.Matches = append(page.Matches, out...)
@@ -250,12 +253,14 @@ func underPrefix(concepts []literalConcept, prefix string) []literalConcept {
 // token's restriction is a filter beside the bound, so a cursor's key — not
 // signed, it may be another bundle's — is a bound alone: no row of another
 // bundle comes back. Under a prefix the bound is the prefix's start, so the
-// walk never reads what sorts before it.
-func (r *Repo) literalConcepts(ctx context.Context, slug string, allowed []string, pos LiteralPos, prefix string) ([]literalConcept, error) {
+// walk never reads what sorts before it. The filter's created range stands
+// beside them: a concept outside it is never read.
+func (r *Repo) literalConcepts(ctx context.Context, slug string, allowed []string, pos LiteralPos, f *Filter) ([]literalConcept, error) {
 	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).
 		In("bundle_id", allowed).
-		From(propKey, max(pos.Key, slug+"/"+prefix)).
+		From(propKey, max(pos.Key, slug+"/"+f.PathPrefix)).
 		Asc(propKey).
+		CreatedRange(f.CreatedAfter, f.CreatedBefore).
 		Limit(literalBatch).
 		Props(propKey, propPath, propContent, "stale_after", "stale_malformed"))
 	if err != nil {
