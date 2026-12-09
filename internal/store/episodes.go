@@ -1,12 +1,12 @@
 package store
 
-// Episodes: the consolidation queue and the provenance of a write
-// memory_remember appends an episode; from here an agent
-// consolidates — the queue is listed with each episode's backlog vector, a
-// write cites the episodes it was written from (CITES, written by the
-// concept's own write: WriteOptions.DerivedFrom), and a mark takes the
-// episode out of the queue. Nothing here is sealed: the vector is a function
-// of the text, the outcome is an enum word, and the edges hold ids.
+// Episodes: the consolidation queue and the provenance of a write.
+// memory_remember appends an episode; from here an agent consolidates — the
+// queue is listed with each episode's backlog vector, a write cites the
+// episodes it was written from (CITES, written by the concept's own write:
+// WriteOptions.DerivedFrom), and a mark takes the episode out of the queue.
+// The vector is a function of the text, the outcome is an enum word, and the
+// edges hold ids.
 //
 // An episode's id is its `seq`: the episode counter's value, taken inside
 // the request that wrote it — commit-ordered, without a gap, from 1 (doc.go,

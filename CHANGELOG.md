@@ -35,6 +35,8 @@
 - **cli** — the help of `capsa` and `capsa init` says how a key is kept out of a flag and the output, and nothing of how the content is stored.
 - **docs** — the README, the landing page and the setup skill say it in plain words: what capsa is, how to get it
   and connect a client, then the tools, the settings and the commands as tables to look a thing up in.
+- **adminui** — the console's code nothing uses is gone: three selectors no element wears, six exports nothing
+  imports, two helpers nothing calls and an import never rendered. Nothing changes on a screen.
 
 ### Fixed
 

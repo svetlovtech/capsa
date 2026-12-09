@@ -10,9 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// // What the literal search is built on: a literal's metacharacters match
-// // themselves, and an index hit is what the search answers once a substring
-// // index exists. Why capsa builds none: docs/helixdb.md §5.
+// What the literal search is built on: a literal's metacharacters match
+// themselves, and an index hit is what the search answers once a substring
+// index exists. Why capsa builds none: docs/helixdb.md §5.
 func TestLiveGrepIsLiteralAndAnIndexHit(t *testing.T) {
 	c, ctx := live(t)
 	sub := Index{Name: "probe.text.substring", Spec: helix.NodeSubstringIndex(probeLabel, "text")}
@@ -29,7 +29,7 @@ func TestLiveGrepIsLiteralAndAnIndexHit(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	// // grep answers the keys in the engine's order, the count and the spans the request binds.
+	// grep answers the keys in the engine's order, the count and the spans the request binds.
 	grep := func(needle string, ci bool) (keys []string, n int64, span string) {
 		q := helix.ReadQuery("probe_grep")
 		q.ParamString("needle", needle)

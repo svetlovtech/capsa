@@ -32,21 +32,21 @@ type queueCandidate struct {
 	rank int64
 }
 
-// // ClaimNextReadyTask claims the first ready task of the bundle in the
-// // board's order — the lowest rank first: open, every dependency done, no
-// // live lease. prefix limits the candidates to a path prefix ("" is the whole
-// // bundle); an unknown bundle is nothing ready.
+// ClaimNextReadyTask claims the first ready task of the bundle in the
+// board's order — the lowest rank first: open, every dependency done, no
+// live lease. prefix limits the candidates to a path prefix ("" is the whole
+// bundle); an unknown bundle is nothing ready.
 //
-// // There is no skip-locked here: the queue is a page of candidates and then
-// // the guarded claim of each, in order — never one statement. A dependency
-// // reopened between the page and the claim is not seen, and a caller that
-// // must be exact checks again after the claim. Two workers pulling at once
-// // get two different tasks, never the same one. A full page is followed from
-// // its last row's rank — an inclusive bound, so a tie on the boundary is not
-// // skipped — unless every row of it was shown already: a page cannot tell
-// // apart more tasks than it holds at one rank, and the tasks behind such a
-// // page wait for ranks of their own. The bundle's slug is looked up for the
-// // id: a caller that has the bundle calls ClaimNextReadyTaskIn.
+// There is no skip-locked here: the queue is a page of candidates and then
+// the guarded claim of each, in order — never one statement. A dependency
+// reopened between the page and the claim is not seen, and a caller that
+// must be exact checks again after the claim. Two workers pulling at once
+// get two different tasks, never the same one. A full page is followed from
+// its last row's rank — an inclusive bound, so a tie on the boundary is not
+// skipped — unless every row of it was shown already: a page cannot tell
+// apart more tasks than it holds at one rank, and the tasks behind such a
+// page wait for ranks of their own. The bundle's slug is looked up for the
+// id: a caller that has the bundle calls ClaimNextReadyTaskIn.
 func (r *Repo) ClaimNextReadyTask(ctx context.Context, bundleID, prefix, tokenID, holder string, lease time.Duration) (ClaimedTaskRow, bool, error) {
 	return r.ClaimNextReadyTaskBy(ctx, bundleID, prefix, tokenID, Claimant{Holder: holder}, lease)
 }

@@ -10,13 +10,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The listing of the bundles counts in one request. It was 1 + N:
-// a page of every bundle, then a page of the ids of each bundle's concepts —
-// every concept's id over the wire, to learn a number — and the service a
-// count of pending chunks a bundle more: 1 + 2N. Now both counts are the
-// engine's groupCount inside the request that lists, and nothing more is
-// sent. The pending count is CountPendingChunks' rule, in both of its
-// states: a model named, and none.
+// The listing of the bundles counts in one request: both counts are the
+// engine's groupCount inside the request that lists. The pending count is
+// CountPendingChunks' rule, in both of its states: a model named, and none.
 func TestListBundlesCountsInOneRequest(t *testing.T) {
 	ctx := t.Context()
 	r, wire := wiredRepo(t, testdb.New(t))

@@ -184,7 +184,7 @@ func (r *Repo) GetTokenByName(ctx context.Context, name string) (*Token, error) 
 func (r *Repo) ListTokens(ctx context.Context) ([]Token, error) {
 	q := helix.ReadQuery("list_tokens")
 	// The limit stands before the order: the engine is quiet under a limit
-	// that bounds what it reads (measured 2026-12-07), and an order first
+	// that bounds what it reads, and an order first
 	// reads the whole label to sort it. The first listingLimit nodes of a
 	// label within the bound are the whole label, so the order is today's.
 	q.VarAs("rows", helix.G().NWithLabel(helixdb.LabelToken).

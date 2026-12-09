@@ -412,18 +412,6 @@
   margin: 0;
 }
 
-.episode-link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--color-fg);
-  font: inherit;
-  font-variant-numeric: tabular-nums;
-  text-decoration: underline;
-  text-decoration-color: var(--color-border-strong);
-  cursor: pointer;
-}
-
 .episode-text {
   margin: 0;
   padding: var(--space-3);
@@ -657,17 +645,6 @@
   width: 10px;
   height: 10px;
   border-radius: 2px;
-}
-
-/* What a filter keeps, said in a line with its way back. */
-.funnel-filter {
-  align-items: center;
-  color: var(--color-muted);
-  font-size: var(--text-sm);
-}
-
-.funnel-filter span {
-  margin-right: auto;
 }
 
 /* The tables: closed until asked for; a keyboard opens them. */
