@@ -3,11 +3,14 @@ package testdb
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -335,4 +338,108 @@ func TestCachedBinaryIsCopiedOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, info.Size())
 	require.NotZero(t, info.Mode().Perm()&0o111, "executable")
+}
+
+// The pair is two ports: both are held while they are found, so the second
+// probe is never handed the first one's port back.
+func TestFreePortsAreTwoDifferentPorts(t *testing.T) {
+	p, err := freePorts(context.Background())
+	require.NoError(t, err)
+	assert.Positive(t, p.http)
+	assert.Positive(t, p.grpc)
+	assert.NotEqual(t, p.http, p.grpc)
+}
+
+// A pair of ports is probed and released before the server binds it, and under
+// `go test ./...` another test binary's server can take one in that moment. A
+// start that finds a port taken is made again on another pair: the first pair
+// here is the test's own, held by two listeners from before the first probe, and
+// the server comes up on the second — or on the third, when another process
+// takes a port of the second in its turn.
+func TestAServerWhosePortIsTakenStartsAgainOnAnotherPair(t *testing.T) {
+	shared, err := sharedServer()
+	if err != nil {
+		answer(t, err)
+		return
+	}
+	bin := shared.bin
+	if bin == "" {
+		if runtime.GOOS != "linux" {
+			t.Skip("testdb: the start again needs the server binary, which runs on Linux only")
+		}
+		if bin, err = cached(context.Background()); err != nil {
+			t.Skipf("testdb: the start again needs the server binary: %v", err)
+		}
+	}
+	ctx := context.Background()
+	// hold is a port of the loopback the test keeps to its end: no other start binds it meanwhile.
+	hold := func() int {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = l.Close() })
+		return l.Addr().(*net.TCPAddr).Port
+	}
+	taken := ports{http: hold(), grpc: hold()}
+	calls := 0
+	probePorts = func(ctx context.Context) (ports, error) {
+		calls++
+		if calls == 1 {
+			return taken, nil
+		}
+		return freePorts(ctx)
+	}
+	t.Cleanup(func() { probePorts = freePorts })
+
+	srv, err := spawnFree(ctx, bin, settings{flushEvery: defaultFlush})
+	require.NoError(t, err)
+	t.Cleanup(func() { srv.stop(ctx) })
+	assert.Contains(t, []int{2, 3}, calls, "one start again; twice when another process took a port of the second pair")
+	assert.NotEqual(t, "http://127.0.0.1:"+strconv.Itoa(taken.http), srv.url, "not on the pair the test holds")
+}
+
+// A pair of ports that cannot be found is not a start that failed: the answer
+// comes at once as errPorts — fatal to a test, never a skip — and it is not
+// made again.
+func TestAPairThatCannotBeFoundIsNotAFailedStart(t *testing.T) {
+	calls := 0
+	probePorts = func(context.Context) (ports, error) {
+		calls++
+		return ports{}, errors.New("a port on the loopback: none left")
+	}
+	t.Cleanup(func() { probePorts = freePorts })
+
+	_, err := spawnFree(context.Background(), t.TempDir(), settings{flushEvery: defaultFlush})
+	require.ErrorIs(t, err, errPorts)
+	assert.NotErrorIs(t, err, errNoServer)
+	assert.Equal(t, 1, calls)
+}
+
+// The way a test's server is started takes the container when the binary will
+// not run here; a pair that cannot be found is not that: the answer comes back
+// as it is, before any container is looked for.
+func TestAPairThatCannotBeFoundTakesNoContainerWay(t *testing.T) {
+	t.Setenv("PATH", "") // no docker to look for: only the guard can keep errNoServer out of the answer
+	t.Cleanup(func() { probePorts = freePorts })
+	probePorts = func(context.Context) (ports, error) {
+		return ports{}, errors.New("a port on the loopback: none left")
+	}
+
+	_, err := spawnOrContainer(context.Background(), t.TempDir())
+	require.ErrorIs(t, err, errPorts)
+	assert.NotErrorIs(t, err, errNoServer)
+}
+
+// A failure that is not a taken port is not made again: the answer comes at
+// once, after one pair.
+func TestAFailureThatIsNotATakenPortIsNotMadeAgain(t *testing.T) {
+	calls := 0
+	probePorts = func(ctx context.Context) (ports, error) {
+		calls++
+		return freePorts(ctx)
+	}
+	t.Cleanup(func() { probePorts = freePorts })
+
+	_, err := spawnFree(context.Background(), t.TempDir(), settings{flushEvery: defaultFlush})
+	require.ErrorIs(t, err, errNoServer, "a directory is no server binary")
+	assert.Equal(t, 1, calls)
 }
