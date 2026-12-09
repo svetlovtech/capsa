@@ -218,7 +218,7 @@ func (s *Service) storedBundle(ctx context.Context, tok *store.Token, slug strin
 	if err != nil {
 		return nil, nil, fmt.Errorf("lint bundle %s: %w", slug, err)
 	}
-	scan = &okf.Bundle{Version: b.OKFVersion}
+	scan = &okf.Bundle{Version: b.OKFVersion, Manifest: bundleManifest(b)}
 	for _, r := range rows {
 		c, err := okf.ParseConcept(r.Path, path.Dir(r.Path), []byte(r.Content))
 		switch {

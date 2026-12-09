@@ -6,9 +6,10 @@
 - **lint** — `CAPSA-W008` names a manifest value of the wrong shape (a warning: that import stores no manifest) and `CAPSA-I018` a key under capsa's prefix that capsa does not know (an info).
 - **mcp** — `memory_changes` takes `path` with `bundle`: the changes of one concept alone, after a cursor or from a time, where an agent read the whole feed and kept its rows.
 - **mcp** — `memory_get` takes `section` (one section by its heading, as `memory_edit` names it) and `version` (the file as it was written then): a caller reads the part it needs instead of paging a file by bytes.
-- **search** — `memory_search` and `memory_grep` take `path_prefix` (only the concepts under a path) and `stale` (`only` or `exclude`): both hold in the vector and in the word mode, and the answer's `filtered` says how many candidates `stale` took out.
 - **mcp** — the Events extension (`io.modelcontextprotocol/events`) over the change feed: `events/list`, `events/poll` and, on `/mcp`, `events/stream` — each change sent as a frame of identifiers under the token's restriction, with a heartbeat; [docs/mcp.md](docs/mcp.md) §6a is the contract.
 - **adminui** — the Map's control «Links · Near»: a bundle's near edges on its canvas — each concept's three nearest by meaning, in the muted ink — read when Near is chosen the first time; a star's reader names its three nearest with their scores, and the graph's route answers them with `near=1`.
+- **links** — a frontmatter field that `x-capsa-links` maps is an edge of that kind: made at an import, at a write and by the relink pass, and answered by the map and by `memory_get` with its kind. `CAPSA-W009` (a warning) names a value that is not a concept of the bundle.
+- **search** — `memory_search` and `memory_grep` take `path_prefix` (only the concepts under a path) and `stale` (`only` or `exclude`): both hold in the vector and in the word mode, and the answer's `filtered` says how many candidates `stale` took out.
 
 ### Changed
 
@@ -18,6 +19,10 @@
 
 - **search** — the near pass asks a concept's own chunk count plus 13 rows, so a concept of many chunks gets its three nearest too, and a concept whose target was rewritten while a page was made waits again: one read follows each page's write.
 - **mcp** — `memory_get` answers content again once its neighbour and near rows are cut to the byte budget: the window of the content is made again after each cut.
+
+### Removed
+
+- **adminui** — the Queue, with Today's and the Map's notes: the console reads no episode log.
 
 ## [0.3.8] - 2026-12-09
 

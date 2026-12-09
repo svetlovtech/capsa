@@ -189,6 +189,15 @@ func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string,
 	return s.runImport(ctx, actor, b, slug, title, indexManifest(b), opts, lint, secrets, wrapped)
 }
 
+// importManifest is the mapping an import links its concepts under: what the index.md states, and when it
+// states none readably what the bundle keeps — the same manifest the import stores.
+func importManifest(stated *okf.Manifest, b *store.Bundle) okf.Manifest {
+	if stated != nil {
+		return *stated
+	}
+	return bundleManifest(b)
+}
+
 // indexManifest is the manifest an import stores: what the bundle root's index.md states, the defaults
 // when it states none. Nil when a key has the wrong shape or the block does not parse: the bundle then
 // keeps what it had, and the lint names the key (CAPSA-W008).
@@ -220,7 +229,7 @@ func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, sl
 	}
 	concepts, sourceHashes := importConcepts(b, wrapped)
 	r := &importRun{
-		s: s, actor: actor, slug: slug, root: b.Root, bundle: bundle,
+		s: s, actor: actor, slug: slug, root: b.Root, bundle: bundle, manifest: importManifest(manifest, bundle),
 		st: &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lint, SecretsAllowed: secrets},
 	}
 	if opts.Prune {
@@ -352,6 +361,8 @@ type importRun struct {
 	root   string
 	st     *ImportStats
 	bundle *store.Bundle
+	// manifest is the mapping the import links under: what its index.md states, else what the bundle keeps.
+	manifest okf.Manifest
 	// plan is what the prune would delete; set when one was asked for, before the first write.
 	plan *prunePlan
 }
@@ -411,7 +422,7 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 			row.ContentHash = h
 		}
 		res, err := r.s.repo.UpsertConceptInSeq(ctx, row, r.bundle, r.actor, store.WriteOptions{
-			AnyLeaseRefuses: true, Chunks: chunkInputs(c.Body), Links: linkInputs(c), DerivedFrom: citedEpisodes(c),
+			AnyLeaseRefuses: true, Chunks: chunkInputs(c.Body), Links: linkInputs(c, r.manifest), DerivedFrom: citedEpisodes(c),
 		}, store.Unawaited())
 		switch {
 		case errors.Is(err, store.ErrLeaseHeld):
@@ -485,7 +496,7 @@ func (r *importRun) follow(ctx context.Context, paths []string) (lost []string, 
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
 	lost = lostPaths(held, paths)
-	edges, err := r.s.relinkBundle(ctx, r.slug, store.Unawaited())
+	edges, err := r.s.relinkBundleWith(ctx, r.slug, r.manifest, store.Unawaited())
 	if err != nil {
 		return nil, err
 	}
