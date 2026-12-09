@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -30,8 +31,8 @@ type fakeDocker struct {
 
 func (f *fakeDocker) Available(context.Context) error { return f.available }
 
-func (f *fakeDocker) Up(_ context.Context, dir, project string) error {
-	f.ups = append(f.ups, "docker compose -p "+project+" -f compose.yaml -f docker-compose.host.yml up -d (in "+dir+")")
+func (f *fakeDocker) Up(_ context.Context, dir, project string, files []string) error {
+	f.ups = append(f.ups, "docker compose -p "+project+" -f "+strings.Join(files, " -f ")+" up -d (in "+dir+")")
 	return f.upErr
 }
 
@@ -120,12 +121,83 @@ func TestInitDockerWritesTheHomeAndWaitsForTheServer(t *testing.T) {
 	}
 	assert.NotContains(t, string(raw), "behind-a-proxy")
 
-	// The two compose files are the binary's.
+	// The two compose files are the binary's, and no data file: the named volume.
 	for name, want := range map[string]string{initComposeName: capsa.ComposeYAML, initHostName: capsa.ComposeHostYAML} {
 		got, err := os.ReadFile(filepath.Join(home, name))
 		require.NoError(t, err)
 		assert.Equal(t, want, string(got), name)
 	}
+	assert.NoFileExists(t, filepath.Join(home, initDataName))
+	assert.NotContains(t, string(raw), initKeyDataDir)
+}
+
+// --data-dir: the data file beside the first two, the three values in the env
+// file, Compose given the three files, and the summary's line about the disk.
+func TestInitDataDir(t *testing.T) {
+	clearSettings(t)
+	home := filepath.Join(t.TempDir(), "home")
+	data, err := dataDirFor(t.TempDir(), os.Getuid())
+	require.NoError(t, err)
+	fedDisk(t, fedRootEncrypted, nil)
+	docker := &fakeDocker{}
+	useDocker(t, docker)
+	useProbe(t, refused)
+
+	code, out, doc := initRun(t, "init", "--home", home, "--docker", "--data-dir", data)
+	require.Equal(t, exitFail, code, out.stderr)
+	assert.Equal(t, "ready", doc.Stopped)
+	assert.Equal(t, data, doc.Server.DataDir)
+	assert.Equal(t, diskYes, doc.Server.Encrypted)
+	assert.Contains(t, out.stderr, "the server's data: "+data+" — on an encrypted filesystem: yes\n")
+	require.Len(t, docker.ups, 1, "one `up -d`, with the data file")
+	assert.Equal(t, "docker compose -p "+doc.Server.Project+" -f compose.yaml -f docker-compose.host.yml -f docker-compose.data.yml up -d (in "+home+")", docker.ups[0])
+
+	raw, err := os.ReadFile(filepath.Join(home, initEnvName))
+	require.NoError(t, err)
+	for _, line := range []string{
+		"CAPSA_DATA_DIR=" + data, "CAPSA_DATA_UID=" + strconv.Itoa(os.Getuid()), "CAPSA_DATA_GID=" + strconv.Itoa(os.Getgid()),
+	} {
+		assert.Contains(t, string(raw), line)
+	}
+	// The three compose files are the binary's.
+	for name, want := range map[string]string{initComposeName: capsa.ComposeYAML, initHostName: capsa.ComposeHostYAML, initDataName: capsa.ComposeDataYAML} {
+		got, err := os.ReadFile(filepath.Join(home, name))
+		require.NoError(t, err)
+		assert.Equal(t, want, string(got), name)
+	}
+}
+
+// A rerun without --data-dir keeps the directory the env file names; another
+// directory than the file's is refused, and one that is gone stops the rerun
+// before anything is started.
+func TestInitAgainKeepsTheDataDir(t *testing.T) {
+	clearSettings(t)
+	home := filepath.Join(t.TempDir(), "home")
+	data, err := dataDirFor(t.TempDir(), os.Getuid())
+	require.NoError(t, err)
+	other := t.TempDir()
+	fedDisk(t, fedRootEncrypted, nil)
+	docker := &fakeDocker{}
+	useDocker(t, docker)
+	useProbe(t, refused)
+	_, _, _ = initRun(t, "init", "--home", home, "--docker", "--data-dir", data)
+
+	_, _, doc := initRun(t, "init", "--home", home, "--docker", "--yes")
+	assert.Equal(t, data, doc.Server.DataDir, "the rerun keeps the directory: the server starts on the data it has")
+	require.Len(t, docker.ups, 2)
+	assert.Contains(t, docker.ups[1], "-f docker-compose.data.yml up -d")
+
+	code, out := runArgs(t, "init", "--home", home, "--docker", "--yes", "--data-dir", other)
+	assert.Equal(t, exitUsage, code, out.stderr)
+	assert.Contains(t, out.stderr, "--data-dir names "+other+", and the home's env file names "+data)
+	assert.Empty(t, out.stdout, "no document: nothing was written")
+	assert.Len(t, docker.ups, 2, "nothing was started")
+
+	require.NoError(t, os.RemoveAll(data))
+	code, out = runArgs(t, "init", "--home", home, "--docker", "--yes")
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Contains(t, out.stderr, "CAPSA_DATA_DIR in the env file: --data-dir must be a directory that exists")
+	assert.Len(t, docker.ups, 2, "nothing was started")
 }
 
 // A wrong invocation is a usage error, before anything is written.
@@ -149,6 +221,8 @@ func TestInitUsageErrors(t *testing.T) {
 		{"the profile without docker", []string{"--helix", server, "--local-embeddings"}, []string{"goes with --docker"}},
 		{"an address that is not a URL", []string{"--helix", "127.0.0.1:6969"}, []string{"http(s) URL"}},
 		{"a login that is not one", []string{"--docker", "--login", "a b"}, []string{"--login"}},
+		{"the data directory with an existing server", []string{"--helix", server, "--data-dir", home}, []string{"--data-dir", "goes with --docker"}},
+		{"a data directory that is not there", []string{"--docker", "--data-dir", filepath.Join(home, "nowhere")}, []string{"--data-dir must be a directory that exists"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			code, out := runArgs(t, append([]string{"init", "--home", home}, tc.args...)...)
@@ -546,6 +620,30 @@ func TestInitOnAnExistingServer(t *testing.T) {
 	assert.Contains(t, out.stderr, "those that existed are kept")
 	require.Len(t, doc.Imports, 1, "the import goes on")
 	assert.EqualValues(t, 3, doc.Imports[0].Stats.Unchanged)
+}
+
+// The import that made a bundle says, once, how many bundles a memory needs and
+// where to read it; a rerun that stored nothing new does not say it again.
+func TestInitSaysHowManyBundlesAfterTheFirstImport(t *testing.T) {
+	clearSettings(t)
+	bundle, err := filepath.Abs(filepath.Join("..", "..", "testdata", "smoke"))
+	require.NoError(t, err)
+	url := scratch(t)
+	home := filepath.Join(t.TempDir(), "home")
+	args := []string{"--home", home, "--helix", url, "--login", "owner", "--bundle", bundle, "--slug", "smoke"}
+
+	code, out, doc := initRun(t, append([]string{"init"}, args...)...)
+	require.Equal(t, exitOK, code, out.stderr)
+	require.EqualValues(t, 3, doc.Imports[0].Stats.Created)
+	assert.Contains(t, out.stderr, `bundles: one bundle is enough for one person's memory; a split is for an agent that must not read the other part (README, "How many bundles")`+"\n")
+	assert.Equal(t, 1, strings.Count(out.stderr, "bundles: "), "one line")
+	assert.Less(t, strings.Index(out.stderr, "bundles: "), strings.Index(out.stderr, "next: "), "before the next steps")
+
+	// A rerun stores nothing new: the line is not said again.
+	code, out, doc = initRun(t, append([]string{"init"}, append(args, "--yes")...)...)
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.EqualValues(t, 3, doc.Imports[0].Stats.Unchanged)
+	assert.NotContains(t, out.stderr, "bundles: ")
 }
 
 // Docker's mode on the test's server: the client's entry points a stdio server at the home's env file.

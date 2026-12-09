@@ -27,6 +27,8 @@ Four things a reader can check:
 
 An agent's first steps are in the skills under [`skills/`](skills/). `capsa-setup` installs capsa and `capsa-consolidate` works the episode queue. `capsa-resume` says where the work stood at the start of a session; `capsa-checkpoint` saves a note before the context is lost.
 
+To have an agent install capsa, give it [llms-install.md](llms-install.md): one page, from the install to the first search.
+
 capsa decides nothing for an agent, forgets nothing by itself (`stale_after` is the author's to write) and keeps no user profile. It takes text: Markdown goes in, PDF and OCR do not. What is measured is retrieval ([the benchmark](docs/benchmark.md)), not how well a conversation is answered.
 
 ## Get capsa
@@ -209,6 +211,25 @@ capsa export --slug kb --dir /tmp/kb -v -y       # the same, and the bundle's ve
 
 `status` absent means `stable`. `draft` and `stable` are current knowledge and are searched; `deprecated` is kept for links and history. The trust tier comes from `verified` events: a `human:` verifier makes `human-reviewed`, anything else `machine-confirmed`, and adding or changing one takes the `admin` scope. Links between concepts become a graph that `memory_get` returns as neighbours. Unknown keys and types are kept as written, and a file without frontmatter comes in with `--wrap`. A bundle goes in as files and comes back out as the same files.
 
+### How many bundles
+
+A bundle is a boundary. Who may read: a token with `--bundles` sees its bundles. What travels as a copy: `capsa export`, one bundle file for file. What connects: a link resolves inside its bundle, never across two.
+
+Keep one person's memory in one bundle. Areas are folders, tags and types in it: `work/aurora` and `personal/travel` link.
+
+Split only where an agent must not read the other part, as work from personal. The two have no link, and an inbox and tasks each. Each agent's token names its bundle (`capsa token create --bundles work`); an unrestricted token searches both.
+
+To join two (a second `index.md` fails the lint):
+
+```bash
+capsa export --slug personal --dir ~/joined
+capsa export --slug work --dir ~/joined/work
+rm ~/joined/work/index.md
+capsa import --dir ~/joined --slug memory
+capsa token create --name memory-agent --bundles memory
+capsa token revoke --name work-agent       # each old token
+```
+
 ### From Basic Memory
 
 Export a Basic Memory project into a new directory outside the project, then import that directory into capsa. With both CLIs installed and capsa connected to HelixDB, these commands bring in the project named `workshop`:
@@ -289,7 +310,7 @@ Each of these is a setting of the server's or of its host's; [docker-compose.yml
 - **An encrypted volume** for that directory — LUKS, or a provider's disk encryption — and **encrypted backups**. The first protects the drives when they are stolen; it does nothing while the file system is mounted.
 - **Telemetry off** (`HELIX_TELEMETRY_LEVEL=off`, as the compose file has it).
 
-[docs/hardening.md](docs/hardening.md) has the recipes: an authenticating TLS proxy, a versioned and encrypted S3 bucket and a restore into a fresh server.
+[docs/hardening.md](docs/hardening.md) starts with the three protections — the data on an encrypted directory with `capsa init --data-dir`, an authenticating TLS proxy, a backup under a key — and has the recipes: a versioned and encrypted S3 bucket and a restore into a fresh server.
 
 ### A copy of the data
 
