@@ -16,6 +16,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/api"
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/mcp"
@@ -63,13 +64,16 @@ type Server struct {
 	instructions string
 	// prunedAt: when the worker last ran the query log's retention; the worker's goroutine alone touches it.
 	prunedAt time.Time
+	// feed is the change feed's wake: the repository pings it after a write that carried audit rows,
+	// and the event streams (docs/mcp.md §6a) read the feed on it.
+	feed *feedsignal.Signal
 	// nearAfter is where the worker's near pass resumes: the key after its last full page. The worker's goroutine alone touches it.
 	nearAfter string
 }
 
 // NewServer builds a server; a nil provider means the configured one, an injected one is a test's.
 func NewServer(cfg *Config, provider embed.Provider) *Server {
-	return &Server{cfg: cfg, providerOverride: provider}
+	return &Server{cfg: cfg, providerOverride: provider, feed: feedsignal.New()}
 }
 
 // Start wires the server over the client of the HelixDB server: the provider,
@@ -128,6 +132,8 @@ func (s *Server) wire(ctx context.Context, client *helixdb.Client, provider embe
 		return err
 	}
 	s.svc = svc
+	// The writes of this process wake the change feed's reader as they commit.
+	repo.SetWake(s.feed)
 	if name := svc.RerankerName(); name != "" {
 		logger.Info("capsa: reranker on", "reranker", name, "candidates", s.cfg.RerankCandidates)
 	}
@@ -178,6 +184,7 @@ func (s *Server) routes() {
 	})
 	mux.Handle("/mcp", mcp.New(s.svc, mcp.Options{
 		Version: BuildVersion(), Instructions: s.instructions, MaxResultBytes: s.cfg.MaxResultBytes, Groups: s.cfg.Tools, Logger: s.logger,
+		Wake: s.feed,
 	}).Handler())
 	// The console answers a loopback peer alone: 404 from any other, as the three
 	// routes of its login; access from outside is the operator's tunnel or proxy.

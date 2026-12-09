@@ -56,9 +56,10 @@ func TestGetAnswersTheNearEdges(t *testing.T) {
 	assert.NotContains(t, got, "near")
 	assert.NotContains(t, got, "near_pending")
 
-	// Over the byte budget the content window gives way first, an empty one still leaves the answer too
-	// large, and then the farthest near edges go: the two nearest stay, and the answer says it was cut.
-	// The budget is counted from the server's own bytes, so the cut is this and not a near miss.
+	// Over the byte budget the content window gives way first, an empty one still leaves no content,
+	// and then the farthest near edges go: the two nearest stay, the window is made again with what
+	// the cut freed, and the answer says it was cut. The budget is counted from the server's own
+	// bytes: the answer with two edges, no content and the widest window, and a few bytes of content.
 	f.put(t, opsBundle, "notes/wide", "---\ntype: Note\ndescription: "+strings.Repeat("x", 300)+"\n---\n# wide\n\n"+loud+"beta gamma delta epsilon\n")
 	_, err = f.svc.IndexPass(t.Context(), 256)
 	require.NoError(t, err)
@@ -66,24 +67,28 @@ func TestGetAnswersTheNearEdges(t *testing.T) {
 	require.NoError(t, err)
 	env, text := e.call(toolMemoryGet, `{"bundle":"ops","path":"notes/wide","near":true}`)
 	require.False(t, env.Result.IsError, text)
-	var whole, one map[string]json.RawMessage
+	var whole map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal([]byte(text), &whole))
+	var full string
+	require.NoError(t, json.Unmarshal(whole["content"], &full))
 	var edges []json.RawMessage
 	require.NoError(t, json.Unmarshal(whole["near"], &edges), string(whole["near"]))
 	require.Len(t, edges, 3)
-	_, cut := e.call(toolMemoryGet, `{"bundle":"ops","path":"notes/wide","limit":1}`)
-	require.NoError(t, json.Unmarshal([]byte(cut), &one))
-	empty := len(text) - len(whole["near"]) - len(whole["content"]) - 1 // the answer with no content and no edge
-	window := len(cut) - empty - len(one["content"])                    // what a cut window adds
-	two := len(edges[0]) + len(edges[1]) + 3                            // two edges, as the server writes them
-	f.srv = New(f.svc, Options{Version: testVersion, MaxResultBytes: empty + two + window})
+	bare := conceptOutput{}
+	widestWindow := jsonBytes(widest(&bare)) - jsonBytes(bare)
+	budget := len(text) - (len(whole["content"]) - 2) - (len(edges[2]) + 1) - 1 + widestWindow + 12
+	f.srv = New(f.svc, Options{Version: testVersion, MaxResultBytes: budget})
 	e = f.endpoint(t, f.plain[tokenReader])
 	env, text = e.call(toolMemoryGet, `{"bundle":"ops","path":"notes/wide","near":true}`)
 	require.False(t, env.Result.IsError, text)
-	assert.LessOrEqual(t, len(text), empty+two+window, "the answer is within the budget")
+	assert.LessOrEqual(t, len(text), budget, "the answer is within the budget")
 	got = mustJSON(t, text)
 	kept, _ := got["near"].([]any)
 	require.Len(t, kept, 2, "the two nearest edges stay")
-	assert.Equal(t, true, got["truncated"], "and the answer says it was cut")
 	assert.Equal(t, "notes/b", kept[0].(map[string]any)["path"], "the nearest edge is kept: it shares the most words with notes/wide")
+	assert.Equal(t, true, got["truncated"], "the answer says it was cut")
+	part, _ := got["content"].(string)
+	require.NotEmpty(t, part, "the window is made again with what the cut freed")
+	assert.Equal(t, full[:len(part)], part, "the window is the start of the content")
+	assert.EqualValues(t, len(part), got["next_offset"], "next_offset is where that content left off")
 }

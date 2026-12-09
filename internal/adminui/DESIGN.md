@@ -547,7 +547,8 @@ mark whose meaning is not written here is not drawn.
   `stable` bright, `draft` dim, `deprecated` an outline only. A ring marks
   `human-reviewed` and `verified`; a halo of small dots is the episodes waiting
   for it. A line is a link, and one with an end outside the view a faint dashed
-  stub leaving the star.
+  stub leaving the star. Under Near a line is a near edge — a concept's three
+  nearest by meaning — in the muted ink, thinner than a link, and no stub.
 - Nothing moves unless the user asks, and nothing under `prefers-reduced-motion`.
 - Every view answers one question, named in a line above itself, and every mark is
   readable as text: a table or a list under the canvas, reachable by keyboard.
@@ -561,6 +562,16 @@ in path order while the bundle fits the view's limit, the most linked first when
 does not; a task is not drawn and is counted. The layout is computed once, at
 rest, seeded on a spiral; nothing moves after it. The wheel zooms about the
 pointer, a drag moves the map, and the arrows, + and − do the same for a keyboard.
+A control in the bar, «Links · Near», chooses what joins the stars: the links
+until a choice, then the near edges — each concept's three nearest by the vectors
+of its chunks — and never both at once. They are read when Near is chosen the first
+time (the same route with `?near=1`), kept while the page stands, never polled;
+the stars stay where the links' layout put them. A star's reader names its three
+nearest with their scores — the cosine, two decimals in tabular figures, never a
+bar — each a way to that star. The counts above the canvas say that the near
+edges are not made yet, or how many stars wait for the pass — a clause after the
+figures, in the body's ink, where it is seen at the first fold; until the answer
+is in the links stay, and a read that failed shows its detail with a retry.
 A click opens the concept in the reader beside the canvas; a search lights the
 stars whose title or path match and dims the rest; the list under the canvas is
 the same data. The stars' colours are the canvas's tokens (`.map-canvas`), so the
