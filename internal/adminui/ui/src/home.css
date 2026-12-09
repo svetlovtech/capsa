@@ -263,6 +263,118 @@
   white-space: nowrap;
 }
 
+/* The open work: a row a task, one link to its bundle's board. Two tracks —
+   the task and its state — the same in every row, so no edge moves between
+   the bundles' rows. A title stops at two lines; a path breaks where it
+   must, the slug never. Under 1200px a card of two abreast is too narrow for
+   two tracks, and the state stands under the task. */
+.today-work,
+.today-unread {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.today-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 12rem);
+  gap: var(--space-4);
+  align-items: center;
+  min-width: 0;
+  margin: 0 calc(-1 * var(--space-3));
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--color-fg);
+  text-decoration: none;
+}
+
+.today-task:hover {
+  background: var(--color-surface);
+}
+
+.today-task-name {
+  display: grid;
+  min-width: 0;
+}
+
+.today-task-title {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-base);
+  font-weight: 550;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.today-task-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.today-slug {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+
+/* A state is who holds the task or what it waits for, in the ink's own, then
+   the times — each whole on its line, so no age is cut in two. */
+.today-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted);
+}
+
+.today-state > span {
+  white-space: nowrap;
+}
+
+.today-state .today-held {
+  flex-basis: 100%;
+  color: var(--color-fg);
+}
+
+.today-counts {
+  margin: 0 0 var(--space-3);
+}
+
+.today-more {
+  margin: var(--space-2) 0 0;
+}
+
+.today-more a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.today-unread {
+  margin-top: var(--space-3);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1200px) {
+  .today-task {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+    align-items: start;
+  }
+}
+
 @media (max-width: 1100px) {
   .today-top {
     grid-template-columns: minmax(0, 1.2fr) minmax(14rem, 1fr);
