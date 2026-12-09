@@ -63,8 +63,7 @@ func utf8Valid(s string) bool {
 	return true
 }
 
-// A `#` without a space after it is not a heading (CommonMark): the text
-// stays text, and the body is one section without a breadcrumb.
+// A `#` without a space after it is not a heading (CommonMark): the text stays text, and the body is one section.
 func TestChunkBodyHeadingWithoutSpace(t *testing.T) {
 	chunks := ChunkBody("#Title\n\nSome text.\n", DefaultChunkOptions())
 	require.Len(t, chunks, 1)
@@ -94,8 +93,7 @@ func TestChunkBodyTildeFence(t *testing.T) {
 	assert.Equal(t, "T", chunks[0].Heading)
 }
 
-// A paragraph longer than Max is cut: at its last space before the limit, or
-// at the limit itself on a rune boundary when there is no space.
+// A paragraph longer than Max is cut at its last space before the limit, or at the limit itself on a rune boundary.
 func TestChunkBodyOversizedParagraph(t *testing.T) {
 	words := strings.Repeat("word ", 700) // one line of about 3500 bytes
 	chunks := ChunkBody("# T\n\n"+words+"\n", DefaultChunkOptions())
@@ -120,8 +118,7 @@ func TestChunkBodyOversizedParagraph(t *testing.T) {
 	}
 	assert.Equal(t, runes, chunks[0].Text+chunks[1].Text, "and nowhere else")
 
-	// Three-byte runes: 1400 bytes fall inside one, and the cut steps back
-	// to its start.
+	// Three-byte runes: 1400 bytes fall inside one, and the cut steps back to its start.
 	wide := strings.Repeat("日", 1000) // 3000 bytes
 	chunks = ChunkBody("# T\n\n"+wide+"\n", DefaultChunkOptions())
 	require.Len(t, chunks, 3)
@@ -147,9 +144,8 @@ func TestChunkOptions(t *testing.T) {
 	assert.Equal(t, ChunkOptions{Min: 700, Max: 1400}, DefaultChunkOptions())
 }
 
-// The Outline is the chunker's cut of a body with byte offsets: the one
-// definition of a section that an editor shares with ChunkBody. On a body as
-// written — CRLF included — every offset lands where it says.
+// The Outline is the chunker's cut of a body with byte offsets, the one definition of a section that an editor
+// shares with ChunkBody: on a body as written, CRLF included, every offset lands where it says.
 func TestSplitSectionsOffsets(t *testing.T) {
 	for name, body := range map[string]string{
 		"LF":   "# Title\n\nintro\n\n## Steps\n\ndo it\n\n### Step 1\n\nfirst\n\n## Notes\n\nkeep\n",
@@ -169,8 +165,7 @@ func TestSplitSectionsOffsets(t *testing.T) {
 	}
 }
 
-// An Outline names its sections the way a writer does, and tells where a
-// section's own text ends and where the whole subtree under it ends.
+// An Outline names its sections the way a writer does, and tells where a section's own text ends and where the subtree under it ends.
 func TestOutlineFindsAndEnds(t *testing.T) {
 	body := "# Guide\n\nintro\n\n## Setup\n\na\n\n## Steps\n\nb\n\n### Step 1\n\nfirst\n\n### Step 2\n\nsecond\n\n## Notes\n\nkeep\n"
 	o := SplitSections(body)
@@ -193,8 +188,7 @@ func TestOutlineFindsAndEnds(t *testing.T) {
 		require.True(t, ok, name)
 		return i
 	}
-	// A replace touches the section's own text: up to its first subsection
-	// or the next heading. A delete takes the subsections with it.
+	// A replace touches the section's own text, up to its first subsection or the next heading; a delete takes the subsections with it.
 	end, sub := o.End(at("Steps")), o.SubtreeEnd(at("Steps"))
 	assert.Equal(t, "### Step 1", body[end:end+10])
 	assert.Equal(t, "## Notes", body[sub:sub+8])
@@ -202,17 +196,15 @@ func TestOutlineFindsAndEnds(t *testing.T) {
 	assert.True(t, strings.HasSuffix(body[:o.End(at("Guide"))], "intro\n\n"), "the title's own text ends at the next heading")
 	assert.Equal(t, "b", strings.TrimSpace(body[o.End(at("Steps"))-len("b\n\n"):o.End(at("Steps"))]), "Steps' own text is the line before its subsection")
 
-	// A heading in a code fence is text, and a name that is only in a fence
-	// is not found.
+	// A heading in a code fence is text, and a name that is only in a fence is not found.
 	fenced := SplitSections("# A\n\n```\n## not a heading\n```\n\n## B\n")
 	assert.Equal(t, []string{"A", "A > B"}, fenced.Breadcrumbs())
 	_, ok := fenced.Find("not a heading")
 	assert.False(t, ok)
 }
 
-// FindAll lists every section a name addresses, so that an editor refuses
-// an ambiguous name instead of taking the first match; Find answers the
-// first of them.
+// FindAll lists every section a name addresses, so that an editor refuses an ambiguous name instead of taking the
+// first match; Find answers the first of them.
 func TestOutlineFindAll(t *testing.T) {
 	o := SplitSections("# Guide\n\n## Setup\n\n### Notes\n\na\n\n## Steps\n\n### Notes\n\nb\n\n## Notes\n\nc\n")
 	assert.Equal(t, []int{2, 4, 5}, o.FindAll("Notes"), "the bare text addresses three sections, at two levels")

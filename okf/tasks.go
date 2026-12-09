@@ -5,20 +5,15 @@ import (
 	"strings"
 )
 
-// Concept types capsa gives a meaning to. OKF registers no types (§4.1: a
-// consumer treats an unknown type as a generic concept), so these are capsa's
-// own vocabulary, spelled once so that the service, the store and the docs
-// agree on it.
+// Concept types capsa gives a meaning to. OKF registers no types (§4.1: a consumer treats an
+// unknown type as a generic concept), so this is capsa's own vocabulary, spelled once.
 const (
-	// TaskType marks a task: a unit of work an agent claims with a lease,
-	// does, and closes.
+	// TaskType is a task: a unit of work an agent claims with a lease, does, and closes.
 	TaskType = "Task"
 )
 
-// Task statuses live in the OKF `status` field. §5.4 keeps the vocabulary
-// open: a value outside draft | stable | deprecated is kept raw and is not
-// current knowledge, which is what takes tasks out of memory_search and the
-// default listing, and gives them a listing of their own.
+// Task statuses live in the OKF `status` field, which keeps its vocabulary open: a value outside
+// draft | stable | deprecated is not current knowledge, which gives tasks a listing of their own.
 const (
 	TaskOpen       = "open"
 	TaskInProgress = "in_progress"
@@ -27,15 +22,13 @@ const (
 	TaskCancelled  = "cancelled"
 )
 
-// taskStatuses is the vocabulary above, for IsTaskStatus.
 var taskStatuses = []string{TaskOpen, TaskInProgress, TaskDone, TaskFailed, TaskCancelled}
 
 // IsTaskStatus reports whether s is one of the task statuses.
 func IsTaskStatus(s string) bool { return slices.Contains(taskStatuses, s) }
 
-// TaskStatusOf maps a raw status value of a Task to its lifecycle status:
-// "stable", which is what an absent status reads as, is an open task; any
-// other value is returned as written.
+// TaskStatusOf maps a raw status to its lifecycle status: "stable", which an absent status reads
+// as, is an open task; any other value is returned as written.
 func TaskStatusOf(raw string) string {
 	if raw == StatusStable {
 		return TaskOpen
@@ -43,9 +36,8 @@ func TaskStatusOf(raw string) string {
 	return raw
 }
 
-// TaskStatus returns the lifecycle status of a task. The parser reads an
-// absent `status` as "stable"; for a task that is an open one. A value outside
-// the vocabulary is returned raw: it is shown as written and claims nothing.
+// TaskStatus returns the lifecycle status of a task. The parser reads an absent `status` as
+// "stable", which is an open task; a value outside the vocabulary is returned raw.
 func (c *Concept) TaskStatus() string {
 	if c.Type != TaskType {
 		return c.Status
@@ -53,24 +45,16 @@ func (c *Concept) TaskStatus() string {
 	return TaskStatusOf(c.Status)
 }
 
-// DependsOnKey is the extension key that holds a task's dependencies: §4.1
-// tells producers to name their own keys `x-<producer>-<name>`, and §12.2
-// defers typed relationships until the community agrees on one form. Its value
-// is a list of concept ids, bundle-relative, of the tasks this task waits for.
-// The reverse relation ("blocks") is never written to a file; Edges computes
-// it from this key.
+// DependsOnKey holds a task's dependencies: concept ids, bundle-relative, of the tasks this task
+// waits for. The reverse relation is never written to a file; Edges computes it from this key.
 const DependsOnKey = "x-capsa-depends-on"
 
-// RankKey is the extension key that holds a task's place in the board's
-// order, as capsa writes it on an export: an integer, the
-// lowest first. A task whose file carries none takes its creation time as
-// its rank — creation order is the order of a board nobody arranged.
+// RankKey holds a task's place in the board's order: an integer, the lowest first. A file that
+// carries none takes its creation time as its rank, the order of a board nobody arranged.
 const RankKey = "x-capsa-rank"
 
-// TaskRank returns the rank a Task's file names by RankKey: an integer, or
-// nil when the key is absent or its value is not an integer (a float, a
-// string, a list: the linter warns, and the write leaves the stored rank
-// alone). A concept of another type carries none.
+// TaskRank returns the rank the file names by RankKey: nil when the key is absent or its value is
+// not an integer (the linter warns, and a write leaves the stored rank alone). Another type carries none.
 func (c *Concept) TaskRank() *int64 {
 	if c.Type != TaskType {
 		return nil
@@ -85,11 +69,9 @@ func (c *Concept) TaskRank() *int64 {
 	return nil
 }
 
-// DependsOn returns the dependencies named by DependsOnKey: concept ids,
-// normalized, in the order written and without repeats. A missing key, a
-// null, an empty list and a scalar that is not a string yield none (§11.2
-// rules 1–2: one item is a list of one). An entry that does not normalize is
-// dropped — it cannot be a concept of the bundle.
+// DependsOn returns the dependencies as concept ids, normalized, in the order written and without
+// repeats; a scalar counts as a list of one (§11.2). An entry that does not normalize is dropped:
+// it cannot be a concept of the bundle.
 func (c *Concept) DependsOn() []string {
 	var raw []string
 	switch v := c.Frontmatter[DependsOnKey].(type) {
@@ -112,12 +94,9 @@ func (c *Concept) DependsOn() []string {
 	return out
 }
 
-// NormalizeDependency turns a value of DependsOnKey into a concept id: the
-// bundle-relative path without its ".md" suffix. A leading "/", a "./", a
-// "#fragment" and percent-encoding are accepted, as for any path field (§6);
-// the value is an id, so it resolves from the bundle root whatever directory
-// the task is in. A value with a URI scheme, one that escapes the bundle, a
-// reserved or hidden file and an empty one is not a dependency (false).
+// NormalizeDependency turns a value of DependsOnKey into a concept id: the bundle-relative path
+// without ".md", resolved from the bundle root whatever directory the task is in. A URI, a path
+// that escapes the bundle, a reserved or hidden file and an empty value are not dependencies.
 func NormalizeDependency(target string) (string, bool) {
 	p, ok := ResolvePath("", target)
 	if !ok {

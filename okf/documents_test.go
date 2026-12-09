@@ -10,13 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The documents count what changes. The README and the setup skill say how
-// many rules the linter has, and a number written by hand drifts: the README
-// said 47 in one place and 50 in another against the registry's 51 (read
-// 2026-12-08). The count is read from the registry and each phrase is named as
-// its document writes it, with the number left out: a rewrite that moves a
-// phrase fails the test, and never the reader. A document that is not the
-// registry's own page (lint.md) names `capsa lint --rules` instead of a count.
+// The documents count what changes: the count of the linter's rules is read from the registry, and each phrase of
+// the README and the setup skill is named as its document writes it, with the number left out. A document that is not
+// the registry's own page (lint.md) names `capsa lint --rules` instead of a count.
 func TestDocumentsCountTheRules(t *testing.T) {
 	rules := len(Rules())
 	for _, d := range []struct {

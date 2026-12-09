@@ -1,6 +1,5 @@
-// Package bearer authenticates HTTP requests with the service's bearer
-// tokens. The MCP endpoint and the admin API both go through it: one gate, so
-// that a scope cannot be forgotten in one of the transports.
+// Package bearer authenticates HTTP requests with the service's bearer tokens. The MCP endpoint and the admin
+// API both go through it, so a scope cannot be forgotten in one of the transports.
 package bearer
 
 import (
@@ -16,14 +15,12 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// tokenKey is the context key of the authenticated token.
 const tokenKey ctxKey = 0
 
 type ctxKey int
 
-// Wrap requires a valid bearer token on every request and, when scope is not
-// empty, that the token carries it. A token store that fails answers 503, not
-// "invalid token": the latter made agents re-issue perfectly good tokens.
+// Wrap requires a valid bearer token on every request and, when scope is not empty, that the token carries it.
+// A token store that fails answers 503, not "invalid token": the latter made agents re-issue perfectly good tokens.
 func Wrap(svc *service.Service, scope string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
@@ -46,9 +43,7 @@ func Wrap(svc *service.Service, scope string, next http.Handler) http.Handler {
 	})
 }
 
-// serve lets an authenticated token through when it carries the scope: the
-// token is in the request's context, as From reads it. The scope check of
-// Wrap and of the session's gate is this one.
+// serve is the scope check of Wrap and of the session's gate; the token goes into the request's context, as From reads it.
 func serve(w http.ResponseWriter, r *http.Request, tok *store.Token, scope string, next http.Handler) {
 	if scope != "" && !tok.HasScope(scope) {
 		writeError(w, http.StatusForbidden, fmt.Sprintf("this token (%s) has no %q scope", tok.Name, scope))

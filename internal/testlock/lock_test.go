@@ -16,11 +16,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The lock of a server is held across processes: a helper process takes it
-// and holds it until told, and the test's own lock waits for exactly that.
-// This is what keeps the test binaries of a `go test ./...` run from
-// emptying one HELIX_URL server under each other: they wait, test by test.
-// No server is needed: the lock stands on the server's name.
+// The lock of a server is held across processes: a helper process takes it and holds it until told, and the test's
+// own lock waits for exactly that. It is what keeps the test binaries of a `go test ./...` run from emptying one
+// HELIX_URL server under each other. No server is needed: the lock stands on the server's name.
 func TestTheLockOfAServerIsHeldAcrossProcesses(t *testing.T) {
 	const url = "http://lock-test.invalid:1"
 	if os.Getenv("CAPSA_TESTLOCK_HELPER") == "1" {
@@ -57,8 +55,7 @@ func TestTheLockOfAServerIsHeldAcrossProcesses(t *testing.T) {
 	err = syscall.Flock(int(probe.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	require.ErrorIs(t, err, syscall.EWOULDBLOCK, "the lock is the helper's: %v", err)
 
-	// The test's lock waits — in its own goroutine, since it blocks — and
-	// takes the lock once the helper lets go.
+	// The test's lock waits, in its own goroutine since it blocks, and takes the lock once the helper lets go.
 	locked := make(chan struct{})
 	go func() {
 		defer close(locked)
@@ -78,14 +75,12 @@ func TestTheLockOfAServerIsHeldAcrossProcesses(t *testing.T) {
 		t.Fatal("the lock was never released to the waiter")
 	}
 
-	// Within one test binary the lock is the test's once: asked for again
-	// while the test holds it, it is the same lock — never a second wait,
-	// which would be a wait on itself.
+	// Within one test binary the lock is the test's once: asked for again while the test holds it, it is the same lock,
+	// never a second wait, which would be a wait on itself.
 	Hold(t, url)
 }
 
-// A subtest of the test that holds the lock shares it: its New empties the
-// same graph under the same lock.
+// A subtest of the test that holds the lock shares it: its New empties the same graph under the same lock.
 func TestASubtestSharesTheLock(t *testing.T) {
 	const url = "http://subtest.invalid:1"
 	Hold(t, url)
@@ -115,9 +110,8 @@ func lockFileOf(t *testing.T, url string) string {
 	return path
 }
 
-// helper is the helper process, a main in all but name: it takes the lock
-// on the server's file, says LOCKED, and holds it until a line comes on its
-// standard input. The answer is its exit code.
+// helper is the helper process, a main in all but name: it takes the lock on the server's file, says LOCKED, and
+// holds it until a line comes on its standard input. The answer is its exit code.
 func helper(url string) int {
 	path, err := Path(url)
 	if err != nil {

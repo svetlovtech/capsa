@@ -19,9 +19,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The console's session cookie: admitted by the admin API alone, from
-// the console's own origin, from loopback. /mcp keeps Wrap, which reads no
-// cookie.
+// The console's session cookie: admitted by the admin API alone, from the console's own origin, from loopback.
+// /mcp keeps Wrap, which reads no cookie.
 
 const (
 	testPassword   = "a password long enough"
@@ -169,8 +168,7 @@ func TestWrapAdminEndsADeadSession(t *testing.T) {
 	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	alice := openSession(t, svc, "alice")
 	bob := openSession(t, svc, "bob")
-	// A session that ran out on the server's clock, made behind the service:
-	// its end is before its creation.
+	// A session that ran out on the server's clock, made behind the service: its end is before its creation.
 	u, err := svc.AddUser(t.Context(), "admin", "carol", testPassword)
 	require.NoError(t, err)
 	sum := sha256.Sum256([]byte("ran-out"))
@@ -229,8 +227,7 @@ func TestWrapAdminKeepsTheBearer(t *testing.T) {
 		assert.Equal(t, admin.token.ID, From(r.Context()).ID, "the bearer, never the cookie beside it")
 	}))
 
-	// A bearer is exempt from the origin check and from loopback: scripts
-	// and agents are not the console.
+	// A bearer is exempt from the origin check and from loopback: scripts and agents are not the console.
 	headers := joined(map[string]string{
 		"Authorization": "Bearer " + admin.plaintext, sameSite: "cross-site",
 		"Origin": "https://evil.example",
@@ -259,9 +256,8 @@ func TestWrapAdminStoreUnavailable(t *testing.T) {
 	assert.Empty(t, rec.Header().Values("Set-Cookie"), "a store that failed does not end the session")
 }
 
-// The pin: /mcp keeps Wrap, and Wrap reads no cookie. A live
-// session's token in the cookie, no bearer: the 401 of a missing header, and
-// the session lives on — the same cookie opens the admin API.
+// /mcp keeps Wrap, and Wrap reads no cookie: a live session's token in the cookie, no bearer, answers the 401 of
+// a missing header, and the session lives on.
 func TestWrapNeverReadsACookie(t *testing.T) {
 	svc := newService(t)
 	token := openSession(t, svc, "alice")
