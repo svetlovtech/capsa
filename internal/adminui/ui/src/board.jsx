@@ -41,6 +41,7 @@ import {
   cutMiddle,
   dropAction,
   figuresOf,
+  holderOnce,
   inRail,
   initialOf,
   keyOf,
@@ -399,7 +400,7 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
     if (!refusal) setAnnounce(said(after))
     else {
       const where = after ? `it is in ${LANES[after.lane.lane].label}, place ${after.place + 1} of ${count(after.count)}` : 'it is not among the cards shown'
-      const holder = leaseWords(after?.card)?.holder
+      const holder = holderOnce(refusal.detail, leaseWords(after?.card)?.holder)
       setAnnounce(`${card.title} did not move: ${where}. capsa says: ${refusal.detail}`)
       setNotice({ key: keyOf(card), detail: refusal.detail, where, holder })
     }

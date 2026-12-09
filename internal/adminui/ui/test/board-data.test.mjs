@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { actionsOf, arrowOf, cutMiddle, dropAction, figuresOf, inRail, initialOf, keyOf, leaseWords, merge, placeOf, requestOf, shownLane, span, stamp } from '../src/board-data.js'
+import { actionsOf, arrowOf, cutMiddle, dropAction, figuresOf, holderOnce, inRail, initialOf, keyOf, leaseWords, merge, placeOf, requestOf, shownLane, span, stamp } from '../src/board-data.js'
 
 // A bundle's answer as the API gives it: a card in every lane and in every state of a lease.
 const card = (path, extra = {}) => ({ path, title: path.toUpperCase(), status: 'open', rank: 1, lane: 'ready', ...extra })
@@ -120,4 +120,10 @@ test('the path is cut in the middle, the roundel takes the first letter, the rai
   assert.equal(inRail({ closed_at: '2026-12-01T10:00:00Z' }, 'week', now), false)
   assert.equal(inRail({ closed_at: '2026-12-05T10:00:00Z' }, 'week', now), true)
   assert.equal(inRail({ closed_at: '2020-01-01T10:00:00Z' }, 'all', now), true)
+})
+
+test('a refusal names its holder once: nothing after a word that already names them', () => {
+  assert.equal(holderOnce('tasks/a.md is held by another token (packer).', 'packer'), '')
+  assert.equal(holderOnce('capsa: the version is not the one expected', 'packer'), 'packer')
+  assert.equal(holderOnce('capsa: the version is not the one expected', undefined), '')
 })

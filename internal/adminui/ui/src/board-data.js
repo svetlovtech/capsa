@@ -144,6 +144,10 @@ export function initialOf(name) {
 }
 export const short = (id) => (id && id !== 'unknown' ? String(id).slice(0, 8) : '')
 
+// holderOnce is the holder a refusal names after the server's word: nothing when that word
+// already names them.
+export const holderOnce = (detail, holder) => (holder && String(detail ?? '').includes(holder) ? '' : (holder ?? ''))
+
 // cutMiddle is a path on one line: the start and the end kept, the middle an ellipsis. The
 // whole one is in the title.
 export function cutMiddle(path, max = 34) {
