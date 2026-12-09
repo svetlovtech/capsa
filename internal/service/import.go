@@ -34,8 +34,8 @@ type ImportStats struct {
 	// Kept is how many files were not stored: the stored concept changed since the last import and the file
 	// did not, so what capsa holds stands.
 	Kept int `json:"kept,omitempty"`
-	// Conflicts is how many files were not stored: the stored concept and the file both changed since the
-	// last import. Yes takes them.
+	// Conflicts is how many files were not stored: the stored concept changed since the last import by
+	// another way and the file did too, or no import wrote it. Yes takes them (TakenConflicts).
 	Conflicts int `json:"conflicts,omitempty"`
 	// TakenUnknownBase is how many differing files were stored with no version of the concept on record.
 	TakenUnknownBase int `json:"taken_unknown_base,omitempty"`
@@ -722,7 +722,7 @@ func (s *Service) importNotTaken(slug string, st *ImportStats, conflicts, noBase
 			"bundle", slug, "count", st.Conflicts, "paths", namedPaths(conflicts))
 	}
 	if st.TakenUnknownBase > 0 {
-		s.logger.Warn("capsa: import took files no version of the concept is on record for",
+		s.logger.Warn("capsa: import took files whose stored concept has no version on record",
 			"bundle", slug, "count", st.TakenUnknownBase, "paths", namedPaths(noBase))
 	}
 	if st.TakenConflicts > 0 {
