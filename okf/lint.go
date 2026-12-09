@@ -1,10 +1,3 @@
-// The OKF linter. It answers one question for an agent that maintains a
-// knowledge base: can a consumer read this, and what will it trip on? The
-// engine is deliberately permissive, like the format (§11): an error means
-// that the bundle is not conformant or that a file cannot be read as OKF,
-// and nothing else is an error. Everything the spec merely asks for — the
-// SHOULDs, the conventions an agent will trip on — is a warning; what is
-// only worth knowing (trust, staleness, history, structure) is an info.
 package okf
 
 import (
@@ -22,28 +15,24 @@ import (
 // Severity of a Finding.
 type Severity string
 
-// The three severities. An error means the bundle is not conformant with
-// OKF v0.3 (§11.1) or a file cannot be read as OKF. A warning is a SHOULD of
-// the spec that is violated, or something an agent will trip on. An info is
-// worth knowing: trust, staleness, history, structure.
+// An error means the bundle is not conformant with OKF v0.3 (§11.1) or a file cannot be read as OKF, and nothing else
+// is: a violated SHOULD of the spec, or what an agent trips on, is a warning; what is only worth knowing (trust,
+// staleness, history, structure) is an info.
 const (
 	SeverityError   Severity = "error"
 	SeverityWarning Severity = "warning"
 	SeverityInfo    Severity = "info"
 )
 
-// Finding is one result of the linter. A finding is the caller's own data:
-// it may quote a heading, a key, a link target or a vocabulary value of the
-// file it names, so it goes back to the caller and never into a log line.
+// Finding is one result of the linter. It may quote a heading, a key or a link target of the file it names, so
+// it goes back to the caller and never into a log line.
 type Finding struct {
-	// Rule is a stable id of the registry, such as OKF-W006. OKF- rules cite
-	// the spec; CAPSA- rules cite the Task model of capsa or its hygiene.
+	// Rule is a stable id of the registry: OKF- cites the spec, CAPSA- the Task model or capsa's hygiene.
 	Rule     string   `json:"rule"`
 	Severity Severity `json:"severity"`
 	// Path is bundle-relative; "" is the bundle itself.
 	Path string `json:"path"`
-	// Line is 1-based; 0 when the finding is about a file or the bundle as
-	// a whole.
+	// Line is 1-based; 0 is the file or the bundle as a whole.
 	Line int `json:"line"`
 	// Message is one sentence.
 	Message string `json:"message"`
@@ -59,15 +48,13 @@ type Rule struct {
 	Name string
 	// Severity is the rule's severity; a Finding carries the same.
 	Severity Severity
-	// Section is the part of the OKF v0.3 spec the rule cites, "capsa: Task"
-	// for the Task model, or "capsa: hygiene" for a rule of capsa's own.
+	// Section is the part of the spec the rule cites, "capsa: Task" or "capsa: hygiene".
 	Section string
 	// Description is one line.
 	Description string
 }
 
-// The parts of the OKF v0.3 spec, and of the Task model, that more than two
-// rules cite.
+// The parts of the spec, and of the Task model, that more than two rules cite.
 const (
 	sectionBody    = "§4.2"           // the document's body: headings, code fences
 	sectionStatus  = "§5.4"           // status and superseded_by
@@ -75,8 +62,7 @@ const (
 	sectionHygiene = "capsa: hygiene" // what capsa knows of a bundle the spec is silent about
 )
 
-// The registry, in id order. Ids never change and are never reused: an
-// agent may filter on them and a CI may pin them.
+// The registry, in id order; an id never changes and is never reused.
 var registry = []Rule{
 	{ID: "OKF-E001", Name: "frontmatter-invalid", Severity: SeverityError, Section: "§4, §11.1",
 		Description: "The frontmatter block has no closing --- line, does not parse as YAML, or is not a mapping."},
@@ -182,8 +168,7 @@ var registry = []Rule{
 		Description: "Two current concepts share a title once case and whitespace are normalised."},
 }
 
-// Rules lists the registry in id order: what `capsa lint --rules` and the
-// MCP tool show. The copy is the caller's.
+// Rules lists the registry in id order; the copy is the caller's.
 func Rules() []Rule { return slices.Clone(registry) }
 
 // RuleByID returns the rule with that id.
@@ -201,32 +186,27 @@ const KnownVersion = "0.3"
 
 // LintOptions tunes the linter.
 type LintOptions struct {
-	// Now is the instant the staleness rule compares against (§5.5); the
-	// zero value is time.Now() in UTC. Tests set it.
+	// Now is the instant the staleness rule compares against (§5.5); the zero value is time.Now() in UTC.
 	Now time.Time
-	// OKFVersion is the version the bundle declares (§12); "" takes the
-	// one the scan read from the root index.md.
+	// OKFVersion is the version the bundle declares (§12); "" takes the one the scan read from the root index.md.
 	OKFVersion string
 }
 
 // LintReport is the result of LintBundle.
 type LintReport struct {
-	// Findings are sorted by path, line and rule: the same bundle always
-	// lints to the same report.
+	// Findings are sorted by path, line and rule: the same bundle always lints to the same report.
 	Findings []Finding `json:"findings"`
 	Errors   int       `json:"errors"`
 	Warnings int       `json:"warnings"`
 	Infos    int       `json:"infos"`
 	// Files is how many files were linted.
 	Files int `json:"files"`
-	// MissingTargets are the link targets that are not in the bundle — what
-	// OKF-I007 reports one finding at a time — counted by the links that
-	// point at them: the most wanted first, a tie in target order. Absent
-	// when every link resolves.
+	// MissingTargets are the link targets not in the bundle (OKF-I007), the most referenced first, a tie in target
+	// order; absent when every link resolves.
 	MissingTargets []MissingTarget `json:"missing_targets,omitempty"`
 }
 
-// MissingTarget is one link target the bundle asks for and nobody wrote.
+// MissingTarget is one link target that is not in the bundle.
 type MissingTarget struct {
 	// Target is the bundle path the links resolve to.
 	Target string `json:"target"`
@@ -238,11 +218,8 @@ type MissingTarget struct {
 // default byte budget of one answer (CAPSA_MCP_MAX_RESULT_BYTES, 32 KiB).
 const GiantBodyBytes = 32 * 1024
 
-// knownKeys is the top-level frontmatter vocabulary of OKF v0.3: the keys of
-// §4.1, the families of §5, the contract fields of §10.2, `usage_window`
-// (§5.1) and the legacy `timestamp` of v0.1 that Appendix B still lets a
-// consumer read. Anything else is an extension key, which §4.1 says to
-// name x-<producer>-<name>.
+// knownKeys is the top-level frontmatter vocabulary of OKF v0.3 (§4.1, §5, §10.2) with the legacy `timestamp`
+// that Appendix B still lets a consumer read; anything else is an extension key, named x-<producer>-<name> (§4.1).
 var knownKeys = map[string]bool{
 	"type": true, "title": true, "description": true, "resource": true, "tags": true,
 	"sources": true, "generated": true, "verified": true, "status": true, "superseded_by": true,
@@ -261,14 +238,10 @@ func (r *LintReport) Fixable() []Finding {
 	return out
 }
 
-// LintBundle lints a scanned bundle: every concept, the files a lenient
-// scan could not read, the reserved files, and — against the files the
-// Bundle lists — the rules that need the neighbors: links and path fields,
-// index entries, Task dependencies, paths that differ only by case.
-//
-// A Bundle built in memory from stored concepts (no Root, no Reserved, no
-// Assets) has concepts only: its non-concept .md files are not read, and a
-// link to an asset, to a plain .md file or to a directory reads as broken.
+// LintBundle lints a scanned bundle: every concept, the files a lenient scan could not read, the reserved files,
+// and, against the files the Bundle lists, the rules that need the other files of the bundle.
+// A Bundle built in memory (no Root, no Reserved, no Assets) has concepts only: its non-concept .md files are not
+// read, and a link to an asset, to a plain .md file or to a directory reads as broken.
 func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
 	if b == nil {
 		return nil, errors.New("okf: lint: nil bundle")
@@ -309,40 +282,32 @@ func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
 	return l.report(), nil
 }
 
-// LintContent lints one file without bundle context: the check before a
-// memory_put. The rules that need the neighbors do not run (a broken link,
-// a path field that names a missing concept, Task dependencies, the index,
-// the version). id is the concept id (the path without ".md") and dir its
-// directory.
+// LintContent lints one file without bundle context, the check before a memory_put: the rules that need the
+// other files of the bundle do not run. id is the concept id (the path without ".md") and dir its directory.
 func LintContent(id, dir string, content []byte, opts LintOptions) []Finding {
 	l := newLinter(opts, "")
 	l.file(id, dir, content, nil)
 	return l.sortFindings()
 }
 
-// The key a task's dependencies live under: concept ids, bundle-relative,
-// without ".md". The statuses themselves are the Task model's (tasks.go).
+// The key a Task's dependencies live under: concept ids, bundle-relative, without ".md".
 const dependsOnKey = "x-capsa-depends-on"
 
-// conceptSummary is what the bundle rules need to know about a concept once
-// every file is linted.
+// conceptSummary is what the bundle rules need to know about a concept once every file is linted.
 type conceptSummary struct {
 	id, dir, typ string
-	// current tells whether the concept belongs to current knowledge (draft
-	// or stable); title and titleLine are its title and the line it is on.
+	// current is whether the concept is draft or stable; titleLine is the line its title is on.
 	current   bool
 	title     string
 	titleLine int
-	// pending holds the path fields and the link targets of the concept,
-	// to resolve once the bundle is known.
+	// pending holds the targets to resolve once the whole bundle is known.
 	pending []pendingTarget
 	depends []string
-	// dependsLine is the line of x-capsa-depends-on.
+	// dependsLine is the line of x-capsa-depends-on, where its findings point.
 	dependsLine int
 }
 
-// pendingTarget is a link target or a path field whose existence in the
-// bundle is checked after every file was linted.
+// pendingTarget is a link target or a path field, checked once every file was linted.
 type pendingTarget struct {
 	// key is "" for a body link, else the name of the path field.
 	key, target string
@@ -360,17 +325,14 @@ type linter struct {
 	counted  map[string]bool
 	// bom holds the files the scan saw starting with a byte order mark.
 	bom map[string]bool
-	// files holds every file of the bundle; dirs every directory that has
-	// a file.
+	// files holds every file of the bundle; dirs every directory that has a file.
 	files    map[string]bool
 	dirs     map[string]bool
 	concepts map[string]*conceptSummary
-	// versionSeen tells whether a root index.md was linted: its findings
-	// about the version are the bundle's.
+	// versionSeen is set once a root index.md was linted: the version is then the bundle's declared one.
 	versionSeen bool
-	// linked holds, per concept, the concepts its body links resolve to and
-	// those whose links resolve to it; missing counts, per resolved path, the
-	// links to a target that is not in the bundle.
+	// linked holds, per concept, the concepts its body links resolve to and those that resolve to it;
+	// missing counts the links to a target that is not in the bundle.
 	linked  map[string]map[string]bool
 	missing map[string]int
 }
@@ -416,8 +378,7 @@ func (l *linter) report() *LintReport {
 	return rep
 }
 
-// link records an edge of the bundle graph (§6.4) between two concepts: a
-// body link that resolves to a concept. A link to itself is no neighbour.
+// link records an edge of the bundle graph (§6.4): a body link that resolves to a concept; a self-link is none.
 func (l *linter) link(from, to string) {
 	if from == to {
 		return
@@ -431,10 +392,8 @@ func (l *linter) link(from, to string) {
 	l.linked[from][to], l.linked[to][from] = true, true
 }
 
-// islands reports a current concept with no link in and no link out
-// (CAPSA-I015): the edges are the body links that resolve to a concept of
-// the bundle; a path field makes none, and a Task's dependencies are the
-// Task model's, so a Task is never an island.
+// islands reports a current concept with no link in and no link out (CAPSA-I015); a path field makes no edge,
+// and a Task is never an island.
 func (l *linter) islands() {
 	for _, id := range l.conceptIDs() {
 		c := l.concepts[id]
@@ -445,9 +404,7 @@ func (l *linter) islands() {
 	}
 }
 
-// sharedTitles reports the current concepts that share a title once case and
-// whitespace are normalised (CAPSA-I017): a finding on each, naming the
-// others.
+// sharedTitles reports current concepts that share a title once case and whitespace are normalised (CAPSA-I017).
 func (l *linter) sharedTitles() {
 	groups := map[string][]*conceptSummary{}
 	for _, id := range l.conceptIDs() {
@@ -472,8 +429,6 @@ func (l *linter) sharedTitles() {
 	}
 }
 
-// titleKey normalises a title the way CAPSA-I017 compares titles: case and
-// whitespace do not count.
 func titleKey(title string) string {
 	return strings.ToLower(strings.Join(strings.Fields(title), " "))
 }
@@ -510,7 +465,6 @@ func (l *linter) countFile(p string) {
 	}
 }
 
-// addFile records a file of the bundle and the directories on its way.
 func (l *linter) addFile(p string) {
 	l.files[p] = true
 	for d := path.Dir(p); ; d = path.Dir(d) {
@@ -539,10 +493,8 @@ func (l *linter) conceptIDs() []string {
 	return ids
 }
 
-// nonConcepts reads the .md files the scan skipped (§3.2) from the bundle
-// root to say why each is not a concept: a plain README is worth an info, a
-// frontmatter block that never closes is an error. A bundle without a Root
-// lists none.
+// nonConcepts reads the .md files the scan skipped (§3.2) from the bundle root to say why each is not a
+// concept; a bundle without a Root lists none.
 func (l *linter) nonConcepts(b *Bundle) {
 	if b.Root == "" || len(b.NonConcepts) == 0 {
 		return
@@ -612,8 +564,8 @@ func (l *linter) indexFile(r ReservedFile) {
 	}
 }
 
-// rootIndexVersion reads the okf_version of the bundle root's index.md
-// (§8.1, §12); a root index without frontmatter is the legacy form.
+// rootIndexVersion reads the version from the bundle root's index.md (§8.1, §12); a root index without
+// frontmatter is the legacy form.
 func (l *linter) rootIndexVersion(d *fileDoc, p string) {
 	l.versionSeen = true
 	if !d.hasFrontmatter {
@@ -625,8 +577,6 @@ func (l *linter) rootIndexVersion(d *fileDoc, p string) {
 	}
 }
 
-// rootVersion applies the version rules (§8.1, §12) to the frontmatter of
-// the root index.md.
 func (l *linter) rootVersion(d *fileDoc, p string) {
 	k, v := d.key("okf_version")
 	if v == nil || v.Tag == tagNull {
@@ -635,17 +585,15 @@ func (l *linter) rootVersion(d *fileDoc, p string) {
 	}
 	line := d.fileLine(k)
 	if v.Tag != "!!str" {
-		// A number or a boolean: 0.10 reads as 0.1 (§4, §8.1). What capsa
-		// makes of it is not worth a second finding until it is a string.
+		// A number or a boolean: not worth a second finding until it is a string.
 		l.emit("OKF-W020", p, line, "okf_version is a number or a boolean, not a quoted string: 0.10 would read as 0.1 (§8.1, §4)", "quote okf_version")
 		return
 	}
 	l.versionFindings(str(d.fm["okf_version"]), line, p)
 }
 
-// versionFindings reports what capsa makes of a declared version: nothing
-// for 0.3, a warning for anything newer or malformed, an info for an older
-// one or for none. at is the file that declares it, "" for the bundle.
+// versionFindings reports what capsa makes of a declared version (§12): nothing for 0.3, a warning for anything
+// newer or malformed, an info for an older one or for none. at is the file that declares it, "" the bundle.
 func (l *linter) versionFindings(declared string, line int, at string) {
 	if declared == "" {
 		l.emitf("OKF-I013", "", 0, "the bundle declares no okf_version: capsa reads it with the v0.3 rules (§12)")
@@ -662,9 +610,8 @@ func (l *linter) versionFindings(declared string, line int, at string) {
 	}
 }
 
-// versionRules covers a bundle without a root index.md — one of stored
-// concepts: the version the scan or the store recorded still decides what
-// capsa makes of the bundle.
+// versionRules covers a bundle without a root index.md, one of stored concepts, with the version the scan or
+// the store recorded.
 func (l *linter) versionRules() {
 	if !l.versionSeen {
 		l.versionFindings(l.version, 0, "")
@@ -716,9 +663,7 @@ func quoteList(ss []string) string {
 	return strings.Join(quoted, " and ")
 }
 
-// indexEntries checks every index.md against the bundle (§8): an entry that
-// points at nothing is a warning, an entry without the description of its
-// concept an info, and so is a concept the index of its directory skips.
+// indexEntries checks every index.md against the bundle (§8).
 func (l *linter) indexEntries(b *Bundle) {
 	for _, r := range b.Reserved {
 		if path.Base(r.Path) == indexFile {
@@ -750,13 +695,10 @@ func (l *linter) indexFileEntries(r ReservedFile) {
 	}
 }
 
-// indexEntry judges one entry of an index.md against the bundle (§8): the
-// file it points at is in the bundle, and the entry says what its concept is.
 func (l *linter) indexEntry(r ReservedFile, d *fileDoc, ln bodyLink) {
 	state, p := resolveTarget(d.dir, ln.target)
 	switch state {
 	case targetSkip:
-		// an empty target, a fragment or an absolute URL: nothing to check
 	case targetEscapes:
 		l.emitf("OKF-W019", r.Path, ln.line, "the index entry %q resolves outside the bundle root: it is external, and capsa never resolves it (§6)", ln.target)
 	case targetBadEncoding:
@@ -788,8 +730,8 @@ func (l *linter) indexCoverage(r ReservedFile) {
 	}
 }
 
-// resolvePending judges, now that every concept is known, the links and the
-// path fields collected while the files were linted, and the Task model.
+// resolvePending judges, once every concept is known, the targets collected while the files were linted, and
+// the Task model.
 func (l *linter) resolvePending() {
 	for _, id := range l.conceptIDs() {
 		c := l.concepts[id]
@@ -881,13 +823,11 @@ func isASCIILetter(r rune) bool {
 	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
 }
 
-// isSchemeTail tells whether r may follow the first character of a URI scheme.
 func isSchemeTail(r rune) bool {
 	return r >= '0' && r <= '9' || r == '+' || r == '-' || r == '.'
 }
 
-// looksLikePath reports whether a `resource` value is a path in the bundle
-// rather than a URI or a scope descriptor (§5.1, §6.2).
+// looksLikePath reports whether a `resource` value is a bundle path, not a URI or a scope descriptor (§5.1, §6.2).
 func looksLikePath(v string) bool {
 	if strings.ContainsAny(v, " \t") {
 		return false

@@ -3,42 +3,63 @@
 ## Supported versions
 
 | Version | Supported |
-| ------- | --------- |
-| the latest minor line (0.2.x on 2026-12-03) | yes |
+|---|---|
+| the latest release line | yes |
 | older | no |
 
-Security fixes land on `main` and in the next patch release. There are no backport branches.
+Security fixes land on `main` and in the next patch release. There are no
+backport branches.
 
 ## Reporting a vulnerability
 
-Use GitHub Private Vulnerability Reporting — it is enabled on this repository: **Security tab → Report a vulnerability**, or [github.com/svetlovtech/capsa/security/advisories/new](https://github.com/svetlovtech/capsa/security/advisories/new) directly. Do not open a public issue.
-
-You will get an acknowledgement within a few days. If a fix is warranted, it ships in a patch release and the reporter is credited in the release notes unless they prefer otherwise. Please give the maintainers reasonable time to fix the issue before disclosing it.
+Use GitHub Private Vulnerability Reporting — it is enabled on this repository:
+**Security tab → Report a vulnerability**, or
+[github.com/svetlovtech/capsa/security/advisories/new](https://github.com/svetlovtech/capsa/security/advisories/new).
+Do not open a public issue. You will get an acknowledgement within a few days; a
+fix ships in a patch release, and the reporter is credited in the release notes
+unless they prefer otherwise. Please give the maintainers reasonable time to fix
+the issue before disclosing it.
 
 ## What capsa protects, and what it does not
 
-capsa keeps its knowledge in one HelixDB server — the concepts, their chunks and vectors, the episodes, the tokens' hashes and the two logs are that server's data — and anyone who can reach the server reads everything, so its protection is the server's and its host's. A HelixDB server has no authentication of its own ([`docker-compose.yml`](docker-compose.yml) says so, and publishes its port on loopback only), so the boundary is the network. What that is worth: the server on loopback or on a private network with capsa, never exposed; an authenticating proxy with TLS in front of it where it must leave the host, its bearer key to capsa as `CAPSA_HELIX_API_KEY`; its data directory (`HELIX_DATA_DIR` — without one it keeps everything in memory and loses it at every stop) on an encrypted volume, read by the host's own users alone; and a backup of it under a key. [docs/hardening.md](docs/hardening.md) has each recipe, run as written.
+capsa keeps its knowledge in one HelixDB server — the concepts, their chunks and
+vectors, the episodes, the tokens' hashes and the two logs are that server's
+data — and anyone who can reach the server reads everything, so its protection
+is the server's and its host's. A HelixDB server has no authentication of its
+own ([`docker-compose.yml`](docker-compose.yml) says so, and publishes its port
+on loopback only), so the boundary is the network:
 
-What capsa does about a key that slips into a bundle is at the door, and it is a warning: the linter names a line that looks like a secret (`CAPSA-W007`, [docs/lint.md](docs/lint.md)) and `capsa import` refuses the directory before anything is written unless `--allow-secrets` is given. The text is stored as written.
+| Where | How the data is protected |
+|---|---|
+| The server's port | On loopback or on a private network with capsa, never exposed. Where it must leave the host: an authenticating proxy with TLS in front of it, its bearer key to capsa as `CAPSA_HELIX_API_KEY`. |
+| The server's data directory | `HELIX_DATA_DIR` — without one the server keeps everything in memory and loses it at every stop — on an encrypted volume, read by the host's own users alone. |
+| Backups | A copy of the data directory, kept under a key. |
+| A key that slips into a bundle | A warning: the linter names a line that looks like a secret (`CAPSA-W007`, [docs/lint.md](docs/lint.md)) and `capsa import` refuses the directory before anything is written unless `--allow-secrets` is given. |
+
+[docs/hardening.md](docs/hardening.md) has each recipe, run as written.
 
 What is **not** protected:
 
-- **The capsa process.** It holds the knowledge in memory, and the server's address — and the proxy's key, when there is one — in its environment. Anyone who can run code as the capsa user, attach a debugger, or read the process environment (`/proc/<pid>/environ`) reads the knowledge and reaches the graph as capsa.
-- **The default embeddings model is hosted.** Unset, `CAPSA_EMBEDDINGS_MODEL` is `perplexity/pplx-embed-v2-context-0.6b`, served through OpenRouter: with the default endpoint every text of the bundle leaves the host for a third party. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` asks the providers not to collect it — a request, not a guarantee. The weights are open under MIT, so the same model runs on a host of one's own (`CAPSA_EMBEDDINGS_BASE_URL` to a local server, the same model's name): then nothing leaves the host, and the vectors are the hosted service's to a cosine of 0.997 at the median (2026-12-06).
-- **The embeddings providers — and the reranker, when one is configured.** Every chunk text, every waiting episode and every query text is sent as written to `CAPSA_EMBEDDINGS_BASE_URL` — and to `CAPSA_EMBEDDINGS_FALLBACK_URL` when one is configured and the first fails in a way that can change: both endpoints see every text. With `CAPSA_RERANK_BASE_URL` set, the query and the top candidate texts also go to the rerank provider. A local endpoint (Ollama, TEI, vLLM) keeps that text on your host; a hosted one does not. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` sends OpenRouter's `provider.data_collection: deny` with every call — a request to the providers behind OpenRouter, not a guarantee; OpenRouter describes the flag as "use only providers which do not collect user data" and calls its own data-policy tags "not a definitive source of third party data policies" (its embeddings and provider-routing pages, read 2026-12-03).
-- **The search inside the server.** The vector index and the BM25 index over the chunks' text are the engine's own, made by the server from the same properties capsa writes: derived copies of every chunk's words and vectors, in the server's data directory. The engine runs in the server's process, with the server's privileges, and sees nothing the graph does not hold — the indexes are made from the graph's own properties, and a copy of the data directory carries them as it carries the nodes. They widen nothing a token may see: the token's bundle restriction is the start of every search's traversal, and a bundle outside a restricted token's list never enters its answer. What the word search's statistics do change is the weight of a hit: they are the installation's, so a bundle's words weigh less when other bundles carry them too. **Licence:** the server is a separate program that capsa neither links nor ships — capsa links its Go client (Apache-2.0, [`docs/licenses/README.md`](docs/licenses/README.md)) — and its image is pulled by name in `docker-compose.yml`, CI and the smoke test, by whoever runs them. **Telemetry:** the image's server has telemetry on by default and reports to its maker after the first queries (the compose file's comment); the compose file turns it off (`HELIX_TELEMETRY_LEVEL=off`) — do the same on a server you run by hand.
-- **Anyone with a valid token.** A token with the `read` scope reads the knowledge through MCP; a token with `admin` reads it through the admin API. Tokens are the access control.
-- **The structure.** See the list below: paths, types, tags, statuses, bundle titles and descriptions, token names, audit entries, query-log aggregates and the vectors themselves are stored as written. A concept path such as `incidents/2026-04-churn` says a lot on its own.
-- **Transport.** capsa speaks plain HTTP and listens on loopback by default. It has no TLS. Expose it only behind a TLS reverse proxy, or keep it on loopback; a bearer token in a header can be read on the way without TLS.
-- **The vectors.** Embeddings are vectors on the chunk. They are a function of the chunk text, and an attacker who has the graph's data can read them back towards that text — not with a query, but by running the same model (its name is in the bundle's settings) and searching for texts whose embeddings lie close to a stored vector. This is measured, on other models: 92 % of 32-token inputs were recovered exactly from GTR-base embeddings (Morris et al., 2023), and 47.4 % of health-related instructions and 24.5 % of general ones of 60–80 characters from OpenAI's `text-embedding-3-small` (*How Much Do Modern Embeddings Reveal? Inversion Attacks on Commercial Embedding APIs*, BlackboxNLP 2026, arXiv 2611.05716 — English only); where the text is not recovered exactly, a close paraphrase is. **No published experiment covers `bge-m3`, Qwen3-Embedding or Russian, and capsa has measured none** — capsa's chunks are short (a few hundred bytes for most), which is the attacker's easy case. Even without inversion, a vector confirms a guess (a candidate text matches at a cosine near 1) and lets a dump be sorted by topic. Treat a stored vector as the text it came from, with the formatting lost. The properties beside it — `path`, `type`, the tags, the bundle title — say what each vector is about. There is no setting that turns this off. The one vector that does not last is an episode's: it exists only while the note waits in the consolidation queue and is dropped when the note is marked.
-- **The fingerprints.** `content_hash`, a SHA-256 of the whole file, is what makes an unchanged file a no-op on re-import. They cannot be reversed, but they confirm a guess: if you have a candidate text, you can tell whether it is what a row holds. A keyed fingerprint (an HMAC under a key) was considered and dropped.
+| Threat | What it means | What to do |
+|---|---|---|
+| The capsa process | It holds the knowledge in memory and the server's address — and the proxy's key — in its environment. Anyone who can run code as the capsa user, attach a debugger or read `/proc/<pid>/environ` reads the knowledge and reaches the graph as capsa. | The host's isolation of that user. |
+| The default embeddings model is hosted | Unset, `CAPSA_EMBEDDINGS_MODEL` is `perplexity/pplx-embed-v2-context-0.6b`, served through OpenRouter: every text of the bundle leaves the host for a third party. | The model's weights are open under MIT: run it on a host of one's own (`CAPSA_EMBEDDINGS_BASE_URL` to a local server, the same model's name) — nothing leaves the host, and the vectors are the hosted service's to a cosine of 0.997 at the median (2026-12-06). |
+| The embeddings providers, and the reranker when one is configured | Every chunk text, every waiting episode and every query text is sent as written to `CAPSA_EMBEDDINGS_BASE_URL` — and to `CAPSA_EMBEDDINGS_FALLBACK_URL` when the first fails in a way that can change. With `CAPSA_RERANK_BASE_URL` set, the query and the top candidate texts also go to the rerank provider. | A local endpoint (Ollama, TEI, vLLM) keeps that text on the host. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` sends OpenRouter's `provider.data_collection: deny` with every call — a request to the providers behind OpenRouter, not a guarantee: OpenRouter describes the flag as "use only providers which do not collect user data" and calls its own data-policy tags "not a definitive source of third party data policies" (its embeddings and provider-routing pages, read 2026-12-03). |
+| The search inside the server | The vector index and the BM25 index over the chunks' text are the engine's own, made by the server from the properties capsa writes — derived copies of every chunk's words and vectors, in the server's data directory. They widen nothing a token may see: the token's bundle restriction is the start of every search's traversal. | They are protected as the data directory is; a copy of it carries them. The server is a separate program capsa neither links nor ships (its Go client is Apache-2.0, [`docs/licenses/README.md](docs/licenses/README.md)), and its image is pulled by name by whoever runs it. Its telemetry is on by default and reports to its maker after the first queries: turn it off (`HELIX_TELEMETRY_LEVEL=off`) on a server you run by hand, as the compose file does. |
+| Anyone with a valid token | A token with `read` reads the knowledge through MCP; one with `admin` reads it through the admin API. | Tokens are the access control: the least scope, the least bundles. |
+| The structure | Paths, types, tags, statuses, bundle titles and descriptions, token names, audit entries, query-log aggregates and the vectors are stored as written; a concept path such as `incidents/2026-04-churn` says a lot on its own. | The data directory's protection. |
+| Transport | capsa speaks plain HTTP, listens on loopback by default and has no TLS; a bearer token in a header can be read on the way without TLS. | Keep it on loopback, or behind a TLS reverse proxy. |
+| The vectors | A vector is a function of the chunk text, and an attacker who has the data can read it back towards that text by running the same model (its name is in the bundle's settings) and searching for texts whose embeddings lie close to a stored one. Measured on other models: 92 % of 32-token inputs were recovered exactly from GTR-base embeddings (Morris et al., 2023), and 47.4 % of health-related instructions and 24.5 % of general ones of 60–80 characters from OpenAI's `text-embedding-3-small` (*How Much Do Modern Embeddings Reveal? Inversion Attacks on Commercial Embedding APIs*, BlackboxNLP 2026, arXiv 2611.05716 — English only). No published experiment covers `bge-m3`, Qwen3-Embedding or Russian, and capsa has measured none; capsa's chunks are short — the attacker's easy case. Even without inversion, a vector confirms a guess and lets a dump be sorted by topic. | Treat a stored vector as the text it came from, with the formatting lost. There is no setting that turns this off. An episode's vector lasts only while the note waits in the consolidation queue. |
+| The fingerprints | `content_hash`, a SHA-256 of the whole file, makes an unchanged file a no-op on re-import. It cannot be reversed, but it confirms a guess: with a candidate text you can tell whether it is what a row holds. | The data directory's protection. |
 
 ## The exact list of content and structural properties
 
-The graph has one label per node; [`internal/helixdb/schema.go`](internal/helixdb/schema.go) is the contract. Content properties — the ones that hold the knowledge itself — are stored as written:
+The graph has one label per node; [`internal/helixdb/schema.go`](internal/helixdb/schema.go)
+is the contract. Content properties — the ones that hold the knowledge itself —
+are stored as written:
 
 | Label | Property | What it is |
-| ----- | -------- | ---------- |
+|---|---|---|
 | `Concept` | `title`, `description`, `body`, `content`, `frontmatter` (a JSON string) | a concept's file |
 | `Version` | `content` | a concept's file as an earlier write left it |
 | `Chunk` | `heading`, `text` | a concept's sections, as the searches read them |
@@ -48,9 +69,9 @@ The graph has one label per node; [`internal/helixdb/schema.go`](internal/helixd
 
 Structural properties (the filters, the listings and the pages need them):
 
-| Label | Properties | Why |
-| ----- | ---------- | --- |
-| `Bundle` | `slug`, `title`, `description`, `okf_version`, `settings` | a bundle is addressed by its slug; `settings` names the embedding model, which is what lets a reader of a copy run it on the vectors |
+| Label | Properties | What for |
+|---|---|---|
+| `Bundle` | `slug`, `title`, `description`, `okf_version`, `settings` | a bundle is addressed by its slug; `settings` names the embedding model, which lets a reader of a copy run it on the vectors |
 | `Concept` | `bundle`, `bundle_id`, `path`, `type`, `status`, `stale_after`, `superseded_by`, `trust_tier`, `content_hash`, `version`, `created_by`, timestamps; for a Task only: `lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until` | search filters, listings, version detection, the lease |
 | `Chunk` | `ord`, `embedding` (vector), `embedding_model`, `pending` | ranking; the model that made the vector is an identifier |
 | `Version` | `version`, `content_hash`, `actor`, `created_at` | history |
@@ -62,68 +83,235 @@ Structural properties (the filters, the listings and the pages need them):
 | `Session` | `id`, `user_id`, `hash`, `created_at`, `expires_at`, `last_seen_at` | a sign-in; `hash` is the SHA-256 of a 32-byte random token its holder alone carries, so nothing stored opens a session |
 | `Tag`, `Meta`, `Counter` | a tag's `name`; `embedding_model` (the model the store was last indexed with); the audit and the episode counters | the search by tag; the identity of the vectors; the order of the two feeds |
 
-A graph written before Skills left capsa (2026-12-06) keeps the label `SkillFile`, the edge `HAS_FILE` and their nodes: a skill's files, in place — served by nothing and dropped by nothing, so a copy of the data directory carries them. A concept of `type: Skill` is an ordinary concept, read, listed and exported like any other.
+A data directory may hold the label `SkillFile` and the edge `HAS_FILE`: nodes
+served by nothing and dropped by nothing, which a copy of it carries. A concept
+of `type: Skill` is an ordinary concept.
 
-Edges carry identifiers only: `HAS_CONCEPT`, `HAS_CHUNK`, `HAS_VERSION`, `HAS_EPISODE` (what hangs under what), `CITES` (which concepts were written from which episode), `LINKS` (with its `kind`), `HAS_TAG` and `HAS_SESSION` (a user to its sessions).
+Edges carry identifiers only: `HAS_CONCEPT`, `HAS_CHUNK`, `HAS_VERSION`,
+`HAS_EPISODE` (what hangs under what), `CITES` (which concepts were written from
+which episode), `LINKS` (with its `kind`), `HAS_TAG` and `HAS_SESSION` (a user to
+its sessions).
 
-The word search's index stores every chunk's text as terms, which is content, with the whole installation's term statistics, and the engine keeps it in step from the write itself: a chunk is findable by its words from the moment it is written.
+The word search's index stores every chunk's text as terms, with the whole
+installation's term statistics; the engine keeps it in step from the write itself,
+so a chunk is findable by its words from the moment it is written.
 
 ## Tokens
 
-- A token is `mem_` followed by 32 base64url characters of `crypto/rand`. It is shown once, at creation (`capsa token create` or `POST /api/admin/tokens`), and never again: the graph stores its hex SHA-256 (the `hash` property) and the first 12 characters (`prefix`, to recognise a token in a listing). `TokenHash` is never serialized by any API.
-- Scopes: `read`, `write`, `admin`. `read` is the readers (`memory_search`, `memory_get`, `memory_list`, `memory_changes`, `memory_inbox`, `task_list`, and the report of `okf_lint`); `write` is the writers (`memory_put`, `memory_edit`, `memory_remember`, `memory_deprecate`, `memory_consolidate`, the task tools, and `okf_lint` with `fix: "apply"`); `admin` is every `/api/admin` route. The scope `skills` left with the Skill feature (2026-12-06): a token whose stored scopes still carry it is not locked out — the gate ignores a scope that no longer exists — and a new token cannot be given it. A token with no scope given gets `read`. Scope names are validated; an unknown scope is refused.
-- Bundle restriction: `--bundles a,b` (CLI) or `"bundles": ["a","b"]` (API) limits the token to those bundles; the restriction is resolved to bundle ids at creation. An unrestricted token (empty list) may touch every bundle. The restriction holds in every search mode and on every MCP read and write: a foreign bundle answers 404 on a read, exactly like an unknown one (so the difference does not reveal that it exists), and 403 on a write. A restricted token cannot create a bundle through MCP (`memory_put`, `memory_remember`): its list, by definition, holds existing ones. On the admin API the code (`internal/api/admin.go`) draws the line between *its bundles* and *the whole installation*:
-  - **Its bundles:** `GET /api/admin/bundles` lists only the bundles of the restriction; their concepts, episodes, a concept written back, a bundle deleted, and `GET /api/admin/search` (with the admin token as the caller, so the restriction holds whether or not the request names a bundle) all work inside them. A bundle outside the list reads as 404 and refuses a write with 403.
-  - **The whole installation — 403:** `GET /api/admin/status`, `/stats`, `/queries`, `/audit`, `/tokens` (listing, creating, revoking), and `POST /api/admin/bundles`. These answer "this admin token is restricted to specific bundles; statistics, logs, tokens and bundle creation need an unrestricted admin token".
+- A token is `mem_` followed by 32 base64url characters of `crypto/rand`. It is
+  shown once, at creation (`capsa token create` or `POST /api/admin/tokens`), and
+  never again: the graph stores its hex SHA-256 and its first 12 characters
+  (`prefix`, to recognise a token in a listing).
+- Scopes: `read`, `write`, `admin`. `read` is the readers (`memory_search`,
+  `memory_get`, `memory_list`, `memory_changes`, `memory_inbox`, `task_list`, and
+  the report of `okf_lint`); `write` is the writers (`memory_put`, `memory_edit`,
+  `memory_remember`, `memory_deprecate`, `memory_consolidate`, the task tools,
+  and `okf_lint` with `fix: "apply"`); `admin` is every `/api/admin` route. A
+  token with no scope given gets `read`; an unknown scope is refused. The scope
+  `skills` is refused as removed; a token whose stored scopes still carry it is
+  not locked out — the gate ignores a scope that no longer exists.
+- Bundle restriction: `--bundles a,b` (CLI) or `"bundles": ["a","b"]` (API)
+  limits the token to those bundles. An unrestricted token may touch every
+  bundle. The restriction holds in every search mode and on every MCP read and
+  write: a foreign bundle answers 404 on a read, exactly like an unknown one (so
+  the difference does not reveal that it exists), and 403 on a write. A
+  restricted token cannot create a bundle through MCP: its list, by definition,
+  holds existing ones. On the admin API (`internal/api/admin.go`):
+  - **Its bundles:** `GET /api/admin/bundles` lists only the bundles of the
+    restriction; their concepts, episodes, a concept written back, a bundle
+    deleted, and `GET /api/admin/search` (with the admin token as the caller, so
+    the restriction holds whether or not the request names a bundle) all work
+    inside them.
+  - **The whole installation — 403:** `GET /api/admin/status`, `/stats`,
+    `/queries`, `/audit`, `/tokens` (listing, creating, revoking), and `POST
+    /api/admin/bundles`.
 
-  So a restricted admin token never sees another bundle's slug, title or description, and never the audit or query logs. Give the `admin` scope only where that separation is acceptable; give an *unrestricted* admin token only where the whole installation may be read.
-- Tool groups: `--tools a,b` (CLI), `"tools": ["a","b"]` (API) or the «Tool groups» field of the console's Tokens screen gives a token tool groups of its own — `core` (the five tools every agent needs: `memory_search`, `memory_get`, `memory_store`, `memory_edit`, `memory_whoami`), `memory`, `consolidate`, `tasks`, `lint`, and `literal` (`memory_grep`, a literal search: the lines that hold a string as written), off by default. An unknown name is refused (exit 2 on the CLI, 400 on the API) and nothing is minted. The catalog the token is shown is these met with the installation's `CAPSA_TOOLS` and its scopes: **the groups narrow a listing and grant nothing** — a scope still takes its tools away, and a group the installation leaves out is on no token's listing. A token created without the field sees the installation's groups, as before. The groups are stored on the token's node (group names, not content) and answered at creation and by the tokens listing (`tool_groups`); they are set at creation alone — to change them, revoke the token and create it again.
-- Revocation: `capsa token revoke --name X` or `DELETE /api/admin/tokens/{id}` sets `revoked_at`; a revoked token answers 403 from then on. Revoking twice is not an error. There is no expiry — revoke tokens you no longer need.
-- The MCP endpoint (`/mcp`, protocol revision 2026-07-28, stateless) accepts any valid token at the gate; each tool then checks its own scope (`internal/mcp`, `require`) and answers an `isError` result naming the scope it lacks (`this token (name) has no "write" scope`). A token's `tools/list` holds only the tools its scopes allow and the configured groups enable (`CAPSA_TOOLS`) — met, when the token carries tool groups of its own (`--tools`), with those: a tool the scopes leave out is refused by name with the scope it needs, and a tool of a disabled group, or of one the token's own groups leave out, is an unknown tool. `write` does not imply `read` on the listing. A browser request with a foreign `Origin` is answered 403. The admin API checks `admin` at the gate (403 otherwise); its task and lint routes are audited as `admin:<token name>`. A missing `Authorization` header is 401; an unknown or revoked token is 403; a token store that fails is 503, not "invalid token".
-- **The automation's door adds nothing to what a token's scopes already allow.** `/api/v1` ([docs/api.md](docs/api.md)) mounts the admin API's handlers a second time, each behind the least scope that fits it — `read` for a read, `write` for a write — with three writes of its own behind `write` (an episode remembered, a section's edit, a deprecation), and behind a bearer alone: it reads no cookie and sends no CORS header, since a bearer token has no place in a browser. The bundle restriction holds on every route exactly as above (404 on a read, 403 on a write); `GET /api/v1` names the routes the calling token may call and nobody else's; a write is audited as `api:<token name>`. A token with `read` and `write` and no `admin` reaches nothing of `/api/admin` — neither tokens, the login, status, stats, the query and audit logs, the pulse, the graph and the task board, nor the creating and deleting of a bundle — so an automation is given that token, never the admin one. The contract, `docs/api/openapi.yaml`, is generated from the handlers' own types and a test fails when the code and the document disagree (`TestOpenAPIDocument`).
-- **`capsa mcp` (stdio) acts as one token, read from `CAPSA_TOKEN`**: a stdio server has no request to carry a bearer, so it never has more rights than that token grants, and it refuses to start without one (exit 2). An environment variable is spread into every child process the client launches and can be read from the process's environment: give a stdio server the least token that suffices, never the admin token. The server reads the service's configuration like every command does, so the entry `capsa token create --transport stdio` prints hands it over **by reference**: an `ENV_FILE` naming an env file on the machine where the client runs, and the token and the API keys never enter a client's file. That file is the one `capsa config export` writes: mode `0600`, holding the API keys, never committed.
-- **No answer is pushed, and none is larger than the byte budget.** The server sends no notification of its own and exposes no MCP resources ([docs/mcp.md](docs/mcp.md) §6a says why each was evaluated and left); an agent learns what it needs by asking. `CAPSA_MCP_MAX_RESULT_BYTES` bounds every answer as JSON, so a tool cannot be made to flood a context.
-- **There is no default token and no bootstrap token.** A fresh graph has none, and the only way to mint the first one is the CLI against the server (`capsa token create --name admin --scopes admin`), which is why reaching the server is the real root of the system: protect it accordingly.
-- Token names are unique, 1–100 characters, and shown in logs and in the audit log. Name tokens after their owner (`agent`, `bob-laptop`).
+  A restricted admin token never sees another bundle's slug, title or
+  description, and never the audit or query logs. Give the `admin` scope only
+  where that separation is acceptable.
+- Tool groups: `--tools a,b` (CLI), `"tools": ["a","b"]` (API) or the «Tool
+  groups» field of the console's Tokens screen — `core` (the five tools every
+  agent needs: `memory_search`, `memory_get`, `memory_store`, `memory_edit`,
+  `memory_whoami`), `memory`, `consolidate`, `tasks`, `lint`, and `literal`
+  (`memory_grep`, off by default). An unknown name is refused (exit 2 on the CLI,
+  400 on the API) and nothing is minted. **The groups narrow a listing and grant
+  nothing**: a scope still takes its tools away, and a group the installation
+  leaves out is on no token's listing. They are set at creation alone — to
+  change them, revoke the token and create it again.
+- Revocation: `capsa token revoke --name X` or `DELETE /api/admin/tokens/{id}`;
+  a revoked token answers 403 from then on. Revoking twice is not an error.
+  There is no expiry — revoke tokens you no longer need.
+- The MCP endpoint (`/mcp`, stateless) accepts any valid token at the gate; each
+  tool then checks its own scope (`internal/mcp`, `require`) and answers an
+  `isError` result naming the scope it lacks. A token's `tools/list` holds only
+  the tools its scopes and the configured groups (`CAPSA_TOOLS`) allow; `write`
+  does not imply `read` on the listing. A browser request with a foreign
+  `Origin` is answered 403. The admin API checks `admin` at the gate (403
+  otherwise); its task and lint routes are audited as `admin:<token name>`. A
+  missing `Authorization` header is 401; an unknown or revoked token is 403; a
+  token store that fails is 503, not "invalid token".
+- **The automation's API adds nothing to what a token's scopes allow.**
+  `/api/v1` ([docs/api.md](docs/api.md)) mounts the admin API's handlers a second
+  time, each behind the least scope that fits it, behind a bearer alone: it
+  reads no cookie and sends no CORS header. The bundle restriction holds on
+  every route; `GET /api/v1` names the routes the calling token may call and
+  nobody else's; a write is audited as `api:<token name>`. A token with `read`
+  and `write` and no `admin` reaches nothing of `/api/admin`, so an automation
+  is given that token, never the admin one. `docs/api/openapi.yaml` is generated
+  from the handlers' own types (`TestOpenAPIDocument`).
+- **`capsa mcp` (stdio) acts as one token, read from `CAPSA_TOKEN`**: a stdio
+  server has no request to carry a bearer, and it refuses to start without one
+  (exit 2). The variable is read by every child process the client launches:
+  give a stdio server the least token that suffices, never the admin token. The
+  entry `capsa token create --transport stdio` prints hands the configuration
+  over by reference — an `ENV_FILE` naming the env file `capsa config export`
+  writes (mode `0600`, never committed) — so the token and the API keys never
+  enter a client's file.
+- **No answer is pushed, and none is larger than the byte budget.** The server
+  sends no notification of its own and exposes no MCP resources
+  ([docs/mcp.md](docs/mcp.md) §6a); `CAPSA_MCP_MAX_RESULT_BYTES` bounds every
+  answer as JSON.
+- **There is no default token and no bootstrap token.** A fresh graph has none,
+  and the only way to mint the first one is the CLI against the server (`capsa
+  token create --name admin --scopes admin`): reaching the server is the real
+  root of the system.
+- Token names are unique, 1–100 characters, and shown in logs and in the audit
+  log. Name tokens after their owner (`agent`, `bob-laptop`).
 
 ## The console's login and sessions
 
-A person signs in with a login and a password and gets a session in a cookie. The three routes of the login (`/api/admin/login`, `/logout`, `/me`), the console's two patterns (`/admin`, `/admin/`) and the root (`/`, which leads to the console from loopback and is refused the same from outside) answer a peer that is not loopback with 404 whatever the method — the same status, body and `Content-Type` an unknown path gets: the gate (`LoopbackOnly`) stands before the method match, so a hidden route is never named by a 405 (`TestLoopbackRoutesAnswerAsAnUnknownPathFromOutside`, `TestLoginRoutesAnswerLoopbackAlone`, `TestRootLeadsToTheConsoleFromLoopback`), and nothing of theirs runs (`TestLoopbackOnly`): access from outside is the operator's tunnel or proxy. A refusal is one line in the server's log at `warn` — the peer's address and the route's name, identifiers only: no path, no query, no header, no body — at most one line a minute (`TestTheGateTellsItsObserverOfEveryRefusal`, `TestRefusalLogWritesOneLineAMinute`). Every sentence of this section is held by a test — in `internal/service/users_test.go`, `internal/api/login_test.go`, `internal/bearer/gate_test.go` and `server_test.go`, named here — so a change that breaks one fails the suite.
+A person signs in with a login and a password and gets a session in a cookie.
+The three routes of the login (`/api/admin/login`, `/logout`, `/me`), the
+console's two patterns (`/admin`, `/admin/`) and the root (`/`, which leads to
+the console from loopback) answer a peer that is not loopback with 404 whatever
+the method — the same status, body and `Content-Type` an unknown path gets, so a
+hidden route is never named by a 405. Access from outside is the operator's
+tunnel or proxy. A refusal is one line in the server's log at `warn` — the
+peer's address and the route's name, identifiers only — at most one line a
+minute. Every sentence of this section is held by a test, in
+`internal/service/users_test.go`, `internal/api/login_test.go`,
+`internal/bearer/gate_test.go` and `server_test.go`.
 
-- **The password is stored as PBKDF2-HMAC-SHA-256 at 600,000 iterations** — OWASP's work factor for that algorithm (its Password Storage Cheat Sheet, read 2026-12-06) — with a salt of 16 random bytes and a key of 32: `pbkdf2-sha256$600000$<salt>$<key>`, made by Go's standard library and checked against the known answers of RFC 7914 §11 (`TestThePasswordHashIsPBKDF2HMACSHA256`). The key derived from the typed password and the stored one meet in `crypto/subtle.ConstantTimeCompare` and in nothing else: no comparison of Go's, no other call, no return and no log argument touches either (`TestThePasswordsKeyIsComparedInConstantTime` pins the shape of the code; the time itself is the standard library's and is not measured). A login that does not exist is verified against a dummy hash of the same scheme, count and lengths, so it costs the same work and answers the same 401 as a wrong password (`TestAnUnknownLoginCostsTheSameWork`); which of the three was wrong — the login, the password, a disabled user — the audit log alone says. Whoever reaches the server holds the hash and can guess the password offline, each guess at the price of one PBKDF2, and the typed password is in the process's memory for the length of the request.
-- **The session is 32 random bytes in an `HttpOnly`, `SameSite=Strict`, host-only cookie** (`capsa_session`, `Path=/`), and the graph holds its SHA-256 alone (`TestLoginSetsTheSessionCookie`, `TestASessionIsAbsoluteAndItsHashIsSHA256`). `Secure` is set when the request says it came over TLS (`X-Forwarded-Proto: https`, the proxy's word) and is not otherwise, so that behind a tunnel which does not say it the cookie is still sent. A session lives **twelve hours, absolute**: no use moves its end.
-- **The cookie is read by the admin API alone**, and only on a request from the console's own origin (`Sec-Fetch-Site: same-origin` or `none`, or an `Origin` whose host is `Host`) from a loopback peer — and there it acts as a token with the `admin` scope and no bundle restriction (`TestWrapAdminAdmitsASession`; the refusals: `TestWrapAdminRefusesForeignOrigins`, `TestWrapAdminRefusesAPeerThatIsNotLoopback`). `/mcp` reads no cookie (`TestWrapNeverReadsACookie`).
-- **A page of another site can spend neither a password nor a session.** The login from another origin is 403 with nothing read, hashed or written; with the cookie, a write on the admin API from another origin is 403 before the route — nothing is minted and the session is not ended (`TestLoginRefused`, `TestASessionIsNotSpentByAnotherSite`). `SameSite=Strict` is the browser's half of this.
-- **Revocation.** A logout deletes the session, with its audit row, and clears the cookie (`TestLoginSessionAndLogout`, `TestLoginSetsTheSessionCookie`); `capsa user disable` deletes every session of the user in the same call; a session that ran out, or one of a disabled user, is refused at the gate with the cookie cleared (`TestWrapAdminEndsADeadSession`). **A password change ends no session** — a stolen session outlives it: `capsa user disable` is what ends sessions (`TestUsersFromTheCommandLine`).
-- **The sign-in is throttled.** The fifth failed login of one login name, or of one peer, inside a minute is 429 for the rest of the minute, the right password included (`TestLoginIsThrottled`). The count is **in the memory of one process**, so replicas count apart (`TestTheThrottleIsOneProcessesState`). The peer is the TCP peer and never a header: behind a tunnel or a proxy every browser is that one peer, so four failures from anyone who can reach the login close it for everybody for the rest of the minute. There is no lockout and no second factor.
-- **No log line, error or HTTP answer carries a password or a session's token** on the paths that log — a refused login whose audit row cannot be written, a logout or a `/me` whose store fails — and no log call of the service names one (`TestNoLogLineOfTheServiceCarriesASecret`, `TestAFailingStoreCarriesNoSecretToTheLogOrTheAnswer`, `TestNoLogCallNamesThePasswordOrAToken`).
-- **The audit log records a sign-in by identifiers.** `session.login` names the user as `user:<login>` when it opens; a refusal carries `reason: password`, `disabled` or `throttled` and the peer, and names the user only when the login exists — a password typed into the login's field reaches no row (`TestLoginRefusalsAreAlikeAndTheirRows`).
-- **The first user comes from `capsa user add` alone.** No route makes one, and while none exists every login answers 401 and nothing of the admin API is open (`TestTheConsoleWithNoUser`).
+- **The password is stored as PBKDF2-HMAC-SHA-256 at 600,000 iterations** —
+  OWASP's work factor for that algorithm (its Password Storage Cheat Sheet, read
+  2026-12-06) — with a salt of 16 random bytes and a key of 32:
+  `pbkdf2-sha256$600000$<salt>$<key>`. The key derived from the typed password
+  and the stored one meet in `crypto/subtle.ConstantTimeCompare` and in nothing
+  else. A login that does not exist is verified against a dummy hash of the same
+  scheme, count and lengths, so it costs the same work and answers the same 401
+  as a wrong password; which of the three was wrong — the login, the password, a
+  disabled user — the audit log alone says. Whoever reaches the server holds the
+  hash and can guess the password offline, each guess at the price of one PBKDF2,
+  and the typed password is in the process's memory for the length of the request.
+- **The session is 32 random bytes in an `HttpOnly`, `SameSite=Strict`,
+  host-only cookie** (`capsa_session`, `Path=/`), and the graph holds its SHA-256
+  alone. `Secure` is set when the request says it came over TLS
+  (`X-Forwarded-Proto: https`, the proxy's word) and is not otherwise. A session
+  lives **twelve hours, absolute**: no use moves its end.
+- **The cookie is read by the admin API alone**, only on a request from the
+  console's own origin (`Sec-Fetch-Site: same-origin` or `none`, or an `Origin`
+  whose host is `Host`) from a loopback peer — and there it acts as a token with
+  the `admin` scope and no bundle restriction. `/mcp` reads no cookie.
+- **A page of another site can spend neither a password nor a session.** The
+  login from another origin is 403 with nothing read, hashed or written; with
+  the cookie, a write on the admin API from another origin is 403 before the
+  route — nothing is minted and the session is not ended. `SameSite=Strict` is
+  the browser's half of this.
+- **Revocation.** A logout deletes the session, with its audit row, and clears
+  the cookie; `capsa user disable` deletes every session of the user in the same
+  call; a session that ran out, or one of a disabled user, is refused at the
+  gate with the cookie cleared. **A password change ends no session**: `capsa
+  user disable` is what ends sessions.
+- **The sign-in is throttled.** The fifth failed login of one login name, or of
+  one peer, inside a minute is 429 for the rest of the minute, the right
+  password included. The count is in the memory of one process, so replicas
+  count apart. The peer is the TCP peer and never a header: behind a tunnel or a
+  proxy every browser is that one peer. There is no lockout and no second factor.
+- **No log line, error or HTTP answer carries a password or a session's token**,
+  and no log call of the service names one.
+- **The audit log records a sign-in by identifiers.** `session.login` names the
+  user as `user:<login>` when it opens; a refusal carries `reason: password`,
+  `disabled` or `throttled` and the peer, and names the user only when the login
+  exists — a password typed into the login's field reaches no row.
+- **The first user comes from `capsa user add` alone.** No route makes one, and
+  while none exists every login answers 401 and nothing of the admin API is open.
 
 ## The audit log, the change feed and the trust tier
 
-- **Every write carries its audit row or not at all.** The change feed (`memory_changes`) reads the audit log, so a write without its row would be a change no connected agent hears about. A write is one request and the row is its last entry, under the same condition: a refused write writes no row. The one row that is a note rather than the record of a change — a lint run's summary, each fixed concept being a `concept.put` in its own write — is best-effort. An import is a sequence of requests with no transaction across it: a run that fails leaves what it wrote, and its row says so (`complete: false`).
-- **Ids follow commits.** Every audit row takes its number from a counter read and grown inside the write's own request, so a cursor never skips a change.
-- **The feed carries identifiers, never content**: cursor, time, kind, the token's name, bundle, path and the version after the change, for fifteen kinds of change. The token's bundle restriction holds on it as on every read: a foreign bundle's change never appears.
-- **A `verified` event is an admin's to write.** The trust tier believes the file: `verified: [{by: human:alice, …}]` on its own text would dress it as read by a person, which is the cheapest poisoning path there is. A `verified` event that is added or changed takes the `admin` scope, whatever path the write takes — `memory_put`, `memory_edit`, a task tool, the admin editor; an unchanged list passes (a re-publish of an exported file), and so does a removal.
-- **A changed text un-verifies.** A put whose text differs from the stored file while `generated.at` did not move is a generation capsa stamps, and a section edit that changes a verified concept stamps it too: either way the concept reads as unverified until a person confirms it again (OKF §5.3). An identical re-put is still a no-op.
-- **A consolidation never rewrites a `human-reviewed` concept.** A write that cites episodes (`derived_from`) onto one is refused with the way to a review task: the new claim goes in as a draft beside it, and a task holds both paths for a person. capsa calls no model in any of this; an agent decides, and the audit row says which episodes the decision came from.
-- **A claimed task is its holder's to write** ([docs/tasks.md](docs/tasks.md) §3): `memory_put`, `memory_edit`, a deprecation and a linter's fix over MCP or the admin API are refused while another token holds the lease. A writer with no token of its own holds no lease either, so **any live lease** on the task refuses its write — the CLI's `capsa lint --slug --fix` leaves a claimed task alone, as `okf_lint` does, and so does `capsa import`, which neither overwrites nor prunes a claimed task and counts what it left. The one writer without a token that changes a task somebody held is the janitor, and it is no door: it removes the lease that ran out before the write, which then runs under the same rule.
+- **Every write carries its audit row or not at all.** The change feed
+  (`memory_changes`) reads the audit log, so a write without its row would be a
+  change no connected agent hears about. A write is one request and the row is
+  its last entry, under the same condition: a refused write writes no row. The
+  one best-effort row is a lint run's summary. An import is a sequence of
+  requests: a run that fails leaves what it wrote, and its row says so
+  (`complete: false`).
+- **Ids follow commits.** Every audit row takes its number from a counter read
+  and grown inside the write's own request, so a cursor never skips a change.
+- **The feed carries identifiers, never content**: cursor, time, kind, the
+  token's name, bundle, path and the version after the change, for fifteen kinds
+  of change. The token's bundle restriction holds on it as on every read.
+- **A `verified` event is an admin's to write.** The trust tier believes the
+  file: `verified: [{by: human:alice, …}]` on its own text would dress it as
+  read by a person, which is the cheapest poisoning path there is. A `verified`
+  event that is added or changed takes the `admin` scope, whatever path the
+  write takes; an unchanged list passes, and so does a removal.
+- **A changed text un-verifies.** A put whose text differs from the stored file
+  while `generated.at` did not move is a generation capsa stamps, and a section
+  edit that changes a verified concept stamps it too: either way the concept
+  reads as unverified until a person confirms it again (OKF §5.3). An identical
+  re-put is still a no-op.
+- **A consolidation never rewrites a `human-reviewed` concept.** A write that
+  cites episodes (`derived_from`) onto one is refused with the way to a review
+  task: the new claim goes in as a draft beside it, and a task holds both paths
+  for a person. capsa calls no model in any of this; the audit row says which
+  episodes the decision came from.
+- **A claimed task is its holder's to write** ([docs/tasks.md](docs/tasks.md)
+  §3): `memory_put`, `memory_edit`, a deprecation and a linter's fix over MCP or
+  the admin API are refused while another token holds the lease. A writer with
+  no token of its own holds no lease either, so any live lease on the task
+  refuses its write — `capsa lint --slug --fix` leaves a claimed task alone, and
+  so does `capsa import`, which neither overwrites nor prunes it. The janitor
+  alone changes a task somebody held: it removes the lease that ran out before
+  the write, which then runs under the same rule.
 
 ## Operational guidance
 
-The [HelixDB hardening recipes](docs/hardening.md) exercise TLS and bearer authentication, encrypted object storage, and a stopped-writer backup and restore.
+The [HelixDB hardening recipes](docs/hardening.md) exercise TLS and bearer
+authentication, an encrypted volume, and a stopped-writer backup and restore.
 
-- **Harden the server.** Its safety is the HelixDB server's and its host's: the server on loopback or a private network, never exposed — it has no authentication of its own; an authenticating proxy in front of it where it must leave the host, its key to capsa as `CAPSA_HELIX_API_KEY`; its data directory on an encrypted volume; TLS between capsa and the server when they are not on one host; telemetry off; and backups whose cipher is on. [`docker-compose.yml`](docker-compose.yml) is the smallest example.
-- **A server without a data directory loses everything at its stop.** `capsa doctor` warns while it sees one (`storage`): give the server `HELIX_DATA_DIR`, a volume.
-- **Backups:** a copy of the server's data directory is the knowledge base itself: keep it under a key ([the backup and the restore](docs/hardening.md)). `capsa export --slug X --dir D` writes a bundle as markdown (files `0600`, directories `0750`): treat the directory as you treat the server's data. `capsa config export` writes an env file with the API keys in it: mode `0600`, never committed, and handed to a stdio client by reference (`ENV_FILE`), never copied into its configuration.
-- **Loopback by default.** `CAPSA_HTTP_ADDR` is `127.0.0.1:8116`. Bind another address only behind TLS.
-- **Limits:** JSON bodies are capped at 4 MiB, an episode at 64 KiB, a concept path at 500 characters, a bundle slug at 100 (`[a-z0-9_-]`). Nothing is rate limited but the console's login ([its throttle](#the-consoles-login-and-sessions)): put it in the reverse proxy if the endpoint is reachable by others.
+- **Harden the server**: on loopback or a private network, never exposed — it
+  has no authentication of its own; an authenticating proxy in front of it where
+  it must leave the host, its key to capsa as `CAPSA_HELIX_API_KEY`; its data
+  directory on an encrypted volume; TLS between capsa and the server when they
+  are not on one host; telemetry off; backups under a key.
+  [`docker-compose.yml`](docker-compose.yml) is the smallest example.
+- **A server without a data directory loses everything at its stop.** `capsa
+  doctor` warns while it sees one (`storage`): give the server `HELIX_DATA_DIR`,
+  a volume.
+- **Backups:** a copy of the server's data directory is the knowledge base
+  itself — keep it under a key ([the backup and the restore](docs/hardening.md)).
+  `capsa export --slug X --dir D` writes a bundle as markdown (files `0600`,
+  directories `0750`): treat the directory as you treat the server's data.
+  `capsa config export` writes an env file with the API keys in it: mode `0600`,
+  never committed.
+- **Loopback by default.** `CAPSA_HTTP_ADDR` is `127.0.0.1:8116`. Bind another
+  address only behind TLS.
+- **Limits:** JSON bodies are capped at 4 MiB, an episode at 64 KiB, a concept
+  path at 500 characters, a bundle slug at 100 (`[a-z0-9_-]`). Nothing is rate
+  limited but the console's login: put it in the reverse proxy if the endpoint
+  is reachable by others.
 
 ## What capsa logs
 
-Log lines carry identifiers — bundle slugs, concept paths, token names — and counts. They never carry content, query text, a token's value or a key. The query log stores the text of every search: a content property, in the server's care like the rest; the audit log stores who did what to which path, with the content hash and version as detail.
+Log lines carry identifiers — bundle slugs, concept paths, token names — and
+counts. They never carry content, query text, a token's value or a key. The
+query log stores the text of every search: a content property, in the server's
+care like the rest; the audit log stores who did what to which path, with the
+content hash and version as detail.
 
 ## Scope of this policy
 
-Token generation (`crypto/rand`), path handling (`os.Root` on import and export; symlinks skipped), the bearer gate and the console's password hash and session tokens are in scope. The embedding provider's handling of your text is not — read its terms, or use a local endpoint.
+Token generation (`crypto/rand`), path handling (`os.Root` on import and export;
+symlinks skipped), the bearer gate and the console's password hash and session
+tokens are in scope. The embedding provider's handling of your text is not —
+read its terms, or use a local endpoint.
