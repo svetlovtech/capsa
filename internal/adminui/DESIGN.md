@@ -568,9 +568,10 @@ of its chunks — and never both at once. They are read when Near is chosen the 
 time (the same route with `?near=1`), kept while the page stands, never polled;
 the stars stay where the links' layout put them. A star's reader names its three
 nearest with their scores — the cosine, two decimals in tabular figures, never a
-bar — each a way to that star. One line at the canvas's foot says that the near
-edges are not made yet, or how many stars wait for the pass; until the answer is
-in the links stay, and a read that failed shows its detail with a retry.
+bar — each a way to that star. The counts above the canvas say that the near
+edges are not made yet, or how many stars wait for the pass — a clause after the
+figures, in the body's ink, where it is seen at the first fold; until the answer
+is in the links stay, and a read that failed shows its detail with a retry.
 A click opens the concept in the reader beside the canvas; a search lights the
 stars whose title or path match and dims the rest; the list under the canvas is
 the same data. The stars' colours are the canvas's tokens (`.map-canvas`), so the
