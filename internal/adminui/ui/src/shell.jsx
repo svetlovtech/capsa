@@ -16,6 +16,8 @@ import LogsScreen from './logs.jsx'
 import TokensScreen from './tokens.jsx'
 import { ACTIVITY_SCREENS, MEMORY_SCREENS, SYSTEM_SCREENS } from './switcher.jsx'
 import { Palette } from './palette.jsx'
+import { newsOf } from './release.js'
+import { FootRelease, useRelease } from './release.jsx'
 
 // The navigation is by the users' tasks, not by the API: six sections in the
 // rail — the tasks of DESIGN.md's table, Today first — where nine listings
@@ -106,6 +108,9 @@ export function Shell({ login, onSignOut, route }) {
   const [palette, setPalette] = useState(false)
   const backToMenu = useRef(null)
   const section = sectionOf(route)
+  // The release check is read once a shell's mount and given to State, which
+  // asks a check through it: the foot says what that check read.
+  const release = useRelease()
   // The screen is the route's own: /map and /hygiene are Memory's, beside its first.
   const screen = section && screensOf(section).find((s) => isScreen(route, s.path))
   // The top bar names the screen only where the section has more than one.
@@ -196,10 +201,12 @@ export function Shell({ login, onSignOut, route }) {
 
   let content
   if (route === '/') content = <Home sections={SECTIONS} />
-  else if (Screen) content = <Screen route={route} />
+  else if (Screen) content = <Screen route={route} release={release} />
   else content = <NotFound key="not-found" route={route} />
 
   const current = (sectionOf(route) || {}).path
+  // The foot's line is shown on a narrow screen only when it carries the news.
+  const footHasNews = newsOf(release.data)
   return (
     <div className="shell">
       <aside className={menuOpen ? 'rail menu-open' : 'rail'}>
@@ -247,8 +254,11 @@ export function Shell({ login, onSignOut, route }) {
           </button>
         </nav>
         <div className="rail-foot">
-          <p className="who">
-            Signed in as <span className="who-login">{login}</span>
+          <p className={footHasNews ? 'who who-has-news' : 'who'}>
+            <span className="who-name">
+              Signed in as <span className="who-login">{login}</span>
+            </span>
+            <FootRelease release={release} />
           </p>
           <button
             type="button"

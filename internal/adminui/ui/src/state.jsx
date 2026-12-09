@@ -3,6 +3,7 @@ import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
+import { ReleaseFigure } from './release.jsx'
 import { SYSTEM_SCREENS, ScreenSwitch } from './switcher.jsx'
 
 // The state of the instance: the strip's figures, the indexing a bundle a
@@ -17,6 +18,9 @@ import { SYSTEM_SCREENS, ScreenSwitch } from './switcher.jsx'
 // a sample. /status is the whole installation's: to a token restricted to
 // its bundles it is refused whole, and the rows are read on /bundles, which
 // answers that token its bundles alone.
+//
+// The release check's line is the shell's: `release` is what its one reader
+// answered (release.jsx), and a refresh reads it again.
 
 const POLL_MS = 5000
 
@@ -78,7 +82,7 @@ const PROVIDER_ISSUE = {
 
 // A figure of the strip (Figure of ui.jsx) carries its age beside its term.
 
-export default function StateScreen() {
+export default function StateScreen({ release }) {
   // health: { data, at } | null. status: { data, at } | { restricted, at } | null.
   // rows: { data, at } | null. stats: { data, at } | null — the last three are asked on a refresh alone.
   const [health, setHealth] = useState(null)
@@ -160,7 +164,9 @@ export default function StateScreen() {
   useEffect(() => {
     loadRows()
     loadStats()
-  }, [loadRows, loadStats, refresh])
+    // The release was read at the shell's mount: a refresh reads it again.
+    if (refresh > 0) release?.read()
+  }, [loadRows, loadStats, release?.read, refresh])
 
   if (!health && !status && !error) {
     return (
@@ -205,6 +211,7 @@ export default function StateScreen() {
 
       {s && (
         <dl className="figures">
+          <ReleaseFigure release={release} />
           <Figure term="Search" value={s.embeddings ? 'vector and word' : 'words only'} at={status.at}>
             {s.reranker ? <p>Reranker: {s.reranker}.</p> : <p>No reranker is configured.</p>}
             {!s.embeddings && (
