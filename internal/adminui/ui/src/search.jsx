@@ -56,7 +56,7 @@ function Hit({ hit, place, onMore }) {
             {hit.embedding_model ? `vector by ${hit.embedding_model}` : 'no vector model recorded'}
             {hit.pending ? ' · pending' : ''}
           </span>
-          <Link className="link hit-open" to={browseTo(hit.bundle, hit.path) + `#chunk-${hit.ord}`}>
+          <Link className="link" to={browseTo(hit.bundle, hit.path) + `#chunk-${hit.ord}`}>
             Open in the reader
           </Link>
           <button type="button" className="btn btn-quiet btn-sm" onClick={() => onMore(hit.text)}>
