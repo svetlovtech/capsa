@@ -283,7 +283,7 @@ The public sets come first: anyone can rerun them from a clone, and [the benchma
 | --- | --- | --- |
 | NFCorpus (BEIR) | nDCG@10 0.379 by vectors, `pplx-embed-v2` (2026-12-06) | `python3 scripts/public_benchmark.py prepare --out DIR`, then `bash scripts/public-benchmark.sh nfcorpus vector DIR OUT`; `fts` for the words, with no model |
 | SciFact (BEIR) | nDCG@10 0.755, the same model (2026-12-06) | the same two commands with `scifact` |
-| RuBQ 2.0 | R@5 57.3 % by vectors, `intfloat/multilingual-e5-small` (2026-12-05) | the workflow «Eval RuBQ», `gh workflow run eval-rubq.yml`: two local models in containers |
+| RuBQ 2.0 | R@5 57.3 % by vectors, `intfloat/multilingual-e5-small` (2026-12-05) | the workflow «Eval RuBQ», `gh workflow run eval-rubq.yml`: a local model in a container |
 
 One private corpus, measured through `memory_search` on HelixDB 3.9.0 on 2026-12-05: 75 questions over an OKF bundle of 898 concepts and 5,758 chunks. There are 70 answerable questions, each with one gold file, and 5 unanswerable. The corpus and the question set are not published: they reference private documents. The figures are the authors' own, and nobody outside has reproduced them. The method and every figure: [the benchmark](docs/benchmark.md). R@k: the gold file among the first k hits; MRR@10: the mean of the reciprocal ranks, to ten.
 

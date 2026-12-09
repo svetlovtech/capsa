@@ -12,7 +12,7 @@ Three kinds of figures stand here. Each says who measured it and what a reader c
 |---|---|---|---|---|
 | NFCorpus (BEIR) | nDCG@10 0.379 by vectors, `pplx-embed-v2`, recipe `v1`, 1024 wide; 0.29745 by words | 2026-12-06; the words 2026-12-05 | `python3 scripts/public_benchmark.py prepare --out DIR`, then `bash scripts/public-benchmark.sh nfcorpus vector DIR OUT` (`fts` for the words) | vectors: an embeddings endpoint (a local model, or a hosted one and its key), the model's name and its width; words: no model |
 | SciFact (BEIR) | nDCG@10 0.755 by vectors, the same model and recipe; 0.64156 by words | the same two days | the same two commands with `scifact` | the same |
-| RuBQ 2.0 | R@5 57.3 % by vectors, `intfloat/multilingual-e5-small`, recipe `v1`; 40.1 % by words | 2026-12-05 | the workflow «Eval RuBQ» (`gh workflow run eval-rubq.yml`), or `python3 scripts/rubq.py prepare --out DIR` and `python3 scripts/rubq.py run --arm vector --prepared DIR --out OUT` | two local models in containers, on a CPU; no key |
+| RuBQ 2.0 | R@5 57.3 % by vectors, `intfloat/multilingual-e5-small`, recipe `v1`; 40.1 % by words | 2026-12-05 | the workflow «Eval RuBQ» (`gh workflow run eval-rubq.yml`), or `python3 scripts/rubq.py prepare --out DIR` and `python3 scripts/rubq.py run --arm vector --prepared DIR --out OUT` | a local model in a container, on a CPU; no key |
 
 The rows are in [The public sets](#the-public-sets) and in [RuBQ 2.0](#rubq-20).
 
