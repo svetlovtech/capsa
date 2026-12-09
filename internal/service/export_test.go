@@ -366,7 +366,7 @@ func TestExportBundleSince(t *testing.T) {
 	}
 	d, err = svc.ExportBundleSince(t.Context(), "smoke", mirror, 0, true)
 	require.NoError(t, err)
-	assert.Equal(t, 4, d.Changed, "the three writes through the tools, the prune's delete of one of them and the one written thrice: the same path is one concept, and an import's writes have no row of their own")
+	assert.Equal(t, 5, d.Changed, "the three writes through the tools, the concept the prune deleted and the one written thrice: the same path is one concept, and an import's writes have no row of their own")
 	assert.Equal(t, 2, d.Written, "the new concept and index.md")
 	assert.Zero(t, d.Removed)
 	assert.True(t, d.Whole)
