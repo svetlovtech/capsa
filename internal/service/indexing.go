@@ -1,7 +1,5 @@
 package service
 
-// The indexing: how many chunks wait for the configured identity, per bundle and over the whole installation, the embedding of one concept's chunks, and the pass that embeds the pending ones — the worker's and `capsa index`'s.
-
 import (
 	"context"
 	"errors"
@@ -11,9 +9,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// StaleEmbeddings is how many chunks of the whole installation carry a
-// vector the configured model did not make, waiting to be made again by the
-// worker or `capsa index`. Zero without a provider.
+// StaleEmbeddings is how many chunks of the whole installation carry a vector the configured model did
+// not make, waiting to be made again by the worker or `capsa index`. Zero without a provider.
 func (s *Service) StaleEmbeddings(ctx context.Context) (int, error) {
 	n, err := s.repo.CountStaleEmbeddings(ctx, "", s.chunkIdentity())
 	if err != nil {
@@ -22,9 +19,8 @@ func (s *Service) StaleEmbeddings(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-// IndexingRow is one bundle's row of the indexing: its concepts, its chunks,
-// and among them the ones with a vector of the configured identity and the
-// ones pending for it.
+// IndexingRow is one bundle's row of the indexing: its concepts, its chunks, and among them the ones
+// with a vector of the configured identity and the ones pending for it.
 type IndexingRow struct {
 	Slug     string `json:"slug"`
 	Concepts int64  `json:"concepts"`
@@ -33,9 +29,8 @@ type IndexingRow struct {
 	Pending  int64  `json:"pending"`
 }
 
-// IndexingRows is the indexing of each bundle, a row a bundle, by slug: one
-// request. Its groupCounts walk every chunk of the graph, so a screen asks
-// it on a refresh, never on a poll.
+// IndexingRows is the indexing of each bundle, a row a bundle, by slug: one request. Its groupCounts
+// walk every chunk of the graph, so a screen asks it on a refresh, never on a poll.
 func (s *Service) IndexingRows(ctx context.Context) ([]IndexingRow, error) {
 	bundles, err := s.ListBundles(ctx)
 	if err != nil {
@@ -49,10 +44,8 @@ func (s *Service) IndexingRows(ctx context.Context) ([]IndexingRow, error) {
 	return rows, nil
 }
 
-// IndexingTotals is «chunks indexed of all» without the rows: every chunk,
-// and those with a vector of the configured identity among them. Two counts
-// over the label, a request each — never two in one request (they once came
-// back under each other's names) — and never a counter a write keeps.
+// IndexingTotals is the totals without the rows: every chunk, and those with a vector of the configured
+// identity among them. Two counts, a request each, and never a counter a write keeps.
 func (s *Service) IndexingTotals(ctx context.Context) (indexed, total int64, err error) {
 	total, err = s.repo.CountChunks(ctx)
 	if err != nil {
@@ -77,9 +70,8 @@ func (s *Service) Indexing(ctx context.Context) (rows []IndexingRow, indexed, to
 	return rows, indexed, total, nil
 }
 
-// indexConcept embeds the pending chunks of one concept. The vectors are
-// stored under the version the chunks were cut from: a write that moved the
-// concept on while the provider answered makes them a no-op.
+// indexConcept embeds the pending chunks of one concept. The vectors are stored under the version the
+// chunks were cut from: a write that moved the concept on while the provider answered makes them a no-op.
 func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
 	if s.embed == nil {
 		return ErrNoEmbeddings
@@ -106,14 +98,12 @@ func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
 	return nil
 }
 
-// indexProbe is how many chunks one by one a failed batch is retried before
-// the provider is taken for down. It tells one text a model cannot take
-// from a model that cannot take any.
+// indexProbe is how many chunks one by one a failed batch is retried before the provider is taken for
+// down: it tells one text a model cannot take from a model that cannot take any.
 const indexProbe = embedEpisodeProbe
 
-// IndexResult is what an attempt to embed the pending chunks did. A chunk
-// the provider refused is not an error of the attempt: it stays pending, and
-// the next pass tries it again.
+// IndexResult is what an attempt to embed the pending chunks did. A chunk the provider refused is not
+// an error of the attempt: it stays pending, and the next pass tries it again.
 type IndexResult struct {
 	// Embedded is how many chunks were stored.
 	Embedded int `json:"embedded"`
@@ -125,9 +115,8 @@ type IndexResult struct {
 	FailedPaths []string `json:"-"`
 }
 
-// Class is why the first refused chunk was refused: one of the classes the
-// client names its failures by (embed.Classify), "" when nothing was. A class
-// and never a message.
+// Class is why the first refused chunk was refused: one of the classes the client names its failures
+// by (embed.Classify), "" when nothing was. A class and never a message.
 func (r *IndexResult) Class() embed.FailureClass { return embed.Classify(r.First) }
 
 // refuse counts a chunk the provider would not take.
@@ -156,12 +145,10 @@ func (r *IndexResult) add(o IndexResult) {
 	r.FailedPaths = append(r.FailedPaths, o.FailedPaths...)
 }
 
-// IndexPending embeds up to batch chunks that still have no embedding, the
-// first in order — one step of IndexPass. A batch the provider refuses is
-// tried again one chunk at a time, at most indexProbe before the provider is
-// taken for down: a chunk the model cannot embed does not hold the others
-// back, it stays pending and is counted under Failed. The error is nil
-// unless the attempt ended before the batch was through.
+// IndexPending embeds up to batch chunks that still have no embedding, the first in order — one step
+// of IndexPass. A batch the provider refuses is tried again one chunk at a time, at most indexProbe
+// before the provider is taken for down; a refused chunk stays pending and is counted under Failed.
+// The error is nil unless the attempt ended before the batch was through.
 func (s *Service) IndexPending(ctx context.Context, batch int) (IndexResult, error) {
 	step, err := s.indexBatch(ctx, batch, store.ChunkKey{})
 	return step.result, err
@@ -176,11 +163,9 @@ type indexStep struct {
 	last store.ChunkKey
 }
 
-// IndexPass is one pass over the pending chunks: IndexPending batch by batch
-// in the listing's order, until the end of them. A chunk the provider refused
-// is still pending behind the pass, and the next pass tries it again. The
-// error is nil unless the pass ended before the end, and then the result
-// holds what the pass had done.
+// IndexPass is one pass over the pending chunks: IndexPending batch by batch until the end of them.
+// A chunk the provider refused is still pending behind the pass, and the next pass tries it again. The
+// error is nil unless the pass ended before the end; then the result holds what the pass had done.
 func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error) {
 	if batch <= 0 {
 		batch = 256
@@ -203,10 +188,9 @@ func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error)
 	}
 }
 
-// rememberPass keeps what a finished pass's first failure was — its class,
-// never its message: the status answers it (ProviderFailure) until a pass
-// embeds everything it tries. A pass the caller cut short is not finished —
-// unless it refused a chunk before the cut.
+// rememberPass keeps what a finished pass's first failure was — its class, never its message: the
+// status answers it (ProviderFailure) until a pass embeds everything it tries. A pass the caller cut
+// short is not finished, unless it refused a chunk before the cut.
 func (s *Service) rememberPass(ctx context.Context, pass IndexResult, err error) {
 	class := pass.Class()
 	if class == "" && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
@@ -215,19 +199,16 @@ func (s *Service) rememberPass(ctx context.Context, pass IndexResult, err error)
 	s.providerFailure.Store(class)
 }
 
-// ProviderFailure is the class of the last indexing pass's first failure.
-// "" when the last pass embedded everything it tried, and until a pass has
-// run in this process. In memory alone, and a class alone.
+// ProviderFailure is the class of the last indexing pass's first failure: "" when the last pass embedded
+// everything it tried, and until a pass has run in this process. In memory alone, and a class alone.
 func (s *Service) ProviderFailure() embed.FailureClass {
 	class, _ := s.providerFailure.Load().(embed.FailureClass)
 	return class
 }
 
-// NormalisedWordsPass is one pass over the chunks that have no `text_norm` —
-// written while the word search's normalisation was off (CAPSA_FTS_NORM=1
-// turns it on), and so invisible to the normalised search — until the end
-// of them. With the setting off it does nothing. Every page's write is
-// awaited: the command that runs the pass may exit right after it.
+// NormalisedWordsPass is one pass over the chunks that have no `text_norm` — written while the word
+// search's normalisation (CAPSA_FTS_NORM) was off — until the end of them; with the setting off it does
+// nothing. Every page's write is awaited: the command that runs the pass may exit right after it.
 func (s *Service) NormalisedWordsPass(ctx context.Context, page int) (int, error) {
 	if !s.cfg.NormalisedWords {
 		return 0, nil
@@ -281,18 +262,16 @@ func (s *Service) indexBatch(ctx context.Context, batch int, after store.ChunkKe
 	return step, err
 }
 
-// embedAlone is what a step does with a batch the provider refused: the
-// chunks asked for one at a time, unless the caller's time is over or the
-// batch was one text, tried alone already. A provider that answers stores
-// what it takes, and the rest are refused.
+// embedAlone is what a step does with a batch the provider refused: the chunks asked for one at a
+// time, unless the caller's time is over or the batch was one text, tried alone already. A provider
+// that answers stores what it takes, and the rest are refused.
 func (s *Service) embedAlone(ctx context.Context, pending []store.PendingChunk, texts []string, batchErr error, step *indexStep) error {
 	if ctx.Err() != nil {
 		// The caller's own time is over: nothing more is tried.
 		return fmt.Errorf("embed pending chunks: %w", ctx.Err())
 	}
 	if len(pending) == 1 {
-		// The batch was that one text, and it failed: tried alone already. Every
-		// pass finds such a chunk and refuses it once, not twice.
+		// The batch was that one text, and it failed: tried alone already, once and not twice.
 		step.result.refuse(&pending[0], batchErr)
 		return fmt.Errorf("embed pending chunks: %w", batchErr)
 	}
@@ -312,8 +291,8 @@ func (s *Service) embedAlone(ctx context.Context, pending []store.PendingChunk, 
 	return nil
 }
 
-// embedChunk asks the provider for one chunk alone and stores its vector; a
-// chunk the provider refuses is counted as refused, and the step goes on.
+// embedChunk asks the provider for one chunk alone and stores its vector; a chunk the provider
+// refuses is counted as refused, and the step goes on.
 func (s *Service) embedChunk(ctx context.Context, chunk *store.PendingChunk, text string, step *indexStep) error {
 	one, err := s.embed.Embed(ctx, []string{text}, embed.Document)
 	if ctx.Err() != nil {

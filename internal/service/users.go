@@ -20,13 +20,10 @@ import (
 
 // The console's login: users, sessions and the throttle.
 //
-// A password is stored as PBKDF2-HMAC-SHA256 of itself, slow on purpose,
-// and a session is a random token of which the store keeps the SHA-256
-// alone: the service hashes, verifies and decides; the store holds two strings.
+// A password is stored as PBKDF2-HMAC-SHA256 of itself, and a session as the SHA-256 of a random token.
 //
-// A login is refused, never explained: an unknown login, a wrong password and
-// a disabled user answer the same error, and each costs the same work. The
-// audit log alone tells them apart.
+// A login is refused, never explained: an unknown login, a wrong password and a disabled user answer the
+// same error at the same cost; the audit log alone tells them apart.
 
 const (
 	// PasswordIterations is PBKDF2's count: 600,000 for PBKDF2-HMAC-SHA256 —
@@ -83,9 +80,8 @@ func pbkdf2Encoded(password string, salt []byte, iter int) (string, error) {
 		base64.RawURLEncoding.EncodeToString(salt) + "$" + base64.RawURLEncoding.EncodeToString(key), nil
 }
 
-// dummyHash is the hash an unknown login is checked against, made once: the
-// work of a wrong password is done for a login that does not exist, so the
-// time of a refusal tells nothing. Empty when it could not be made.
+// dummyHash is the hash an unknown login is checked against: the work of a wrong password is done for
+// a login that does not exist, so the time of a refusal tells nothing. Empty when it could not be made.
 var dummyHash = sync.OnceValue(func() string {
 	salt := make([]byte, saltBytes)
 	if _, err := rand.Read(salt); err != nil {
@@ -95,9 +91,8 @@ var dummyHash = sync.OnceValue(func() string {
 	return h
 })
 
-// verifyPassword tells whether password is the one the stored string was
-// made of. A stored string that is not the scheme's costs the same work and
-// refuses. The count is read from the string and bounded.
+// verifyPassword tells whether password is the one the stored string was made of. A stored string that
+// is not the scheme's costs the same work and refuses; the count is read from the string and bounded.
 func verifyPassword(stored, password string) bool {
 	parts := strings.Split(stored, "$")
 	if len(parts) != 4 || parts[0] != passwordScheme {
@@ -143,11 +138,9 @@ func ValidPassword(password string) bool {
 	return len(password) >= minPasswordBytes && len(password) <= maxPasswordBytes
 }
 
-// loginThrottle counts failed logins per key — a login, a peer — in memory,
-// on an injectable clock. A key's window opens at its first failure and
-// lasts LoginWindow; the LoginFailures-th failure in it refuses until the
-// window ends, and a refusal writes nothing to the count. The state is one
-// process's: replicas throttle apart.
+// loginThrottle counts failed logins per key — a login, a peer — in memory, on an injectable clock. The
+// LoginFailures-th failure inside LoginWindow refuses until the window ends, and a refusal writes nothing
+// to the count. The state is one process's: replicas throttle apart.
 type loginThrottle struct {
 	mu    sync.Mutex
 	now   func() time.Time
@@ -218,17 +211,16 @@ func (t *loginThrottle) forget(keys ...string) {
 	}
 }
 
-// size is what the tests read: a seam for the tests alone. The map's bound
-// shows in no answer, so only the size says that the cap and the sweep hold.
+// size is what the tests read: the map's bound shows in no answer, so only the size says that the cap
+// and the sweep hold.
 func (t *loginThrottle) size() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return len(t.fails)
 }
 
-// loginKey is the throttle's key of a login. A login outside the grammar is
-// not a key of its own: every one of them shares a single key, so a caller
-// that keeps inventing names does not grow the map.
+// loginKey is the throttle's key of a login. A login outside the grammar shares one single key, so a
+// caller that keeps inventing names does not grow the map.
 func loginKey(login string) string {
 	login = normalizeLogin(login)
 	if !ValidLogin(login) {
@@ -249,15 +241,12 @@ func loginKeys(login, peer string) []string {
 	return []string{loginKey(login), peerKey(peer)}
 }
 
-// Login checks a login and makes its session. It answers the token the
-// cookie carries — raw, once: the store holds its hash alone — and the
-// session. A refusal is one read and one audit row of its own, with its
-// reason: `password`, `disabled` or `throttled`; peer is the caller's
-// address as the transport names it ("" for none).
+// Login checks a login and makes its session. It answers the token the cookie carries — raw, once: the
+// store holds its hash alone — and the session. A refusal is one read and one audit row of its own, with
+// its reason: `password`, `disabled` or `throttled`; peer is the caller's address ("" for none).
 //
-// The refusal does not say which was wrong (ErrBadLogin); a disabled user
-// and a throttled one answer the same in HTTP. A row that cannot be written
-// does not turn a refusal into a login.
+// The refusal does not say which was wrong (ErrBadLogin). A row that cannot be written does not turn
+// a refusal into a login.
 func (s *Service) Login(ctx context.Context, login, password, peer string) (string, *store.Session, error) {
 	const op = "login"
 	keys := loginKeys(login, peer)
@@ -299,10 +288,9 @@ func (s *Service) Login(ctx context.Context, login, password, peer string) (stri
 	return token, sess, nil
 }
 
-// auditRefused records a refused login: an audit row of its own — the
-// reason and the peer, the user by its actor when the login exists. A login
-// that does not exist is not named in the row: a password typed into the
-// login's field would otherwise reach the log.
+// auditRefused records a refused login: an audit row with the reason and the peer, the user by its actor
+// when the login exists. A login that does not exist is not named in the row: a password typed into
+// the login's field would otherwise reach the log.
 func (s *Service) auditRefused(ctx context.Context, actor, reason, peer string) {
 	detail := map[string]any{"reason": reason}
 	if peer != "" {
@@ -326,10 +314,9 @@ func newSessionToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// SessionToken resolves what a cookie carries into the token the admin API
-// admits: ONE read, on the server's clock. The token carries the admin scope
-// alone and no bundle restriction. Its id is the session's: a task a session
-// claims is held by that session.
+// SessionToken resolves what a cookie carries into the token the admin API admits: ONE read, on the
+// server's clock. The token carries the admin scope alone and no bundle restriction; its id is the
+// session's, so a task a session claims is held by that session.
 func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token, error) {
 	const op = "session"
 	token = strings.TrimSpace(token)
@@ -355,9 +342,8 @@ func (s *Service) UserOfSession(ctx context.Context, token string) (*store.User,
 	return s.publicUser(ctx, sess.UserID)
 }
 
-// Logout ends the session a token carries, with its audit row
-// `session.logout` in the request that deletes it. A token that is unknown
-// is ErrNotFound; one whose session ran out is removed, with no row.
+// Logout ends the session a token carries, with its audit row `session.logout` in the request that
+// deletes it. A token that is unknown is ErrNotFound; one whose session ran out is removed, with no row.
 func (s *Service) Logout(ctx context.Context, token string) error {
 	const op = "logout"
 	hash := hashToken(strings.TrimSpace(token))
@@ -408,9 +394,8 @@ func (s *Service) ListUsers(ctx context.Context) ([]store.User, error) {
 	return users, nil
 }
 
-// SetUserPassword replaces a user's password; the audit row `user.passwd`
-// rides the request. The user's sessions live on: `capsa user disable` is
-// what ends them.
+// SetUserPassword replaces a user's password; the audit row `user.passwd` rides the request. The user's
+// sessions live on: `capsa user disable` is what ends them.
 func (s *Service) SetUserPassword(ctx context.Context, actor, login, password string) error {
 	if !ValidPassword(password) {
 		return ErrBadPassword
@@ -426,9 +411,8 @@ func (s *Service) SetUserPassword(ctx context.Context, actor, login, password st
 	return wrap("set user password", s.repo.SetUserPassword(ctx, u.ID, h, &store.AuditRow{Actor: actor, Action: "user.passwd"}))
 }
 
-// SetUserDisabled disables a user or enables it again, and a disabled user's
-// sessions are deleted in the same call, each with a row of its own when
-// there were any (`session.delete`). It answers how many sessions went.
+// SetUserDisabled disables a user or enables it again; a disabled user's sessions are deleted in the
+// same call, each with a row of its own. It answers how many sessions went.
 func (s *Service) SetUserDisabled(ctx context.Context, actor, login string, disabled bool) (int, error) {
 	u, err := s.userByLogin(ctx, login)
 	if err != nil {
