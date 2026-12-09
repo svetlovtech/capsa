@@ -38,12 +38,14 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      says so.
   2. Retrieval is **vector search + re-scoring, with a word search as the
      fallback**. The cross-encoder reranker (`internal/rerank`) is an opt-in
-     second stage behind `CAPSA_RERANK_BASE_URL` and judges the best chunk of
-     each of the first twenty concepts, never the first twenty chunks
-     ([the benchmark](docs/benchmark.md)). **No LLM call is in the retrieval
-     path.** The word search is **BM25 on the engine's own index over a chunk's
-     text**: every chunk is in it from its write (no vector, no backfill), and
-     `store.SearchFTS` matches the query's terms with the engine's tokeniser —
+     second stage behind `CAPSA_RERANK_BASE_URL` — once configured, on for the
+     words and off for the vectors (`CAPSA_RERANK_WORDS`, `CAPSA_RERANK_VECTOR`)
+     — and judges the best chunk of each of the first twenty concepts, never the
+     first twenty chunks ([the benchmark](docs/benchmark.md)). **No LLM call is
+     in the retrieval path.** The word search is **BM25 on the engine's own
+     index over a chunk's text**: every chunk is in it from its write (no
+     vector, no backfill), and `store.SearchFTS` matches the query's terms with
+     the engine's tokeniser —
      no language named, no stemming, no prefix, the terms ORed, the heading not
      matched. It is a fallback. **Its recall on the graph is 58.6 % R@5 and
      MRR@10 0.419** — through the product, 75 questions, 2026-12-05
@@ -144,7 +146,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `internal/feedsignal/` | The change feed's wake: `New()`, `(*Signal).Ping()`, `(*Signal).Wake()`. | A leaf: the repository pings it after a write (`repo.SetWake`) and the event streams' reader waits on it. A wake says that something changed and never what — the rows are read from the feed. A nil `Signal` is nobody's: `Ping` does nothing, `Wake` never yields. |
 | `internal/httpx/` | JSON/error writers (`{"detail": ...}`), `StatusError`, query parsers. | |
 | `internal/mcp/` | The MCP server: `schemas.go` (every input schema: `additionalProperties: false`, every property described), one file per tool family — `tools.go`, `tasks.go`, `lint.go`, `health.go`, `literal.go` (`memory_grep`, off by default) — beside `errors.go` (`require`, `fail`), `budget.go`, `cursor.go`, `server.go`, and the Events extension over the change feed — `events.go` (`events/list`, `events/poll`), `events_reader.go` (the one reader of the feed), `events_stream.go` (`events/stream`, on `/mcp` alone). | An output struct is the tool's output schema — the SDK derives it. [docs/mcp.md](docs/mcp.md) is the contract; §4 is the recipe. A frame carries identifiers only, and a stream's token is looked up again before every delivery (§6a). |
-| `internal/rerank/` | The optional cross-encoder stage: `APIForHost`. | Off unless `CAPSA_RERANK_BASE_URL` is set; a failure falls back to the search order. |
+| `internal/rerank/` | The optional cross-encoder stage: `APIForHost`. | Off unless `CAPSA_RERANK_BASE_URL` is set, then on for the words and off for the vectors (`CAPSA_RERANK_WORDS`, `CAPSA_RERANK_VECTOR`); one call is bounded by `CAPSA_RERANK_TIMEOUT_SECONDS` (30 s); a failure falls back to the search order. |
 | `internal/service/` | Domain logic: import/export, put/deprecate (`near.go`: `NearOf`), `Search` (vector → reranker → `lexRerank` → `diversify`), the near pass (`near_pass.go`: `NearPass`, `NearPassAll`, `NearWaiting`, `NearEdges`), the hygiene of a stored bundle (`hygiene.go`), tokens, indexing, logs, `users.go` (the console's login: PBKDF2-HMAC-SHA256 at 600,000, the throttle, `Login`, `SessionToken` (ONE read; the token is named by the login the session carries), `Logout`, `ExpireSessions`, `AddUser`), and `mayWrite`, the write-scope check at every tool and route that writes a concept. | It never speaks to the graph. `NearOf` is a read of its own after the write, never inside its request, and unlogged. The near pass asks no provider and no model. The reranker gets the best chunk of each of the first `RerankCandidates` concepts (`onePerConcept`); `diversify` keeps one chunk of a concept among the first eight hits. |
 | `internal/service/edit.go`, `write_options.go` | `EditConcept` (`Edit{Section, Content, Append, Delete, Rename}`); `ExpectVersion`, `MustNotExist`, `ErrVersionConflict`, `StoredVersion`. | `expected_version` means one thing everywhere: absent is no check, `0` creates only, `n` must match. A retried write of unchanged content is a no-op success, never a conflict. A section edit refuses every Task (`ErrTaskBody`). |
 | `internal/service/rows.go` | `chunkInputs`, `linkInputs`, `conceptRow`: a parsed concept onto the rows the store takes — the concept, its chunks, its links — and the links made again from the stored files (`relinkBundleWith`). | |
@@ -469,7 +471,7 @@ CI (`.github/workflows/ci.yml`) runs the same list, and the `Workflows` workflow
 The details and the measurements: [docs/design.md](docs/design.md). Done means
 on `main`.
 
-1. The reranker's candidates — done. The reranker stays opt-in and off by default.
+1. The reranker's candidates — done. The reranker stays opt-in: behind its address, on for the words and off for the vectors.
 2. `memory_edit` and `memory_changes` — done.
 3. Embedding model identity — done; the byte budget is `CAPSA_MCP_MAX_RESULT_BYTES`.
 4. Files and assets — not built.
