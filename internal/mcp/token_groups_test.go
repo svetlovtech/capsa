@@ -51,7 +51,7 @@ func TestGroupsMet(t *testing.T) {
 	}
 	for name, c := range map[string]struct{ installation, token, want string }{
 		"a token without the field sees the installation's":  {groupsMemoryTasks, "", groupsMemoryTasks},
-		"on every group, nothing given":                      {"", "", "consolidate,lint,memory,tasks"},
+		"on every group, nothing given":                      {"", "", "lint,memory,tasks"},
 		"core narrows memory to its tools":                   {"", GroupCore, GroupCore},
 		"core with a group":                                  {"", " core,tasks ", groupsCoreTasks},
 		"core is within memory":                              {"", "core,memory", GroupMemory},
@@ -59,7 +59,7 @@ func TestGroupsMet(t *testing.T) {
 		"one both hold":                                      {groupsMemoryTasks, groupsCoreTasks, groupsCoreTasks},
 		"the installation's core and the token's memory":     {GroupCore, "memory,lint", GroupCore},
 		"an installation of core alone":                      {GroupCore, "", GroupCore},
-		"every group on both sides":                          {"", "tasks,lint,consolidate,memory", "consolidate,lint,memory,tasks"},
+		"every group on both sides":                          {"", "tasks,lint,memory", "lint,memory,tasks"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			server, err := ParseGroups(c.installation)
@@ -89,7 +89,7 @@ func TestTokenGroupsNarrowTheCatalog(t *testing.T) {
 	e := f.endpoint(t, plain)
 	assert.Equal(t, slices.Concat(core, tasks, []string{toolMemoryWhoami}), mustNames(t, e), "the core tools, the tasks, memory_whoami last")
 	// A tool the token's groups leave out is an unknown tool on its server.
-	for _, tool := range []string{toolMemoryList, toolMemoryChanges, toolMemoryRemember, toolMemoryInbox, toolOKFLint, toolMemoryHealth} {
+	for _, tool := range []string{toolMemoryList, toolMemoryChanges, toolOKFLint, toolMemoryHealth} {
 		status, unknown := e.rpc("tools/call", `{"name":"`+tool+`","arguments":{}}`)
 		assert.Equal(t, http.StatusBadRequest, status, tool)
 		assert.Equal(t, -32602, unknown.Error.Code, tool)
@@ -105,9 +105,9 @@ func TestTokenGroupsNarrowTheCatalog(t *testing.T) {
 	assert.Equal(t, []string{toolMemorySearch, toolMemoryGet, toolMemoryWhoami}, mustNames(t, reader))
 	assert.Contains(t, reader.fails(toolMemoryStore, `{"bundle":"ops","path":"x","content":"c"}`), `this token (reader-lean) has no "write" scope`)
 
-	// A token without the field sees the installation's: eighteen tools,
+	// A token without the field sees the installation's: fifteen tools,
 	// as before the token carried a group.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 18)
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 15)
 
 	// The installation's groups are met with the token's: a group the
 	// installation leaves out is on no token's listing.

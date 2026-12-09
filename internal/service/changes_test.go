@@ -114,7 +114,7 @@ func TestRecentChangesIsTheBundlesOwnWindow(t *testing.T) {
 
 // The feed shows what changed the knowledge, in order, with the version after each change: two
 // writes of one concept are two rows with two versions. It does not show what is not a change of
-// knowledge — a token, an episode, an empty bundle's creation, a lint run's summary, a no-op write.
+// knowledge — a token, an empty bundle's creation, a lint run's summary, a no-op write.
 func TestChangesShowsWhatChanged(t *testing.T) {
 	svc, _ := newService(t, embed.NewFake(store.VectorDim))
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
@@ -146,10 +146,8 @@ func TestChangesShowsWhatChanged(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = svc.FixBundle(t.Context(), writer, "kb", true)
 	require.NoError(t, err)
-	// Not changes: a token, an episode, an empty bundle.
+	// Not changes: a token, an empty bundle.
 	_, _, err = svc.CreateToken(t.Context(), fixtureAdmin, fixtureOther, nil, nil)
-	require.NoError(t, err)
-	_, err = svc.Remember(t.Context(), writer, "kb", "a note nobody searches")
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), fixtureAdmin, "empty", "", "")
 	require.NoError(t, err)

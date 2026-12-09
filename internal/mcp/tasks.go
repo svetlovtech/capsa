@@ -22,7 +22,7 @@ var (
 	taskCreateTool = &gomcp.Tool{
 		Name: "task_create",
 		Description: "Leave work for later or for another agent: a title and the work as body; depends_on are tasks to finish first. " +
-			"derived_from cites the episodes it comes from. Does not claim it: task_claim does.",
+			"Does not claim it: task_claim does.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskCreateSchema),
 	}
@@ -86,7 +86,6 @@ type taskCreateInput struct {
 	Path        string   `json:"path"`
 	DependsOn   []string `json:"depends_on"`
 	Body        string   `json:"body"`
-	DerivedFrom []int64  `json:"derived_from"`
 }
 
 type taskCreateOutput struct {
@@ -244,13 +243,9 @@ func (s *Server) taskCreate(ctx context.Context, _ *gomcp.CallToolRequest, in ta
 	if res != nil {
 		return res, out, nil
 	}
-	var opts []service.WriteOption
-	if len(in.DerivedFrom) > 0 {
-		opts = append(opts, service.DerivedFrom(in.DerivedFrom))
-	}
 	v, err := s.svc.TaskCreate(ctx, tok, in.Bundle, service.TaskInput{
 		Path: in.Path, Title: in.Title, Description: in.Description, DependsOn: in.DependsOn, Body: in.Body,
-	}, opts...)
+	})
 	if err != nil {
 		return fail("task_create", err), out, nil
 	}

@@ -37,11 +37,10 @@ import (
 //	`Concept`   | `$id` = the concept id; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `path`, `key` = `slug + "/" + path`, `type`, `title`, `description`, `tags`[] (the export's), `status`, `stale_after`? (i64 ms), `stale_malformed`, `superseded_by`, `trust_tier`, `frontmatter` (JSON string), `body`, `content`, `content_hash`, `version` (i64), `created_by`, `created_at`, `updated_at` (i64 ms), `link_paths`[] (the bundle-relative paths its links name), `near_model`? (the identity that made its `NEAR` edges), `near_queued`? (its key, only while it waits for the near pass: the page of the waiting walks it; gone with the edges); for a Task only: `lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until` (i64 ms) — absent when nobody holds it — and, when the claim's source named them, `lease_session`, `lease_harness`, `lease_machine` (identifiers; absent when it did not); for a Task only, `rank` (i64: the order of the board — the file's `x-capsa-rank`, or the instant of `created_at` where nobody ordered it) | `key` unique AND range asc (the listing: one bound, cut to the bundle's prefix); `bundle_id` eq; `type` eq; `status` eq; `id` eq; `rank` range asc (the task queue's order: every task has one — the concept write gives it at the creation, a pass at the server's start gives the tasks written before it theirs); `near_queued` range asc (the near pass's page: one bound) |
 //	`Chunk`     | `$id`; an edge from its concept; `ord` (i64), `heading`, `text`, `embedding`? (f32[]), `embedding_model`?, `pending` (bool: no vector yet, or one another known model made — it keeps that vector until it is made again), `queued`? (a string, only while pending: the concept's `key`, a space, the ordinal in six digits — the indexer's page walks it; gone with the flag) | `text` BM25; `embedding` vector cosine (dim = the model's); `pending` eq; `embedding_model` eq; `queued` range asc
 //	`Version`   | `$id`; an edge from its concept; `version` (i64), `content`, `content_hash`, `actor`, `created_at` (i64 ms) | —
-//	`Episode`   | `$id`; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `content`, `actor`, `happened_at` (i64 ms), `seq` (f64 from the episode counter: the episode's id and the queue's order), `pending` (bool: not consolidated), `consolidated_at`? (i64 ms), `outcome`, `paths`? (the concepts an applied mark wrote), `task`? (the task a review holds them for), `embedded` (bool), `embedding`?, `embedding_model`? | `bundle_id` eq; `pending` eq; `embedded` eq; `seq` range asc AND eq; `embedding_model` eq; `embedding` vector cosine; `content` BM25 (memory_inbox with `q` finds a waiting episode by its words: the index is there from the episode's write, and `pending` inside the request keeps a consolidated episode out of every answer)
-//	`Token`     | `id` (uuid), `name`, `hash` (SHA-256 hex), `prefix`, `scopes`[], `bundle_ids`[] (uuids; absent = all), `tool_groups`[]? (the token's own tool groups — `core` and the four groups; absent = the installation's `CAPSA_TOOLS`), `created_at`, `last_used_at`?, `revoked_at`? (i64 ms), `called`? (what a revoked token was named: the revoke writes it and makes `name` `<called>#revoked-<the first eight of the id>`, so the name is free again; absent on a live token and on a token revoked before it was kept) | `name` unique; `hash` unique; `id` eq
+//	`Token`     | `id` (uuid), `name`, `hash` (SHA-256 hex), `prefix`, `scopes`[], `bundle_ids`[] (uuids; absent = all), `tool_groups`[]? (the token's own tool groups — `core` and the three groups; absent = the installation's `CAPSA_TOOLS`), `created_at`, `last_used_at`?, `revoked_at`? (i64 ms), `called`? (what a revoked token was named: the revoke writes it and makes `name` `<called>#revoked-<the first eight of the id>`, so the name is free again; absent on a live token and on a token revoked before it was kept) | `name` unique; `hash` unique; `id` eq
 //	`Audit`     | `seq` (f64 from the audit counter), `at` (i64 ms), `token_id`?, `actor`, `action`, `bundle`? (slug), `bundle_id`?, `path`?, `detail` (JSON string), `changed`? | `seq` range asc; `bundle_id` eq; `action` eq; `changed` eq; `path` eq
 //	`QueryLog`  | `$id`; `token_id`?, `tool`, `query`, `bundle`?, `mode`, `latency_ms`, `results`, `top_score`?, `hits`? (the keys `slug/path` of at most eight concepts the search answered, in their order — identifiers), `at` (i64 ms), `nid` (the node's own id, set by the entry after the create — a unique, monotonic sort key, because `at` ties at a millisecond) | `at` range; `nid` range asc; `tool` eq; `mode` eq
-//	`Counter`   | `name`, `value` (f64) — `audit` orders the change feed, `episode` numbers the episodes from 1; `query_log:` is the query log's watermark (`value`: the `at` of the last row folded, an i64) and `query_log:<tool>` a tool's sums (`calls`, `vector_calls`, `latency_sum`, `results_sum`: f64; `last_at`: i64 ms) | `name` unique; `name` range (the statistics read the query log's counters by one bound) |
+//	`Counter`   | `name`, `value` (f64) — `audit` orders the change feed; `query_log:` is the query log's watermark (`value`: the `at` of the last row folded, an i64) and `query_log:<tool>` a tool's sums (`calls`, `vector_calls`, `latency_sum`, `results_sum`: f64; `last_at`: i64 ms) | `name` unique; `name` range (the statistics read the query log's counters by one bound) |
 //	`Meta`      | `name`, `value` (strings) — `embedding_model`: the model the store was last indexed with | `name` unique
 //	`Tag`       | `name` | `name` unique — a concept's tags are `HAS_TAG` edges to these nodes (a search filters by tag through them: the engine has no membership predicate over an array); `Concept.tags` stays for the export
 //	`TaskNote`  | `$id`; an edge from its task; `at` (i64 ms, the server's clock), `actor` (the token's id, as an audit row names it), `text` (1–2,000 characters), `nid` (the node's own id, set by the entry after the create — the journal's order: no counter) | — (read through the traversal from the task, never as a label scan)
@@ -68,8 +67,7 @@ import (
 // (docs/helixdb.md §3).
 //
 // Edges: `HAS_CONCEPT` (Bundle → Concept), `HAS_CHUNK` (Concept → Chunk),
-// `HAS_VERSION` (Concept → Version),
-// `HAS_EPISODE` (Bundle → Episode), `CITES` (Episode → Concept), `LINKS`
+// `HAS_VERSION` (Concept → Version), `LINKS`
 // (Concept → Concept, `kind` a property of the edge), `HAS_TAG`
 // (Concept → Tag), `NEAR` (Concept → Concept: the nearest concepts by the
 // vectors of the chunks; `score` and `embedding_model` are properties of the
@@ -88,7 +86,6 @@ const (
 	LabelConcept  = "Concept"
 	LabelChunk    = "Chunk"
 	LabelVersion  = "Version"
-	LabelEpisode  = "Episode"
 	LabelTag      = "Tag"
 	LabelToken    = "Token"
 	LabelAudit    = "Audit"
@@ -106,7 +103,7 @@ const (
 
 // Labels lists every label, for a store that is emptied or counted.
 var Labels = []string{
-	LabelBundle, LabelConcept, LabelChunk, LabelVersion, LabelEpisode,
+	LabelBundle, LabelConcept, LabelChunk, LabelVersion,
 	LabelTag, LabelToken, LabelAudit, LabelQueryLog, LabelCounter, LabelMeta, LabelTaskNote,
 	LabelUser, LabelSession,
 }
@@ -117,6 +114,14 @@ var Labels = []string{
 // nothing — and no request names either any more. The nodes a past build
 // stored stay in place behind their concepts: served by nothing, counted by
 // nothing (Labels), and they outlive the concept's own delete.
+//
+// Two names left this contract with the episode log (CHANGELOG,
+// «Removed»): the label `Episode` with its edge `HAS_EPISODE` (Bundle →
+// Episode), the edge `CITES` (Episode → Concept) and the indexes built over
+// them. The same holds: a start drops nothing — an index that is on the
+// server stays, and Ensure builds what is missing and touches nothing else
+// — and a stored Episode node stays behind its bundle: read by no request,
+// counted by nothing (Labels), and it outlives the bundle's own delete.
 
 // The edge types of the graph: what hangs under a node hangs behind an edge.
 // A child (chunk, version) is replaced inside its parent's own write.
@@ -126,8 +131,6 @@ const (
 	EdgeHasConcept = "HAS_CONCEPT"
 	EdgeHasChunk   = "HAS_CHUNK"
 	EdgeHasVersion = "HAS_VERSION"
-	EdgeHasEpisode = "HAS_EPISODE"
-	EdgeCites      = "CITES"
 	EdgeLinks      = "LINKS"
 	EdgeHasTag     = "HAS_TAG"
 	// EdgeNear joins a concept to one of its nearest concepts of its bundle.
@@ -145,8 +148,6 @@ const (
 const (
 	// AuditCounter orders the change feed: every audit row's `seq`.
 	AuditCounter = "audit"
-	// EpisodeCounter numbers the episodes, from 1: an episode's id.
-	EpisodeCounter = "episode"
 	// QueryLogCounter is the name of the query log's watermark in the label
 	// Counter: its `value` is the `at` of the last row folded into the
 	// tools' counters, whose names are QueryLogCounter and the tool's after
@@ -159,52 +160,44 @@ const (
 // in the doctor, and in the answer of Ensure. The name is the label and the
 // property, lower-cased; a second index of one property says what it is for.
 const (
-	IdxBundleSlug            = "bundle.slug"       // unique: a bundle is named by it
-	IdxBundleID              = "bundle.id"         // a token's bundle restriction names ids
-	IdxConceptKey            = "concept.key"       // unique: the bundle's slug and the path
-	IdxConceptKeyRange       = "concept.key.range" // the listing: one bound, cut to the bundle's prefix
-	IdxConceptID             = "concept.id"        // chunks, leases, episodes and tools name it
-	IdxConceptBundleID       = "concept.bundle_id"
-	IdxConceptType           = "concept.type"
-	IdxConceptStatus         = "concept.status"
-	IdxConceptRank           = "concept.rank"        // the task queue's order
-	IdxConceptNearQueued     = "concept.near_queued" // the near pass's page: the concepts that wait for their edges
-	IdxChunkText             = "chunk.text"          // BM25: the word search
-	IdxChunkTextNorm         = "chunk.text_norm"     // BM25: the word search's opt-in normalisation (CAPSA_FTS_NORM=1)
-	IdxChunkPending          = "chunk.pending"
-	IdxChunkQueued           = "chunk.queued"          // the indexer's page: the pending chunks in the concept's key order
-	IdxChunkEmbeddingModel   = "chunk.embedding_model" // the model-switch pass finds the old model's chunks
-	IdxEpisodeBundleID       = "episode.bundle_id"
-	IdxEpisodePending        = "episode.pending"
-	IdxEpisodeEmbedded       = "episode.embedded"
-	IdxEpisodeSeq            = "episode.seq"    // the queue's order
-	IdxEpisodeSeqEq          = "episode.seq.eq" // episodes are looked up by lists of ids
-	IdxEpisodeEmbeddingModel = "episode.embedding_model"
-	IdxEpisodeContent        = "episode.content" // BM25: memory_inbox's q finds the waiting episodes by their words
-	IdxMetaName              = "meta.name"       // unique
-	IdxTagName               = "tag.name"        // unique
-	IdxTokenName             = "token.name"      // unique
-	IdxTokenHash             = "token.hash"      // unique: the SHA-256 of the plaintext
-	IdxTokenID               = "token.id"        // revocation, the audit log
-	IdxAuditSeq              = "audit.seq"       // the change feed walks it in order
-	IdxAuditBundleID         = "audit.bundle_id"
-	IdxAuditAction           = "audit.action"       // the feed's fifteen kinds
-	IdxAuditChanged          = "audit.changed"      // the feed hides a write that changed nothing
-	IdxAuditPath             = "audit.path"         // the feed of one concept
-	IdxCounterName           = "counter.name"       // unique: the counters
-	IdxCounterNameRange      = "counter.name.range" // the query log's statistics read their counters: one bound after the watermark
-	IdxQueryLogAt            = "query_log.at"
-	IdxQueryLogTool          = "query_log.tool"   // the statistics by tool
-	IdxQueryLogMode          = "query_log.mode"   // the statistics' split by mode (the reads family)
-	IdxQueryLogNid           = "query_log.nid"    // the newest queries, in a unique order
-	IdxUserLogin             = "user.login"       // unique: nobody logs in under another's name
-	IdxUserLoginRange        = "user.login.range" // the listing, in login order: one bound
-	IdxUserID                = "user.id"          // a session names its user
-	IdxSessionHash           = "session.hash"     // unique: the SHA-256 of the token the holder sent
-	IdxSessionUserID         = "session.user_id"
-	IdxSessionExpiresAt      = "session.expires_at" // the janitor's page: the sessions that ran out
-	IdxChunkVector           = "chunk.embedding"
-	IdxEpisodeVec            = "episode.embedding"
+	IdxBundleSlug          = "bundle.slug"       // unique: a bundle is named by it
+	IdxBundleID            = "bundle.id"         // a token's bundle restriction names ids
+	IdxConceptKey          = "concept.key"       // unique: the bundle's slug and the path
+	IdxConceptKeyRange     = "concept.key.range" // the listing: one bound, cut to the bundle's prefix
+	IdxConceptID           = "concept.id"        // chunks, leases and tools name it
+	IdxConceptBundleID     = "concept.bundle_id"
+	IdxConceptType         = "concept.type"
+	IdxConceptStatus       = "concept.status"
+	IdxConceptRank         = "concept.rank"        // the task queue's order
+	IdxConceptNearQueued   = "concept.near_queued" // the near pass's page: the concepts that wait for their edges
+	IdxChunkText           = "chunk.text"          // BM25: the word search
+	IdxChunkTextNorm       = "chunk.text_norm"     // BM25: the word search's opt-in normalisation (CAPSA_FTS_NORM=1)
+	IdxChunkPending        = "chunk.pending"
+	IdxChunkQueued         = "chunk.queued"          // the indexer's page: the pending chunks in the concept's key order
+	IdxChunkEmbeddingModel = "chunk.embedding_model" // the model-switch pass finds the old model's chunks
+	IdxMetaName            = "meta.name"             // unique
+	IdxTagName             = "tag.name"              // unique
+	IdxTokenName           = "token.name"            // unique
+	IdxTokenHash           = "token.hash"            // unique: the SHA-256 of the plaintext
+	IdxTokenID             = "token.id"              // revocation, the audit log
+	IdxAuditSeq            = "audit.seq"             // the change feed walks it in order
+	IdxAuditBundleID       = "audit.bundle_id"
+	IdxAuditAction         = "audit.action"       // the feed filters by kind
+	IdxAuditChanged        = "audit.changed"      // the feed hides a write that changed nothing
+	IdxAuditPath           = "audit.path"         // the feed of one concept
+	IdxCounterName         = "counter.name"       // unique: the counters
+	IdxCounterNameRange    = "counter.name.range" // the query log's statistics read their counters: one bound after the watermark
+	IdxQueryLogAt          = "query_log.at"
+	IdxQueryLogTool        = "query_log.tool"   // the statistics by tool
+	IdxQueryLogMode        = "query_log.mode"   // the statistics' split by mode (the reads family)
+	IdxQueryLogNid         = "query_log.nid"    // the newest queries, in a unique order
+	IdxUserLogin           = "user.login"       // unique: nobody logs in under another's name
+	IdxUserLoginRange      = "user.login.range" // the listing, in login order: one bound
+	IdxUserID              = "user.id"          // a session names its user
+	IdxSessionHash         = "session.hash"     // unique: the SHA-256 of the token the holder sent
+	IdxSessionUserID       = "session.user_id"
+	IdxSessionExpiresAt    = "session.expires_at" // the janitor's page: the sessions that ran out
+	IdxChunkVector         = "chunk.embedding"
 )
 
 // vectorDim is a width Indexes is asked for when every index is wanted: the
@@ -249,8 +242,8 @@ func (i Index) Unique() bool { return i.desc != nil && i.desc.unique }
 
 // Indexes is every index of the graph. dim is the width of the embedding
 // vectors, 0 when no embeddings provider is configured: an index has one
-// dimension (the server's documentation, read 2026-12-04), so the two vector
-// indexes exist only once that width is known. Both rank by cosine distance.
+// dimension (the server's documentation, read 2026-12-04), so the vector
+// index exists only once that width is known. It ranks by cosine distance.
 func Indexes(dim uint) []Index {
 	indexes := []Index{
 		uniqueIndex(IdxBundleSlug, LabelBundle, "slug"),
@@ -267,13 +260,6 @@ func Indexes(dim uint) []Index {
 		eqIndex(IdxChunkPending, LabelChunk, "pending"),
 		rangeIndex(IdxChunkQueued, LabelChunk, "queued"),
 		eqIndex(IdxChunkEmbeddingModel, LabelChunk, "embedding_model"),
-		eqIndex(IdxEpisodeBundleID, LabelEpisode, "bundle_id"),
-		eqIndex(IdxEpisodePending, LabelEpisode, "pending"),
-		eqIndex(IdxEpisodeEmbedded, LabelEpisode, "embedded"),
-		rangeIndex(IdxEpisodeSeq, LabelEpisode, "seq"),
-		eqIndex(IdxEpisodeSeqEq, LabelEpisode, "seq"),
-		eqIndex(IdxEpisodeEmbeddingModel, LabelEpisode, "embedding_model"),
-		newIndex(IdxEpisodeContent, LabelEpisode, "content", helix.NodeTextIndex(LabelEpisode, "content"), false),
 		uniqueIndex(IdxMetaName, LabelMeta, "name"),
 		uniqueIndex(IdxTagName, LabelTag, "name"),
 		uniqueIndex(IdxTokenName, LabelToken, "name"),
@@ -348,14 +334,13 @@ func IndexOf(label, property string) (Index, bool) {
 	return found, ok
 }
 
-// VectorIndexes are the two indexes whose width is the embedding model's, at
-// that width: what a test harness drops at one width and builds at another.
-// A store that finds another width there does not drop them — every vector
-// must be made again first.
+// VectorIndexes is the list of the indexes whose width is the embedding
+// model's, at that width — one today, chunk.embedding: what a test harness
+// drops at one width and builds at another. A store that finds another
+// width there does not drop them — every vector must be made again first.
 func VectorIndexes(dim uint) []Index {
 	return []Index{
 		newIndex(IdxChunkVector, LabelChunk, "embedding", helix.NodeVectorIndex(LabelChunk, "embedding", dim, helix.VectorDistanceCosine), false),
-		newIndex(IdxEpisodeVec, LabelEpisode, "embedding", helix.NodeVectorIndex(LabelEpisode, "embedding", dim, helix.VectorDistanceCosine), false),
 	}
 }
 
@@ -366,7 +351,10 @@ const pollInterval = 100 * time.Millisecond
 // end. Every process calls it at its start: on a store that holds them all
 // it sends one request per index and waits for nothing. Two processes that
 // call it together build each index once — the second is told of the first's
-// build. It answers with the names of the indexes it built.
+// build. An index that is on the server and not among these — one of a
+// label that left the contract — is neither dropped nor asked for: Ensure
+// builds what is missing and touches nothing else. It answers with the names
+// of the indexes it built.
 //
 // dim is the width of the embedding vectors, as in Indexes.
 func (c *Client) Ensure(ctx context.Context, dim uint) (built []string, err error) {

@@ -2,9 +2,7 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
@@ -18,40 +16,13 @@ type HygieneGroup = okf.HygieneGroup
 // HygieneKey is an unknown frontmatter key and how many concepts carry it: okf's, as every route answers the same one.
 type HygieneKey = okf.HygieneKey
 
-// HygieneBacklog is the bundle's consolidation queue, read without a page
-// of notes: how many episodes wait and when the oldest of them happened.
-type HygieneBacklog struct {
-	EpisodesWaiting int        `json:"episodes_waiting"`
-	OldestAt        *time.Time `json:"oldest_at,omitempty"`
-}
-
 // Hygiene says where the mess of a stored bundle is: not a finding a line,
 // but the counts — of the whole bundle, then by folder, by type and by
-// writer — and the backlog. The counts and the rows are okf.HygieneSummary's,
-// made by okf.HygieneOf as a directory's are; the backlog is the service's.
+// writer. The counts and the rows are okf.HygieneSummary's, made by
+// okf.HygieneOf as a directory's are.
 // Counts and identifiers only leave the service: no body, no title, no description.
 type Hygiene struct {
 	okf.HygieneSummary
-	Backlog HygieneBacklog `json:"backlog"`
-}
-
-// MarshalJSON is the document as the service first answered it: the
-// summary's keys in their order, the backlog last. Left to the encoder
-// alone, the keys of an embedded struct come after the outer type's own.
-func (h Hygiene) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value, as the route's view holds one
-	head, err := json.Marshal(h.HygieneSummary)
-	if err != nil {
-		return nil, fmt.Errorf("the hygiene of a bundle as JSON: %w", err)
-	}
-	tail, err := json.Marshal(h.Backlog)
-	if err != nil {
-		return nil, fmt.Errorf("a backlog as JSON: %w", err)
-	}
-	var out []byte
-	out = append(out, head[:len(head)-1]...)
-	out = append(out, `,"backlog":`...)
-	out = append(out, tail...)
-	return append(out, '}'), nil
 }
 
 // Hygiene summarizes the hygiene of a stored bundle: one lint of it, as
@@ -71,7 +42,7 @@ func (s *Service) LintHygieneAs(ctx context.Context, slug string) (*LintReport, 
 
 // lintWithHygiene is the one read behind Hygiene: the bundle linted once,
 // and the summary built over the report and the concepts by the one grouping
-// both make (okf.HygieneOf), with the backlog after it.
+// both make (okf.HygieneOf).
 func (s *Service) lintWithHygiene(ctx context.Context, tok *store.Token, slug string) (*LintReport, *Hygiene, error) {
 	b, scan, err := s.storedBundle(ctx, tok, slug)
 	if err != nil {
@@ -81,15 +52,6 @@ func (s *Service) lintWithHygiene(ctx context.Context, tok *store.Token, slug st
 	if err != nil {
 		return nil, nil, fmt.Errorf("lint bundle %s: %w", slug, err)
 	}
-	waiting, oldest, err := s.repo.CountEpisodeQueue(ctx, b.ID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("hygiene bundle %s: %w", slug, err)
-	}
 	report := &LintReport{Bundle: b.Slug, OKFVersion: scan.Version, Source: LintSourceStored, LintReport: *rep}
-	backlog := HygieneBacklog{EpisodesWaiting: waiting}
-	if !oldest.IsZero() {
-		at := oldest.UTC()
-		backlog.OldestAt = &at
-	}
-	return report, &Hygiene{HygieneSummary: *okf.HygieneOf(b.Slug, rep, okf.FactsOf(scan.Concepts)), Backlog: backlog}, nil
+	return report, &Hygiene{HygieneSummary: *okf.HygieneOf(b.Slug, rep, okf.FactsOf(scan.Concepts))}, nil
 }

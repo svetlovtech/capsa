@@ -1,77 +1,76 @@
-// The Kanban board of the tasks: who holds which task,
-// until when, and what is blocked by what. Routes: /board (every bundle's
-// board — a bundle that holds a task is a group, in the listing's order) and
-// /board/<slug> (a bundle's own board: five columns — open, in progress,
-// done, failed, cancelled — a card a task, in the board's order; the first
-// ready card of Open is what task_claim next takes, and it is marked).
+// The Board (/board, /board/<slug>): what is moving, what is next and what needs a person.
+// The server names the lane of every card and the health of its lease; the page draws what it
+// is told, and no rule of the Board lives here. From 1100px: three columns — Ready, In
+// progress, Needs a look — and a narrow Closed rail; Waiting is a folded group at the foot of
+// Ready. Under 760px one lane is shown at a time behind a segmented control that carries the
+// counts.
 //
-// Board is one bundle's board, mounted once on /board/<slug> and once a
-// group on /board: the same cards, the keyboard, the drag and the dialogs —
-// no second copy of a card. The keyboard scope and the live region are a
-// board's own. A group is the smaller page — 10 cards a column — and «all N»
-// in its head is the way to the bundle's own board.
+// /board is every bundle's tasks in the same lanes — a card carries its bundle, the head
+// filters by bundle — and /board/<slug> one bundle's. One Board draws both: the same cards,
+// the keyboard, the drag and the dialogs.
 //
-// A move is the transition an agent would make — through the service's own
-// route, under the same lease, version and audit row — and a drag is a wish
-// until the answer comes: a card an agent claimed comes back, with who holds
-// it and until when. Keyboard first: a focused card moves between the
-// columns and within one with the arrows, and the announce names the column
-// and the place; the pointer drags second. Nothing is animated, so nothing
-// moves under prefers-reduced-motion. Kept current by the audit, and the poll
-// is the page's, never a board's: one timer, a page every 5 s while the tab
-// is visible, and when the log moves — a task.* row, the edit of a card
-// shown, or a whole page of fresh rows — every board reads itself again (a
-// row of the audit names no bundle) — and a bundle without a task is no
-// group but is watched: its board is read again too, one card a column, and
-// the first task made in it mounts its group while the page is open. A
-// failed poll is said once for the page,
-// with its Try again; a board's own failed read is said in the board. There
-// is no Refresh: a write of a board is followed by its own read, which
-// settles the poll past its row. A card is edited in its menu: the title, the
-// description, the dependencies and the body, through the route that changes
-// the four and nothing else. Under 760px the board is a list by a status
-// (`shown`, the select): one column's cards as rows, full width — the lease
-// line whole, the row growing with it — and the arrows still take a card to
-// the next column, which is the one shown then. No websocket. Every string of
-// the API is a text node.
+// A move is the transition an agent would make — through the service's own route, under the
+// same lease, version and audit row — and a drag is a wish until the answer comes: a refused
+// move is said on its card, with why and who holds it. Keyboard first: a card's «⋯» takes the
+// arrows (up and down reorder it in its lane, left and right make the transition that goes
+// that way), and Enter or the menu key opens its actions; fail and cancel ask once. Nothing is
+// animated, so nothing moves under prefers-reduced-motion.
+//
+// Kept current by the audit, and the poll is the page's: one timer, a page every 5 s while the
+// tab is visible, and when the log moves — a task.* row, the edit of a card shown, or a whole
+// page of fresh rows — the boards are read again (a row of the audit names no bundle). A
+// failed poll is said once for the page, with its Try again. There is no Refresh: a write is
+// followed by its own read of the bundle written, which settles the poll past its row. A
+// bundle's answer is published as it comes — one that stalls hides no other — and only a
+// bundle's newest read is shown: a poll's read that ends after a write's reread is dropped.
+// Every string of the API is a text node.
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { Link } from './router.jsx'
 import { browseTo } from './reader.jsx'
-import { Alert, Dialog, Failure, Loading, View, When } from './ui.jsx'
+import { Alert, Dialog, Failure, Loading, View } from './ui.jsx'
+import {
+  ACTION,
+  COLUMNS,
+  LANES,
+  RAIL,
+  RAILS,
+  REASON,
+  actionsOf,
+  ago,
+  arrowOf,
+  countOf,
+  cutMiddle,
+  dropAction,
+  figuresOf,
+  holderOnce,
+  inRail,
+  initialOf,
+  keyOf,
+  laneOf,
+  leaseWords,
+  merge,
+  neighbourOf,
+  pathsOf,
+  reads,
+  placeOf,
+  requestOf,
+  short,
+  shownLane,
+  stamp,
+} from './board-data.js'
 import './board.css'
 
 const enc = (s) => encodeURIComponent(s)
 const apiBase = (slug) => `/api/admin/bundles/${enc(slug)}`
-// PAGE is how many cards a column of a bundle's own board shows; GROUP_PAGE,
-// of a group on /board. The rest is the listing's.
+// PAGE is how many cards a lane of a bundle's own board shows; GROUP_PAGE, of a bundle's on
+// /board. The rest is the listing's.
 const PAGE = 50
 const GROUP_PAGE = 10
-// The poll: a page of the audit every 5 s; a whole page of fresh rows means
-// some were missed, and the boards are read again.
+// The poll: a page of the audit every 5 s; a whole page of fresh rows means some were
+// missed, and the boards are read again.
 const POLL_MS = 5000
 const POLL_ROWS = 5
-
-// COLUMNS is the board's columns as the API answers them, in its order.
-const COLUMNS = [
-  { status: 'open', label: 'Open' },
-  { status: 'in_progress', label: 'In progress' },
-  { status: 'done', label: 'Done' },
-  { status: 'failed', label: 'Failed' },
-  { status: 'cancelled', label: 'Cancelled' },
-]
-const labelOf = (status) => COLUMNS.find((c) => c.status === status)?.label ?? status
-
-// ARROWS is where the left and the right arrows take a card, by the column
-// it is in: only the transitions that exist (a done task is not failed by a
-// drag; cancel and fail are the menu's, each with its question).
-const ARROWS = {
-  open: { 1: 'in_progress' },
-  in_progress: { '-1': 'open', 1: 'done' },
-  done: { '-1': 'in_progress' },
-  failed: { '-1': 'open' },
-  cancelled: { '-1': 'open' },
-}
 
 const count = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : '—')
 
@@ -83,41 +82,12 @@ function since(ms) {
   return `${Math.round(s / 3600)} h ago`
 }
 
-// placeOf is where a task is on a board: its column's index, its place
-// among the cards shown, and the column.
-function placeOf(data, path) {
-  const cols = data?.columns ?? []
-  for (let ci = 0; ci < cols.length; ci++) {
-    const place = (cols[ci].cards ?? []).findIndex((c) => c.path === path)
-    if (place >= 0) return { ci, place, col: cols[ci] }
-  }
-  return null
-}
+// closed ends the server's word of a refusal with a full stop when it has none, before the
+// line says who holds the card.
+const closed = (text) => (/[.!?]$/.test(text ?? '') ? '' : '.')
 
-// pathsOf is the paths of every card a board's read shows.
-function pathsOf(data) {
-  const out = new Set()
-  for (const col of data?.columns ?? []) for (const c of col.cards ?? []) out.add(c.path)
-  return out
-}
-
-// answerOf is what a board's read tells the page: the moment of the read,
-// the cards it shows and the bundle's size.
-const answerOf = (data) => ({ at: Date.now(), shown: pathsOf(data), total: data?.total ?? 0 })
-
-// shownColumn is the column the narrow screen lists: the one chosen, or
-// until then the first with a card — Open when none has one.
-function shownColumn(board, chosen) {
-  const cols = board?.columns ?? []
-  if (chosen !== null && cols[chosen]) return chosen
-  return Math.max(0, cols.findIndex((col) => col.cards?.length > 0))
-}
-
-// summary is a board's line: how many tasks, and how many are closed, how.
-function summary(board) {
-  const total = board.total ?? 0
-  return `${count(total)} task${total === 1 ? '' : 's'}; ${count(board.columns?.[2]?.count ?? 0)} done, ${count(board.columns?.[3]?.count ?? 0)} failed, ${count(board.columns?.[4]?.count ?? 0)} cancelled.`
-}
+// answerOf is what a read tells the page: the moment of the read and the paths it shows.
+const answerOf = (board) => ({ at: Date.now(), shown: pathsOf(board) })
 
 // useVisible says whether the tab is shown: a poll runs only while it is.
 function useVisible() {
@@ -130,17 +100,13 @@ function useVisible() {
   return visible
 }
 
-// useBoards is what a page of boards keeps about them: the poll of the audit
-// — one timer for the page —, each board's count of the reads the poll asked
-// for, the moment of the newest read, and what each board answered (its
-// size: a bundle without a task is no group, and is watched — Quiet). The
-// poll starts when every board has answered its first read, so its baseline
-// is taken after them. A row of the audit names no bundle, so when the log
-// moves every board reads again — and every quiet bundle with it. A failed
-// poll is a status with its reason and a retry — never a
-// silent stop; a 403 on the audit is a restricted token, and the poll stays
-// off. Its two callbacks are stable: a board keeps them in the dependencies
-// of its reads.
+// useBoards is what a page of boards keeps about them: the poll of the audit — one timer for
+// the page —, each board's count of the reads the poll asked for, the moment of the newest
+// read and what each board answered. The poll starts when every board has answered its first
+// read, so its baseline is taken after them. A row of the audit names no bundle, so when the
+// log moves every board reads again. A failed poll is a status with its reason and a retry —
+// never a silent stop; a 403 on the audit is a restricted token, and the poll stays off. Its
+// two callbacks are stable: a board keeps them in the dependencies of its reads.
 function useBoards(slugs) {
   const list = slugs.join('\n')
   const slugsRef = useRef(slugs)
@@ -148,7 +114,6 @@ function useBoards(slugs) {
   const lastSeen = useRef(null) // the newest audit id the poll has read
   const answers = useRef(new Map()) // a slug → what its last read answered, null when it failed
   const [reload, setReload] = useState({}) // a slug → how many reads the poll asked for
-  const [sizes, setSizes] = useState({}) // a slug → its total; null when its read failed; absent while it has not answered
   const [updatedAt, setUpdatedAt] = useState(null)
   const [ready, setReady] = useState(false)
   const [pollError, setPollError] = useState(null)
@@ -156,8 +121,8 @@ function useBoards(slugs) {
   const [pollNow, setPollNow] = useState(0)
   const visible = useVisible()
 
-  // A board that left the page is forgotten, and the baseline is taken
-  // again once every board that is here has answered.
+  // A board that left the page is forgotten, and the baseline is taken again once every
+  // board that is here has answered.
   useEffect(() => {
     const names = list === '' ? [] : list.split('\n')
     const keep = new Set(names)
@@ -169,18 +134,17 @@ function useBoards(slugs) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [list])
 
-  // onRead is a board's answer: the moment of its read, the cards it shows
-  // and its size — null when the read failed.
+  // onRead is a board's answer: the moment of its read and the cards it shows — null when
+  // the read failed.
   const onRead = useCallback((slug, answer) => {
     answers.current.set(slug, answer)
-    setSizes((m) => ({ ...m, [slug]: answer ? answer.total : null }))
     if (answer) setUpdatedAt((at) => (at === null ? answer.at : Math.max(at, answer.at)))
     const here = slugsRef.current
     if (here.length > 0 && here.every((s) => answers.current.has(s))) setReady(true)
   }, [])
 
-  // isShown says whether a card of that path is on the page: the edit of a
-  // card shown reads the boards again (the editor's row is concept.edit).
+  // isShown says whether a card of that path is on the page: the edit of a card shown reads
+  // the boards again (the editor's row is concept.edit).
   function isShown(path) {
     for (const answer of answers.current.values()) if (answer?.shown.has(path)) return true
     return false
@@ -195,9 +159,9 @@ function useBoards(slugs) {
     })
   }, [])
 
-  // The poll: a page of the audit while the tab is visible. The first page
-  // is the baseline; a task.* row after it, the edit of a card shown, or a
-  // whole page of fresh rows (some were missed), reads the boards again.
+  // The poll: a page of the audit while the tab is visible. The first page is the baseline;
+  // a task.* row after it, the edit of a card shown, or a whole page of fresh rows (some were
+  // missed), reads the boards again.
   useEffect(() => {
     if (!visible || pollOff || !ready) return
     let on = true
@@ -232,9 +196,8 @@ function useBoards(slugs) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, pollOff, ready, pollNow, reread])
 
-  // onWrote settles the poll's baseline past the rows a write of this page
-  // wrote — a move, a create, an edit —, so the boards are not read twice
-  // for one of them.
+  // onWrote settles the poll's baseline past the rows a write of this page wrote — a move, a
+  // create, an edit —, so the boards are not read twice for one of them.
   const onWrote = useCallback(async () => {
     if (pollOff) return
     try {
@@ -245,18 +208,18 @@ function useBoards(slugs) {
     }
   }, [pollOff])
 
-  // retry is the live line's Try again: the boards are read now, and the
-  // poll asks the log now.
+  // retry is the live line's Try again: the boards are read now, and the poll asks the log
+  // now.
   function retry() {
     reread()
     setPollNow((n) => n + 1)
   }
 
-  return { reloadOf: (slug) => reload[slug] ?? 0, sizeOf: (slug) => sizes[slug], updatedAt, pollError, pollOff, onRead, onWrote, retry }
+  return { reloadOf: (slug) => reload[slug] ?? 0, updatedAt, pollError, pollOff, onRead, onWrote, retry }
 }
 
-// Updated is the page's live line: the age of the newest read, no pulsing
-// dot. It re-renders alone.
+// Updated is the page's live line: the age of the newest read, no pulsing dot. It re-renders
+// alone.
 function Updated({ at, error, off, onRetry }) {
   const [, setTick] = useState(0)
   useEffect(() => {
@@ -273,176 +236,257 @@ function Updated({ at, error, off, onRetry }) {
         </button>
       </p>
     )
-  return <p className="board-live">Updated {since(at)} · checked every {POLL_MS / 1000} s while this tab is shown</p>
+  return (
+    <p className="board-live" title={`Checked every ${POLL_MS / 1000} s while this tab is shown`}>
+      Updated {since(at)}
+    </p>
+  )
 }
 
-// Board is one bundle's board. lead(board) is what its head says before the
-// toolbar — nothing when the board is not read yet; live is the page's live
-// line, between the keys' help and the rest; heading is the element of a
-// column's title — h2 on a bundle's page, h3 in a group; missing is said
-// when the first read fails. reload is the poll's count of the reads it
-// asked for; onRead answers the page after every read; onWrote follows a
-// write of this board.
-function Board({ slug, limit, lead, live, heading = 'h2', missing, reload, onRead, onWrote }) {
-  const base = apiBase(slug)
+// Board is the lanes of every bundle it is given: read a bundle at a time, drawn as one.
+// slugs is one bundle on /board/<slug> and every bundle on /board; limit is how many cards a
+// lane shows of a bundle; live is the page's live line in the head; missing is said when the
+// first read of the board's only bundle fails; reloadOf is the poll's count of the reads it
+// asked for; onRead answers the page after every read; onWrote follows a write of this board.
+function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
   const keysId = useId()
   const rootRef = useRef(null)
-  const dragging = useRef(null) // the path of the card being dragged
+  const dragging = useRef(null) // the key of the card being dragged
   const pendingFocus = useRef(null) // the card a move leaves focused, once the board has rendered
-  const [board, setBoard] = useState(null)
-  const [error, setError] = useState(null)
+  // boards is a slug → its board's answer, or the error of its read; null until the first
+  // answer. Each bundle's answer is published as it comes: a bundle that stalls hides no
+  // other, and it is said to be still read. boardsRef is the same map for a write's reread.
+  const [boards, setBoards] = useState(null)
+  const boardsRef = useRef(null)
+  const epoch = useRef(0) // the list: a read of the list before is dropped
+  const start = useRef(reads()) // the bundles' reads in their order: a bundle's newest is shown
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
   const [notice, setNotice] = useState(null) // a refused move: the card and why
   const [announce, setAnnounce] = useState('') // what the live region says
-  const [moving, setMoving] = useState(null) // the path of the card a move takes
+  // moving counts the writes in flight on a card, by its key: a move locks its own card and
+  // the dialog on it, and each write frees its own.
+  const [moving, setMoving] = useState(() => new Map())
+  const isMoving = (card) => moving.has(keyOf(card))
   const [dialog, setDialog] = useState(null) // { kind, card }
-  const [over, setOver] = useState(null) // what a drag is over: a path or a column
-  const [revision, setRevision] = useState(0)
-  // shown is the column the narrow screen lists (under 760px, board.css):
-  // chosen in the select, the first one with a card until then, and the one
-  // a write leaves the card in. Over 760px every column is drawn whatever it
-  // says.
+  const [over, setOver] = useState(null) // what a drag is over: a lane or a card's key
+  // shown is the lane the narrow screen lists (under 760px, board.css): chosen in the
+  // segmented control, the first column with a card until then, and the one a write leaves
+  // the card in. Over 760px every lane is drawn whatever it says.
   const [shown, setShown] = useState(null)
-  const statusId = useId()
+  const [only, setOnly] = useState('') // the bundle the head filters by
+  const [waitOpen, setWaitOpen] = useState(false) // the Waiting group, folded until opened
+  const [railSpan, setRailSpan] = useState('all') // what the Closed rail lists
+  const list = slugs.join('\n')
+  const names = list === '' ? [] : list.split('\n')
+  const namesRef = useRef(names)
+  namesRef.current = names
+  const reloads = slugs.map(reloadOf).join(',')
 
-  // The first read, and the retry after a failed one: the board starts over.
+  const readOk = (map, slug) => Boolean(map?.[slug]) && !(map[slug] instanceof Error)
+  const merged = (map, slugsHere) => merge(slugsHere.filter((slug) => readOk(map, slug)).map((slug) => ({ slug, board: map[slug] })))
+  // viewOf is the board as it is drawn — the bundle filtered for, or every one — from a
+  // read's answer.
+  const viewOf = (map) => (map ? (only && readOk(map, only) ? merged(map, [only]) : merged(map, names)) : null)
+
+  // readOne reads the board of one bundle and answers it: { value, error, shown }. An answer
+  // is published — to the page and to onRead — only while its read is the bundle's newest in
+  // the page's list: a read started before a write and ended after the write's reread would
+  // put its cards back, and its record would say the board fresh. A read that was superseded
+  // answers what the newest one did. It never rejects.
+  const readOne = useCallback(
+    (slug) => {
+      const page = epoch.current
+      return start.current(slug, api.get(`${apiBase(slug)}/tasks/board?limit=${limit}`)).then((read) => {
+        if (read.shown && alive.current && page === epoch.current) publish(slug, read.value, read.error)
+        return read
+      })
+    },
+    // publish is of this render; it reads no state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [limit, onRead],
+  )
+
+  // publish puts one bundle's answer on the page — the board stays while the others are read —
+  // and answers the page: the moment of the read and the cards it shows, null when it failed.
+  function publish(slug, board, err) {
+    const next = { ...(boardsRef.current ?? {}), [slug]: board ?? err }
+    boardsRef.current = next
+    setBoards(next)
+    onRead(slug, board ? answerOf(board) : null)
+  }
+
+  // The first read: every bundle, each published as it comes. A failed one is read again by
+  // its own line's Try again; a read of the list before is dropped by the epoch.
   useEffect(() => {
-    let on = true
-    setBoard(null)
-    setError(null)
+    epoch.current += 1
+    boardsRef.current = null
+    setBoards(null)
     setNotice(null)
     setDialog(null)
-    api.get(`${base}/tasks/board?limit=${limit}`).then(
-      (d) => {
-        if (!on) return
-        setBoard(d)
-        onRead(slug, answerOf(d))
-      },
-      (e) => {
-        if (!on) return
-        setError(e)
-        onRead(slug, null)
-      },
-    )
-    return () => {
-      on = false
+    setOnly('')
+    for (const slug of names) readOne(slug)
+    // names is derived from list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list, limit, readOne])
+
+  // readAll is the poll's read: every bundle again, each published as it comes.
+  const readAll = useCallback(() => {
+    for (const slug of namesRef.current) readOne(slug)
+    // namesRef is a ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readOne])
+
+  // The poll's read: from the second count on. The first read is the effect's above.
+  const mounted = useRef(reloads)
+  useEffect(() => {
+    if (reloads === mounted.current) return
+    mounted.current = reloads
+    readAll()
+  }, [reloads, readAll])
+
+  // What is drawn: every bundle in the same lanes, and the bundle filtered for.
+  const views = useMemo(() => {
+    if (!boards) return null
+    const every = merged(boards, names)
+    return { every, board: only && readOk(boards, only) ? merged(boards, [only]) : every }
+    // names is derived from list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boards, list, only])
+  const every = views?.every ?? null
+  const board = views?.board ?? null
+  const failed = boards ? names.filter((slug) => boards[slug] instanceof Error) : []
+  // pending is the bundles whose read has not answered: said while the others stand.
+  const pending = boards ? names.filter((slug) => !(slug in boards)) : []
+  const shownName = board ? shownLane(board, shown) : 'ready'
+
+  // A moved card is another node once the board is read again (it changed list): the focus
+  // follows it after that render, not before. The narrow list follows it too, and the Waiting
+  // group opens on it.
+  useEffect(() => {
+    if (!board || !pendingFocus.current || dialog) return
+    const { key } = pendingFocus.current
+    const at = placeOf(board, key)
+    if (!at) {
+      pendingFocus.current = null
+      return
     }
-  }, [base, limit, slug, revision, onRead])
-
-  // read is a later read of the board — after a write, and the poll's: the
-  // board stays while it is read. Its answer is returned: a move names where
-  // its card landed. A failure is the board's own, said in the board.
-  const read = useCallback(async () => {
-    const data = await api.get(`${base}/tasks/board?limit=${limit}`)
-    setBoard(data)
-    setError(null)
-    onRead(slug, answerOf(data))
-    return data
-  }, [base, limit, slug, onRead])
-
-  // The poll's read: from the second count on. The first read is the
-  // effect's above, and a board mounted while the poll has already asked —
-  // a quiet bundle's group — is not read twice for one ask.
-  const mounted = useRef(reload)
-  useEffect(() => {
-    if (reload === mounted.current) return
-    mounted.current = reload
-    read().catch(setError)
-  }, [reload, read])
-
-  // A moved card is another node once the board is read again (it changed
-  // list): the focus follows it after that render, not before. The narrow
-  // list follows it too — its column is shown first, and the effect runs
-  // again on that render to give it the focus.
-  useEffect(() => {
-    if (!board || !pendingFocus.current) return
-    // A dialog open on the board holds the focus: the card is focused when
-    // the dialog has closed — a cancel or a fail keeps its dialog until the
-    // move is answered.
-    if (dialog) return
-    const { path, ci } = pendingFocus.current
-    if (ci !== shownColumn(board, shown)) {
-      setShown(ci)
+    if (at.lane.lane === 'waiting' && !waitOpen) {
+      setWaitOpen(true)
+      return
+    }
+    if (shownLane(board, shown) !== at.lane.lane) {
+      setShown(at.lane.lane)
       return
     }
     pendingFocus.current = null
-    focusCard(path, ci)
-  }, [board, shown, dialog])
+    focusCard(key, at.lane.lane)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [board, shown, dialog, waitOpen])
 
-  function focusCard(path, ci) {
+  function focusCard(key, lane) {
     const root = rootRef.current
     if (!root) return
-    const grip = root.querySelector(`.card[data-path="${CSS.escape(path)}"] .card-grip`)
-    if (grip) grip.focus()
-    else root.querySelector(`.column[data-column="${ci ?? 0}"] .column-title`)?.focus()
+    const summary = root.querySelector(`.card[data-key="${CSS.escape(key)}"] .card-menu > summary`)
+    if (summary) summary.focus()
+    else root.querySelector(`.lane[data-lane="${CSS.escape(lane)}"] > .lane-head`)?.focus()
   }
 
-  // send is one move: the request, then the board read again, then the
-  // announce that names the column and the place — or the refusal, with the
-  // card where it stayed and who holds it.
-  async function send(url, body, card, done) {
-    setMoving(card.path)
+  // goTo is a figure of the head: its lane is the one the narrow screen lists, and the lane
+  // is brought into view.
+  function goTo(lane) {
+    setShown(lane)
+    rootRef.current?.querySelector(`.lane[data-lane="${CSS.escape(lane)}"]`)?.scrollIntoView({ block: 'nearest' })
+  }
+
+  // send is one write on a card: the request, then the boards read again, then the announce
+  // — or the refusal, with the card where it stayed and who holds it.
+  async function send(card, route, body, said) {
+    const key = keyOf(card)
+    setMoving((m) => new Map(m).set(key, (m.get(key) ?? 0) + 1))
     setNotice(null)
     let refusal = null
     try {
-      await api.post(url, body)
+      await api.post(`${apiBase(card.bundle)}/tasks/${route}`, body)
     } catch (err) {
       refusal = err
     }
-    let data = null
-    try {
-      data = await read()
-    } catch (err) {
-      setError(err)
-    }
-    setMoving(null)
+    // The bundle written is read again, and its answer settles the move; the other bundles
+    // are not waited for.
+    const r = await readOne(card.bundle)
+    setMoving((m) => {
+      const next = new Map(m)
+      if ((next.get(key) ?? 0) > 1) next.set(key, next.get(key) - 1)
+      else next.delete(key)
+      return next
+    })
     onWrote()
-    const at = placeOf(data, card.path)
-    if (!refusal) {
-      setAnnounce(done(at, card))
-    } else {
-      const where = at ? `it is in ${labelOf(at.col.status)}, place ${at.place + 1} of ${count(at.col.count)}` : 'it is not among the cards shown'
+    const after = r.value ? placeOf(viewOf({ ...boardsRef.current, [card.bundle]: r.value }), key) : null
+    if (!refusal) setAnnounce(said(after))
+    else {
+      const where = after ? `it is in ${LANES[after.lane.lane].label}, place ${after.place + 1} of ${count(after.count)}` : 'it is not among the cards shown'
+      const holder = holderOnce(refusal.detail, leaseWords(after?.card)?.holder)
       setAnnounce(`${card.title} did not move: ${where}. capsa says: ${refusal.detail}`)
-      setNotice({ title: card.title, detail: refusal.detail, where, card: at ? at.col.cards[at.place] : null })
+      setNotice({ key: keyOf(card), detail: refusal.detail, where, holder })
     }
-    pendingFocus.current = { path: card.path, ci: at?.ci ?? 0 }
+    pendingFocus.current = { key: keyOf(card) }
     return refusal
   }
 
-  const moved = (at, card) => (at ? `${card.title} is in ${labelOf(at.col.status)}, place ${at.place + 1} of ${count(at.col.count)}` : `${card.title} is not among the cards shown`)
-  const placed = (at, card) => (at ? `${card.title} is place ${at.place + 1} of ${count(at.col.count)} in ${labelOf(at.col.status)}` : `${card.title} is not among the cards shown`)
-  // moveTo is a move to a status; it answers the request's refusal, or null.
-  const moveTo = (card, to, reason) => send(`${base}/tasks/move`, reason ? { path: card.path, to, reason } : { path: card.path, to }, card, moved)
-
-  // reorderTo moves a card before another of its column; with none named, to
-  // the end of the column as it is shown (a rank past the last one's).
-  function reorderTo(card, before, col) {
-    const body = before ? { path: card.path, before } : { path: card.path, rank: (col.cards[col.cards.length - 1]?.rank ?? 0) + 1 }
-    send(`${base}/tasks/reorder`, body, card, placed)
+  // act is a transition of the menu; text is the reason of a failure or the handoff of a
+  // release.
+  const act = (card, action, text) => {
+    const [route, body] = requestOf(action, card, text)
+    return send(card, route, body, (at) => (at ? `${card.title} is in ${LANES[at.lane.lane].label}, place ${at.place + 1} of ${count(at.count)}` : `${card.title} is not among the cards shown`))
   }
 
-  function onKey(event, card, ci, place) {
-    const col = board.columns[ci]
-    const last = col.cards.length - 1
+  // reorder moves a card before another of its lane, or — with none named — to the end of its
+  // bundle's cards there as it is shown (a rank past the last one's). A rank is a bundle's: a
+  // card of another bundle names no place for it, and nothing is sent.
+  function reorder(card, before, lane) {
+    const other = before?.bundle !== card.bundle
+    const rest = lane.cards.filter((c) => c.bundle === card.bundle && keyOf(c) !== keyOf(card))
+    if ((before && other) || (!before && rest.length === 0)) {
+      setAnnounce(before ? `${card.title} stays: ${before.title || before.path} is in another bundle; a card is ordered among its own.` : `${card.title} stays: it is the last of its bundle in this lane.`)
+      return
+    }
+    const body = before ? { path: card.path, before: before.path } : { path: card.path, rank: (rest[rest.length - 1]?.rank ?? 0) + 1 }
+    send(card, 'reorder', body, (at) => (at ? `${card.title} is place ${at.place + 1} of ${count(at.count)} in ${LANES[at.lane.lane].label}` : `${card.title} is not among the cards shown`))
+  }
+
+  // step is the keyboard's reorder: the neighbour is of the card's own bundle, and where the
+  // card has none to go before it stays.
+  const step = (card, lane, place, way) => {
+    const before = neighbourOf(lane, place, card, way)
+    if (before !== undefined) reorder(card, before, lane)
+  }
+
+  function onKey(event, card, lane, place) {
     let handled = true
     switch (event.key) {
       case 'ArrowUp':
-        if (place > 0) reorderTo(card, col.cards[place - 1].path)
+        step(card, lane, place, 'up')
         break
       case 'ArrowDown':
-        if (place < last) reorderTo(card, col.cards[place + 2]?.path, col)
+        step(card, lane, place, 'down')
         break
       case 'Home':
-        if (place > 0) reorderTo(card, col.cards[0].path)
+        step(card, lane, place, 'home')
         break
       case 'End':
-        if (!col.more && place < last) reorderTo(card, null, col)
-        else if (col.more) setAnnounce('The column has more cards than are shown; the end is not on this page.')
+        if (lane.more) setAnnounce('The lane has more cards than are shown; the end is not on this page.')
+        else step(card, lane, place, 'end')
         break
       case 'ArrowLeft':
       case 'ArrowRight': {
-        const to = ARROWS[card.status]?.[event.key === 'ArrowLeft' ? '-1' : '1']
-        if (to) moveTo(card, to)
-        else setAnnounce(`${card.title} stays: no transition goes that way. Cancel and fail are in its menu.`)
+        const action = arrowOf(card, event.key)
+        if (action) act(card, action)
+        else setAnnounce(`${card.title} stays: no transition goes that way.`)
         break
       }
       default:
@@ -451,14 +495,19 @@ function Board({ slug, limit, lead, live, heading = 'h2', missing, reload, onRea
     if (handled) event.preventDefault()
   }
 
-  // The pointer: a card is dragged and dropped on a column (the transition;
-  // in its own column, to the end) or on a card (before it, in its own
-  // column; in another, the transition alone — a task keeps its rank). A
-  // card dragged out of another board is nothing here: that board's own
-  // drop takes it, or nothing does.
+  // The pointer: a card is dragged and dropped on a lane (the transition that goes there; in
+  // its own lane, to the end) or on a card (before it, in its own lane; in another, the
+  // transition alone — a task keeps its rank). A card dragged out of another board is nothing
+  // here.
+  const dragged = () => {
+    const from = boards && dragging.current ? placeOf(board, dragging.current) : null
+    return from ? from.card : null
+  }
+  const canDrop = (lane) => Boolean(dragged() && dropAction(dragged(), lane))
+  const stays = (card) => setAnnounce(`${card.title} stays: no transition goes that way.`)
   const drag = {
     start(event, card) {
-      dragging.current = card.path
+      dragging.current = keyOf(card)
       event.dataTransfer.setData('text/plain', card.path)
       event.dataTransfer.effectAllowed = 'move'
       setOver(null)
@@ -471,252 +520,341 @@ function Board({ slug, limit, lead, live, heading = 'h2', missing, reload, onRea
       if (dragging.current && key !== over) setOver(key)
     },
     drop(target) {
-      const path = dragging.current
+      const key = dragging.current
       dragging.current = null
       setOver(null)
-      const from = path ? placeOf(board, path) : null
-      const card = from?.col.cards[from.place]
+      const from = key ? placeOf(board, key) : null
+      const card = from?.card
       if (!card) return
       if (typeof target === 'string') {
-        if (target === card.status) reorderTo(card, null, from.col)
-        else moveTo(card, target)
+        const action = dropAction(card, target)
+        if (action) act(card, action)
+        else if (target === from.lane.lane) reorder(card, null, from.lane)
+        else stays(card)
         return
       }
-      if (target.path === card.path) return
-      const to = placeOf(board, target.path)
+      if (keyOf(target) === keyOf(card)) return
+      const to = placeOf(board, keyOf(target))
       if (!to) return
-      if (to.ci === from.ci) reorderTo(card, to.col.cards[to.place].path)
-      else moveTo(card, to.col.status)
+      if (to.lane.lane === from.lane.lane) reorder(card, to.card, to.lane)
+      else {
+        const action = dropAction(card, to.lane.lane)
+        if (action) act(card, action)
+        else stays(card)
+      }
     },
   }
 
-  // closeAs is the answer of cancel and fail. The dialog stays, locked, while
-  // the move is in flight: the answer closes it, and a refusal stays in it
-  // with the server's word — said on the board too, as every refusal is.
-  // Nothing leaves while the same card is moving: a second click is not a
-  // second request.
-  const closeAs = async (kind, card, reason) => {
-    if (moving === card.path) return
-    const refusal = await moveTo(card, kind === 'cancel' ? 'cancelled' : 'failed', reason)
-    const done = (d) => (d?.kind === kind && d.card.path === card.path ? (refusal ? { ...d, error: refusal } : null) : d)
-    setDialog(done)
+  // choose is the menu's choice: the editor, a question asked once, or the transition itself.
+  function choose(card, action) {
+    const asked = ACTION[action].asks
+    if (asked) setDialog({ kind: asked, card })
+    else act(card, action)
+  }
+
+  // answer closes a question — cancel, fail, a release with its handoff: the dialog stays,
+  // locked, while the move is in flight; the answer closes it, and a refusal stays in it with
+  // the server's word.
+  async function answer(kind, card, text) {
+    if (isMoving(card)) return
+    const refusal = await act(card, kind, text)
+    setNotice(null)
+    setDialog((d) => (d?.kind === kind && keyOf(d.card) === keyOf(card) ? (refusal ? { ...d, error: refusal } : null) : d))
   }
 
   // onCreated reads the board again for the new task and says where it is.
-  const onCreated = async (out, title) => {
+  const onCreated = async (out, title, slug) => {
+    const key = keyOf({ bundle: slug, path: out.path })
     setDialog(null)
-    let data = null
-    try {
-      data = await read()
-    } catch (err) {
-      setError(err)
-    }
+    const r = await readOne(slug)
     onWrote()
-    const at = placeOf(data, out.path)
-    setAnnounce(`${title} created in ${at ? `${labelOf(at.col.status)}, place ${at.place + 1}` : 'the bundle'}`)
-    pendingFocus.current = { path: out.path, ci: at?.ci ?? 0 }
+    const at = r.value ? placeOf(viewOf({ ...boardsRef.current, [slug]: r.value }), key) : null
+    setAnnounce(`${title} created in ${at ? `${LANES[at.lane.lane].label}, place ${at.place + 1}` : 'the bundle'}`)
+    pendingFocus.current = { key }
   }
 
   // onSaved reads the board again for the edited card and says where it is.
-  const onSaved = async (out, title) => {
+  const onSaved = async (out, title, card) => {
+    const key = keyOf(card)
     setDialog(null)
-    let data = null
-    try {
-      data = await read()
-    } catch (err) {
-      setError(err)
-    }
+    const r = await readOne(card.bundle)
     onWrote()
-    const at = placeOf(data, out.path)
-    setAnnounce(`${title} saved: ${at ? `${labelOf(at.col.status)}, place ${at.place + 1} of ${count(at.col.count)}` : 'it is not among the cards shown'}`)
-    pendingFocus.current = { path: out.path, ci: at?.ci ?? 0 }
+    const at = r.value ? placeOf(viewOf({ ...boardsRef.current, [card.bundle]: r.value }), key) : null
+    setAnnounce(`${title} saved: ${at ? `${LANES[at.lane.lane].label}, place ${at.place + 1} of ${count(at.count)}` : 'it is not among the cards shown'}`)
+    pendingFocus.current = { key }
   }
 
-  // The menu: reopen is one decision, made; cancel and fail ask once; the
-  // editor opens.
-  const onMenu = (asked) => (asked.kind === 'reopen' ? moveTo(asked.card, 'open') : setDialog(asked))
+  if (!boards) return <Loading what="the board" />
 
-  if (!board) {
-    return (
+  const waiting = laneOf(board, 'waiting')
+  const rail = laneOf(board, 'closed')
+  const listed = rail.cards.filter((card) => inRail(card, railSpan)).slice(0, RAIL)
+  const emptyText =
+    names.length === 1 ? (
       <>
-        {lead(null)}
-        {error ? (
-          <Failure error={error} onRetry={() => setRevision((n) => n + 1)}>
-            {missing}
-          </Failure>
-        ) : (
-          <Loading what="the board" />
-        )}
+        No task in this bundle yet. New task makes the first; agents make theirs through <span className="mono">task_create</span>.
+      </>
+    ) : (
+      <>
+        No bundle holds a task yet. New task, on a bundle&apos;s board —{' '}
+        {names.map((slug, i) => (
+          <Fragment key={slug}>
+            {i > 0 && ', '}
+            <Link to={`/board/${enc(slug)}`} className="mono">
+              {slug}
+            </Link>
+          </Fragment>
+        ))}
+        {' '}
+        — makes the first; agents make theirs through <span className="mono">task_create</span>.
       </>
     )
-  }
-  const H = heading
-  const total = board.total ?? 0
-  const shownCi = shownColumn(board, shown)
+
+  const cards = (lane, compact = false) =>
+    lane.cards.map((card, place) => (
+      <Card
+        key={keyOf(card)}
+        card={card}
+        lane={lane}
+        place={place}
+        compact={compact}
+        bundleChip={names.length > 1}
+        keysId={keysId}
+        moving={isMoving(card)}
+        over={over === keyOf(card)}
+        drag={drag}
+        onKey={onKey}
+        onChoose={choose}
+        notice={notice?.key === keyOf(card) ? notice : null}
+      />
+    ))
+
   return (
     <>
       <div className="board-head">
-        {lead(board)}
-        <div className="board-toolbar">
-          {total > 0 && (
-            <div className="board-status">
-              <label className="board-vh" htmlFor={statusId}>
-                The column shown
-              </label>
-              <select id={statusId} value={shownCi} onChange={(event) => setShown(Number(event.target.value))}>
-                {board.columns.map((col, ci) => (
-                  <option key={col.status} value={ci}>
-                    {labelOf(col.status)} · {count(col.count)}
+        <ul className="board-figures">
+          {figuresOf(board).map((f) => (
+            <li key={f.lane}>
+              <button type="button" className="board-figure" onClick={() => goTo(f.lane)}>
+                <span className="num">{count(f.count)}</span> {f.lane === 'closed' ? 'closed today' : LANES[f.lane].figure}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="board-side">
+          {names.length > 1 && (
+            <label className="board-filter">
+              Bundle{' '}
+              <select
+                className="board-select"
+                value={only}
+                onChange={(event) => {
+                  setOnly(event.target.value)
+                  setShown(null)
+                }}
+              >
+                <option value="">Every bundle</option>
+                {names.map((slug) => (
+                  <option key={slug} value={slug}>
+                    {slug}
                   </option>
                 ))}
               </select>
-            </div>
+            </label>
           )}
-          <button type="button" className="btn btn-primary" onClick={() => setDialog({ kind: 'create' })}>
+          {live}
+          <button type="button" className="btn btn-primary" onClick={() => setDialog({ kind: 'create', slug: only || names[0] })}>
             New task
           </button>
         </div>
       </div>
       <p id={keysId} className="board-vh">
-        The arrow keys move the card: up and down reorder it in its column, left and right take it to the next column where a transition exists. Cancel and fail are in each card&apos;s menu.
+        Enter or the menu key opens the actions of a card. The arrow keys move the card: up and down reorder it in its lane, left and right make the transition that goes that way.
       </p>
-      {live}
-      {notice && (
+      {notice && !placeOf(board, notice.key) && (
         <Alert tone="danger">
           <p>
-            <strong>{notice.title} did not move:</strong> {notice.where}. <span className="mono">{notice.detail}</span>
+            <strong>A card did not move:</strong> {notice.where}. <span className="mono">{notice.detail}</span>
+            {closed(notice.detail)}
+            {notice.holder && ` Held by ${notice.holder}.`}
           </p>
-          {notice.card?.lease && (
-            <p>
-              Held by {notice.card.lease.holder}
-              {notice.card.lease.harness !== 'unknown' && `, ${notice.card.lease.harness}`}
-              {notice.card.lease.machine !== 'unknown' && `, ${notice.card.lease.machine}`} — the lease runs out <When at={notice.card.lease.expires_at} />. It is the holder&apos;s until the lease runs out; the task is free to claim then.
-            </p>
-          )}
         </Alert>
       )}
-      {error && <Failure error={error} onRetry={() => read().catch(setError)} />}
-      {board.next && (
-        <p className="help">
-          <Link to={browseTo(slug, board.next)} className="mono">
-            {board.next}
-          </Link>{' '}
-          is next for <span className="mono">task_claim</span>.
+      {failed.map((slug) => (
+        <Failure key={slug} error={boards[slug]} onRetry={readAll}>
+          {names.length === 1 ? (
+            missing
+          ) : (
+            <p>
+              The board of <span className="mono">{slug}</span> was not read; the other bundles stand.
+            </p>
+          )}
+        </Failure>
+      ))}
+      {pending.length > 0 && (
+        <p className="state" role="status">
+          Still being read: {pending.map((slug, index) => (
+            <Fragment key={slug}>
+              {index > 0 && ', '}
+              <span className="mono">{slug}</span>
+            </Fragment>
+          ))}
+          . The others stand.
         </p>
       )}
-      {total === 0 ? (
-        <p className="state">
-          No task in this bundle yet. New task makes the first; agents make theirs through <span className="mono">task_create</span>.
-        </p>
+      {every && every.total === 0 && failed.length === 0 && pending.length === 0 ? (
+        <p className="state">{emptyText}</p>
       ) : (
-        <div className="board-scroll" ref={rootRef}>
-          <ol className="columns">
-            {board.columns.map((col, ci) => (
-              <li
-                key={col.status}
-                className={`column${over === col.status ? ' is-over' : ''}${ci === shownCi ? ' is-shown' : ''}`}
-                data-column={ci}
-                onDragOver={(event) => {
-                  event.preventDefault()
-                  drag.over(col.status)
-                }}
-                onDrop={(event) => {
-                  event.preventDefault()
-                  drag.drop(col.status)
-                }}
-              >
-                <H className="column-title" tabIndex={-1}>
-                  {labelOf(col.status)} <span className="num column-count">{count(col.count)}</span>
-                </H>
-                {col.more && (
-                  <p className="column-more">
-                    First {count(col.cards.length)} of {count(col.count)}.
-                  </p>
-                )}
-                {col.cards.length === 0 ? (
-                  <p className="cards-empty">Nothing here.</p>
-                ) : (
-                  <ul className="cards">
-                    {col.cards.map((card, place) => (
-                      <Card
-                        key={card.path}
-                        card={card}
-                        col={col}
-                        ci={ci}
-                        place={place}
-                        slug={slug}
-                        keysId={keysId}
-                        isNext={board.next === card.path}
-                        moving={moving === card.path}
-                        over={over === card.path}
-                        drag={drag}
-                        onKey={onKey}
-                        onMenu={onMenu}
-                      />
-                    ))}
-                  </ul>
-                )}
-              </li>
+        <>
+          <div className="board-seg" role="group" aria-label="The lane shown">
+            {COLUMNS.map((name) => (
+              <button key={name} type="button" className="board-seg-item" aria-pressed={shownName === name} onClick={() => setShown(name)}>
+                <span className="num">{count(countOf(board, name))}</span> {LANES[name].label}
+              </button>
             ))}
-          </ol>
-        </div>
+          </div>
+          <div className="lanes" ref={rootRef}>
+            {COLUMNS.filter((name) => name !== 'closed').map((name) => {
+              const lane = laneOf(board, name)
+              return (
+                <section
+                  key={name}
+                  className={`lane${over === name && canDrop(name) ? ' is-over' : ''}${shownName === name ? ' is-shown' : ''}`}
+                  data-lane={name}
+                  aria-labelledby={`${keysId}-${name}`}
+                  onDragOver={(event) => {
+                    event.preventDefault()
+                    drag.over(name)
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault()
+                    drag.drop(name)
+                  }}
+                >
+                  <h2 id={`${keysId}-${name}`} className="lane-head" tabIndex={-1}>
+                    {LANES[name].label} <span className="num lane-count">{count(lane.count)}</span>
+                  </h2>
+                  {lane.more && (
+                    <p className="lane-more">
+                      First {count(lane.cards.length)} of {count(lane.count)}.
+                    </p>
+                  )}
+                  {lane.cards.length === 0 ? <p className="lane-empty">Nothing here.</p> : <ul className="cards">{cards(lane)}</ul>}
+                  {name === 'ready' && waiting.cards.length > 0 && (
+                    <details className="board-waiting" open={waitOpen} onToggle={(event) => setWaitOpen(event.currentTarget.open)}>
+                      <summary>
+                        Waiting <span className="num">{count(waiting.count)}</span>
+                      </summary>
+                      {waiting.more && (
+                        <p className="lane-more">
+                          First {count(waiting.cards.length)} of {count(waiting.count)}.
+                        </p>
+                      )}
+                      <ul className="cards">{cards(waiting)}</ul>
+                    </details>
+                  )}
+                </section>
+              )
+            })}
+            <section
+              className={`lane lane-rail${over === 'closed' && canDrop('closed') ? ' is-over' : ''}${shownName === 'closed' ? ' is-shown' : ''}`}
+              data-lane="closed"
+              aria-labelledby={`${keysId}-closed`}
+              onDragOver={(event) => {
+                event.preventDefault()
+                drag.over('closed')
+              }}
+              onDrop={(event) => {
+                event.preventDefault()
+                drag.drop('closed')
+              }}
+            >
+              <h2 id={`${keysId}-closed`} className="lane-head" tabIndex={-1}>
+                {LANES.closed.label} <span className="num lane-count">{count(rail.count)}</span>
+              </h2>
+              {rail.closed && (
+                <p className="rail-counts">
+                  <span className="num">{count(rail.closed.done)}</span> done · <span className="num">{count(rail.closed.cancelled)}</span> cancelled
+                </p>
+              )}
+              <div className="rail-span" role="group" aria-label="Closed when">
+                {RAILS.map((r) => (
+                  <button key={r.span} type="button" className="rail-span-item" aria-pressed={railSpan === r.span} onClick={() => setRailSpan(r.span)}>
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+              {listed.length === 0 ? (
+                <p className="lane-empty">Nothing closed {railSpan === 'today' ? 'today' : railSpan === 'week' ? 'in the seven days' : 'yet'}.</p>
+              ) : (
+                <ul className="cards">{cards({ ...rail, cards: listed }, true)}</ul>
+              )}
+              {(rail.more || rail.cards.length > RAIL) && (
+                <p className="lane-more">
+                  The newest {count(Math.min(listed.length, RAIL))} of {count(rail.count)}.
+                </p>
+              )}
+              <Link className="rail-all" to={names.length === 1 || only ? `${browseTo(only || names[0])}?type=Task` : '/browse'}>
+                Every task in the catalogue
+              </Link>
+            </section>
+          </div>
+        </>
       )}
       <div className="board-vh" role="status" aria-live="polite">
         {announce}
       </div>
-      {dialog?.kind === 'create' && <NewTask slug={slug} base={base} tasks={board} onClose={() => setDialog(null)} onCreated={onCreated} />}
-      {dialog?.kind === 'edit' && <EditTask base={base} card={dialog.card} tasks={board} onClose={() => setDialog(null)} onSaved={onSaved} />}
+      {dialog?.kind === 'create' && <NewTask slugs={names} slug={dialog.slug} boards={boards} onClose={() => setDialog(null)} onCreated={onCreated} />}
+      {dialog?.kind === 'edit' && <EditTask card={dialog.card} board={boards[dialog.card.bundle]} onClose={() => setDialog(null)} onSaved={onSaved} />}
       {dialog?.kind === 'cancel' && (
         <Dialog
           title={`Cancel ${dialog.card.title}?`}
           onClose={() => setDialog(null)}
-          locked={moving === dialog.card.path}
+          locked={isMoving(dialog.card)}
           actions={
             <>
-              <button type="button" className="btn btn-quiet" onClick={() => setDialog(null)} autoFocus disabled={moving === dialog.card.path}>
+              <button type="button" className="btn btn-quiet" onClick={() => setDialog(null)} autoFocus disabled={isMoving(dialog.card)}>
                 Keep it
               </button>
-              <button type="button" className="btn btn-danger" onClick={() => closeAs('cancel', dialog.card)}>
+              <button type="button" className="btn btn-danger" onClick={() => answer('cancel', dialog.card)}>
                 Cancel the task
               </button>
             </>
           }
         >
-          <p>It leaves the work and is listed as cancelled. Reopen, on its menu, brings it back to Open.</p>
+          <p>It leaves the work and is listed as cancelled. Reopen, on its menu, brings it back.</p>
           {dialog.error && <Failure error={dialog.error} />}
         </Dialog>
       )}
       {dialog?.kind === 'fail' && (
-        <FailTask
-          card={dialog.card}
-          locked={moving === dialog.card.path}
-          error={dialog.error}
-          onClose={() => setDialog(null)}
-          onFail={(reason) => closeAs('fail', dialog.card, reason)}
-        />
+        <FailTask card={dialog.card} locked={isMoving(dialog.card)} error={dialog.error} onClose={() => setDialog(null)} onFail={(reason) => answer('fail', dialog.card, reason)} />
+      )}
+      {dialog?.kind === 'handoff' && (
+        <Handoff card={dialog.card} locked={isMoving(dialog.card)} error={dialog.error} onClose={() => setDialog(null)} onRelease={(text) => answer('handoff', dialog.card, text)} />
       )}
     </>
   )
 }
 
-// BundlePage is /board/<slug>: the bundle's board alone — its summary for a
-// lede, and the page's live line under its head.
+// BundlePage is /board/<slug>: the bundle's board alone, the page's live line in its head.
 function BundlePage({ slug }) {
   const one = useMemo(() => [slug], [slug])
   const boards = useBoards(one)
   return (
     <View title={`Board · ${slug}`}>
+      <p className="lede">
+        What is moving, what is next and what needs a person in <span className="mono">{slug}</span>.
+      </p>
       <Board
-        slug={slug}
+        slugs={one}
         limit={PAGE}
-        lead={(board) => board && <p className="lede">{summary(board)}</p>}
         live={boards.updatedAt !== null && <Updated at={boards.updatedAt} error={boards.pollError} off={boards.pollOff} onRetry={boards.retry} />}
         missing={
           <p>
             The board of a bundle is read from its tasks; a bundle that is not there any more is on the <Link to="/board">list of boards</Link>.
           </p>
         }
-        reload={boards.reloadOf(slug)}
+        reloadOf={boards.reloadOf}
         onRead={boards.onRead}
         onWrote={boards.onWrote}
       />
@@ -724,61 +862,7 @@ function BundlePage({ slug }) {
   )
 }
 
-// groupLead is a group's head on /board: the slug — a way to the bundle's own
-// board — and, once the board is read, its summary line with «all N», the way
-// there too.
-function groupLead(slug) {
-  const to = `/board/${enc(slug)}`
-  return (board) => (
-    <div className="board-lead">
-      <h2 className="board-group-title">
-        <Link to={to} className="mono">
-          {slug}
-        </Link>
-      </h2>
-      {board && (
-        <p className="lede">
-          {summary(board)} <Link to={to}>all {count(board.total ?? 0)}</Link>
-        </p>
-      )}
-    </div>
-  )
-}
-
-// Quiet watches a bundle whose board answered 0: no group, and nothing on
-// the page. Each time the poll asks for a read the board is read again — one
-// card a column is enough to learn its size — and the answer goes to the page
-// as any board's: the moment it is not 0 the bundle's group mounts with its
-// Board. A failed read is answered as a failure, so the group mounts and says
-// it in its head. The count at the mount is the one the board was last read
-// under: nothing is read twice for one ask.
-function Quiet({ slug, reload, onRead }) {
-  const base = apiBase(slug)
-  const seen = useRef(reload)
-  useEffect(() => {
-    if (reload === seen.current) return
-    seen.current = reload
-    let on = true
-    api.get(`${base}/tasks/board?limit=1`).then(
-      (d) => {
-        if (on) onRead(slug, answerOf(d))
-      },
-      (e) => {
-        if (on) onRead(slug, null)
-      },
-    )
-    return () => {
-      on = false
-    }
-  }, [base, slug, reload, onRead])
-  return null
-}
-
-// BoardHead is /board: every bundle's board. Each bundle's board is read
-// once at the opening, under one loading line until every board has answered;
-// a bundle that holds a task is a group, in the listing's order, and a
-// bundle without one is no group but is watched. When no bundle holds one,
-// the empty state names the way to a bundle's board.
+// BoardHead is /board: every bundle's tasks in the same lanes.
 function BoardHead() {
   const [bundles, setBundles] = useState(null)
   const [error, setError] = useState(null)
@@ -804,69 +888,71 @@ function BoardHead() {
       </View>
     )
   }
-  // pending: some bundle's board has not answered its first read.
-  const pending = rows.some((b) => boards.sizeOf(b.slug) === undefined)
-  // quiet: every bundle answered, and none holds a task.
-  const quiet = rows.length > 0 && rows.every((b) => boards.sizeOf(b.slug) === 0)
   return (
     <View title="Board">
-      <p className="lede">Who holds which task, until when, and what is blocked by what — every bundle at once.</p>
-      <p className="help">A move on the board is the transition an agent would make, audited under your name. Agents take the first ready card of Open, in the board&apos;s order.</p>
+      <p className="lede">What is moving, what is next and what needs a person — every bundle at once.</p>
       {error && <Failure error={error} onRetry={() => setTick((n) => n + 1)} />}
       {bundles && rows.length === 0 && (
         <p className="state">
           No bundle yet. <Link to="/browse">Browse</Link> makes one; a task is created on its board.
         </p>
       )}
-      {quiet && (
-        <p className="state">
-          No bundle holds a task yet. New task, on a bundle&apos;s board — {rows.map((b, i) => (
-            <Fragment key={b.slug}>
-              {i > 0 && ', '}
-              <Link to={`/board/${enc(b.slug)}`} className="mono">
-                {b.slug}
-              </Link>
-            </Fragment>
-          ))}{' '}
-          — makes the first; agents make theirs through <span className="mono">task_create</span>.
-        </p>
+      {rows.length > 0 && (
+        <Board
+          slugs={rows.map((b) => b.slug)}
+          limit={GROUP_PAGE}
+          live={boards.updatedAt !== null && <Updated at={boards.updatedAt} error={boards.pollError} off={boards.pollOff} onRetry={boards.retry} />}
+          missing={<p>The boards are read from the bundles&apos; tasks; the list of bundles is on System.</p>}
+          reloadOf={boards.reloadOf}
+          onRead={boards.onRead}
+          onWrote={boards.onWrote}
+        />
       )}
-      {boards.updatedAt !== null && <Updated at={boards.updatedAt} error={boards.pollError} off={boards.pollOff} onRetry={boards.retry} />}
-      {pending && <Loading what="the boards" />}
-      {rows.map((b) => {
-        const size = boards.sizeOf(b.slug)
-        if (size === 0) return <Quiet key={b.slug} slug={b.slug} reload={boards.reloadOf(b.slug)} onRead={boards.onRead} />
-        // unread: the board has not answered its first read. The group is
-        // there — the board is mounted, and reads — and says nothing.
-        return (
-          <section key={b.slug} className={size === undefined ? 'board-group board-group-unread' : 'board-group'}>
-            <Board slug={b.slug} limit={GROUP_PAGE} lead={groupLead(b.slug)} heading="h3" reload={boards.reloadOf(b.slug)} onRead={boards.onRead} onWrote={boards.onWrote} />
-          </section>
-        )
-      })}
     </View>
   )
 }
 
-// Card is one task on the board: its place in the margin, the grip that
-// takes the arrows, the title into the reader, the path, what it waits for,
-// the holder and the lease, the notes' count with the newest one — where the
-// worker before stopped, three lines of it — and the menu — the editor,
-// cancel, fail, reopen.
-function Card({ card, col, ci, place, slug, keysId, isNext, moving, over, drag, onKey, onMenu }) {
-  const held = card.lease
-  const label = labelOf(col.status)
+// Card is one task on the board: the title into the reader, the path on one line, one line
+// of state — who holds it and the time as a person reads it, or why it needs a person — what
+// it waits for as chips, the newest note of its journal, and the menu of what its state
+// allows. compact is a card of the Closed rail: the title, when it closed and the menu.
+function Card({ card, lane, place, compact = false, bundleChip = false, keysId, moving, over, drag, onKey, onChoose, notice }) {
+  const menu = useRef(null)
+  const lease = leaseWords(card)
+  const title = card.title || card.path
+  const closedAt = Date.parse(card.closed_at ?? '')
+  const actions = actionsOf(card)
+  const blocked = card.reason === 'blocked_by_a_closed_task'
+  // stamps are the absolute moments of the card's times: one line under the card while it is
+  // hovered or holds the focus. The times carry the same moments for what reads the page.
+  const stamps = compact ? stamp(card.closed_at) : (lease?.times.map((t) => t.stamp).join(' · ') ?? '')
+
+  // choose is an action of the menu: the menu shuts and the action goes.
+  function choose(action) {
+    close()
+    onChoose(card, action)
+  }
+
+  // close shuts the menu and leaves the focus on its button: a dialog opened from it returns
+  // the focus there.
+  function close() {
+    const d = menu.current
+    if (!d) return
+    d.open = false
+    d.querySelector('summary')?.focus()
+  }
+
   return (
     <li
-      className={`card${over ? ' is-over' : ''}${isNext ? ' is-next' : ''}`}
-      data-path={card.path}
+      className={`card${over ? ' is-over' : ''}${card.next ? ' is-next' : ''}`}
+      data-key={keyOf(card)}
       draggable
       aria-busy={moving}
       onDragStart={(event) => drag.start(event, card)}
       onDragEnd={drag.end}
       onDragOver={(event) => {
         event.preventDefault()
-        drag.over(card.path)
+        drag.over(keyOf(card))
       }}
       onDrop={(event) => {
         event.preventDefault()
@@ -874,77 +960,130 @@ function Card({ card, col, ci, place, slug, keysId, isNext, moving, over, drag, 
         drag.drop(card)
       }}
     >
-      <span className="card-place num" aria-hidden="true">
-        {place + 1}
-      </span>
-      <button
-        type="button"
-        className="card-grip"
-        aria-label={`Move ${card.title}: place ${place + 1} of ${count(col.count)} in ${label}`}
-        aria-describedby={keysId}
-        onKeyDown={(event) => onKey(event, card, ci, place)}
-      >
-        <span aria-hidden="true">⠿</span>
-      </button>
-      <Link to={browseTo(slug, card.path)} className="card-title">
+      <Link to={browseTo(card.bundle, card.path)} className="card-title">
         {card.title}
       </Link>
-      <span className="card-path">{card.path}</span>
-      {card.waits_for?.length > 0 && <span className="card-line">Waits for {card.waits_for.map((d) => d.title || d.path).join(', ')}</span>}
-      {held && (
-        <span className="card-line">
-          Held by {held.holder}
-          {held.harness !== 'unknown' && `, ${held.harness}`}
-          {held.machine !== 'unknown' && `, ${held.machine}`}
-          {held.session !== 'unknown' && `, session ${held.session}`} · since <When at={held.claimed_at} /> · free <When at={held.expires_at} />
+      <div className="card-meta">
+        {!compact && (
+          <span className="card-path" title={card.path}>
+            {cutMiddle(card.path)}
+          </span>
+        )}
+        {bundleChip && <span className="chip card-bundle">{card.bundle}</span>}
+      </div>
+      <div className="card-state">
+        {lease && (
+          <>
+            <span className="card-holder">
+              <span className="roundel" aria-hidden="true">
+                {initialOf(lease.holder)}
+              </span>
+              {lease.holder}
+              {short(lease.session) && <span className="card-session">{short(lease.session)}</span>}
+            </span>
+            {lease.times.map((t) => (
+              <time key={t.stamp} className={`card-time${t.tone ? ` is-${t.tone}` : ''}`} dateTime={t.at}>
+                {t.text}
+              </time>
+            ))}
+          </>
+        )}
+        {card.reason === 'failed' && <span className="chip chip-danger">{REASON.failed}</span>}
+        {blocked && card.waits_for?.length === 0 && <span className="chip chip-warn">{REASON.blocked_by_a_closed_task}</span>}
+        {lane.lane === 'closed' && Number.isFinite(closedAt) && (
+          <time className="card-time" dateTime={card.closed_at}>
+            {card.status} {ago(Date.now() - closedAt)}
+          </time>
+        )}
+        {card.next && (
+          <span className="chip chip-ok">
+            Next<span className="board-vh"> for task_claim</span>
+          </span>
+        )}
+      </div>
+      {!compact && card.waits_for?.length > 0 && (
+        <div className={`card-chips${blocked ? ' is-warn' : ''}`}>
+          {blocked ? 'Blocked by' : 'Waits for'}{' '}
+          {card.waits_for.map((d) => (
+            <Link key={d.path} className="chip card-chip" to={browseTo(card.bundle, d.path)}>
+              {d.title || d.path}
+            </Link>
+          ))}
+        </div>
+      )}
+      {!compact && card.last_note && (
+        <span className="card-note">
+          {count(card.notes)} note{card.notes === 1 ? '' : 's'} · “{card.last_note.text}”
         </span>
       )}
-      {card.notes > 0 && (
-        <span className="card-line">
-          {count(card.notes)} note{card.notes === 1 ? '' : 's'}
-          {card.last_note && (
-            <>
-              {' · newest '}
-              <When at={card.last_note.at} />
-            </>
-          )}
+      {stamps && (
+        <span className="card-stamps" aria-hidden="true">
+          {stamps}
         </span>
       )}
-      {card.last_note && <span className="card-note">{card.last_note.text}</span>}
-      {isNext && <span className="chip chip-ok card-next">Next for task_claim</span>}
-      <details className="card-menu">
-        <summary className="btn btn-quiet btn-sm" aria-label={`More for ${card.title}`}>
-          More
+      {notice && (
+        <p className="card-refusal" role="alert">
+          Not moved: <span className="mono">{notice.detail}</span>
+          {closed(notice.detail)}
+          {notice.holder ? ` Held by ${notice.holder}.` : ''}
+        </p>
+      )}
+      <details
+        ref={menu}
+        className="card-menu"
+        onFocusOut={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            close()
+          }
+        }}
+      >
+        <summary
+          className="card-menu-btn"
+          aria-label={`Actions for ${title}`}
+          aria-describedby={keysId}
+          onKeyDown={(event) => {
+            // Enter and the menu key open the actions and stand on the first of them: the
+            // card, the menu, the action.
+            if (event.key === 'ContextMenu' || event.key === 'Enter') {
+              event.preventDefault()
+              event.currentTarget.parentElement.open = true
+              event.currentTarget.parentElement.querySelector('button')?.focus()
+            } else onKey(event, card, lane, place)
+          }}
+        >
+          <span aria-hidden="true">⋯</span>
         </summary>
         <div className="card-menu-items">
-          <button type="button" className="btn btn-quiet btn-sm" onClick={() => onMenu({ kind: 'edit', card })}>
-            Edit
-          </button>
-          {(card.status === 'open' || card.status === 'in_progress') && (
-            <button type="button" className="btn btn-quiet btn-sm" onClick={() => onMenu({ kind: 'cancel', card })}>
-              Cancel
+          {actions.map((action) => (
+            <button key={action} type="button" className="btn" onClick={() => choose(action)}>
+              {ACTION[action].label}
             </button>
-          )}
-          {card.status === 'in_progress' && (
-            <button type="button" className="btn btn-quiet btn-sm" onClick={() => onMenu({ kind: 'fail', card })}>
-              Fail
-            </button>
-          )}
-          {card.status !== 'open' && card.status !== 'in_progress' && (
-            <button type="button" className="btn btn-quiet btn-sm" onClick={() => onMenu({ kind: 'reopen', card })}>
-              Reopen
-            </button>
-          )}
+          ))}
         </div>
       </details>
     </li>
   )
 }
 
-// NewTask is the create form: a title, a path (blank: tasks/<slug of the
-// title>), the description, the dependencies (the bundle's tasks) and the
-// body. The write is task_create's, audited under the session's name.
-function NewTask({ slug, base, tasks, onClose, onCreated }) {
+// knownPaths is what the create form and the editor offer as a dependency: the open and the
+// in-progress tasks of a board, or every other card of it.
+function knownPaths(board, except = null) {
+  const out = []
+  for (const lane of board?.lanes ?? []) {
+    for (const c of lane.cards ?? []) if (c.path !== except && (lane.lane === 'ready' || lane.lane === 'waiting' || lane.lane === 'in_progress')) out.push(c.path)
+  }
+  return out
+}
+
+// NewTask is the create form: a title, a path (blank: tasks/<slug of the title>), the
+// description, the dependencies (the bundle's tasks) and the body. On /board the bundle is
+// chosen in the form. The write is task_create's, audited under the session's name.
+function NewTask({ slugs, slug, boards, onClose, onCreated }) {
+  const [bundle, setBundle] = useState(slug)
   const [title, setTitle] = useState('')
   const [path, setPath] = useState('')
   const [description, setDescription] = useState('')
@@ -952,15 +1091,14 @@ function NewTask({ slug, base, tasks, onClose, onCreated }) {
   const [body, setBody] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
-  const known = []
-  for (const col of tasks?.columns ?? []) for (const c of col.cards ?? []) if (c.status === 'open' || c.status === 'in_progress') known.push(c.path)
+  const known = knownPaths(boards[bundle])
 
   async function submit(event) {
     event.preventDefault()
     setBusy(true)
     setError(null)
     try {
-      const out = await api.post(`${base}/tasks`, {
+      const out = await api.post(`${apiBase(bundle)}/tasks`, {
         title: title.trim(),
         path: path.trim() || undefined,
         description: description.trim(),
@@ -970,7 +1108,7 @@ function NewTask({ slug, base, tasks, onClose, onCreated }) {
           .map((p) => p.trim())
           .filter(Boolean),
       })
-      onCreated(out, title.trim())
+      onCreated(out, title.trim(), bundle)
     } catch (err) {
       setError(err)
     }
@@ -994,6 +1132,18 @@ function NewTask({ slug, base, tasks, onClose, onCreated }) {
       }
     >
       <form id="board-new" onSubmit={submit}>
+        {slugs.length > 1 && (
+          <div className="field">
+            <label htmlFor="board-new-bundle">Bundle</label>
+            <select id="board-new-bundle" className="board-select" value={bundle} onChange={(e) => setBundle(e.target.value)}>
+              {slugs.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <div className="field">
           <label htmlFor="board-new-title">Title</label>
           <input id="board-new-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -1017,7 +1167,7 @@ function NewTask({ slug, base, tasks, onClose, onCreated }) {
         </div>
         <div className="field">
           <label htmlFor="board-new-body">Body</label>
-          <textarea id="board-new-body" rows={6} value={body} onChange={(e) => setBody(e.target.value)} />
+          <textarea id="board-new-body" className="board-textarea" rows={6} value={body} onChange={(e) => setBody(e.target.value)} />
         </div>
       </form>
       {error && (
@@ -1029,13 +1179,13 @@ function NewTask({ slug, base, tasks, onClose, onCreated }) {
   )
 }
 
-// EditTask is the card's editor: the title, the description, the dependencies
-// and the body — read when it opens, saved as they are shown. The save
-// carries the version the form read, so a task changed in between is refused
-// and never overwritten; a card another token holds is the holder's to write,
-// and the dialog says who. The status is the board's to change, not the
+// EditTask is the card's editor: the title, the description, the dependencies and the body —
+// read when it opens, saved as they are shown. The save carries the version the form read, so
+// a task changed in between is refused and never overwritten; a card another token holds is
+// the holder's to write, and the dialog says who. The status is the board's to change, not the
 // editor's.
-function EditTask({ base, card, tasks, onClose, onSaved }) {
+function EditTask({ card, board, onClose, onSaved }) {
+  const base = apiBase(card.bundle)
   const [form, setForm] = useState(null)
   const [readError, setReadError] = useState(null)
   const [title, setTitle] = useState('')
@@ -1079,15 +1229,14 @@ function EditTask({ base, card, tasks, onClose, onSaved }) {
         body,
         expected_version: form.version,
       })
-      onSaved(out, title.trim())
+      onSaved(out, title.trim(), card)
     } catch (err) {
       setError(err)
     }
     setBusy(false)
   }
 
-  const known = []
-  for (const col of tasks?.columns ?? []) for (const c of col.cards ?? []) if (c.path !== card.path) known.push(c.path)
+  const known = knownPaths(board, card.path)
   const cantSave = busy || !form || title.trim() === ''
 
   return (
@@ -1111,7 +1260,7 @@ function EditTask({ base, card, tasks, onClose, onSaved }) {
       {form && (
         <form id="board-edit" onSubmit={submit}>
           <p className="help">
-            In {labelOf(form.status)}; the board changes the status, the editor does not. The path stays <span className="mono">{card.path}</span>.
+            In {form.status}; the board changes the status, the editor does not. The path stays <span className="mono">{card.path}</span>.
           </p>
           <div className="field">
             <label htmlFor="board-edit-title">Title</label>
@@ -1132,7 +1281,7 @@ function EditTask({ base, card, tasks, onClose, onSaved }) {
           </div>
           <div className="field">
             <label htmlFor="board-edit-body">Body</label>
-            <textarea id="board-edit-body" rows={10} value={body} onChange={(e) => setBody(e.target.value)} />
+            <textarea id="board-edit-body" className="board-textarea" rows={10} value={body} onChange={(e) => setBody(e.target.value)} />
           </div>
         </form>
       )}
@@ -1151,9 +1300,8 @@ function EditTask({ base, card, tasks, onClose, onSaved }) {
   )
 }
 
-// FailTask asks the reason once: it is written into the task's body as the
-// outcome, and the lease is released. Like the cancel's, its dialog stays,
-// locked, until the move is answered.
+// FailTask asks the reason once: it is written into the task's body as the outcome, and the
+// lease is released. Its dialog stays, locked, until the move is answered.
 function FailTask({ card, locked, error, onClose, onFail }) {
   const [reason, setReason] = useState('')
   return (
@@ -1176,6 +1324,35 @@ function FailTask({ card, locked, error, onClose, onFail }) {
       <div className="field">
         <label htmlFor="board-fail-reason">Reason</label>
         <input id="board-fail-reason" type="text" value={reason} onChange={(e) => setReason(e.target.value)} />
+      </div>
+      {error && <Failure error={error} />}
+    </Dialog>
+  )
+}
+
+// Handoff asks the handoff once: the task is released and the text is left in its journal.
+function Handoff({ card, locked, error, onClose, onRelease }) {
+  const [text, setText] = useState('')
+  return (
+    <Dialog
+      title={`Release ${card.title} with a handoff?`}
+      onClose={onClose}
+      locked={locked}
+      actions={
+        <>
+          <button type="button" className="btn btn-quiet" onClick={onClose} autoFocus disabled={locked}>
+            Keep it
+          </button>
+          <button type="button" className="btn" onClick={() => onRelease(text.trim())}>
+            Release the task
+          </button>
+        </>
+      }
+    >
+      <p>The task is open again for whoever takes it, and the handoff is left in its journal.</p>
+      <div className="field">
+        <label htmlFor="board-handoff">Handoff</label>
+        <textarea id="board-handoff" className="board-textarea" rows={4} value={text} onChange={(e) => setText(e.target.value)} />
       </div>
       {error && <Failure error={error} />}
     </Dialog>

@@ -31,6 +31,7 @@ Every message an installer meets, with its cause and its fix, is in
   Ask which: hosted (the provider sees every text of a bundle) or local. `CAPSA_EMBEDDINGS_BASE_URL`,
   `CAPSA_EMBEDDINGS_API_KEY` and `CAPSA_EMBEDDINGS_MODEL` in the environment when `capsa init` runs are
   written into its env file; with Docker, `--local-embeddings` keeps the text on the machine.
+- [ ] Say that `capsa serve` asks GitHub once a day whether a newer release is out — the running version in its `User-Agent`, nothing else; `CAPSA_UPDATE_CHECK=off` in the env file turns it off.
 
 ## 2. Install — `capsa init`
 
@@ -38,10 +39,8 @@ The flags, one a line:
 
 - `--docker` — Compose starts capsa and a HelixDB server from the embedded compose files (the default when
   `docker` is on the PATH and its daemon answers). `--data-dir DIR`: the server's data on an existing directory of the user's, on an encrypted disk by choice.
-- `--helix URL` — a server that already exists: nothing is started, and a systemd user unit is written
-  (not enabled).
-- `--home DIR`, `--http-port N`, `--helix-port N` — the home (default `~/.config/capsa`), and the two
-  ports, 8116 and 6969 on `127.0.0.1`.
+- `--helix URL` — a server that already exists: nothing is started, and a systemd user unit is written (not enabled).
+- `--home DIR`, `--http-port N`, `--helix-port N` — the home (default `~/.config/capsa`), and the two ports, 8116 and 6969 on `127.0.0.1`.
 - `--local-embeddings` — also start the local embeddings model (a 5 GB image is pulled).
 - `--login NAME` — the console's login, the OS user's name by default; `--password-stdin` reads the
   password from the first line of the input, without it a terminal asks twice.
@@ -87,7 +86,7 @@ The flags, one a line:
     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
   ```
 
-  A `read,write` token sees eighteen tools on by default — `CAPSA_TOOLS` narrows the installation's
+  A `read,write` token sees fifteen tools on by default — `CAPSA_TOOLS` narrows the installation's
   groups, `token create --tools` a token's own.
 
 ## 4. Bring the knowledge in
@@ -113,7 +112,7 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
   the client's environment, as the answer's `applied.env` says. `applied: null` — the client is not
   on `PATH` or could not start: add the answer's `client_config` by hand.
 - [ ] Give the agent three skills with this one: [capsa-resume](../capsa-resume/SKILL.md) at the start of a session, [capsa-checkpoint](../capsa-checkpoint/SKILL.md) before its context ends, [capsa-curate](../capsa-curate/SKILL.md) when a bundle needs tidying; a host's hook runs `capsa hook session-start` by itself ([docs/hooks.md](../../docs/hooks.md)).
-- [ ] The client lists the tools and a search answers. `--bundles kb` limits a token to those bundles (import them first, step 4); a `read,write` token writes notes, `read` alone does not.
+- [ ] The client lists the tools and a search answers. `--bundles kb` limits a token to those bundles (import them first, step 4); a `read,write` token writes concepts and tasks, `read` alone does not. capsa is the store: a concept, a task and a task's note go into it with its tools, never a file to import later — `capsa import` is a way in once and `capsa export` a way out.
 - [ ] The answer of step 4 sets the tokens: one bundle, and no token names `--bundles`; work apart from personal, and each agent's token names its own bundle with `--bundles`.
 
 ## 6. Hand over

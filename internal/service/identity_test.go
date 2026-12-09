@@ -42,7 +42,6 @@ func TestACorpusIsSearchedAtTheConfiguredWidth(t *testing.T) {
 		require.NoError(t, err)
 	}
 	assert.Equal(t, "fake@768", svc.chunkIdentity())
-	assert.Equal(t, "fake@768", svc.episodeIdentity())
 	res, err := svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb"})
 	require.NoError(t, err)
 	require.Equal(t, "vector", res.Mode)

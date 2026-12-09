@@ -126,7 +126,6 @@ var groupSets = []struct {
 }{
 	{groupsAll, nil, nil},
 	{GroupMemory, []string{GroupMemory}, []string{GroupMemory}},
-	{"memory+consolidate", []string{GroupMemory, GroupConsolidate}, []string{GroupMemory, GroupConsolidate}},
 	{groupsMemoryLint, []string{GroupMemory, GroupLint}, []string{GroupMemory, GroupLint}},
 	{"memory+tasks", []string{GroupMemory, GroupTasks}, []string{GroupMemory, GroupTasks}},
 	{GroupCore, []string{GroupCore}, []string{GroupCore}},
@@ -257,19 +256,17 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:            {31460, 4860, 11230, 12590, 1470}, // 31 186 B, 7 408 tokens at 4.21 B/t, 2026-12-09: memory_search's path_prefix and stale, described, and filtered in its answer; descriptions 4 717, input 11 090, output 12 247, annotations 1 426
-	GroupMemory:          {13830, 2310, 5720, 4110, 710},    // 13 425 B, 3 189 tokens at 4.21 B/t, 2026-12-09: memory_search's two descriptions and filtered in its answer; descriptions 2 234, input 5 545, output 4 012, annotations 686
-	"memory+consolidate": {18850, 3020, 7400, 6390, 870},    // 18 300 B, 4 347 tokens at 4.21 B/t, 2026-12-09: memory_search's two descriptions and filtered in its answer; descriptions 2 929, input 7 180, output 6 226, annotations 841
-	groupsMemoryLint:     {18760, 2840, 6480, 7410, 870},    // 18 208 B, 4 325 tokens at 4.21 B/t, 2026-12-09: memory_search's two descriptions and filtered in its answer; descriptions 2 749, input 6 285, output 7 217, annotations 842
-	"memory+tasks":       {22180, 3620, 8980, 7010, 1150},   // 21 528 B, 5 114 tokens at 4.21 B/t, 2026-12-09: memory_search's two descriptions and filtered in its answer; descriptions 3 507, input 8 715, output 6 828, annotations 1 115
-	GroupCore:            {9110, 1360, 3690, 3030, 390},     // 8 837 B, 2 099 tokens at 4.21 B/t, 2026-12-09: memory_search's two descriptions and filtered in its answer; descriptions 1 313, input 3 580, output 2 968, annotations 376
+	groupsAll:        {24820, 3690, 8700, 9820, 1180}, // 24 813 B, 5 894 tokens at 4.21 B/t, 2026-12-09: descriptions 3 686, input 8 694, output 9 811, annotations 1 180
+	GroupMemory:      {12330, 1960, 4970, 3950, 600},  // 12 327 B, 2 928 tokens at 4.21 B/t, 2026-12-09: descriptions 1 958, input 4 966, output 3 948, annotations 595
+	groupsMemoryLint: {16940, 2460, 5710, 7000, 760},  // 16 939 B, 4 024 tokens at 4.21 B/t, 2026-12-09: descriptions 2 460, input 5 706, output 6 995, annotations 751
+	"memory+tasks":   {20210, 3190, 7960, 6770, 1030}, // 20 201 B, 4 798 tokens at 4.21 B/t, 2026-12-09: descriptions 3 184, input 7 954, output 6 764, annotations 1 024
+	GroupCore:        {8390, 1230, 3220, 2970, 380},   // 8 385 B, 1 992 tokens at 4.21 B/t, 2026-12-09: descriptions 1 221, input 3 220, output 2 968, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
 // holds for the ones that will register too.
 func everyTool() []*gomcp.Tool {
-	return []*gomcp.Tool{searchTool, getTool, listTool, putTool, deprecateTool, rememberTool, whoamiTool, editTool, changesTool,
-		inboxTool, consolidateTool,
+	return []*gomcp.Tool{searchTool, getTool, listTool, putTool, deprecateTool, whoamiTool, editTool, changesTool,
 		lintTool, healthTool, taskListTool, taskClaimTool, taskCreateTool, taskUpdateTool, taskNoteTool}
 }
 
@@ -282,17 +279,15 @@ func TestCatalogRatchet(t *testing.T) {
 	// The sentences a model needs to pick a tool right, each one a wrong call it prevents: a diet must not
 	// bring a wrong call back.
 	for tool, needs := range map[*gomcp.Tool][]string{
-		searchTool:      {"episode log", "any language", "low_confidence"},
-		getTool:         {"trimmed", "offset=next_offset"},
-		rememberTool:    {"does not search", toolMemoryStore},
-		putTool:         {"frontmatter", "new version", "answers near"},
-		changesTool:     {"since a cursor", "never content"},
-		lintTool:        {"Changes nothing unless fix is apply"},
-		healthTool:      {"okf_lint", "changes nothing"},
-		taskClaimTool:   {"renewed", "task:null", "lease_expires_at"},
-		editTool:        {fieldDerivedFrom},
-		inboxTool:       {"suggestions, not decisions", "duplicates folded", "q: waiting episodes by words", "does not consolidate, search concepts or mark", "memory_consolidate marks"},
-		consolidateTool: {"Changes no concept", "deletes nothing", fieldDerivedFrom},
+		searchTool:     {"any language", "low_confidence"},
+		getTool:        {"trimmed", "offset=next_offset"},
+		putTool:        {"frontmatter", "new version", "answers near"},
+		changesTool:    {"since a cursor", "never content"},
+		lintTool:       {"Changes nothing unless fix is apply"},
+		healthTool:     {"okf_lint", "changes nothing"},
+		taskClaimTool:  {"renewed", "task:null", "lease_expires_at"},
+		editTool:       {"frontmatter stays"},
+		taskCreateTool: {toolTaskClaim},
 	} {
 		for _, need := range needs {
 			assert.Contains(t, tool.Description, need, "%s's description keeps %q", tool.Name, need)
@@ -304,7 +299,7 @@ func TestCatalogRatchet(t *testing.T) {
 		t.Run(set.name, func(t *testing.T) {
 			tools, instructions, size := catalogBytes(t, set.groups)
 			// 845 measured, 2026-12-08: under the 850 the cap holds.
-			assert.LessOrEqual(t, len(instructions), 850, "the instructions stay short: 845 measured")
+			assert.LessOrEqual(t, len(instructions), 850, "the instructions stay short: 844 measured")
 			// The sentences a stand of agents needed and did not have: a diet must not bring that back.
 			for _, need := range []string{
 				// A stand with no provider searched by words; the
@@ -313,9 +308,9 @@ func TestCatalogRatchet(t *testing.T) {
 				// Eleven default pages of 100 rows and eighteen default
 				// search answers were a run's first read.
 				"fields keeps a page or a search small",
-				// The queue: an agent read everything and wrote nothing,
-				// twice.
-				toolMemoryInbox, fieldDerivedFrom, toolMemoryConsolidate,
+				// Memory was left to a file and a later pass: capsa is
+				// the store, and a task is made with its tool.
+				"never a file to import later", toolTaskCreate, "ask the operator",
 			} {
 				assert.Contains(t, instructions, need, "the instructions say %q", need)
 			}
@@ -370,24 +365,21 @@ func TestParameterRatchet(t *testing.T) {
 		taskCreateTool.Name: {keyDescription: "goes in body"},
 	}
 	table := map[string][2]string{
-		toolMemorySearch:      {"include_deprecated", "query"},
-		toolMemoryGet:         {hintBundlePath, hintBundlePath},
-		toolMemoryList:        {"bundle include_deprecated", keyBundle},
-		toolMemoryChanges:     {"", ""},
-		toolMemoryWhoami:      {"", ""},
-		toolMemoryEdit:        {hintBundlePath, "bundle path section"},
-		toolMemoryStore:       {hintBundlePath, "bundle path content"},
-		toolMemoryDeprecate:   {hintBundlePath, hintBundlePath},
-		toolMemoryRemember:    {keyBundle, "bundle text"},
-		toolMemoryInbox:       {keyBundle, keyBundle},
-		toolMemoryConsolidate: {keyBundle, "bundle episodes outcome"},
-		toolOKFLint:           {"", ""},
-		toolMemoryHealth:      {"", ""}, // the lint group's read: a bundle named or none
-		toolTaskList:          {keyBundle, keyBundle},
-		toolTaskClaim:         {keyBundle, keyBundle},
-		toolTaskCreate:        {keyBundle, "bundle title"},
-		toolTaskUpdate:        {"action bundle path", "bundle path action"},
-		toolTaskNote:          {hintBundlePath, "bundle path text"}, // the task journal's tool
+		toolMemorySearch:    {"include_deprecated", "query"},
+		toolMemoryGet:       {hintBundlePath, hintBundlePath},
+		toolMemoryList:      {"bundle include_deprecated", keyBundle},
+		toolMemoryChanges:   {"", ""},
+		toolMemoryWhoami:    {"", ""},
+		toolMemoryEdit:      {hintBundlePath, "bundle path section"},
+		toolMemoryStore:     {hintBundlePath, "bundle path content"},
+		toolMemoryDeprecate: {hintBundlePath, hintBundlePath},
+		toolOKFLint:         {"", ""},
+		toolMemoryHealth:    {"", ""}, // the lint group's read: a bundle named or none
+		toolTaskList:        {keyBundle, keyBundle},
+		toolTaskClaim:       {keyBundle, keyBundle},
+		toolTaskCreate:      {keyBundle, "bundle title"},
+		toolTaskUpdate:      {"action bundle path", "bundle path action"},
+		toolTaskNote:        {hintBundlePath, "bundle path text"}, // the task journal's tool
 	}
 	require.Len(t, table, len(everyTool()))
 	undescribed, withBundle := 0, 0
@@ -421,8 +413,8 @@ func TestParameterRatchet(t *testing.T) {
 			withBundle++
 		}
 	}
-	assert.Equal(t, 22, undescribed, "the parameters without a description") // 20 + task_note's bundle and path
-	assert.Equal(t, 13, withBundle, "the tools that require bundle")         // 12 + task_note
+	assert.Equal(t, 19, undescribed, "the parameters without a description") // 17 + task_note's bundle and path
+	assert.Equal(t, 10, withBundle, "the tools that require bundle")         // 9 + task_note
 }
 
 // catalogKept is the file the catalog's exact bytes are kept in: the instructions, and tools/list for

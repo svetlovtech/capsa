@@ -75,7 +75,27 @@ var settings = []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HTTP_AD
 	envEmbeddingsRecipe, "CAPSA_FTS_NORM",
 	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI,
-	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools}
+	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, "CAPSA_UPDATE_CHECK"}
+
+// The release check is on until it is turned off; on and off are the only words it takes.
+func TestUpdateCheckConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.True(t, cfg.UpdateCheck, "unset is on")
+
+	t.Setenv("CAPSA_UPDATE_CHECK", "off")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.False(t, cfg.UpdateCheck)
+
+	t.Setenv("CAPSA_UPDATE_CHECK", "on")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.True(t, cfg.UpdateCheck)
+
+	assert.Contains(t, refusal(t, map[string]string{"CAPSA_UPDATE_CHECK": "false"}), `CAPSA_UPDATE_CHECK must be on or off, got "false"`)
+}
 
 // clearEnv unsets every setting (for the query instruction, empty means set to empty) and points ENV_FILE at nothing.
 func clearEnv(t *testing.T) {
@@ -378,10 +398,8 @@ func TestToolGroupsConfig(t *testing.T) {
 		"padded":     {" memory , lint ", []string{groupLint, groupMemory}},
 		"duplicate":  {"lint,lint", []string{groupLint, groupMemory}},
 		"two groups": {"tasks,lint", []string{groupLint, groupMemory, "tasks"}},
-		// The consolidation queue is a group of its own: on by default, out when an installation's agents never consolidate.
-		"the queue alone":   {" consolidate ,memory", []string{"consolidate", groupMemory}},
-		"without the queue": {"memory,tasks,lint", []string{groupLint, groupMemory, "tasks"}},
-		"empty":             {",", mcp.AllGroups},
+		"all three":  {"memory,tasks,lint", []string{groupLint, groupMemory, "tasks"}},
+		"empty":      {",", mcp.AllGroups},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(envTools, c.env)
@@ -392,10 +410,12 @@ func TestToolGroupsConfig(t *testing.T) {
 	}
 	assert.Contains(t, refusal(t, map[string]string{envTools: "memory,notes"}), `unknown tool group "notes"`)
 	assert.Contains(t, refusal(t, map[string]string{envTools: "Memory"}), `unknown tool group "Memory"`)
-	// The group that left with Skills is an unknown one, and the message says it was removed.
-	removed := refusal(t, map[string]string{envTools: "memory,skills"})
-	assert.Contains(t, removed, `unknown tool group "skills"`)
-	assert.Contains(t, removed, "removed")
+	// A group that left — Skills, the consolidation queue — is an unknown one, and the message says it was removed.
+	for _, gone := range []string{"skills", "consolidate"} {
+		removed := refusal(t, map[string]string{envTools: "memory," + gone})
+		assert.Contains(t, removed, `unknown tool group "`+gone+`"`)
+		assert.Contains(t, removed, "removed")
+	}
 	// A Config built by hand: nothing is every group, an unknown one is refused.
 	require.NoError(t, (&Config{HelixURL: urlLocalHelix}).Validate())
 	require.ErrorContains(t, (&Config{HelixURL: urlLocalHelix, Tools: []string{groupMemory, "notes"}}).Validate(), "unknown tool group")
@@ -812,8 +832,8 @@ func TestTheWidthOfTheVectorsIsTheConfiguredOnes(t *testing.T) {
 		assert.Equal(t, uint(n), cfg.VectorWidth(), "and the indexes are built at it")
 	}
 
-	// A configuration of 768 builds the two indexes at 768, and one of the shipped
-	// width is then refused until they are dropped and built again.
+	// A configuration of 768 builds the vector index at 768, and one of the shipped
+	// width is then refused until it is dropped and built again.
 	client := testdb.NewDim(t, 0)
 	narrow := helixdb.VectorIndexes(768)
 	defer func() {
