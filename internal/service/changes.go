@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -60,6 +61,24 @@ func feedPage(rows []Change, head int64, limit int) *ChangePage {
 // bundle, when named, narrows the feed to that bundle, which the token must be allowed to read:
 // another one answers ErrNoBundle like an unknown one. Each change carries the actor — a token's name, never content.
 func (s *Service) Changes(ctx context.Context, tok *store.Token, since *int64, bundle string, limit int) (*ChangePage, error) {
+	return s.feedFromCursor(ctx, tok, since, bundle, "", limit)
+}
+
+// errFeedPathNeedsBundle refuses a path with no bundle: a path is of one bundle.
+var errFeedPathNeedsBundle = errors.New("capsa: a path narrows the feed to one bundle; name the bundle")
+
+// ChangesOf is Changes narrowed to one concept of the bundle named: the rows of that path alone,
+// oldest first. A path the bundle does not hold is an empty page — the feed never says whether a
+// concept exists — and a bundle the token may not read answers ErrNoBundle.
+func (s *Service) ChangesOf(ctx context.Context, tok *store.Token, since *int64, bundle, conceptPath string, limit int) (*ChangePage, error) {
+	if bundle == "" {
+		return nil, errFeedPathNeedsBundle
+	}
+	return s.feedFromCursor(ctx, tok, since, bundle, NormalizePath(conceptPath), limit)
+}
+
+// feedFromCursor is the feed after a cursor for Changes and ChangesOf: a path named keeps one concept's rows.
+func (s *Service) feedFromCursor(ctx context.Context, tok *store.Token, since *int64, bundle, path string, limit int) (*ChangePage, error) {
 	limit = feedLimit(limit)
 	if since == nil {
 		// The baseline is taken at the head of the whole log: the cursor is the log's.
@@ -76,11 +95,24 @@ func (s *Service) Changes(ctx context.Context, tok *store.Token, since *int64, b
 	if err != nil {
 		return nil, err
 	}
-	rows, head, err := s.repo.Changes(ctx, max(*since, 0), limit+1, bundleIDs)
+	rows, head, err := s.feedRows(ctx, max(*since, 0), limit+1, bundleIDs, path)
 	if err != nil {
-		return nil, fmt.Errorf("changes: %w", err)
+		return nil, err
 	}
 	return feedPage(rows, head, limit), nil
+}
+
+// feedRows reads one page of the feed after the cursor: a path named is one concept's rows.
+func (s *Service) feedRows(ctx context.Context, since int64, limit int, bundleIDs []string, path string) (rows []Change, head int64, err error) {
+	if path == "" {
+		rows, head, err = s.repo.Changes(ctx, since, limit, bundleIDs)
+	} else {
+		rows, head, err = s.repo.ChangesOf(ctx, since, limit, bundleIDs, path)
+	}
+	if err != nil {
+		return nil, 0, fmt.Errorf("changes: %w", err)
+	}
+	return rows, head, nil
 }
 
 // ChangesAt returns what changed from a time on — the feed as a client that kept no cursor opens
@@ -90,6 +122,19 @@ func (s *Service) Changes(ctx context.Context, tok *store.Token, since *int64, b
 // The head is read before the seek: when no row is at or after the time, the page is the empty baseline
 // and its cursor is the head the seek searched to — a row that commits after that read is the next page's.
 func (s *Service) ChangesAt(ctx context.Context, tok *store.Token, at time.Time, bundle string, limit int) (*ChangePage, error) {
+	return s.feedFromTime(ctx, tok, at, bundle, "", limit)
+}
+
+// ChangesAtOf is ChangesAt narrowed to one concept of the bundle named, as ChangesOf narrows Changes.
+func (s *Service) ChangesAtOf(ctx context.Context, tok *store.Token, at time.Time, bundle, conceptPath string, limit int) (*ChangePage, error) {
+	if bundle == "" {
+		return nil, errFeedPathNeedsBundle
+	}
+	return s.feedFromTime(ctx, tok, at, bundle, NormalizePath(conceptPath), limit)
+}
+
+// feedFromTime is the feed from a time for ChangesAt and ChangesAtOf: a path named keeps one concept's rows.
+func (s *Service) feedFromTime(ctx context.Context, tok *store.Token, at time.Time, bundle, path string, limit int) (*ChangePage, error) {
 	limit = feedLimit(limit)
 	bundleIDs, err := s.feedBundle(ctx, tok, bundle)
 	if err != nil {
@@ -106,9 +151,9 @@ func (s *Service) ChangesAt(ctx context.Context, tok *store.Token, at time.Time,
 	if !ok {
 		return &ChangePage{Changes: []Change{}, Next: head}, nil
 	}
-	rows, head, err := s.repo.Changes(ctx, seq-1, limit+1, bundleIDs)
+	rows, head, err := s.feedRows(ctx, seq-1, limit+1, bundleIDs, path)
 	if err != nil {
-		return nil, fmt.Errorf("changes: %w", err)
+		return nil, err
 	}
 	return feedPage(rows, head, limit), nil
 }
