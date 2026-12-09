@@ -12,17 +12,26 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// board is one read of the board, decoded: the columns by their status.
+// The lanes of the board, as the service names them.
+const (
+	laneReady      = "ready"
+	laneWaiting    = "waiting"
+	laneInProgress = "in_progress"
+	laneAttention  = "attention"
+	laneClosed     = "closed"
+)
+
+// board is one read of the board, decoded: the lanes by their name.
 func board(t *testing.T, h http.Handler, admin string) map[string]map[string]any {
 	t.Helper()
 	r := call(t, h, methodGET, "/api/admin/bundles/ops/tasks/board", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	return columnsOf(t, r.obj()["columns"])
+	return lanesOf(t, r.obj()["lanes"])
 }
 
-// columnsOf is the board's columns by status: the count, the cards' paths
-// and whether the column has more.
-func columnsOf(t *testing.T, raw any) map[string]map[string]any {
+// lanesOf is the board's lanes by name: the count, the cards' paths and
+// whether the lane has more.
+func lanesOf(t *testing.T, raw any) map[string]map[string]any {
 	t.Helper()
 	out := map[string]map[string]any{}
 	for _, c := range raw.([]any) {
@@ -32,12 +41,12 @@ func columnsOf(t *testing.T, raw any) map[string]map[string]any {
 		for _, card := range shown {
 			paths = append(paths, card.(map[string]any)["path"].(string))
 		}
-		out[m["status"].(string)] = map[string]any{"count": m["count"], "paths": paths, "more": m["more"], "cards": m["cards"]}
+		out[m["lane"].(string)] = map[string]any{"count": m["count"], "paths": paths, "more": m["more"], "cards": m["cards"]}
 	}
 	return out
 }
 
-// cardOf is one card of a column, by its path.
+// cardOf is one card of a lane, by its path.
 func cardOf(t *testing.T, col map[string]any, path string) map[string]any {
 	t.Helper()
 	for _, card := range col["cards"].([]any) {
@@ -49,10 +58,10 @@ func cardOf(t *testing.T, col map[string]any, path string) map[string]any {
 	return nil
 }
 
-// The board is one read with every column: the counts, the cards in the
+// The board is one read with every lane: the counts, the cards in the
 // board's order (by rank, the reordered task first), what a card waits for
-// by the tasks' names, and the first ready card of Open marked as what
-// task_claim next takes. A page of a column says it has more.
+// by the tasks' names, and the first card of Ready as what task_claim next
+// takes. A page of a lane says it has more.
 func TestAdminTaskBoard(t *testing.T) {
 	_, h, admin := adminAPI(t)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
@@ -64,31 +73,37 @@ func TestAdminTaskBoard(t *testing.T) {
 
 	r := call(t, h, methodGET, "/api/admin/bundles/ops/tasks/board", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	cols := columnsOf(t, r.obj()["columns"])
-	listed := r.obj()["columns"].([]any)
-	statuses := make([]string, 0, len(listed))
+	lanes := lanesOf(t, r.obj()["lanes"])
+	listed := r.obj()["lanes"].([]any)
+	names := make([]string, 0, len(listed))
 	for _, c := range listed {
-		statuses = append(statuses, c.(map[string]any)["status"].(string))
+		names = append(names, c.(map[string]any)["lane"].(string))
 	}
-	assert.Equal(t, []string{statusOpen, statusInProgress, statusDone, statusFailed, statusCancelled}, statuses, "the five columns, in order")
+	assert.Equal(t, []string{laneReady, laneWaiting, laneInProgress, laneAttention, laneClosed}, names, "the five lanes, in order")
 	assert.InDelta(t, float64(3), r.obj()["total"], 0)
-	assert.Equal(t, pathTaskC, r.obj()["next"], "the first ready card of Open in the board's order")
-	open := cols[statusOpen]
-	assert.InDelta(t, float64(3), open["count"], 0)
-	assert.Equal(t, []string{pathTaskC, pathTaskA, pathTaskB}, open["paths"], "by rank, not by path")
-	assert.Equal(t, false, open["more"])
-	for _, st := range []string{statusInProgress, statusDone, statusFailed, statusCancelled} {
-		assert.InDelta(t, float64(0), cols[st]["count"], 0, st)
-		assert.Empty(t, cols[st]["paths"], "%s answers an empty list, not null", st)
+	assert.Equal(t, pathTaskC, r.obj()["next"], "the first card of Ready in the board's order")
+	ready, waiting := lanes[laneReady], lanes[laneWaiting]
+	assert.InDelta(t, float64(2), ready["count"], 0)
+	assert.Equal(t, []string{pathTaskC, pathTaskA}, ready["paths"], "by rank, not by path")
+	assert.Equal(t, false, ready["more"])
+	assert.Equal(t, []string{pathTaskB}, waiting["paths"], "a task that waits is not among the ready ones")
+	for _, ln := range []string{laneInProgress, laneAttention, laneClosed} {
+		assert.InDelta(t, float64(0), lanes[ln]["count"], 0, ln)
+		assert.Empty(t, lanes[ln]["paths"], "%s answers an empty list, not null", ln)
 	}
-	b := cardOf(t, open, pathTaskB)
+	b := cardOf(t, waiting, pathTaskB)
+	assert.Equal(t, laneWaiting, b["lane"])
 	assert.Equal(t, false, b["ready"])
 	assert.Equal(t, []any{map[string]any{"path": pathTaskA, "title": titleFirst}}, b["waits_for"], "what it waits for, by the name")
 	assert.InDelta(t, float64(0), b["notes"], 0)
-	assert.InDelta(t, float64(1), cardOf(t, open, pathTaskC)["rank"], 0)
-	assert.Equal(t, true, cardOf(t, open, pathTaskC)["ready"])
+	assert.InDelta(t, float64(1), cardOf(t, ready, pathTaskC)["rank"], 0)
+	assert.Equal(t, true, cardOf(t, ready, pathTaskC)["ready"])
 	_, hasLease := b["lease"]
 	assert.False(t, hasLease, "a card nobody holds carries no lease")
+	_, hasHealth := b["health"]
+	assert.False(t, hasHealth, "a card nobody holds carries no health")
+	_, hasReason := b["reason"]
+	assert.False(t, hasReason, "a card outside the attention lane carries no reason")
 	assert.NotContains(t, r.raw, "content", "the board carries no body")
 
 	// The journal on the card: the count and the newest note, as it is stored — the older ones are the
@@ -101,26 +116,27 @@ func TestAdminTaskBoard(t *testing.T) {
 	}
 	r = call(t, h, methodGET, "/api/admin/bundles/ops/tasks/board", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	open = columnsOf(t, r.obj()["columns"])[statusOpen]
-	b = cardOf(t, open, pathTaskB)
+	lanes = lanesOf(t, r.obj()["lanes"])
+	b = cardOf(t, lanes[laneWaiting], pathTaskB)
 	assert.InDelta(t, float64(2), b["notes"], 0)
 	note := b["last_note"].(map[string]any)
 	assert.Equal(t, "the newest note", note["text"])
 	assert.Equal(t, newest["id"], note["id"], "the newest, not the first")
 	assert.Equal(t, newest["at"], note["at"])
 	assert.Equal(t, newest["actor"], note["actor"])
-	_, hasNote := cardOf(t, open, pathTaskC)["last_note"]
+	_, hasNote := cardOf(t, lanes[laneReady], pathTaskC)["last_note"]
 	assert.False(t, hasNote, "a card without a note carries none")
 	assert.NotContains(t, r.raw, "first note", "the older notes are the journal's page")
 	assert.NotContains(t, r.raw, "content", "the board carries no body")
 
-	// A page: one card a column, and Open says it has more.
+	// A page: one card a lane, and Ready says it has more.
 	r = call(t, h, methodGET, "/api/admin/bundles/ops/tasks/board?limit=1", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	cols = columnsOf(t, r.obj()["columns"])
-	assert.Equal(t, []string{pathTaskC}, cols[statusOpen]["paths"])
-	assert.Equal(t, true, cols[statusOpen]["more"])
-	assert.InDelta(t, float64(3), cols[statusOpen]["count"], 0, "the count is the column's, not the page's")
+	lanes = lanesOf(t, r.obj()["lanes"])
+	assert.Equal(t, []string{pathTaskC}, lanes[laneReady]["paths"])
+	assert.Equal(t, true, lanes[laneReady]["more"])
+	assert.InDelta(t, float64(2), lanes[laneReady]["count"], 0, "the count is the lane's, not the page's")
+	assert.Equal(t, false, lanes[laneWaiting]["more"])
 }
 
 // A move is the transition its arrow means. The claim is the session's; a card an agent claimed
@@ -146,7 +162,8 @@ func TestAdminTaskMove(t *testing.T) {
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, statusInProgress, r.obj()["status"])
 	cols := board(t, h, admin)
-	assert.Equal(t, []string{pathTaskB, pathTaskC}, cols[statusOpen]["paths"])
+	assert.Equal(t, []string{pathTaskC}, cols[laneReady]["paths"], "the blocked one is not ready")
+	assert.Equal(t, []string{pathTaskB}, cols[laneWaiting]["paths"])
 	assert.Equal(t, pathTaskC, nextOf(t, h, admin, slugOps))
 	a := cardOf(t, cols[statusInProgress], pathTaskA)
 	lease := a["lease"].(map[string]any)
@@ -187,10 +204,11 @@ func TestAdminTaskMove(t *testing.T) {
 	r = move(`{"path":"tasks/a","to":"done"}`)
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	cols = board(t, h, admin)
-	assert.Equal(t, []string{pathTaskB}, cols[statusOpen]["paths"])
-	assert.Equal(t, true, cardOf(t, cols[statusOpen], pathTaskB)["ready"])
+	assert.Equal(t, []string{pathTaskB}, cols[laneReady]["paths"])
+	assert.Equal(t, true, cardOf(t, cols[laneReady], pathTaskB)["ready"])
+	assert.Empty(t, cols[laneWaiting]["paths"], "nothing waits any more")
 	assert.Equal(t, pathTaskB, nextOf(t, h, admin, slugOps))
-	assert.Equal(t, []any{}, cardOf(t, cols[statusOpen], pathTaskB)["waits_for"], "nothing to wait for now")
+	assert.Equal(t, []any{}, cardOf(t, cols[laneReady], pathTaskB)["waits_for"], "nothing to wait for now")
 
 	// Cancel, reopen, a claim, a fail, a reopen again: a version each.
 	for i, step := range []struct{ body, status string }{
@@ -214,7 +232,7 @@ func TestAdminTaskMove(t *testing.T) {
 	cols = board(t, h, admin)
 	assert.Equal(t, []string{pathTaskA, pathTaskC}, cols[statusInProgress]["paths"])
 	assert.True(t, strings.HasPrefix(cardOf(t, cols[statusInProgress], pathTaskA)["lease"].(map[string]any)["holder"].(string), "admin:"), "the session holds it again")
-	assert.Empty(t, cols[statusDone]["paths"])
+	assert.Empty(t, cols[laneClosed]["paths"])
 }
 
 // nextOf is the board's first ready card of Open.
@@ -324,7 +342,7 @@ func TestAdminTaskEdit(t *testing.T) {
 	assert.Equal(t, "Do it again", f["body"])
 	assert.Equal(t, []any{}, f["depends_on"], "no dependency: an empty list, not null")
 	cols := board(t, h, admin)
-	assert.Equal(t, true, cardOf(t, cols[statusOpen], pathTaskB)["ready"], "nothing to wait for any more")
+	assert.Equal(t, true, cardOf(t, cols[laneReady], pathTaskB)["ready"], "nothing to wait for any more")
 	r = call(t, h, methodGET, "/api/admin/bundles/ops/concepts/tasks/b", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	content := r.obj()["content"].(string)

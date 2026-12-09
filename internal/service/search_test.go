@@ -69,7 +69,7 @@ func TestSearchHonoursTheLimitAskedFor(t *testing.T) {
 func TestSearchLimitCutsOnlyTheAnswer(t *testing.T) {
 	// The reranker sees the candidate pool, never the limit.
 	rr := &fakeReranker{order: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}}
-	svc := quietService(t, embed.NewFake(store.VectorDim), Config{Reranker: rr, RerankCandidates: 20})
+	svc := quietService(t, embed.NewFake(store.VectorDim), Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
 	seedMany(t, svc, 60)
 	reader := token(t, svc, store.ScopeRead)
 	for _, limit := range []int{1, 5} {
@@ -303,7 +303,7 @@ func TestOnePerConcept(t *testing.T) {
 // order sends one chunk, and the other candidates are other concepts.
 func TestSearchRerankerSeesOneChunkPerConcept(t *testing.T) {
 	rr := &fakeReranker{order: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}}
-	svc := quietService(t, embed.NewFake(store.VectorDim), Config{Reranker: rr, RerankCandidates: 20})
+	svc := quietService(t, embed.NewFake(store.VectorDim), Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
 	writer := token(t, svc, store.ScopeWrite)
 	// One long concept whose every chunk carries the query's rare word, so its
 	// chunks rank ahead of the short concepts' — more than twenty of them.

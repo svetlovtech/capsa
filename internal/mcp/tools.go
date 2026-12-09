@@ -66,7 +66,7 @@ var (
 	searchTool = &gomcp.Tool{
 		Name: "memory_search",
 		Description: "Call it first, at the start of any task: find concepts by meaning, in any language the embedding model covers; returns matching chunks with their path — memory_get reads the whole file. " +
-			"low_confidence=true: read the chunks before trusting them.",
+			"low_confidence=true: read the chunks before trusting them. A configured reranker may order the answer; reranker names it.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(searchSchema),
 	}

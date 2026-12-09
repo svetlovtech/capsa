@@ -233,7 +233,7 @@ func (s *stubReranker) Rerank(_ context.Context, _ string, texts []string) ([]re
 func TestAdminSearchPlayground(t *testing.T) {
 	var logs bytes.Buffer
 	rr := &stubReranker{}
-	svc := service.New(store.New(testdb.New(t)), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(&logs, nil)), service.Config{Reranker: rr, RerankCandidates: 20})
+	svc := service.New(store.New(testdb.New(t)), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(&logs, nil)), service.Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
 	handler := NewHandler(svc)
 	h := http.NewServeMux()
 	handler.Register(h)
@@ -337,6 +337,53 @@ func TestAdminSearchPlayground(t *testing.T) {
 
 	assert.Contains(t, logs.String(), "stub is down", "the reranker's failure is logged")
 	assert.NotContains(t, logs.String(), "canary", "the query never reaches a log line")
+}
+
+// /status says a reranker's switch per mode beside its name, and neither when no reranker is
+// configured; the route's rerank chooses for one search over the switch of the mode that answers.
+func TestAdminSearchRerankSwitches(t *testing.T) {
+	client := testdb.New(t)
+	fake := embed.NewFake(store.VectorDim)
+	off := service.New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}})
+	admin, _, err := off.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	tok, err := off.Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	_, _, err = off.PutConcept(t.Context(), tok, slugOps, pathDeploy, "---\ntype: How-to\n---\nДеплой canary first\n")
+	require.NoError(t, err)
+	// Two concepts, both found: the reranker is asked only when a leg answers more than one hit.
+	_, _, err = off.PutConcept(t.Context(), tok, slugOps, pathRollback, "---\ntype: How-to\n---\nCanary rollback second\n")
+	require.NoError(t, err)
+	words := service.New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}, RerankWords: true})
+	plain := service.New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+
+	status := func(svc *service.Service) map[string]any {
+		h := http.NewServeMux()
+		NewHandler(svc).Register(h)
+		r := call(t, h, methodGET, "/api/admin/status", admin, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		return r.obj()
+	}
+	assert.Equal(t, map[string]any{"words": false, "vector": false}, status(off)["rerank"], "both switches off")
+	assert.Equal(t, map[string]any{"words": true, "vector": false}, status(words)["rerank"], "on for the words, off for the vectors")
+	none := status(plain)
+	assert.NotContains(t, none, "rerank", "no reranker configured: no switch is answered")
+	assert.NotContains(t, none, "reranker")
+
+	h := http.NewServeMux()
+	NewHandler(words).Register(h)
+	search := func(query string) map[string]any {
+		r := call(t, h, methodGET, "/api/admin/search?q=canary"+query, admin, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		return r.obj()
+	}
+	res := search("")
+	assert.Equal(t, "vector", res["mode"], "absent: the vector switch leaves the reranker out")
+	assert.NotContains(t, res, "reranker")
+	assert.Equal(t, "vector+rerank", search("&rerank=on")["mode"], "on asks for it over the switch")
+	assert.Equal(t, "fts+rerank", search("&mode=word")["mode"], "absent: the word switch lets it run")
+	assert.Equal(t, "fts", search("&mode=word&rerank=off")["mode"], "off leaves it out over the switch")
+	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, "/api/admin/search?q=canary&rerank=maybe", admin, "").status)
 }
 
 // The search preview answers what memory_search answers, with the admin token

@@ -84,21 +84,21 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 8 | 14 540 | 14 540 |
-| `all` | `write` | 15 | 24 772 | 24 772 |
-| `all` | `all` | 15 | 24 772 | 24 772 |
-| `memory` | `read` | 5 | 8 323 | 8 323 |
-| `memory` | `write` | 8 | 12 265 | 12 265 |
-| `memory` | `all` | 8 | 12 265 | 12 265 |
-| `memory+lint` | `read` | 7 | 12 951 | 12 951 |
-| `memory+lint` | `write` | 10 | 16 893 | 16 893 |
-| `memory+lint` | `all` | 10 | 16 893 | 16 893 |
-| `memory+tasks` | `read` | 6 | 9 912 | 9 912 |
-| `memory+tasks` | `write` | 13 | 20 144 | 20 144 |
-| `memory+tasks` | `all` | 13 | 20 144 | 20 144 |
-| `core` | `read` | 3 | 5 239 | 5 239 |
-| `core` | `write` | 5 | 8 333 | 8 333 |
-| `core` | `all` | 5 | 8 333 | 8 333 |
+| `all` | `read` | 8 | 14 603 | 14 603 |
+| `all` | `write` | 15 | 24 835 | 24 835 |
+| `all` | `all` | 15 | 24 835 | 24 835 |
+| `memory` | `read` | 5 | 8 386 | 8 386 |
+| `memory` | `write` | 8 | 12 328 | 12 328 |
+| `memory` | `all` | 8 | 12 328 | 12 328 |
+| `memory+lint` | `read` | 7 | 13 014 | 13 014 |
+| `memory+lint` | `write` | 10 | 16 956 | 16 956 |
+| `memory+lint` | `all` | 10 | 16 956 | 16 956 |
+| `memory+tasks` | `read` | 6 | 9 975 | 9 975 |
+| `memory+tasks` | `write` | 13 | 20 207 | 20 207 |
+| `memory+tasks` | `all` | 13 | 20 207 | 20 207 |
+| `core` | `read` | 3 | 5 302 | 5 302 |
+| `core` | `write` | 5 | 8 396 | 8 396 |
+| `core` | `all` | 5 | 8 396 | 8 396 |
 | — | `instructions` | — | 1 208 |
 | — | `instructions, four rules` | — | 952 |
 | — | `instructions, three rules` | — | 666 |
@@ -154,7 +154,7 @@ a short answer means the candidates ran out.
 
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
-| `memory_search` | read | `query` (required), `bundle`, `type` (an exact, case-sensitive match), `tags[]` (a concept carrying any of them), `limit` (1–50, default 8), `include_deprecated`, `path_prefix` (only the concepts whose path starts with it, e.g. `facts/`), `stale` (`any`, the default; `only`: `stale_after` has passed; `exclude`: none of those), `fields[]` (the hit's keys; at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?, filtered?}`. `filtered` is how many candidates `stale` took out of the pool before the answer was chosen; a short answer after many is the pool's end. `mode` is `vector`, or `fts` when no embeddings provider answered and the word search did (BM25), with `+rerank` when a reranker ordered the candidates. `score` is the cosine similarity in `vector` mode and the BM25 score in `fts`; the two are not comparable. `fields` projects each hit to the named keys. |
+| `memory_search` | read | `query` (required), `bundle`, `type` (an exact, case-sensitive match), `tags[]` (a concept carrying any of them), `limit` (1–50, default 8), `include_deprecated`, `path_prefix` (only the concepts whose path starts with it, e.g. `facts/`), `stale` (`any`, the default; `only`: `stale_after` has passed; `exclude`: none of those), `fields[]` (the hit's keys; at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?, filtered?}`. `filtered` is how many candidates `stale` took out of the pool before the answer was chosen; a short answer after many is the pool's end. `mode` is `vector`, or `fts` when no embeddings provider answered and the word search did (BM25), with `+rerank`, and `reranker` naming the model, when a configured reranker ordered the candidates — it runs by the switch of the mode that answered (`CAPSA_RERANK_WORDS`, on by default; `CAPSA_RERANK_VECTOR`, off), which this tool takes as its default. `score` is the cosine similarity in `vector` mode and the BM25 score in `fts`; the two are not comparable. `fields` projects each hit to the named keys. |
 
 | `memory_get` | read | `bundle`, `path` (required), `near`, `offset`, `limit`, `section` (a heading, as `memory_edit` names one: `Rollback`, or `Restore > Backup` when the text appears twice), `version` (minimum 1) | `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, near?, near_pending?, truncated, next_offset?, content_bytes?, section?, next_section?, latest_version?, current?, neighbors_total?}`; a neighbour is `{path, kind, out}` — `out` true when the link leaves the concept. `near: true` adds `near`, the concept's three nearest of its bundle by their vectors, the nearest first — `{path, title, score}` — or `near_pending: true` while the pass has not made them. With neither `section` nor `version`: the file as it stands. With `section` (`{"bundle": "ops", "path": "runbooks/restore", "section": "Rollback"}`): the section's text alone — `section` is the heading as the file writes it and `next_section` the heading that follows it, absent at the last. With `version` (`"version": 1`): the file as it was written then, under the concept's fields as they stand — `version` is the one read, `latest_version` the concept's, `current` false when they differ. Both given: that version's section. |
 | `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `fields[]` (the row's keys) | `{concepts[…], next_cursor?, slim?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}`. Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search`. |

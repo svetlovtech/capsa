@@ -261,11 +261,11 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:        {24820, 3690, 8700, 9820, 1180}, // 24 813 B, 5 894 tokens at 4.21 B/t, 2026-12-09: descriptions 3 686, input 8 694, output 9 811, annotations 1 180
-	GroupMemory:      {12330, 1960, 4970, 3950, 600},  // 12 327 B, 2 928 tokens at 4.21 B/t, 2026-12-09: descriptions 1 958, input 4 966, output 3 948, annotations 595
-	groupsMemoryLint: {16940, 2460, 5710, 7000, 760},  // 16 939 B, 4 024 tokens at 4.21 B/t, 2026-12-09: descriptions 2 460, input 5 706, output 6 995, annotations 751
-	"memory+tasks":   {20210, 3190, 7960, 6770, 1030}, // 20 201 B, 4 798 tokens at 4.21 B/t, 2026-12-09: descriptions 3 184, input 7 954, output 6 764, annotations 1 024
-	GroupCore:        {8390, 1230, 3220, 2970, 380},   // 8 385 B, 1 992 tokens at 4.21 B/t, 2026-12-09: descriptions 1 221, input 3 220, output 2 968, annotations 376
+	groupsAll:        {24880, 3730, 8700, 9820, 1180}, // 24 855 B, 5 904 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, and memory_search's reranker sentence; descriptions 3 728, input 8 694, output 9 811, annotations 1 180
+	GroupMemory:      {12390, 1970, 4970, 3950, 600},  // 12 338 B, 2 931 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, and memory_search's reranker sentence; descriptions 1 969, input 4 966, output 3 948, annotations 595
+	groupsMemoryLint: {17010, 2490, 5710, 7000, 760},  // 16 966 B, 4 030 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, and memory_search's reranker sentence; descriptions 2 487, input 5 706, output 6 995, annotations 751
+	"memory+tasks":   {20270, 3210, 7960, 6770, 1030}, // 20 227 B, 4 805 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, and memory_search's reranker sentence; descriptions 3 210, input 7 954, output 6 764, annotations 1 024
+	GroupCore:        {8450, 1250, 3220, 2970, 380},   // 8 406 B, 1 997 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, and memory_search's reranker sentence; descriptions 1 242, input 3 220, output 2 968, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
