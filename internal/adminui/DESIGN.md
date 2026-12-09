@@ -228,8 +228,10 @@ path on one line cut in the middle, one line of state and the newest note of the
 one muted line, with the count of notes. The line of state is the holder with a roundel and
 the session short, the time as a person reads it («held 12 min · 23 min left», «4 min left,
 running out», «lease ran out 4 min ago») and the health of the lease in a word and a
-colour; a card under Needs a look says its reason. The absolute moment of a time is shown
-while the card is hovered or holds the focus. The first card of Ready carries «Next»: what
+colour; a card under Needs a look says its reason. The absolute moments of its times stand
+in a drawer under the card while it is hovered or holds the focus. The drawer is an overlay
+of the card's width: the card keeps its height and nothing under it moves. The first card of
+Ready carries «Next»: what
 `task_claim next` takes. A card's menu — the «⋯», Enter or the menu key — opens on the
 first action and names the transitions its state allows: claim, complete, fail, release, a release with a handoff,
 cancel, reopen and the editor; fail, cancel and the handoff ask once in the dialog. On the
@@ -442,7 +444,7 @@ the stamp in the title, in the browser's zone (`<time datetime=…>`). «just no
 under a minute, then the larger unit rounded — min, hour, day, week, month (thirty
 days). A time ahead of the clock is «in N min» (a lease's end: «since 2 min ago ·
 free in 5 min»); on the Board a lease is «held 12 min · 23 min left», its absolute
-moment in UTC shown while the card is hovered or holds the focus; an absent or an
+moments in UTC in a drawer under the card while it is hovered or holds the focus; an absent or an
 unparsable time is «never» on Tokens' Last used
 and «—» elsewhere. Ages are computed as a page renders; no timer redraws. Not a
 stamp: a chart's days are a scale (`dayKey`, the server's UTC days), and Board's
