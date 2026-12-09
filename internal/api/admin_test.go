@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -190,7 +191,7 @@ func TestAdminTokenBundleRestriction(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, call(t, h, "DELETE", "/api/admin/bundles/ghost", restricted, "").status)
 	assert.Equal(t, http.StatusOK, call(t, h, "DELETE", "/api/admin/bundles/ops", restricted, "").status, "its own bundle it may delete")
 
-	for _, path := range []string{"stats", "status", "queries", "audit", "tokens"} {
+	for _, path := range []string{"stats", "status", "usage", "queries", "audit", "tokens"} {
 		assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/"+path, restricted, "").status, path)
 	}
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/bundles", restricted, `{"slug":"x"}`).status)
@@ -386,6 +387,35 @@ func TestAdminSearchRerankSwitches(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, "/api/admin/search?q=canary&rerank=maybe", admin, "").status)
 }
 
+// /status names the installation's tool groups as CAPSA_TOOLS leaves them — the three on by default, the
+// list's own, core alone — in the order the README documents them, which is not the parsed list's.
+func TestAdminStatusNamesTheToolGroups(t *testing.T) {
+	client := testdb.New(t)
+	plain := service.New(store.New(client), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	admin, _, err := plain.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	for _, c := range []struct{ variable, want string }{
+		{"", "memory,tasks,lint"},
+		{"memory", "memory"},
+		{"core", "core"},
+		{"tasks,literal", "memory,tasks,literal"},
+	} {
+		groups, err := mcp.ParseGroups(c.variable)
+		require.NoError(t, err)
+		svc := service.New(store.New(client), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Tools: groups})
+		h := http.NewServeMux()
+		NewHandler(svc).Register(h)
+		r := call(t, h, methodGET, "/api/admin/status", admin, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		listed, _ := r.obj()["tools"].([]any)
+		names := make([]string, 0, len(listed))
+		for _, name := range listed {
+			names = append(names, name.(string))
+		}
+		assert.Equal(t, strings.Split(c.want, ","), names, "CAPSA_TOOLS=%q", c.variable)
+	}
+}
+
 // The search preview answers what memory_search answers, with the admin token
 // as the caller: full-text here (no provider in this test), logged in the
 // query log, and held to the token's bundle restriction whether or not the
@@ -454,7 +484,7 @@ func TestAdminSearchPreview(t *testing.T) {
 }
 
 // The editor's write: a whole file into an existing bundle, versioned the way
-// memory_put versions it, with a stale editor refused through expected_version.
+// memory_store versions it, with a stale editor refused through expected_version.
 func TestAdminPutConcept(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	r := call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops"}`)

@@ -251,8 +251,8 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	logs.Reset()
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err, "the import did what it could: it succeeds")
-	assert.Equal(t, ImportStats{Concepts: 5, Unchanged: 3, Updated: 1, ClaimedLeft: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true}, *st,
-		"fact, gone and same unchanged, free written, held left alone; the graph is the stored file's")
+	assert.Equal(t, ImportStats{Concepts: 5, Unchanged: 3, Kept: 1, Conflicts: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true}, *st,
+		"fact, gone and same unchanged, free kept, held a conflict; the graph is the stored file's")
 	got := f.get(t, "tasks/held")
 	assert.Equal(t, held.Version, got.Version, "no version over the claimed task")
 	assert.Equal(t, held.Content, got.Content, "and not a byte of the directory's file")
@@ -261,8 +261,8 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	assert.True(t, lease.Live, "the holder's lease is intact")
 	assert.Equal(t, "worker-a", lease.Holder)
 	free := f.get(t, "tasks/free")
-	assert.Equal(t, 3, free.Version, "a lease that ran out is free: written, as the directory has it")
-	assert.Equal(t, okf.TaskOpen, free.Status)
+	assert.Equal(t, 2, free.Version, "its claim moved it and the file did not change: what capsa holds stands")
+	assert.Equal(t, okf.TaskInProgress, free.Status)
 	same := f.get(t, "tasks/same")
 	assert.Equal(t, 1, same.Version, "a file that does not change the claimed task is the no-op it always was")
 	_, has = f.lease(t, "tasks/same")
@@ -279,11 +279,11 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 
 	// The rows: the import's own, carrying the count; none for the task.
 	audit := mustAudit(t, repo, auditBundleImport, root)
-	assert.EqualValues(t, 1, mustKey(t, audit.Detail, "claimed_left"))
+	assert.EqualValues(t, 1, mustKey(t, audit.Detail, "conflicts"))
 	page, err := svc.Changes(t.Context(), holder, new(since.Next), "", 0)
 	require.NoError(t, err)
-	assert.Equal(t, []string{auditBundleImport}, kinds(page), "a left task is no change: no row, in the feed or the log")
-	assert.Contains(t, logs.String(), "import left claimed tasks alone")
+	assert.Equal(t, []string{auditBundleImport}, kinds(page), "a kept or a conflicting task is no change: no row, in the feed or the log")
+	assert.Contains(t, logs.String(), "import left files alone")
 	assert.Contains(t, logs.String(), "count=1")
 	assert.Contains(t, logs.String(), "paths=[tasks/held]")
 	assert.NotContains(t, logs.String(), "Changed by the operator", "identifiers only: not a byte of the file")
@@ -296,7 +296,8 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", true, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, st.Removed, "the note")
-	assert.Equal(t, 1, st.ClaimedLeft, "the held task, kept though the directory lost it")
+	assert.Equal(t, &PruneOutcome{Of: 3, Deleted: 1, KeptNative: 1}, st.Prune, "the held task is not the import's to take back")
+	assert.Zero(t, st.ClaimedLeft, "its claim wrote it: the prune never asks its lease")
 	assert.Equal(t, 2, st.Edges, "its edges stay, as its row does")
 	_, err = svc.GetConcept(t.Context(), holder, "kb", "notes/gone")
 	require.ErrorIs(t, err, store.ErrNotFound)
@@ -307,12 +308,15 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, nb, 2, "fact ↔ held still")
 	audit = mustAudit(t, repo, auditBundleImport, root)
-	assert.EqualValues(t, 1, mustKey(t, audit.Detail, "claimed_left"))
+	pruned, ok := mustKey(t, audit.Detail, "prune").(map[string]any)
+	require.True(t, ok)
+	assert.EqualValues(t, 1, pruned["kept_native"])
 	assert.NotNil(t, auditOf(auditEntries(t, repo), "concept.delete", "notes/gone"))
 	assert.Nil(t, auditOf(auditEntries(t, repo), "concept.delete", "tasks/held"), "no delete row for a task that was not deleted")
 	assert.Contains(t, logs.String(), "paths=[tasks/held]")
 
-	// Once the task is free, the directory's file lands: the body and the dependency.
+	// Once the task is free, its release wrote what the file says of the status: the file alone
+	// changed since the last import, and it lands — the body and the dependency.
 	_, err = svc.ReleaseTask(t.Context(), holder, "kb", "tasks/held", "")
 	require.NoError(t, err)
 	released := f.get(t, "tasks/held")
@@ -320,14 +324,15 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	logs.Reset()
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", true, false)
 	require.NoError(t, err)
-	assert.Equal(t, ImportStats{Concepts: 4, Unchanged: 3, Updated: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true,
-		Prune: &PruneOutcome{Of: 3}}, *st, "nothing left: fact → held, held → free; nothing to prune")
+	assert.Equal(t, ImportStats{Concepts: 4, Unchanged: 2, Kept: 1, Updated: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true,
+		Prune: &PruneOutcome{Of: 2}}, *st, "nothing to prune")
 	got = f.get(t, "tasks/held")
 	assert.Equal(t, released.Version+1, got.Version)
 	assert.Contains(t, got.Content, "Changed by the operator: do it differently.")
 	deps, err = repo.ListDependsOn(t.Context(), []int64{held.ID})
 	require.NoError(t, err)
-	assert.Equal(t, []store.DependencyEdge{{SrcPath: "tasks/held", DstPath: "tasks/free", DstStatus: okf.TaskOpen}}, deps)
+	assert.Equal(t, []store.DependencyEdge{{SrcPath: "tasks/held", DstPath: "tasks/free", DstStatus: okf.TaskInProgress}}, deps,
+		"free is as its claim left it: the janitor opens it, not the import")
 	assert.NotContains(t, logs.String(), "left claimed tasks")
 }
 
@@ -348,8 +353,8 @@ func TestImportLeavesATaskTheDirectoryStillCallsOpen(t *testing.T) {
 
 	st, err := f.svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err)
-	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 1, ClaimedLeft: 1, Edges: st.Edges, Pending: st.Pending, Lint: st.Lint, Complete: true}, *st,
-		"the note unchanged; the task, whose stored status the claim moved, left alone")
+	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 1, Kept: 1, Edges: st.Edges, Pending: st.Pending, Lint: st.Lint, Complete: true}, *st,
+		"the note unchanged; the task, whose stored status the claim moved, kept")
 	got := f.get(t, "tasks/held")
 	assert.Equal(t, 2, got.Version, "not written back to open under the holder")
 	assert.Equal(t, okf.TaskInProgress, got.Status)

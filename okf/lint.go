@@ -149,7 +149,7 @@ var registry = []Rule{
 	{ID: "OKF-I013", Name: "okf-version-legacy", Severity: SeverityInfo, Section: "§12, §12.1",
 		Description: "The bundle declares no okf_version, or one before 0.3: capsa reads it with the v0.3 rules and applies no earlier-version fallback."},
 	{ID: "OKF-I014", Name: "no-frontmatter", Severity: SeverityInfo, Section: "§3.2",
-		Description: "A .md file has no frontmatter: it is not a concept; capsa skips it on import, and memory_put refuses it."},
+		Description: "A .md file has no frontmatter: it is not a concept; capsa skips it on import, and memory_store refuses it."},
 	{ID: "CAPSA-W002", Name: "task-status", Severity: SeverityWarning, Section: sectionTask,
 		Description: "A Task status is not one of open, in_progress, done, failed, cancelled."},
 	{ID: "CAPSA-W003", Name: "task-depends-on", Severity: SeverityWarning, Section: sectionTask,
@@ -291,7 +291,7 @@ func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
 	return l.report(), nil
 }
 
-// LintContent lints one file without bundle context, the check before a memory_put: the rules that need the
+// LintContent lints one file without bundle context, the check before a memory_store: the rules that need the
 // other files of the bundle do not run. id is the concept id (the path without ".md") and dir its directory.
 func LintContent(id, dir string, content []byte, opts LintOptions) []Finding {
 	l := newLinter(opts, "")

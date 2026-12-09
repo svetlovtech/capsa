@@ -4,6 +4,7 @@ import { icon } from './icons.jsx'
 import { BASE, Link } from './router.jsx'
 import { Failure, Loading, View } from './ui.jsx'
 import { browseTo } from './reader.jsx'
+import { defaultChoice } from './status-lines.js'
 import * as walker from './walker.js'
 
 // The search playground: the query an agent sent, run leg by leg — the
@@ -11,8 +12,11 @@ import * as walker from './walker.js'
 // latency. The tables are never merged and never sorted across: the scores of
 // the legs are not comparable, and a hit in two legs keeps its place in each.
 // The reranker is a control only while /status names one: an installation
-// without one shows nothing of it — no disabled select, no «On». The query
-// log lives in Activity alone; its «Run again» opens /search#again-<id>. The
+// without one shows nothing of it — no disabled select, no «On». Its three
+// choices are Default, On and Off: Default sends no `rerank`, and each leg is
+// left to the server's switch, which the option's words say as /status gives
+// them. The query log lives in Activity alone; its «Run again» opens
+// /search#again-<id>. The
 // query is content: it lives in the page's memory alone — never in the
 // URL, never in a storage.
 
@@ -131,7 +135,7 @@ export default function SearchScreen() {
   const last = back ? shown : null
   const [text, setText] = useState(() => (last ? last.text : ''))
   const [legs, setLegs] = useState(() => (last ? last.legs : ['vector']))
-  const [rerank, setRerank] = useState(() => (last ? last.rerank : 'on'))
+  const [rerank, setRerank] = useState(() => (last ? last.rerank : 'default'))
   const [limit, setLimit] = useState(() => (last ? last.limit : 5))
   const [bundle, setBundle] = useState(() => (last ? last.bundle : ''))
   const [bundles, setBundles] = useState(() => (last ? last.bundles : null))
@@ -177,7 +181,9 @@ export default function SearchScreen() {
 
   async function run(query, chosen = legs, withRerank = rerank) {
     replay.current += 1
-    const params = new URLSearchParams({ q: query, limit: String(limit), rerank: withRerank })
+    const params = new URLSearchParams({ q: query, limit: String(limit) })
+    // Default sends no rerank: the switch of each leg that answers decides.
+    if (withRerank === 'on' || withRerank === 'off') params.set('rerank', withRerank)
     if (bundle) params.set('bundle', bundle)
     setAnswers(Object.fromEntries(chosen.map((id) => [id, { status: 'loading' }])))
     await Promise.all(
@@ -276,9 +282,10 @@ export default function SearchScreen() {
         </fieldset>
         <div className="fields-row">
           {server && server.reranker && (
-            <label>
+            <label className="rerank" title="Default leaves each leg to the server's switch; On and Off choose for this search alone.">
               Rerank
               <select value={rerank} onChange={(e) => setRerank(e.target.value)}>
+                <option value="default">{defaultChoice(server)}</option>
                 <option value="on">On — {server.reranker}</option>
                 <option value="off">Off</option>
               </select>

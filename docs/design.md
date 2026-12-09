@@ -284,6 +284,16 @@ reverse edge is made. capsa defines no relation: the bundle names the kind, and 
 mapped field is not an unknown key (`CAPSA-W005`), and the edge it makes counts for `CAPSA-I015`.
 Not built: a reverse edge by the mapping, an edge between bundles.
 
+2026-12-09: an import stores a file only over its own last write, and a prune takes back only
+what an import gave. Capsa is the store of record: an agent writes into it while the session
+lives, and a directory synced from files must not take that write away in silence. The base is
+the content hash of the concept's newest version an import wrote, and the file and the store are
+each compared with it: the file alone changed is stored, the store alone changed stands
+(`kept`), and both changed is a conflict that `--yes` or the file settles. A concept with no
+version on record is stored as before (`taken_unknown_base`), so that a graph from before
+versions were kept is not a wall. A bundle that must stay a mirror of its files says
+`x-capsa-write: read_only`, and every write but the import's is refused.
+
 Rejected outright: typed relations, MCP resources as a second read path for concepts
 (the `io.modelcontextprotocol/skills` extension alone may narrow this, if anyone
     asks for it, with a commit that says why), an LLM gateway and agent-issued
@@ -351,3 +361,18 @@ The presets and the price of a call at the store are in [the
 - One build or one test at a time, with `-p 1`: a test run leaves about 1.4 GB
   available with the swap full.
 - Not measured: the query-vector cache's share of hits on a real load.
+
+What the providers are asked is counted, and nothing is estimated. Every HTTP
+exchange with the embeddings endpoint and with the reranker is reported by the
+client that sent it and lands on a row in the graph — a node per day, role,
+kind, model and host, with its calls, errors, texts and the tokens the
+provider's answer reported. The rows are in the graph because the counts must
+outlive the process: a server that restarts and the command line's short-lived
+processes keep them. A provider that reports no usage has its calls counted and
+its tokens not; capsa owns no tokeniser, so it estimates none. The money is a
+setting — a price in USD per million tokens for each role — because capsa knows
+no provider's price list and a number remembered is a wrong number; unset, the
+tokens stand alone. The meter holds its deltas in memory and grows the rows in
+one request, unawaited, ten seconds after its last flush, and once more before
+a process ends: contention is the price of a counter, and one request a call
+would pay it for nothing. `GET /api/admin/usage` answers the rows.
