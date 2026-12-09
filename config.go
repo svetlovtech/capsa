@@ -24,6 +24,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/usage"
 )
 
 // Defaults. The embeddings model is pplx-embed-v2 at its own width; a local
@@ -127,6 +128,9 @@ type Config struct {
 	MaxResultBytes int
 	// Tools is the MCP tool groups the server exposes (CAPSA_TOOLS); empty: all of them, and memory is always on.
 	Tools []string
+	// Meter counts the calls the provider clients make: made once per process, bound to the repository once it
+	// stands, and flushed at the process's end. A Config without one counts nothing.
+	Meter *usage.Meter
 }
 
 // Limits of the MCP settings: instructions go into every client's context, so a
@@ -473,9 +477,17 @@ func (c *Config) InstructionsText() (string, error) {
 // defaultRerankCandidates is what the benchmark settled on.
 const defaultRerankCandidates = 20
 
+// reporter is what the provider clients report their calls to: the process's meter, nobody without one.
+func (c *Config) reporter() usage.Reporter {
+	if c.Meter == nil {
+		return nil
+	}
+	return c.Meter
+}
+
 // NewReranker builds the reranker of the configuration; nil (and no error) when no endpoint is set.
 func (c *Config) NewReranker() (rerank.Provider, error) {
-	p, err := rerank.New(&rerank.Config{BaseURL: c.RerankBaseURL, APIKey: c.RerankAPIKey, Model: c.RerankModel, API: rerank.API(c.RerankAPI)})
+	p, err := rerank.New(&rerank.Config{BaseURL: c.RerankBaseURL, APIKey: c.RerankAPIKey, Model: c.RerankModel, API: rerank.API(c.RerankAPI), Report: c.reporter()})
 	if err != nil {
 		return nil, fmt.Errorf("CAPSA_RERANK_BASE_URL: %w", err)
 	}
@@ -615,6 +627,7 @@ func (c *Config) NewProvider() (embed.Provider, error) {
 		DataCollection: c.EmbeddingsDataCollection,
 		// Zero is the client's default (embed.DefaultTimeout).
 		Timeout: c.EmbeddingsTimeout,
+		Report:  c.reporter(),
 	}
 	openai, err := embed.NewOpenAI(cfg)
 	if err != nil {
