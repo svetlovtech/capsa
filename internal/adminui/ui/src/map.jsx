@@ -6,16 +6,20 @@
 // never a text. The layout is computed once: a force layout by hand
 // (repulsion, the links' springs, a mild pull to the centre), in idle slices,
 // and nothing is drawn before it is at rest — nothing moves after it, under
-// reduced motion as without it. A hover reads what the page already holds:
+// reduced motion as without it. A control chooses what joins the stars: the
+// links, or the near edges — the same route asked with near=1, read when Near
+// is chosen the first time and kept while the page stands. One kind of line is
+// on the canvas at a time. A hover reads what the page already holds:
 // no request. Every mark reads as text: the list under the canvas is the
-// same data. Every string of the API is a text node.
+// same data, and a star's reader names its nearest with their scores. Every
+// string of the API is a text node.
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { Link, NavContext } from './router.jsx'
 import { Frontmatter, Reader, browseTo, splitFile, statusWord } from './reader.jsx'
 import { Failure, Loading, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
-import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
+import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearScore, nearSaid, nearestOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
 import * as walker from './walker.js'
 import './map.css'
 
@@ -30,7 +34,8 @@ const field = (obj, go, json) => (obj && typeof obj[go] !== 'undefined' ? obj[go
 // stars with their halos and rings, and — under the pointer — a star's
 // title and path. Everything is passed in; it asks nothing. The stars'
 // lightness and chroma are the canvas's tokens, so the dark mode is drawn,
-// not inverted.
+// not inverted. One kind of line is drawn: the links, or — near — the near
+// edges, in the muted ink, thinner than a link, and none leaves the canvas.
 function drawMap(canvas, m) {
   const dpr = window.devicePixelRatio || 1
   const w = canvas.width / dpr
@@ -41,19 +46,20 @@ function drawMap(canvas, m) {
   const fg = tokenOf(canvas, '--color-fg')
   const muted = tokenOf(canvas, '--color-muted')
   const border = tokenOf(canvas, '--color-border-strong')
-  const surface = paint.surface
-  const { nodes, ends, pos, view, match, hovered, selected } = m
+  const { surface, accent } = paint
+  const { nodes, ends, nearLines, pos, view, match, hovered, selected, near } = m
   const sx = (i) => pos.x[i] * view.k + view.tx
   const sy = (i) => pos.y[i] * view.k + view.ty
   ctx.clearRect(0, 0, w, h)
 
   // The lines: dimmed ones first, then those between two lit stars.
-  ctx.lineWidth = 1
-  ctx.strokeStyle = fg
+  const pairs = near ? nearLines : ends
+  ctx.lineWidth = near ? 0.75 : 1
+  ctx.strokeStyle = near ? muted : fg
   for (const lit of [false, true]) {
-    ctx.globalAlpha = lit ? 0.42 : 0.05
+    ctx.globalAlpha = near ? (lit ? 0.6 : 0.06) : lit ? 0.42 : 0.05
     ctx.beginPath()
-    for (const [a, b] of ends) {
+    for (const [a, b] of pairs) {
       if (Boolean(match[a] && match[b]) !== lit) continue
       ctx.moveTo(sx(a), sy(a))
       ctx.lineTo(sx(b), sy(b))
@@ -61,21 +67,23 @@ function drawMap(canvas, m) {
     ctx.stroke()
   }
   // A link out of the view ends in a faint stub, away from the centre.
-  ctx.globalAlpha = 0.4
-  ctx.strokeStyle = muted
-  ctx.setLineDash([3, 3])
-  ctx.beginPath()
-  for (let i = 0; i < nodes.length; i++) {
-    if (!nodes[i].stubs || !match[i]) continue
-    const len = Math.hypot(pos.x[i], pos.y[i]) || 1
-    const ux = pos.x[i] / len
-    const uy = pos.y[i] / len
-    const r = radiusOf(nodes[i])
-    ctx.moveTo(sx(i) + ux * (r + 3), sy(i) + uy * (r + 3))
-    ctx.lineTo(sx(i) + ux * (r + 16), sy(i) + uy * (r + 16))
+  if (!near) {
+    ctx.globalAlpha = 0.4
+    ctx.strokeStyle = muted
+    ctx.setLineDash([3, 3])
+    ctx.beginPath()
+    for (let i = 0; i < nodes.length; i++) {
+      if (!nodes[i].stubs || !match[i]) continue
+      const len = Math.hypot(pos.x[i], pos.y[i]) || 1
+      const ux = pos.x[i] / len
+      const uy = pos.y[i] / len
+      const r = radiusOf(nodes[i])
+      ctx.moveTo(sx(i) + ux * (r + 3), sy(i) + uy * (r + 3))
+      ctx.lineTo(sx(i) + ux * (r + 16), sy(i) + uy * (r + 16))
+    }
+    ctx.stroke()
+    ctx.setLineDash([])
   }
-  ctx.stroke()
-  ctx.setLineDash([])
 
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i]
@@ -206,15 +214,22 @@ function Switcher({ slug, bundles, error }) {
   )
 }
 
-// Ends is a star's lines read as text: the path at the far end of each, a
-// button that opens that star — the canvas is not the only way to the links.
-function Ends({ paths, onOpen }) {
+// Ends is a star's lines read as text: the path at the far end of each, with
+// its score where the line is a near edge, a button that opens that star —
+// the canvas is not the only way to the lines.
+function Ends({ items, onOpen }) {
   return (
     <ul className="map-ends">
-      {paths.map((p) => (
-        <li key={p}>
-          <button type="button" className="btn btn-quiet mono" onClick={() => onOpen(p)}>
-            {p}
+      {items.map((it) => (
+        <li key={it.path}>
+          <button type="button" className="btn btn-quiet mono" onClick={() => onOpen(it.path)}>
+            {it.path}
+            {it.score !== undefined && (
+              <>
+                {' · '}
+                <span className="num">{nearScore(it.score)}</span>
+              </>
+            )}
           </button>
         </li>
       ))}
@@ -224,9 +239,10 @@ function Ends({ paths, onOpen }) {
 
 // StarReader is the concept a click opened, in the reader the content
 // browser uses: one read of the concept, the star's own facts beside it and
-// its lines as text. The whole of it — the chunks, the versions, the editor
+// its lines as text — under Near, its three nearest with their scores, each a
+// way to that star. The whole of it — the chunks, the versions, the editor
 // — is Browse's. The Replay opens the same reader beside its field.
-export function StarReader({ slug, path, star, lines, onClose, onOpen, onBrowse }) {
+export function StarReader({ slug, path, star, lines, nearest = null, onClose, onOpen, onBrowse }) {
   const [st, setSt] = useState({ data: null, error: null, tick: 0 })
   const heading = useRef(null)
   useEffect(() => {
@@ -280,7 +296,7 @@ export function StarReader({ slug, path, star, lines, onClose, onOpen, onBrowse 
           <>
             <dt>Links to</dt>
             <dd>
-              <Ends paths={lines.to} onOpen={onOpen} />
+              <Ends items={lines.to.map((p) => ({ path: p }))} onOpen={onOpen} />
             </dd>
           </>
         )}
@@ -288,8 +304,14 @@ export function StarReader({ slug, path, star, lines, onClose, onOpen, onBrowse 
           <>
             <dt>Linked from</dt>
             <dd>
-              <Ends paths={lines.from} onOpen={onOpen} />
+              <Ends items={lines.from.map((p) => ({ path: p }))} onOpen={onOpen} />
             </dd>
+          </>
+        )}
+        {nearest && (
+          <>
+            <dt>Nearest by meaning</dt>
+            <dd>{nearest.length > 0 ? <Ends items={nearest} onOpen={onOpen} /> : 'No near edge yet — the pass makes them after the vectors.'}</dd>
           </>
         )}
         <dt>Version</dt>
@@ -299,6 +321,12 @@ export function StarReader({ slug, path, star, lines, onClose, onOpen, onBrowse 
           <When at={when} />
         </dd>
       </dl>
+      {nearest && (
+        <p className="help">
+          A near edge goes from this concept to one of its three nearest by the vectors of their chunks; the figure is the cosine between them, 1 the
+          nearest.
+        </p>
+      )}
       {newer && (
         <p className="help">
           The file is version <span className="num">{version}</span>; the map read version <span className="num">{star.version}</span>, and the
@@ -367,6 +395,12 @@ function StarMap({ slug }) {
   const [hovered, setHovered] = useState(-1)
   const [selected, setSelected] = useState(null)
   const [, setStamp] = useState(0)
+  // What joins the stars: the links until a choice says the near edges. One
+  // kind of line is on the canvas at a time.
+  const [kind, setKind] = useState('links')
+  // The near edges, once read: kept for the graph they belong to, so a graph
+  // read again reads them again — and for no other reason.
+  const [held, setHeld] = useState(null)
   const canvasRef = useRef(null)
   const progressRef = useRef(null)
   const view = useRef({ k: 1, tx: 0, ty: 0 })
@@ -384,6 +418,31 @@ function StarMap({ slug }) {
     }
     return out
   }, [nodes, links])
+  // The near edges on the canvas: those of the answer that join two stars
+  // drawn. They are the lines while Near is chosen and the answer is in;
+  // until it is, the links stay, and the canvas is never empty of lines by
+  // a read that failed — the choice is one click away.
+  const near = held && held.for === g ? held : null
+  const nearLines = useMemo(() => nearEnds(near && near.status === 'ready' ? near.edges : null, nodes), [near, nodes])
+  const showNear = kind === 'near' && Boolean(near) && near.status === 'ready'
+  // A star's list under Near: its three nearest, the nearest first.
+  const nearest = useMemo(() => (showNear ? nearestOf(near.edges, selected) : null), [showNear, near, selected])
+  // A line under the canvas: what is not made yet, how many stars wait.
+  const said = showNear ? nearSaid(nearLines.length, near.pending) : ''
+  // The near edges are read when Near is chosen the first time, or asked for
+  // again after a read that failed: never otherwise, and nothing is polled.
+  const readNear = () => {
+    if (!g) return
+    setHeld({ for: g, status: 'loading' })
+    api.get(`${apiBase(slug)}/graph?near=1`).then(
+      (d) => setHeld({ for: g, status: 'ready', edges: Array.isArray(d && d.near) ? d.near : [], pending: Number(d && d.near_pending) || 0 }),
+      (error) => setHeld({ for: g, status: 'failed', error }),
+    )
+  }
+  const choose = (to) => {
+    setKind(to)
+    if (to === 'near' && !near) readNear()
+  }
   // A star's lines as text, for its reader: where they go and where they come
   // from — the self-link, which the canvas does not draw, is in neither; a
   // path is named once, whatever kinds of line reach it.
@@ -481,7 +540,7 @@ function StarMap({ slug }) {
     const canvas = canvasRef.current
     if (!canvas || !layout) return
     // (selectedIndex is read after it is set: the effect runs after the render)
-    drawMap(canvas, { nodes, ends, pos: layout, view: view.current, match, hovered, selected: selectedIndex })
+    drawMap(canvas, { nodes, ends, nearLines, near: showNear, pos: layout, view: view.current, match, hovered, selected: selectedIndex })
   })
 
   // The wheel zooms about the pointer; a passive listener cannot keep the
@@ -623,6 +682,14 @@ function StarMap({ slug }) {
                 −
               </button>
             </div>
+            <div className="seg" role="group" aria-label="What joins the stars">
+              <button type="button" className="seg-btn" aria-pressed={kind === 'links'} onClick={() => choose('links')}>
+                Links
+              </button>
+              <button type="button" className="seg-btn" aria-pressed={kind === 'near'} onClick={() => choose('near')}>
+                Near
+              </button>
+            </div>
           </div>
           <ul className="map-legend" aria-label="Legend">
             <li>
@@ -640,9 +707,15 @@ function StarMap({ slug }) {
             <li>
               <span className="map-key map-key-halo" aria-hidden="true" /> episodes waiting
             </li>
-            <li>
-              <span className="map-key map-key-stub" aria-hidden="true" /> a link out of the view
-            </li>
+            {showNear ? (
+              <li>
+                <span className="map-key map-key-near" aria-hidden="true" /> a concept nearest by meaning
+              </li>
+            ) : (
+              <li>
+                <span className="map-key map-key-stub" aria-hidden="true" /> a link out of the view
+              </li>
+            )}
             {types.map(([type, count]) => (
               <li key={type}>
                 <span className="map-key map-key-type" style={{ '--star-hue': hueOf(type) }} aria-hidden="true" /> {type}
@@ -652,7 +725,8 @@ function StarMap({ slug }) {
             ))}
           </ul>
           <p className="help">
-            <span className="num">{nodes.length}</span> stars · <span className="num">{ends.length}</span> lines · <span className="num">{g.islands}</span> islands
+            <span className="num">{nodes.length}</span> stars · <span className="num">{showNear ? nearLines.length : ends.length}</span>{' '}
+            {showNear ? 'near edges' : 'lines'} · <span className="num">{g.islands}</span> islands
             {g.tasks > 0 ? ` · ${g.tasks} tasks are on the Board, not here` : ''}
             {g.truncated ? ` · the ${nodes.length} most linked of ${g.total}: ${g.left_out} are left out, and a link to one ends in a stub` : ''}
           </p>
@@ -662,7 +736,7 @@ function StarMap({ slug }) {
                 ref={canvasRef}
                 className="map-canvas"
                 tabIndex={0}
-                aria-label={`Map of ${slug}: ${nodes.length} concepts as stars and ${ends.length} links as lines. The arrows move it, plus and minus zoom it; the list under it carries the same data.`}
+                aria-label={`Map of ${slug}: ${nodes.length} concepts as stars and ${showNear ? `${nearLines.length} near edges` : `${ends.length} links`} as lines. The arrows move it, plus and minus zoom it; the list under it carries the same data.`}
                 onPointerDown={down}
                 onPointerMove={move}
                 onPointerUp={up}
@@ -678,9 +752,26 @@ function StarMap({ slug }) {
               )}
             </div>
             {star && (
-              <StarReader key={star.path} slug={slug} path={star.path} star={star} lines={lines} onClose={close} onOpen={setSelected} onBrowse={walker.openedBy({ kind: 'map', slug, back: `/map/${enc(slug)}` })} />
+              <StarReader
+                key={star.path}
+                slug={slug}
+                path={star.path}
+                star={star}
+                lines={lines}
+                nearest={nearest}
+                onClose={close}
+                onOpen={setSelected}
+                onBrowse={walker.openedBy({ kind: 'map', slug, back: `/map/${enc(slug)}` })}
+              />
             )}
           </div>
+          {kind === 'near' && near && near.status === 'loading' && (
+            <p className="map-near" role="status">
+              Reading the near edges…
+            </p>
+          )}
+          {kind === 'near' && near && near.status === 'failed' && <Failure error={near.error} onRetry={readNear} />}
+          {said && <p className="map-near">{said}</p>}
           <p className="map-hover">{under ? `${under.title || under.path} — ${under.path}` : 'Hover a star for its title and path; click it to read the concept here, click empty space to close it. The wheel zooms, a drag moves the map.'}</p>
           <details className="map-list">
             <summary>
