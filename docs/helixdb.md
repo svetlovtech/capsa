@@ -638,5 +638,4 @@ each), against 31–45 ms at 1 ms and at 5, and sent unawaited they gained
 - The near edges (section 5): which key finds the neighbours a reader would
   pick — the vectors were random, not a model's; how many distinct concepts 13
   rows give when chunks of one concept are near each other; a bundle of another
-  size; a concept of many chunks. Whether a node's drop takes the edges at both
-  of its ends is not pinned.
+  size; a concept of many chunks.
