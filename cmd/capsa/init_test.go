@@ -295,9 +295,10 @@ func TestInitImportsBeforeTheClient(t *testing.T) {
 	assert.Contains(t, out.stderr, "stopped at client")
 }
 
-// A token of the home's names that was revoked is not made again under its
-// name: the rerun refuses, naming the way back in — and shows no secret.
-func TestInitRefusesARevokedTokensName(t *testing.T) {
+// A token of the home's names that was revoked is made again under its name:
+// the rerun answers the new token's secret, the one that stayed active is
+// kept.
+func TestInitMakesATokenAgainUnderARevokedName(t *testing.T) {
 	clearSettings(t)
 	url := scratch(t)
 	home := filepath.Join(t.TempDir(), "home")
@@ -309,14 +310,14 @@ func TestInitRefusesARevokedTokensName(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 
 	code, out, doc := initRun(t, append([]string{"init"}, append(args, "--yes")...)...)
-	assert.Equal(t, exitFail, code)
-	assert.Equal(t, "tokens", doc.Stopped)
-	assert.Contains(t, out.stderr, "token agent exists and is revoked")
-	assert.Contains(t, out.stderr, "capsa token create --name <another name> --scopes read,write")
-	for _, tok := range doc.Tokens {
-		assert.True(t, tok.Kept, tok.Name)
-		assert.Empty(t, tok.Token)
-	}
+	require.Equal(t, exitOK, code, out.stderr)
+	require.Len(t, doc.Tokens, 2)
+	assert.Equal(t, initAdminToken, doc.Tokens[0].Name)
+	assert.True(t, doc.Tokens[0].Kept, "the admin's stayed active: kept, no secret")
+	assert.Empty(t, doc.Tokens[0].Token)
+	assert.Equal(t, initAgentToken, doc.Tokens[1].Name)
+	assert.False(t, doc.Tokens[1].Kept, "the agent's was revoked: made again under its name")
+	assert.NotEmpty(t, doc.Tokens[1].Token, "shown once, at its making")
 }
 
 // The interrupt guard stands from before the login is made until the

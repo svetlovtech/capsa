@@ -845,21 +845,17 @@ func initLogin(ctx context.Context, svc *service.Service, in *initOptions, users
 	return nil
 }
 
-// initTokens makes the two tokens unless one of the name exists and is
-// active — kept, its secret shown once at its making. A name that belongs
-// to a revoked token is refused: capsa init makes no second token of that
-// name, and the refusal names the way back in. The agent token's plaintext
-// is answered for the client, empty when it was kept.
+// initTokens makes the two tokens unless one of the names belongs to an
+// active token — kept, its secret shown once at its making. A name whose
+// token was revoked is free again: the token is made again under it. The
+// agent token's plaintext is answered for the client, empty when it was kept.
 func initTokens(ctx context.Context, svc *service.Service, tokens []store.Token, doc *initDoc) (string, error) {
 	var agent string
 	for _, t := range []struct{ name, scopes string }{{initAdminToken, initAdminScope}, {initAgentToken, initAgentScope}} {
 		i := slices.IndexFunc(tokens, func(x store.Token) bool { return x.Name == t.name })
-		switch {
-		case i >= 0 && tokens[i].Active():
+		if i >= 0 && tokens[i].Active() {
 			doc.Tokens = append(doc.Tokens, initTokenView{Name: tokens[i].Name, Scopes: tokens[i].Scopes, Kept: true})
 			continue
-		case i >= 0:
-			return "", fmt.Errorf("the token %s exists and is revoked, and its name stays taken: `capsa token create --name <another name> --scopes %s` makes one to use", t.name, t.scopes)
 		}
 		plaintext, tok, err := svc.CreateTokenWithGroups(ctx, initActor, t.name, split(t.scopes), nil, nil)
 		if err != nil {
