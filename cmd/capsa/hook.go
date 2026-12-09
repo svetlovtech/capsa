@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -109,7 +110,7 @@ func runHookSessionStart(cmd *cobra.Command, c *cli, in hookSessionInput) error 
 	defer cancel()
 	tok, err := svc.Authenticate(ctx, plain)
 	if err != nil {
-		return hookStops(tokenEnv + " is not an active token")
+		return hookStops(authReason(err))
 	}
 	if !tok.HasScope(store.ScopeRead) && !tok.HasScope(store.ScopeAdmin) {
 		return hookStops(tokenEnv + " has no read scope")
@@ -128,6 +129,15 @@ func hookStops(reason string) error {
 	fmt.Println(hookResumeLine)
 	fmt.Fprintf(os.Stderr, "capsa hook %s: %s\n", cmdHookSession, reason)
 	return nil
+}
+
+// authReason is why the token could not be resolved: the token itself, or the read that failed.
+// The two are told apart, so that a server that stopped is not blamed on the token.
+func authReason(err error) string {
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, service.ErrForbidden) {
+		return tokenEnv + " is not an active token"
+	}
+	return "the database could not be reached"
 }
 
 // validate refuses a format that is neither and a limit outside what the brief takes.

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -49,6 +51,16 @@ func TestHookSessionStartFailsOpen(t *testing.T) {
 	assert.Equal(t, hookResumeLine+"\n", out.stdout)
 	assert.Equal(t, "capsa hook session-start: CAPSA_TOKEN is not an active token\n", out.stderr)
 	assert.NotContains(t, out.stderr+out.stdout, "mem_quietly_a_token")
+}
+
+// A token that is unknown or revoked is named; a read that failed names the database.
+func TestHookAuthReason(t *testing.T) {
+	unknown := fmt.Errorf("authenticate: %w", store.ErrNotFound)
+	revoked := fmt.Errorf("authenticate: %w: token agent is revoked", service.ErrForbidden)
+	assert.Equal(t, "CAPSA_TOKEN is not an active token", authReason(unknown))
+	assert.Equal(t, "CAPSA_TOKEN is not an active token", authReason(revoked))
+	assert.Equal(t, "the database could not be reached", authReason(errors.New("connection refused")))
+	assert.Equal(t, "the database could not be reached", authReason(context.DeadlineExceeded))
 }
 
 func TestHookUsageErrors(t *testing.T) {
