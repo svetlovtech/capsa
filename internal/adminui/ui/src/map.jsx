@@ -350,7 +350,7 @@ function MapHead() {
       {bundles.error && <Failure error={bundles.error} onRetry={bundles.reload} />}
       {Array.isArray(bundles.data) && bundles.data.length === 0 && (
         <p className="state">
-          No bundle yet. One is made behind a token that may — through memory_put, or the admin API&apos;s POST /bundles; its first concept is its
+          No bundle yet. One is made behind a token that may — through memory_store, or the admin API&apos;s POST /bundles; its first concept is its
           first star.
         </p>
       )}
@@ -655,7 +655,7 @@ function StarMap({ slug }) {
       {g && nodes.length === 0 && (
         <p className="state">
           Nothing to draw: this bundle has no current or deprecated concept
-          {g.tasks > 0 ? ` — its ${g.tasks} tasks are on the Board` : ''}. A concept written through memory_put or the admin API is a star.
+          {g.tasks > 0 ? ` — its ${g.tasks} tasks are on the Board` : ''}. A concept written through memory_store or the admin API is a star.
         </p>
       )}
       {nodes.length > 0 && (

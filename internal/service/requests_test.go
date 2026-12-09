@@ -20,7 +20,7 @@ import (
 
 // Requests a call. One tool call is several HelixDB requests, and every awaited write among them
 // costs one flush interval of the write-ahead log — 100 ms at the server's default. Counted by the
-// engine's own counter on 2026-12-05: `task_claim` 15, `task_create` 12, `memory_put` of a new concept
+// engine's own counter on 2026-12-05: `task_claim` 15, `task_create` 12, `memory_store` of a new concept
 // 9, one of them the token's lookup, which is the bearer gate's and not the service's. These tests name
 // what the service sends, one line a request, and hold the list: a request more fails here. A name is
 // the request's own or, for a page, the label, the filtered property and the projected ones — never a
@@ -211,12 +211,12 @@ func TestRequestsPerCall(t *testing.T) {
 		}, got)
 	})
 
-	t.Run("memory_put of a new concept", func(t *testing.T) {
+	t.Run("memory_store of a new concept", func(t *testing.T) {
 		tr.take()
 		_, _, err := svc.PutConcept(t.Context(), writer, "kb", "notes/n1", "---\ntype: Note\n---\nA note.")
 		require.NoError(t, err)
 		got := tr.take()
-		t.Logf("memory_put: %d requests%s", len(got), lines(got))
+		t.Logf("memory_store: %d requests%s", len(got), lines(got))
 		require.Equal(t, []string{
 			fixturePageBundleBySlug, // bundleForWrite: exists, the token may write
 			fixturePageConceptByKey, // the pre-read
