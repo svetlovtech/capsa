@@ -50,22 +50,22 @@ func TestOpenAPIDocument(t *testing.T) {
 	}
 }
 
-// A path with two methods keeps both in the document: the episode log is read
-// and a note is appended at one path.
+// A path with four methods keeps all in the document: a concept is read,
+// stored, edited and deprecated at one path.
 func TestOpenAPIDocumentKeepsEveryMethodOfAPath(t *testing.T) {
 	var doc map[string]any
 	require.NoError(t, yaml.Unmarshal(mustDocument(t), &doc))
-	path, _ := doc["paths"].(map[string]any)["/api/v1/bundles/{slug}/episodes"].(map[string]any)
+	path, _ := doc["paths"].(map[string]any)["/api/v1/bundles/{slug}/concepts/{path}"].(map[string]any)
 	require.NotNil(t, path)
-	get, _ := path["get"].(map[string]any)
-	require.NotNil(t, path["post"], "the appended note")
-	require.NotNil(t, get, "the log")
+	for _, method := range []string{"get", "put", "patch", "delete"} {
+		require.NotNil(t, path[method], method)
+	}
 	names := map[string]bool{}
-	for _, p := range get["parameters"].([]any) {
+	for _, p := range path["delete"].(map[string]any)["parameters"].([]any) {
 		names[p.(map[string]any)["name"].(string)] = true
 	}
-	for _, name := range []string{"slug", "since", "limit", "actor", "q", "waiting"} {
-		require.True(t, names[name], "the log's parameter %q is in the document", name)
+	for _, name := range []string{"slug", "path", "superseded_by", "expected_version"} {
+		require.True(t, names[name], "the deprecation's parameter %q is in the document", name)
 	}
 }
 
@@ -109,8 +109,8 @@ func TestRouteTable(t *testing.T) {
 		require.False(t, ids[id], "the operation id %q is taken twice", id)
 		ids[id] = true
 	}
-	require.Equal(t, 31, v1, "the lines of /api/v1")
-	require.Len(t, ids, 31, "an operation id a line")
+	require.Equal(t, 26, v1, "the lines of /api/v1")
+	require.Len(t, ids, 26, "an operation id a line")
 }
 
 // mustDocument is the document as the table builds it.

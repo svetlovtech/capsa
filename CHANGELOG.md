@@ -2,6 +2,22 @@
 
 ### Added
 
+- **server** — `capsa serve` says whether a newer release is out: it asks GitHub for the latest release once a day and `GET /api/admin/update` answers the running version, that release and whether it is greater (`POST /api/admin/update/check` asks again, at most once a minute); `CAPSA_UPDATE_CHECK=off` turns it off.
+
+### Changed
+
+- **adminui** — the Board is three columns by what a task needs — Ready, In progress, Needs a look — with a narrow Closed rail and Waiting folded under Ready; `/board` is every bundle's tasks in one Board, a card is read in one second and its menu names the transitions its state allows.
+
+### Fixed
+
+- **tasks** — a task held by another token is refused by its own words, the task and the holder; a refusal never says that a token may not access the bundle it is reading.
+
+## [0.4.0] - 2026-12-09
+
+The episode log is gone and an agent stores while the session lives — with events over the change feed, a bundle's manifest, a field that makes an edge and a narrower search.
+
+### Added
+
 - **import** — a bundle's manifest, `x-capsa-links` and `x-capsa-write` in the frontmatter of its root `index.md`, is kept in the bundle's settings and written into the `index.md` an export makes: a bundle carries it through export and import.
 - **lint** — `CAPSA-W008` names a manifest value of the wrong shape (a warning: that import stores no manifest) and `CAPSA-I018` a key under capsa's prefix that capsa does not know (an info).
 - **mcp** — `memory_changes` takes `path` with `bundle`: the changes of one concept alone, after a cursor or from a time, where an agent read the whole feed and kept its rows.
@@ -13,18 +29,22 @@
 
 ### Changed
 
-- **adminui** — the Board is three columns by what a task needs — Ready, In progress, Needs a look — with a narrow Closed rail and Waiting folded under Ready; `/board` is every bundle's tasks in one Board, a card is read in one second and its menu names the transitions its state allows.
 - **admin** — a session's token is named by the login of its user: a write made from the console is audited as `admin:user:<login>`, a lease it takes is held by `user:<login>` and its generation stamp is `capsa/user:<login>`; a session that carries no login keeps a name by the user's id.
 
 ### Fixed
 
-- **tasks** — a task held by another token is refused by its own words, the task and the holder; a refusal never says that a token may not access the bundle it is reading.
 - **search** — the near pass asks a concept's own chunk count plus 13 rows, so a concept of many chunks gets its three nearest too, and a concept whose target was rewritten while a page was made waits again: one read follows each page's write.
 - **mcp** — `memory_get` answers content again once its neighbour and near rows are cut to the byte budget: the window of the content is made again after each cut.
 
 ### Removed
 
 - **adminui** — the Queue, with Today's and the Map's notes: the console reads no episode log.
+- **mcp** — `memory_remember`, `memory_inbox` and `memory_consolidate` leave the catalog with the `consolidate` group: `CAPSA_TOOLS` naming it is refused as removed. `derived_from` leaves `memory_store`, `memory_edit` and `task_create`, and nothing reads a file's `x-capsa-derived-from`. An agent stores while the session lives — a concept, a draft when its place is unsure, or a task — and `skills/capsa-consolidate` is removed.
+- **api** — the routes of a bundle's episodes leave `/api/admin` and `/api/v1`: the log, the inbox, the funnel, one episode, the mark and the append; `episodes_waiting` leaves the status and `derived_from` the edit's body.
+- **service** — the episode queue leaves the service: the inbox, the mark, the backlog vectors and the worker's pass of them. `memory_health` answers the hygiene alone — `episodes_waiting` leaves a bundle's line and `backlog` the block.
+- **mcp** — `memory_put`, the former name of `memory_store` since 0.2.0, is an unknown tool: a former name stood for one release.
+- **cli** — `capsa hook session-start` prints no line of the waiting episodes, and `capsa lint` no «Backlog» line in the text format.
+- **store** — the episode log leaves the graph's contract: the `Episode` label, the `HAS_EPISODE` and `CITES` edges and their indexes are asked for by no request, and `Indexes` builds one vector index, `chunk.embedding`. What a server holds of them stays — a start drops nothing, and no request reads a stored episode. `episode.consolidate` leaves the change feed's kinds (seventeen), a bundle's counts and its graph answer no waiting column, and a bundle's delete leaves its stored episodes in place.
 
 ## [0.3.8] - 2026-12-09
 
@@ -306,7 +326,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.8...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.4.0]
 [0.3.8]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.8]
 [0.3.7]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.7
 [0.3.6]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.6

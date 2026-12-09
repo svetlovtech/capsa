@@ -16,12 +16,11 @@ import (
 type ResumeBrief struct {
 	// Token is whose brief it is: a name, and the bundles it may read.
 	Token ResumeToken `json:"token"`
-	// Tasks are the open and the in-progress tasks of the bundle named, in path order. Nil when no bundle was named or the read failed.
+	// Tasks are the open and the in-progress tasks of the bundle named, in path order. Nil when no bundle was
+	// named, empty when the read failed.
 	Tasks []ResumeTask `json:"tasks"`
 	// Changes are the newest changes of the token's reach, newest first. Nil when the read failed.
 	Changes []store.Change `json:"changes"`
-	// Waiting is the count of the named bundle's waiting episodes. Nil when no bundle was named or the read failed.
-	Waiting *ResumeWaiting `json:"waiting,omitempty"`
 	// Unread names each part that could not be read, with a class of why: a part that failed leaves the others whole.
 	Unread []string `json:"unread,omitempty"`
 }
@@ -49,15 +48,8 @@ type ResumeTask struct {
 	BlockedBy []string `json:"blocked_by,omitempty"`
 }
 
-// ResumeWaiting is the count of a bundle's waiting episodes.
-type ResumeWaiting struct {
-	Count int `json:"count"`
-	// OldestAt is when the oldest of them happened; nil when none waits.
-	OldestAt *time.Time `json:"oldest_at,omitempty"`
-}
-
 // Resume composes the reads a session starts from: the open and the in-progress tasks of the bundle
-// named, the last limit changes of the token's reach and the count of the bundle's waiting episodes.
+// named and the last limit changes of the token's reach.
 // limit bounds the tasks and the changes; 0 is the default. No model is called and nothing is written.
 // A part that fails is named in Unread and leaves the others whole.
 func (s *Service) Resume(ctx context.Context, tok *store.Token, bundle string, limit int) *ResumeBrief {
@@ -73,14 +65,13 @@ func (s *Service) Resume(ctx context.Context, tok *store.Token, bundle string, l
 	} else {
 		b.Changes = page.Changes
 	}
-	// The tasks and the queue are of one bundle: both reads need a slug.
+	// The tasks are of one bundle: the read needs a slug.
 	if bundle == "" {
-		b.Unread = append(b.Unread, "tasks and waiting episodes: no bundle named")
+		b.Unread = append(b.Unread, "tasks: no bundle named")
 		return b
 	}
-	q, err := s.inboxBundle(ctx, tok, bundle)
-	if err != nil {
-		b.Unread = append(b.Unread, "tasks and waiting episodes: "+unreadClass(err))
+	if _, err := s.resumeBundle(ctx, tok, bundle); err != nil {
+		b.Unread = append(b.Unread, "tasks: "+unreadClass(err))
 		return b
 	}
 	changed := lastChanges(b.Changes)
@@ -89,17 +80,20 @@ func (s *Service) Resume(ctx context.Context, tok *store.Token, bundle string, l
 		b.Unread = append(b.Unread, "tasks: "+unread)
 	}
 	b.Tasks = resumeTasks(views, limit, changed)
-	n, oldest, err := s.repo.CountEpisodeQueue(ctx, q.ID)
-	if err != nil {
-		b.Unread = append(b.Unread, "waiting episodes: "+unreadClass(err))
-		return b
-	}
-	b.Waiting = &ResumeWaiting{Count: n}
-	if !oldest.IsZero() {
-		at := oldest.UTC()
-		b.Waiting.OldestAt = &at
-	}
 	return b
+}
+
+// resumeBundle is the bundle the brief's tasks are of; one outside the token's restriction answers like an
+// unknown one.
+func (s *Service) resumeBundle(ctx context.Context, tok *store.Token, slug string) (*store.Bundle, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	return b, nil
 }
 
 // lastChanges is the newest change of each path on the page.

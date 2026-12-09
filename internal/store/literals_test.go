@@ -34,12 +34,11 @@ const (
 	claimantHolder  = "holder"
 	groupCore       = "core"
 
-	actionConceptPut         = "concept.put"
-	actionConceptDelete      = "concept.delete"
-	actionSkillPut           = "skill.put"
-	actionSkillReplaceFiles  = "skill.replace_files"
-	actionBundleCreate       = "bundle.create"
-	actionEpisodeConsolidate = "episode.consolidate"
+	actionConceptPut        = "concept.put"
+	actionConceptDelete     = "concept.delete"
+	actionSkillPut          = "skill.put"
+	actionSkillReplaceFiles = "skill.replace_files"
+	actionBundleCreate      = "bundle.create"
 
 	modeVector       = "vector"
 	modeFTS          = "fts"

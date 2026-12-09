@@ -42,10 +42,6 @@ func (s *Service) putConceptResult(ctx context.Context, tok *store.Token, slug, 
 	if err := mayWrite(tok); err != nil {
 		return nil, false, res, err
 	}
-	// The episodes a write cites are merged into the file before it is stored.
-	if c, err = withDerivedFrom(p, content, c, o); err != nil {
-		return nil, false, res, err
-	}
 	b, row, res, err := s.writeConcept(ctx, tok, slug, p, c, o)
 	if err != nil {
 		return nil, false, res, err
@@ -59,7 +55,7 @@ func (s *Service) putConceptResult(ctx context.Context, tok *store.Token, slug, 
 const writeAttempts = 4
 
 // writeConcept is a concept write on the store: a read, the decisions on what it saw, and ONE request —
-// the concept, its chunks, its links, the episodes it cites and the audit row, the request's last entry —
+// the concept, its chunks, its links and the audit row, the request's last entry —
 // so everything here lands together or not at all.
 //
 // The read is not locked. It holds because the write carries the version it saw: two writers that read
@@ -131,7 +127,7 @@ func (s *Service) storedBundleOf(ctx context.Context, slug string, b *store.Bund
 }
 
 // decideConcept reads what a write meets — the concept it overwrites, nil for a new path — and judges
-// it: the type rule, the trust rule, the episodes it cites. It answers the concept to store, the row to
+// it: the type rule, the trust rule. It answers the concept to store, the row to
 // write and what the write met. What the caller read a moment ago (known, when knownNow) is the read.
 func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.Bundle, p string, c *okf.Concept, o writeOptions, known *store.Concept, knownNow bool) (next *okf.Concept, row, stored *store.Concept, err error) {
 	stored, err = s.metConcept(ctx, b, p, known, knownNow)
@@ -139,9 +135,6 @@ func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.
 		return nil, nil, nil, err
 	}
 	if err := mayVerify(tok, stored, c); err != nil {
-		return nil, nil, nil, err
-	}
-	if err := s.checkCitedEpisodes(ctx, b, p, o, stored); err != nil {
 		return nil, nil, nil, err
 	}
 	c, row, err = s.rowToWrite(tok, b, p, c, stored)
@@ -172,28 +165,6 @@ func (s *Service) metConcept(ctx context.Context, b *store.Bundle, p string, kno
 	return stored, nil
 }
 
-// checkCitedEpisodes is the two rules a write that cites episodes (DerivedFrom) meets: every id is
-// an episode of this bundle — a foreign one is not provenance — and a human-reviewed concept is not rewritten by it.
-func (s *Service) checkCitedEpisodes(ctx context.Context, b *store.Bundle, p string, o writeOptions, stored *store.Concept) error {
-	if o.derivedFrom == nil {
-		return nil
-	}
-	if stored != nil && stored.TrustTier == okf.TrustHumanReviewed {
-		return fmt.Errorf("%w: %s; write the new claim as a draft beside it (memory_put with "+
-			"expected_version 0 and status draft, x-capsa-conflicts-with naming %s) and open a review task with task_create for both paths",
-			ErrHumanReviewed, p, p)
-	}
-	ids := o.episodes()
-	mine, err := s.repo.EpisodeIDsOfBundle(ctx, b.ID, ids)
-	if err != nil {
-		return fmt.Errorf("put concept: %w", err)
-	}
-	if len(mine) != len(ids) {
-		return fmt.Errorf("%w: an episode cited in derived_from is not an episode of bundle %s", store.ErrNotFound, b.Slug)
-	}
-	return nil
-}
-
 // rowToWrite is the concept to store and its row, under the generation rule of PutConcept.
 func (s *Service) rowToWrite(tok *store.Token, b *store.Bundle, p string, c *okf.Concept, stored *store.Concept) (next *okf.Concept, row *store.Concept, err error) {
 	row = s.conceptRow(b.ID, c)
@@ -219,7 +190,8 @@ func (s *Service) rowToWrite(tok *store.Token, b *store.Bundle, p string, c *okf
 // carries identifiers only.
 func storeWrite(tok *store.Token, o *writeOptions, c *okf.Concept, stored *store.Concept, m okf.Manifest) store.WriteOptions {
 	so := o.storeOptions(tok)
-	so.Chunks, so.Links, so.DerivedFrom = chunkInputs(c.Body), linkInputs(c, m), citedEpisodes(c)
+	so.Chunks, so.Links = chunkInputs(c.Body), linkInputs(c, m)
+
 	if !o.versionChecked {
 		// The version the pre-read saw, create-only when it saw nothing: a write
 		// over another writer's version is refused and made again.

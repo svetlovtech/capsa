@@ -23,7 +23,7 @@ the issue before disclosing it.
 ## What capsa protects, and what it does not
 
 capsa keeps its knowledge in one HelixDB server — the concepts, their chunks and
-vectors, the episodes, the tokens' hashes and the two logs are that server's
+vectors, the tokens' hashes and the two logs are that server's
 data — and anyone who can reach the server reads everything, so its protection
 is the server's and its host's. A HelixDB server has no authentication of its
 own ([`docker-compose.yml`](docker-compose.yml) says so, and publishes its port
@@ -44,12 +44,13 @@ What is **not** protected:
 |---|---|---|
 | The capsa process | It holds the knowledge in memory and the server's address — and the proxy's key — in its environment. Anyone who can run code as the capsa user, attach a debugger or read `/proc/<pid>/environ` reads the knowledge and reaches the graph as capsa. | The host's isolation of that user. |
 | The default embeddings model is hosted | Unset, `CAPSA_EMBEDDINGS_MODEL` is `perplexity/pplx-embed-v2-context-0.6b`, served through OpenRouter: every text of the bundle leaves the host for a third party. | The model's weights are open under MIT: run it on a host of one's own (`CAPSA_EMBEDDINGS_BASE_URL` to a local server, the same model's name) — nothing leaves the host, and the vectors are the hosted service's to a cosine of 0.997 at the median (2026-12-06). |
-| The embeddings providers, and the reranker when one is configured | Every chunk text, every waiting episode and every query text is sent as written to `CAPSA_EMBEDDINGS_BASE_URL` — and to `CAPSA_EMBEDDINGS_FALLBACK_URL` when the first fails in a way that can change. With `CAPSA_RERANK_BASE_URL` set, the query and the top candidate texts also go to the rerank provider. | A local endpoint (Ollama, TEI, vLLM) keeps that text on the host. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` sends OpenRouter's `provider.data_collection: deny` with every call — a request to the providers behind OpenRouter, not a guarantee: OpenRouter describes the flag as "use only providers which do not collect user data" and calls its own data-policy tags "not a definitive source of third party data policies" (its embeddings and provider-routing pages, read 2026-12-03). |
+| The embeddings providers, and the reranker when one is configured | Every chunk text and every query text is sent as written to `CAPSA_EMBEDDINGS_BASE_URL` — and to `CAPSA_EMBEDDINGS_FALLBACK_URL` when the first fails in a way that can change. With `CAPSA_RERANK_BASE_URL` set, the query and the top candidate texts also go to the rerank provider. | A local endpoint (Ollama, TEI, vLLM) keeps that text on the host. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` sends OpenRouter's `provider.data_collection: deny` with every call — a request to the providers behind OpenRouter, not a guarantee: OpenRouter describes the flag as "use only providers which do not collect user data" and calls its own data-policy tags "not a definitive source of third party data policies" (its embeddings and provider-routing pages, read 2026-12-03). |
+| The release check | `capsa serve` asks GitHub whether a newer release is out: one `GET` of `https://api.github.com/repos/svetlovtech/capsa/releases/latest` a minute after the start and then once every 24 hours, and when `POST /api/admin/update/check` is called, at most once a minute. No token and no body: the request carries its path, the headers GitHub's documentation asks for and a `User-Agent` of `capsa/<version>`, so GitHub sees the host's address as it does on any request and the version capsa says it is — no slug, no count, no setting. A failure is silence: the route answers `failed` with the class of the failure (`timeout`, `unreachable`, `status` or `shape`), never a message. | `CAPSA_UPDATE_CHECK=off` turns it off: nothing is asked, and the admin API's update routes answer `state: off`. |
 | The search inside the server | The vector index and the BM25 index over the chunks' text are the engine's own, made by the server from the properties capsa writes — derived copies of every chunk's words and vectors, in the server's data directory. They widen nothing a token may see: the token's bundle restriction is the start of every search's traversal. | They are protected as the data directory is; a copy of it carries them. The server is a separate program capsa neither links nor ships (its Go client is Apache-2.0, [`docs/licenses/README.md](docs/licenses/README.md)), and its image is pulled by name by whoever runs it. Its telemetry is on by default and reports to its maker after the first queries: turn it off (`HELIX_TELEMETRY_LEVEL=off`) on a server you run by hand, as the compose file does. |
 | Anyone with a valid token | A token with `read` reads the knowledge through MCP; one with `admin` reads it through the admin API. | Tokens are the access control: the least scope, the least bundles. |
 | The structure | Paths, types, tags, statuses, bundle titles and descriptions, token names, audit entries, query-log aggregates and the vectors are stored as written; a concept path such as `incidents/2026-04-churn` says a lot on its own. | The data directory's protection. |
 | Transport | capsa speaks plain HTTP, listens on loopback by default and has no TLS; a bearer token in a header can be read on the way without TLS. | Keep it on loopback, or behind a TLS reverse proxy. |
-| The vectors | A vector is a function of the chunk text, and an attacker who has the data can read it back towards that text by running the same model (its name is in the bundle's settings) and searching for texts whose embeddings lie close to a stored one. Measured on other models: 92 % of 32-token inputs were recovered exactly from GTR-base embeddings (Morris et al., 2023), and 47.4 % of health-related instructions and 24.5 % of general ones of 60–80 characters from OpenAI's `text-embedding-3-small` (*How Much Do Modern Embeddings Reveal? Inversion Attacks on Commercial Embedding APIs*, BlackboxNLP 2026, arXiv 2611.05716 — English only). No published experiment covers `bge-m3`, Qwen3-Embedding or Russian, and capsa has measured none; capsa's chunks are short — the attacker's easy case. Even without inversion, a vector confirms a guess and lets a dump be sorted by topic. | Treat a stored vector as the text it came from, with the formatting lost. There is no setting that turns this off. An episode's vector lasts only while the note waits in the consolidation queue. |
+| The vectors | A vector is a function of the chunk text, and an attacker who has the data can read it back towards that text by running the same model (its name is in the bundle's settings) and searching for texts whose embeddings lie close to a stored one. Measured on other models: 92 % of 32-token inputs were recovered exactly from GTR-base embeddings (Morris et al., 2023), and 47.4 % of health-related instructions and 24.5 % of general ones of 60–80 characters from OpenAI's `text-embedding-3-small` (*How Much Do Modern Embeddings Reveal? Inversion Attacks on Commercial Embedding APIs*, BlackboxNLP 2026, arXiv 2611.05716 — English only). No published experiment covers `bge-m3`, Qwen3-Embedding or Russian, and capsa has measured none; capsa's chunks are short — the attacker's easy case. Even without inversion, a vector confirms a guess and lets a dump be sorted by topic. | Treat a stored vector as the text it came from, with the formatting lost. There is no setting that turns this off. |
 | The fingerprints | `content_hash`, a SHA-256 of the whole file, makes an unchanged file a no-op on re-import. It cannot be reversed, but it confirms a guess: with a candidate text you can tell whether it is what a row holds. | The data directory's protection. |
 
 ## The exact list of content and structural properties
@@ -63,7 +64,6 @@ are stored as written:
 | `Concept` | `title`, `description`, `body`, `content`, `frontmatter` (a JSON string) | a concept's file |
 | `Version` | `content` | a concept's file as an earlier write left it |
 | `Chunk` | `heading`, `text` | a concept's sections, as the searches read them |
-| `Episode` | `content` | what an agent remembered |
 | `QueryLog` | `query` | the text of a search |
 | `Audit` | `detail` | identifiers and counts, by construction — never a title, a reason, a body or a file's content |
 
@@ -75,21 +75,21 @@ Structural properties (the filters, the listings and the pages need them):
 | `Concept` | `bundle`, `bundle_id`, `path`, `type`, `status`, `stale_after`, `superseded_by`, `trust_tier`, `content_hash`, `version`, `created_by`, timestamps; for a Task only: `lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until` | search filters, listings, version detection, the lease |
 | `Chunk` | `ord`, `embedding` (vector), `embedding_model`, `pending` | ranking; the model that made the vector is an identifier |
 | `Version` | `version`, `content_hash`, `actor`, `created_at` | history |
-| `Episode` | `actor`, `happened_at`, `seq`, `pending`, `consolidated_at`, `outcome` (`applied`, `noop`, `review` — an enum word, never content), `embedded`, `embedding` (a vector that exists only while the episode waits in the queue; removed at the mark), `embedding_model` | the queue and its groups |
 | `Token` | `name`, `hash` (hex SHA-256 of the token), `prefix` (the token's first 12 characters), `scopes`, `bundle_ids`, timestamps | authentication and display |
 | `Audit` | `token_id`, `actor`, `action`, `bundle`, `path`, `changed`, `seq`, `at` | the audit trail, and the source of the change feed |
 | `QueryLog` | `token_id`, `tool`, `bundle`, `mode`, `latency_ms`, `results`, `top_score`, `hits` (at most eight keys `slug/path` — the concepts a search answered; identifiers, never a text), `at` | "do the agents use it?" |
 | `User` | `id`, `login`, `password_hash`, `created_at`, `disabled_at` | the console's accounts; `password_hash` is PBKDF2-HMAC-SHA-256 of the password — a stored verifier, which lets whoever holds the server's data guess the password offline; `login` is unique by index |
 | `Session` | `id`, `user_id`, `hash`, `created_at`, `expires_at`, `last_seen_at` | a sign-in; `hash` is the SHA-256 of a 32-byte random token its holder alone carries, so nothing stored opens a session |
-| `Tag`, `Meta`, `Counter` | a tag's `name`; `embedding_model` (the model the store was last indexed with); the audit and the episode counters | the search by tag; the identity of the vectors; the order of the two feeds |
+| `Tag`, `Meta`, `Counter` | a tag's `name`; `embedding_model` (the model the store was last indexed with); the audit counter | the search by tag; the identity of the vectors; the order of the change feed |
 
-A data directory may hold the label `SkillFile` and the edge `HAS_FILE`: nodes
-served by nothing and dropped by nothing, which a copy of it carries. A concept
-of `type: Skill` is an ordinary concept.
+A data directory may hold the label `SkillFile` and the edge `HAS_FILE`, and the
+label `Episode` with the edges `HAS_EPISODE` and `CITES`: nodes served by nothing
+and dropped by nothing, which a copy of it carries. An `Episode` node holds a
+`content` property, so a copy of a graph that has them carries that text too. A
+concept of `type: Skill` is an ordinary concept.
 
 Edges carry identifiers only: `HAS_CONCEPT`, `HAS_CHUNK`, `HAS_VERSION`,
-`HAS_EPISODE` (what hangs under what), `CITES` (which concepts were written from
-which episode), `LINKS` (with its `kind`), `HAS_TAG` and `HAS_SESSION` (a user to
+`LINKS` (with its `kind`), `HAS_TAG` and `HAS_SESSION` (a user to
 its sessions).
 
 The word search's index stores every chunk's text as terms, with the whole
@@ -103,9 +103,9 @@ so a chunk is findable by its words from the moment it is written.
   never again: the graph stores its hex SHA-256 and its first 12 characters
   (`prefix`, to recognise a token in a listing).
 - Scopes: `read`, `write`, `admin`. `read` is the readers (`memory_search`,
-  `memory_get`, `memory_list`, `memory_changes`, `memory_inbox`, `task_list`, and
-  the report of `okf_lint`); `write` is the writers (`memory_put`, `memory_edit`,
-  `memory_remember`, `memory_deprecate`, `memory_consolidate`, the task tools,
+  `memory_get`, `memory_list`, `memory_changes`, `task_list`, and
+  the report of `okf_lint`); `write` is the writers (`memory_store`, `memory_edit`,
+  `memory_deprecate`, the task tools,
   and `okf_lint` with `fix: "apply"`); `admin` is every `/api/admin` route. A
   token with no scope given gets `read`; an unknown scope is refused. The scope
   `skills` is refused as removed; a token whose stored scopes still carry it is
@@ -118,7 +118,7 @@ so a chunk is findable by its words from the moment it is written.
   restricted token cannot create a bundle through MCP: its list, by definition,
   holds existing ones. On the admin API (`internal/api/admin.go`):
   - **Its bundles:** `GET /api/admin/bundles` lists only the bundles of the
-    restriction; their concepts, episodes, a concept written back, a bundle
+    restriction; their concepts, a concept written back, a bundle
     deleted, and `GET /api/admin/search` (with the admin token as the caller, so
     the restriction holds whether or not the request names a bundle) all work
     inside them.
@@ -132,7 +132,7 @@ so a chunk is findable by its words from the moment it is written.
 - Tool groups: `--tools a,b` (CLI), `"tools": ["a","b"]` (API) or the «Tool
   groups» field of the console's Tokens screen — `core` (the five tools every
   agent needs: `memory_search`, `memory_get`, `memory_store`, `memory_edit`,
-  `memory_whoami`), `memory`, `consolidate`, `tasks`, `lint`, and `literal`
+  `memory_whoami`), `memory`, `tasks`, `lint`, and `literal`
   (`memory_grep`, off by default). An unknown name is refused (exit 2 on the CLI,
   400 on the API) and nothing is minted. **The groups narrow a listing and grant
   nothing**: a scope still takes its tools away, and a group the installation
@@ -268,13 +268,8 @@ minute. Every sentence of this section is held by a test, in
   edit that changes a verified concept stamps it too: either way the concept
   reads as unverified until a person confirms it again (OKF §5.3). An identical
   re-put is still a no-op.
-- **A consolidation never rewrites a `human-reviewed` concept.** A write that
-  cites episodes (`derived_from`) onto one is refused with the way to a review
-  task: the new claim goes in as a draft beside it, and a task holds both paths
-  for a person. capsa calls no model in any of this; the audit row says which
-  episodes the decision came from.
 - **A claimed task is its holder's to write** ([docs/tasks.md](docs/tasks.md)
-  §3): `memory_put`, `memory_edit`, a deprecation and a linter's fix over MCP or
+  §3): `memory_store`, `memory_edit`, a deprecation and a linter's fix over MCP or
   the admin API are refused while another token holds the lease. A writer with
   no token of its own holds no lease either, so any live lease on the task
   refuses its write — `capsa lint --slug --fix` leaves a claimed task alone, and
@@ -306,7 +301,7 @@ authentication, an encrypted volume, and a stopped-writer backup and restore.
   never committed.
 - **Loopback by default.** `CAPSA_HTTP_ADDR` is `127.0.0.1:8116`. Bind another
   address only behind TLS.
-- **Limits:** JSON bodies are capped at 4 MiB, an episode at 64 KiB, a concept
+- **Limits:** JSON bodies are capped at 4 MiB, a concept
   path at 500 characters, a bundle slug at 100 (`[a-z0-9_-]`). Nothing is rate
   limited but the console's login: put it in the reverse proxy if the endpoint
   is reachable by others.

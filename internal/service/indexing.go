@@ -100,7 +100,7 @@ func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
 
 // indexProbe is how many chunks one by one a failed batch is retried before the provider is taken for
 // down: it tells one text a model cannot take from a model that cannot take any.
-const indexProbe = embedEpisodeProbe
+const indexProbe = 8
 
 // IndexResult is what an attempt to embed the pending chunks did. A chunk the provider refused is not
 // an error of the attempt: it stays pending, and the next pass tries it again.

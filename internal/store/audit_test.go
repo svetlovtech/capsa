@@ -354,13 +354,12 @@ func kinds(changes []Change) []string {
 // the number in words (docs/mcp.md §6 and §6a): a kind added or removed
 // fails this test, and moves the number in both.
 func TestChangeActionsCount(t *testing.T) {
-	require.Len(t, changeActions, 18)
+	require.Len(t, changeActions, 17)
 	seen := make(map[string]bool, len(changeActions))
 	for _, action := range changeActions {
 		assert.False(t, seen[action], "%s is listed once", action)
 		seen[action] = true
 	}
-	assert.Contains(t, seen, actionEpisodeConsolidate)
 	for _, action := range bundleActions {
 		assert.Contains(t, seen, action, "a whole bundle's action is a change too, with no path")
 	}

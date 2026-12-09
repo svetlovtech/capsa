@@ -2,7 +2,6 @@ package service
 
 import (
 	"errors"
-	"maps"
 	"slices"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -26,9 +25,6 @@ type writeOptions struct {
 	exceptLeaseOf string
 	// detail holds identifiers the audit row adds to its own.
 	detail map[string]any
-	// derivedFrom is the episodes a write cites (DerivedFrom): distinct ids in id order, behind a pointer
-	// so the options stay small.
-	derivedFrom *[]int64
 	// resolved is what the caller resolved before the write — the bundle, and what it read of the path;
 	// nil, the write resolves both itself.
 	resolved *resolved
@@ -44,14 +40,6 @@ type resolved struct {
 	// set means the path is free, not unknown. A pre-read that went stale is answered by the write's own condition.
 	stored *store.Concept
 	read   bool
-}
-
-// episodes is the ids a write cites, nil for none.
-func (o *writeOptions) episodes() []int64 {
-	if o.derivedFrom == nil {
-		return nil
-	}
-	return *o.derivedFrom
 }
 
 // ExpectVersion makes the write conditional on the concept's version, the way an agent read it:
@@ -135,11 +123,6 @@ func writeOpts(opts []WriteOption) writeOptions {
 // identifiers, never a text.
 func (o *writeOptions) storeOptions(tok *store.Token) store.WriteOptions {
 	detail := o.detail
-	if o.derivedFrom != nil {
-		detail = make(map[string]any, len(o.detail)+1)
-		maps.Copy(detail, o.detail)
-		detail["episodes"] = *o.derivedFrom
-	}
 	so := store.WriteOptions{
 		ExpectedVersion: o.expectedVersion, MustNotExist: o.versionChecked && o.expectedVersion == 0,
 		ExceptLeaseOf: o.exceptLeaseOf, AnyLeaseRefuses: o.anyLeaseRefuses,

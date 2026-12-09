@@ -56,7 +56,7 @@ const (
 	memoryChangedPayload = `{"type":"object","properties":{` +
 		`"cursor":{"type":"integer","description":"The change's place in the feed: the cursor after it"},` +
 		`"at":{"type":"string","format":"date-time","description":"When the change was written"},` +
-		`"kind":{"type":"string","description":"The action: concept.put, concept.edit, concept.deprecate, concept.delete, task.create, task.claim, task.complete, task.fail, task.release, bundle.import, bundle.delete, episode.consolidate"},` +
+		`"kind":{"type":"string","description":"The action: concept.put, concept.edit, concept.deprecate, concept.delete, task.create, task.claim, task.complete, task.fail, task.release, bundle.import, bundle.delete"},` +
 		`"actor":{"type":"string","description":"Whose write it was: a token's name, never content. Absent when the row names nobody"},` +
 		`"token_id":{"type":"string","description":"The id of the token whose write it was. Absent when the row carries none"},` +
 		`"bundle":{"type":"string","description":"The bundle's slug"},` +

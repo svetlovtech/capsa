@@ -18,15 +18,14 @@ The brief, in this order:
 1. The token: its name, and the bundles it may read.
 2. The open and the in-progress tasks of the bundle named: a path, a status, and the time of the last change or of the claim.
 3. The last changes of the token's reach, newest first: an age, a kind, a path and the actor.
-4. The count of the waiting episodes, and the time of the oldest.
-5. The parts that could not be read, each with a class of why.
-6. The last line: where the resume skill is ([skills/capsa-resume/SKILL.md](../skills/capsa-resume/SKILL.md)).
+4. The parts that could not be read, each with a class of why.
+5. The last line: where the resume skill is ([skills/capsa-resume/SKILL.md](../skills/capsa-resume/SKILL.md)).
 
 Identifiers and times alone: never a body, a note, a title or a query.
 
 | Flag | Default | What it does |
 |---|---|---|
-| `--bundle SLUG`, `-b` | none | The bundle whose tasks and waiting episodes the brief lists. Without it both are left out, and a line says why. |
+| `--bundle SLUG`, `-b` | none | The bundle whose tasks the brief lists. Without it they are left out, and a line says why. |
 | `--limit N`, `-n` | 10 | At most N tasks and N changes. 0 is the default, 100 the most. In the text the two lists share the lines the others leave. |
 | `--format text\|json`, `-f` | `text` | `json` is the same brief as one document. |
 

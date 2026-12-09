@@ -114,7 +114,8 @@ func TestHookSessionStartPrintsTheBrief(t *testing.T) {
 	assert.NotContains(t, out.stdout, plain)
 }
 
-// A brief read at the largest limit still fits its lines: the two lists share what the others leave.
+// A brief read at the largest limit still fits its lines: the two lists share what the others
+// leave, seventeen each.
 func TestResumeTextFitsItsLines(t *testing.T) {
 	now := time.Date(2026, 12, 9, 6, 0, 0, 0, time.UTC)
 	at := now.Add(-3 * time.Hour)
@@ -123,19 +124,19 @@ func TestResumeTextFitsItsLines(t *testing.T) {
 		b.Tasks = append(b.Tasks, service.ResumeTask{Path: fmt.Sprintf("tasks/%02d", i), Status: "open", ChangedAt: &at})
 		b.Changes = append(b.Changes, store.Change{At: at, Kind: "concept.put", Bundle: "kb", Path: fmt.Sprintf("concepts/%02d", i)})
 	}
-	b.Unread = []string{"waiting episodes: failed"}
+	b.Unread = []string{"changes: failed"}
 
 	got := strings.Split(strings.TrimSuffix(resumeText(b, service.MaxResumeLimit, now), "\n"), "\n")
-	require.Len(t, got, hookLines)
+	require.Len(t, got, hookLines-1)
 	assert.Equal(t, hookResumeLine, got[len(got)-1])
 	assert.Contains(t, got[1], "tasks: 40, showing 17")
 	assert.Contains(t, got[2], "3h ago")
 	assert.Equal(t, "changes, newest first: 40, showing 17", got[19])
 	assert.Equal(t, "2026-12-09T03:00Z, 3h ago  concept.put  kb/concepts/00", strings.TrimSpace(got[20]))
-	assert.Equal(t, "not read: waiting episodes: failed", got[len(got)-2])
+	assert.Equal(t, "not read: changes: failed", got[len(got)-2])
 
 	got = strings.Split(strings.TrimSuffix(resumeText(b, 0, now), "\n"), "\n")
-	assert.Len(t, got, 26, "the default limit: ten of each list")
+	assert.Len(t, got, 25, "the default limit: ten of each list")
 }
 
 func TestHookPreCompactNamesTheSkill(t *testing.T) {

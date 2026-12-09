@@ -11,7 +11,7 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// seedResume writes one task in each state of the bundle and two waiting episodes.
+// seedResume writes one task in each state of the bundle.
 func seedResume(t *testing.T, svc *Service) *store.Token {
 	t.Helper()
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
@@ -34,14 +34,10 @@ func seedResume(t *testing.T, svc *Service) *store.Token {
 		}
 		require.NoError(t, err)
 	}
-	_, err = svc.Remember(ctx, writer, "kb", "an episode the brief never carries")
-	require.NoError(t, err)
-	_, err = svc.Remember(ctx, writer, "kb", "another episode the brief never carries")
-	require.NoError(t, err)
 	return token(t, svc, store.ScopeRead)
 }
 
-// TestResumeBrief: the open and the in-progress tasks in path order, the newest changes first, the queue's count, and identifiers only.
+// TestResumeBrief: the open and the in-progress tasks in path order, the newest changes first, and identifiers only.
 func TestResumeBrief(t *testing.T) {
 	f := newServiceFixture(t)
 	reader := seedResume(t, f.svc)
@@ -62,9 +58,6 @@ func TestResumeBrief(t *testing.T) {
 	assert.Equal(t, "tasks/open", b.Tasks[1].Path)
 	assert.Equal(t, okf.TaskOpen, b.Tasks[1].Status)
 	assert.Empty(t, b.Tasks[1].Holder)
-	require.NotNil(t, b.Waiting)
-	assert.Equal(t, 2, b.Waiting.Count)
-	assert.NotNil(t, b.Waiting.OldestAt)
 	require.NotEmpty(t, b.Changes)
 	for i, c := range b.Changes {
 		assert.Equal(t, "kb", c.Bundle)
@@ -74,10 +67,10 @@ func TestResumeBrief(t *testing.T) {
 	}
 	assert.Empty(t, b.Unread)
 
-	// identifiers only: no title, no body, no note and no episode text
+	// identifiers only: no title, no body and no note
 	raw, err := json.Marshal(b)
 	require.NoError(t, err)
-	for _, secret := range []string{"a title", "a body", "a reason", "an episode", "another episode"} {
+	for _, secret := range []string{"a title", "a body", "a reason"} {
 		assert.NotContains(t, string(raw), secret)
 	}
 }
@@ -93,7 +86,7 @@ func TestResumeBoundsItsParts(t *testing.T) {
 	assert.Equal(t, reader.Name, b.Token.Name)
 }
 
-// TestResumeWithoutABundle: the feed is read over the token's reach; the tasks and the queue need a bundle.
+// TestResumeWithoutABundle: the feed is read over the token's reach; the tasks need a bundle.
 func TestResumeWithoutABundle(t *testing.T) {
 	f := newServiceFixture(t)
 	reader := seedResume(t, f.svc)
@@ -101,9 +94,8 @@ func TestResumeWithoutABundle(t *testing.T) {
 	b := f.svc.Resume(t.Context(), reader, "", 10)
 
 	assert.Nil(t, b.Tasks)
-	assert.Nil(t, b.Waiting)
 	assert.NotEmpty(t, b.Changes)
-	assert.Equal(t, []string{"tasks and waiting episodes: no bundle named"}, b.Unread)
+	assert.Equal(t, []string{"tasks: no bundle named"}, b.Unread)
 }
 
 // TestResumeNamesABundleItCannotRead: a bundle that is not there and a foreign one are both named, and nothing leaks.
@@ -119,7 +111,7 @@ func TestResumeNamesABundleItCannotRead(t *testing.T) {
 	require.NoError(t, err)
 
 	missing := f.svc.Resume(t.Context(), foreign, "kb", 10)
-	assert.Equal(t, []string{"changes: no such bundle", "tasks and waiting episodes: no such bundle"}, missing.Unread)
+	assert.Equal(t, []string{"changes: no such bundle", "tasks: no such bundle"}, missing.Unread)
 	assert.Nil(t, missing.Changes)
 	assert.Nil(t, missing.Tasks)
 	assert.Equal(t, []string{other.ID}, foreign.BundleIDs)
@@ -134,7 +126,7 @@ func TestResumeNamesABundleItCannotRead(t *testing.T) {
 func TestResumeLeavesTheOtherPartsWhole(t *testing.T) {
 	f := newServiceFixture(t)
 	reader := seedResume(t, f.svc)
-	f.gun.refuse([]string{"episode_queue_count"})
+	f.gun.refuse([]string{"task_note_counts"})
 
 	before, err := f.svc.RecentChanges(t.Context(), reader, "", 1)
 	require.NoError(t, err)
@@ -144,9 +136,8 @@ func TestResumeLeavesTheOtherPartsWhole(t *testing.T) {
 	after, err := f.svc.RecentChanges(t.Context(), reader, "", 1)
 	require.NoError(t, err)
 	assert.Equal(t, before.Next, after.Next, "the brief writes nothing: the feed's head does not move")
-	require.Len(t, b.Tasks, 2)
-	assert.Nil(t, b.Waiting)
+	assert.Empty(t, b.Tasks)
 	assert.NotEmpty(t, b.Changes)
 	assert.Len(t, b.Unread, 1)
-	assert.Contains(t, b.Unread[0], "waiting episodes: ")
+	assert.Contains(t, b.Unread[0], "tasks: ")
 }

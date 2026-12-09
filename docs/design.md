@@ -39,9 +39,8 @@ Goals:
 
 Non-goals:
 
-- Consolidation by capsa itself (§3): a built-in worker behind
-  `CAPSA_LLM_BASE_URL` is not built, and its paragraph comes here before its
-  code.
+- A model on a write (§3): an agent stores while the session lives, and no
+  worker of capsa's consolidates or rewrites behind an LLM endpoint.
 - Files and assets (PDF, images) and text extraction.
 - Typed relations in OKF (the spec defers them).
 - Agent-issued queries over the knowledge base.
@@ -59,9 +58,8 @@ The graph's shape — every label, property and index — is in one place, the
 
 A bundle is one OKF bundle, named by its `slug`. A concept is one Markdown file
     with YAML frontmatter, stored verbatim and parsed. A chunk is a piece of the
-    body under one heading, with its vector and the model that made it. An episode
-    is a raw note left through `memory_remember`, waiting in a queue with a
-    temporary vector. The two logs hold identifiers, never a body. One person's
+    body under one heading, with its vector and the model that made it. The two
+    logs hold identifiers, never a body. One person's
     memory is one bundle, and it splits only where an agent must not read the
     other part ([how many bundles](../README.md#how-many-bundles)).
 
@@ -124,10 +122,10 @@ What the OKF consumer does with a file (`okf/okf.go`):
   score, the keys of at most eight concepts answered).
 
 The writes, the optional reranker stage and the indexing worker are in
-    [mcp.md](mcp.md) and the README's configuration table. The episode log is
-    append-only and is never searched: `memory_inbox` lists what waits, an agent
-    consolidates it with a write that cites the episodes, and no model is called
-    on the way. Knowledge that must be found at once goes through `memory_put`.
+    [mcp.md](mcp.md) and the README's configuration table. No model is called on
+    a write. An agent stores while the session lives — `memory_store`, a draft
+    when its place is unsure, a task through `task_create` — and nothing waits for
+    a later pass. Knowledge that must be found later goes through `memory_store`.
 
 ### Near edges
 
@@ -187,11 +185,11 @@ How the data is protected is in [hardening.md](hardening.md): the server has no
     authentication of its own beyond the optional `CAPSA_HELIX_API_KEY`, so the
     boundary is the network.
 
-No setting takes a key: there is none to give. Episodes, tokens, the audit log
+No setting takes a key: there is none to give. Tokens, the audit log
     and the query log have no export.
 
 The embedding provider sees the text as written: the chunk texts the indexer
-    sends, a waiting episode's text, and a query as the agent wrote it.  A local
+    sends, and a query as the agent wrote it.  A local
     endpoint keeps it on the host; a hosted one does not, and
     `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers behind
     OpenRouter, not a guarantee.
@@ -290,17 +288,16 @@ Rejected outright: typed relations, MCP resources as a second read path for conc
 - Near edges, made from the stored vectors and answered by `memory_get` with
   `near: true` — done (§3), and drawn by the console's Map, where a control chooses them or the links.
 
-- Consolidation and forgetting — the queue is done and capsa calls no model. Not
-  built: `memory_restore` and reopening an episode, the built-in worker behind
-  `CAPSA_LLM_BASE_URL` (a second caller of the same service methods), and
+- Memory and forgetting — an agent stores while the session lives and capsa
+  calls no model; no queue is built or planned. Not built: `memory_restore`, and
   forgetting: the sketch is a concept with no strength, no pin and no incoming
   link from a current concept for 14 days leaving the default search, deleted 90
   days later.
 
-A consolidation never deprecates and never edits a `human-reviewed` concept: a
-    contradiction with a verified concept is a new draft linked to the old one and
-    a review task for a person, and the service refuses the write
-    (`ErrHumanReviewed`).
+A `verified` event is an admin's to write, and a text that changes under the
+    mark reads as unverified until a person confirms it again. A contradiction
+    with a verified concept is a new draft linked to the old one and a task for a
+    person — the agent's own work, through the store and the task tools.
 
 ## 9. Tasks
 

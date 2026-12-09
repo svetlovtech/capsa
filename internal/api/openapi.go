@@ -157,7 +157,7 @@ func operationParameters(rt route) *yaml.Node {
 }
 
 // pathParamType is a path parameter's type in the document: an integer for
-// an episode's id or a version's number, a string for the rest.
+// an id or a version's number, a string for the rest.
 func pathParamType(name string) string {
 	if name == "id" || name == "n" {
 		return typeInteger
@@ -225,7 +225,7 @@ func paramDoc(name string) string {
 	case keyPath:
 		return "the concept's path under the bundle"
 	case "id":
-		return "the episode's id"
+		return "the id of what the route names"
 	case "n":
 		return "the version's number, from 1"
 	}
