@@ -171,10 +171,6 @@ type WriteOptions struct {
 	// Links are the concept's own OKF links by the target's bundle-relative
 	// path, resolved inside the request (nil: the links stay as they are).
 	Links []LinkInput
-	// DerivedFrom is the ids a file's x-capsa-derived-from names, as an
-	// import hands them over. No request reads them and nothing is written
-	// from them.
-	DerivedFrom []int64
 	// Audit, when set, is the row the write records with itself, in the same
 	// request: a change the feed shows is never without its row, and a row
 	// that cannot be written takes the write back with it.
@@ -443,7 +439,7 @@ type QueryStats struct {
 // Scopes a token can carry.
 const (
 	ScopeRead  = "read"  // memory_search, memory_get, memory_list
-	ScopeWrite = "write" // memory_put, memory_deprecate, memory_edit
+	ScopeWrite = "write" // memory_store, memory_deprecate, memory_edit
 	ScopeAdmin = "admin" // the admin API: tokens, bundles, logs
 )
 

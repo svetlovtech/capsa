@@ -44,17 +44,6 @@ func chunkInputs(body string) []store.ChunkInput {
 	return out
 }
 
-// citedEpisodes is the episodes a concept's file cites (x-capsa-derived-from): an
-// empty set, never nil, when it cites none. The store (concepts_write.go)
-// drops the old edges under a non-empty set only today, so an empty one
-// leaves them until that guard is widened.
-func citedEpisodes(c *okf.Concept) []int64 {
-	if ids := derivedFromOf(c.Frontmatter); ids != nil {
-		return ids
-	}
-	return []int64{}
-}
-
 // linkInputs is what a concept's file says its own links are: the kinds
 // okf.Bundle.Edges stores — link, source, resource, superseded_by and
 // depends_on — and the kinds the bundle's manifest maps a frontmatter field
