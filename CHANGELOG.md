@@ -5,6 +5,14 @@
 - **adminui** — the Bundles block of System — Tokens shows a bundle's manifest: a read-only bundle says «read-only», a bundle whose fields make edges says «N fields mapped» and opens the pairs with the write policy; nothing of it is changed there, the bundle's `index.md` is the way.
 - **server** — `capsa serve` says whether a newer release is out: it asks GitHub for the latest release once a day and `GET /api/admin/update` answers the running version, that release and whether it is greater (`POST /api/admin/update/check` asks again, at most once a minute); `CAPSA_UPDATE_CHECK=off` turns it off.
 
+### Changed
+
+- **adminui** — the Board is three columns by what a task needs — Ready, In progress, Needs a look — with a narrow Closed rail and Waiting folded under Ready; `/board` is every bundle's tasks in one Board, a card is read in one second and its menu names the transitions its state allows.
+
+### Fixed
+
+- **tasks** — a task held by another token is refused by its own words, the task and the holder; a refusal never says that a token may not access the bundle it is reading.
+
 ## [0.4.0] - 2026-12-09
 
 The episode log is gone and an agent stores while the session lives — with events over the change feed, a bundle's manifest, a field that makes an edge and a narrower search.
