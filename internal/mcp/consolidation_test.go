@@ -374,7 +374,7 @@ func TestConsolidationGroup(t *testing.T) {
 	oe := &endpoint{t: t, url: served(t, only), token: f.plain[tokenAdmin]}
 	assert.Equal(t, []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate, toolMemoryRemember,
 		toolMemoryInbox, toolMemoryConsolidate, toolMemoryWhoami}, mustNames(t, oe))
-	// Every group: eighteen, in the house order.
+	// Every group: eighteen, in the order they are registered in.
 	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 18)
 }
 

@@ -150,7 +150,7 @@ func TestExportIndexLinksByTitle(t *testing.T) {
 	assert.Contains(t, string(exported), "- [Harbor Lighthouse](concepts/harbor-lighthouse.md)\n", "a title, not a path, is the link's text")
 }
 
-// The directory rule of an export (rule 4: a mass write does not go into a directory that holds
+// The directory rule of an export (a mass write does not go into a directory that holds
 // something else): a non-empty directory is refused with nothing written, unless overwrite is set —
 // and then only the files of the same name are replaced. An unknown bundle is "not found" first.
 func TestExportBundleRefusesANonEmptyDirectory(t *testing.T) {

@@ -279,7 +279,7 @@ func askShape(ctx context.Context, svc *service.Service, tok *store.Token, q Que
 func askLeg(ctx context.Context, svc *service.Service, tok *store.Token, mode, text string, limit int) (*service.Result, error) {
 	res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: mode, SkipRerank: true})
 	if err != nil {
-		// The reason names no query: the service's never do (rule 1).
+		// The reason names no query: the service's errors name none either.
 		return nil, fmt.Errorf("the search: %w", err)
 	}
 	want := ModeVector

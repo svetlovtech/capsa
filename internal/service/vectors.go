@@ -1,12 +1,10 @@
 package service
 
-// The sidecar in the service: the export writes it (ExportVectors) — the
-// vectors the configured identity made, as the store holds them now — and
-// the import takes it (ImportVectors) before its indexing step, so that
-// the pass and the worker have nothing left to embed. A vector is attached
-// to the text it was made from, never to a place: the import recomputes
-// both hashes from the very bytes it stored and takes a record only where
-// they equal. No audit row, no counter, and nothing here calls a model.
+// The sidecar of an export in the service: ExportVectors writes it and
+// ImportVectors takes it before the indexing step, so the worker has nothing
+// left to embed. A vector is attached to the text it was made from, never to a
+// place: a record is taken only where its hashes equal the bytes the import stored.
+// No audit row, no counter, and no model is called.
 
 import (
 	"context"
@@ -203,15 +201,13 @@ type vectorsLines struct {
 	vecs  [][]float32
 }
 
-// takeVectors streams the sidecar page by page. A page of lines is read
-// (whole lines, sidecarVectorsPage vectors at least), matched against the
-// store and cut into requests (splitVectorPage) — a line is whole, so a
-// page may hold more vectors than its figure; its requests do not. The
-// requests of the page matched last wait for the page behind them:
-// unawaited when that page has vectors to store, awaited when it has none
-// or the reading ended — the last write of the sequence is awaited,
-// whichever page it is on (doc.go). A run that stops leaves what it stored;
-// the rest is pending, and the next import or `capsa index` finishes it.
+// takeVectors streams the sidecar page by page: read, matched against the store
+// and cut into requests (splitVectorPage — a line is whole, so a page may hold
+// more vectors than its figure; its requests do not). The requests of the page
+// matched last wait for the page behind them: unawaited while that page has
+// vectors to store, awaited when it has none or the reading ended — the last
+// write of the sequence is awaited (doc.go). A run that stops leaves what it
+// stored; the rest is pending, and the next import or `capsa index` finishes it.
 func (s *Service) takeVectors(ctx context.Context, slug, identity string, vr *VectorsReader) (st VectorStats, err error) {
 	send := func(reqs [][]store.ConceptVectorsIn, awaited bool) error {
 		for i := range reqs {

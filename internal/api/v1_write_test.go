@@ -128,13 +128,13 @@ func TestV1Edit(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, call(t, f.h, http.MethodPatch, v1PathSeen, f.writer,
 		`{"section":"More","append":true,"content":"x","derived_from":[`+itoa(f.episode)+`]}`).status, "a human-reviewed concept is not rewritten by a write that cites episodes")
 
-	// The door's refusals: the bundle, the scope.
+	// /api/v1's refusals: the bundle, the scope.
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodPatch, V1Prefix+"/bundles/ghost/concepts/a", f.writer, `{`+replace+`}`).status, "an unknown bundle")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, http.MethodPatch, V1Prefix+"/bundles/else/concepts/howto/x", f.other, `{`+replace+`}`).status, "a bundle outside the token's list")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, http.MethodPatch, v1PathDeploy, f.reader, `{`+replace+`}`).status, "no write scope")
 	assert.Equal(t, http.StatusUnprocessableEntity, call(t, f.h, http.MethodPatch, v1PathDeploy, f.writer, `{`).status, "a malformed body")
 
-	// Two edits landed: two rows under the token's door name, identifiers only.
+	// Two edits landed: two rows under the token's name as this API writes it, identifiers only.
 	rows := doorRows(auditRows(t, &f, "concept.edit"))
 	require.Len(t, rows, 2, "the refused ones left no row")
 	for _, row := range rows {

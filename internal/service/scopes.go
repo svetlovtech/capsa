@@ -1,6 +1,6 @@
 package service
 
-// The token's scopes and its bundle restriction, checked in the service itself, so that no door bypasses them
+// The token's scopes and its bundle restriction, checked in the service itself, so that no transport bypasses them
 
 import (
 	"fmt"
@@ -26,11 +26,9 @@ func visible(tok *store.Token, b *store.Bundle) error {
 	return nil
 }
 
-// mayWrite is the service's own check of the write scope, so that no
-// transport can bypass it. A write through any other door — a new admin
-// route, the stdio server — is refused here as well, and before anything is
-// created. `admin` may write: the admin API stores concepts and moves tasks
-// through the service with its token.
+// mayWrite is the service's own check of the write scope: refused before
+// anything is created. `admin` may write: the admin API stores concepts and
+// moves tasks through the service with its token.
 func mayWrite(tok *store.Token) error {
 	if tok.HasScope(store.ScopeWrite) || tok.HasScope(store.ScopeAdmin) {
 		return nil

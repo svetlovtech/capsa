@@ -243,7 +243,7 @@ func TestV1Index(t *testing.T) {
 	}
 	assert.Equal(t, http.StatusUnauthorized, call(t, f.h, "GET", V1Prefix+"/bundles", "", "").status, "no token")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, "GET", V1Prefix+"/bundles", "not-a-token", "").status, "an unknown token")
-	// A session cookie is nobody's on this door: a browser is not an automation.
+	// A session cookie is nobody's on /api/v1: a browser is not an automation.
 	req := httptest.NewRequest(http.MethodGet, V1Prefix+"/bundles", http.NoBody)
 	req.AddCookie(&http.Cookie{Name: "capsa_session", Value: "whatever"})
 	rec := httptest.NewRecorder()

@@ -25,9 +25,8 @@ const (
 	documentSetupSkill = "skills/capsa-setup/SKILL.md"
 	documentLanding    = "site/index.html"
 
-	// setupSkillLines is the length of the setup skill: a checklist, by the
-	// ruling of 2026-12-08 — it was 927 lines — and what it does not hold is
-	// docs/troubleshooting.md's.
+	// setupSkillLines is the length of the setup skill: a checklist, and what
+	// it does not hold is docs/troubleshooting.md's.
 	setupSkillLines = 150
 )
 
@@ -129,10 +128,9 @@ func releasesNamed(text string) (found []string) {
 }
 
 // TestDocumentsNameNoRelease holds the README, the skill and the landing to
-// the ruling of 2026-12-08: an agent read a stale copy that said 0.3.1 and
-// installed it while three releases were out. The current release is on
-// releases/latest; a tag stays written where the release gate reads it —
-// server.json, the compose file's default tag, docs/releases.md.
+// one rule: no document names a version — a named one ages. The current
+// release is on releases/latest; a tag is written only where the release
+// gate reads it: server.json, the compose file's default tag, docs/releases.md.
 func TestDocumentsNameNoRelease(t *testing.T) {
 	for _, path := range []string{documentREADME, documentSetupSkill, documentLanding} {
 		found := releasesNamed(document(t, path))
