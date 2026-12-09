@@ -38,6 +38,10 @@ type grepInput struct {
 	PathPrefix string `json:"path_prefix"`
 	// Stale keeps the lines of the stale concepts (only), of the rest (exclude) or of both (any, the default).
 	Stale store.StaleFilter `json:"stale"`
+	// CreatedAfter and CreatedBefore narrow the search to the concepts first written in the store at or
+	// after the one and at or before the other; absent is that side open.
+	CreatedAfter  *string `json:"created_after"`
+	CreatedBefore *string `json:"created_before"`
 }
 
 // The defaults the schema describes: two lines of context, the case folded.
@@ -88,10 +92,24 @@ func grepCursor(in *grepInput, pos *store.LiteralPos) *cursor {
 	return c
 }
 
-// grepOf binds a cursor to its search: the bundle, the needle, its folding and its two filters, digested.
+// grepOf binds a cursor to its search: the bundle, the needle, its folding and its filters, digested. A search
+// with no created range digests as it did before the range was added, so a cursor made then is still its own;
+// the two bounds join the digest only when one is given.
 func grepOf(in *grepInput) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%t\x00%s\x00%s", in.Bundle, in.Needle, in.ignoreCase(), in.PathPrefix, in.Stale)))
+	text := fmt.Sprintf("%s\x00%s\x00%t\x00%s\x00%s", in.Bundle, in.Needle, in.ignoreCase(), in.PathPrefix, in.Stale)
+	if in.CreatedAfter != nil || in.CreatedBefore != nil {
+		text += fmt.Sprintf("\x00%s\x00%s", given(in.CreatedAfter), given(in.CreatedBefore))
+	}
+	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:8])
+}
+
+// given is a bound as it was given; "" when it was not.
+func given(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // grep is one page of a literal search, cut to the byte budget like any list: the cursor follows the
@@ -103,13 +121,17 @@ func (s *Server) grep(ctx context.Context, _ *gomcp.CallToolRequest, in grepInpu
 	if res != nil {
 		return res, out, nil
 	}
+	createdAfter, createdBefore, res := createdRange("memory_grep", in.CreatedAfter, in.CreatedBefore)
+	if res != nil {
+		return res, out, nil
+	}
 	after, res := grepAfter(in)
 	if res != nil {
 		return res, out, nil
 	}
 	page, err := s.svc.Grep(ctx, tok, in.Bundle, &service.GrepQuery{
 		Needle: in.Needle, IgnoreCase: in.ignoreCase(), Context: in.context(), Limit: in.Limit, After: after,
-		PathPrefix: in.PathPrefix, Stale: in.Stale,
+		PathPrefix: in.PathPrefix, Stale: in.Stale, CreatedAfter: createdAfter, CreatedBefore: createdBefore,
 	})
 	switch {
 	case errors.Is(err, service.ErrInvalidNeedle), errors.Is(err, service.ErrInvalidContext), errors.Is(err, service.ErrInvalidStale):

@@ -50,6 +50,10 @@ type GrepQuery struct {
 	// Stale keeps the lines of the stale concepts (StaleOnly), of the rest
 	// (StaleExclude) or of both (StaleAny, the zero).
 	Stale store.StaleFilter `json:"stale,omitempty"`
+	// CreatedAfter and CreatedBefore narrow the search to the concepts first written at or after the one and at or
+	// before the other, as in a search by meaning. The zero leaves that side open.
+	CreatedAfter  time.Time `json:"created_after,omitzero"`
+	CreatedBefore time.Time `json:"created_before,omitzero"`
 }
 
 // GrepPage is a literal search's answer: the lines — in the order of their
@@ -101,7 +105,8 @@ func (s *Service) Grep(ctx context.Context, tok *store.Token, slug string, q *Gr
 		width = min(limit*4, MaxGrepLimit)
 	}
 	page, err := s.repo.SearchLiteral(ctx, b.Slug, store.LiteralQuery{Needle: q.Needle, IgnoreCase: q.IgnoreCase, Context: q.Context},
-		&store.Filter{BundleID: b.ID, BundleIDs: tok.BundleIDs, PathPrefix: q.PathPrefix}, skip, width)
+		&store.Filter{BundleID: b.ID, BundleIDs: tok.BundleIDs, PathPrefix: q.PathPrefix, CreatedAfter: q.CreatedAfter, CreatedBefore: q.CreatedBefore},
+		skip, width)
 	if err != nil {
 		return nil, wrap("literal search", err)
 	}
