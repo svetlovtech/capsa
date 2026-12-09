@@ -83,6 +83,27 @@ export function placeOf(board, key) {
   return null
 }
 
+// neighbourOf is what a reorder by the keyboard names: the card the moved one goes before —
+// one of its own bundle, since a rank is a bundle's and a card of another bundle stands for
+// no place in it —, null for the end of its bundle's cards in the lane, or undefined when it
+// stands there already. up: the card above; down: the one after the next; home: the first of
+// its bundle; end: none.
+export function neighbourOf(lane, place, card, way) {
+  const cards = lane?.cards ?? []
+  const mine = (i) => i >= 0 && i < cards.length && cards[i].bundle === card.bundle
+  if (way === 'up') return mine(place - 1) ? cards[place - 1] : undefined
+  if (way === 'down') {
+    if (!mine(place + 1)) return undefined
+    for (let i = place + 2; i < cards.length; i++) if (mine(i)) return cards[i]
+    return null
+  }
+  if (way === 'home') {
+    for (let i = 0; i < place; i++) if (mine(i)) return cards[i]
+    return undefined
+  }
+  return cards.some((c, i) => i > place && c.bundle === card.bundle) ? null : undefined
+}
+
 // pathsOf is the paths of every card a read shows.
 export function pathsOf(board) {
   const out = new Set()

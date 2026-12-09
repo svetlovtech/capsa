@@ -235,8 +235,9 @@ Ready carries «Next»: what
 `task_claim next` takes. A card's menu — the «⋯», Enter or the menu key — opens on the
 first action and names the transitions its state allows: claim, complete, fail, release, a release with a handoff,
 cancel, reopen and the editor; fail, cancel and the handoff ask once in the dialog. On the
-same button the arrows reorder a card in its lane and make the transition that goes that
-way; the pointer drags second, to the lane where the move is real. A drag is a wish until
+same button the arrows reorder a card in its lane — among the cards of its own bundle — and
+make the transition that goes that way; the pointer drags second, to the lane where the move
+is real. A drag is a wish until
 the answer comes: a refused move is said on its card, with the reason and the holder.
 `/board` is every bundle's tasks in one Board — a card carries its bundle as a chip, and
 the head filters by bundle — and `/board/<slug>` is one bundle's. The head is one line of

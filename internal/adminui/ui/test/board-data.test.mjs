@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { actionsOf, arrowOf, cutMiddle, dropAction, figuresOf, holderOnce, inRail, initialOf, keyOf, leaseWords, merge, placeOf, requestOf, shownLane, span, stamp } from '../src/board-data.js'
+import { actionsOf, arrowOf, cutMiddle, dropAction, figuresOf, holderOnce, inRail, initialOf, keyOf, leaseWords, merge, neighbourOf, placeOf, requestOf, shownLane, span, stamp } from '../src/board-data.js'
 
 // A bundle's answer as the API gives it: a card in every lane and in every state of a lease.
 const card = (path, extra = {}) => ({ path, title: path.toUpperCase(), status: 'open', rank: 1, lane: 'ready', ...extra })
@@ -120,6 +120,33 @@ test('the path is cut in the middle, the roundel takes the first letter, the rai
   assert.equal(inRail({ closed_at: '2026-12-01T10:00:00Z' }, 'week', now), false)
   assert.equal(inRail({ closed_at: '2026-12-05T10:00:00Z' }, 'week', now), true)
   assert.equal(inRail({ closed_at: '2020-01-01T10:00:00Z' }, 'all', now), true)
+})
+
+test('a reorder names a neighbour of the card’s own bundle: a card of another bundle stands for no place', () => {
+  const a = (path, rank) => card(path, { bundle: 'guide', rank })
+  const b = (path, rank) => card(path, { bundle: 'paper', rank })
+  const lane = { lane: 'ready', cards: [a('tasks/a1', 1), a('tasks/a2', 2), b('tasks/b1', 1), b('tasks/b2', 3)] }
+  const of = (place, way) => neighbourOf(lane, place, lane.cards[place], way)
+  // up: the card above, when it is of the same bundle.
+  assert.equal(of(1, 'up'), lane.cards[0])
+  assert.equal(of(3, 'up'), lane.cards[2])
+  assert.equal(of(0, 'up'), undefined)
+  assert.equal(of(2, 'up'), undefined)
+  // down: before the one after the next of its bundle; the end of its bundle's cards.
+  assert.equal(of(0, 'down'), null)
+  assert.equal(of(2, 'down'), null)
+  assert.equal(of(1, 'down'), undefined)
+  assert.equal(of(3, 'down'), undefined)
+  // home: before the first of its bundle.
+  assert.equal(of(1, 'home'), lane.cards[0])
+  assert.equal(of(3, 'home'), lane.cards[2])
+  assert.equal(of(0, 'home'), undefined)
+  assert.equal(of(2, 'home'), undefined)
+  // end: past the last of its bundle, when one is after it.
+  assert.equal(of(0, 'end'), null)
+  assert.equal(of(2, 'end'), null)
+  assert.equal(of(1, 'end'), undefined)
+  assert.equal(of(3, 'end'), undefined)
 })
 
 test('a refusal names its holder once: nothing after a word that already names them', () => {

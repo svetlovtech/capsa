@@ -48,6 +48,7 @@ import {
   laneOf,
   leaseWords,
   merge,
+  neighbourOf,
   pathsOf,
   placeOf,
   requestOf,
@@ -253,7 +254,10 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
   const [error, setError] = useState(null)
   const [notice, setNotice] = useState(null) // a refused move: the card and why
   const [announce, setAnnounce] = useState('') // what the live region says
-  const [moving, setMoving] = useState(null) // the key of the card a move takes
+  // moving counts the writes in flight on a card, by its key: a move locks its own card and
+  // the dialog on it, and each write frees its own.
+  const [moving, setMoving] = useState(() => new Map())
+  const isMoving = (card) => moving.has(keyOf(card))
   const [dialog, setDialog] = useState(null) // { kind, card }
   const [over, setOver] = useState(null) // what a drag is over: a lane or a card's key
   const [revision, setRevision] = useState(0)
@@ -380,7 +384,8 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
   // send is one write on a card: the request, then the boards read again, then the announce
   // — or the refusal, with the card where it stayed and who holds it.
   async function send(card, route, body, said) {
-    setMoving(keyOf(card))
+    const key = keyOf(card)
+    setMoving((m) => new Map(m).set(key, (m.get(key) ?? 0) + 1))
     setNotice(null)
     let refusal = null
     try {
@@ -394,7 +399,12 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
     } catch (err) {
       setError(err)
     }
-    setMoving(null)
+    setMoving((m) => {
+      const next = new Map(m)
+      if ((next.get(key) ?? 0) > 1) next.set(key, next.get(key) - 1)
+      else next.delete(key)
+      return next
+    })
     onWrote()
     const after = map ? placeOf(viewOf(map), keyOf(card)) : null
     if (!refusal) setAnnounce(said(after))
@@ -415,29 +425,42 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
     return send(card, route, body, (at) => (at ? `${card.title} is in ${LANES[at.lane.lane].label}, place ${at.place + 1} of ${count(at.count)}` : `${card.title} is not among the cards shown`))
   }
 
-  // reorder moves a card before another of its lane; with none named, to the end of the lane
-  // as it is shown (a rank past the last one's).
+  // reorder moves a card before another of its lane, or — with none named — to the end of its
+  // bundle's cards there as it is shown (a rank past the last one's). A rank is a bundle's: a
+  // card of another bundle names no place for it, and nothing is sent.
   function reorder(card, before, lane) {
-    const body = before ? { path: card.path, before: before.path } : { path: card.path, rank: (lane.cards[lane.cards.length - 1]?.rank ?? 0) + 1 }
+    const other = before?.bundle !== card.bundle
+    const rest = lane.cards.filter((c) => c.bundle === card.bundle && keyOf(c) !== keyOf(card))
+    if ((before && other) || (!before && rest.length === 0)) {
+      setAnnounce(before ? `${card.title} stays: ${before.title || before.path} is in another bundle; a card is ordered among its own.` : `${card.title} stays: it is the last of its bundle in this lane.`)
+      return
+    }
+    const body = before ? { path: card.path, before: before.path } : { path: card.path, rank: (rest[rest.length - 1]?.rank ?? 0) + 1 }
     send(card, 'reorder', body, (at) => (at ? `${card.title} is place ${at.place + 1} of ${count(at.count)} in ${LANES[at.lane.lane].label}` : `${card.title} is not among the cards shown`))
   }
 
+  // step is the keyboard's reorder: the neighbour is of the card's own bundle, and where the
+  // card has none to go before it stays.
+  const step = (card, lane, place, way) => {
+    const before = neighbourOf(lane, place, card, way)
+    if (before !== undefined) reorder(card, before, lane)
+  }
+
   function onKey(event, card, lane, place) {
-    const last = lane.cards.length - 1
     let handled = true
     switch (event.key) {
       case 'ArrowUp':
-        if (place > 0) reorder(card, lane.cards[place - 1], lane)
+        step(card, lane, place, 'up')
         break
       case 'ArrowDown':
-        if (place < last) reorder(card, lane.cards[place + 2] ?? null, lane)
+        step(card, lane, place, 'down')
         break
       case 'Home':
-        if (place > 0) reorder(card, lane.cards[0], lane)
+        step(card, lane, place, 'home')
         break
       case 'End':
         if (lane.more) setAnnounce('The lane has more cards than are shown; the end is not on this page.')
-        else if (place < last) reorder(card, null, lane)
+        else step(card, lane, place, 'end')
         break
       case 'ArrowLeft':
       case 'ArrowRight': {
@@ -513,7 +536,7 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
   // locked, while the move is in flight; the answer closes it, and a refusal stays in it with
   // the server's word.
   async function answer(kind, card, text) {
-    if (moving === keyOf(card)) return
+    if (isMoving(card)) return
     const refusal = await act(card, kind, text)
     setNotice(null)
     setDialog((d) => (d?.kind === kind && keyOf(d.card) === keyOf(card) ? (refusal ? { ...d, error: refusal } : null) : d))
@@ -599,7 +622,7 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
         compact={compact}
         bundleChip={names.length > 1}
         keysId={keysId}
-        moving={moving === keyOf(card)}
+        moving={isMoving(card)}
         over={over === keyOf(card)}
         drag={drag}
         onKey={onKey}
@@ -775,10 +798,10 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
         <Dialog
           title={`Cancel ${dialog.card.title}?`}
           onClose={() => setDialog(null)}
-          locked={moving === keyOf(dialog.card)}
+          locked={isMoving(dialog.card)}
           actions={
             <>
-              <button type="button" className="btn btn-quiet" onClick={() => setDialog(null)} autoFocus disabled={moving === keyOf(dialog.card)}>
+              <button type="button" className="btn btn-quiet" onClick={() => setDialog(null)} autoFocus disabled={isMoving(dialog.card)}>
                 Keep it
               </button>
               <button type="button" className="btn btn-danger" onClick={() => answer('cancel', dialog.card)}>
@@ -792,10 +815,10 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
         </Dialog>
       )}
       {dialog?.kind === 'fail' && (
-        <FailTask card={dialog.card} locked={moving === keyOf(dialog.card)} error={dialog.error} onClose={() => setDialog(null)} onFail={(reason) => answer('fail', dialog.card, reason)} />
+        <FailTask card={dialog.card} locked={isMoving(dialog.card)} error={dialog.error} onClose={() => setDialog(null)} onFail={(reason) => answer('fail', dialog.card, reason)} />
       )}
       {dialog?.kind === 'handoff' && (
-        <Handoff card={dialog.card} locked={moving === keyOf(dialog.card)} error={dialog.error} onClose={() => setDialog(null)} onRelease={(text) => answer('handoff', dialog.card, text)} />
+        <Handoff card={dialog.card} locked={isMoving(dialog.card)} error={dialog.error} onClose={() => setDialog(null)} onRelease={(text) => answer('handoff', dialog.card, text)} />
       )}
     </>
   )
