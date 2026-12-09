@@ -239,5 +239,6 @@ The upstream references were read on 2026-12-05:
 [HelixDB local server](https://docs.helix-db.com/database/helix-db/start-here/local-development/local-server),
 [Caddy header matcher](https://caddyserver.com/docs/caddyfile/matchers#header),
 [SeaweedFS encryption](https://github.com/seaweedfs/seaweedfs/wiki/Server-Side-Encryption),
-[S3 bucket encryption](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketEncryption.html).
-Caddy's image, its tag and its digest, were read on Docker Hub on 2026-12-09.
+[S3 bucket encryption](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketEncryption.html),
+and on 2026-12-09: the [Caddy path matcher](https://caddyserver.com/docs/caddyfile/matchers#path),
+Caddy's image with its tag and its digest on Docker Hub, and the two pages above name their day.
