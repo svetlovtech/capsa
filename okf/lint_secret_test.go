@@ -12,10 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The fixtures below are invented: a pattern's shape and nothing more. A
-// tail is four symbols over and over — no scanner reads it as a key — and a
-// prefix is joined to its tail at run time, so that this file holds no key's
-// shape whole.
+// The fixtures below are invented: a tail is four symbols over and over, and a prefix is joined to its tail at run
+// time, so that this file holds no key's shape whole.
 const (
 	fakeTail         = "A1b2A1b2A1b2A1b2A1b2A1b2A1b2"
 	fakeHex64        = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -25,8 +23,7 @@ const (
 	secretKindAssign = "a secret assigned to a name"
 )
 
-// secretLines are the lines that look like a secret, a kind each: the
-// vendors' prefixes, a private key's block, a JWT, an assignment.
+// secretLines are the lines that look like a secret, a kind each.
 func secretLines() map[string]string {
 	return map[string]string{
 		"-----BEGIN " + "PRIVATE KEY-----":                              secretKindPEM,
@@ -54,8 +51,6 @@ func secretLines() map[string]string {
 	}
 }
 
-// secretFindingsOf lints content and lists the rule's findings as
-// "line:kind".
 func secretFindingsOf(t *testing.T, content []byte) []string {
 	t.Helper()
 	var out []string
@@ -67,8 +62,7 @@ func secretFindingsOf(t *testing.T, content []byte) []string {
 	return out
 }
 
-// Every kind fires on its line — in the frontmatter, in the body and in a
-// fenced block alike — as a warning that offers no fix.
+// Every kind fires on its line, in the frontmatter, in the body and in a fenced block alike, as a warning with no fix.
 func TestSecretRuleNamesEachKind(t *testing.T) {
 	for line, kind := range secretLines() {
 		body := "# Keys\n\n" + line + "\n\n```sh\n" + line + "\n```\n"
@@ -89,7 +83,6 @@ func TestSecretRuleNamesEachKind(t *testing.T) {
 	}
 }
 
-// mustScan lays one file out and scans it.
 func mustScan(t *testing.T, files map[string]string) *Bundle {
 	t.Helper()
 	b, err := ScanBundleWith(writeBundle(t, files), ScanBundleOptions{Lenient: true})
@@ -120,8 +113,7 @@ func TestSecretRuleIsSilentOn(t *testing.T) {
 	}
 }
 
-// The finding names the line and the kind, and never the value; SecretsOf
-// carries the same three and nothing else; SecretKind knows no other rule.
+// The finding names the line and the kind and never the value; SecretsOf carries the same three and nothing else.
 func TestSecretFindingCarriesNoValue(t *testing.T) {
 	line := "ghp_" + fakeTail
 	rep, err := LintBundle(mustScan(t, map[string]string{"a.md": concept(cleanFM, "# T\n\n"+line+"\n")}), LintOptions{})
@@ -140,15 +132,13 @@ func TestSecretFindingCarriesNoValue(t *testing.T) {
 	assert.Nil(t, SecretsOf(&LintReport{}))
 }
 
-// The rule needs no neighbours: LintContent, the check before a memory_put,
-// names the line too.
+// The rule needs no neighbours: LintContent names the line too.
 func TestSecretRuleRunsOnLintContent(t *testing.T) {
 	assert.Equal(t, []string{"6:" + secretKindAssign}, secretFindingsOf(t, []byte(concept("type: Note\n", "# T\n\npassword: "+fakeTail+"\n"))))
 }
 
-// The repository's own documents and test data trip nothing: the
-// maintainers' bundle imports without the flag. A wrapped document stands in
-// for a file that carries no type.
+// The repository's own documents and test data trip nothing: the bundle imports without the flag. A wrapped
+// document stands in for a file that carries no type.
 func TestRepositoryTripsNoSecret(t *testing.T) {
 	root := ".."
 	var paths []string
@@ -177,9 +167,8 @@ func TestRepositoryTripsNoSecret(t *testing.T) {
 	}
 }
 
-// A file whose frontmatter block never closes is scanned all the same —
-// `--wrap` stores it as it is — and the block's own finding stands beside the
-// rule's.
+// A file whose frontmatter block never closes is scanned all the same (`--wrap` stores it as it is), and the
+// block's own finding stands beside the rule's.
 func TestSecretRuleScansAFileWhoseBlockNeverCloses(t *testing.T) {
 	raw := []byte("---\ntype: Note\ntitle: Never closes\n\n# The block\n\nThe key is ghp_" + fakeTail + ".\n")
 	assert.Equal(t, []string{"7:" + secretKindKey}, secretFindingsOf(t, raw))
@@ -190,8 +179,7 @@ func TestSecretRuleScansAFileWhoseBlockNeverCloses(t *testing.T) {
 	assert.True(t, e001, "the block's own finding stands")
 }
 
-// SecretsIn names what the rule finds in bytes an import is about to store —
-// the path, the line and the kind — and nothing when there is none.
+// SecretsIn names what the rule finds in bytes an import is about to store, the path, the line and the kind, and nothing when there is none.
 func TestSecretsIn(t *testing.T) {
 	raw := []byte("# T\n\npassword: " + fakeTail + "\n")
 	assert.Equal(t, []SecretFinding{{Path: "b.md", Line: 3, Kind: secretKindAssign}}, SecretsIn("b", raw))
@@ -199,9 +187,7 @@ func TestSecretsIn(t *testing.T) {
 	assert.Nil(t, SecretsIn("b", nil))
 }
 
-// A Slack bot token carries two numbers before its secret and a user token's
-// three, and the secret is alphanumeric — the page's hexadecimal example is
-// the third here.
+// A Slack bot token carries two numbers before its secret and a user token's three; the secret is alphanumeric.
 func TestSecretRuleNamesBothShapesOfASlackToken(t *testing.T) {
 	for line, want := range map[string]string{
 		"xoxb-" + strings.Repeat("12", 6) + "-" + strings.Repeat("34", 6) + "-" + fakeTail: secretKindKey,
@@ -213,8 +199,7 @@ func TestSecretRuleNamesBothShapesOfASlackToken(t *testing.T) {
 	}
 }
 
-// A placeholder before a key on the same line hides nothing, and a key that
-// starts right after another ends is found: every match of a search is read.
+// A placeholder before a key on the same line hides nothing, and a key that starts right after another ends is found.
 func TestSecretRuleReadsEveryMatchOfALine(t *testing.T) {
 	key, example := "AKIA"+strings.Repeat("AB12", 4), "AKIAIOSFODNN7EXAMPLE"
 	assert.Equal(t, secretKindKey, secretAt(example+" "+key), "the documented example, then a key")
@@ -225,8 +210,7 @@ func TestSecretRuleReadsEveryMatchOfALine(t *testing.T) {
 	assert.Equal(t, secretKindKey, secretAt("ghp_"+fakeTail+" ghp_"+"xxxxxxxxxxxxxxxxxxxxxxxxxxxx"), "a key, then a placeholder")
 }
 
-// index.md and log.md are scanned too: the import stores the root index's
-// description, and the gate reads the lint's findings.
+// index.md and log.md are scanned too: the import stores the root index's description, and the gate reads the lint's findings.
 func TestSecretRuleScansTheReservedFiles(t *testing.T) {
 	line := "ghp_" + fakeTail
 	b := mustScan(t, map[string]string{

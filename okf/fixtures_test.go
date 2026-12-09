@@ -1,7 +1,6 @@
 package okf
 
-// Names and fragments the test fixtures share: every test file of the
-// package may use them, and no fixture literal repeats them.
+// Names and fragments the test fixtures share: no fixture literal repeats them.
 const (
 	// Bundle file names.
 	indexName  = "index.md"

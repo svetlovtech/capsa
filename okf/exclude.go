@@ -1,7 +1,5 @@
 package okf
 
-// How a scan leaves files out: the Exclude patterns of ScanBundleOptions.
-
 import (
 	"fmt"
 	"path"
@@ -11,25 +9,18 @@ import (
 // excludes is the Exclude patterns of one scan, read once before the walk.
 type excludes struct {
 	pats []excludePattern
-	// under is the bundle-relative path of the directory a pattern named
-	// that the walk is inside, or "" outside one. The walk is in path
-	// order, so a path that has it for a prefix is inside it, and the first
-	// path past it is out.
+	// under is the directory a pattern named. The walk is in path order, so a path that has it for a prefix is inside.
 	under string
 }
 
-// excludePattern is one pattern as it was written: anchored is one with a
-// slash in it, read against the whole path from the root — the others
-// against a name at any depth; dir is one ending with a slash, which names
-// a directory alone.
+// excludePattern is one pattern as written: anchored is read against the whole path from the root, the others against a name at any depth; dir names a directory alone.
 type excludePattern struct {
 	pattern  string
 	anchored bool
 	dir      bool
 }
 
-// newExcludes reads the patterns of a scan. A pattern is not content: one
-// that cannot be read fails the scan, and the error names it.
+// newExcludes reads the patterns of a scan. A pattern is not content: one that cannot be read fails the scan.
 func newExcludes(pats []string) (*excludes, error) {
 	if len(pats) == 0 {
 		return nil, nil
@@ -45,7 +36,6 @@ func newExcludes(pats []string) (*excludes, error) {
 	return e, nil
 }
 
-// readExclude reads one pattern.
 func readExclude(pat string) (excludePattern, error) {
 	if err := refuseExclude(pat); err != nil {
 		return excludePattern{}, err
@@ -57,10 +47,6 @@ func readExclude(pat string) (excludePattern, error) {
 	return excludePattern{pattern: pat, anchored: strings.Contains(target, "/"), dir: pat != target}, nil
 }
 
-// refuseExclude names what a pattern may not be. `!` and `**` are not read
-// here — nothing is included back, and `*` does not cross `/` — and a
-// pattern is read from the bundle root: never absolute, never empty, and
-// never through `.` or `..`, which no path under the root spells.
 func refuseExclude(pat string) error {
 	refused := func(why string) error { return fmt.Errorf("okf: exclude pattern %q: %s", pat, why) }
 	switch {
@@ -84,8 +70,7 @@ func refuseExclude(pat string) error {
 	return nil
 }
 
-// match says whether the pattern names rel, a bundle-relative path — of a
-// directory when isDir. The pattern was read once, so Match cannot fail.
+// match says whether the pattern names rel. The pattern was read once, so Match cannot fail.
 func (p excludePattern) match(rel string, isDir bool) bool {
 	if p.dir && !isDir {
 		return false
@@ -98,8 +83,6 @@ func (p excludePattern) match(rel string, isDir bool) bool {
 	return ok
 }
 
-// names says whether a pattern names rel. A directory a pattern names is
-// left out with everything under it, which the walk counts from there.
 func (e *excludes) names(rel string, isDir bool) bool {
 	if e == nil {
 		return false
@@ -112,8 +95,6 @@ func (e *excludes) names(rel string, isDir bool) bool {
 	return false
 }
 
-// inside says whether the walk is under the directory a pattern named —
-// at it or below it.
 func (e *excludes) inside(rel string) bool {
 	return e != nil && e.under != "" && (rel == e.under || strings.HasPrefix(rel, e.under+"/"))
 }
