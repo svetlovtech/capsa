@@ -812,8 +812,8 @@ func TestTheWidthOfTheVectorsIsTheConfiguredOnes(t *testing.T) {
 		assert.Equal(t, uint(n), cfg.VectorWidth(), "and the indexes are built at it")
 	}
 
-	// A configuration of 768 builds the two indexes at 768, and one of the shipped
-	// width is then refused until they are dropped and built again.
+	// A configuration of 768 builds the vector index at 768, and one of the shipped
+	// width is then refused until it is dropped and built again.
 	client := testdb.NewDim(t, 0)
 	narrow := helixdb.VectorIndexes(768)
 	defer func() {
