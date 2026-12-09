@@ -8,8 +8,8 @@ description: Install and configure capsa — a memory and knowledge base for AI 
 A checklist around `capsa init`, the one command from nothing to a working capsa: the env file,
 a server, the console's login, two tokens, an import and a client's entry. capsa keeps OKF markdown
 bundles in one HelixDB server — a graph database with a vector index and BM25 over the text — and
-serves them over MCP. **It stores plaintext**: there is no encryption setting and no key. At the end
-the user has a server on loopback, a token in their MCP client and their knowledge searchable.
+serves them over MCP. At the end the user has a server on loopback, a token in their MCP client and
+their knowledge searchable.
 
 Tick a box when its command ran and its output was read. Ask the user only where a box says so.
 Every message an installer meets, with its cause and its fix, is in
@@ -27,8 +27,8 @@ Every message an installer meets, with its cause and its fix, is in
   its number; to pin one, `@v<the release you read this at>`.
 - [ ] The ports, 8116 and 6969: Linux `ss -ltn | grep -E ':(8116|6969) '`, macOS `lsof -nP -iTCP:8116 -iTCP:6969 -sTCP:LISTEN` —
   a line: taken (`--http-port` or `--helix-port` in step 2); none: free; neither command there: not checked — say so.
-- [ ] An embeddings endpoint — optional; without it a search answers on the words alone, a fallback.
-  Ask which: hosted (every text of a bundle reaches that provider) or local. `CAPSA_EMBEDDINGS_BASE_URL`,
+- [ ] An embeddings endpoint — optional; without it a search answers by words alone.
+  Ask which: hosted (the provider sees every text of a bundle) or local. `CAPSA_EMBEDDINGS_BASE_URL`,
   `CAPSA_EMBEDDINGS_API_KEY` and `CAPSA_EMBEDDINGS_MODEL` in the environment when `capsa init` runs are
   written into its env file; with Docker, `--local-embeddings` keeps the text on the machine.
 
@@ -39,7 +39,7 @@ The flags, one a line:
 - `--docker` — Compose starts capsa and a HelixDB server from the two compose files the binary embeds
   (the default when `docker` is on the PATH and its daemon answers).
 - `--helix URL` — a server that already exists: nothing is started, and a systemd user unit is written
-  (enabled by nobody).
+  (not enabled).
 - `--home DIR`, `--http-port N`, `--helix-port N` — the home (default `~/.config/capsa`), and the two
   ports, 8116 and 6969 on `127.0.0.1`.
 - `--local-embeddings` — also start the local embeddings model (a 5 GB image is pulled).
@@ -53,7 +53,7 @@ The flags, one a line:
 
 - [ ] With Docker: `capsa init --docker`
 - [ ] A server that exists: `capsa init --helix http://127.0.0.1:6969`
-- [ ] No container runtime and no server: capsa walks no path to a server on that host — the engine's own is Docker
+- [ ] No container runtime and no server: capsa cannot start a server there. The engine's own way is Docker
   Compose (docs.helix-db.com). Run one where Docker is, then the box above. With a runtime but no Compose the server can be
   native: the image's binary, taken out once (Linux amd64 and arm64) — it listens on every interface by default and has no
   authentication of its own, so the line binds loopback; it runs in the foreground, and a service unit keeps it running — ask first.
@@ -66,7 +66,7 @@ The flags, one a line:
   ```
 
 - [ ] The document on stdout names the home, `env_file`, `server.url`, `server.console_url` and
-  `tokens` — `admin` and `agent`, **shown once**: to the user's password manager now, never to a file
+  `tokens` — `admin` and `agent`, shown once: to the user's password manager now, never to a file
   others read. `stopped: <step>` names where a run that exited 1 stopped: the same command with `--yes` takes it
   on — every option repeated (`--helix`, `--bundle`, the rest); an entry made and lost is made again in step 5.
 
@@ -77,7 +77,8 @@ The flags, one a line:
 - [ ] With `--helix` capsa itself is not started: Linux with systemd, `systemctl --user link <server.unit> &&
   systemctl --user enable --now capsa`; elsewhere run it in the foreground, `capsa serve`, or ask before a service.
 - [ ] `capsa doctor` — `"ready": true` (a `"status": "warn"` row leaves it true: read its `fix`); `capsa ready` — `ok`.
-- [ ] The console: `server.console_url` of the document (`/admin/`) opens the login in a browser on the host — a loopback peer alone.
+- [ ] The console: `server.console_url` of the document (`/admin/`) opens the login in a browser on the host
+  alone — it answers a loopback peer and no other.
 - [ ] The agent's first call, with the `agent` token in `CAPSA_TOKEN`, at that address's host and port (8116 unless `--http-port` named another):
 
   ```bash
@@ -91,7 +92,7 @@ The flags, one a line:
 
 ## 4. Bring the knowledge in
 
-A bundle is a directory of markdown: each concept carries YAML frontmatter with a `type:`, and links to other concepts by path; plain markdown goes in with `--wrap`.
+A bundle is a directory of markdown: each concept carries YAML frontmatter with a `type:`, and links to other concepts by path; plain markdown becomes concepts with `--wrap`.
 
 - [ ] `capsa lint --dir ~/notes/kb` — 51 rules against OKF v0.3; an error means not conformant, a
   warning does not block the import.
@@ -99,7 +100,7 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
   like a secret (exit 1, `path:line (the kind)`, never the value): the line goes out of the bundle, or
   the file stays out — `capsa import --dir ~/notes/kb --slug kb -e secrets.md` (`--exclude`,
   repeatable: a name at any depth, a folder with its tree); `--allow-secrets` stores it as written —
-  only on the word of the owner of the bundle.
+  only when the bundle's owner says so.
 - [ ] `capsa stats` — `pending_chunks` reaches 0 once an endpoint embeds them; `capsa index` embeds
   them now (exit 1 while no endpoint is set).
 - [ ] The import's document says `lint: {errors, warnings, top_rules}` — the five rules most of its
@@ -109,17 +110,17 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
 
 - [ ] `capsa token create --name <client>-<user> --scopes read,write --client opencode --apply` — also
   `claude-code` and `codex`; `--transport stdio` is the local form (`capsa mcp` as a process;
-  `claude-desktop` takes it alone). The entry refers to `CAPSA_TOKEN` where the token goes: set it in
-  the client's environment, as the answer's `applied.env` names. `applied: null` — the client is not
-  on `PATH` or could not start: paste `client_config`.
-- [ ] The client lists the tools and a search answers. `--bundles kb` limits a token to those bundles (the slugs must exist: mint it after step 4); a `read,write` token remembers things, `read` alone does not.
+  `claude-desktop` takes it alone). The entry names `CAPSA_TOKEN` where the token goes: set it in
+  the client's environment, as the answer's `applied.env` says. `applied: null` — the client is not
+  on `PATH` or could not start: add the answer's `client_config` by hand.
+- [ ] Give the agent two skills with this one: [capsa-resume](../capsa-resume/SKILL.md) at the start of a session, [capsa-checkpoint](../capsa-checkpoint/SKILL.md) before its context ends.
+- [ ] The client lists the tools and a search answers. `--bundles kb` limits a token to those bundles (import them first, step 4); a `read,write` token writes notes, `read` alone does not.
 
 ## 6. Hand over
 
-- [ ] A short report: what was installed and where; the server's and the console's address; **where the
-  tokens are stored** (not their values); that the content is stored as plaintext and what protects it
-  — loopback, the server's data directory, encrypted backups (an unencrypted backup is the whole
-  knowledge base in the clear); which embeddings option is active and who sees the text; what was
+- [ ] A short report: what was installed and where; the server's and the console's address; where the
+  tokens are stored (not their values); what protects the content — loopback, the server's data
+  directory, encrypted backups; which embeddings option is active and who sees the text; what was
   imported; and the one command to check it is alive: `capsa ready`.
 - [ ] A second machine on the same server: `capsa config export --out FILE` here (the server's address and the keys: mode `0600`, never into a repository). There the file's `CAPSA_HELIX_URL` is a loopback address: make it reachable — a tunnel (`ssh -L 6969:127.0.0.1:6969`) or an authenticating proxy, never a published port — and edit it; then `ENV_FILE=FILE capsa config check`, and `ENV_FILE=FILE capsa token create --client <name>` with `--url` of a reachable address, or `--transport stdio` (the `capsa mcp` process there).
 
@@ -132,17 +133,17 @@ Each in one line; the cause and the rest of the fix are in [docs/troubleshooting
 | `404` from `/admin/` | The console answers a loopback peer alone: open `server.console_url` on the host itself, through a tunnel to it, or a proxy on the same host. |
 | `401` from `/mcp` | `Authorization: Bearer <token>` exactly; a revoked or unknown token: `capsa token create` again. |
 | Search finds nothing, `"mode": "fts"` | No embeddings endpoint, or chunks still pending: `capsa stats` shows `pending`; set the endpoint in the env file, restart, `capsa index`. |
-| The import's gate: `the directory holds what looks like a secret` | Move the line out of the bundle or `-e FILE`; `--allow-secrets` only on the owner's word. |
-| `"claimed_left": N` in the import's document | A claimed task is its holder's to write: by design, everything else was imported; import again once the lease ends. |
+| The import's gate: `the directory holds what looks like a secret` | Move the line out of the bundle or `-e FILE`; `--allow-secrets` only when the owner says so. |
+| `"claimed_left": N` in the import's document | Only the agent that claimed the task may change it; everything else was imported. Import again when the claim ends. |
 | `address already in use` | 8116 is taken: `capsa init --http-port <port>`, or `CAPSA_HTTP_PORT` in the env file. |
 | `capsa ready` is not `ok`, doctor's `server` says `failed` | The server is down, still loading, or the address is wrong: read the reason after the colon, then `capsa doctor` again. |
 | `capsa token create --transport stdio` exits 2: no env file in use | `capsa config export --out FILE`, then the command again with `ENV_FILE=FILE`. |
 | `429` from the login | Four failures inside a minute: wait a minute (`Retry-After: 60`) and sign in again. |
-| `unknown tool` from a client | A stale catalog — the server was upgraded or `CAPSA_TOOLS` edited: `tools/list` again. |
+| `unknown tool` from a client | The client's list of tools is out of date — the server was upgraded or `CAPSA_TOOLS` edited: `tools/list` again. |
 
 ## Rules for the agent
 
-- Never write a token, the key of a provider or of an authenticating proxy, or a server address that carries a password into a repository, a commit message, a log you share, or any file with wider permissions than the user's own.
+- Never write a token, a provider's key, a proxy's key or a server address that carries a password into a repository, a commit message or a log you share — or into any file others can read.
 - Never set or ask for a content key: capsa has none.
 - Never publish the server's port: a HelixDB server has no authentication of its own — loopback or a private network, an authenticating proxy where it must leave the host.
 - Default to loopback and to least privilege: a `read,write` token for the client, the `admin` token for administration alone, `--bundles` when the user names one knowledge base.

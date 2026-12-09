@@ -32,9 +32,8 @@ type captured struct {
 	auth string
 }
 
-// api stubs an OpenAI-compatible /embeddings endpoint: every text comes back
-// as a vector [index, 0, 0]. The script maps a call number to a status code;
-// 0 = 200.
+// api stubs an OpenAI-compatible /embeddings endpoint: every text comes back as a vector [index, 0, 0]. The
+// script maps a call number to a status code; 0 = 200.
 func api(t *testing.T, script map[int]int) (*OpenAI, *captured, *atomic.Int32) {
 	t.Helper()
 	var (
@@ -58,9 +57,8 @@ func api(t *testing.T, script map[int]int) (*OpenAI, *captured, *atomic.Int32) {
 			Input []string `json:"input"`
 		}
 		assert.NoError(t, json.Unmarshal(raw, &req))
-		// Answer out of order: the client must sort by index. A vector is
-		// [10*call + index, 0, 0], so the caller can tell the texts apart
-		// across batches.
+		// Answer out of order: the client must sort by index. A vector is [10*call + index, 0, 0], so the caller can
+		// tell the texts apart across batches.
 		data := make([]map[string]any, 0, len(req.Input))
 		for i := range slices.Backward(req.Input) {
 			data = append(data, map[string]any{keyIndex: i, fieldEmbedding: []float32{float32(i + 10*(n-1)), 0, 0}})
@@ -109,11 +107,8 @@ func TestOpenAIEmbedDocumentPrefixAndEmpty(t *testing.T) {
 	assert.Equal(t, int32(1), calls.Load())
 }
 
-// OpenRouter's provider.data_collection "deny" goes into the body of every
-// call exactly when it is configured, and nothing goes in otherwise — the
-// field is opt-in by setting, since another endpoint may refuse a key it
-// does not know. "deny" is the one value; "allow" is OpenRouter's default
-// and is not capsa's to send.
+// OpenRouter's provider.data_collection "deny" goes into the body of every call exactly when it is configured
+// and never otherwise: the field is opt-in by setting, and "deny" is the one value.
 func TestOpenAISendsDataCollectionOnlyWhenSet(t *testing.T) {
 	var bodies []map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -161,8 +156,7 @@ func TestOpenAIRetriesAndFails(t *testing.T) {
 	require.Len(t, vecs, 1)
 	assert.Equal(t, int32(3), calls.Load())
 
-	// 401 is a client error: returned at once, no retry, and the key never
-	// appears in the error.
+	// 401 is a client error: returned at once, no retry, and the key never appears in the error.
 	p, _, calls = api(t, map[int]int{1: 401})
 	_, err = p.Embed(context.Background(), []string{"x"}, Query)
 	require.Error(t, err)
@@ -256,10 +250,8 @@ func stub(t *testing.T, answer string, status int) (*OpenAI, *atomic.Int32) {
 	return p, &calls
 }
 
-// An answer that will not change by asking again fails at once, after one
-// request: a wrong dimension, an index twice, a body that does not parse, a
-// client error, a 200 that carries an error. Retrying these cost three
-// backoffs per failure and never changed the outcome.
+// An answer that will not change by asking again fails at once, after one request: a wrong dimension, an index
+// twice, a body that does not parse, a client error, a 200 that carries an error.
 func TestOpenAIFinalAnswersAreNotRetried(t *testing.T) {
 	cases := map[string]struct {
 		answer string
@@ -298,8 +290,7 @@ func TestOpenAIFinalAnswersAreNotRetried(t *testing.T) {
 	assert.Contains(t, err.Error(), "build request:")
 }
 
-// What can change by asking again is asked for again: a server error, a rate
-// limit, an answer that was cut on the way.
+// What can change by asking again is asked for again: a server error, a rate limit, an answer that was cut on the way.
 func TestOpenAIRetriesWhatCanChange(t *testing.T) {
 	// 503, 429, then the answer.
 	p, _, calls := api(t, map[int]int{1: 503, 2: 429})
@@ -352,12 +343,10 @@ func TestNewOpenAIValidatesConfig(t *testing.T) {
 	assert.Equal(t, 45*time.Second, p.cfg.Client.Timeout, "and the client's")
 }
 
-// sized is an endpoint that answers at once, but only a few texts at once: a
-// request with more than max texts ends with the timeout a slow model causes.
-// It never waits — it answers the deadline error on the spot — so the
-// client's split is exercised without a clock. A vector names its text: the
-// vector of "t<N>" is [N, 0, 0]. With status set, every request is answered
-// with that status instead. asked holds the size of every request, in order.
+// sized is an endpoint that answers at once, but only a few texts at once: a request with more than max texts
+// ends with the timeout a slow model causes. It never waits, so the client's split is exercised without a clock.
+// A vector names its text: the vector of "t<N>" is [N, 0, 0]. With status set, every request is answered with that
+// status instead. asked holds the size of every request, in order.
 type sized struct {
 	max    int
 	status int
@@ -365,8 +354,7 @@ type sized struct {
 }
 
 func (s *sized) RoundTrip(r *http.Request) (*http.Response, error) {
-	// A transport answers the request's context first, as the real one
-	// does: a caller out of time has nothing sent.
+	// A transport answers the request's context first, as the real one does: a caller out of time has nothing sent.
 	if err := r.Context().Err(); err != nil {
 		return nil, err
 	}
@@ -404,9 +392,8 @@ func (s *sized) RoundTrip(r *http.Request) (*http.Response, error) {
 		Body: io.NopCloser(bytes.NewReader(payload)), Request: r}, nil
 }
 
-// stubbed is a provider over an endpoint that answers without a network:
-// no client timeout, so a deadline comes from the endpoint alone, and the
-// short backoff of the other tests.
+// stubbed is a provider over an endpoint that answers without a network: no client timeout, so a deadline comes
+// from the endpoint alone, and the short backoff of the other tests.
 func stubbed(t *testing.T, endpoint http.RoundTripper, batch int) *OpenAI {
 	t.Helper()
 	p, err := NewOpenAI(&OpenAIConfig{BaseURL: "http://stub/v1", Model: "m", Dim: 3, Batch: batch, Client: &http.Client{Transport: endpoint}})
@@ -424,13 +411,10 @@ func numbered(n int) []string {
 	return texts
 }
 
-// A request that runs out of time is not asked again as it was — the same
-// texts take the same time: its batch is split in halves and each half is
-// asked on its own, down to one text. A local model on a CPU answers a few
-// chunks where it cannot answer sixty-four. The endpoint answers at once,
-// a deadline error above a size and never a wait, so the split is exercised
-// without a clock. Every text comes back with its own vector, in order; no
-// request that failed is asked again at its size.
+// A request that runs out of time is not asked again as it was, since the same texts take the same time: its
+// batch is split in halves, each asked on its own, down to one text. The endpoint answers at once, a deadline error
+// above a size and never a wait, so the split is exercised without a clock. Every text comes back with its own
+// vector, in order; no request that failed is asked again at its size.
 func TestOpenAISplitsABatchThatRunsOutOfTime(t *testing.T) {
 	for name, tc := range map[string]struct {
 		texts, max int
@@ -461,8 +445,7 @@ func TestOpenAISplitsABatchThatRunsOutOfTime(t *testing.T) {
 		})
 	}
 
-	// The whole tree, depth first: sixty-four is halved to four, each half
-	// is asked on its own, and the right half comes after the left.
+	// The whole tree, depth first: sixty-four is halved to four, each half is asked on its own, and the right half comes after the left.
 	endpoint := &sized{max: 4}
 	_, err := stubbed(t, endpoint, defaultBatch).Embed(t.Context(), numbered(64), Document)
 	require.NoError(t, err)
@@ -470,12 +453,9 @@ func TestOpenAISplitsABatchThatRunsOutOfTime(t *testing.T) {
 		32, 16, 8, 4, 4, 8, 4, 4, 16, 8, 4, 4, 8, 4, 4}, endpoint.asked)
 }
 
-// Down to one text, and no further. A text that still runs out of time keeps
-// the retries of any exchange that did not complete, and the call ends with
-// the timeout, naming the batch. A caller whose own time is over gets the
-// error at once — every smaller request would fail alike — and nothing is
-// sent. Only a deadline splits: a server error is retried as the whole
-// batch, as it always was.
+// Down to one text, and no further. A text that still runs out of time keeps the retries of any exchange that
+// did not complete. A caller whose own time is over gets the error at once, since every smaller request would fail
+// alike. Only a deadline splits: a server error is retried as the whole batch.
 func TestOpenAISplitsDownToOneText(t *testing.T) {
 	endpoint := &sized{max: 0}
 	p := stubbed(t, endpoint, defaultBatch)
@@ -545,9 +525,7 @@ func TestFakeIsDeterministicAndUnit(t *testing.T) {
 	assert.Equal(t, 64, NewFake(0).Dim())
 }
 
-// A batch of 64 vectors of 1024 floats is more than 1 MiB of JSON; the
-// client used to cap the answer at 1 MiB and read the cut JSON as "0
-// vectors" (the first import of a real bundle).
+// A batch of 64 vectors of 1024 floats is more than 1 MiB of JSON; a cap of 1 MiB would read the cut JSON as "0 vectors".
 func TestOpenAIReadsLargeAnswers(t *testing.T) {
 	var payload strings.Builder
 	payload.WriteString(`{"data":[`)
@@ -571,8 +549,7 @@ func TestOpenAIReadsLargeAnswers(t *testing.T) {
 	require.Len(t, vecs, 64)
 	assert.Len(t, vecs[63], 1024)
 
-	// An answer that does not parse is an error naming the cause, never
-	// an empty success.
+	// An answer that does not parse is an error naming the cause, never an empty success.
 	srvBad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":"nope"}]}`))
 	}))
@@ -585,8 +562,7 @@ func TestOpenAIReadsLargeAnswers(t *testing.T) {
 	assert.Contains(t, err.Error(), msgDoesNotParse)
 }
 
-// The retry waits for the provider's Retry-After (capped at 10 s) when that
-// is longer than the backoff; a context that ends first ends the wait.
+// The retry waits for the provider's Retry-After (capped at 10 s) when that is longer than the backoff; a context that ends first ends the wait.
 func TestOpenAIHonoursRetryAfter(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -608,8 +584,7 @@ func TestOpenAIHonoursRetryAfter(t *testing.T) {
 	assert.Equal(t, int32(1), calls.Load(), "no retry before the wait was over")
 }
 
-// What the client refuses in an answer, and what it says of a failure that
-// is not an answer at all.
+// What the client refuses in an answer, and what it says of a failure that is not an answer at all.
 func TestOpenAIFailureShapes(t *testing.T) {
 	// A 429 whose body is not JSON: the body is the message, cut short.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

@@ -26,8 +26,7 @@ const (
 	detailInvalidToken = "Invalid or inactive bearer token"
 )
 
-// credential is a token and its plaintext, as CreateToken hands them out: the
-// plaintext exists only there.
+// credential is a token and its plaintext, as CreateToken hands them out: the plaintext exists only there.
 type credential struct {
 	plaintext string
 	token     *store.Token
@@ -48,8 +47,7 @@ func mint(t *testing.T, svc *service.Service, name string, scopes ...string) cre
 	return credential{plaintext: plaintext, token: token}
 }
 
-// call sends one request through h with the Authorization header given (none
-// when empty) and returns what was written.
+// call sends one request through h with the Authorization header given (none when empty) and returns what was written.
 func call(t *testing.T, h http.Handler, header string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
@@ -147,11 +145,8 @@ func TestWrapAccepts(t *testing.T) {
 	}
 }
 
-// A token is never locked out by a removed scope (Skills left capsa,
-// CHANGELOG, «Removed»): the token of a past build whose stored scopes carry
-// `skills` still authenticates, and its other scopes hold — the gate asks of
-// a token a scope that exists, and a name that matches none is never asked
-// for. A scope the token never had is refused as before.
+// A token is never locked out by a removed scope: the token of a past build whose stored scopes carry `skills`
+// still authenticates, and its other scopes hold. A scope the token never had is refused as before.
 func TestWrapIgnoresAScopeThatNoLongerExists(t *testing.T) {
 	client := testdb.New(t)
 	r := store.New(client)
@@ -179,9 +174,8 @@ func TestWrapIgnoresAScopeThatNoLongerExists(t *testing.T) {
 	assertRefusal(t, call(t, none, "Bearer "+plaintext), http.StatusForbidden, `this token (legacy) has no "admin" scope`)
 }
 
-// A token store that fails answers 503, not 403: "invalid token" made agents
-// re-issue tokens that were perfectly good. The store fails behind a client
-// of a server nothing runs: a closed client would still answer.
+// A token store that fails answers 503, not 403: "invalid token" made agents re-issue tokens that were perfectly
+// good. The store fails behind a client of a server nothing runs.
 func TestWrapStoreUnavailable(t *testing.T) {
 	svc := newService(t)
 	writer := mint(t, svc, "writer", store.ScopeWrite)
@@ -194,8 +188,7 @@ func TestWrapStoreUnavailable(t *testing.T) {
 	assertRefusal(t, rec, http.StatusServiceUnavailable, "Token storage is unavailable, try again later")
 }
 
-// closedClient is a client of a server nothing listens on: every request to
-// it is refused at once.
+// closedClient is a client of a server nothing listens on: every request to it is refused at once.
 func closedClient(t *testing.T) *helixdb.Client {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
