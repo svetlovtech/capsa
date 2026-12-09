@@ -122,8 +122,8 @@ func wireP50s(seen []wireReq, per int) (names []string, p50s []float64) {
 	return names, p50s
 }
 
-// wiredRepo is a second door to the harness's server, behind the transport
-// of the benchmark.
+// wiredRepo is a second Repo on the harness's server, seen through
+// the benchmark's transport.
 func wiredRepo(tb testing.TB, base *helixdb.Client) (*Repo, *wireTransport) {
 	tb.Helper()
 	tr := &wireTransport{base: http.DefaultTransport}

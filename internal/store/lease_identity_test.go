@@ -179,7 +179,7 @@ func TestClaimNextReadyCarriesTheHoldersIdentity(t *testing.T) {
 		assert.True(t, present, "%s is on the node", p)
 	}
 
-	// And one by the old door names nobody.
+	// And a claim that carries no Claimant names nobody.
 	seedTask(t, r, b, pathTasksB)
 	next, ok, err := r.ClaimNextReadyTask(t.Context(), b.ID, pathTasksB, tokenID(2), "w2", testLease)
 	require.NoError(t, err)
@@ -193,7 +193,7 @@ func TestClaimRefusesAnIdentifierOutsideTheGrammar(t *testing.T) {
 	b := seedBundle(t, r, "grammar")
 	task := seedTaskStatus(t, r, b, "tasks/one", okf.TaskOpen)
 
-	// Each of the three, by each door.
+	// Each of the three, through the claim by id and the queue's claim.
 	for _, tc := range []struct{ name, value string }{
 		{"a space", "opencode 2"},
 		{"a slash", "a/b"},
