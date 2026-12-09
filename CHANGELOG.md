@@ -5,6 +5,7 @@
 - **cli** — `capsa hook session-start` prints where the work stood for a host's hook — the open and the held tasks, the last changes and the count of the waiting episodes, identifiers alone — and `capsa hook pre-compact` prints the line that names the checkpoint skill; both fail open.
 - **cli** — the plugin of Claude Code installs the two hooks: `claude plugin marketplace add svetlovtech/capsa`, then `claude plugin install capsa@capsa`; [docs/hooks.md](docs/hooks.md) says what each host does with what they print.
 - **skills** — `capsa-curate`: a maintenance pass over a bundle — the concepts without a link, the pairs on one subject, what is stale and the linter's fixes — as one plan, and a write only after the user's yes.
+- **mcp** — the Events extension (`io.modelcontextprotocol/events`) over the change feed: `events/list`, `events/poll` and, on `/mcp`, `events/stream` — each change sent as a frame of identifiers under the token's restriction, with a heartbeat; [docs/mcp.md](docs/mcp.md) §6a is the contract.
 
 ## [0.3.7] - 2026-12-09
 

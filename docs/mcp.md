@@ -199,8 +199,55 @@ handler, in its own words (`validating "arguments": …`).
 | Way | What it is |
 | --- | --- |
 | The feed | `memory_changes` since a cursor (§6): identifiers and versions, so a client fetches the changed concepts by path and compares the version. `0` is the beginning; an absent `since` is a baseline at the head. |
+| The Events extension | `events/poll` reads the same feed by page; `events/stream` has each change sent as a frame while the stream is open: below. |
 | An automation | In OpenCode, a Code Mode script on an interval, with no model: it keeps `state` between runs and `send.prompt` steers the session only when something changed. In its code a tool's answer is an object already parsed and its `isError` is thrown. |
-| Push, resources | Not built (§9): the SDK cannot send a server's own notification, and a resource would give less than `memory_get`. |
+| Resources | Not built (§9): a resource would give less than `memory_get`. |
+
+### The Events extension
+
+capsa advertises `io.modelcontextprotocol/events` under `capabilities.extensions`,
+with `listChanged: false`. No tool is added and no setting governs the three
+methods: `events/poll` and `events/stream` ask the token's `read` scope. The
+one event type is `memory.changed`: an occurrence is a row of the change feed,
+in the shape `memory_changes` answers it — identifiers and versions, never
+content.
+
+| Method | Where | The call | The answer |
+| --- | --- | --- | --- |
+| `events/list` | `/mcp`, stdio | Nothing, or a page's `cursor` | `{resultType: "complete", events[{name, description, delivery: ["poll", "push"], inputSchema, payloadSchema}]}`, on one page. |
+| `events/poll` | `/mcp`, stdio | `name`; `arguments.bundle` (a slug: that bundle alone); `cursor` (null or absent: the head); `maxEvents` | `{resultType, events[{eventId, name, timestamp, data}], cursor, truncated, hasMore, nextPollMs}`, oldest first. The page is cut to the byte budget (§4) as any list is. `maxAgeMs` is accepted and not applied: the feed keeps every row, so `truncated` is false. |
+| `events/stream` | `/mcp` alone | As the poll's, and `heartbeatMs` | The stream, below. |
+
+An unknown event name is refused with `NotFound` (-32023), a token without the
+`read` scope with `Forbidden` (-32024) and a cursor that is not the feed's with
+`InvalidParams` (-32602). A bundle that is not there, or that the token may not
+read, is `Forbidden`. Over HTTP a POST names its method in `Mcp-Method` and its
+event in one `Mcp-Name` header; a header that does not match the body is HTTP
+400 with `HeaderMismatch` (-32020).
+
+**The stream.** A POST to `/mcp` for `events/stream` — a request with an
+`id` — is answered with `text/event-stream`. Every message is one frame,
+`event: message` and `data: <JSON>`, written and flushed at once.
+
+| Message | When |
+| --- | --- |
+| `notifications/events/active` | First: `{cursor, truncated, heartbeatMs, _meta}`. The request's `id` is the subscription id, under `_meta` in every message of the stream. |
+| `notifications/events/event` | One a row of the feed, in the feed's order: `{eventId, name, timestamp, data, cursor}` — `cursor` is the position after the event. |
+| `notifications/events/heartbeat` | When the granted interval passed with no other message: `{cursor}`. Thirty seconds; a `heartbeatMs` from 1 000 to 60 000 is granted as sent. |
+| `notifications/events/error` | The feed could not be read: `{error: {code: -32603, message: "InternalError"}}`. The stream stays. |
+| `notifications/events/terminated` | The token can no longer read — revoked, inactive or without the scope: `{error: {code: -32024, message: "Forbidden", data: {reason: "Access revoked"}}}`. |
+| The final message | After `terminated`, and it closes the stream: the answer to the request, `{result: {resultType: "complete", _meta}}`. |
+
+| Rule | |
+| --- | --- |
+| Where it starts | A null cursor is the head: nothing is replayed. A cursor sent is replayed from — one page, under the byte budget. When more follows that page, the stream begins at the head and `active` says `truncated: true`: the rows past the page are `events/poll`'s, from the cursor the client kept. `active`'s `cursor` is the cursor the client sent, until the first event moves it. |
+| After a break | A client that lost its stream — a restart, a closed connection — sends the cursor of the last message it took, and the rule above applies. Nothing is kept for it: the feed is the record. |
+| A frame that cannot be written | A frame has ten seconds. A stream that cannot take it is closed, and the client returns with its cursor. |
+| The token | Before every delivery and before every heartbeat the token is looked up again. A revoked one ends the stream with `terminated`; one whose bundles changed is answered under the new restriction. A frame carries nothing of a bundle the token may not read. |
+| Several streams | One reader of the feed serves every stream a process has open: the streams under one bundle restriction share a read, whatever their count. |
+| A second capsa process | A write on another process over the same graph reaches the streams at their next heartbeat. |
+| In front of capsa | A proxy holds a stream open longer than the heartbeat and buffers nothing of it. |
+| OpenCode's watch | The client's: an automation made by a hook at each session's start, or a session kept for it. capsa takes neither as its own. |
 
 ## 6b. Consolidation: how episodes become knowledge
 
@@ -257,7 +304,7 @@ that does not echo it.
 
 | Not built | Why |
 | --- | --- |
-| Push | §6a: the SDK cannot send a server's own notification. |
+| A notification outside a subscription | The SDK cannot send a server's own notification over a session; what a client asks for is the stream of the Events extension (§6a). |
 | A paged lint report | A large bundle is cut to the byte budget and the cut is said. |
 | `memory_restore` | No tool reads or restores a version; it is the consolidation's natural undo. |
 | Permanent episode vectors, `memory_search(episodes: true)` | A design of their own: a permanent vector would be in every copy of the data. |
