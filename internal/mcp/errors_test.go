@@ -10,10 +10,10 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The errors as an agent reads them (MCP1f): every capsa's own error ends
-// with what to do next and says what was looked for — a slug and a path,
-// never content. The call in, the text out, one row per shape; the last two
-// are texts an agent was seen obeying (MCP1b): they do not move.
+// The errors as an agent reads them: every capsa's own error ends with what
+// to do next and says what was looked for — a slug and a path, never
+// content. The call in, the text out, one row per shape; the last two are
+// texts an agent was seen obeying: they do not move.
 
 func TestErrorsSayWhatToDoNext(t *testing.T) {
 	f := newFixture(t)

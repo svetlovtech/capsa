@@ -69,7 +69,7 @@ func TestOpenAPIDocumentKeepsEveryMethodOfAPath(t *testing.T) {
 	}
 }
 
-// TestRouteTable pins the table against the two doors: every line is under
+// TestRouteTable pins the table against the two APIs: every line is under
 // /api/admin; a line of /api/v1 carries the least scope that fits it —
 // read for a read, write for a write — and a document with an answer; a
 // planned line is mounted nowhere; the operation ids are unique.

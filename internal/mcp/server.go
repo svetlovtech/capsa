@@ -439,8 +439,8 @@ func refuseUnlisted(skipped map[string]string) gomcp.Middleware {
 	}
 }
 
-// orderTools restores the house order of tools/list: the SDK lists tools by name. A tool
-// outside the registration order keeps its place.
+// orderTools restores the registration order of tools/list: the SDK lists tools by name.
+// A tool outside it keeps its place.
 func orderTools(order []string) gomcp.Middleware {
 	return func(next gomcp.MethodHandler) gomcp.MethodHandler {
 		return func(ctx context.Context, method string, req gomcp.Request) (gomcp.Result, error) {

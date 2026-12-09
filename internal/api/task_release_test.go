@@ -13,7 +13,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// releaseDoor is one of the two doors the route of release is mounted on.
+// releaseDoor is one of the two APIs the route of release is mounted on.
 type releaseDoor struct {
 	name string
 	base string

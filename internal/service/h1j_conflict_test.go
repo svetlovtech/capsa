@@ -61,7 +61,7 @@ func TestAWriteThatKeepsConflictingIsARetryableAnswer(t *testing.T) {
 	svc := New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 
-	// The door: every request that carries a concept's audit action conflicts.
+	// Every request that carries a concept's audit action conflicts.
 	tr.markers = []string{`"concept.put"`}
 	before := repo.Resends()
 	_, created, err := svc.PutConcept(t.Context(), writer, "kb", "notes/x", "---\ntype: Note\n---\n# A note\n\nText.\n")
