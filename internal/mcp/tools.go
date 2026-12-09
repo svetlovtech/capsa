@@ -66,7 +66,7 @@ var (
 	searchTool = &gomcp.Tool{
 		Name: "memory_search",
 		Description: "Find concepts by meaning, in any language the embedding model covers; returns matching chunks with their path — memory_get reads the whole file. " +
-			"fields keeps only the named keys of each hit. Does not search the episode log (memory_remember). low_confidence=true: read the chunks before trusting them.",
+			"fields keeps only the named keys of each hit. low_confidence=true: read the chunks before trusting them.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(searchSchema),
 	}
@@ -84,12 +84,6 @@ var (
 			"Deprecated only with include_deprecated; tasks have task_list. Follow next_cursor.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(listSchema),
-	}
-	rememberTool = &gomcp.Tool{
-		Name:        "memory_remember",
-		Description: "Append a raw note to the bundle's episode log — a session event, a preference. Append-only, and memory_search does not search it: knowledge to find later goes through memory_store.",
-		Annotations: &additive,
-		InputSchema: json.RawMessage(rememberSchema),
 	}
 	putTool = &gomcp.Tool{
 		Name: "memory_store",
@@ -115,7 +109,7 @@ var (
 	// editTool is memory_edit: the section-level write, next to memory_store.
 	editTool = &gomcp.Tool{
 		Name: "memory_edit",
-		Description: "Replace, append, delete or rename one section of a concept's body — addressed by its heading — as a new version; the frontmatter stays (derived_from adds x-capsa-derived-from). " +
+		Description: "Replace, append, delete or rename one section of a concept's body — addressed by its heading — as a new version; the frontmatter stays. " +
 			"Does not edit a task (task_update) or the frontmatter (memory_store). expected_version, when given, must be the current version.",
 		Annotations: &edited,
 		InputSchema: json.RawMessage(editSchema),
@@ -347,21 +341,10 @@ func (r rowView) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value re
 // rowKeys are a listing row's keys.
 var rowKeys = []string{"bundle_id", fieldPath, fieldType, fieldTitle, "description", fieldStatus, fieldVersion, "updated_at"}
 
-type rememberInput struct {
-	Bundle string `json:"bundle"`
-	Text   string `json:"text"`
-}
-
-type rememberOutput struct {
-	EpisodeID int64 `json:"episode_id"`
-}
-
 type putInput struct {
 	Bundle  string `json:"bundle"`
 	Path    string `json:"path"`
 	Content string `json:"content"`
-	// DerivedFrom cites the episodes the write consolidates; empty: none.
-	DerivedFrom []int64 `json:"derived_from"`
 	// ExpectedVersion is nil when absent (no check), 0 for create-only, n for
 	// the stored version the write expects.
 	ExpectedVersion *int `json:"expected_version"`
@@ -397,8 +380,6 @@ type editInput struct {
 	Rename  string `json:"rename"`
 	// ExpectedVersion is nil when absent; the schema's minimum is 1.
 	ExpectedVersion *int `json:"expected_version"`
-	// DerivedFrom cites the episodes the edit consolidates; empty: none.
-	DerivedFrom []int64 `json:"derived_from"`
 }
 
 // editOutput is what an edit answers: where it landed, the version after
@@ -760,20 +741,6 @@ func listPage(s *Server, in *listInput, page *service.ConceptPage) *listOutput {
 
 const defaultListPage = 100
 
-func (s *Server) remember(ctx context.Context, _ *gomcp.CallToolRequest, in rememberInput) (*gomcp.CallToolResult, rememberOutput, error) {
-	var out rememberOutput
-	tok, res := s.require(ctx, store.ScopeWrite)
-	if res != nil {
-		return res, out, nil
-	}
-	id, err := s.svc.Remember(ctx, tok, in.Bundle, in.Text)
-	if err != nil {
-		return fail("memory_remember", err), out, nil
-	}
-	out.EpisodeID = id
-	return nil, out, nil
-}
-
 // writeOptions is a write's expected_version in the service's terms: absent
 // is no check, 0 creates only, n must be the stored version.
 func writeOptions(expected *int) ([]service.WriteOption, error) {
@@ -798,7 +765,6 @@ func (s *Server) put(ctx context.Context, _ *gomcp.CallToolRequest, in putInput)
 	if err != nil {
 		return invalid("memory_store", "%v", err), out, nil
 	}
-	opts = append(opts, derivedFrom(in.DerivedFrom)...)
 	v, created, err := s.svc.PutConcept(ctx, tok, in.Bundle, in.Path, in.Content, opts...)
 	if err != nil {
 		return fail("memory_store", s.conflict(in.Path, err)), out, nil
@@ -844,7 +810,6 @@ func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInpu
 	if err != nil {
 		return invalid("memory_edit", "%v", err), out, nil
 	}
-	opts = append(opts, derivedFrom(in.DerivedFrom)...)
 	v, _, err := s.svc.EditConcept(ctx, tok, in.Bundle, in.Path, &service.Edit{
 		Section: in.Section, Content: in.Content, Append: in.Append, Delete: in.Delete, Rename: in.Rename,
 	}, opts...)

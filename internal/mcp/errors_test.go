@@ -71,7 +71,7 @@ func TestBoundLimitSaysDefaultAndRange(t *testing.T) {
 		properties[tool.Name] = tool.InputSchema["properties"].(map[string]any)
 	}
 	for tool, top := range map[string]string{
-		toolMemorySearch: "50", toolMemoryList: "500", toolMemoryChanges: "500", toolTaskList: "200", toolMemoryInbox: "100",
+		toolMemorySearch: "50", toolMemoryList: "500", toolMemoryChanges: "500", toolTaskList: "200",
 	} {
 		limit, ok := properties[tool][keyLimit].(map[string]any)
 		require.True(t, ok, "%s takes a limit", tool)

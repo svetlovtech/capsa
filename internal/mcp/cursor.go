@@ -9,7 +9,7 @@ import (
 
 // A cursor is opaque and stable: the base64url of a JSON object that says
 // which listing stopped and where. It names a position by its key — the last
-// path a page returned, or the last episode id of a queue page — never an
+// path a page returned, or the last row's key of another listing — never an
 // offset, so nothing is returned twice and a row added before the position
 // is seen from the start; and because it carries the listing's own filters, a
 // cursor sent with another bundle or filter is refused rather than
@@ -23,7 +23,7 @@ type cursor struct {
 	All    bool   `json:"a"`
 	After  string `json:"after"`
 	// Listing names a listing that is neither a concept's nor a task's page
-	// (the consolidation queue); empty for those two, whose shape predates it.
+	// (a literal search); empty for those two, whose shape predates it.
 	Listing string `json:"l,omitempty"`
 	// A literal search's position (memory_grep; Listing is "grep"): the
 	// concept After names and the count of its matching lines shown. Of

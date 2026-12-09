@@ -9,6 +9,10 @@
 - **mcp** — the Events extension (`io.modelcontextprotocol/events`) over the change feed: `events/list`, `events/poll` and, on `/mcp`, `events/stream` — each change sent as a frame of identifiers under the token's restriction, with a heartbeat; [docs/mcp.md](docs/mcp.md) §6a is the contract.
 - **adminui** — the Map's control «Links · Near»: a bundle's near edges on its canvas — each concept's three nearest by meaning, in the muted ink — read when Near is chosen the first time; a star's reader names its three nearest with their scores, and the graph's route answers them with `near=1`.
 
+### Removed
+
+- **mcp** — `memory_remember`, `memory_inbox` and `memory_consolidate` leave the catalog with the `consolidate` group: `CAPSA_TOOLS` naming it is refused as removed. `derived_from` leaves `memory_store`, `memory_edit` and `task_create`. An agent stores while the session lives — a concept, a draft when its place is unsure, or a task — and `skills/capsa-consolidate` is removed.
+
 ## [0.3.8] - 2026-12-09
 
 Near edges on every concept and `near` on `memory_get`, two hooks for a host's session with a plugin for Claude Code, the `capsa-curate` skill, a card of the open work on Today, and an import that answers one document when its indexing step fails.

@@ -23,9 +23,9 @@ Four things a reader can check:
 - **Files.** A knowledge base is a directory of [OKF](https://okf.md) Markdown: typed concepts with YAML frontmatter and links. `capsa import` takes the directory in, and `capsa export` gives the same files back, byte for byte.
 - **No model in retrieval.** A search costs one embeddings call and a sort. On the benchmark corpus, 80 % of the 70 answerable questions had the right file among the first five hits (2026-12-05; [the benchmark](docs/benchmark.md)). A raw note becomes a concept by the agent's own work and its own tokens. No model stands between a note and its store; capsa records the decision.
 - **One binary, one server.** OKF Markdown bundles live on one HelixDB server — the graph, the vectors and the words in one database, where others run one for each. `docker compose up -d` runs both, `capsa init` or the setup skill installs them, and one token connects an agent.
-- **Discipline.** Typed concepts and a linter of 53 rules. A note that becomes knowledge keeps its provenance (`derived_from`), an audit feed lists every write (`memory_changes`), and no answer is larger than its budget (`CAPSA_MCP_MAX_RESULT_BYTES`).
+- **Discipline.** Typed concepts and a linter of 53 rules. An audit feed lists every write (`memory_changes`), and no answer is larger than its budget (`CAPSA_MCP_MAX_RESULT_BYTES`).
 
-An agent's first steps are in the skills under [`skills/`](skills/). `capsa-setup` installs capsa and `capsa-consolidate` works the episode queue. `capsa-resume` says where the work stood at the start of a session; `capsa-checkpoint` saves a note before the context is lost; [`capsa-curate`](skills/capsa-curate/SKILL.md) tidies a bundle, its plan first and a write after the user's yes.
+An agent's first steps are in the skills under [`skills/`](skills/). `capsa-setup` installs capsa. `capsa-resume` says where the work stood at the start of a session; `capsa-checkpoint` writes where it stands into the bundle while the session lives; [`capsa-curate`](skills/capsa-curate/SKILL.md) tidies a bundle, its plan first and a write after the user's yes.
 
 To have an agent install capsa, give it [llms-install.md](llms-install.md): one page, from the install to the first search.
 
@@ -248,28 +248,27 @@ capsa import --dir ./workshop-okf --slug workshop
 
 capsa keeps the links in the Markdown and skips the files that are not Markdown, such as images and PDFs: keep the export for attachments. A note flagged by `OKF-W006` — a status of its own — is stored and left out of the default search. Open it by path with `memory_get`, or give it a current status (`draft` or `stable`) and import again. [testdata/okf-v0.2/](testdata/okf-v0.2/) is an example of the [exporter's format](https://docs.basicmemory.com/reference/cli-reference#okf-export-commands). The two programs exchange Markdown files and keep their own licences, [AGPL-3.0-or-later for Basic Memory](https://pypi.org/project/basic-memory/) and [Apache-2.0 for capsa](LICENSE).
 
-## Tasks and the episode queue
+## Tasks and where memory goes
 
 A **task** is a concept of `type: Task`: its lifecycle is in the OKF `status` field and its dependencies in `x-capsa-depends-on`. Two agents that claim the same task get one winner. A lease (`CAPSA_TASK_LEASE_SECONDS`, 900 by default) is renewed by `task_claim`. When its holder stops, the task returns to `open`; while the lease is live, no write path changes the task but its holder's. A task is not current knowledge: `memory_search` and the default `memory_list` leave tasks out, and `task_list` shows them. [docs/tasks.md](docs/tasks.md) has the model.
 
-The **episode queue** is what an agent remembers. `memory_remember` appends a raw note to a log that nothing searches. `memory_inbox` lists the notes that wait, each beside the concepts it is nearest to — suggestions, not decisions. An agent turns a note into knowledge by a write that cites it (`derived_from`), and `memory_consolidate` marks it handled. The procedure is the skill [skills/capsa-consolidate/SKILL.md](skills/capsa-consolidate/SKILL.md).
+**capsa is the store.** An agent writes a concept, a task and a task's note into it with its tools while the session lives, and never a file to import later; `capsa import` is a way in once and `capsa export` a way out. What has no place yet is a concept with `status: draft`, found from its write and tidied later. The procedure is the skill [skills/capsa-checkpoint/SKILL.md](skills/capsa-checkpoint/SKILL.md).
 
 ## MCP tools
 
-Eighteen tools on by default — four groups (`CAPSA_TOOLS`) and `memory_whoami` — over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/). A client that opens with the legacy `initialize` handshake is answered 2025-11-25: the SDK keeps it compatible, on the same URL ([docs/mcp.md](docs/mcp.md) §1). [docs/mcp.md](docs/mcp.md) is the contract: every input schema, every answer's shape and the byte budget.
+Fifteen tools on by default — three groups (`CAPSA_TOOLS`) and `memory_whoami` — over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/). A client that opens with the legacy `initialize` handshake is answered 2025-11-25: the SDK keeps it compatible, on the same URL ([docs/mcp.md](docs/mcp.md) §1). [docs/mcp.md](docs/mcp.md) is the contract: every input schema, every answer's shape and the byte budget.
 
 | Group (`CAPSA_TOOLS`) | Tools | Scope |
 | --- | --- | --- |
 | `memory` — always on | `memory_search`, `memory_get`, `memory_list`, `memory_changes` | `read` |
-| | `memory_store`, `memory_edit`, `memory_deprecate`, `memory_remember` | `write` |
-| `consolidate` | `memory_inbox`, `memory_consolidate` | `read`, `write` |
+| | `memory_store`, `memory_edit`, `memory_deprecate` | `write` |
 | `tasks` | `task_list`, `task_create`, `task_claim`, `task_update`, `task_note` | `read`, `write` |
 | `lint` | `okf_lint` (`write` for `fix: "apply"`), `memory_health` | `read` |
 | `literal` — off by default | `memory_grep` | `read` |
 | `core` — the short list for one agent (`CAPSA_TOOLS=core`, or a token's own: `token create --tools core`) | `memory_search`, `memory_get`, `memory_store`, `memory_edit` | `read`, `write` |
 | in no group | `memory_whoami` | any valid token |
 
-What a token sees in `tools/list` is the groups the configuration enables met with its scopes. With eighteen tools on by default and a nineteenth, `memory_grep`, opt-in, a `read` token sees 9 tools, `read` + `write` 18, every scope 18. A tool of a disabled group is unknown; a tool the scopes leave out answers with the scope it needs. No answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (32 KiB by default). A file comes back as a window with `truncated`; a page is cut with a cursor.
+What a token sees in `tools/list` is the groups the configuration enables met with its scopes. With fifteen tools on by default and a sixteenth, `memory_grep`, opt-in, a `read` token sees 8 tools, `read` + `write` 15, every scope 15. A tool of a disabled group is unknown; a tool the scopes leave out answers with the scope it needs. No answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (32 KiB by default). A file comes back as a window with `truncated`; a page is cut with a cursor.
 
 `memory_store` is the tool for knowledge an agent must find later. A new path's answer carries `near`, the concepts of the bundle nearest to the new one, so a writer updates instead of writing beside. `memory_get` with `near: true` adds `near`, a concept's three nearest of its bundle by their vectors, the nearest first; it answers `near_pending: true` until they are made. Every write carries its audit row or does not happen. Each takes `expected_version`: absent is no check, `0` creates only, `n` must be the stored version. `memory_changes` is the feed of that log: identifiers and versions only, since a cursor or a time; `path` narrows it to one concept. A client that wants each change as it is written opens an event stream over the same feed; [docs/mcp.md](docs/mcp.md) §6a says how. Paths are OKF concept ids — the bundle-relative file path without `.md` (`services/chat`).
 

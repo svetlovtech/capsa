@@ -52,22 +52,12 @@ const listSchema = `{
   "additionalProperties": false
 }`
 
-const rememberSchema = `{
-  "type": "object",
-  "properties": {
-    "bundle": {"type": "string"},
-    "text": {"type": "string", "minLength": 1, "maxLength": 65536, "description": "The note, in a few sentences"}
-  },
-  "required": ["bundle", "text"],
-  "additionalProperties": false
-}`
-
 const putSchema = `{
   "type": "object",
   "properties": {
     "bundle": {"type": "string"},
     "path": {"type": "string"},
-    "content": {"type": "string", "minLength": 1, "description": "The whole file: ---, frontmatter with a type, ---, markdown"}` + expectedVersion + derivedFromProperty + `
+    "content": {"type": "string", "minLength": 1, "description": "The whole file: ---, frontmatter with a type, ---, markdown"}` + expectedVersion + `
   },
   "required": ["bundle", "path", "content"],
   "additionalProperties": false
@@ -150,7 +140,7 @@ const editSchema = `{
     "append": {"type": "boolean", "description": "Add a new section with this heading at the end of the body; the heading must not exist yet"},
     "delete": {"type": "boolean", "description": "Remove the section with everything under it"},
     "rename": {"type": "string", "description": "A new heading text; the section's text stays"},
-    "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the stored version; absent: no check"}` + derivedFromProperty + `
+    "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the stored version; absent: no check"}` + `
   },
   "required": ["bundle", "path", "section"],
   "additionalProperties": false
@@ -176,8 +166,7 @@ const taskCreateSchema = `{
     "description": {"type": "string", "description": "One sentence: what it is; the work goes in body"},
     "path": {"type": "string", "description": "Omit: tasks/<slug of the title>"},
     "depends_on": {"type": "array", "items": {"type": "string"}, "description": "Tasks to finish first, by id"},
-    "body": {"type": "string", "description": "The work, as markdown"},
-    "derived_from": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1, "maxItems": 200, "description": "Episodes this task comes from; cited on it as x-capsa-derived-from"}
+    "body": {"type": "string", "description": "The work, as markdown"}
   },
   "required": ["bundle", "title"],
   "additionalProperties": false
@@ -237,46 +226,3 @@ const taskNoteSchema = `{
   "required": ["bundle", "path", "text"],
   "additionalProperties": false
 }`
-
-// The consolidation queue (the `consolidate` group). capsa proposes and records, the agent decides:
-// the inbox lists what waits next to what it is nearest to, the mark records the outcome. No schema
-// here has a free-text field — an audit row carries identifiers only.
-
-// inboxSchema is memory_inbox's input: a page of the queue (bundle, limit,
-// cursor), the waiting episodes found by words (bundle, q, limit), or one
-// episode in a window (episode, offset, limit_bytes). The forms are told
-// apart by q and episode; the handler refuses the mixes the schema cannot.
-const inboxSchema = `{
-  "type": "object",
-  "properties": {
-    "bundle": {"type": "string"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Episodes per page, 1 to 100; default 50"},
-    "cursor": {"type": "string", "description": "The previous page's next_cursor"},
-    "episode": {"type": "integer", "minimum": 1, "description": "One episode by its id instead of a page: the rest of a truncated one"},
-    "offset": {"type": "integer", "minimum": 0, "description": "With episode: where the text starts (a truncated episode's next_offset)"},
-    "limit_bytes": {"type": "integer", "minimum": 1, "maximum": 65536, "description": "With episode: the most text to return"},
-    "q": {"type": "string", "minLength": 1, "maxLength": 200, "description": "Words to find among the waiting episodes (BM25, nothing embedded): one page of the best limit hits, best first, no cursor — narrow the words to see others"}
-  },
-  "required": ["bundle"],
-  "additionalProperties": false
-}`
-
-// consolidateSchema is memory_consolidate's input. The cross-field rules —
-// paths with applied, task with review, neither with noop — are the
-// handler's: a schema cannot say them.
-const consolidateSchema = `{
-  "type": "object",
-  "properties": {
-    "bundle": {"type": "string"},
-    "episodes": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1, "maxItems": 200, "uniqueItems": true, "description": "The episode ids this outcome is for"},
-    "outcome": {"type": "string", "enum": ["applied", "noop", "review"], "description": "applied: concepts were written (paths). noop: nothing to add. review: a task holds it (task)"},
-    "paths": {"type": "array", "items": {"type": "string", "minLength": 1}, "maxItems": 200, "uniqueItems": true, "description": "The concepts written for these episodes; required with applied"},
-    "task": {"type": "string", "minLength": 1, "description": "The review task's path; required with review"}
-  },
-  "required": ["bundle", "episodes", "outcome"],
-  "additionalProperties": false
-}`
-
-// derivedFromProperty is `derived_from` on memory_store and memory_edit: the episodes a write
-// consolidates, stored in the file as x-capsa-derived-from — the service's DerivedFrom.
-const derivedFromProperty = `,"derived_from": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1, "maxItems": 200, "description": "Episodes this write consolidates; stored as x-capsa-derived-from"}`
