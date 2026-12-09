@@ -9,6 +9,7 @@
 - **mcp** — the Events extension (`io.modelcontextprotocol/events`) over the change feed: `events/list`, `events/poll` and, on `/mcp`, `events/stream` — each change sent as a frame of identifiers under the token's restriction, with a heartbeat; [docs/mcp.md](docs/mcp.md) §6a is the contract.
 - **adminui** — the Map's control «Links · Near»: a bundle's near edges on its canvas — each concept's three nearest by meaning, in the muted ink — read when Near is chosen the first time; a star's reader names its three nearest with their scores, and the graph's route answers them with `near=1`.
 - **links** — a frontmatter field that `x-capsa-links` maps is an edge of that kind: made at an import, at a write and by the relink pass, and answered by the map and by `memory_get` with its kind. `CAPSA-W009` (a warning) names a value that is not a concept of the bundle.
+- **search** — `memory_search` and `memory_grep` take `path_prefix` (only the concepts under a path) and `stale` (`only` or `exclude`): both hold in the vector and in the word mode, and the answer's `filtered` says how many candidates `stale` took out.
 
 ### Changed
 
