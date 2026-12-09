@@ -93,7 +93,10 @@ func nearestFirst(t *testing.T, hits []Hit) {
 func TestTaskContextAnswersTheNearestConceptsAndTheDependencies(t *testing.T) {
 	rr := &fakeReranker{order: []int{0}}
 	svc, _ := newService(t, embed.NewFake(store.VectorDim))
+	// A service built by hand has the two switches off: both are on here, as a configuration
+	// makes them for a reranker set over the vectors.
 	svc.cfg.Reranker = rr
+	svc.cfg.RerankWords, svc.cfg.RerankVector = true, true
 	seedContext(t, svc)
 	writer := token(t, svc, store.ScopeWrite)
 	reader := token(t, svc, store.ScopeRead)

@@ -306,10 +306,28 @@ func (s *Service) held(ctx context.Context, tok *store.Token, slug, conceptPath 
 	case !has:
 		return nil, nil, lease, fmt.Errorf("%w: %s", ErrTaskNotClaimed, c.Path)
 	case lease.TokenID != tok.ID:
-		return nil, nil, lease, fmt.Errorf("%w: %s is held by another token (%s)", ErrForbidden, c.Path, lease.Holder)
+		return nil, nil, lease, heldByAnother(c.Path, lease.Holder)
 	}
 	return b, c, lease, nil
 }
+
+// heldByAnother answers a task write refused because another token holds the lease: the task and
+// the holder alone. It is ErrForbidden to a transport — a refusal, with a refusal's status — while
+// its sentence is not the scope's: a person is not told their token may not read a bundle they
+// are looking at.
+func heldByAnother(path, holder string) error {
+	return taskHeldError{path: path, holder: holder}
+}
+
+// taskHeldError is ErrForbidden and nothing else: its text is the lease's own.
+type taskHeldError struct{ path, holder string }
+
+func (e taskHeldError) Error() string {
+	return e.path + " is held by another token (" + e.holder + ")"
+}
+
+// Is answers ErrForbidden alone.
+func (e taskHeldError) Is(target error) bool { return target == ErrForbidden }
 
 // leaseLost explains why a renewal found no live lease of this token.
 func (s *Service) leaseLost(ctx context.Context, c *store.Concept, tok *store.Token) error {
@@ -321,7 +339,7 @@ func (s *Service) leaseLost(ctx context.Context, c *store.Concept, tok *store.To
 	case !has:
 		return fmt.Errorf("%w: %s", ErrTaskNotClaimed, c.Path)
 	case lease.TokenID != tok.ID:
-		return fmt.Errorf("%w: %s is held by another token (%s)", ErrForbidden, c.Path, lease.Holder)
+		return heldByAnother(c.Path, lease.Holder)
 	default:
 		return fmt.Errorf("%w: %s ran out at %s; claim it again", ErrLeaseExpired, c.Path, lease.LeaseUntil.UTC().Format(time.RFC3339))
 	}
@@ -343,7 +361,7 @@ func (s *Service) leaseTaken(ctx context.Context, c *store.Concept, tok *store.T
 		return fmt.Errorf("%w: %s; the lease could not be read: %w", ErrLeaseExpired, c.Path, err)
 	}
 	if has && lease.TokenID != tok.ID {
-		return fmt.Errorf("%w: %s is held by another token (%s)", ErrForbidden, c.Path, lease.Holder)
+		return heldByAnother(c.Path, lease.Holder)
 	}
 	return fmt.Errorf("%w: %s ran out; claim it again", ErrLeaseExpired, c.Path)
 }

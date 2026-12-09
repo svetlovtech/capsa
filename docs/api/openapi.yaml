@@ -736,7 +736,7 @@ paths:
           in: query
           required: false
           description: >-
-            on or off; empty is the server's
+            on asks a configured reranker, off leaves it out; empty is the mode's default
           schema:
             type: string
       responses:

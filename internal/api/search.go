@@ -78,14 +78,11 @@ func (h *Handler) searchV1(w http.ResponseWriter, r *http.Request) {
 // request's token; false when it has answered the error itself.
 func (h *Handler) searchRun(w http.ResponseWriter, r *http.Request) (*service.Result, bool) {
 	q := r.URL.Query()
-	// rerank: "" and "on" leave the order to the server — a configured
-	// reranker ranks; "off" leaves it out of this one search.
-	var skip bool
-	switch q.Get("rerank") {
-	case "", "on":
-	case "off":
-		skip = true
-	default:
+	// rerank is this one search's choice: "on" asks a configured reranker, "off" leaves it out, and
+	// absent is the mode's default — the switch of the leg that answers (CAPSA_RERANK_WORDS,
+	// CAPSA_RERANK_VECTOR).
+	rerank := q.Get("rerank")
+	if rerank != "" && rerank != "on" && rerank != "off" {
 		httpx.WriteError(w, http.StatusBadRequest, "rerank: on or off")
 		return nil, false
 	}
@@ -95,7 +92,8 @@ func (h *Handler) searchRun(w http.ResponseWriter, r *http.Request) (*service.Re
 		Bundle:     q.Get("bundle"),
 		Limit:      httpx.QueryInt(r, "limit", 0),
 		Mode:       q.Get("mode"),
-		SkipRerank: skip,
+		SkipRerank: rerank == "off",
+		RerankOn:   rerank == "on",
 	})
 	if err != nil {
 		respond(w, nil, err)

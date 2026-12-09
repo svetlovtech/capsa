@@ -256,11 +256,11 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:        {24820, 3690, 8700, 9820, 1180}, // 24 813 B, 5 894 tokens at 4.21 B/t, 2026-12-09: descriptions 3 686, input 8 694, output 9 811, annotations 1 180
-	GroupMemory:      {12330, 1960, 4970, 3950, 600},  // 12 327 B, 2 928 tokens at 4.21 B/t, 2026-12-09: descriptions 1 958, input 4 966, output 3 948, annotations 595
-	groupsMemoryLint: {16940, 2460, 5710, 7000, 760},  // 16 939 B, 4 024 tokens at 4.21 B/t, 2026-12-09: descriptions 2 460, input 5 706, output 6 995, annotations 751
-	"memory+tasks":   {20210, 3190, 7960, 6770, 1030}, // 20 201 B, 4 798 tokens at 4.21 B/t, 2026-12-09: descriptions 3 184, input 7 954, output 6 764, annotations 1 024
-	GroupCore:        {8390, 1230, 3220, 2970, 380},   // 8 385 B, 1 992 tokens at 4.21 B/t, 2026-12-09: descriptions 1 221, input 3 220, output 2 968, annotations 376
+	groupsAll:        {24880, 3750, 8700, 9820, 1180}, // 24 876 B, 5 909 tokens at 4.21 B/t, 2026-12-09: memory_search says a configured reranker may order the answer; descriptions 3 749, input 8 694, output 9 811, annotations 1 180
+	GroupMemory:      {12390, 2030, 4970, 3950, 600},  // 12 390 B, 2 943 tokens at 4.21 B/t, 2026-12-09: memory_search says a configured reranker may order the answer; descriptions 2 021, input 4 966, output 3 948, annotations 595
+	groupsMemoryLint: {17010, 2530, 5710, 7000, 760},  // 17 002 B, 4 038 tokens at 4.21 B/t, 2026-12-09: memory_search says a configured reranker may order the answer; descriptions 2 523, input 5 706, output 6 995, annotations 751
+	"memory+tasks":   {20270, 3250, 7960, 6770, 1030}, // 20 264 B, 4 813 tokens at 4.21 B/t, 2026-12-09: memory_search says a configured reranker may order the answer; descriptions 3 247, input 7 954, output 6 764, annotations 1 024
+	GroupCore:        {8450, 1290, 3220, 2970, 380},   // 8 448 B, 2 007 tokens at 4.21 B/t, 2026-12-09: memory_search says a configured reranker may order the answer; descriptions 1 284, input 3 220, output 2 968, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap

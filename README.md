@@ -178,7 +178,7 @@ One `memory_search`, two modes, and no model on the path:
 - **By words** (`mode: "fts"`) is always on. The query's words are matched whole on the engine's own index of every chunk: no stemming, no prefix. A question in one language does not find an answer written in another.
 - **By meaning** (`mode: "vector"`) needs an embeddings endpoint. The query is embedded and searched over the chunks' vectors, and only a chunk whose vector the configured model made is ranked. Without an endpoint, or when it fails, the word search answers and the answer says why in `fallback_reason`.
 
-The reranker is off by default. With `CAPSA_RERANK_BASE_URL` set, a cross-encoder re-orders the best chunk of each of the first twenty concepts; when it fails, the search's own order stands. Over the vectors alone, a term of the query found in a chunk adds to its score: 0.02 a term, 0.06 at most. Both modes keep one chunk of a concept among the first eight hits. A page of eight then holds eight distinct files whenever the answer has them. Alone, the word search finds 59 % of the same questions; every figure of the two modes, with its day, is in [the benchmark](docs/benchmark.md).
+The reranker is off by default. With `CAPSA_RERANK_BASE_URL` set, a cross-encoder re-orders the best chunk of each of the first twenty concepts in the answers of the modes it is on for: on for the word search, off for the vector search — `CAPSA_RERANK_WORDS` and `CAPSA_RERANK_VECTOR` decide, and the admin route's `rerank=on` or `rerank=off` chooses for one search ([reranking](#reranking-optional)). When it fails, the search's own order stands. Over the vectors alone, a term of the query found in a chunk adds to its score: 0.02 a term, 0.06 at most. Both modes keep one chunk of a concept among the first eight hits. A page of eight then holds eight distinct files whenever the answer has them. Alone, the word search finds 59 % of the same questions; every figure of the two modes, with its day, is in [the benchmark](docs/benchmark.md).
 
 The answer is JSON: `mode`, `hits`, `fallback_reason` and `low_confidence`, which is advisory. Each hit carries `bundle`, `path`, `type`, `title`, `description`, `status`, `trust_tier`, `stale`, `heading`, `text`, `score` and `version`. `fields` projects each hit: `["path", "score"]`, then `memory_get` the concepts wanted. `memory_get` answers a whole file, one section (`section`, by its heading) or the file of an earlier version (`version`). Every input and every answer is in [docs/mcp.md](docs/mcp.md). `path_prefix` keeps only the concepts under a path and `stale` only the stale ones (`only`) or only the rest (`exclude`), in both modes. `memory_grep` takes both.
 
@@ -369,10 +369,14 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_INSTRUCTIONS_FILE` | *(empty)* | A file whose text replaces the MCP server's built-in instructions. Empty: the built-in text. At most 16 KiB. |
 | `CAPSA_MCP_MAX_RESULT_BYTES` | `32768` | No MCP answer is larger than this as JSON; a longer one is cut and says so. At least 1024. |
 | `CAPSA_TOOLS` | *(empty: all three)* | The MCP tool groups on, comma-separated: `memory`, `tasks`, `lint`, and `core` — the five tools every agent needs, which narrows `memory` to them. `memory` is always on unless the list names `core`; an unknown name is refused at start, and a removed one (`consolidate`, `skills`) as removed. The fifth group, `literal` (`memory_grep`), is off by default: a list names it to turn it on. |
+| `CAPSA_UPDATE_CHECK` | `on` | Whether `capsa serve` asks GitHub whether a newer release is out: one request to `api.github.com` a minute after the start and then once every 24 hours, and when `POST /api/admin/update/check` is called, at most once a minute. The request carries the running version in its `User-Agent` and nothing else of the installation ([SECURITY.md](SECURITY.md)). `off` turns it off: nothing is asked, and the admin API answers `state: off`. |
 | `CAPSA_RERANK_BASE_URL` | *(empty)* | Optional reranker endpoint, any provider with an HTTP `/rerank` route. Empty: no reranking ([reranking](#reranking-optional)). |
 | `CAPSA_RERANK_API_KEY` | *(empty)* | Key for a hosted reranker; empty for a local one. |
 | `CAPSA_RERANK_MODEL` | *(empty)* | The reranker's model name, as the provider spells it. |
 | `CAPSA_RERANK_API` | *inferred from the host* | Request shape: `generic`, `voyage` or `cohere`. Inferred: OpenRouter, Jina, vLLM and TEI become `generic`; `api.voyageai.com` `voyage`; `api.cohere.com` `cohere`. |
+| `CAPSA_RERANK_WORDS` | `on` | Whether a configured reranker orders the answer of the word search: `on` or `off`. Read only while `CAPSA_RERANK_BASE_URL` is set. |
+| `CAPSA_RERANK_VECTOR` | `off` | Whether a configured reranker orders the answer of the vector search: `on` or `off`. Read only while `CAPSA_RERANK_BASE_URL` is set. |
+| `CAPSA_RERANK_TIMEOUT_SECONDS` | `30` | How long one reranker call gets, in seconds; at least 1. A call that runs out of it is a failing reranker: the search's own order stands. |
 | `CAPSA_RERANK_CANDIDATES` | `20` | How many concepts the reranker sees: the best chunk of each. |
 | `CAPSA_RERANK_MIN_SCORE` | `0` (off) | Drop reranked candidates below this relevance; `0` keeps everything the provider scored. |
 
@@ -391,7 +395,7 @@ Any OpenAI-compatible `/embeddings` endpoint works; the model must produce vecto
 
 ### Reranking (optional)
 
-A call asks for it with `mode: vector+rerank` or `mode: fts+rerank` ([how a search answers](#how-a-search-answers)). Ollama has no rerank endpoint: a local reranker is TEI or vLLM.
+With `CAPSA_RERANK_BASE_URL` set, the switch of the mode that answers decides whether the reranker runs: `CAPSA_RERANK_WORDS` is on by default and `CAPSA_RERANK_VECTOR` off. What each is worth is measured, with its day, in [the benchmark](docs/benchmark.md). `memory_search` takes the mode's default; the admin route's `rerank=on` or `rerank=off` chooses for one search. An answer says what ordered it ([how a search answers](#how-a-search-answers)): `mode` carries `+rerank`, and `reranker` names the model, only when it ran. A reranker that fails, or runs out of `CAPSA_RERANK_TIMEOUT_SECONDS` (30 s by default; a local model on a CPU may need more), changes nothing: the search's own order stands. Ollama has no rerank endpoint: a local reranker is TEI or vLLM.
 
 ## CLI reference
 
@@ -441,6 +445,8 @@ The admin page, `/admin/`, is a React application the binary serves. Its rail ha
 Under Activity, the replay plays a bundle's writes and searches over time. Its sources are in `internal/adminui/ui/`; `npm run build` there writes the bundle the binary embeds, so `go build` and CI need no Node. The page loads nothing from another origin and runs no inline script.
 
 The admin API is under `/api/admin`. Every route needs a bearer token with the `admin` scope or, on the admin API alone, the session cookie of a login ([below](#the-console-behind-a-login)). A write is audited as `admin:<token name>`; made from the console, under a session's cookie, the name is `user:<login>`. [docs/api.md](docs/api.md) is the contract — every route, its parameters and its answers, generated from the code.
+
+`GET /api/admin/update` says whether a newer release is out: the running version, the latest release GitHub names and whether it is a greater one — a `dev` build is never told it is behind. `POST /api/admin/update/check` asks again, at most once a minute: inside the minute it is 429 with `Retry-After`. `capsa serve` asks on its own, once a day, unless `CAPSA_UPDATE_CHECK` is `off`.
 
 Errors are JSON `{"detail": "…"}`. 401 is no credentials, 403 a missing scope, 404 an unknown bundle or concept, 400 an invalid input, 409 a version or a name taken.
 
