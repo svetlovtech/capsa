@@ -1,7 +1,5 @@
 package embed
 
-// A cache of query vectors: the one round trip a repeated search can skip.
-
 import (
 	"container/list"
 	"context"
@@ -12,36 +10,16 @@ import (
 	"sync/atomic"
 )
 
-// DefaultQueryCacheEntries is how many query vectors a provider keeps: 4,096
-// vectors of 1024 dimensions in fp16 (2,048 B a vector) is 8 MB a process,
-// plus about a hundred bytes of bookkeeping each. The researcher proposed
-// 1,024 in float32 at the same RAM (retrieval-cost-and-quality.md §3.H).
+// DefaultQueryCacheEntries is how many query vectors a provider keeps: 4,096 vectors of 1024 dimensions in fp16
+// are 8 MB a process.
 const DefaultQueryCacheEntries = 4096
 
-// Cached is a Provider that keeps the vectors of the queries it was asked
-// for, so that a search repeated while nothing changed is not sent to the
-// provider again: one round trip less — about 0.4 s on a local model and
-// 1.3 s hosted for the 8B one (docs/design.md §4.4) — and the call's price.
-//
-// What it holds is a vector, never an answer: the bundle restriction and
-// every filter still run on each search, and nothing of the cache reaches a
-// log — only the counts (Stats). Documents are not cached (they pass
-// straight through): a document's vector is reused where it is stored, by
-// the chunk-level reuse of a write. There is no time-to-live: a vector does
-// not go stale, and a model switch is another key.
-//
-// Every answer is in fp16, the first one too: a vector is rounded before it
-// is returned and again when it is read back, so a query's answer is the
-// same the first time and every time after — and the search, which widens
-// each coordinate to the f32 the graph's index takes, could not have told
-// the difference.
-//
-// The key is the model's name, the query's kind and the normalised text —
-// trimmed, white space collapsed, case kept (the model sees the text as
-// sent); not Unicode-normalised, which would need a dependency the module
-// does not take. The vectors are kept in fp16: it holds twice the entries
-// in the RAM, and an fp16 value widens to f32 exactly, so the graph's
-// index is asked with the vector the cache holds.
+// Cached is a Provider that keeps the vectors of the queries it was asked for, so a search repeated while nothing
+// changed costs no round trip. It holds a vector, never an answer: the bundle restriction and every filter run on
+// each search, and only the counts (Stats) reach a log. Documents pass through. The key is the model's name, the
+// kind and the normalised text (trimmed, white space collapsed, case kept), so a model switch is another key and
+// nothing goes stale. Every vector is rounded to fp16 before it is stored, the first answer too, so a query's
+// answer is the same the first time and every time after.
 type Cached struct {
 	p      Provider
 	n      int
@@ -52,14 +30,12 @@ type Cached struct {
 	misses atomic.Int64
 }
 
-// cacheItem is one cached query vector: its key and its coordinates in fp16.
 type cacheItem struct {
 	key [sha256.Size]byte
 	vec []uint16
 }
 
-// NewCached wraps p with a cache of up to n query vectors (n of 1 or less
-// disables the cache: every call goes to p). Name and Dim are p's.
+// NewCached wraps p with a cache of up to n query vectors; n of 1 or less disables it.
 func NewCached(p Provider, n int) *Cached {
 	return &Cached{p: p, n: n, items: make(map[[sha256.Size]byte]*list.Element, n), recent: list.New()}
 }
@@ -73,14 +49,12 @@ func (c *Cached) Dim() int { return c.p.Dim() }
 // Inner is the wrapped provider.
 func (c *Cached) Inner() Provider { return c.p }
 
-// Stats is how many query vectors the cache answered and how many it asked
-// the provider for: counts, never a text or a vector.
+// Stats is how many query vectors the cache answered and how many it asked the provider for: counts, never a text.
 func (c *Cached) Stats() (hits, misses int64) {
 	return c.hits.Load(), c.misses.Load()
 }
 
-// Embed answers the queries it has seen from the cache and asks p for the
-// rest, in one call; documents go to p as they are.
+// Embed answers the queries it has seen from the cache and asks p for the rest in one call; documents go to p as they are.
 func (c *Cached) Embed(ctx context.Context, texts []string, kind Kind) ([][]float32, error) {
 	if c.n <= 0 || kind != Query || len(texts) == 0 {
 		return c.p.Embed(ctx, texts, kind) //nolint:wrapcheck // the provider's error as it is: a wrapper must not change what the caller reads from it
@@ -110,8 +84,7 @@ func (c *Cached) Embed(ctx context.Context, texts []string, kind Kind) ([][]floa
 	return out, nil
 }
 
-// lookup returns a copy of a cached vector, and marks it recently used.
-// A copy: a caller is free to change what it was given.
+// lookup returns a copy of a cached vector, since a caller may change what it was given, and marks it recently used.
 func (c *Cached) lookup(key [sha256.Size]byte) ([]float32, bool) {
 	c.mu.Lock()
 	el, ok := c.items[key]
@@ -126,13 +99,11 @@ func (c *Cached) lookup(key [sha256.Size]byte) ([]float32, bool) {
 	return fromFP16(el.Value.(*cacheItem).vec), true
 }
 
-// remember keeps a vector, evicting the least recently used past the bound.
 func (c *Cached) remember(key [sha256.Size]byte, v []float32) {
 	item := &cacheItem{key: key, vec: toFP16(v)}
 	c.mu.Lock()
-	// Two misses of one text can land together: the earlier element goes
-	// before the new one takes its place, or it would stay in the list as
-	// an orphan and its eviction would take the live entry's slot.
+	// Two misses of one text can land together: the earlier element goes before the new one takes its place, or it
+	// stays in the list as an orphan whose eviction takes the live entry's slot.
 	if old, ok := c.items[key]; ok {
 		c.recent.Remove(old)
 	}
@@ -148,7 +119,6 @@ func (c *Cached) remember(key [sha256.Size]byte, v []float32) {
 	c.mu.Unlock()
 }
 
-// count books a lookup. A miss is counted once per text not found.
 func (c *Cached) count(hit bool) {
 	if hit {
 		c.hits.Add(1)
@@ -157,8 +127,7 @@ func (c *Cached) count(hit bool) {
 	}
 }
 
-// cacheKey is what a cached vector answers to: the model, the kind and the
-// normalised text, hashed.
+// cacheKey is what a cached vector answers to: the model, the kind and the normalised text, hashed.
 func cacheKey(model, text string, kind Kind) [sha256.Size]byte {
 	h := sha256.New()
 	h.Write([]byte(model))
@@ -171,7 +140,6 @@ func cacheKey(model, text string, kind Kind) [sha256.Size]byte {
 	return key
 }
 
-// kindCode is a query kind as one byte of the key: 0 a query, 1 a document.
 func kindCode(kind Kind) byte {
 	if kind == Document {
 		return 1
@@ -179,13 +147,11 @@ func kindCode(kind Kind) byte {
 	return 0
 }
 
-// normaliseQuery is a query as the cache compares them: trimmed, with runs
-// of white space one space. Case is kept — the model sees the text as sent.
+// normaliseQuery is a query as the cache compares them: trimmed, runs of white space one space; case is kept, as the model sees the text.
 func normaliseQuery(text string) string {
 	return strings.Join(strings.Fields(text), " ")
 }
 
-// toFP16 is a vector in IEEE 754 binary16.
 func toFP16(v []float32) []uint16 {
 	out := make([]uint16, len(v))
 	for i, x := range v {
@@ -194,7 +160,6 @@ func toFP16(v []float32) []uint16 {
 	return out
 }
 
-// fromFP16 is a vector back from binary16.
 func fromFP16(v []uint16) []float32 {
 	out := make([]float32, len(v))
 	for i, h := range v {
@@ -203,8 +168,7 @@ func fromFP16(v []uint16) []float32 {
 	return out
 }
 
-// float32ToFP16 rounds a float32 to the nearest binary16, ties to even; a
-// magnitude too large for binary16 is an infinity, one too small a zero.
+// float32ToFP16 rounds a float32 to the nearest binary16, ties to even; a magnitude too large is an infinity, one too small a zero.
 func float32ToFP16(f float32) uint16 {
 	b := math.Float32bits(f)
 	sign := uint16(b>>16) & 0x8000
@@ -219,10 +183,7 @@ func float32ToFP16(f float32) uint16 {
 	return sign | fp16Rounded(exp-127+15, man)
 }
 
-// fp16Rounded rounds the biased binary16 exponent and the float32 mantissa
-// of a finite non-zero value into its sixteen bits, ties to even: too large
-// an exponent an infinity, below half the smallest subnormal a zero, the
-// subnormal range on its ten mantissa bits, the normal range on thirteen.
+// fp16Rounded packs the biased binary16 exponent and the float32 mantissa of a finite non-zero value into its sixteen bits, ties to even.
 func fp16Rounded(e int32, man uint32) uint16 {
 	if e >= 0x1f {
 		return 0x7c00
@@ -246,8 +207,6 @@ func fp16Rounded(e int32, man uint32) uint16 {
 	return uint16(e)<<10 | uint16(ret) //nolint:gosec // G115: e is a biased binary16 exponent under 0x1f here, ret at most 0x3ff
 }
 
-// fp16Subnormal rounds a float32 that lands in binary16's subnormal range on
-// the format's ten mantissa bits, ties to even.
 func fp16Subnormal(e int32, man uint32) uint16 {
 	m, shift := man|0x800000, uint32(14-e) //nolint:gosec // G115: e in -10..0 here, so 14-e is 14 to 24
 	ret, rem, half := m>>shift, m&((1<<shift)-1), uint32(1)<<(shift-1)
@@ -257,8 +216,7 @@ func fp16Subnormal(e int32, man uint32) uint16 {
 	return uint16(ret) //nolint:gosec // G115: ret is at most 0x400 here, a subnormal's ten bits
 }
 
-// fp16ToFloat32 is a binary16 as a float32: exact, binary16 being a part of
-// the float32 format.
+// fp16ToFloat32 is a binary16 as a float32: exact, binary16 being a part of the float32 format.
 func fp16ToFloat32(h uint16) float32 {
 	sign := uint32(h&0x8000) << 16
 	exp, man := uint32(h>>10)&0x1f, uint32(h&0x3ff)

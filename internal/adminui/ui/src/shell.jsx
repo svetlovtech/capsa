@@ -12,6 +12,7 @@ import QueueScreen from './queue.jsx'
 import MapScreen from './map.jsx'
 import HygieneScreen from './hygiene.jsx'
 import PulseScreen from './pulse.jsx'
+import ReplayScreen from './replay.jsx'
 import LogsScreen from './logs.jsx'
 import TokensScreen from './tokens.jsx'
 import { ACTIVITY_SCREENS, MEMORY_SCREENS, SYSTEM_SCREENS } from './switcher.jsx'
@@ -19,8 +20,8 @@ import { Palette } from './palette.jsx'
 
 // The navigation is by the users' tasks, not by the API: seven sections in the
 // rail — the tasks of DESIGN.md's table, Today first — where nine listings
-// stood. A section of two screens (Activity, System) or three (Memory:
-// Catalogue, Map and Hygiene) keeps every route as it was: the first is the
+// stood. A section of three screens (Activity, Memory) or two (System) keeps
+// every route as it was: the first is the
 // section's own, the others stand beside it in `screens`, the rail marks the
 // section on any of them, and the screen's switcher names them (switcher.jsx).
 // No path moved and no bookmark broke. The page
@@ -69,7 +70,7 @@ const GROUPS = [
 const screensOf = (section) => section.screens || [{ path: section.path }]
 
 // SCREENS maps every screen's path to its component: a section's second and third screens have one of their own.
-const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/map': MapScreen, '/hygiene': HygieneScreen, '/board': BoardScreen, '/queue': QueueScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/state': StateScreen, '/tokens': TokensScreen }
+const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/map': MapScreen, '/hygiene': HygieneScreen, '/board': BoardScreen, '/queue': QueueScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/replay': ReplayScreen, '/state': StateScreen, '/tokens': TokensScreen }
 
 // isScreen says whether a route is a screen's own or runs under it (/browse/<slug>/<path…>, /map/<slug>, /hygiene/<slug>).
 const isScreen = (route, path) => route === path || route.startsWith(path + '/')

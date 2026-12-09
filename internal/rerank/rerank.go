@@ -1,8 +1,4 @@
-// Package rerank scores search candidates with a cross-encoder: the second
-// stage of retrieval, after the vector search has picked the candidates and
-// before anything is truncated to the requested limit. Any hosted or local
-// provider with an HTTP rerank endpoint works; the three request shapes in
-// use are the API values below.
+// Package rerank scores search candidates with a cross-encoder: the second stage of retrieval, after the vector search and before the cut to the requested limit.
 package rerank
 
 import (
@@ -23,26 +19,21 @@ import (
 type API string
 
 const (
-	// APIGeneric is `{model, query, documents, top_n}` with a bearer token:
-	// OpenRouter, Jina, vLLM, Text Embeddings Inference.
+	// APIGeneric is `{model, query, documents, top_n}` with a bearer token: OpenRouter, Jina, vLLM, TEI.
 	APIGeneric API = "generic"
-	// APIVoyage is `{model, query, documents, top_k, truncation}` with an
-	// x-api-key header.
+	// APIVoyage is `{model, query, documents, top_k, truncation}` with an x-api-key header.
 	APIVoyage API = "voyage"
-	// APICohere is `{model, query, documents:[{text}], top_n}` with a bearer
-	// token.
+	// APICohere is `{model, query, documents:[{text}], top_n}` with a bearer token.
 	APICohere API = "cohere"
 )
 
-// Score is one reranked candidate: its position in the input and its
-// relevance (higher is better; the scale is the provider's).
+// Score is one reranked candidate: its position in the input and its relevance (higher is better; the scale is the provider's).
 type Score struct {
 	Index int
 	Value float32
 }
 
-// Provider reranks texts for a query and returns the scores of the ones the
-// provider kept, in the provider's order.
+// Provider reranks texts for a query and returns the scores of the ones the provider kept, in the provider's order.
 type Provider interface {
 	Name() string
 	Rerank(ctx context.Context, query string, texts []string) ([]Score, error)
@@ -50,8 +41,7 @@ type Provider interface {
 
 // Config is a rerank endpoint.
 type Config struct {
-	// BaseURL is the API base the rerank route hangs off; empty means no
-	// reranker.
+	// BaseURL is the API base the rerank route hangs off; empty means no reranker.
 	BaseURL string
 	APIKey  string
 	// Model is the provider's model name.
@@ -62,16 +52,13 @@ type Config struct {
 	Timeout time.Duration
 }
 
-// providerDomains maps a request shape to the domains it is spoken on.
 var providerDomains = map[API][]string{
 	APIVoyage: {"voyageai.com"},
 	APICohere: {"cohere.com", "cohere.ai"},
 }
 
-// APIForHost guesses the request shape from the endpoint's host: a provider
-// is recognised by its domain, which is the host itself or one of its
-// subdomains — never a host that merely ends with the name (notvoyageai.com
-// is somebody else, and must not be handed an x-api-key).
+// APIForHost guesses the request shape from the endpoint's host: the host itself or a subdomain of a provider's
+// domain, never a host that merely ends with the name.
 func APIForHost(baseURL string) API {
 	host := strings.ToLower(hostOf(baseURL))
 	for api, domains := range providerDomains {
@@ -90,8 +77,7 @@ func hostOf(baseURL string) string {
 	return u.Hostname()
 }
 
-// New builds the HTTP reranker of a configuration; nil (and no error) when
-// no endpoint is configured.
+// New builds the HTTP reranker of a configuration; nil (and no error) when no endpoint is configured.
 func New(cfg *Config) (Provider, error) {
 	if cfg == nil || strings.TrimSpace(cfg.BaseURL) == "" {
 		return nil, nil
@@ -118,8 +104,6 @@ func New(cfg *Config) (Provider, error) {
 	}, nil
 }
 
-// endpointOf is the configured base URL, refused unless it is an http(s)
-// URL with a host.
 func endpointOf(baseURL string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -128,8 +112,7 @@ func endpointOf(baseURL string) (*url.URL, error) {
 	return u, nil
 }
 
-// shapeOf is the request shape: the configured one, else the one guessed
-// from the endpoint's host; a named shape needs a model.
+// shapeOf is the request shape, the configured one or the one guessed from the host; a named shape needs a model.
 func shapeOf(cfg *Config) (API, error) {
 	api := cfg.API
 	if api == "" {
@@ -156,8 +139,7 @@ type httpProvider struct {
 	client *http.Client
 }
 
-// Name is the model, or the host of an endpoint that serves whatever it
-// serves (TEI, vLLM).
+// Name is the model, or the host of an endpoint that serves whatever it serves (TEI, vLLM).
 func (h *httpProvider) Name() string {
 	if h.model != "" {
 		return "rerank:" + h.model
@@ -204,8 +186,7 @@ func (h *httpProvider) Rerank(ctx context.Context, query string, texts []string)
 	return scores, nil
 }
 
-// request builds the body in the provider's shape: the generic one, with the
-// keys a named shape replaces or adds (Voyage's bound is `top_k`, not `top_n`).
+// request builds the body in the provider's shape, from the generic one (Voyage's bound is `top_k`, not `top_n`).
 func (h *httpProvider) request(query string, texts []string) (io.Reader, error) {
 	payload := map[string]any{"model": h.model, "query": query, "documents": texts, "top_n": len(texts)}
 	switch h.api {
@@ -230,15 +211,13 @@ func (h *httpProvider) request(query string, texts []string) (io.Reader, error) 
 	return bytes.NewReader(b), nil
 }
 
-// item is one scored candidate in any of the response shapes.
 type item struct {
 	Index          *float64 `json:"index"`
 	RelevanceScore *float64 `json:"relevance_score"`
 	Score          *float64 `json:"score"`
 }
 
-// parse reads the three shapes in use: {"data":[...]}, {"results":[...]}
-// and a bare array; a score is `relevance_score` or `score`.
+// parse reads the three shapes in use: {"data":[...]}, {"results":[...]} and a bare array; a score is `relevance_score` or `score`.
 func parse(raw []byte) ([]Score, error) {
 	var envelope struct {
 		Data    []item `json:"data"`
@@ -271,7 +250,6 @@ func parse(raw []byte) ([]Score, error) {
 	return out, nil
 }
 
-// scoreOf is one item's place and score; false when either is absent.
 func scoreOf(it item) (Score, bool) {
 	if it.Index == nil {
 		return Score{}, false

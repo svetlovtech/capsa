@@ -8,8 +8,7 @@ import (
 	"syscall"
 )
 
-// lockFile takes an exclusive lock on the file, waiting for whoever holds
-// it. The kernel releases it when the process ends, however it ended.
+// lockFile takes an exclusive lock on the file, waiting for whoever holds it; the kernel releases it when the process ends.
 func lockFile(f *os.File) error {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
 		return fmt.Errorf("flock %s: %w", f.Name(), err)
@@ -17,7 +16,6 @@ func lockFile(f *os.File) error {
 	return nil
 }
 
-// unlockFile releases the lock lockFile took.
 func unlockFile(f *os.File) error {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_UN); err != nil {
 		return fmt.Errorf("funlock %s: %w", f.Name(), err)

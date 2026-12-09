@@ -1,11 +1,9 @@
 # Troubleshooting
 
-The table an installer meets first is ten rows of the setup skill
-([`skills/capsa-setup/SKILL.md`](../skills/capsa-setup/SKILL.md), "When
-something fails"). This is the whole of it: every symptom the documents of
-capsa name, its cause and its fix, the commands as they were written. Read the
-row of the message as it prints — a cause is read from the text after the
-colon, never guessed — and what a document holds in full is named beside it:
+The ten rows an installer meets first are in the setup skill
+([`skills/capsa-setup/SKILL.md`](../skills/capsa-setup/SKILL.md)). This is
+every symptom the documents of capsa name, with its cause and its fix. Read
+the row of the message as it prints. What a document holds in full:
 [lint.md](lint.md) for the linter, [tasks.md](tasks.md) for a lease,
 [mcp.md](mcp.md) for the MCP server, [helixdb.md](helixdb.md) for the server,
 the [README](../README.md) for every setting.
@@ -47,7 +45,7 @@ the [README](../README.md) for every setting.
 | `capsa lint --fix --yes`, `okf_lint` with `fix: apply` or the admin lint route stop with `fix <path>: the task is held by another token: <path> is held by <holder> until …` | a task of the bundle is claimed: a claimed task is its holder's to write, and the fix writes as a token — or, from the CLI, with none, which holds no lease | by design; the fixes before it stand. The fix lands when the lease ends or is released, or run it as the holder |
 | `capsa import` logs `import left claimed tasks alone` and its document shows `"claimed_left": N` | N tasks of the bundle are claimed and the directory's files for them differ — a claim rewrites the status, so an unchanged directory counts too | by design; everything else was imported and the exit is 0. Import again once the tasks are free |
 | `capsa lint` prints `error [OKF-E…]` | the bundle is not conformant to OKF v0.3 | read `path:line`; `capsa lint --rules` says what each rule means; `docs/lint.md` has the table |
-| `capsa token create` answers `unknown scope: "skills" (the skills scope was removed ...)`, or the server refuses to start on `CAPSA_TOOLS` naming `skills` | the Skill feature left capsa on 2026-12-06: the scope and the tool group are refused by name | drop the name; a token minted before that still carries its other scopes, and nothing is locked out |
+| `capsa token create` answers `unknown scope: "skills" (the skills scope was removed ...)`, or the server refuses to start on `CAPSA_TOOLS` naming `skills` | the scope and the tool group are refused by name: `skills` is neither | drop the name; a token whose stored scopes carry it keeps its other scopes, and nothing is locked out |
 | `memory_store` answers `... exists, at version N; memory_get it, then memory_store it with expected_version N — or another path` | `expected_version: 0` (create only) on a path that is taken | `memory_get` it and put with its version, or choose another path |
 | `memory_store` or `memory_edit` answers `... is at version 4, not 3` | a version conflict: the concept moved on since it was read | `memory_get` it, re-apply the change, write with the new version; nothing was changed |
 | `memory_store` answers `the task is held by another token: <path> is held by <holder> until …` | the path is a task another token has claimed: while a lease is live, no write changes the task but its holder's | wait for the lease (`CAPSA_TASK_LEASE_SECONDS`, 900 s), or claim it yourself when it is free |

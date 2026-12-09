@@ -33,8 +33,7 @@ func newCounting() (*countingProvider, *Cached) {
 	return p, NewCached(p, 3)
 }
 
-// A hit skips the provider, a miss asks it, and the vectors are the
-// provider's own.
+// A hit skips the provider, a miss asks it, and the vectors are the provider's own.
 func TestQueryCacheHitsAndMisses(t *testing.T) {
 	p, c := newCounting()
 	v1, err := c.Embed(t.Context(), []string{queryHowToDeploy}, Query)
@@ -90,9 +89,8 @@ func TestQueryCacheEvictsTheLeastRecentlyUsed(t *testing.T) {
 	assert.Equal(t, int32(2), p.calls.Load())
 }
 
-// Two models do not share a cache entry: the model's name is in the key,
-// so a vector made by one model is never answered for another — the same
-// rule the chunk identity enforces below.
+// Two models do not share a cache entry: the model's name is in the key, so a vector made by one model is never
+// answered for another.
 func TestQueryCacheDoesNotShareBetweenModels(t *testing.T) {
 	fake := &countingProvider{Fake: NewFake(1024)}
 	p := &renaming{Provider: fake, name: "model-a"}
@@ -117,8 +115,7 @@ type renaming struct {
 
 func (p *renaming) Name() string { return p.name }
 
-// Documents are never cached: a document's vector is reused where it is
-// stored, by the chunk-level reuse of a write.
+// Documents are never cached: a document's vector is reused where it is stored, by the chunk-level reuse of a write.
 func TestQueryCacheKeepsQueriesOnly(t *testing.T) {
 	p, c := newCounting()
 	for range 2 {
@@ -133,8 +130,7 @@ func TestQueryCacheKeepsQueriesOnly(t *testing.T) {
 	c.mu.Unlock()
 }
 
-// The key is the normalised text: trimmed, white space collapsed, case
-// kept — the model sees the text as sent, and "Deploy" is not "deploy" to it.
+// The key is the normalised text: trimmed, white space collapsed, case kept, since the model sees the text as sent.
 func TestQueryCacheKey(t *testing.T) {
 	_, c := newCounting()
 	_, err := c.Embed(t.Context(), []string{"  how   to\ndeploy "}, Query)
@@ -153,8 +149,7 @@ func TestQueryCacheKey(t *testing.T) {
 	assert.NotEqual(t, cacheKey("m", "x", Query), cacheKey("m2", "x", Query))
 }
 
-// A cached vector is a copy: what a caller does with it does not reach the
-// next caller.
+// A cached vector is a copy: what a caller does with it does not reach the next caller.
 func TestQueryCacheHandsOutCopies(t *testing.T) {
 	_, c := newCounting()
 	v1, err := c.Embed(t.Context(), []string{queryDeploy}, Query)
@@ -192,8 +187,7 @@ func TestQueryCacheUnderConcurrency(t *testing.T) {
 	assert.EqualValues(t, 8*200, hits+misses)
 }
 
-// An entry is 2 bytes a coordinate: 4,096 vectors of 1024 dimensions in
-// fp16 is 8 MB, where float32 would take 16.
+// An entry is 2 bytes a coordinate: 4,096 vectors of 1024 dimensions in fp16 are 8 MB, where float32 would take 16.
 func TestQueryCacheKeepsFP16(t *testing.T) {
 	_, c := newCounting()
 	_, err := c.Embed(t.Context(), []string{queryDeploy}, Query)
@@ -208,9 +202,8 @@ func TestQueryCacheKeepsFP16(t *testing.T) {
 	assert.Equal(t, DefaultQueryCacheEntries*2*1024, 8<<20, "the default bound is 8 MB of vectors")
 }
 
-// fp16 is IEEE 754 binary16: the known codes, the round-to-nearest-even at
-// the halfway points, the overflow to an infinity and the underflow to a
-// zero, and an exact decode.
+// fp16 is IEEE 754 binary16: the known codes, the round-to-nearest-even at the halfway points, the overflow to
+// an infinity and the underflow to a zero, and an exact decode.
 func TestFP16(t *testing.T) {
 	for f, want := range map[float32]uint16{
 		0:                             0x0000,
@@ -228,8 +221,7 @@ func TestFP16(t *testing.T) {
 	} {
 		assert.Equal(t, want, float32ToFP16(f), "fp16 of %v", f)
 	}
-	// Exactly representable values come back equal; the others within half
-	// a unit in the last place (2^-11 relative).
+	// Exactly representable values come back equal; the others within half a unit in the last place (2^-11 relative).
 	for f, code := range map[float32]uint16{1: 0x3c00, -1: 0xbc00, 0.5: 0x3800, 1.5: 0x3e00, 2: 0x4000, 65504: 0x7bff} {
 		assert.InDelta(t, f, fp16ToFloat32(code), 1e-9, "back from %v", f)
 	}
@@ -252,8 +244,7 @@ func TestFP16(t *testing.T) {
 	assert.InDelta(t, float32(1.0/(1<<24)), fp16ToFloat32(0x0001), 1e-9)
 	// A NaN stays a NaN, its payload's top bits kept.
 	assert.True(t, math.IsNaN(float64(fp16ToFloat32(float32ToFP16(float32(math.NaN()))))))
-	// Random normal vectors: the round trip is within half a unit in the
-	// last place (2^-11 relative), which is all fp16 promises.
+	// Random normal vectors: the round trip is within half a unit in the last place (2^-11 relative), which is all fp16 promises.
 	rng := rand.New(rand.NewSource(7))
 	for range 10_000 {
 		v := float32(rng.NormFloat64()) * float32(math.Pow(2, float64(rng.Intn(60)-30)))
@@ -262,9 +253,8 @@ func TestFP16(t *testing.T) {
 			continue
 		}
 		back := fp16ToFloat32(float32ToFP16(v))
-		// Within half a unit in the last place: relative for normals, and
-		// never more than half the smallest step (2^-25) for subnormals,
-		// which fp16 rounds to a step — or, below half of it, to zero.
+		// Within half a unit in the last place: relative for normals, and never more than half the smallest step (2^-25)
+		// for subnormals, which fp16 rounds to a step or, below half of it, to zero.
 		require.InDelta(t, v, back, math.Max(math.Abs(float64(v))*math.Pow(2, -11), math.Pow(2, -25)), "%v", v)
 	}
 	// The fake's vectors survive the cache within that bound.

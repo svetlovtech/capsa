@@ -85,10 +85,9 @@ func TestNewAndAPIForHost(t *testing.T) {
 	assert.Equal(t, APIGeneric, APIForHost("tei:8080"), "no host to tell")
 }
 
-// A provider is recognised by its domain only: the host itself, or a subdomain
-// of it. A look-alike that merely ends with the name is another host, and its
-// requests go in the generic shape (a bearer token, never the x-api-key a
-// Voyage look-alike would collect). The port is not part of the host.
+// A provider is recognised by its domain only: the host itself or a subdomain of it. A look-alike that merely ends
+// with the name is another host, answered in the generic shape, so its requests never carry the x-api-key a Voyage
+// look-alike would collect. The port is not part of the host.
 func TestAPIForHostMatchesOnADomainBoundary(t *testing.T) {
 	cases := map[string]API{
 		// the providers' own domains, in any case, with or without a port
@@ -116,8 +115,7 @@ func TestAPIForHostMatchesOnADomainBoundary(t *testing.T) {
 	for base, want := range cases {
 		assert.Equal(t, want, APIForHost(base), base)
 	}
-	// The consequence: a look-alike is built as a generic endpoint, which
-	// serves without a model; the real Voyage host names its model.
+	// The consequence: a look-alike is built as a generic endpoint, which serves without a model; the real Voyage host names its model.
 	lookAlike, err := New(&Config{BaseURL: "https://notvoyageai.com/v1"})
 	require.NoError(t, err)
 	assert.Equal(t, "rerank:notvoyageai.com", lookAlike.Name(), "generic: the host is the name")
@@ -232,8 +230,7 @@ func TestErrorsAndEmpties(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled, "the context bounds the call: %v", err)
 }
 
-// What the client refuses: an answer it cannot read, a body it cannot
-// parse, scores that are not scores.
+// What the client refuses: an answer it cannot read, a body it cannot parse, scores that are not scores.
 func TestRerankFailureShapes(t *testing.T) {
 	// A long error body is cut to a snippet.
 	rec := &recorded{status: http.StatusBadGateway, reply: strings.Repeat("upstream error; ", 30)}
@@ -263,8 +260,7 @@ func TestRerankFailureShapes(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "malformed response")
 
-	// A score that names nothing the request sent is passed on as it is: the
-	// service drops it (rerank in service/search.go).
+	// A score that names nothing the request sent is passed on as it is: the service drops it (rerank in service/search.go).
 	rec.reply = `{"data":[{"index":7,"relevance_score":0.5}]}`
 	scores, err := p.Rerank(t.Context(), "q", []string{"a"})
 	require.NoError(t, err)

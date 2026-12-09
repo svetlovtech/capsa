@@ -1,38 +1,22 @@
-// Package testdb gives the tests a HelixDB: an empty graph on a server of
-// the test's own, with every index of the schema built —
-// `store.New(testdb.New(t))`.
+// Package testdb gives the tests a HelixDB: an empty graph on a server of the test's own, with every index of the
+// schema built — `store.New(testdb.New(t))`.
 //
-// One server serves a whole test binary. It is started at the first New and
-// stopped by Main — every test binary that uses this package has
-// `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`; without it the
-// server dies with the binary on Linux, but its working directory stays.
-// Before every test the graph is emptied — every node goes, and a count
-// says so — so the tests of a binary that use this package run one at a
-// time: never t.Parallel() with it.
+// One server serves a whole test binary, started at the first New and stopped by Main; every test binary that uses
+// the package has `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`. Before every test the graph is emptied,
+// so the tests that use it run one at a time: never t.Parallel() with it.
 //
 // Where the server comes from, in order:
 //
-//   - HELIX_URL names one. Nothing is started. Its graph is emptied at every
-//     test, and a lock (internal/testlock) makes it one test's alone while
-//     `go test` runs other binaries against it in parallel: they wait, test
-//     by test. It must keep its data in memory: a server on a volume is
-//     refused, not emptied. A server the binary started itself takes no
-//     lock: nobody else is on it.
-//   - A server binary runs as a child process: HELIX_BIN names one, or it is
-//     copied out of the image once — `docker create`, `docker cp
-//     /bin/helix-server`, `docker rm` — into os.UserCacheDir()/capsa/. The
-//     image is HELIX_IMAGE, ghcr.io/helixdb/helixdb:v0.0.21 by default. On
-//     Linux the child dies with the test binary (Pdeathsig).
+//   - HELIX_URL names one, adopted: nothing is started, its graph is emptied at every test under a lock
+//     (internal/testlock), and it must keep its data in memory: a server on a volume is refused, not emptied.
+//   - A server binary runs as a child process: HELIX_BIN names one, or it is copied out of the image once
+//     (HELIX_IMAGE) into os.UserCacheDir()/capsa/. On Linux the child dies with the test binary.
 //   - On a system the Linux binary cannot run on, one container per binary.
-//   - None of these is possible: the test is skipped, and the message names
-//     the three ways. A skip is not a pass.
+//   - None of these is possible: the test is skipped, and the message names the three ways. A skip is not a pass.
 //
-// The child process and the container keep the graph in memory, flush their
-// write-ahead log every millisecond, and send no telemetry. Each listens on
-// ports of its own — the HTTP one the tests talk to, and the gRPC one nobody
-// talks to: unset, it is one fixed port, and a second server on the host
-// exits with "Address already in use". `go test` runs the packages in
-// parallel, so every test binary's server takes both from the loopback.
+// A started server keeps the graph in memory, flushes its write-ahead log every millisecond and sends no telemetry.
+// It takes both its ports, the HTTP one and the gRPC one, from the loopback: unset, the gRPC one is a fixed port,
+// and a second server on the host exits with "Address already in use".
 package testdb
 
 import (
@@ -61,20 +45,16 @@ import (
 // Default image the server binary is copied out of, and the container runs.
 const defaultImage = "ghcr.io/helixdb/helixdb:v0.0.21"
 
-// DefaultDim is the width of the two vector indexes New builds: the shipped
-// one, store.VectorDim (a test in internal/store pins that the two agree —
-// this package cannot import it), as every fixture's provider is.
+// DefaultDim is the width of the two vector indexes New builds: store.VectorDim, which a test in internal/store pins (this package cannot import it).
 const DefaultDim = 1024
 
-// defaultFlush is how often the server flushes its write-ahead log: every
-// millisecond, so an awaited write costs a couple of them.
+// defaultFlush is how often a started server flushes its write-ahead log: every millisecond, so an awaited write costs a couple of them.
 const defaultFlush = time.Millisecond
 
 // readyTimeout is how long a started server has to answer /readyz.
 const readyTimeout = 30 * time.Second
 
-// errNoServer: no way to get at a server was found. The test that met it is
-// skipped, with the reason; every other failure of the harness is fatal.
+// errNoServer: no way to get at a server was found. The test that met it is skipped; every other failure of the harness is fatal.
 var errNoServer = errors.New("no HelixDB server for the tests")
 
 // server is one running server of a test binary.
@@ -87,11 +67,9 @@ type server struct {
 	child *child
 	// container is the id of the container that runs it, "" otherwise.
 	container string
-	// shared: the server was adopted (HELIX_URL), so other test binaries may
-	// be on it — one the binary started is its own, on a port of its own.
+	// shared: the server was adopted (HELIX_URL), so other test binaries may be on it.
 	shared bool
-	// dim is the width of the vector indexes as this binary left them: 0 for
-	// none, -1 before the binary touched them (an adopted server).
+	// dim is the width of the vector indexes as this binary left them: 0 for none, -1 before the binary touched them.
 	dim int
 	mu  sync.Mutex
 }
@@ -111,22 +89,18 @@ type ports struct{ http, grpc int }
 
 // settings is how a started server differs from the default.
 type settings struct {
-	// flushEvery is the write-ahead log's flush interval: what an awaited
-	// write costs.
+	// flushEvery is the write-ahead log's flush interval: what an awaited write costs.
 	flushEvery time.Duration
 }
 
 // Setting changes how Another's server is started.
 type Setting func(*settings)
 
-// FlushEvery makes Another's server flush its write-ahead log every d: an
-// awaited write then takes about d. The binary's own server flushes every
-// millisecond.
+// FlushEvery makes Another's server flush its write-ahead log every d, so an awaited write takes about d; the binary's own server flushes every millisecond.
 func FlushEvery(d time.Duration) Setting {
 	return func(s *settings) { s.flushEvery = d }
 }
 
-// The binary's one server: started at the first New, stopped by Main.
 var (
 	once    sync.Once
 	shared  *server
@@ -135,18 +109,15 @@ var (
 	stopOnce sync.Once
 )
 
-// New gives the test an empty graph on the test binary's HelixDB server and
-// returns a client of it. The graph is emptied before the test starts, with
-// every index of the schema built (the vector ones at DefaultDim); the
-// client is closed when the test ends. Without a server the test is skipped.
+// New gives the test an empty graph on the test binary's HelixDB server and returns a client of it, with every index
+// built (the vector ones at DefaultDim); the graph is emptied before the test starts and the client closed when it
+// ends. Without a server the test is skipped.
 func New(tb testing.TB) *helixdb.Client {
 	tb.Helper()
 	return NewDim(tb, DefaultDim)
 }
 
-// NewDim is New with the two vector indexes at another width; every other
-// index is the same. The width stays until another test asks for one: the
-// next New puts the vector indexes back at DefaultDim.
+// NewDim is New with the two vector indexes at another width; the width stays until the next New, which puts them back at DefaultDim.
 func NewDim(tb testing.TB, dim uint) *helixdb.Client {
 	tb.Helper()
 	srv, err := sharedServer()
@@ -157,12 +128,8 @@ func NewDim(tb testing.TB, dim uint) *helixdb.Client {
 	return fresh(tb, srv, dim)
 }
 
-// Another gives the test a second server of the test's own, beside the
-// binary's: a new process on other ports, with an empty graph and every
-// index built, and the settings given. It is what a test needs to measure
-// what depends on a server's own configuration (FlushEvery), or two servers
-// on one host. It needs the server binary: with HELIX_URL alone, or on a
-// system where only the container can run, the test is skipped.
+// Another gives the test a second server of the test's own, with an empty graph, every index built and the settings
+// given. It needs the server binary: with HELIX_URL alone, or where only the container can run, the test is skipped.
 func Another(tb testing.TB, opts ...Setting) *helixdb.Client {
 	tb.Helper()
 	if _, err := sharedServer(); err != nil {
@@ -197,9 +164,7 @@ func Another(tb testing.TB, opts ...Setting) *helixdb.Client {
 	return fresh(tb, srv, DefaultDim)
 }
 
-// answer is what a test does with the harness's failure: a server that
-// cannot be had skips the test with the three ways to give it one; anything
-// else is fatal.
+// answer is what a test does with the harness's failure: no server skips the test with the three ways to give it one; anything else is fatal.
 func answer(tb testing.TB, err error) {
 	tb.Helper()
 	if errors.Is(err, errNoServer) {
@@ -208,8 +173,6 @@ func answer(tb testing.TB, err error) {
 	tb.Fatalf("testdb: %v", err)
 }
 
-// fresh empties the server's graph, builds its indexes at dim, and gives
-// the test a client of it for the length of the test.
 func fresh(tb testing.TB, srv *server, dim uint) *helixdb.Client {
 	tb.Helper()
 	c, err := helixdb.New(srv.url)
@@ -226,9 +189,8 @@ func fresh(tb testing.TB, srv *server, dim uint) *helixdb.Client {
 	return c
 }
 
-// Main wraps a test binary's TestMain: the server the tests started is
-// stopped when they end, and on an interrupt. It answers m.Run's code, which
-// TestMain hands to os.Exit — vet refuses a TestMain that returns one.
+// Main wraps a test binary's TestMain: the server the tests started is stopped when they end, and on an interrupt.
+// It answers m.Run's code, which TestMain hands to os.Exit: vet refuses a TestMain that returns one.
 //
 //	func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }
 func Main(m *testing.M) int {
@@ -246,9 +208,7 @@ func Main(m *testing.M) int {
 	return code
 }
 
-// sharedServer is the binary's server, started at the first call. A failure
-// is remembered: every test of the binary then answers the same way, and
-// none starts a second server.
+// sharedServer is the binary's server, started at the first call; a failure is remembered, so every test of the binary answers the same way.
 func sharedServer() (*server, error) {
 	once.Do(func() { shared, errOnce = start(context.Background()) })
 	return shared, errOnce
@@ -262,9 +222,7 @@ func stopShared() {
 	})
 }
 
-// start finds the server by the package's order of preference. It only
-// decides where the server comes from: the ports are spawn's to take, one
-// pair per server, so a second one starts on the same host.
+// start finds the server by the package's order of preference; the ports are spawn's to take, one pair per server, so a second one starts on the same host.
 func start(ctx context.Context) (*server, error) {
 	if raw := os.Getenv("HELIX_URL"); raw != "" {
 		return adopt(ctx, raw)
@@ -275,11 +233,7 @@ func start(ctx context.Context) (*server, error) {
 	return startContainer(ctx)
 }
 
-// startLinux runs the server as a child process of the test binary: the
-// binary HELIX_BIN names, or the one copied out of the image. Where no
-// binary can be had, or the one there is will not run (another
-// architecture, a broken file), the container decides — it may run where
-// the binary cannot.
+// startLinux runs the server as a child process of the test binary; where no binary can be had, or the one there is will not run, the container decides.
 func startLinux(ctx context.Context) (*server, error) {
 	bin, err := linuxBinary(ctx)
 	if err != nil {
@@ -291,11 +245,7 @@ func startLinux(ctx context.Context) (*server, error) {
 	return spawnOrContainer(ctx, bin)
 }
 
-// linuxBinary is the binary the child runs: the one HELIX_BIN names, or the
-// one copied out of the image once. "" and no error: none can be had —
-// HELIX_BIN is unset and Docker, which would copy one out of the image, is
-// missing; the container way answers the same errNoServer with the three
-// ways to give a test a server.
+// linuxBinary is the binary the child runs: the one HELIX_BIN names, or the one copied out of the image. "" and no error: none can be had.
 func linuxBinary(ctx context.Context) (string, error) {
 	if bin := os.Getenv("HELIX_BIN"); bin != "" {
 		return bin, nil
@@ -307,10 +257,7 @@ func linuxBinary(ctx context.Context) (string, error) {
 	return bin, nil
 }
 
-// spawnOrContainer spawns the binary as a child process; a binary that will
-// not run here (another architecture, a broken file) is no better than
-// none: the container way is taken when it exists, and the spawn's failure
-// is the answer when it does not.
+// spawnOrContainer spawns the binary as a child process; when it will not run here, the container way is taken if it exists, and the spawn's failure is the answer when it does not.
 func spawnOrContainer(ctx context.Context, bin string) (*server, error) {
 	p, err := freePorts(ctx)
 	if err != nil {
@@ -326,9 +273,7 @@ func spawnOrContainer(ctx context.Context, bin string) (*server, error) {
 	return runContainer(ctx)
 }
 
-// startContainer runs the server in one container of the image. Without
-// Docker it names the three ways to give a test a server: the errNoServer
-// a test reads as a skip.
+// startContainer runs the server in one container of the image; without Docker it names the three ways to give a test a server: the errNoServer a test reads as a skip.
 func startContainer(ctx context.Context) (*server, error) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		return nil, fmt.Errorf("%w: set HELIX_URL to a server that keeps its data in memory, HELIX_BIN to a helix-server binary, or install Docker to copy it out of %s",
@@ -337,8 +282,7 @@ func startContainer(ctx context.Context) (*server, error) {
 	return runContainer(ctx)
 }
 
-// adopt takes the server at rawURL as the binary's: it must answer, and it
-// must keep its data in memory — every test empties its graph.
+// adopt takes the server at rawURL as the binary's: it must answer and keep its data in memory, since every test empties its graph.
 func adopt(ctx context.Context, rawURL string) (*server, error) {
 	c, err := helixdb.New(rawURL)
 	if err != nil {
@@ -362,9 +306,7 @@ func adopt(ctx context.Context, rawURL string) (*server, error) {
 	return &server{url: c.URL(), dim: -1, shared: true}, nil
 }
 
-// inMemory reports whether the server's diagnostics says it stores in
-// memory. A report that does not say so does not count: an unknown server is
-// not emptied.
+// inMemory reports whether the server's diagnostics says it stores in memory; a report that does not say so does not count, since an unknown server is not emptied.
 func inMemory(checks []helixdb.Check) bool {
 	for _, check := range checks {
 		if check.ID == "storage.durability" {
@@ -382,9 +324,7 @@ func image() string {
 	return defaultImage
 }
 
-// cached is the server binary copied out of the image once: the file if it
-// is there already, else the copy. It needs Docker and answers errNoServer
-// without it.
+// cached is the server binary copied out of the image once: the file if it is there, else the copy. It needs Docker and answers errNoServer without it.
 func cached(ctx context.Context) (string, error) {
 	path := cachePath()
 	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
@@ -393,10 +333,8 @@ func cached(ctx context.Context) (string, error) {
 	return copyBinary(ctx, path)
 }
 
-// copyBinary copies the server binary out of the image into path, through a
-// temporary name: two test binaries may copy at once, and neither reads the
-// other's half of a file. It needs Docker and answers errNoServer without
-// it.
+// copyBinary copies the server binary out of the image into path through a temporary name, so two test binaries
+// copying at once never read each other's half of a file. It needs Docker and answers errNoServer without it.
 func copyBinary(ctx context.Context, path string) (string, error) {
 	docker, err := exec.LookPath("docker")
 	if err != nil {
@@ -441,9 +379,7 @@ func cachePath() string {
 	return filepath.Join(dir, "capsa", "helix-server-"+imageTag(image()))
 }
 
-// imageTag is the tag of an image's name: the part after the colon of its
-// last path segment (ghcr.io/helixdb/helixdb:v0.0.21 → v0.0.21), "latest"
-// when there is none. A slash never enters it: it is a file's name.
+// imageTag is the tag of an image's name, the part after the colon of its last path segment, "latest" when there is none; a slash never enters it, since it is a file's name.
 func imageTag(img string) string {
 	name := img
 	if i := strings.LastIndex(name, "/"); i >= 0 {
@@ -473,8 +409,7 @@ func lastLine(out []byte) string {
 	return lines[len(lines)-1]
 }
 
-// spawn starts the server binary as a child process, in memory, on the two
-// ports given.
+// spawn starts the server binary as a child process, in memory, on the two ports given.
 func spawn(ctx context.Context, bin string, p ports, cfg settings) (*server, error) {
 	// The path is HELIX_BIN's or the cache's — the operator's own setting.
 	info, err := os.Stat(bin)
@@ -486,10 +421,7 @@ func spawn(ctx context.Context, bin string, p ports, cfg settings) (*server, err
 		return nil, err
 	}
 	t := newTail(40)
-	// The server lives as long as the test binary, never as a context: the
-	// context only names the moment of the start. The binary is HELIX_BIN's
-	// or one copied out of the pinned image — the operator's own setting; no
-	// argument comes from outside.
+	// The server lives as long as the test binary, never as a context: the context only names the moment of the start.
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), bin)
 	cmd.Env = cfg.environment(p)
 	cmd.Dir = dir
@@ -512,9 +444,8 @@ func spawn(ctx context.Context, bin string, p ports, cfg settings) (*server, err
 	return srv, nil
 }
 
-// workDir is a fresh working directory for a child, under TMPDIR and named
-// after the test binary — so that a binary that died without stopping its
-// servers (a panic) leaves directories the next start sweeps away.
+// workDir is a fresh working directory for a child, under TMPDIR and named after the test binary, so that a binary
+// that died without stopping its servers leaves directories the next start sweeps away.
 func workDir() (string, error) {
 	sweepWorkDirs()
 	dir, err := os.MkdirTemp("", fmt.Sprintf(workDirPrefix+"%d-*", os.Getpid()))
@@ -524,13 +455,9 @@ func workDir() (string, error) {
 	return dir, nil
 }
 
-// workDirPrefix starts every child's working directory's name; the test
-// binary's pid follows it.
 const workDirPrefix = "capsa-helix-"
 
-// sweepWorkDirs removes the working directories of test binaries that are
-// gone. A binary that ends normally removes its own (Main); one that is
-// killed leaves them, and nothing else would.
+// sweepWorkDirs removes the working directories of test binaries that are gone: one that ends normally removes its own (Main), one that is killed leaves them.
 func sweepWorkDirs() {
 	entries, err := os.ReadDir(os.TempDir())
 	if err != nil {
@@ -588,10 +515,7 @@ func runContainer(ctx context.Context) (*server, error) {
 	return srv, nil
 }
 
-// environment is the child's: the test binary's own without any HELIX_
-// setting, then the server's — two addresses on the loopback, the log
-// flushed as often as said, no telemetry, and no data directory (the graph
-// is kept in memory).
+// environment is the child's: the test binary's own without any HELIX_ setting, then the server's, with two loopback addresses and no data directory (the graph is kept in memory).
 func (s settings) environment(p ports) []string {
 	out := make([]string, 0, len(os.Environ())+5)
 	for _, kv := range os.Environ() {
@@ -609,8 +533,7 @@ func (s settings) environment(p ports) []string {
 	)
 }
 
-// freePorts is a pair of ports nobody listens on: bound to be found, then
-// released.
+// freePorts is a pair of ports nobody listens on: bound to be found, then released.
 func freePorts(ctx context.Context) (ports, error) {
 	var p ports
 	var listen net.ListenConfig
@@ -627,9 +550,7 @@ func freePorts(ctx context.Context) (ports, error) {
 	return p, nil
 }
 
-// waitReady polls /readyz until the server answers 200, or the process it
-// runs in ends (nil for a container, which is not watched), or the deadline
-// passes.
+// waitReady polls /readyz until the server answers 200, or the process ends (a container is not watched), or the deadline passes.
 func waitReady(ctx context.Context, url string, ch *child) error {
 	deadline := time.NewTimer(readyTimeout)
 	defer deadline.Stop()
@@ -658,8 +579,7 @@ func waitReady(ctx context.Context, url string, ch *child) error {
 	}
 }
 
-// ended is the channel that closes when the child ended; one that never
-// does when there is no child to watch.
+// ended is the channel that closes when the child ended; one that never does when there is no child to watch.
 func ended(ch *child) <-chan struct{} {
 	if ch == nil {
 		return nil
@@ -680,8 +600,7 @@ func get(ctx context.Context, client *http.Client, url string) (*http.Response, 
 	return res, nil
 }
 
-// empty removes every node of the graph, with its relationships, and counts
-// what is left: zero, or the test does not start on it.
+// empty removes every node of the graph and counts what is left: zero, or the test does not start on it.
 func empty(ctx context.Context, tb testing.TB, c *helixdb.Client) {
 	tb.Helper()
 	if _, err := c.Cypher(ctx, "testdb_empty", "MATCH (n) DETACH DELETE n", nil); err != nil {
@@ -703,9 +622,7 @@ func empty(ctx context.Context, tb testing.TB, c *helixdb.Client) {
 	}
 }
 
-// indexes brings the server's indexes to dim: the vector ones of another
-// width are dropped first, then every index of the schema at that width is
-// there. What is left is remembered for the next test.
+// indexes brings the server's indexes to dim: the vector ones of another width are dropped first; what is left is remembered for the next test.
 func (s *server) indexes(ctx context.Context, tb testing.TB, c *helixdb.Client, dim uint) {
 	tb.Helper()
 	s.mu.Lock()
@@ -714,9 +631,7 @@ func (s *server) indexes(ctx context.Context, tb testing.TB, c *helixdb.Client, 
 	_, err := c.Ensure(ctx, dim)
 	var conflict *helixdb.DefinitionConflictError
 	if errors.As(err, &conflict) && s.dim < 0 {
-		// An adopted server, and the vector indexes are at a width this
-		// binary did not set: another test binary's, at the default — the
-		// only width any harness leaves behind. Dropped, and built at dim's.
+		// An adopted server may carry vector indexes of another width, another test binary's: dropped, and built at dim's.
 		s.dropDefault(ctx, tb, c)
 		_, err = c.Ensure(ctx, dim)
 	}
@@ -726,8 +641,7 @@ func (s *server) indexes(ctx context.Context, tb testing.TB, c *helixdb.Client, 
 	s.dim = int(dim)
 }
 
-// dropWidth removes the vector indexes of the width the binary last left
-// them at, when the test asks for another.
+// dropWidth removes the vector indexes of the width the binary last left them at, when the test asks for another.
 func (s *server) dropWidth(ctx context.Context, tb testing.TB, c *helixdb.Client, dim uint) {
 	tb.Helper()
 	if s.dim <= 0 || s.dim == int(dim) {
@@ -740,8 +654,7 @@ func (s *server) dropWidth(ctx context.Context, tb testing.TB, c *helixdb.Client
 	}
 }
 
-// dropDefault removes the vector indexes of the default width — the only
-// width any harness leaves behind.
+// dropDefault removes the vector indexes of the default width, the only width any harness leaves behind.
 func (s *server) dropDefault(ctx context.Context, tb testing.TB, c *helixdb.Client) {
 	tb.Helper()
 	for _, ix := range helixdb.VectorIndexes(DefaultDim) {
@@ -751,9 +664,7 @@ func (s *server) dropDefault(ctx context.Context, tb testing.TB, c *helixdb.Clie
 	}
 }
 
-// ensureFailed is how a failed Ensure ends the test: a conflict names the
-// index at a width nobody set here and the way out, anything else is
-// reported as it is.
+// ensureFailed is how a failed Ensure ends the test: a conflict names the index at a width nobody set here and the way out; anything else is reported as it is.
 func (s *server) ensureFailed(tb testing.TB, conflict *helixdb.DefinitionConflictError, err error) {
 	tb.Helper()
 	if errors.As(err, &conflict) {
@@ -763,8 +674,7 @@ func (s *server) ensureFailed(tb testing.TB, conflict *helixdb.DefinitionConflic
 	tb.Fatalf("testdb: the indexes: %v", err)
 }
 
-// stop ends the server: the child, or the container. An adopted server
-// (HELIX_URL) is left running, its graph as the last test left it.
+// stop ends the server, the child or the container; an adopted server (HELIX_URL) is left running, its graph as the last test left it.
 func (s *server) stop(ctx context.Context) {
 	if s.child != nil {
 		s.child.kill()
@@ -788,8 +698,7 @@ func (ch *child) kill() {
 	_ = os.RemoveAll(ch.dir)
 }
 
-// tail keeps the last lines a process wrote, for a failure's message: a
-// server that does not become ready says why in its output.
+// tail keeps the last lines a process wrote, for a failure's message: a server that does not become ready says why in its output.
 type tail struct {
 	mu      sync.Mutex
 	lines   []string
@@ -801,8 +710,7 @@ func newTail(keep int) *tail {
 	return &tail{max: keep}
 }
 
-// Write keeps every whole line, at most max of them, and the start of a
-// line that has not ended.
+// Write keeps every whole line, at most max of them, and the start of a line that has not ended.
 func (t *tail) Write(p []byte) (int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
