@@ -121,6 +121,19 @@ What the OKF consumer does with a file (`okf/okf.go`):
 7. Log. One `QueryLog` node (tool, query, mode, latency, result count, top
   score, the keys of at most eight concepts answered).
 
+The reranker is opt-in, behind `CAPSA_RERANK_BASE_URL`. Once one is
+configured, the switch of the mode that answered decides whether it runs:
+`CAPSA_RERANK_WORDS` for the word search, on by default, and
+`CAPSA_RERANK_VECTOR` for the vector search, off by default. It runs after
+`stale` is applied and before item 5, and judges the best chunk of each of the
+first twenty concepts. Its order is final — the lexical tweaks of item 5 do not
+touch it — and `mode` carries `+rerank`, with `reranker` naming the model, only
+when it ran. The admin route's `rerank=on` or `rerank=off` chooses over the
+switch for one search; `memory_search` takes the mode's default. One call is
+bounded by `CAPSA_RERANK_TIMEOUT_SECONDS` (30 s). A reranker that fails, or runs
+out of its bound, is a fallback in either mode: the leg's own order stands and
+`fallback_reason` says why.
+
 The writes, the optional reranker stage and the indexing worker are in
     [mcp.md](mcp.md) and the README's configuration table. No model is called on
     a write. An agent stores while the session lives — `memory_store`, a draft
@@ -237,6 +250,7 @@ A day is given where the decision has one. The tables behind the comparisons are
 | — | 1024 dimensions by default | The default model's own width, and the width the benchmark was measured at | 512: 28 % faster on `qwen3-embedding-8b` at an equal R@5 (2026-12-05), not measured for `pplx-embed-v2` |
 | — | Vectors with a key-term boost as the default ranking | Free, and identifiers stay findable | Vectors alone |
 | — | No LLM in retrieval; a cross-encoder reranker only as an opt-in second stage | An LLM rerank of the top 15: R@5 93 % against 91 %, for 5–30 s and tokens a query. `rerank-3-lite` through the product: 80.0 → 90.0 % R@5 (2026-12-05) | An LLM in retrieval; the reranker by default |
+| 2026-12-09 | A configured reranker is on for the words and off for the vectors; a request chooses | `rerank-3-lite` through the product (2026-12-05): the words under `CAPSA_FTS_NORM` 61.4 % R@5 without it and 75.7 % with it; the recipe `v2`'s vectors 88.6 % and 85.7 % ([the benchmark](benchmark.md)) | One switch for both modes; the reranker over the vectors by default |
 | 2026-12-03 | `memory_search` has no `mode` argument | The vectors beat the word search in every category, identifiers included (`exact` 87 % against 47 %) | A word search on demand; a literal search |
 | 2026-12-09 | Near edges are made from the vectors a concept already has, by the mean of its chunks' vectors; no model is asked | One search a concept costs what the first chunk's search does and every chunk counts | Every chunk's search (not measured, §3); a reranker |
 | — | No hybrid of vectors and words | Reciprocal rank fusion: 89 % against 91 % R@5 on the repository-docs corpus, 74–79 % against 87 % on `agentops-okf` (2026-12-04) | Reciprocal rank fusion |

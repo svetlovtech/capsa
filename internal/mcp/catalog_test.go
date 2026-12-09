@@ -256,11 +256,11 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:        {25130, 3690, 9010, 9820, 1180}, // 25 121 B, 5 967 tokens at 4.21 B/t, 2026-12-09: memory_search's created_after and created_before, described; descriptions 3 686, input 9 002, output 9 811, annotations 1 180
-	GroupMemory:      {12640, 1960, 5280, 3950, 600},  // 12 635 B, 3 001 tokens at 4.21 B/t, 2026-12-09: the same two bounds; descriptions 1 958, input 5 274, output 3 948, annotations 595
-	groupsMemoryLint: {17250, 2460, 6020, 7000, 760},  // 17 247 B, 4 096 tokens at 4.21 B/t, 2026-12-09: the same two bounds; descriptions 2 460, input 6 014, output 6 995, annotations 751
-	"memory+tasks":   {20510, 3190, 8270, 6770, 1030}, // 20 509 B, 4 872 tokens at 4.21 B/t, 2026-12-09: the same two bounds; descriptions 3 184, input 8 262, output 6 764, annotations 1 024
-	GroupCore:        {8700, 1230, 3530, 2970, 380},   // 8 693 B, 2 065 tokens at 4.21 B/t, 2026-12-09: the same two bounds; descriptions 1 221, input 3 528, output 2 968, annotations 376
+	groupsAll:        {25190, 3750, 9010, 9820, 1180}, // 25 164 B, 5 977 tokens at 4.21 B/t, 2026-12-09: memory_search's created_after and created_before, described, and that a configured reranker may order the answer; descriptions 3 749, input 9 002, output 9 811, annotations 1 180
+	GroupMemory:      {12700, 2030, 5280, 3950, 600}, // 12 688 B, 3 014 tokens at 4.21 B/t, 2026-12-09: memory_search's created_after and created_before, described, and that a configured reranker may order the answer; descriptions 2 021, input 5 274, output 3 948, annotations 595
+	groupsMemoryLint: {17320, 2530, 6020, 7000, 760}, // 17 300 B, 4 109 tokens at 4.21 B/t, 2026-12-09: memory_search's created_after and created_before, described, and that a configured reranker may order the answer; descriptions 2 523, input 6 014, output 6 995, annotations 751
+	"memory+tasks":   {20580, 3250, 8270, 6770, 1030}, // 20 552 B, 4 882 tokens at 4.21 B/t, 2026-12-09: memory_search's created_after and created_before, described, and that a configured reranker may order the answer; descriptions 3 247, input 8 262, output 6 764, annotations 1 024
+	GroupCore:        {8760, 1290, 3530, 2970, 380}, // 8 746 B, 2 077 tokens at 4.21 B/t, 2026-12-09: memory_search's created_after and created_before, described, and that a configured reranker may order the answer; descriptions 1 284, input 3 528, output 2 968, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap

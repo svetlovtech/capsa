@@ -850,7 +850,7 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	fake.Err = nil
 	_, err = svc.IndexPending(t.Context(), 10)
 	require.NoError(t, err)
-	withRerank := New(svc.repo, fake, svc.logger, Config{Reranker: rr, RerankCandidates: 20})
+	withRerank := New(svc.repo, fake, svc.logger, Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
 	for name, down := range map[string]bool{modeVectorRerank: false, "fts+rerank": true} {
 		fake.Err = nil
 		if down {
@@ -972,12 +972,14 @@ type fakeReranker struct {
 	err   error
 	order []int
 	seen  int
+	calls int      // how many times it was asked
 	texts []string // what it was last given
 }
 
 func (f *fakeReranker) Name() string { return "fake-reranker" }
 
 func (f *fakeReranker) Rerank(_ context.Context, _ string, texts []string) ([]rerank.Score, error) {
+	f.calls++
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -999,7 +1001,7 @@ func TestSearchWithReranker(t *testing.T) {
 	fake := embed.NewFake(store.VectorDim)
 	rr := &fakeReranker{order: []int{2, 0, 1}}
 	svc := New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{Reranker: rr, RerankCandidates: 20})
+		Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
 	writer := token(t, svc, store.ScopeWrite)
 	for path, text := range map[string]string{"a": fixtureAlpha, "b": fixtureBeta, "c": "gamma"} {
 		_, _, err := svc.PutConcept(t.Context(), writer, "kb", path, "---\ntype: Note\n---\n"+text+"\n")
@@ -1020,7 +1022,7 @@ func TestSearchWithReranker(t *testing.T) {
 	// A failing reranker is a fallback, not a failure: the vector order with
 	// the lexical pass, and the reason in the answer.
 	down := &fakeReranker{err: errors.New("provider down")}
-	svc = New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: down})
+	svc = New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: down, RerankWords: true, RerankVector: true})
 	res, err = svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
 	require.NoError(t, err)
 	assert.Equal(t, ModeVector, res.Mode)
@@ -1030,14 +1032,14 @@ func TestSearchWithReranker(t *testing.T) {
 
 	// A floor drops what the reranker deems barely relevant.
 	floored := New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{Reranker: &fakeReranker{order: []int{0, 1, 2}}, RerankMinScore: 0.85})
+		Config{Reranker: &fakeReranker{order: []int{0, 1, 2}}, RerankMinScore: 0.85, RerankWords: true, RerankVector: true})
 	res, err = floored.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
 	require.NoError(t, err)
 	require.Len(t, res.Hits, 1, "only the 0.9 survives the 0.85 floor")
 
 	// Full-text mode gets reranked too.
 	fake.Err = errors.New("embeddings down")
-	svc = New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: &fakeReranker{order: []int{1, 0, 2}}})
+	svc = New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: &fakeReranker{order: []int{1, 0, 2}}, RerankWords: true, RerankVector: true})
 	res, err = svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
 	require.NoError(t, err)
 	require.Len(t, res.Hits, 3, "full-text finds all three, then the reranker orders them")
