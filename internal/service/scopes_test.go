@@ -13,13 +13,13 @@ import (
 )
 
 // The scope matrix of the service, checked by the service itself so that no transport can bypass it.
-// `read` writes nothing. `write` writes concepts, moves tasks, leaves episodes and applies lint fixes.
+// `read` writes nothing. `write` writes concepts, moves tasks and applies lint fixes.
 // `admin` writes as `write` does (the admin API stores concepts and moves tasks through the service).
 // A scope refusal is ErrForbidden naming the scope; any other answer means the scope let the call through.
 func TestScopeMatrix(t *testing.T) {
 	svc := newServiceFixture(t).svc
 	const playbook = "---\ntype: Playbook\n---\ntext\n"
-	everything := []string{"put a Playbook", "deprecate a Playbook", "remember",
+	everything := []string{"put a Playbook", "deprecate a Playbook",
 		"task", "claim", "claim next", "renew", "complete", "fail", "release", "lint fix"}
 	cases := map[string]struct {
 		scopes  []string
@@ -48,7 +48,6 @@ func TestScopeMatrix(t *testing.T) {
 			calls := map[string]func() error{
 				"put a Playbook":       func() error { _, _, err := svc.PutConcept(t.Context(), tok, slug, "notes/q", playbook); return err },
 				"deprecate a Playbook": func() error { _, err := svc.DeprecateConcept(t.Context(), tok, slug, "notes/p", ""); return err },
-				"remember":             func() error { _, err := svc.Remember(t.Context(), tok, slug, "a note"); return err },
 				"task":                 func() error { _, err := svc.TaskCreate(t.Context(), tok, slug, TaskInput{Title: "t"}); return err },
 				"claim":                func() error { _, err := svc.ClaimTask(t.Context(), tok, slug, "tasks/b", ""); return err },
 				"claim next":           func() error { _, err := svc.ClaimNextTask(t.Context(), tok, slug, "", ""); return err },

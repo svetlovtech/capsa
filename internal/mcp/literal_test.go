@@ -16,9 +16,8 @@ import (
 // four, then one a line.
 const grepFile = "---\ntype: Playbook\ntitle: Hosts\n---\nIntro line.\nThe port 8115 is taken by runet-ip.\nPlain.\naxb is not it\na.b is ( not * a pattern\nlast a.b\n"
 
-// grepGroups is a group list that turns the literal search on: memory and
-// the queue beside it, as a default catalog has them.
-var grepGroups = []string{GroupMemory, GroupConsolidate, GroupLiteral}
+// grepGroups is a group list that turns the literal search on beside memory.
+var grepGroups = []string{GroupMemory, GroupLiteral}
 
 // grepServer is the fixture's server with the literal group on — the one way
 // memory_grep is in a catalog.
@@ -255,9 +254,9 @@ func TestGrepIsRefusedAndOptIn(t *testing.T) {
 	}
 	require.Positive(t, at)
 	assert.Equal(t, toolMemoryChanges, names[at-1], "a reader's catalog: after the memory tools")
-	assert.Equal(t, toolMemoryInbox, names[at+1], "and before the queue")
+	assert.Equal(t, toolMemoryWhoami, names[at+1], "and before the last")
 	writer := mustNames(t, f.grepServer(t, f.plain[tokenWriter]))
-	assert.Equal(t, toolMemoryRemember, writer[indexOf(writer, "memory_grep")-1], "a writer's: behind the last memory tool")
+	assert.Equal(t, toolMemoryDeprecate, writer[indexOf(writer, "memory_grep")-1], "a writer's: behind the last memory tool")
 }
 
 func indexOf(names []string, name string) int {

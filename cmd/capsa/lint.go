@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -153,7 +152,7 @@ func lintDirectory(cmd *cobra.Command, dir string, exclude []string, format stri
 	if !fix {
 		// The one grouping a stored bundle goes through too.
 		h := okf.HygieneOf(dir, &report.LintReport, okf.FactsOf(b.Concepts))
-		return printWithHygiene(cmd.OutOrStdout(), format, report, h, nil, directoryReport{LintReport: report, Hygiene: h}, strict)
+		return printWithHygiene(cmd.OutOrStdout(), format, report, h, directoryReport{LintReport: report, Hygiene: h}, strict)
 	}
 	report, applied, err := fixDirectory(dir, exclude, report, yes)
 	if err != nil {
@@ -233,7 +232,7 @@ func lintStored(c *cli, cmd *cobra.Command, slug, format string, strict, fix, ye
 		if err != nil {
 			return fmt.Errorf("lint: %w", err)
 		}
-		return printWithHygiene(cmd.OutOrStdout(), format, report, &h.HygieneSummary, &h.Backlog,
+		return printWithHygiene(cmd.OutOrStdout(), format, report, &h.HygieneSummary,
 			storedReport{LintReport: report, Hygiene: h}, strict)
 	}
 	report, fixed, err := svc.FixBundleAs(cmd.Context(), cliLintActor, slug, yes)
@@ -266,10 +265,9 @@ func fixedOf(applied []string) []service.FixedConcept {
 }
 
 // printWithHygiene writes a lint that carries its hygiene, as every lint
-// without --fix does, then fails the command as the exit status needs. backlog
-// is the stored bundle's, or nil for a directory.
-func printWithHygiene(w io.Writer, format string, report *service.LintReport, h *okf.HygieneSummary,
-	backlog *service.HygieneBacklog, doc any, strict bool,
+// without --fix does, then fails the command as the exit status needs.
+func printWithHygiene(w io.Writer, format string, report *service.LintReport, h *okf.HygieneSummary, doc any,
+	strict bool,
 ) error {
 	switch format {
 	case formatJSON:
@@ -279,7 +277,7 @@ func printWithHygiene(w io.Writer, format string, report *service.LintReport, h 
 	default:
 		p := &printer{w: w}
 		printVerdict(p, report)
-		printHygiene(p, h, backlog)
+		printHygiene(p, h)
 		if p.err != nil {
 			return p.err
 		}
@@ -293,7 +291,7 @@ type storedReport struct {
 	Hygiene *service.Hygiene `json:"hygiene"`
 }
 
-// directoryReport is a directory's JSON document: no "backlog" key, a directory having no episode log.
+// directoryReport is a directory's JSON document: the hygiene as the directory was scanned.
 type directoryReport struct {
 	*service.LintReport
 	Hygiene *okf.HygieneSummary `json:"hygiene"`
@@ -302,11 +300,9 @@ type directoryReport struct {
 // hygieneColumns names the columns of the hygiene tables, once.
 const hygieneColumns = "concepts, islands, unknown_keys, giants, one_word_titles, no_description"
 
-const hygieneOfNone = "Backlog: none — a directory has no episode log.\n"
-
 // printHygiene is the hygiene block of the text format, the same lines for a
 // directory and a stored bundle: identifiers and counts alone.
-func printHygiene(p *printer, h *okf.HygieneSummary, backlog *service.HygieneBacklog) {
+func printHygiene(p *printer, h *okf.HygieneSummary) {
 	p.printf("Hygiene of %s: %d concepts (%d current); islands %d, unknown_keys %d, giants %d, one_word_titles %d, "+
 		"shared_titles %d, no_description %d, unverified %d, stale %d, dangling_links %d, missing_targets %d.\n",
 		h.Bundle, h.Concepts, h.Current, h.Islands, h.UnknownKeys, h.Giants, h.OneWordTitles, h.SharedTitles,
@@ -320,18 +316,6 @@ func printHygiene(p *printer, h *okf.HygieneSummary, backlog *service.HygieneBac
 	printHygieneRows(p, "folder", h.ByFolder)
 	printHygieneRows(p, "type", h.ByType)
 	printHygieneRows(p, "writer", h.ByWriter)
-	switch {
-	case backlog == nil:
-		p.printf(hygieneOfNone)
-	case backlog.EpisodesWaiting == 0:
-		p.printf("Backlog: nothing waiting.\n")
-	default:
-		oldest := ""
-		if backlog.OldestAt != nil {
-			oldest = ", the oldest at " + backlog.OldestAt.Format(time.RFC3339)
-		}
-		p.printf("Backlog: %d episodes waiting%s.\n", backlog.EpisodesWaiting, oldest)
-	}
 }
 
 func unknownKeysOf(ks []okf.HygieneKey) string {

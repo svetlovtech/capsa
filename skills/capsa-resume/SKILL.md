@@ -6,7 +6,9 @@ description: Find where the work stood in a capsa bundle and tell the user in a 
 # Resume: where the work stood
 
 A checklist of reads over the tools as they are. Nothing is written before the
-user says which thread to take. The arguments of every tool are in
+user says which thread to take. Memory is stored while a session lives, with
+capsa's tools ([capsa-checkpoint](../capsa-checkpoint/SKILL.md)), never a file
+to import later. The arguments of every tool are in
 [docs/mcp.md](../../docs/mcp.md) §6.
 
 Tick a box when the call answered and its answer was read.
@@ -21,7 +23,6 @@ Tick a box when the call answered and its answer was read.
   - With no cursor: `since_time`, the time the last session ended (RFC 3339, with its offset) or a day ago.
   - With neither, `bundle` alone: the answer is a baseline at the head, no changes, and its `next_cursor` is the cursor to keep.
   - A change is a path and a version: a concept the user will need is read with `memory_get`.
-- [ ] What waits: `memory_inbox` with `bundle` and `limit: 1` — a poll. `remaining` is the number of the waiting episodes, `oldest_at` the time of the oldest.
 - [ ] A topic the user names: `memory_search` with `query`, `bundle` and `fields: ["path", "score"]`.
   - Then `memory_get` with `bundle` and the best hit's `path`: `content`, and `neighbors`, the concepts linked to and from it.
   - Then `memory_get` of the neighbours the question is about.

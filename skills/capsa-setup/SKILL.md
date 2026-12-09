@@ -86,7 +86,7 @@ The flags, one a line:
     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
   ```
 
-  A `read,write` token sees eighteen tools on by default — `CAPSA_TOOLS` narrows the installation's
+  A `read,write` token sees fifteen tools on by default — `CAPSA_TOOLS` narrows the installation's
   groups, `token create --tools` a token's own.
 
 ## 4. Bring the knowledge in
@@ -112,7 +112,7 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
   the client's environment, as the answer's `applied.env` says. `applied: null` — the client is not
   on `PATH` or could not start: add the answer's `client_config` by hand.
 - [ ] Give the agent three skills with this one: [capsa-resume](../capsa-resume/SKILL.md) at the start of a session, [capsa-checkpoint](../capsa-checkpoint/SKILL.md) before its context ends, [capsa-curate](../capsa-curate/SKILL.md) when a bundle needs tidying; a host's hook runs `capsa hook session-start` by itself ([docs/hooks.md](../../docs/hooks.md)).
-- [ ] The client lists the tools and a search answers. `--bundles kb` limits a token to those bundles (import them first, step 4); a `read,write` token writes notes, `read` alone does not.
+- [ ] The client lists the tools and a search answers. `--bundles kb` limits a token to those bundles (import them first, step 4); a `read,write` token writes concepts and tasks, `read` alone does not. capsa is the store: a concept, a task and a task's note go into it with its tools, never a file to import later — `capsa import` is a way in once and `capsa export` a way out.
 - [ ] The answer of step 4 sets the tokens: one bundle, and no token names `--bundles`; work apart from personal, and each agent's token names its own bundle with `--bundles`.
 
 ## 6. Hand over

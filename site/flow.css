@@ -1,5 +1,5 @@
-/* The route is an ordered list. Its line and moving pulse follow the same
-   four stops on a wide screen and turn vertically on a narrow one. */
+/* The route is an ordered list. Its line and moving pulse follow the route's
+   stops on a wide screen and turn vertically on a narrow one. */
 .flow-section {
   --flow-board: #171922;
   --flow-rule: #494958; --flow-track: #797986;
@@ -49,6 +49,8 @@
   display: grid; grid-template-columns: repeat(var(--flow-stops), minmax(0, 1fr)); align-items: stretch;
 }
 .flow-panel[data-mode="meaning"] { --flow-stops: 5; }
+/* The store's route is two stops: the same line over half the columns. */
+.flow-panel#store { --flow-stops: 2; }
 .flow-stop { position: relative; display: flex; align-items: center; flex-direction: column; gap: .7rem; margin: 0; min-width: 0; text-align: center; }
 .flow-glyph {
   position: relative; z-index: 1; flex: none; display: grid; place-items: center;

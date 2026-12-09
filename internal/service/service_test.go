@@ -567,14 +567,6 @@ func TestTokenScopesAndBundles(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), tok, "kb", "a", "---\ntype: x\n---\n")
 	require.ErrorIs(t, err, ErrForbidden)
-	_, err = svc.Remember(t.Context(), tok, "kb", "note")
-	require.ErrorIs(t, err, ErrForbidden)
-	id, err := svc.Remember(t.Context(), tok, fixtureOps, "tried X, failed because of Y")
-	require.NoError(t, err)
-	assert.Positive(t, id)
-	_, err = svc.Remember(t.Context(), tok, fixtureOps, "  ")
-	require.Error(t, err)
-
 	require.NoError(t, svc.RevokeToken(t.Context(), "admin", tok.ID))
 	_, err = svc.Authenticate(t.Context(), plaintext)
 	require.ErrorIs(t, err, ErrForbidden)
@@ -923,31 +915,6 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		assert.Equal(t, fixtureAlpha, c.Bundle)
 	}
 
-	// The inbox is the search over the waiting episodes, and the restriction holds on it as
-	// on every search: the token sees no episode of the other bundle, a foreign bundle named
-	// is not found, and the candidates of its own page are its own bundle's — never a task's.
-	alphaNote := remember(t, svc, writer, fixtureAlpha, "Альфа-деплой идёт через ansible на contabo-main")
-	remember(t, svc, writer, fixtureBeta, "Бета-деплой идёт через docker compose на rpi8gb")
-	_, err = svc.TaskCreate(t.Context(), writer, fixtureAlpha, TaskInput{Title: fixtureDeploy, Body: "Альфа-деплой идёт через ansible на contabo-main"})
-	require.NoError(t, err)
-	fake.Err = nil
-	_, err = svc.IndexPending(t.Context(), 10)
-	require.NoError(t, err)
-	page, err := svc.Inbox(t.Context(), reader, fixtureAlpha, 0, 0)
-	require.NoError(t, err)
-	require.Len(t, page.Episodes, 1, "only the token's own episode")
-	assert.Equal(t, alphaNote, page.Episodes[0].ID)
-	require.Len(t, page.Clusters, 1)
-	require.NotEmpty(t, page.Clusters[0].Candidates)
-	assert.Equal(t, fixtureDeploy, page.Clusters[0].Candidates[0], "its own concept")
-	for _, c := range page.Candidates {
-		assert.NotEqual(t, "Task", c.Type, "a task is never a candidate")
-		assert.Equal(t, fixtureAlpha, mustGet(t, svc, reader, fixtureAlpha, c.Path).Bundle, "no concept of the other bundle")
-	}
-	_, err = svc.Inbox(t.Context(), reader, fixtureBeta, 0, 0)
-	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle's queue is not found, like an unknown one")
-	_, err = svc.InboxEpisode(t.Context(), reader, fixtureBeta, alphaNote, 0, 0)
-	assert.ErrorIs(t, err, ErrNoBundle)
 	fake.Err = nil
 }
 

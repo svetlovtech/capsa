@@ -6,7 +6,7 @@ import (
 )
 
 // missingIndexLine is the engine's own line of `queries.missing_indexes`,
-// "Episode.happened_at (node range): 18 queries, last seen 2 s ago": a label,
+// "Audit.path (node range): 18 queries, last seen 2 s ago": a label,
 // the property the read filtered on, the kind of index it wanted.
 var missingIndexLine = regexp.MustCompile(`^(\S+)\.(\S+) \(([^)]*)\): `)
 
