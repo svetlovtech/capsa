@@ -127,6 +127,10 @@ type searchInput struct {
 	PathPrefix string `json:"path_prefix"`
 	// Stale keeps the stale hits (only), leaves them out (exclude) or either (any, the default).
 	Stale store.StaleFilter `json:"stale"`
+	// CreatedAfter and CreatedBefore narrow the search to the concepts first written in the store at or
+	// after the one and at or before the other; absent is that side open.
+	CreatedAfter  *string `json:"created_after"`
+	CreatedBefore *string `json:"created_before"`
 	// Fields projects each hit to the named keys; empty is every key.
 	Fields []string `json:"fields"`
 }
@@ -463,9 +467,14 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	if res != nil {
 		return res, out, nil
 	}
+	after, before, res := createdRange("memory_search", in.CreatedAfter, in.CreatedBefore)
+	if res != nil {
+		return res, out, nil
+	}
 	r, err := s.svc.Search(ctx, tok, &service.Query{
 		Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags,
 		IncludeNotCurrent: in.IncludeDeprecated, Limit: in.Limit, PathPrefix: in.PathPrefix, Stale: in.Stale,
+		CreatedAfter: after, CreatedBefore: before,
 	})
 	if err != nil {
 		return fail("memory_search", err), out, nil
@@ -479,6 +488,28 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	// hits fit, and a hit cut by the budget keeps the keys it was asked for.
 	s.fitSearch(&out)
 	return nil, out, nil
+}
+
+// createdRange reads a search's two bounds, created_after and created_before. Absent is the zero —
+// that side is open — and a string given, empty or not, is read or refused before anything is: the
+// schema describes the shapes and enforces none of them.
+func createdRange(tool string, after, before *string) (time.Time, time.Time, *gomcp.CallToolResult) {
+	var from, to time.Time
+	for _, b := range []struct {
+		name  string
+		given *string
+		at    *time.Time
+	}{{"created_after", after, &from}, {"created_before", before, &to}} {
+		if b.given == nil {
+			continue
+		}
+		at, err := service.ParseTimeBound(*b.given)
+		if err != nil {
+			return from, to, invalid(tool, "%s: %v", b.name, err)
+		}
+		*b.at = at
+	}
+	return from, to, nil
 }
 
 // fitSearch brings a search answer within the byte budget: first every chunk text is shortened,

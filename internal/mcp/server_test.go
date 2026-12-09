@@ -2236,3 +2236,39 @@ func TestSearchIsNarrowedToAPathPrefixAndToStale(t *testing.T) {
 	assert.Equal(t, []string{"facts/old"}, paths(stale))
 	assert.EqualValues(t, 2, stale["filtered"])
 }
+
+// A search is narrowed to a created range: the concepts first written in the store between two times —
+// a stamp with its offset or a full date. A bound that is neither is refused before anything is read.
+func TestSearchIsNarrowedToACreatedRange(t *testing.T) {
+	f := newFixture(t)
+	f.put(t, opsBundle, "facts/one", "---\ntype: Note\n---\nреестр порта один\n")
+	f.put(t, opsBundle, "glossary/two", "---\ntype: Note\n---\nреестр порта два\n")
+	_, err := f.svc.IndexPending(t.Context(), 10)
+	require.NoError(t, err)
+	e := f.endpoint(t, f.plain[tokenReader])
+	search := func(extra string) map[string]any {
+		return e.must(toolMemorySearch, `{"query":"реестр порта","bundle":"ops"`+extra+`}`)
+	}
+	paths := func(page map[string]any) []string {
+		hits := page["hits"].([]any)
+		out := make([]string, 0, len(hits))
+		for _, hit := range hits {
+			out = append(out, hit.(map[string]any)["path"].(string))
+		}
+		return out
+	}
+	after := time.Now().Add(-time.Hour).Format(time.RFC3339)
+	before := time.Now().Add(time.Hour).Format(time.RFC3339)
+	every := []string{"facts/one", "glossary/two"}
+	assert.ElementsMatch(t, every, paths(search(`,"created_after":"`+after+`","created_before":"`+before+`"`)), "a range that keeps every concept")
+	assert.ElementsMatch(t, every, paths(search(`,"created_before":"`+before+`"`)), "the upper bound alone")
+	assert.Empty(t, paths(search(`,"created_after":"`+before+`"`)), "a range nothing was written in: an empty answer, not an error")
+	assert.Empty(t, paths(search(`,"created_before":"2000-01-01"`)), "a full date is its midnight UTC")
+	for name, arg := range map[string]string{
+		"a stamp without an offset": `,"created_after":"2026-01-02T15:04:05"`,
+		"an empty bound":            `,"created_before":""`,
+		"a word":                    `,"created_after":"yesterday"`,
+	} {
+		assert.Contains(t, e.fails(toolMemorySearch, `{"query":"реестр порта","bundle":"ops"`+arg+`}`), "Error: memory_search: created_", name)
+	}
+}

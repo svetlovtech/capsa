@@ -256,11 +256,11 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:        {24820, 3690, 8700, 9820, 1180}, // 24 813 B, 5 894 tokens at 4.21 B/t, 2026-12-09: descriptions 3 686, input 8 694, output 9 811, annotations 1 180
-	GroupMemory:      {12330, 1960, 4970, 3950, 600},  // 12 327 B, 2 928 tokens at 4.21 B/t, 2026-12-09: descriptions 1 958, input 4 966, output 3 948, annotations 595
-	groupsMemoryLint: {16940, 2460, 5710, 7000, 760},  // 16 939 B, 4 024 tokens at 4.21 B/t, 2026-12-09: descriptions 2 460, input 5 706, output 6 995, annotations 751
-	"memory+tasks":   {20210, 3190, 7960, 6770, 1030}, // 20 201 B, 4 798 tokens at 4.21 B/t, 2026-12-09: descriptions 3 184, input 7 954, output 6 764, annotations 1 024
-	GroupCore:        {8390, 1230, 3220, 2970, 380},   // 8 385 B, 1 992 tokens at 4.21 B/t, 2026-12-09: descriptions 1 221, input 3 220, output 2 968, annotations 376
+	groupsAll:        {25130, 3690, 9010, 9820, 1180}, // 25 121 B, 5 967 tokens at 4.21 B/t, 2026-12-09: memory_search's created_after and created_before, described; descriptions 3 686, input 9 002, output 9 811, annotations 1 180
+	GroupMemory:      {12640, 1960, 5280, 3950, 600},  // 12 635 B, 3 001 tokens at 4.21 B/t, 2026-12-09: the same two bounds; descriptions 1 958, input 5 274, output 3 948, annotations 595
+	groupsMemoryLint: {17250, 2460, 6020, 7000, 760},  // 17 247 B, 4 096 tokens at 4.21 B/t, 2026-12-09: the same two bounds; descriptions 2 460, input 6 014, output 6 995, annotations 751
+	"memory+tasks":   {20510, 3190, 8270, 6770, 1030}, // 20 509 B, 4 872 tokens at 4.21 B/t, 2026-12-09: the same two bounds; descriptions 3 184, input 8 262, output 6 764, annotations 1 024
+	GroupCore:        {8700, 1230, 3530, 2970, 380},   // 8 693 B, 2 065 tokens at 4.21 B/t, 2026-12-09: the same two bounds; descriptions 1 221, input 3 528, output 2 968, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap

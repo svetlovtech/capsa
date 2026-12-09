@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -339,4 +340,41 @@ func TestGrepIsNarrowedToAPathPrefixAndToStale(t *testing.T) {
 	assert.Equal(t, []string{"facts/one"}, paths(e.must("memory_grep", `{"bundle":"ops","needle":"реестр порта","path_prefix":"facts/","limit":1,"cursor":"`+cursor+`"}`)), "the page continues behind the last line shown")
 	assert.Contains(t, e.fails("memory_grep", `{"bundle":"ops","needle":"реестр порта","path_prefix":"glossary/","limit":1,"cursor":"`+cursor+`"}`), "not a cursor of this search")
 	assert.NotEmpty(t, e.fails("memory_grep", `{"bundle":"ops","needle":"реестр порта","stale":"sometimes"}`), "a stale filter outside its three values is refused")
+}
+
+// memory_grep is narrowed to the same created range, and its cursor is bound to it: one sent with
+// another range is refused, not continued.
+func TestGrepIsNarrowedToACreatedRange(t *testing.T) {
+	f := newFixture(t)
+	f.put(t, opsBundle, "facts/one", "---\ntype: Note\n---\nреестр порта один\n")
+	f.put(t, opsBundle, "glossary/two", "---\ntype: Note\n---\nреестр порта два\n")
+	e := f.grepServer(t, f.plain[tokenReader])
+	grep := func(extra string) map[string]any {
+		return e.must("memory_grep", `{"bundle":"ops","needle":"реестр порта"`+extra+`}`)
+	}
+	paths := func(out map[string]any) []string {
+		ms := matchesOf(t, out)
+		got := make([]string, 0, len(ms))
+		for _, m := range ms {
+			path, _, _, _, _ := grepLine(m)
+			got = append(got, path)
+		}
+		return got
+	}
+	after := time.Now().Add(-time.Hour).Format(time.RFC3339)
+	before := time.Now().Add(time.Hour).Format(time.RFC3339)
+	assert.Equal(t, []string{"facts/one", "glossary/two"}, paths(grep(`,"created_after":"`+after+`","created_before":"`+before+`"`)), "a range that keeps every concept")
+	none := grep(`,"created_after":"` + before + `"`)
+	assert.Empty(t, matchesOf(t, none), "a range nothing was written in: an empty page, not an error")
+	_, ok := none["next_cursor"]
+	assert.False(t, ok)
+
+	first := grep(`,"created_after":"` + after + `","limit":1`)
+	cursor, _ := first["next_cursor"].(string)
+	require.NotEmpty(t, cursor)
+	assert.Equal(t, []string{"facts/one"}, paths(first))
+	assert.Equal(t, []string{"glossary/two"}, paths(e.must("memory_grep", `{"bundle":"ops","needle":"реестр порта","created_after":"`+after+`","limit":1,"cursor":"`+cursor+`"}`)), "the page continues behind the last line shown")
+	assert.Contains(t, e.fails("memory_grep", `{"bundle":"ops","needle":"реестр порта","limit":1,"cursor":"`+cursor+`"}`), "not a cursor of this search")
+	assert.Contains(t, e.fails("memory_grep", `{"bundle":"ops","needle":"реестр порта","created_before":"yesterday"}`), "Error: memory_grep: created_before")
+	assert.Contains(t, e.fails("memory_grep", `{"bundle":"ops","needle":"реестр порта","created_after":"2026-01-02T15:04:05"}`), "Error: memory_grep: created_after")
 }
