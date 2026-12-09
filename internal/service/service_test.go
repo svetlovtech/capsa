@@ -135,7 +135,8 @@ func TestImportExportRoundTrip(t *testing.T) {
 	// Re-import: nothing changes.
 	st, err = svc.ImportBundle(t.Context(), "import", root, fixtureOps, true, false)
 	require.NoError(t, err)
-	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 2, Edges: 1, Pending: 2, Complete: true}, withoutLint(st), "nothing changes; the chunks still wait for a provider")
+	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 2, Edges: 1, Pending: 2, Complete: true, Prune: &PruneOutcome{Of: 2}}, withoutLint(st),
+		"nothing changes, nothing to prune; the chunks still wait for a provider")
 
 	// A changed file becomes version 2; a removed file is pruned only on request.
 	require.NoError(t, os.WriteFile(filepath.Join(root, "services", "joy.md"), []byte(strings.Replace(joyFile, "8110", "8111", 1)), 0o600))
@@ -318,7 +319,8 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	logs.Reset()
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", true, false)
 	require.NoError(t, err)
-	assert.Equal(t, ImportStats{Concepts: 4, Unchanged: 3, Updated: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true}, *st, "nothing left: fact → held, held → free")
+	assert.Equal(t, ImportStats{Concepts: 4, Unchanged: 3, Updated: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true,
+		Prune: &PruneOutcome{Of: 3}}, *st, "nothing left: fact → held, held → free; nothing to prune")
 	got = f.get(t, "tasks/held")
 	assert.Equal(t, released.Version+1, got.Version)
 	assert.Contains(t, got.Content, "Changed by the operator: do it differently.")
