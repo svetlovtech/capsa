@@ -15,6 +15,7 @@
 - **api** — the routes of a bundle's episodes leave `/api/admin` and `/api/v1`: the log, the inbox, the funnel, one episode, the mark and the append; `episodes_waiting` leaves the status and `derived_from` the edit's body.
 - **service** — the episode queue leaves the service: the inbox, the mark, the backlog vectors and the worker's pass of them. `memory_health` answers the hygiene alone — `episodes_waiting` leaves a bundle's line and `backlog` the block.
 - **cli** — `capsa hook session-start` prints no line of the waiting episodes, and `capsa lint` no «Backlog» line in the text format.
+- **store** — the episode log leaves the graph's contract: the `Episode` label, the `HAS_EPISODE` and `CITES` edges and their indexes are asked for by no request, and `Indexes` builds one vector index, `chunk.embedding`. What a server holds of them stays — a start drops nothing, and no request reads a stored episode. `episode.consolidate` leaves the change feed's kinds (seventeen), a bundle's counts and its graph answer no waiting column, and a bundle's delete leaves its stored episodes in place.
 
 ## [0.3.8] - 2026-12-09
 
