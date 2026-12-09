@@ -46,8 +46,14 @@ func TestResumeBrief(t *testing.T) {
 	f := newServiceFixture(t)
 	reader := seedResume(t, f.svc)
 
+	before, err := f.svc.RecentChanges(t.Context(), reader, "", 1)
+	require.NoError(t, err)
+
 	b := f.svc.Resume(t.Context(), reader, "kb", 10)
 
+	after, err := f.svc.RecentChanges(t.Context(), reader, "", 1)
+	require.NoError(t, err)
+	assert.Equal(t, before.Next, after.Next, "the brief writes nothing: the feed's head does not move")
 	require.Len(t, b.Tasks, 2)
 	assert.Equal(t, "tasks/in-progress", b.Tasks[0].Path)
 	assert.Equal(t, okf.TaskInProgress, b.Tasks[0].Status)
@@ -130,8 +136,14 @@ func TestResumeLeavesTheOtherPartsWhole(t *testing.T) {
 	reader := seedResume(t, f.svc)
 	f.gun.refuse([]string{"episode_queue_count"})
 
+	before, err := f.svc.RecentChanges(t.Context(), reader, "", 1)
+	require.NoError(t, err)
+
 	b := f.svc.Resume(t.Context(), reader, "kb", 10)
 
+	after, err := f.svc.RecentChanges(t.Context(), reader, "", 1)
+	require.NoError(t, err)
+	assert.Equal(t, before.Next, after.Next, "the brief writes nothing: the feed's head does not move")
 	require.Len(t, b.Tasks, 2)
 	assert.Nil(t, b.Waiting)
 	assert.NotEmpty(t, b.Changes)

@@ -1,0 +1,232 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The names of `capsa hook` and its flags.
+const (
+	cmdHook           = "hook"
+	cmdHookSession    = "session-start"
+	cmdHookPreCompact = "pre-compact"
+	flagBundle        = "--bundle"
+)
+
+// hookLines bounds the text a hook prints: a host sets it before the agent's first message.
+const hookLines = 40
+
+// hookTimeout bounds the reads of the brief, so that a session never waits on it.
+const hookTimeout = 5 * time.Second
+
+// The last line of each hook: where the skill it leads to is.
+const (
+	hookResumeLine     = "next: the skill capsa-resume (skills/capsa-resume/SKILL.md) finds the thread to take"
+	hookCheckpointLine = "before the context is lost: the skill capsa-checkpoint (skills/capsa-checkpoint/SKILL.md) writes where the work stands"
+)
+
+// hookSessionInput is what `capsa hook session-start` is given.
+type hookSessionInput struct {
+	bundle string
+	limit  int
+	format string
+}
+
+// newHookCmd is `capsa hook`: the two commands a host's hook runs. Both fail open: nothing
+// they meet ends a session with an error, and a usage error alone exits 2.
+func newHookCmd(c *cli) *cobra.Command {
+	root := &cobra.Command{
+		Use:   cmdHook,
+		Short: "Run a host's hook: where the work stood, or the line before a compaction",
+		Args:  cobra.NoArgs,
+		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+		// The configuration is read by the command that needs it, so that one it cannot read is no failure.
+		PersistentPreRunE: func(_ *cobra.Command, _ []string) error { return nil },
+	}
+	root.AddCommand(newHookSessionStartCmd(c), newHookPreCompactCmd())
+	return root
+}
+
+func newHookSessionStartCmd(c *cli) *cobra.Command {
+	in := hookSessionInput{format: "text"}
+	cmd := &cobra.Command{
+		Use:   cmdHookSession,
+		Short: "Print where the work stood: the token, the open and the held tasks, the last changes, the waiting episodes",
+		Long: "capsa hook session-start prints a brief as the token in CAPSA_TOKEN — the open and the held tasks of\n" +
+			"the bundle named, the last changes of the token's reach and the count of the bundle's waiting episodes —\n" +
+			"identifiers and times alone. It reads, writes nothing and calls no model. It fails open: without a\n" +
+			"server, without a token, on any error it prints what it could read, says why on stderr and exits 0.",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runHookSessionStart(cmd, c, in)
+		},
+	}
+	cmd.Flags().StringVarP(&in.bundle, "bundle", "b", "", "the bundle whose tasks and waiting episodes the brief lists")
+	cmd.Flags().IntVarP(&in.limit, "limit", "n", 0, "how many tasks and how many changes at most (0 is "+strconv.Itoa(service.DefaultResumeLimit)+", at most "+strconv.Itoa(service.MaxResumeLimit)+")")
+	cmd.Flags().StringVarP(&in.format, "format", "f", "text", "text (at most 40 lines) or json (one document)")
+	return cmd
+}
+
+func newHookPreCompactCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   cmdHookPreCompact,
+		Short: "Print the line that names the checkpoint skill, before a compaction",
+		Args:  cobra.NoArgs,
+		RunE: func(_ *cobra.Command, _ []string) error {
+			fmt.Println(hookCheckpointLine)
+			return nil
+		},
+	}
+}
+
+// runHookSessionStart prints the brief, or the one line that always stands with the reason on stderr.
+func runHookSessionStart(cmd *cobra.Command, c *cli, in hookSessionInput) error {
+	if err := in.validate(); err != nil {
+		return err
+	}
+	plain := strings.TrimSpace(os.Getenv(tokenEnv))
+	if plain == "" {
+		return hookStops(tokenEnv + " is not set")
+	}
+	if err := c.load(cmd.Name()); err != nil {
+		return hookStops("the configuration could not be read")
+	}
+	svc, err := c.service()
+	if err != nil {
+		return hookStops("the database could not be reached")
+	}
+	ctx, cancel := context.WithTimeout(cmd.Context(), hookTimeout)
+	defer cancel()
+	tok, err := svc.Authenticate(ctx, plain)
+	if err != nil {
+		return hookStops(tokenEnv + " is not an active token")
+	}
+	if !tok.HasScope(store.ScopeRead) && !tok.HasScope(store.ScopeAdmin) {
+		return hookStops(tokenEnv + " has no read scope")
+	}
+	b := svc.Resume(ctx, tok, in.bundle, in.limit)
+	if in.format == "json" {
+		printJSON(b)
+		return nil
+	}
+	fmt.Print(resumeText(b, in.limit, time.Now()))
+	return nil
+}
+
+// hookStops is the hook failing open: the last line on stdout, the reason on stderr, exit 0.
+func hookStops(reason string) error {
+	fmt.Println(hookResumeLine)
+	fmt.Fprintf(os.Stderr, "capsa hook %s: %s\n", cmdHookSession, reason)
+	return nil
+}
+
+// validate refuses a format that is neither and a limit outside what the brief takes.
+func (in hookSessionInput) validate() error {
+	if in.format != "text" && in.format != "json" {
+		return usagef("--format is text or json, got %q", in.format)
+	}
+	if in.limit < 0 || in.limit > service.MaxResumeLimit {
+		return usagef("--limit is 0 to %d, got %d", service.MaxResumeLimit, in.limit)
+	}
+	return nil
+}
+
+// resumeText is the brief as text: the token, the two lists, the queue, what was not read, the skill.
+// The two lists share the lines the others leave, at most limit each.
+func resumeText(b *service.ResumeBrief, limit int, now time.Time) string {
+	limit = max(limit, service.DefaultResumeLimit)
+	fixed := 5
+	if len(b.Unread) > 0 {
+		fixed++
+	}
+	perList := min(limit, (hookLines-fixed)/2)
+
+	var w strings.Builder
+	line := func(format string, args ...any) { fmt.Fprintf(&w, format+"\n", args...) }
+	bundles := "every bundle"
+	if len(b.Token.Bundles) > 0 {
+		bundles = strings.Join(b.Token.Bundles, ", ")
+	}
+	line("token %s; bundles: %s", b.Token.Name, bundles)
+
+	list(&w, "tasks", len(b.Tasks), perList, func(i int) string {
+		t := &b.Tasks[i]
+		when := "not in the last changes"
+		switch {
+		case t.Holder != "":
+			when = "held by " + t.Holder + age(t.ClaimedAt, now)
+			if t.ExpiresAt != nil {
+				when += ", lease to " + clockTime(*t.ExpiresAt)
+			}
+		case t.ChangedAt != nil:
+			when = "last change" + age(t.ChangedAt, now)
+		}
+		return fmt.Sprintf("%s  %s  %s", t.Path, t.Status, when)
+	})
+	list(&w, "changes, newest first", len(b.Changes), perList, func(i int) string {
+		c := &b.Changes[i]
+		by := ""
+		if c.Actor != "" {
+			by = "  by " + c.Actor
+		}
+		return fmt.Sprintf("%s%s  %s  %s/%s", age(&c.At, now), " ago", c.Kind, c.Bundle, c.Path) + by
+	})
+	switch {
+	case b.Waiting == nil:
+		line("waiting episodes: not read")
+	case b.Waiting.OldestAt != nil:
+		line("waiting episodes: %d, oldest %s", b.Waiting.Count, clockTime(*b.Waiting.OldestAt))
+	default:
+		line("waiting episodes: %d", b.Waiting.Count)
+	}
+	if len(b.Unread) > 0 {
+		line("not read: %s", strings.Join(b.Unread, "; "))
+	}
+	fmt.Fprintln(&w, hookResumeLine)
+	return w.String()
+}
+
+// list writes a list's line and its first n rows, each on a line of its own.
+func list(w *strings.Builder, name string, n, shown int, row func(i int) string) {
+	fmt.Fprintf(w, "%s: %d", name, n)
+	if n > shown {
+		fmt.Fprintf(w, ", showing %d", shown)
+	}
+	fmt.Fprintln(w)
+	for i := range min(n, shown) {
+		fmt.Fprintf(w, "  %s\n", row(i))
+	}
+}
+
+// age is when something happened, with how long ago it was; nothing for a time the brief lacks.
+func age(at *time.Time, now time.Time) string {
+	if at == nil {
+		return ""
+	}
+	return " " + clockTime(*at) + ", " + ago(at.Sub(now)) + " ago"
+}
+
+// clockTime is a time as the brief writes it: UTC, to the minute.
+func clockTime(at time.Time) string { return at.UTC().Format("2006-01-02T15:04Z") }
+
+// ago is a duration in one unit: minutes, hours or days.
+func ago(d time.Duration) string {
+	switch d := d.Abs(); {
+	case d < time.Hour:
+		return strconv.FormatInt(int64(d.Minutes()), 10) + "m"
+	case d < 24*time.Hour:
+		return strconv.FormatInt(int64(d.Hours()), 10) + "h"
+	default:
+		return strconv.FormatInt(int64(d.Hours()/24), 10) + "d"
+	}
+}

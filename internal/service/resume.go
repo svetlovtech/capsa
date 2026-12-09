@@ -62,9 +62,9 @@ type ResumeWaiting struct {
 // A part that fails is named in Unread and leaves the others whole.
 func (s *Service) Resume(ctx context.Context, tok *store.Token, bundle string, limit int) *ResumeBrief {
 	if limit <= 0 {
-		limit = defaultResumeLimit
+		limit = DefaultResumeLimit
 	}
-	limit = min(limit, maxResumeLimit)
+	limit = min(limit, MaxResumeLimit)
 	b := &ResumeBrief{
 		Token: ResumeToken{Name: tok.Name, Bundles: tok.BundleIDs},
 	}
@@ -182,8 +182,8 @@ func unreadClass(err error) string {
 	}
 }
 
-// The brief's sizes: a page of the default, never over the maximum.
+// The brief's sizes: a page of the default, never over the maximum. A limit under 1 is the default.
 const (
-	defaultResumeLimit = 10
-	maxResumeLimit     = 100
+	DefaultResumeLimit = 10
+	MaxResumeLimit     = 100
 )
