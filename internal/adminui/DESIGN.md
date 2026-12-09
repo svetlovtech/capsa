@@ -222,15 +222,16 @@ lint --rules` does).
 and what needs a person. The server names the lane of every card and the page draws it:
 Ready, In progress (the widest) and Needs a look, with a narrow Closed rail, from 1100px.
 Waiting is a folded group at the foot of Ready; its cards name what each waits for as a
-chip, a way to that task. A card is read in one second: the title on two lines at most, the
+chip, a way to that task. A card under Needs a look that is blocked says «Blocked by»
+beside the same chips, on one row. A card is read in one second: the title on two lines at most, the
 path on one line cut in the middle, one line of state and the newest note of the journal on
 one muted line, with the count of notes. The line of state is the holder with a roundel and
 the session short, the time as a person reads it («held 12 min · 23 min left», «4 min left,
 running out», «lease ran out 4 min ago») and the health of the lease in a word and a
 colour; a card under Needs a look says its reason. The absolute moment of a time is shown
 while the card is hovered or holds the focus. The first card of Ready carries «Next»: what
-`task_claim next` takes. A card's menu — the «⋯», Enter or the menu key — names the
-transitions its state allows: claim, complete, fail, release, a release with a handoff,
+`task_claim next` takes. A card's menu — the «⋯», Enter or the menu key — opens on the
+first action and names the transitions its state allows: claim, complete, fail, release, a release with a handoff,
 cancel, reopen and the editor; fail, cancel and the handoff ask once in the dialog. On the
 same button the arrows reorder a card in its lane and make the transition that goes that
 way; the pointer drags second, to the lane where the move is real. A drag is a wish until
@@ -243,16 +244,20 @@ own read.
 
 ```
 Tasks
-3 in progress · 5 ready · 2 need a look · 12 closed today  Updated 3 s ago [New task]
-READY 5 ───────────── IN PROGRESS 3 ─────────── NEEDS A LOOK 2 ── CLOSED 7
-Write a legend         Write a legend                   Proof deadline   DONE 5 · CANCELLED 2
-  tasks/legend           atlas/…/legend · atlas         tasks/proofs     [Today · 7 days · All]
-  (p) proof a1b2c3d4    (p) mapper a1b2c3d4             Failed           Print the covers
-  NEXT                   held 1 h · 4 min left, run…    Lease ran out 4…  done 2 min ago
-                         3 notes · “the cover…”         Check the proofs   Order the paper
-Draft the index                                         tasks/proofs       cancelled 1 d ago
-  tasks/index · press                                   Blocked by a task…
-  Waits for [Check the proofs]
+3 in progress · 5 ready · 2 need a look · 12 closed today          Updated 3 s ago [New task]
+READY 5 ──────────────────── IN PROGRESS 3 ─────────────────────── NEEDS A LOOK 2 ──────────── CLOSED 7
+Write the legend            Print the posters                    Sew the bindings             DONE 5 · CANCELLED 2
+  tasks/write-the-legend      tasks/print-the-posters             tasks/sew-the-bindings     [Today · 7 days · All]
+  (P) pressman a1b2c3d4     (P) pressman a1b2c3d4                (S) sewer a1b2c3d4          Number the pages
+  Next                      held 12 min · 23 min left            held 3 h · lease ran out    done 20 min ago
+                            2 notes · “Twenty of the fifty…      1 note · “Two signatures…  Gild the edges
+Check the proofs            Ink the rollers                      Order the paper               cancelled 1 h ago
+  tasks/check-the-proofs      tasks/ink-the-rollers               tasks/order-the-paper     Print the covers
+  1 note · “The cover is…   (I) inker a1b2c3d4                  Failed                      cancelled 2 d ago
+                            2 min left, running out             2 notes · “The mill is…
+Draft the index             Fold the wrappers                   Set the type
+  tasks/draft-the-index       tasks/fold-the-wrappers             tasks/set-the-type
+  Waits for [Write the legend]                                  Blocked by [Order the paper]
 ▸ Waiting · 2
 ```
 
