@@ -19,46 +19,37 @@ import (
 )
 
 // The console's login: users, sessions and the throttle.
-// capsa stores plaintext and seals nothing, and a password is not an
-// exception in kind: what the store holds is PBKDF2-HMAC-SHA256 of it, slow
-// on purpose, and a session is a random token of capsa's own of which the
-// store keeps the SHA-256 alone. The service hashes, verifies and decides;
-// the store holds the two strings and compares nothing (store/users.go).
+//
+// A password is stored as PBKDF2-HMAC-SHA256 of itself, slow on purpose,
+// and a session is a random token of which the store keeps the SHA-256
+// alone: the service hashes, verifies and decides; the store holds two strings.
 //
 // A login is refused, never explained: an unknown login, a wrong password and
 // a disabled user answer the same error, and each costs the same work. The
-// audit log alone tells them apart, by its reason.
+// audit log alone tells them apart.
 
 const (
-	// PasswordIterations is PBKDF2's count: 600,000 for
-	// PBKDF2-HMAC-SHA256 — what the OWASP Password Storage Cheat Sheet
-	// recommends (read 2026-12-05; a number to look up again, never
-	// recalled).
+	// PasswordIterations is PBKDF2's count: 600,000 for PBKDF2-HMAC-SHA256 —
+	// what the OWASP Password Storage Cheat Sheet recommends (read 2026-12-05).
 	PasswordIterations = 600_000
-	// DefaultSessionTTL is a session's length: twelve hours, absolute — the
-	// cookie is not renewed by use (a default taken).
+	// DefaultSessionTTL is a session's length: twelve hours, absolute — the cookie is not renewed by use.
 	DefaultSessionTTL = 12 * time.Hour
-	// LoginWindow and LoginFailures are the throttle: the fifth failed
-	// login of one login, or of one peer, inside the window is refused for
-	// the rest of it.
+	// LoginWindow and LoginFailures are the throttle: the fifth failed login of
+	// one login, or of one peer, inside the window is refused for the rest of it.
 	LoginWindow    = time.Minute
 	LoginFailures  = 4
 	sessionJanitor = 256
-	// passwordScheme names the format in the stored string: the scheme's
-	// name, not a credential.
+	// passwordScheme names the format in the stored string: the scheme's name, not a credential.
 	passwordScheme   = "pbkdf2-sha256" //nolint:gosec // a format's name
 	saltBytes        = 16
 	keyBytes         = 32
 	minPasswordBytes = 8
 	maxPasswordBytes = 1024
 	maxLoginBytes    = 64
-	// throttleSweep is where the throttle's map is swept of windows that
-	// ended: a peer that keeps failing is one entry, a scan is not.
+	// throttleSweep is where the throttle's map is swept of windows that ended.
 	throttleSweep = 1024
-	// throttleCap is where the map takes no new key: the keys it holds
-	// still count, and a window that ended is swept — from throttleSweep
-	// the sweep runs at every failure. A caller that keeps inventing login
-	// names cannot grow the map past it.
+	// throttleCap is where the map takes no new key: a caller that keeps
+	// inventing login names cannot grow the map past it.
 	throttleCap = 4096
 )
 
@@ -67,11 +58,9 @@ var (
 	ErrBadLoginName = errors.New("capsa: a login is 1 to 64 bytes of letters, digits, '.', '_', '@' and '-'")
 	// ErrBadPassword marks a password outside the bounds.
 	ErrBadPassword = errors.New("capsa: a password is 8 to 1024 bytes")
-	// ErrBadLogin is the one refusal of a login: the login is unknown, the
-	// password is wrong, or the user is disabled. It says which never.
+	// ErrBadLogin is the one refusal of a login: unknown login, wrong password or disabled user — it says which never.
 	ErrBadLogin = errors.New("capsa: the login or the password is wrong")
-	// ErrLoginThrottled marks a login refused before its password was
-	// looked at: the login or its peer has spent its failures in the minute.
+	// ErrLoginThrottled marks a login refused before its password was looked at: the login or its peer has spent its failures in the minute.
 	ErrLoginThrottled = errors.New("capsa: too many failed logins; try again in a minute")
 )
 
@@ -96,8 +85,7 @@ func pbkdf2Encoded(password string, salt []byte, iter int) (string, error) {
 
 // dummyHash is the hash an unknown login is checked against, made once: the
 // work of a wrong password is done for a login that does not exist, so the
-// time of a refusal tells nothing. Empty when it could not be made — and
-// then verifyPassword does the work anyway and refuses.
+// time of a refusal tells nothing. Empty when it could not be made.
 var dummyHash = sync.OnceValue(func() string {
 	salt := make([]byte, saltBytes)
 	if _, err := rand.Read(salt); err != nil {
@@ -109,8 +97,7 @@ var dummyHash = sync.OnceValue(func() string {
 
 // verifyPassword tells whether password is the one the stored string was
 // made of. A stored string that is not the scheme's costs the same work and
-// refuses. The count is read from the string and bounded: a corrupted one
-// cannot make the process wait.
+// refuses. The count is read from the string and bounded.
 func verifyPassword(stored, password string) bool {
 	parts := strings.Split(stored, "$")
 	if len(parts) != 4 || parts[0] != passwordScheme {
@@ -134,8 +121,7 @@ func verifyPassword(stored, password string) bool {
 	return err == nil && subtle.ConstantTimeCompare(key, want) == 1
 }
 
-// normalizeLogin is the login as it is stored and looked up: case-insensitive
-// (a default taken — one user per name, however it is typed).
+// normalizeLogin is the login as it is stored and looked up: case-insensitive.
 func normalizeLogin(login string) string { return strings.ToLower(strings.TrimSpace(login)) }
 
 // ValidLogin tells whether the login is inside the grammar.
@@ -157,16 +143,11 @@ func ValidPassword(password string) bool {
 	return len(password) >= minPasswordBytes && len(password) <= maxPasswordBytes
 }
 
-// ---------------------------------------------------------------------------
-// The throttle
-// ---------------------------------------------------------------------------
-
 // loginThrottle counts failed logins per key — a login, a peer — in memory,
-// on an injectable clock: no test sleeps. A key's window opens at its first
-// failure and lasts LoginWindow; the LoginFailures-th failure in it closes
-// the door until the window ends, and a refusal writes nothing to the count
-// (the rest of the minute is not extended by trying). The state is one
-// process's: replicas throttle apart, each as strictly.
+// on an injectable clock. A key's window opens at its first failure and
+// lasts LoginWindow; the LoginFailures-th failure in it refuses until the
+// window ends, and a refusal writes nothing to the count. The state is one
+// process's: replicas throttle apart.
 type loginThrottle struct {
 	mu    sync.Mutex
 	now   func() time.Time
@@ -222,8 +203,7 @@ func (t *loginThrottle) fail(keys ...string) {
 			f.n++
 			t.fails[k] = f
 		} else if _, ok := t.fails[k]; ok || len(t.fails) < throttleCap {
-			// At the cap a key that is not in stays out: the keys there
-			// still count, and a new caller is held by its peer's.
+			// At the cap a key that is not in stays out: a new caller is held by its peer's.
 			t.fails[k] = loginFailure{since: now, n: 1}
 		}
 	}
@@ -238,20 +218,17 @@ func (t *loginThrottle) forget(keys ...string) {
 	}
 }
 
-// size is what the tests read: a seam for the tests alone, for
-// TestLoginThrottleCountsPerKey. The map's bound shows in no answer — a key
-// that could not enter and one that entered count alike under four failures
-// — so only the size says that the cap and the sweep hold.
+// size is what the tests read: a seam for the tests alone. The map's bound
+// shows in no answer, so only the size says that the cap and the sweep hold.
 func (t *loginThrottle) size() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return len(t.fails)
 }
 
-// loginKey is the throttle's key of a login. A login outside the grammar
-// is not a key of its own: every one of them shares a single key, so a
-// caller that keeps inventing names that can never sign in does not grow
-// the map.
+// loginKey is the throttle's key of a login. A login outside the grammar is
+// not a key of its own: every one of them shares a single key, so a caller
+// that keeps inventing names does not grow the map.
 func loginKey(login string) string {
 	login = normalizeLogin(login)
 	if !ValidLogin(login) {
@@ -267,28 +244,20 @@ func peerKey(peer string) string {
 	return "peer:" + peer
 }
 
-// loginKeys are the two keys a login is throttled by; an empty one (no peer)
-// is skipped by every method.
+// loginKeys are the two keys a login is throttled by; an empty one (no peer) is skipped.
 func loginKeys(login, peer string) []string {
 	return []string{loginKey(login), peerKey(peer)}
 }
 
-// ---------------------------------------------------------------------------
-// The login and the logout
-// ---------------------------------------------------------------------------
-
 // Login checks a login and makes its session. It answers the token the
 // cookie carries — raw, once: the store holds its hash alone — and the
-// session. Two requests when it succeeds (the user, the session with its
-// audit row `session.login`); a refusal is one read and one audit row of
-// its own, with its reason: `password`, `disabled` or `throttled`. peer is
-// the caller's address as the transport names it ("" for none): failures
-// are counted per login and per peer.
+// session. A refusal is one read and one audit row of its own, with its
+// reason: `password`, `disabled` or `throttled`; peer is the caller's
+// address as the transport names it ("" for none).
 //
 // The refusal does not say which was wrong (ErrBadLogin); a disabled user
-// and a throttled one are told apart by the error only for the log's sake
-// and answer the same in HTTP. A row that cannot be written does not turn a
-// refusal into a login: it is logged, by identifiers.
+// and a throttled one answer the same in HTTP. A row that cannot be written
+// does not turn a refusal into a login.
 func (s *Service) Login(ctx context.Context, login, password, peer string) (string, *store.Session, error) {
 	const op = "login"
 	keys := loginKeys(login, peer)
@@ -333,7 +302,7 @@ func (s *Service) Login(ctx context.Context, login, password, peer string) (stri
 // auditRefused records a refused login: an audit row of its own — the
 // reason and the peer, the user by its actor when the login exists. A login
 // that does not exist is not named in the row: a password typed into the
-// login's field would otherwise reach the log (a default taken).
+// login's field would otherwise reach the log.
 func (s *Service) auditRefused(ctx context.Context, actor, reason, peer string) {
 	detail := map[string]any{"reason": reason}
 	if peer != "" {
@@ -358,11 +327,9 @@ func newSessionToken() (string, error) {
 }
 
 // SessionToken resolves what a cookie carries into the token the admin API
-// admits: ONE read, on the server's clock — a session that ran out, or one
-// of a disabled user, is ErrNotFound and ErrUserDisabled as the store
-// answers, and an unknown token is ErrNotFound. The token carries the admin
-// scope alone and no bundle restriction (a default taken). Its id is
-// the session's: a task a session claims is held by that session.
+// admits: ONE read, on the server's clock. The token carries the admin scope
+// alone and no bundle restriction. Its id is the session's: a task a session
+// claims is held by that session.
 func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token, error) {
 	const op = "session"
 	token = strings.TrimSpace(token)
@@ -379,8 +346,7 @@ func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token,
 	}, nil
 }
 
-// UserOfSession answers the user a session's token belongs to, for
-// `GET /api/admin/me`: one read more.
+// UserOfSession answers the user a session's token belongs to, for `GET /api/admin/me`.
 func (s *Service) UserOfSession(ctx context.Context, token string) (*store.User, error) {
 	sess, err := s.repo.GetSession(ctx, hashToken(strings.TrimSpace(token)))
 	if err != nil {
@@ -390,10 +356,8 @@ func (s *Service) UserOfSession(ctx context.Context, token string) (*store.User,
 }
 
 // Logout ends the session a token carries, with its audit row
-// `session.logout` in the request that deletes it — three requests: the
-// session, its user (the row names the login, as the login's row does),
-// the delete. A token that is unknown is ErrNotFound; one whose session
-// ran out is removed as the janitor would remove it, with no row.
+// `session.logout` in the request that deletes it. A token that is unknown
+// is ErrNotFound; one whose session ran out is removed, with no row.
 func (s *Service) Logout(ctx context.Context, token string) error {
 	const op = "logout"
 	hash := hashToken(strings.TrimSpace(token))
@@ -412,12 +376,7 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	return wrap(op, s.repo.DeleteSession(ctx, hash, &store.AuditRow{Actor: userActor(u), Action: "session.logout"}))
 }
 
-// ---------------------------------------------------------------------------
-// Users — the command line's
-// ---------------------------------------------------------------------------
-
-// AddUser makes a user. The login is stored in lowercase; one that is
-// taken is store.ErrLoginTaken. The audit row `user.add` rides the request.
+// AddUser makes a user. The login is stored in lowercase; one that is taken is store.ErrLoginTaken.
 func (s *Service) AddUser(ctx context.Context, actor, login, password string) (*store.User, error) {
 	if !ValidLogin(login) {
 		return nil, fmt.Errorf("%w: %d bytes", ErrBadLoginName, len(login))
@@ -450,8 +409,8 @@ func (s *Service) ListUsers(ctx context.Context) ([]store.User, error) {
 }
 
 // SetUserPassword replaces a user's password; the audit row `user.passwd`
-// rides the request. The user's sessions live on (a default taken:
-// `capsa user disable` is what ends them).
+// rides the request. The user's sessions live on: `capsa user disable` is
+// what ends them.
 func (s *Service) SetUserPassword(ctx context.Context, actor, login, password string) error {
 	if !ValidPassword(password) {
 		return ErrBadPassword
@@ -467,11 +426,9 @@ func (s *Service) SetUserPassword(ctx context.Context, actor, login, password st
 	return wrap("set user password", s.repo.SetUserPassword(ctx, u.ID, h, &store.AuditRow{Actor: actor, Action: "user.passwd"}))
 }
 
-// SetUserDisabled disables a user or enables it again — `user.disable` or
-// `user.enable` in the request that changes it — and a disabled user's
+// SetUserDisabled disables a user or enables it again, and a disabled user's
 // sessions are deleted in the same call, each with a row of its own when
-// there were any (`session.delete`). It answers how many sessions went. An
-// unknown login is store.ErrNotFound.
+// there were any (`session.delete`). It answers how many sessions went.
 func (s *Service) SetUserDisabled(ctx context.Context, actor, login string, disabled bool) (int, error) {
 	u, err := s.userByLogin(ctx, login)
 	if err != nil {
@@ -491,8 +448,7 @@ func (s *Service) SetUserDisabled(ctx context.Context, actor, login string, disa
 	return n, wrap("delete user sessions", err)
 }
 
-// ExpireSessions is the janitor's pass: the sessions whose end has passed
-// are removed, at most a page of them; it answers how many went.
+// ExpireSessions is the janitor's pass: the sessions whose end has passed are removed, at most a page of them.
 func (s *Service) ExpireSessions(ctx context.Context) (int, error) {
 	n, err := s.repo.ExpireSessions(ctx, sessionJanitor)
 	return n, wrap("expire sessions", err)
