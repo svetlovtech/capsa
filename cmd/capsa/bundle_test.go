@@ -467,7 +467,7 @@ func TestImportAnswersOneDocumentWhenItsIndexingStepFails(t *testing.T) {
 }
 
 // `capsa import` keeps a claimed task as capsa holds it: the document counts it `kept` and nothing
-// waits for a lease; a prune that loses the directory's file counts it `claimed_left`. Exit 0 all along.
+// waits for a lease; a prune that loses the directory's file counts it `kept_native`. Exit 0 all along.
 func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	clearSettings(t)
 	client := testdb.New(t)
@@ -508,9 +508,11 @@ func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--prune", "--index=false")
 	assert.Equal(t, exitOK, code, out.stderr)
 	got = oneJSONDocument(t, out)
-	assert.EqualValues(t, 1, got["claimed_left"], "kept though the directory lost it")
+	assert.EqualValues(t, 0, got["claimed_left"], "no lease is asked: the task is not the import's to take back")
 	assert.EqualValues(t, 0, got["removed"], "and nothing else was there to remove")
-	assert.Equal(t, map[string]any{"of": float64(1), "deleted": float64(0)}, got["prune"], "a held task is left out of the count")
+	assert.Equal(t, map[string]any{"of": float64(1), "deleted": float64(0), "kept_native": float64(1)}, got["prune"], "a held task is left out of the count and named")
+	assert.NotContains(t, out.stderr, "left claimed tasks")
+	assert.Contains(t, out.stderr, "kept concepts the prune may not take")
 	code, out = runArgs(t, "stats")
 	require.Equal(t, exitOK, code, out.stderr)
 	bundles, _ := mustJSON(t, out)["bundles"].([]any)

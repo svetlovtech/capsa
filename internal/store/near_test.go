@@ -34,9 +34,10 @@ func nearMiddle() []float32 {
 func nearThree(t *testing.T, r *Repo, b *Bundle) (a, m, d int64) {
 	t.Helper()
 	ctx := t.Context()
-	a = putConcept(t, r, b, "a", "a").ID
-	m = putConcept(t, r, b, "m", "m").ID
-	d = putConcept(t, r, b, "d", "d").ID
+	// An import's write: the prune takes back only what an import gave.
+	a = putImported(t, r, b, "a", "a").ID
+	m = putImported(t, r, b, "m", "m").ID
+	d = putImported(t, r, b, "d", "d").ID
 	for _, c := range []struct {
 		id  int64
 		vec []float32
