@@ -94,6 +94,8 @@ The flags, one a line:
 
 A bundle is a directory of markdown: each concept carries YAML frontmatter with a `type:`, and links to other concepts by path; plain markdown becomes concepts with `--wrap`.
 
+Ask the user first: one bundle for all their memory, or work apart from personal? [How many bundles](../../README.md#how-many-bundles) says what each costs.
+
 - [ ] `capsa lint --dir ~/notes/kb` — 51 rules against OKF v0.3; an error means not conformant, a
   warning does not block the import.
 - [ ] `capsa import --dir ~/notes/kb --slug kb` — the import refuses the directory while a line looks
@@ -115,6 +117,7 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
   on `PATH` or could not start: add the answer's `client_config` by hand.
 - [ ] Give the agent two skills with this one: [capsa-resume](../capsa-resume/SKILL.md) at the start of a session, [capsa-checkpoint](../capsa-checkpoint/SKILL.md) before its context ends.
 - [ ] The client lists the tools and a search answers. `--bundles kb` limits a token to those bundles (import them first, step 4); a `read,write` token writes notes, `read` alone does not.
+- [ ] The answer of step 4 sets the tokens: one bundle, and no token names `--bundles`; work apart from personal, and each agent's token names its own bundle with `--bundles`.
 
 ## 6. Hand over
 

@@ -211,6 +211,25 @@ capsa export --slug kb --dir /tmp/kb -v -y       # the same, and the bundle's ve
 
 `status` absent means `stable`. `draft` and `stable` are current knowledge and are searched; `deprecated` is kept for links and history. The trust tier comes from `verified` events: a `human:` verifier makes `human-reviewed`, anything else `machine-confirmed`, and adding or changing one takes the `admin` scope. Links between concepts become a graph that `memory_get` returns as neighbours. Unknown keys and types are kept as written, and a file without frontmatter comes in with `--wrap`. A bundle goes in as files and comes back out as the same files.
 
+### How many bundles
+
+A bundle is a boundary. Who may read: a token with `--bundles` sees its bundles. What travels as a copy: `capsa export`, one bundle file for file. What connects: a link resolves inside its bundle, never across two.
+
+Keep one person's memory in one bundle. Areas are folders, tags and types in it: `work/aurora` and `personal/travel` link.
+
+Split only where an agent must not read the other part, as work from personal. The two have no link, and an inbox and tasks each. Each agent's token names its bundle (`capsa token create --bundles work`); an unrestricted token searches both.
+
+To join two (a second `index.md` fails the lint):
+
+```bash
+capsa export --slug personal --dir ~/joined
+capsa export --slug work --dir ~/joined/work
+rm ~/joined/work/index.md
+capsa import --dir ~/joined --slug memory
+capsa token create --name agent --bundles memory
+capsa token revoke --name work-agent       # each old token
+```
+
 ### From Basic Memory
 
 Export a Basic Memory project into a new directory outside the project, then import that directory into capsa. With both CLIs installed and capsa connected to HelixDB, these commands bring in the project named `workshop`:
