@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [0.3.8] - 2026-12-09
+
+Near edges on every concept and `near` on `memory_get`, two hooks for a host's session with a plugin for Claude Code, the `capsa-curate` skill, a card of the open work on Today, and an import that answers one document when its indexing step fails.
+
 ### Added
 
 - **cli** — `capsa hook session-start` prints where the work stood for a host's hook — the open and the held tasks, the last changes and the count of the waiting episodes, identifiers alone — and `capsa hook pre-compact` prints the line that names the checkpoint skill; both fail open.
@@ -11,7 +15,7 @@
 
 ### Fixed
 
-- **import** — `capsa import` answers one document when its indexing step fails: the files are stored and the chunks embedded that were are counted in it.
+- **import** — `capsa import` answers one document when its indexing step fails: the files are stored and the chunks that were embedded are counted in it.
 
 ## [0.3.7] - 2026-12-09
 
@@ -276,7 +280,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.7...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.8...HEAD
+[0.3.8]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.8]
 [0.3.7]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.7
 [0.3.6]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.6
 [0.3.5]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.5
