@@ -179,7 +179,7 @@ func resumeText(b *service.ResumeBrief, limit int, now time.Time) string {
 		if c.Actor != "" {
 			by = "  by " + c.Actor
 		}
-		return fmt.Sprintf("%s%s  %s  %s/%s", age(&c.At, now), " ago", c.Kind, c.Bundle, c.Path) + by
+		return fmt.Sprintf("%s  %s  %s/%s", strings.TrimSpace(age(&c.At, now)), c.Kind, c.Bundle, c.Path) + by
 	})
 	switch {
 	case b.Waiting == nil:

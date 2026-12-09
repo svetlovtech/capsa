@@ -116,6 +116,9 @@ func TestResumeTextFitsItsLines(t *testing.T) {
 	assert.Equal(t, hookResumeLine, got[len(got)-1])
 	assert.Contains(t, got[1], "tasks: 40, showing 17")
 	assert.Contains(t, got[2], "3h ago")
+	assert.Equal(t, "changes, newest first: 40, showing 17", got[19])
+	assert.Equal(t, "2026-12-09T03:00Z, 3h ago  concept.put  kb/concepts/00", strings.TrimSpace(got[20]))
+	assert.NotContains(t, strings.Join(got, "\n"), "ago ago")
 	assert.Equal(t, "not read: waiting episodes: failed", got[len(got)-2])
 
 	got = strings.Split(strings.TrimSuffix(resumeText(b, 0, now), "\n"), "\n")
