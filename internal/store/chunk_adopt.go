@@ -15,8 +15,7 @@ import (
 // adoptModel makes the flag `pending` true for every chunk whose stored
 // vector the model did not make, when the installation was last adopted to
 // another model — and writes the marker last, awaited: the model, and beside
-// it the one this adoption replaced (`replaced`), which the episodes' queue
-// is asked by after a switch (lastIndexedModel). The vector is kept
+// it the one this adoption replaced (`replaced`). The vector is kept
 // (never ranked for the model, overwritten when made again), and the chunk
 // takes its place in the indexer's page: `queued`, set beside the flag. The
 // walk is over the concepts, a page of them on the `key` range at a time,
@@ -121,7 +120,7 @@ func (r *Repo) writeAdoption(ctx context.Context, op, model, prev string) error 
 	name := w.Str(propName, embeddingModelMarker)
 	m := w.Str("model", model)
 	// Beside the model, the one this adoption replaced ("" when none was
-	// adopted before): the episodes' queue is asked by it after a switch.
+	// adopted before).
 	was := w.Str("replaced", prev)
 	w.Lookup("mk", helixdb.LabelMeta, propName, embeddingModelMarker)
 	w.Unless("new_marker", "mk", helix.G().AddN(helixdb.LabelMeta, helix.Props{

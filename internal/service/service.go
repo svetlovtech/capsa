@@ -43,8 +43,6 @@ type Config struct {
 	RerankMinScore float32
 	// TaskLease is how long a claim holds a task (0: DefaultTaskLease).
 	TaskLease time.Duration
-	// InboxPageBytes is the byte budget of one page of the consolidation queue, in its JSON form (0: DefaultInboxPageBytes).
-	InboxPageBytes int
 	// EmbeddingsTitleFirst is the embedding recipe v2 — the concept's title before the chunk's text —
 	// and false is recipe v1 (CAPSA_EMBEDDINGS_RECIPE names it). It is part of a vector's identity
 	// (Service.chunkIdentity).
@@ -97,9 +95,6 @@ func New(repo *store.Repo, provider embed.Provider, logger *slog.Logger, cfg Con
 	}
 	if cfg.RerankCandidates <= 0 {
 		cfg.RerankCandidates = defaultRerankCandidates
-	}
-	if cfg.InboxPageBytes <= 0 {
-		cfg.InboxPageBytes = DefaultInboxPageBytes
 	}
 	if logger == nil {
 		logger = slog.Default()

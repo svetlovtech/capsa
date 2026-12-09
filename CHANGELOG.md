@@ -3,6 +3,13 @@
 ### Added
 
 - **bundle** — `x-capsa-write: read_only` in a bundle's manifest makes the bundle read-only for every token: a write through MCP, the console's editor or `capsa lint --fix` is refused with the reason and the way, and only `capsa import` writes it.
+
+## [0.4.0] - 2026-12-09
+
+The episode log is gone and an agent stores while the session lives — with events over the change feed, a bundle's manifest, a field that makes an edge and a narrower search.
+
+### Added
+
 - **import** — a bundle's manifest, `x-capsa-links` and `x-capsa-write` in the frontmatter of its root `index.md`, is kept in the bundle's settings and written into the `index.md` an export makes: a bundle carries it through export and import.
 - **lint** — `CAPSA-W008` names a manifest value of the wrong shape (a warning: that import stores no manifest) and `CAPSA-I018` a key under capsa's prefix that capsa does not know (an info).
 - **mcp** — `memory_changes` takes `path` with `bundle`: the changes of one concept alone, after a cursor or from a time, where an agent read the whole feed and kept its rows.
@@ -10,6 +17,7 @@
 - **mcp** — the Events extension (`io.modelcontextprotocol/events`) over the change feed: `events/list`, `events/poll` and, on `/mcp`, `events/stream` — each change sent as a frame of identifiers under the token's restriction, with a heartbeat; [docs/mcp.md](docs/mcp.md) §6a is the contract.
 - **adminui** — the Map's control «Links · Near»: a bundle's near edges on its canvas — each concept's three nearest by meaning, in the muted ink — read when Near is chosen the first time; a star's reader names its three nearest with their scores, and the graph's route answers them with `near=1`.
 - **links** — a frontmatter field that `x-capsa-links` maps is an edge of that kind: made at an import, at a write and by the relink pass, and answered by the map and by `memory_get` with its kind. `CAPSA-W009` (a warning) names a value that is not a concept of the bundle.
+- **search** — `memory_search` and `memory_grep` take `path_prefix` (only the concepts under a path) and `stale` (`only` or `exclude`): both hold in the vector and in the word mode, and the answer's `filtered` says how many candidates `stale` took out.
 
 ### Changed
 
@@ -23,6 +31,12 @@
 ### Removed
 
 - **adminui** — the Queue, with Today's and the Map's notes: the console reads no episode log.
+- **mcp** — `memory_remember`, `memory_inbox` and `memory_consolidate` leave the catalog with the `consolidate` group: `CAPSA_TOOLS` naming it is refused as removed. `derived_from` leaves `memory_store`, `memory_edit` and `task_create`, and nothing reads a file's `x-capsa-derived-from`. An agent stores while the session lives — a concept, a draft when its place is unsure, or a task — and `skills/capsa-consolidate` is removed.
+- **api** — the routes of a bundle's episodes leave `/api/admin` and `/api/v1`: the log, the inbox, the funnel, one episode, the mark and the append; `episodes_waiting` leaves the status and `derived_from` the edit's body.
+- **service** — the episode queue leaves the service: the inbox, the mark, the backlog vectors and the worker's pass of them. `memory_health` answers the hygiene alone — `episodes_waiting` leaves a bundle's line and `backlog` the block.
+- **mcp** — `memory_put`, the former name of `memory_store` since 0.2.0, is an unknown tool: a former name stood for one release.
+- **cli** — `capsa hook session-start` prints no line of the waiting episodes, and `capsa lint` no «Backlog» line in the text format.
+- **store** — the episode log leaves the graph's contract: the `Episode` label, the `HAS_EPISODE` and `CITES` edges and their indexes are asked for by no request, and `Indexes` builds one vector index, `chunk.embedding`. What a server holds of them stays — a start drops nothing, and no request reads a stored episode. `episode.consolidate` leaves the change feed's kinds (seventeen), a bundle's counts and its graph answer no waiting column, and a bundle's delete leaves its stored episodes in place.
 
 ## [0.3.8] - 2026-12-09
 
@@ -304,7 +318,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.8...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.4.0]
 [0.3.8]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.8]
 [0.3.7]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.7
 [0.3.6]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.6

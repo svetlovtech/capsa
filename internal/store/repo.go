@@ -58,7 +58,7 @@ func New(c *helixdb.Client) *Repo {
 }
 
 // NewDim is New with the vectors dim wide: the configured model's width,
-// which the server's two vector indexes are built at. A vector of another
+// which the server's vector index is built at. A vector of another
 // width is refused before anything is sent, and never ranked. dim 0 is no
 // width — an installation without an embeddings provider, where no vector is
 // stored or searched.

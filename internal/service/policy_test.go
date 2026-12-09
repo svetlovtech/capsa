@@ -46,11 +46,7 @@ func TestAReadOnlyBundleIsWrittenByTheImportAlone(t *testing.T) {
 		"task":       func() error { _, err := svc.TaskCreate(t.Context(), tok, "kb", TaskInput{Title: "made"}); return err },
 		"claim":      func() error { _, err := svc.ClaimTask(t.Context(), tok, "kb", "tasks/t", ""); return err },
 		"claim next": func() error { _, err := svc.ClaimNextTask(t.Context(), tok, "kb", "", ""); return err },
-		"note":       func() error { _, err := svc.Remember(t.Context(), tok, "kb", "a note"); return err },
-		"mark": func() error {
-			_, err := svc.Consolidate(t.Context(), tok, "kb", []int64{1}, OutcomeNoop, nil, "")
-			return err
-		},
+		"task note":  func() error { _, err := svc.NoteTask(t.Context(), tok, "kb", "tasks/t", "a note"); return err },
 		"lint fix": func() error { _, _, err := svc.FixBundle(t.Context(), tok, "kb", true); return err },
 	}
 	for name, call := range calls {
@@ -82,9 +78,9 @@ func TestABundleWithoutAManifestIsWritable(t *testing.T) {
 	require.NoError(t, err)
 	tok := token(t, svc, store.ScopeWrite)
 
-	_, _, err = svc.PutConcept(t.Context(), tok, "kb", "notes/new", playbookFile())
+	_, _, err := svc.PutConcept(t.Context(), tok, "kb", "notes/new", playbookFile())
 	require.NoError(t, err)
-	_, err = svc.Remember(t.Context(), tok, "kb", "a note")
+	_, err = svc.TaskCreate(t.Context(), tok, "kb", TaskInput{Title: "made"})
 	require.NoError(t, err)
 }
 

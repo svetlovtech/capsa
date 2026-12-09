@@ -102,8 +102,9 @@ func wordsMode(text, prop string) searchMode {
 }
 
 // search is one read request of either mode: the allowed bundles' concepts
-// (under the type and the status filters), their chunks (under the mode's),
-// the ranking, and each hit with its chunk, its concept and the score.
+// (under the type, the status and the path-prefix filters), their chunks
+// (under the mode's), the ranking, and each hit with its chunk, its concept
+// and the score.
 func (r *Repo) search(ctx context.Context, f *Filter, limit int, m searchMode, op string) ([]Hit, error) {
 	allowed, ok := allowedBundles(f)
 	if !ok || limit <= 0 {
@@ -127,6 +128,9 @@ func searchQuery(f *Filter, limit int, m searchMode, allowed []string) *helix.Re
 	}
 	if !f.IncludeNotCurrent {
 		concepts = concepts.Where(helix.PredIsIn(propStatus, currentStatuses))
+	}
+	if f.PathPrefix != "" {
+		concepts = concepts.Where(helix.PredStartsWith(propPath, f.PathPrefix))
 	}
 	chunks := concepts.Out(helixdb.EdgeHasChunk)
 	if m.keep != nil {

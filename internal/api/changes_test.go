@@ -50,7 +50,7 @@ func num(t *testing.T, v any) int64 {
 // page. The token's restriction holds here where the audit log answers 403:
 // a restricted admin token reads the feed of its own bundles.
 func TestAdminChanges(t *testing.T) {
-	svc, h, admin, _ := inboxAPI(t, nil)
+	svc, h, admin, _ := loggedAPI(t)
 	tok, err := svc.Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	for _, slug := range []string{slugOps, slugBeta} {
@@ -157,7 +157,7 @@ func TestAdminChanges(t *testing.T) {
 // since, oldest first — never the newest rows of the whole log again. The
 // rows keep their detail; the log stays the whole installation's.
 func TestAdminAuditFromCursor(t *testing.T) {
-	svc, h, admin, _ := inboxAPI(t, nil)
+	svc, h, admin, _ := loggedAPI(t)
 	tok, err := svc.Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", slugOps, "", "")
@@ -227,7 +227,7 @@ func TestAdminAuditFromCursor(t *testing.T) {
 // import's own line proves the capture works.
 func TestAdminChangesLogsNoContent(t *testing.T) {
 	const secret = "the-feed-keeps-this-to-the-screen-5d2b7e"
-	svc, h, admin, logs := inboxAPI(t, nil)
+	svc, h, admin, logs := loggedAPI(t)
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "notes.md"), []byte(fmt.Sprintf(feedNote, secret)), 0o644))
 	_, err := svc.ImportBundle(t.Context(), "import", root, slugOps, false, false)

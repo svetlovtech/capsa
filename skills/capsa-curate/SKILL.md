@@ -8,7 +8,9 @@ description: Tidy a capsa bundle with a plan first — concepts without a link, 
 A checklist of reads over the tools as they are, then one list to the user.
 Nothing is written before the user answers that list. The arguments of every
 tool are in [docs/mcp.md](../../docs/mcp.md) §6. A `read` token makes the
-plan; `read,write` does what the user approves.
+plan; `read,write` does what the user approves. Memory is stored while a
+session lives, with capsa's tools ([capsa-checkpoint](../capsa-checkpoint/SKILL.md)),
+never a file to import later; a draft it leaves is tidied here.
 
 Tick a box when the call answered and its answer was read.
 

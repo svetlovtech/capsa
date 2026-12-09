@@ -263,7 +263,7 @@ func nearEdges(b *testing.B, r *Repo, ids []int64) (pages, last time.Duration) {
 }
 
 // nearGraph is the bundle graph's request with, or without, the near edges
-// as a fifth answer: its time, the bytes of its answers and how many edges
+// as its fourth answer: its time, the bytes of its answers and how many edges
 // it answered.
 func nearGraph(ctx context.Context, r *Repo, bundleID string, withNear bool) (took time.Duration, size, edges int, err error) {
 	q := helix.ReadQuery("bundle_graph")
@@ -274,9 +274,7 @@ func nearGraph(ctx context.Context, r *Repo, bundleID string, withNear bool) (to
 	q.VarAs("concepts", under().ValueMap(graphProps...))
 	q.VarAs("edges", under().OutE(helixdb.EdgeLinks).ValueMap("$from", "$to", propKind))
 	q.VarAs("chunks", under().Out(helixdb.EdgeHasChunk).In(helixdb.EdgeHasChunk).GroupCount(propPath))
-	q.VarAs("waiting", helix.G().NWithLabelWhere(helixdb.LabelEpisode,
-		helix.SourceAnd(ofBundle, helix.SourceEq("pending", true))).Out(helixdb.EdgeCites).GroupCount(propPath))
-	names := []string{"concepts", "edges", "chunks", "waiting"}
+	names := []string{"concepts", "edges", "chunks"}
 	if withNear {
 		q.VarAs("near", under().OutE(helixdb.EdgeNear).ValueMap("$from", "$to", "score"))
 		names = append(names, "near")

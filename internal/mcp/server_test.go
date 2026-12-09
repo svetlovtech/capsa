@@ -223,41 +223,17 @@ func (e *endpoint) fails(name, args string) string {
 	return text
 }
 
-// A tool's former name answers for one release: the call is the tool's — the same scope, arguments
-// and answer — with the hint beside it; the former name is in no tools/list.
-func TestFormerNameAnswersWithTheHint(t *testing.T) {
-	f := newFixture(t)
-	e := f.endpoint(t, f.plain[tokenWriter])
-	reader := f.endpoint(t, f.plain[tokenReader])
-	_, list := e.rpc("tools/list", "{}")
-	for _, tool := range list.Result.Tools {
-		assert.NotContains(t, legacyNames, tool.Name, "a former name is not listed")
-	}
-	file := "---\ntype: Note\n---\n# Beacon\n\nChecked on Tuesdays.\n"
-	_, env := e.rpc("tools/call", `{"name":"memory_put","arguments":{"bundle":"ops","path":"notes/beacon","content":`+js(file)+`}}`)
-	require.False(t, env.Result.IsError)
-	require.Len(t, env.Result.Content, 2, "the answer and the hint")
-	stored := mustJSON(t, env.Result.Content[0]["text"].(string))
-	assert.Equal(t, "notes/beacon", stored[keyPath])
-	assert.EqualValues(t, 1, stored[keyVersion])
-	assert.Equal(t, "memory_put is now memory_store and is removed in the next release: call memory_store.", env.Result.Content[1]["text"])
-	// The write is the tool's own: a write under its name finds the version.
-	assert.EqualValues(t, 2, e.must(toolMemoryStore, `{"bundle":"ops","path":"notes/beacon","content":`+js(file+"More.\n")+`}`)[keyVersion])
-	// And the scope rule is the tool's: a reader is refused as by the name.
-	assert.Contains(t, reader.fails("memory_put", `{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}`), `this token (reader) has no "write" scope`)
-}
-
 // bare are the argument names that need no description: the name is the
 // description, and a catalog a model reads on every turn pays for every byte.
 var bare = map[string]bool{
-	keyBundle: true, keyPath: true, keyName: true, keyTitle: true, keyDescription: true, "body": true, "content": true,
+	keyBundle: true, keyPath: true, keyName: true, keyTitle: true, keyDescription: true, "body": true, keyContent: true,
 	"reason": true, "superseded_by": true, keyStatus: true, "action": true, "include_deprecated": true,
-	"section": true, "version": true,
+	"section": true, "version": true, "path_prefix": true, "stale": true,
 }
 
 // readTools are the tools a host may auto-approve.
 var readTools = map[string]bool{
-	toolMemorySearch: true, toolMemoryGet: true, toolMemoryList: true, toolMemoryChanges: true, toolMemoryInbox: true,
+	toolMemorySearch: true, toolMemoryGet: true, toolMemoryList: true, toolMemoryChanges: true,
 	toolTaskList: true, toolMemoryHealth: true, toolMemoryWhoami: true,
 }
 
@@ -266,11 +242,11 @@ var readTools = map[string]bool{
 func TestToolsListPerScope(t *testing.T) {
 	f := newFixture(t)
 	for profile, want := range map[string][]string{
-		tokenReader: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryInbox, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
-		tokenWriter: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate, toolMemoryRemember,
-			toolMemoryInbox, toolMemoryConsolidate, toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
-		tokenAdmin: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate, toolMemoryRemember,
-			toolMemoryInbox, toolMemoryConsolidate, toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
+		tokenReader: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
+		tokenWriter: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate,
+			toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
+		tokenAdmin: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate,
+			toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
 	} {
 		t.Run(profile, func(t *testing.T) {
 			e := f.endpoint(t, f.plain[profile])
@@ -327,10 +303,10 @@ func TestUnlistedToolIsRefused(t *testing.T) {
 // the wired and the pending ones parse.
 func TestSchemas(t *testing.T) {
 	for name, schema := range map[string]string{
-		"search": searchSchema, "get": getSchema, "list": listSchema, "remember": rememberSchema, keyPut: putSchema,
+		"search": searchSchema, "get": getSchema, "list": listSchema, keyPut: putSchema,
 		"deprecate": deprecateSchema, "whoami": whoamiSchema, "edit": editSchema, "lint": lintSchema,
 		toolTaskCreate: taskCreateSchema, toolTaskList: taskListSchema, toolTaskClaim: taskClaimSchema, toolTaskUpdate: taskUpdateSchema, toolTaskNote: taskNoteSchema,
-		"changes": changesSchema, "inbox": inboxSchema, "consolidate": consolidateSchema,
+		"changes": changesSchema,
 	} {
 		t.Run(name, func(t *testing.T) {
 			var s map[string]any
@@ -363,7 +339,7 @@ func TestSchemas(t *testing.T) {
 	for name, schema := range map[string]string{keyPut: putSchema, "deprecate": deprecateSchema, "edit": editSchema} {
 		var s map[string]any
 		require.NoError(t, json.Unmarshal([]byte(schema), &s), name)
-		prop := s["properties"].(map[string]any)["expected_version"].(map[string]any)
+		prop := s["properties"].(map[string]any)[fieldExpectedVersion].(map[string]any)
 		assert.Equal(t, "integer", prop[keyType], name)
 		assert.NotEmpty(t, prop[keyDescription], name)
 		minimum := 1
@@ -373,45 +349,22 @@ func TestSchemas(t *testing.T) {
 		assert.EqualValues(t, minimum, prop["minimum"], name)
 	}
 	assert.Contains(t, putSchema, strings.TrimPrefix(expectedVersion, ","), "the put's property is the pinned one")
-	// The consolidation schemas: the three forms of the inbox (a page, the
-	// words, one episode), the mark's bounds and its enum, and the property
-	// the two writes gain.
-	var inbox map[string]any
-	require.NoError(t, json.Unmarshal([]byte(inboxSchema), &inbox))
-	assert.ElementsMatch(t, []string{keyBundle, keyLimit, "cursor", "episode", "offset", "limit_bytes", "q"}, keysOf(inbox["properties"].(map[string]any)))
-	assert.Equal(t, []any{keyBundle}, inbox["required"], "every other argument is optional: the page, the words and the episode form share the schema")
-	assert.EqualValues(t, 100, inbox["properties"].(map[string]any)[keyLimit].(map[string]any)["maximum"])
-	assert.EqualValues(t, 1, inbox["properties"].(map[string]any)["q"].(map[string]any)["minLength"], "q is 1 to 200 characters")
-	assert.EqualValues(t, 200, inbox["properties"].(map[string]any)["q"].(map[string]any)["maxLength"], "q is 1 to 200 characters")
-	var mark map[string]any
-	require.NoError(t, json.Unmarshal([]byte(consolidateSchema), &mark))
-	props := mark["properties"].(map[string]any)
-	assert.ElementsMatch(t, []string{keyBundle, listingEpisodes, "outcome", keyPaths, "task"}, keysOf(props))
-	assert.ElementsMatch(t, []any{"applied", "noop", "review"}, props["outcome"].(map[string]any)["enum"])
-	assert.EqualValues(t, 1, props[listingEpisodes].(map[string]any)["minItems"], "at least one id")
-	for _, list := range []string{listingEpisodes, keyPaths} {
-		prop := props[list].(map[string]any)
-		assert.EqualValues(t, 200, prop["maxItems"], list)
-		assert.Equal(t, true, prop["uniqueItems"], list)
+	// A write takes no citation: the properties of the two writes and of
+	// task_create, whole.
+	for tool, c := range map[string]struct {
+		schema string
+		want   []string
+	}{
+		keyPut:         {putSchema, []string{keyBundle, keyContent, fieldExpectedVersion, keyPath}},
+		"edit":         {editSchema, []string{"append", keyBundle, keyContent, "delete", fieldExpectedVersion, keyPath, "rename", "section"}},
+		toolTaskCreate: {taskCreateSchema, []string{"body", keyBundle, "depends_on", keyDescription, keyPath, keyTitle}},
+	} {
+		var schema struct {
+			Properties map[string]any `json:"properties"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(c.schema), &schema), tool)
+		assert.Equal(t, c.want, keysOf(schema.Properties), tool)
 	}
-	assert.EqualValues(t, 1, props[listingEpisodes].(map[string]any)["items"].(map[string]any)["minimum"], "an id is 1 or more")
-	assert.EqualValues(t, 1, props[keyPaths].(map[string]any)["items"].(map[string]any)["minLength"], "a path is never empty")
-	assert.EqualValues(t, 1, props["task"].(map[string]any)["minLength"])
-	// No free text: the audit row carries identifiers, an outcome word and
-	// paths — a note would be content in the log.
-	assert.NotContains(t, props, "note")
-	assert.NotContains(t, props, "text")
-	assert.NotContains(t, props, "reason")
-	// derived_from, the property the two writes gain with the service's
-	// DerivedFrom: episode ids, 1 to 200.
-	var derived map[string]any
-	require.NoError(t, json.Unmarshal([]byte("{"+strings.TrimPrefix(derivedFromProperty, ",")+"}"), &derived))
-	prop := derived[fieldDerivedFrom].(map[string]any)
-	assert.Equal(t, "array", prop[keyType])
-	assert.EqualValues(t, 1, prop["items"].(map[string]any)["minimum"])
-	assert.EqualValues(t, 1, prop["minItems"])
-	assert.EqualValues(t, 200, prop["maxItems"])
-	assert.Contains(t, prop[keyDescription], "x-capsa-derived-from")
 	assert.Equal(t, toolMemoryEdit, editTool.Name)
 	assert.JSONEq(t, editSchema, string(editTool.InputSchema.(json.RawMessage)))
 	assert.Equal(t, toolMemoryChanges, changesTool.Name)
@@ -480,9 +433,6 @@ func TestMemoryTools(t *testing.T) {
 	assert.Len(t, list["concepts"].([]any), 1)
 	assert.NotContains(t, list, "next_cursor")
 
-	ep := e.must(toolMemoryRemember, `{"bundle":"ops","text":"проверили: порт 8115 занят"}`)
-	assert.Greater(t, ep["episode_id"].(float64), float64(0))
-
 	dep := e.must(toolMemoryDeprecate, `{"bundle":"ops","path":"hosts/contabo-main","superseded_by":"hosts/other"}`)
 	assert.Equal(t, "deprecated", dep[keyStatus])
 	assert.Equal(t, "/hosts/other.md", dep["superseded_by"])
@@ -519,15 +469,15 @@ func TestMemoryTools(t *testing.T) {
 // memory_whoami is every server's.
 func TestToolGroups(t *testing.T) {
 	f := newFixture(t)
-	memory := []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate, toolMemoryRemember, toolMemoryWhoami}
+	memory := []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate, toolMemoryWhoami}
 	for name, c := range map[string]struct {
 		env  string
 		want []string
 	}{
 		"memory only":    {GroupMemory, memory},
-		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:8:8]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami)},
+		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:7:7]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami)},
 		GroupCore:        {GroupCore, []string{toolMemorySearch, toolMemoryGet, toolMemoryEdit, toolMemoryStore, toolMemoryWhoami}},
-		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate, toolMemoryRemember,
+		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate,
 			toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -535,7 +485,7 @@ func TestToolGroups(t *testing.T) {
 			e := &endpoint{t: t, url: served(t, srv), token: f.plain[tokenAdmin]}
 			assert.Equal(t, c.want, mustNames(t, e))
 			// A disabled group's tool is an unknown tool on this server.
-			for _, tool := range []string{toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryInbox, toolMemoryConsolidate} {
+			for _, tool := range []string{toolOKFLint, toolMemoryHealth, toolTaskList} {
 				if slices.Contains(c.want, tool) {
 					continue
 				}
@@ -548,8 +498,8 @@ func TestToolGroups(t *testing.T) {
 			assert.Equal(t, tokenAdmin, e.must(toolMemoryWhoami, `{}`)[keyName])
 		})
 	}
-	// Nothing given: every group, eighteen tools.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 18)
+	// Nothing given: every group, fifteen tools.
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 15)
 	all, err := ParseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)
@@ -1035,7 +985,7 @@ func TestHealthTool(t *testing.T) {
 
 	// A read tool at its house place: after okf_lint, before the tasks.
 	_, listing := e.rpc("tools/list", "")
-	assert.Equal(t, []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryInbox, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
+	assert.Equal(t, []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
 		mustNames(t, e))
 	for _, tool := range listing.Result.Tools {
 		if tool.Name != toolMemoryHealth {
@@ -1043,11 +993,10 @@ func TestHealthTool(t *testing.T) {
 		}
 		assert.Equal(t, true, tool.Annotations["readOnlyHint"], "memory_health changes nothing")
 		// The block is the service's own document: its nested fields are the
-		// schema's, the backlog included.
+		// schema's.
 		props, _ := tool.OutputSchema["properties"].(map[string]any)
 		nested, _ := props["hygiene"].(map[string]any)
 		blockProps, _ := nested["properties"].(map[string]any)
-		assert.Contains(t, blockProps, "backlog")
 		assert.Contains(t, blockProps, "by_writer")
 		assert.Contains(t, props, "rest_in")
 	}
@@ -1069,7 +1018,7 @@ func TestHealthTool(t *testing.T) {
 		assert.EqualValues(t, want, hyg[k], k)
 	}
 	assert.Equal(t, []any{map[string]any{"target": "gone.md", "references": float64(1)}}, hyg["most_wanted"], "the missing targets, the most wanted first")
-	assert.Equal(t, map[string]any{"episodes_waiting": float64(0)}, hyg["backlog"])
+	assert.NotContains(t, hyg, "backlog", "no queue waits behind a bundle")
 	assert.Equal(t, map[string]any{"key": "howto", "concepts": float64(4), "islands": float64(0), "unknown_keys": float64(0), "giants": float64(0), "one_word_titles": float64(0), "no_description": float64(1)},
 		hyg["by_folder"].([]any)[0], "the rows by folder, the most concepts first")
 	notes := groupRow(hyg["by_folder"], "notes")
@@ -1902,7 +1851,7 @@ func TestServeTransport(t *testing.T) {
 			require.NoError(t, err)
 			tools, err := cs.ListTools(ctx, nil)
 			require.NoError(t, err)
-			require.Len(t, tools.Tools, 18, "the writer's tools")
+			require.Len(t, tools.Tools, 15, "the writer's tools")
 			assert.Equal(t, toolMemorySearch, tools.Tools[0].Name, "in the house order")
 			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: toolMemoryGet, Arguments: map[string]any{keyBundle: opsBundle, keyPath: "hosts/contabo-main"}})
 			require.NoError(t, err)
@@ -2253,4 +2202,37 @@ func TestMemoryGetSectionAndVersion(t *testing.T) {
 	for _, args := range []string{`"section":"Steps"`, `"version":1`, `"version":1,"section":"Steps"`} {
 		assert.Contains(t, rw.fails(toolMemoryGet, `{"bundle":"beta","path":"notes/a",`+args+`}`), "bundle not found: beta", args)
 	}
+}
+
+// memory_search is narrowed to a path prefix and to what is not stale: both are the search's
+// own filters, so an excluded concept never takes a place, and `filtered` says what stale took out.
+func TestSearchIsNarrowedToAPathPrefixAndToStale(t *testing.T) {
+	f := newFixture(t)
+	f.put(t, opsBundle, "facts/one", "---\ntype: Note\n---\nреестр порта один\n")
+	f.put(t, opsBundle, "facts/old", "---\ntype: Note\nstale_after: 2020-01-01\n---\nреестр порта старый\n")
+	f.put(t, opsBundle, "glossary/two", "---\ntype: Note\n---\nреестр порта два\n")
+	_, err := f.svc.IndexPending(t.Context(), 10)
+	require.NoError(t, err)
+	e := f.endpoint(t, f.plain[tokenReader])
+	search := func(extra string) map[string]any {
+		return e.must(toolMemorySearch, `{"query":"реестр порта","bundle":"ops"`+extra+`}`)
+	}
+	paths := func(page map[string]any) []string {
+		hits := page["hits"].([]any)
+		out := make([]string, 0, len(hits))
+		for _, hit := range hits {
+			out = append(out, hit.(map[string]any)["path"].(string))
+		}
+		return out
+	}
+	assert.ElementsMatch(t, []string{"facts/one", "facts/old", "glossary/two"}, paths(search("")))
+	assert.ElementsMatch(t, []string{"facts/one", "facts/old"}, paths(search(`,"path_prefix":"facts/"`)))
+	assert.Empty(t, paths(search(`,"path_prefix":"nowhere/"`)), "a prefix nothing is under: an empty page, not an error")
+
+	fresh := search(`,"path_prefix":"facts/","stale":"exclude"`)
+	assert.Equal(t, []string{"facts/one"}, paths(fresh))
+	assert.EqualValues(t, 1, fresh["filtered"])
+	stale := search(`,"stale":"only"`)
+	assert.Equal(t, []string{"facts/old"}, paths(stale))
+	assert.EqualValues(t, 2, stale["filtered"])
 }

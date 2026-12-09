@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -149,49 +148,6 @@ func TestWorkerExpiresSessions(t *testing.T) {
 	tok, err := srv.svc.SessionToken(t.Context(), live)
 	require.NoError(t, err)
 	assert.Equal(t, []string{store.ScopeAdmin}, tok.Scopes)
-}
-
-// With a provider the pass gives the waiting episodes their backlog vectors
-// before the pending chunks. The log line says how many, never a note.
-func TestWorkerEmbedsWaitingEpisodes(t *testing.T) {
-	client := testdb.New(t)
-	srv := NewServer(&Config{HelixURL: urlLocalHelix, IndexInterval: 40 * time.Millisecond}, embed.NewFake(store.VectorDim))
-	logs := logSignal(make(chan string, 64))
-	require.NoError(t, srv.Start(context.Background(), client, slog.New(logs)))
-	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeRead, store.ScopeWrite}, nil)
-	require.NoError(t, err)
-	const note = "ЗаметкаCANARY-5177c2-worker: the worker must never log a note"
-	id, err := srv.svc.Remember(t.Context(), tok, "kb", note)
-	require.NoError(t, err)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); _ = srv.RunWorker(ctx) }()
-	logs.waitLog(t, "capsa: embedded waiting episodes")
-	cancel()
-	<-done
-	for {
-		select { // drain: nothing logged may carry the note
-		case msg := <-logs:
-			assert.NotContains(t, msg, note)
-		default:
-			goto drained
-		}
-	}
-drained:
-	// The queue carries the backlog vector once the pass gave it one; nil until then.
-	repo := store.New(client)
-	b, err := repo.GetBundle(t.Context(), "kb")
-	require.NoError(t, err)
-	queue, err := repo.ListEpisodeQueue(t.Context(), b.ID, 0, 10)
-	require.NoError(t, err)
-	require.Len(t, queue, 1)
-	assert.Equal(t, id, queue[0].ID, "the episode of the note that was remembered")
-	require.NotNil(t, queue[0].Vector, "the pass gave the episode its backlog vector")
-	page, err := srv.svc.Inbox(t.Context(), tok, "kb", 0, 0)
-	require.NoError(t, err)
-	assert.Equal(t, "vector", page.Mode)
-	assert.Equal(t, 1, page.Remaining)
 }
 
 // With no user the start says once how the first is made; the line names a command, never a secret.

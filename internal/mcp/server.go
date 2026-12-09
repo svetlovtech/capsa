@@ -50,10 +50,10 @@ const (
 	// names no file. TestCatalogRatchet holds its cap.
 	DefaultInstructions = "capsa is a memory and knowledge base for AI agents: OKF markdown concepts in bundles, found by meaning, or by words when no embeddings provider is set. " +
 		"Search first (memory_search), memory_get a file, memory_list a bundle; fields keeps a page or a search small. " +
-		"memory_store stores what must be found later; memory_remember only appends a note search does not find. A new concept's answer names near, the concepts it nearly repeats: update one of them unless the new one is truly apart. " +
-		"That log is a queue no model clears: memory_inbox lists what waits, a write with derived_from consolidates it, memory_consolidate marks it done. " +
+		"capsa is the store: a concept, a task and a task's note go in through its tools — never a file to import later. memory_store keeps what must be found later: status: draft when its place is unsure. " +
+		"A new concept's answer names near, its nearest concepts: update one unless truly apart. " +
 		"Tasks are work, not knowledge (task_list, task_claim next, task_update); claim context:true answers what the memory holds on it; " +
-		"what you cannot finish, or another agent can, is a task_create. Never write secrets."
+		"what you cannot finish, or another agent can, is a task_create (the tasks group); with no task tool, ask the operator and write nothing to files. Never write secrets."
 	DefaultMaxResultBytes = 32 << 10
 	// cacheTTL is the ttlMs of server/discover and tools/list.
 	cacheTTL = 60 * 1000
@@ -204,22 +204,17 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 	if len(skipped) > 0 {
 		sdk.AddReceivingMiddleware(refuseUnlisted(skipped))
 	}
-	// Added last, so run first: the SDK wraps the handler it has.
-	for from, to := range legacyNames {
-		sdk.AddReceivingMiddleware(legacyName(from, to))
-	}
 	s.servers[key] = sdk
 	return sdk
 }
 
 // The tool groups (CAPSA_TOOLS): the configuration decides what an agent sees, and a token's
-// scopes decide what it may call. The consolidation queue is a group of its own, not part of
-// memory. A token's catalog is the installation's groups met with its own (docs/mcp.md §3).
+// scopes decide what it may call. A token's catalog is the installation's groups met with its
+// own (docs/mcp.md §3).
 const (
-	GroupMemory      = "memory"
-	GroupConsolidate = "consolidate"
-	GroupTasks       = "tasks"
-	GroupLint        = "lint"
+	GroupMemory = "memory"
+	GroupTasks  = "tasks"
+	GroupLint   = "lint"
 	// GroupLiteral is the literal search (memory_grep), off by default: an empty CAPSA_TOOLS is every
 	// group but this one, and a list names it to turn it on. A token may carry it as its own group.
 	GroupLiteral = "literal"
@@ -230,14 +225,17 @@ const (
 
 // AllGroups is every group that is on by default, in the order they are documented; the literal
 // group is not among them.
-var AllGroups = []string{GroupMemory, GroupConsolidate, GroupTasks, GroupLint}
+var AllGroups = []string{GroupMemory, GroupTasks, GroupLint}
 
 // groupNames is every name a group list may hold: the groups and core.
 var groupNames = append(slices.Clone(AllGroups), GroupCore, GroupLiteral)
 
-// removedGroupSkills is the tool group of the Skill feature, which left capsa: an unknown group
-// like any other, and the message says it was removed.
-const removedGroupSkills = "skills"
+// A tool group that left capsa is an unknown group like any other, and the message says it
+// was removed — never silently.
+const (
+	removedGroupSkills      = "skills"
+	removedGroupConsolidate = "consolidate"
+)
 
 // groups is an enabled set; empty means all of them, and memory is always
 // one of them — it cannot be turned off, only narrowed to core.
@@ -254,8 +252,11 @@ func ParseGroups(s string) ([]string, error) {
 		if name == "" {
 			continue
 		}
-		if name == removedGroupSkills {
+		switch name {
+		case removedGroupSkills:
 			return nil, fmt.Errorf("unknown tool group %q (the skills group was removed: Skills left capsa; %s)", name, strings.Join(groupNames, ", "))
+		case removedGroupConsolidate:
+			return nil, fmt.Errorf("unknown tool group %q (the consolidate group was removed: memory is stored while the session lives — memory_store, a draft when its place is unsure, or task_create; %s)", name, strings.Join(groupNames, ", "))
 		}
 		if !slices.Contains(groupNames, name) {
 			return nil, fmt.Errorf("unknown tool group %q (%s)", name, strings.Join(groupNames, ", "))
@@ -307,7 +308,7 @@ func (g groups) met(tokGroups []string) groups {
 	} else if g.has(GroupCore) && t.has(GroupCore) {
 		out = append(out, GroupCore)
 	}
-	for _, name := range []string{GroupConsolidate, GroupTasks, GroupLint, GroupLiteral} {
+	for _, name := range []string{GroupTasks, GroupLint, GroupLiteral} {
 		if slices.Contains(g, name) && slices.Contains(t, name) {
 			out = append(out, name)
 		}
@@ -369,10 +370,7 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups) (order
 	add(true, scWrite, store.ScopeWrite, GroupMemory, editTool.Name, func() { addTool(&order, sdk, editTool, s.edit) })
 	add(true, scWrite, store.ScopeWrite, GroupMemory, putTool.Name, func() { addTool(&order, sdk, putTool, s.put) })
 	add(false, scWrite, store.ScopeWrite, GroupMemory, deprecateTool.Name, func() { addTool(&order, sdk, deprecateTool, s.deprecate) })
-	add(false, scWrite, store.ScopeWrite, GroupMemory, rememberTool.Name, func() { addTool(&order, sdk, rememberTool, s.remember) })
 	add(false, scRead, store.ScopeRead, GroupLiteral, grepTool.Name, func() { addTool(&order, sdk, grepTool, s.grep) })
-	add(false, scRead, store.ScopeRead, GroupConsolidate, inboxTool.Name, func() { addTool(&order, sdk, inboxTool, s.inbox) })
-	add(false, scWrite, store.ScopeWrite, GroupConsolidate, consolidateTool.Name, func() { addTool(&order, sdk, consolidateTool, s.consolidate) })
 	add(false, scRead, store.ScopeRead, GroupLint, lintTool.Name, func() { addTool(&order, sdk, lintTool, s.lint) })
 	add(false, scRead, store.ScopeRead, GroupLint, healthTool.Name, func() { addTool(&order, sdk, healthTool, s.health) })
 	add(false, scRead, store.ScopeRead, GroupTasks, taskListTool.Name, func() { addTool(&order, sdk, taskListTool, s.taskList) })
@@ -418,32 +416,6 @@ func slimOutput(s *jsonschema.Schema) {
 	}
 	if s.Items != nil {
 		slimOutput(s.Items)
-	}
-}
-
-// legacyNames are a tool's former names, for the one release after a rename: memory_put was
-// renamed memory_store (docs/mcp.md §3). A call to a former name is the call to the tool
-// with the hint beside it; a former name is in no tools/list.
-var legacyNames = map[string]string{"memory_put": putTool.Name}
-
-// legacyName answers a call to from as the call to to, with the hint that
-// from is going. It is added after refuseUnlisted, which makes it run
-// before it: the call meets the scope rule under the tool's name.
-func legacyName(from, to string) gomcp.Middleware {
-	hint := fmt.Sprintf("%s is now %s and is removed in the next release: call %s.", from, to, to)
-	return func(next gomcp.MethodHandler) gomcp.MethodHandler {
-		return func(ctx context.Context, method string, req gomcp.Request) (gomcp.Result, error) {
-			call, ok := req.(*gomcp.CallToolRequest)
-			if !ok || call.Params == nil || call.Params.Name != from {
-				return next(ctx, method, req)
-			}
-			call.Params.Name = to
-			res, err := next(ctx, method, req)
-			if out, is := res.(*gomcp.CallToolResult); err == nil && is {
-				out.Content = append(out.Content, &gomcp.TextContent{Text: hint})
-			}
-			return res, err
-		}
 	}
 }
 

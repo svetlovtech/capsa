@@ -142,15 +142,14 @@ lookups answered 0.38–0.98 ms p50. The lookups keep no memory
 more.
 
 **The seek by a time (measured 2026-12-08).** No index of a time is in the
-contract. `Repo.FirstChangeSince` and `Repo.EpisodesInWindow`
-(`internal/store/seek.go`) find the first row at or after an instant by a
-binary search over the counter. Conditions of every number to the end of this
+contract. `Repo.FirstChangeSince` (`internal/store/seek.go`) finds the
+first row at or after an instant by a binary search over the counter. Conditions of every number to the end of this
 section: the server of the sources above, and synthetic rows through the
 graph's own indexes, in batches of 2,000 — 100,000 `Audit` rows (a tenth
-hidden from the feed) and 50,000 `Episode` rows, their times over a year back
-from the run, nine tenths over the first eleven months and a tenth over the
-last month — written as the product writes them, an i64 of milliseconds. p50 /
-p95 in ms at three points of the year.
+hidden from the feed), their times over a year back from the run, nine tenths
+over the first eleven months and a tenth over the last month — written as the
+product writes them, an i64 of milliseconds. p50 / p95 in ms at three points
+of the year.
 
 Without an index (15 calls a point). A filter on a time reads every row of
 the label, whatever the point and however many rows match: about 35 µs a row.
@@ -159,21 +158,16 @@ the label, whatever the point and however many rows match: about 35 µs a row.
 |---|---|---|---|
 | the first change: `at ≥ T`, `ORDER BY seq`, one row | 4492 / 6060 | 3760 / 4248 | 3816 / 4136 |
 | the same filter, no order (a label scan) | 4.4 / 8.0 | 1764 / 1852 | 3800 / 5588 |
-| episodes: the admin route's shape — on `seq` from the top, the window beside | 2170 / 2549 | 524 / 599 | 9.95 / 13.9 |
 
-With a range index on the time — `audit.at` and `episode.happened_at`,
-ascending, created as `Ensure` creates every index (50 calls a point). The
-build over the seeded rows took 3.58 s and 2.76 s over 101,000 audit rows and
-1.33 s over 50,000 episodes; a read went out every 100 ms meanwhile and every
-one was answered, the slowest in 9 ms.
+With a range index on the time — `audit.at`, ascending, created as `Ensure` creates every index (50 calls a point). The
+build over the seeded rows took 3.58 s and 2.76 s over 101,000 audit rows; a
+read went out every 100 ms meanwhile and every one was answered, the slowest
+in 9 ms.
 
 | The request | Beginning | Middle | Last month |
 |---|---|---|---|
 | the first change: `at ≥ T`, `ORDER BY at` — the seek | 0.72 / 1.04 | 0.69 / 1.40 | 0.72 / 2.96 |
 | the first change: `at ≥ T`, `ORDER BY seq` — not served (one point, 15 calls) | 4725 / 5569 | — | — |
-| episodes: two bounds, one day wide | 11.6 / 14.5 | 922 / 1010 | 1836 / 2386 |
-| episodes: the seek, then a page on `seq` | 3.62 / 4.63 | 3.69 / 4.51 | 3.58 / 4.36 |
-| episodes: the admin route's shape (3 calls) | 1882 / 1883 | 1782 / 1862 | 1795 / 1867 |
 
 The second way (50 searches a point): the smallest `seq` whose `at` is at or
 after T, by ⌈log₂ N⌉ probes — `seq ≥ mid`, ordered by `seq`, one row, a hit
@@ -185,60 +179,20 @@ row.
 
 **The ruling (2026-12-08): the binary search, and no index.** The search
 needs no index, no build and no schema, and the plan of no other read moves.
-An index costs the first start of every process one build — 3.6 s + 1.3 s
-over 150,000 rows (36 µs a row) — and two bounds cost the position of the
-window, not its width; the index on `happened_at` moves the console's read
-from 9.95 ms to 1.8 s for a recent window (measured without the route's
-`bundle_id` filter). The writes cost nothing measurable with the index (1,000
-one-row writes, p50 1.9 ms, p95 2.9–3.9 ms with and without).
+An index costs the first start of every process one build — 3.6 s over
+100,000 rows (36 µs a row). The writes cost nothing measurable with the
+index (1,000 one-row writes, p50 1.9 ms, p95 2.9–3.9 ms with and without).
 `ExprTimestamp()` stores an i64 of milliseconds and a datetime constant stores
 a datetime; a bound of one type never matches a row of the other, and no build
-says so. `Episode.happened_at` stays without an index until every read that
-filters it is a one-bound seek; `audit.at` is the one index worth adding when
-a seek must be one request.
+says so. `audit.at` is the one index worth adding when a seek must be one
+request.
 
-**The console's page through the seek (measured 2026-12-08).**
-`Repo.EpisodeLogInWindow` (`internal/store/episode_log_window.go`) reads a
-window of one bundle's log through the seek: two searches open the window,
-ONE request reads the window's rows on `seq` above its floor, to the span of
-the counter between the two (every bundle's; a foreign bundle's are dropped in
-the store), and one more reads the citations of the page; the filters and the
-total are Go's over those rows. Conditions: the server and the seeding above —
-50,000 `Episode` rows over a year, in five bundles — and the route's own
-shape: one bundle's page of 50, 10,000 of the 50,000 rows; `since` at the
-point of the year, `until` a day or a month later; 3 calls a point from the
-head, 20 through the seek. The two readings answered the same rows and the
-same total at every point.
-
-| The window (rows in the label, of the bundle) | The read | Beginning | Middle | Last month |
-|---|---|---|---|---|
-| a day (134, 27; the last month 167, 34) | from the head | 1158.09 / 1620.65 | 818.65 / 1119.67 | 798.26 / 879.90 |
-| | through the seek | 49.78 / 87.77 | 25.96 / 30.58 | 32.14 / 42.95 |
-| a month (4,091, 806; the last month 500, 100) | from the head | 856.98 / 1282.18 | 461.16 / 519.79 | 256.94 / 375.89 |
-| | through the seek | 161.95 / 180.52 | 121.69 / 136.12 | 45.02 / 64.07 |
-| a month, the text (45, 46 and 5 rows) | from the head | 313.19 / 325.92 | 327.64 / 330.72 | 326.57 / 391.52 |
-| | through the seek | 118.67 / 132.35 | 134.04 / 202.45 | 40.27 / 55.70 |
-| a month, an actor with waiting — no row matches | from the head | 490.39 / 515.73 | 490.50 / 548.85 | 530.40 / 550.21 |
-| | through the seek | 118.77 / 139.79 | 122.67 / 140.52 | 37.90 / 59.22 |
-
-The whole year (50,000 rows) costs 1213.25 / 1252.88 ms through the seek and
-174.71 / 219.75 ms from the head with no bound given, so the log's own page
-(`Service.Episodes`) stays the read from the head. Through the seek a page is
-about 36 requests. `queries.missing_indexes` names the two properties the read
-from the head filters on — `Episode.happened_at (node range)` and
-`Episode.actor (node equality)` — and nothing the read through the seek sends,
-which filters `seq` alone.
-
-**What the read assumes.** The two searches assume what the seek above
-assumes: `seq` and the server's clock rise together. After the clock stepped
-back, an episode whose time is inside the window can stand outside the span
-the searches found — above the ceiling or below the floor — and the read does
-not reach it; the rows it reaches are kept by their own time, so none outside
-the window enters it. A feed opened at a time rests on the same search: after
-a step, a change written before it, at a time at or after the bound, stays
-below the cursor and is skipped, and a change from before the time, written
-after the step, is shown. The tests beside `internal/store/seek.go` and
-`episode_log_window.go` pin each answer; none of it is measured on the
+**What the read assumes.** The seek assumes that `seq` and the server's
+clock rise together. A feed opened at a time rests on it: after the clock
+stepped back, a change written before the step, at a time at or after the
+bound, stays below the cursor and is skipped, and a change from before the
+time, written after the step, is shown. The tests beside
+`internal/store/seek.go` pin each answer; none of it is measured on the
 engine's own clock.
 
 The feed narrowed to one concept (measured 2026-12-09, `BenchmarkAuditPath`,
@@ -432,10 +386,8 @@ spike's own loader): 75 questions, the product's own vectors.
   `backend_runet_ip` is found by `backend`; there is no stemming; a run of Han
   or kana characters is one term, so Chinese and Japanese are not searchable
   by word; camelCase is not split. A string-array property is one document;
-  terms are ORed; there is no phrase, prefix or fuzzy match. A second text
-  index is on `Episode.content` (2026-12-06): `memory_inbox` with `q` finds the
-  waiting episodes by their words through it, the score read through a named
-  binding (a `ValueMap` names no `$score`).
+  terms are ORed; there is no phrase, prefix or fuzzy match. A BM25 score is read
+  through a named binding (a `ValueMap` names no `$score`; 2026-12-06).
 - The vector index has one dimension and one metric, stored as `f32`. A record
   without the property is not indexed, and a wrong dimension, a NaN, a zero or
   a null fails the write; a pending chunk has no `embedding` property. HNSW
@@ -443,6 +395,44 @@ spike's own loader): 75 questions, the product's own vectors.
   tail (top-20 identical on 73 of 75 questions).
 - No fusion and no reranking in the engine: the application fuses and reranks
   ([design.md](design.md)).
+
+A path prefix and a stale filter on a search (`path_prefix` and `stale` in
+[mcp.md](mcp.md) §6). Measured 2026-12-09 on a throwaway server of the
+pinned image, one process, without `-race`, through the store's two
+searches: one bundle of 300 concepts in 10 folders of 30, one chunk each
+with a unit vector of 1024 dimensions from a fixed seed; `limit = 20`; 15
+runs after 2 warm-ups. With a prefix that keeps every concept, the top 20
+are the search's own, in order, in both modes
+(`TestAPrefixThatKeepsEveryConceptChangesNoHit`).
+
+| Prefix | Concepts kept | Vector, p50 | Word, p50 | Hits outside the prefix |
+|---|---|---|---|---|
+| none | 300 | 10.2 ms | 7.1 ms | — |
+| `f` | 300 | 12.2 ms | 7.5 ms | 0 |
+| `f03` | 30 | 5.7 ms | 5.5 ms | 0 |
+
+- The prefix is a filter on the concept's `path` inside the traversal, and
+  `path` has no index: the engine's diagnostics name no scan of it.
+- One bound on the key alone is not exact. The same day, three bundles of
+  300 concepts and a prefix that keeps a tenth: 17 of the 20 hits sorted
+  after the prefix. A filter on the path needs no bundle's slug.
+
+The stale filter reads the candidates four times the limit wide. The same
+day and server: 200 concepts with one chunk each, the vectors of the test
+provider, `limit = 8` through the service, first with every concept fresh,
+then with every one stale.
+
+| The bundle's concepts | `stale` | Hits | `filtered` | p50 |
+|---|---|---|---|---|
+| fresh | none | 8 | 0 | 16.0 ms |
+| fresh | `exclude` | 8 | 0 | 16.3 ms |
+| fresh | `only` | 0 | 32 | 16.5 ms |
+| stale | none | 8 | 0 | 17.0 ms |
+| stale | `exclude` | 0 | 32 | 17.8 ms |
+| stale | `only` | 8 | 0 | 18.3 ms |
+
+The wider read costs nothing measurable: every row is within the spread of
+the runs.
 
 A concept's nearest concepts, for the near edges ([design.md](design.md), "Near
 edges"). Measured 2026-12-09 on a throwaway server of the pinned image, one
@@ -610,7 +600,7 @@ each), against 31–45 ms at 1 ms and at 5, and sent unawaited they gained
     `warn` that keeps the engine's lines. A line whose label and property the
     contract indexes names the index and what builds it — the next start of a
     process, or `capsa doctor --fix` at once; any other line is repeated and
-    names nothing to run, as `Audit.at` and `Episode.happened_at` do
+    names nothing to run, as `Audit.at` does
     (section 3, "The seek by a time").
 - The query log: counters for the statistics, a retention for the rows
   (measured 2026-12-05, `BenchmarkH1QueryLog`, `BenchmarkH1SearchRows`,
@@ -655,15 +645,13 @@ each), against 31–45 ms at 1 ms and at 5, and sent unawaited they gained
 
 ## 8. Not measured
 
-- The seek by a time (section 3): the binary search on a real graph; a bundle
-  with few episodes among many on the page after the seek; many rows sharing
-  one millisecond (an import's batch); a million rows with the two indexes on
+- The seek by a time (section 3): the binary search on a real graph; many rows
+  sharing one millisecond (an import's batch); a million rows with the index on
   disk; two processes building one index at a start; v0.0.20 on a graph
-  holding them; the admin route's shape after an index on `happened_at`, with
-  the route's `bundle_id` filter. A clock that stepped back is not measured on
-  the engine's own clock: what the seek answers over rows seeded out of order
-  is pinned by the tests beside `internal/store/seek.go` and
-  `episode_log_window.go`, under "What the read assumes", section 3.
+  holding it. A clock that stepped back is not measured on the engine's own
+  clock: what the seek answers over rows seeded out of order is pinned by the
+  tests beside `internal/store/seek.go`, under "What the read assumes",
+  section 3.
 - The product's own numbers on a corpus of another size. Measured 2026-12-05
   through the product on the graph (5,758 chunks): the vectors 80.0 % R@5 and
   MRR@10 0.641, 90.0 % / 0.761 with `rerank-3-lite`, the word search 58.6 % /

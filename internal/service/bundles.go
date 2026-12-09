@@ -24,12 +24,9 @@ type BundleInfo struct {
 	Pending int `json:"pending_chunks"`
 	// Chunks is every chunk of the bundle; Indexed those with a vector of the
 	// configured identity — «chunks indexed of all» is the pair.
-	Chunks  int64 `json:"chunks"`
-	Indexed int64 `json:"indexed"`
-	// EpisodesWaiting is the bundle's queue: notes memory_remember wrote that no agent
-	// consolidated yet.
-	EpisodesWaiting int64           `json:"episodes_waiting"`
-	Settings        json.RawMessage `json:"settings"`
+	Chunks   int64           `json:"chunks"`
+	Indexed  int64           `json:"indexed"`
+	Settings json.RawMessage `json:"settings"`
 	// CreatedAt is the server's time of bundle.create (or of the import that made it).
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -45,7 +42,7 @@ func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 	for i := range rows {
 		r := &rows[i]
 		out = append(out, BundleInfo{ID: r.ID, Slug: r.Slug, Title: r.Title, Description: r.Description, OKFVersion: r.OKFVersion,
-			Concepts: r.Concepts, Pending: int(r.Pending), Chunks: r.Chunks, Indexed: r.Indexed, EpisodesWaiting: r.Waiting,
+			Concepts: r.Concepts, Pending: int(r.Pending), Chunks: r.Chunks, Indexed: r.Indexed,
 			Settings: r.Settings, CreatedAt: r.CreatedAt})
 	}
 	return out, nil

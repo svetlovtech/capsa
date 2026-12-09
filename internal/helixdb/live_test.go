@@ -100,8 +100,8 @@ func dropEveryIndex(ctx context.Context, t *testing.T, c *Client) {
 	}
 }
 
-// On a graph with no index, Ensure builds every index but the vector ones
-// when no width is given, exactly those two once one is, and nothing more afterwards.
+// On a graph with no index, Ensure builds every index but the vector one
+// when no width is given, exactly that one once one is, and nothing more afterwards.
 func TestLiveEnsureBuildsTheWholeSchema(t *testing.T) {
 	c, ctx := live(t)
 	dropEveryIndex(ctx, t, c)
@@ -111,11 +111,11 @@ func TestLiveEnsureBuildsTheWholeSchema(t *testing.T) {
 
 	built, err := c.Ensure(ctx, 0)
 	require.NoError(t, err)
-	require.Equal(t, names(Indexes(0)), built, "an empty graph, no width: every index but the two vector ones")
+	require.Equal(t, names(Indexes(0)), built, "an empty graph, no width: every index but the vector one")
 
 	built, err = c.Ensure(ctx, 1024)
 	require.NoError(t, err)
-	require.Equal(t, []string{IdxChunkVector, IdxEpisodeVec}, built, "the two vector ones at the width")
+	require.Equal(t, []string{IdxChunkVector}, built, "the vector one at the width")
 
 	built, err = c.Ensure(ctx, 1024)
 	require.NoError(t, err)

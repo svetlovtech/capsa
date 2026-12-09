@@ -23,7 +23,7 @@ const (
 
 var healthTool = &gomcp.Tool{
 	Name: "memory_health",
-	Description: "Show a bundle's hygiene — where the mess is: islands, giants, dangling targets, stale, the unknown keys, the rows by folder, type and writer, the backlog; with no bundle, one line of figures a bundle this token may read. " +
+	Description: "Show a bundle's hygiene — where the mess is: islands, giants, dangling targets, stale, the unknown keys, the rows by folder, type and writer; with no bundle, one line of figures a bundle this token may read. " +
 		"No finding a line (okf_lint); changes nothing.",
 	Annotations: &readOnly,
 	InputSchema: json.RawMessage(healthSchema),
@@ -51,17 +51,16 @@ type healthOutput struct {
 // healthLine is one bundle of the unnamed answer: its slug and the summary's
 // counts, none of its rows.
 type healthLine struct {
-	Bundle          string `json:"bundle"`
-	Concepts        int    `json:"concepts"`
-	Current         int    `json:"current"`
-	Errors          int    `json:"errors"`
-	Warnings        int    `json:"warnings"`
-	Islands         int    `json:"islands"`
-	Giants          int    `json:"giants"`
-	DanglingLinks   int    `json:"dangling_links"`
-	MissingTargets  int    `json:"missing_targets"`
-	Stale           int    `json:"stale"`
-	EpisodesWaiting int    `json:"episodes_waiting"`
+	Bundle         string `json:"bundle"`
+	Concepts       int    `json:"concepts"`
+	Current        int    `json:"current"`
+	Errors         int    `json:"errors"`
+	Warnings       int    `json:"warnings"`
+	Islands        int    `json:"islands"`
+	Giants         int    `json:"giants"`
+	DanglingLinks  int    `json:"dangling_links"`
+	MissingTargets int    `json:"missing_targets"`
+	Stale          int    `json:"stale"`
 }
 
 // health answers the hygiene of the bundle named, or a line a bundle of
@@ -121,7 +120,7 @@ func healthLineOf(h *service.Hygiene) healthLine {
 	return healthLine{
 		Bundle: h.Bundle, Concepts: h.Concepts, Current: h.Current, Errors: h.Errors, Warnings: h.Warnings,
 		Islands: h.Islands, Giants: h.Giants, DanglingLinks: h.DanglingLinks, MissingTargets: h.MissingTargets,
-		Stale: h.Stale, EpisodesWaiting: h.Backlog.EpisodesWaiting,
+		Stale: h.Stale,
 	}
 }
 
@@ -133,7 +132,7 @@ func (o *healthOutput) fitSummary(s *Server) {
 	h := o.Hygiene.HygieneSummary
 	asIs := func() any {
 		c := *o
-		c.Hygiene = &service.Hygiene{HygieneSummary: h, Backlog: o.Hygiene.Backlog}
+		c.Hygiene = &service.Hygiene{HygieneSummary: h}
 		return &c
 	}
 	for _, cut := range []func() bool{

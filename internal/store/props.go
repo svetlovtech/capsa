@@ -6,7 +6,7 @@ package store
 const (
 	// $id is a node's id.
 	propID = "$id"
-	// content is the content of a concept, an episode, a version, a link's source.
+	// content is the content of a concept, a version, a link's source.
 	propContent = "content"
 	// text is the text of a chunk, of a task's note, of the literal search.
 	propText = "text"
