@@ -24,6 +24,8 @@ const (
 	propPath = "path"
 	// version is the version of a concept.
 	propVersion = "version"
+	// imported marks a version an import wrote; absent on every other.
+	propImported = "imported"
 	// updated_at is the time of a concept's last change.
 	propUpdatedAt = "updated_at"
 	// description is the description of a concept.

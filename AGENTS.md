@@ -149,7 +149,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `internal/updatecheck/` | The release check: `New(current, on, …)`, `(*Checker).Check`, `.Latest`, `.State`, `.Run`, `Newer`, `RetryAfter`. | The one call capsa makes on its own to a third party: one GET of GitHub's latest release, no token, no body, the running version in the `User-Agent`. `capsa serve` alone runs its schedule (a minute after the start, then once a day); never `capsa mcp`, never a test — a Config built by hand is off, and a test sets the clock, the client and the address. A failure is a class (`timeout`, `unreachable`, `status`, `shape`), never an error to a user and never a line above `debug`. |
 | `internal/rerank/` | The optional cross-encoder stage: `APIForHost`. | Off unless `CAPSA_RERANK_BASE_URL` is set, then on for the words and off for the vectors (`CAPSA_RERANK_WORDS`, `CAPSA_RERANK_VECTOR`); one call is bounded by `CAPSA_RERANK_TIMEOUT_SECONDS` (30 s); a failure falls back to the search order. Every HTTP exchange is reported to the meter once it has returned (`Config.Report`). |
 | `internal/usage/` | `Call`, `Role`, `Kind`, `Reporter`, `Send`, `HostOf`; the `Meter` (`meter.go`: `NewMeter`, `Bind`, `Report`, `Flush`, `Close`, `Held`). | One call per HTTP exchange, reported by the client that sent it once it has returned: a batch split in two is two, a retried request's failure is a call that failed, the fallback's is on its own host, and a cached query sends nothing and counts nothing. The endpoint's host alone — never the user info of an address. The tokens are the provider's own: a call whose answer reports none is counted under `no_usage` and adds none. The meter holds its deltas and grows the rows in one unawaited request ten seconds after its last flush, and once more before the process ends; a failed flush is held again and is one log line of counts. `Config.Meter` is made once per process in `cli.load`; a `Config` built by hand has none and counts nothing. |
-| `internal/service/` | Domain logic: import/export, put/deprecate (`near.go`: `NearOf`), `Search` (vector → reranker → `lexRerank` → `diversify`), the near pass (`near_pass.go`: `NearPass`, `NearPassAll`, `NearWaiting`, `NearEdges`), the hygiene of a stored bundle (`hygiene.go`), tokens, indexing, logs, the providers' use as the route answers it (`usage.go`: `Usage`, the rows of the days asked and their sums per role and kind, `usd` at the operator's price), `users.go` (the console's login: PBKDF2-HMAC-SHA256 at 600,000, the throttle, `Login`, `SessionToken` (ONE read; the token is named by the login the session carries), `Logout`, `ExpireSessions`, `AddUser`), and `mayWrite`, the write-scope check at every tool and route that writes a concept. | It never speaks to the graph. `NearOf` is a read of its own after the write, never inside its request, and unlogged. The near pass asks no provider and no model. The reranker gets the best chunk of each of the first `RerankCandidates` concepts (`onePerConcept`); `diversify` keeps one chunk of a concept among the first eight hits. |
+| `internal/service/` | Domain logic: import/export, put/deprecate (`near.go`: `NearOf`), `Search` (vector → reranker → `lexRerank` → `diversify`), the near pass (`near_pass.go`: `NearPass`, `NearPassAll`, `NearWaiting`, `NearEdges`), the hygiene of a stored bundle (`hygiene.go`), tokens, indexing, logs, the providers' use as the route answers it (`usage.go`: `Usage`, the rows of the days asked and their sums per role and kind, `usd` at the operator's price), `users.go` (the console's login: PBKDF2-HMAC-SHA256 at 600,000, the throttle, `Login`, `SessionToken` (ONE read; the token is named by the login the session carries), `Logout`, `ExpireSessions`, `AddUser`), and `mayWrite`, the write-scope check at every tool and route that writes a concept, and `writable` (`scopes.go`), the bundle's policy beside it: `x-capsa-write: read_only` refuses every write but the import's, before any read. | It never speaks to the graph. `NearOf` is a read of its own after the write, never inside its request, and unlogged. The near pass asks no provider and no model. The reranker gets the best chunk of each of the first `RerankCandidates` concepts (`onePerConcept`); `diversify` keeps one chunk of a concept among the first eight hits. |
 | `internal/service/edit.go`, `write_options.go` | `EditConcept` (`Edit{Section, Content, Append, Delete, Rename}`); `ExpectVersion`, `MustNotExist`, `ErrVersionConflict`, `StoredVersion`. | `expected_version` means one thing everywhere: absent is no check, `0` creates only, `n` must match. A retried write of unchanged content is a no-op success, never a conflict. A section edit refuses every Task (`ErrTaskBody`). |
 | `internal/service/rows.go` | `chunkInputs`, `linkInputs`, `conceptRow`: a parsed concept onto the rows the store takes — the concept, its chunks, its links — and the links made again from the stored files (`relinkBundleWith`). | |
 | `internal/service/changes.go` | The change feed: `Changes(ctx, tok, since *int64, bundle, limit)`, `ChangesAt(ctx, tok, at, bundle, limit)`, `Change`, `ChangePage`. | Identifiers and versions only. An absent `since` is a baseline at the head; `0` is the beginning. A time no row is at or after answers the baseline's page. The token's bundle restriction holds as on every read. |
@@ -388,12 +388,16 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   halves down to one text. A chunk the model cannot take is left pending and
   tried by the next pass (`indexProbe`, 8); only a provider that stores nothing
   after eight texts alone ends the import with an error.
-- `capsa import` leaves a claimed task alone: not written, not pruned, the paths
-  on stderr, counted `claimed_left`, exit 0. `--prune` without `--yes` deletes
-  at most a tenth of the bundle: above it the files are stored, nothing is
-  deleted, and the command exits 1 naming what would go. `--exclude` leaves its
-  patterns out: never linted, never stored, counted `excluded`; with `--prune`
-  it needs `--yes`.
+- `capsa import` stores a file only over what the last import wrote. A concept
+  changed in capsa stands when its file did not (`kept`); when both changed,
+  the file is a conflict, named on stderr, and `--yes` takes it. A file a live
+  lease keeps from being written is counted `claimed_left`, exit 0. `--prune`
+  takes back only what an import gave: a concept written in capsa since stays,
+  counted `kept_native`. Without `--yes` it deletes at most a tenth of what an
+  import gave: above it the files are stored, nothing is deleted, and the
+  command exits 1 naming what would go. `--exclude` leaves its patterns out:
+  never linted, never stored, counted `excluded`; with `--prune` it needs
+  `--yes`.
 - `capsa doctor`: a `warn` leaves `ready` true and names what to run — a server
   without `HELIX_DATA_DIR` (all is lost at its stop), a query without its index
   under `queries.missing_indexes` (the seek by a time needs none). A server that
@@ -416,6 +420,10 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
 - A `read`-scope token gets 401/403 from anything that writes; the admin API
   needs `admin`; a bundle-restricted admin token gets 403 from the routes of the
   whole installation ([SECURITY.md](SECURITY.md)).
+- A bundle whose manifest says `x-capsa-write: read_only` is written by `capsa
+  import` alone: every other write is refused with `ErrReadOnly` before any
+  read, and the admin API answers 403. To change the bundle, change its files
+  and import them; an import whose manifest lacks the key makes it writable.
 - On the admin API: 401 — no credentials, a session that ran out or belongs to a
   disabled user (its cookie is cleared), or a session cookie from outside
   loopback. 403 — a token without the scope, or a cookie from another origin

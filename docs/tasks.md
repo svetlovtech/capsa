@@ -86,10 +86,12 @@ each path (a foreign bundle reads as `ErrNoBundle`, a write into one is
 | --- | --- |
 | The lease invariant | No write path changes a claimed task but its holder's. The guard is the repository's (`leaseGuard`), judged in the request that writes, on the server's clock. |
 | A token's write | `WriteOptions.ExceptLeaseOf` counts a lease of another token, ran out or not: the write is refused with `store.ErrLeaseHeld`, naming the holder. The holder's own put lands; a put of the same content changes nothing and is never refused. |
-| A write with no token | `WriteOptions.AnyLeaseRefuses` counts live leases alone: the CLI's fixer, `okf_lint` and `capsa import` leave a claimed task alone. The import counts what it left (`claimed_left`), names the paths on stderr and exits 0. |
+| A write with no token | `WriteOptions.AnyLeaseRefuses` counts live leases alone: the CLI's fixer, `okf_lint` and `capsa import` leave a claimed task alone. The import counts what a lease kept it from writing (`claimed_left`), names the paths on stderr and exits 0. |
+| A prune | Takes back only what an import gave: a task claimed or made in capsa stays, counted `kept_native`. |
 | A section edit | Refuses every Task (`ErrTaskBody`): the body is the work and the outcome. |
 | The janitor | `ExpireTaskLeases` removes the lease that ran out before the write, which is refused while a live lease sits on the task. |
 | A note | Follows the invariant: while a lease of another token sits on the task, ran out or not, the note is refused. Its audit action is `task.note`, with identifiers only. |
+| A read-only bundle | `x-capsa-write: read_only` in the bundle's manifest refuses every transition and a note with `ErrReadOnly` before the lease is asked. No row is written and no lease is taken; only `capsa import` writes the bundle. |
 | Errors | `ErrNoBundle`, `store.ErrNotFound` → 404; `ErrForbidden` → 403; `ErrInvalidTask`, `ErrNotATask`, `ErrTaskNotReady`, `ErrInvalidPath` → 400; `ErrTaskClaimed`, `ErrTaskNotClaimed`, `ErrLeaseExpired`, `ErrVersionConflict`, `ErrExists` → 409. Over MCP each is `Error: …` text. |
 | Views | `TaskView` is `{path, title, status, version, depends_on[], blocked_by[], ready, notes, lease?{holder, expires_at}}`. `ClaimedTask` is the `ConceptView` plus `holder` and `lease_expires_at`. |
 | Audit | One row per transition, written in the same request as its last entry: `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.cancel`, `task.release`, `task.reopen` (detail `from`). A renewal and a handoff write no row of their own. The detail holds identifiers and versions. |

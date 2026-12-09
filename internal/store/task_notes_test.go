@@ -274,7 +274,13 @@ func TestTaskDeleteDropsItsNotes(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "dropped")
-	task, _ := seedTask(t, r, b, "tasks/one")
+
+	// The prune takes back only what an import gave: one task carries the mark, the other none.
+	one := concept(b.ID, "tasks/one", "tasks/one")
+	one.Type = okf.TaskType
+	made, err := r.UpsertConceptIf(ctx, one, actorImport, WriteOptions{Imported: true})
+	require.NoError(t, err)
+	task := made.ID
 	kept, _ := seedTask(t, r, b, "tasks/kept")
 	me := tokenID(1)
 	for _, task := range []int64{task, kept} {

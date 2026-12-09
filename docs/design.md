@@ -280,6 +280,16 @@ reverse edge is made. capsa defines no relation: the bundle names the kind, and 
 mapped field is not an unknown key (`CAPSA-W005`), and the edge it makes counts for `CAPSA-I015`.
 Not built: a reverse edge by the mapping, an edge between bundles.
 
+2026-12-09: an import stores a file only over its own last write, and a prune takes back only
+what an import gave. Capsa is the store of record: an agent writes into it while the session
+lives, and a directory synced from files must not take that write away in silence. The base is
+the content hash of the concept's newest version an import wrote, and the file and the store are
+each compared with it: the file alone changed is stored, the store alone changed stands
+(`kept`), and both changed is a conflict that `--yes` or the file settles. A concept with no
+version on record is stored as before (`taken_unknown_base`), so that a graph from before
+versions were kept is not a wall. A bundle that must stay a mirror of its files says
+`x-capsa-write: read_only`, and every write but the import's is refused.
+
 Rejected outright: typed relations, MCP resources as a second read path for concepts
 (the `io.modelcontextprotocol/skills` extension alone may narrow this, if anyone
     asks for it, with a commit that says why), an LLM gateway and agent-issued
