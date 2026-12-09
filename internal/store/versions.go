@@ -199,6 +199,32 @@ func (r *Repo) ImportBases(ctx context.Context, conceptIDs []int64) (map[int64]I
 	return bases, nil
 }
 
+// StoredConcept is a concept as the bundle's own listing shows it.
+type StoredConcept struct {
+	ID   int64
+	Hash string
+}
+
+// StoredHashes answers each concept of the bundle by path with its id and
+// the content hash it stores: one read, every row. An unknown bundle has none.
+func (r *Repo) StoredHashes(ctx context.Context, bundleID string) (map[string]StoredConcept, error) {
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("bundle_id", bundleID).Props(propID, propPath, "content_hash"))
+	if err != nil {
+		return nil, opErr(storedHashesOp, err)
+	}
+	out := make(map[string]StoredConcept, len(rows))
+	for i := range rows {
+		if err := rows[i].Err(); err != nil {
+			return nil, fmt.Errorf("%s: %w", storedHashesOp, err)
+		}
+		out[rows[i].Str(propPath)] = StoredConcept{ID: rows[i].ID(), Hash: rows[i].Str("content_hash")}
+	}
+	return out, nil
+}
+
+// storedHashesOp is the operation every error of StoredHashes carries.
+const storedHashesOp = "stored hashes"
+
 // importTally follows one concept's versions as they are read: the newest
 // of them, and the newest an import wrote.
 type importTally struct {
