@@ -172,18 +172,22 @@ release:
 
     A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, consolidated by the agent, served over MCP.
 
-    The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.3.5:**
+    The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.3.6:**
 
-    - **`capsa init`: one command from nothing to a working capsa.** The env file of a home, a server started by Compose from the two compose files the binary embeds — or a HelixDB server that already exists —, the console's login, two tokens, an import and a client: one document, and the step it stopped at when one fails.
-    - **The compose files of the published image.** `docker-compose.yml` runs `ghcr.io/svetlovtech/capsa:<tag>` and builds nothing: one file, fetched into an empty directory, is a whole install. A second file puts capsa on the host's network, so the console answers a browser on the host; the HTTP port is `CAPSA_HTTP_PORT`.
-    - **The secret gate at the import.** The linter names a line that looks like a secret (`CAPSA-W007`) and `capsa import` refuses the directory before anything is written unless `--allow-secrets` is given; `--exclude` leaves files out of an import and of a lint; the import's lint names the five rules most of its findings come from.
-    - **`token create --apply`** hands the entry to the client's own command — OpenCode, Claude Code, Codex — with a reference to the token (Codex over stdio alone takes the token in its arguments), and keeps the token through an interrupt.
-    - **A request for the console that is refused is one line in the log,** and `GET /` leads to the console from loopback: the 404 behind a container's published port is no longer silent.
-    - **The setup skill is a checklist** around `capsa init`, and the README, the skill and the landing name no release's number: the current release is on `releases/latest`.
+    - **The console takes a new look, and a palette reaches everything.** An indigo accent on warm neutrals in both themes, a top bar and a rail in three groups; Today is a page of cards. Ctrl+K (⌘K on a Mac) or `/` opens one field over every screen, bundle and concept, found by path, title and description.
+    - **Replay, under Activity, and Previous / Next on a concept.** A bundle's concepts as the Map's stars, played over its change feed, its notes and its searches, with a speed and a scrubber. On a concept opened from a list, `j` and `k` walk the list and Escape returns.
+    - **`memory_health`** — the hygiene of a bundle over MCP: its islands, giants, dangling targets and stale concepts, by folder, by type and by writer. A read tool of the `lint` group: it writes nothing.
+    - **`capsa init --data-dir DIR`** — with `--docker`, the HelixDB server's data on an existing directory of the operator's, in place of the named volume. [docs/hardening.md](https://github.com/svetlovtech/capsa/blob/main/docs/hardening.md) starts with the three protections of the data.
+    - **`capsa export --vectors`** writes a bundle's vectors beside its files. An import of that directory stores them when the configured model, recipe and width made them, instead of embedding the bundle again.
+    - **`capsa import --prune` asks `--yes`** when it would delete more than a tenth of a bundle. Without it the files are stored, nothing is deleted, and the command names the paths.
+    - **A revoked token's name is free again,** and `capsa token list` lists every token under the name it was called, the revoked ones included.
+    - **A logged search keeps the concepts it found.** The admin API's `/queries` answers the keys of the first eight hits beside the row — identifiers only.
+    - **Two skills for an agent's session:** `capsa-resume` reads where the work stood when a session starts, `capsa-checkpoint` writes it down before the context ends.
+    - **The documents in plain words.** The README answers in plain words, and [`docs/llms-install.md`](https://github.com/svetlovtech/capsa/blob/main/docs/llms-install.md) is one short page from which an agent installs capsa. How many bundles to make: one for a person's memory, a split only where an agent must not read the other part.
 
     **Read this before you run it.**
 
-    - **Upgrading from 0.3.5:** the binary or the image replaced, and nothing else — no migration, no vector made again, no index built; `capsa doctor` says `ready`. Two things change for a reader of the documents: the compose file builds nothing by default (it runs the published image; `CAPSA_IMAGE_TAG` names another tag), and `capsa import` refuses a directory in which a line looks like a secret (`--allow-secrets` stores it as written).
+    - **Upgrading from 0.3.6:** the binary or the image replaced, and nothing else — no migration, no vector made again, no index built; `capsa doctor` says `ready`.
     - The HelixDB server answers to no password of its own: the compose file keeps it on loopback, with its data on a volume. `docs/hardening.md` says how to put the data on an encrypted disk, a proxy in front of it and a backup under a key.
   footer: |
     **Install.** Archives for linux, darwin and windows (amd64, arm64), Linux
