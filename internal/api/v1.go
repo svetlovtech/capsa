@@ -12,20 +12,17 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The HTTP API for automations: /api/v1. The admin API's handlers, mounted a
-// second time where their shape is fit for a contract — each behind the
-// least scope that fits it, read for a read and write for a write — and
-// never behind the console's session cookie: a bearer token has no place in
-// a browser. The token's bundle restriction holds on every route, as
-// everywhere: a foreign bundle answers 404 on a read and 403 on a write.
-// What the door has is the table below (routes), the document built from it
-// (docs/api/openapi.yaml, openapi.go) and the index a token reads first.
+// The HTTP API for automations: /api/v1. The admin API's handlers, mounted a second time where their
+// shape is fit for a contract — each behind the least scope that fits it — and never behind the
+// console's session cookie: a bearer token has no place in a browser. The token's bundle restriction
+// holds on every route: a foreign bundle answers 404 on a read and 403 on a write. What the API has is
+// the table below (routes), the document built from it (docs/api/openapi.yaml, openapi.go) and the
+// index a token reads first.
 
 // V1Prefix is where the HTTP API for automations is mounted.
 const V1Prefix = "/api/v1"
 
-// APIVersion names the door's contract: the index answers it, and the
-// document's info.version carries it.
+// APIVersion names the API's contract: the index answers it, and the document's info.version carries it.
 const APIVersion = "v1"
 
 // The document's tags: the kind of resource a line of the table is about.
@@ -41,11 +38,9 @@ const defaultPageDoc = "0: the default page"
 // paramLimit is the query parameter every page has: its size.
 const paramLimit = "limit"
 
-// route is one line of the table: a method, a pattern under a prefix, the
-// handler, and where the line is mounted. A line is under /api/admin behind
-// the admin scope, under /api/v1 behind scope — the least that fits it — or
-// under both. A planned line (none today) is in the table and in the
-// document and mounted nowhere: what a next step builds.
+// route is one line of the table: a method, a pattern under a prefix, the handler, and where the line
+// is mounted: under /api/admin behind the admin scope, under /api/v1 behind the least scope that fits
+// it, or under both. A planned line (none today) is in the table and in the document and mounted nowhere.
 type route struct {
 	method, pattern string
 	scope           string
@@ -60,8 +55,8 @@ func adminOnly(method, pattern string, h http.HandlerFunc) route {
 	return route{method: method, pattern: pattern, h: h, admin: true}
 }
 
-// both is a line of the two doors: the admin API behind the admin scope,
-// /api/v1 behind scope, with the document's d (never nil).
+// both is a line mounted on both APIs: /api/admin behind the admin scope, /api/v1 behind scope, with
+// the document's d (never nil).
 func both(method, pattern, scope string, h http.HandlerFunc, d *opDoc) route {
 	return route{method: method, pattern: pattern, scope: scope, h: h, admin: true, v1: true, doc: d}
 }
@@ -71,9 +66,8 @@ func v1Only(method, pattern, scope string, h http.HandlerFunc, d *opDoc) route {
 	return route{method: method, pattern: pattern, scope: scope, h: h, v1: true, doc: d}
 }
 
-// routes is the one table of routes. The admin door mounts every line of its
-// own, route for route as before; /api/v1 mounts the lines with v1. The
-// table's order is the admin API's.
+// routes is the one table of routes: /api/admin mounts every line of its own; /api/v1 mounts the lines
+// with v1. The table's order is the admin API's.
 func (h *Handler) routes() []route {
 	return []route{
 		both("GET", "/bundles", store.ScopeRead, h.listBundles, &opDoc{summary: "The bundles the token may see", kind: "bundles", answer: reflect.TypeFor[[]service.BundleInfo]()}),
@@ -149,8 +143,8 @@ func (h *Handler) routes() []route {
 		both("GET", "/changes", store.ScopeRead, h.changes, &opDoc{summary: "The change feed, one page", kind: "changes", answer: reflect.TypeFor[*service.ChangePage](),
 			query: []queryDoc{{"since", typeInteger, "the cursor; absent is a baseline at the head, 0 the beginning"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, defaultPageDoc}, {"newest", typeBoolean, "the newest rows first, with no cursor: true"}}}),
 		adminOnly("GET", "/audit", h.audit),
-		// The three writes MCP has and the admin API has not: /api/v1 alone,
-		// their bodies the memory tools' inputs without the bundle.
+		// The three writes MCP has and the admin API has not: /api/v1 alone, their bodies the memory tools'
+		// inputs without the bundle.
 		v1Only("POST", "/bundles/{slug}/episodes", store.ScopeWrite, h.remember, &opDoc{summary: "An episode appended to the log (memory_remember)", kind: kindEpisodes, status: http.StatusCreated,
 			body: reflect.TypeFor[rememberBody](), answer: reflect.TypeFor[rememberView]()}),
 		v1Only("PATCH", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.editConcept, &opDoc{summary: "A section's edit (memory_edit)", kind: kindConcepts,
@@ -161,12 +155,11 @@ func (h *Handler) routes() []route {
 	}
 }
 
-// doorKey is the context key of the door a request came through.
+// doorKey is the context key naming the API a request came through.
 type doorKey struct{}
 
-// throughV1 marks the request as one that came through /api/v1, before the
-// bearer gate derives the token's context from it: the actor of a write and
-// the caller of a claim read the door.
+// throughV1 marks the request as one that came through /api/v1, before the bearer gate derives the
+// token's context from it: the actor of a write and the caller of a claim read the route.
 func throughV1(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), doorKey{}, APIVersion)))
@@ -229,8 +222,8 @@ func publicPath(pattern string) string {
 	return V1Prefix + strings.ReplaceAll(pattern, "{path...}", "{path}")
 }
 
-// The bodies and the answers of the routes both doors share, named once: the
-// handlers write them, and the document is generated from them.
+// The bodies and the answers of the routes both APIs share, named once: the handlers write them,
+// and the document is generated from them.
 
 // conceptListView is the concept listing's answer.
 type conceptListView struct {

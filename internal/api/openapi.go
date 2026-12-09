@@ -99,7 +99,7 @@ func openAPIDocument(routes []route) (*yaml.Node, error) {
 	), nil
 }
 
-// documentIntro says what the door is, and what it has not.
+// documentIntro says what the API is, and what it has not.
 const documentIntro = "The routes of /api/v1, each behind the least scope that fits it: read for a read, " +
 	"write for a write. A token restricted to some bundles sees those alone: a foreign bundle answers 404 on a read " +
 	"and 403 on a write. GET /api/v1 answers the routes the calling token may call. An error is {\"detail\": …}. " +
@@ -207,11 +207,9 @@ func operationResponses(rt route) (*yaml.Node, error) {
 	return responses, nil
 }
 
-// operationID is the operation's id in the document: the method and the
-// pattern, a path's wildcards dropped — post-bundles-slug-tasks-claim-next.
-// Unique among the lines of /api/v1: the document takes one line a method
-// and a pattern, and a second line of the same two is another door's (the
-// search of the admin API beside the search of /api/v1).
+// operationID is the operation's id in the document: the method and the pattern, a path's wildcards
+// dropped — post-bundles-slug-tasks-claim-next. Unique among the lines of /api/v1: the document takes
+// one line a method and a pattern, and a second line of the same two belongs to the admin API alone.
 func operationID(rt route) string {
 	return strings.ToLower(rt.method) + "-" + idChars.Replace(strings.TrimPrefix(rt.pattern, "/"))
 }
@@ -400,11 +398,8 @@ func ymap(pairs ...nodePair) *yaml.Node {
 	return m
 }
 
-// put appends a key's value to a mapping, replacing the key when it is there.
-// pathItem is a path's node in the document — its operations by method —
-// made when the path is first met. A path with two methods (a log read and
-// a note appended to it) keeps both: put alone would give the second the
-// first's place.
+// pathItem is a path's node in the document — its operations by method — made when the path is first
+// met. A path with two methods keeps both: put alone would give the second the first's place.
 func pathItem(paths *yaml.Node, path string) *yaml.Node {
 	for i := 0; i+1 < len(paths.Content); i += 2 {
 		if paths.Content[i].Value == path {

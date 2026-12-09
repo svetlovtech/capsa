@@ -11,13 +11,11 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The console's login: three routes outside the
-// bearer — the door a person comes in by. They answer a loopback peer alone
-// (404 to any other: access from outside is the operator's tunnel or proxy,
-// never a port of capsa's) and the console's own origin alone (403 to any
-// other: a cross-site page cannot spend a password, and a cookie is never
-// read on a request another site made). The rest of the admin API admits a
-// session cookie beside the bearer, through bearer.WrapAdmin.
+// The console's login: three routes outside the bearer — the way a person comes in. They answer a
+// loopback peer alone (404 to any other: access from outside is the operator's tunnel or proxy, never a
+// port of capsa's) and the console's own origin alone (403 to any other: a cross-site page cannot spend a
+// password, and a cookie is never read on a request another site made). The rest of the admin API admits
+// a session cookie beside the bearer, through bearer.WrapAdmin.
 
 // loginRequest is the body of POST /api/admin/login.
 type loginRequest struct {
