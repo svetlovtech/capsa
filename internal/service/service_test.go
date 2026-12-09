@@ -689,6 +689,67 @@ func TestSearchAcrossBundlesAndFilters(t *testing.T) {
 	assert.False(t, lowConfidence([]store.Hit{{Score: 0.6}, {Score: 0.5}}))
 }
 
+// Grep is narrowed to a path prefix and to what is not stale, as Search is:
+// the line of a stale concept never shows under exclude and a fresh one's
+// never under only. A prefix nothing is under is an empty page, not an
+// error; a page under a stale filter continues behind its last line kept.
+func TestGrepIsNarrowedToAPathPrefixAndToStale(t *testing.T) {
+	fake := embed.NewFake(store.VectorDim)
+	svc, _ := newService(t, fake)
+	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
+	for path, frontmatter := range map[string]string{
+		"facts/one":    "---\ntype: Note\n---\n",
+		"facts/old":    "---\ntype: Note\nstale_after: 2020-01-01\n---\n",
+		"glossary/two": "---\ntype: Note\n---\n",
+	} {
+		_, _, err := svc.PutConcept(t.Context(), writer, fixtureAlpha, path, frontmatter+"реестр порта\n")
+		require.NoError(t, err)
+	}
+	paths := func(page *GrepPage) []string {
+		if len(page.Matches) == 0 {
+			return nil
+		}
+		out := make([]string, 0, len(page.Matches))
+		for _, m := range page.Matches {
+			out = append(out, m.Path)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name     string
+		q        GrepQuery
+		want     []string
+		filtered int
+	}{
+		{"every path", GrepQuery{Needle: "реестр"}, []string{"facts/old", "facts/one", "glossary/two"}, 0},
+		{"a path prefix", GrepQuery{Needle: "реестр", PathPrefix: "facts/"}, []string{"facts/old", "facts/one"}, 0},
+		{"a prefix nothing is under", GrepQuery{Needle: "реестр", PathPrefix: "nowhere/"}, nil, 0},
+		{"not stale", GrepQuery{Needle: "реестр", Stale: store.StaleExclude}, []string{"facts/one", "glossary/two"}, 1},
+		{"stale only", GrepQuery{Needle: "реестр", Stale: store.StaleOnly}, []string{"facts/old"}, 2},
+		{"a prefix and not stale", GrepQuery{Needle: "реестр", PathPrefix: "facts/", Stale: store.StaleExclude}, []string{"facts/one"}, 1},
+	} {
+		page, err := svc.Grep(t.Context(), writer, fixtureAlpha, &tc.q)
+		require.NoError(t, err, tc.name)
+		assert.Equal(t, tc.want, paths(page), tc.name)
+		assert.Equal(t, tc.filtered, page.Filtered, tc.name)
+		assert.Nil(t, page.Next, tc.name)
+	}
+
+	// Two pages under the stale filter: the second starts behind the last line kept.
+	first, err := svc.Grep(t.Context(), writer, fixtureAlpha, &GrepQuery{Needle: "реестр", Stale: store.StaleExclude, Limit: 1})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"facts/one"}, paths(first))
+	assert.Equal(t, 1, first.Filtered)
+	require.NotNil(t, first.Next)
+	rest, err := svc.Grep(t.Context(), writer, fixtureAlpha, &GrepQuery{Needle: "реестр", Stale: store.StaleExclude, Limit: 1, After: first.Next})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"glossary/two"}, paths(rest))
+	assert.Nil(t, rest.Next)
+
+	_, err = svc.Grep(t.Context(), writer, fixtureAlpha, &GrepQuery{Needle: "реестр", Stale: "sometimes"})
+	require.ErrorIs(t, err, ErrInvalidStale)
+}
+
 // A token restricted to one bundle finds nothing from the other — in the vector
 // mode, in the full-text fallback, and when the request names no bundle at all: the
 // restriction must not live only in the branch that resolves a bundle name.
@@ -799,6 +860,51 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		assert.Len(t, res.Hits, 4, name)
 		assert.ElementsMatch(t, []string{fixtureAlpha, fixtureAlpha, fixtureBeta, fixtureBeta}, only(res))
 	}
+
+	// A path prefix and a staleness filter hold beside the restriction in both modes: the prefix
+	// leaves out every concept that is not under it, and a stale hit never takes a place among
+	// the answer's — nor the other bundle's.
+	for slug, text := range map[string]string{
+		fixtureAlpha: "Альфа-деплой по-старому",
+		fixtureBeta:  "Бета-деплой по-старому",
+	} {
+		_, _, err = svc.PutConcept(t.Context(), writer, slug, "facts/deploy-old", "---\ntype: Playbook\nstale_after: 2020-01-01\n---\n"+text+"\n")
+		require.NoError(t, err)
+	}
+	fake.Err = nil
+	_, err = svc.IndexPending(t.Context(), 10)
+	require.NoError(t, err)
+	paths := func(res *Result) []string {
+		out := make([]string, 0, len(res.Hits))
+		for _, h := range res.Hits {
+			out = append(out, h.Path)
+		}
+		return out
+	}
+	for name, down := range map[string]bool{ModeVector: false, ftsMode: true} {
+		fake.Err = nil
+		if down {
+			fake.Err = errors.New("provider down")
+		}
+		res, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, PathPrefix: "facts/", Stale: store.StaleExclude})
+		require.NoError(t, err, name)
+		assert.Empty(t, res.Hits, "%s: every concept under the prefix is stale", name)
+		assert.Positive(t, res.Filtered, "%s: the answer says how many the filter took out", name)
+		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, PathPrefix: "facts/", Stale: store.StaleOnly})
+		require.NoError(t, err, name)
+		assert.ElementsMatch(t, []string{"facts/deploy-old"}, paths(res), "%s: the token's stale concept alone", name)
+		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Stale: store.StaleOnly})
+		require.NoError(t, err, name)
+		assert.ElementsMatch(t, []string{"facts/deploy-old"}, paths(res), "%s: stale only, no prefix: still the token's alone", name)
+		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Stale: store.StaleExclude})
+		require.NoError(t, err, name)
+		assert.NotContains(t, paths(res), "facts/deploy-old", "%s: a stale hit is never answered", name)
+		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, PathPrefix: "nowhere/"})
+		require.NoError(t, err, name)
+		assert.Empty(t, res.Hits, "%s: a prefix nothing is under answers an empty page", name)
+	}
+	_, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Stale: "sometimes"})
+	require.ErrorIs(t, err, ErrInvalidStale)
 
 	// The feed is a read like the others: with no bundle named the restricted token never
 	// sees a change of the other bundle; a foreign bundle named is not found; its own narrows it.

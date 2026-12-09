@@ -164,6 +164,8 @@ var registry = []Rule{
 		Description: "A line looks like a secret (a private key, a token by its prefix, a JWT, a value assigned to a secret's name): capsa stores it as written and sends it to the embeddings provider; the import refuses it unless told."},
 	{ID: "CAPSA-W008", Name: "manifest-value", Severity: SeverityWarning, Section: sectionHygiene,
 		Description: "A value of the bundle's manifest (x-capsa-links, x-capsa-write in the root index.md) has the wrong shape: the import stores no manifest and the bundle keeps what it had."},
+	{ID: "CAPSA-W009", Name: "mapped-target-missing", Severity: SeverityWarning, Section: sectionHygiene,
+		Description: "A field the manifest maps (x-capsa-links) names a value that is not a concept of the bundle: no edge is made."},
 	{ID: "CAPSA-I015", Name: "concept-island", Severity: SeverityInfo, Section: sectionHygiene,
 		Description: "A current concept has no link in and no link out: it is found by its own words alone."},
 	{ID: "CAPSA-I016", Name: "title-one-word", Severity: SeverityInfo, Section: sectionHygiene,
@@ -253,6 +255,7 @@ func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
 		return nil, errors.New("okf: lint: nil bundle")
 	}
 	l := newLinter(opts, b.Version)
+	l.mapped = b.Manifest.Links
 	l.bom = make(map[string]bool, len(b.ByteOrderMark))
 	for _, rel := range b.ByteOrderMark {
 		l.bom[rel] = true
@@ -313,13 +316,15 @@ type conceptSummary struct {
 	dependsLine int
 }
 
-// pendingTarget is a link target or a path field, checked once every file was linted.
+// pendingTarget is a link target, a path field or a mapped field's value, checked once every file was linted.
 type pendingTarget struct {
-	// key is "" for a body link, else the name of the path field.
+	// key is "" for a body link, else the name of the path field or of the mapped one.
 	key, target string
 	line        int
 	// concept is set when the target must be a concept (superseded_by).
 	concept bool
+	// mapped is set for the value of a field the manifest maps.
+	mapped bool
 }
 
 // linter is one run: the findings so far and the bundle it lints against.
@@ -337,10 +342,12 @@ type linter struct {
 	concepts map[string]*conceptSummary
 	// versionSeen is set once a root index.md was linted: the version is then the bundle's declared one.
 	versionSeen bool
-	// linked holds, per concept, the concepts its body links resolve to and those that resolve to it;
-	// missing counts the links to a target that is not in the bundle.
+	// linked holds, per concept, the concepts its body links and its mapped fields resolve to and those that resolve to it;
+	// missing counts the targets that are not in the bundle.
 	linked  map[string]map[string]bool
 	missing map[string]int
+	// mapped is the manifest's mapping of a frontmatter field to the kind of the edge it makes; nil lints no mapped field.
+	mapped map[string]string
 }
 
 func newLinter(opts LintOptions, version string) *linter {
@@ -398,8 +405,8 @@ func (l *linter) link(from, to string) {
 	l.linked[from][to], l.linked[to][from] = true, true
 }
 
-// islands reports a current concept with no link in and no link out (CAPSA-I015); a path field makes no edge,
-// and a Task is never an island.
+// islands reports a current concept with no link in and no link out (CAPSA-I015); a path field makes no edge
+// unless the manifest maps it, and a Task is never an island.
 func (l *linter) islands() {
 	for _, id := range l.conceptIDs() {
 		c := l.concepts[id]
@@ -784,6 +791,10 @@ func (l *linter) resolvePending() {
 
 func (l *linter) pendingTarget(c *conceptSummary, t pendingTarget) {
 	state, resolved := resolveTarget(c.dir, t.target)
+	if t.mapped {
+		l.mappedTarget(c, t, state, resolved)
+		return
+	}
 	if state != targetInBundle {
 		return // external, escaping or malformed: reported while the file was linted
 	}
@@ -803,6 +814,19 @@ func (l *linter) pendingTarget(c *conceptSummary, t pendingTarget) {
 	case t.key == "" && l.isConcept(resolved):
 		l.link(c.id, strings.TrimSuffix(resolved, ".md"))
 	}
+}
+
+// mappedTarget judges the value of a mapped field (CAPSA-W009): a concept of the bundle joins the two as a
+// body link does; anything else makes no edge. A target inside the bundle is counted with the missing ones.
+func (l *linter) mappedTarget(c *conceptSummary, t pendingTarget, state targetState, resolved string) {
+	if state == targetInBundle {
+		if l.isConcept(resolved) {
+			l.link(c.id, strings.TrimSuffix(resolved, ".md"))
+			return
+		}
+		l.missing[resolved]++
+	}
+	l.emitf(ruleMappedMissing, c.id+".md", t.line, "the field %s names %q, which is not a concept of the bundle: no edge is made", t.key, t.target)
 }
 
 // taskRules checks the capsa Task model: every dependency names a Task.

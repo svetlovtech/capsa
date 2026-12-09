@@ -315,6 +315,31 @@ type Filter struct {
 	// requires a model; the full-text search leaves it empty (no
 	// restriction: a chunk waiting for its vector is still found by its words).
 	EmbeddingModel string
+	// PathPrefix limits to the concepts whose path starts with it ("" — any).
+	PathPrefix string
+	// Stale keeps the stale concepts (StaleOnly), the rest (StaleExclude) or
+	// both (StaleAny, the zero). Staleness is under no index: a read applies
+	// it to the candidates it has, by Hit.StaleAt.
+	Stale StaleFilter
+}
+
+// StaleFilter is what a read keeps of the stale concepts.
+type StaleFilter string
+
+const (
+	StaleAny     StaleFilter = ""
+	StaleOnly    StaleFilter = "only"
+	StaleExclude StaleFilter = "exclude"
+	// StaleNamedAny is StaleAny as a client writes it.
+	StaleNamedAny StaleFilter = "any"
+)
+
+// None says the filter keeps every concept, stale or not.
+func (s StaleFilter) None() bool { return s == StaleAny || s == StaleNamedAny }
+
+// Valid says the filter is one of the three.
+func (s StaleFilter) Valid() bool {
+	return s.None() || s == StaleOnly || s == StaleExclude
 }
 
 // Hit is one chunk a search returned.
@@ -341,6 +366,18 @@ type Hit struct {
 	// a chunk with no vector and for one made before the model was kept.
 	// The vector itself is never read here.
 	EmbeddingModel string
+}
+
+// StaleAt says the hit's concept is stale at now: its `stale_after` is
+// malformed, or has passed.
+func (h *Hit) StaleAt(now time.Time) bool {
+	return staleAt(h.StaleAfter, h.StaleMalformed, now)
+}
+
+// staleAt is the one rule of the two StaleAt: a malformed `stale_after`, or
+// one that has passed.
+func staleAt(after *time.Time, malformed bool, now time.Time) bool {
+	return malformed || (after != nil && !now.Before(*after))
 }
 
 // AuditEntry is one audit row. ID is the row's `seq`, the number the audit

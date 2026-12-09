@@ -124,6 +124,9 @@ func manifestLinks(v any, problems []ManifestProblem) (map[string]string, []Mani
 		case manifestNoField:
 			problems = append(problems, ManifestProblem{Key: ManifestLinksKey, Field: field, Message: fmt.Sprintf(
 				"%s maps %q: a frontmatter field is a non-empty name of letters, digits, - and _%s", ManifestLinksKey, field, keptTail)})
+		case manifestOwnEdges:
+			problems = append(problems, ManifestProblem{Key: ManifestLinksKey, Field: field, Message: fmt.Sprintf(
+				"%s maps %s: that field makes the depends_on edges of its own and is never mapped%s", ManifestLinksKey, field, keptTail)})
 		default:
 			problems = append(problems, ManifestProblem{Key: ManifestLinksKey, Field: field, Message: fmt.Sprintf(
 				"%s maps %q to %s: the kind of an edge is a non-empty string of letters, digits, - and _%s",
@@ -140,14 +143,18 @@ func manifestLinks(v any, problems []ManifestProblem) (map[string]string, []Mani
 type manifestShape int
 
 const (
-	manifestOK      manifestShape = iota // the field and the kind are as written
-	manifestNoField                      // the field is not a name
-	manifestNoKind                       // the kind is not a name
+	manifestOK       manifestShape = iota // the field and the kind are as written
+	manifestNoField                       // the field is not a name
+	manifestNoKind                        // the kind is not a name
+	manifestOwnEdges                      // the field makes edges of its own
 )
 
 // manifestLink reads one entry of x-capsa-links. A string that is not a name is "a string" to valueKind, which is
-// all a finding says of it: a value may not be quoted.
+// all a finding says of it: a value may not be quoted. The dependency key makes its own edges and is never mapped.
 func manifestLink(field string, v any) (kind string, shape manifestShape) {
+	if field == dependsOnKey {
+		return "", manifestOwnEdges
+	}
 	if !manifestName(field) {
 		return "", manifestNoField
 	}
@@ -156,6 +163,64 @@ func manifestLink(field string, v any) (kind string, shape manifestShape) {
 		return "", manifestNoKind
 	}
 	return kind, manifestOK
+}
+
+// mappedLink is what one value of a concept's mapped field names.
+type mappedLink struct {
+	field, kind, value string
+	// path is the bundle path the value resolves to, as a link does; "" for a value that is empty, external or outside the bundle.
+	path string
+	// at is the value's place in a list; -1 for a string.
+	at int
+}
+
+// MappedEdges lists the edges the manifest's mapping makes of a concept's fields: each string a mapped field
+// names — itself, or one of its list — resolves as a link does, and To is the bundle path without ".md". A
+// value that is empty, external or outside the bundle is not listed; whether To is a concept of the bundle
+// is the caller's to say.
+func (c *Concept) MappedEdges(links map[string]string) []Edge {
+	var out []Edge
+	for _, m := range c.mappedLinks(links) {
+		if m.path != "" {
+			out = append(out, Edge{From: c.ID, To: strings.TrimSuffix(m.path, ".md"), Kind: m.kind})
+		}
+	}
+	return out
+}
+
+// mappedLinks lists what the mapped fields of c name, the fields in name order and a field's values as
+// written. Only a string and a list of strings name anything.
+func (c *Concept) mappedLinks(links map[string]string) []mappedLink {
+	if len(links) == 0 {
+		return nil
+	}
+	var out []mappedLink
+	for _, field := range slices.Sorted(maps.Keys(links)) {
+		v, ok := c.Frontmatter[field]
+		if !ok || isNull(v) {
+			continue
+		}
+		if s, isStr := v.(string); isStr {
+			out = append(out, mappedOf(c, links, field, s, -1))
+			continue
+		}
+		list, isList := v.([]any)
+		if !isList {
+			continue
+		}
+		for i, it := range list {
+			if s, isStr := it.(string); isStr && s != "" {
+				out = append(out, mappedOf(c, links, field, s, i))
+			}
+		}
+	}
+	return out
+}
+
+// mappedOf is one value of a mapped field, resolved from the concept's directory.
+func mappedOf(c *Concept, links map[string]string, field, value string, at int) mappedLink {
+	p, _ := ResolvePath(c.Dir, value)
+	return mappedLink{field: field, kind: links[field], value: value, path: p, at: at}
 }
 
 // manifestWrite reads x-capsa-write; writable and an absent key are the same to the store.

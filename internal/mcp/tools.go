@@ -129,6 +129,10 @@ type searchInput struct {
 	Tags              []string `json:"tags"`
 	Limit             int      `json:"limit"`
 	IncludeDeprecated bool     `json:"include_deprecated"`
+	// PathPrefix narrows the search to the concepts whose path starts with it; empty is every path.
+	PathPrefix string `json:"path_prefix"`
+	// Stale keeps the stale hits (only), leaves them out (exclude) or either (any, the default).
+	Stale store.StaleFilter `json:"stale"`
 	// Fields projects each hit to the named keys; empty is every key.
 	Fields []string `json:"fields"`
 }
@@ -209,6 +213,9 @@ type searchOutput struct {
 	// HitsDropped is how many of the lowest-ranked hits were left out; a
 	// shortened text ends with a marker saying how many bytes were cut.
 	HitsDropped int `json:"hits_dropped,omitempty"`
+	// Filtered is how many candidates the stale filter took out before the answer was chosen:
+	// a short answer after many is the candidate pool's end.
+	Filtered int `json:"filtered,omitempty"`
 }
 
 type getInput struct {
@@ -477,12 +484,12 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	}
 	r, err := s.svc.Search(ctx, tok, &service.Query{
 		Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags,
-		IncludeNotCurrent: in.IncludeDeprecated, Limit: in.Limit,
+		IncludeNotCurrent: in.IncludeDeprecated, Limit: in.Limit, PathPrefix: in.PathPrefix, Stale: in.Stale,
 	})
 	if err != nil {
 		return fail("memory_search", err), out, nil
 	}
-	out = searchOutput{Mode: r.Mode, Hits: make([]hitView, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Reranker: r.Reranker}
+	out = searchOutput{Mode: r.Mode, Hits: make([]hitView, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Reranker: r.Reranker, Filtered: r.Filtered}
 	keep := projection(in.Fields)
 	for i := range r.Hits {
 		out.Hits = append(out.Hits, hitView{Hit: r.Hits[i], keep: keep})
