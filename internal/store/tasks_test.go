@@ -154,7 +154,7 @@ func TestClaimTaskLifecycle(t *testing.T) {
 	_, ok, err := r.ClaimTask(ctx, done, tokenID(1), "", testLease)
 	require.NoError(t, err)
 	assert.False(t, ok, "a done task is not claimable")
-	_, ok, err = r.ClaimTask(ctx, 9999, tokenID(1), "", testLease)
+	_, ok, err = r.ClaimTask(ctx, goneID, tokenID(1), "", testLease)
 	require.NoError(t, err)
 	assert.False(t, ok, "an unknown id")
 
@@ -653,7 +653,7 @@ func TestListDependsOn(t *testing.T) {
 	deps, err = r.ListDependsOn(ctx, nil)
 	require.NoError(t, err)
 	assert.Empty(t, deps)
-	deps, err = r.ListDependsOn(ctx, []int64{9999})
+	deps, err = r.ListDependsOn(ctx, []int64{goneID})
 	require.NoError(t, err)
 	assert.Empty(t, deps, "an unknown id is no row")
 }

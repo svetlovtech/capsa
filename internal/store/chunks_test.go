@@ -92,7 +92,7 @@ func TestSetChunkEmbeddingsStoresOnlyPendingChunks(t *testing.T) {
 	pending, err = r.ListPendingChunksOf(ctx, res.ID, "m")
 	require.NoError(t, err)
 	assert.Empty(t, pending)
-	pending, err = r.ListPendingChunksOf(ctx, 9999, "m")
+	pending, err = r.ListPendingChunksOf(ctx, goneID, "m")
 	require.NoError(t, err)
 	assert.Empty(t, pending, "a concept that is not there has none")
 }
@@ -149,7 +149,7 @@ func TestPendingChunksWalkTheInstallationInKeyOrder(t *testing.T) {
 
 	// A cursor whose concept is gone — its chunks were replaced — is the
 	// beginning of the listing.
-	page, err = r.ListPendingChunksAfter(ctx, 10, "m", ChunkKey{ConceptID: 9999, Ord: 1})
+	page, err = r.ListPendingChunksAfter(ctx, 10, "m", ChunkKey{ConceptID: goneID, Ord: 1})
 	require.NoError(t, err)
 	assert.Len(t, page, 5)
 }
@@ -359,7 +359,7 @@ func TestListChunksOf(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []int{1, 2}, []int{chunks[0].Ord, chunks[1].Ord})
 
-	chunks, err = r.ListChunksOf(ctx, 9999, -1, 0, "m")
+	chunks, err = r.ListChunksOf(ctx, goneID, -1, 0, "m")
 	require.NoError(t, err)
 	assert.Empty(t, chunks, "a concept that is not there has none")
 }
