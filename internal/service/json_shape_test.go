@@ -65,6 +65,7 @@ var neverJSON = map[string]string{
 	"store.GraphOptions":     "what a view asks of the graph's read; the service builds it",
 	"store.GraphNearEdge":    "a near edge between two concepts' ids, with the identity that made it; the service's GraphNearEdge, by paths, is the answer",
 	"service.ImportOptions":  "what a caller asks an import to do — flags of a command, never a document",
+	"service.SectionView":    "a section's text, its heading and the heading that follows, for the MCP tool that builds its own answer from it",
 	"service.VectorsReader":  "the sidecar's reader, while the import takes a file: its state is nobody's answer; the lines it reads are service.ConceptVectors",
 	"store.ChunkPage":        "the page of a bundle's concepts with their chunks, asked by the service for the vectors' sidecar; nothing marshals it",
 	"store.ConceptChunks":    "a concept with its chunks and vectors, read for the sidecar; the service builds the file's lines from it",

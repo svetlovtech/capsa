@@ -246,8 +246,8 @@ func TestCodeOf(t *testing.T) {
 func TestIndexes(t *testing.T) {
 	plain := Indexes(0)
 	withVectors := Indexes(1024)
-	require.Len(t, plain, 42) // the store's 33, the task tools' and the login's 8 (concept.rank, concept.near_queued, the users and sessions) and episode.content
-	require.Len(t, withVectors, 44)
+	require.Len(t, plain, 43) // the store's 34, the task tools' and the login's 8 (concept.rank, concept.near_queued, the users and sessions) and episode.content
+	require.Len(t, withVectors, 45)
 
 	seen := map[string]bool{}
 	for _, ix := range withVectors {
@@ -263,7 +263,7 @@ func TestIndexes(t *testing.T) {
 		IdxChunkText, IdxChunkPending, IdxChunkQueued, IdxChunkEmbeddingModel,
 		IdxEpisodeBundleID, IdxEpisodePending, IdxEpisodeEmbedded, IdxEpisodeSeq, IdxEpisodeSeqEq, IdxEpisodeEmbeddingModel, IdxEpisodeContent,
 		IdxMetaName, IdxTagName, IdxTokenName, IdxTokenHash, IdxTokenID,
-		IdxAuditSeq, IdxAuditBundleID, IdxAuditAction, IdxAuditChanged, IdxCounterName, IdxCounterNameRange,
+		IdxAuditSeq, IdxAuditBundleID, IdxAuditAction, IdxAuditChanged, IdxAuditPath, IdxCounterName, IdxCounterNameRange,
 		IdxQueryLogAt, IdxQueryLogTool, IdxQueryLogMode, IdxQueryLogNid,
 		IdxUserLogin, IdxUserLoginRange, IdxUserID, IdxSessionHash, IdxSessionUserID, IdxSessionExpiresAt,
 	} {
@@ -279,6 +279,7 @@ func TestIndexes(t *testing.T) {
 	// a vector; and the bundle's slug has none — the restriction speaks in ids.
 	for _, tc := range []struct{ label, property, name string }{
 		{LabelTag, "name", IdxTagName}, {LabelMeta, "name", IdxMetaName}, {LabelAudit, bundleIDProp, IdxAuditBundleID},
+		{LabelAudit, "path", IdxAuditPath},
 		{LabelConcept, bundleIDProp, IdxConceptBundleID}, {LabelEpisode, bundleIDProp, IdxEpisodeBundleID},
 		{LabelChunk, "embedding_model", IdxChunkEmbeddingModel}, {LabelEpisode, "embedding_model", IdxEpisodeEmbeddingModel},
 		{LabelEpisode, "seq", IdxEpisodeSeq}, {LabelQueryLog, "nid", IdxQueryLogNid}, {LabelQueryLog, modeProp, IdxQueryLogMode},
