@@ -145,8 +145,8 @@ func sourceOf(row *Row) (RelinkSource, error) {
 // file was read at: a concept rewritten meanwhile made its own links, and
 // nothing is written (relinked false). The node is touched too — its
 // link_paths are set again — so two link writers conflict and one is sent
-// again, instead of duplicating an edge. No audit row: the old rebuild wrote
-// none. edges is how many links became edges.
+// again, instead of duplicating an edge. No audit row. edges is how many
+// links became edges.
 //
 // A pass over many sources is a sequence of requests (doc.go): every request
 // but the last Unawaited, the last awaited. RelinkBundle sends one so.

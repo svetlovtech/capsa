@@ -199,18 +199,12 @@ const claimNotes = 10
 
 // claimRetry is how a claim is sent again while the server answers a
 // transaction conflict — which committed nothing: within a budget of time,
-// never a count of sends. A claim is expected to take one
-// flush of the write-ahead log, about 100 ms; under 32 clients writing at
-// once the engine answered a conflict to each of thirty-two sends of one
-// claim, each send about half a second, and the claim came back an error
-// after 15–18 s while nothing contested the task (measured
-// 2026-12-05): the conflicts lasted as long as the other clients'
-// writes were in flight, and a count says nothing of that. The sends go on
-// while the context allows and 30 s has not run out since the first send —
-// three hundred flushes, longer than the 22 s in which every failure of
-// that load began — with a pause that doubles from 1 ms to 250 ms: at most
-// 128 sends in all, when the engine answers at once (helixdb.Pause). The
-// repository's field of the same name holds it: a test shortens it there.
+// never a count of sends, for a conflict lasts as long as other clients'
+// writes are in flight. The sends go on while the context allows and 30 s
+// has not run out since the first send, with a pause that doubles from 1 ms
+// to 250 ms: at most 128 sends in all, when the engine answers at once
+// (helixdb.Pause). The repository's field of the same name holds it: a test
+// shortens it there.
 var claimRetry = helixdb.RetryPolicy{Base: time.Millisecond, Max: 250 * time.Millisecond, Budget: 30 * time.Second}
 
 // claim is ClaimTaskRow: the task's path and version, as the claim's own
