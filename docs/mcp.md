@@ -68,24 +68,24 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 9 | 16 856 | 16 856 |
-| `all` | `write` | 18 | 29 842 | 29 842 |
-| `all` | `all` | 18 | 29 842 | 29 842 |
-| `memory` | `read` | 5 | 7 079 | 7 079 |
-| `memory` | `write` | 9 | 12 091 | 12 091 |
-| `memory` | `all` | 9 | 12 091 | 12 091 |
-| `memory+consolidate` | `read` | 6 | 10 470 | 10 470 |
-| `memory+consolidate` | `write` | 11 | 16 966 | 16 966 |
-| `memory+consolidate` | `all` | 11 | 16 966 | 16 966 |
-| `memory+lint` | `read` | 7 | 11 862 | 11 862 |
-| `memory+lint` | `write` | 11 | 16 874 | 16 874 |
-| `memory+lint` | `all` | 11 | 16 874 | 16 874 |
-| `memory+tasks` | `read` | 6 | 8 682 | 8 682 |
-| `memory+tasks` | `write` | 14 | 20 184 | 20 184 |
-| `memory+tasks` | `all` | 14 | 20 184 | 20 184 |
-| `core` | `read` | 3 | 4 089 | 4 089 |
-| `core` | `write` | 5 | 7 611 | 7 611 |
-| `core` | `all` | 5 | 7 611 | 7 611 |
+| `all` | `read` | 9 | 17 201 | 17 201 |
+| `all` | `write` | 18 | 30 187 | 30 187 |
+| `all` | `all` | 18 | 30 187 | 30 187 |
+| `memory` | `read` | 5 | 7 424 | 7 424 |
+| `memory` | `write` | 9 | 12 436 | 12 436 |
+| `memory` | `all` | 9 | 12 436 | 12 436 |
+| `memory+consolidate` | `read` | 6 | 10 815 | 10 815 |
+| `memory+consolidate` | `write` | 11 | 17 311 | 17 311 |
+| `memory+consolidate` | `all` | 11 | 17 311 | 17 311 |
+| `memory+lint` | `read` | 7 | 12 207 | 12 207 |
+| `memory+lint` | `write` | 11 | 17 219 | 17 219 |
+| `memory+lint` | `all` | 11 | 17 219 | 17 219 |
+| `memory+tasks` | `read` | 6 | 9 027 | 9 027 |
+| `memory+tasks` | `write` | 14 | 20 529 | 20 529 |
+| `memory+tasks` | `all` | 14 | 20 529 | 20 529 |
+| `core` | `read` | 3 | 4 434 | 4 434 |
+| `core` | `write` | 5 | 7 956 | 7 956 |
+| `core` | `all` | 5 | 7 956 | 7 956 |
 | — | `instructions` | — | 845 |
 
 A group set is a value of `CAPSA_TOOLS` (`all` is every group, `+` adds a
@@ -102,7 +102,7 @@ with `bge-m3` on a local Ollama: `memory_search` 2 355 bytes, `memory_get`
 
 | Tool | What is cut, and how the rest is fetched |
 | --- | --- |
-| `memory_get`, `task_claim` | A content longer than the budget is a window from `offset` of at most `limit` bytes, with `truncated: true`, `next_offset` and `content_bytes`; the windows, end to end, are the file. A concept whose own fields are over the budget has its `neighbors` cut too, and says `neighbors_total`. |
+| `memory_get`, `task_claim` | A content longer than the budget is a window from `offset` of at most `limit` bytes, with `truncated: true`, `next_offset` and `content_bytes`; the windows, end to end, are the file. A concept whose own fields are over the budget has its `neighbors` cut too, and says `neighbors_total`; its near edges go after them, the farthest first. |
 | `memory_search` | Every chunk text is shortened first, to the same number of bytes, each ending with ` …(+N bytes)`. When the hits' metadata does not fit, hits go from the end and `hits_dropped` says how many. |
 | `memory_list`, `task_list` | A page is cut to the budget and the cursor follows the last row kept. |
 | `okf_lint` | A cut report says `truncated: true` and `findings_total`; when the `missing_targets` alone are over the budget, the least wanted go. |
@@ -134,7 +134,7 @@ bundle (`TestParameterRatchet`).
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
 | `memory_search` | read | `query` (required), `bundle`, `type` (an exact, case-sensitive match), `tags[]` (a concept carrying any of them), `limit` (1–50, default 8), `include_deprecated`, `fields[]` (the hit's keys; at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?}`. Does not search the episode log. `mode` is `vector`, or `fts` when no embeddings provider answered and the word search did (BM25), with `+rerank` when a reranker ordered the candidates. `score` is the cosine similarity in `vector` mode and the BM25 score in `fts`; the two are not comparable. `fields` projects each hit to the named keys. |
-| `memory_get` | read | `bundle`, `path` (required), `offset`, `limit` | `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, truncated, next_offset?, content_bytes?, neighbors_total?}`; a neighbour is `{path, kind, out}` — `out` true when the link leaves the concept. |
+| `memory_get` | read | `bundle`, `path` (required), `near`, `offset`, `limit` | `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, near?, near_pending?, truncated, next_offset?, content_bytes?, neighbors_total?}`; a neighbour is `{path, kind, out}` — `out` true when the link leaves the concept. `near: true` adds `near`, the concept's three nearest of its bundle by their vectors, the nearest first — `{path, title, score}` — or `near_pending: true` while the pass has not made them. |
 | `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `fields[]` (the row's keys) | `{concepts[…], next_cursor?, slim?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}`. Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search`. |
 | `memory_store` | write | `bundle`, `path`, `content` (required), `expected_version`, `derived_from[]` (1–200 episode ids) | `{bundle, path, version, created, status, trust_tier, changed, lint?, near?}`. `expected_version`: absent is no check; `0` creates only; `n` must be the stored version, else a conflict naming both. A retried write of the content already stored is a no-op success (`changed: false`). `lint` is what the linter found in the file as stored, `{errors, warnings}`; the write is never refused for it. `near`, on a create alone: `{mode, fallback_reason?, truncated?, related[{path, type, title, status, trust_tier, score}]}` — up to three nearest concepts of the bundle; a mirror, not a gate. `derived_from` goes into the file's `x-capsa-derived-from` and the audit row; every id must be an episode of the bundle, and on a `human-reviewed` concept a write with it is refused. |
 | `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version, changed}`. Nothing is deleted. Deprecating what is deprecated already changes nothing. |

@@ -70,6 +70,8 @@ func TestHookUsageErrors(t *testing.T) {
 		{cmdHook, cmdHookSession, flagFormat, "xml"},
 		{cmdHook, cmdHookSession, "--limit", "101"},
 		{cmdHook, cmdHookSession, "--limit", "-1"},
+		{cmdHook, cmdHookPreCompact, flagBundle, slugSmoke},
+		{cmdHook, cmdHookPreCompact, "extra"},
 		{cmdHook, "no-such-hook"},
 	}
 	for _, args := range cases {
@@ -143,4 +145,24 @@ func TestHookPreCompactNamesTheSkill(t *testing.T) {
 	assert.Equal(t, exitOK, code, out.stderr)
 	assert.Equal(t, hookCheckpointLine+"\n", out.stdout)
 	assert.Empty(t, out.stderr)
+}
+
+// With --summary the hook prints the instruction for a compaction summary: its first line, at most ten
+// lines, and a last line that names the resume skill. It asks for no tool and names no host.
+func TestHookPreCompactSummaryIsAnInstruction(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("ENV_FILE", t.TempDir()+"/none.env")
+	code, out := runArgs(t, cmdHook, cmdHookPreCompact, flagSummary)
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Empty(t, out.stderr)
+	assert.Equal(t, strings.Join(hookSummary, "\n")+"\n", out.stdout)
+
+	got := lines(out)
+	assert.LessOrEqual(t, len(got), summaryLines)
+	assert.Equal(t, hookSummary[0], got[0])
+	assert.Equal(t, hookSummaryLast, got[len(got)-1])
+	assert.Contains(t, got[len(got)-1], hookResumeSkill)
+	for _, named := range []string{"memory_", "task_", "claude", "codex", "opencode"} {
+		assert.NotContains(t, strings.ToLower(out.stdout), named)
+	}
 }

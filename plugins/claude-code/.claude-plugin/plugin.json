@@ -1,6 +1,6 @@
 {
   "name": "capsa",
-  "description": "Runs capsa hook session-start at the start of a session and capsa hook pre-compact before a compaction",
+  "description": "Runs capsa hook session-start at the start of a session and capsa hook pre-compact --summary before a compaction",
   "author": {
     "name": "svetlovtech",
     "url": "https://github.com/svetlovtech"

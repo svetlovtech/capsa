@@ -67,6 +67,8 @@ type Server struct {
 	// feed is the change feed's wake: the repository pings it after a write that carried audit rows,
 	// and the event streams (docs/mcp.md §6a) read the feed on it.
 	feed *feedsignal.Signal
+	// nearAfter is where the worker's near pass resumes: the key after its last full page. The worker's goroutine alone touches it.
+	nearAfter string
 }
 
 // NewServer builds a server; a nil provider means the configured one, an injected one is a test's.
@@ -202,9 +204,9 @@ func (s *Server) Handler() http.Handler {
 }
 
 // RunWorker does the server's periodic work every IndexInterval until ctx is
-// done: the janitors always, the pending chunks when there is a provider, and
-// the query log's fold and retention. The first pass runs at start, so a
-// restart releases what ran out while the server was down.
+// done: the janitors always, the pending chunks and the near edges when there
+// is a provider, and the query log's fold and retention. The first pass runs at
+// start, so a restart releases what ran out while the server was down.
 func (s *Server) RunWorker(ctx context.Context) error {
 	// A hand-built Config may leave the interval at zero: then the start pass is the only one.
 	var ticks <-chan time.Time
@@ -367,5 +369,26 @@ func (s *Server) indexOnce(ctx context.Context) {
 		// Identifiers only; the chunks stay pending, and the next pass tries again.
 		s.logger.Warn("capsa: chunks the provider did not embed stay pending; the next pass tries them again",
 			"failed", pass.Failed, "paths", pass.FailedPaths, "error", pass.First)
+	}
+	if s.embed != nil {
+		s.nearOnce(ctx)
+	}
+}
+
+// nearOnce makes the near edges of one page of the concepts that wait for
+// them, behind a cursor. A full page takes about forty seconds on the measured
+// server (docs/helixdb.md §5), so one page a tick. A page that failed makes
+// the next start from the beginning: what it skipped waits still.
+func (s *Server) nearOnce(ctx context.Context) {
+	made, next, err := s.svc.NearPass(ctx, s.nearAfter, store.NearPage)
+	switch {
+	case errors.Is(err, context.Canceled):
+	case err != nil:
+		s.logger.Warn("capsa: making the near edges", "error", err, "concepts", made)
+		next = ""
+	}
+	s.nearAfter = next
+	if made > 0 {
+		s.logger.Info("capsa: near edges made", "concepts", made)
 	}
 }

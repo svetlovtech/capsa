@@ -19,6 +19,9 @@ type Stats struct {
 	// did not make, waiting to be made again by the worker or `capsa index`.
 	// Zero without a provider.
 	StaleEmbeddings int `json:"stale_embeddings"`
+	// NearWaiting counts the concepts that wait for their near edges: made by
+	// the worker's pass or by `capsa index`, from the vectors already stored.
+	NearWaiting int64 `json:"near_waiting"`
 	// Resends is what this process's write sender counted: the requests it
 	// took, the sends that followed a transaction conflict, and the writes that
 	// ended in ErrConflict. A counter of the process, never of the graph.
@@ -45,5 +48,10 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Stats{Bundles: bundles, Queries: queries, Tokens: len(tokens), StaleEmbeddings: stale, Resends: s.repo.Resends()}, nil
+	waiting, err := s.NearWaiting(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &Stats{Bundles: bundles, Queries: queries, Tokens: len(tokens), StaleEmbeddings: stale, NearWaiting: waiting,
+		Resends: s.repo.Resends()}, nil
 }
