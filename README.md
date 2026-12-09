@@ -25,7 +25,7 @@ Four things a reader can check:
 - **One binary, one server.** OKF Markdown bundles live on one HelixDB server — the graph, the vectors and the words in one database, where others run one for each. `docker compose up -d` runs both, `capsa init` or the setup skill installs them, and one token connects an agent.
 - **Discipline.** Typed concepts and a linter of 53 rules. A note that becomes knowledge keeps its provenance (`derived_from`), an audit feed lists every write (`memory_changes`), and no answer is larger than its budget (`CAPSA_MCP_MAX_RESULT_BYTES`).
 
-An agent's first steps are in the skills under [`skills/`](skills/). `capsa-setup` installs capsa and `capsa-consolidate` works the episode queue. `capsa-resume` says where the work stood at the start of a session; `capsa-checkpoint` saves a note before the context is lost.
+An agent's first steps are in the skills under [`skills/`](skills/). `capsa-setup` installs capsa and `capsa-consolidate` works the episode queue. `capsa-resume` says where the work stood at the start of a session; `capsa-checkpoint` saves a note before the context is lost; [`capsa-curate`](skills/capsa-curate/SKILL.md) tidies a bundle, its plan first and a write after the user's yes.
 
 To have an agent install capsa, give it [llms-install.md](llms-install.md): one page, from the install to the first search.
 
