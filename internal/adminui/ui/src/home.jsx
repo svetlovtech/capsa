@@ -3,14 +3,16 @@ import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { targetOf } from './logs.jsx'
+import { PAGE, leftOut, rowsOf, totalsOf, workOf } from './open-work.js'
 import { Failure, View, When } from './ui.jsx'
 import './home.css'
 
 // Today — the first screen. The owner's case is a person who works through
 // agents and comes back weeks later: the page answers, before any section is
-// chosen, is it healthy, what the agents changed, and what they remembered —
-// each row a way into the screen that holds the whole of it. The six sections
-// after Today — this page is the seventh — follow, with the task each answers.
+// chosen, is it healthy, what the agents changed, which task is open and who
+// holds it, and what they remembered — each row a way into the screen that
+// holds the whole of it. The six sections after Today — this page is the
+// seventh — follow, with the task each answers.
 //
 // Nothing here is computed from a sample and nothing is stored: the figures
 // are /status's, the rows are the newest the routes answer, read on a mount
@@ -239,6 +241,167 @@ function Changes() {
   )
 }
 
+// useOpenWork reads what the card shows: the bundles, then each bundle's
+// board once — as a group of the Board's every-bundle page is read. A
+// bundle's answer is its open work, or the error of the read that failed;
+// `again` reads the card over. A mount reads; nothing is polled.
+function useOpenWork() {
+  const [bundles, setBundles] = useState(null)
+  const [error, setError] = useState(null)
+  const [answers, setAnswers] = useState(() => new Map())
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    let on = true
+    setBundles(null)
+    setError(null)
+    setAnswers(new Map())
+    api.get('/api/admin/bundles').then(
+      (rows) => {
+        if (!on) return
+        setBundles(rows)
+        if (!Array.isArray(rows)) return
+        for (const b of rows) {
+          api.get(`/api/admin/bundles/${enc(b.slug)}/tasks/board?limit=${PAGE}`).then(
+            (d) => on && setAnswers((m) => new Map(m).set(b.slug, { work: workOf(d) })),
+            (e) => on && setAnswers((m) => new Map(m).set(b.slug, { error: e })),
+          )
+        }
+      },
+      (e) => on && setError(e),
+    )
+    return () => {
+      on = false
+    }
+  }, [tick])
+  return { bundles, error, answers, again: () => setTick((n) => n + 1) }
+}
+
+// Held is a task in progress as the card says it: who holds it, since when
+// and until when — the Board's own words, each time an age with its stamp in
+// the title. A task in progress that nobody holds says so.
+function Held({ lease }) {
+  if (!lease) return <span className="today-held">in progress, held by nobody</span>
+  return (
+    <>
+      <span className="today-held">held by {lease.holder}</span>
+      <span>
+        since <When at={lease.claimed_at} />
+      </span>
+      <span>
+        free <When at={lease.expires_at} />
+      </span>
+    </>
+  )
+}
+
+// State is a task's state in words: a held task — who holds it and for how
+// long; an open one — ready, or blocked by how many. An open task that is
+// neither, a live lease on it, is said not ready — never ready.
+function State({ card }) {
+  if (card.status === 'in_progress') return <Held lease={card.lease} />
+  if (card.ready) return <span className="today-held">ready</span>
+  const blocked = card.blocked_by?.length ?? 0
+  return <span className="today-held">{blocked > 0 ? `blocked by ${blocked}` : 'not ready'}</span>
+}
+
+// Task is a row: the title, the bundle and the path, the state — one link to
+// the bundle's board, where a claim is made. Today writes nothing.
+function Task({ slug, card }) {
+  return (
+    <li>
+      <Link to={`/board/${enc(slug)}`} className="today-task">
+        <span className="today-task-name">
+          <span className="today-task-title">{card.title || card.path}</span>
+          <span className="today-task-path">
+            <span className="today-slug">{slug}</span> · {card.path}
+          </span>
+        </span>
+        <span className="today-state">
+          <State card={card} />
+        </span>
+      </Link>
+    </li>
+  )
+}
+
+// OpenWork is the card of the open work: the tasks in progress of every
+// bundle first, the oldest claim first, then the open ones in the board's
+// order — at most eight rows, each a way to its bundle's board. The heading
+// line counts the columns over the bundles that answered. A bundle whose
+// read failed is named in one line; the others stand.
+function OpenWork() {
+  const q = useOpenWork()
+  // listed: the bundles' listing answered; until then the card says it reads.
+  const listed = Array.isArray(q.bundles)
+  const list = listed ? q.bundles : []
+  // A bundle's answer: `work` when its board was read, `error` when the read
+  // failed, neither while the read is on its way.
+  const answers = list.map((b) => ({ slug: b.slug, ...(q.answers.get(b.slug) ?? {}) }))
+  const read = answers.filter((b) => b.work)
+  const failed = answers.filter((b) => b.error)
+  const pending = answers.length > read.length + failed.length
+  const rows = rowsOf(read)
+  const totals = totalsOf(read)
+  const quiet = list.length > 0 && !pending && failed.length === 0 && totals.inProgress + totals.open === 0
+  return (
+    <section className="panel" aria-labelledby="today-work">
+      <header className="panel-head">
+        <h2 id="today-work">The open work</h2>
+        <Link to="/board" className="text-action">
+          Every board{icon('arrow')}
+        </Link>
+      </header>
+      <div className="panel-body">
+        {q.error && <Failure error={q.error} onRetry={q.again} />}
+        {!q.error && !listed && <p className="muted">Reading…</p>}
+        {listed && list.length === 0 && <p className="muted">No bundle yet: an import makes one.</p>}
+        {read.length > 0 && (
+          <p className="today-counts">
+            <span className="num">{count(totals.inProgress)}</span> in progress · <span className="num">{count(totals.open)}</span> open
+          </p>
+        )}
+        {rows.length > 0 && (
+          <ol className="today-work">
+            {rows.map(({ slug, card }) => (
+              <Task key={`${slug}/${card.path}`} slug={slug} card={card} />
+            ))}
+          </ol>
+        )}
+        {leftOut(read, rows).map((b) => (
+          <p key={b.slug} className="today-more">
+            <Link to={`/board/${enc(b.slug)}`}>
+              <span className="mono">{b.slug}</span> · and {count(b.more)} more{icon('arrow')}
+            </Link>
+          </p>
+        ))}
+        {failed.length > 0 && (
+          <ul className="today-unread">
+            {failed.map((b) => (
+              <li key={b.slug}>
+                <Link to={`/board/${enc(b.slug)}`} className="mono">
+                  {b.slug}
+                </Link>
+                : its board was not read — {b.error.status ? `capsa answered ${b.error.status}.` : 'capsa did not answer.'} {b.error.detail}
+              </li>
+            ))}
+          </ul>
+        )}
+        {pending && <p className="muted">Reading the boards…</p>}
+        {quiet && (
+          <p className="muted">
+            No task is open. A task is made on <Link to="/board">a bundle&apos;s board</Link>.
+          </p>
+        )}
+        {failed.length > 0 && (
+          <button type="button" className="btn btn-quiet" onClick={q.again}>
+            {icon('refresh')}Try again
+          </button>
+        )}
+      </div>
+    </section>
+  )
+}
+
 // Notes is a bundle's newest remembered episodes: the first line of each, who
 // remembered it, how long ago — the queue holds the whole of them.
 function Notes({ slug }) {
@@ -330,7 +493,10 @@ export default function Home({ sections }) {
         <Changes />
       </div>
       <div className="today">
+        <OpenWork />
         <Remembered waiting={waiting} />
+      </div>
+      <div className="today">
         <Sections sections={sections.filter((section) => section.path !== '/')} />
       </div>
     </View>
