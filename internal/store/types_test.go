@@ -43,7 +43,7 @@ func TestValidVector(t *testing.T) {
 	// transports read by name. The last of each is the handoff's: a
 	// write may carry one, and its result names the note it wrote.
 	assert.Equal(t, []string{"ID", "Changed", "Version", "Created", "Note"}, fieldNames[UpsertConceptResult]())
-	assert.Equal(t, []string{"ExpectedVersion", "MustNotExist", "ExceptLeaseOf", "AnyLeaseRefuses", "Chunks", "Links", "Audit", "Handoff"}, fieldNames[WriteOptions]())
+	assert.Equal(t, []string{"ExpectedVersion", "MustNotExist", "ExceptLeaseOf", "AnyLeaseRefuses", "Imported", "Chunks", "Links", "Audit", "Handoff"}, fieldNames[WriteOptions]())
 	assert.Equal(t, []string{"Kind", "Path"}, fieldNames[LinkInput]())
 }
 

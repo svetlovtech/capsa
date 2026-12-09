@@ -413,6 +413,7 @@ func (r *importRun) fail(ctx context.Context, err error) (*ImportStats, error) {
 // storeConcepts is the import's writes, one request a concept, unawaited: the import's row makes them
 // durable. The import holds no lease, and a task a live lease sits on is not its file to change: the
 // write's own condition decides (store.WriteOptions.AnyLeaseRefuses), and an unchanged file is never refused.
+// Each version it makes is marked as an import's: the next import decides by the content of the last.
 func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, sourceHashes map[string]string) (paths, left []string, err error) {
 	paths = make([]string, 0, len(concepts))
 	for _, c := range concepts {
@@ -422,7 +423,7 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 			row.ContentHash = h
 		}
 		res, err := r.s.repo.UpsertConceptInSeq(ctx, row, r.bundle, r.actor, store.WriteOptions{
-			AnyLeaseRefuses: true, Chunks: chunkInputs(c.Body), Links: linkInputs(c, r.manifest),
+			Imported: true, AnyLeaseRefuses: true, Chunks: chunkInputs(c.Body), Links: linkInputs(c, r.manifest),
 		}, store.Unawaited())
 		switch {
 		case errors.Is(err, store.ErrLeaseHeld):

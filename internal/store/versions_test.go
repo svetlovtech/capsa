@@ -82,3 +82,41 @@ func TestListVersionsPageAndGetVersion(t *testing.T) {
 	_, err = r.GetVersion(ctx, goneID, 1)
 	assert.ErrorIs(t, err, ErrNotFound)
 }
+
+// The mark of an import on a version, and the base it gives the next import: the content of the newest
+// version an import wrote, and whether the newest version is one. A version no import wrote is never a
+// base; a version written by an older capsa carries no mark, and its actor says it.
+func TestImportBasesReadWhatTheVersionsSayOfImports(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	one, two, three := concept(b.ID, "a", textOne), concept(b.ID, "a", textTwo), concept(b.ID, "b", textThree)
+	imported, err := r.UpsertConceptIf(ctx, one, "eval", WriteOptions{Imported: true})
+	require.NoError(t, err)
+	_, err = r.UpsertConceptIf(ctx, two, actorEditor, WriteOptions{ExpectedVersion: 1}) // another door wrote since
+	require.NoError(t, err)
+	native, err := r.UpsertConceptIf(ctx, three, actorEditor, WriteOptions{}) // no import wrote it
+	require.NoError(t, err)
+	old, err := r.UpsertConcept(ctx, concept(b.ID, "c", textOne), "cli") // the mark absent
+	require.NoError(t, err)
+
+	bases, err := r.ImportBases(ctx, []int64{imported.ID, native.ID, old.ID, goneID})
+	require.NoError(t, err)
+	assert.Equal(t, map[int64]ImportBase{
+		imported.ID: {Versions: 2, ImportHash: one.ContentHash},
+		native.ID:   {Versions: 1},
+		old.ID:      {Versions: 1, NewestImported: true, ImportHash: one.ContentHash},
+		goneID:      {},
+	}, bases)
+
+	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "a", textThree), "cli", WriteOptions{Imported: true})
+	require.NoError(t, err)
+	bases, err = r.ImportBases(ctx, []int64{imported.ID})
+	require.NoError(t, err)
+	assert.Equal(t, map[int64]ImportBase{imported.ID: {Versions: 3, NewestImported: true, ImportHash: three.ContentHash}}, bases,
+		"the newest import's content is the base")
+
+	empty, err := r.ImportBases(ctx, nil)
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+}
