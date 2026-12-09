@@ -33,8 +33,8 @@ const fieldVersion = "version"
 // refetches exactly what moved.
 var changesTool = &gomcp.Tool{
 	Name: "memory_changes",
-	Description: "List what changed since a cursor — or since_time, a time instead of the cursor — concepts put, edited, deprecated, removed; tasks, imports — oldest first: cursor, time, kind, actor, bundle, path, version. " +
-		"Identifiers only, never content; nothing is pushed. Neither given: a baseline at the head.",
+	Description: "List what changed since a cursor — or since_time, a time — concepts put, edited, deprecated, removed; tasks, imports — oldest first: cursor, time, kind, actor, bundle, path, version. " +
+		"Identifiers only, never content; nothing is pushed. path: one concept's rows. Neither given: a baseline at the head.",
 	Annotations: &readOnly,
 	InputSchema: json.RawMessage(changesSchema),
 }
@@ -427,6 +427,8 @@ type changesInput struct {
 	SinceTime *string `json:"since_time"`
 	Limit     int     `json:"limit"`
 	Bundle    string  `json:"bundle"`
+	// Path narrows the feed to one concept of the bundle; empty is every concept's.
+	Path string `json:"path"`
 }
 
 // changesOutput is a page of the feed, oldest first; a row is the store's Change, defined once.
@@ -807,27 +809,45 @@ const feedTime = time.RFC3339
 // openFeed is the page the arguments ask for: after a cursor, from a time, or the baseline at the
 // head. The two ways of opening are refused together, and a since_time that is not a stamp with
 // an offset is the tool's own refusal: the schema describes the shape and enforces none of it.
-// since_time is a pointer: a string given, empty or not, is not an absent one.
+// since_time is a pointer: a string given, empty or not, is not an absent one. A path narrows
+// either page to one concept; it needs the bundle, which the service refuses.
 func (s *Server) openFeed(ctx context.Context, tok *store.Token, in changesInput) (*gomcp.CallToolResult, *service.ChangePage) {
 	if in.Since != nil && in.SinceTime != nil {
 		return invalid("memory_changes", "since and since_time are both given: one opens the feed — a cursor or a time"), nil
 	}
 	if in.SinceTime == nil {
-		page, err := s.svc.Changes(ctx, tok, in.Since, in.Bundle, in.Limit)
-		if err != nil {
-			return fail("memory_changes", err), nil
-		}
-		return nil, page
+		page, res := s.feedFrom(ctx, tok, in, nil)
+		return res, page
 	}
 	at, err := time.Parse(feedTime, *in.SinceTime)
 	if err != nil {
 		return invalid("memory_changes", "since_time must be a time in RFC 3339 with its offset, as 2026-01-02T15:04:05+03:00"), nil
 	}
-	page, err := s.svc.ChangesAt(ctx, tok, at, in.Bundle, in.Limit)
-	if err != nil {
-		return fail("memory_changes", err), nil
+	page, res := s.feedFrom(ctx, tok, in, &at)
+	return res, page
+}
+
+// feedFrom is the service's page — from a time when one is given, else after a cursor or the baseline
+// — or the tool's refusal. A path named is one concept's rows.
+func (s *Server) feedFrom(ctx context.Context, tok *store.Token, in changesInput, at *time.Time) (*service.ChangePage, *gomcp.CallToolResult) {
+	var (
+		page *service.ChangePage
+		err  error
+	)
+	switch {
+	case at != nil && in.Path != "":
+		page, err = s.svc.ChangesAtOf(ctx, tok, *at, in.Bundle, in.Path, in.Limit)
+	case at != nil:
+		page, err = s.svc.ChangesAt(ctx, tok, *at, in.Bundle, in.Limit)
+	case in.Path != "":
+		page, err = s.svc.ChangesOf(ctx, tok, in.Since, in.Bundle, in.Path, in.Limit)
+	default:
+		page, err = s.svc.Changes(ctx, tok, in.Since, in.Bundle, in.Limit)
 	}
-	return nil, page
+	if err != nil {
+		return nil, fail("memory_changes", err)
+	}
+	return page, nil
 }
 
 // changes is the feed: a page after a cursor, from a time, or a baseline at the head, cut to the byte

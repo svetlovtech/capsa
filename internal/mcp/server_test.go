@@ -1636,6 +1636,67 @@ func TestMemoryChanges(t *testing.T) {
 	// fourteen through the tools, the reorder's through the admin API.
 }
 
+// memory_changes with a path is the feed of one concept: its rows alone, oldest first, and a page cut by
+// the limit resumes right after its last row. A path the bundle does not hold is an empty page — the feed
+// never says whether a concept exists — a path with no bundle is refused, and a bundle the token may not
+// read answers as unknown.
+func TestMemoryChangesOfOneConcept(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenWriter])
+	f.put(t, opsBundle, "hosts/a", "---\ntype: Host\n---\nA.\n")
+	e.must(toolMemoryStore, `{"bundle":"ops","path":"hosts/b","content":"---\ntype: Host\n---\n# B\n\nB.\n"}`)
+	e.must(toolMemoryEdit, `{"bundle":"ops","path":"hosts/b","section":"B","content":"B, edited."}`)
+	e.must(toolMemoryDeprecate, `{"bundle":"ops","path":"hosts/b","superseded_by":"hosts/a"}`)
+
+	page := e.must(toolMemoryChanges, `{"since":0,"bundle":"ops","path":"hosts/b"}`)
+	rows := page["changes"].([]any)
+	require.Len(t, rows, 3, "the concept's put, edit and deprecation; the other concept's put is not among them")
+	kinds := make([]string, 0, len(rows))
+	var last float64
+	for _, r := range rows {
+		m := r.(map[string]any)
+		assert.Equal(t, "hosts/b", m[keyPath])
+		kinds = append(kinds, m[keyKind].(string))
+		assert.Greater(t, m["cursor"].(float64), last, "oldest first")
+		last = m["cursor"].(float64)
+	}
+	assert.Equal(t, []string{"concept.put", "concept.edit", "concept.deprecate"}, kinds)
+	assert.Equal(t, false, page["has_more"])
+
+	// A limit cuts the page, and the cursor resumes after the concept's last
+	// row shown.
+	p1 := e.must(toolMemoryChanges, `{"since":0,"bundle":"ops","path":"hosts/b","limit":2}`)
+	assert.Len(t, p1["changes"].([]any), 2)
+	assert.Equal(t, true, p1["has_more"])
+	assert.Equal(t, rows[1].(map[string]any)["cursor"], p1["next_cursor"])
+	p2 := e.must(toolMemoryChanges, `{"since":`+jsonNumber(p1["next_cursor"])+`,"bundle":"ops","path":"hosts/b"}`)
+	assert.Len(t, p2["changes"].([]any), 1)
+	assert.Equal(t, false, p2["has_more"])
+
+	// From a time: the same rows, at or after it.
+	late := e.must(toolMemoryChanges, `{"since_time":"2000-01-01T00:00:00Z","bundle":"ops","path":"hosts/b"}`)
+	assert.Len(t, late["changes"].([]any), 3)
+
+	// A path the bundle does not hold is an empty page, its cursor at the head.
+	none := e.must(toolMemoryChanges, `{"since":0,"bundle":"ops","path":"hosts/never"}`)
+	assert.Empty(t, none["changes"])
+	assert.Equal(t, false, none["has_more"])
+	assert.GreaterOrEqual(t, none["next_cursor"].(float64), last)
+
+	// A path needs its bundle: the same path is another concept in another one.
+	assert.Contains(t, e.fails(toolMemoryChanges, `{"since":0,"path":"hosts/b"}`), "Error: memory_changes: capsa: a path narrows the feed to one bundle")
+	assert.Contains(t, e.fails(toolMemoryChanges, `{"since":0,"bundle":"ops","path":""}`), keyPath)
+
+	// A restricted token: a foreign bundle answers as unknown; its own
+	// bundle's concept is answered.
+	f.put(t, "beta", "hosts/b", "---\ntype: Note\n---\nX.\n")
+	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	require.NoError(t, err)
+	rw := f.endpoint(t, restricted)
+	assert.Contains(t, rw.fails(toolMemoryChanges, `{"since":0,"bundle":"beta","path":"hosts/b"}`), "bundle not found: beta", "a foreign bundle answers as unknown")
+	assert.Len(t, rw.must(toolMemoryChanges, `{"since":0,"bundle":"ops","path":"hosts/b"}`)["changes"].([]any), 3)
+}
+
 // memory_changes opens at a time: since_time alone answers from the first change at or after it —
 // the page the cursor before that change answers — the baseline's page after the last; a cursor
 // taken there pages on. Both ways given is refused, and a time without its offset; a restricted

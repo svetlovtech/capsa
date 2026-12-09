@@ -97,7 +97,8 @@ const changesSchema = `{
     "since": {"type": "integer", "minimum": 0, "description": "The last page's next_cursor; 0 is the beginning; absent: a baseline at the head (no changes, next_cursor = the head)"},
     "since_time": {"type": "string", "description": "A time instead of since, RFC 3339 with an offset: the feed opens at its first change at or after it; no change is: the baseline's page. Not with since"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Changes per page, 1 to 500; default 100"},
-    "bundle": {"type": "string", "description": "Only the changes of this bundle slug"}
+    "bundle": {"type": "string", "description": "Only the changes of this bundle slug"},
+    "path": {"type": "string", "minLength": 1}
   },
   "additionalProperties": false
 }`

@@ -222,6 +222,19 @@ func (r *Repo) Changes(ctx context.Context, since int64, limit int, bundleIDs []
 	return r.changesRead(ctx, q, source, false, limit)
 }
 
+// ChangesOf is Changes narrowed to one concept: path is the concept's path as
+// it is stored, and only its rows are read. A row of the bundle as a whole —
+// an import's, a deletion's — names a directory or nothing, so it is not one
+// of them. A path no row names is an empty page: the feed says whether rows
+// are there, never whether a concept is.
+func (r *Repo) ChangesOf(ctx context.Context, since int64, limit int, bundleIDs []string, path string) ([]Change, int64, error) {
+	q := helix.ReadQuery("changes")
+	after := q.ParamI64("since", since)
+	source := helix.SourceAnd(helix.SourceGt("seq", after), changeSource(q, bundleIDs),
+		helix.SourceEq(propPath, q.ParamString("path", path)))
+	return r.changesRead(ctx, q, source, false, limit)
+}
+
 // RecentChanges returns the newest changes, newest first — up to limit, of
 // the given bundles only (none given: every bundle) — and the head, as
 // Changes reads it. The window is the bundles' own: the newest rows are read

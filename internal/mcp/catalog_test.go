@@ -373,7 +373,7 @@ func TestParameterRatchet(t *testing.T) {
 		toolMemorySearch:      {"include_deprecated", "query"},
 		toolMemoryGet:         {hintBundlePath, hintBundlePath},
 		toolMemoryList:        {"bundle include_deprecated", keyBundle},
-		toolMemoryChanges:     {"", ""},
+		toolMemoryChanges:     {"path", ""},
 		toolMemoryWhoami:      {"", ""},
 		toolMemoryEdit:        {hintBundlePath, "bundle path section"},
 		toolMemoryStore:       {hintBundlePath, "bundle path content"},
@@ -421,7 +421,7 @@ func TestParameterRatchet(t *testing.T) {
 			withBundle++
 		}
 	}
-	assert.Equal(t, 22, undescribed, "the parameters without a description") // 20 + task_note's bundle and path
+	assert.Equal(t, 23, undescribed, "the parameters without a description") // 20 + task_note's bundle and path, memory_changes' path
 	assert.Equal(t, 13, withBundle, "the tools that require bundle")         // 12 + task_note
 }
 

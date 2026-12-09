@@ -68,21 +68,21 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 9 | 16 856 | 16 856 |
-| `all` | `write` | 18 | 29 842 | 29 842 |
-| `all` | `all` | 18 | 29 842 | 29 842 |
-| `memory` | `read` | 5 | 7 079 | 7 079 |
-| `memory` | `write` | 9 | 12 091 | 12 091 |
-| `memory` | `all` | 9 | 12 091 | 12 091 |
-| `memory+consolidate` | `read` | 6 | 10 470 | 10 470 |
-| `memory+consolidate` | `write` | 11 | 16 966 | 16 966 |
-| `memory+consolidate` | `all` | 11 | 16 966 | 16 966 |
-| `memory+lint` | `read` | 7 | 11 862 | 11 862 |
-| `memory+lint` | `write` | 11 | 16 874 | 16 874 |
-| `memory+lint` | `all` | 11 | 16 874 | 16 874 |
-| `memory+tasks` | `read` | 6 | 8 682 | 8 682 |
-| `memory+tasks` | `write` | 14 | 20 184 | 20 184 |
-| `memory+tasks` | `all` | 14 | 20 184 | 20 184 |
+| `all` | `read` | 9 | 16 899 | 16 899 |
+| `all` | `write` | 18 | 29 885 | 29 885 |
+| `all` | `all` | 18 | 29 885 | 29 885 |
+| `memory` | `read` | 5 | 7 122 | 7 122 |
+| `memory` | `write` | 9 | 12 134 | 12 134 |
+| `memory` | `all` | 9 | 12 134 | 12 134 |
+| `memory+consolidate` | `read` | 6 | 10 513 | 10 513 |
+| `memory+consolidate` | `write` | 11 | 17 009 | 17 009 |
+| `memory+consolidate` | `all` | 11 | 17 009 | 17 009 |
+| `memory+lint` | `read` | 7 | 11 905 | 11 905 |
+| `memory+lint` | `write` | 11 | 16 917 | 16 917 |
+| `memory+lint` | `all` | 11 | 16 917 | 16 917 |
+| `memory+tasks` | `read` | 6 | 8 725 | 8 725 |
+| `memory+tasks` | `write` | 14 | 20 227 | 20 227 |
+| `memory+tasks` | `all` | 14 | 20 227 | 20 227 |
 | `core` | `read` | 3 | 4 089 | 4 089 |
 | `core` | `write` | 5 | 7 611 | 7 611 |
 | `core` | `all` | 5 | 7 611 | 7 611 |
@@ -140,7 +140,7 @@ bundle (`TestParameterRatchet`).
 | `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version, changed}`. Nothing is deleted. Deprecating what is deprecated already changes nothing. |
 | `memory_remember` | write | `bundle`, `text` (required, at most 64 KiB) | `{episode_id}`. Append-only; `memory_search` does not search it. |
 | `memory_whoami` | any | — | `{name, scopes, bundles, all_bundles, version, catalog_hash}` — `catalog_hash` covers the server's version and instructions, its tool groups and the token's own. |
-| `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; absent: a baseline at the head) or `since_time` (RFC 3339 with an offset: the feed opens at its first change at or after it; both given is refused), `limit` (1–500, default 100), `bundle` | `{changes[{cursor, at, kind, actor?, token_id?, bundle, path?, version?}], next_cursor, has_more}`, oldest first. The kinds: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `task.cancel`, `task.reopen`, `task.reorder`, `bundle.import`, `bundle.delete`, `episode.consolidate`. Identifiers and versions only, never content; never assume an order within one write. `actor` is the token's name and `token_id` its id, so two tokens of one name are told apart (a row written before carries none). |
+| `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; absent: a baseline at the head) or `since_time` (RFC 3339 with an offset: the feed opens at its first change at or after it; both given is refused), `limit` (1–500, default 100), `bundle`, `path` (with `bundle`: that concept's rows alone; a path the bundle does not hold is an empty page) | `{changes[{cursor, at, kind, actor?, token_id?, bundle, path?, version?}], next_cursor, has_more}`, oldest first. The kinds: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `task.cancel`, `task.reopen`, `task.reorder`, `bundle.import`, `bundle.delete`, `episode.consolidate`. Identifiers and versions only, never content; never assume an order within one write. `actor` is the token's name and `token_id` its id, so two tokens of one name are told apart (a row written before carries none). |
 | `memory_grep` | read | `bundle`, `needle` (required: 1–256 characters on one line, a literal), `ignore_case` (default true), `context` (0–5 lines, default 2), `limit` (1–100 lines, default 20), `cursor` | `{bundle, needle, matches[{path, line, text, before[], after[]}], truncated?, next_cursor?}`. Reads every concept's stored source, the frontmatter and the body alike, never the chunks' text. The `literal` group, off by default: `CAPSA_TOOLS=memory,consolidate,literal`. |
 | `memory_edit` | write | `bundle`, `path`, `section` (required), `content`, `append`, `delete`, `rename`, `expected_version` (minimum 1), `derived_from[]` (1–200 episode ids) | `{bundle, path, version, changed, op, lint?}` — `op` is `replace`, `append`, `delete` or `rename`; `changed` is false when the edit lands the text already there. `section` is a heading's text (`Parent > Child` when the text appears twice). `append` adds a new section at the end of the body; `delete` takes the subsections with it; `rename` keeps the text. Refused: an operation without its `content` or with another, and a `type: Task`. |
 
