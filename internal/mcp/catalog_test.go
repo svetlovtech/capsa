@@ -257,12 +257,12 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:            {30730, 4720, 10570, 12230, 1470}, // 29 828 B (18 tools), 2026-12-08: memory_health came in — the lint group's read of a bundle's hygiene, 3 205 B (2 338 of it the output schema: the summary's own document): descriptions 4 573, input 10 255, output 11 868, annotations 1 426; every part moved to what it measured plus 3 %, as the parts' rule says. Before: 26 623 B (17 tools — memory_store's `near`, 2026-12-08)
-	GroupMemory:          {12180, 2110, 4860, 3750, 710},    // 11 820 (9 tools), 2026-12-08: memory_store's `near` on its output (output 3 633) and the clause in its description (2 041); input 4 710, annotations 686. The total and the output moved by what they measured; the input moved to 4 860 — memory_changes took `since_time` (4 710 measured) beside it
-	"memory+consolidate": {17200, 2820, 6540, 6030, 870},    // 16 695 (11 tools), 2026-12-08: memory_store's `near` on its output (output 5 847) and the clause in its description (2 736); input 6 345, annotations 841. The total and the output moved by what they measured; the input moved to 6 540 — memory_changes took `since_time` (6 345 measured) beside it
-	groupsMemoryLint:     {17360, 2690, 5620, 7050, 870},    // 16 850 B (11 tools), 2026-12-08: memory_health came in (3 205 B), the lint group's; every part moved to what it measured plus 3 %: descriptions 2 605, input 5 450, output 6 838, annotations 842. Before: 13 645 B (10 tools — memory_store's `near`, 2026-12-08)
-	"memory+tasks":       {20530, 3420, 7920, 6650, 1150},   // 19 923 (14 tools), 2026-12-08: memory_store's `near` on its output (output 6 449) and the clause in its description (3 314); input 7 682, annotations 1 115. The total and the output moved by what they measured. Before: 19 486 (task_claim took `context`, 2026-12-08)
-	GroupCore:            {7850, 1210, 2940, 2700, 390},     // 7 616 (5 tools: memory_search, memory_get, memory_edit, memory_store, memory_whoami), 2026-12-08: memory_store's `near` on its output (output 2 618) and the clause in its description (1 173); input 2 849, annotations 376. The total and the output moved by what they measured
+	groupsAll:            {31140, 4840, 10690, 12400, 1470}, // 30 232 B (18 tools), 2026-12-09: memory_get's `section` and `version`, memory_changes' `path`; descriptions 4 691, input 10 377, output 12 032, annotations 1 426
+	GroupMemory:          {12850, 2280, 4980, 3920, 710},    // 12 471 (9 tools), 2026-12-09: memory_get's `section` and `version`, memory_changes' `path`; descriptions 2 208, input 4 832, output 3 797, annotations 686
+	"memory+consolidate": {17870, 3000, 6670, 6200, 870},    // 17 346 (11 tools), 2026-12-09: memory_get's `section` and `version`, memory_changes' `path`; descriptions 2 903, input 6 467, output 6 011, annotations 841
+	groupsMemoryLint:     {17780, 2810, 5740, 7220, 870},    // 17 254 B (11 tools), 2026-12-09: memory_get's `section` and `version`, memory_changes' `path`; descriptions 2 723, input 5 572, output 7 002, annotations 842
+	"memory+tasks":       {21200, 3590, 8250, 6820, 1150},   // 20 574 (14 tools), 2026-12-09: memory_get's `section` and `version`, memory_changes' `path`; descriptions 3 481, input 8 002, output 6 613, annotations 1 115
+	GroupCore:            {8190, 1330, 3020, 2840, 390},     // 7 948 (5 tools: memory_search, memory_get, memory_edit, memory_store, memory_whoami), 2026-12-09: memory_get's `section` and `version`, memory_changes' `path`; descriptions 1 287, input 2 932, output 2 753, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
@@ -371,7 +371,7 @@ func TestParameterRatchet(t *testing.T) {
 	}
 	table := map[string][2]string{
 		toolMemorySearch:      {"include_deprecated", "query"},
-		toolMemoryGet:         {hintBundlePath, hintBundlePath},
+		toolMemoryGet:         {"bundle path section version", hintBundlePath},
 		toolMemoryList:        {"bundle include_deprecated", keyBundle},
 		toolMemoryChanges:     {"path", ""},
 		toolMemoryWhoami:      {"", ""},
@@ -421,7 +421,7 @@ func TestParameterRatchet(t *testing.T) {
 			withBundle++
 		}
 	}
-	assert.Equal(t, 23, undescribed, "the parameters without a description") // 20 + task_note's bundle and path, memory_changes' path
+	assert.Equal(t, 25, undescribed, "the parameters without a description") // 20 + task_note's bundle and path, memory_changes' path, memory_get's section and version
 	assert.Equal(t, 13, withBundle, "the tools that require bundle")         // 12 + task_note
 }
 

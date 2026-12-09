@@ -71,8 +71,9 @@ var (
 		InputSchema: json.RawMessage(searchSchema),
 	}
 	getTool = &gomcp.Tool{
-		Name:        "memory_get",
-		Description: "Read one concept: its file, status, trust tier, version and linked concepts. Over the byte budget, content is trimmed — call again with offset=next_offset.",
+		Name: "memory_get",
+		Description: "Read one concept: its file, status, trust tier, version and linked concepts. section reads one section by its heading, as memory_edit names one; version reads the file of an earlier version. " +
+			"Over the byte budget, content is trimmed — call again with offset=next_offset.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(getSchema),
 	}
@@ -215,6 +216,11 @@ type getInput struct {
 	Path   string `json:"path"`
 	Offset int    `json:"offset"`
 	Limit  int    `json:"limit"`
+	// Section is a heading of the body, as memory_edit names one; empty: the whole file. Offset and
+	// limit are within the section then.
+	Section string `json:"section"`
+	// Version is the version of the file read; 0 is the latest.
+	Version int `json:"version"`
 }
 
 // conceptOutput is a concept as the service returns it, with the content window of the byte budget.
@@ -241,8 +247,16 @@ type conceptOutput struct {
 	// NextOffset is where the rest of the content starts: memory_get with
 	// this offset.
 	NextOffset int `json:"next_offset,omitempty"`
-	// ContentBytes is the whole file's length.
+	// ContentBytes is the whole file's length — of the section's text, when a section is named.
 	ContentBytes int `json:"content_bytes,omitempty"`
+	// Section is the heading read, as the file writes it, when the call named one; NextSection is the
+	// heading that follows it, absent at the last.
+	Section     string `json:"section,omitempty"`
+	NextSection string `json:"next_section,omitempty"`
+	// LatestVersion is the concept's version as it stands, and Current says whether the content shown
+	// is that version's. Both only when the call named a version.
+	LatestVersion int   `json:"latest_version,omitempty"`
+	Current       *bool `json:"current,omitempty"`
 	// NeighborsTotal is how many concepts are linked, when the list was cut.
 	NeighborsTotal int `json:"neighbors_total,omitempty"`
 }
@@ -519,22 +533,89 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 	if res != nil {
 		return res, out, nil
 	}
-	v, err := s.svc.GetConcept(ctx, tok, in.Bundle, in.Path)
-	if err != nil {
-		return orFail(notFound("memory_get", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err), "memory_get", err), out, nil
+	if in.Section != "" && !notBlank(in.Section) {
+		return invalid("memory_get", "section is a heading of the file, as it is written"), out, nil
 	}
-	if in.Offset > len(v.Content) {
-		return invalid("memory_get", "offset %d is past the end of the file (%d bytes)", in.Offset, len(v.Content)), out, nil
+	v, sec, res := s.readFile(ctx, tok, &in)
+	if res != nil {
+		return res, out, nil
 	}
-	out = s.concept(v, in.Offset, in.Limit)
+	text, part := v.Content, "file"
+	if sec != nil {
+		text, part = sec.Content, "section"
+	}
+	if in.Offset > len(text) {
+		return invalid("memory_get", "offset %d is past the end of the %s (%d bytes)", in.Offset, part, len(text)), out, nil
+	}
+	base := newView(v)
+	base.Content = text
+	if sec != nil {
+		base.Section, base.NextSection = sec.Heading, sec.Next
+	}
+	if in.Version > 0 {
+		current := in.Version == v.Version
+		base.Version, base.LatestVersion, base.Current = in.Version, v.Version, &current
+	}
+	out = s.concept(base, text, in.Offset, in.Limit)
 	return nil, out, nil
 }
 
-// concept prepares a concept view for an answer: its content as a window of
-// the byte budget, and — when even an empty window leaves the answer too
-// large — fewer neighbours.
-func (s *Server) concept(v *service.ConceptView, offset, limit int) conceptOutput {
-	out := s.window(newView(v), v.Content, offset, limit)
+// readFile is the read a call asks for — the file, the file of one version, or a section of either
+// — and the answer when it gives none: nil then. A call that names a section is read whole first,
+// at the version it names, and the section is taken from that file.
+func (s *Server) readFile(ctx context.Context, tok *store.Token, in *getInput) (*service.ConceptView, *service.SectionView, *gomcp.CallToolResult) {
+	if notBlank(in.Section) {
+		v, sec, err := s.svc.ConceptSection(ctx, tok, in.Bundle, in.Path, in.Section, in.Version)
+		return v, sec, s.readFailure(in, sec, err)
+	}
+	v, err := s.svc.GetConcept(ctx, tok, in.Bundle, in.Path)
+	if in.Version > 0 {
+		v, err = s.svc.ConceptAtVersion(ctx, tok, in.Bundle, in.Path, in.Version)
+	}
+	return v, nil, s.readFailure(in, nil, err)
+}
+
+// readFailure is the answer to a read that gives no file: a concept not there for this token, a
+// version the concept never had, a heading its body does not have — the body's headings are named,
+// as many as the byte budget holds — and a name that addresses several sections. Nil when the read
+// gives a file.
+func (s *Server) readFailure(in *getInput, sec *service.SectionView, err error) *gomcp.CallToolResult {
+	var nv *service.NoVersionError
+	switch {
+	case err == nil && sec != nil && !sec.Found:
+		return s.noHeading(in.Path, in.Section, sec.Headings)
+	case errors.As(err, &nv):
+		return invalid("memory_get", "%s/%s has no version %d; its latest is %d", in.Bundle, service.NormalizePath(in.Path), nv.Asked, nv.Latest)
+	case errors.Is(err, store.ErrNotFound):
+		return fail("memory_get", fmt.Errorf("not found: %s/%s; memory_search or memory_list shows the paths of %s", in.Bundle, service.NormalizePath(in.Path), in.Bundle))
+	case err != nil:
+		return fail("memory_get", err)
+	}
+	return nil
+}
+
+// noHeading is the answer to a heading the file does not have: its headings, as many as the byte
+// budget holds, the rest counted.
+func (s *Server) noHeading(rawPath, name string, headings []string) *gomcp.CallToolResult {
+	answer := func(shown []string) *gomcp.CallToolResult {
+		text := fmt.Sprintf("no heading %q in %s", name, service.NormalizePath(rawPath))
+		if len(shown) > 0 {
+			text += "; its headings: " + strings.Join(shown, ", ")
+		} else {
+			text += "; it has no headings"
+		}
+		if more := len(headings) - len(shown); more > 0 {
+			text += fmt.Sprintf(" (and %d more)", more)
+		}
+		return invalid("memory_get", "%s", text)
+	}
+	return answer(fitRows(s, headings, func(rows []string) any { return answer(rows) }))
+}
+
+// concept prepares a concept answer for the byte budget: its content as a window of what the budget
+// leaves, and — when even an empty window leaves the answer too large — fewer neighbours.
+func (s *Server) concept(base *conceptOutput, content string, offset, limit int) conceptOutput {
+	out := s.window(base, content, offset, limit)
 	if !s.fits(&out) && len(out.Neighbors) > 0 {
 		out.NeighborsTotal = len(out.Neighbors)
 		out.Neighbors = fitRows(s, out.Neighbors, func(rows []neighborView) any {

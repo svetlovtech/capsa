@@ -247,6 +247,7 @@ func TestFormerNameAnswersWithTheHint(t *testing.T) {
 var bare = map[string]bool{
 	keyBundle: true, keyPath: true, keyName: true, keyTitle: true, keyDescription: true, "body": true, "content": true,
 	"reason": true, "superseded_by": true, keyStatus: true, "action": true, "include_deprecated": true,
+	"section": true, "version": true,
 }
 
 // readTools are the tools a host may auto-approve.
@@ -413,7 +414,7 @@ func TestSchemas(t *testing.T) {
 	assert.True(t, changesTool.Annotations.ReadOnlyHint)
 	var feed map[string]any
 	require.NoError(t, json.Unmarshal([]byte(changesSchema), &feed))
-	assert.ElementsMatch(t, []string{"since", "since_time", keyLimit, keyBundle}, keysOf(feed["properties"].(map[string]any)))
+	assert.ElementsMatch(t, []string{"since", "since_time", keyLimit, keyBundle, keyPath}, keysOf(feed["properties"].(map[string]any)))
 	assert.Empty(t, feed["required"], "every argument is optional: the newest changes by default")
 }
 
@@ -2129,4 +2130,122 @@ func TestNotedFitsTheByteBudgetOfNotes(t *testing.T) {
 	assert.Greater(t, jsonBytes(append(got[:len(got)-1:len(got)-1], taskNoteView{ID: last.ID, At: last.At, Actor: last.Actor, Text: head[len(got)-1].Text})), claimNotesBytes, "the last one whole would not fit")
 	short := noted([]store.TaskNote{{ID: 1, Text: "fine"}})
 	assert.Equal(t, []taskNoteView{{ID: 1, Text: "fine"}}, short)
+}
+
+// fiveSections is a file of five sections; the fourth holds long, and is cut by a small budget.
+func fiveSections(long string) string {
+	return "---\ntype: How-to\ntitle: Restore\n---\n# Restore\n\nIntro.\n\n## Backup\n\nTake the backup first.\n\n## Rollback\n\nRun the rollback script.\n\n## Verify\n\n" +
+		long + "\n\n## Done\n\nLast.\n"
+}
+
+// memory_get reads one section by its heading, as memory_edit names one, and the file of one
+// version. A section answers its text, its heading as written and the heading that follows;
+// offset and limit are within the section, and its windows end where the section does. A heading
+// the file does not have is invalid and the file's headings are named; a version the concept
+// never had is invalid and the latest is named. A Task's section is read: a read is not a write.
+func TestMemoryGetSectionAndVersion(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	long := strings.Repeat("Check the row counts. ", 40)
+	f.put(t, opsBundle, "runbooks/restore", fiveSections(long))
+	read := func(args string) map[string]any {
+		return e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore",`+args+`}`)
+	}
+
+	// The third section by its heading, named as memory_edit names one: in any case, with
+	// space around, or as a breadcrumb.
+	third := read(`"section":" Rollback "`)
+	assert.Equal(t, "\nRun the rollback script.\n\n", third["content"])
+	assert.Equal(t, "Rollback", third["section"])
+	assert.Equal(t, "Verify", third["next_section"])
+	assert.Equal(t, "Restore", third[keyTitle], "the other fields are the concept's")
+	assert.Equal(t, false, third["truncated"])
+	assert.Equal(t, "\nTake the backup first.\n\n", read(`"section":"Restore > Backup"`)["content"])
+	last := read(`"section":"Done"`)
+	assert.Equal(t, "\nLast.\n", last["content"])
+	assert.NotContains(t, last, "next_section", "nothing follows the last section")
+
+	// A heading the file does not have is invalid, and the headings are named as a caller
+	// names them; a name that addresses two sections is refused.
+	assert.Equal(t, `Error: memory_get: no heading "Ghost" in runbooks/restore; its headings: Restore, Restore > Backup, Restore > Rollback, Restore > Verify, Restore > Done`,
+		e.fails(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore","section":"Ghost"}`))
+	f.put(t, opsBundle, "notes/twin", "---\ntype: Note\n---\n# A\n\n## Notes\n\nFirst.\n\n# B\n\n## Notes\n\nSecond.\n")
+	twin := func(args string) string {
+		return `{"bundle":"ops","path":"notes/twin",` + args + `}`
+	}
+	assert.Contains(t, e.fails(toolMemoryGet, twin(`"section":"Notes"`)), `names 2 sections; name it as "Parent > Child"`)
+	assert.Equal(t, "\nSecond.\n", e.must(toolMemoryGet, twin(`"section":"B > Notes"`))["content"])
+
+	// A long section is a window within the section: the rest follows from next_offset, to
+	// the section's end, and an offset is the section's own.
+	f.srv = New(f.svc, Options{Version: testVersion, MaxResultBytes: 700})
+	small := f.endpoint(t, f.plain[tokenReader])
+	text := "\n" + long + "\n\n"
+	var whole strings.Builder
+	offset, windows := 0, 0
+	for range 20 {
+		windows++
+		part := small.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore","section":"Verify","offset":`+itoa(offset)+`}`)
+		assert.LessOrEqual(t, len(compact(t, part)), 700, "the answer is within the budget")
+		assert.Equal(t, "Verify", part["section"])
+		whole.WriteString(part["content"].(string))
+		if part["truncated"] != true {
+			assert.NotContains(t, part, "next_offset")
+			break
+		}
+		assert.EqualValues(t, len(text), part["content_bytes"], "the section's length, not the file's")
+		offset = intOf(part["next_offset"])
+	}
+	assert.Equal(t, text, whole.String(), "the windows, end to end, are the section")
+	assert.Greater(t, windows, 1, "the section is cut")
+	assert.Equal(t, "Error: memory_get: offset 100000 is past the end of the section ("+itoa(len(text))+" bytes)",
+		small.fails(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore","section":"Verify","offset":100000}`))
+
+	// A version is the file as it was written then, under the concept's fields as they stand;
+	// with a section, that version's section.
+	files := []string{
+		"---\ntype: Note\n---\n# One\n\nThe first text.\n\n## Steps\n\nFirst steps.\n",
+		"---\ntype: Note\n---\n# One\n\nThe first text, kept.\n\n## Steps\n\nSecond steps.\n",
+		"---\ntype: Note\n---\n# One\n\nThe first text, kept.\n\n## Steps\n\nThird steps.\n",
+	}
+	for _, content := range files {
+		f.put(t, opsBundle, "notes/a", content)
+	}
+	at := func(args string) map[string]any {
+		return e.must(toolMemoryGet, strings.TrimRight(`{"bundle":"ops","path":"notes/a",`+args, ",")+`}`)
+	}
+	today := at(``)
+	assert.Equal(t, files[2], today["content"], "neither given: today's file")
+	assert.NotContains(t, today, "latest_version")
+	first := at(`"version":1`)
+	assert.Equal(t, files[0], first["content"], "the file as version 1 wrote it")
+	assert.EqualValues(t, 1, first[keyVersion])
+	assert.EqualValues(t, 3, first["latest_version"])
+	assert.Equal(t, false, first["current"])
+	assert.Equal(t, "Note", first[keyType])
+	latest := at(`"version":3`)
+	assert.Equal(t, files[2], latest["content"])
+	assert.Equal(t, true, latest["current"])
+	old := at(`"version":2,"section":"Steps"`)
+	assert.Equal(t, "\nSecond steps.\n", old["content"])
+	assert.Equal(t, "Steps", old["section"])
+	assert.EqualValues(t, 2, old[keyVersion])
+	assert.Equal(t, false, old["current"])
+	assert.Equal(t, "Error: memory_get: ops/notes/a has no version 9; its latest is 3",
+		e.fails(toolMemoryGet, `{"bundle":"ops","path":"notes/a","version":9}`))
+	assert.Equal(t, `Error: memory_get: no heading "Third" in notes/a; its headings: One, One > Steps`,
+		e.fails(toolMemoryGet, `{"bundle":"ops","path":"notes/a","version":1,"section":"Third"}`))
+
+	// A read is not a write: a Task's section is read where memory_edit refuses its body.
+	f.put(t, opsBundle, "tasks/t", "---\ntype: Task\ntitle: T\n---\n## Work\n\nDo it.\n")
+	assert.Equal(t, "\nDo it.\n", e.must(toolMemoryGet, `{"bundle":"ops","path":"tasks/t","section":"Work"}`)["content"])
+
+	// A bundle the token may not read answers as unknown, whatever is asked of the concept.
+	f.put(t, "beta", "notes/a", "---\ntype: Note\n---\nB.\n")
+	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	require.NoError(t, err)
+	rw := f.endpoint(t, restricted)
+	for _, args := range []string{`"section":"Steps"`, `"version":1`, `"version":1,"section":"Steps"`} {
+		assert.Contains(t, rw.fails(toolMemoryGet, `{"bundle":"beta","path":"notes/a",`+args+`}`), "bundle not found: beta", args)
+	}
 }

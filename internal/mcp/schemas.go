@@ -29,7 +29,9 @@ const getSchema = `{
     "bundle": {"type": "string"},
     "path": {"type": "string"},
     "offset": {"type": "integer", "minimum": 0, "description": "Byte offset; next_offset of a trimmed answer"},
-    "limit": {"type": "integer", "minimum": 1, "description": "Max content bytes"}
+    "limit": {"type": "integer", "minimum": 1, "description": "Max content bytes"},
+    "section": {"type": "string", "minLength": 1},
+    "version": {"type": "integer", "minimum": 1}
   },
   "required": ["bundle", "path"],
   "additionalProperties": false
