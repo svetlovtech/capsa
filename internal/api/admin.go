@@ -17,6 +17,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/updatecheck"
 )
 
 // Prefix is where the admin API is mounted.
@@ -28,6 +29,9 @@ type Handler struct {
 	// onRefusal is told of every request the gate of a loopback-only route
 	// refuses — the login's three. Nil until RefusalsTo names it.
 	onRefusal bearer.Observer
+	// checker says whether a newer release is out; the two update routes
+	// answer it. Nil until ChecksFrom names one: they answer `off`.
+	checker *updatecheck.Checker
 }
 
 // NewHandler creates the handler.
@@ -37,6 +41,14 @@ func NewHandler(svc *service.Service) *Handler { return &Handler{svc: svc} }
 // login's routes refuses (bearer.Refusal). It is set before Register.
 func (h *Handler) RefusalsTo(onRefusal bearer.Observer) *Handler {
 	h.onRefusal = onRefusal
+	return h
+}
+
+// ChecksFrom gives the handler the checker of the latest release
+// (internal/updatecheck) that GET /update answers and POST /update/check
+// asks. It is set before Register.
+func (h *Handler) ChecksFrom(checker *updatecheck.Checker) *Handler {
+	h.checker = checker
 	return h
 }
 
