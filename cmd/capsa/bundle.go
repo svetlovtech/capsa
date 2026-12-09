@@ -258,12 +258,13 @@ func newExportCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
-// newIndexCmd is `capsa index`: embed every pending chunk. One document answers on
-// stdout whatever happened, printed before any failure.
+// newIndexCmd is `capsa index`: embed every pending chunk, then make the near
+// edges of the concepts that wait for them. One document answers on stdout
+// whatever happened, printed before any failure.
 func newIndexCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "index",
-		Short: "Embed chunks a write or an import left pending",
+		Short: "Embed chunks a write or an import left pending, and make the near edges",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			svc, err := c.service()
@@ -276,7 +277,8 @@ func newIndexCmd(c *cli) *cobra.Command {
 			printJSON(struct {
 				service.IndexResult
 				Normalised int `json:"normalised_words,omitempty"`
-			}{step.IndexResult, step.Normalised})
+				Near       int `json:"near_edges,omitempty"`
+			}{step.IndexResult, step.Normalised, step.Near})
 			if err != nil {
 				return err
 			}
@@ -296,10 +298,13 @@ type indexStep struct {
 	Note string
 	// Normalised is how many chunks got their `text_norm` here; 0 and absent with CAPSA_FTS_NORM off.
 	Normalised int `json:"normalised_words,omitempty"`
+	// Near is how many concepts got their near edges here: 0 when the vectors are not all made.
+	Near int `json:"near_edges,omitempty"`
 }
 
-// embedPending embeds the pending chunks in one pass. Without an embeddings endpoint
-// the chunks stay pending for the worker, and only explicit — `capsa index` — is an
+// embedPending embeds the pending chunks in one pass, then makes the near edges
+// of the concepts whose vectors are all made. Without an embeddings endpoint the
+// chunks stay pending for the worker, and only explicit — `capsa index` — is an
 // error. A chunk the provider refused is in the result: the command that called decides.
 func embedPending(ctx context.Context, svc *service.Service, explicit bool) (indexStep, error) {
 	step := indexStep{}
@@ -327,6 +332,11 @@ func embedPending(ctx context.Context, svc *service.Service, explicit bool) (ind
 	step.IndexResult = pass
 	if err != nil {
 		return step, fmt.Errorf("index pending chunks: %w", err)
+	}
+	// The edges stand on the vectors: a concept whose chunk was refused waits for the worker.
+	step.Near, err = svc.NearPassAll(ctx, 256)
+	if err != nil {
+		return step, fmt.Errorf("make the near edges: %w", err)
 	}
 	return step, nil
 }

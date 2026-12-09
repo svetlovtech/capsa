@@ -355,9 +355,10 @@ func TestEmbedPending(t *testing.T) {
 	assert.Contains(t, out.stderr, "count=128", "a batch at a time")
 	assert.Empty(t, out.stdout, "nothing goes to stdout: the command that called decides the document")
 	assert.Zero(t, pendingOf(t.Context(), svc, "kb"))
+	assert.Equal(t, 1, step.Near, "the bundle's one concept got its near edges once its vectors were made")
 
 	// A provider that goes down after the first batch and stays down: the batches that were
-	// embedded are reported, and the error stands.
+	// embedded are reported, the error stands, and no near edge is made on vectors half made.
 	_, err = svc.ImportBundle(t.Context(), "test", dir, "again", false, false)
 	require.NoError(t, err)
 	down := service.New(store.New(client), &flaky{Provider: fake, failAt: 2}, logger, service.Config{})
@@ -365,6 +366,7 @@ func TestEmbedPending(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "index pending chunks: ")
 	assert.Equal(t, 128, step.Embedded, "what was embedded before the failure is in the step")
+	assert.Zero(t, step.Near)
 
 	// `capsa index` is where the absence of an endpoint is an error: the document of what was
 	// done is printed before the exit. A second server of the test's own: an empty graph.
