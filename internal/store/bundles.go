@@ -11,11 +11,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/helixdb"
 )
 
-// The bundles: one node of the label Bundle, named by its slug (unique) and
-// carrying the uuid every API hands out. A bundle is created by the first
-// concept written into it (concepts_write.go) or by the admin API's CreateBundle;
-// UpsertBundle is the old create-or-refresh, kept for a caller that must not
-// fail on a bundle that is not there yet.
+// A bundle is one node of the label Bundle, named by its slug (unique) and
+// carrying the uuid every API hands out. It is created by the first concept
+// written into it (concepts_write.go) or by CreateBundle.
 
 // bundleFields are the string properties of a Bundle node as parameters: one
 // declaration each, shared by the create lane and the update lane.
@@ -57,7 +55,7 @@ func (f *bundleFields) refresh() helix.Props {
 	}
 }
 
-// bundleOf reads the times of what a request answered: the node a create lane
+// readTimes reads the times of what a request answered: the node a create lane
 // made, or one an update lane touched. They are the server's.
 func (b *Bundle) readTimes(ans *Answer, made, kept string) error {
 	if !ans.Has(made) && !ans.Has(kept) {
@@ -100,10 +98,7 @@ func bundleRow(row *Row) (*Bundle, error) {
 // replaced as a whole. One request: a lookup by the slug, a create lane only
 // when nothing is there, an update lane otherwise. Two first writers of one
 // slug are decided by the unique index: the loser's create is refused with
-// nothing committed, and the request is sent once more — into the update lane.
-// Awaited, like any request sent alone, unless an option says otherwise: an
-// import refreshes a stored bundle's metadata Unawaited, under the audit row
-// that ends it.
+// nothing committed, and the request is sent once more, into the update lane.
 func (r *Repo) UpsertBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage, opts ...SendOption) (*Bundle, error) {
 	b := DraftBundle(slug, title, description, version, settings)
 	for range 2 {
@@ -190,25 +185,19 @@ func (r *Repo) GetBundle(ctx context.Context, slug string) (*Bundle, error) {
 }
 
 // ListBundles returns every bundle with its counts — the concepts under it,
-// its chunks, among them the ones indexed for the model and the ones pending
-// for it — by slug, in ONE request. The counts are the engine's: a
-// groupCount over the traversal bundle → concept, and over bundle → concept
-// → chunk → the chunk's concept for the chunks, the pending and the indexed
-// ones, by the concept's `bundle_id` — an object a bundle, never a concept's
-// id over the wire — and the waiting episodes by the episode's `bundle_id`. A bundle nothing hangs under has no object: zero. model
-// is the configured embedding identity, "" without a provider — then only a
-// missing vector is pending, as in CountPendingChunks, which the status of
-// one bundle still asks alone. Every entry starts from the label under the
-// honest bound (listing.go) — the engine names a read of a whole label an
-// unbounded scan, and is quiet under a limit; more than maxListing bundles
-// is ErrListingBounded, never a cut listing.
+// its chunks, among them the indexed and the pending ones for the model, and
+// its waiting episodes — by slug, in ONE request. The counts are the
+// engine's, a groupCount over the traversal bundle → concept → chunk, by the
+// concept's `bundle_id`: an object a bundle, never a concept's id over the
+// wire. A bundle nothing hangs under has no object: zero. model is the
+// configured embedding identity, "" without a provider. Every entry starts
+// from the label under the honest bound (listing.go): more than maxListing
+// bundles is ErrListingBounded, never a cut listing.
 func (r *Repo) ListBundles(ctx context.Context, model string) ([]BundleWithCount, error) {
 	const op = "list bundles"
 	q := helix.ReadQuery("list_bundles")
-	// The limit stands before the order: the engine is quiet under a limit
-	// that bounds what it reads (measured 2026-12-07), and an order first
-	// reads the whole label to sort it. The first listingLimit nodes of a
-	// label within the bound are the whole label, so the order is today's.
+	// The limit stands before the order (listing.go): under a limit the engine
+	// is quiet, and an order first reads the whole label to sort it.
 	q.VarAs("bundles", helix.G().NWithLabel(helixdb.LabelBundle).Limit(listingLimit).OrderBy("slug", helix.OrderAsc).
 		ValueMap("id", "slug", propTitle, propDescription, "okf_version", "settings", propCreatedAt, propUpdatedAt))
 	under := func() *helix.Traversal {
@@ -218,10 +207,9 @@ func (r *Repo) ListBundles(ctx context.Context, model string) ([]BundleWithCount
 	chunksOf := func() *helix.Traversal {
 		return under().Out(helixdb.EdgeHasChunk).In(helixdb.EdgeHasChunk)
 	}
-	// The rule is applied on the chunk, before the way back to its concept:
-	// after In the nodes are the concepts, and a concept owns no vector. The
-	// parameter is declared once and named twice: the client refuses a
-	// duplicate ("helix Serialization error: model: helix: duplicate parameter").
+	// The rule is applied on the chunk, before the way back to its concept: a
+	// concept owns no vector. The parameter is declared once and named twice: the
+	// client refuses a duplicate.
 	m := q.ParamString("model", model)
 	chunksWhere := func(rule helix.Predicate) *helix.Traversal {
 		return under().Out(helixdb.EdgeHasChunk).Where(rule).In(helixdb.EdgeHasChunk)
@@ -229,9 +217,8 @@ func (r *Repo) ListBundles(ctx context.Context, model string) ([]BundleWithCount
 	q.VarAs("pending", chunksWhere(pendingFor(model, m)).GroupCount("bundle_id"))
 	q.VarAs("chunks", chunksOf().GroupCount("bundle_id"))
 	q.VarAs("indexed", chunksWhere(helix.PredNot(pendingFor(model, m))).GroupCount("bundle_id"))
-	// The waiting episodes are counted off the label, as CountWaitingEpisodes
-	// reads them — a bundle's own queue is its bundle_id on the episode —
-	// never through a traversal a bundle.
+	// The waiting episodes are counted off the label, a bundle's queue being its
+	// bundle_id on the episode — never through a traversal from a bundle.
 	q.VarAs("waiting", helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceEq("pending", true)).GroupCount("bundle_id"))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("bundles", "concepts", "pending", "chunks", "indexed", "waiting"), &out); err != nil {
@@ -297,10 +284,9 @@ func grouped(raw json.RawMessage) (map[string]int64, error) {
 // DeleteBundle removes a bundle with everything that hangs under it — its
 // concepts with their chunks, versions, files and links, its episodes — and
 // records its row in the same request: a row that cannot be written takes
-// the deletion back with it. The row is written before the bundle's own node
-// goes, so it never stands on a lane outliving its drop. An unknown slug is
-// ErrNotFound, and nothing else of the graph is touched: the audit rows and
-// the Tag nodes outlive the bundle.
+// the deletion back with it. The row is written before the bundle's node
+// goes. An unknown slug is ErrNotFound; the audit rows and the Tag nodes
+// outlive the bundle.
 func (r *Repo) DeleteBundle(ctx context.Context, slug string, audit *AuditRow) error {
 	w := newWrite("delete_bundle")
 	w.Lookup("b", helixdb.LabelBundle, "slug", w.Str("bundle_slug", slug))

@@ -9,15 +9,9 @@ import (
 	"github.com/svetlovtech/capsa"
 )
 
-// newDoctorCmd is `capsa doctor`: examine the HelixDB server the way every
-// process will use it and say what to fix — reached, ready, a writer, its
-// storage, and the indexes of the graph, a missing one built here as at
-// every start. --fix is accepted and adds nothing. The server's own
-// diagnostics are said in capsa's words: a filter the engine names as
-// scanning without an index, and a read that took a whole label. With an
-// embeddings provider the stored vectors are counted: those another model, recipe or
-// width made are a warning that names `capsa index`. Exit status 1 when a
-// process of capsa cannot start against this server.
+// newDoctorCmd is `capsa doctor`. --fix is accepted and adds nothing: a missing
+// index is built here as at every start. The exit is 1 when a process of capsa
+// cannot start against this server.
 func newDoctorCmd(c *cli) *cobra.Command {
 	var fix bool
 	cmd := &cobra.Command{

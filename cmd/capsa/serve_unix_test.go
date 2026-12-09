@@ -26,8 +26,7 @@ func answers(url string) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-// `capsa serve` runs until SIGTERM and then exits 0: what a container's
-// stop does.
+// `capsa serve` runs until SIGTERM and then exits 0: what a container's stop does.
 func TestServeRunsUntilASignal(t *testing.T) {
 	c := loadedCLI(t)
 	c.cfg.HTTPAddr = closedPort(t) // a port that is free now

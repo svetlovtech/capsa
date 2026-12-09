@@ -1,14 +1,8 @@
-// Package helixdb is capsa's door to one HelixDB server: the client, the
-// retry a conflicting write gets, and the graph's indexes — what a migration
-// was on the store before the graph. The package speaks to the server and
-// nothing else: the shape of the graph and every query in it live in
-// internal/store.
-//
-// A self-hosted HelixDB has no authentication and no TLS (its documentation,
-// read 2026-12-04): any client that reaches the port reads and writes
-// everything. capsa is the door that has a token; the server stays on
-// loopback, on a private network, or behind an authenticating proxy
-// (WithAPIKey).
+// Package helixdb is the client of one HelixDB server: the connection, the
+// retry a conflicting write gets, and the graph's indexes. It speaks to the
+// server and nothing else: the shape of the graph and every request in it
+// live in internal/store. The server is protected by its network: loopback, a
+// private network or an authenticating proxy (WithAPIKey) — docs/hardening.md.
 package helixdb
 
 import (
@@ -28,9 +22,8 @@ import (
 	helix "github.com/helixdb/helix-db/sdks/go"
 )
 
-// Client is one process's connection to the server. A command holds one and
-// the server holds one; it is safe for use from several goroutines, and it
-// holds no state of its own: every request is a whole transaction.
+// Client is one process's connection to the server. It is safe for several
+// goroutines and holds no state: every request is a whole transaction.
 type Client struct {
 	sdk    *helix.Client
 	http   *http.Client
@@ -46,13 +39,9 @@ type config struct {
 	apiKey string
 }
 
-// WithHTTPClient replaces the transport: a seam for the tests alone — the
-// fault injections between the client and a server, where a request is made
-// to fail on the wire as a test chooses and to succeed on the resend
-// (the tests of the retry and of the request's shape in internal/service
-// and internal/store, and of the login in internal/api). No path of the
-// product takes it. The default client sets no timeout of its own: each
-// request's context decides.
+// WithHTTPClient replaces the transport: a seam for the tests' fault
+// injections alone; no path of the product takes it. The default client sets
+// no timeout: each request's context decides.
 func WithHTTPClient(hc *http.Client) Option {
 	return func(c *config) {
 		if hc != nil {
@@ -67,9 +56,8 @@ func WithAPIKey(key string) Option {
 	return func(c *config) { c.apiKey = key }
 }
 
-// New makes the client of the server at rawURL. Nothing is sent: Reach and
-// Ensure are the first calls. rawURL is `http://host:port` or `https://…`,
-// with or without a trailing slash.
+// New makes the client of the server at rawURL (`http://host:port` or
+// `https://…`, a trailing slash or none). Nothing is sent: Reach and Ensure come first.
 func New(rawURL string, opts ...Option) (*Client, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -95,9 +83,8 @@ func New(rawURL string, opts ...Option) (*Client, error) {
 // URL is the server's address, as it was given and normalised.
 func (c *Client) URL() string { return c.base.String() }
 
-// Close releases what the client holds: its idle connections to the server,
-// and the embedded database when the client is over one. The client is not
-// used after it.
+// Close releases the client's idle connections, and the embedded database
+// when the client is over one. The client is not used after it.
 func (c *Client) Close() error {
 	if err := c.sdk.Close(); err != nil {
 		return fmt.Errorf("helixdb: close: %w", err)
@@ -106,10 +93,9 @@ func (c *Client) Close() error {
 	return nil
 }
 
-// Exec sends an operation-tree request: the vector and text searches, and
-// the index operations, which Cypher has no syntax for. A write batch is one
-// transaction — if any entry fails, nothing commits. out is decoded when it
-// is not nil.
+// Exec sends an operation-tree request: the searches and the index
+// operations, which Cypher has no syntax for. A write batch is one
+// transaction: if an entry fails, nothing commits. out is decoded when not nil.
 func (c *Client) Exec(ctx context.Context, req helix.Request, out any, opts ...helix.ExecOption) error {
 	err := c.sdk.Exec(ctx, req, out, opts...)
 	if err != nil {
@@ -120,8 +106,7 @@ func (c *Client) Exec(ctx context.Context, req helix.Request, out any, opts ...h
 }
 
 // Cypher sends one statement with its parameters. Values go in parameters,
-// never in the statement's text: labels, relationship types and variable
-// names are part of the text. A statement that writes is one transaction.
+// never in the text, where labels, types and names are part of it. A write is one transaction.
 func (c *Client) Cypher(ctx context.Context, name, stmt string, params map[string]any) (*helix.CypherResponse, error) {
 	res, err := c.sdk.Cypher(ctx, helix.CypherRequest{Query: stmt, Parameters: params, QueryName: name})
 	if err != nil {
@@ -157,40 +142,31 @@ type RetryPolicy struct {
 	// Attempts is the most sends in all, the first included: 1 sends once.
 	// Zero or less bounds the sends by Budget alone.
 	Attempts int
-	// Base is the pause after the first conflict. It doubles with each
-	// further one, to Max.
+	// Base is the pause after the first conflict; it doubles with each further one, to Max.
 	Base time.Duration
 	// Max is the longest pause.
 	Max time.Duration
 	// Budget is how long the sends may go on, from the first to the last
 	// answer. Zero: the count alone bounds them.
 	Budget time.Duration
-	// Seed derives the jitter of the pauses (Pause): a number, never a
-	// random one — the same seed and the same conflict give the same pause,
-	// so two writers with two seeds do not meet again at one instant, and a
+	// Seed derives the jitter of the pauses (Pause): a number, never a random
+	// one — two writers with two seeds do not meet again at one instant, and a
 	// test sees the same waits each time.
 	Seed uint64
 }
 
-// DefaultRetry sends at most eight times and pauses 2 ms doubling to 50 ms:
-// about 160 ms in all, beside the 100 ms a durable write takes.
+// DefaultRetry: about 160 ms in all, beside the 100 ms a durable write takes.
 var DefaultRetry = RetryPolicy{Attempts: 8, Base: 2 * time.Millisecond, Max: 50 * time.Millisecond}
 
-// Retry sends fn again while the server answers with a transaction conflict
-// — which committed nothing — and returns the first other answer, success or
-// failure. Nothing else is sent again: a network failure or an outcome the
-// server calls uncertain may have committed, and only the caller knows
-// whether that is safe to repeat. fn must be one whole request; what it sent
-// is sent again unchanged.
+// Retry sends fn again while the server answers a transaction conflict, which
+// committed nothing, and returns the first other answer. Nothing else is sent
+// again: a network failure or an outcome the server calls uncertain may have
+// committed, and only the caller knows whether a repeat is safe. fn is one whole
+// request, sent again unchanged.
 //
-// The sends stop at Attempts, and at Budget: a request whose policy has one
-// is sent again while the context allows and the budget has not run out
-// since its first send — under load a send is slow, and a count of sends
-// says nothing of how long the conflicts last. After the last conflict that
-// the bounds allow, that conflict is returned: the caller is told how it
-// ended. A pause never waits past the budget's end, and the budget is read
-// again before each send — none starts after it has run out, while a send in
-// flight keeps its answer.
+// The sends stop at Attempts and at Budget. A pause never waits past the
+// budget's end, and none starts after it has run out; a send in flight keeps
+// its answer. After the last conflict the bounds allow, that conflict is returned.
 func (c *Client) Retry(ctx context.Context, p RetryPolicy, fn func() error) error {
 	if p.Attempts < 1 && p.Budget <= 0 {
 		p.Attempts = 1
@@ -219,12 +195,10 @@ func retryOver(p RetryPolicy, attempt int, start time.Time) bool {
 	return (p.Attempts > 0 && attempt >= p.Attempts) || (p.Budget > 0 && time.Since(start) >= p.Budget)
 }
 
-// betweenSends is the wait before the next send: the pause of the attempt,
-// waiting no longer than the budget has left, under the context — and the
-// budget read again once it is over, for a conflict answered just before
-// its end starts no request after it (a send in flight keeps its answer:
-// the budget bounds when a send starts). It answers nil when the next send
-// may start; else the error to return: the context's, or the conflict given.
+// betweenSends is the wait before the next send: the pause of the attempt, no
+// longer than the budget has left, under the context. The budget is read again
+// once it is over, so a conflict answered just before its end starts no request
+// after it. It answers nil when the next send may start, else the error to return.
 func betweenSends(ctx context.Context, p RetryPolicy, start time.Time, attempt int, conflict error) error {
 	pause := Pause(p, p.Seed, attempt)
 	if p.Budget > 0 && pause > p.Budget-time.Since(start) {
@@ -242,11 +216,9 @@ func betweenSends(ctx context.Context, p RetryPolicy, start time.Time, attempt i
 	return nil
 }
 
-// Pause is the wait after the attempt-th conflict of a request sent under
-// p: the pause that doubles from Base to Max, and a jitter of at most its
-// quarter derived from seed and attempt — by a hash, so it is the same each
-// time and differs between two seeds. A zero seed is one seed like any
-// other: a caller that wants two writers apart gives them two.
+// Pause is the wait after the attempt-th conflict: Base doubling to Max, and
+// a jitter of at most its quarter derived from seed and attempt by a hash — the
+// same each time, different between two seeds. A zero seed is one seed like any other.
 func Pause(p RetryPolicy, seed uint64, attempt int) time.Duration {
 	pause := p.Base
 	for i := 1; i < attempt && pause < p.Max; i++ {
@@ -259,9 +231,8 @@ func Pause(p RetryPolicy, seed uint64, attempt int) time.Duration {
 	var b [8]byte
 	binary.LittleEndian.PutUint64(b[:], seed)
 	_, _ = h.Write(b[:])
-	// Three conversions of numbers that cannot overflow — the attempt counts
-	// from one, the pause is above zero, a remainder is below its divisor —
-	// which gosec cannot see.
+	// Three conversions that cannot overflow — the attempt counts from one, the
+	// pause is above zero, a remainder is below its divisor — which gosec cannot see.
 	binary.LittleEndian.PutUint64(b[:], uint64(attempt)) // #nosec G115 -- the attempt counts from one
 	_, _ = h.Write(b[:])
 	span := uint64(pause/4 + 1)                  // #nosec G115 -- the pause is above zero

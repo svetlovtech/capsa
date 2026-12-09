@@ -11,13 +11,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The engine's lines of `queries.missing_indexes`, as its check wrote them
-// on 2026-12-08 (v0.0.21): a label, the property a read filtered on and the
-// index it wanted — never a request. One line is of the contract
-// (Concept.key, which has a range index), one is not (Audit.at: the seek by
-// a time needs no index). The doctor keeps the engine's warning — the server
-// stays ready — and its lines, names the contract's index and says what
-// builds it, and names nothing to run for the other.
+// The engine's lines of `queries.missing_indexes`: one of the contract
+// (Concept.key), one not (Audit.at). The doctor keeps the engine's warning and
+// its lines, names the contract's index, and names nothing to run for the other.
 func TestDoctorReadsTheEnginesMissingIndexes(t *testing.T) {
 	const detail = "Concept.key (node range): 3 queries, last seen 2 s ago\nAudit.at (node range): 18 queries, last seen 7 s ago\n"
 	warned := helixdb.Check{ID: checkMissingIndexes, Category: "queries", Status: "warn",
@@ -57,8 +53,7 @@ func TestDoctorReadsTheEnginesMissingIndexes(t *testing.T) {
 	assert.Equal(t, Check{Name: checkMissingIndexes, Status: StatusFailed, Detail: "the indexes are gone", Fix: "restart"}, r.Checks[0])
 }
 
-// The parser: a line of the engine's shape is read, a line of another shape
-// is nobody's, and the empty lines are dropped.
+// A line of the engine's shape is read, a line of another shape is nobody's, and the empty lines are dropped.
 func TestMissingIndexesReadTheEnginesLines(t *testing.T) {
 	const detail = "Episode.happened_at (node range): 18 queries, last seen 2 s ago\nAudit.at (node range): 90 queries, last seen 7 min ago\n"
 	assert.Equal(t, []store.MissingIndex{
@@ -69,11 +64,8 @@ func TestMissingIndexesReadTheEnginesLines(t *testing.T) {
 	assert.Empty(t, store.MissingIndexes(""))
 }
 
-// Against the engine, on a server of the test's own: a range over a property
-// the contract indexes by a unique index alone (Bundle.slug) and a filter on
-// a time (Audit.at) are both named by `queries.missing_indexes`, and the
-// doctor says of the first that the contract indexes it and of the second
-// that nothing is to be run — a warning that leaves the report ready.
+// Against the engine: a range over Bundle.slug and a filter on Audit.at are both
+// named by `queries.missing_indexes`; the doctor says what builds the first and nothing for the second.
 func TestDoctorNamesAMissingIndexOfTheContractAndOneThatIsNot(t *testing.T) {
 	client := testdb.Another(t) // a server of this test's own: the diagnostics are a server's state
 	r := store.New(client)

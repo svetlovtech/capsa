@@ -83,9 +83,7 @@ func TestCLIService(t *testing.T) {
 	})
 }
 
-// Every command of the root is listed once, and the help prints each once:
-// `capsa --help` listed `lint`, `mcp` and `config` twice (the acceptance
-// test of 2026-12-06) — the three were added to the root on two lines.
+// Every command of the root is listed once, and the help prints each once.
 func TestRootListsEachCommandOnce(t *testing.T) {
 	clearSettings(t)
 	seen := map[string]bool{}
@@ -129,11 +127,9 @@ func TestSplit(t *testing.T) {
 }
 
 func TestPrintJSON(t *testing.T) {
-	// The document is pinned byte for byte: the indent, the order of the
-	// keys and the newline the encoder ends with are the CLI's contract,
-	// so the comparison is assert.Equal on the exact string, not JSONEq.
-	// The string is written in pieces: encoded-compare folds a single
-	// literal and would ask for JSONEq, which cannot pin the last newline.
+	// The document is pinned byte for byte: the indent, the order of the keys and
+	// the last newline are the CLI's contract. In pieces, since a single literal
+	// would ask encoded-compare for JSONEq, which cannot pin that newline.
 	want := "{\n" +
 		"  \"n\": 2,\n" +
 		"  \"slug\": \"ops\"\n" +
@@ -142,18 +138,14 @@ func TestPrintJSON(t *testing.T) {
 	printJSON(map[string]any{"slug": "ops", "n": 2})
 	assert.Equal(t, want, read().stdout, "indented, one line per key")
 
-	// A value JSON cannot hold is dropped, not panicked on: the output is
-	// best effort, the exit code is the contract.
+	// A value JSON cannot hold is dropped: the exit code is the contract.
 	read = capsys(t)
 	printJSON(make(chan int))
 	assert.Empty(t, read().stdout)
 }
 
 // The CLI's service is built from the loaded configuration, as the server's
-// is (capsa.Config.NewService): `capsa mcp` searches with the configured
-// reranker and claims with the configured lease. wire used to build it with
-// an empty service.Config — no reranker, the default lease — so the stdio
-// server answered differently from `serve`.
+// is: `capsa mcp` searches with the configured reranker and claims with the configured lease.
 func TestCLIWireCarriesTheServiceSettings(t *testing.T) {
 	clearSettings(t)
 	cfg := capsa.Config{
@@ -181,8 +173,7 @@ func TestCLIWireCarriesTheServiceSettings(t *testing.T) {
 	assert.Equal(t, svc.RerankerName(), other.RerankerName())
 }
 
-// serviceSettings is a service configuration without its reranker, which is
-// a client and never equal to another client: what is compared here.
+// serviceSettings leaves the reranker out: a client is never equal to another client.
 func serviceSettings(c service.Config) string {
 	return fmt.Sprintf("limits %d/%d, candidates %d, floor %.4f, lease %s", c.MaxLimit, c.DefaultLimit, c.RerankCandidates, c.RerankMinScore, c.TaskLease)
 }
