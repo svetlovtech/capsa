@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -23,8 +24,15 @@ var allScopes = []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}
 // build that carries it keeps working — the gate never asks for it.
 const removedScopeSkills = "skills"
 
+// ErrInvalidTokenName is a name no token may take.
+var ErrInvalidTokenName = errors.New("invalid token name")
+
+// revokedNameForm is the name a revoked token's node takes: the create
+// refuses it, so the form stays the revoke's alone.
+var revokedNameForm = regexp.MustCompile(regexp.QuoteMeta(store.RevokedMark) + `[0-9a-f]{8}$`)
+
 // CreateToken issues a bearer token and returns its plaintext once: a token
-// of the installation's tool groups. A name another token has is ErrExists,
+// of the installation's tool groups. A name a live token has is ErrExists,
 // and nothing is minted.
 func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, bundles []string) (string, *store.Token, error) {
 	return s.CreateTokenWithGroups(ctx, actor, name, scopes, bundles, nil)
@@ -46,11 +54,11 @@ var ErrInvalidToolGroup = errors.New("invalid tool group")
 // installation's. The names are trimmed, sorted, deduplicated and each must
 // be one of TokenGroups.
 func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string, scopes, bundles, tools []string) (string, *store.Token, error) {
-	name = strings.TrimSpace(name)
-	if name == "" || len(name) > 100 {
-		return "", nil, fmt.Errorf("token name must be 1..100 characters, got %q", name)
+	name, err := validTokenName(name)
+	if err != nil {
+		return "", nil, err
 	}
-	scopes, err := tokenScopes(scopes)
+	scopes, err = tokenScopes(scopes)
 	if err != nil {
 		return "", nil, err
 	}
@@ -72,22 +80,71 @@ func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string,
 	if len(tools) > 0 {
 		extra["tools"] = tools // the audit detail carries identifiers, never a secret
 	}
-	tok, err := s.repo.CreateTokenWithGroups(ctx, name, hashToken(plaintext), plaintext[:12], scopes, ids, tools,
-		&store.AuditRow{Actor: actor, Action: "token.create", Extra: extra})
+	tok, err := s.storeMint(ctx, actor, name, hashToken(plaintext), plaintext[:12], scopes, ids, tools, extra)
 	if err != nil {
 		return "", nil, mintRefused(name, err)
 	}
 	return plaintext, tok, nil
 }
 
-// mintRefused words a mint that was refused. A name that is taken is
+// validTokenName is a token's name as stored: trimmed, 1..100 characters,
+// and not the form a revoked token's node takes.
+func validTokenName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 100 {
+		return "", fmt.Errorf("%w: token name must be 1..100 characters, got %q", ErrInvalidTokenName, name)
+	}
+	if revokedNameForm.MatchString(name) {
+		return "", fmt.Errorf("%w: %q ends in %q and eight characters of an id, the form of a revoked token", ErrInvalidTokenName, name, store.RevokedMark)
+	}
+	return name, nil
+}
+
+// storeMint stores a minted token. The name's unique index refuses a name
+// that is taken; when its holder is a token revoked before the revoke freed
+// names — its node still has the plain name — the holder is renamed and the
+// create is sent once more. A live holder keeps the name: ErrTokenNameTaken
+// stands. A create refused twice is an error, never a loop.
+func (s *Service) storeMint(ctx context.Context, actor, name, hash, prefix string, scopes, bundleIDs, tools []string, extra map[string]any) (*store.Token, error) {
+	mint := func() (*store.Token, error) {
+		return s.repo.CreateTokenWithGroups(ctx, name, hash, prefix, scopes, bundleIDs, tools,
+			&store.AuditRow{Actor: actor, Action: "token.create", Extra: extra})
+	}
+	tok, refused := mint()
+	if !errors.Is(refused, store.ErrTokenNameTaken) {
+		return tok, refused
+	}
+	holder, err := s.repo.GetTokenByName(ctx, name)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, wrap("create token", err)
+	}
+	if holder != nil && holder.Active() {
+		return nil, refused // a live token: the refusal stands
+	}
+	if holder != nil {
+		freed, err := s.repo.ReleaseTokenName(ctx, holder.ID)
+		if err != nil {
+			return nil, wrap("create token", err)
+		}
+		if !freed {
+			return nil, refused
+		}
+	}
+	tok, err = mint()
+	if err != nil {
+		return nil, fmt.Errorf("create token: refused again under a freed name: %w", err)
+	}
+	return tok, nil
+}
+
+// mintRefused words a mint that was refused. A name that a live token has is
 // ErrExists — the conflict the admin API answers 409 — with the name in the
 // reason; nothing is minted and no plaintext exists to show. Any other
 // refusal passes as it was, under the operation: the validation before the
 // write never comes here.
 func mintRefused(name string, err error) error {
 	if errors.Is(err, store.ErrTokenNameTaken) {
-		return fmt.Errorf("%w: token name %q", ErrExists, name)
+		return fmt.Errorf("%w: token name %q is taken by a live token: revoke it or choose another name", ErrExists, name)
 	}
 	return wrap("create token", err)
 }
@@ -170,29 +227,55 @@ func (s *Service) Authenticate(ctx context.Context, plaintext string) (*store.To
 		return nil, wrap("authenticate", err)
 	}
 	if !tok.Active() {
-		return nil, fmt.Errorf("%w: token %s is revoked", ErrForbidden, tok.Name)
+		return nil, fmt.Errorf("%w: token %s is revoked", ErrForbidden, tok.DisplayName())
 	}
 	return tok, nil
 }
 
-// ListTokens returns every token.
+// ListTokens returns every token. A revoked one is under the name it was
+// called: Token.DisplayName.
 func (s *Service) ListTokens(ctx context.Context) ([]store.Token, error) {
 	tokens, err := s.repo.ListTokens(ctx)
 	return tokens, wrap("list tokens", err)
 }
 
-// RevokeToken revokes a token.
+// RevokeToken revokes a token. The name it held is free from here on.
 func (s *Service) RevokeToken(ctx context.Context, actor, id string) error {
 	return wrap("revoke token", s.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: "token.revoke"}))
 }
 
-// RevokeTokenByName revokes the token with that name.
+// RevokeTokenByName revokes the live token with that name. A name a token
+// was revoked under is a success that writes nothing, so a script that runs
+// twice stays right; a name no token ever had is store.ErrNotFound.
 func (s *Service) RevokeTokenByName(ctx context.Context, actor, name string) error {
 	tok, err := s.repo.GetTokenByName(ctx, name)
+	switch {
+	case err == nil:
+		if !tok.Active() {
+			return nil // revoked before the revoke freed names: nothing to write
+		}
+		return s.RevokeToken(ctx, actor, tok.ID)
+	case !errors.Is(err, store.ErrNotFound):
+		return wrap("revoke token", err)
+	}
+	revoked, err := s.revokedUnderName(ctx, name)
 	if err != nil {
 		return wrap("revoke token", err)
 	}
-	return s.RevokeToken(ctx, actor, tok.ID)
+	if !revoked {
+		return wrap("revoke token", store.ErrNotFound)
+	}
+	return nil
+}
+
+// revokedUnderName says whether a token was revoked under that name: the
+// revoke keeps it in `called`, which has no index — the listing is the read.
+func (s *Service) revokedUnderName(ctx context.Context, name string) (bool, error) {
+	tokens, err := s.repo.ListTokens(ctx)
+	if err != nil {
+		return false, wrap("list tokens", err)
+	}
+	return name != "" && slices.ContainsFunc(tokens, func(t store.Token) bool { return t.Called == name }), nil
 }
 
 func hashToken(plaintext string) string {
