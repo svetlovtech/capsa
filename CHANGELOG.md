@@ -2,6 +2,7 @@
 
 ### Added
 
+- **adminui** — a concept opened from the catalogue, the Search's hits or the Map's list has a line on its pane: where it stands in the list, and Previous and Next. `j` and `k` are the two ways; Escape returns to the list, the Search's results as they were.
 - **adminui** — the palette: Ctrl+K (⌘K on a Mac), `/` outside a text control or «Find…» in the rail opens one field over every
   screen, bundle and concept of every bundle — whatever their status and whatever a page's filter hides — found by path, title and
   description, in the query's other writings too (the look-alikes of a path, the other keyboard's layout); a choice opens the
