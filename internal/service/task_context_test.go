@@ -13,10 +13,9 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// The context of a claim, as a bundle written for it: a task whose title is
-// worded like three concepts and unlike three others, another task worded the
-// same way (never answered: a Task is not current knowledge), and two
-// dependencies — one done, one waiting.
+// The context of a claim, as a bundle written for it: a task whose title is worded like three
+// concepts and unlike three others, another task worded the same way (never answered: a Task is not
+// current knowledge), and two dependencies — one done, one waiting.
 const (
 	contextSlug  = "kb"
 	contextTitle = "Deploy the payment service with ansible"
@@ -38,8 +37,7 @@ var contextFar = map[string]string{
 	"notes/tax.md":   "---\ntype: Note\ntitle: Tax forms in spring\n---\nFile before April ends.",
 }
 
-// seedContext stores the six concepts and the task worded like the near
-// three.
+// seedContext stores the six concepts and the task worded like the near three.
 func seedContext(t *testing.T, svc *Service) {
 	t.Helper()
 	writer := token(t, svc, store.ScopeWrite)
@@ -55,8 +53,7 @@ func seedContext(t *testing.T, svc *Service) {
 	require.NoError(t, err)
 }
 
-// storedPaths are a bundle's paths as the search answers them: sorted, and
-// without the file's suffix.
+// storedPaths are a bundle's paths as the search answers them: sorted, without the file's suffix.
 func storedPaths(m map[string]string) []string {
 	out := make([]string, 0, len(m))
 	for p := range m {
@@ -75,9 +72,8 @@ func paths(hits []Hit) []string {
 	return out
 }
 
-// nearestFirst holds the context's related list to the bundle's shape: the
-// three concepts written like the title come first — nearest first — and
-// nothing after them is a task or the task itself.
+// nearestFirst holds the context's related list to the bundle's shape: the three concepts written
+// like the title come first — nearest first — and nothing after them is a task or the task itself.
 func nearestFirst(t *testing.T, hits []Hit) {
 	t.Helper()
 	got := paths(hits)
@@ -92,9 +88,8 @@ func nearestFirst(t *testing.T, hits []Hit) {
 	}
 }
 
-// The context answers the concepts nearest to the task's title — one search
-// by the title alone, without the reranker — and its dependencies as the
-// listing shows them; the query log holds no row of it.
+// The context answers the concepts nearest to the task's title — one search by the title alone,
+// without the reranker — and its dependencies as the listing shows them; the query log holds no row of it.
 func TestTaskContextAnswersTheNearestConceptsAndTheDependencies(t *testing.T) {
 	rr := &fakeReranker{order: []int{0}}
 	svc, _ := newService(t, embed.NewFake(store.VectorDim))
@@ -155,10 +150,9 @@ func TestTaskContextAnswersTheNearestConceptsAndTheDependencies(t *testing.T) {
 	assert.Len(t, after, len(before)+1, "the context's searches write no row: only the agent's own")
 }
 
-// Without an embeddings provider the word search answers, and the reason says
-// so; a task without a title answers no concept, with the reason; a token
-// restricted to another bundle meets the bundle as unknown, as on every read;
-// an unknown task is not found, and a concept that is not a task is refused.
+// Without an embeddings provider the word search answers, and the reason says so; a task without a
+// title answers no concept, with the reason; a token restricted to another bundle meets the bundle as
+// unknown; an unknown task is not found, and a concept that is not a task is refused.
 func TestTaskContextWithoutProviderTitleOrBundle(t *testing.T) {
 	f := newServiceFixtureIn(t, contextSlug, Config{})
 	seedContext(t, f.svc)
@@ -173,9 +167,8 @@ func TestTaskContextWithoutProviderTitleOrBundle(t *testing.T) {
 	assert.Empty(t, got.DependsOn)
 	assert.Empty(t, got.BlockedBy)
 
-	// A title is stored by the write from the frontmatter; the one read here
-	// is blanked by a statement of the fixture's — the kind the store has no
-	// way of its own to make — as the context must answer a task written so.
+	// A title is stored by the write from the frontmatter; the one read here is blanked by a statement
+	// of the fixture's — the kind the store has no way of its own to make — as the context must answer a task written so.
 	_, err = f.client.Cypher(t.Context(), "blank_title", "MATCH (c:Concept {key: $key}) SET c.title = ''",
 		map[string]any{fixtureKey: contextSlug + "/" + contextTask})
 	require.NoError(t, err)

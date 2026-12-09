@@ -27,10 +27,9 @@ func pulseFixture(t *testing.T, svc *Service) {
 	}
 }
 
-// A bundle outside the token's list is in no count — in the change feed's
-// days and in the query log's hours alike — and no count carries a body or a
-// query's text. A restricted token's query count names its bundles' searches
-// alone: a search of every bundle is in none of them.
+// A bundle outside the token's list is in no count — in the change feed's days and in the query
+// log's hours alike — and no count carries a body or a query's text. A restricted token's query
+// count names its bundles' searches alone: a search of every bundle is in none of them.
 func TestPulseCountsInsideTheTokensBundles(t *testing.T) {
 	svc := New(store.New(testdb.New(t)), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	pulseFixture(t, svc)
@@ -109,12 +108,10 @@ func TestPulseCountsInsideTheTokensBundles(t *testing.T) {
 	assert.ErrorIs(t, err, ErrForbidden)
 }
 
-// The window's p50 and p95 are the nearest rank over every search of the
-// window together — whatever day or hour it fell in, an empty one among them
-// — and no hour's own figures: the sample is 10, 40, 50, 60, 70, 80, 900 over
-// three days, so ceil(0.5·7) is the fourth (60, where hour 10 alone says 10
-// and hour 14 says 50) and ceil(0.95·7) the seventh (900 — an empty search's
-// latency; the hours without their empties would say 40 and 70).
+// The window's p50 and p95 are the nearest rank over every search of the window together — whatever
+// day or hour it fell in, an empty one among them — and no hour's own figures: the sample is 10, 40,
+// 50, 60, 70, 80, 900 over three days, so ceil(0.5·7) is the fourth (60, where hour 10 alone says 10
+// and hour 14 says 50) and ceil(0.95·7) the seventh (900 — an empty search's latency).
 func TestPulseWindowLatencyIsTheNearestRankOverEverySearch(t *testing.T) {
 	since := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	sample := []struct{ day, hour, latency, results int }{
@@ -147,10 +144,9 @@ func TestPulseWindowLatencyIsTheNearestRankOverEverySearch(t *testing.T) {
 		"no search: the two at zero, and the count says why")
 }
 
-// On a server of the test's own: the window holds more searches than a page
-// of the listing (1,000) — the newest of them quick, the oldest slow — and
-// its p50 and p95 are the nearest rank over all of them, as the hours hold
-// them together, where the listing's page alone would have said otherwise.
+// On a server of the test's own: the window holds more searches than a page of the listing (1,000)
+// — the newest of them quick, the oldest slow — and its p50 and p95 are the nearest rank over all of
+// them, as the hours hold them together, where the listing's page alone would have said otherwise.
 func TestPulseWindowLatencyHoldsBeyondTheListingsPage(t *testing.T) {
 	svc := New(store.New(testdb.New(t)), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	const slow, quick, page = 900, 10, 1000
@@ -244,9 +240,8 @@ func aDayApart(utc time.Time) *time.Location {
 	return time.FixedZone("ahead", (24-utc.Hour())*3600) // 00:00 tomorrow at the earliest
 }
 
-// The window's first day is the UTC calendar's whatever zone the server
-// keeps: read from a zone whose date is a day away, the window still starts
-// on UTC's yesterday and spans the days asked, clamped.
+// The window's first day is the UTC calendar's whatever zone the server keeps: read from a zone
+// whose date is a day away, the window still starts on UTC's yesterday and spans the days asked.
 func TestPulseWindowIsTheUTCCalendar(t *testing.T) {
 	tok := &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeAdmin}}
 	utc := time.Now().UTC()
