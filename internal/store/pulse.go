@@ -15,7 +15,7 @@ import (
 // window — so the window alone is read, whatever the log holds before it.
 // Each answers identifiers and counters only, and the query log's page asks
 // for no `query` property: a query's text never leaves the engine for this
-// view (TestPulseQueriesPageAsksForNoQuery pins it).
+// view.
 
 // PulsePage is one page of the pulse's walks: the fold's page, which costs
 // its rows and not the label.

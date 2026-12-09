@@ -122,16 +122,16 @@ func (r *Repo) ranklessAfter(ctx context.Context, op, after string) (todos []ran
 const ActionTaskReorder = "task.reorder"
 
 // SetTaskRank is the reorder: a Task's place in the board's order is one
-// guarded set of the property — no version, no content, no transition
-// One request: the set, then its audit row — last,
-// under the same lane, so a refused reorder writes no row. The lane is the
-// task at that bundle and path, under the lease rule of a put
-// (lease.go, exceptLeaseOf): the holder reorders freely, a lease of
-// ANOTHER token — ran out or not — refuses the reorder with an error that
-// is ErrLeaseHeld and names the holder and the end (LeaseHeldError).
-// Anything else — an unknown id, a concept that is not a task, another
-// bundle's or path's — is ErrNotFound. The row's detail carries the task's
-// id and the rank, and what audit.Extra adds — a count, a path.
+// guarded set of the property — no version, no content, no transition.
+// One request: the set, then its audit row — last, under the same lane, so
+// a refused reorder writes no row. The lane is the task at that bundle and
+// path, under the lease rule of a put (lease.go, exceptLeaseOf): the holder
+// reorders freely, a lease of ANOTHER token — ran out or not — refuses the
+// reorder with an error that is ErrLeaseHeld and names the holder and the
+// end (LeaseHeldError). Anything else — an unknown id, a concept that is not
+// a task, another bundle's or path's — is ErrNotFound. The row's detail
+// carries the task's id and the rank, and what audit.Extra adds — a count, a
+// path.
 func (r *Repo) SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID string, audit AuditRow, b *Bundle, path string) error {
 	const op = "set task rank"
 	if b == nil || path == "" {

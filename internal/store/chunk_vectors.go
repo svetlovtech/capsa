@@ -64,7 +64,7 @@ func (r *Repo) setEmbeddings(ctx context.Context, conceptID int64, version int, 
 			Where(helix.PredAnd(helix.PredEq("ord", w.I64("ord"+n, int64(ord))), pendingFor(model, m))))
 		// The chunk's place in the indexer's page goes with the flag: `queued`
 		// stands on a chunk only while it is pending (RemoveProperty works
-		// under its range index — measured on v0.0.21).
+		// under its range index).
 		w.Set(set, lane, lane, helix.Props{
 			helix.Prop("embedding", w.F32s("vec"+n, vecs[i])),
 			helix.Prop("embedding_model", m),

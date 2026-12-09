@@ -158,8 +158,8 @@ func deleteConceptWrite(b *Bundle, id int64, version int, path string, audit *Au
 	w.DropChildren("notes", "k", "k", helixdb.EdgeHasNote)
 	if audit != nil {
 		// Before the node's own drop: a lane is EMPTY once its nodes are
-		// dropped (measured on v0.0.21), so a row after it would never be
-		// written. The row and the drop are one request still.
+		// dropped, so a row after it would never be written. The row and the
+		// drop are one request still.
 		w.CounterIf("k", helixdb.AuditCounter)
 		w.AuditIf("k", *audit, b, path, map[string]any{"deleted": true, propVersion: version, propChanged: true})
 	}

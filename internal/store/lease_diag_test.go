@@ -16,16 +16,13 @@ import (
 )
 
 // The engine's diagnostics name no filter of a lease without an index
-// behind it (after the store suite a fresh
-// server said "Concept.lease_token (node equality): 3 queries"). The schema
-// has no index on a lease property, and none is needed: measured on
-// 2026-12-05, every request of the store that carries a lease predicate
+// behind it: the schema has no index on a lease property, and none is
+// needed — every request of the store that carries a lease predicate
 // leaves `queries.missing_indexes` quiet about `lease_token` and
-// `lease_until`. The three queries named here were a test's own — an equality
+// `lease_until`. The three queries named here are a test's own — an equality
 // with a token laid over the label's rows, a shape the store never sends
-// (it asks it of one looked-up node). The check is read as
-// TestLiveQueryLogPageByMode reads it, and the control is that shape: on
-// the same server the diagnostics name it, and with an index built over the
+// (it asks it of one looked-up node). The control is that shape: on the
+// same server the diagnostics name it, and with an index built over the
 // token the same read runs quiet.
 
 // leaseBoard is a small board for the lease requests: a bundle with a free

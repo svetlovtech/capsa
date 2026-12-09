@@ -21,18 +21,18 @@ var queryLogProps = []string{"nid", "tool", "query", "mode", "latency_ms", "resu
 // lights for one search, and the most a row carries.
 const QueryLogHits = 8
 
-// QueryLog records one search — the query log is what tells whether the
-// agents use the memory. topScore may be nil (no results); bundleID is the
-// bundle searched, "" for every bundle. hits are the keys (`slug/path`) of
-// the concepts the search answered, in the answer's order: the first
-// QueryLogHits are kept as `hits`, and none makes no property — a row
-// written before holds none. The query is stored as written, like every
-// content value. The row is a node of its own, with no counter and no
-// audit row: a search must not contend with the audit sequence.
+// // QueryLog records one search — the query log is what tells whether the
+// // agents use the memory. topScore may be nil (no results); bundleID is the
+// // bundle searched, "" for every bundle. hits are the keys (`slug/path`) of
+// // the concepts the search answered, in the answer's order: the first
+// // QueryLogHits are kept as `hits`, and none makes no property — a row
+// // written before holds none. The query is stored as written, like every
+// // content value. The row is a node of its own, with no counter and no
+// // audit row: a search must not contend with the audit sequence.
 //
-// The row records use, not knowledge: the service sends it unawaited after
-// every search (Unawaited; doc.go, "A sequence of requests" — the
-// exception), and nothing waits for a flush of the write-ahead log on it.
+// // The row records use, not knowledge: the service sends it unawaited after
+// // every search (Unawaited; doc.go, "A sequence of requests" — the
+// // exception).
 func (r *Repo) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, opts ...SendOption) error {
 	w := newWrite("query_log")
 	props := helix.Props{
