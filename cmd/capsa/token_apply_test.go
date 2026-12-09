@@ -28,18 +28,15 @@ const (
 	noteInArguments = "the token is in the command's arguments, and so in the client's file"
 )
 
-// interruptDelay is how long after the wait begins the test cancels the
-// context: a moment, as a signal would arrive. Which of the two right answers
-// comes out is not asserted.
+// interruptDelay is how long after the wait begins the test cancels the context, as a
+// signal would. Which of the two right answers comes out is not asserted.
 const interruptDelay = 100 * time.Millisecond
 
-// sleepingStub is a client that never ends on its own: it sleeps until it is
-// stopped. `exec` makes sleep the process itself, so nothing outlives it to
-// hold the output open.
+// sleepingStub is a client that never ends on its own. `exec` makes sleep the process
+// itself, so nothing outlives it to hold the output open.
 const sleepingStub = "#!/bin/sh\nexec /bin/sleep 30\n"
 
-// scriptOnPATH puts a script on the test's PATH under exe's name: the lookup
-// finds it, and what it does is the script's.
+// scriptOnPATH puts a script on the test's PATH under exe's name.
 func scriptOnPATH(t *testing.T, exe, script string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -47,15 +44,12 @@ func scriptOnPATH(t *testing.T, exe, script string) {
 	t.Setenv("PATH", dir)
 }
 
-// noSuchInterpreter is a client that cannot start: its interpreter line names
-// a program that is not there. The lookup finds the script; the start fails
-// with no exit status.
+// noSuchInterpreter is a client that cannot start: the lookup finds the script, and
+// the start fails with no exit status.
 const noSuchInterpreter = "#!/no-such-interpreter\n"
 
-// stubOnPATH puts a script on the test's PATH under exe's name: it writes its
-// arguments one a line to the file STUB_ARGS names, its environment to the
-// file STUB_ENV names, echoes its arguments, and exits with STUB_EXIT. The
-// three are the stub's own: applyEnvKeys carries them to the child.
+// stubOnPATH puts a script on the test's PATH under exe's name, which writes its arguments
+// and environment to files and exits with STUB_EXIT — variables applyEnvKeys carries to the child.
 func stubOnPATH(t *testing.T, exe string) (argsFile, envFile string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -88,13 +82,8 @@ func appliedOf(t *testing.T, got map[string]any) map[string]any {
 	return ap
 }
 
-// `--apply` runs the client's own command for the token it just made, with
-// the reference the vendor documents where the token goes: the token is in
-// neither the child's arguments nor its environment, the answer names the
-// variable to set before the client runs, and the child sees a small
-// environment — not capsa's own token, not the configuration. Codex over
-// stdio is the one row the other way: the token is one argument's value, and
-// the answer's note says so.
+// `--apply` runs the client's own command with the reference the vendor documents in the
+// place of the token, so the token is in neither the child's arguments nor its environment.
 func TestTokenCreateApply(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
@@ -134,8 +123,7 @@ func TestTokenCreateApply(t *testing.T) {
 			[]string{"mcp", "add", "--transport", "stdio", "capsa", "--env", "ENV_FILE=" + envFile, "--env", "CAPSA_TOKEN=${CAPSA_TOKEN}", "--", exe, cmdMCP},
 			fmt.Sprintf("claude mcp add --transport stdio capsa --env ENV_FILE=%s --env 'CAPSA_TOKEN=${CAPSA_TOKEN}' -- %s mcp", envFile, exe),
 			[]any{tokenEnv}, noteReadsEnv},
-		// Codex over stdio documents no reference for the environment it
-		// sets: the token is one argument's value, `CAPSA_TOKEN=<token>`.
+		// Codex over stdio documents no reference: the token is one argument's value, `CAPSA_TOKEN=<token>`.
 		{"codex over stdio", "codex", []string{"codex", flagTransport, transportStdio},
 			[]string{"mcp", "add", "capsa", "--env", "ENV_FILE=" + envFile, "--env", "CAPSA_TOKEN=" + inToken, "--", exe, cmdMCP},
 			"codex mcp add capsa --env ENV_FILE=" + envFile + " --env CAPSA_TOKEN=" + maskedToken + " -- " + exe + " mcp",
@@ -197,9 +185,8 @@ func TestTokenCreateApply(t *testing.T) {
 		assert.Contains(t, out.stderr, "is not on PATH")
 	})
 
-	// Found on PATH, and it cannot start: its interpreter is not there.
-	// Nothing ran, so there is no exit code to answer with — `applied: null`
-	// and the note carry the error, not `exit_code: 0` beside it.
+	// Found on PATH, and it cannot start: nothing ran, so there is no exit code to answer
+	// with — `applied: null` and the note carry the error, not `exit_code: 0`.
 	t.Run("a client that cannot start", func(t *testing.T) {
 		scriptOnPATH(t, clientOpencode, noSuchInterpreter)
 		code, out := runArgs(t, cmdToken, cmdTokenCreate, flagName, "broken", flagApply, flagClient, clientOpencode)
@@ -229,12 +216,9 @@ func TestTokenCreateApply(t *testing.T) {
 	})
 }
 
-// An interrupt while the client's command runs does not lose the token: the
-// command is stopped, and the document — the token and applied together — is
-// printed before the command ends with exit 1. The context is cancelled a
-// moment after the wait begins, as a signal would cancel it: no test sends
-// one. The client never started, or was stopped: both are right — the first
-// on a slow machine — and no interval is asserted.
+// An interrupt while the client's command runs does not lose the token: the document is
+// printed before the command ends with exit 1. The context is cancelled a moment after the
+// wait begins, as a signal would; that the client never started is right too, on a slow machine.
 func TestTokenCreateApplyInterrupted(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
@@ -259,9 +243,7 @@ func TestTokenCreateApplyInterrupted(t *testing.T) {
 	assert.NotContains(t, out.stderr, token)
 }
 
-// cancelApplyAfter replaces the interrupt guard by a context cancelled a
-// moment after the wait begins, as a signal would cancel it, and puts the
-// guard back at the end.
+// cancelApplyAfter replaces the interrupt guard by a context cancelled a moment after the wait begins.
 func cancelApplyAfter(t *testing.T) {
 	t.Helper()
 	prev := applyContext
@@ -273,17 +255,14 @@ func cancelApplyAfter(t *testing.T) {
 	t.Cleanup(func() { applyContext = prev })
 }
 
-// holdingStub is a client that leaves a child holding its output open — a
-// wrapper's — and then waits itself, until it is stopped. The child's pid goes
-// to the file STUB_PID names.
+// holdingStub is a client that leaves a child holding its output open — a wrapper's —
+// and then waits itself, until it is stopped.
 const holdingStub = "#!/bin/sh\n/bin/sleep 47 &\necho $! > \"$STUB_PID\"\nexec /bin/sleep 46\n"
 
-// holdingDoneStub is holdingStub's that ends well at once: its child alone
-// holds the output open.
+// holdingDoneStub is holdingStub's that ends well at once: its child alone holds the output open.
 const holdingDoneStub = "#!/bin/sh\n/bin/sleep 47 &\necho $! > \"$STUB_PID\"\necho done\n"
 
-// holdingOnPATH puts a stub under exe on the PATH — it names its child's pid
-// in a file — and stops that child by its pid at the end: it lives 47 seconds.
+// holdingOnPATH puts a stub under exe on the PATH and stops its child by its pid at the end.
 func holdingOnPATH(t *testing.T, exe, script string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -309,8 +288,7 @@ func holdingOnPATH(t *testing.T, exe, script string) {
 	})
 }
 
-// shortenApplyWait makes the bound of the wait a fraction of a second, so the
-// tests of it end at once.
+// shortenApplyWait makes the bound of the wait a fraction of a second.
 func shortenApplyWait(t *testing.T) {
 	t.Helper()
 	prev := applyWaitDelay
@@ -318,11 +296,9 @@ func shortenApplyWait(t *testing.T) {
 	t.Cleanup(func() { applyWaitDelay = prev })
 }
 
-// A child of the client's that holds the output open does not hold the wait
-// after an interrupt: the command is stopped, the wait ends at the bound, and
-// the document — the token and applied — is printed before the command ends
-// with exit 1. The child lives 47 seconds; the bound is a fraction of a second,
-// and the test's own bound is generous.
+// A child of the client's that holds the output open does not hold the wait after an
+// interrupt: the document is printed before the command ends with exit 1. The child lives
+// 47 seconds; the bound is a fraction of a second, and the test's own bound is generous.
 func TestTokenCreateApplyInterruptedWithAChildHoldingTheOutput(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
@@ -344,9 +320,8 @@ func TestTokenCreateApplyInterruptedWithAChildHoldingTheOutput(t *testing.T) {
 	assert.NotContains(t, out.stderr, token)
 }
 
-// A client that ends well and leaves a child holding its output open ended
-// well: the wait ends at the bound, and the answer is the client's success —
-// not a command that did not run.
+// A client that ends well and leaves a child holding its output open ended well: the
+// answer is the client's success, not a command that did not run.
 func TestTokenCreateApplyEndedWellWithAChildHoldingTheOutput(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
@@ -366,9 +341,8 @@ func TestTokenCreateApplyEndedWellWithAChildHoldingTheOutput(t *testing.T) {
 	assert.NotContains(t, asJSON(t, ap), token)
 }
 
-// Interrupted before the client could start, nothing ran: applied is nil,
-// the note says so, and the entry is to be added by hand — the answer a slow
-// machine gives in the test above.
+// Interrupted before the client could start, nothing ran: applied is nil, the note says
+// so, and the entry is to be added by hand.
 func TestApplyEntryInterruptedBeforeTheStart(t *testing.T) {
 	scriptOnPATH(t, clientOpencode, sleepingStub)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -383,9 +357,8 @@ func TestApplyEntryInterruptedBeforeTheStart(t *testing.T) {
 	assert.Equal(t, want, note)
 }
 
-// A client whose documentation puts no reference where the token goes gets
-// the token once, in the child's arguments: the answer says so, and the
-// token is masked in the command and in the client's lines.
+// A client whose documentation puts no reference where the token goes gets the token
+// once, in the child's arguments: the token is masked in the command and the client's lines.
 func TestApplyEntryByArguments(t *testing.T) {
 	argsFile, _ := stubOnPATH(t, clientOpencode)
 	t.Setenv("STUB_EXIT", "1")

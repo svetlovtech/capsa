@@ -27,8 +27,7 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// Command and flag names of `capsa import` and `capsa export`, the slug of
-// the smoke bundle, and the two keys of an embeddings answer.
+// The names the tests of `capsa import`, `export` and `index` share.
 const (
 	cmdImport    = "import"
 	cmdExport    = "export"
@@ -85,8 +84,8 @@ func TestImportExportIndexStatsCommands(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.EqualValues(t, 3, mustJSON(t, out)["unchanged"], "the same files are left alone")
 
-	// With --index (the default) and no endpoint the import still succeeds:
-	// one JSON document on stdout, the reason nothing was embedded on stderr.
+	// With --index (the default) and no endpoint the import still succeeds: one JSON document
+	// on stdout, the reason nothing was embedded on stderr.
 	code, out = runArgs(t, cmdImport, flagDir, smoke, flagSlug, slugSmoke)
 	require.Equal(t, exitOK, code, out.stderr)
 	got = oneJSONDocument(t, out)
@@ -105,8 +104,7 @@ func TestImportExportIndexStatsCommands(t *testing.T) {
 		_, err := os.Stat(filepath.Join(exported, rel))
 		require.NoError(t, err, rel)
 	}
-	// The directory is not empty any more: a second export is refused
-	// (exit 1, nothing written) unless --yes says to write into it.
+	// The directory is not empty any more: a second export is refused (exit 1) unless --yes.
 	code, out = runArgs(t, cmdExport, flagSlug, slugSmoke, flagDir, exported)
 	assert.Equal(t, exitFail, code)
 	assert.Empty(t, out.stdout)
@@ -132,8 +130,8 @@ func TestImportExportIndexStatsCommands(t *testing.T) {
 	assert.Greater(t, bundle["pending_chunks"], float64(0))
 	assert.EqualValues(t, 0, got["tokens"])
 
-	// `capsa index` is where the absence of an endpoint is an error: exit 1,
-	// the reason on stderr, and the document of what was done on stdout.
+	// `capsa index` is where the absence of an endpoint is an error: exit 1, the reason on stderr,
+	// and the document of what was done on stdout.
 	code, out = runArgs(t, keyIndex)
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL)")
@@ -143,10 +141,8 @@ func TestImportExportIndexStatsCommands(t *testing.T) {
 	assert.NotContains(t, out.stdout, "no embeddings endpoint", "the reason is the error, on stderr")
 }
 
-// `capsa export --since`: a whole export prints the cursor to continue from;
-// after an import that changes one concept and deletes another, --since from
-// that cursor into the same directory writes the one, removes the other and
-// prints the new cursor — and a value that is not a cursor is exit 2.
+// After an import that changes one concept and deletes another, --since from the cursor of a
+// whole export into the same directory writes the one, removes the other and prints the new cursor.
 func TestExportSinceCommand(t *testing.T) {
 	clearSettings(t)
 	smoke := smokeBundle(t)
@@ -229,8 +225,7 @@ func TestExportSinceCommand(t *testing.T) {
 	assert.EqualValues(t, 0, doc["removed"])
 }
 
-// flaky fails from its failAt-th call on: a provider that answers one batch
-// and is down for the next, and stays down — unlike one text a model cannot
+// flaky fails from its failAt-th call on and stays down — unlike one text a model cannot
 // take, which the indexer leaves pending and does not fail for.
 type flaky struct {
 	embed.Provider
@@ -246,15 +241,13 @@ func (f *flaky) Embed(ctx context.Context, texts []string, kind embed.Kind) ([][
 	return f.Provider.Embed(ctx, texts, kind)
 }
 
-// stderr is os.Stderr as it is when written to: a logger built before
-// capsys swapped the pipe in still reaches the test's capture.
+// stderr is os.Stderr as it is when written to, so a logger built before capsys is still captured.
 type stderr struct{}
 
 func (stderr) Write(p []byte) (int, error) { return os.Stderr.Write(p) }
 
-// longBundle is a directory of one concept whose body is more chunks than
-// one indexing batch of 128: one paragraph of about a kilobyte each, every
-// paragraph a chunk of its own.
+// longBundle is a directory of one concept whose body is more chunks than one indexing
+// batch of 128.
 func longBundle(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -264,8 +257,7 @@ func longBundle(t *testing.T) string {
 	return dir
 }
 
-// oneJSONDocument decodes stdout as exactly one JSON object: the house rule
-// is one indented document, and a script reads it whole.
+// oneJSONDocument decodes stdout as exactly one JSON object: a script reads it whole.
 func oneJSONDocument(t *testing.T, out captured) map[string]any {
 	t.Helper()
 	dec := json.NewDecoder(strings.NewReader(out.stdout))
@@ -277,8 +269,7 @@ func oneJSONDocument(t *testing.T, out captured) map[string]any {
 	return m
 }
 
-// embeddingsServer answers /embeddings the way an OpenAI-compatible provider
-// does: one vector of the stored width per input, all the same.
+// embeddingsServer answers /embeddings as an OpenAI-compatible provider does: one vector per input.
 func embeddingsServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -301,9 +292,7 @@ func embeddingsServer(t *testing.T) *httptest.Server {
 	return srv
 }
 
-// `capsa import` answers with one JSON document that carries the indexing
-// step too: with an embeddings endpoint the `embedded` count sits beside the
-// stats, and nothing else reaches stdout.
+// `capsa import` answers with one JSON document that carries the indexing step too.
 func TestImportEmbedsIntoOneDocument(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
@@ -346,9 +335,8 @@ func TestEmbedPending(t *testing.T) {
 	assert.Equal(t, "no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL): 0 chunks are pending", err.Error())
 	assert.Empty(t, read().stdout, "the error is the answer, not JSON")
 
-	// A provider that was down at import time leaves the chunks pending;
-	// embedPending embeds them, batch by batch, and says so on stderr as it
-	// goes: the service's own log line, one a batch.
+	// A provider that was down at import time leaves the chunks pending; embedPending embeds them,
+	// batch by batch, and says so on stderr as it goes.
 	fake := embed.NewFake(store.VectorDim)
 	svc := service.New(store.New(client), fake, slog.New(slog.NewTextHandler(stderr{}, nil)), service.Config{})
 	dir := longBundle(t)
@@ -368,10 +356,8 @@ func TestEmbedPending(t *testing.T) {
 	assert.Empty(t, out.stdout, "nothing goes to stdout: the command that called decides the document")
 	assert.Zero(t, pendingOf(t.Context(), svc, "kb"))
 
-	// A provider that goes down after the first batch and stays down: the
-	// batches that were embedded are reported, and the error stands — the two
-	// chunks of the second batch are tried alone, refused, and the provider
-	// is taken for down.
+	// A provider that goes down after the first batch and stays down: the batches that were
+	// embedded are reported, and the error stands.
 	_, err = svc.ImportBundle(t.Context(), "test", dir, "again", false, false)
 	require.NoError(t, err)
 	down := service.New(store.New(client), &flaky{Provider: fake, failAt: 2}, logger, service.Config{})
@@ -380,9 +366,8 @@ func TestEmbedPending(t *testing.T) {
 	assert.Contains(t, err.Error(), "index pending chunks: ")
 	assert.Equal(t, 128, step.Embedded, "what was embedded before the failure is in the step")
 
-	// `capsa index` is where the absence of an endpoint is an error: the
-	// document of what was done is printed before the exit. A second server
-	// of the test's own: an empty graph, so nothing is pending at all.
+	// `capsa index` is where the absence of an endpoint is an error: the document of what was
+	// done is printed before the exit. A second server of the test's own: an empty graph.
 	clearSettings(t)
 	anotherServer(t)
 	code, out := runArgs(t, keyIndex)
@@ -391,24 +376,21 @@ func TestEmbedPending(t *testing.T) {
 	assert.Contains(t, out.stderr, "chunks are pending")
 	assert.EqualValues(t, 0, oneJSONDocument(t, out)["embedded"], "the document is printed before the exit")
 
-	// A server that is gone: nothing to count. (A closed client of the
-	// harness's server would go on answering: its Close releases idle
-	// connections, where a closed pool refused every query.)
+	// A server that is gone: nothing to count.
 	gone := service.New(store.New(closedServer(t)), nil, logger, service.Config{})
 	assert.Equal(t, -1, pendingOf(t.Context(), gone, "kb"))
 }
 
-// A provider that answers the first batches and refuses the next: the
-// batches that were embedded are the answer's. `capsa index` prints its
-// document before it exits 1, and the refusal is the error, on stderr.
+// A provider that answers the first batches and refuses the next: `capsa index` prints its
+// document before it exits 1.
 func TestIndexAnswersWhatItDidBeforeItFails(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
 	dir := longBundle(t) // before the first runArgs: each call changes the working directory
 	var calls atomic.Int32
 	revoked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// The first two batches of 64 answer; the third meets a key that
-		// was revoked — a client error, final at once, no backoff.
+		// The first two batches of 64 answer; the third meets a key that was revoked — a client
+		// error, final at once.
 		if calls.Add(1) > 2 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
@@ -454,10 +436,8 @@ func TestIndexAnswersWhatItDidBeforeItFails(t *testing.T) {
 	assert.InDelta(t, pending-128, bundles[0].(map[string]any)["pending_chunks"], 1e-9, "the rest still waits")
 }
 
-// `capsa import` leaves a claimed task alone and says so: the document on
-// stdout counts it (`claimed_left`) and stderr names it. The import did what
-// it could, so it exits 0. A claim rewrites the task's status, so the
-// directory the task came from already differs from the store.
+// `capsa import` leaves a claimed task alone: the document counts it (`claimed_left`), stderr
+// names it, and the import exits 0.
 func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	clearSettings(t)
 	client := testdb.New(t)
@@ -507,9 +487,8 @@ func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	assert.EqualValues(t, 2, bundles[0].(map[string]any)["concepts"], "the note and the task that was kept")
 }
 
-// refusingEndpoint is an endpoint that answers every text but one carrying
-// a marker: a 400 for a request that holds it — a client error, final, so
-// no retry and no wait — and a vector per text otherwise.
+// refusingEndpoint is an endpoint that answers every text but one carrying a marker: a 400
+// for a request that holds it — a client error, final — and a vector per text otherwise.
 func refusingEndpoint(t *testing.T, marker string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -539,12 +518,8 @@ func refusingEndpoint(t *testing.T, marker string) *httptest.Server {
 	return srv
 }
 
-// A chunk the provider cannot take no longer ends the indexing step with
-// nothing stored. The pass embeds the rest, leaves that chunk pending and
-// reports it: `capsa import` carries `failed`, names the concept on stderr
-// and exits 0 — the bundle is stored, and the chunk waits for the worker;
-// `capsa index` was asked to embed every pending chunk, so it exits 1 with
-// the count in its document.
+// A chunk the provider cannot take is left pending and reported: `capsa import` carries
+// `failed`, names the concept on stderr and exits 0; `capsa index` exits 1.
 func TestIndexLeavesAChunkTheProviderRefuses(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
@@ -568,9 +543,7 @@ func TestIndexLeavesAChunkTheProviderRefuses(t *testing.T) {
 	assert.Contains(t, out.stderr, "1 chunk(s) the provider refused, each tried alone, stay pending, in b")
 	assert.NotContains(t, out.stdout, marker, "not a byte of the chunk in the document")
 
-	// `capsa index` finds that one chunk pending, alone: tried once, refused
-	// once. Nothing was stored, so the pass gives up on the provider for
-	// this pass, and still counts and names the chunk.
+	// `capsa index` finds that one chunk pending, alone: tried once, refused once, nothing stored.
 	code, out = runArgs(t, keyIndex)
 	assert.Equal(t, exitFail, code, "asked to embed every pending chunk, and one could not be")
 	assert.Contains(t, out.stderr, "status 400")
@@ -581,13 +554,8 @@ func TestIndexLeavesAChunkTheProviderRefuses(t *testing.T) {
 	assert.NotContains(t, out.stdout, marker)
 }
 
-// `capsa import --exclude`: what the patterns name is not in the directory
-// as capsa reads it — never linted, never stored, counted in the document —
-// a name at any depth, a directory with its tree. With --prune the flag
-// needs --yes: without it a usage error, before any configuration is read;
-// with it the concepts of the excluded paths go. What the lint found is one
-// line on stderr after the import, naming the rules most of its findings
-// come from; stdout stays the document.
+// `capsa import --exclude`: what the patterns name is never linted nor stored, and is counted;
+// with --prune the flag needs --yes. The lint's findings are one line on stderr.
 func TestImportExclude(t *testing.T) {
 	clearSettings(t)
 	root := hygieneRoot(t)
@@ -628,8 +596,7 @@ func TestImportExclude(t *testing.T) {
 	assert.EqualValues(t, 2, got["concepts"])
 	assert.EqualValues(t, 2, got["excluded"])
 
-	// --exclude with --prune is a usage error without --yes, said before any
-	// configuration is read: no server is named, and none is asked for.
+	// --exclude with --prune is a usage error without --yes, before any configuration is read.
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
 	t.Setenv(envHelixURL, "http://"+closedPort(t))
 	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--index=false", "--prune", "--exclude", "joy.md")
@@ -638,8 +605,7 @@ func TestImportExclude(t *testing.T) {
 	assert.Contains(t, out.stderr, "--exclude with --prune needs --yes")
 	assert.Contains(t, out.stderr, "prune would delete its concepts")
 
-	// With --yes the concepts of the excluded paths are pruned. The bundle
-	// is the one stored above: the server is the test's own again.
+	// With --yes the concepts of the excluded paths are pruned.
 	t.Setenv("ENV_FILE", "")
 	t.Setenv(envHelixURL, server)
 	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--index=false", "--prune", "--exclude", "joy.md", "--yes")
@@ -655,9 +621,8 @@ func TestImportExclude(t *testing.T) {
 	assert.FileExists(t, filepath.Join(mirror, "services", "chat.md"))
 }
 
-// noteLint prints nothing without a finding — a clean import is quiet — and
-// one line with one: the counts by severity, the rules `id × count` in the
-// order they are ranked, and that they do not block the import.
+// noteLint prints nothing without a finding and one line with one: the counts by severity,
+// the rules `id × count`, and that they do not block the import.
 func TestNoteLint(t *testing.T) {
 	var b bytes.Buffer
 	noteLint(&b, service.ImportLint{})
@@ -670,12 +635,10 @@ func TestNoteLint(t *testing.T) {
 		"CAPSA-W003 × 8000, OKF-I014 × 236; capsa lint --dir prints them all\n", b.String())
 }
 
-// `capsa import` refuses a directory in which CAPSA-W007 finds something:
-// exit 1 before the first write, each finding on stderr as path:line (the
-// kind) — never a value — and the error naming the ways out. With
-// --allow-secrets the import goes on and its document counts what it let
-// through; `capsa lint --dir` on the same directory exits 0 with the
-// warning. The fixture is invented: a pattern's shape and nothing more.
+// `capsa import` refuses a directory in which CAPSA-W007 finds something: exit 1 before the
+// first write, each finding on stderr as path:line (the kind) — never a value. With
+// --allow-secrets the import goes on; `capsa lint --dir` exits 0 on the same directory.
+// The fixture is invented: a pattern's shape and nothing more.
 func TestImportRefusesASecret(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
@@ -714,10 +677,9 @@ func TestImportRefusesASecret(t *testing.T) {
 	assert.NotContains(t, out.stdout, "secrets_allowed")
 }
 
-// A file whose frontmatter block never closes is stored by --wrap as it is:
-// a key in it refuses the import like any other — the line is scanned before
-// the file is parsed. The fixture is invented: a pattern's shape and nothing
-// more.
+// A file whose frontmatter block never closes is stored by --wrap as it is, and a key in it
+// refuses the import: the line is scanned before the file is parsed. The fixture is
+// invented: a pattern's shape and nothing more.
 func TestImportRefusesASecretInAFileWhoseBlockNeverCloses(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
