@@ -223,11 +223,13 @@ An unknown event name is refused with `NotFound` (-32023), a token without the
 `InvalidParams` (-32602). A bundle that is not there, or that the token may not
 read, is `Forbidden`. Over HTTP a POST names its method in `Mcp-Method` and its
 event in one `Mcp-Name` header; a header that does not match the body is HTTP
-400 with `HeaderMismatch` (-32020).
+400 with `HeaderMismatch` (-32020). A stream refused before it opens is answered as its
+`events/poll` call would be: the same error, the same HTTP status.
 
 **The stream.** A POST to `/mcp` for `events/stream` — a request with an
 `id` — is answered with `text/event-stream`. Every message is one frame,
-`event: message` and `data: <JSON>`, written and flushed at once.
+`event: message` and `data: <JSON>`, written and flushed at once. The client
+ends a stream by aborting the request; no final message follows.
 
 | Message | When |
 | --- | --- |
