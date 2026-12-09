@@ -15,8 +15,9 @@
 //   - None of these is possible: the test is skipped, and the message names the three ways. A skip is not a pass.
 //
 // A started server keeps the graph in memory, flushes its write-ahead log every millisecond and sends no telemetry.
-// It takes both its ports, the HTTP one and the gRPC one, from the loopback: unset, the gRPC one is a fixed port,
-// and a second server on the host exits with "Address already in use".
+// It takes both its ports, the HTTP one and the gRPC one, from the loopback: a pair probed and released
+// before the server binds it, so a start that finds a port taken is made again on another pair. Unset,
+// the gRPC one is a fixed port, and a second server on the host exits with "Address already in use".
 package testdb
 
 import (
@@ -56,6 +57,10 @@ const readyTimeout = 30 * time.Second
 
 // errNoServer: no way to get at a server was found. The test that met it is skipped; every other failure of the harness is fatal.
 var errNoServer = errors.New("no HelixDB server for the tests")
+
+// errPorts: a pair of ports could not be found on the loopback. No start of a server was tried, so it is not a failed
+// one: the container way is not taken for it, and it never skips a test.
+var errPorts = errors.New("the server's ports")
 
 // server is one running server of a test binary.
 type server struct {
@@ -152,11 +157,7 @@ func Another(tb testing.TB, opts ...Setting) *helixdb.Client {
 	for _, set := range opts {
 		set(&cfg)
 	}
-	p, err := freePorts(context.Background())
-	if err != nil {
-		tb.Fatalf("testdb: %v", err)
-	}
-	srv, err := spawn(context.Background(), bin, p, cfg)
+	srv, err := spawnFree(context.Background(), bin, cfg)
 	if err != nil {
 		tb.Fatalf("testdb: a second server: %v", err)
 	}
@@ -259,13 +260,12 @@ func linuxBinary(ctx context.Context) (string, error) {
 
 // spawnOrContainer spawns the binary as a child process; when it will not run here, the container way is taken if it exists, and the spawn's failure is the answer when it does not.
 func spawnOrContainer(ctx context.Context, bin string) (*server, error) {
-	p, err := freePorts(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("the server's ports: %w", err)
-	}
-	srv, err := spawn(ctx, bin, p, settings{flushEvery: defaultFlush})
+	srv, err := spawnFree(ctx, bin, settings{flushEvery: defaultFlush})
 	if err == nil {
 		return srv, nil
+	}
+	if errors.Is(err, errPorts) {
+		return nil, err
 	}
 	if _, dockerErr := exec.LookPath("docker"); dockerErr != nil {
 		return nil, errors.Join(errNoServer, fmt.Errorf("the server binary %s did not start: %w", bin, err))
@@ -444,6 +444,39 @@ func spawn(ctx context.Context, bin string, p ports, cfg settings) (*server, err
 	return srv, nil
 }
 
+// probePorts gives a start its pair; a test replaces it to hand the first pair taken.
+var probePorts = freePorts
+
+// spawnFree starts the server on a pair of free ports. The pair is probed and released before the
+// server binds it: under `go test ./...` the packages' binaries start their servers side by side, and
+// one can be handed a port another took in that moment. Such a start is made again on another pair,
+// three pairs at most; a server that fails for any other reason fails at once, and a pair that cannot
+// be found is not a start at all: it comes back as errPorts.
+func spawnFree(ctx context.Context, bin string, cfg settings) (*server, error) {
+	const tries = 3
+	var err error
+	for range tries {
+		p, perr := probePorts(ctx)
+		if perr != nil {
+			return nil, fmt.Errorf("%w: %w", errPorts, perr)
+		}
+		srv, serr := spawn(ctx, bin, p, cfg)
+		if serr == nil {
+			return srv, nil
+		}
+		if !portTaken(serr) {
+			return nil, serr
+		}
+		err = serr
+	}
+	return nil, fmt.Errorf("%w — %d pairs of ports, each taken between the probe and the bind", err, tries)
+}
+
+// portTaken says whether a server ended at its start because one of its ports was another's.
+func portTaken(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "Address already in use")
+}
+
 // workDir is a fresh working directory for a child, under TMPDIR and named after the test binary, so that a binary
 // that died without stopping its servers leaves directories the next start sweeps away.
 func workDir() (string, error) {
@@ -533,19 +566,24 @@ func (s settings) environment(p ports) []string {
 	)
 }
 
-// freePorts is a pair of ports nobody listens on: bound to be found, then released.
+// freePorts is a pair of ports nobody listens on: bound to be found, then released. Both are held until
+// the pair is found, so the two are never one port.
 func freePorts(ctx context.Context) (ports, error) {
 	var p ports
 	var listen net.ListenConfig
+	var held []net.Listener
+	defer func() {
+		for _, l := range held {
+			_ = l.Close()
+		}
+	}()
 	for _, slot := range []*int{&p.http, &p.grpc} {
 		l, err := listen.Listen(ctx, "tcp", "127.0.0.1:0")
 		if err != nil {
 			return p, fmt.Errorf("a port on the loopback: %w", err)
 		}
+		held = append(held, l)
 		*slot = l.Addr().(*net.TCPAddr).Port
-		if err := l.Close(); err != nil {
-			return p, fmt.Errorf("release the port %d: %w", *slot, err)
-		}
 	}
 	return p, nil
 }
