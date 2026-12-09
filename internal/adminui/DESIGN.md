@@ -155,7 +155,6 @@ column the pane cannot hold whole is not shown. The prefix and the type are the
 route's query (`?prefix=<folder>/`, `?type=<type>`): the URL is the filter. A
 task's chip is its lifecycle in words — `open`, `in progress`, `done`, `failed` —
 and a task opened from the board finds its row selected.
-
 ```
 Memory
 Catalogue · Map · Hygiene
@@ -163,6 +162,7 @@ All bundles                         │ print-run
 Prefix [howto/        ]             │ First print run
 Type   [Every type   ▾]             │ A sample project decision …
 Status [Every status ▾]             │ Reader · Raw file · Edit
+                                    │ 3 of 3 · Previous · Next
 [ ] Current only                    │ Path print-run · Type Decision
 Second print run  Dec.              │ First print run
   decisions/second-run              │ Order 250 copies for the first print run …
@@ -170,6 +170,12 @@ Check the proofs  Task              │ Chunks 1, pending · Versions v1
   tasks/proofs     open
 First print run   Dec.
 ```
+
+**The line through the list** (`walker.js`). A concept opened from a list has a line above its facts: where it
+stands in the list, and Previous and Next. The lists are the catalogue's rows, the Search's hits and the Map's
+list. `j` and `k` are the two ways. Escape returns to the list: to the catalogue's row, or to the Search with its
+results as they were, with nothing asked again. The order lives in the page's memory alone; a concept opened
+another way has no line.
 
 **The reader and the editor** (`reader.jsx`). The body is drawn through a
 reading subset of CommonMark, as DOM nodes only; two headings or more earn a
