@@ -35,7 +35,8 @@ const fedRootEncrypted = "40 30 0:53 / / rw,nosuid,nodev - fuse.gocryptfs gocryp
 // the devices under that mount: yes, no or unknown, and unknown whenever the
 // table does not say.
 func TestDiskEncryptionIsReadFromTheMountTable(t *testing.T) {
-	const luks = "CRYPT-LUKS2-5f8a-uuid"
+	// A pseudo filesystem's source is its own name: the line writes it twice.
+	const luks, tmpfs, overlay = "CRYPT-LUKS2-5f8a-uuid", "tmpfs", "overlay"
 	cases := []struct {
 		name  string
 		dir   string
@@ -53,8 +54,8 @@ func TestDiskEncryptionIsReadFromTheMountTable(t *testing.T) {
 		{"gocryptfs", "/srv/enc/notes", diskYes,
 			"40 30 0:53 / /srv/enc rw,nosuid,nodev - fuse.gocryptfs gocryptfs /srv/enc.raw rw\n", nil},
 		{"ecryptfs", "/home/u", diskYes, "41 30 0:54 / /home/u rw - ecryptfs /home/.ecryptfs/u/.Private rw\n", nil},
-		{"tmpfs", "/run/capsa", diskNo, "42 30 0:37 / /run/capsa rw - tmpfs tmpfs rw\n", nil},
-		{"an overlay", "/srv/data", diskUnknown, "43 30 0:55 / / rw - overlay overlay rw,lowerdir=/a\n", nil},
+		{"tmpfs", "/run/capsa", diskNo, "42 30 0:37 / /run/capsa rw - tmpfs " + tmpfs + " rw\n", nil},
+		{"an overlay", "/srv/data", diskUnknown, "43 30 0:55 / / rw - overlay " + overlay + " rw,lowerdir=/a\n", nil},
 		{"a network filesystem", "/mnt/ nas", diskUnknown, "44 30 0:65 / /mnt/\\040nas rw - nfs nas:/export rw\n", nil},
 		{"an encrypted ZFS dataset", "/tank/data", diskYes,
 			"45 30 0:60 / /tank/data rw - zfs tank/data rw,encrypt=aes-256-gcm,xattr\n", nil},
