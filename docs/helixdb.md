@@ -256,6 +256,49 @@ and `/v2/diagnostics` names `Audit.path (node equality)` under
 `queries.missing_indexes`; with it both pages cost the same. So `audit.path`
 is in the schema, and `Ensure` builds it at the next start.
 
+**The page of the proposals by state (measured 2026-12-09, two runs; the
+table is the second).** A proposal is a node of a label of its own, and
+nothing reads it but its page and its point read. The page is `N::Proposal`
+with one bound on `nid` — the node's own id, no counter — the state and the
+bundle beside it, on `proposal.state` and `proposal.bundle_id`, then
+`order_by`, `limit` and `value_map` of the row's identifiers; the point read
+is `N($id)`. Conditions: the pinned image's binary in memory, through the
+repository (`ListProposals`, `RecentProposals`, `ProposalByID`), a `-race`
+test binary on a host other lanes shared; 20,000 rows over 20 bundles, every
+fifth row of a bundle pending — a bundle's pending rows are every hundredth
+of the label — each with a path, three episode ids and a content of 1,200 or
+4,096 bytes; 50 sends, p50 / p95 in ms.
+
+| The read | p50 / p95 | rows | bytes |
+|---|---|---|---|
+| one bundle, `pending`, oldest first: after 0 / 5,000 / 9,000 | 27.36 / 36.72; 22.46 / 29.56; 22.12 / 27.59 | 51 | 10,927; 10,979; 11,139 |
+| one bundle, `pending`, newest first: from the head / before 5,000 / before 10,000 | 24.60 / 30.43; 23.40 / 29.72; 24.39 / 31.67 | 51; 50; 51 | 11,179; 10,712; 10,975 |
+| one bundle, `published` (four rows in five), oldest first | 17.33 / 24.87 | 51 | 13,655 |
+| one bundle, every state: oldest first / newest first | 15.64 / 23.92; 15.73 / 19.49 | 51 | 12,991; 13,475 |
+| one bundle, `pending`, after 19,000: ten rows ahead | 7.93 / 9.68 | 10 | 2,200 |
+| one by its id: a content of 1,200 bytes / 4,096 bytes; an id that is not there | 1.40 / 1.67; 1.91 / 2.79; 0.90 / 1.41 | 1; 1; 0 | 1,446; 4,402; 10 |
+| the first page without `proposal.state`, one send each: after 0 / after 9,000 / newest first from the head | 31.86; 28.98; 30.46 | 51 | 10,927; 11,139; 11,179 |
+
+- The cost is the walk between the rows a page holds, not where it opens: one
+  page reads 51 rows a hundred apart in 22–27 ms. A page is about 215 bytes a
+  pending row and 270 a decided one; a content of 4,096 bytes in a node the
+  page does not read costs nothing on it, and 1.9 ms by the point read.
+- Without the index on the state the same page costs 29–47 ms in the two runs,
+  against 22–27 with it, and `/v2/diagnostics` names `Proposal.state (node
+  equality)` under `queries.missing_indexes`; with the three indexes
+  `queries.missing_indexes` and `queries.unbounded_scans` both pass. The index
+  builds in 0.70–0.79 s over 20,000 rows, and `Ensure` builds it at the next
+  start.
+- The writes, through the repository — a read of the bundle, then the awaited
+  write with its audit row: the create of one row 14.5–15.9 / 19.0–22.2 ms
+  (200 sends), the guarded decision of a pending one 13.0–14.0 / 16.3–21.1 ms
+  (100), the same decision on one decided already 11.3–12.7 / 14.3–18.2 ms
+  (50): it answers and writes nothing — the feed held one `proposal.decide`
+  for each of the hundred decisions and none for the fifty. The first run
+  answered the first row of the table at 21.6 / 29.50, 21.1 / 27.03 and 22.7 /
+  31.99, and without the index at 45.42, 32.39 and 46.62: a shared host moves
+  a page by a quarter.
+
 ## 4. The write path
 
 One write is one native request, and its entries run in order:
@@ -639,6 +682,10 @@ each), against 31–45 ms at 1 ms and at 5, and sent unawaited they gained
   the engine's own clock: what the seek answers over rows seeded out of order
   is pinned by the tests beside `internal/store/seek.go` and
   `episode_log_window.go`, under "What the read assumes", section 3.
+- The proposals' page (section 3): on a graph that holds the product's labels
+  beside the 20,000 rows; a page of several bundles; the walk from a bundle's
+  node to its proposals through `HAS_PROPOSAL`; a graph of a million
+  proposals.
 - The product's own numbers on a corpus of another size. Measured 2026-12-05
   through the product on the graph (5,758 chunks): the vectors 80.0 % R@5 and
   MRR@10 0.641, 90.0 % / 0.761 with `rerank-3-lite`, the word search 58.6 % /
