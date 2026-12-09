@@ -2,7 +2,6 @@
 
 ### Added
 
-- **adminui** — a concept opened from the catalogue, the Search's hits or the Map's list has a line on its pane: where it stands in the list, and Previous and Next. `j` and `k` are the two ways; Escape returns to the list, the Search's results as they were.
 - **adminui** — the palette: Ctrl+K (⌘K on a Mac), `/` outside a text control or «Find…» in the rail opens one field over every
   screen, bundle and concept of every bundle — whatever their status and whatever a page's filter hides — found by path, title and
   description, in the query's other writings too (the look-alikes of a path, the other keyboard's layout); a choice opens the
@@ -14,6 +13,7 @@
 - **adminui** — Replay, the third screen of Activity (`/admin/replay`): a bundle's concepts as the Map's stars, played event by event over
   its change feed, its notes and its searches, with Play, a speed, a scrubber and a window of 30 days, 90 days or all; the same frame is a list
   under the canvas.
+- **adminui** — a concept opened from the catalogue, the Search's hits or the Map's list has a line on its pane: where it stands in the list, and Previous and Next. `j` and `k` are the two ways; Escape returns to the list, the Search's results as they were.
 
 ### Changed
 
@@ -34,6 +34,13 @@
 - **cli** — the help of `capsa` and `capsa init` says how a key is kept out of a flag and the output, and nothing of how the content is stored.
 - **docs** — the README, the landing page and the setup skill say it in plain words: what capsa is, how to get it
   and connect a client, then the tools, the settings and the commands as tables to look a thing up in.
+
+### Fixed
+
+- **tokens** — a name is free again once the token that held it is revoked: the next token may take it, `capsa init`
+  run again makes a token of its names again, and `id` tells two tokens of one name apart — on every audit row and as
+  `token_id` beside `actor` on a change of the feed. `capsa token list` lists every token under the name it was
+  called, the revoked ones included.
 
 ## [0.3.6] - 2026-12-08
 

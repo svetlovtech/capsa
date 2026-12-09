@@ -164,7 +164,7 @@ func TestWriteAuditCarriesTheConceptDetail(t *testing.T) {
 	changes, _, err := r.Changes(ctx, 0, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, changes, 1)
-	assert.Equal(t, Change{Cursor: 1, At: changes[0].At, Kind: actionConceptPut, Actor: actorAnn, Bundle: "kb", Path: pathNotesA, Version: 1}, changes[0])
+	assert.Equal(t, Change{Cursor: 1, At: changes[0].At, Kind: actionConceptPut, Actor: actorAnn, TokenID: tokenTok, Bundle: "kb", Path: pathNotesA, Version: 1}, changes[0])
 }
 
 // Eight writers, twenty-five rows each, through the sender's retry: every
@@ -258,7 +258,11 @@ func TestChangesIsTheFeed(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, changes, 3)
 	assert.Equal(t, []int64{3, 4, 5}, cursors(changes))
+	assert.Equal(t, []string{tokenTok, "", tokenTok}, []string{changes[0].TokenID, changes[1].TokenID, changes[2].TokenID},
+		"a row names its token by the id beside the actor; a row that carries none answers none")
 	assert.Equal(t, int64(8), at, "the head is read with the page, in one snapshot")
+	assert.Equal(t, []string{tokenTok, "", tokenTok}, []string{changes[0].TokenID, changes[1].TokenID, changes[2].TokenID},
+		"a row names its token by the id beside the actor; a row that carries none answers none")
 	changes, _, err = r.Changes(ctx, 5, 10, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []int64{7, 8}, cursors(changes))

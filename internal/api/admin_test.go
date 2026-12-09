@@ -144,6 +144,21 @@ func TestAdminRoutes(t *testing.T) {
 	_, err = svc.Authenticate(t.Context(), plaintext)
 	require.ErrorIs(t, err, service.ErrForbidden)
 
+	// The revoked token is listed under the name it was called, under `name`.
+	r = call(t, h, methodGET, "/api/admin/tokens", jwt, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	kept := map[string]any{}
+	for _, item := range r.obj()["tokens"].([]any) {
+		if m := item.(map[string]any); m["id"] == id {
+			kept = m
+		}
+	}
+	assert.Equal(t, "agent", kept[keyName], "the name it was called")
+	assert.Equal(t, "agent", kept["called"])
+	assert.Contains(t, kept, "revoked_at")
+	r = call(t, h, methodPOST, "/api/admin/tokens", jwt, `{"name":"agent","scopes":["read"]}`)
+	assert.Equal(t, http.StatusCreated, r.status, "a name is free again once its token is revoked: %s", r.raw)
+
 	r = call(t, h, "DELETE", "/api/admin/bundles/ops", jwt, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, http.StatusNotFound, call(t, h, "DELETE", "/api/admin/bundles/ops", jwt, "").status)
@@ -1133,7 +1148,7 @@ func TestAdminTokenNameTakenIs409(t *testing.T) {
 
 	r = call(t, h, methodPOST, "/api/admin/tokens", jwt, `{"name":"agent","scopes":["read"]}`)
 	require.Equal(t, http.StatusConflict, r.status, r.raw)
-	assert.Equal(t, map[string]any{"detail": `capsa: already exists: token name "agent"`}, r.body)
+	assert.Equal(t, map[string]any{"detail": `capsa: already exists: token name "agent" is taken by a live token: revoke it or choose another name`}, r.body)
 	assert.NotContains(t, r.raw, "Unique constraint", "the engine's message is not the answer")
 
 	assert.Equal(t, http.StatusBadRequest, call(t, h, methodPOST, "/api/admin/tokens", jwt, `{"name":"agent","scopes":["root"]}`).status)
