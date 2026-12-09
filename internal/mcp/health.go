@@ -23,7 +23,7 @@ const (
 
 var healthTool = &gomcp.Tool{
 	Name: "memory_health",
-	Description: "Show a bundle's hygiene — where the mess is: islands, giants, dangling targets, stale, the unknown keys, the rows by folder, type and writer; with no bundle, one line of figures a bundle this token may read. " +
+	Description: "Before a cleanup, show a bundle's hygiene: islands, giants, dangling targets, stale, the unknown keys, the rows by folder, type and writer; with no bundle, one line of figures a bundle this token may read. " +
 		"No finding a line (okf_lint); changes nothing.",
 	Annotations: &readOnly,
 	InputSchema: json.RawMessage(healthSchema),

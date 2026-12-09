@@ -28,7 +28,8 @@ import (
 
 // Options tunes the server.
 type Options struct {
-	// Instructions is the text the server hands its clients; empty: DefaultInstructions.
+	// Instructions is the house's own text, sent after the agreement with one blank line
+	// between (CAPSA_INSTRUCTIONS_FILE); empty: the agreement alone.
 	Instructions string
 	// Version is the server's version, as serverInfo reports it.
 	Version string
@@ -46,14 +47,6 @@ type Options struct {
 
 // The cache hint is a minute: the catalog changes between deploys and with CAPSA_TOOLS.
 const (
-	// DefaultInstructions is what a client reads about capsa when CAPSA_INSTRUCTIONS_FILE
-	// names no file. TestCatalogRatchet holds its cap.
-	DefaultInstructions = "capsa is a memory and knowledge base for AI agents: OKF markdown concepts in bundles, found by meaning, or by words when no embeddings provider is set. " +
-		"Search first (memory_search), memory_get a file, memory_list a bundle; fields keeps a page or a search small. " +
-		"capsa is the store: a concept, a task and a task's note go in through its tools — never a file to import later. memory_store keeps what must be found later: status: draft when its place is unsure. " +
-		"A new concept's answer names near, its nearest concepts: update one unless truly apart. " +
-		"Tasks are work, not knowledge (task_list, task_claim next, task_update); claim context:true answers what the memory holds on it; " +
-		"what you cannot finish, or another agent can, is a task_create (the tasks group); with no task tool, ask the operator and write nothing to files. Never write secrets."
 	DefaultMaxResultBytes = 32 << 10
 	// cacheTTL is the ttlMs of server/discover and tools/list.
 	cacheTTL = 60 * 1000
@@ -62,6 +55,65 @@ const (
 	// maxRequestBytes bounds a request body, as the admin API does.
 	maxRequestBytes = 4 << 20
 )
+
+// maxInstructionsChars bounds the agreement: it enters every client's context.
+const maxInstructionsChars = 2400
+
+// The agreement — the built-in instructions, by its sentences. The rules, their order and
+// their obligations are the contract; the words may be set in order to the house's grammar.
+const (
+	agreementOpening     = "capsa is the memory of this workspace. Work with it by %s rules, whatever the task."
+	ruleSearch           = "**Search before you decide.** At the start of any task — a problem, a change, a question — call `memory_search` with what it is about, and read what it finds (`memory_get`) before you plan: what was hard to win once is written here."
+	ruleTask             = "**A task is a capsa task.** When the user speaks of a task, it lives in capsa: `task_create` with the context you gathered, `task_claim` to take it, `task_note` as you go, `task_update` to close it or hand it over. Never another tracker, never a file."
+	ruleStore            = "**Store while you still have the context.** At the end of a session, before a compaction, at a handoff: what someone must find later goes through `memory_store` — a concept with a path and a type, a draft (`status: draft`) when its place is unsure. Nothing waits for a later pass."
+	ruleTheStore         = "**capsa is the store.** Write into it with these tools; never a concept as a file to import later, never a sync."
+	ruleNothingSensitive = "**No secrets.** A key, a token, a password never enters capsa: name the variable or the account, not its value."
+	agreementClosing     = "`memory_whoami` says which bundles this token reaches. Each tool's description says what it does not do."
+)
+
+// ruleCountWords names a count of rules in the opening line.
+var ruleCountWords = [...]string{"", "one", "two", "three", "four", "five"}
+
+// DefaultInstructions is the agreement as a scope set with the task tools and the store receives
+// it: five rules. A rule that names a tool goes only to a scope set whose catalog has it — the
+// task's needs task_create, the store's memory_store — and the rest are numbered as they stand:
+// the instructions name no tool the token does not have. The house's own text
+// (CAPSA_INSTRUCTIONS_FILE) stands after them all. TestCatalogRatchet holds the ceiling.
+var DefaultInstructions = agreement(true, true)
+
+// agreement is the built-in instructions of a scope set: its rules in their order, each
+// numbered in its place. The task's rule stands second and the store's after it, each only
+// when the set's catalog lists the tool it names.
+func agreement(tasks, writing bool) string {
+	rules := []string{ruleSearch}
+	if tasks {
+		rules = append(rules, ruleTask)
+	}
+	if writing {
+		rules = append(rules, ruleStore)
+	}
+	rules = append(rules, ruleTheStore, ruleNothingSensitive)
+	var b strings.Builder
+	fmt.Fprintf(&b, agreementOpening, ruleCountWords[len(rules)])
+	for i, rule := range rules {
+		fmt.Fprintf(&b, "\n\n%d. %s", i+1, rule)
+	}
+	fmt.Fprintf(&b, "\n\n%s", agreementClosing)
+	return b.String()
+}
+
+// instructionsFor is what a scope set reads about capsa: the agreement, each rule that names a
+// tool only where the set lists the tool — and after it, one blank line and the house's own
+// text. The file stands after the agreement, never in its place.
+func (s *Server) instructionsFor(set scopes, eff groups) string {
+	// memory_store is a core tool of the write scope; the task tools need the scope and the group.
+	writing := set&scWrite != 0
+	text := agreement(writing && eff.has(GroupTasks), writing)
+	if s.opts.Instructions != "" {
+		text += "\n\n" + s.opts.Instructions
+	}
+	return text
+}
 
 // Server is the MCP server: one SDK server per scope set, built on first use and reused.
 type Server struct {
@@ -94,9 +146,6 @@ type catalogKey struct {
 
 // New creates the server over the service.
 func New(svc *service.Service, opts Options) *Server {
-	if opts.Instructions == "" {
-		opts.Instructions = DefaultInstructions
-	}
 	if opts.Version == "" {
 		opts.Version = "dev"
 	}
@@ -184,7 +233,7 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 		return sdk
 	}
 	sdk := gomcp.NewServer(&gomcp.Implementation{Name: "capsa", Title: "capsa memory", Version: s.opts.Version}, &gomcp.ServerOptions{
-		Instructions: s.opts.Instructions,
+		Instructions: s.instructionsFor(set, eff),
 		Capabilities: &gomcp.ServerCapabilities{
 			// No logging capability: the revision deprecates it. The Events
 			// extension is advertised, with no list-change notification: its

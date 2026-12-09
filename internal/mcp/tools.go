@@ -33,8 +33,8 @@ const fieldVersion = "version"
 // refetches exactly what moved.
 var changesTool = &gomcp.Tool{
 	Name: "memory_changes",
-	Description: "List what changed since a cursor — or since_time, a time — concepts put, edited, deprecated, removed; tasks, imports — oldest first: cursor, time, kind, actor, bundle, path, version. " +
-		"Identifiers only, never content; nothing is pushed. path: one concept's rows. Neither given: a baseline at the head.",
+	Description: "To refetch what moved, list what changed since a cursor — or since_time, a time — concepts put, edited, deprecated, removed; tasks, imports — oldest first: cursor, time, kind, actor, bundle, path, version. " +
+		"Identifiers only, never content; nothing is pushed. path: one concept's rows.",
 	Annotations: &readOnly,
 	InputSchema: json.RawMessage(changesSchema),
 }
@@ -65,43 +65,43 @@ var (
 var (
 	searchTool = &gomcp.Tool{
 		Name: "memory_search",
-		Description: "Find concepts by meaning, in any language the embedding model covers; returns matching chunks with their path — memory_get reads the whole file. " +
-			"fields keeps only the named keys of each hit. low_confidence=true: read the chunks before trusting them.",
+		Description: "Call it first, at the start of any task: find concepts by meaning, in any language the embedding model covers; returns matching chunks with their path — memory_get reads the whole file. " +
+			"low_confidence=true: read the chunks before trusting them. A configured reranker may order the answer; reranker names it.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(searchSchema),
 	}
 	getTool = &gomcp.Tool{
 		Name: "memory_get",
-		Description: "Read one concept: its file, status, trust tier, version and linked concepts; near: true adds its three nearest by their vectors; section reads one section by its heading; version reads the file of an earlier version. " +
+		Description: "Read one concept when a search names its path: its file, status, trust tier, version and linked concepts; near: true adds its three nearest; section reads one by its heading; version reads an earlier one. " +
 			"Over the byte budget, content is trimmed — call again with offset=next_offset.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(getSchema),
 	}
 	listTool = &gomcp.Tool{
 		Name: "memory_list",
-		Description: "List a bundle's concepts under a path prefix: path, type, title, description, status, version; fields keeps only the named keys. " +
-			"Over 50 rows without limit or fields: path, type, title, status, version (slim: true). " +
+		Description: "To see what a folder holds, list a bundle's concepts under a path prefix: path, type, title, description, status, version; fields keeps the named keys. " +
+			"Over 50 rows without limit or fields: the slim five (slim: true). " +
 			"Deprecated only with include_deprecated; tasks have task_list. Follow next_cursor.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(listSchema),
 	}
 	putTool = &gomcp.Tool{
 		Name: "memory_store",
-		Description: "Store a concept as an OKF file: YAML frontmatter with at least a type, then markdown. " +
+		Description: "Before a context is lost, store a concept to find later as an OKF file: YAML frontmatter, then markdown. " +
 			"A new path creates it and answers near, its nearest concepts: update one unless truly apart; changed content is a new version. " +
-			"For knowledge to find later; does not edit one section (memory_edit).",
+			"Does not edit one section (memory_edit).",
 		Annotations: &versionedAdditive,
 		InputSchema: json.RawMessage(putSchema),
 	}
 	deprecateTool = &gomcp.Tool{
 		Name:        "memory_deprecate",
-		Description: "Retire a concept: status deprecated, with superseded_by when a replacement exists. Nothing is deleted; it leaves search results.",
+		Description: "When a concept is wrong or replaced, retire it: status deprecated, with superseded_by. Nothing is deleted; it leaves search results.",
 		Annotations: &destructive,
 		InputSchema: json.RawMessage(deprecateSchema),
 	}
 	whoamiTool = &gomcp.Tool{
 		Name:        "memory_whoami",
-		Description: "Show this token: name, scopes, the bundles it may touch, the server's version and catalog_hash. Reads no concept.",
+		Description: "To learn the bundles this token reaches: its name, scopes, the server's version and catalog_hash. Reads no concept.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(whoamiSchema),
 	}
@@ -109,7 +109,7 @@ var (
 	// editTool is memory_edit: the section-level write, next to memory_store.
 	editTool = &gomcp.Tool{
 		Name: "memory_edit",
-		Description: "Replace, append, delete or rename one section of a concept's body — addressed by its heading — as a new version; the frontmatter stays. " +
+		Description: "When one section changes and the rest stays: replace, append, delete or rename it as a new version; the frontmatter stays. " +
 			"Does not edit a task (task_update) or the frontmatter (memory_store). expected_version, when given, must be the current version.",
 		Annotations: &edited,
 		InputSchema: json.RawMessage(editSchema),

@@ -91,6 +91,11 @@ var configSettings = []setting{
 	{name: "CAPSA_RERANK_API_KEY", value: func(c *capsa.Config) string { return c.RerankAPIKey }, secret: true, scope: shared},
 	{name: "CAPSA_RERANK_MODEL", value: func(c *capsa.Config) string { return c.RerankModel }, scope: shared},
 	{name: "CAPSA_RERANK_API", value: func(c *capsa.Config) string { return c.RerankAPI }, scope: shared},
+	{name: "CAPSA_RERANK_WORDS", value: func(c *capsa.Config) string { return onOff(c.RerankWords) }, scope: shared,
+		note: "reranking: whether a configured reranker orders the answer of the word search"},
+	{name: "CAPSA_RERANK_VECTOR", value: func(c *capsa.Config) string { return onOff(c.RerankVector) }, scope: shared,
+		note: "reranking: whether a configured reranker orders the answer of the vector search"},
+	{name: "CAPSA_RERANK_TIMEOUT_SECONDS", value: func(c *capsa.Config) string { return seconds(c.RerankTimeout) }, scope: shared},
 	{name: "CAPSA_RERANK_CANDIDATES", value: func(c *capsa.Config) string { return strconv.Itoa(c.RerankCandidates) }, scope: shared},
 	{name: "CAPSA_RERANK_MIN_SCORE", value: func(c *capsa.Config) string {
 		return strconv.FormatFloat(float64(c.RerankMinScore), 'g', -1, 32)
@@ -129,6 +134,14 @@ func leftOutKeys() []string {
 }
 
 func seconds(d time.Duration) string { return strconv.Itoa(int(d.Seconds())) }
+
+// onOff is a switch's value in the words the setting takes.
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
+}
 
 // newConfigShowCmd is `capsa config show`: no server is opened.
 func newConfigShowCmd(c *cli) *cobra.Command {
