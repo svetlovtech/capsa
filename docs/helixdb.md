@@ -289,7 +289,7 @@ text, and the client sets the new chunking against the stored one.
   it is a change of the schema and is not built.
 
 **A property of the node a request looked up is carried into its add**
-(measured 2026-12-09 on the pinned image's binary, in memory, by
+(measured 2026-12-09 on the test server the suite starts, in memory, by
 `TestASessionCarriesItsUsersLogin`). In an `AddN` from a node variable, a
 property whose value is an expression — `Expr::Property("login")` on the
 wire — is read from the node the add starts from, the one the lookup
