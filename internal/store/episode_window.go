@@ -12,23 +12,17 @@ import (
 )
 
 // EpisodesInWindow returns up to limit episodes that happened at or after
-// since and before until, oldest first, and the cursor of the next page —
-// the last row's seq, which is unique, so no row that shares a millisecond
-// with another is lost between pages. hasMore says a row of the window
-// follows the page. after is the cursor of the page before (0: the first
-// page); limit of zero or less is no rows.
+// since and before until, oldest first, and the cursor of the next page, the
+// last row's seq: unique, so no row that shares a millisecond with another
+// is lost between pages. hasMore says a row of the window follows the page.
+// after is the cursor of the page before (0: the first page); limit of zero
+// or less is no rows; until is open at the zero time.
 //
 // The first page finds the window's first row by the binary search over the
-// episodes' counter (seek.go) — no index of `happened_at` is in the
-// contract — and every page reads on `seq` after the cursor: one bound a
-// page (doc.go, rule 1), a hit of the `seq` index. until is open when it is
-// the zero time; the page stops at its first row at or after it.
-//
-// bundleIDs is what the token may read: given, only the episodes of those
-// bundles appear — never one of a foreign bundle, whatever its time; none
-// given, every bundle's do (rule 3). The search itself is over the whole
-// label and reads a time and a seq alone: the first row at or after since
-// bounds the window for every bundle alike, since seq rises with the time.
+// episodes' counter (seek.go); every page reads on `seq` after the cursor,
+// one bound a page (doc.go, rule 1). bundleIDs is what the token may read
+// (rule 3): the search reads a time and a seq alone, and the first row at
+// or after since bounds the window for every bundle alike.
 func (r *Repo) EpisodesInWindow(ctx context.Context, bundleIDs []string, since, until time.Time, after int64, limit int) (out []Episode, next int64, hasMore bool, err error) {
 	out, next = []Episode{}, after
 	if limit <= 0 {

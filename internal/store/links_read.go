@@ -24,8 +24,7 @@ func (r *Repo) ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, 
 	if err != nil {
 		return nil, err
 	}
-	// A parallel edge of the same kind is one neighbour, as it was under the
-	// old store's unique index on (source, target, kind).
+	// A parallel edge of the same kind is one neighbour.
 	seen := make(map[Neighbor]bool, len(edges))
 	list := make([]Neighbor, 0, len(edges))
 	add := func(path, kind string, out bool) {
@@ -53,10 +52,8 @@ func (r *Repo) ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, 
 	return list, nil
 }
 
-// neighborEdges is the read under ListNeighbors: the edges that reach or
-// leave the concept — both ends and the kind of each — and the path of every
-// node at their ends, the concept itself included. One request, two value
-// maps; a row that did not decode is an error.
+// neighborEdges is the read under ListNeighbors: the edges that reach or leave
+// the concept, with the path of every node at their ends. One request, two value maps.
 func (r *Repo) neighborEdges(ctx context.Context, conceptID int64) ([]linkEdge, map[int64]string, error) {
 	q := helix.ReadQuery("neighbors")
 	ids := q.ParamArray("ids", []int64{conceptID}, helix.ParamTypeI64())
