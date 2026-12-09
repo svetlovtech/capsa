@@ -491,7 +491,7 @@ func TestToolGroupsConfig(t *testing.T) {
 	}
 	assert.Contains(t, refusal(t, map[string]string{envTools: "memory,notes"}), `unknown tool group "notes"`)
 	assert.Contains(t, refusal(t, map[string]string{envTools: "Memory"}), `unknown tool group "Memory"`)
-	// A group that left — Skills, the consolidation queue — is an unknown one, and the message says it was removed.
+	// A group that left — `skills`, `consolidate` — is an unknown one, and the message says it was removed.
 	for _, gone := range []string{"skills", "consolidate"} {
 		removed := refusal(t, map[string]string{envTools: "memory," + gone})
 		assert.Contains(t, removed, `unknown tool group "`+gone+`"`)
