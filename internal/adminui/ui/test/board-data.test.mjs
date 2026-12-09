@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { actionsOf, arrowOf, cutMiddle, dropAction, figuresOf, holderOnce, inRail, initialOf, keyOf, leaseWords, merge, neighbourOf, placeOf, requestOf, shownLane, span, stamp } from '../src/board-data.js'
+import { actionsOf, arrowOf, cutMiddle, dropAction, figuresOf, holderOnce, inRail, initialOf, keyOf, leaseWords, merge, neighbourOf, placeOf, reads, requestOf, shownLane, span, stamp } from '../src/board-data.js'
 
 // A bundle's answer as the API gives it: a card in every lane and in every state of a lease.
 const card = (path, extra = {}) => ({ path, title: path.toUpperCase(), status: 'open', rank: 1, lane: 'ready', ...extra })
@@ -153,4 +153,38 @@ test('a refusal names its holder once: nothing after a word that already names t
   assert.equal(holderOnce('tasks/a.md is held by another token (packer).', 'packer'), '')
   assert.equal(holderOnce('capsa: the version is not the one expected', 'packer'), 'packer')
   assert.equal(holderOnce('capsa: the version is not the one expected', undefined), '')
+})
+
+// A read that ends late: its promise is held until the test lets it.
+const held = () => {
+  let end
+  const promise = new Promise((resolve) => {
+    end = resolve
+  })
+  return { promise, end: (value) => end(value) }
+}
+
+test('a read that ends after a newer one of its bundle shows nothing and is answered by it', async () => {
+  const start = reads()
+  const poll = held()
+  const reread = held()
+  const older = start('guide', poll.promise)
+  const newer = start('guide', reread.promise)
+  reread.end('after the write')
+  poll.end('before the write')
+  assert.deepEqual(await newer, { value: 'after the write', error: null, shown: true })
+  assert.deepEqual(await older, { value: 'after the write', error: null, shown: false })
+})
+
+test('each bundle is ordered by itself, and a failed read is an answer that is shown', async () => {
+  const start = reads()
+  const slow = held()
+  const guide = start('guide', slow.promise)
+  const paper = await start('paper', Promise.resolve('the paper board'))
+  assert.deepEqual(paper, { value: 'the paper board', error: null, shown: true })
+  slow.end('the guide board')
+  assert.deepEqual(await guide, { value: 'the guide board', error: null, shown: true })
+  const failed = await start('paper', Promise.reject(new Error('down')))
+  assert.equal(failed.error.message, 'down')
+  assert.deepEqual([failed.value, failed.shown], [null, true])
 })

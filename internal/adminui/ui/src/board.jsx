@@ -20,8 +20,10 @@
 // tab is visible, and when the log moves — a task.* row, the edit of a card shown, or a whole
 // page of fresh rows — the boards are read again (a row of the audit names no bundle). A
 // failed poll is said once for the page, with its Try again. There is no Refresh: a write is
-// followed by its own read, which settles the poll past its row. Every string of the API is a
-// text node.
+// followed by its own read of the bundle written, which settles the poll past its row. A
+// bundle's answer is published as it comes — one that stalls hides no other — and only a
+// bundle's newest read is shown: a poll's read that ends after a write's reread is dropped.
+// Every string of the API is a text node.
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { Link } from './router.jsx'
@@ -50,6 +52,7 @@ import {
   merge,
   neighbourOf,
   pathsOf,
+  reads,
   placeOf,
   requestOf,
   short,
@@ -250,8 +253,20 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
   const rootRef = useRef(null)
   const dragging = useRef(null) // the key of the card being dragged
   const pendingFocus = useRef(null) // the card a move leaves focused, once the board has rendered
-  const [boards, setBoards] = useState(null) // a slug → its board's answer, or the error of its read
-  const [error, setError] = useState(null)
+  // boards is a slug → its board's answer, or the error of its read; null until the first
+  // answer. Each bundle's answer is published as it comes: a bundle that stalls hides no
+  // other, and it is said to be still read. boardsRef is the same map for a write's reread.
+  const [boards, setBoards] = useState(null)
+  const boardsRef = useRef(null)
+  const epoch = useRef(0) // the list: a read of the list before is dropped
+  const start = useRef(reads()) // the bundles' reads in their order: a bundle's newest is shown
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
   const [notice, setNotice] = useState(null) // a refused move: the card and why
   const [announce, setAnnounce] = useState('') // what the live region says
   // moving counts the writes in flight on a card, by its key: a move locks its own card and
@@ -260,7 +275,6 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
   const isMoving = (card) => moving.has(keyOf(card))
   const [dialog, setDialog] = useState(null) // { kind, card }
   const [over, setOver] = useState(null) // what a drag is over: a lane or a card's key
-  const [revision, setRevision] = useState(0)
   // shown is the lane the narrow screen lists (under 760px, board.css): chosen in the
   // segmented control, the first column with a card until then, and the one a write leaves
   // the card in. Over 760px every lane is drawn whatever it says.
@@ -270,6 +284,8 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
   const [railSpan, setRailSpan] = useState('all') // what the Closed rail lists
   const list = slugs.join('\n')
   const names = list === '' ? [] : list.split('\n')
+  const namesRef = useRef(names)
+  namesRef.current = names
   const reloads = slugs.map(reloadOf).join(',')
 
   const readOk = (map, slug) => Boolean(map?.[slug]) && !(map[slug] instanceof Error)
@@ -278,56 +294,61 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
   // read's answer.
   const viewOf = (map) => (map ? (only && readOk(map, only) ? merged(map, [only]) : merged(map, names)) : null)
 
-  // load reads every bundle's board: one request a bundle, each answered for itself.
-  const load = useCallback(async () => {
-    const here = list === '' ? [] : list.split('\n')
-    const answers = await Promise.allSettled(here.map((slug) => api.get(`${apiBase(slug)}/tasks/board?limit=${limit}`)))
-    const map = {}
-    answers.forEach((r, i) => {
-      map[here[i]] = r.status === 'fulfilled' ? r.value : r.reason
-    })
-    setError(null)
-    for (const slug of here) onRead(slug, map[slug] instanceof Error ? null : answerOf(map[slug]))
-    return map
-  }, [list, limit, onRead])
+  // readOne reads the board of one bundle and answers it: { value, error, shown }. An answer
+  // is published — to the page and to onRead — only while its read is the bundle's newest in
+  // the page's list: a read started before a write and ended after the write's reread would
+  // put its cards back, and its record would say the board fresh. A read that was superseded
+  // answers what the newest one did. It never rejects.
+  const readOne = useCallback(
+    (slug) => {
+      const page = epoch.current
+      return start.current(slug, api.get(`${apiBase(slug)}/tasks/board?limit=${limit}`)).then((read) => {
+        if (read.shown && alive.current && page === epoch.current) publish(slug, read.value, read.error)
+        return read
+      })
+    },
+    // publish is of this render; it reads no state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [limit, onRead],
+  )
 
-  // The first read, and the retry after a failed one: the board starts over.
+  // publish puts one bundle's answer on the page — the board stays while the others are read —
+  // and answers the page: the moment of the read and the cards it shows, null when it failed.
+  function publish(slug, board, err) {
+    const next = { ...(boardsRef.current ?? {}), [slug]: board ?? err }
+    boardsRef.current = next
+    setBoards(next)
+    onRead(slug, board ? answerOf(board) : null)
+  }
+
+  // The first read: every bundle, each published as it comes. A failed one is read again by
+  // its own line's Try again; a read of the list before is dropped by the epoch.
   useEffect(() => {
-    let on = true
+    epoch.current += 1
+    boardsRef.current = null
     setBoards(null)
-    setError(null)
     setNotice(null)
     setDialog(null)
     setOnly('')
-    load().then(
-      (map) => {
-        if (on) setBoards(map)
-      },
-      (e) => {
-        if (on) setError(e)
-      },
-    )
-    return () => {
-      on = false
-    }
-  }, [list, limit, revision, load])
+    for (const slug of names) readOne(slug)
+    // names is derived from list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list, limit, readOne])
 
-  // read is a later read of the board — after a write, and the poll's: the board stays while
-  // it is read. Its answer is returned: a move names where its card landed. A failure is the
-  // board's own, said in the board.
-  const read = useCallback(async () => {
-    const map = await load()
-    setBoards(map)
-    return map
-  }, [load])
+  // readAll is the poll's read: every bundle again, each published as it comes.
+  const readAll = useCallback(() => {
+    for (const slug of namesRef.current) readOne(slug)
+    // namesRef is a ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readOne])
 
   // The poll's read: from the second count on. The first read is the effect's above.
   const mounted = useRef(reloads)
   useEffect(() => {
     if (reloads === mounted.current) return
     mounted.current = reloads
-    read().catch(setError)
-  }, [reloads, read])
+    readAll()
+  }, [reloads, readAll])
 
   // What is drawn: every bundle in the same lanes, and the bundle filtered for.
   const views = useMemo(() => {
@@ -340,6 +361,8 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
   const every = views?.every ?? null
   const board = views?.board ?? null
   const failed = boards ? names.filter((slug) => boards[slug] instanceof Error) : []
+  // pending is the bundles whose read has not answered: said while the others stand.
+  const pending = boards ? names.filter((slug) => !(slug in boards)) : []
   const shownName = board ? shownLane(board, shown) : 'ready'
 
   // A moved card is another node once the board is read again (it changed list): the focus
@@ -393,12 +416,9 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
     } catch (err) {
       refusal = err
     }
-    let map = null
-    try {
-      map = await read()
-    } catch (err) {
-      setError(err)
-    }
+    // The bundle written is read again, and its answer settles the move; the other bundles
+    // are not waited for.
+    const r = await readOne(card.bundle)
     setMoving((m) => {
       const next = new Map(m)
       if ((next.get(key) ?? 0) > 1) next.set(key, next.get(key) - 1)
@@ -406,7 +426,7 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
       return next
     })
     onWrote()
-    const after = map ? placeOf(viewOf(map), keyOf(card)) : null
+    const after = r.value ? placeOf(viewOf({ ...boardsRef.current, [card.bundle]: r.value }), key) : null
     if (!refusal) setAnnounce(said(after))
     else {
       const where = after ? `it is in ${LANES[after.lane.lane].label}, place ${after.place + 1} of ${count(after.count)}` : 'it is not among the cards shown'
@@ -546,14 +566,9 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
   const onCreated = async (out, title, slug) => {
     const key = keyOf({ bundle: slug, path: out.path })
     setDialog(null)
-    let map = null
-    try {
-      map = await read()
-    } catch (err) {
-      setError(err)
-    }
+    const r = await readOne(slug)
     onWrote()
-    const at = map ? placeOf(viewOf(map), key) : null
+    const at = r.value ? placeOf(viewOf({ ...boardsRef.current, [slug]: r.value }), key) : null
     setAnnounce(`${title} created in ${at ? `${LANES[at.lane.lane].label}, place ${at.place + 1}` : 'the bundle'}`)
     pendingFocus.current = { key }
   }
@@ -562,31 +577,14 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
   const onSaved = async (out, title, card) => {
     const key = keyOf(card)
     setDialog(null)
-    let map = null
-    try {
-      map = await read()
-    } catch (err) {
-      setError(err)
-    }
+    const r = await readOne(card.bundle)
     onWrote()
-    const at = map ? placeOf(viewOf(map), key) : null
+    const at = r.value ? placeOf(viewOf({ ...boardsRef.current, [card.bundle]: r.value }), key) : null
     setAnnounce(`${title} saved: ${at ? `${LANES[at.lane.lane].label}, place ${at.place + 1} of ${count(at.count)}` : 'it is not among the cards shown'}`)
     pendingFocus.current = { key }
   }
 
-  if (!boards) {
-    return (
-      <>
-        {error ? (
-          <Failure error={error} onRetry={() => setRevision((n) => n + 1)}>
-            {missing}
-          </Failure>
-        ) : (
-          <Loading what="the board" />
-        )}
-      </>
-    )
-  }
+  if (!boards) return <Loading what="the board" />
 
   const waiting = laneOf(board, 'waiting')
   const rail = laneOf(board, 'closed')
@@ -683,14 +681,28 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
         </Alert>
       )}
       {failed.map((slug) => (
-        <Failure key={slug} error={boards[slug]} onRetry={() => read().catch(setError)}>
-          <p>
-            The board of <span className="mono">{slug}</span> was not read; the other bundles stand.
-          </p>
+        <Failure key={slug} error={boards[slug]} onRetry={readAll}>
+          {names.length === 1 ? (
+            missing
+          ) : (
+            <p>
+              The board of <span className="mono">{slug}</span> was not read; the other bundles stand.
+            </p>
+          )}
         </Failure>
       ))}
-      {error && <Failure error={error} onRetry={() => read().catch(setError)} />}
-      {every && every.total === 0 && failed.length === 0 ? (
+      {pending.length > 0 && (
+        <p className="state" role="status">
+          Still being read: {pending.map((slug, index) => (
+            <Fragment key={slug}>
+              {index > 0 && ', '}
+              <span className="mono">{slug}</span>
+            </Fragment>
+          ))}
+          . The others stand.
+        </p>
+      )}
+      {every && every.total === 0 && failed.length === 0 && pending.length === 0 ? (
         <p className="state">{emptyText}</p>
       ) : (
         <>

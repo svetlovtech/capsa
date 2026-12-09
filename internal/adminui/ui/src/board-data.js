@@ -104,6 +104,31 @@ export function neighbourOf(lane, place, card, way) {
   return cards.some((c, i) => i > place && c.bundle === card.bundle) ? null : undefined
 }
 
+// reads is the order of the bundles' reads: a function of a slug and its request. A read
+// started is its bundle's newest until another is; when it ends it answers { value, error,
+// shown } — its own answer with shown true while it is the newest, and with shown false the
+// answer of the read that superseded it. So a poll's read that ends after a write's reread
+// shows nothing, and what waits on it is answered by the newer read. It never rejects.
+export function reads() {
+  const newest = new Map()
+  const settled = new Map()
+  let serial = 0
+  return (slug, request) => {
+    const mine = ++serial
+    newest.set(slug, mine)
+    const end = (value, error) => {
+      if (newest.get(slug) === mine) return { value, error, shown: true }
+      return settled.get(slug).then((answer) => ({ ...answer, shown: false }))
+    }
+    const read = Promise.resolve(request).then(
+      (value) => end(value, null),
+      (error) => end(null, error),
+    )
+    settled.set(slug, read)
+    return read
+  }
+}
+
 // pathsOf is the paths of every card a read shows.
 export function pathsOf(board) {
   const out = new Set()
