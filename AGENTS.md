@@ -386,12 +386,16 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   halves down to one text. A chunk the model cannot take is left pending and
   tried by the next pass (`indexProbe`, 8); only a provider that stores nothing
   after eight texts alone ends the import with an error.
-- `capsa import` leaves a claimed task alone: not written, not pruned, the paths
-  on stderr, counted `claimed_left`, exit 0. `--prune` without `--yes` deletes
-  at most a tenth of the bundle: above it the files are stored, nothing is
-  deleted, and the command exits 1 naming what would go. `--exclude` leaves its
-  patterns out: never linted, never stored, counted `excluded`; with `--prune`
-  it needs `--yes`.
+- `capsa import` stores a file only over what the last import wrote. A concept
+  changed in capsa stands when its file did not (`kept`); when both changed,
+  the file is a conflict, named on stderr, and `--yes` takes it. A file a live
+  lease keeps from being written is counted `claimed_left`, exit 0. `--prune`
+  takes back only what an import gave: a concept written in capsa since stays,
+  counted `kept_native`. Without `--yes` it deletes at most a tenth of what an
+  import gave: above it the files are stored, nothing is deleted, and the
+  command exits 1 naming what would go. `--exclude` leaves its patterns out:
+  never linted, never stored, counted `excluded`; with `--prune` it needs
+  `--yes`.
 - `capsa doctor`: a `warn` leaves `ready` true and names what to run — a server
   without `HELIX_DATA_DIR` (all is lost at its stop), a query without its index
   under `queries.missing_indexes` (the seek by a time needs none). A server that

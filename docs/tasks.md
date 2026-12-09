@@ -86,7 +86,8 @@ each path (a foreign bundle reads as `ErrNoBundle`, a write into one is
 | --- | --- |
 | The lease invariant | No write path changes a claimed task but its holder's. The guard is the repository's (`leaseGuard`), judged in the request that writes, on the server's clock. |
 | A token's write | `WriteOptions.ExceptLeaseOf` counts a lease of another token, ran out or not: the write is refused with `store.ErrLeaseHeld`, naming the holder. The holder's own put lands; a put of the same content changes nothing and is never refused. |
-| A write with no token | `WriteOptions.AnyLeaseRefuses` counts live leases alone: the CLI's fixer, `okf_lint` and `capsa import` leave a claimed task alone. The import counts what it left (`claimed_left`), names the paths on stderr and exits 0. |
+| A write with no token | `WriteOptions.AnyLeaseRefuses` counts live leases alone: the CLI's fixer, `okf_lint` and `capsa import` leave a claimed task alone. The import counts what a lease kept it from writing (`claimed_left`), names the paths on stderr and exits 0. |
+| A prune | Takes back only what an import gave: a task claimed or made in capsa stays, counted `kept_native`. |
 | A section edit | Refuses every Task (`ErrTaskBody`): the body is the work and the outcome. |
 | The janitor | `ExpireTaskLeases` removes the lease that ran out before the write, which is refused while a live lease sits on the task. |
 | A note | Follows the invariant: while a lease of another token sits on the task, ran out or not, the note is refused. Its audit action is `task.note`, with identifiers only. |
