@@ -16,6 +16,7 @@ import { Frontmatter, Reader, browseTo, splitFile, statusWord } from './reader.j
 import { Failure, Loading, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
+import * as walker from './walker.js'
 import './map.css'
 
 const enc = encodeURIComponent
@@ -225,7 +226,7 @@ function Ends({ paths, onOpen }) {
 // browser uses: one read of the concept, the star's own facts beside it and
 // its lines as text. The whole of it — the chunks, the versions, the editor
 // — is Browse's. The Replay opens the same reader beside its field.
-export function StarReader({ slug, path, star, lines, onClose, onOpen }) {
+export function StarReader({ slug, path, star, lines, onClose, onOpen, onBrowse }) {
   const [st, setSt] = useState({ data: null, error: null, tick: 0 })
   const heading = useRef(null)
   useEffect(() => {
@@ -312,7 +313,7 @@ export function StarReader({ slug, path, star, lines, onClose, onOpen }) {
           <Reader body={file.body} slug={slug} path={path} />
         </>
       )}
-      <p>
+      <p onClick={onBrowse}>
         <Link to={browseTo(slug, path)} className="btn btn-quiet">
           Open in Browse
         </Link>
@@ -587,6 +588,11 @@ function StarMap({ slug }) {
   }
 
   const shown = nodes.filter((_, i) => match[i])
+  // The list under the canvas is the order a star opened from it is walked in.
+  const order = shown.map((n) => n.path).join('\n')
+  useEffect(() => {
+    walker.drawn({ kind: 'map', slug, items: shown.map((n) => ({ bundle: slug, path: n.path })) })
+  }, [slug, order])
   const selectedIndex = selected ? nodes.findIndex((n) => n.path === selected) : -1
   const star = selectedIndex >= 0 ? nodes[selectedIndex] : null
   const under = hovered >= 0 ? nodes[hovered] : null
@@ -672,7 +678,7 @@ function StarMap({ slug }) {
               )}
             </div>
             {star && (
-              <StarReader key={star.path} slug={slug} path={star.path} star={star} lines={lines} onClose={close} onOpen={setSelected} />
+              <StarReader key={star.path} slug={slug} path={star.path} star={star} lines={lines} onClose={close} onOpen={setSelected} onBrowse={walker.openedBy({ kind: 'map', slug, back: `/map/${enc(slug)}` })} />
             )}
           </div>
           <p className="map-hover">{under ? `${under.title || under.path} — ${under.path}` : 'Hover a star for its title and path; click it to read the concept here, click empty space to close it. The wheel zooms, a drag moves the map.'}</p>
