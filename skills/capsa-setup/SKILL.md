@@ -135,7 +135,6 @@ Each in one line; the cause and the rest of the fix are in [docs/troubleshooting
 | Search finds nothing, `"mode": "fts"` | No embeddings endpoint, or chunks still pending: `capsa stats` shows `pending`; set the endpoint in the env file, restart, `capsa index`. |
 | The import's gate: `the directory holds what looks like a secret` | Move the line out of the bundle or `-e FILE`; `--allow-secrets` only when the owner says so. |
 | `"claimed_left": N` in the import's document | Only the agent that claimed the task may change it; everything else was imported. Import again when the claim ends. |
-| `capsa import --prune` exits 1: `prune would delete N of M concepts (more than a tenth)` | Nothing was deleted and the files are stored. Read the paths on stderr; add `--yes` when they should go. |
 | `address already in use` | 8116 is taken: `capsa init --http-port <port>`, or `CAPSA_HTTP_PORT` in the env file. |
 | `capsa ready` is not `ok`, doctor's `server` says `failed` | The server is down, still loading, or the address is wrong: read the reason after the colon, then `capsa doctor` again. |
 | `capsa token create --transport stdio` exits 2: no env file in use | `capsa config export --out FILE`, then the command again with `ENV_FILE=FILE`. |
