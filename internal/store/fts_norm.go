@@ -87,16 +87,10 @@ func normTerm(term string) string {
 }
 
 // stemRU reduces a Russian word — lower case, Cyrillic letters only — to
-// the stem its inflections share. An ending is cut only after the first
-// vowel (the RV region, as the published Snowball Russian stemmer names it,
-// whose order of steps this follows with tables of its own): the
-// derivational `ость` and `ост`, the perfective gerund, or the reflexive and
-// then the adjective's, the verb's or the noun's ending; then, until
-// nothing more comes off, the same derivational, the stem's `и`, and what a
-// word form ends with and its stem does not — a soft sign, an imperative's
-// `й`, an infinitive's `ть`, the past's `л` after a vowel and its `ил`/`ел`
-// after a consonant, the participle's `н` after a vowel. A word with no
-// vowel, or with nothing after its first one, is left as it is.
+// the stem its inflections share, as the published Snowball Russian stemmer
+// does, in its order of steps, with tables of its own: an ending is cut only
+// after the first vowel (the RV region). A word with no vowel, or with
+// nothing after its first one, is left as it is.
 //
 // A stem is not a lemma: forms of one word may keep two stems (a fleeting
 // vowel: "решает" and "решил"), and two words may share one; the word
@@ -208,12 +202,8 @@ func cutEnding(s string, rv int, endings []string) int {
 	return -1
 }
 
-// cutTail strips what no table of endings holds: the past's `л` after a
-// vowel other than и and е (their `ил` and `ел` are cut whole, so that
-// "говорил" and "говорит" meet), and the participle's `н` — as many as
-// stand there — after a vowel, when three letters at least remain: so
-// "сделан", "сделана" and "сделанный" keep the stem of "сделать", and
-// "данные" keeps its `нн` rather than become the particle "да".
+// cutTail strips what no table of endings holds: the past's `л` (cutPastL)
+// and the participle's `н` (cutParticipleN).
 func cutTail(s string, rv int) int {
 	if end := cutPastL(s, rv); end >= 0 {
 		return end
@@ -270,20 +260,20 @@ func isRUVowel(r rune) bool {
 // chunk, well under the planner's budget (doc.go, "The size of one request").
 const fillBatch = 200
 
-// FillTextNorm makes the `text_norm` of the chunks that have none — written
-// before the normalisation was turned on — concept by concept: the concepts
-// in key order after the key, up to limit of them in a page, and the chunks
-// under them that lack the property. One page: a read of the concepts and
-// of those chunks' heading and text, then one write per fillBatch of them
-// that sets each its normalised property; nothing else of a chunk changes
-// and no audit row is written (the content is what it was, as in the
+// FillTextNorm makes the `text_norm` of the chunks that have none, concept by
+// concept: the concepts in key order after the key, up to limit of them in a
+// page, and the chunks under them that lack the property. One page: a read
+// of the concepts and of those chunks' heading and text, then one write per
+// fillBatch that sets each its normalised property; nothing else of a chunk
+// changes and no audit row is written (the content is what it was, as in the
 // indexer's pass). It answers how many it made, the key of the last concept
-// of the page — the cursor of the next call — and whether the page was
-// full: more concepts may stand after it. The walk is over the concepts on
-// their `key` range: no page of it ranges over the chunk nodes' `$id`,
-// which no index orders. A page's writes are awaited like any request
-// unless Unawaited is given: a pass over many pages sends every page but its
-// last that way. A page of nothing (limit zero) is nothing.
+// of the page — the cursor of the next call — and whether the page was full.
+//
+// The walk is over the concepts on their `key` range: no page of it ranges
+// over the chunk nodes' `$id`, which no index orders. A page's writes are
+// awaited like any request unless Unawaited is given: a pass over many pages
+// sends every page but its last that way. A page of nothing (limit zero) is
+// nothing.
 func (r *Repo) FillTextNorm(ctx context.Context, after string, limit int, opts ...SendOption) (made int, last string, more bool, err error) {
 	if limit <= 0 {
 		return 0, after, false, nil
