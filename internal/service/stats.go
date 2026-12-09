@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -26,11 +27,37 @@ type Stats struct {
 	// took, the sends that followed a transaction conflict, and the writes that
 	// ended in ErrConflict. A counter of the process, never of the graph.
 	Resends store.ResendStats `json:"resends"`
+	// Reads is one bundle's two counts, when `capsa stats --slug` names it
+	// (BundleReadCounts); absent from the installation's dashboard.
+	Reads *BundleReadCounts `json:"bundle_reads,omitempty"`
 }
 
 // Stats returns the aggregates. It folds a small page of the query log
 // first (foldQueryLogAt), so the statistics are read off the counters.
 func (s *Service) Stats(ctx context.Context) (*Stats, error) {
+	st, err := s.stats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+// StatsOf is Stats with the two counts of one bundle's concepts beside its
+// other counts (BundleReadsOf). A bundle that is not there answers ErrNoBundle.
+func (s *Service) StatsOf(ctx context.Context, slug string) (*Stats, error) {
+	st, err := s.stats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reads, err := s.BundleReadsOf(ctx, slug)
+	if err != nil {
+		return nil, fmt.Errorf("stats: %w", err)
+	}
+	st.Reads = reads
+	return st, nil
+}
+
+func (s *Service) stats(ctx context.Context) (*Stats, error) {
 	bundles, err := s.ListBundles(ctx)
 	if err != nil {
 		return nil, err

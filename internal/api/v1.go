@@ -72,9 +72,13 @@ func (h *Handler) routes() []route {
 		both("GET", "/bundles", store.ScopeRead, h.listBundles, &opDoc{summary: "The bundles the token may see", kind: "bundles", answer: reflect.TypeFor[[]service.BundleInfo]()}),
 		adminOnly("POST", "/bundles", h.createBundle),
 		adminOnly("DELETE", "/bundles/{slug}", h.deleteBundle),
-		both("GET", "/bundles/{slug}/concepts", store.ScopeRead, h.listConcepts, &opDoc{summary: "A bundle's concepts", kind: kindConcepts, answer: reflect.TypeFor[conceptListView](),
-			query: []queryDoc{{"prefix", typeString, "only the paths under it"}, {"include_deprecated", typeBoolean, "deprecated concepts too: true"}}}),
-		both("GET", "/bundles/{slug}/concepts/{path...}", store.ScopeRead, h.getConcept, &opDoc{summary: "One concept's current file", kind: kindConcepts, answer: reflect.TypeFor[*service.ConceptView]()}),
+		both("GET", "/bundles/{slug}/concepts", store.ScopeRead, h.listConcepts, &opDoc{summary: "A bundle's concepts, each with its reads", kind: kindConcepts, answer: reflect.TypeFor[conceptListView](),
+			query: []queryDoc{{"prefix", typeString, "only the paths under it"}, {"include_deprecated", typeBoolean, "deprecated concepts too: true"},
+				{"sort", typeString, "reads: what a search answered; opened: the direct reads. Absent: path order"},
+				{"order", typeString, "asc or desc; desc when absent. With a sort, a filter or an order the listing is every concept of the bundle, the ties by path"},
+				{"unread", typeBoolean, "only the concepts no search answered and nobody opened: true"},
+				{"unopened", typeBoolean, "only the concepts a search answered and nobody opened: true"}}}),
+		both("GET", "/bundles/{slug}/concepts/{path...}", store.ScopeRead, h.getConcept, &opDoc{summary: "One concept's current file and its reads", kind: kindConcepts, answer: reflect.TypeFor[*conceptReadView]()}),
 		both("PUT", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.putConcept, &opDoc{summary: "A concept's whole file, stored", kind: kindConcepts, status: http.StatusCreated,
 			body: reflect.TypeFor[conceptPutBody](), answer: reflect.TypeFor[conceptPutView]()}),
 		// A concept's versions and chunks are named by the path after the kind:
@@ -215,9 +219,26 @@ func publicPath(pattern string) string {
 // The bodies and the answers of the routes both APIs share, named once: the handlers write them,
 // and the document is generated from them.
 
-// conceptListView is the concept listing's answer.
+// conceptListView is the concept listing's answer: each concept with its reads.
 type conceptListView struct {
-	Concepts []store.ConceptSummary `json:"concepts"`
+	Concepts []store.ConceptUse `json:"concepts"`
+}
+
+// conceptReadView is a concept's file as the one-concept route answers it: the view, its three figures
+// (0 where the concept's node carries none) and the time of its last read, absent until the first one.
+type conceptReadView struct {
+	*service.ConceptView
+	Reads      store.Reads `json:"reads"`
+	ReadLastAt *time.Time  `json:"read_last_at,omitempty"`
+}
+
+// withReads is a concept's view with its reads; nil for none.
+func withReads(c *service.ConceptView) *conceptReadView {
+	if c == nil {
+		return nil
+	}
+	r := c.ReadsOf()
+	return &conceptReadView{ConceptView: c, Reads: store.Reads{Vector: r.Vector, Words: r.Words, Direct: r.Direct}, ReadLastAt: r.LastAt}
 }
 
 // conceptPutBody is the body of a concept's put: the whole file, and the

@@ -70,7 +70,7 @@ paths:
     get:
       operationId: get-bundles-slug-concepts
       summary: >-
-        A bundle's concepts
+        A bundle's concepts, each with its reads
       tags:
         - concepts
       security:
@@ -96,10 +96,35 @@ paths:
           description: 'deprecated concepts too: true'
           schema:
             type: boolean
+        - name: sort
+          in: query
+          required: false
+          description: 'reads: what a search answered; opened: the direct reads. Absent: path order'
+          schema:
+            type: string
+        - name: order
+          in: query
+          required: false
+          description: >-
+            asc or desc; desc when absent. With a sort, a filter or an order the listing is every concept of the bundle, the ties by path
+          schema:
+            type: string
+        - name: unread
+          in: query
+          required: false
+          description: 'only the concepts no search answered and nobody opened: true'
+          schema:
+            type: boolean
+        - name: unopened
+          in: query
+          required: false
+          description: 'only the concepts a search answered and nobody opened: true'
+          schema:
+            type: boolean
       responses:
         "200":
           description: >-
-            A bundle's concepts
+            A bundle's concepts, each with its reads
           content:
             application/json:
               schema:
@@ -128,6 +153,19 @@ paths:
                           type: integer
                         updated_at:
                           type: string
+                        reads:
+                          type: object
+                          properties:
+                            vector:
+                              type: integer
+                            words:
+                              type: integer
+                            direct:
+                              type: integer
+                            read_last_at:
+                              type:
+                                - "null"
+                                - string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -142,7 +180,7 @@ paths:
     get:
       operationId: get-bundles-slug-concepts-path
       summary: >-
-        One concept's current file
+        One concept's current file and its reads
       tags:
         - concepts
       security:
@@ -166,7 +204,7 @@ paths:
       responses:
         "200":
           description: >-
-            One concept's current file
+            One concept's current file and its reads
           content:
             application/json:
               schema:
@@ -221,6 +259,23 @@ paths:
                           type: boolean
                   changed:
                     type: boolean
+                  reads:
+                    type: object
+                    properties:
+                      vector:
+                        type: integer
+                      words:
+                        type: integer
+                      direct:
+                        type: integer
+                      read_last_at:
+                        type:
+                          - "null"
+                          - string
+                  read_last_at:
+                    type:
+                      - "null"
+                      - string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.

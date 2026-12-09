@@ -391,9 +391,11 @@ func pendingOf(ctx context.Context, svc *service.Service, slug string) int {
 	return -1
 }
 
-// newStatsCmd is `capsa stats`.
+// newStatsCmd is `capsa stats`. --slug adds one bundle's two counts beside its others: the concepts no search
+// returned and nobody opened, and those a search returned and nobody opened.
 func newStatsCmd(c *cli) *cobra.Command {
-	return &cobra.Command{
+	var slug string
+	cmd := &cobra.Command{
 		Use:   "stats",
 		Short: "Bundles, indexing state, query-log aggregates",
 		Args:  cobra.NoArgs,
@@ -402,7 +404,12 @@ func newStatsCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			st, err := svc.Stats(cmd.Context())
+			var st *service.Stats
+			if slug != "" {
+				st, err = svc.StatsOf(cmd.Context(), slug)
+			} else {
+				st, err = svc.Stats(cmd.Context())
+			}
 			if err != nil {
 				return fmt.Errorf("stats: %w", err)
 			}
@@ -410,4 +417,6 @@ func newStatsCmd(c *cli) *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVarP(&slug, "slug", "s", "", "also one bundle's two counts beside its others: never_returned, returned_never_opened")
+	return cmd
 }

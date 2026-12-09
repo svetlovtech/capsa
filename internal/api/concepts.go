@@ -21,14 +21,16 @@ type leaseView struct {
 }
 
 func (h *Handler) listConcepts(w http.ResponseWriter, r *http.Request) {
-	out, err := h.svc.ListConcepts(r.Context(), adminToken(r), r.PathValue("slug"), r.URL.Query().Get("prefix"),
-		r.URL.Query().Get("include_deprecated") == "true")
+	q := r.URL.Query()
+	out, err := h.svc.ListConceptUse(r.Context(), adminToken(r), r.PathValue("slug"), q.Get("prefix"), q.Get("include_deprecated") == "true",
+		service.UseQuery{Sort: q.Get("sort"), Order: q.Get("order"), Unread: q.Get("unread") == "true", Unopened: q.Get("unopened") == "true"})
 	respond(w, conceptListView{Concepts: out}, err)
 }
 
+// getConcept is a direct read: the concept's file and its reads, the figure of direct reads grown by one.
 func (h *Handler) getConcept(w http.ResponseWriter, r *http.Request) {
-	out, err := h.svc.GetConcept(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"))
-	respond(w, out, err)
+	out, err := h.svc.ReadConcept(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"))
+	respond(w, withReads(out), err)
 }
 
 // putConcept stores a concept's whole file, the way the console's editor
