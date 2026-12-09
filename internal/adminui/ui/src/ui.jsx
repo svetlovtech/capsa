@@ -95,7 +95,7 @@ export function Panes({ aside, children }) {
   return (
     <div className="panes">
       <aside className="pane-side">{aside}</aside>
-      <div className="pane-main">{children}</div>
+      <div>{children}</div>
     </div>
   )
 }

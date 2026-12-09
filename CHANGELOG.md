@@ -18,6 +18,7 @@
 
 ### Changed
 
+- **adminui** — the last class name that no rule and no script read is gone from the console's shared view.
 - **docs** — the documents say the present: one store holds the graph, the vectors and the words, and how the data is protected
   is in [docs/hardening.md](docs/hardening.md); the figures of 2026-12-04 stand under their own label in the benchmark.
 - **search** — a logged search keeps the concepts it found: its row of the query log stores the keys (`slug/path`) of the first eight
