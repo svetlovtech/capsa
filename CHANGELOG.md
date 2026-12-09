@@ -2,17 +2,27 @@
 
 ### Added
 
-- **cli** — `capsa hook session-start` prints where the work stood for a host's hook — the open and the held tasks, the last changes and the count of the waiting episodes, identifiers alone — and `capsa hook pre-compact` prints the line that names the checkpoint skill; both fail open.
-- **cli** — the plugin of Claude Code installs the two hooks: `claude plugin marketplace add svetlovtech/capsa`, then `claude plugin install capsa@capsa`; [docs/hooks.md](docs/hooks.md) says what each host does with what they print.
+- **import** — a bundle's manifest, `x-capsa-links` and `x-capsa-write` in the frontmatter of its root `index.md`, is kept in the bundle's settings and written into the `index.md` an export makes: a bundle carries it through export and import.
+- **lint** — `CAPSA-W008` names a manifest value of the wrong shape (a warning: that import stores no manifest) and `CAPSA-I018` a key under capsa's prefix that capsa does not know (an info).
 - **mcp** — `memory_changes` takes `path` with `bundle`: the changes of one concept alone, after a cursor or from a time, where an agent read the whole feed and kept its rows.
 - **mcp** — `memory_get` takes `section` (one section by its heading, as `memory_edit` names it) and `version` (the file as it was written then): a caller reads the part it needs instead of paging a file by bytes.
+
+## [0.3.8] - 2026-12-09
+
+Near edges on every concept and `near` on `memory_get`, two hooks for a host's session with a plugin for Claude Code, the `capsa-curate` skill, a card of the open work on Today, and an import that answers one document when its indexing step fails.
+
+### Added
+
+- **cli** — `capsa hook session-start` prints where the work stood for a host's hook — the open and the held tasks, the last changes and the count of the waiting episodes, identifiers alone — and `capsa hook pre-compact` prints the line that names the checkpoint skill; both fail open.
+- **cli** — the plugin of Claude Code installs the two hooks: `claude plugin marketplace add svetlovtech/capsa`, then `claude plugin install capsa@capsa`; [docs/hooks.md](docs/hooks.md) says what each host does with what they print.
 - **search** — near edges: each concept's three nearest of its bundle, made by the worker and by `capsa index` from the vectors it already has, with no provider and no model asked. `memory_get` answers them with `near: true` (`near_pending: true` until they are made), `capsa index` counts them as `near_edges` and `capsa stats` counts what waits as `near_waiting`.
 - **skills** — `capsa-curate`: a maintenance pass over a bundle — the concepts without a link, the pairs on one subject, what is stale and the linter's fixes — as one plan, and a write only after the user's yes.
 - **cli** — `capsa hook pre-compact --summary` prints the instruction for a compaction summary: what the summary keeps for the thread to survive, and the resume skill that finds the thread again; the plugin of Claude Code calls it.
+- **adminui** — Today names the open work: a card with the tasks in progress of every bundle — who holds each, since when, until when — and the open ones, at most eight rows, each a way to its bundle's board.
 
 ### Fixed
 
-- **import** — `capsa import` answers one document when its indexing step fails: the files are stored and the chunks embedded that were are counted in it.
+- **import** — `capsa import` answers one document when its indexing step fails: the files are stored and the chunks that were embedded are counted in it.
 
 ## [0.3.7] - 2026-12-09
 
@@ -277,7 +287,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.7...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.8...HEAD
+[0.3.8]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.8]
 [0.3.7]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.7
 [0.3.6]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.6
 [0.3.5]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.5

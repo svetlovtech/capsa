@@ -22,7 +22,11 @@ func newImportCmd(c *cli) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "import",
 		Short: "Store an OKF bundle directory in the database",
-		Args:  cobra.NoArgs,
+		Long: `Store an OKF bundle directory in the database.
+
+The manifest of the bundle, capsa's keys in the frontmatter of its root index.md (x-capsa-links and
+x-capsa-write), is kept in the bundle's settings: the last import's file says what it is.`,
+		Args: cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			// The prune rule is answered before any configuration is read.
 			if err := importPruneUsage(exclude, prune, yes); err != nil {
@@ -247,7 +251,11 @@ func newExportCmd(c *cli) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "export",
 		Short: "Write a bundle back as an OKF directory",
-		Args:  cobra.NoArgs,
+		Long: `Write a bundle back as an OKF directory.
+
+The generated index.md carries the bundle's manifest in its frontmatter (x-capsa-links, x-capsa-write),
+so an import of the directory keeps it.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if dir == "" || slug == "" {
 				return usagef("export needs --dir and --slug")

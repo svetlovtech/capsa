@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // Severity of a Finding.
@@ -160,12 +162,16 @@ var registry = []Rule{
 		Description: "The body is over 32 KiB: larger than one answer's budget, so a reader meets it in parts."},
 	{ID: "CAPSA-W007", Name: "looks-like-a-secret", Severity: SeverityWarning, Section: sectionHygiene,
 		Description: "A line looks like a secret (a private key, a token by its prefix, a JWT, a value assigned to a secret's name): capsa stores it as written and sends it to the embeddings provider; the import refuses it unless told."},
+	{ID: "CAPSA-W008", Name: "manifest-value", Severity: SeverityWarning, Section: sectionHygiene,
+		Description: "A value of the bundle's manifest (x-capsa-links, x-capsa-write in the root index.md) has the wrong shape: the import stores no manifest and the bundle keeps what it had."},
 	{ID: "CAPSA-I015", Name: "concept-island", Severity: SeverityInfo, Section: sectionHygiene,
 		Description: "A current concept has no link in and no link out: it is found by its own words alone."},
 	{ID: "CAPSA-I016", Name: "title-one-word", Severity: SeverityInfo, Section: sectionHygiene,
 		Description: "The title is one word: not distinctive beside its likes in search and the console."},
 	{ID: "CAPSA-I017", Name: "title-repeated", Severity: SeverityInfo, Section: sectionHygiene,
 		Description: "Two current concepts share a title once case and whitespace are normalised."},
+	{ID: "CAPSA-I018", Name: "manifest-unknown-key", Severity: SeverityInfo, Section: sectionHygiene,
+		Description: "A key under x-capsa- in the bundle root's index.md is not one capsa knows: it is not kept at an import."},
 }
 
 // Rules lists the registry in id order; the copy is the caller's.
@@ -572,9 +578,38 @@ func (l *linter) rootIndexVersion(d *fileDoc, p string) {
 		l.versionFindings("", 0, "")
 		return
 	}
-	if l.parse(d) {
-		l.rootVersion(d, p)
+	if !l.parse(d) {
+		return
 	}
+	l.rootVersion(d, p)
+	l.manifest(d, p)
+}
+
+// manifest lints the manifest of the bundle root's index.md (CAPSA-W008, CAPSA-I018): a finding on each key that
+// is not as written. A block that does not parse is OKF-E001's, said above.
+func (l *linter) manifest(d *fileDoc, p string) {
+	_, problems := manifestOf(d.fm)
+	for _, pr := range problems {
+		id := "CAPSA-W008"
+		if pr.Unknown {
+			id = "CAPSA-I018"
+		}
+		l.emit(id, p, d.manifestLine(pr), pr.Message, "")
+	}
+}
+
+// manifestLine is the file line a manifest problem points at: the entry of x-capsa-links it names, else its key.
+func (d *fileDoc) manifestLine(pr ManifestProblem) int {
+	_, val := d.key(pr.Key)
+	if pr.Field == "" || val == nil || val.Kind != yaml.MappingNode {
+		return d.keyLine(pr.Key)
+	}
+	for i := 0; i+1 < len(val.Content); i += 2 {
+		if val.Content[i].Value == pr.Field {
+			return d.fileLine(val.Content[i])
+		}
+	}
+	return d.keyLine(pr.Key)
 }
 
 func (l *linter) rootVersion(d *fileDoc, p string) {

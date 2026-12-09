@@ -172,22 +172,17 @@ release:
 
     A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, consolidated by the agent, served over MCP.
 
-    The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.3.6:**
+    The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.3.7:**
 
-    - **The console takes a new look, and a palette reaches everything.** An indigo accent on warm neutrals in both themes, a top bar and a rail in three groups; Today is a page of cards. Ctrl+K (⌘K on a Mac) or `/` opens one field over every screen, bundle and concept, found by path, title and description.
-    - **Replay, under Activity, and Previous / Next on a concept.** A bundle's concepts as the Map's stars, played over its change feed, its notes and its searches, with a speed and a scrubber. On a concept opened from a list, `j` and `k` walk the list and Escape returns.
-    - **`memory_health`** — the hygiene of a bundle over MCP: its islands, giants, dangling targets and stale concepts, by folder, by type and by writer. A read tool of the `lint` group: it writes nothing.
-    - **`capsa init --data-dir DIR`** — with `--docker`, the HelixDB server's data on an existing directory of the operator's, in place of the named volume. [docs/hardening.md](https://github.com/svetlovtech/capsa/blob/main/docs/hardening.md) starts with the three protections of the data.
-    - **`capsa export --vectors`** writes a bundle's vectors beside its files. An import of that directory stores them when the configured model, recipe and width made them, instead of embedding the bundle again.
-    - **`capsa import --prune` asks `--yes`** when it would delete more than a tenth of a bundle. Without it the files are stored, nothing is deleted, and the command names the paths.
-    - **A revoked token's name is free again,** and `capsa token list` lists every token under the name it was called, the revoked ones included.
-    - **A logged search keeps the concepts it found.** The admin API's `/queries` answers the keys of the first eight hits beside the row — identifiers only.
-    - **Two skills for an agent's session:** `capsa-resume` reads where the work stood when a session starts, `capsa-checkpoint` writes it down before the context ends.
-    - **The documents in plain words.** The README answers in plain words, and [`docs/llms-install.md`](https://github.com/svetlovtech/capsa/blob/main/docs/llms-install.md) is one short page from which an agent installs capsa. How many bundles to make: one for a person's memory, a split only where an agent must not read the other part.
+    - **Near edges, and `near` on `memory_get`.** Each concept's three nearest of its bundle, by meaning. They are made from the vectors the chunks already have: no provider and no model is asked for them. A server with an embeddings provider makes them after its start, and `capsa index` makes them to their end. `memory_get` answers them with `near: true`, and `near_pending: true` until they are made; `capsa stats` counts what waits as `near_waiting`.
+    - **Two hooks for a host's session, and a plugin for Claude Code.** `capsa hook session-start` prints where the work stood: the open and the held tasks, the last changes and the count of the waiting episodes, identifiers alone. `capsa hook pre-compact --summary` prints the instruction for a compaction summary: what the summary keeps for the thread to survive. Both fail open. `claude plugin marketplace add svetlovtech/capsa`, then `claude plugin install capsa@capsa` installs both; [docs/hooks.md](https://github.com/svetlovtech/capsa/blob/main/docs/hooks.md) says what each host does with what they print.
+    - **`capsa-curate`:** a maintenance pass over a bundle — the concepts without a link, the pairs on one subject, what is stale and the linter's fixes — as one plan, and a write only after the user's yes.
+    - **Today names the open work.** A card with the tasks in progress of every bundle — who holds each, since when, until when — and the open ones, at most eight rows, each a way to its bundle's board.
+    - **`capsa import` answers one document when its indexing step fails.** The files are stored and the chunks that were embedded are counted in it.
 
     **Read this before you run it.**
 
-    - **Upgrading from 0.3.6:** the binary or the image replaced, and nothing else — no migration, no vector made again, no index built; `capsa doctor` says `ready`.
+    - **Upgrading from 0.3.7:** the binary or the image replaced. The first start builds one index, `concept.near_queued`. The near edges are made from the vectors the chunks already have: no vector is made again. `capsa doctor` says `ready`.
     - The HelixDB server answers to no password of its own: the compose file keeps it on loopback, with its data on a volume. `docs/hardening.md` says how to put the data on an encrypted disk, a proxy in front of it and a backup under a key.
   footer: |
     **Install.** Archives for linux, darwin and windows (amd64, arm64), Linux
