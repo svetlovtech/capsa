@@ -40,13 +40,13 @@ var (
 	// installComment ends a line of a block with a note that is no command.
 	installComment = regexp.MustCompile(`\s+#.*$`)
 	// installFigure is a number: digits, its decimals aside.
-	installFigure = regexp.MustCompile(`[0-9]+(?:[.,][0-9]+)*`)
+	installFigure = regexp.MustCompile(`\d+(?:[.,]\d+)*`)
 	// installRelease is a capsa release's number as a page names it: bare
 	// (capsa's are 0.x.y), in a tag, an image or a package's file.
 	installRelease = regexp.MustCompile(`@v[0-9]+\.[0-9]+\.[0-9]+|releases/tag/v[0-9]+\.[0-9]+\.[0-9]+|capsa:[0-9]+\.[0-9]+\.[0-9]+|capsa_[0-9]+\.[0-9]+\.[0-9]+_|\b0\.[0-9]+\.[0-9]+\b`)
 	// installPercent is a measured share: it keeps its day on its line.
-	installPercent = regexp.MustCompile(`[0-9]\s?%`)
-	installDay     = regexp.MustCompile(`[0-9]{4}-[0-9]{2}-[0-9]{2}`)
+	installPercent = regexp.MustCompile(`\d\s?%`)
+	installDay     = regexp.MustCompile(`\d{4}-\d{2}-\d{2}`)
 	// installPath is a path of the tree as a document writes it.
 	installPath = regexp.MustCompile(`^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$`)
 	// installTool is a tool's name anywhere in a text.
@@ -223,8 +223,9 @@ func installHoldsPaths(t *testing.T, page string) {
 // TestLlmsInstallKeepsItsOrder holds the page to the order it is read in.
 func TestLlmsInstallKeepsItsOrder(t *testing.T) {
 	want := []string{"Install", "Check", "The client's entry", "The first five minutes", "The tools", "The skills", "The contract"}
-	var got []string
-	for _, heading := range installHeading.FindAllStringSubmatch(readmeBytes(t, installPage), -1) {
+	headings := installHeading.FindAllStringSubmatch(readmeBytes(t, installPage), -1)
+	got := make([]string, 0, len(headings))
+	for _, heading := range headings {
 		got = append(got, heading[1])
 	}
 	require.Equal(t, want, got)
