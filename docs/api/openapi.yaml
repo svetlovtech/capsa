@@ -996,6 +996,17 @@ paths:
                             type: string
                         score:
                           type: number
+                        triage:
+                          type:
+                            - "null"
+                            - object
+                          properties:
+                            kind:
+                              type: string
+                            of:
+                              type: string
+                            score:
+                              type: number
                   candidates:
                     type:
                       - "null"
@@ -1195,6 +1206,21 @@ paths:
                     type:
                       - "null"
                       - string
+                  filed:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        outcome:
+                          type: string
+                        path:
+                          type: string
+                        reason:
+                          type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
