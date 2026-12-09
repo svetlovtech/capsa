@@ -466,8 +466,8 @@ func TestImportAnswersOneDocumentWhenItsIndexingStepFails(t *testing.T) {
 	assert.NotEmpty(t, got["error"], "the document says the run stopped, and why")
 }
 
-// `capsa import` leaves a claimed task alone: the document counts it (`claimed_left`), stderr
-// names it, and the import exits 0.
+// `capsa import` keeps a claimed task as capsa holds it: the document counts it `kept` and nothing
+// waits for a lease; a prune that loses the directory's file counts it `kept_native`. Exit 0 all along.
 func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	clearSettings(t)
 	client := testdb.New(t)
@@ -496,10 +496,10 @@ func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--index=false")
 	assert.Equal(t, exitOK, code, "the import did what it could, and said what it left")
 	got := oneJSONDocument(t, out)
-	assert.EqualValues(t, 1, got["claimed_left"])
+	assert.EqualValues(t, 0, got["claimed_left"])
+	assert.EqualValues(t, 1, got["kept"], "the claim changed the task in capsa and the file did not change: what capsa holds stands")
 	assert.EqualValues(t, 1, got["unchanged"], "the note")
-	assert.Contains(t, out.stderr, "import left claimed tasks alone")
-	assert.Contains(t, out.stderr, "paths=[tasks/held]")
+	assert.NotContains(t, out.stderr, "left claimed tasks", "no lease is waited for: the file is kept until it changes")
 	assert.NotContains(t, out.stdout, "tasks/held", "the paths are a diagnostic: stderr, never the document")
 	assert.NotContains(t, out.stderr, "Do it.", "identifiers only: not a byte of the file")
 
@@ -508,9 +508,11 @@ func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--prune", "--index=false")
 	assert.Equal(t, exitOK, code, out.stderr)
 	got = oneJSONDocument(t, out)
-	assert.EqualValues(t, 1, got["claimed_left"], "kept though the directory lost it")
+	assert.EqualValues(t, 0, got["claimed_left"], "no lease is asked: the task is not the import's to take back")
 	assert.EqualValues(t, 0, got["removed"], "and nothing else was there to remove")
-	assert.Equal(t, map[string]any{"of": float64(1), "deleted": float64(0)}, got["prune"], "a held task is left out of the count")
+	assert.Equal(t, map[string]any{"of": float64(1), "deleted": float64(0), "kept_native": float64(1)}, got["prune"], "a held task is left out of the count and named")
+	assert.NotContains(t, out.stderr, "left claimed tasks")
+	assert.Contains(t, out.stderr, "kept concepts the prune may not take")
 	code, out = runArgs(t, "stats")
 	require.Equal(t, exitOK, code, out.stderr)
 	bundles, _ := mustJSON(t, out)["bundles"].([]any)

@@ -11,7 +11,8 @@ import (
 )
 
 // DeleteConceptsNotIn removes the concepts of the bundle whose path is not
-// among paths — the import's prune. A concept a LIVE lease sits on is kept,
+// among paths — the import's prune, which takes back only what an import
+// gave (pruneCandidates). A concept a LIVE lease sits on is kept,
 // whoever holds it; a lease that ran out does not keep it. With an audit
 // row, each deleted concept gets one (the action, the bundle, its path and
 // the version it had) in the request that deleted it: a deleted concept is
@@ -20,11 +21,12 @@ import (
 //
 // Not one transaction: one read names the candidates, then one request
 // deletes each — under the version the read saw, and the lease judged
-// inside the request on the server's clock. A concept rewritten meanwhile
-// is read again, once, and left alone when it keeps moving. All but the
-// last request are unawaited: the last awaited one makes them durable
-// (doc.go, "A sequence of requests"). gone counts what this call deleted,
-// kept what stands — held by a live lease, or moving under the prune.
+// inside the request on the server's clock. A concept rewritten meanwhile is
+// left alone: the rule keeps what another's write touched, and the prune does
+// not ask which way wrote it. All but the last request are unawaited: the
+// last awaited one makes them durable (doc.go, "A sequence of requests").
+// gone counts what this call deleted, kept what stands — held by a live
+// lease, or another's write moved it since the read.
 func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths []string, audit *AuditRow) (gone, kept int64, err error) {
 	slug, err := r.bundleSlug(ctx, bundleID)
 	if errors.Is(err, ErrNotFound) {
@@ -33,7 +35,7 @@ func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths [
 	if err != nil {
 		return 0, 0, opErr(pruneOp, err)
 	}
-	candidates, _, err := pruneCandidates(ctx, r, bundleID, paths)
+	candidates, _, _, err := pruneCandidates(ctx, r, bundleID, paths)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -50,28 +52,30 @@ func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths [
 	return gone, kept, nil
 }
 
-// MissingConcepts is what a prune would delete, read before anything is
-// written: the paths of the bundle's concepts that are not among paths, and
-// how many concepts the bundle has. Nothing is written, and no lease is
+// MissingConcepts is what a prune would do, read before anything is
+// written: missing, the paths of the bundle's concepts that are not among
+// paths and that an import gave; native, the paths of the others the
+// directory does not hold, which the prune leaves; and total, how many
+// concepts of the bundle an import gave. Nothing is written, and no lease is
 // judged here — the delete alone keeps a held task. An unknown bundle has
 // none.
-func (r *Repo) MissingConcepts(ctx context.Context, bundleID string, paths []string) (missing []string, total int, err error) {
+func (r *Repo) MissingConcepts(ctx context.Context, bundleID string, paths []string) (missing, native []string, total int, err error) {
 	_, err = r.bundleSlug(ctx, bundleID)
 	if errors.Is(err, ErrNotFound) {
-		return nil, 0, nil
+		return nil, nil, 0, nil
 	}
 	if err != nil {
-		return nil, 0, opErr(pruneOp, err)
+		return nil, nil, 0, opErr(pruneOp, err)
 	}
-	candidates, total, err := pruneCandidates(ctx, r, bundleID, paths)
+	candidates, native, total, err := pruneCandidates(ctx, r, bundleID, paths)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
 	missing = make([]string, len(candidates))
 	for i, c := range candidates {
 		missing[i] = c.path
 	}
-	return missing, total, nil
+	return missing, native, total, nil
 }
 
 // pruneOp is the operation every error of the prune carries.
@@ -85,83 +89,73 @@ type pruneCandidate struct {
 	version int
 }
 
-// pruneCandidates is the read that names what the prune deletes: every
-// concept of the bundle whose path is not among paths, with the version the
-// read saw, and how many concepts the bundle has. A concept gone meanwhile —
+// pruneCandidates is the read that names what the prune deletes. The prune
+// takes back only what an import gave: a concept goes when its newest version
+// was written by one, and another's write — a concept, a task, a task's
+// state, an edit — keeps what is stored, whatever the directory holds. So:
+// every concept of the bundle whose path is not among paths and that an
+// import gave, with the version the read saw; the paths of the others the
+// directory does not hold; and how many concepts of the bundle an import
+// gave, the number a prune's tenth is taken of. A concept gone meanwhile —
 // another's delete, not this call's — is neither: nothing is added.
-func pruneCandidates(ctx context.Context, r *Repo, bundleID string, paths []string) (candidates []pruneCandidate, total int, err error) {
+func pruneCandidates(ctx context.Context, r *Repo, bundleID string, paths []string) (candidates []pruneCandidate, native []string, total int, err error) {
 	keep := make(map[string]bool, len(paths))
 	for _, path := range paths {
 		keep[path] = true
 	}
 	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("bundle_id", bundleID).Props(propID, propPath, propVersion))
 	if err != nil {
-		return nil, 0, opErr(pruneOp, err)
+		return nil, nil, 0, opErr(pruneOp, err)
 	}
+	ids := make([]int64, len(rows))
 	for i := range rows {
 		if err := rows[i].Err(); err != nil {
-			return nil, 0, fmt.Errorf("%s: %w", pruneOp, err)
+			return nil, nil, 0, fmt.Errorf("%s: %w", pruneOp, err)
 		}
-		if !keep[rows[i].Str(propPath)] {
-			candidates = append(candidates, pruneCandidate{rows[i].ID(), rows[i].Str(propPath), rows[i].Int(propVersion)})
+		ids[i] = rows[i].ID()
+	}
+	bases, err := r.ImportBases(ctx, ids)
+	if err != nil {
+		return nil, nil, 0, fmt.Errorf("%s: %w", pruneOp, err)
+	}
+	for i := range rows {
+		path := rows[i].Str(propPath)
+		if !bases[ids[i]].NewestImported {
+			if !keep[path] {
+				native = append(native, path)
+			}
+			continue
+		}
+		total++
+		if !keep[path] {
+			candidates = append(candidates, pruneCandidate{ids[i], path, rows[i].Int(propVersion)})
 		}
 	}
-	return candidates, len(rows), nil
+	return candidates, native, total, nil
 }
 
 // pruneOne sends one candidate's delete — under the version the read saw,
 // the lease judged inside the request on the server's clock — and answers
 // what it came to: 1 deleted by this call, or 1 kept (a live lease on it, or
-// moving under the prune); neither when another's delete took it meanwhile.
-// awaited says it is the prune's last request, the one the others are made
-// durable by. A concept rewritten meanwhile is read again, once.
+// another's write moved it since the read); neither when another's delete
+// took it meanwhile. awaited says it is the prune's last request, the one
+// the others are made durable by.
 func (r *Repo) pruneOne(ctx context.Context, b *Bundle, c pruneCandidate, audit *AuditRow, awaited bool) (deleted, kept int64, err error) {
 	var opts []SendOption
 	if !awaited {
 		opts = append(opts, Unawaited())
 	}
-	for tries := 2; tries > 0; tries-- {
-		ans, err := r.Send(ctx, deleteConceptWrite(b, c.id, c.version, c.path, audit), opts...)
-		if err != nil {
-			return 0, 0, fmt.Errorf("%s: %w", pruneOp, err)
-		}
-		if ans.Has("k") {
-			return 1, 0, nil
-		}
-		if !ans.Has("cn") {
-			return 0, 0, nil // gone meanwhile: another's delete, not this call's
-		}
-		// Not taken: a live lease, or the concept moved on since the read.
-		stood, again, err := r.notTaken(ctx, &c, ans, tries)
-		if !again || err != nil {
-			return 0, stood, err
-		}
-	}
-	return 0, 0, nil
-}
-
-// notTaken reads the answer of a delete that did not delete. The concept
-// stands at the version the read saw: a live lease kept it — 1 kept, and
-// again is false. Else it moved on since the read: it is read again — its
-// path and its version for the next send, again true — unless it is gone
-// meanwhile, another's delete; and the last try keeps it whatever moved.
-func (r *Repo) notTaken(ctx context.Context, c *pruneCandidate, ans *Answer, tries int) (kept int64, again bool, err error) {
-	row, _, err := ans.Row("cr")
+	ans, err := r.Send(ctx, deleteConceptWrite(b, c.id, c.version, c.path, audit), opts...)
 	if err != nil {
-		return 0, false, fmt.Errorf("%s: %w", pruneOp, err)
+		return 0, 0, fmt.Errorf("%s: %w", pruneOp, err)
 	}
-	if (row != nil && row.Int(propVersion) == c.version) || tries == 1 {
-		return 1, false, nil
+	switch {
+	case ans.Has("k"):
+		return 1, 0, nil
+	case ans.Has("cn"):
+		return 0, 1, nil // stands: a live lease on it, or moved since the read
 	}
-	fresh, found, err := r.OneByID(ctx, c.id, propPath, propVersion)
-	if err != nil {
-		return 0, false, opErr(pruneOp, err)
-	}
-	if !found {
-		return 0, false, nil // gone meanwhile: another's delete, not this call's
-	}
-	c.path, c.version = fresh.Str(propPath), fresh.Int(propVersion)
-	return 0, true, nil
+	return 0, 0, nil // gone meanwhile: another's delete, not this call's
 }
 
 // deleteConceptWrite is one concept's delete: the concept by `$id`, its

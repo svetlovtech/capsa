@@ -36,10 +36,11 @@ import (
 //	`Bundle`    | `id` (uuid), `slug`, `title`, `description`, `okf_version`, `settings` (JSON string), `created_at`, `updated_at` (i64 ms) | `slug` unique; `id` eq
 //	`Concept`   | `$id` = the concept id; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `path`, `key` = `slug + "/" + path`, `type`, `title`, `description`, `tags`[] (the export's), `status`, `stale_after`? (i64 ms), `stale_malformed`, `superseded_by`, `trust_tier`, `frontmatter` (JSON string), `body`, `content`, `content_hash`, `version` (i64), `created_by`, `created_at`, `updated_at` (i64 ms), `link_paths`[] (the bundle-relative paths its links name), `near_model`? (the identity that made its `NEAR` edges), `near_queued`? (its key, only while it waits for the near pass: the page of the waiting walks it; gone with the edges); for a Task only: `lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until` (i64 ms) — absent when nobody holds it — and, when the claim's source named them, `lease_session`, `lease_harness`, `lease_machine` (identifiers; absent when it did not); for a Task only, `rank` (i64: the order of the board — the file's `x-capsa-rank`, or the instant of `created_at` where nobody ordered it) | `key` unique AND range asc (the listing: one bound, cut to the bundle's prefix); `bundle_id` eq; `type` eq; `status` eq; `id` eq; `rank` range asc (the task queue's order: every task has one — the concept write gives it at the creation, a pass at the server's start gives the tasks written before it theirs); `near_queued` range asc (the near pass's page: one bound) |
 //	`Chunk`     | `$id`; an edge from its concept; `ord` (i64), `heading`, `text`, `embedding`? (f32[]), `embedding_model`?, `pending` (bool: no vector yet, or one another known model made — it keeps that vector until it is made again), `queued`? (a string, only while pending: the concept's `key`, a space, the ordinal in six digits — the indexer's page walks it; gone with the flag) | `text` BM25; `embedding` vector cosine (dim = the model's); `pending` eq; `embedding_model` eq; `queued` range asc
-//	`Version`   | `$id`; an edge from its concept; `version` (i64), `content`, `content_hash`, `actor`, `created_at` (i64 ms) | —
+//	`Version`   | `$id`; an edge from its concept; `version` (i64), `content`, `content_hash`, `actor`, `created_at` (i64 ms), `imported`? (bool: an import wrote it; absent on every other — the base of the next import's decision is the newest one marked) | —
 //	`Token`     | `id` (uuid), `name`, `hash` (SHA-256 hex), `prefix`, `scopes`[], `bundle_ids`[] (uuids; absent = all), `tool_groups`[]? (the token's own tool groups — `core` and the three groups; absent = the installation's `CAPSA_TOOLS`), `created_at`, `last_used_at`?, `revoked_at`? (i64 ms), `called`? (what a revoked token was named: the revoke writes it and makes `name` `<called>#revoked-<the first eight of the id>`, so the name is free again; absent on a live token and on a token revoked before it was kept) | `name` unique; `hash` unique; `id` eq
 //	`Audit`     | `seq` (f64 from the audit counter), `at` (i64 ms), `token_id`?, `actor`, `action`, `bundle`? (slug), `bundle_id`?, `path`?, `detail` (JSON string), `changed`? | `seq` range asc; `bundle_id` eq; `action` eq; `changed` eq; `path` eq
 //	`QueryLog`  | `$id`; `token_id`?, `tool`, `query`, `bundle`?, `mode`, `latency_ms`, `results`, `top_score`?, `hits`? (the keys `slug/path` of at most eight concepts the search answered, in their order — identifiers), `at` (i64 ms), `nid` (the node's own id, set by the entry after the create — a unique, monotonic sort key, because `at` ties at a millisecond) | `at` range; `nid` range asc; `tool` eq; `mode` eq
+//	`Usage`     | `key` = `day + "|" + role + "|" + kind + "|" + model + "|" + host`, `day` (`2006-01-02`, UTC), `role` (`embeddings`, `rerank`), `kind` (`document`, `query`, `search`), `model`, `host` (hostname and port alone — never the user info, the path or the query of an address), `calls`, `errors`, `texts`, `tokens`, `no_usage` (f64: the provider's own counts, grown by `add`) — one node a day, a role, a kind, a model and a host; names and counts, no text; no audit row and no counter: the change feed never shows it | `key` unique (a flush looks its row up by it and grows it, or makes it); `day` range (the route reads the days asked: one bound, the newest first) |
 //	`Counter`   | `name`, `value` (f64) — `audit` orders the change feed; `query_log:` is the query log's watermark (`value`: the `at` of the last row folded, an i64) and `query_log:<tool>` a tool's sums (`calls`, `vector_calls`, `latency_sum`, `results_sum`: f64; `last_at`: i64 ms) | `name` unique; `name` range (the statistics read the query log's counters by one bound) |
 //	`Meta`      | `name`, `value` (strings) — `embedding_model`: the model the store was last indexed with | `name` unique
 //	`Tag`       | `name` | `name` unique — a concept's tags are `HAS_TAG` edges to these nodes (a search filters by tag through them: the engine has no membership predicate over an array); `Concept.tags` stays for the export
@@ -91,7 +92,9 @@ const (
 	LabelAudit    = "Audit"
 	LabelQueryLog = "QueryLog"
 	LabelCounter  = "Counter"
-	LabelMeta     = "Meta"
+	// LabelUsage is a day's use of one provider: a node per day, role, kind, model and host.
+	LabelUsage = "Usage"
+	LabelMeta  = "Meta"
 	// LabelTaskNote is a task's journal: one note a worker left behind the
 	// task, reached through HAS_NOTE from the task's node.
 	LabelTaskNote = "TaskNote"
@@ -104,7 +107,7 @@ const (
 // Labels lists every label, for a store that is emptied or counted.
 var Labels = []string{
 	LabelBundle, LabelConcept, LabelChunk, LabelVersion,
-	LabelTag, LabelToken, LabelAudit, LabelQueryLog, LabelCounter, LabelMeta, LabelTaskNote,
+	LabelTag, LabelToken, LabelAudit, LabelQueryLog, LabelCounter, LabelUsage, LabelMeta, LabelTaskNote,
 	LabelUser, LabelSession,
 }
 
@@ -191,6 +194,8 @@ const (
 	IdxQueryLogTool        = "query_log.tool"   // the statistics by tool
 	IdxQueryLogMode        = "query_log.mode"   // the statistics' split by mode (the reads family)
 	IdxQueryLogNid         = "query_log.nid"    // the newest queries, in a unique order
+	IdxUsageKey            = "usage.key"        // unique: a flush grows its row by it, or makes it
+	IdxUsageDay            = "usage.day"        // the route reads the days asked: one bound
 	IdxUserLogin           = "user.login"       // unique: nobody logs in under another's name
 	IdxUserLoginRange      = "user.login.range" // the listing, in login order: one bound
 	IdxUserID              = "user.id"          // a session names its user
@@ -276,6 +281,8 @@ func Indexes(dim uint) []Index {
 		eqIndex(IdxQueryLogTool, LabelQueryLog, "tool"),
 		eqIndex(IdxQueryLogMode, LabelQueryLog, "mode"),
 		rangeIndex(IdxQueryLogNid, LabelQueryLog, "nid"),
+		uniqueIndex(IdxUsageKey, LabelUsage, "key"),
+		rangeIndex(IdxUsageDay, LabelUsage, "day"),
 		uniqueIndex(IdxUserLogin, LabelUser, "login"),
 		rangeIndex(IdxUserLoginRange, LabelUser, "login"),
 		eqIndex(IdxUserID, LabelUser, "id"),

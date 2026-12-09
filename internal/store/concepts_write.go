@@ -461,10 +461,14 @@ func (x *conceptRequest) detail(created, changed bool, version int) map[string]a
 // stored concept whose chunking changed, the chunks no row took.
 func (x *conceptRequest) under(lane string, replaced bool) {
 	w, p := x.w, x.p
-	w.When("version_"+lane, lane, helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelVersion, helix.Props{
+	version := helix.Props{
 		helix.Prop(propVersion, x.next), helix.Prop(propContent, x.content), helix.Prop("content_hash", x.hash),
 		helix.Prop("actor", x.who), helix.Prop(propCreatedAt, helix.ExprTimestamp()),
-	}))
+	}
+	if x.o.Imported {
+		version = append(version, helix.Prop(propImported, helix.ExprVal(true)))
+	}
+	w.When("version_"+lane, lane, helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelVersion, version))
 	w.Edge("version_edge_"+lane, "version_"+lane, lane, helixdb.EdgeHasVersion, "version_"+lane, nil)
 	untaken := x.chunksUnder(lane, replaced)
 	x.linkRows(lane)

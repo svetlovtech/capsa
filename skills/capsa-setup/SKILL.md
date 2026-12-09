@@ -32,6 +32,7 @@ Every message an installer meets, with its cause and its fix, is in
   `CAPSA_EMBEDDINGS_API_KEY` and `CAPSA_EMBEDDINGS_MODEL` in the environment when `capsa init` runs are
   written into its env file; with Docker, `--local-embeddings` keeps the text on the machine.
 - [ ] Say that `capsa serve` asks GitHub once a day whether a newer release is out — the running version in its `User-Agent`, nothing else; `CAPSA_UPDATE_CHECK=off` in the env file turns it off.
+- [ ] A price for the providers' tokens — optional: `CAPSA_EMBEDDINGS_USD_PER_MTOK` and `CAPSA_RERANK_USD_PER_MTOK`, the operator's figures in USD per million tokens — capsa knows no provider's price; with one set, `/api/admin/usage` estimates the dollars beside the tokens it counted; unset, the tokens stand alone.
 
 ## 2. Install — `capsa init`
 
@@ -100,7 +101,7 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
   repeatable: a name at any depth, a folder with its tree); `--allow-secrets` stores it as written —
   only when the bundle's owner says so.
 - [ ] `capsa stats` — `pending_chunks` and `near_waiting` reach 0 once an endpoint embeds the chunks; `capsa index` does
-  both now (exit 1 while no endpoint is set). `export -v` moves a bundle with its vectors when both ends rank the same identity. A bundle's manifest (`x-capsa-links`, `x-capsa-write` in the frontmatter of its root `index.md`) travels with the files: an import keeps it, an export writes it back. A field `x-capsa-links` maps is an edge of that kind: `about: ./x.md` under `about: about` is an `about` edge to `x`, made at the import. `CAPSA-W009` names a value that is no concept of the bundle.
+  both now (exit 1 while no endpoint is set). `export -v` moves a bundle with its vectors when both ends rank the same identity. A bundle's manifest (`x-capsa-links`, `x-capsa-write` in the frontmatter of its root `index.md`) travels with the files: an import keeps it, an export writes it back. A field `x-capsa-links` maps is an edge of that kind: `about: ./x.md` under `about: about` is an `about` edge to `x`, made at the import. `CAPSA-W009` names a value that is no concept of the bundle. `x-capsa-write: read_only` in that manifest makes the bundle read-only for every token: only `capsa import` writes it.
 - [ ] The import's document says `lint: {errors, warnings, top_rules}` — the five rules most of its
   findings come from; `capsa lint --dir` prints them all, `capsa lint --rules` their meaning.
 
@@ -133,7 +134,7 @@ Each in one line; the cause and the rest of the fix are in [docs/troubleshooting
 | `401` from `/mcp` | `Authorization: Bearer <token>` exactly; a revoked or unknown token: `capsa token create` again. |
 | Search finds nothing, `"mode": "fts"` | No embeddings endpoint, or chunks still pending: `capsa stats` shows `pending`; set the endpoint in the env file, restart, `capsa index`. |
 | The import's gate: `the directory holds what looks like a secret` | Move the line out of the bundle or `-e FILE`; `--allow-secrets` only when the owner says so. |
-| `"claimed_left": N` in the import's document | Only the agent that claimed the task may change it; everything else was imported. Import again when the claim ends. |
+| `"claimed_left": N`, `"conflicts": N` or `"kept_native": N` in the import's document | A claimed task is its holder's to write, and an import stores nothing over what capsa changed since its last import; `--prune` takes back only what an import gave. Bring a file to what capsa holds, or import with `--yes`. |
 | `address already in use` | 8116 is taken: `capsa init --http-port <port>`, or `CAPSA_HTTP_PORT` in the env file. |
 | `capsa ready` is not `ok`, doctor's `server` says `failed` | The server is down, still loading, or the address is wrong: read the reason after the colon, then `capsa doctor` again. |
 | `capsa token create --transport stdio` exits 2: no env file in use | `capsa config export --out FILE`, then the command again with `ENV_FILE=FILE`. |
