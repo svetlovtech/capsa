@@ -185,8 +185,9 @@ The first release of the build on HelixDB.
   `capsa doctor` says whether the server is reached and ready.
 - **search** — A search by meaning and by words, and no LLM is called in either: the engine's vector index over the
   query's embedding, and its BM25 over a chunk's text with its own tokeniser. Measured on the graph through the
-  product ([the benchmark](docs/benchmark.md), 2026-12-05): the default model 84.3 % R@5 with recipe `v2`, 90.0 %
-  with the cross-encoder `rerank-3-lite` (opt-in, `CAPSA_RERANK_BASE_URL`); the words alone, 58.6 %.
+  product ([the benchmark](docs/benchmark.md), 2026-12-05): the default model 84.3 % R@5 with recipe `v2`;
+  `qwen3-embedding-8b` 90.0 % with the cross-encoder `rerank-3-lite` (opt-in, `CAPSA_RERANK_BASE_URL`); the words
+  alone, 58.6 %.
 - **embeddings** — The default model is `perplexity/pplx-embed-v2-context-0.6b` — open weights under MIT, about
   0.02 USD a million tokens — at `CAPSA_EMBEDDINGS_RECIPE=v2` (the concept's title before the chunk's text) and
   `CAPSA_EMBEDDINGS_DIM=1024`. A vector's identity is the model, the recipe and the width, recorded per chunk, and
