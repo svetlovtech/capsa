@@ -1,7 +1,7 @@
 // Package store is capsa's store on HelixDB: OKF bundles and concepts with
-// their chunks and links, search, agent tokens, the consolidation queue, and
-// the audit and query logs. Its data is protected by the host, as
-// docs/hardening.md says.
+// their chunks and links, search, agent tokens, the consolidation queue, the
+// proposals, and the audit and query logs. Its data is protected by the host,
+// as docs/hardening.md says.
 //
 // It is the only package that speaks to the graph, through internal/helixdb
 // alone. Every request is built with the SDK, never written by hand as JSON,
@@ -111,9 +111,12 @@
 //     of its own.
 //
 //  10. Ids are the nodes' (`$id`, u64 → int64): a concept, a chunk, a
-//     version, an episode, a file. Tokens, bundles and users keep their uuid
-//     strings (`id`, under an equality index). A lookup is by an indexed
-//     property or by `$id`: `N(NodeParam ids)` takes an i64 array.
+//     version, an episode, a file. A task note and a proposal are ordered by
+//     their nodes' own ids too (`nid`, set by the entry after the create) —
+//     a page's cursor is that id, and a proposal is read by it. Tokens,
+//     bundles and users keep their uuid strings (`id`, under an equality
+//     index). A lookup is by an indexed property or by `$id`: `N(NodeParam
+//     ids)` takes an i64 array.
 //
 //  11. Content is never logged (AGENTS.md rule 1): no body, chunk text, query
 //     or token in a log line, an error or a response. The server's own
