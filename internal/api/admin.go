@@ -195,7 +195,7 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrInvalidTask), errors.Is(err, service.ErrNotATask),
 		errors.Is(err, service.ErrTaskNotReady), errors.Is(err, service.ErrInvalidInbox),
 		errors.Is(err, service.ErrInvalidConsolidation), errors.Is(err, service.ErrInvalidDerivedFrom),
-		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup),
+		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup), errors.Is(err, service.ErrInvalidTokenName),
 		errors.Is(err, service.ErrInvalidVersion), errors.Is(err, service.ErrTaskBody),
 		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidEpisode):
 		status = http.StatusBadRequest
