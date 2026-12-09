@@ -193,5 +193,9 @@ func sysFile(blockDir string, parts ...string) ([]byte, error) {
 	if slices.ContainsFunc(parts, func(p string) bool { return p == "" || strings.ContainsAny(p, `/\`) }) {
 		return nil, errors.New("not a name under the block directory")
 	}
-	return os.ReadFile(filepath.Join(append([]string{blockDir}, parts...)...)) // #nosec G703 -- every part is checked against a path separator
+	data, err := os.ReadFile(filepath.Join(append([]string{blockDir}, parts...)...)) // #nosec G703 -- every part is checked against a path separator
+	if err != nil {
+		return nil, fmt.Errorf("read under %s: %w", blockDir, err)
+	}
+	return data, nil
 }
