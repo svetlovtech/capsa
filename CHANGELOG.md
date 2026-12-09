@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+### Added
+
+- **cli** — `capsa hook session-start` prints where the work stood for a host's hook — the open and the held tasks, the last changes and the count of the waiting episodes, identifiers alone — and `capsa hook pre-compact` prints the line that names the checkpoint skill; both fail open.
+- **cli** — the plugin of Claude Code installs the two hooks: `claude plugin marketplace add svetlovtech/capsa`, then `claude plugin install capsa@capsa`; [docs/hooks.md](docs/hooks.md) says what each host does with what they print.
+
+
 ## [0.3.7] - 2026-12-09
 
 The console's palette, its new look and Replay, `capsa init --data-dir`, `memory_health`, the export of a
