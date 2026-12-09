@@ -19,7 +19,7 @@
 // unique, and ranged for the listing — a bundle's keys are contiguous because
 // `/` sorts before every letter and digit.
 //
-// # The twelve rules
+// # The rules
 //
 // Every file of this package follows them. Each was measured on the engine
 // (docs/helixdb.md §3–6).
