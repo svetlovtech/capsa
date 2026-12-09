@@ -5,6 +5,15 @@
 - **adminui** — System — State has a Release figure and the shell's foot names the running version: a newer release is said once, in the accent ink, with a link to its page; «Check now» asks the check again, and a failure is a quiet clause.
 - **server** — `capsa serve` says whether a newer release is out: it asks GitHub for the latest release once a day and `GET /api/admin/update` answers the running version, that release and whether it is greater (`POST /api/admin/update/check` asks again, at most once a minute); `CAPSA_UPDATE_CHECK=off` turns it off.
 
+### Changed
+
+- **adminui** — the Board is three columns by what a task needs — Ready, In progress, Needs a look — with a narrow Closed rail and Waiting folded under Ready; `/board` is every bundle's tasks in one Board, a card is read in one second and its menu names the transitions its state allows.
+- **search** — a configured reranker has a switch per mode: `CAPSA_RERANK_WORDS` (on) and `CAPSA_RERANK_VECTOR` (off) decide whether it orders the answer of the word search and of the vector search, the admin route's `rerank=on|off` chooses for one search, and `CAPSA_RERANK_TIMEOUT_SECONDS` bounds one call (30 s by default).
+
+### Fixed
+
+- **tasks** — a task held by another token is refused by its own words, the task and the holder; a refusal never says that a token may not access the bundle it is reading.
+
 ## [0.4.0] - 2026-12-09
 
 The episode log is gone and an agent stores while the session lives — with events over the change feed, a bundle's manifest, a field that makes an edge and a narrower search.

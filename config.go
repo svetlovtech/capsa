@@ -121,6 +121,17 @@ type Config struct {
 	RerankAPIKey  string
 	RerankModel   string
 	RerankAPI     string
+	// RerankWords is whether a configured reranker orders the answer of the word search
+	// (CAPSA_RERANK_WORDS: unset or on — on; off — off).
+	RerankWords bool
+	// RerankVector is whether a configured reranker orders the answer of the vector search
+	// (CAPSA_RERANK_VECTOR: unset or off — off; on — on). The two switches are read while
+	// RerankBaseURL is set: with no reranker they order nothing.
+	RerankVector bool
+	// RerankTimeout is how long one reranker call gets, the whole exchange
+	// (CAPSA_RERANK_TIMEOUT_SECONDS; 0: the default of 30 s). A call that runs out
+	// of it is a failing reranker: the search's own order stands.
+	RerankTimeout time.Duration
 	// RerankCandidates is how many concepts the reranker sees, the best chunk of each (0 = 20).
 	RerankCandidates int
 	// RerankMinScore drops reranked hits below this relevance (0: keep all).
@@ -197,6 +208,8 @@ func defaultConfig() Config {
 		RerankAPIKey:               os.Getenv("CAPSA_RERANK_API_KEY"),
 		RerankModel:                strings.TrimSpace(os.Getenv("CAPSA_RERANK_MODEL")),
 		RerankAPI:                  strings.TrimSpace(os.Getenv("CAPSA_RERANK_API")),
+		RerankWords:                true,
+		RerankTimeout:              rerank.DefaultTimeout,
 		RerankCandidates:           defaultRerankCandidates,
 		InstructionsFile:           strings.TrimSpace(os.Getenv("CAPSA_INSTRUCTIONS_FILE")),
 		MaxResultBytes:             mcp.DefaultMaxResultBytes,
@@ -292,7 +305,41 @@ func (c *Config) readRerank() error {
 		}
 		c.RerankMinScore = float32(f)
 	}
-	return nil
+	// A call's time is a length, read as the embeddings' is: zero or a negative one is a mistake.
+	timeout, err := intEnv("CAPSA_RERANK_TIMEOUT_SECONDS", int(rerank.DefaultTimeout.Seconds()))
+	if err != nil {
+		return err
+	}
+	switch {
+	case timeout < 1:
+		return fmt.Errorf("CAPSA_RERANK_TIMEOUT_SECONDS must be at least 1, got %d", timeout)
+	case int64(timeout) > maxTimeoutSeconds:
+		return fmt.Errorf("CAPSA_RERANK_TIMEOUT_SECONDS must be at most %d, got %d", maxTimeoutSeconds, timeout)
+	}
+	c.RerankTimeout = time.Duration(timeout) * time.Second
+	if c.RerankBaseURL == "" {
+		// No reranker: the switches order nothing, so a value of theirs refuses no start.
+		return nil
+	}
+	if c.RerankWords, err = switchEnv("CAPSA_RERANK_WORDS", true); err != nil {
+		return err
+	}
+	c.RerankVector, err = switchEnv("CAPSA_RERANK_VECTOR", false)
+	return err
+}
+
+// switchEnv reads on or off; unset — or empty, as a compose file passes an unset variable — is the default.
+func switchEnv(name string, def bool) (bool, error) {
+	v := strings.TrimSpace(os.Getenv(name))
+	switch v {
+	case "":
+		return def, nil
+	case "on":
+		return true, nil
+	case "off":
+		return false, nil
+	}
+	return false, fmt.Errorf("%s must be on or off, got %q", name, v)
 }
 
 // readUpdateCheck reads whether the server asks GitHub about a newer release: unset or on is on, off is off.
@@ -339,6 +386,10 @@ func (c *Config) Validate() error {
 	}
 	if err := c.validateRetention(); err != nil {
 		return err
+	}
+	// Zero is the default: a Config built by hand needs no timeout.
+	if c.RerankTimeout < 0 {
+		return fmt.Errorf("CAPSA_RERANK_TIMEOUT_SECONDS must be at least 1, got %d", int(c.RerankTimeout.Seconds()))
 	}
 	if err := c.validateMCP(); err != nil {
 		return err
@@ -493,7 +544,7 @@ const defaultRerankCandidates = 20
 
 // NewReranker builds the reranker of the configuration; nil (and no error) when no endpoint is set.
 func (c *Config) NewReranker() (rerank.Provider, error) {
-	p, err := rerank.New(&rerank.Config{BaseURL: c.RerankBaseURL, APIKey: c.RerankAPIKey, Model: c.RerankModel, API: rerank.API(c.RerankAPI)})
+	p, err := rerank.New(&rerank.Config{BaseURL: c.RerankBaseURL, APIKey: c.RerankAPIKey, Model: c.RerankModel, API: rerank.API(c.RerankAPI), Timeout: c.RerankTimeout})
 	if err != nil {
 		return nil, fmt.Errorf("CAPSA_RERANK_BASE_URL: %w", err)
 	}
@@ -610,6 +661,7 @@ func (c *Config) NewService(repo *store.Repo, provider embed.Provider, logger *s
 	}
 	return service.New(repo, provider, logger, service.Config{
 		Reranker: reranker, RerankCandidates: c.RerankCandidates, RerankMinScore: c.RerankMinScore, TaskLease: c.TaskLease,
+		RerankWords: c.RerankWords, RerankVector: c.RerankVector,
 		EmbeddingsTitleFirst: c.EmbeddingsRecipe == service.RecipeV2,
 		NormalisedWords:      c.FTSNorm,
 	}), nil

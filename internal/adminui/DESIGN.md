@@ -33,7 +33,7 @@ carrying a switcher between them.
 |---|---|
 | (a) is the search any good for Y | Search |
 | (b) find what is stored about X | Search: the concepts, which the agent's tool answers |
-| (c) who holds which task | Tasks: `/board` is every bundle's board, a bundle's own under it |
+| (c) what is moving, what is next and what needs a person | Tasks: `/board` is every bundle's tasks in one Board, a bundle's own under it |
 | (d) a token, the least scope | System — Tokens: a preset («reads only», «reads and writes»); the tool groups a field after Bundles |
 | (e) is it healthy; what did the last query cost | Today's sentence of health; System, one cause and one remedy; the last query is the first row of Activity's «What was asked» |
 
@@ -48,7 +48,7 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 | Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board |
 | Search | `/search` — Search | is the search any good for Y; what the agent gets | `/search?mode=…`, `/status`, `/bundles`, `/queries` |
 | Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's graph; the hygiene and the lint report |
-| Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | who holds which task, until when; what is blocked by what | the bundles, every bundle's board, the transitions, `/audit` for the poll |
+| Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
 | Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay | who changed what, when; what the agents asked; is the memory alive; how does the memory work | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's graph, its change feed and the query log |
 | System | `/state` — State; `/tokens` — Tokens | is it healthy; a token; a bundle | `/healthz`, `/status`, `/stats`, `/update`; `/tokens`, `/bundles` |
 
@@ -108,7 +108,7 @@ card shows says «and K more», the way there too. The heading line is «N in
 progress · M open» over the bundles that answered; with no task anywhere the
 card says «No task is open» and names the Board — no dead end. Nothing is
 claimed here: a claim is the Board's. The card reads `/bundles`, then each
-bundle's board once, as a group of `/board` does; a bundle whose read failed is
+bundle's board once, as `/board` does; a bundle whose read failed is
 named in one line and the others stand.
 
 ```
@@ -222,32 +222,52 @@ are one button behind the dialog, `POST /api/admin/bundles/{slug}/lint/fix` with
 `apply`; no other fix is made here, and the screen describes no rule (`capsa
 lint --rules` does).
 
-**Tasks** (`/board`, `/board/<slug>`). Five columns: open, in progress, done,
-failed, cancelled. A card: its place in the margin in tabular figures, the title,
-the path, what it waits for, the holder (since when, until when), the notes'
-count and the newest note; the first ready card of Open carries «Next for
-task_claim». The grip at a card's left edge takes the arrows; the pointer drags
-second; nothing is animated. A drag is a wish until the answer comes: a refused
-move is an alert naming the card, the column it stayed in, the reason and the
-holder. Cancel and fail ask once in the dialog; reopen and a reorder do not.
-`/board` is every bundle's board — a group for each bundle that holds a task, ten
-cards a column — and `/board/<slug>` is one bundle's, fifty a column. One timer
-polls `/audit` every 5 s while the tab is shown: «Updated N s ago», never a
-pulsing dot; there is no «Refresh», a write of a board is followed by its own
-read.
+**Tasks** (`/board`, `/board/<slug>`). The Board answers what is moving, what is next
+and what needs a person. The server names the lane of every card and the page draws it:
+Ready, In progress (the widest) and Needs a look, with a narrow Closed rail, from 1100px.
+Waiting is a folded group at the foot of Ready; its cards name what each waits for as a
+chip, a way to that task. A card under Needs a look that is blocked says «Blocked by»
+beside the same chips, on one row. A card is read in one second: the title on two lines at most, the
+path on one line cut in the middle, one line of state and the newest note of the journal on
+one muted line, with the count of notes. The line of state is the holder with a roundel and
+the session short, the time as a person reads it («held 12 min · 23 min left», «4 min left,
+running out», «lease ran out 4 min ago») and the health of the lease in a word and a
+colour; a card under Needs a look says its reason. The absolute moments of its times stand
+in a drawer under the card while it is hovered or holds the focus. The drawer is an overlay
+of the card's width: the card keeps its height and nothing under it moves. The first card of
+Ready carries «Next»: what
+`task_claim next` takes. A card's menu — the «⋯», Enter or the menu key — opens on the
+first action and names the transitions its state allows: claim, complete, fail, release, a release with a handoff,
+cancel, reopen and the editor; fail, cancel and the handoff ask once in the dialog. On the
+same button the arrows reorder a card in its lane — among the cards of its own bundle — and
+make the transition that goes that way; the pointer drags second, to the lane where the move
+is real. A drag is a wish until
+the answer comes: a refused move is said on its card, with the reason and the holder.
+`/board` is every bundle's tasks in one Board — a card carries its bundle as a chip, and
+the head filters by bundle — and `/board/<slug>` is one bundle's. The head is one line of
+figures, each a way to its lane. One timer polls `/audit` every 5 s while the tab is shown:
+«Updated N s ago», never a pulsing dot; there is no «Refresh», a write is followed by its
+own read of the bundle written. On the Board of every bundle each bundle's answer is drawn
+as it comes — a bundle still being read is named in one line above the lanes — and only a
+bundle's newest read is drawn: one that ends after a write's reread puts nothing back.
 
 ```
 Tasks
-Every bundle · guide               4 tasks: 2 open, 1 in …
-[New task]                                  Updated 3 s ago
-OPEN 2 ────────────── IN PROGRESS 1 ────────── DONE 1 ────
-┃1 Check the proofs      │1 Write a legend          │1 Proof…
-┃  tasks/proofs          │  tasks/legend            │  done 2…
-┃  waits for nothing     │  Held by proof · walk@…  │
-┃  [Next for task_claim] │  since 22:06 UTC         │
-┃2 Draft the index       │  until 22:55 UTC         │
-┃  tasks/index           │  1 note, 2 min ago: the… │
-┃  waits for Check the … │                          │
+3 in progress · 5 ready · 2 need a look · 12 closed today          Updated 3 s ago [New task]
+READY 5 ──────────────────── IN PROGRESS 3 ─────────────────────── NEEDS A LOOK 2 ──────────── CLOSED 7
+Write the legend            Print the posters                    Sew the bindings             DONE 5 · CANCELLED 2
+  tasks/write-the-legend      tasks/print-the-posters             tasks/sew-the-bindings     [Today · 7 days · All]
+  (P) pressman a1b2c3d4     (P) pressman a1b2c3d4                (S) sewer a1b2c3d4          Number the pages
+  Next                      held 12 min · 23 min left            held 3 h · lease ran out    done 20 min ago
+                            2 notes · “Twenty of the fifty…      1 note · “Two signatures…  Gild the edges
+Check the proofs            Ink the rollers                      Order the paper               cancelled 1 h ago
+  tasks/check-the-proofs      tasks/ink-the-rollers               tasks/order-the-paper     Print the covers
+  1 note · “The cover is…   (I) inker a1b2c3d4                  Failed                      cancelled 2 d ago
+                            2 min left, running out             2 notes · “The mill is…
+Draft the index             Fold the wrappers                   Set the type
+  tasks/draft-the-index       tasks/fold-the-wrappers             tasks/set-the-type
+  Waits for [Write the legend]                                  Blocked by [Order the paper]
+▸ Waiting · 2
 ```
 
 **Activity — the feed** (`/logs`). A head of figures over the last 30 days — the
@@ -395,7 +415,7 @@ Every screen has each of the five.
 | Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board | eight changes, eight tasks |
 | Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle» | a hit's text is the chunk as the agent gets it |
 | Memory | «This bundle has no concept yet. New concept is the way in.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.» | the reader's measure is 72ch; the versions newest first |
-| Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first» | a column scrolls inside itself; a card's note is two lines |
+| Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first» | a lane shows its first fifty cards (ten of a bundle on `/board`) and says «First N of M»; the rail lists the newest six and names the catalogue; a title stops at two lines, a path and a note at one |
 | Activity | no change in the window: the window named, «Widen»; «No search in the log yet» | the feed pages by its cursor; the query log the newest fifty |
 | System | «No search in the log yet» where «Latency by tool» has no row | nine figures in rows of three under 1024 |
 
@@ -412,14 +432,15 @@ Every screen has each of the five.
 
 Above the fold — 900px high at 1440 — a screen answers its task without a scroll:
 Today in its hero and its totals, Search in its form and first hits, System in its
-sentence and figures, Tasks in its first card of
-Open. Nothing decorative stands above a first row.
+sentence and figures, Tasks in the first card of
+each column. Nothing decorative stands above a first row.
 
 ### The narrow screen
 
-Under 760px: the rail is the one control of «The navigation»; the board is a list
-by a status — a select with the columns' names and counts, one column's cards as
-rows, the lease never clipped. A table's first column stays while the rest scrolls
+Under 760px: the rail is the one control of «The navigation»; the Board shows one
+lane at a time behind a segmented control that carries the counts, Waiting folded
+under Ready; a card is the row's full width and its line of state wraps, never
+clipped. A table's first column stays while the rest scrolls
 inside the wrapper (`position: sticky`); the wrapper's cut edge is a rule of the
 strong border; a cell's side padding is the small one, so the hours of the latency
 are whole on a 360 phone. A note's text is the row's full width; a figure and its
@@ -427,14 +448,15 @@ reason stack; Pulse's timeline names its last day whole at every width.
 
 ```
 ≡ capsa   Menu · Tasks         Sign out
-Tasks · guide
-[In progress ▾] · updated 3 s ago
-1  Write a legend
-   tasks/legend · held by proof
-   since 22:06 UTC · until 22:55 UTC
-   1 note, 2 min ago: the cover st…
-```
-
+Board · guide
+[ 5  Ready ][ 3  In progress ][ 2  Needs a look ][ 7  Closed ]
+3 in progress · 5 ready · 2 need a look · 12 closed today
+[New task]                                     Updated 3 s ago
+READY 5
+Write a legend
+  tasks/legend · (p) proof a1b2c3d4
+  held 12 min · 23 min left
+  3 notes · “the cover st…
 A cell never narrows below its least width: four of its characters and its side
 padding (`styles.css`, `:where(.table th, .table td)`; a class's own `min-width`
 wins over it); a path's is twelve (`logs.css`, `.table td.logs-path`); the line of
@@ -449,7 +471,9 @@ do not fit scrolls inside its wrapper. The price is named: Tokens' columns sum t
 the stamp in the title, in the browser's zone (`<time datetime=…>`). «just now»
 under a minute, then the larger unit rounded — min, hour, day, week, month (thirty
 days). A time ahead of the clock is «in N min» (a lease's end: «since 2 min ago ·
-free in 5 min»); an absent or an unparsable time is «never» on Tokens' Last used
+free in 5 min»); on the Board a lease is «held 12 min · 23 min left», its absolute
+moments in UTC in a drawer under the card while it is hovered or holds the focus; an absent or an
+unparsable time is «never» on Tokens' Last used
 and «—» elsewhere. Ages are computed as a page renders; no timer redraws. Not a
 stamp: a chart's days are a scale (`dayKey`, the server's UTC days), and Board's
 «Updated N s ago» is the poll's line, in seconds.

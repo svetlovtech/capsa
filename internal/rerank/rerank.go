@@ -48,9 +48,12 @@ type Config struct {
 	Model string
 	// API selects the request shape; "" means APIForHost of BaseURL.
 	API API
-	// Timeout bounds one call (30 s when zero).
+	// Timeout bounds one call (DefaultTimeout when zero).
 	Timeout time.Duration
 }
+
+// DefaultTimeout is how long one reranker call gets when no setting names it (CAPSA_RERANK_TIMEOUT_SECONDS, 30 by default).
+const DefaultTimeout = 30 * time.Second
 
 var providerDomains = map[API][]string{
 	APIVoyage: {"voyageai.com"},
@@ -92,7 +95,7 @@ func New(cfg *Config) (Provider, error) {
 	}
 	timeout := cfg.Timeout
 	if timeout == 0 {
-		timeout = 30 * time.Second
+		timeout = DefaultTimeout
 	}
 	return &httpProvider{
 		base:   strings.TrimRight(u.String(), "/"),
