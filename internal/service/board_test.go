@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -162,4 +163,127 @@ func TestEditTaskIsMadeToTheTaskAsItStands(t *testing.T) {
 		assert.NotEqual(t, r.tok.ID, lease.TokenID, "the claim is another token's, and it stands")
 		assert.Equal(t, 0, editRows(t, r))
 	})
+}
+
+// The board names the lane of every card, on the server's clock: a task in every lane, the reason
+// of each in the attention lane, the health of each lease, the closed lane by status, and the first
+// card of Ready as what task_claim next takes. A lease that ran out is named with its holder: the
+// claim that holds Sixth was made with a lease of a nanosecond, by a second service over the same
+// store.
+func TestTaskBoardNamesTheLaneOfEveryCard(t *testing.T) {
+	base := testdb.New(t)
+	client, err := helixdb.New(base.URL())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	plain, err := helixdb.New(base.URL())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = plain.Close() })
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := New(store.New(client), nil, logger, Config{})
+	brief := New(store.New(plain), nil, logger, Config{TaskLease: time.Nanosecond})
+	tok := token(t, svc, store.ScopeWrite)
+	binder := token(t, svc, store.ScopeWrite)
+	made := map[string]string{}
+	create := func(path, title string, deps ...string) string {
+		t.Helper()
+		v, err := svc.TaskCreate(t.Context(), tok, "kb", TaskInput{Path: path, Title: title, Body: "Do it", DependsOn: deps})
+		require.NoError(t, err)
+		made[title] = v.Path
+		return v.Path
+	}
+	claim := func(path string) {
+		t.Helper()
+		_, err := svc.ClaimTask(t.Context(), tok, "kb", path, "holder")
+		require.NoError(t, err)
+	}
+	first := create("tasks/a", "First")
+	second := create("tasks/b", "Second", first)
+	third := create("tasks/c", "Third")
+	fourth := create("tasks/d", "Fourth")
+	fifth := create("tasks/e", "Fifth", fourth)
+	sixth := create("tasks/f", "Sixth")
+	seventh := create("tasks/g", "Seventh")
+	eighth := create("tasks/h", "Eighth")
+	ninth := create("tasks/i", "Ninth")
+	claim(fourth)
+	_, err = svc.FailTask(t.Context(), tok, "kb", fourth, "", "gave up")
+	require.NoError(t, err)
+	_, err = brief.ClaimTask(t.Context(), binder, "kb", sixth, "binder")
+	require.NoError(t, err)
+	claim(seventh)
+	claim(eighth)
+	_, err = svc.CompleteTask(t.Context(), tok, "kb", eighth, "")
+	require.NoError(t, err)
+	_, err = svc.CancelTask(t.Context(), tok, "kb", ninth, "")
+	require.NoError(t, err)
+
+	board, err := svc.TaskBoard(t.Context(), tok, "kb", 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{LaneReady, LaneWaiting, LaneInProgress, LaneAttention, LaneClosed}, laneNames(board), "the lanes in the board's order")
+	assert.Equal(t, 9, board.Total)
+	byLane := map[string]BoardLane{}
+	for _, l := range board.Lanes {
+		byLane[l.Lane] = l
+	}
+	paths := func(lane string) []string {
+		out := make([]string, 0, len(byLane[lane].Cards))
+		for _, c := range byLane[lane].Cards {
+			out = append(out, c.Path)
+		}
+		return out
+	}
+	assert.Equal(t, []string{first, third}, paths(LaneReady), "in the board's order")
+	assert.Equal(t, first, board.Next, "the first ready card is what task_claim next takes")
+	assert.Equal(t, []string{second}, paths(LaneWaiting))
+	assert.Equal(t, []string{seventh}, paths(LaneInProgress))
+	assert.Equal(t, []string{fourth, fifth, sixth}, paths(LaneAttention))
+	closed := byLane[LaneClosed]
+	assert.Equal(t, 2, closed.Count)
+	assert.Equal(t, &ClosedCount{Done: 1, Cancelled: 1, Today: 2}, closed.Closed, "the closed lane by status, and today's")
+
+	card := map[string]BoardCard{}
+	for _, l := range board.Lanes {
+		for _, c := range l.Cards {
+			assert.Equal(t, l.Lane, c.Lane, "a card names its lane")
+			card[c.Path] = c
+		}
+	}
+	assert.Equal(t, ReasonFailed, card[fourth].Reason)
+	assert.Equal(t, ReasonBlockedByAClosedTask, card[fifth].Reason)
+	assert.Equal(t, []BoardDep{{Path: fourth, Title: "Fourth"}}, card[fifth].WaitsFor, "the failed one it waits for, by name")
+	assert.Equal(t, ReasonLeaseRanOut, card[sixth].Reason)
+	assert.Equal(t, LeaseRanOut, card[sixth].Health)
+	require.NotNil(t, card[sixth].Lease, "a lease that ran out still names its holder")
+	assert.Equal(t, "binder", card[sixth].Lease.Holder)
+	assert.Equal(t, LeaseLive, card[seventh].Health)
+	assert.Empty(t, card[seventh].Reason)
+	assert.Empty(t, card[first].Health, "a card nobody holds carries no health")
+	assert.Empty(t, card[first].Reason)
+	assert.Equal(t, okf.TaskDone, card[eighth].Status, "done stays the status it is")
+	assert.NotNil(t, card[eighth].ClosedAt)
+	assert.Nil(t, card[first].ClosedAt)
+
+	// A page: one card a lane, and a lane with more says so.
+	board, err = svc.TaskBoard(t.Context(), tok, "kb", 1)
+	require.NoError(t, err)
+	for _, l := range board.Lanes {
+		assert.Len(t, l.Cards, min(l.Count, 1), l.Lane)
+	}
+	assert.Equal(t, []bool{true, false, false, true, true}, moreOf(board))
+}
+
+func laneNames(board *TaskBoard) []string {
+	out := make([]string, 0, len(board.Lanes))
+	for _, l := range board.Lanes {
+		out = append(out, l.Lane)
+	}
+	return out
+}
+
+func moreOf(board *TaskBoard) []bool {
+	out := make([]bool, 0, len(board.Lanes))
+	for _, l := range board.Lanes {
+		out = append(out, l.More)
+	}
+	return out
 }
