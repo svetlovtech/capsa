@@ -16,11 +16,9 @@ import (
 )
 
 // A task's journal: the notes a worker leaves behind the task, where it
-// stopped. **The owner's choice was open**: «a node behind the task» was
-// recommended, nobody chose, so this is the default taken (2026-12-05) and the owner may overturn it with one word. A note is a node
-// of the label TaskNote behind a HAS_NOTE edge from the task's own node —
-// not a property of the task and not a part of its body — and it is never
-// OKF content: an export writes none of it.
+// stopped. A note is a node of the label TaskNote behind a HAS_NOTE edge from
+// the task's own node — not a property of the task and not a part of its body
+// — and it is never OKF content: an export writes none of it.
 //
 // There is no counter and no version (doc.go, rule 3 is kept another way):
 // the journal's order is the node's own id, `nid`, set by the entry after
