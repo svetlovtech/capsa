@@ -134,14 +134,15 @@ pass that makes the edges calls no provider and no model, and a model switch
 makes them again as it makes the vectors. The worker runs the pass after the
 chunks' vectors, a page of 256 concepts a tick; `capsa index` runs it to the
 end. `memory_get` answers them when asked (`near: true`), or says
-`near_pending: true` while they are not made. The answer a write gives (`memory_store`'s
-`near`) stays a search at once: a new path's chunks have no vector yet, so it
-cannot wait for the pass. The figures are in [helixdb.md](helixdb.md) §5.
+`near_pending: true` while they are not made. The answer a write gives
+(`memory_store`'s `near`) stays a search at once: a new path's chunks have no
+vector yet, so it cannot wait for the pass. The figures are in
+[helixdb.md](helixdb.md) §5.
 
 | Question | Decision | Reason |
 |---|---|---|
 | Which vector asks | The mean of the concept's vectors, one search a concept | It costs what the first chunk's search costs and every chunk counts; every chunk's search is four searches and four times the time |
-| What is not measured | Whether the mean finds the neighbours every chunk's search would. The way to measure it: on a bundle with real vectors and links, the share of a concept's links among its three nearest | The key may change on that figure |
+| What is not measured | Which key finds the neighbours a reader would pick ([helixdb.md](helixdb.md) §8): the mean's against every chunk's search | To measure it: on a bundle with real vectors and links, the share of a concept's links among its three nearest. The key may change on that figure |
 | What the score is | The cosine the engine answers for that search | The index ranks; capsa compares nothing |
 | The candidates | The bundle's `draft` and `stable` concepts; three are kept | The write's answer gives the same three |
 | The edge | `NEAR` from a concept to a concept, with `score` and `embedding_model` | The model that made an edge is read off the edge |
