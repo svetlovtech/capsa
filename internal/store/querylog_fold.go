@@ -12,25 +12,22 @@ import (
 	"github.com/svetlovtech/capsa/internal/helixdb"
 )
 
-// The fold of the query log. Every search writes a row and no read may walk
-// the label for the statistics again: at 16 µs a row, QueryStats over the
-// label was 1.6 s at 100,000 rows (2026-12-05). The aggregates are kept in
-// counters instead — one node a tool in the label Counter, and a watermark
-// after which no row is folded yet — and a fold moves a page of rows into
-// them, off the search's path: never in the request that writes the row (a
-// counter grown there moved a write's p95 from 4.75 to 27.6 ms at eight
-// writers). QueryStats reads the counters and the unfolded tail; the
-// janitor folds a page a pass, and Stats folds a small one before it reads.
+// The fold of the query log. Every search writes a row, and no read may walk
+// the label for the statistics again (docs/helixdb.md). The aggregates are
+// kept in counters instead — one node a tool in the label Counter, and a
+// watermark after which no row is folded yet — and a fold moves a page of
+// rows into them, off the search's path: never in the request that writes
+// the row, where a counter grown slows every write. QueryStats reads the
+// counters and the unfolded tail; the janitor folds a page a pass, and Stats
+// folds a small one before it reads.
 
-// QueryLogFoldPage is one page of the janitor's fold: about 55 ms a read and
-// 5 ms a write at any depth of the log — a page costs its rows, not the
-// label (2026-12-05).
+// QueryLogFoldPage is one page of the janitor's fold: a page costs its rows,
+// not the label, at any depth of the log.
 const QueryLogFoldPage = 1000
 
 // queryLogFoldGrace is how long a row is left unfolded after the server
-// stamped it: a row can become visible after a row executed later than it
-// was (12 of 9,000 under eight writers), and a fold that stopped at the
-// head would pass it by for good.
+// stamped it: a row can become visible after a row executed later than it,
+// and a fold that stopped at the head would pass it by for good.
 const queryLogFoldGrace = time.Minute
 
 // queryLogTailRows is a page of the unfolded tail, what QueryStats reads
@@ -77,10 +74,8 @@ func (r *Repo) FoldQueryLog(ctx context.Context, limit int, now time.Time) (int,
 	return r.foldQueryLogRows(ctx, wm, rows)
 }
 
-// queryLogFoldPage is the page a fold takes: limit rows after the watermark
-// by `at`, cut in Go at its end — rows younger than the grace stay for the
-// next page, and a millisecond the limit cut in two stays whole — and read
-// whole: a row that did not decode is an error. An empty page folds nothing.
+// queryLogFoldPage is the page a fold takes (FoldQueryLog), read whole: a row
+// that did not decode is an error. An empty page folds nothing.
 func (r *Repo) queryLogFoldPage(ctx context.Context, limit int, wm int64, now time.Time) ([]Row, error) {
 	rows, err := r.Rows(ctx, NewPage(helixdb.LabelQueryLog).After("at", queryLogBound(wm)).Asc("at").Limit(limit).
 		Props("tool", "mode", "latency_ms", "results", "at"))
@@ -100,8 +95,7 @@ func (r *Repo) queryLogFoldPage(ctx context.Context, limit int, wm int64, now ti
 // its rows go into the counters of the tools it names — made before the
 // write, an idempotent request sent as often as it pleases — and the
 // watermark moves to the page's last row. It answers how many rows it took:
-// 0 and no error when the guard refused it (a page sent again, or by two
-// processes at once, lands once).
+// 0 and no error when the guard refused it.
 func (r *Repo) foldQueryLogRows(ctx context.Context, wm int64, rows []Row) (int, error) {
 	// The page is in the order of `at`: its last row is the newest.
 	last := rows[len(rows)-1].Time("at")
@@ -125,8 +119,7 @@ func (r *Repo) foldQueryLogRows(ctx context.Context, wm int64, rows []Row) (int,
 	return len(rows), nil
 }
 
-// QueryLogPrunePage is one page of the retention's delete: the oldest
-// folded rows, about PRUNE_MS ms a page (2026-12-05, BenchmarkH1Prune).
+// QueryLogPrunePage is one page of the retention's delete: the oldest folded rows.
 const QueryLogPrunePage = 1000
 
 // PruneQueryLog deletes at most limit rows of the query log older than
@@ -184,9 +177,9 @@ func queryLogFoldWrite(wm int64, sums map[string]*queryLogSum, hi time.Time) *wr
 		node, lane := fmt.Sprintf("_t%d", i), fmt.Sprintf("_l%d", i)
 		w.Lookup(node, helixdb.LabelCounter, propName, w.Str(fmt.Sprintf("n%d", i), helixdb.QueryLogCounter+tool))
 		// A tool's node is grown under the two lanes: the guard's and the
-		// lookup's. It is there — the ensure made it; a create inside the
-		// guarded write ran for a node already there (measured 2026-12-05:
-		// the unique index of Counter.name refused the second).
+		// lookup's. It is there — the ensure made it. A create inside the guarded
+		// write would run for a node already there, and Counter.name's unique index
+		// refuses the second.
 		w.When(lane, "_wg", helix.G().N(helix.NodeVar(node)).Limit(1))
 		t := helix.G().N(helix.NodeVar(node))
 		t = t.SetProperty("calls", helix.ExprProp("calls").Add(helix.ExprParam(w.I64(fmt.Sprintf("c%d", i), s.calls).Name)))
@@ -238,11 +231,9 @@ func queryLogBound(wm int64) int64 {
 }
 
 // cutQueryLogPage keeps what one fold may take of a page in the order of
-// `at`: the rows that are older than the grace, and — where the limit cut
-// the page — up to the last millisecond that is whole. A full page of one
-// millisecond is taken as it is: a thousand searches in a millisecond are
-// not cut again, and what follows them in that millisecond is the one loss
-// the fold has. Nothing is kept when no row is old enough.
+// `at`: the rows that are older than the grace and — where the limit cut the
+// page — up to the last millisecond that is whole (cutQueryLogBefore).
+// Nothing is kept when no row is old enough.
 func cutQueryLogPage(rows []Row, full bool, cutoff time.Time) []Row {
 	n := 0
 	for n < len(rows) && !rows[n].Time("at").After(cutoff) {
