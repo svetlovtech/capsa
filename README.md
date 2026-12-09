@@ -289,7 +289,7 @@ Each of these is a setting of the server's or of its host's; [docker-compose.yml
 - **An encrypted volume** for that directory — LUKS, or a provider's disk encryption — and **encrypted backups**. The first protects the drives when they are stolen; it does nothing while the file system is mounted.
 - **Telemetry off** (`HELIX_TELEMETRY_LEVEL=off`, as the compose file has it).
 
-[docs/hardening.md](docs/hardening.md) has the recipes: an authenticating TLS proxy, a versioned and encrypted S3 bucket and a restore into a fresh server.
+[docs/hardening.md](docs/hardening.md) starts with the three protections — the data on an encrypted directory with `capsa init --data-dir`, an authenticating TLS proxy, a backup under a key — and has the recipes: a versioned and encrypted S3 bucket and a restore into a fresh server.
 
 ### A copy of the data
 

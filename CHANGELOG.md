@@ -2,6 +2,8 @@
 
 ### Added
 
+- **cli** — `capsa init --data-dir DIR`: the HelixDB server's data on a directory of the operator's, in place of the named volume,
+  and a summary that says whether its disk is encrypted; [docs/hardening.md](docs/hardening.md) opens with the three protections.
 - **adminui** — the palette: Ctrl+K (⌘K on a Mac), `/` outside a text control or «Find…» in the rail opens one field over every
   screen, bundle and concept of every bundle — whatever their status and whatever a page's filter hides — found by path, title and
   description, in the query's other writings too (the look-alikes of a path, the other keyboard's layout); a choice opens the

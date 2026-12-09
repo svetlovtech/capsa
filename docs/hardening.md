@@ -1,5 +1,35 @@
 # Protect a self-hosted HelixDB
 
+## Three protections
+
+Each is a command of the host's: none is inside capsa, and none hides the data from the host's root or from
+the server's own process, which read it in the clear.
+
+1. The data on an encrypted directory. It must exist and be yours; the summary says whether its disk is
+   encrypted: `yes`, `no` or `unknown`.
+
+   ~~~bash
+   capsa init --docker --data-dir /srv/capsa-data
+   ~~~
+
+   - A disk the provider encrypts: any directory of yours on it.
+   - LUKS: `sudo cryptsetup open /dev/sdX capsa && sudo mount /dev/mapper/capsa /srv`, and the directory under `/srv`.
+   - gocryptfs: a directory under the mount gocryptfs opens.
+
+2. TLS and a bearer in front of the server, with the proxy of the next section.
+
+   ~~~bash
+   CAPSA_HELIX_API_KEY=<key> capsa init --helix https://db.example.test:8443
+   ~~~
+
+3. A backup under a key, after a clean stop of the server.
+
+   ~~~bash
+   tar -C /srv/capsa-data -cf - . | age -r "$recipient" -o graph.tar.age
+   ~~~
+
+The sections below are the record of each, run in a lab.
+
 The HelixDB server has no authentication of its own: its port is the
 operator's. Keep it on loopback, or behind a proxy that checks a bearer on
 every request. Keep its volume, the object-store cache and the backups on
