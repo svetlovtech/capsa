@@ -120,3 +120,124 @@ func (r *Repo) GetVersion(ctx context.Context, conceptID int64, n int) (*Version
 	}
 	return v, nil
 }
+
+// ImportBase is what a concept's versions say of the imports: whether its
+// newest version is one, and the content the newest of them stored.
+type ImportBase struct {
+	// Versions is how many versions the concept has; zero: none is recorded.
+	Versions int
+	// NewestImported is true when the newest version was written by an import.
+	NewestImported bool
+	// ImportHash is the content hash of the newest version an import wrote;
+	// "" when none did.
+	ImportHash string
+}
+
+// importActors are the actors an import's version carries when no mark was
+// kept: a version written by an older capsa is known by its actor alone.
+var importActors = map[string]bool{"cli": true, "cli:init": true}
+
+// ImportBases answers the ImportBase of each concept named, in one request:
+// every version's number, content hash, actor and mark. A concept that is
+// not there, or has no version, answers the zero value. No ids: an empty
+// answer and no request.
+func (r *Repo) ImportBases(ctx context.Context, conceptIDs []int64) (map[int64]ImportBase, error) {
+	bases := make(map[int64]ImportBase, len(conceptIDs))
+	for _, id := range conceptIDs {
+		bases[id] = ImportBase{}
+	}
+	if len(conceptIDs) == 0 {
+		return bases, nil
+	}
+	q := helix.ReadQuery("import_bases")
+	ids := q.ParamArray("ids", conceptIDs, helix.ParamTypeI64())
+	// A version's row carries its own id; the edges say whose it is.
+	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).OutE(helixdb.EdgeHasVersion).ValueMap("$from", "$to"))
+	q.VarAs("versions", helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeHasVersion).
+		ValueMap(propID, propVersion, "content_hash", "actor", propImported))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("edges", "versions"), &out); err != nil {
+		return nil, opErr("import bases", err)
+	}
+	edges, err := Rows(out["edges"])
+	if err != nil {
+		return nil, fmt.Errorf("import bases: %w", err)
+	}
+	owner := make(map[int64]int64, len(edges))
+	for i := range edges {
+		from, to := edges[i].Int64("$from"), edges[i].Int64("$to")
+		if err := edges[i].Err(); err != nil {
+			return nil, fmt.Errorf("import bases: %w", err)
+		}
+		owner[to] = from
+	}
+	versions, err := Rows(out["versions"])
+	if err != nil {
+		return nil, fmt.Errorf("import bases: %w", err)
+	}
+	// The newest version of each concept, and the newest its imports wrote.
+	tallies := make(map[int64]*importTally, len(conceptIDs))
+	for i := range versions {
+		row := &versions[i]
+		id, n, hash := row.ID(), row.Int(propVersion), row.Str("content_hash")
+		imported := row.Bool(propImported) || importActors[row.Str("actor")]
+		if err := row.Err(); err != nil {
+			return nil, fmt.Errorf("import bases: %w", err)
+		}
+		c, ok := owner[id]
+		if !ok {
+			continue
+		}
+		base, tally := bases[c], tallies[c]
+		if tally == nil {
+			tally = &importTally{}
+			tallies[c] = tally
+		}
+		tally.take(n, imported, hash, &base)
+		bases[c] = base
+	}
+	return bases, nil
+}
+
+// StoredConcept is a concept as the bundle's own listing shows it.
+type StoredConcept struct {
+	ID   int64
+	Hash string
+}
+
+// StoredHashes answers each concept of the bundle by path with its id and
+// the content hash it stores: one read, every row. An unknown bundle has none.
+func (r *Repo) StoredHashes(ctx context.Context, bundleID string) (map[string]StoredConcept, error) {
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("bundle_id", bundleID).Props(propID, propPath, "content_hash"))
+	if err != nil {
+		return nil, opErr(storedHashesOp, err)
+	}
+	out := make(map[string]StoredConcept, len(rows))
+	for i := range rows {
+		if err := rows[i].Err(); err != nil {
+			return nil, fmt.Errorf("%s: %w", storedHashesOp, err)
+		}
+		out[rows[i].Str(propPath)] = StoredConcept{ID: rows[i].ID(), Hash: rows[i].Str("content_hash")}
+	}
+	return out, nil
+}
+
+// storedHashesOp is the operation every error of StoredHashes carries.
+const storedHashesOp = "stored hashes"
+
+// importTally follows one concept's versions as they are read: the newest
+// of them, and the newest an import wrote.
+type importTally struct {
+	any, imported int
+}
+
+// take counts one version of the concept into its base.
+func (t *importTally) take(n int, imported bool, hash string, base *ImportBase) {
+	base.Versions++
+	if n > t.any {
+		t.any, base.NewestImported = n, imported
+	}
+	if imported && n > t.imported {
+		t.imported, base.ImportHash = n, hash
+	}
+}

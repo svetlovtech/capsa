@@ -79,6 +79,8 @@ var configSettings = []setting{
 	{name: "CAPSA_EMBEDDINGS_TIMEOUT_SECONDS", value: func(c *capsa.Config) string { return seconds(c.EmbeddingsTimeout) }, scope: shared},
 	{name: "CAPSA_EMBEDDINGS_RECIPE", value: func(c *capsa.Config) string { return c.EmbeddingsRecipe }, scope: shared,
 		note: "what text a chunk is embedded as: the model and the recipe are a vector's identity"},
+	{name: "CAPSA_EMBEDDINGS_USD_PER_MTOK", value: func(c *capsa.Config) string { return price(c.EmbeddingsUSDPerMTok) }, scope: shared,
+		note: "the price the embeddings' tokens are estimated at, in USD per million: the operator's figure, since capsa knows no provider's price"},
 	{name: "CAPSA_FTS_NORM", value: func(c *capsa.Config) string { return strconv.FormatBool(c.FTSNorm) }, scope: shared,
 		note: "the word search's opt-in normalisation: a chunk's normalised words under an index of their own"},
 	{name: "CAPSA_INDEX_INTERVAL_SECONDS", value: func(c *capsa.Config) string { return seconds(c.IndexInterval) }, scope: shared},
@@ -100,6 +102,8 @@ var configSettings = []setting{
 	{name: "CAPSA_RERANK_MIN_SCORE", value: func(c *capsa.Config) string {
 		return strconv.FormatFloat(float64(c.RerankMinScore), 'g', -1, 32)
 	}, scope: shared},
+	{name: "CAPSA_RERANK_USD_PER_MTOK", value: func(c *capsa.Config) string { return price(c.RerankUSDPerMTok) }, scope: shared,
+		note: "the price the reranker's tokens are estimated at, in USD per million: the operator's figure, since capsa knows no provider's price"},
 	{name: "CAPSA_INSTRUCTIONS_FILE", value: func(c *capsa.Config) string { return c.InstructionsFile }, scope: byFile},
 	{name: "CAPSA_MCP_MAX_RESULT_BYTES", value: func(c *capsa.Config) string { return strconv.Itoa(c.MaxResultBytes) }, scope: shared,
 		note: "the MCP server's own settings"},
@@ -141,6 +145,14 @@ func onOff(on bool) string {
 		return "on"
 	}
 	return "off"
+}
+
+// price is a price in USD per million tokens as `config show` writes it: "" when none is named.
+func price(p *float64) string {
+	if p == nil {
+		return ""
+	}
+	return strconv.FormatFloat(*p, 'g', -1, 64)
 }
 
 // newConfigShowCmd is `capsa config show`: no server is opened.

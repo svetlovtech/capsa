@@ -75,6 +75,12 @@ func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug stri
 	if err != nil {
 		return nil, nil, err
 	}
+	if apply {
+		// Before a fix is written: the policy refuses the run, not the first fix it would store.
+		if err := writable(b); err != nil {
+			return nil, nil, err
+		}
+	}
 	// Nothing is written until every fix is known to apply: a refused write
 	// changes nothing — rather than the concepts before it, and no row for
 	// the run.

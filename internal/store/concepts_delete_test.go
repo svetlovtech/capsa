@@ -17,17 +17,17 @@ func TestDeleteConceptsNotInKeepsWhatALeaseHolds(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
-	putConcept(t, r, b, "a", "a-0", "a-1")
-	putConcept(t, r, b, pathKept)
+	putImported(t, r, b, "a", "a-0", "a-1")
+	putImported(t, r, b, pathKept)
 	_, err := r.UpsertConceptIf(ctx, concept(b.ID, "a", "a-linked"), actorAgent, WriteOptions{
-		ExpectedVersion: 1, Links: []LinkInput{{Kind: kindLink, Path: pathKept}}})
+		ExpectedVersion: 1, Imported: true, Links: []LinkInput{{Kind: kindLink, Path: pathKept}}})
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), countEdges(ctx, t, r, helixdb.EdgeLinks))
 
 	task := func(path string) int64 {
 		c := concept(b.ID, path, path)
 		c.Type = okf.TaskType
-		res, err := r.UpsertConcept(ctx, c, actorAgent)
+		res, err := r.UpsertConceptIf(ctx, c, actorAgent, WriteOptions{Imported: true})
 		require.NoError(t, err)
 		return res.ID
 	}
@@ -90,4 +90,36 @@ func TestDeleteConceptsNotInKeepsWhatALeaseHolds(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), deleted)
 	assert.Equal(t, int64(0), keptCount)
+}
+
+// The prune takes back only what an import gave. A concept another way wrote, one an import wrote and
+// another way changed since, and one with no version on record stay though nothing keeps their path; the
+// count a prune's tenth is taken of is what an import gave.
+func TestPruneTakesBackOnlyWhatAnImportGave(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	putImported(t, r, b, "given")
+	putImported(t, r, b, "edited")
+	_, err := r.UpsertConceptIf(ctx, concept(b.ID, "edited", "edited in capsa"), actorAgent, WriteOptions{ExpectedVersion: 1})
+	require.NoError(t, err)
+	putConcept(t, r, b, "native")
+	seedTask(t, r, b, "tasks/made")
+
+	missing, native, total, err := r.MissingConcepts(ctx, b.ID, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"given"}, missing)
+	assert.ElementsMatch(t, []string{"edited", "native", "tasks/made"}, native)
+	assert.Equal(t, 1, total)
+
+	gone, held, err := r.DeleteConceptsNotIn(ctx, b.ID, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), gone)
+	assert.Zero(t, held)
+	_, err = r.GetConcept(ctx, b.ID, "given")
+	assert.ErrorIs(t, err, ErrNotFound)
+	for _, path := range []string{"edited", "native", "tasks/made"} {
+		_, err = r.GetConcept(ctx, b.ID, path)
+		assert.NoError(t, err, path)
+	}
 }

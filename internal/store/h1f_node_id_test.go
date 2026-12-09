@@ -41,10 +41,7 @@ func TestOneByID(t *testing.T) {
 // The prune's paths a test can reach, and the engine's diagnostics: a linked
 // concept deleted, two tasks kept under live leases — and `missing_indexes`
 // names no `Concept.$id` (a concept is
-// read back by its node id; a page on `$id` walks the label). The delete's
-// retry branch — the concept moved on since the page — has no deterministic
-// trigger without concurrency (a version bump between the page and the
-// delete); the diagnostics cover the paths a test can reach.
+// read back by its node id; a page on `$id` walks the label).
 func TestPruneLeavesNoConceptIDScan(t *testing.T) {
 	c := testdb.New(t) // the diagnostics client: the same server
 	r := newRepo(t)    // empties the graph again; the seed comes after both
@@ -52,16 +49,16 @@ func TestPruneLeavesNoConceptIDScan(t *testing.T) {
 	b := seedBundle(t, r, "kb")
 
 	// kept is linked into; a hangs on it and goes with the prune.
-	putConcept(t, r, b, pathKept)
-	putConcept(t, r, b, "a", "a-0")
+	putImported(t, r, b, pathKept)
+	putImported(t, r, b, "a", "a-0")
 	_, err := r.UpsertConceptIf(ctx, concept(b.ID, "a", "a-linked"), actorAgent, WriteOptions{
-		ExpectedVersion: 1, Links: []LinkInput{{Kind: kindLink, Path: pathKept}}})
+		ExpectedVersion: 1, Imported: true, Links: []LinkInput{{Kind: kindLink, Path: pathKept}}})
 	require.NoError(t, err)
 
 	task := func(path string) int64 {
 		tc := concept(b.ID, path, path)
 		tc.Type = okf.TaskType
-		res, err := r.UpsertConcept(ctx, tc, actorAgent)
+		res, err := r.UpsertConceptIf(ctx, tc, actorAgent, WriteOptions{Imported: true})
 		require.NoError(t, err)
 		return res.ID
 	}
