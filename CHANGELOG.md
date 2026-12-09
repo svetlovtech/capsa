@@ -6,7 +6,13 @@
 - **import** — a bundle's manifest, `x-capsa-links` and `x-capsa-write` in the frontmatter of its root `index.md`, is kept in the bundle's settings and written into the `index.md` an export makes: a bundle carries it through export and import.
 - **lint** — `CAPSA-W008` names a manifest value of the wrong shape (a warning: that import stores no manifest) and `CAPSA-I018` a key under capsa's prefix that capsa does not know (an info).
 - **cli** — the plugin of Claude Code installs the two hooks: `claude plugin marketplace add svetlovtech/capsa`, then `claude plugin install capsa@capsa`; [docs/hooks.md](docs/hooks.md) says what each host does with what they print.
+- **search** — near edges: each concept's three nearest of its bundle, made by the worker and by `capsa index` from the vectors it already has, with no provider and no model asked. `memory_get` answers them with `near: true` (`near_pending: true` until they are made), `capsa index` counts them as `near_edges` and `capsa stats` counts what waits as `near_waiting`.
 - **skills** — `capsa-curate`: a maintenance pass over a bundle — the concepts without a link, the pairs on one subject, what is stale and the linter's fixes — as one plan, and a write only after the user's yes.
+- **cli** — `capsa hook pre-compact --summary` prints the instruction for a compaction summary: what the summary keeps for the thread to survive, and the resume skill that finds the thread again; the plugin of Claude Code calls it.
+
+### Fixed
+
+- **import** — `capsa import` answers one document when its indexing step fails: the files are stored and the chunks embedded that were are counted in it.
 
 ## [0.3.7] - 2026-12-09
 

@@ -254,3 +254,36 @@ func TestDeleteTakesTheEdgesOfBothEnds(t *testing.T) {
 	require.True(t, ok, "%T came back, not a number", res.Rows[0][0])
 	assert.Equal(t, "2", n.String(), "a to m and m to a")
 }
+
+func TestCountNearWaitingCountsTheWaiting(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "near")
+	_, _, _ = nearThree(t, r, b)
+	n, err := r.CountNearWaiting(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, n, "a concept is created waiting")
+
+	_, _, err = r.NearPass(ctx, "m", "", 0)
+	require.NoError(t, err)
+	n, err = r.CountNearWaiting(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+
+	// A changed write makes the concept wait again, with the concepts that
+	// pointed to it.
+	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "d", "d, written again"), "seeder",
+		WriteOptions{Chunks: []ChunkInput{{Ord: 0, Heading: "d", Text: "d again"}}})
+	require.NoError(t, err)
+	n, err = r.CountNearWaiting(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, n)
+	assert.Len(t, nearWaiting(t, r), 3)
+}
+
+// Vectors that cancel have no mean direction: a concept built of them gets no search.
+func TestNearMeanOfVectorsThatCancelIsNoKey(t *testing.T) {
+	assert.Nil(t, nearMean([][]float32{{1, 0}, {-1, 0}, {0, 0}}), "opposite vectors cancel")
+	key := nearMean([][]float32{{2, 0}, {0, 2}})
+	assert.InDeltaSlice(t, []float32{nearCos, nearCos}, key, 1e-6, "otherwise the mean is a unit vector")
+}

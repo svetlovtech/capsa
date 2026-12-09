@@ -416,6 +416,53 @@ func TestIndexOnce(t *testing.T) {
 	assert.NotContains(t, logs.String(), pickyChunk)
 }
 
+// One pass of the worker makes the near edges in the tick that gave the
+// concepts their vectors; a concept whose chunk is still pending waits on.
+func TestIndexOnceMakesNearEdges(t *testing.T) {
+	client := testdb.New(t)
+	srv := NewServer(&Config{HelixURL: urlLocalHelix}, embed.NewFake(store.VectorDim))
+	logger, logs := logging()
+	require.NoError(t, srv.Start(t.Context(), client, logger))
+	logs.Reset()
+	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+	root := t.TempDir()
+	for i, p := range []string{"a", "b", "c"} {
+		body := "---\ntype: Note\n---\n# " + p + "\n\n" + p + " the note number " + string(rune('a'+i)) + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(root, p+".md"), []byte(body), 0o644))
+	}
+	_, err = srv.svc.ImportBundle(t.Context(), "test", root, "kb", false, false)
+	require.NoError(t, err)
+
+	srv.indexOnce(t.Context())
+	waiting, err := srv.svc.NearWaiting(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, waiting, "the edges are made in the tick that embedded the chunks")
+	assert.Contains(t, logs.String(), "capsa: near edges made", "concepts=3")
+	assert.Empty(t, srv.nearAfter, "a short page: the next pass starts from the beginning")
+	v, err := srv.svc.GetConcept(t.Context(), tok, "kb", "a")
+	require.NoError(t, err)
+	edges, pending, err := srv.svc.NearEdges(t.Context(), v)
+	require.NoError(t, err)
+	assert.False(t, pending)
+	require.Len(t, edges, 2, "the two other concepts of the bundle")
+	assert.Equal(t, "b", edges[0].Path)
+
+	// A concept whose chunk the provider refuses keeps waiting: the pass leaves it alone.
+	logs.Reset()
+	srv = NewServer(&Config{HelixURL: urlLocalHelix}, &picky{Fake: embed.NewFake(store.VectorDim)})
+	require.NoError(t, srv.Start(t.Context(), client, logger))
+	root = t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "d.md"), []byte("---\ntype: Note\n---\n# d\n\n"+pickyChunk+" is a chunk the model cannot take.\n"), 0o644))
+	_, err = srv.svc.ImportBundle(t.Context(), "test", root, "kb", false, false)
+	require.NoError(t, err)
+	srv.indexOnce(t.Context())
+	waiting, err = srv.svc.NearWaiting(t.Context())
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, waiting)
+	assert.NotContains(t, logs.String(), "capsa: near edges made", "nothing was made, and nothing is said")
+}
+
 // pickyChunk marks a chunk the picky provider cannot take.
 const pickyChunk = "PICKY-CHUNK-5e1"
 

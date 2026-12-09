@@ -128,28 +128,29 @@ The writes, the optional reranker stage and the indexing worker are in
 
 ### Near edges
 
-Study, not built (2026-12-09): nothing is stored and no tool answers an edge.
-The figures and what is not measured are in [helixdb.md](helixdb.md) §5 and §8.
-
 A near edge goes from a concept to one of the three concepts of its bundle
 nearest to it by the vectors of its chunks. The vectors are there already: the
 pass that makes the edges calls no provider and no model, and a model switch
-makes them again as it makes the vectors. `memory_get` would answer them when
-asked (`near: true`). The answer a write gives (`memory_store`'s `near`) stays:
-it is asked at once, of a new path whose chunks have no vector yet, so it
-cannot wait for the pass. The two would share a count and a rule for candidates.
+makes them again as it makes the vectors. The worker runs the pass after the
+chunks' vectors, a page of 256 concepts a tick; `capsa index` runs it to the
+end. `memory_get` answers them when asked (`near: true`), or says
+`near_pending: true` while they are not made. The answer a write gives
+(`memory_store`'s `near`) stays a search at once: a new path's chunks have no
+vector yet, so it cannot wait for the pass. The figures are in
+[helixdb.md](helixdb.md) §5.
 
-| Question | Default | Reason |
+| Question | Decision | Reason |
 |---|---|---|
 | Which vector asks | The mean of the concept's vectors, one search a concept | It costs what the first chunk's search costs and every chunk counts; every chunk's search is four searches and four times the time |
+| What is not measured | Which key finds the neighbours a reader would pick ([helixdb.md](helixdb.md) §8): the mean's against every chunk's search | To measure it: on a bundle with real vectors and links, the share of a concept's links among its three nearest. The key may change on that figure |
 | What the score is | The cosine the engine answers for that search | The index ranks; capsa compares nothing |
 | The candidates | The bundle's `draft` and `stable` concepts; three are kept | The write's answer gives the same three |
 | The edge | `NEAR` from a concept to a concept, with `score` and `embedding_model` | The model that made an edge is read off the edge |
-| How a waiting concept is found | A property of the concept, `near_model`, written in the request that writes its edges | A concept with no neighbour would be searched again at every pass |
-| A model switch | The adopt pass marks the edges of another model; they are not answered, and the pass makes them again | An edge another model made is never answered, as such a vector is never ranked |
-| A changed write | Drops the concept's edges, out and in; the concepts that pointed to it are made again | Its vectors are new, and so is the score of an edge that points to it |
+| How a waiting concept is found | Two properties of the concept: `near_queued`, its key while it waits, and `near_model`, the identity that made its edges | A concept with no neighbour would be searched again at every pass |
+| A model switch | The adopt pass makes every concept wait again; an edge of another model is not answered meanwhile | An edge another model made is never answered, as such a vector is never ranked |
+| A changed write | Drops the concept's edges, out and in, and makes the concept and the concepts that pointed to it wait again | Its vectors are new, and so is the score of an edge that points to it |
 | A delete | The edges go with the concept | Nothing is left pointing at what is gone |
-| Where the pass runs | In the worker's interval after the vectors, a page of 256 concepts a pass; `capsa index` runs it to the end | The import already waits for the indexer |
+| Where the pass runs | In the worker's interval after the vectors, a page of 256 concepts a tick; `capsa index` runs it to the end | The import already waits for the indexer |
 | A reranker | Never asked | No model in the pass |
 
 ## 4. Embedding model
@@ -235,6 +236,7 @@ A day is given where the decision has one. The tables behind the comparisons are
 | — | Vectors with a key-term boost as the default ranking | Free, and identifiers stay findable | Vectors alone |
 | — | No LLM in retrieval; a cross-encoder reranker only as an opt-in second stage | An LLM rerank of the top 15: R@5 93 % against 91 %, for 5–30 s and tokens a query. `rerank-3-lite` through the product: 80.0 → 90.0 % R@5 (2026-12-05) | An LLM in retrieval; the reranker by default |
 | 2026-12-03 | `memory_search` has no `mode` argument | The vectors beat the word search in every category, identifiers included (`exact` 87 % against 47 %) | A word search on demand; a literal search |
+| 2026-12-09 | Near edges are made from the vectors a concept already has, by the mean of its chunks' vectors; no model is asked | One search a concept costs what the first chunk's search does and every chunk counts | Every chunk's search (not measured, §3); a reranker |
 | — | No hybrid of vectors and words | Reciprocal rank fusion: 89 % against 91 % R@5 on the repository-docs corpus, 74–79 % against 87 % on `agentops-okf` (2026-12-04) | Reciprocal rank fusion |
 | — | No GraphRAG for ranking | Expansion over the links scored MRR 0.61 against 0.68 | Ranking over the links |
 | — | Bearer tokens with scopes | No signing key to leak; revocation is a timestamp | JWT |
@@ -273,6 +275,8 @@ Rejected outright: typed relations, MCP resources as a second read path for conc
 - stdio transport (`capsa mcp`), the admin console, the OKF linter
   ([`lint.md`](lint.md)), the distribution chain ([`releases.md`](releases.md))
   — done.
+- Near edges, made from the stored vectors and answered by `memory_get` with
+  `near: true` — done (§3). The console's map does not draw them yet.
 
 - Consolidation and forgetting — the queue is done and capsa calls no model. Not
   built: `memory_restore` and reopening an episode, the built-in worker behind
