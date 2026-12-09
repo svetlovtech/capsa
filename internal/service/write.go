@@ -1,7 +1,5 @@
 package service
 
-// A concept's write: the expected version, the decision on what the store has, the one request, and what follows it
-
 import (
 	"context"
 	"errors"
@@ -13,17 +11,14 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// PutConcept stores a concept from its whole file content: a new concept, or
-// a new version of an existing one. Unchanged content is a no-op (Changed
-// false). The concept is chunked and embedded at once when the provider
-// answers; when it does not, the chunks wait for the worker. ExpectVersion
-// refuses the write when the concept is not at the version the caller read.
-// A Task is refused with store.ErrLeaseHeld while another token holds its
-// lease. A `verified` event that is added or changed takes `admin`
-// (mayVerify); a put whose text differs while `generated.at` did not move
-// is a generation capsa stamps, so the concept reads as unverified. The
-// write is one request, and a write that creates the path links, in a second
-// step, the concepts that linked to it while it was missing.
+// PutConcept stores a concept from its whole file content: a new concept, or a new version of an
+// existing one; unchanged content is a no-op (Changed false). The concept is chunked and embedded at once
+// when the provider answers; when it does not, the chunks wait for the worker. ExpectVersion refuses the
+// write when the concept is not at the version the caller read. A Task is refused with store.ErrLeaseHeld
+// while another token holds its lease. A `verified` event that is added or changed takes `admin`
+// (mayVerify); a put whose text differs while `generated.at` did not move is a generation capsa stamps,
+// so the concept reads as unverified. The write is one request; a write that creates the path links, in a
+// second step, the concepts that linked to it while it was missing.
 func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, conceptPath, content string, opts ...WriteOption) (*ConceptView, bool, error) {
 	v, created, _, err := s.putConceptResult(ctx, tok, slug, conceptPath, content, opts...)
 	return v, created, err
@@ -63,19 +58,15 @@ func (s *Service) putConceptResult(ctx context.Context, tok *store.Token, slug, 
 // again and decided again this many times, then it answers the conflict.
 const writeAttempts = 4
 
-// writeConcept is a concept write on the store: a read, the decisions on
-// what it saw, and ONE request — the concept, its chunks, its links, the
-// episodes it cites and the audit row, the request's last entry — so
-// everything here lands together or not at all.
+// writeConcept is a concept write on the store: a read, the decisions on what it saw, and ONE request —
+// the concept, its chunks, its links, the episodes it cites and the audit row, the request's last entry —
+// so everything here lands together or not at all.
 //
-// The read is not locked. It holds because the write carries the version it
-// saw: two writers that read the same version cannot both pass, and a stale
-// answer comes back as a conflict, which the service answers with a new
+// The read is not locked. It holds because the write carries the version it saw: two writers that read
+// the same version cannot both pass, and a stale answer comes back as a conflict, answered with a new
 // pre-read (writeAttempts) unless the caller's write is a checked one.
 //
-// The bundle is a stored one or a draft the request creates: a refused
-// write leaves no empty bundle behind. A caller that resolved the bundle
-// and read the path hands both (inBundle, justRead).
+// The bundle is a stored one or a draft the request creates: a refused write leaves no empty bundle behind.
 func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p string, c *okf.Concept, o writeOptions) (*store.Bundle, *store.Concept, store.UpsertConceptResult, error) {
 	var res store.UpsertConceptResult
 	b, known, knownNow, err := s.writeBundle(ctx, tok, slug, o)
@@ -101,9 +92,8 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 	return s.storedBundleOf(ctx, slug, b), row, res, nil
 }
 
-// writeBundle is the bundle a write goes into, and what the caller read of
-// the path: the bundle and the read it hands (o.resolved), else the bundle
-// looked up for a write.
+// writeBundle is the bundle a write goes into, and what the caller read of the path: the bundle and
+// the read it hands (o.resolved), else the bundle looked up for a write.
 func (s *Service) writeBundle(ctx context.Context, tok *store.Token, slug string, o writeOptions) (b *store.Bundle, known *store.Concept, knownNow bool, err error) {
 	if r := o.resolved; r != nil {
 		b, known, knownNow = r.bundle, r.stored, r.read
@@ -140,11 +130,9 @@ func (s *Service) storedBundleOf(ctx context.Context, slug string, b *store.Bund
 	return b
 }
 
-// decideConcept reads what a write meets — the concept it overwrites, nil for
-// a new path — and judges it: the type rule, the trust rule, the episodes it
-// cites. It answers the concept to store, the row to write and what the
-// write met. What the caller read a moment ago (known, when knownNow) is
-// the read.
+// decideConcept reads what a write meets — the concept it overwrites, nil for a new path — and judges
+// it: the type rule, the trust rule, the episodes it cites. It answers the concept to store, the row to
+// write and what the write met. What the caller read a moment ago (known, when knownNow) is the read.
 func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.Bundle, p string, c *okf.Concept, o writeOptions, known *store.Concept, knownNow bool) (next *okf.Concept, row, stored *store.Concept, err error) {
 	stored, err = s.metConcept(ctx, b, p, known, knownNow)
 	if err != nil {
@@ -163,8 +151,8 @@ func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.
 	return c, row, stored, nil
 }
 
-// metConcept is what a write meets — the concept it overwrites, nil for a new
-// path. What the caller read a moment ago (known, when knownNow) is the read.
+// metConcept is what a write meets — the concept it overwrites, nil for a new path — read now, or
+// the caller's read when known.
 func (s *Service) metConcept(ctx context.Context, b *store.Bundle, p string, known *store.Concept, knownNow bool) (stored *store.Concept, err error) {
 	switch {
 	case knownNow:
@@ -184,9 +172,8 @@ func (s *Service) metConcept(ctx context.Context, b *store.Bundle, p string, kno
 	return stored, nil
 }
 
-// checkCitedEpisodes is the two rules a write that cites episodes
-// (DerivedFrom) meets: every id is an episode of this bundle — a foreign one
-// is not provenance — and a human-reviewed concept is not rewritten by it.
+// checkCitedEpisodes is the two rules a write that cites episodes (DerivedFrom) meets: every id is
+// an episode of this bundle — a foreign one is not provenance — and a human-reviewed concept is not rewritten by it.
 func (s *Service) checkCitedEpisodes(ctx context.Context, b *store.Bundle, p string, o writeOptions, stored *store.Concept) error {
 	if o.derivedFrom == nil {
 		return nil
@@ -207,8 +194,7 @@ func (s *Service) checkCitedEpisodes(ctx context.Context, b *store.Bundle, p str
 	return nil
 }
 
-// rowToWrite is the concept to store and its row, under the generation rule:
-// a put whose text differs while `generated.at` did not move is a generation capsa stamps.
+// rowToWrite is the concept to store and its row, under the generation rule of PutConcept.
 func (s *Service) rowToWrite(tok *store.Token, b *store.Bundle, p string, c *okf.Concept, stored *store.Concept) (next *okf.Concept, row *store.Concept, err error) {
 	row = s.conceptRow(b.ID, c)
 	if stored == nil {
@@ -243,11 +229,9 @@ func storeWrite(tok *store.Token, o writeOptions, c *okf.Concept, stored *store.
 			so.ExpectedVersion = stored.Version
 		}
 	}
-	// The lease invariant: a claimed task is changed by its holder's hand
-	// only. A put of a Task — or of anything over a Task — is refused while a
-	// lease another token holds sits on it. A caller that carries no token
-	// holds no lease, so any live lease refuses its write; the janitor alone
-	// removes the lease that ran out before its write.
+	// A claimed task is changed by its holder's hand only: a put of a Task — or of anything over a Task —
+	// is refused while a lease another token holds sits on it. A caller that carries no token holds no lease,
+	// so any live lease refuses its write; the janitor alone removes the lease that ran out before its write.
 	if c.Type == okf.TaskType || (stored != nil && stored.Type == okf.TaskType) {
 		switch {
 		case o.exceptLeaseOf != "", o.anyLeaseRefuses:
@@ -261,10 +245,9 @@ func storeWrite(tok *store.Token, o writeOptions, c *okf.Concept, stored *store.
 	return so
 }
 
-// written is what comes after a write committed: a write that created the
-// path links the concepts that linked to it while it was missing (a failure
-// there is a warning), the concept is indexed when it changed, and the view
-// says whether it did.
+// written is what comes after a write committed: a write that created the path links the concepts
+// that linked to it while it was missing (a failure there is a warning), and the concept is indexed
+// when it changed.
 func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Concept, res store.UpsertConceptResult) (*ConceptView, bool, error) {
 	if res.Created {
 		if _, err := s.repo.RelinkBundle(ctx, b.Slug, row.Path, linksOfStored); err != nil {
@@ -284,18 +267,16 @@ func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Conce
 	return v, res.Created, err
 }
 
-// oneLine keeps a value of the request on one line of the log: a line break
-// in a path or in an error's text would forge a line of the log. The two
-// strings.ReplaceAll is the shape CodeQL's go/log-injection reads as a
-// sanitizer (looked up 2026-12-07).
+// oneLine keeps a value of the request on one line of the log: a line break in a path or in an
+// error's text would forge a line of the log. The two strings.ReplaceAll is the shape CodeQL's
+// go/log-injection reads as a sanitizer (looked up 2026-12-07).
 func oneLine(s string) string {
 	s = strings.ReplaceAll(s, "\r", " ")
 	return strings.ReplaceAll(s, "\n", " ")
 }
 
-// leaseHeldOn words a put refused because another token holds the lease of
-// the task it writes: the holder and until when. When the lease moved on
-// between the refusal and this read, the bare answer is the true one.
+// leaseHeldOn words a put refused because another token holds the lease of the task it writes: the
+// holder and until when. When the lease moved on between the refusal and this read, the bare answer is the true one.
 func (s *Service) leaseHeldOn(ctx context.Context, c *store.Concept, tok *store.Token) error {
 	lease, has, err := s.repo.GetTaskLease(ctx, c.ID)
 	if err != nil || !has || lease.TokenID == tok.ID {
@@ -305,10 +286,9 @@ func (s *Service) leaseHeldOn(ctx context.Context, c *store.Concept, tok *store.
 		store.ErrLeaseHeld, c.Path, lease.Holder, lease.LeaseUntil.UTC().Format(time.RFC3339))
 }
 
-// DeprecateConcept marks a concept deprecated in its own frontmatter, with
-// an optional replacement, and stores that as a new version. ExpectVersion
-// is checked as on PutConcept. Deprecating a concept that is deprecated
-// already changes nothing (Changed false).
+// DeprecateConcept marks a concept deprecated in its own frontmatter, with an optional replacement,
+// and stores that as a new version. ExpectVersion is checked as on PutConcept. Deprecating a concept
+// that is deprecated already changes nothing (Changed false).
 func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, conceptPath, supersededBy string, opts ...WriteOption) (*ConceptView, error) {
 	if o := writeOpts(opts); o.versionChecked && o.expectedVersion < 1 {
 		// "Must not exist" on a deprecation is a contradiction: the concept is
