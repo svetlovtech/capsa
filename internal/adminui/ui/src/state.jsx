@@ -211,7 +211,7 @@ export default function StateScreen({ release }) {
 
       {s && (
         <dl className="figures">
-          <ReleaseFigure release={release} />
+          <ReleaseFigure release={release} version={health?.data?.version} />
           <Figure term="Search" value={s.embeddings ? 'vector and word' : 'words only'} at={status.at}>
             {s.reranker ? <p>Reranker: {s.reranker}.</p> : <p>No reranker is configured.</p>}
             {!s.embeddings && (

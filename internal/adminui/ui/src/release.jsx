@@ -13,9 +13,10 @@ import { Figure, When } from './ui.jsx'
 // to State, so a check asked there moves the foot too. It reads once a mount
 // and again on `read`; `check` asks one now and reads its answer back.
 export function useRelease() {
-  // answer: { data, at, error }. data is the route's answer or, to a session
-  // restricted to its bundles — the route is the whole installation's — the
-  // running version alone, as `restricted`, read from /healthz.
+  // answer: { data, at, error }. data is the route's answer or, when the
+  // route said nothing, the running version alone, as `health`, read from
+  // /healthz — to a session restricted to its bundles the route is refused
+  // whole. error is a read that failed: the clause then names its status.
   const [answer, setAnswer] = useState({ data: null, at: null, error: null })
   // held: { until, at } — when a 429's Retry-After has passed, and the moment
   // of the ask. null when nothing holds the ask.
@@ -31,14 +32,12 @@ export function useRelease() {
     try {
       data = await api.get('/api/admin/update')
     } catch (err) {
-      if (err.status !== 403) {
-        error = err
-      } else {
-        try {
-          data = { current: (await api.get('/healthz')).version, state: 'restricted' }
-        } catch {
-          // Nothing is known of the installation to this session: the foot says no version.
-        }
+      // The version is always said: when the route answers nothing, /healthz names it.
+      error = err.status === 403 ? null : err
+      try {
+        data = { current: (await api.get('/healthz')).version, state: 'health' }
+      } catch {
+        // Neither answered: the foot says no version, and the clause names the route's status.
       }
     }
     setAnswer({ data, at, error })
@@ -104,20 +103,25 @@ function checked(update) {
 // it, by the check's state — the news in the accent ink with the release and
 // when it was checked, «the latest», a failure as a quiet clause, or nothing.
 // After «Check now» the line is a status, read as one sentence.
-export function ReleaseFigure({ release }) {
+export function ReleaseFigure({ release, version }) {
   const update = release?.data
-  if (!update || update.state === 'restricted') return null
+  // A read that failed keeps the figure: the version the page already has,
+  // the status and the way forward.
+  if (release?.error) {
+    return (
+      <Figure term="Release" value={`capsa ${version || update?.current || '—'}`}>
+        <p className="release-note">
+          The release was not read: capsa answered {release.error.status || 'nothing'}. Refresh reads it again.
+        </p>
+      </Figure>
+    )
+  }
+  if (!update || update.state === 'health') return null
   const status = release.asked ? 'status' : undefined
   const news = newsOf(update)
   const url = news ? releaseURL(update.url) : null
   let line = null
-  if (release.error) {
-    line = (
-      <p className="release-note">
-        The release was not read: capsa answered {release.error.status || 'nothing'}. Refresh reads it again.
-      </p>
-    )
-  } else if (news) {
+  if (news) {
     line = (
       <p className="release-news" role={status}>
         <strong>{`${versionOf(update.latest)}\u00a0is out`}</strong>
