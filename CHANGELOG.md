@@ -8,6 +8,10 @@
 - **mcp** — `memory_get` takes `section` (one section by its heading, as `memory_edit` names it) and `version` (the file as it was written then): a caller reads the part it needs instead of paging a file by bytes.
 - **mcp** — the Events extension (`io.modelcontextprotocol/events`) over the change feed: `events/list`, `events/poll` and, on `/mcp`, `events/stream` — each change sent as a frame of identifiers under the token's restriction, with a heartbeat; [docs/mcp.md](docs/mcp.md) §6a is the contract.
 
+### Changed
+
+- **admin** — a session's token is named by the login of its user: a write made from the console is audited as `admin:user:<login>`, a lease it takes is held by `user:<login>` and its generation stamp is `capsa/user:<login>`; a session that carries no login keeps a name by the user's id.
+
 ## [0.3.8] - 2026-12-09
 
 Near edges on every concept and `near` on `memory_get`, two hooks for a host's session with a plugin for Claude Code, the `capsa-curate` skill, a card of the open work on Today, and an import that answers one document when its indexing step fails.
