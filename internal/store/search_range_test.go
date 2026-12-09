@@ -231,6 +231,8 @@ func TestCreatedRangeCost(t *testing.T) {
 				{"no range", Filter{}, nil, nil},
 				{"every concept", Filter{CreatedAfter: allAfter, CreatedBefore: allBefore}, nil, nil},
 				{"a tenth", Filter{CreatedAfter: tenthAfter, CreatedBefore: tenthBefore}, nil, nil},
+				{"since the middle, one bound", Filter{CreatedAfter: datedBase.Add(datedYear / 2)}, nil, nil},
+				{"before the middle, one bound", Filter{CreatedBefore: datedBase.Add(datedYear / 2)}, nil, nil},
 			}
 			// Every case is warmed before any is measured: the first reads
 			// of a graph are the slow ones, and no case may pay for them alone.
@@ -261,8 +263,17 @@ func TestCreatedRangeCost(t *testing.T) {
 						recall++
 					}
 				}
-				t.Logf("n=%d %s, %s: p50 %s, p95 %s, hits outside the range %d, of the exact first five in range the answer holds %d",
-					n, m.name, c.name, pct(c.times, 50), pct(c.times, 95), outside, recall)
+				// Of the answer's rows, how many stand where the answer
+				// without the range has the same concept: 20 of 20 is the
+				// search's own answer.
+				same := 0
+				for j := range c.hits {
+					if j < len(cases[0].hits) && cases[0].hits[j].Path == c.hits[j].Path {
+						same++
+					}
+				}
+				t.Logf("n=%d %s, %s: p50 %s, p95 %s, hits outside the range %d, rows where the answer without the range has the same concept %d of %d, of the exact first five in range the answer holds %d",
+					n, m.name, c.name, pct(c.times, 50), pct(c.times, 95), outside, same, len(c.hits), recall)
 			}
 		}
 		added := engineAdded(before, engineQueries(ctx, t, r.client, diagnosed))
