@@ -173,9 +173,8 @@ func respond(w http.ResponseWriter, v any, err error) {
 // and 500 for one this package does not know, so add it here with the
 // method: ErrInvalidVersion is an expected_version that makes no sense
 // where it was given, ErrInvalidSection an edit that cannot be made,
-// ErrTaskBody a section edit of a task, ErrInvalidEpisode a text
-// memory_remember cannot store; ErrSectionNotFound — a heading the body
-// does not have — is 404, like a version that is no version.
+// ErrTaskBody a section edit of a task; ErrSectionNotFound — a heading the
+// body does not have — is 404, like a version that is no version.
 func errorStatus(err error) int {
 	status := http.StatusInternalServerError
 	if code, ok := httpx.StatusCodeOf(err); ok {
@@ -189,16 +188,15 @@ func errorStatus(err error) int {
 	case errors.Is(err, service.ErrInvalidConcept), errors.Is(err, service.ErrInvalidPath),
 		errors.Is(err, service.ErrInvalidScope), errors.Is(err, service.ErrInvalidQuery),
 		errors.Is(err, service.ErrInvalidTask), errors.Is(err, service.ErrNotATask),
-		errors.Is(err, service.ErrTaskNotReady), errors.Is(err, service.ErrInvalidInbox),
-		errors.Is(err, service.ErrInvalidConsolidation), errors.Is(err, service.ErrInvalidDerivedFrom),
+		errors.Is(err, service.ErrTaskNotReady),
 		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup), errors.Is(err, service.ErrInvalidTokenName),
 		errors.Is(err, service.ErrInvalidVersion), errors.Is(err, service.ErrTaskBody),
-		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidEpisode):
+		errors.Is(err, service.ErrInvalidSection):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
 		errors.Is(err, store.ErrLeaseHeld),
-		errors.Is(err, service.ErrVersionConflict), errors.Is(err, service.ErrHumanReviewed):
+		errors.Is(err, service.ErrVersionConflict):
 		status = http.StatusConflict
 	}
 	if status == http.StatusInternalServerError && strings.Contains(err.Error(), "unique constraint") {
