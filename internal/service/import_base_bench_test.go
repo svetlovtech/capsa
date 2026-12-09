@@ -65,14 +65,15 @@ func (t *baseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func (t *baseTransport) resetAll() {
-	t.countingTransport.reset()
+	t.reset()
 	t.reads, t.writes = 0, 0
 }
 
 // baseRepo is a repository on the server the client names, every request of it counted.
 func baseRepo(b *testing.B, c *helixdb.Client) (*store.Repo, *baseTransport) {
 	b.Helper()
-	t := &baseTransport{countingTransport: countingTransport{base: http.DefaultTransport}}
+	t := &baseTransport{}
+	t.base = http.DefaultTransport
 	cc, err := helixdb.New(c.URL(), helixdb.WithHTTPClient(&http.Client{Transport: t}))
 	if err != nil {
 		b.Fatal(err)
@@ -121,6 +122,7 @@ func timeRead(b *testing.B, tr *baseTransport, run func() error) baseRead {
 }
 
 func (r baseRead) log(b *testing.B, what string) {
+	b.Helper()
 	b.Logf("READ %s: %s / %s; %d to %d requests, %d bytes asked, %d answered",
 		what, r.p50.Round(time.Microsecond), r.p95.Round(time.Microsecond), r.requests[0], r.requests[1], r.requestBytes, r.answerBytes)
 }
