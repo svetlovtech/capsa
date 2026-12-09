@@ -22,7 +22,7 @@ Tick a box when the call answered and its answer was read.
 - [ ] The findings: `okf_lint` with `bundle` and `fix: "none"`.
   - Read `findings` by rule: `CAPSA-I015` names the concepts without a link, `OKF-I005` the stale ones, `CAPSA-I017` the pairs on one title, `OKF-I007` the links to a concept nobody wrote.
   - A finding with a `fix` is a line edit the linter makes by itself: a title, a description, a quoted version.
-  - `truncated: true`: `findings_total` says how many are not in the page; the rest is read with `path`, a folder at a time.
+  - `truncated: true`: the page holds less than `findings_total`; the rest is the next pass's. `path` lints one concept, never a folder.
   - A finding names a file, with `.md`; `memory_get` takes its `path` as it is.
 
 ## 2. What is proposed
@@ -46,7 +46,7 @@ would change in it, and the tool that changes it:
 
 | The line | The write |
 | --- | --- |
-| A link | `memory_edit` with `append: true`: a `Related` section, one link whose text carries its verb |
+| A link | `memory_edit`: a `Related` section that is not there, with `append: true`; one that is there, replaced by its text with the link. The link's text carries its verb |
 | A merge | `memory_edit` of the concept that stays; then `memory_deprecate` of the other, with `superseded_by` |
 | A refresh | `memory_store` of the content whole, its `stale_after` moved |
 | A deprecation | `memory_deprecate`, with `superseded_by` when one concept replaces it |
@@ -60,7 +60,7 @@ approves those alone.
 
 - [ ] Each approved line, with `expected_version` from a `memory_get` read just before the write.
   - A version conflict: `memory_get` again, the change again, at most three times; then the line is left, and the report says so.
-- [ ] `okf_lint` with `fix: "apply"` when the user said yes to the line edits.
+- [ ] `okf_lint` with `fix: "apply"` only after a yes to every line edit of the dry run: the call takes the whole bundle. A yes to some alone: no `apply`; each is written to its concept by `memory_store`, whole, with that line edited.
 - [ ] `memory_health` with `bundle` again: its figures beside the first ones say what the pass changed.
 
 ## 5. The report
