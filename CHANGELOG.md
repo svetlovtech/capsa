@@ -13,6 +13,7 @@
 - **adminui** — Replay, the third screen of Activity (`/admin/replay`): a bundle's concepts as the Map's stars, played event by event over
   its change feed, its notes and its searches, with Play, a speed, a scrubber and a window of 30 days, 90 days or all; the same frame is a list
   under the canvas.
+- **adminui** — a concept opened from the catalogue, the Search's hits or the Map's list has a line on its pane: where it stands in the list, and Previous and Next. `j` and `k` are the two ways; Escape returns to the list, the Search's results as they were.
 
 ### Changed
 
