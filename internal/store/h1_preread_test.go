@@ -235,11 +235,10 @@ func byText(rows []Row) map[string]*Row {
 
 // A write asks for no vector and sends none back: its read sees the concept,
 // its files and each chunk's ordinal, heading and text, and the request
-// itself takes, for a row with a stored twin, ONE stored chunk of the lane's
-// with its heading and text — kept as it stands, vector, model and flag with
-// it, under the row's ordinal; a row with none is a new pending node; what
-// no row took goes. It was a read of every vector and a write of every
-// vector back, 4.2 KB a chunk each way.
+// itself takes, for a row with a stored twin, one stored chunk of the
+// lane's with its heading and text — kept as it stands, vector, model and
+// flag with it, under the row's ordinal; a row with none is a new pending
+// node; what no row took goes.
 func TestAWriteMovesNoVectorAndKeepsTheChunkNodes(t *testing.T) {
 	base := testdb.New(t)
 	wire := &vectorWire{base: http.DefaultTransport}
@@ -369,12 +368,11 @@ func TestARowTakesOneStoredChunkOnce(t *testing.T) {
 }
 
 // A write whose read found the concept carries no create lane when no version
-// is expected: the lane would stand beside the update one and be refused, and
-// the engine walked its rows — every row of the stored chunking — for
-// nothing. So the stored chunking sends no row with or without an expected
-// version, and a write on a bundle the caller holds is two requests. A
-// concept removed between the read and the write is read again and made by
-// the create lane then: one round more, every chunk a new pending node.
+// is expected: the lane would stand beside the update one and be refused. The
+// stored chunking sends no row with or without an expected version, and a
+// write on a bundle the caller holds is two requests. A concept removed
+// between the read and the write is read again and made by the create lane
+// then: one round more, every chunk a new pending node.
 func TestNoCreateLaneOnceTheReadFoundTheConcept(t *testing.T) {
 	base := testdb.New(t)
 	wire := &vectorWire{base: http.DefaultTransport}

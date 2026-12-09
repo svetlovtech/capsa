@@ -35,15 +35,15 @@ import (
 // them), and what identifies the task.
 var leaseProps = []string{propID, propPath, propVersion, leaseToken, leaseHolder, leaseClaimedAt, leaseUntil, leaseSession, leaseHarness, leaseMachine}
 
-// // Claimant is who takes a lease: the holder — a free name, the token's
-// // unless the caller passes one — and beside it the session, the harness and
-// // the machine the board names. Each of the three is an identifier —
-// // [A-Za-z0-9._@:-], 1 to 100 characters — or the claim is refused
-// // (ErrBadClaimant); an empty one is absent on the task's node, and unknown
-// // in a view — never guessed. The `@` is the transport's own form of a
-// // harness, `clientInfo.name@version`.
+// Claimant is who takes a lease: the holder — a free name, the token's
+// unless the caller passes one — and beside it the session, the harness and
+// the machine the board names. Each of the three is an identifier —
+// [A-Za-z0-9._@:-], 1 to 100 characters — or the claim is refused
+// (ErrBadClaimant); an empty one is absent on the task's node, and unknown
+// in a view — never guessed. The `@` is the transport's own form of a
+// harness, `clientInfo.name@version`.
 //
-// // It is a claim's input, never JSON: every field opts out of the shape rule.
+// It is a claim's input, never JSON: every field opts out of the shape rule.
 type Claimant struct {
 	Holder  string `json:"-"`
 	Session string `json:"-"`
@@ -184,11 +184,11 @@ func (r *Repo) ClaimTaskRow(ctx context.Context, conceptID int64, tokenID, holde
 	return r.ClaimTaskRowBy(ctx, conceptID, tokenID, Claimant{Holder: holder}, lease, opts...)
 }
 
-// // ClaimTaskRowBy is ClaimTaskRow with the claimant whole: the holder and the
-// // session, the harness and the machine, set in the claim's own lane beside the
-// // four properties — one request. An identifier outside its grammar is refused
-// // before anything is sent (ErrBadClaimant). The claim is sent with opts, as
-// // ClaimTask says.
+// ClaimTaskRowBy is ClaimTaskRow with the claimant whole: the holder and the
+// session, the harness and the machine, set in the claim's own lane beside the
+// four properties — one request. An identifier outside its grammar is refused
+// before anything is sent (ErrBadClaimant). The claim is sent with opts, as
+// ClaimTask says.
 func (r *Repo) ClaimTaskRowBy(ctx context.Context, conceptID int64, tokenID string, who Claimant, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error) {
 	return r.claim(ctx, conceptID, tokenID, who, lease, opts...)
 }
