@@ -246,8 +246,8 @@ func TestCodeOf(t *testing.T) {
 func TestIndexes(t *testing.T) {
 	plain := Indexes(0)
 	withVectors := Indexes(1024)
-	require.Len(t, plain, 43) // the store's 34, the task tools' and the login's 8 (concept.rank, concept.near_queued, the users and sessions) and episode.content
-	require.Len(t, withVectors, 45)
+	require.Len(t, plain, 45) // the store's 34, the task tools' and the login's 8 (concept.rank, concept.near_queued, the users and sessions), episode.content and the usage rows' 2
+	require.Len(t, withVectors, 47)
 
 	seen := map[string]bool{}
 	for _, ix := range withVectors {
@@ -264,7 +264,7 @@ func TestIndexes(t *testing.T) {
 		IdxEpisodeBundleID, IdxEpisodePending, IdxEpisodeEmbedded, IdxEpisodeSeq, IdxEpisodeSeqEq, IdxEpisodeEmbeddingModel, IdxEpisodeContent,
 		IdxMetaName, IdxTagName, IdxTokenName, IdxTokenHash, IdxTokenID,
 		IdxAuditSeq, IdxAuditBundleID, IdxAuditAction, IdxAuditChanged, IdxAuditPath, IdxCounterName, IdxCounterNameRange,
-		IdxQueryLogAt, IdxQueryLogTool, IdxQueryLogMode, IdxQueryLogNid,
+		IdxQueryLogAt, IdxQueryLogTool, IdxQueryLogMode, IdxQueryLogNid, IdxUsageKey, IdxUsageDay,
 		IdxUserLogin, IdxUserLoginRange, IdxUserID, IdxSessionHash, IdxSessionUserID, IdxSessionExpiresAt,
 	} {
 		require.True(t, contains(plain, name), "%s is in the schema", name)
@@ -285,6 +285,7 @@ func TestIndexes(t *testing.T) {
 		{LabelEpisode, "seq", IdxEpisodeSeq}, {LabelQueryLog, "nid", IdxQueryLogNid}, {LabelQueryLog, modeProp, IdxQueryLogMode},
 		{LabelUser, "login", IdxUserLogin}, // the unique one is named where two are built
 		{LabelSession, "expires_at", IdxSessionExpiresAt},
+		{LabelUsage, "key", IdxUsageKey}, {LabelUsage, "day", IdxUsageDay},
 	} {
 		ix, ok := IndexOf(tc.label, tc.property)
 		require.True(t, ok, "%s.%s", tc.label, tc.property)

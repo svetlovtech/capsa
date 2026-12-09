@@ -41,6 +41,7 @@ import (
 //	`Token`     | `id` (uuid), `name`, `hash` (SHA-256 hex), `prefix`, `scopes`[], `bundle_ids`[] (uuids; absent = all), `tool_groups`[]? (the token's own tool groups — `core` and the four groups; absent = the installation's `CAPSA_TOOLS`), `created_at`, `last_used_at`?, `revoked_at`? (i64 ms), `called`? (what a revoked token was named: the revoke writes it and makes `name` `<called>#revoked-<the first eight of the id>`, so the name is free again; absent on a live token and on a token revoked before it was kept) | `name` unique; `hash` unique; `id` eq
 //	`Audit`     | `seq` (f64 from the audit counter), `at` (i64 ms), `token_id`?, `actor`, `action`, `bundle`? (slug), `bundle_id`?, `path`?, `detail` (JSON string), `changed`? | `seq` range asc; `bundle_id` eq; `action` eq; `changed` eq; `path` eq
 //	`QueryLog`  | `$id`; `token_id`?, `tool`, `query`, `bundle`?, `mode`, `latency_ms`, `results`, `top_score`?, `hits`? (the keys `slug/path` of at most eight concepts the search answered, in their order — identifiers), `at` (i64 ms), `nid` (the node's own id, set by the entry after the create — a unique, monotonic sort key, because `at` ties at a millisecond) | `at` range; `nid` range asc; `tool` eq; `mode` eq
+//	`Usage`     | `key` = `day + "|" + role + "|" + kind + "|" + model + "|" + host`, `day` (`2006-01-02`, UTC), `role` (`embeddings`, `rerank`), `kind` (`document`, `query`, `search`), `model`, `host` (hostname and port alone — never the user info, the path or the query of an address), `calls`, `errors`, `texts`, `tokens`, `no_usage` (f64: the provider's own counts, grown by `add`) — one node a day, a role, a kind, a model and a host; names and counts, no text; no audit row and no counter: the change feed never shows it | `key` unique (a flush looks its row up by it and grows it, or makes it); `day` range (the route reads the days asked: one bound, the newest first) |
 //	`Counter`   | `name`, `value` (f64) — `audit` orders the change feed, `episode` numbers the episodes from 1; `query_log:` is the query log's watermark (`value`: the `at` of the last row folded, an i64) and `query_log:<tool>` a tool's sums (`calls`, `vector_calls`, `latency_sum`, `results_sum`: f64; `last_at`: i64 ms) | `name` unique; `name` range (the statistics read the query log's counters by one bound) |
 //	`Meta`      | `name`, `value` (strings) — `embedding_model`: the model the store was last indexed with | `name` unique
 //	`Tag`       | `name` | `name` unique — a concept's tags are `HAS_TAG` edges to these nodes (a search filters by tag through them: the engine has no membership predicate over an array); `Concept.tags` stays for the export
@@ -94,7 +95,9 @@ const (
 	LabelAudit    = "Audit"
 	LabelQueryLog = "QueryLog"
 	LabelCounter  = "Counter"
-	LabelMeta     = "Meta"
+	// LabelUsage is a day's use of one provider: a node per day, role, kind, model and host.
+	LabelUsage = "Usage"
+	LabelMeta  = "Meta"
 	// LabelTaskNote is a task's journal: one note a worker left behind the
 	// task, reached through HAS_NOTE from the task's node.
 	LabelTaskNote = "TaskNote"
@@ -107,7 +110,7 @@ const (
 // Labels lists every label, for a store that is emptied or counted.
 var Labels = []string{
 	LabelBundle, LabelConcept, LabelChunk, LabelVersion, LabelEpisode,
-	LabelTag, LabelToken, LabelAudit, LabelQueryLog, LabelCounter, LabelMeta, LabelTaskNote,
+	LabelTag, LabelToken, LabelAudit, LabelQueryLog, LabelCounter, LabelUsage, LabelMeta, LabelTaskNote,
 	LabelUser, LabelSession,
 }
 
@@ -197,6 +200,8 @@ const (
 	IdxQueryLogTool          = "query_log.tool"   // the statistics by tool
 	IdxQueryLogMode          = "query_log.mode"   // the statistics' split by mode (the reads family)
 	IdxQueryLogNid           = "query_log.nid"    // the newest queries, in a unique order
+	IdxUsageKey              = "usage.key"        // unique: a flush grows its row by it, or makes it
+	IdxUsageDay              = "usage.day"        // the route reads the days asked: one bound
 	IdxUserLogin             = "user.login"       // unique: nobody logs in under another's name
 	IdxUserLoginRange        = "user.login.range" // the listing, in login order: one bound
 	IdxUserID                = "user.id"          // a session names its user
@@ -290,6 +295,8 @@ func Indexes(dim uint) []Index {
 		eqIndex(IdxQueryLogTool, LabelQueryLog, "tool"),
 		eqIndex(IdxQueryLogMode, LabelQueryLog, "mode"),
 		rangeIndex(IdxQueryLogNid, LabelQueryLog, "nid"),
+		uniqueIndex(IdxUsageKey, LabelUsage, "key"),
+		rangeIndex(IdxUsageDay, LabelUsage, "day"),
 		uniqueIndex(IdxUserLogin, LabelUser, "login"),
 		rangeIndex(IdxUserLoginRange, LabelUser, "login"),
 		eqIndex(IdxUserID, LabelUser, "id"),
