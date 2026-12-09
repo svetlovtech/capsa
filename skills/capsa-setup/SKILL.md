@@ -36,15 +36,13 @@ Every message an installer meets, with its cause and its fix, is in
 
 The flags, one a line:
 
-- `--docker` — Compose starts capsa and a HelixDB server from the compose files the binary embeds
-  (the default when `docker` is on the PATH and its daemon answers).
+- `--docker` — Compose starts capsa and a HelixDB server from the embedded compose files (the default when
+  `docker` is on the PATH and its daemon answers). `--data-dir DIR`: the server's data on an existing directory of the user's, on an encrypted disk by choice.
 - `--helix URL` — a server that already exists: nothing is started, and a systemd user unit is written
   (not enabled).
 - `--home DIR`, `--http-port N`, `--helix-port N` — the home (default `~/.config/capsa`), and the two
   ports, 8116 and 6969 on `127.0.0.1`.
 - `--local-embeddings` — also start the local embeddings model (a 5 GB image is pulled).
-- `--data-dir DIR` — with `--docker`: the server's data on this existing directory of the user's, in place of the
-  named volume; for one on an encrypted disk. The summary says whether the disk is encrypted.
 - `--login NAME` — the console's login, the OS user's name by default; `--password-stdin` reads the
   password from the first line of the input, without it a terminal asks twice.
 - `--bundle DIR --slug SLUG` — import this OKF bundle too (`--exclude` and the gate: step 4).

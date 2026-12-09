@@ -42,18 +42,18 @@ func dataDirFor(dir string, uid int) (string, error) {
 	if dir == "" {
 		return "", errors.New("--data-dir names no directory")
 	}
-	real, err := filepath.EvalSymlinks(dir)
+	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return "", fmt.Errorf("--data-dir must be a directory that exists: %q does not", dir)
 	}
-	info, err := os.Stat(real)
+	info, err := os.Stat(resolved)
 	if err != nil || !info.IsDir() {
 		return "", fmt.Errorf("--data-dir must be a directory: %q is not one", dir)
 	}
 	if !ownedBy(info, uid) {
 		return "", fmt.Errorf("--data-dir must be the operator's directory: %q belongs to another user (this one is uid %d)", dir, uid)
 	}
-	abs, err := filepath.Abs(real)
+	abs, err := filepath.Abs(resolved)
 	if err != nil {
 		return "", fmt.Errorf("--data-dir: %w", err)
 	}
@@ -169,7 +169,7 @@ func luksUnder(blockDir, device string, seen map[string]bool) bool {
 	}
 	seen[device] = true
 	base := filepath.Join(blockDir, device)
-	uuid, err := os.ReadFile(filepath.Join(base, "dm", "uuid"))
+	uuid, err := sysFile(blockDir, device, "dm", "uuid")
 	if err == nil && strings.HasPrefix(string(uuid), initLuksPrefix) {
 		return true
 	}
@@ -178,10 +178,20 @@ func luksUnder(blockDir, device string, seen map[string]bool) bool {
 		return false
 	}
 	for _, s := range slaves {
-		dev, err := os.ReadFile(filepath.Join(base, "slaves", s.Name(), "dev"))
+		dev, err := sysFile(blockDir, device, "slaves", s.Name(), "dev")
 		if err == nil && luksUnder(blockDir, strings.TrimSpace(string(dev)), seen) {
 			return true
 		}
 	}
 	return false
+}
+
+// sysFile reads one file under the block directory. A part is a device's
+// numbers or a directory entry's name: one with a path separator, or none, is
+// refused before it reaches a path.
+func sysFile(blockDir string, parts ...string) ([]byte, error) {
+	if slices.ContainsFunc(parts, func(p string) bool { return p == "" || strings.ContainsAny(p, `/\`) }) {
+		return nil, errors.New("not a name under the block directory")
+	}
+	return os.ReadFile(filepath.Join(append([]string{blockDir}, parts...)...)) // #nosec G703 -- every part is checked against a path separator
 }
