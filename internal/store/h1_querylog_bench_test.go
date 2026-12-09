@@ -302,8 +302,8 @@ type h1FoldSum struct {
 	last                        time.Time
 }
 
-// BenchmarkH1Fold is the fold's shape, measured before anything is sent
-// (step 3): the statistics are to be read from one node a
+// BenchmarkH1Fold is the fold's shape, measured before anything is sent:
+// the statistics are to be read from one node a tool, grown by a pass over
 // tool, grown by a pass over the log behind a watermark, and never over the
 // label. At each size: the page behind a `nid` watermark — 1,000 rows after
 // nid 0 and after the middle — alone and with a second bound on `at` (half

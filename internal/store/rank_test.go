@@ -116,9 +116,8 @@ func mustAuditRows(t *testing.T, r *Repo) []AuditEntry {
 }
 
 // A concept rewritten into a Task gets its default rank in the same write —
-// the creation's instant, as the create lane gives one (ruling of
-// 2026-12-05): a task without a rank is on no page of the queue. An update
-// that names no rank keeps the rank that is there.
+// the creation's instant: a task without a rank is on no page of the queue.
+// An update that names no rank keeps the rank that is there.
 func TestUpdateIntoTaskGetsTheDefaultRank(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
