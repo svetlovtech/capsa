@@ -37,7 +37,7 @@ import { Palette } from './palette.jsx'
 // it the control is not drawn and the rail shows the list. Escape closes the
 // list and returns the focus to the control; a choice closes it, and the focus
 // goes to the screen's heading. The control's aria-expanded says the state.
-export const SECTIONS = [
+const SECTIONS = [
   { path: '/', label: 'Today', glyph: 'today', task: 'What happened since I was here.' },
   { path: '/search', label: 'Search', glyph: 'search', task: 'Is the search any good for Y; what the agent gets.' },
   {
@@ -78,7 +78,7 @@ const isScreen = (route, path) => route === path || route.startsWith(path + '/')
 // sectionOf is the section a route belongs to: the section's own screen, a
 // screen beside it (/map and /hygiene are Memory's), or a route under any.
 // The nav marks the same.
-export function sectionOf(route) {
+function sectionOf(route) {
   return SECTIONS.find((section) => screensOf(section).some((screen) => isScreen(route, screen.path)))
 }
 

@@ -13,7 +13,7 @@ export function browseTo(slug, path) {
 }
 
 // browsePath is the same route as an address.
-export function browsePath(slug, path) {
+function browsePath(slug, path) {
   return BASE + browseTo(slug, path)
 }
 
@@ -57,7 +57,7 @@ export function isCurrent(status, type) {
 // bundle-relative path to a .md file, or to a path without an extension (an
 // OKF concept id). Anything else — other schemes, anchors, files of another
 // kind — answers null: the console cannot open it.
-export function conceptLink(href, fromPath) {
+function conceptLink(href, fromPath) {
   const clean = String(href).split('#')[0].trim()
   if (!clean || /^[a-z][a-z0-9+.-]*:/i.test(clean)) return null
   const last = clean.replace(/\\/g, '/').split('/').pop()
@@ -83,7 +83,7 @@ export function splitFile(content) {
 
 // frontmatterValue is the scalar value of a top-level key of a frontmatter
 // block, with its quotes dropped; undefined when the key is absent.
-export function frontmatterValue(raw, key) {
+function frontmatterValue(raw, key) {
   for (const line of String(raw || '').split('\n')) {
     const top = /^([^\s:#][^:]*):(?:\s+(.*))?$/.exec(line)
     if (top && top[1] === key) return (top[2] || '').trim().replace(/^["'](.*)["']$/, '$1')
@@ -300,7 +300,7 @@ function focusHeading(event) {
 }
 
 // Toc is the table of contents of a rendered body: the headings as links.
-export function Toc({ headings, titleId }) {
+function Toc({ headings, titleId }) {
   return (
     <nav className="toc" aria-labelledby={titleId}>
       <h3 id={titleId}>On this page</h3>
