@@ -322,10 +322,10 @@ func (r *Repo) CountWaitingEpisodes(ctx context.Context) (int, error) {
 // named: the paths of the concepts written (an `applied` mark), the task a
 // `review` mark holds them for; a `noop` names nothing, and its properties
 // are empty — and removes the backlog vector; the audit row is written in
-// the same request, so a mark no row mentions never happened. Every id must be an episode of the bundle,
-// whatever its state: one that is not answers ErrNotFound with nothing
-// written. Returns the ids that were marked (they waited) and those that
-// were consolidated already — the call is idempotent, a retried mark is
+// the same request, so a mark no row mentions never happened. Every id must
+// be an episode of the bundle, whatever its state: one that is not answers
+// ErrNotFound with nothing written. It returns the ids that were marked and
+// those consolidated already — the call is idempotent, a retried mark is
 // safe — each in id order. The detail holds identifiers only.
 //
 // The mark is read–decide–write (doc.go, rule 5): the read sorts the ids
@@ -333,8 +333,7 @@ func (r *Repo) CountWaitingEpisodes(ctx context.Context) (int, error) {
 // while every id it names still waits (VarMinSize), so the row says exactly
 // what the request marked. A lane that refused — an id was marked between
 // the two — is read and sent again, a bounded number of times. A mark that
-// has nothing to mark writes no row (the old store wrote one: discrepancy 7
-// of the inventory, not carried over).
+// has nothing to mark writes no row.
 func (r *Repo) MarkEpisodesConsolidated(ctx context.Context, bundleID string, ids []int64, outcome string, paths []string, task string, audit *AuditRow) (marked, already []int64, err error) {
 	if len(ids) == 0 {
 		return nil, nil, errors.New("mark episodes: no episodes given")
