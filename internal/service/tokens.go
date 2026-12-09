@@ -80,7 +80,7 @@ func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string,
 	if len(tools) > 0 {
 		extra["tools"] = tools // the audit detail carries identifiers, never a secret
 	}
-	tok, err := s.createToken(ctx, actor, name, hashToken(plaintext), plaintext[:12], scopes, ids, tools, extra)
+	tok, err := s.storeMint(ctx, actor, name, hashToken(plaintext), plaintext[:12], scopes, ids, tools, extra)
 	if err != nil {
 		return "", nil, mintRefused(name, err)
 	}
@@ -100,12 +100,12 @@ func validTokenName(name string) (string, error) {
 	return name, nil
 }
 
-// createToken stores a minted token. The name's unique index refuses a name
+// storeMint stores a minted token. The name's unique index refuses a name
 // that is taken; when its holder is a token revoked before the revoke freed
 // names — its node still has the plain name — the holder is renamed and the
 // create is sent once more. A live holder keeps the name: ErrTokenNameTaken
 // stands. A create refused twice is an error, never a loop.
-func (s *Service) createToken(ctx context.Context, actor, name, hash, prefix string, scopes, bundleIDs, tools []string, extra map[string]any) (*store.Token, error) {
+func (s *Service) storeMint(ctx context.Context, actor, name, hash, prefix string, scopes, bundleIDs, tools []string, extra map[string]any) (*store.Token, error) {
 	mint := func() (*store.Token, error) {
 		return s.repo.CreateTokenWithGroups(ctx, name, hash, prefix, scopes, bundleIDs, tools,
 			&store.AuditRow{Actor: actor, Action: "token.create", Extra: extra})
@@ -273,7 +273,7 @@ func (s *Service) RevokeTokenByName(ctx context.Context, actor, name string) err
 func (s *Service) revokedUnderName(ctx context.Context, name string) (bool, error) {
 	tokens, err := s.repo.ListTokens(ctx)
 	if err != nil {
-		return false, err
+		return false, wrap("list tokens", err)
 	}
 	return slices.ContainsFunc(tokens, func(t store.Token) bool { return t.Called == name }), nil
 }

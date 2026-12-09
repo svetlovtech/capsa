@@ -231,7 +231,7 @@ func (r *Repo) RevokeToken(ctx context.Context, id string, audit *AuditRow) erro
 	if !tok.Active() {
 		return nil // revoked already: nothing more to do
 	}
-	if _, err := r.releaseTokenName(ctx, tok, audit); err != nil {
+	if _, err := r.freeTokenName(ctx, tok, audit); err != nil {
 		return fmt.Errorf("revoke token: %w", err)
 	}
 	return nil
@@ -254,19 +254,19 @@ func (r *Repo) ReleaseTokenName(ctx context.Context, id string) (bool, error) {
 	if tok.Active() || tok.Called != "" {
 		return false, nil
 	}
-	done, err := r.releaseTokenName(ctx, tok, nil)
+	done, err := r.freeTokenName(ctx, tok, nil)
 	if err != nil {
 		return false, fmt.Errorf("release token name: %w", err)
 	}
 	return done, nil
 }
 
-// releaseTokenName is the one guarded write that frees a token's name: on
+// freeTokenName is the one guarded write that frees a token's name: on
 // the node the caller read — live under the name when audit is given, the
 // revoke, and revoked under its plain name when it is not. `called` becomes
 // the name and `name` the form no create accepts. The lane is refused, and
 // nothing is written, where the node is not as the read saw it.
-func (r *Repo) releaseTokenName(ctx context.Context, tok *Token, audit *AuditRow) (bool, error) {
+func (r *Repo) freeTokenName(ctx context.Context, tok *Token, audit *AuditRow) (bool, error) {
 	w := newWrite("release_token_name")
 	name := w.Str("_name", tok.Name)
 	w.Lookup("_t", helixdb.LabelToken, "id", w.Str("_id", tok.ID))
