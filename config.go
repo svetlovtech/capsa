@@ -103,6 +103,10 @@ type Config struct {
 	// FTSNorm is the word search's opt-in normalisation (CAPSA_FTS_NORM=1): a chunk's
 	// words are normalised at the write into `text_norm`, under an index of their own.
 	FTSNorm bool
+	// UpdateCheck is whether `capsa serve` asks GitHub whether a newer release is
+	// out (CAPSA_UPDATE_CHECK=off turns it off): the one call capsa makes on its
+	// own to a third party — a GET that carries its version and nothing else.
+	UpdateCheck bool
 	// IndexInterval is how often the worker embeds chunks left pending and releases the leases that ran out.
 	IndexInterval time.Duration
 	// TaskLease is how long a claim holds a task (CAPSA_TASK_LEASE_SECONDS; 0: the default of 15 minutes).
@@ -155,6 +159,7 @@ func LoadConfig(envFile string) (Config, error) {
 		(*Config).readSearch,
 		(*Config).readWorker,
 		(*Config).readRerank,
+		(*Config).readUpdateCheck,
 	} {
 		if err := read(&cfg); err != nil {
 			return cfg, err
@@ -287,6 +292,19 @@ func (c *Config) readRerank() error {
 			return fmt.Errorf("CAPSA_RERANK_MIN_SCORE must be a number from 0 to 1, got %q", v)
 		}
 		c.RerankMinScore = float32(f)
+	}
+	return nil
+}
+
+// readUpdateCheck reads whether the server asks GitHub about a newer release: unset or on is on, off is off.
+func (c *Config) readUpdateCheck() error {
+	switch v := os.Getenv("CAPSA_UPDATE_CHECK"); v {
+	case "", "on":
+		c.UpdateCheck = true
+	case "off":
+		c.UpdateCheck = false
+	default:
+		return fmt.Errorf("CAPSA_UPDATE_CHECK must be on or off, got %q", v)
 	}
 	return nil
 }
