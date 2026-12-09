@@ -258,11 +258,11 @@ type catalogCeiling struct{ total, descriptions, input, output, annotations int 
 
 var catalogCeilings = map[string]catalogCeiling{
 	groupsAll:            {31460, 4860, 10800, 12590, 1470}, // 30 542 B, 7 255 tokens at 4.21 B/t, 2026-12-09: descriptions 4 717, input 10 476, output 12 217, annotations 1 426
-	GroupMemory:          {13170, 2310, 5080, 4110, 710},    // 12 781 B, 3 036 tokens at 4.21 B/t, 2026-12-09: descriptions 2 234, input 4 931, output 3 982, annotations 686
-	"memory+consolidate": {18190, 3020, 6770, 6390, 870},    // 17 656 B, 4 194 tokens at 4.21 B/t, 2026-12-09: descriptions 2 929, input 6 566, output 6 196, annotations 841
-	groupsMemoryLint:     {18100, 2840, 5850, 7410, 870},    // 17 564 B, 4 172 tokens at 4.21 B/t, 2026-12-09: descriptions 2 749, input 5 671, output 7 187, annotations 842
-	"memory+tasks":       {21520, 3620, 8350, 7010, 1150},   // 20 884 B, 4 961 tokens at 4.21 B/t, 2026-12-09: descriptions 3 507, input 8 101, output 6 798, annotations 1 115
-	GroupCore:            {8510, 1360, 3130, 3030, 390},     // 8 258 B, 1 962 tokens at 4.21 B/t, 2026-12-09: descriptions 1 313, input 3 031, output 2 938, annotations 376
+	GroupMemory:          {13170, 2310, 5410, 4110, 710},    // 13 100 B, 3 112 tokens at 4.21 B/t, 2026-12-09: descriptions 2 234, input 5 250, output 3 982, annotations 686
+	"memory+consolidate": {18190, 3020, 7100, 6390, 870},    // 17 975 B, 4 270 tokens at 4.21 B/t, 2026-12-09: descriptions 2 929, input 6 885, output 6 196, annotations 841
+	groupsMemoryLint:     {18100, 2840, 6170, 7410, 870},    // 17 883 B, 4 248 tokens at 4.21 B/t, 2026-12-09: descriptions 2 749, input 5 990, output 7 187, annotations 842
+	"memory+tasks":       {21520, 3620, 8680, 7010, 1150},   // 21 203 B, 5 036 tokens at 4.21 B/t, 2026-12-09: descriptions 3 507, input 8 420, output 6 798, annotations 1 115
+	GroupCore:            {8770, 1360, 3390, 3030, 390},     // 8 512 B, 2 022 tokens at 4.21 B/t, 2026-12-09: descriptions 1 313, input 3 285, output 2 938, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
@@ -371,9 +371,9 @@ func TestParameterRatchet(t *testing.T) {
 	}
 	table := map[string][2]string{
 		toolMemorySearch:      {"include_deprecated", "query"},
-		toolMemoryGet:         {"bundle path section version", hintBundlePath},
+		toolMemoryGet:         {hintBundlePath, hintBundlePath},
 		toolMemoryList:        {"bundle include_deprecated", keyBundle},
-		toolMemoryChanges:     {"path", ""},
+		toolMemoryChanges:     {"", ""},
 		toolMemoryWhoami:      {"", ""},
 		toolMemoryEdit:        {hintBundlePath, "bundle path section"},
 		toolMemoryStore:       {hintBundlePath, "bundle path content"},
@@ -421,7 +421,7 @@ func TestParameterRatchet(t *testing.T) {
 			withBundle++
 		}
 	}
-	assert.Equal(t, 25, undescribed, "the parameters without a description") // 20 + task_note's bundle and path, memory_changes' path, memory_get's section and version
+	assert.Equal(t, 22, undescribed, "the parameters without a description") // 20 + task_note's bundle and path
 	assert.Equal(t, 13, withBundle, "the tools that require bundle")         // 12 + task_note
 }
 

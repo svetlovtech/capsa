@@ -31,8 +31,8 @@ const getSchema = `{
     "near": {"type": "boolean", "description": "Also answer the concept's three nearest by their vectors"},
     "offset": {"type": "integer", "minimum": 0, "description": "Byte offset; next_offset of a trimmed answer"},
     "limit": {"type": "integer", "minimum": 1, "description": "Max content bytes"},
-    "section": {"type": "string", "minLength": 1},
-    "version": {"type": "integer", "minimum": 1}
+    "section": {"type": "string", "minLength": 1, "description": "One section by its heading, e.g. Rollback, or Parent > Child; offset and limit are the section's"},
+    "version": {"type": "integer", "minimum": 1, "description": "The file as this version wrote it, under the concept's fields as they stand; the answer adds latest_version and current"}
   },
   "required": ["bundle", "path"],
   "additionalProperties": false
@@ -101,7 +101,7 @@ const changesSchema = `{
     "since_time": {"type": "string", "description": "A time instead of since, RFC 3339 with an offset: the feed opens at its first change at or after it; no change is: the baseline's page. Not with since"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Changes per page, 1 to 500; default 100"},
     "bundle": {"type": "string", "description": "Only the changes of this bundle slug"},
-    "path": {"type": "string", "minLength": 1}
+    "path": {"type": "string", "minLength": 1, "description": "Only one concept's rows; bundle is named with it"}
   },
   "additionalProperties": false
 }`

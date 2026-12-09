@@ -68,24 +68,24 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 9 | 17 541 | 17 541 |
-| `all` | `write` | 18 | 30 527 | 30 527 |
-| `all` | `all` | 18 | 30 527 | 30 527 |
-| `memory` | `read` | 5 | 7 764 | 7 764 |
-| `memory` | `write` | 9 | 12 776 | 12 776 |
-| `memory` | `all` | 9 | 12 776 | 12 776 |
-| `memory+consolidate` | `read` | 6 | 11 155 | 11 155 |
-| `memory+consolidate` | `write` | 11 | 17 651 | 17 651 |
-| `memory+consolidate` | `all` | 11 | 17 651 | 17 651 |
-| `memory+lint` | `read` | 7 | 12 547 | 12 547 |
-| `memory+lint` | `write` | 11 | 17 559 | 17 559 |
-| `memory+lint` | `all` | 11 | 17 559 | 17 559 |
-| `memory+tasks` | `read` | 6 | 9 367 | 9 367 |
-| `memory+tasks` | `write` | 14 | 20 869 | 20 869 |
-| `memory+tasks` | `all` | 14 | 20 869 | 20 869 |
-| `core` | `read` | 3 | 4 731 | 4 731 |
-| `core` | `write` | 5 | 8 253 | 8 253 |
-| `core` | `all` | 5 | 8 253 | 8 253 |
+| `all` | `read` | 9 | 17 855 | 17 855 |
+| `all` | `write` | 18 | 30 841 | 30 841 |
+| `all` | `all` | 18 | 30 841 | 30 841 |
+| `memory` | `read` | 5 | 8 078 | 8 078 |
+| `memory` | `write` | 9 | 13 090 | 13 090 |
+| `memory` | `all` | 9 | 13 090 | 13 090 |
+| `memory+consolidate` | `read` | 6 | 11 469 | 11 469 |
+| `memory+consolidate` | `write` | 11 | 17 965 | 17 965 |
+| `memory+consolidate` | `all` | 11 | 17 965 | 17 965 |
+| `memory+lint` | `read` | 7 | 12 861 | 12 861 |
+| `memory+lint` | `write` | 11 | 17 873 | 17 873 |
+| `memory+lint` | `all` | 11 | 17 873 | 17 873 |
+| `memory+tasks` | `read` | 6 | 9 681 | 9 681 |
+| `memory+tasks` | `write` | 14 | 21 183 | 21 183 |
+| `memory+tasks` | `all` | 14 | 21 183 | 21 183 |
+| `core` | `read` | 3 | 4 980 | 4 980 |
+| `core` | `write` | 5 | 8 502 | 8 502 |
+| `core` | `all` | 5 | 8 502 | 8 502 |
 | — | `instructions` | — | 845 |
 
 A group set is a value of `CAPSA_TOOLS` (`all` is every group, `+` adds a
