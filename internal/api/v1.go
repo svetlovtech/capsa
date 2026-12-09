@@ -92,6 +92,7 @@ func (h *Handler) routes() []route {
 		v1Only("GET", "/search", store.ScopeRead, h.searchV1, &opDoc{summary: "A search, the answer memory_search gives", kind: "search", answer: reflect.TypeFor[*service.Result](),
 			query: []queryDoc{{"q", typeString, "what to find"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, "0: the default"}, {"mode", typeString, "vector or word; empty is the server's choice"}, {"rerank", typeString, "on asks a configured reranker, off leaves it out; empty is the mode's default"}}}),
 		adminOnly("GET", "/status", h.status),
+		adminOnly("GET", "/usage", h.usage),
 		// The release check: what the last check read, and one asked now.
 		adminOnly("GET", "/update", h.update),
 		adminOnly("POST", "/update/check", h.checkUpdate),
@@ -187,7 +188,7 @@ func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 	tok := bearer.From(r.Context())
 	view := v1IndexView{Version: APIVersion, Routes: []v1RouteView{},
 		NotInV1: []string{"CORS", "rate limits beyond the login's", "webhooks", "the console's session cookie",
-			"the installation's routes of /api/admin: tokens, status, the release check, stats, queries, audit, the pulse, the graph, the board, the reorder, creating and deleting a bundle"}}
+			"the installation's routes of /api/admin: tokens, status, the release check, stats, usage, queries, audit, the pulse, the graph, the board, the reorder, creating and deleting a bundle"}}
 	for _, rt := range h.routes() {
 		if !rt.v1 && !rt.planned {
 			continue

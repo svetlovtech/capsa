@@ -51,6 +51,9 @@ func serve(parent context.Context, c *cli) error {
 		return fmt.Errorf("serve: %w", err)
 	}
 	defer func() { _ = client.Close() }()
+	// Deferred after the client's close, so it runs first: the server's shutdown sends what the meter holds. The
+	// context is cancelled by the very signal that ends the server, so the last flush does not follow it.
+	defer func() { _ = c.cfg.Meter.Close(context.WithoutCancel(ctx)) }()
 	if err := waitReady(ctx, client); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}

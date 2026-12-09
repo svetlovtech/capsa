@@ -246,10 +246,10 @@ func TestCodeOf(t *testing.T) {
 func TestIndexes(t *testing.T) {
 	plain := Indexes(0)
 	withVectors := Indexes(1024)
-	require.Len(t, plain, 36) // by hand: the bundles' two, the concepts' eight, the chunks' four, the meta's and the
+	require.Len(t, plain, 38) // by hand: the bundles' two, the concepts' eight, the chunks' four, the meta's and the
 	// tags' one each, the tokens' three, the audit's five, the counters' two, the query log's four, the users' and
-	// the sessions' three each
-	require.Len(t, withVectors, 37)
+	// the sessions' three each, and the usage rows' two
+	require.Len(t, withVectors, 39)
 
 	seen := map[string]bool{}
 	for _, ix := range withVectors {
@@ -265,7 +265,7 @@ func TestIndexes(t *testing.T) {
 		IdxChunkText, IdxChunkPending, IdxChunkQueued, IdxChunkEmbeddingModel,
 		IdxMetaName, IdxTagName, IdxTokenName, IdxTokenHash, IdxTokenID,
 		IdxAuditSeq, IdxAuditBundleID, IdxAuditAction, IdxAuditChanged, IdxAuditPath, IdxCounterName, IdxCounterNameRange,
-		IdxQueryLogAt, IdxQueryLogTool, IdxQueryLogMode, IdxQueryLogNid,
+		IdxQueryLogAt, IdxQueryLogTool, IdxQueryLogMode, IdxQueryLogNid, IdxUsageKey, IdxUsageDay,
 		IdxUserLogin, IdxUserLoginRange, IdxUserID, IdxSessionHash, IdxSessionUserID, IdxSessionExpiresAt,
 	} {
 		require.True(t, contains(plain, name), "%s is in the schema", name)
@@ -286,6 +286,7 @@ func TestIndexes(t *testing.T) {
 		{LabelQueryLog, "nid", IdxQueryLogNid}, {LabelQueryLog, modeProp, IdxQueryLogMode},
 		{LabelUser, "login", IdxUserLogin}, // the unique one is named where two are built
 		{LabelSession, "expires_at", IdxSessionExpiresAt},
+		{LabelUsage, "key", IdxUsageKey}, {LabelUsage, "day", IdxUsageDay},
 	} {
 		ix, ok := IndexOf(tc.label, tc.property)
 		require.True(t, ok, "%s.%s", tc.label, tc.property)

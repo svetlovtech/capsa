@@ -13,6 +13,7 @@ import (
 	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/usage"
 )
 
 // cli carries the configuration and the logger, loaded once, and the service,
@@ -64,7 +65,10 @@ func (c *cli) load(_ string) error {
 	if err != nil {
 		return fmt.Errorf("configuration: %w", err)
 	}
-	c.cfg, c.logger = cfg, cfg.NewLogger()
+	c.logger = cfg.NewLogger()
+	// The meter is made once per process; the repository is bound to it by wire.
+	cfg.Meter = usage.NewMeter(nil, c.logger)
+	c.cfg = cfg
 	return nil
 }
 
@@ -98,10 +102,13 @@ func (c *cli) wire(ctx context.Context, client *helixdb.Client) (*service.Servic
 		// What NewRepo refuses is the server's own refusal; capsa doctor names the remedy.
 		return nil, fmt.Errorf("configuration: %w", err)
 	}
+	c.cfg.Meter.Bind(repo)
 	return c.cfg.NewService(repo, provider, c.logger) //nolint:wrapcheck // its one error is the reranker's, worded with the setting's name already
 }
 
 func (c *cli) close() {
+	// What the meter holds is sent before the connection goes: a command's end.
+	_ = c.cfg.Meter.Close(context.Background())
 	if c.client != nil {
 		_ = c.client.Close()
 	}

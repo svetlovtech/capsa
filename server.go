@@ -132,6 +132,7 @@ func (s *Server) wire(ctx context.Context, client *helixdb.Client, provider embe
 		// The error is the doctor's own message, as the CLI's is.
 		return fmt.Errorf("capsa: configuration: %w", err)
 	}
+	s.cfg.Meter.Bind(repo)
 	svc, err := s.cfg.NewService(repo, provider, logger)
 	if err != nil {
 		return err

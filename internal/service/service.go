@@ -59,6 +59,10 @@ type Config struct {
 	// makes the `text_norm` of the chunks a write left without it (NormalisedWordsPass). Off, nothing of
 	// it is on any path.
 	NormalisedWords bool
+	// EmbeddingsUSDPerMTok and RerankUSDPerMTok are the prices the usage's tokens are estimated at, in USD per
+	// million (CAPSA_EMBEDDINGS_USD_PER_MTOK, CAPSA_RERANK_USD_PER_MTOK): nil names none, and the tokens stand alone.
+	EmbeddingsUSDPerMTok *float64
+	RerankUSDPerMTok     *float64
 }
 
 // The embedding recipes — what text a chunk is embedded as. RecipeV1 is the chunk's breadcrumb and

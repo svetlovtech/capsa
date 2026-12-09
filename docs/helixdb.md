@@ -632,6 +632,16 @@ each), against 31–45 ms at 1 ms and at 5, and sent unawaited they gained
   keys and 13.8–15.8 ms with eight on every row; the p95 18.9–25.4 ms without
   them and 18.2–40.6 ms with. One row is 184 bytes without the keys and 353
   with eight of 16–19 characters.
+- The usage rows: a row grown in one request (measured 2026-12-09 on the test
+  server, v0.0.21, `TestTwoWritersGrowingOneRowLeaveTheSum` in the tree). A
+  flush sends one request: per delta a lookup by the row's `key`, an `Unless`
+  that adds the node with the delta, and a `When` that sets each count to its
+  old value plus the delta. Two writers growing one row — two requests in
+  flight together, released as one every round, 60 rounds each — sent 120
+  writes, 14 of them again after a conflict and none exhausted; the row holds
+  120 calls, the sum. The counts are stored as `f64`, as the server's `add`
+  leaves them. The route reads one page: the range index on `day` from the day
+  before the first day asked, the newest first, cut to its bound.
 
 ## 7. Known issues that touch capsa (GitHub, read 2026-12-03)
 
