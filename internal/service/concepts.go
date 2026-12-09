@@ -31,6 +31,9 @@ type ConceptView struct {
 	Version      int              `json:"version"`
 	Content      string           `json:"content"`
 	Neighbors    []store.Neighbor `json:"neighbors,omitempty"`
+	// id is the concept's id in the graph, for the service's own reads of a
+	// concept it just answered. Never answered.
+	id int64
 	// Changed says whether the write that returns this view stored a new
 	// version. False for a write that changed nothing, which is a success, and
 	// an agent must see it as one. A read leaves it empty.
@@ -45,7 +48,7 @@ func (s *Service) view(ctx context.Context, b *store.Bundle, c *store.Concept) (
 	stale := c.StaleMalformed || (c.StaleAfter != nil && !time.Now().Before(*c.StaleAfter))
 	return &ConceptView{Bundle: b.Slug, Path: c.Path, Type: c.Type, Title: c.Title, Description: c.Description,
 		Tags: c.Tags, Status: c.Status, TrustTier: c.TrustTier, Stale: stale, StaleAfter: c.StaleAfter,
-		SupersededBy: c.SupersededBy, Version: c.Version, Content: c.Content, Neighbors: nb}, nil
+		SupersededBy: c.SupersededBy, Version: c.Version, Content: c.Content, Neighbors: nb, id: c.ID}, nil
 }
 
 // GetConcept returns a concept.
