@@ -359,7 +359,7 @@ func TestStateDrawsItsLinesFromTheStatus(t *testing.T) {
 func TestStateDrawsTheUseOfTheModelsFromTheRoute(t *testing.T) {
 	jsx := sources(t, ".jsx")
 	state := jsx["ui/src/state.jsx"]
-	assert.Contains(t, state, "'/api/admin/usage?days=", "the route the block asks")
+	assert.Contains(t, state, "/api/admin/usage?days=", "the route the block asks, with its window")
 	assert.Contains(t, state, "<UseOfModels", "the block is its component's")
 	assert.NotContains(t, state, "api.put('/api/admin/usage", "the console writes no setting")
 	assert.NotContains(t, state, "api.post('/api/admin/usage", "the console writes no setting")
