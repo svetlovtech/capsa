@@ -96,8 +96,8 @@ func TestAnEmptyIdentifierIsAbsent(t *testing.T) {
 	b := seedBundle(t, r, "empty")
 	task, _ := seedTask(t, r, b, "tasks/one")
 
-	// A claim that names nobody — the holder alone, as every claim before
-	// this step: the three are unknown, and absent on the node.
+	// A claim that names nobody — the holder alone: the three are unknown, and
+	// absent on the node.
 	got, ok, err := r.ClaimTaskRow(ctx, task, tokenID(1), claimantWorker, testLease)
 	require.NoError(t, err)
 	require.True(t, ok)

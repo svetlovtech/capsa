@@ -152,9 +152,7 @@ func h1Chunks(path string, n int) []ChunkInput {
 // the concepts of each and its chunks pending for the model — on 1, 40 and
 // 400 bundles of three concepts and on one bundle of 5,000: three chunks a
 // concept, none with a vector, so every one is pending. One call is the
-// store's ListBundles, which answers both counts; before the step it was
-// the listing, a page of ids a bundle, and a count of pending chunks a
-// bundle (1 + 2N requests).
+// store's ListBundles, which answers both counts.
 func BenchmarkH1UsageBundles(b *testing.B) {
 	for _, tc := range []struct{ bundles, concepts int }{{1, 3}, {40, 3}, {400, 3}, {1, 5000}} {
 		b.Run(fmt.Sprintf("N=%dx%d", tc.bundles, tc.concepts), func(b *testing.B) {
@@ -201,10 +199,6 @@ func BenchmarkH1UsageBundles(b *testing.B) {
 //   - stored: the body changes and the chunking is the stored one, no
 //     version expected. No node is marked or dropped and no row is sent:
 //     the request carries no create lane, since its read found the concept.
-//     It carried one — with every row of the stored chunking, which the
-//     engine walked under the refused lane — until the lane was left out.
-//     Before the step the pre-read answered every chunk's vector and the
-//     write sent it back.
 //   - expected: the stored chunking under an expected version — the same
 //     request, its version guarded: what a write costs once nothing walks
 //     the rows.
