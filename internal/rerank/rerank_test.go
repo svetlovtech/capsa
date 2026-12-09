@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -228,6 +229,31 @@ func TestErrorsAndEmpties(t *testing.T) {
 	rec.status, rec.reply = 0, `{"data":[{"index":0,"relevance_score":1}]}`
 	_, err = p.Rerank(cancelled, "q", []string{"a"})
 	require.ErrorIs(t, err, context.Canceled, "the context bounds the call: %v", err)
+}
+
+// A call is bounded by the client: unset, thirty seconds (CAPSA_RERANK_TIMEOUT_SECONDS names it);
+// a Config's Timeout is the client's. A provider slower than the bound fails the call.
+func TestCallIsBoundedByTheTimeout(t *testing.T) {
+	p, err := New(&Config{BaseURL: "http://127.0.0.1:8080/v1", Model: "m"})
+	require.NoError(t, err)
+	client, ok := p.(*httpProvider)
+	require.True(t, ok, "an *httpProvider: %T", p)
+	assert.Equal(t, DefaultTimeout, client.client.Timeout, "unset: thirty seconds")
+
+	// The endpoint holds its answer longer than the bound; the client gives up first. (A handler
+	// that waited on its request's context alone would never see an HTTP/1.1 client go away while
+	// the body is unread, and the server's Close would wait for it.)
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(2 * time.Second)
+		_, _ = w.Write([]byte(`{"data":[{"index":0,"relevance_score":1}]}`))
+	}))
+	t.Cleanup(slow.Close)
+	p, err = New(&Config{BaseURL: slow.URL + "/v1", Model: "m", Timeout: 200 * time.Millisecond})
+	require.NoError(t, err)
+	start := time.Now()
+	_, err = p.Rerank(context.Background(), "q", []string{"a"})
+	require.Error(t, err)
+	assert.Less(t, time.Since(start), 5*time.Second, "the client's bound ended the call")
 }
 
 // What the client refuses: an answer it cannot read, a body it cannot parse, scores that are not scores.

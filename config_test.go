@@ -20,6 +20,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/mcp"
+	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
@@ -54,6 +55,10 @@ const (
 	envTools             = "CAPSA_TOOLS"
 	envLogLevel          = "CAPSA_LOG_LEVEL"
 	envRerankMinScore    = "CAPSA_RERANK_MIN_SCORE"
+	envRerankWords       = "CAPSA_RERANK_WORDS"
+	envRerankVector      = "CAPSA_RERANK_VECTOR"
+
+	envRerankTimeoutSeconds = "CAPSA_RERANK_TIMEOUT_SECONDS"
 
 	envEmbeddingsFallbackURL = "CAPSA_EMBEDDINGS_FALLBACK_URL"
 	hostTei                  = "tei:8080"
@@ -74,7 +79,7 @@ var settings = []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HTTP_AD
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
 	envEmbeddingsRecipe, "CAPSA_FTS_NORM",
 	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays,
-	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI,
+	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI, envRerankWords, envRerankVector, envRerankTimeoutSeconds,
 	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools}
 
 // clearEnv unsets every setting (for the query instruction, empty means set to empty) and points ENV_FILE at nothing.
@@ -293,6 +298,75 @@ func TestEmbeddingsTimeoutConfig(t *testing.T) {
 	primary, secondary = clientsOf(t, mustProvider(t, handBuilt))
 	assert.Equal(t, embed.DefaultTimeout, primary.Timeout(), "a zero is the client's default")
 	assert.Nil(t, secondary)
+}
+
+// The reranker's switch is read per mode — on for the words, off for the vectors — and only while an
+// endpoint is set; the bound of a call is read always, as the embeddings' is.
+func TestRerankSwitchesAndTimeoutConfig(t *testing.T) {
+	withDatabase(t)
+	t.Setenv(envRerankBaseURL, "http://127.0.0.1:8080")
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.True(t, cfg.RerankWords, "the words: on by default")
+	assert.False(t, cfg.RerankVector, "the vectors: off by default")
+	assert.Equal(t, rerank.DefaultTimeout, cfg.RerankTimeout, "the default")
+
+	t.Setenv(envRerankWords, " off ")
+	t.Setenv(envRerankVector, "on")
+	t.Setenv(envRerankTimeoutSeconds, " 120 ")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.False(t, cfg.RerankWords, "trimmed")
+	assert.True(t, cfg.RerankVector)
+	assert.Equal(t, 2*time.Minute, cfg.RerankTimeout)
+
+	// An empty value is unset: a compose file passes an unset variable through as empty.
+	t.Setenv(envRerankWords, "")
+	t.Setenv(envRerankVector, "")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.True(t, cfg.RerankWords)
+	assert.False(t, cfg.RerankVector)
+
+	for _, tc := range []struct{ name, key, value, want string }{
+		{"the words' switch that is neither", envRerankWords, "maybe", "CAPSA_RERANK_WORDS must be on or off, got \"maybe\""},
+		{"the vectors' switch that is neither", envRerankVector, "1", "CAPSA_RERANK_VECTOR must be on or off, got \"1\""},
+		{"a call's time of zero", envRerankTimeoutSeconds, "0", "CAPSA_RERANK_TIMEOUT_SECONDS must be at least 1, got 0"},
+		{"a call's time past the bound", envRerankTimeoutSeconds, "99999999999", "CAPSA_RERANK_TIMEOUT_SECONDS must be at most"},
+		{"a call's time that is not a number", envRerankTimeoutSeconds, "soon", "CAPSA_RERANK_TIMEOUT_SECONDS must be an integer, got \"soon\""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(envRerankWords, "")
+			t.Setenv(envRerankVector, "")
+			t.Setenv(envRerankTimeoutSeconds, "")
+			t.Setenv(tc.key, tc.value)
+			_, err := LoadConfig("")
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+
+	// No endpoint: the switches order nothing, so they are neither read nor refused; a call's time is
+	// still a length, and is refused as the embeddings' is.
+	withDatabase(t)
+	t.Setenv(envRerankBaseURL, "")
+	t.Setenv(envRerankWords, "maybe")
+	t.Setenv(envRerankVector, "1")
+	t.Setenv(envRerankTimeoutSeconds, "")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.True(t, cfg.RerankWords, "the default stands")
+	assert.False(t, cfg.RerankVector)
+	rr, err := cfg.NewReranker()
+	require.NoError(t, err)
+	assert.Nil(t, rr, "no endpoint: no reranker, whatever the switches say")
+	t.Setenv(envRerankTimeoutSeconds, "0")
+	_, err = LoadConfig("")
+	require.ErrorContains(t, err, "CAPSA_RERANK_TIMEOUT_SECONDS must be at least 1")
+
+	// A Config built by hand: zero is the default, a negative one is refused.
+	hand := &Config{HelixURL: urlLocalHelix, RerankBaseURL: "http://127.0.0.1:8080"}
+	require.NoError(t, hand.Validate())
+	require.ErrorContains(t, (&Config{HelixURL: urlLocalHelix, RerankTimeout: -time.Second}).Validate(), "CAPSA_RERANK_TIMEOUT_SECONDS must be at least 1")
 }
 
 func mustProvider(t *testing.T, cfg *Config) embed.Provider {
