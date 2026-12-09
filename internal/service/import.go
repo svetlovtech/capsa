@@ -36,7 +36,43 @@ type ImportStats struct {
 	Lint ImportLint `json:"lint"`
 	// SecretsAllowed is how many lines that look like a secret were stored anyway; zero without AllowSecrets.
 	SecretsAllowed int `json:"secrets_allowed,omitempty"`
+	// Prune is what the prune did; absent when none was asked for.
+	Prune *PruneOutcome `json:"prune,omitempty"`
 }
+
+// PruneOutcome is the `prune` of an import's stats: Of is how many concepts the bundle had before the
+// import wrote, a held task left out. Deleted is what the prune took. WouldDelete with NeedsYes says it
+// took nothing: that is more than a tenth of the bundle, and Yes was not given.
+type PruneOutcome struct {
+	WouldDelete int  `json:"would_delete,omitempty"`
+	Of          int  `json:"of"`
+	Deleted     int  `json:"deleted"`
+	NeedsYes    bool `json:"needs_yes,omitempty"`
+}
+
+// pruneLine is how many concepts a prune deletes without Yes: a tenth of the bundle, one at least.
+func pruneLine(concepts int) int { return max(1, concepts/10) }
+
+// pruneNamed is how many paths a refusal names.
+const pruneNamed = 20
+
+// ErrPruneNeedsYes is a prune of more than a tenth of the bundle that was not allowed: the files are
+// stored and nothing is deleted.
+var ErrPruneNeedsYes = errors.New("prune needs --yes")
+
+// PruneNeedsYes is ErrPruneNeedsYes with what the prune would have deleted; Paths are the first it names.
+type PruneNeedsYes struct {
+	WouldDelete int
+	Of          int
+	Paths       []string
+}
+
+func (e *PruneNeedsYes) Error() string {
+	return fmt.Sprintf("prune would delete %d of %d concepts (more than a tenth): rerun with --yes to delete them",
+		e.WouldDelete, e.Of)
+}
+
+func (e *PruneNeedsYes) Unwrap() error { return ErrPruneNeedsYes }
 
 // changed says whether a failed run left anything behind that its row must speak for.
 func (st *ImportStats) changed() int { return st.Created + st.Updated + st.Removed }
@@ -84,6 +120,9 @@ type ImportOptions struct {
 	// AllowSecrets stores the directory although a line of it looks like a secret
 	// (okf.RuleSecret); without it ErrSecrets refuses the import before anything is written.
 	AllowSecrets bool
+	// Yes lets Prune delete more than a tenth of the bundle (pruneLine); without it the files are
+	// stored, nothing is deleted, and the import answers ErrPruneNeedsYes.
+	Yes bool
 }
 
 // ErrSecrets is the import's gate: the directory holds what looks like a secret (okf.RuleSecret) and
@@ -161,6 +200,11 @@ func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, sl
 		s: s, actor: actor, slug: slug, root: b.Root, bundle: bundle,
 		st: &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lint, SecretsAllowed: secrets},
 	}
+	if opts.Prune {
+		if err := r.planPrune(ctx, concepts); err != nil {
+			return nil, err
+		}
+	}
 	paths, left, err := r.storeConcepts(ctx, concepts, sourceHashes)
 	if err != nil {
 		return r.fail(ctx, err)
@@ -174,7 +218,7 @@ func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, sl
 			return nil, err
 		}
 	}
-	return r.end(ctx, paths, left, opts.Prune)
+	return r.end(ctx, paths, left, opts)
 }
 
 // importConcepts is what the import stores: the bundle's concepts and the wrapped plain files, each with
@@ -285,7 +329,47 @@ type importRun struct {
 	root   string
 	st     *ImportStats
 	bundle *store.Bundle
+	// plan is what the prune would delete; set when one was asked for, before the first write.
+	plan *prunePlan
 }
+
+// prunePlan is what a prune would delete, read before the import's first write: missing, the paths of the
+// bundle the directory does not hold, in path order; total, how many concepts the bundle has. A task a
+// live lease sits on is in neither: the delete keeps it.
+type prunePlan struct {
+	missing []string
+	total   int
+}
+
+// planPrune reads the plan. The count stands before the first write, so a bundle the import fills is
+// measured as it was.
+func (r *importRun) planPrune(ctx context.Context, concepts []*okf.Concept) error {
+	inDirectory := make([]string, len(concepts))
+	for i, c := range concepts {
+		inDirectory[i] = c.ID
+	}
+	missing, total, err := r.s.repo.MissingConcepts(ctx, r.bundle.ID, inDirectory)
+	if err != nil {
+		return fmt.Errorf("import bundle: %w", err)
+	}
+	held, err := r.s.repo.ListHeldTasks(ctx, r.bundle.ID)
+	if err != nil {
+		return fmt.Errorf("import bundle: %w", err)
+	}
+	heldPaths := make(map[string]bool, len(held))
+	for _, h := range held {
+		heldPaths[h.Path] = true
+	}
+	r.plan = &prunePlan{
+		missing: slices.Sorted(slices.Values(slices.DeleteFunc(missing, func(p string) bool { return heldPaths[p] }))),
+		total:   total - len(held),
+	}
+	r.st.Prune = &PruneOutcome{Of: r.plan.total}
+	return nil
+}
+
+// named is the first paths a refusal names: identifiers, at most pruneNamed.
+func (p *prunePlan) named() []string { return p.missing[:min(pruneNamed, len(p.missing))] }
 
 // fail ends a run that failed after it changed something: what it wrote stands, and its row says so.
 func (r *importRun) fail(ctx context.Context, err error) (*ImportStats, error) {
@@ -327,9 +411,13 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 	return paths, left, nil
 }
 
-func (r *importRun) end(ctx context.Context, paths, left []string, prune bool) (*ImportStats, error) {
+// end is the run after its writes: the prune when it was asked for, what follows the stored files, the row
+// of the import and its log line. A prune above the line without Yes deletes nothing and is the run's
+// error; the files are stored and the row is written all the same.
+func (r *importRun) end(ctx context.Context, paths, left []string, opts ImportOptions) (*ImportStats, error) {
 	r.st.ClaimedLeft = len(left)
-	if prune {
+	refused := r.decidePrune(opts)
+	if opts.Prune && refused == nil {
 		if err := r.prune(ctx, paths, left); err != nil {
 			return r.fail(ctx, err)
 		}
@@ -342,14 +430,24 @@ func (r *importRun) end(ctx context.Context, paths, left []string, prune bool) (
 		return st, err
 	}
 	r.s.importLeftAlone(r.slug, r.st, left, lost)
-	return r.st, nil
+	return r.st, refused
+}
+
+// decidePrune says whether the prune runs: it does when asked and at most pruneLine concepts would go,
+// or when Yes was given. Else the stats say what it would have deleted and the refusal is answered.
+func (r *importRun) decidePrune(opts ImportOptions) error {
+	if !opts.Prune || len(r.plan.missing) <= pruneLine(r.plan.total) || opts.Yes {
+		return nil
+	}
+	r.st.Prune.WouldDelete, r.st.Prune.NeedsYes = len(r.plan.missing), true
+	return &PruneNeedsYes{WouldDelete: len(r.plan.missing), Of: r.plan.total, Paths: r.plan.named()}
 }
 
 // prune removes what the directory no longer holds, only after every write succeeded. A task a live lease
 // sits on is kept by the delete itself and counted with the files left alone.
 func (r *importRun) prune(ctx context.Context, paths, left []string) error {
 	gone, kept, err := r.s.repo.DeleteConceptsNotIn(ctx, r.bundle.ID, paths, &store.AuditRow{Actor: r.actor, Action: "concept.delete"})
-	r.st.Removed, r.st.ClaimedLeft = int(gone), len(left)+int(kept)
+	r.st.Removed, r.st.Prune.Deleted, r.st.ClaimedLeft = int(gone), int(gone), len(left)+int(kept)
 	if err != nil {
 		return fmt.Errorf("import bundle: %w", err)
 	}

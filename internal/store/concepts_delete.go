@@ -33,7 +33,7 @@ func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths [
 	if err != nil {
 		return 0, 0, opErr(pruneOp, err)
 	}
-	candidates, err := pruneCandidates(ctx, r, bundleID, paths)
+	candidates, _, err := pruneCandidates(ctx, r, bundleID, paths)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -50,6 +50,30 @@ func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths [
 	return gone, kept, nil
 }
 
+// MissingConcepts is what a prune would delete, read before anything is
+// written: the paths of the bundle's concepts that are not among paths, and
+// how many concepts the bundle has. Nothing is written, and no lease is
+// judged here — the delete alone keeps a held task. An unknown bundle has
+// none.
+func (r *Repo) MissingConcepts(ctx context.Context, bundleID string, paths []string) (missing []string, total int, err error) {
+	_, err = r.bundleSlug(ctx, bundleID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, 0, nil
+	}
+	if err != nil {
+		return nil, 0, opErr(pruneOp, err)
+	}
+	candidates, total, err := pruneCandidates(ctx, r, bundleID, paths)
+	if err != nil {
+		return nil, 0, err
+	}
+	missing = make([]string, len(candidates))
+	for i, c := range candidates {
+		missing[i] = c.path
+	}
+	return missing, total, nil
+}
+
 // pruneOp is the operation every error of the prune carries.
 const pruneOp = "delete missing concepts"
 
@@ -63,27 +87,26 @@ type pruneCandidate struct {
 
 // pruneCandidates is the read that names what the prune deletes: every
 // concept of the bundle whose path is not among paths, with the version the
-// read saw. A concept gone meanwhile — another's delete, not this call's —
-// is neither: nothing is added.
-func pruneCandidates(ctx context.Context, r *Repo, bundleID string, paths []string) ([]pruneCandidate, error) {
+// read saw, and how many concepts the bundle has. A concept gone meanwhile —
+// another's delete, not this call's — is neither: nothing is added.
+func pruneCandidates(ctx context.Context, r *Repo, bundleID string, paths []string) (candidates []pruneCandidate, total int, err error) {
 	keep := make(map[string]bool, len(paths))
 	for _, path := range paths {
 		keep[path] = true
 	}
 	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("bundle_id", bundleID).Props(propID, propPath, propVersion))
 	if err != nil {
-		return nil, opErr(pruneOp, err)
+		return nil, 0, opErr(pruneOp, err)
 	}
-	var candidates []pruneCandidate
 	for i := range rows {
 		if err := rows[i].Err(); err != nil {
-			return nil, fmt.Errorf("%s: %w", pruneOp, err)
+			return nil, 0, fmt.Errorf("%s: %w", pruneOp, err)
 		}
 		if !keep[rows[i].Str(propPath)] {
 			candidates = append(candidates, pruneCandidate{rows[i].ID(), rows[i].Str(propPath), rows[i].Int(propVersion)})
 		}
 	}
-	return candidates, nil
+	return candidates, len(rows), nil
 }
 
 // pruneOne sends one candidate's delete — under the version the read saw,
