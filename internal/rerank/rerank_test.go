@@ -243,7 +243,7 @@ func TestCallIsBoundedByTheTimeout(t *testing.T) {
 	// The endpoint holds its answer longer than the bound; the client gives up first. (A handler
 	// that waited on its request's context alone would never see an HTTP/1.1 client go away while
 	// the body is unread, and the server's Close would wait for it.)
-	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(2 * time.Second)
 		_, _ = w.Write([]byte(`{"data":[{"index":0,"relevance_score":1}]}`))
 	}))
