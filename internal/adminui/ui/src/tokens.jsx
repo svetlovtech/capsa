@@ -23,7 +23,7 @@ import './tokens.css'
 // opens — the words of the store's constants.
 const SCOPES = [
   { name: 'read', help: 'memory_search, memory_get, memory_list' },
-  { name: 'write', help: 'memory_put, memory_deprecate' },
+  { name: 'write', help: 'memory_store, memory_edit, memory_deprecate, and the task tools' },
   { name: 'admin', help: 'the admin API: tokens, bundles, logs' },
 ]
 

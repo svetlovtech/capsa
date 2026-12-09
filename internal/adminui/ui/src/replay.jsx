@@ -414,7 +414,7 @@ function ReplayHead() {
       <p className="help">Nothing is asked of a model here: the picture is drawn from what the log already holds.</p>
       {bundles.error && <Failure error={bundles.error} onRetry={bundles.reload} />}
       {Array.isArray(bundles.data) && bundles.data.length === 0 && (
-        <p className="state">No bundle yet. One is made behind a token that may — through memory_put, or the admin API&apos;s POST /bundles; its first concept is its first star.</p>
+        <p className="state">No bundle yet. One is made behind a token that may — through memory_store, or the admin API&apos;s POST /bundles; its first concept is its first star.</p>
       )}
       {Array.isArray(bundles.data) && bundles.data.length > 0 && (
         <ul className="replay-bundles">
