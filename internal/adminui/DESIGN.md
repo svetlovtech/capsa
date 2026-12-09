@@ -58,7 +58,9 @@ The rail, 220px wide at 960px and more: the brand, the sections with the current
 one marked (`aria-current`), who is signed in and Sign out at the foot, which asks
 once in the dialog. The foot's line names the running version beside the login;
 when a newer release is out, that line says so and is the way to State, and
-nothing else of the release is on every page. The switcher stands under a screen's lede and marks the route's
+nothing else of the release is on every page. Under 760px the foot draws no
+line: the news stands in the top bar's row, and the rail stays one row. The
+switcher stands under a screen's lede and marks the route's
 own: **Catalogue · Map · Hygiene**, **The feed · Pulse · Replay**, **State · Tokens**. The
 route is the URL; a render moves the focus to the view's heading; an unknown route
 offers the way home. Under 960px the two panes stack. Under 760px the rail is one
