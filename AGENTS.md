@@ -490,5 +490,5 @@ on `main`.
     alone when the work starts, with a commit that says why.
 13. Word search as BM25 — done. Not built: a hybrid with the vectors.
 14. Near edges — done: made from the stored vectors, by no model, and answered
-    by `memory_get` with `near: true` ([docs/design.md](docs/design.md) §3).
-    Not built: the console's map draws them.
+    by `memory_get` with `near: true` ([docs/design.md](docs/design.md) §3). The
+    console's Map draws them: a control chooses the links or the near edges.

@@ -2,7 +2,9 @@ package store
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -286,4 +288,40 @@ func TestNearMeanOfVectorsThatCancelIsNoKey(t *testing.T) {
 	assert.Nil(t, nearMean([][]float32{{1, 0}, {-1, 0}, {0, 0}}), "opposite vectors cancel")
 	key := nearMean([][]float32{{2, 0}, {0, 2}})
 	assert.InDeltaSlice(t, []float32{nearCos, nearCos}, key, 1e-6, "otherwise the mean is a unit vector")
+}
+
+// A concept's own chunks come first in its search, so the bound is its chunk
+// count plus nearAsk: at thirteen chunks and at forty, the three concepts
+// beside it stand behind them and become its edges.
+func TestNearPassAsksPastAConceptsOwnChunks(t *testing.T) {
+	for _, count := range []int{13, 40} {
+		t.Run(strconv.Itoa(count)+" chunks", func(t *testing.T) {
+			r := newRepo(t)
+			ctx := t.Context()
+			b := seedBundle(t, r, "near")
+			_, _, _ = nearThree(t, r, b)
+			texts := make([]string, count)
+			ords := make([]int, count)
+			vecs := make([][]float32, count)
+			for i := range ords {
+				texts[i], ords[i], vecs[i] = fmt.Sprintf("line %d", i), i, unit(0)
+			}
+			big := putConcept(t, r, b, "big", texts...)
+			n, err := r.SetChunkEmbeddings(ctx, big.ID, big.Version, "m", ords, vecs)
+			require.NoError(t, err)
+			require.Equal(t, count, n)
+
+			made, _, err := r.NearPass(ctx, "m", "", 0)
+			require.NoError(t, err)
+			assert.Equal(t, 4, made)
+			edges, pending, err := r.NearOf(ctx, big.ID, "m", 0)
+			require.NoError(t, err)
+			assert.False(t, pending)
+			require.Len(t, edges, nearKeep, "a concept's own chunks are not its neighbours")
+			// a shares the chunks' vector, m lies between it and d.
+			assert.Equal(t, []string{"a", "m", "d"}, []string{edges[0].Path, edges[1].Path, edges[2].Path})
+			assert.InDelta(t, 1, edges[0].Score, 1e-6)
+			assert.InDelta(t, nearCos, edges[1].Score, 1e-6)
+		})
+	}
 }
