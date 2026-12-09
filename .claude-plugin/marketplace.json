@@ -8,7 +8,7 @@
     {
       "name": "capsa",
       "source": "./plugins/claude-code",
-      "description": "Where the work stood at the start of a session, and a line before a compaction"
+      "description": "Where the work stood at the start of a session, and the instruction for a compaction summary"
     }
   ]
 }
