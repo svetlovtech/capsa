@@ -240,6 +240,7 @@ func TestTaskBoardNamesTheLaneOfEveryCard(t *testing.T) {
 	closed := byLane[LaneClosed]
 	assert.Equal(t, 2, closed.Count)
 	assert.Equal(t, &ClosedCount{Done: 1, Cancelled: 1, Today: 2}, closed.Closed, "the closed lane by status, and today's")
+	assert.Equal(t, &AttentionCount{InProgress: 1, Open: 1, Failed: 1}, byLane[LaneAttention].Attention, "the attention lane by status")
 
 	card := map[string]BoardCard{}
 	for _, l := range board.Lanes {

@@ -1,6 +1,8 @@
 package service
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -100,4 +102,21 @@ func TestBoardTaskLane(t *testing.T) {
 			assert.Equal(t, tc.reason, reason)
 		})
 	}
+}
+
+// Unit: the attention lane's count by status is over the whole lane. Today's card counts an
+// open task past a page of failed ones, which its cards alone do not know of.
+func TestBoardAttentionCountIsOverTheWholeLane(t *testing.T) {
+	rows := make([]store.TypedConcept, 0, 13)
+	for i := range 12 {
+		rows = append(rows, store.TypedConcept{ID: int64(i), Path: fmt.Sprintf("tasks/f%d", i), Title: "F", Status: okf.TaskFailed})
+	}
+	// Its path is after the failed ones': the lane's order puts it past a page of ten.
+	rows = append(rows, store.TypedConcept{ID: 12, Path: "tasks/z", Title: "Z", Status: okf.TaskOpen})
+	deps := []store.DependencyEdge{{SrcPath: "tasks/z", DstPath: "tasks/f1", DstStatus: okf.TaskFailed}}
+	groups := laneTasks(rows, deps, nil, time.Now())
+	lane := groups[slices.Index(boardLanes, LaneAttention)]
+	assert.Len(t, lane, 13)
+	assert.Equal(t, &AttentionCount{Open: 1, Failed: 12}, attentionCount(lane), "the whole lane")
+	assert.Equal(t, &AttentionCount{Failed: 10}, attentionCount(lane[:10]), "the page alone does not know of the open one")
 }

@@ -8,19 +8,18 @@ export const ROWS = 8
 export const PAGE = 10
 
 // workOf is what the card keeps of a bundle's board: the tasks in progress and the open ones
-// the read shows — Ready, Waiting and those of Needs a look — and how many each is. A task
-// in the attention lane is known by the cards the read shows: past the lane's page its tasks
-// are not counted.
+// the read shows — Ready, Waiting and those of Needs a look — and how many each is. The rows
+// are the cards the read shows; the count of Needs a look is the server's, by status over the
+// whole lane, so a task past its page is counted too.
 export function workOf(board) {
   const lane = (name) => (board?.lanes ?? []).find((l) => l.lane === name)
   const cards = (name) => lane(name)?.cards ?? []
-  const ranOut = cards('attention').filter((c) => c.status === 'in_progress')
-  const stuck = cards('attention').filter((c) => c.status === 'open')
+  const attention = lane('attention')?.attention ?? {}
   return {
-    held: [...cards('in_progress'), ...ranOut],
-    open: [...cards('ready'), ...cards('waiting'), ...stuck],
-    inProgress: (lane('in_progress')?.count ?? 0) + ranOut.length,
-    openCount: ['ready', 'waiting'].reduce((n, name) => n + (lane(name)?.count ?? 0), 0) + stuck.length,
+    held: [...cards('in_progress'), ...cards('attention').filter((c) => c.status === 'in_progress')],
+    open: [...cards('ready'), ...cards('waiting'), ...cards('attention').filter((c) => c.status === 'open')],
+    inProgress: (lane('in_progress')?.count ?? 0) + (attention.in_progress ?? 0),
+    openCount: ['ready', 'waiting'].reduce((n, name) => n + (lane(name)?.count ?? 0), 0) + (attention.open ?? 0),
   }
 }
 

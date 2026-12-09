@@ -43,11 +43,20 @@ test('what is kept of a board: the lanes the card reads and their own counts', (
 
 test('a task in Needs a look is kept: one whose lease ran out among the held, one blocked by a closed task among the open', () => {
   const b = board([held('tasks/a', 'proof', 3, 1)], [open('tasks/b', 1)])
-  b.lanes.push({ lane: 'attention', count: 3, cards: [{ ...held('tasks/z', 'mapper', 90, 2), lane: 'attention', reason: 'lease_ran_out' }, { ...open('tasks/c', 3, 1), lane: 'attention', reason: 'blocked_by_a_closed_task' }, { path: 'tasks/f', title: 'F', status: 'failed', lane: 'attention', reason: 'failed' }] })
+  b.lanes.push({ lane: 'attention', count: 3, attention: { in_progress: 1, open: 1, failed: 1 }, cards: [{ ...held('tasks/z', 'mapper', 90, 2), lane: 'attention', reason: 'lease_ran_out' }, { ...open('tasks/c', 3, 1), lane: 'attention', reason: 'blocked_by_a_closed_task' }, { path: 'tasks/f', title: 'F', status: 'failed', lane: 'attention', reason: 'failed' }] })
   const w = workOf(b)
   assert.deepEqual(w.held.map((c) => c.path), ['tasks/a', 'tasks/z'])
   assert.deepEqual(w.open.map((c) => c.path), ['tasks/b', 'tasks/c'])
   assert.deepEqual([w.inProgress, w.openCount], [2, 2])
+})
+
+test('the count of Needs a look is the server’s, over the whole lane: an open task past its page is counted', () => {
+  const b = board([], [])
+  const page = Array.from({ length: 10 }, (_, i) => ({ path: `tasks/f${i}`, title: `F${i}`, status: 'failed', lane: 'attention', reason: 'failed' }))
+  b.lanes.push({ lane: 'attention', count: 12, more: true, attention: { in_progress: 0, open: 1, failed: 11 }, cards: page })
+  const w = workOf(b)
+  assert.deepEqual([w.held, w.open, w.inProgress, w.openCount], [[], [], 0, 1])
+  assert.deepEqual(totalsOf([answered('guide', b)]), { inProgress: 0, open: 1 })
 })
 
 test('a board that is not an answer is empty, never a throw', () => {

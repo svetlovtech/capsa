@@ -82,6 +82,17 @@ type BoardLane struct {
 	More bool `json:"more"`
 	// Closed is the closed lane's: its count by status, and how many closed today.
 	Closed *ClosedCount `json:"closed,omitempty"`
+	// Attention is the attention lane's: its count by status.
+	Attention *AttentionCount `json:"attention,omitempty"`
+}
+
+// AttentionCount is the attention lane by status, over the whole lane — a card past its page
+// is counted too: a task in progress whose lease ran out or is gone, an open task a closed
+// task blocks, and a failed one.
+type AttentionCount struct {
+	InProgress int `json:"in_progress"`
+	Open       int `json:"open"`
+	Failed     int `json:"failed"`
 }
 
 // ClosedCount is the closed lane by status. Today is the server's day, in UTC.
@@ -173,8 +184,11 @@ func (s *Service) boardOf(ctx context.Context, b *store.Bundle, rows []store.Typ
 	for i := range boardLanes {
 		group := groups[i][:min(len(groups[i]), limit)]
 		board.Lanes[i] = BoardLane{Lane: boardLanes[i], Count: len(groups[i]), Cards: []BoardCard{}, More: len(groups[i]) > limit}
-		if boardLanes[i] == LaneClosed {
+		switch boardLanes[i] {
+		case LaneClosed:
 			board.Lanes[i].Closed = closedCount(groups[i], now)
+		case LaneAttention:
+			board.Lanes[i].Attention = attentionCount(groups[i])
 		}
 		shown = append(shown, group...)
 	}
@@ -331,6 +345,23 @@ func closedCount(group []boardTask, now time.Time) *ClosedCount {
 		}
 		if !group[i].row.UpdatedAt.Before(start) {
 			c.Today++
+		}
+	}
+	return c
+}
+
+// attentionCount is the attention lane by status, over the whole lane: what is in progress there
+// is a task its holder will not finish, and what is open there is never ready by itself.
+func attentionCount(group []boardTask) *AttentionCount {
+	c := &AttentionCount{}
+	for i := range group {
+		switch group[i].view.Status {
+		case okf.TaskInProgress:
+			c.InProgress++
+		case okf.TaskOpen:
+			c.Open++
+		case okf.TaskFailed:
+			c.Failed++
 		}
 	}
 	return c
