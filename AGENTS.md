@@ -159,7 +159,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `config.go` | Every `CAPSA_*` setting: `Config`, `LoadConfig`, `Validate`, `Config.NewClient()`, `Config.NewRepo(ctx, client)` (the graph's indexes: built when missing, refused when one exists with another definition), `Config.NewService`. | `queryInstructionOf` gives an unset `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` what the named model needs. The word search sets nothing: the tokeniser and the ranking are the engine's. |
 | `server.go` | `Server`: the routes (`/healthz`, `/readyz`, `/mcp`, `/api/admin`, `/api/v1`, `/admin/`, `/` — 302 to the console from loopback), the relink pass at start, the worker (the lease janitor always; chunks and episodes when there is an embeddings provider). | |
 | `okf/` | **Public** package: the OKF v0.3 consumer (the bundle scan with `ScanBundleOptions.Exclude`: a name at any depth, a directory with its tree, no `!`, no `**`), the Task vocabulary, the linter (`lint.go`, `fix.go`) and `hygiene.go` (`HygieneOf`, `FactsOf`). | Importable by other projects; may import nothing from `internal/`. An exported name is a commitment. |
-| `skills/` | `capsa-setup`, `capsa-consolidate`, `capsa-resume`, `capsa-checkpoint`. | Keep them in step with the CLI, the tools and the settings; every command in the setup skill must run, and every tool a skill names is in the catalog (`TestSkillsAreHeldToTheCatalog`). |
+| `skills/` | `capsa-setup`, `capsa-consolidate`, `capsa-resume`, `capsa-checkpoint`, `capsa-curate`. | Keep them in step with the CLI, the tools and the settings; every command in the setup skill must run, and every tool a skill names is in the catalog (`TestSkillsAreHeldToTheCatalog`). |
 | `testdata/smoke/` | Three fictional OKF concepts for the smoke test. | |
 | `docs/` | `benchmark.md` (every figure the README quotes, with its day), `design.md`, `helixdb.md`, `mcp.md` and `api.md` (the two contracts), `lint.md`, `tasks.md`, `releases.md`, `hardening.md`, `licenses/`, `media/`. | A figure the README quotes is held by `benchmark.md` (`TestReadmeQuotesTheBenchmark`); no number is rounded anew. A number in a document is measured, and the document names its day. Nothing in the tree names a step, a lane or a run's report (rule 11). |
 | `site/` | The landing page, published by `.github/workflows/pages.yml`. | No inline scripts or styles. The fonts are SIL OFL 1.1; their licence is in `docs/licenses/`. |
@@ -313,9 +313,9 @@ agent's run has ended — a clean tree proves nothing about a running one.
    reads a foreign bundle answers 404 like an unknown one (`visible`); writes 403.
 4. **Destructive mass operations need `--yes`** (or default to `--dry-run`):
    `capsa lint --fix` is the model — nothing is written without `--yes`. `capsa
-   import --prune` is opt-in, and `--exclude` beside it needs `--yes` (prune
-   would delete an excluded concept); `capsa export` refuses a non-empty
-   directory without `--yes`.
+   import --prune` is opt-in and asks `--yes` above a tenth of a bundle;
+   `--exclude` beside it needs `--yes` (prune would delete an excluded
+   concept); `capsa export` refuses a non-empty directory without `--yes`.
 5. **No setting takes a key.** Storage is described by its protection, never
    by the absence of one: a document that mentions storage says how the data is
    protected, with a link to `docs/hardening.md`, or says nothing.
@@ -384,8 +384,11 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   tried by the next pass (`indexProbe`, 8); only a provider that stores nothing
   after eight texts alone ends the import with an error.
 - `capsa import` leaves a claimed task alone: not written, not pruned, the paths
-  on stderr, counted `claimed_left`, exit 0. `--exclude` leaves its patterns out:
-  never linted, never stored, counted `excluded`; with `--prune` it needs `--yes`.
+  on stderr, counted `claimed_left`, exit 0. `--prune` without `--yes` deletes
+  at most a tenth of the bundle: above it the files are stored, nothing is
+  deleted, and the command exits 1 naming what would go. `--exclude` leaves its
+  patterns out: never linted, never stored, counted `excluded`; with `--prune`
+  it needs `--yes`.
 - `capsa doctor`: a `warn` leaves `ready` true and names what to run — a server
   without `HELIX_DATA_DIR` (all is lost at its stop), a query without its index
   under `queries.missing_indexes` (the seek by a time needs none). A server that

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -37,7 +37,7 @@ func TestInboxTriageFigures(t *testing.T) {
 	const chunk = "beacon lantern logbook harbor master"
 	f.put(t, opsBundle, "notes/beacon", "---\ntype: Note\nstatus: draft\n---\n"+chunk+"\n")
 
-	var ids []int64
+	ids := make([]int64, 0, 60)
 	for i := range 10 { // the concept's chunk, in ten writings
 		ids = append(ids, f.remember(t, opsBundle, chunk+strings.Repeat(".", i)))
 	}
@@ -91,13 +91,14 @@ func TestInboxTriageFigures(t *testing.T) {
 		len(withTriage), float64(len(withTriage))/60, len(without), float64(len(without))/60)
 
 	// The times, logged alone: the page, and the one read the triage adds.
-	var paths []string
+	paths := make([]string, 0, len(page["candidates"].([]any)))
 	for _, c := range page["candidates"].([]any) {
 		paths = append(paths, opsBundle+"/"+c.(map[string]any)[keyPath].(string))
 	}
 	keys := make([]string, len(paths))
 	copy(keys, paths)
-	pageTimes, readTimes := []time.Duration{}, []time.Duration{}
+	pageTimes := make([]time.Duration, 0, 7)
+	readTimes := make([]time.Duration, 0, 7)
 	for range 7 {
 		start := time.Now()
 		_, err := repo.ChunkTextsOf(t.Context(), keys)
@@ -145,6 +146,6 @@ func TestInboxTriageFigures(t *testing.T) {
 // median is the middle of seven timings: one slow run moves nothing.
 func median(of []time.Duration) time.Duration {
 	sorted := append([]time.Duration(nil), of...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	slices.Sort(sorted)
 	return sorted[len(sorted)/2]
 }

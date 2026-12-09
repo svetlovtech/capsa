@@ -420,6 +420,31 @@ spike's own loader): 75 questions, the product's own vectors.
 - No fusion and no reranking in the engine: the application fuses and reranks
   ([design.md](design.md)).
 
+A concept's nearest concepts, for the near edges ([design.md](design.md), "Near
+edges"). Measured 2026-12-09 on a throwaway server of the pinned image, one
+process, without `-race`: one bundle of 1,500 concepts and 6,000 chunks, every
+chunk a unit vector of 1024 dimensions from a fixed seed, `k = 13`
+(`BenchmarkNearEdges`, `internal/store/near_bench_test.go`).
+
+A vector search is keyed by a parameter alone: a stored chunk's vector cannot
+key one inside the request, wherever its source is bound. The engine answers
+`Query error: vector search query expression must evaluate to a numeric array,
+got Null`. A concept's neighbours are two requests in the store: its vectors
+read (86,761 bytes for four), then sent back as the keys of its searches. The
+service never sees a vector.
+
+| What keys a concept's search | p50 | p95 | Time per 1,000 concepts | The answer |
+|---|---|---|---|---|
+| Its four chunks, four searches in one request | 607.9 ms | 685.5 ms | 613.3 s | 3,152 bytes |
+| Its first chunk | 160.1 ms | 196.5 ms | 164.1 s | 788 bytes |
+| The mean of its four vectors | 158.3 ms | 186.1 ms | 160.3 s | 801 bytes |
+
+- Four searches in one request take four times one.
+- Three `NEAR` edges a concept, 4,500 in all, 16 concepts' a request (94 pages,
+  the last awaited): the unawaited pages 1.428 s, the awaited write 12 ms.
+- The bundle graph with the edges as a fifth answer: 480 ms and 340,923 bytes
+  against 331 ms and 171,254 bytes. One read each, not a median.
+
 ## 6. Durability and operations
 
 Measured on throwaway containers, 2026-12-04, and read from the release notes
@@ -610,3 +635,7 @@ each), against 31–45 ms at 1 ms and at 5, and sent unawaited they gained
   million rows, and the feed of a token restricted to a bundle among many.
 - Contention on the audit counter under a real load: four writers at one key
   is measured, forty writers over forty concepts are not.
+- The near edges (section 5): which key finds the neighbours a reader would
+  pick — the vectors were random, not a model's; how many distinct concepts 13
+  rows give when chunks of one concept are near each other; a bundle of another
+  size; a concept of many chunks.

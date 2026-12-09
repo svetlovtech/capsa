@@ -25,7 +25,9 @@ Four things a reader can check:
 - **One binary, one server.** OKF Markdown bundles live on one HelixDB server — the graph, the vectors and the words in one database, where others run one for each. `docker compose up -d` runs both, `capsa init` or the setup skill installs them, and one token connects an agent.
 - **Discipline.** Typed concepts and a linter of 51 rules. A note that becomes knowledge keeps its provenance (`derived_from`), an audit feed lists every write (`memory_changes`), and no answer is larger than its budget (`CAPSA_MCP_MAX_RESULT_BYTES`).
 
-An agent's first steps are in the skills under [`skills/`](skills/). `capsa-setup` installs capsa and `capsa-consolidate` works the episode queue. `capsa-resume` says where the work stood at the start of a session; `capsa-checkpoint` saves a note before the context is lost.
+An agent's first steps are in the skills under [`skills/`](skills/). `capsa-setup` installs capsa and `capsa-consolidate` works the episode queue. `capsa-resume` says where the work stood at the start of a session; `capsa-checkpoint` saves a note before the context is lost; [`capsa-curate`](skills/capsa-curate/SKILL.md) tidies a bundle, its plan first and a write after the user's yes.
+
+To have an agent install capsa, give it [llms-install.md](llms-install.md): one page, from the install to the first search.
 
 capsa decides nothing for an agent, forgets nothing by itself (`stale_after` is the author's to write) and keeps no user profile. It takes text: Markdown goes in, PDF and OCR do not. What is measured is retrieval ([the benchmark](docs/benchmark.md)), not how well a conversation is answered.
 
@@ -163,6 +165,11 @@ A client on the same host can also run the server as a process: `capsa mcp` spea
 
 The token is in the process's environment, so every process that client spawns can read it. Give a stdio server the least token that suffices. `{env:CAPSA_TOKEN}` keeps it out of the file: the client expands it there. That entry is the one the MCP Registry publishes ([`server.json`](server.json)).
 
+### Hooks
+
+A host's hook puts the brief before the agent without being asked: `capsa hook session-start` prints where the work stood — the open and the held tasks of a bundle, the last changes and the count of the waiting episodes, identifiers alone — and `capsa hook pre-compact` prints the line that names the checkpoint skill.
+Both fail open: without a token or a server they exit 0 and the session goes on. Claude Code installs the plugin with `claude plugin marketplace add svetlovtech/capsa` and `claude plugin install capsa@capsa`; Codex and OpenCode are configured as [docs/hooks.md](docs/hooks.md) says.
+
 ## How a search answers
 
 One `memory_search`, two modes, and no model on the path:
@@ -208,6 +215,25 @@ capsa export --slug kb --dir /tmp/kb -v -y       # the same, and the bundle's ve
 `-v` (`--vectors`) also writes `.capsa/vectors.jsonl.gz`: the vectors the configured embeddings model made, a concept a line, about 4.1 KiB a vector at the width 1024. The next `capsa import` of that directory stores a vector only when the same model, recipe and width are configured there. It takes one only where its hashes equal the bytes it stored; the rest stays pending. The document of either command says under `vectors` what was written or taken. The files are as without the flag, byte for byte, and the sidecar is a dot-path that the scan, the lint and the secret gate never read.
 
 `status` absent means `stable`. `draft` and `stable` are current knowledge and are searched; `deprecated` is kept for links and history. The trust tier comes from `verified` events: a `human:` verifier makes `human-reviewed`, anything else `machine-confirmed`, and adding or changing one takes the `admin` scope. Links between concepts become a graph that `memory_get` returns as neighbours. Unknown keys and types are kept as written, and a file without frontmatter comes in with `--wrap`. A bundle goes in as files and comes back out as the same files.
+
+### How many bundles
+
+A bundle is a boundary. Who may read: a token with `--bundles` sees its bundles. What travels as a copy: `capsa export`, one bundle file for file. What connects: a link resolves inside its bundle, never across two.
+
+Keep one person's memory in one bundle. Areas are folders, tags and types in it: `work/aurora` and `personal/travel` link.
+
+Split only where an agent must not read the other part, as work from personal. The two have no link, and an inbox and tasks each. Each agent's token names its bundle (`capsa token create --bundles work`); an unrestricted token searches both.
+
+To join two (a second `index.md` fails the lint):
+
+```bash
+capsa export --slug personal --dir ~/joined
+capsa export --slug work --dir ~/joined/work
+rm ~/joined/work/index.md
+capsa import --dir ~/joined --slug memory
+capsa token create --name memory-agent --bundles memory
+capsa token revoke --name work-agent       # each old token
+```
 
 ### From Basic Memory
 
@@ -289,7 +315,7 @@ Each of these is a setting of the server's or of its host's; [docker-compose.yml
 - **An encrypted volume** for that directory — LUKS, or a provider's disk encryption — and **encrypted backups**. The first protects the drives when they are stolen; it does nothing while the file system is mounted.
 - **Telemetry off** (`HELIX_TELEMETRY_LEVEL=off`, as the compose file has it).
 
-[docs/hardening.md](docs/hardening.md) has the recipes: an authenticating TLS proxy, a versioned and encrypted S3 bucket and a restore into a fresh server.
+[docs/hardening.md](docs/hardening.md) starts with the three protections — the data on an encrypted directory with `capsa init --data-dir`, an authenticating TLS proxy, a backup under a key — and has the recipes: a versioned and encrypted S3 bucket and a restore into a fresh server.
 
 ### A copy of the data
 
@@ -374,7 +400,7 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 | `capsa serve` | none | The server — `/mcp`, `/api/admin`, `/admin/`, `/healthz`, `/readyz` — and the worker: it returns tasks whose lease ran out, and when there is an embeddings provider it embeds the chunks and episodes left pending, at start and every `CAPSA_INDEX_INTERVAL_SECONDS`. |
 | `capsa ready` | none | Probes `/readyz` of a running server; the container healthcheck. Loopback only (`READINESS_ADDR` overrides). |
 | `capsa doctor` | `--fix` (accepted; changes nothing) | The server reached and ready, its storage, the graph's indexes and its own diagnostics. `warn` names what to run and keeps `ready` true; a server that does not answer, or an index of another definition, exits 1. |
-| `capsa init` | `--home` (default `~/.config/capsa`), `--docker`, `--helix URL`, `--http-port` (default 8116), `--helix-port` (default 6969), `--local-embeddings`, `--login`/`-l`, `--password-stdin`/`-p`, `--client`/`-c`, `--transport`/`-t`, `--apply`/`-a`, `--bundle`/`-b DIR`, `--slug`/`-s`, `--exclude`/`-e PATTERN` (repeatable), `--wrap`/`-w`, `--allow-secrets`, `--yes`/`-y` | Sets up capsa on a host (in a container: exit 2): the home's env file, a server, the console's login, two tokens (`admin`, `agent`) shown once, an import and a client's entry. `--docker` runs the compose files the binary carries; without it a systemd user unit is written, and `--helix URL` uses a server that exists. The document names the step it stopped at (exit 1, everything before it standing). An env file already in the home is refused (exit 1) unless `--yes`. |
+| `capsa init` | `--home` (default `~/.config/capsa`), `--docker`, `--data-dir DIR` (with `--docker`), `--helix URL`, `--http-port` (default 8116), `--helix-port` (default 6969), `--local-embeddings`, `--login`/`-l`, `--password-stdin`/`-p`, `--client`/`-c`, `--transport`/`-t`, `--apply`/`-a`, `--bundle`/`-b DIR`, `--slug`/`-s`, `--exclude`/`-e PATTERN` (repeatable), `--wrap`/`-w`, `--allow-secrets`, `--yes`/`-y` | Sets up capsa on a host (in a container: exit 2): the home's env file, a server, the console's login, two tokens (`admin`, `agent`) shown once, an import and a client's entry. `--docker` runs the compose files the binary carries — with `--data-dir DIR`, the server's data on that existing directory of the operator's, in place of the named volume; without it a systemd user unit is written, and `--helix URL` uses a server that exists. The document names the step it stopped at (exit 1, everything before it standing). An env file already in the home is refused (exit 1) unless `--yes`. |
 | `capsa token create` | `--name`/`-n`, `--scopes`/`-s` (default `read`), `--bundles`/`-b` (slugs; empty = all), `--client`/`-c`, `--transport`/`-t` (`http`, the default; `stdio`), `--url`/`-u`, `--tools`/`-g`, `--apply`/`-a` | Creates a token; the secret is shown once. A name is free again once the token that held it is revoked: the next token may take it, and `id` tells two tokens of one name apart. `--tools` narrows the catalog this token is shown to the groups it names (`core` is the five tools every agent needs), at creation alone: revoke and create again to change them. With `--client` the answer carries the client's entry ([connect an MCP client](#connect-an-mcp-client)); with `--apply` the client's own command adds it. |
 | `capsa token revoke` | `--name`/`-n` | Revokes the token with that name; the name is free again. A token revoked under that name already is a success that writes nothing; a name no token ever had is not found (exit 1). |
 | `capsa token list` | none | Every token, the revoked ones included, newest first, as one JSON array: `name` (what it was called, live or revoked), `id`, `scopes`, `bundles` (the ids, or `all`), `tool_groups`, `created_at`, `last_used_at` and `revoked_at`, the last two absent until they have a value. No hash and no prefix. |
@@ -383,12 +409,13 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 | `capsa user passwd` | `LOGIN`, `--password-stdin`/`-p` | Replaces the password; the user's sessions live on. |
 | `capsa user disable` | `LOGIN` | Closes the door to the user; the answer counts the sessions deleted in the same call. |
 | `capsa user enable` | `LOGIN` | Opens it again. |
-| `capsa import` | `--dir`/`-d` and `--slug`/`-s` (required), `--index`/`-i` (default true: embed the chunks left pending), `--prune`/`-p` (remove the concepts the directory no longer holds), `--wrap`/`-w` (plain markdown becomes concepts with synthesized frontmatter), `--exclude`/`-e PATTERN` (repeatable), `--yes`/`-y`, `--allow-secrets` | Stores a bundle directory; unchanged concepts and a claimed task are left alone (`claimed_left`). The linter's `errors`, `warnings` and `top_rules` are in the document and never block the import. `--exclude` beside `--prune` needs `--yes`. A line that looks like a secret refuses the import (exit 1, the value never printed) unless `--allow-secrets`. A `.capsa/vectors.jsonl.gz` in the directory stores its vectors before the indexing step when the configured model, recipe and width made them; `vectors` in the document counts them or says why none was taken. |
+| `capsa import` | `--dir`/`-d` and `--slug`/`-s` (required), `--index`/`-i` (default true: embed the chunks left pending), `--prune`/`-p` (remove the concepts the directory no longer holds), `--wrap`/`-w` (plain markdown becomes concepts with synthesized frontmatter), `--exclude`/`-e PATTERN` (repeatable), `--yes`/`-y`, `--allow-secrets` | Stores a bundle directory; unchanged concepts and a claimed task are left alone (`claimed_left`). The linter's `errors`, `warnings` and `top_rules` are in the document and never block the import. `--prune` deletes at most a tenth of a bundle without `--yes`. Above it the files are stored, nothing is deleted, the document says `prune: {would_delete, of, deleted: 0, needs_yes: true}` and the command exits 1 naming the paths; `--yes` deletes them. `--exclude` beside `--prune` needs `--yes`. A line that looks like a secret refuses the import (exit 1, the value never printed) unless `--allow-secrets`. A `.capsa/vectors.jsonl.gz` in the directory stores its vectors before the indexing step when the configured model, recipe and width made them; `vectors` in the document counts them or says why none was taken. |
 | `capsa export` | `--slug`/`-s` and `--dir`/`-d` (required), `--yes`/`-y`, `--since`/`-c CURSOR`, `--vectors`/`-v` | Writes a bundle back as the files it imported, plus `index.md`, and prints the change feed's `cursor`. A non-empty directory is refused (exit 1) unless `--yes`. With `--since CURSOR`, an earlier export's `cursor`, only what changed since is written, with `changed`, `written` and `removed` in the document. With `--vectors`, also `.capsa/vectors.jsonl.gz` beside the files: the vectors the configured embeddings model made, which the document counts under `vectors` (exit 2 without one). |
 | `capsa lint` | `--dir`/`-d` or `--slug`/`-s` (one of them), `--format`/`-f` (`text`, the default; `json`; `sarif`), `--rules`/`-r`, `--strict`, `--fix`, `--yes`/`-y`, `--exclude`/`-e PATTERN` (with `--dir`; repeatable) | Checks a directory (no server needed) or a stored bundle against OKF v0.3, the Task model and capsa's hygiene: 51 rules, an error being non-conformance only (`--rules` prints them). `--fix` without `--yes` is a dry run that exits 1 when something would change; the report ends with the bundle's hygiene. [docs/lint.md](docs/lint.md). |
 | `capsa index` | none | Embeds every pending chunk and prints `{"embedded": M}`, with `failed: K` when the provider refused some. Exits 1 while any chunk is refused, or without an embeddings endpoint. |
 | `capsa stats` | none | Bundles with their indexing state (`pending_chunks`, `stale_embeddings`), query-log aggregates per tool, the token count, and this process's write counters under `resends`. |
 | `capsa mcp` | none; the token from `CAPSA_TOKEN` | The MCP server over stdio: the same tools as `/mcp`, every call made as that token. Exit 2 without it, exit 1 for a token that is not active. Only the protocol reaches stdout. |
+| `capsa hook` | `session-start`: `--bundle`/`-b SLUG`, `--limit`/`-n` (0 to 100; 0 is 10), `--format`/`-f` (`text`, the default; `json`); `pre-compact`: none | For a host's hook. `session-start` prints where the work stood — the token, the open and the held tasks of the bundle named, the last changes and the count of the waiting episodes — as at most 40 lines or one JSON document; `pre-compact` prints the line that names the checkpoint skill. Both exit 0 whatever they meet, 2 on a usage error ([docs/hooks.md](docs/hooks.md)). |
 | `capsa config show` | `--json`/`-j` | Every `CAPSA_*` setting with the value in effect — a table or one JSON document — secrets masked. No server. |
 | `capsa config export` | `--out`/`-o`, `--format`/`-f` (`env`, the default; `json`), `--redact`/`-r`, `--force` | The shared settings as one `0600` env file for another machine. The file holds the keys themselves, so without `--redact` `--out` is required. |
 | `capsa config check` | none | On the other machine, with `ENV_FILE` naming the export: the server reached and ready, its indexes built, the embedding model this machine would use. Exits 1 when the server could not be reached. |

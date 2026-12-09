@@ -3,6 +3,19 @@
 ### Added
 
 - **consolidate** — `memory_consolidate` with `outcome: file` stores each episode's text as it is, under the nearest concept's `Notes` or as a new draft, and marks it `applied`; no model is called. `memory_inbox` names a duplicate or a thin note in `triage`, and `memory_whoami` answers `episodes_waiting` with the age of the oldest.
+- **cli** — `capsa hook session-start` prints where the work stood for a host's hook — the open and the held tasks, the last changes and the count of the waiting episodes, identifiers alone — and `capsa hook pre-compact` prints the line that names the checkpoint skill; both fail open.
+- **cli** — the plugin of Claude Code installs the two hooks: `claude plugin marketplace add svetlovtech/capsa`, then `claude plugin install capsa@capsa`; [docs/hooks.md](docs/hooks.md) says what each host does with what they print.
+- **skills** — `capsa-curate`: a maintenance pass over a bundle — the concepts without a link, the pairs on one subject, what is stale and the linter's fixes — as one plan, and a write only after the user's yes.
+
+## [0.3.7] - 2026-12-09
+
+The console's palette, its new look and Replay, `capsa init --data-dir`, `memory_health`, the export of a
+bundle's vectors and a revoked token's name that is free again.
+
+### Added
+
+- **cli** — `capsa init --data-dir DIR`: the HelixDB server's data on a directory of the operator's, in place of the named volume,
+  and a summary that says whether its disk is encrypted; [docs/hardening.md](docs/hardening.md) opens with the three protections.
 - **adminui** — the palette: Ctrl+K (⌘K on a Mac), `/` outside a text control or «Find…» in the rail opens one field over every
   screen, bundle and concept of every bundle — whatever their status and whatever a page's filter hides — found by path, title and
   description, in the query's other writings too (the look-alikes of a path, the other keyboard's layout); a choice opens the
@@ -11,6 +24,8 @@
   and the rows by folder, by type and by writer, or one line of figures a bundle when no bundle is named. A read tool of
   the `lint` group: it shows no finding a line (`okf_lint`'s) and writes nothing.
 - **skills** — `capsa-resume` and `capsa-checkpoint`: an agent reads where the work stood at the start of a session, and writes it down before its context is lost.
+- **docs** — `llms-install.md`: one short page from which an agent installs capsa, from the install to the first search.
+- **docs** — how many bundles to make: one for a person's memory, a split only where an agent must not read the other part, and how two are joined; `capsa init` says it after the import that made a bundle.
 - **adminui** — Replay, the third screen of Activity (`/admin/replay`): a bundle's concepts as the Map's stars, played event by event over
   its change feed, its notes and its searches, with Play, a speed, a scrubber and a window of 30 days, 90 days or all; the same frame is a list
   under the canvas.
@@ -42,6 +57,7 @@
 - **adminui** — nine class names that no stylesheet defines and no script reads are off the console's elements: five on the
   Notes screen (the queue), one in the browser and two in the reader, one on a search's hit, one on the pulse's table.
   Nothing changes on a screen.
+- **cli** — `capsa import --prune` deletes more than a tenth of a bundle only with `--yes`: without it the files are stored, nothing is deleted and the command exits 1 naming the paths.
 
 ### Fixed
 
@@ -254,7 +270,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.6...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.7...HEAD
+[0.3.7]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.7
 [0.3.6]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.6
 [0.3.5]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.5
 [0.3.4]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.4

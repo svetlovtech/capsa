@@ -61,7 +61,9 @@ A bundle is one OKF bundle, named by its `slug`. A concept is one Markdown file
     with YAML frontmatter, stored verbatim and parsed. A chunk is a piece of the
     body under one heading, with its vector and the model that made it. An episode
     is a raw note left through `memory_remember`, waiting in a queue with a
-    temporary vector. The two logs hold identifiers, never a body.
+    temporary vector. The two logs hold identifiers, never a body. One person's
+    memory is one bundle, and it splits only where an agent must not read the
+    other part ([how many bundles](../README.md#how-many-bundles)).
 
 What the OKF consumer does with a file (`okf/okf.go`):
 
@@ -123,6 +125,32 @@ The writes, the optional reranker stage and the indexing worker are in
     append-only and is never searched: `memory_inbox` lists what waits, an agent
     consolidates it with a write that cites the episodes, and no model is called
     on the way. Knowledge that must be found at once goes through `memory_put`.
+
+### Near edges
+
+Study, not built (2026-12-09): nothing is stored and no tool answers an edge.
+The figures and what is not measured are in [helixdb.md](helixdb.md) §5 and §8.
+
+A near edge goes from a concept to one of the three concepts of its bundle
+nearest to it by the vectors of its chunks. The vectors are there already: the
+pass that makes the edges calls no provider and no model, and a model switch
+makes them again as it makes the vectors. `memory_get` would answer them when
+asked (`near: true`). The answer a write gives (`memory_store`'s `near`) stays:
+it is asked at once, of a new path whose chunks have no vector yet, so it
+cannot wait for the pass. The two would share a count and a rule for candidates.
+
+| Question | Default | Reason |
+|---|---|---|
+| Which vector asks | The mean of the concept's vectors, one search a concept | It costs what the first chunk's search costs and every chunk counts; every chunk's search is four searches and four times the time |
+| What the score is | The cosine the engine answers for that search | The index ranks; capsa compares nothing |
+| The candidates | The bundle's `draft` and `stable` concepts; three are kept | The write's answer gives the same three |
+| The edge | `NEAR` from a concept to a concept, with `score` and `embedding_model` | The model that made an edge is read off the edge |
+| How a waiting concept is found | A property of the concept, `near_model`, written in the request that writes its edges | A concept with no neighbour would be searched again at every pass |
+| A model switch | The adopt pass marks the edges of another model; they are not answered, and the pass makes them again | An edge another model made is never answered, as such a vector is never ranked |
+| A changed write | Drops the concept's edges, out and in; the concepts that pointed to it are made again | Its vectors are new, and so is the score of an edge that points to it |
+| A delete | The edges go with the concept | Nothing is left pointing at what is gone |
+| Where the pass runs | In the worker's interval after the vectors, a page of 256 concepts a pass; `capsa index` runs it to the end | The import already waits for the indexer |
+| A reranker | Never asked | No model in the pass |
 
 ## 4. Embedding model
 

@@ -407,7 +407,8 @@ func (x *conceptRequest) createLane() {
 	props = append(props, helix.Prop(propVersion, x.next), helix.Prop("created_by", x.who),
 		helix.Prop(propCreatedAt, helix.ExprTimestamp()), helix.Prop(propUpdatedAt, helix.ExprTimestamp()))
 	props = append(props, x.optionalProps()...)
-	props = append(props, taskRankProps(x.c, w, true)...) // a Task's rank (task_rank.go)
+	props = append(props, taskRankProps(x.c, w, true)...)    // a Task's rank (task_rank.go)
+	props = append(props, helix.Prop(propNearQueued, x.key)) // a new concept waits for the near pass
 	w.When("n", "cx", helix.G().AddN(helixdb.LabelConcept, props))
 	w.Edge("ce", "n", "cx", helixdb.EdgeHasConcept, "n", nil)
 	x.under("n", false)
@@ -616,7 +617,14 @@ func (x *conceptRequest) changedLane() {
 	w.When("uch", "u", Of("u", laneGuard(o, append([]helix.Predicate{helix.PredNeq("content_hash", x.hash)}, x.atExpected()...)...)...))
 	w.DropEdges("old_links", "uch", "uch", helixdb.EdgeLinks)
 	w.DropEdges("old_tags", "uch", "uch", helixdb.EdgeHasTag)
-	w.Set("set", "uch", "uch", x.setProps(), x.clearedProps()...)
+	// The near edges go, out and in: the scores stood on vectors that are
+	// gone. The concept waits for the near pass again, and so does every
+	// concept whose edge reached it (near.go).
+	w.DropEdges("old_near", "uch", "uch", helixdb.EdgeNear)
+	w.When("near_in", "uch", helix.G().N(helix.NodeVar("uch")).In(helixdb.EdgeNear))
+	w.When("old_near_in", "uch", helix.G().N(helix.NodeVar("uch")).InE(helixdb.EdgeNear).Drop())
+	w.Set("near_in_wait", "near_in", "near_in", helix.Props{helix.Prop(propNearQueued, helix.ExprProp(propKey))})
+	w.Set("set", "uch", "uch", append(x.setProps(), helix.Prop(propNearQueued, x.key)), append(x.clearedProps(), propNearModel)...)
 	if c.Type == okf.TaskType && c.Rank == nil && p.createdAt != nil {
 		// A concept rewritten into a Task gets its default rank in the same write,
 		// as the create lane gives it (task_rank.go): a task without a rank is on no

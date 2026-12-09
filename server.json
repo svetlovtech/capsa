@@ -3,7 +3,7 @@
   "name": "io.github.svetlovtech/capsa",
   "title": "capsa",
   "description": "A memory and knowledge base for AI agents: OKF markdown in HelixDB, served over MCP.",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "websiteUrl": "https://svetlovtech.github.io/capsa/",
   "repository": {
     "url": "https://github.com/svetlovtech/capsa",
@@ -13,7 +13,7 @@
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/svetlovtech/capsa:0.3.6",
+      "identifier": "ghcr.io/svetlovtech/capsa:0.3.7",
       "runtimeHint": "docker",
       "packageArguments": [
         {

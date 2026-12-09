@@ -246,8 +246,8 @@ func TestCodeOf(t *testing.T) {
 func TestIndexes(t *testing.T) {
 	plain := Indexes(0)
 	withVectors := Indexes(1024)
-	require.Len(t, plain, 41) // the store's 33, the task tools' and the login's 7 (concept.rank, the users and sessions) and episode.content
-	require.Len(t, withVectors, 43)
+	require.Len(t, plain, 42) // the store's 33, the task tools' and the login's 8 (concept.rank, concept.near_queued, the users and sessions) and episode.content
+	require.Len(t, withVectors, 44)
 
 	seen := map[string]bool{}
 	for _, ix := range withVectors {
@@ -259,7 +259,7 @@ func TestIndexes(t *testing.T) {
 		require.True(t, contains(withVectors, name))
 	}
 	for _, name := range []string{
-		IdxBundleSlug, IdxBundleID, IdxConceptKey, IdxConceptKeyRange, IdxConceptID, IdxConceptBundleID, IdxConceptType, IdxConceptStatus, IdxConceptRank,
+		IdxBundleSlug, IdxBundleID, IdxConceptKey, IdxConceptKeyRange, IdxConceptID, IdxConceptBundleID, IdxConceptType, IdxConceptStatus, IdxConceptRank, IdxConceptNearQueued,
 		IdxChunkText, IdxChunkPending, IdxChunkQueued, IdxChunkEmbeddingModel,
 		IdxEpisodeBundleID, IdxEpisodePending, IdxEpisodeEmbedded, IdxEpisodeSeq, IdxEpisodeSeqEq, IdxEpisodeEmbeddingModel, IdxEpisodeContent,
 		IdxMetaName, IdxTagName, IdxTokenName, IdxTokenHash, IdxTokenID,
