@@ -836,7 +836,7 @@ func TestClaimNextReadyTaskTieAcrossPages(t *testing.T) {
 // holds are handed out one by one; the ten behind the page are not reached
 // by the store alone — a task the store claimed stays on it, its status
 // being the service's to write — and come forward through the service,
-// whose claim takes each off the page (TestClaimNextDrainsAPageOfOneRank).
+// whose claim takes each off the page.
 func TestClaimNextReadyTaskEndsPastAPageOfOneRank(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
