@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
+import { manifestOf } from './bundle-manifest.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
@@ -15,7 +16,8 @@ import './tokens.css'
 // on a refresh — two routes, each one request, each a whole list. A minted
 // token's plaintext lives in one dialog's memory alone: it is dropped when
 // the dialog closes, it cannot be opened again, and nothing of it — no
-// token, no session id — reaches a storage of the browser.
+// token, no session id — reaches a storage of the browser. A bundle's
+// manifest is shown from the listing and never changed: the file is the way.
 
 // The three scopes in the order the form lists them, each with what it
 // opens — the words of the store's constants.
@@ -506,55 +508,125 @@ function TokensTable({ tokens, slugs, onRevoke }) {
   )
 }
 
-// BundlesTable lists the bundles with their counts: the concepts and the
-// chunks (indexed of all).
-function BundlesTable({ bundles, onDelete }) {
+// BundlesTable lists the bundles with their counts — the concepts and the
+// chunks (indexed of all) — and what each says of itself. A bundle's manifest
+// is read from the listing, never asked for: a read-only bundle and a bundle
+// whose fields make edges say so in the column of their own, and a bundle
+// whose last import said nothing says nothing. The note under the table stands
+// only when a row gives it a reason.
+function BundlesTable({ bundles, onDelete, onManifest }) {
   if (bundles.length === 0) return <p className="state">No bundle yet. Create one on the left, or import a directory with `capsa import`.</p>
+  const says = bundles.some((b) => manifestOf(b).says)
   return (
-    <div className="table-wrap">
-      <table className="table">
-        <thead>
-          <tr>
-            <th scope="col">Slug</th>
-            <th scope="col">Title</th>
-            <th scope="col" className="num">
-              Concepts
-            </th>
-            <th scope="col" className="num">
-              Chunks indexed
-            </th>
-            <th scope="col">Created</th>
-            <th scope="col">
-              <span className="sr-only">Actions</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {bundles.map((b) => (
-            <tr key={b.id}>
-              <td className="nowrap">
-                <Link to={`/browse/${enc(b.slug)}`} className="mono">
-                  {b.slug}
-                </Link>
-              </td>
-              <td>{b.title}</td>
-              <td className="num">{count(b.concepts)}</td>
-              <td className="num">
-                {count(b.indexed)} <span className="muted">of {count(b.chunks)}</span>
-              </td>
-              <td className="nowrap">
-                <When at={b.created_at} />
-              </td>
-              <td className="nowrap">
-                <button type="button" className="btn btn-quiet btn-sm" onClick={() => onDelete(b)} aria-label={`Delete ${b.slug}`}>
-                  Delete
-                </button>
-              </td>
+    <>
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th scope="col">Slug</th>
+              <th scope="col">Title</th>
+              <th scope="col" className="num">
+                Concepts
+              </th>
+              <th scope="col" className="num">
+                Chunks indexed
+              </th>
+              <th scope="col">Manifest</th>
+              <th scope="col">Created</th>
+              <th scope="col">
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {bundles.map((b) => {
+              const { pairs, readOnly } = manifestOf(b)
+              return (
+                <tr key={b.id}>
+                  <td className="nowrap">
+                    <Link to={`/browse/${enc(b.slug)}`} className="mono">
+                      {b.slug}
+                    </Link>
+                  </td>
+                  <td>{b.title}</td>
+                  <td className="num">{count(b.concepts)}</td>
+                  <td className="num">
+                    {count(b.indexed)} <span className="muted">of {count(b.chunks)}</span>
+                  </td>
+                  <td className="nowrap">
+                    {readOnly && <span className="ink-warning">read-only</span>}
+                    {pairs.length > 0 && (
+                      <button type="button" className="btn btn-quiet btn-sm manifest-pairs-button" onClick={() => onManifest(b)}>
+                        {pairs.length} {pairs.length === 1 ? 'field' : 'fields'} mapped
+                      </button>
+                    )}
+                  </td>
+                  <td className="nowrap">
+                    <When at={b.created_at} />
+                  </td>
+                  <td className="nowrap">
+                    <button type="button" className="btn btn-quiet btn-sm" onClick={() => onDelete(b)} aria-label={`Delete ${b.slug}`}>
+                      Delete
+                    </button>
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      {says && <ManifestNote />}
+    </>
+  )
+}
+
+// MANIFEST_WAY is the one sentence of the block: the file is the way to change
+// a manifest, and it travels with the files.
+const MANIFEST_WAY = (
+  <>
+    A manifest is changed in the bundle’s <code>index.md</code>, and a bundle carries it through <code>capsa export</code> and{' '}
+    <code>capsa import</code>. Nothing of it is changed here.
+  </>
+)
+
+function ManifestNote() {
+  return <p className="help">{MANIFEST_WAY}</p>
+}
+
+// BundleManifest shows one bundle's manifest read whole: the write policy and
+// each mapped field with the kind of the edge it makes. It asks nothing and
+// writes nothing; the row's button is its trigger, and the focus returns there.
+function BundleManifest({ bundle, onClose }) {
+  const { pairs, readOnly } = manifestOf(bundle)
+  return (
+    <Dialog
+      title={`The manifest of ${bundle.slug}`}
+      onClose={onClose}
+      actions={
+        <button type="button" className="btn btn-quiet" onClick={onClose} autoFocus>
+          Close
+        </button>
+      }
+    >
+      <div className="manifest-body">
+        <p>
+          Write policy: {readOnly ? <span className="ink-warning">read-only</span> : 'writable'}
+        </p>
+        {pairs.length > 0 && (
+          <div>
+            <p>A path in a mapped field makes an edge of that kind:</p>
+            <ul className="manifest-pairs">
+              {pairs.map(([field, kind]) => (
+                <li key={field}>
+                  <code>{field}</code> · <code>{kind}</code>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <p className="help">{MANIFEST_WAY}</p>
+      </div>
+    </Dialog>
   )
 }
 
@@ -566,6 +638,7 @@ export default function TokensScreen() {
   const [minted, setMinted] = useState(null)
   const [revoking, setRevoking] = useState(null)
   const [deleting, setDeleting] = useState(null)
+  const [showing, setShowing] = useState(null)
   const [actionError, setActionError] = useState(null)
   const [busy, setBusy] = useState(false)
 
@@ -661,9 +734,10 @@ export default function TokensScreen() {
           <h2>Tokens</h2>
           <TokensTable tokens={tokens} slugs={slugs} onRevoke={(t) => (setActionError(null), setRevoking(t))} />
           <h2>Bundles</h2>
-          <BundlesTable bundles={bundles} onDelete={(b) => (setActionError(null), setDeleting(b))} />
+          <BundlesTable bundles={bundles} onDelete={(b) => (setActionError(null), setDeleting(b))} onManifest={setShowing} />
         </Panes>
       )}
+      {showing && <BundleManifest bundle={showing} onClose={() => setShowing(null)} />}
       {minted && <Minted minted={minted} slugs={slugs} onClose={() => setMinted(null)} />}
       {revoking && (
         <Dialog
