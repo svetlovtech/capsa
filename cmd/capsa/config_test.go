@@ -16,8 +16,7 @@ import (
 	"github.com/svetlovtech/capsa"
 )
 
-// The `config` command, the two keys of the check's database answer, and the
-// CAPSA_* settings the tests below set and read back.
+// The `config` command, the keys of the check's database answer, and the settings the tests set.
 const (
 	cmdConfig           = "config"
 	keyURL              = "url"
@@ -34,8 +33,7 @@ const (
 	msgUnknownCommand   = `unknown command "extra"`
 )
 
-// secretsOf names the secrets a configuration of the tests below carries.
-// The values are never asserted as such — only their absence is.
+// markers names the secrets a test configuration carries; only their absence is asserted.
 type markers struct {
 	urlPassword, embeddingsKey, rerankKey string
 }
@@ -44,10 +42,8 @@ func (m markers) all() []string {
 	return []string{m.urlPassword, m.embeddingsKey, m.rerankKey}
 }
 
-// configured sets every setting the loader reads to a value of its own — the
-// hostile ones included: spaces, quotes, a dollar, a hash, a newline — and
-// names the secrets it set. The configuration needs no reachable server. The
-// content key is not among them: it is no longer a setting at all.
+// configured sets every setting the loader reads to a value of its own, the
+// hostile ones included, and names the secrets it set. No reachable server is needed.
 func configured(t *testing.T) markers {
 	t.Helper()
 	m := markers{urlPassword: "MARKER-url-password", embeddingsKey: "MARKER-embed \"key\" $HOME", rerankKey: "MARKER-rerank \\key"}
@@ -112,12 +108,7 @@ func namesOf(t *testing.T, v any) []string {
 	return names
 }
 
-// ---------------------------------------------------------------------------
-// config show
-// ---------------------------------------------------------------------------
-
-// show prints every setting with its effective value; a secret as set or
-// empty, the database password masked; never a secret itself.
+// show prints every setting with its effective value; never a secret itself.
 func TestConfigShow(t *testing.T) {
 	clearSettings(t)
 	m := configured(t)
@@ -165,8 +156,7 @@ func TestConfigShow(t *testing.T) {
 	assert.Equal(t, "empty", got[envEmbeddingsAPIKey])
 	assert.Equal(t, "http://u@127.0.0.1:5440/db", got[envHelixURL], "no password: nothing masked")
 
-	// A configuration that does not load is an error, not a partial table;
-	// the group itself prints help.
+	// A configuration that does not load is an error, not a partial table.
 	t.Setenv(envHelixURL, "")
 	code, out = runArgs(t, cmdConfig, "show")
 	assert.Equal(t, exitFail, code)
@@ -178,10 +168,7 @@ func TestConfigShow(t *testing.T) {
 }
 
 // The table is the server's settings and nothing else: every key of
-// .env.example is in it, once, under one scope; every shared key is a key
-// the server reads (that file is bound to the loader by
-// TestEnvExampleListsOnlyWhatTheServerReads); a key named like a secret is
-// one; and the machine's own are not the shared ones.
+// .env.example is in it, once, under one scope.
 func TestSettingsTableMatchesEnvExample(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", ".env.example"))
 	require.NoError(t, err)
@@ -223,12 +210,7 @@ func TestSettingsTableMatchesEnvExample(t *testing.T) {
 	assert.Subset(t, leftOutKeys(), []string{envHTTPAddr, envLogLevel, envLogFormat, "READINESS_ADDR"})
 }
 
-// ---------------------------------------------------------------------------
-// config export
-// ---------------------------------------------------------------------------
-
-// A usage error is answered before any configuration is read: with no
-// database configured, the invocation is what is wrong.
+// A usage error is answered before any configuration is read.
 func TestConfigExportUsage(t *testing.T) {
 	clearSettings(t)
 	tests := []struct {
@@ -253,10 +235,8 @@ func TestConfigExportUsage(t *testing.T) {
 	}
 }
 
-// The export is one env file with every shared setting, mode 0600, refused
-// over an existing file without --force; the secrets are in the file — that
-// is its purpose — and nowhere else; and the file loads to the same
-// configuration, whatever the values hold.
+// The export is one env file, mode 0600, with the secrets in it and nowhere
+// else; it loads to the same configuration, whatever the values hold.
 func TestConfigExportWritesAPrivateFile(t *testing.T) {
 	clearSettings(t)
 	m := configured(t)
@@ -340,9 +320,7 @@ func TestConfigExportWritesAPrivateFile(t *testing.T) {
 	assert.NotContains(t, doc.Settings, "CAPSA_CONTENT_KEY")
 }
 
-// assertSameShared fails when a configuration loaded from path differs from
-// before in any setting but the machine's own: the export carries
-// everything the loader reads for the database to behave the same.
+// assertSameShared fails when a configuration loaded from path differs in any setting but the machine's own.
 func assertSameShared(t *testing.T, before *capsa.Config, path string) {
 	t.Helper()
 	clearSettings(t)
@@ -397,11 +375,8 @@ func TestConfigExportRedacted(t *testing.T) {
 	assertAbsent(t, m, string(raw), out.stdout)
 }
 
-// A redacted export is used as it is written: of an installation with no
-// fallback key nothing is written for it, the file loads, and `config check`
-// passes on it (the acceptance test of 2026-12-06 found `<empty>` read back
-// as a key, and the check refusing the file). A key that is set is `<set>`,
-// and the check on the other machine names it as the one to fill.
+// A redacted export is used as it is written: of an unset key nothing is
+// written, the file loads, and `config check` passes on it.
 func TestConfigExportRedactedLoads(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
@@ -420,8 +395,7 @@ func TestConfigExportRedactedLoads(t *testing.T) {
 	assert.Equal(t, map[string]any{keyURL: maskDSN(os.Getenv(envHelixURL)), "reachable": true}, got["database"])
 	assert.NotContains(t, warningsOf(t, got), "placeholder", "nothing is left to fill")
 
-	// A key that is set travels as <set>: the check names it. The fallback
-	// needs a first endpoint beside it.
+	// A key that is set travels as <set>: the check names it.
 	key := "MARKER-fallback-api-key"
 	t.Setenv("ENV_FILE", "")
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:9997/v1")
@@ -442,9 +416,7 @@ func TestConfigExportRedactedLoads(t *testing.T) {
 	assert.NotContains(t, out.stdout+out.stderr, key)
 }
 
-// envQuote is read back exactly by the loader's parser, whatever the value
-// holds; a server address's password is masked, or replaced, without
-// touching the rest.
+// envQuote is read back exactly, whatever the value holds; a password is masked or replaced, not the rest.
 func TestEnvQuoteAndDSN(t *testing.T) {
 	tests := []struct {
 		name string
@@ -486,13 +458,7 @@ func TestEnvQuoteAndDSN(t *testing.T) {
 	assert.Equal(t, "(not a URL)", redacted)
 }
 
-// ---------------------------------------------------------------------------
-// config check
-// ---------------------------------------------------------------------------
-
-// check answers one document for every state of the server: unreachable; a
-// server this machine can use. A secret never reaches it, and a content key
-// is no field of it: the key is no setting at all.
+// check answers one document for every state of the server; a secret never reaches it.
 func TestConfigCheck(t *testing.T) {
 	smoke := smokeBundle(t) // before any runArgs: those change the directory
 	clearSettings(t)
@@ -518,8 +484,7 @@ func TestConfigCheck(t *testing.T) {
 	assert.Contains(t, warningsOf(t, got), "storage:", "the throwaway server keeps its data in memory, and the check says so")
 	assert.Equal(t, map[string]any{"base_url": "", "model": "perplexity/pplx-embed-v2-context-0.6b", "dim": float64(capsa.VectorDim), "api_key": "empty",
 		"vector_search": false}, got["embeddings"])
-	// The diagnostics' query-shape warnings depend on the server's lifetime,
-	// not on this test's graph: only the two that are always there are named.
+	// The diagnostics' warnings depend on the server's lifetime: only the ones always there are named.
 	assert.Contains(t, warningsOf(t, got), "records which embedding model made each vector")
 	assert.Contains(t, warningsOf(t, got), "CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "and what is not recorded is named")
 	for _, gone := range []string{"key", "content_key_configured", "sealed_values", "plaintext_values"} {

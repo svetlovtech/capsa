@@ -15,19 +15,15 @@ import (
 	"golang.org/x/term"
 )
 
-// cliUser is the audit actor of `capsa user …`: the command line holds no
-// token of its own.
+// cliUser is the audit actor: the command line holds no token of its own.
 const cliUser = "cli:user"
 
-// maxPasswordRead bounds what --password-stdin reads: a line longer than
-// any password the service takes is refused by length, not by memory.
+// maxPasswordRead bounds --password-stdin: a long line is refused by length, not by memory.
 const maxPasswordRead = 4096
 
-// loginKey is the field of a printed user that names it.
 const loginKey = "login"
 
-// userView is a user as the command line prints it: the login and its two
-// dates. A hash has no field here, whatever the service answers.
+// userView is a printed user: a hash has no field here, whatever the service answers.
 type userView struct {
 	Login      string     `json:"login"`
 	CreatedAt  time.Time  `json:"created_at"`
@@ -38,10 +34,9 @@ func viewOf(login string, createdAt time.Time, disabledAt *time.Time) userView {
 	return userView{Login: login, CreatedAt: createdAt, DisabledAt: disabledAt}
 }
 
-// newUserCmd is `capsa user add|list|passwd|disable|enable`: the logins of
-// the console. The first user is made here — no route does it
-// — and a password never rides a flag: it is typed twice at a terminal, or
-// read from the standard input.
+// newUserCmd is `capsa user`: the console's logins. The first user is made
+// here, no route does it, and a password never rides a flag: it is typed twice
+// at a terminal or read from the standard input.
 func newUserCmd(c *cli) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "user",
@@ -52,8 +47,6 @@ func newUserCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
-// newUserAddCmd is `capsa user add --login NAME`. The first user's answer
-// carries one line on how to sign in.
 func newUserAddCmd(c *cli) *cobra.Command {
 	var login string
 	var fromStdin bool
@@ -62,8 +55,7 @@ func newUserAddCmd(c *cli) *cobra.Command {
 		Short: "Make a user of the console; the password is asked twice, or read with --password-stdin",
 		Args:  cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			// The flag is parsed by now: a wrong invocation is answered
-			// before any configuration is read.
+			// A wrong invocation is answered before any configuration is read.
 			if login == "" {
 				return usagef("user add needs --login")
 			}
@@ -74,8 +66,8 @@ func newUserAddCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			// The server is reached before the password is asked: nothing is
-			// typed for a write that cannot land.
+			// The server is reached before the password is asked: nothing is typed for
+			// a write that cannot land.
 			before, err := svc.ListUsers(cmd.Context())
 			if err != nil {
 				return fmt.Errorf("user add: %w", err)
@@ -102,8 +94,6 @@ func newUserAddCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
-// newUserListCmd is `capsa user list`. With no user it says, on stderr, how
-// the first is made: the console is shown to nobody until then.
 func newUserListCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
@@ -131,8 +121,6 @@ func newUserListCmd(c *cli) *cobra.Command {
 	}
 }
 
-// newUserPasswdCmd is `capsa user passwd LOGIN`. The user's sessions live
-// on (a default taken): `capsa user disable` is what ends them.
 func newUserPasswdCmd(c *cli) *cobra.Command {
 	var fromStdin bool
 	cmd := &cobra.Command{
@@ -159,15 +147,12 @@ func newUserPasswdCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
-// newUserDisableCmd is `capsa user disable LOGIN`: the user cannot sign in
-// from the call on, and its sessions are deleted in the same call.
+// newUserDisableCmd is `capsa user disable`.
 func newUserDisableCmd(c *cli) *cobra.Command {
 	return newUserSetCmd(c, true)
 }
 
-// newUserEnableCmd is `capsa user enable LOGIN`: the door back from
-// `capsa user disable` — without it a user disabled by mistake would never
-// sign in again (a default taken).
+// newUserEnableCmd is `capsa user enable`.
 func newUserEnableCmd(c *cli) *cobra.Command {
 	return newUserSetCmd(c, false)
 }
@@ -206,11 +191,8 @@ func newUserSetCmd(c *cli, disabled bool) *cobra.Command {
 // typedLogin is the login as the service stores and prints it.
 func typedLogin(login string) string { return strings.ToLower(strings.TrimSpace(login)) }
 
-// readPassword reads a new password: from the standard input, the first
-// line (a pipe, a secret file) — or from the terminal, twice and with no
-// echo, and two entries that differ leave nothing to check. A standard
-// input that is not a terminal is refused with the way out; the terminal's
-// own reason rides along and names no secret.
+// readPassword reads a new password from the standard input or, twice and with
+// no echo, from a terminal. A reason that rides along names no secret.
 func readPassword(fromStdin bool) (string, error) {
 	if fromStdin {
 		line, err := bufio.NewReader(io.LimitReader(os.Stdin, maxPasswordRead)).ReadString('\n')
@@ -241,9 +223,8 @@ func readPassword(fromStdin bool) (string, error) {
 	return string(first), nil
 }
 
-// consoleAddress is where a browser on this machine reaches the console,
-// from CAPSA_HTTP_ADDR: a wildcard bound is read as 127.0.0.1 — the console
-// answers a loopback peer alone.
+// consoleAddress is where a browser on this machine reaches the console: a
+// wildcard bind is read as the loopback, which alone the console answers.
 func consoleAddress(addr string) string {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
