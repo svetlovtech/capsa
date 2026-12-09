@@ -19,9 +19,8 @@ import (
 
 var allScopes = []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}
 
-// removedScopeSkills is the scope of the Skill feature, which left capsa
-// (CHANGELOG, «Removed»): refused by name, as removed. A token of a past
-// build that carries it keeps working — the gate never asks for it.
+// removedScopeSkills is the scope of the Skill feature, which left capsa: refused by name, as removed.
+// A token of a past build that carries it keeps working — the gate never asks for it.
 const removedScopeSkills = "skills"
 
 // ErrInvalidTokenName is a name no token may take.
@@ -31,28 +30,23 @@ var ErrInvalidTokenName = errors.New("invalid token name")
 // refuses it, so the form stays the revoke's alone.
 var revokedNameForm = regexp.MustCompile(regexp.QuoteMeta(store.RevokedMark) + `[0-9a-f]{8}$`)
 
-// CreateToken issues a bearer token and returns its plaintext once: a token
-// of the installation's tool groups. A name a live token has is ErrExists,
-// and nothing is minted.
+// CreateToken issues a bearer token and returns its value once: a token of the installation's tool
+// groups. A name a live token has is ErrExists, and nothing is minted.
 func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, bundles []string) (string, *store.Token, error) {
 	return s.CreateTokenWithGroups(ctx, actor, name, scopes, bundles, nil)
 }
 
-// TokenGroups is every name a token's own tool groups may hold: the groups
-// of CAPSA_TOOLS — the four that are on by default and `literal`, which is
-// not — and `core`, the tools every agent needs (docs/mcp.md §3). The MCP
-// package cannot be imported here — it imports this one — so a test there
-// holds the two lists equal.
+// TokenGroups is every name a token's own tool groups may hold: the groups of CAPSA_TOOLS — the four that
+// are on by default and `literal`, which is not — and `core`, the tools every agent needs (docs/mcp.md
+// §3). The MCP package cannot be imported here — it imports this one — so a test there holds the lists equal.
 var TokenGroups = []string{"memory", "consolidate", "tasks", "lint", "core", "literal"}
 
 // ErrInvalidToolGroup is a token's tool group that is no group's name.
 var ErrInvalidToolGroup = errors.New("invalid tool group")
 
-// CreateTokenWithGroups is CreateToken with the token's own tool groups
-// (Token.ToolGroups, `token create --tools`): the catalog the token is
-// shown is the installation's groups met with these. nil or empty is the
-// installation's. The names are trimmed, sorted, deduplicated and each must
-// be one of TokenGroups.
+// CreateTokenWithGroups is CreateToken with the token's own tool groups (Token.ToolGroups, `token create
+// --tools`): the catalog the token is shown is the installation's groups met with these; nil or empty is
+// the installation's. The names are trimmed, sorted, deduplicated and each must be one of TokenGroups.
 func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string, scopes, bundles, tools []string) (string, *store.Token, error) {
 	name, err := validTokenName(name)
 	if err != nil {
@@ -74,8 +68,8 @@ func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string,
 	if err != nil {
 		return "", nil, err
 	}
-	// The row is written in the token's transaction; the plaintext exists
-	// once, so a token that could not be recorded is not minted at all.
+	// The row is written in the token's request; the value exists once, so a token that could not be
+	// recorded is not minted at all.
 	extra := map[string]any{"scopes": scopes, "bundles": ids}
 	if len(tools) > 0 {
 		extra["tools"] = tools // the audit detail carries identifiers, never a secret
@@ -100,11 +94,10 @@ func validTokenName(name string) (string, error) {
 	return name, nil
 }
 
-// storeMint stores a minted token. The name's unique index refuses a name
-// that is taken; when its holder is a token revoked before the revoke freed
-// names — its node still has the plain name — the holder is renamed and the
-// create is sent once more. A live holder keeps the name: ErrTokenNameTaken
-// stands. A create refused twice is an error, never a loop.
+// storeMint stores a minted token. The name's unique index refuses a name that is taken; when its holder
+// is a token revoked before the revoke freed names — its node still has the plain name — the holder is
+// renamed and the create is sent once more. A live holder keeps the name: ErrTokenNameTaken stands. A
+// create refused twice is an error, never a loop.
 func (s *Service) storeMint(ctx context.Context, actor, name, hash, prefix string, scopes, bundleIDs, tools []string, extra map[string]any) (*store.Token, error) {
 	mint := func() (*store.Token, error) {
 		return s.repo.CreateTokenWithGroups(ctx, name, hash, prefix, scopes, bundleIDs, tools,
@@ -137,11 +130,9 @@ func (s *Service) storeMint(ctx context.Context, actor, name, hash, prefix strin
 	return tok, nil
 }
 
-// mintRefused words a mint that was refused. A name that a live token has is
-// ErrExists — the conflict the admin API answers 409 — with the name in the
-// reason; nothing is minted and no plaintext exists to show. Any other
-// refusal passes as it was, under the operation: the validation before the
-// write never comes here.
+// mintRefused words a mint that was refused. A name that a live token has is ErrExists — the conflict the
+// admin API answers 409 — with the name in the reason; nothing is minted. Any other refusal passes as it
+// was, under the operation: the validation before the write never comes here.
 func mintRefused(name string, err error) error {
 	if errors.Is(err, store.ErrTokenNameTaken) {
 		return fmt.Errorf("%w: token name %q is taken by a live token: revoke it or choose another name", ErrExists, name)
@@ -149,9 +140,8 @@ func mintRefused(name string, err error) error {
 	return wrap("create token", err)
 }
 
-// tokenScopes is a token's scopes as stored: the read scope alone when none
-// was asked for, sorted and without a repeat. A name that is no scope's is
-// ErrInvalidScope — the removed one (`skills`) by name, saying so.
+// tokenScopes is a token's scopes as stored: the read scope alone when none was asked for, sorted and
+// without a repeat. A name that is no scope's is ErrInvalidScope — the removed one (`skills`) by name.
 func tokenScopes(scopes []string) ([]string, error) {
 	if len(scopes) == 0 {
 		scopes = []string{store.ScopeRead}
@@ -183,8 +173,8 @@ func (s *Service) tokenBundles(ctx context.Context, bundles []string) ([]string,
 	return ids, nil
 }
 
-// mintToken is a token's plaintext: `mem_` and 24 bytes of the system's
-// randomness, URL-safe — shown once, and stored as a hash.
+// mintToken is a token's value: `mem_` and 24 bytes of the system's randomness, URL-safe — shown once,
+// and stored as a hash.
 func mintToken() (string, error) {
 	raw := make([]byte, 24)
 	if _, err := rand.Read(raw); err != nil {
@@ -193,9 +183,8 @@ func mintToken() (string, error) {
 	return "mem_" + base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-// normalizeToolGroups reads a token's tool groups as given: trimmed, the
-// empty names dropped, sorted and deduplicated; an empty list is none (nil).
-// A name that is no group's is ErrInvalidToolGroup.
+// normalizeToolGroups reads a token's tool groups as given: trimmed, the empty names dropped, sorted
+// and deduplicated; an empty list is none (nil). A name that is no group's is ErrInvalidToolGroup.
 func normalizeToolGroups(tools []string) ([]string, error) {
 	var out []string
 	for _, name := range tools {
@@ -244,9 +233,8 @@ func (s *Service) RevokeToken(ctx context.Context, actor, id string) error {
 	return wrap("revoke token", s.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: "token.revoke"}))
 }
 
-// RevokeTokenByName revokes the live token with that name. A name a token
-// was revoked under is a success that writes nothing, so a script that runs
-// twice stays right; a name no token ever had is store.ErrNotFound.
+// RevokeTokenByName revokes the live token with that name. A name a token was revoked under is a
+// success that writes nothing, so a script that runs twice stays right; an unknown name is ErrNotFound.
 func (s *Service) RevokeTokenByName(ctx context.Context, actor, name string) error {
 	tok, err := s.repo.GetTokenByName(ctx, name)
 	switch {
