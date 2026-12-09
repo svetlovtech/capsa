@@ -1088,3 +1088,22 @@ func TestTheShippedRecipeIsV2(t *testing.T) {
 	assert.Equal(t, "v1", cfg.EmbeddingsRecipe)
 	assert.Equal(t, defaultEmbeddingsModel, cfg.VectorIdentity(), "v1 at the shipped width keeps the bare name: a stored graph stays valid")
 }
+
+// NewService carries the installation's tool groups to the service, which /status answers from
+// there: the three on by default, the list's own, in the order the README documents them.
+func TestNewServiceCarriesTheToolGroups(t *testing.T) {
+	for _, c := range []struct {
+		variable string
+		want     []string
+	}{
+		{"", []string{"memory", "tasks", "lint"}},
+		{"core", []string{"core"}},
+		{"memory,literal", []string{"memory", "literal"}},
+	} {
+		groups, err := mcp.ParseGroups(c.variable)
+		require.NoError(t, err)
+		svc, err := (&Config{Tools: groups}).NewService(nil, nil, slog.New(slog.DiscardHandler))
+		require.NoError(t, err)
+		assert.Equal(t, c.want, svc.ToolGroups(), "CAPSA_TOOLS=%q", c.variable)
+	}
+}
