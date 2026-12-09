@@ -270,6 +270,15 @@ export function applyEvent(model, frame, e) {
 // onBand says whether a note waits on the band at this frame.
 export const onBand = (frame, id) => Boolean(frame.onBand[frame.bandAt.get(id)])
 
+// A search's light on a star its row kept: the row lights in its order, each
+// this long after the one before; the first is the brightest and the longest,
+// and a row lights wholly within a moment whatever its size.
+export const HIT = 1400
+const rank = (j, n) => j / Math.max(n - 1, 1)
+export const hitStagger = (n) => Math.min(90, 600 / Math.max(n, 1))
+export const hitLife = (j, n) => HIT * (1 - 0.65 * rank(j, n))
+export const hitAlpha = (j, n) => 0.95 - 0.55 * rank(j, n)
+
 export function frameAt(model, k) {
   return resetFrame(model, newFrame(model), k)
 }

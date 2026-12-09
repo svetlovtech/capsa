@@ -1,15 +1,7 @@
-// Package capsa wires the server together: its configuration, the HTTP
-// routes (the MCP endpoint, the admin API, health) and the indexing worker.
-//
-// capsa is a memory and knowledge base for AI agents: OKF v0.3 bundles in
-// HelixDB, search by meaning and by words over MCP, bearer tokens with
-// scopes, and an audit and query log. Nothing is hosted but the database:
-// the binary carries its schema — the indexes it builds at every start — and
-// talks to one HelixDB server. It stores plaintext; the database's
-// protection is the operator's (SECURITY.md).
-//
-// Settings come from the environment with the CAPSA_ prefix, or from an env
-// file that wins over it. A local embeddings endpoint needs no API key.
+// Package capsa wires the server together: its configuration, the HTTP routes
+// and the worker of a memory and knowledge base for AI agents, OKF bundles in
+// HelixDB reached over MCP. Nothing is hosted but the database; the data's
+// protection is the host's (docs/hardening.md). Settings are CAPSA_* variables.
 package capsa
 
 import (
@@ -34,13 +26,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// Defaults. The embeddings model is pplx-embed-v2 at its own width — the
-// owner's decision of 2026-12-06, against the rule of a
-// default: open weights under MIT, the same vectors from a host of one's own
-// and from the hosted service, the fastest of the line-up, about a cent a
-// million tokens, for four questions of 70 under the former default,
-// qwen/qwen3-embedding-8b, which stays a setting away. A local endpoint sets
-// its own.
+// Defaults. The embeddings model is pplx-embed-v2 at its own width; a local
+// endpoint sets its own.
 const (
 	defaultEmbeddingsModel       = "perplexity/pplx-embed-v2-context-0.6b"
 	defaultEmbeddingsInputType   = true
@@ -50,33 +37,23 @@ const (
 	defaultQueryLogRetentionDays = 30
 	maxQueryLogRetentionDays     = 3650
 	qwenQueryInstruction         = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
-	// qwenFamily spells the Qwen3 embedding models as their names do, on any
-	// provider: qwen/qwen3-embedding-8b, Qwen/Qwen3-Embedding-4B, and the
-	// Ollama tag qwen3-embedding:0.6b.
+	// qwenFamily spells the Qwen3 embedding models as their names do, on any provider.
 	qwenFamily = "qwen3-embedding"
-	// maxTimeoutSeconds is the longest a request's time can be and still be
-	// a Duration: past it the seconds would wrap around, into a negative
-	// time the provider would read as the default.
+	// maxTimeoutSeconds: past it the seconds wrap around, into a negative time the provider reads as the default.
 	maxTimeoutSeconds = math.MaxInt64 / int64(time.Second)
-	// What CAPSA_EMBEDDINGS_DIM takes: the width of the model's vectors, from
-	// minEmbeddingsDim to maxEmbeddingsDim.
+	// What CAPSA_EMBEDDINGS_DIM takes: the width of the model's vectors.
 	minEmbeddingsDim = 64
 	maxEmbeddingsDim = 4096
 )
 
-// VectorDim is the shipped width of an embedding vector: 1024, the default
-// model's own, what the provider is asked for when CAPSA_EMBEDDINGS_DIM is
-// unset. The width of a graph is the configured model's — the two vector
-// indexes are built at it — and a change of it is a change of model: every
-// vector is made again by `capsa index`, at another width than the shipped one.
+// VectorDim is the shipped width of an embedding vector: the default model's
+// own, asked for when CAPSA_EMBEDDINGS_DIM is unset. A change of width makes
+// every vector again by `capsa index`.
 const VectorDim = store.VectorDim
 
-// queryInstructionOf is the instruction the queries sent to a model need
-// when the setting is left to capsa: the Qwen3 embedding instruction for a
-// model of that family (by its name), none for any other model. capsa knows
-// of no other model that takes one, and a wrong instruction in front of a
-// query is worse than none: it used to be Qwen's, for every model, unless
-// the user knew to set CAPSA_EMBEDDINGS_QUERY_INSTRUCTION to nothing.
+// queryInstructionOf is the instruction the queries need when the setting is
+// left to capsa: the Qwen3 embedding instruction for a model of that family,
+// none for any other. A wrong instruction in front of a query is worse than none.
 func queryInstructionOf(model string) string {
 	if strings.Contains(strings.ToLower(model), qwenFamily) {
 		return qwenQueryInstruction
@@ -86,121 +63,80 @@ func queryInstructionOf(model string) string {
 
 // Config is every setting of the server.
 type Config struct {
-	// HelixURL is the HelixDB server capsa talks to (CAPSA_HELIX_URL):
-	// http(s)://host[:port]. HelixAPIKey is the bearer key of an
-	// authenticating proxy in front of it (CAPSA_HELIX_API_KEY); empty for a
-	// server reached directly — a self-hosted HelixDB has no authentication.
+	// HelixURL is the HelixDB server capsa talks to (CAPSA_HELIX_URL): http(s)://host[:port].
+	// HelixAPIKey is the bearer key of an authenticating proxy in front of it; empty for a server reached directly.
 	HelixURL    string
 	HelixAPIKey string
-	// HTTPAddr is where the server listens (CAPSA_HTTP_ADDR). Loopback by
-	// default: expose it deliberately, behind TLS.
+	// HTTPAddr is where the server listens (CAPSA_HTTP_ADDR): loopback by default, exposed deliberately, behind TLS.
 	HTTPAddr string
 	// LogLevel is debug, info, warn or error; LogFormat is text or json.
 	LogLevel  string
 	LogFormat string
-	// EmbeddingsBaseURL is an OpenAI-compatible /embeddings base: a hosted
-	// provider or a local one (TEI, Ollama's OpenAI-compatible endpoint).
-	// Empty disables vector search: the server searches by words only.
-	// EmbeddingsAPIKey is empty for a local endpoint.
+	// EmbeddingsBaseURL is an OpenAI-compatible /embeddings base, hosted or local.
+	// Empty disables vector search: the server searches by words only. EmbeddingsAPIKey is empty for a local one.
 	EmbeddingsBaseURL string
 	EmbeddingsAPIKey  string
 	EmbeddingsModel   string
-	// EmbeddingsDim is the width of the model's vectors
-	// (CAPSA_EMBEDDINGS_DIM): the width the provider is asked for, the two
-	// vector indexes are built at and every stored vector has. Zero, or
-	// unset: the shipped VectorDim. From 64 to 4096.
+	// EmbeddingsDim is the width of the model's vectors (CAPSA_EMBEDDINGS_DIM): the
+	// width the provider is asked for and the indexes are built at. Zero, or unset: the shipped VectorDim. From 64 to 4096.
 	EmbeddingsDim              int
 	EmbeddingsQueryInstruction string
 	EmbeddingsDocPrefix        string
 	// EmbeddingsInputType sends input_type query/document (Perplexity needs it).
 	EmbeddingsInputType bool
-	// EmbeddingsFallbackURL is a second OpenAI-compatible /embeddings base
-	// that is asked when the first fails in a way that can change — a
-	// connection error, a timeout, a rate limit, a server error — once per
-	// call. It serves the same model, with its own key
-	// (CAPSA_EMBEDDINGS_FALLBACK_API_KEY). Empty: no failover.
+	// EmbeddingsFallbackURL is a second OpenAI-compatible /embeddings base, asked
+	// once per call when the first fails in a way that can change. It serves the same model, under its own key.
 	EmbeddingsFallbackURL string
-	// EmbeddingsFallbackAPIKey is the second endpoint's key; empty for a
-	// local one.
+	// EmbeddingsFallbackAPIKey is the second endpoint's key; empty for a local one.
 	EmbeddingsFallbackAPIKey string
-	// EmbeddingsDataCollection is "deny" to send OpenRouter's
-	// provider.data_collection "deny" with every embeddings call — the text
-	// goes only to providers that do not collect user data — or empty to
-	// send nothing. Opt-in by setting, not by host: another endpoint may
-	// refuse a field it does not know. A request to the providers, not a
-	// guarantee.
+	// EmbeddingsDataCollection is "deny" to send OpenRouter's provider.data_collection
+	// "deny" with every embeddings call; empty to send nothing. Opt-in by setting, not by host.
 	EmbeddingsDataCollection string
-	// EmbeddingsTimeout is how long one embeddings request gets, the whole
-	// exchange from the call to the last byte of the answer
-	// (CAPSA_EMBEDDINGS_TIMEOUT_SECONDS; 0: the default of 30 s). Both
-	// endpoints get it. A request that runs out of it has its batch split in
-	// halves down to one text, so a slow model still embeds a few chunks
-	// where it cannot embed sixty-four; and a request that goes nowhere
-	// holds a write this long.
+	// EmbeddingsTimeout is how long one embeddings request gets, the whole exchange
+	// (CAPSA_EMBEDDINGS_TIMEOUT_SECONDS; 0: the default of 30 s). A request that
+	// runs out of it has its batch split in halves down to one text.
 	EmbeddingsTimeout time.Duration
-	// EmbeddingsRecipe is what text a chunk is embedded as: service.RecipeV2
-	// (the default, also when empty) the concept's title before the chunk's
-	// text; service.RecipeV1 the breadcrumb and the text. A vector's identity
-	// is the model and the recipe: a switch makes every vector again.
+	// EmbeddingsRecipe is what text a chunk is embedded as: service.RecipeV2 (the
+	// default) the concept's title before the text, service.RecipeV1 the breadcrumb
+	// and the text. A switch makes every vector again.
 	EmbeddingsRecipe string
-	// FTSNorm is the word search's opt-in normalisation (CAPSA_FTS_NORM=1):
-	// a chunk's heading and text are normalised at the write into
-	// `text_norm`, under an index of its own, and the word search reads that
-	// property. Off, the word search reads a chunk's `text` as the engine
-	// tokenises it.
+	// FTSNorm is the word search's opt-in normalisation (CAPSA_FTS_NORM=1): a chunk's
+	// words are normalised at the write into `text_norm`, under an index of their own.
 	FTSNorm bool
-	// IndexInterval is how often the worker embeds chunks left pending and
-	// releases the task leases that ran out.
+	// IndexInterval is how often the worker embeds chunks left pending and releases the leases that ran out.
 	IndexInterval time.Duration
-	// TaskLease is how long a claim holds a task (CAPSA_TASK_LEASE_SECONDS;
-	// 0: the default of 15 minutes).
+	// TaskLease is how long a claim holds a task (CAPSA_TASK_LEASE_SECONDS; 0: the default of 15 minutes).
 	TaskLease time.Duration
-	// QueryLogRetentionDays is how many days the query log keeps a logged
-	// search (CAPSA_QUERYLOG_RETENTION_DAYS; defaultQueryLogRetentionDays by
-	// default): the worker folds the log's rows into the statistics' counters
-	// and deletes the folded rows older than this. 0 keeps every row — the
-	// fold still runs, for the statistics need it — and a Config built by
-	// hand at zero keeps every row too.
+	// QueryLogRetentionDays is how many days the query log keeps a logged search:
+	// the worker deletes the folded rows older than this. 0 keeps every row.
 	QueryLogRetentionDays int
-	// RerankBaseURL is the base of a rerank endpoint: OpenRouter
-	// (https://openrouter.ai/api/v1, model qwen/qwen3-reranker or
-	// voyage/rerank-3-lite), Voyage, Cohere, Jina, or a local vLLM / Text
-	// Embeddings Inference. Empty: no reranker, the search order stands.
-	// RerankModel is the provider's model name; RerankAPI selects the
-	// request shape (generic, voyage, cohere) and is inferred from the host
-	// when empty.
+	// RerankBaseURL is the base of a rerank endpoint: OpenRouter, Voyage, Cohere,
+	// Jina, or a local vLLM or TEI. Empty: no reranker. RerankModel is the
+	// provider's model name; RerankAPI selects the request shape, inferred from the host when empty.
 	RerankBaseURL string
 	RerankAPIKey  string
 	RerankModel   string
 	RerankAPI     string
-	// RerankCandidates is how many concepts the reranker sees — the best
-	// chunk of each (0 = 20).
+	// RerankCandidates is how many concepts the reranker sees, the best chunk of each (0 = 20).
 	RerankCandidates int
 	// RerankMinScore drops reranked hits below this relevance (0: keep all).
 	RerankMinScore float32
-	// InstructionsFile names a file whose text replaces the MCP server's
-	// default instructions (CAPSA_INSTRUCTIONS_FILE): what capsa is and how
-	// to pick a tool, read by every client. Empty: the built-in text.
+	// InstructionsFile names a file whose text replaces the MCP server's default instructions; empty: the built-in text.
 	InstructionsFile string
-	// MaxResultBytes bounds every MCP tool answer, as JSON
-	// (CAPSA_MCP_MAX_RESULT_BYTES; 0: mcp.DefaultMaxResultBytes). A longer
-	// answer is cut and says so, with the way to fetch the rest.
+	// MaxResultBytes bounds every MCP tool answer, as JSON (CAPSA_MCP_MAX_RESULT_BYTES; 0: mcp.DefaultMaxResultBytes).
 	MaxResultBytes int
-	// Tools is the MCP tool groups the server exposes (CAPSA_TOOLS): a
-	// subset of mcp.AllGroups. Empty: all of them. memory is always on.
+	// Tools is the MCP tool groups the server exposes (CAPSA_TOOLS); empty: all of them, and memory is always on.
 	Tools []string
 }
 
-// Limits of the MCP settings. Instructions go into every client's context,
-// so a file is bounded; a budget under a kibibyte leaves no room for an
-// answer's own fields.
+// Limits of the MCP settings: instructions go into every client's context, so a
+// file is bounded; a budget under a kibibyte leaves no room for an answer's fields.
 const (
 	maxInstructionsBytes = 16 << 10
 	minMaxResultBytes    = 1024
 )
 
-// LoadConfig reads the settings from the environment and, when it exists,
-// from the env file (which wins).
+// LoadConfig reads the settings from the environment and, when it exists, from the env file, which wins.
 func LoadConfig(envFile string) (Config, error) {
 	if envFile == "" {
 		envFile = ".env"
@@ -211,8 +147,7 @@ func LoadConfig(envFile string) (Config, error) {
 		}
 	}
 	cfg := defaultConfig()
-	// The reads keep the settings' order: with two settings invalid at once,
-	// the first is the one the error names, as it always has.
+	// The reads keep the settings' order: the first invalid one is the one the error names.
 	for _, read := range []func(*Config) error{
 		(*Config).readMCP,
 		(*Config).readEmbeddings,
@@ -230,8 +165,7 @@ func LoadConfig(envFile string) (Config, error) {
 	return cfg, nil
 }
 
-// defaultConfig is the configuration before the per-setting reads: every
-// default the environment may override, with the ones it names read into it.
+// defaultConfig: every default, with the settings the environment names read into it.
 func defaultConfig() Config {
 	model := envOr("CAPSA_EMBEDDINGS_MODEL", defaultEmbeddingsModel)
 	return Config{
@@ -264,8 +198,7 @@ func defaultConfig() Config {
 	}
 }
 
-// readMCP reads the MCP answers' settings: the byte budget and the tool
-// groups.
+// readMCP reads the MCP answers' settings: the byte budget and the tool groups.
 func (c *Config) readMCP() error {
 	var err error
 	if c.MaxResultBytes, err = intEnv("CAPSA_MCP_MAX_RESULT_BYTES", mcp.DefaultMaxResultBytes); err != nil {
@@ -277,17 +210,13 @@ func (c *Config) readMCP() error {
 	return nil
 }
 
-// readEmbeddings reads the provider's settings: the vectors' width, how long
-// one request gets, and the input_type flag.
 func (c *Config) readEmbeddings() error {
 	var err error
 	if c.EmbeddingsDim, err = intEnv("CAPSA_EMBEDDINGS_DIM", VectorDim); err != nil {
 		return err
 	}
-	// A request's time is a length, like the task lease: zero or a negative
-	// one is not a default but a mistake, and is refused as such. A Config
-	// built by hand may leave it at zero (Validate); the provider takes the
-	// default then.
+	// A request's time is a length: zero or a negative one is a mistake, and is
+	// refused as such. A Config built by hand may leave it at zero; the provider takes the default.
 	timeout, err := intEnv("CAPSA_EMBEDDINGS_TIMEOUT_SECONDS", int(embed.DefaultTimeout.Seconds()))
 	if err != nil {
 		return err
@@ -319,16 +248,13 @@ func (c *Config) readSearch() error {
 	return nil
 }
 
-// readWorker reads the settings of the worker's passes: the interval, the
-// task lease — like the request time, a length or a mistake — and the query
-// log's retention in days.
+// readWorker reads the settings of the worker's passes: the interval, the task lease and the query log's retention.
 func (c *Config) readWorker() error {
 	var err error
 	if c.IndexInterval, err = durationEnv("CAPSA_INDEX_INTERVAL_SECONDS", defaultIndexInterval); err != nil {
 		return err
 	}
-	// A lease is a length: zero or a negative one is not a default but a
-	// mistake, and it is refused as such (unlike the interval's).
+	// A lease is a length: zero or a negative one is a mistake, refused as such, unlike the interval's.
 	lease, err := intEnv("CAPSA_TASK_LEASE_SECONDS", int(defaultTaskLease.Seconds()))
 	if err != nil {
 		return err
@@ -346,8 +272,6 @@ func (c *Config) readWorker() error {
 	return c.validateRetention()
 }
 
-// readRerank reads the reranker's settings: the candidates it sees and the
-// floor under which a reranked hit is dropped.
 func (c *Config) readRerank() error {
 	candidates, err := intEnv("CAPSA_RERANK_CANDIDATES", defaultRerankCandidates)
 	if err != nil {
@@ -366,8 +290,7 @@ func (c *Config) readRerank() error {
 	return nil
 }
 
-// durationEnv reads a setting in seconds: zero or a negative value keeps
-// the default, a value that is not an integer is refused.
+// durationEnv reads a setting in seconds: zero or a negative value keeps the default.
 func durationEnv(name string, fallback time.Duration) (time.Duration, error) {
 	n, err := intEnv(name, int(fallback.Seconds()))
 	if err != nil {
@@ -406,8 +329,7 @@ func (c *Config) Validate() error {
 	return err
 }
 
-// validateDatabase: the graph's address is required and must be an http(s)
-// URL with a host, and the vectors' width is in the range a provider takes.
+// validateDatabase: the graph's address is required and an http(s) URL with a host; the width is in the range a provider takes.
 func (c *Config) validateDatabase() error {
 	if c.HelixURL == "" {
 		return errors.New("CAPSA_HELIX_URL is required (http://host:6969, the HelixDB server)")
@@ -421,8 +343,7 @@ func (c *Config) validateDatabase() error {
 	return nil
 }
 
-// validateEmbeddings: the first endpoint and its fallback, and the recipe a
-// chunk's vector is made by.
+// validateEmbeddings: the first endpoint, its fallback, and the recipe.
 func (c *Config) validateEmbeddings() error {
 	if err := c.validateEmbeddingsEndpoint(); err != nil {
 		return err
@@ -433,9 +354,7 @@ func (c *Config) validateEmbeddings() error {
 	return c.validateFallback()
 }
 
-// validateEmbeddingsEndpoint: the endpoint is an http(s) URL, a key asks for
-// a model, data_collection is deny or nothing, and a request's time is a
-// length.
+// validateEmbeddingsEndpoint: the endpoint is an http(s) URL, a key asks for a model, a request's time is a length.
 func (c *Config) validateEmbeddingsEndpoint() error {
 	if c.EmbeddingsBaseURL != "" {
 		if err := httpURL(c.EmbeddingsBaseURL); err != nil {
@@ -463,8 +382,7 @@ func (c *Config) validateRecipe() error {
 	return nil
 }
 
-// validateFallback: a fallback needs a first endpoint, its own address and
-// that address as an http(s) URL.
+// validateFallback: a fallback needs a first endpoint, and its own address as an http(s) URL.
 func (c *Config) validateFallback() error {
 	if c.EmbeddingsFallbackURL == "" && c.EmbeddingsFallbackAPIKey == "" {
 		return nil
@@ -501,8 +419,7 @@ func (c *Config) validateLogFormat() error {
 	}
 }
 
-// validateLease: a lease is a length; empty or zero is the default a Config
-// built by hand needs.
+// validateLease: a lease is a length; zero is the default a Config built by hand needs.
 func (c *Config) validateLease() error {
 	if c.TaskLease < 0 {
 		return fmt.Errorf("CAPSA_TASK_LEASE_SECONDS must be greater than 0, got %d", int(c.TaskLease.Seconds()))
@@ -510,9 +427,7 @@ func (c *Config) validateLease() error {
 	return nil
 }
 
-// validateRetention: the query log's retention is a number of days from 0 —
-// every row is kept — to ten years; outside is a mistake, loaded or built
-// by hand, and is refused as the lease's is.
+// validateRetention: the query log's retention is a number of days from 0, every row kept, to ten years.
 func (c *Config) validateRetention() error {
 	if c.QueryLogRetentionDays < 0 || c.QueryLogRetentionDays > maxQueryLogRetentionDays {
 		return fmt.Errorf("CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to %d, got %d", maxQueryLogRetentionDays, c.QueryLogRetentionDays)
@@ -520,8 +435,7 @@ func (c *Config) validateRetention() error {
 	return nil
 }
 
-// validateMCP: the answers' byte budget, the instructions file, and the tool
-// groups a Config built by hand names too.
+// validateMCP: the answers' byte budget, the instructions file and the tool groups.
 func (c *Config) validateMCP() error {
 	// Empty or zero is the default: a Config built by hand needs neither.
 	if c.MaxResultBytes != 0 && c.MaxResultBytes < minMaxResultBytes {
@@ -537,9 +451,7 @@ func (c *Config) validateMCP() error {
 }
 
 // InstructionsText is the MCP server's instructions: the file named by
-// CAPSA_INSTRUCTIONS_FILE, or "" when none is set (the server then uses its
-// built-in text). An empty file is a mistake, not a way to say nothing: the
-// instructions are how a client learns to pick a tool.
+// CAPSA_INSTRUCTIONS_FILE, or "" for the built-in text. An empty file is a mistake.
 func (c *Config) InstructionsText() (string, error) {
 	if c.InstructionsFile == "" {
 		return "", nil
@@ -558,12 +470,10 @@ func (c *Config) InstructionsText() (string, error) {
 	return text, nil
 }
 
-// defaultRerankCandidates is what the benchmark settled on: the reranker
-// sees the best chunk of each of the first 20 concepts.
+// defaultRerankCandidates is what the benchmark settled on.
 const defaultRerankCandidates = 20
 
-// NewReranker builds the reranker of the configuration; nil (and no error)
-// when no endpoint is set.
+// NewReranker builds the reranker of the configuration; nil (and no error) when no endpoint is set.
 func (c *Config) NewReranker() (rerank.Provider, error) {
 	p, err := rerank.New(&rerank.Config{BaseURL: c.RerankBaseURL, APIKey: c.RerankAPIKey, Model: c.RerankModel, API: rerank.API(c.RerankAPI)})
 	if err != nil {
@@ -572,8 +482,7 @@ func (c *Config) NewReranker() (rerank.Provider, error) {
 	return p, nil
 }
 
-// NewClient opens the connection to the configured HelixDB server. Nothing
-// is sent: Reach and Ensure are the first calls (NewRepo, the doctor).
+// NewClient opens the connection to the configured HelixDB server; nothing is sent until Reach or Ensure.
 func (c *Config) NewClient() (*helixdb.Client, error) {
 	var opts []helixdb.Option
 	if c.HelixAPIKey != "" {
@@ -581,31 +490,21 @@ func (c *Config) NewClient() (*helixdb.Client, error) {
 	}
 	client, err := helixdb.New(c.HelixURL, opts...)
 	if err != nil {
-		// The client's error quotes the address as it was given, and the
-		// address may carry a password: capsa's word is the masked one.
+		// The client's error quotes the address as it was given; capsa's word is the masked one.
 		return nil, fmt.Errorf("CAPSA_HELIX_URL: %w (%s)", helixdb.ErrInvalidURL, maskURL(c.HelixURL))
 	}
 	return client, nil
 }
 
-// NewRepo returns the repository over the client, once the graph has its
-// indexes: the check every process makes at its start — serve, mcp, import,
-// index — rather than at the first request, where it would surface as an
-// error in a handler. A missing index is built here; one that exists with
-// another definition, or a build the server blocks, is refused with the
-// doctor's own words (a *helixdb.DefinitionConflictError, an
-// *helixdb.IndexBuildError). The indexes and the repository take the
-// configured width (VectorWidth). A nil client keeps today's meaning: a
-// Config built by hand in a test, whose repository is built over the
-// harness's client by the test.
+// NewRepo returns the repository over the client once the graph has its indexes,
+// the check every process makes at its start. A missing index is built here;
+// one that exists with another definition is refused with the doctor's own words.
 func (c *Config) NewRepo(ctx context.Context, client *helixdb.Client) (*store.Repo, error) {
 	return c.NewRepoAt(ctx, client, c.VectorWidth())
 }
 
-// NewRepoAt is NewRepo at a width of the caller's: the provider's, where a
-// caller has resolved one — the server, whose provider may be the one a
-// test injected. The repository stores, searches and ranks vectors of that
-// width alone; width 0 is no provider's.
+// NewRepoAt is NewRepo at a width of the caller's, where a caller has resolved a
+// provider. The repository stores, searches and ranks vectors of that width alone.
 func (c *Config) NewRepoAt(ctx context.Context, client *helixdb.Client, width uint) (*store.Repo, error) {
 	repo := store.NewDim(client, width)
 	if client != nil {
@@ -617,15 +516,12 @@ func (c *Config) NewRepoAt(ctx context.Context, client *helixdb.Client, width ui
 			return nil, err //nolint:wrapcheck // the error is the doctor's own ("index …: …": what is missing and the fix); a prefix here hid it
 		}
 	}
-	// The word search's normalisation is read by a write and by a search
-	// alike: it is set here, before the first request.
+	// The normalisation is read by a write and by a search alike: set here, before the first request.
 	repo.SetNormalisedWords(c.FTSNorm)
 	return repo, nil
 }
 
-// VectorWidth is the width the vector indexes are built at: the configured
-// provider's (width), and none without a provider — the two indexes exist
-// only once a width is known.
+// VectorWidth is the width the vector indexes are built at: the configured provider's, none without a provider.
 func (c *Config) VectorWidth() uint {
 	if c.EmbeddingsBaseURL == "" {
 		return 0
@@ -634,17 +530,12 @@ func (c *Config) VectorWidth() uint {
 }
 
 // VectorIdentity is what a vector the configured provider makes is recorded
-// with and ranked by (service.VectorIdentity): the model's name, the recipe
-// under v2 and the width at any other width than 1024 and the shipped one.
-// "" without a
-// provider. It is the doctor's word for the vectors that wait.
+// with and ranked by (service.VectorIdentity); "" without a provider.
 func (c *Config) VectorIdentity() string {
 	return service.VectorIdentity(c.EmbeddingsModel, c.EmbeddingsRecipe == service.RecipeV2, c.width())
 }
 
-// width is the width of the configured provider's vectors:
-// CAPSA_EMBEDDINGS_DIM, or the shipped VectorDim when it is unset — the
-// request asks for it and the answer must be that wide.
+// width is the width of the configured provider's vectors: CAPSA_EMBEDDINGS_DIM, or the shipped VectorDim.
 func (c *Config) width() int {
 	if c.EmbeddingsDim <= 0 {
 		return VectorDim
@@ -652,9 +543,8 @@ func (c *Config) width() int {
 	return c.EmbeddingsDim
 }
 
-// maskURL is a URL with its password replaced by ***, for an error, a log
-// line or a report: the address may carry one. The rest of the address is
-// written as it was given; a URL that does not parse is not echoed at all.
+// maskURL is a URL with its password replaced by ***, for an error, a log line
+// or a report. A URL that does not parse is not echoed at all.
 func maskURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -666,8 +556,7 @@ func maskURL(raw string) string {
 	if i := strings.Index(raw, u.User.String()); i >= 0 {
 		return raw[:i] + url.User(u.User.Username()).String() + ":***" + raw[i+len(u.User.String()):]
 	}
-	// The password was percent-encoded in the address: the masked form is
-	// written as a URL encodes it, and still says nothing of the password.
+	// A percent-encoded password: the masked form is written as a URL encodes it.
 	u.User = url.UserPassword(u.User.Username(), "***")
 	return u.String()
 }
@@ -694,13 +583,8 @@ func httpURL(raw string) error {
 	return nil
 }
 
-// NewService builds the service every door shares — the server's and the
-// CLI's (`capsa mcp`, `capsa index`, `capsa lint --slug` …) — from the
-// loaded settings: the reranker with its candidates and floor, and the task
-// lease. One construction, so that a search or a claim over stdio is what
-// it is over HTTP: the CLI's service used to be built with an empty
-// service.Config, and `capsa mcp` searched without the configured reranker
-// and claimed with the default lease.
+// NewService builds the service the server and the CLI share, so that a search
+// or a claim over stdio is what it is over HTTP.
 func (c *Config) NewService(repo *store.Repo, provider embed.Provider, logger *slog.Logger) (*service.Service, error) {
 	reranker, err := c.NewReranker()
 	if err != nil {
@@ -714,9 +598,7 @@ func (c *Config) NewService(repo *store.Repo, provider embed.Provider, logger *s
 }
 
 // NewProvider builds the embeddings provider: nil (no vector search) when no
-// base URL is configured. Its vectors are the configured width (width): the
-// request asks for it and the answer must be that wide; an unset dimension
-// is the shipped VectorDim.
+// base URL is configured. Its vectors are the configured width (width).
 func (c *Config) NewProvider() (embed.Provider, error) {
 	if c.EmbeddingsBaseURL == "" {
 		return nil, nil
@@ -740,10 +622,8 @@ func (c *Config) NewProvider() (embed.Provider, error) {
 	}
 	var p embed.Provider = openai
 	if c.EmbeddingsFallbackURL != "" {
-		// The same model, dimensions, prefixes and flags from this one
-		// configuration — only the endpoint and its key differ — and one
-		// attempt: the fallback is the one more try, not a second client
-		// with its own retries.
+		// The same model, dimensions and prefixes from this one configuration, only the
+		// endpoint and its key differing, and one attempt: the fallback is the one more try.
 		second := *cfg
 		second.BaseURL, second.APIKey, second.Attempts = c.EmbeddingsFallbackURL, c.EmbeddingsFallbackAPIKey, 1
 		backup, err := embed.NewOpenAI(&second)
@@ -756,10 +636,8 @@ func (c *Config) NewProvider() (embed.Provider, error) {
 		}
 		p = embed.NewFailover(p, backup, host)
 	}
-	// Queries are cached (a repeated search skips the provider's round
-	// trip); documents pass through, their vectors being reused where they
-	// are stored. The cache holds vectors, never answers, and names the
-	// wrapped provider's model.
+	// Queries are cached, documents pass through: the cache holds vectors, never
+	// answers, and names the wrapped provider's model.
 	return embed.NewCached(p, embed.DefaultQueryCacheEntries), nil
 }
 
@@ -770,14 +648,9 @@ func envOr(name, fallback string) string {
 	return fallback
 }
 
-// envInstruction is envOr that keeps an explicitly empty value — a model
-// that expects no query instruction gets none — and keeps the value as
-// written, cutting only line breaks at its ends. An instruction is a prefix
-// put before every query, and its last space is part of it: Qwen3's is
-// `Query: ` and the query follows directly, as the built-in default spells
-// it. The value used to be trimmed like the others, so an instruction copied
-// from the README lost that space — `Query:` then the query, where the
-// default gives `Query: ` then the query — and no test read the value back.
+// envInstruction is envOr that keeps an explicitly empty value and the value as
+// written, cutting only line breaks at its ends: an instruction's last space is
+// part of it (Qwen3's is `Query: ` and the query follows directly).
 func envInstruction(name, fallback string) string {
 	v, set := os.LookupEnv(name)
 	if !set {

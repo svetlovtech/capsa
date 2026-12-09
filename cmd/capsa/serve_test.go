@@ -60,8 +60,7 @@ func TestReadinessCheck(t *testing.T) {
 	}
 }
 
-// The healthcheck follows the server's answer: 200 is ready, anything else
-// is not.
+// The healthcheck follows the server's answer: 200 is ready, anything else is not.
 func TestReadyCommand(t *testing.T) {
 	clearSettings(t)
 	var status atomic.Int32
@@ -87,10 +86,8 @@ func TestReadyCommand(t *testing.T) {
 	assert.Equal(t, exitUsage, code)
 }
 
-// The server's failure is the command's: an address it cannot listen on
-// ends `capsa serve` with exit 1. The line that says the console answers a
-// loopback peer alone is written first — a name that is not localhost is not
-// a loopback bind — before the server listens.
+// The server's failure is the command's: an address it cannot listen on ends
+// `capsa serve` with exit 1, after the line about the console's loopback is written.
 func TestServeCommandFailsOnItsAddress(t *testing.T) {
 	clearSettings(t)
 	scratch(t) // the graph's indexes are ensured first

@@ -17,15 +17,11 @@ import (
 
 // SearchVector ranks the embedded chunks by cosine similarity to the query
 // vector. The candidates are the chunks whose vector the query's model made
-// and the chunks of no recorded model (Filter.EmbeddingModel); a vector
-// another model left is never ranked, and a chunk with no vector is no
-// candidate. Everything Filter names is a prefilter — the token's bundle
-// restriction, the type, the tags, the current statuses — on the walk from
-// the concepts to their chunks, before the ranking: never a filter after a
-// whole-index search, where an excluded hit would still consume the limit.
-// The engine cuts to limit and orders by the distance alone; the order among
-// equal scores is set here (orderHits), so the answer does not depend on the
-// index. Score is the cosine similarity. The query vector is the
+// and those of no recorded model (Filter.EmbeddingModel): a vector another
+// model left is never ranked. Everything Filter names is a prefilter on the
+// walk from the concepts to their chunks, before the ranking — never a filter
+// after a whole-index search. The engine orders by the distance alone; the
+// order among equal scores is set here (orderHits). The query vector is the
 // repository's width (NewDim); another is refused before anything is sent.
 func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, limit int) ([]Hit, error) {
 	if r.dim <= 0 {
@@ -44,18 +40,13 @@ func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, lim
 }
 
 // SearchFTS ranks the chunks by the words of the query with BM25, over the
-// same prefilter as the vector search. It is the fallback when no embedding
-// provider answers, and the only search of an installation without one: it
-// ranks no vector, so a chunk waiting for one is still found by its words.
+// same prefilter as the vector search: the fallback when no embedding
+// provider answers, and the only search of an installation without one.
 //
 // The word search names no language. The index's tokeniser is the engine's:
 // lowercased runs of Unicode letters and digits, everything else separating
-// terms — `_` and `-` split an identifier, an apostrophe splits a word, a
-// run of Han or kana characters is one term — with no stemming and no
-// prefix; the terms are ORed; the heading is not matched; the statistics
-// are the installation's. The text is a parameter: no syntax of ours
-// reaches a query parser. A query with no letter or digit is asked of
-// nothing: an empty answer.
+// terms, no stemming, no prefix; the terms are ORed; the heading is not
+// matched. The text is a parameter: no syntax of ours reaches a query parser.
 func (r *Repo) SearchFTS(ctx context.Context, text string, f *Filter, limit int) ([]Hit, error) {
 	if !hasTerm(text) {
 		return nil, nil
@@ -79,12 +70,9 @@ type searchMode struct {
 
 // vectorMode is the vector search: a chunk is ranked when it has a vector
 // made by the configured model, or one of no recorded model — made before
-// the model was kept, the very model still configured in the common case,
-// which the worker makes again with its model recorded. An unrecorded vector
-// is ranked only at the first width (FirstVectorDim): no identity was
-// recorded while it was the only width there was, so an unrecorded vector is
-// that wide — at another width it is another width's vector, and is never
-// ranked beside the configured one (it is pending, and made again).
+// the model was kept. An unrecorded vector is ranked only at the first width
+// (FirstVectorDim): at another width it is another width's vector, pending
+// until it is made again.
 func (r *Repo) vectorMode(model string, query []float32) searchMode {
 	return searchMode{
 		score: "$distance",
@@ -129,9 +117,7 @@ func (r *Repo) search(ctx context.Context, f *Filter, limit int, m searchMode, o
 	return searchHits(out["hits"], m, op)
 }
 
-// searchQuery is the request of either mode: the allowed bundles' concepts
-// (under the type and the status filters), their chunks (under the mode's),
-// the ranking, and each hit with its chunk, its concept and the score.
+// searchQuery is the request of either mode (search).
 func searchQuery(f *Filter, limit int, m searchMode, allowed []string) *helix.ReadQueryBuilder {
 	q := helix.ReadQuery("search")
 	k := q.ParamI64("k", int64(limit))
@@ -201,10 +187,8 @@ func searchHits(raw json.RawMessage, m searchMode, op string) ([]Hit, error) {
 
 // allowedConcepts is where the walk to the chunks starts: the concepts of
 // the allowed bundles — the token's restriction is the traversal's start,
-// read from the `bundle_id` index — or, with tags, the concepts that carry
-// one of them, a tag being an edge to a Tag node (the engine has no
-// predicate of membership over an array); the restriction is then a
-// predicate on the concepts reached.
+// read from the `bundle_id` index — or, with tags, the concepts that reach a
+// Tag node (the engine has no predicate of membership over an array).
 func allowedConcepts(q *helix.ReadQueryBuilder, f *Filter, allowed []string) *helix.Traversal {
 	bundles := func() helix.ParamRef { return q.ParamArray("bundles", allowed, helix.ParamTypeString()) }
 	if len(f.Tags) > 0 {
@@ -271,28 +255,25 @@ func hitOf(row *Row) (Hit, error) {
 	return h, errors.Join(row.Err(), present.Err())
 }
 
-// orderHits puts a vector search's candidates in the order the answer
-// promises: the nearest first, and among equal scores the older concept
-// first, then the chunk's place. The engine returns equal distances by node
-// id; the answer must not depend on it.
+// orderHits puts a vector search's candidates in the promised order: the
+// nearest first, among equal scores the older concept first. The engine
+// returns equal distances by node id; the answer must not depend on it.
 func orderHits(hits []Hit) {
 	slices.SortStableFunc(hits, func(a, b Hit) int {
 		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.ConceptID, b.ConceptID), cmp.Compare(a.Ord, b.Ord))
 	})
 }
 
-// orderWords puts a word search's candidates in the order the old statement
-// promised: the best score first, and among equal scores the path, the
-// concept, the chunk's place.
+// orderWords puts a word search's candidates in the promised order: the best
+// score first, among equal scores the path, the concept, the chunk's place.
 func orderWords(hits []Hit) {
 	slices.SortStableFunc(hits, func(a, b Hit) int {
 		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.Path, b.Path), cmp.Compare(a.ConceptID, b.ConceptID), cmp.Compare(a.Ord, b.Ord))
 	})
 }
 
-// hasTerm reports whether the text has a word the index can find: a letter
-// or a digit. Everything else separates terms, so a query of punctuation
-// alone names none.
+// hasTerm reports whether the text has a letter or a digit: everything else
+// separates terms, so a query of punctuation alone names none.
 func hasTerm(text string) bool {
 	for _, r := range text {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
@@ -303,11 +284,8 @@ func hasTerm(text string) bool {
 }
 
 // codedError is a failed request's error with the server's message hidden
-// behind its code. A search carries a query text as a parameter, and whether
-// an error text echoes a parameter is unknown: content never reaches an
-// error (AGENTS.md rule 1). The original stays reachable to errors.As; an
-// error that is not the server's answer — the client's own — is worded as it
-// was.
+// behind its code: a search carries a query text as a parameter, and content
+// never reaches an error (AGENTS.md rule 1). The original stays reachable to errors.As.
 type codedError struct{ err error }
 
 func (e codedError) Error() string {

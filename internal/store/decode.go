@@ -11,7 +11,6 @@ import (
 )
 
 // Millis is t as the graph keeps an instant: milliseconds since the epoch.
-// It is what an i64 parameter of a time carries.
 func Millis(t time.Time) int64 { return t.UnixMilli() }
 
 // TimeAt is an instant the graph kept, in milliseconds since the epoch: UTC,
@@ -19,12 +18,10 @@ func Millis(t time.Time) int64 { return t.UnixMilli() }
 func TimeAt(ms int64) time.Time { return time.UnixMilli(ms).UTC() }
 
 // Row is one object of a value_map: the properties the node has, and only
-// those — an absent property is not a key. The accessors read a property by
-// its name and remember the first value they could not read: a test's
-// `require.NoError(t, row.Err())` at the end of a row says the row was
-// well-formed. A number the server computed comes as `20.0`: Int64 and Int
-// read it as 20. A Row's methods remember that on the row itself: range the
-// slice by its index (`rows[i].Str(…)`, `rows[i].Err()`), never by copy.
+// those — an absent property is not a key. The accessors remember the first
+// value they could not read, and a test ends a row with `require.NoError(t,
+// row.Err())`. A number the server computed comes as `20.0`: Int64 and Int
+// read it as 20. The methods write to the row: range by index (`rows[i]`), never by copy.
 type Row struct {
 	props map[string]json.RawMessage
 	err   error

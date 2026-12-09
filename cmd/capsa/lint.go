@@ -16,19 +16,14 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// Formats of `capsa lint --format`.
 const (
 	formatText  = "text"
 	formatJSON  = "json"
 	formatSARIF = "sarif"
 )
 
-// cliLintActor is who `capsa lint --slug --fix --yes` writes as.
 const cliLintActor = "cli:lint"
 
-// newLintCmd is `capsa lint`: check an OKF bundle — a directory, or one
-// stored in the database — against the spec and the capsa model, and offer
-// the fixes that are deterministic and lossless.
 func newLintCmd(c *cli) *cobra.Command {
 	var dir, slug, format string
 	var exclude []string
@@ -47,8 +42,7 @@ Exit status: 0 without errors; 1 with errors, with warnings under --strict, or w
 would change something; 2 for a usage error.`,
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			// The flags are parsed by now: a mistake in invoking the command
-			// is answered before any configuration is read.
+			// A wrong invocation is answered before any configuration is read.
 			if err := lintFlagsUsage(format, listRules, fix, yes); err != nil || listRules {
 				return err // a misuse; or the rule list, which needs no target
 			}
@@ -102,8 +96,7 @@ func printRules(w io.Writer, format string) error {
 	return p.err
 }
 
-// printer writes a report line by line and keeps the first error: a closed
-// stdout is one failure, not seven.
+// printer keeps the first error: a closed stdout is one failure, not seven.
 type printer struct {
 	w   io.Writer
 	err error
@@ -115,8 +108,6 @@ func (p *printer) printf(format string, args ...any) {
 	}
 }
 
-// lintFlagsUsage refuses the --format and the --fix flags as they cannot go
-// together; the rule list is asked for by itself.
 func lintFlagsUsage(format string, listRules, fix, yes bool) error {
 	switch {
 	case format != formatText && format != formatJSON && format != formatSARIF:
@@ -131,7 +122,6 @@ func lintFlagsUsage(format string, listRules, fix, yes bool) error {
 	return nil
 }
 
-// lintTargetUsage refuses a lint without a target, or with both of them.
 func lintTargetUsage(dir, slug string) error {
 	switch {
 	case dir == "" && slug == "":
@@ -142,8 +132,6 @@ func lintTargetUsage(dir, slug string) error {
 	return nil
 }
 
-// lintExcludeUsage refuses --exclude without --dir: its patterns are read
-// against a directory, and a stored bundle has none.
 func lintExcludeUsage(exclude []string, dir string) error {
 	if len(exclude) > 0 && dir == "" {
 		return usagef("--exclude is read against --dir: its patterns name paths of a directory, and a stored bundle has none")
@@ -151,9 +139,8 @@ func lintExcludeUsage(exclude []string, dir string) error {
 	return nil
 }
 
-// lintDirectory lints a bundle directory — without what the excludes name,
-// which the scan leaves out before the lint and the hygiene both read it. A
-// file the scan cannot read is a finding, not the end of the lint.
+// lintDirectory lints a bundle directory. The scan leaves out what the
+// excludes name before the lint and the hygiene both read it.
 func lintDirectory(cmd *cobra.Command, dir string, exclude []string, format string, strict, fix, yes bool) error {
 	b, err := okf.ScanBundleWith(dir, okf.ScanBundleOptions{Lenient: true, Exclude: exclude})
 	if err != nil {
@@ -164,8 +151,7 @@ func lintDirectory(cmd *cobra.Command, dir string, exclude []string, format stri
 		return err
 	}
 	if !fix {
-		// The block over the report and the scanned concepts: the one
-		// grouping a stored bundle goes through too, with no backlog.
+		// The one grouping a stored bundle goes through too.
 		h := okf.HygieneOf(dir, &report.LintReport, okf.FactsOf(b.Concepts))
 		return printWithHygiene(cmd.OutOrStdout(), format, report, h, nil, directoryReport{LintReport: report, Hygiene: h}, strict)
 	}
@@ -176,10 +162,8 @@ func lintDirectory(cmd *cobra.Command, dir string, exclude []string, format stri
 	return printFixRun(cmd.OutOrStdout(), format, report, fixedOf(applied), !yes, strict)
 }
 
-// fixDirectory applies the fixes of a directory's report. Without yes
-// nothing is written: the report is the one linted and `applied` is the plan.
-// With it the fixed files are written, the directory is linted again — the
-// same scan, the same excludes — and the report is what is left.
+// fixDirectory applies the fixes of a directory's report. Without yes nothing
+// is written: `applied` is the plan and the report is the one linted.
 func fixDirectory(dir string, exclude []string, report *service.LintReport, yes bool) (*service.LintReport, []string, error) {
 	rt, err := os.OpenRoot(dir)
 	if err != nil {
@@ -215,9 +199,7 @@ func fixDirectory(dir string, exclude []string, report *service.LintReport, yes 
 	return after, applied, nil
 }
 
-// writeChanged writes every fixed file back through the root, with the mode
-// it had: a symbolic link swapped into the directory cannot direct a write
-// outside it.
+// writeChanged writes through the root: a symlink swapped in cannot direct a write outside it.
 func writeChanged(rt *os.Root, changed map[string][]byte) error {
 	for p, content := range changed {
 		info, err := rt.Stat(p)
@@ -240,8 +222,7 @@ func writeChanged(rt *os.Root, changed map[string][]byte) error {
 	return nil
 }
 
-// lintStored lints a stored bundle through the service: the CLI has no
-// calling token, so every bundle is visible and the actor is cli:lint.
+// lintStored lints through the service; the CLI holds no token, so every bundle is visible.
 func lintStored(c *cli, cmd *cobra.Command, slug, format string, strict, fix, yes bool) error {
 	svc, err := c.service()
 	if err != nil {
@@ -284,14 +265,9 @@ func fixedOf(applied []string) []service.FixedConcept {
 	return out
 }
 
-// printWithHygiene writes a lint that carries its hygiene — a directory's or
-// a stored bundle's, which is every lint without --fix — in the format
-// asked for, then fails the command as the exit status needs: the text
-// format prints the block after the verdict, the JSON document doc carries
-// the summary under a "hygiene" key beside the report's (each door its own
-// document, as each answers its own type) and SARIF is as it was. backlog is
-// the stored bundle's, or nil for a directory, which has none: its block
-// says so.
+// printWithHygiene writes a lint that carries its hygiene, as every lint
+// without --fix does, then fails the command as the exit status needs. backlog
+// is the stored bundle's, or nil for a directory.
 func printWithHygiene(w io.Writer, format string, report *service.LintReport, h *okf.HygieneSummary,
 	backlog *service.HygieneBacklog, doc any, strict bool,
 ) error {
@@ -311,33 +287,25 @@ func printWithHygiene(w io.Writer, format string, report *service.LintReport, h 
 	return verdictOf(report, strict)
 }
 
-// storedReport is a stored bundle's JSON document: the report's keys as they
-// were, then the hygiene under its own key — the summary with the backlog.
+// storedReport is a stored bundle's JSON document: the hygiene under its own key.
 type storedReport struct {
 	*service.LintReport
 	Hygiene *service.Hygiene `json:"hygiene"`
 }
 
-// directoryReport is a directory's JSON document: the same, under the
-// summary alone — no "backlog" key, a directory having no episode log.
+// directoryReport is a directory's JSON document: no "backlog" key, a directory having no episode log.
 type directoryReport struct {
 	*service.LintReport
 	Hygiene *okf.HygieneSummary `json:"hygiene"`
 }
 
-// hygieneColumns names the columns of the three tables of the hygiene
-// block, once: the row's concepts, then the five signals a row counts.
+// hygieneColumns names the columns of the hygiene tables, once.
 const hygieneColumns = "concepts, islands, unknown_keys, giants, one_word_titles, no_description"
 
-// hygieneOfNone ends the block of a directory: its line says there is no
-// backlog, a consolidation queue being the store's.
 const hygieneOfNone = "Backlog: none — a directory has no episode log.\n"
 
-// printHygiene is the hygiene block of a bundle in the text format, after
-// the verdict — the same lines for a directory and for a stored bundle: the
-// counts a line, the unknown keys most used, the targets nobody wrote, the
-// three tables — a row a line — and the backlog, which a directory has
-// none of. Identifiers and counts alone, as the summary carries them.
+// printHygiene is the hygiene block of the text format, the same lines for a
+// directory and a stored bundle: identifiers and counts alone.
 func printHygiene(p *printer, h *okf.HygieneSummary, backlog *service.HygieneBacklog) {
 	p.printf("Hygiene of %s: %d concepts (%d current); islands %d, unknown_keys %d, giants %d, one_word_titles %d, "+
 		"shared_titles %d, no_description %d, unverified %d, stale %d, dangling_links %d, missing_targets %d.\n",
@@ -366,7 +334,6 @@ func printHygiene(p *printer, h *okf.HygieneSummary, backlog *service.HygieneBac
 	}
 }
 
-// unknownKeysOf names the unknown keys with the concepts carrying each.
 func unknownKeysOf(ks []okf.HygieneKey) string {
 	parts := make([]string, len(ks))
 	for i, k := range ks {
@@ -379,9 +346,7 @@ func unknownKeysOf(ks []okf.HygieneKey) string {
 	return strings.Join(parts, ", ")
 }
 
-// printHygieneRows is one table of the block: the columns named once, then
-// a row a line, the most concepts first as the summary ranks them. An empty
-// table prints nothing.
+// printHygieneRows is one table of the block; an empty table prints nothing.
 func printHygieneRows(p *printer, dimension string, rows []okf.HygieneGroup) {
 	if len(rows) == 0 {
 		return
@@ -393,12 +358,9 @@ func printHygieneRows(p *printer, dimension string, rows []okf.HygieneGroup) {
 	}
 }
 
-// wantedShown is how many missing targets the text format names.
 const wantedShown = 5
 
-// printText is the text format: a line per finding, then the verdict, and —
-// when links point at targets that are not in the bundle — one line that
-// ranks them: the knowledge the bundle itself asks for.
+// printText is the text format without the hygiene block.
 func printText(p *printer, report *service.LintReport) {
 	printVerdict(p, report)
 	if n := len(report.MissingTargets); n > 0 {
@@ -406,8 +368,6 @@ func printText(p *printer, report *service.LintReport) {
 	}
 }
 
-// printVerdict is the findings, a line each, then the verdict line: what
-// the text formats share, with and without the hygiene block.
 func printVerdict(p *printer, report *service.LintReport) {
 	for _, f := range report.Findings {
 		p.printf("%s\n", textOf(&f))
@@ -420,8 +380,6 @@ func printVerdict(p *printer, report *service.LintReport) {
 		report.Files, report.Errors, report.Warnings, report.Infos, verdict)
 }
 
-// wantedLine is the line that names the targets nobody wrote — n of them —
-// and the most wanted, with the links that point at them.
 func wantedLine(n int, ts []okf.MissingTarget) string {
 	targets := "link targets"
 	if n == 1 {
@@ -430,8 +388,7 @@ func wantedLine(n int, ts []okf.MissingTarget) string {
 	return fmt.Sprintf("%d %s nobody wrote; the most wanted: %s", n, targets, wantedOf(ts))
 }
 
-// wantedOf names the missing targets with the links that point at them, the
-// first wantedShown at most; the report ranks them already.
+// wantedOf names the first wantedShown; the report ranks them already.
 func wantedOf(ts []okf.MissingTarget) string {
 	if len(ts) > wantedShown {
 		ts = ts[:wantedShown]
@@ -447,9 +404,8 @@ func wantedOf(ts []okf.MissingTarget) string {
 	return strings.Join(parts, ", ")
 }
 
-// printFixRun writes a --fix run in the format asked for, with what was —
-// or would be — changed. A dry run that would change something exits 1, so a script
-// notices that nothing was written.
+// printFixRun writes a --fix run. A dry run that would change something
+// exits 1, so a script notices that nothing was written.
 func printFixRun(w io.Writer, format string, report *service.LintReport, fixed []service.FixedConcept, dryRun, strict bool) error {
 	switch format {
 	case formatJSON:
@@ -489,8 +445,7 @@ func verdictOf(report *service.LintReport, strict bool) error {
 	return nil
 }
 
-// textOf is the text format: `path:line: severity [rule] message`; the
-// bundle itself is `-`, and a finding about a file as a whole has no line.
+// textOf is `path:line: severity [rule] message`; a finding about a file as a whole has no line.
 func textOf(f *okf.Finding) string {
 	p := f.Path
 	if p == "" {
@@ -502,9 +457,8 @@ func textOf(f *okf.Finding) string {
 	return fmt.Sprintf("%s: %s [%s] %s", p, f.Severity, f.Rule, f.Message)
 }
 
-// SARIF 2.1.0, the subset GitHub Code Scanning reads (`gh code-scanning
-// upload`): one run, the whole registry as the driver's rules, one result
-// per finding with a location when the finding has a file.
+// SARIF 2.1.0, the subset GitHub Code Scanning reads: one run, the whole
+// registry as the driver's rules, one result per finding.
 type sarifLog struct {
 	Schema  string     `json:"$schema"`
 	Version string     `json:"version"`
@@ -584,8 +538,7 @@ func sarifOf(report *service.LintReport) sarifLog {
 	for _, f := range report.Findings {
 		res := sarifResult{RuleID: f.Rule, RuleIndex: index[f.Rule], Level: sarifSeverity(f.Severity),
 			Message: sarifMessage{Text: f.Message},
-			// Stable across runs, and across a line shift: the rule, the file
-			// and what was found, never the line number.
+			// Stable across runs and a line shift: never the line number.
 			PartialFingerprints: map[string]string{"primaryLocationLineHash": fingerprint(&f)}}
 		if f.Path != "" {
 			res.Locations = []sarifLocation{{PhysicalLocation: sarifPhysical{
@@ -596,7 +549,6 @@ func sarifOf(report *service.LintReport) sarifLog {
 	return sarifLog{Schema: "https://json.schemastore.org/sarif-2.1.0.json", Version: "2.1.0", Runs: []sarifRun{run}}
 }
 
-// sarifNote is the SARIF level of an information.
 const sarifNote = "note"
 
 func sarifSeverity(s okf.Severity) string {

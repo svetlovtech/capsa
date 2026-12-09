@@ -2,7 +2,7 @@
 // by `npm test` (node --test, no dependency). Every row below is fictional.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CONSOLE, GONE, NO_ACTOR, applyEvent, buildReplay, frameAt, newFrame, onBand, resetFrame } from '../src/replay-data.js'
+import { CONSOLE, GONE, HIT, NO_ACTOR, applyEvent, buildReplay, frameAt, hitAlpha, hitLife, hitStagger, newFrame, onBand, resetFrame } from '../src/replay-data.js'
 
 // The notes a frame has on its band, oldest first.
 const bandOf = (m, f) => m.band.filter((id) => onBand(f, id))
@@ -210,4 +210,18 @@ test('before the logs are read the model is empty, and its frame is made without
   assert.equal(f.k, -1)
   assert.deepEqual(f.counts, { writes: 0, notes: 0, searches: 0, empty: 0 })
   assert.equal(f.visible.length, 0)
+})
+
+test('a search lights its row in order: the first is the brightest and the longest, and a row lights within a moment', () => {
+  for (const n of [1, 2, 5, 8, 20, 60]) {
+    assert.equal(hitLife(0, n), HIT)
+    assert.equal(hitAlpha(0, n), 0.95)
+    for (let j = 1; j < n; j++) {
+      assert.ok(hitLife(j, n) < hitLife(j - 1, n))
+      assert.ok(hitAlpha(j, n) < hitAlpha(j - 1, n))
+      assert.ok(hitAlpha(j, n) > 0.3)
+    }
+    assert.ok((n - 1) * hitStagger(n) <= 600)
+  }
+  assert.equal(hitStagger(3), 90)
 })

@@ -16,8 +16,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// settings are every environment variable the CLI reads. A test that does
-// not set one wants it unset: the developer's shell must not leak in.
+// settings: a test that does not set one wants it unset, so the shell's own value must not leak in.
 var settings = []string{
 	"ENV_FILE", "READINESS_ADDR",
 	envHelixURL, envHelixAPIKey, envHTTPAddr, envLogLevel, envLogFormat,
@@ -30,8 +29,7 @@ var settings = []string{
 	envInstructionsFile, "CAPSA_MCP_MAX_RESULT_BYTES", envTools, tokenEnv,
 }
 
-// clearSettings unsets every setting for the test and restores the
-// environment afterwards.
+// clearSettings unsets every setting for the test and restores the environment afterwards.
 func clearSettings(t *testing.T) {
 	t.Helper()
 	for _, k := range settings {
@@ -45,8 +43,7 @@ type captured struct {
 	stdout, stderr string
 }
 
-// capsys replaces os.Stdout and os.Stderr with pipes for the test; the
-// function it returns puts the originals back and gives what was written.
+// capsys replaces stdout and stderr with pipes; the function it returns restores them and gives what was written.
 func capsys(t *testing.T) func() captured {
 	t.Helper()
 	outR, outW, err := os.Pipe()
@@ -73,8 +70,7 @@ func capsys(t *testing.T) func() captured {
 	}
 }
 
-// runArgs runs `capsa args...` the way main does, in an empty working
-// directory (no stray .env), and returns the exit code and the output.
+// runArgs runs `capsa args...` the way main does, in an empty working directory: no stray .env.
 func runArgs(t *testing.T, args ...string) (int, captured) {
 	t.Helper()
 	t.Chdir(t.TempDir())
@@ -86,9 +82,7 @@ func runArgs(t *testing.T, args ...string) (int, captured) {
 	return code, read()
 }
 
-// scratch points the CLI at the test binary's HelixDB server: an empty
-// graph, the schema's indexes built — what the commands of the CLI run
-// against.
+// scratch points the CLI at the test binary's HelixDB server: an empty graph, the indexes built.
 func scratch(t *testing.T) string {
 	t.Helper()
 	client := testdb.New(t)
@@ -96,8 +90,7 @@ func scratch(t *testing.T) string {
 	return client.URL()
 }
 
-// loadedCLI is a cli of the harness's server with its configuration loaded,
-// for the tests that call the helpers directly.
+// loadedCLI is a cli of the harness's server with its configuration loaded, for the tests that call the helpers directly.
 func loadedCLI(t *testing.T) *cli {
 	t.Helper()
 	clearSettings(t)
@@ -107,8 +100,7 @@ func loadedCLI(t *testing.T) *cli {
 	return c
 }
 
-// closedPort is a local address with nothing listening: a connection to it
-// is refused at once.
+// closedPort is a local address with nothing listening.
 func closedPort(t *testing.T) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -118,16 +110,13 @@ func closedPort(t *testing.T) string {
 	return addr
 }
 
-// refusingURL is a server address on a closed local port. It may carry a
-// password: an address is masked everywhere it is echoed.
+// refusingURL is a server address on a closed local port; it may carry a password, to be masked.
 func refusingURL(t *testing.T) string {
 	t.Helper()
 	return "http://nobody:nothing@" + closedPort(t)
 }
 
-// closedServer is a client of a server nothing runs: a request to it is
-// refused at once. Where a closed pool stood, the tests now point at a
-// closed port.
+// closedServer is a client of a server nothing runs: a request to it is refused at once.
 func closedServer(t *testing.T) *helixdb.Client {
 	t.Helper()
 	c, err := helixdb.New("http://" + closedPort(t))
@@ -136,8 +125,7 @@ func closedServer(t *testing.T) *helixdb.Client {
 	return c
 }
 
-// anotherServer is a second server of the test's own, with an empty graph:
-// where a scratch database stood beside another, this is it.
+// anotherServer is a second server of the test's own, with an empty graph.
 func anotherServer(t *testing.T) string {
 	t.Helper()
 	client := testdb.Another(t)
@@ -153,12 +141,8 @@ func mustJSON(t *testing.T, out captured) map[string]any {
 	return m
 }
 
-// capsa index without an embeddings endpoint says so and exits 1, and still
-// answers with one document on stdout — what it embedded, nothing — printed
-// before the failure, so a script reads one answer; the reason is the error,
-// on stderr. (Before the graph the command rebuilt the stored full-text
-// vectors first and answered `rebuilt`; a chunk's words are in the index
-// from its write now, and there is nothing to rebuild.)
+// `capsa index` without an embeddings endpoint exits 1 and still answers one
+// document on stdout, so a script reads one answer; the reason is on stderr.
 func TestIndexWithoutAProviderSaysSoAndAnswers(t *testing.T) {
 	clearSettings(t)
 	smoke, err := filepath.Abs("../../testdata/smoke")
