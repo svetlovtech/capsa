@@ -17,9 +17,8 @@ import (
 // VectorDim is the shipped width of an embedding vector — 1024, the default
 // model's own — what the provider is asked for when CAPSA_EMBEDDINGS_DIM is
 // unset, and what New gives a repository. The width of a graph is the
-// configured model's (NewDim): the two vector indexes, chunk.embedding and
-// episode.embedding, are built at it, and a vector of another width is never
-// stored, searched or ranked there.
+// configured model's (NewDim): the vector index, chunk.embedding, is built at
+// it, and a vector of another width is never stored, searched or ranked there.
 const VectorDim = 1024
 
 // FirstVectorDim is the width every graph had before the width was a
@@ -81,11 +80,6 @@ type BundleWithCount struct {
 	// what the console's strip shows as «chunks indexed of all».
 	Chunks  int64 `json:"chunks"`
 	Indexed int64 `json:"indexed"`
-	// Waiting is how many of the bundle's episodes wait in the queue
-	// (pending: memory_remember wrote them, no agent consolidated them)
-	// — the same request, grouped by the episode's bundle_id. A bundle
-	// nothing waits under has no object: zero.
-	Waiting int64 `json:"episodes_waiting"`
 }
 
 // Concept is one stored OKF concept. ID is the concept node's `$id`; BundleID
@@ -177,9 +171,9 @@ type WriteOptions struct {
 	// Links are the concept's own OKF links by the target's bundle-relative
 	// path, resolved inside the request (nil: the links stay as they are).
 	Links []LinkInput
-	// DerivedFrom are the episodes an agent's write cites: a CITES edge from
-	// each to the concept is written in the same request and the old ones
-	// are replaced (nil: the edges stay as they are).
+	// DerivedFrom is the ids a file's x-capsa-derived-from names, as an
+	// import hands them over. No request reads them and nothing is written
+	// from them.
 	DerivedFrom []int64
 	// Audit, when set, is the row the write records with itself, in the same
 	// request: a change the feed shows is never without its row, and a row
@@ -271,14 +265,6 @@ type Neighbor struct {
 	Out  bool   `json:"out"`
 }
 
-// Episode is one remembered episode of a bundle, as a listing shows it.
-type Episode struct {
-	ID         int64     `json:"id"`
-	Content    string    `json:"content"`
-	Actor      string    `json:"actor"`
-	HappenedAt time.Time `json:"happened_at"`
-}
-
 // ConceptContent is a concept's identity plus its whole file, what the
 // service needs to recompute the links of a bundle.
 type ConceptContent struct {
@@ -365,7 +351,7 @@ type Change struct {
 	At time.Time `json:"at"`
 	// Kind is the action: concept.put, concept.edit, concept.deprecate,
 	// concept.delete, task.create, task.claim, task.complete, task.fail,
-	// task.release, bundle.import, bundle.delete, episode.consolidate —
+	// task.release, bundle.import, bundle.delete —
 	// and, for a row of a past build only, skill.put, skill.replace_files
 	// and bundle.import_skills (names no write records any more).
 	Kind string `json:"kind"`
@@ -420,7 +406,7 @@ type QueryStats struct {
 // Scopes a token can carry.
 const (
 	ScopeRead  = "read"  // memory_search, memory_get, memory_list
-	ScopeWrite = "write" // memory_put, memory_remember, memory_deprecate
+	ScopeWrite = "write" // memory_put, memory_deprecate, memory_edit
 	ScopeAdmin = "admin" // the admin API: tokens, bundles, logs
 )
 
@@ -572,63 +558,4 @@ type DependencyEdge struct {
 	SrcPath   string
 	DstPath   string
 	DstStatus string
-}
-
-// QueueEpisode is an episode of the consolidation queue: a waiting episode
-// with its content opened and, once the worker or the first inbox read has
-// given it one, its backlog vector (nil until then).
-type QueueEpisode struct {
-	ID         int64     `json:"id"`
-	BundleID   string    `json:"-"`
-	Content    string    `json:"content"`
-	Actor      string    `json:"actor"`
-	HappenedAt time.Time `json:"happened_at"`
-	Vector     []float32 `json:"-"`
-	// Model is the model that made the vector, "" when there is none.
-	Model string `json:"-"`
-}
-
-// EpisodeWordHit is one waiting episode that words found, with the BM25
-// score the engine gave it (SearchEpisodeWords).
-type EpisodeWordHit struct {
-	QueueEpisode
-	Score float32 `json:"-"`
-}
-
-// EpisodeRef is an episode near another one in the queue, with the cosine
-// between their backlog vectors.
-type EpisodeRef struct {
-	ID    int64   `json:"id"`
-	Score float32 `json:"score"`
-}
-
-// EpisodeFilter is what the log's route asks of a bundle's notes: those
-// that happened at or since a time and — when Until is set — at or before
-// it: the window's two bounds are both inclusive, and each stands on its
-// own; of an actor, holding a text (a case-insensitive substring of the
-// content — the console's rule) and the waiting alone. The zero value is
-// every note.
-type EpisodeFilter struct {
-	Since   time.Time
-	Until   time.Time
-	Actor   string
-	Text    string
-	Waiting bool
-}
-
-// EpisodeState is one episode of the log as the console lists it: its
-// content opened, when and how it left the queue, what the mark named —
-// the paths of the concepts written, the task a review holds them for; empty
-// on an unmarked note and on a noop — and the concepts of the bundle that
-// cite it.
-type EpisodeState struct {
-	ID             int64      `json:"id"`
-	Content        string     `json:"content"`
-	Actor          string     `json:"actor"`
-	HappenedAt     time.Time  `json:"happened_at"`
-	ConsolidatedAt *time.Time `json:"consolidated_at,omitempty"`
-	Outcome        string     `json:"outcome,omitempty"`
-	Paths          []string   `json:"paths,omitempty"`
-	Task           string     `json:"task,omitempty"`
-	CitedBy        []string   `json:"cited_by"`
 }

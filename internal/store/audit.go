@@ -19,11 +19,9 @@ import (
 var bundleActions = []string{"bundle.import", "bundle.import_skills", "bundle.delete"}
 
 // changeActions are the actions the change feed shows: what changed the
-// knowledge. Not the tokens', not an episode's append (an append-only log
-// nobody searches), not a bundle's creation (empty: its first concept is the
-// change), not a lint run's summary (each fixed concept is a concept.put).
-// An episode's mark is one too: it says the episode was handled, with which
-// outcome — a person must be able to see that in the feed.
+// knowledge. Not the tokens', not a bundle's creation (empty: its first
+// concept is the change), not a lint run's summary (each fixed concept is a
+// concept.put).
 //
 // `skill.put`, `skill.replace_files` and `bundle.import_skills` are of the
 // Skill feature, which left capsa: no write records them any more. The three
@@ -35,7 +33,6 @@ var changeActions = []string{
 	"task.cancel", "task.reopen", "task.reorder",
 	"skill.put", "skill.replace_files",
 	"bundle.import", "bundle.import_skills", "bundle.delete",
-	"episode.consolidate",
 }
 
 // Audit records who did what to which concept, as a request of its own:

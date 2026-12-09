@@ -24,7 +24,7 @@ import (
 
 // embeddingModelMarker is the Meta node whose `model` is the one the
 // installation's chunks were last adopted to, and whose `replaced` is the
-// one that adoption replaced. The episodes' queue reads the same row (lastIndexedModel).
+// one that adoption replaced.
 const embeddingModelMarker = "embedding-model"
 
 // adoptFlags is how many stale chunks one request flags, and embedBatch how

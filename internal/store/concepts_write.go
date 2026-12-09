@@ -56,7 +56,6 @@ type conceptPlan struct {
 	kept         []int64
 	links        []map[string]any
 	tags         []map[string]any
-	cites        []map[string]any
 	linkPaths    []string // the distinct targets of its links, sorted
 	// normalise is the repository's (Repo.SetNormalisedWords): on, every chunk
 	// row carries its `text_norm` (fts_norm.go).
@@ -82,9 +81,6 @@ func plan(c *Concept, o WriteOptions, rd conceptRead, slug string, normalise boo
 	p.addLinks(slug, o.Links)
 	for _, tag := range slices.Compact(slices.Sorted(slices.Values(c.Tags))) {
 		p.tags = append(p.tags, map[string]any{propName: tag})
-	}
-	for _, id := range o.DerivedFrom {
-		p.cites = append(p.cites, map[string]any{"ids": []int64{id}})
 	}
 	return p
 }
@@ -374,7 +370,6 @@ func (x *conceptRequest) rows() {
 	x.w.Rows("take_rows", x.p.take, helix.ParamTypeObjectFields(chunkFields))
 	x.w.Rows("link_rows", x.p.links, helix.ParamTypeObjectFields(map[string]helix.QueryParamType{propKey: helix.ParamTypeString(), propKind: helix.ParamTypeString()}))
 	x.w.Rows("tag_rows", x.p.tags, helix.ParamTypeObjectFields(map[string]helix.QueryParamType{propName: helix.ParamTypeString()}))
-	x.w.Rows("cite_rows", x.p.cites, helix.ParamTypeObjectFields(map[string]helix.QueryParamType{"ids": helix.ParamTypeArray(helix.ParamTypeI64())}))
 }
 
 // tagNodes is the tag nodes, one per tag, before anything hangs from them: a
@@ -476,9 +471,6 @@ func (x *conceptRequest) under(lane string, replaced bool) {
 	if len(p.tags) > 0 {
 		x.tagRows(lane)
 	}
-	if x.o.DerivedFrom != nil {
-		x.citeRows(lane)
-	}
 	if replaced && !p.alike {
 		// Last of what hangs under the lane: the chunks no row took.
 		w.When("old_chunks", lane, helix.G().N(helix.NodeVar(lane)).Out(helixdb.EdgeHasChunk).
@@ -561,22 +553,6 @@ func (x *conceptRequest) tagRows(lane string) {
 	x.w.Each("tag_rows", func(bd *writeBody) {
 		bd.When("t", lane, helix.G().NWithLabelWhere(helixdb.LabelTag, helix.SourceEq(propName, helix.ExprParam(propName))))
 		bd.When("e", "t", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeHasTag, helix.NodeVar("t"), nil))
-	})
-}
-
-// citeRows is the lane's citations. The old ones hang under the episodes:
-// their edges alone go, first. An empty set empties them (the file no longer
-// names an episode); a nil one leaves them, since nothing here runs: a
-// caller that says nothing about episodes says nothing about the edges.
-func (x *conceptRequest) citeRows(lane string) {
-	x.w.When("old_cites_"+lane, lane, helix.G().N(helix.NodeVar(lane)).InE(helixdb.EdgeCites).Drop())
-	x.w.Each("cite_rows", func(bd *writeBody) {
-		// An id is an episode's seq, not the engine's node id: the episode is
-		// bound by it inside the bundle, as a link's target is by its key. A seq
-		// that is not one of the bundle's binds nothing, so the edge writes nothing.
-		bd.When("ep", lane, helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceAnd(
-			helix.SourceEq("bundle_id", x.f.id), helix.SourceIsIn("seq", helix.ExprParam("ids")))))
-		bd.When("ce", "ep", helix.G().N(helix.NodeVar("ep")).AddE(helixdb.EdgeCites, helix.NodeVar(lane), nil))
 	})
 }
 
