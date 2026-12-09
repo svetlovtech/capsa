@@ -45,10 +45,14 @@ type User struct {
 }
 
 // Session is one login of a user. Hash is the SHA-256 hex of the token its
-// holder carries, and never JSON.
+// holder carries, and never JSON. UserLogin is the login of its user as it
+// stood when the session was made, copied from the user by the request that
+// made it; a Session without it — the absence is the default — has a token
+// named by the user's id.
 type Session struct {
 	ID         string     `json:"id"`
 	UserID     string     `json:"user_id"`
+	UserLogin  string     `json:"user_login,omitempty"`
 	Hash       string     `json:"-"`
 	CreatedAt  time.Time  `json:"created_at"`
 	ExpiresAt  time.Time  `json:"expires_at"`
@@ -67,7 +71,7 @@ var ErrUserDisabled = errors.New("capsa: the user is disabled")
 // userProps and sessionProps are what a read of the two nodes asks of them.
 var (
 	userProps    = []string{"id", "login", "password_hash", propCreatedAt, "disabled_at"}
-	sessionProps = []string{"id", "user_id", "hash", propCreatedAt, "expires_at", "last_seen_at"}
+	sessionProps = []string{"id", "user_id", "user_login", "hash", propCreatedAt, "expires_at", "last_seen_at"}
 )
 
 func userOf(row *Row) (*User, error) {
@@ -85,6 +89,7 @@ func sessionOf(row *Row) (*Session, error) {
 	s := &Session{
 		ID:         row.Str("id"),
 		UserID:     row.Str("user_id"),
+		UserLogin:  row.Str("user_login"),
 		Hash:       row.Str("hash"),
 		CreatedAt:  row.Time(propCreatedAt),
 		ExpiresAt:  row.Time("expires_at"),
@@ -260,9 +265,12 @@ func (r *Repo) SetUserDisabled(ctx context.Context, id string, disabled bool, au
 // CreateSession stores a session of the user and, when audit is given,
 // records its row in the same request — the row's path is the user's id.
 // `expires_at` is the request's clock plus ttl, set by the server as a
-// lease's end is: created and read back in one request, on one clock. An
-// unknown user is ErrNotFound; the user's state is not judged here — the
-// service refuses a disabled one, and GetSession refuses its sessions.
+// lease's end is: created and read back in one request, on one clock. The
+// session carries its user's login (`user_login`), taken from the user the
+// request looks up: it stands in the session's own row, so the token a
+// cookie becomes is named by it in the one read of the session. An unknown
+// user is ErrNotFound; the user's state is not judged here — the service
+// refuses a disabled one, and GetSession refuses its sessions.
 func (r *Repo) CreateSession(ctx context.Context, userID, hash string, ttl time.Duration, audit *AuditRow) (*Session, error) {
 	const op = "create session"
 	s := &Session{ID: newUUID(), UserID: userID, Hash: hash}
@@ -273,13 +281,15 @@ func (r *Repo) CreateSession(ctx context.Context, userID, hash string, ttl time.
 	w.When("s", "_u", helix.G().N(helix.NodeVar("_u")).AddN(helixdb.LabelSession, helix.Props{
 		helix.Prop("id", w.Str("_id", s.ID)),
 		helix.Prop("user_id", owner),
+		helix.Prop("user_login", helix.ExprProp("login")), // the user looked up above
 		helix.Prop("hash", w.Str("_hash", hash)),
 		helix.Prop(propCreatedAt, now()),
 		helix.Prop("expires_at", now().Add(ms.Expr())),
 	}))
 	w.Edge("e", "s", "_u", helixdb.EdgeHasSession, "s", nil)
-	// The server's clock set the two times: read them in the same request.
-	w.Project("made", "s", propCreatedAt, "expires_at")
+	// The server's clock set the two times: read them, and the login it
+	// copied, in the same request.
+	w.Project("made", "s", propCreatedAt, "expires_at", "user_login")
 	if audit != nil {
 		w.CounterIf("s", helixdb.AuditCounter)
 		w.AuditIf("s", *audit, nil, userID, audit.Extra)
@@ -299,6 +309,7 @@ func (r *Repo) CreateSession(ctx context.Context, userID, hash string, ttl time.
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	s.CreatedAt, s.ExpiresAt = made.Time(propCreatedAt), made.Time("expires_at")
+	s.UserLogin = made.Str("user_login")
 	return s, nil
 }
 

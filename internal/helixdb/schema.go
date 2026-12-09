@@ -46,7 +46,7 @@ import (
 //	`Tag`       | `name` | `name` unique — a concept's tags are `HAS_TAG` edges to these nodes (a search filters by tag through them: the engine has no membership predicate over an array); `Concept.tags` stays for the export
 //	`TaskNote`  | `$id`; an edge from its task; `at` (i64 ms, the server's clock), `actor` (the token's id, as an audit row names it), `text` (1–2,000 characters), `nid` (the node's own id, set by the entry after the create — the journal's order: no counter) | — (read through the traversal from the task, never as a label scan)
 //	`User`      | `id` (uuid), `login`, `password_hash` (the string the service made of a password — `pbkdf2-sha256$600000$<salt>$<dk>`, base64: held, never read), `created_at` (i64 ms), `disabled_at`? (i64 ms — absent while the user may log in) | `login` unique AND range asc (the listing: one bound from the low end — the unique index alone serves no range); `id` eq
-//	`Session`   | `id` (uuid); an edge from its user; `user_id` (uuid), `hash` (the SHA-256 hex of a token of capsa's own: never the token), `created_at` (i64 ms), `expires_at` (the server's timestamp plus the ttl, as a lease's end: made by the server's add, an f64 there), `last_seen_at`? (i64 ms) | `hash` unique; `user_id` eq; `expires_at` range (the janitor's page: one bound, the server's clock)
+//	`Session`   | `id` (uuid); an edge from its user; `user_id` (uuid), `user_login`? (the login of its user as it stood when the session was made: copied from the user by the request that made the session — absent, a session's token is named by the user's id), `hash` (the SHA-256 hex of a token of capsa's own: never the token), `created_at` (i64 ms), `expires_at` (the server's timestamp plus the ttl, as a lease's end: made by the server's add, an f64 there), `last_seen_at`? (i64 ms) | `hash` unique; `user_id` eq; `expires_at` range (the janitor's page: one bound, the server's clock)
 //
 // A task's notes are separate nodes behind the task's node. A note is not
 // OKF content: it is not a property of the task, not a part of its body,
@@ -78,9 +78,11 @@ import (
 //
 // A user and a session are the console's login: a `User` node holds a login, unique by index, and the hash
 // of its password; a `Session` node is bound to its user by `HAS_SESSION`
-// and by `user_id`, and is known to its holder by the hash of the token it
-// carries. Both keep uuid strings, as tokens do. The store holds the two
-// hashes and compares nothing: the service hashes and verifies.
+// and by `user_id`, carries its login in `user_login`, and is known to its
+// holder by the hash of the token it carries — so the token a cookie becomes
+// is named by that login in the session's one read. Both keep uuid strings, as
+// tokens do. The store holds the two hashes and compares nothing: the service
+// hashes and verifies.
 const (
 	LabelBundle   = "Bundle"
 	LabelConcept  = "Concept"

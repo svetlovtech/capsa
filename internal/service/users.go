@@ -315,8 +315,7 @@ func newSessionToken() (string, error) {
 }
 
 // SessionToken resolves what a cookie carries into the token the admin API admits: ONE read, on the
-// server's clock. The token carries the admin scope alone and no bundle restriction; its id is the
-// session's, so a task a session claims is held by that session.
+// server's clock. The token is named by the session's user as the session carries it — the login.
 func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token, error) {
 	const op = "session"
 	token = strings.TrimSpace(token)
@@ -327,10 +326,22 @@ func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token,
 	if err != nil {
 		return nil, wrap(op, err)
 	}
+	return sessionToken(sess), nil
+}
+
+// sessionToken is what a session's cookie becomes: a token with the admin scope alone and no bundle
+// restriction, its id the session's, so a task a session claims is held by that session. It is named
+// `user:<login>` when the session carries its user's login and `user:<uuid>` when it does not: the
+// absence of the property is the default.
+func sessionToken(sess *store.Session) *store.Token {
+	name := "user:" + sess.UserID
+	if sess.UserLogin != "" {
+		name = "user:" + sess.UserLogin
+	}
 	return &store.Token{
-		ID: sess.ID, Name: "user:" + sess.UserID, Prefix: "session",
+		ID: sess.ID, Name: name, Prefix: "session",
 		Scopes: []string{store.ScopeAdmin}, AllBundles: true, CreatedAt: sess.CreatedAt,
-	}, nil
+	}
 }
 
 // UserOfSession answers the user a session's token belongs to, for `GET /api/admin/me`.

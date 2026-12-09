@@ -226,6 +226,63 @@ func TestSessionTimesAreTheServers(t *testing.T) {
 	assert.Equal(t, int64(3), countEdges(t.Context(), t, r, helixdb.EdgeHasSession), "each behind its user")
 }
 
+// A session carries its user's login from the request that made it: the
+// property is taken from the user the request looks up — no read of its own —
+// and the one read of GetSession answers it.
+func TestASessionCarriesItsUsersLogin(t *testing.T) {
+	r := newRepo(t)
+	ada := mustUser(t, r, "ada", hashOfAda)
+	bob := mustUser(t, r, "bob.lovelace", hashOfBob)
+	for i, user := range []*User{ada, bob} {
+		s := mustSession(t, r, user, i+1, sessionTTL)
+		assert.Equal(t, user.Login, s.UserLogin, "answered by the request that made it")
+		got, err := r.GetSession(t.Context(), s.Hash)
+		require.NoError(t, err)
+		assert.Equal(t, user.Login, got.UserLogin, "in the session's one read")
+		assert.Equal(t, s, got)
+		raw, err := json.Marshal(got)
+		require.NoError(t, err)
+		assert.Contains(t, string(raw), `"user_login":"`+user.Login+`"`, "a login is an identifier")
+	}
+	// Touching a session moves nothing else.
+	bobSession, err := r.GetSession(t.Context(), sessionHash(2))
+	require.NoError(t, err)
+	require.NoError(t, r.TouchSession(t.Context(), bobSession.Hash))
+	got, err := r.GetSession(t.Context(), bobSession.Hash)
+	require.NoError(t, err)
+	assert.Equal(t, "bob.lovelace", got.UserLogin)
+}
+
+// A Session node written without a login — the node and its edge, no
+// `user_login` — is read without one: the absence is the default, never null.
+func TestASessionWithoutALoginAnswersWithoutOne(t *testing.T) {
+	r := newRepo(t)
+	ada := mustUser(t, r, "ada", hashOfAda)
+	w := newWrite("session_without_login")
+	owner := w.Str("_user", ada.ID)
+	ms := w.I64("_ms", sessionTTL.Milliseconds())
+	w.Lookup("_u", helixdb.LabelUser, "id", owner)
+	w.When("s", "_u", helix.G().N(helix.NodeVar("_u")).AddN(helixdb.LabelSession, helix.Props{
+		helix.Prop("id", w.Str("_id", newUUID())),
+		helix.Prop("user_id", owner),
+		helix.Prop("hash", w.Str("_hash", sessionHash(1))),
+		helix.Prop(propCreatedAt, now()),
+		helix.Prop("expires_at", now().Add(ms.Expr())),
+	}))
+	w.Edge("e", "s", "_u", helixdb.EdgeHasSession, "s", nil)
+	if _, err := r.Send(t.Context(), w); err != nil {
+		t.Fatalf("a session of before: %v", err)
+	}
+
+	got, err := r.GetSession(t.Context(), sessionHash(1))
+	require.NoError(t, err)
+	assert.Equal(t, ada.ID, got.UserID)
+	assert.Empty(t, got.UserLogin, "no login: the token of such a session keeps the user's id")
+	raw, err := json.Marshal(got)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "user_login", "an absent property is not there")
+}
+
 // GetSession is one read that judges on the server's clock: a live session
 // is returned, a ran-out one is not, and a disabled user's is refused.
 func TestGetSessionJudgesLiveOnTheServersClock(t *testing.T) {
