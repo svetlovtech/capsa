@@ -71,7 +71,7 @@ nfpms:
     homepage: https://svetlovtech.github.io/capsa/
     maintainer: Aleksei Svetlov <svetlovtech@users.noreply.github.com>
     description: >-
-      A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, consolidated by the agent, served over MCP.
+      A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP.
     license: Apache-2.0
     formats:
       - deb
@@ -106,7 +106,7 @@ scoops:
       name: svetlovtech
       email: svetlovtech@users.noreply.github.com
     homepage: https://svetlovtech.github.io/capsa/
-    description: "A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, consolidated by the agent, served over MCP."
+    description: "A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP."
     license: Apache-2.0
     # A pre-release tag (v1.2.3-rc1) does not move the stable channels.
     skip_upload: auto
@@ -134,7 +134,7 @@ homebrew_casks:
       name: svetlovtech
       email: svetlovtech@users.noreply.github.com
     homepage: https://svetlovtech.github.io/capsa/
-    description: "A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, consolidated by the agent, served over MCP."
+    description: "A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP."
     caveats: |
       capsa is not signed with an Apple Developer ID. The cask clears the
       quarantine flag at install time; if macOS still refuses to run it:
@@ -170,19 +170,21 @@ release:
   header: |
     ## capsa {{ .Tag }}
 
-    A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, consolidated by the agent, served over MCP.
+    A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP.
 
-    The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.3.7:**
+    The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.3.8:**
 
-    - **Near edges, and `near` on `memory_get`.** Each concept's three nearest of its bundle, by meaning. They are made from the vectors the chunks already have: no provider and no model is asked for them. A server with an embeddings provider makes them after its start, and `capsa index` makes them to their end. `memory_get` answers them with `near: true`, and `near_pending: true` until they are made; `capsa stats` counts what waits as `near_waiting`.
-    - **Two hooks for a host's session, and a plugin for Claude Code.** `capsa hook session-start` prints where the work stood: the open and the held tasks, the last changes and the count of the waiting episodes, identifiers alone. `capsa hook pre-compact --summary` prints the instruction for a compaction summary: what the summary keeps for the thread to survive. Both fail open. `claude plugin marketplace add svetlovtech/capsa`, then `claude plugin install capsa@capsa` installs both; [docs/hooks.md](https://github.com/svetlovtech/capsa/blob/main/docs/hooks.md) says what each host does with what they print.
-    - **`capsa-curate`:** a maintenance pass over a bundle — the concepts without a link, the pairs on one subject, what is stale and the linter's fixes — as one plan, and a write only after the user's yes.
-    - **Today names the open work.** A card with the tasks in progress of every bundle — who holds each, since when, until when — and the open ones, at most eight rows, each a way to its bundle's board.
-    - **`capsa import` answers one document when its indexing step fails.** The files are stored and the chunks that were embedded are counted in it.
+    - **The episode log is gone.** `memory_remember`, `memory_inbox` and `memory_consolidate` leave the catalog with the `consolidate` group. The routes of a bundle's episodes leave the HTTP API. An agent stores while the session lives: `memory_store`, a draft when its place is unsure, or a task through `task_create`. Fifteen tools are on by default; [docs/mcp.md](https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md) §6b says how a draft is stored.
+    - **capsa is the store.** An agent writes a concept, a task and a task's note into it with its tools. Nothing is left to a file to import later: `capsa import` is a way in once, and `capsa export` a way out.
+    - **Events over MCP.** The change feed as the `io.modelcontextprotocol/events` extension: `events/list`, `events/poll` and, on `/mcp`, `events/stream` — each change a frame of identifiers under the token's restriction ([docs/mcp.md](https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md) §6a).
+    - **A bundle's manifest.** `x-capsa-links` and `x-capsa-write`, in the frontmatter of the root `index.md`, travel with the bundle. A field that `x-capsa-links` maps is an edge of that kind: made at an import, at a write and by the relink pass.
+    - **A search is narrowed.** `memory_search` and `memory_grep` take `path_prefix` and `stale`, in the vector and in the word mode. The answer's `filtered` says how many candidates staleness took out.
+    - **Reading by the part.** `memory_get` takes `section` and `version`; `memory_changes` takes `path` with `bundle`.
+    - **The console.** The Map's «Links · Near» shows a bundle's near edges; a write made from the console is audited under the user's login.
 
     **Read this before you run it.**
 
-    - **Upgrading from 0.3.7:** the binary or the image replaced. The first start builds one index, `concept.near_queued`. The near edges are made from the vectors the chunks already have: no vector is made again. `capsa doctor` says `ready`.
+    - **Upgrading from 0.3.8:** the binary or the image replaced. A client that calls a tool that left gets an unknown tool: `memory_remember`, `memory_inbox`, `memory_consolidate`, and the former name `memory_put`. `CAPSA_TOOLS` naming `consolidate` is refused at start as removed. A graph that holds episodes keeps them: nothing reads them, and a start builds nothing and drops nothing.
     - The HelixDB server answers to no password of its own: the compose file keeps it on loopback, with its data on a volume. `docs/hardening.md` says how to put the data on an encrypted disk, a proxy in front of it and a backup under a key.
   footer: |
     **Install.** Archives for linux, darwin and windows (amd64, arm64), Linux
