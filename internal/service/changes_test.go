@@ -272,13 +272,18 @@ func TestChangesRestrictionAndScope(t *testing.T) {
 func TestChangesDeletes(t *testing.T) {
 	svc, _ := newService(t, nil)
 	writer := token(t, svc, store.ScopeWrite)
-	for _, slug := range []string{"kb", fixtureOther} {
-		_, _, err := svc.PutConcept(t.Context(), writer, slug, "notes/kept", "---\ntype: Note\n---\nkept\n")
-		require.NoError(t, err)
-		_, _, err = svc.PutConcept(t.Context(), writer, slug, "notes/gone", "---\ntype: Note\n---\ngone\n")
-		require.NoError(t, err)
-	}
-	// The feed from the head before the import: the fixture's puts are behind it.
+	// kb's concepts are an import's: a prune takes back what an import gave alone.
+	seeded := writeFiles(t, map[string]string{
+		"notes/kept.md": "---\ntype: Note\n---\nkept\n",
+		"notes/gone.md": "---\ntype: Note\n---\ngone\n",
+	})
+	_, err := svc.ImportBundle(t.Context(), "import", seeded, "kb", false, false)
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), writer, fixtureOther, "notes/kept", "---\ntype: Note\n---\nkept\n")
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), writer, fixtureOther, "notes/gone", "---\ntype: Note\n---\ngone\n")
+	require.NoError(t, err)
+	// The feed from the head before the import: the seeding is behind it.
 	before, err := svc.Changes(t.Context(), writer, new(int64(0)), "", 0)
 	require.NoError(t, err)
 	since := before.Next
