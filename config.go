@@ -723,6 +723,7 @@ func (c *Config) NewService(repo *store.Repo, provider embed.Provider, logger *s
 	return service.New(repo, provider, logger, service.Config{
 		Reranker: reranker, RerankCandidates: c.RerankCandidates, RerankMinScore: c.RerankMinScore, TaskLease: c.TaskLease,
 		RerankWords: c.RerankWords, RerankVector: c.RerankVector,
+		Tools:                c.Tools,
 		EmbeddingsTitleFirst: c.EmbeddingsRecipe == service.RecipeV2,
 		NormalisedWords:      c.FTSNorm,
 		EmbeddingsUSDPerMTok: c.EmbeddingsUSDPerMTok, RerankUSDPerMTok: c.RerankUSDPerMTok,

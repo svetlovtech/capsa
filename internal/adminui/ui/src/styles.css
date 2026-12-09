@@ -1005,6 +1005,25 @@ code {
   font: inherit;
 }
 
+/* The reranker's first choice is said by the server's two switches, a long
+   sentence: its select takes the row's width and never more. */
+.fields-row label.rerank,
+.fields-row label.rerank select {
+  max-width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  /* Under 760px the select takes a row of its own, its name above: the long
+     sentence of the first choice is read whole where the width allows it. */
+  .fields-row label.rerank {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    gap: var(--space-1);
+  }
+}
+
 /* One leg, one table: the legs sit side by side where the width allows and
    never share an order. */
 .legs {

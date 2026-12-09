@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -384,6 +385,35 @@ func TestAdminSearchRerankSwitches(t *testing.T) {
 	assert.Equal(t, "fts+rerank", search("&mode=word")["mode"], "absent: the word switch lets it run")
 	assert.Equal(t, "fts", search("&mode=word&rerank=off")["mode"], "off leaves it out over the switch")
 	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, "/api/admin/search?q=canary&rerank=maybe", admin, "").status)
+}
+
+// /status names the installation's tool groups as CAPSA_TOOLS leaves them — the three on by default, the
+// list's own, core alone — in the order the README documents them, which is not the parsed list's.
+func TestAdminStatusNamesTheToolGroups(t *testing.T) {
+	client := testdb.New(t)
+	plain := service.New(store.New(client), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	admin, _, err := plain.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	for _, c := range []struct{ variable, want string }{
+		{"", "memory,tasks,lint"},
+		{"memory", "memory"},
+		{"core", "core"},
+		{"tasks,literal", "memory,tasks,literal"},
+	} {
+		groups, err := mcp.ParseGroups(c.variable)
+		require.NoError(t, err)
+		svc := service.New(store.New(client), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Tools: groups})
+		h := http.NewServeMux()
+		NewHandler(svc).Register(h)
+		r := call(t, h, methodGET, "/api/admin/status", admin, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		listed, _ := r.obj()["tools"].([]any)
+		names := make([]string, 0, len(listed))
+		for _, name := range listed {
+			names = append(names, name.(string))
+		}
+		assert.Equal(t, strings.Split(c.want, ","), names, "CAPSA_TOOLS=%q", c.variable)
+	}
 }
 
 // The search preview answers what memory_search answers, with the admin token
