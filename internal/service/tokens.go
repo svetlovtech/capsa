@@ -275,7 +275,7 @@ func (s *Service) revokedUnderName(ctx context.Context, name string) (bool, erro
 	if err != nil {
 		return false, wrap("list tokens", err)
 	}
-	return slices.ContainsFunc(tokens, func(t store.Token) bool { return t.Called == name }), nil
+	return name != "" && slices.ContainsFunc(tokens, func(t store.Token) bool { return t.Called == name }), nil
 }
 
 func hashToken(plaintext string) string {

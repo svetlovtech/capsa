@@ -119,7 +119,6 @@ func TestTokenCommands(t *testing.T) {
 	for _, row := range rows {
 		names = append(names, row["name"].(string))
 		assert.Equal(t, allBundles, row["bundles"], "no restriction: all")
-		assert.Equal(t, []any{scopeRead}, row["scopes"])
 		for _, key := range []string{"id", "name", "scopes", "bundles", "created_at"} {
 			assert.Contains(t, row, key, key)
 		}
@@ -128,6 +127,8 @@ func TestTokenCommands(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []string{"agent", "lean", "agent"}, names, "newest first, each under the name it was called")
+	assert.Equal(t, []any{scopeRead}, rows[1]["scopes"], "lean")
+	assert.Equal(t, []any{scopeRead, "write"}, rows[2]["scopes"], "the first agent keeps the scopes it was made with")
 	assert.NotContains(t, rows[0], keyRevokedAt, "a live token")
 	assert.Contains(t, rows[2], keyRevokedAt, "the revoked one")
 	assert.Equal(t, []any{"core", "tasks"}, rows[1]["tool_groups"])
