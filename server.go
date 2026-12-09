@@ -141,7 +141,8 @@ func (s *Server) wire(ctx context.Context, client *helixdb.Client, provider embe
 	// The writes of this process wake the change feed's reader as they commit.
 	repo.SetWake(s.feed)
 	if name := svc.RerankerName(); name != "" {
-		logger.Info("capsa: reranker on", "reranker", name, "candidates", s.cfg.RerankCandidates)
+		words, vector := svc.RerankSwitches()
+		logger.Info("capsa: reranker on", "reranker", name, "CAPSA_RERANK_WORDS", words, "CAPSA_RERANK_VECTOR", vector, "candidates", s.cfg.RerankCandidates)
 	}
 	if s.instructions, err = s.cfg.InstructionsText(); err != nil {
 		return err

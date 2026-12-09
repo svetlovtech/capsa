@@ -2,6 +2,7 @@
 
 ### Added
 
+- **adminui** — the Bundles block of System — Tokens shows a bundle's manifest: a read-only bundle says «read-only», a bundle whose fields make edges says «N fields mapped» and opens the pairs with the write policy; nothing of it is changed there, the bundle's `index.md` is the way.
 - **server** — `capsa serve` says whether a newer release is out: it asks GitHub for the latest release once a day and `GET /api/admin/update` answers the running version, that release and whether it is greater (`POST /api/admin/update/check` asks again, at most once a minute); `CAPSA_UPDATE_CHECK=off` turns it off.
 - **adminui** — System — State has a Release figure and the shell's foot names the running version: a newer release is said once, in the accent ink, with a link to its page; «Check now» asks the check again, and a failure is a quiet clause.
 
@@ -10,10 +11,12 @@
 - **mcp** — the server's instructions are a working agreement: five rules — search before you decide, a task is a capsa task, store while the context lives, capsa is the store, no secrets — a rule that names a tool sent only to a token that has it (the task's needs `task_create`, the store's `memory_store`), the text of `CAPSA_INSTRUCTIONS_FILE` standing after the agreement instead of replacing it, and every tool's description saying when to reach for it.
 - **adminui** — the Board is three columns by what a task needs — Ready, In progress, Needs a look — with a narrow Closed rail and Waiting folded under Ready; `/board` is every bundle's tasks in one Board, a card is read in one second and its menu names the transitions its state allows.
 - **search** — a configured reranker has a switch per mode: `CAPSA_RERANK_WORDS` (on) and `CAPSA_RERANK_VECTOR` (off) decide whether it orders the answer of the word search and of the vector search, the admin route's `rerank=on|off` chooses for one search, and `CAPSA_RERANK_TIMEOUT_SECONDS` bounds one call (30 s by default).
+- **compose** — the capsa container takes `CAPSA_RERANK_WORDS`, `CAPSA_RERANK_VECTOR` and `CAPSA_RERANK_TIMEOUT_SECONDS`.
 
 ### Fixed
 
 - **tasks** — a task held by another token is refused by its own words, the task and the holder; a refusal never says that a token may not access the bundle it is reading.
+- **eval** — `capsa eval run --rerank MODEL` asks the reranker on every question of its arm, whatever the switch of the mode says; the report names the model only when it ordered an answer, and a run where it ordered none exits 1.
 
 ## [0.4.0] - 2026-12-09
 
