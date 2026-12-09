@@ -444,6 +444,9 @@ service never sees a vector.
   the last awaited): the unawaited pages 1.428 s, the awaited write 12 ms.
 - The bundle graph with the edges as a fifth answer: 480 ms and 340,923 bytes
   against 331 ms and 171,254 bytes. One read each, not a median.
+- After a page's write one read asks its targets for their versions, 48 ids a
+  page: p50 1.56 ms, p95 2.91 ms, 1,233 bytes, 95 reads on the same corpus
+  (2026-12-09).
 
 A search answers a concept's own chunk count plus 13 rows: its own chunks
 come first, and 13 other rows stand behind them at any count. One search by
