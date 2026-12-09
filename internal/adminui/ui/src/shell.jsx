@@ -16,8 +16,7 @@ import LogsScreen from './logs.jsx'
 import TokensScreen from './tokens.jsx'
 import { ACTIVITY_SCREENS, MEMORY_SCREENS, SYSTEM_SCREENS } from './switcher.jsx'
 import { Palette } from './palette.jsx'
-import { newsOf } from './release.js'
-import { FootRelease, useRelease } from './release.jsx'
+import { BarNews, FootRelease, useRelease } from './release.jsx'
 
 // The navigation is by the users' tasks, not by the API: six sections in the
 // rail — the tasks of DESIGN.md's table, Today first — where nine listings
@@ -205,8 +204,6 @@ export function Shell({ login, onSignOut, route }) {
   else content = <NotFound key="not-found" route={route} />
 
   const current = (sectionOf(route) || {}).path
-  // The foot's line is shown on a narrow screen only when it carries the news.
-  const footHasNews = newsOf(release.data)
   return (
     <div className="shell">
       <aside className={menuOpen ? 'rail menu-open' : 'rail'}>
@@ -254,10 +251,8 @@ export function Shell({ login, onSignOut, route }) {
           </button>
         </nav>
         <div className="rail-foot">
-          <p className={footHasNews ? 'who who-has-news' : 'who'}>
-            <span className="who-name">
-              Signed in as <span className="who-login">{login}</span>
-            </span>
+          <p className="who">
+            Signed in as <span className="who-login">{login}</span>
             <FootRelease release={release} />
           </p>
           <button
@@ -283,6 +278,7 @@ export function Shell({ login, onSignOut, route }) {
               <strong>{section ? section.label : 'capsa'}</strong>
             )}
           </p>
+          <BarNews release={release} />
           <p className="instance">{window.location.host}</p>
         </header>
         <main id="main" className="main" tabIndex={-1}>

@@ -57,11 +57,13 @@ export function useRelease() {
   const check = useCallback(async () => {
     if (busy || (held && Date.now() < held.until)) return
     setBusy(true)
+    // Whatever comes, the line is a status from the ask on: a live region is
+    // read when it changes, not when it appears.
+    setAsked(true)
     try {
       const data = await api.post('/api/admin/update/check')
       setAnswer({ data, at: Date.now(), error: null })
       setHeld(null)
-      setAsked(true)
     } catch (err) {
       // A 429 holds the ask. Any other answer — a check that failed — is read
       // back: the route then says `failed`.
@@ -118,7 +120,7 @@ export function ReleaseFigure({ release }) {
   } else if (news) {
     line = (
       <p className="release-news" role={status}>
-        <strong>{versionOf(update.latest)} is out</strong>
+        <strong>{`${versionOf(update.latest)}\u00a0is out`}</strong>
         {url && (
           <>
             {' — '}
@@ -166,16 +168,40 @@ export function ReleaseFigure({ release }) {
   )
 }
 
+// News is the sentence of a newer release, whole on a line: the way to State.
+function News({ update }) {
+  return <Link to="/state">{`${versionOf(update.latest)}\u00a0is out`}</Link>
+}
+
 // FootRelease is the foot's clause: the running version beside the one who is
 // signed in and, when a newer release is out, the news instead — the way to
-// State. Nothing else of the release is on every page.
+// State. Nothing else of the release is on every page. Under 760px the foot's
+// line is not drawn (styles.css): BarNews says the news there.
 export function FootRelease({ release }) {
   const update = release?.data
   if (!update) return null
   return (
-    <span className={newsOf(update) ? 'who-news' : 'who-version'}>
+    <>
       <span className="who-sep"> · </span>
-      {newsOf(update) ? <Link to="/state">{versionOf(update.latest)} is out</Link> : `capsa ${update.current}`}
-    </span>
+      {newsOf(update) ? (
+        <span className="who-news">
+          <News update={update} />
+        </span>
+      ) : (
+        <span className="who-version">{`capsa\u00a0${update.current}`}</span>
+      )}
+    </>
+  )
+}
+
+// BarNews is the news in the top bar's row, on a narrow screen alone: there
+// the foot has no line, and the bar of the rail stays one control in one row.
+export function BarNews({ release }) {
+  const update = release?.data
+  if (!newsOf(update)) return null
+  return (
+    <p className="bar-news">
+      <News update={update} />
+    </p>
   )
 }

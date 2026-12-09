@@ -370,14 +370,29 @@ code {
   overflow-wrap: anywhere;
 }
 
-/* The foot's version is muted beside the login. A newer release is the news:
-   the accent ink, and the way to State. */
+/* The foot's version is muted beside the login; each clause is whole on a
+   line. A newer release is the news: the accent ink, and the way to State. */
+.rail-foot .who-version,
+.rail-foot .who-news {
+  display: inline-block;
+}
+
 .rail-foot .who-version {
   color: var(--color-muted);
 }
 
 .rail-foot .who-news {
   color: var(--color-accent);
+  font-weight: 600;
+}
+
+/* The news in the top bar, on a narrow screen alone: there the foot's line is
+   not drawn, and the rail stays one control in one row. */
+.bar-news {
+  display: none;
+  margin: 0;
+  color: var(--color-accent);
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 
@@ -853,14 +868,8 @@ code {
     display: none;
   }
 
-  /* The bar's one row has room for the news alone, without the login. */
-  .rail-foot .who-has-news {
+  .bar-news {
     display: block;
-  }
-
-  .rail-foot .who-name,
-  .rail-foot .who-sep {
-    display: none;
   }
 
   .rail .rail-nav {
