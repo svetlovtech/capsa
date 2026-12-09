@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- **adminui** — a search run again from the query log sets the Search screen's reranker control to the reranker it ran with, On or Off, and the next search sends the same.
 - **tasks** — a task held by another token is refused by its own words, the task and the holder; a refusal never says that a token may not access the bundle it is reading.
 - **eval** — `capsa eval run --rerank MODEL` asks the reranker on every question of its arm, whatever the switch of the mode says; the report names the model only when it ordered an answer, and a run where it ordered none exits 1.
 - **adminui** — the console's texts name `memory_store` as the catalog does: the empty states of Browse, Hygiene, Map and Replay, and the help of the `write` scope on Tokens, which names the writers a token gets.
