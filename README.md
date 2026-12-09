@@ -366,7 +366,7 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_INDEX_INTERVAL_SECONDS` | `120` | How often the worker embeds the chunks left pending, makes a page of near edges, and returns `in_progress` tasks whose lease ran out to `open`. |
 | `CAPSA_TASK_LEASE_SECONDS` | `900` | How long a claim holds a task; must be greater than 0. The server's clock decides when a lease has run out. |
 | `CAPSA_QUERYLOG_RETENTION_DAYS` | `30` | How long the query log keeps a logged search; `0` keeps every row, at most 3650. A row no fold of the statistics counted is never deleted. |
-| `CAPSA_INSTRUCTIONS_FILE` | *(empty)* | A file whose text replaces the MCP server's built-in instructions. Empty: the built-in text. At most 16 KiB. |
+| `CAPSA_INSTRUCTIONS_FILE` | *(empty)* | A file with the house's own rules, sent after the MCP server's instructions — the agreement, five rules every client reads. Empty, or an empty file: the agreement alone. At most 16 KiB. |
 | `CAPSA_MCP_MAX_RESULT_BYTES` | `32768` | No MCP answer is larger than this as JSON; a longer one is cut and says so. At least 1024. |
 | `CAPSA_TOOLS` | *(empty: all three)* | The MCP tool groups on, comma-separated: `memory`, `tasks`, `lint`, and `core` — the five tools every agent needs, which narrows `memory` to them. `memory` is always on unless the list names `core`; an unknown name is refused at start, and a removed one (`consolidate`, `skills`) as removed. The fifth group, `literal` (`memory_grep`), is off by default: a list names it to turn it on. |
 | `CAPSA_RERANK_BASE_URL` | *(empty)* | Optional reranker endpoint, any provider with an HTTP `/rerank` route. Empty: no reranking ([reranking](#reranking-optional)). |

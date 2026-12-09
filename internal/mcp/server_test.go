@@ -1877,7 +1877,7 @@ func TestDiscover(t *testing.T) {
 	assert.Equal(t, "capsa", info[keyName])
 	assert.Equal(t, testVersion, info[keyVersion])
 	assert.Equal(t, cacheTTL, 60*1000, "a minute: an edited CAPSA_TOOLS or an upgrade is seen within minutes")
-	assert.Equal(t, DefaultInstructions, env.Result.Instructions)
+	assert.Equal(t, agreement(false, false), env.Result.Instructions, "a read token can neither take a task nor store: the three rules")
 	assert.Equal(t, cacheTTL, env.Result.TTLMs)
 	assert.Equal(t, "private", env.Result.CacheScope, "one token's view: never public")
 

@@ -121,7 +121,8 @@ type Config struct {
 	RerankCandidates int
 	// RerankMinScore drops reranked hits below this relevance (0: keep all).
 	RerankMinScore float32
-	// InstructionsFile names a file whose text replaces the MCP server's default instructions; empty: the built-in text.
+	// InstructionsFile names a file whose text is sent after the MCP server's built-in instructions, the
+	// agreement; empty: the agreement alone.
 	InstructionsFile string
 	// MaxResultBytes bounds every MCP tool answer, as JSON (CAPSA_MCP_MAX_RESULT_BYTES; 0: mcp.DefaultMaxResultBytes).
 	MaxResultBytes int
@@ -450,8 +451,8 @@ func (c *Config) validateMCP() error {
 	return nil
 }
 
-// InstructionsText is the MCP server's instructions: the file named by
-// CAPSA_INSTRUCTIONS_FILE, or "" for the built-in text. An empty file is a mistake.
+// InstructionsText is the house's own text, sent after the MCP server's agreement: the file named
+// by CAPSA_INSTRUCTIONS_FILE, or "" when it names none. An empty file changes nothing.
 func (c *Config) InstructionsText() (string, error) {
 	if c.InstructionsFile == "" {
 		return "", nil
@@ -461,9 +462,6 @@ func (c *Config) InstructionsText() (string, error) {
 		return "", fmt.Errorf("CAPSA_INSTRUCTIONS_FILE: %w", err)
 	}
 	text := strings.TrimSpace(string(raw))
-	if text == "" {
-		return "", fmt.Errorf("CAPSA_INSTRUCTIONS_FILE: %s is empty", c.InstructionsFile)
-	}
 	if len(text) > maxInstructionsBytes {
 		return "", fmt.Errorf("CAPSA_INSTRUCTIONS_FILE: %s is %d bytes, at most %d", c.InstructionsFile, len(text), maxInstructionsBytes)
 	}

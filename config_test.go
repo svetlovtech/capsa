@@ -321,7 +321,7 @@ func openAIOf(t *testing.T, p embed.Provider) *embed.OpenAI {
 	return client
 }
 
-// The MCP settings: the instructions come from a file that must hold something, and the byte budget has a floor.
+// The MCP settings: the house's instructions come from a file, and the byte budget has a floor.
 func TestMCPConfig(t *testing.T) {
 	withDatabase(t)
 	cfg, err := LoadConfig("")
@@ -330,7 +330,7 @@ func TestMCPConfig(t *testing.T) {
 	assert.Equal(t, mcp.DefaultMaxResultBytes, cfg.MaxResultBytes, "the default")
 	text, err := cfg.InstructionsText()
 	require.NoError(t, err)
-	assert.Empty(t, text, "no file: the server's built-in text")
+	assert.Empty(t, text, "no file: the agreement alone")
 
 	file := filepath.Join(t.TempDir(), "instructions.md")
 	require.NoError(t, os.WriteFile(file, []byte("  Search before you guess.\n"), 0o600))
@@ -344,8 +344,15 @@ func TestMCPConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Search before you guess.", text, "trimmed")
 
+	// An empty file changes nothing: the agreement is sent alone.
+	require.NoError(t, os.WriteFile(file, []byte(" \n"), 0o600))
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	text, err = cfg.InstructionsText()
+	require.NoError(t, err)
+	assert.Empty(t, text, "an empty file changes nothing")
+
 	for name, content := range map[string]string{
-		"an empty file":       "",
 		"a file over the cap": strings.Repeat("x", maxInstructionsBytes+1),
 	} {
 		t.Run(name, func(t *testing.T) {

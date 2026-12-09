@@ -21,9 +21,25 @@ what is not built. The code is `internal/mcp/`.
 
 **The instructions** are what a client reads about capsa before its first
 call: `server/discover` answers them, and a host prints them into its system
-prompt. They are `DefaultInstructions` in `internal/mcp/server.go`;
-`CAPSA_INSTRUCTIONS_FILE` replaces them (§8); `TestCatalogRatchet` holds them
-to 850 bytes.
+prompt. They are the agreement — `DefaultInstructions` in
+`internal/mcp/server.go`, five rules — and the text of
+`CAPSA_INSTRUCTIONS_FILE` stands after it (§8), never in its place.
+`TestCatalogRatchet` holds the agreement to 2 400 characters. A rule that
+names a tool goes only to a scope set whose catalog has it: without
+`task_create` the set receives the four rules without the task's, without
+`memory_store` (a read token) the three without the store's — each numbered as
+it stands, for the instructions name no tool the token does not have. As it is
+sent to a token with the task tools and the store:
+
+> capsa is the memory of this workspace. Work with it by five rules, whatever the task.
+>
+> 1. **Search before you decide.** At the start of any task — a problem, a change, a question — call `memory_search` with what it is about, and read what it finds (`memory_get`) before you plan: what was hard to win once is written here.
+> 2. **A task is a capsa task.** When the user speaks of a task, it lives in capsa: `task_create` with the context you gathered, `task_claim` to take it, `task_note` as you go, `task_update` to close it or hand it over. Never another tracker, never a file.
+> 3. **Store while you still have the context.** At the end of a session, before a compaction, at a handoff: what someone must find later goes through `memory_store` — a concept with a path and a type, a draft (`status: draft`) when its place is unsure. Nothing waits for a later pass.
+> 4. **capsa is the store.** Write into it with these tools; never a concept as a file to import later, never a sync.
+> 5. **No secrets.** A key, a token, a password never enters capsa: name the variable or the account, not its value.
+>
+> `memory_whoami` says which bundles this token reaches. Each tool's description says what it does not do.
 
 ## 2. The shape of an answer
 
@@ -83,7 +99,9 @@ this table to the file:
 | `core` | `read` | 3 | 5 254 | 5 254 |
 | `core` | `write` | 5 | 8 375 | 8 375 |
 | `core` | `all` | 5 | 8 375 | 8 375 |
-| — | `instructions` | — | 844 |
+| — | `instructions` | — | 1 208 |
+| — | `instructions, four rules` | — | 952 |
+| — | `instructions, three rules` | — | 666 |
 
 
 A group set is a value of `CAPSA_TOOLS` (`all` is every group, `+` adds a
@@ -287,7 +305,7 @@ that does not echo it.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `CAPSA_INSTRUCTIONS_FILE` | *(empty)* | A file whose text replaces the server's built-in instructions (§1). Must hold something; at most 16 KiB. |
+| `CAPSA_INSTRUCTIONS_FILE` | *(empty)* | A file with the house's own rules, sent after the agreement (§1), one blank line between. Empty, or an empty file: the agreement alone. At most 16 KiB. |
 | `CAPSA_MCP_MAX_RESULT_BYTES` | `32768` | The byte budget of an answer (§4). At least 1 024. |
 | `CAPSA_TOOLS` | *(empty: every group but `literal`)* | The tool groups exposed (§3). |
 | `CAPSA_TOKEN` | — | Only for `capsa mcp`: the token every call is made with (§7). |
