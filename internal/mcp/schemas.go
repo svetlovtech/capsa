@@ -135,7 +135,9 @@ const grepSchema = `{
     "ignore_case": {"type": "boolean", "description": "Fold the case of both sides; default true"},
     "context": {"type": "integer", "minimum": 0, "maximum": 5, "description": "Lines before and after each match; default 2"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Lines per page, 1 to 100; default 20"},
-    "cursor": {"type": "string", "description": "The last page's next_cursor; absent: from the start"}
+    "cursor": {"type": "string", "description": "The last page's next_cursor; absent: from the start"},
+    "path_prefix": {"type": "string", "minLength": 1},
+    "stale": {"type": "string", "enum": ["any", "only", "exclude"]}
   },
   "required": ["bundle", "needle"],
   "additionalProperties": false

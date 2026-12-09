@@ -371,7 +371,13 @@ type Hit struct {
 // StaleAt says the hit's concept is stale at now: its `stale_after` is
 // malformed, or has passed.
 func (h *Hit) StaleAt(now time.Time) bool {
-	return h.StaleMalformed || (h.StaleAfter != nil && !now.Before(*h.StaleAfter))
+	return staleAt(h.StaleAfter, h.StaleMalformed, now)
+}
+
+// staleAt is the one rule of the two StaleAt: a malformed `stale_after`, or
+// one that has passed.
+func staleAt(after *time.Time, malformed bool, now time.Time) bool {
+	return malformed || (after != nil && !now.Before(*after))
 }
 
 // AuditEntry is one audit row. ID is the row's `seq`, the number the audit
