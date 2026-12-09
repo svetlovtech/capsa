@@ -45,11 +45,11 @@ func chunkInputs(body string) []store.ChunkInput {
 }
 
 // linkInputs is what a concept's file says its own links are: the kinds
-// okf.Bundle.Edges stores — link, source, resource, superseded_by and
-// depends_on — and the kinds the bundle's manifest maps a frontmatter field
-// to, each target a bundle-relative concept path. A link to a path that is
-// not there is not an edge, and becomes one when the path is written or the
-// relink pass runs.
+// okf.Bundle.Edges stores — link, source, resource, superseded_by,
+// depends_on and has_note — and the kinds the bundle's manifest maps a
+// frontmatter field to, each target a bundle-relative concept path. A link
+// to a path that is not there is not an edge, and becomes one when the path
+// is written or the relink pass runs.
 func linkInputs(c *okf.Concept, m okf.Manifest) []store.LinkInput {
 	var out []store.LinkInput
 	add := func(target, kind string) {
@@ -75,6 +75,9 @@ func linkInputs(c *okf.Concept, m okf.Manifest) []store.LinkInput {
 	}
 	for _, e := range c.MappedEdges(m.Links) {
 		out = append(out, store.LinkInput{Kind: e.Kind, Path: e.To})
+	}
+	if task, ok := c.EntryTask(); ok {
+		out = append(out, store.LinkInput{Kind: okf.EdgeHasNote, Path: task})
 	}
 	return out
 }

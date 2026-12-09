@@ -77,22 +77,45 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 		}
 	}
 	var row, stored *store.Concept
+	task, err := s.entryTask(ctx, b, c)
+	if err != nil {
+		return nil, nil, res, err
+	}
 	for range writeAttempts {
 		c, row, stored, err = s.decideConcept(ctx, tok, b, p, c, o, known, knownNow)
 		known, knownNow = nil, false
 		if err != nil {
 			return nil, nil, res, err
 		}
-		res, err = s.repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, &o, c, stored, bundleManifest(b)))
+		res, err = s.repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, &o, c, stored, task, bundleManifest(b)))
 		if !errors.Is(err, store.ErrVersionConflict) || o.versionChecked {
 			break // the write's answer: a checked conflict, a lease, a failure — or the write itself
 		}
 		// An unchecked write that met another: read again, decide again.
 	}
 	if err != nil {
-		return nil, nil, res, s.writeAnswer(ctx, tok, stored, err)
+		return nil, nil, res, s.writeAnswer(ctx, tok, stored, task, err)
 	}
 	return s.storedBundleOf(ctx, slug, b), row, res, nil
+}
+
+// entryTask is the task a write hangs under (store.WriteOptions.UnderTask): the file names one in
+// x-capsa-task and a Task of the bundle stands at that path. The task's journal is then its holder's
+// to change, as the task is. A value that names no stored Task is a dangling target: the write is an
+// ordinary one, and the relink pass makes the edge when the task is written.
+func (s *Service) entryTask(ctx context.Context, b *store.Bundle, c *okf.Concept) (*store.Concept, error) {
+	p, named := c.EntryTask()
+	if !named || fresh(b) {
+		return nil, nil // nothing stands in a bundle the write creates
+	}
+	task, err := s.repo.GetConceptOf(ctx, b, p)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, fmt.Errorf("put concept: %w", err)
+	}
+	if task == nil || task.Type != okf.TaskType {
+		return nil, nil // a dangling target: no Task of the bundle stands there
+	}
+	return task, nil
 }
 
 // writeBundle is the bundle a write goes into, and what the caller read of the path: the bundle and
@@ -109,8 +132,16 @@ func (s *Service) writeBundle(ctx context.Context, tok *store.Token, slug string
 
 // writeAnswer is the error of a write that did not land: a lease another
 // token holds names the holder; a version conflict is the write's own answer.
-func (s *Service) writeAnswer(ctx context.Context, tok *store.Token, stored *store.Concept, err error) error {
+// Under a task (entryTask) the lease sits on the task, and the store's answer names the holder.
+func (s *Service) writeAnswer(ctx context.Context, tok *store.Token, stored, task *store.Concept, err error) error {
 	switch {
+	case errors.Is(err, store.ErrLeaseHeld) && task != nil:
+		held, ok := errors.AsType[*store.LeaseHeldError](err)
+		if !ok {
+			return store.ErrLeaseHeld
+		}
+		return fmt.Errorf("%w: %s is held by %s until %s; the holder changes the task's journal, and any token writes it once the task is free",
+			store.ErrLeaseHeld, task.Path, held.Holder, held.Until.UTC().Format(time.RFC3339))
 	case errors.Is(err, store.ErrLeaseHeld):
 		return s.leaseHeldOn(ctx, stored, tok)
 	case errors.Is(err, store.ErrVersionConflict):
@@ -193,9 +224,9 @@ func (s *Service) rowToWrite(tok *store.Token, b *store.Bundle, p string, c *okf
 }
 
 // storeWrite is the repository's view of the write: the caller's options,
-// what the write replaces in the same request, and the audit row. The detail
-// carries identifiers only.
-func storeWrite(tok *store.Token, o *writeOptions, c *okf.Concept, stored *store.Concept, m okf.Manifest) store.WriteOptions {
+// what the write replaces in the same request, the task it hangs under, and
+// the audit row. The detail carries identifiers only.
+func storeWrite(tok *store.Token, o *writeOptions, c *okf.Concept, stored, task *store.Concept, m okf.Manifest) store.WriteOptions {
 	so := o.storeOptions(tok)
 	so.Chunks, so.Links = chunkInputs(c.Body), linkInputs(c, m)
 
@@ -212,16 +243,26 @@ func storeWrite(tok *store.Token, o *writeOptions, c *okf.Concept, stored *store
 	// is refused while a lease another token holds sits on it. A caller that carries no token holds no lease,
 	// so any live lease refuses its write; the janitor alone removes the lease that ran out before its write.
 	if c.Type == okf.TaskType || (stored != nil && stored.Type == okf.TaskType) {
-		switch {
-		case o.exceptLeaseOf != "", o.anyLeaseRefuses:
-			// The caller named its rule: a transition, or the janitor.
-		case tok.ID == "":
-			so.AnyLeaseRefuses = true
-		default:
-			so.ExceptLeaseOf = tok.ID
-		}
+		setLeaseRule(&so, o, tok)
+	}
+	if task != nil {
+		// An entry's write hangs under its task, under the lease rule of a put of that task.
+		so.UnderTask = &store.UnderTask{ConceptID: task.ID, Path: task.Path}
+		setLeaseRule(&so, o, tok)
 	}
 	return so
+}
+
+// setLeaseRule is the lease rule of a write that a task's lease decides: the caller's when it named one —
+// a transition, or the janitor; any live lease for a caller with no token; else the token's own.
+func setLeaseRule(so *store.WriteOptions, o *writeOptions, tok *store.Token) {
+	switch {
+	case o.exceptLeaseOf != "", o.anyLeaseRefuses:
+	case tok.ID == "":
+		so.AnyLeaseRefuses = true
+	default:
+		so.ExceptLeaseOf = tok.ID
+	}
 }
 
 // written is what comes after a write committed: a write that created the path links the concepts

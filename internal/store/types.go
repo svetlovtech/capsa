@@ -208,8 +208,8 @@ type WriteOptions struct {
 // UnderTask names the task a write hangs under: its node, and the path the
 // request checks against it beside the bundle.
 type UnderTask struct {
-	ConceptID int64
-	Path      string
+	ConceptID int64  `json:"concept_id"`
+	Path      string `json:"path"`
 }
 
 // AuditRow is the row a write records with itself, in the write's own

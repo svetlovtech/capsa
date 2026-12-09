@@ -491,8 +491,9 @@ func (r *importRun) ways(ctx context.Context, rows []*store.Concept) ([]importWa
 }
 
 // storeConcepts is the import's writes, one request a concept, unawaited: the import's row makes them
-// durable. The import holds no lease, and a task a live lease sits on is not its file to change: the
-// write's own condition decides (store.WriteOptions.AnyLeaseRefuses), and an unchanged file is never refused.
+// durable. The import holds no lease, and a task a live lease sits on is not its file to change — nor is
+// an entry of its journal: the write's own condition decides (store.WriteOptions.AnyLeaseRefuses), and
+// an unchanged file is never refused.
 // Each version it makes is marked as an import's: the next import decides by the content of the last.
 // A file whose way is keep or conflict is not sent; yes takes a conflict.
 func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, sourceHashes map[string]string, yes bool) (paths, left []string, err error) {
@@ -506,6 +507,10 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 		}
 	}
 	ways, err := r.ways(ctx, rows)
+	if err != nil {
+		return nil, nil, err
+	}
+	under, err := r.entryTasks(ctx, concepts)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -530,6 +535,7 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 		}
 		res, err := r.s.repo.UpsertConceptInSeq(ctx, row, r.bundle, r.actor, store.WriteOptions{
 			Imported: true, AnyLeaseRefuses: true, Chunks: chunkInputs(concepts[i].Body), Links: linkInputs(concepts[i], r.manifest),
+			UnderTask: under[row.Path],
 		}, store.Unawaited())
 		switch {
 		case errors.Is(err, store.ErrLeaseHeld):
@@ -558,6 +564,36 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 		}
 	}
 	return paths, left, nil
+}
+
+// entryTasks is the task each imported file hangs under (store.WriteOptions.UnderTask), by the file's
+// path: the file names one in okf.TaskKey and a Task of the bundle stands there. One read a task the
+// files name. A value that names no stored Task is a dangling target: an ordinary write, whose edge the
+// relink pass makes once the task is stored.
+func (r *importRun) entryTasks(ctx context.Context, concepts []*okf.Concept) (map[string]*store.UnderTask, error) {
+	var under map[string]*store.UnderTask
+	seen := make(map[string]bool)
+	for _, c := range concepts {
+		p, named := c.EntryTask()
+		if !named || seen[p] {
+			continue
+		}
+		seen[p] = true
+		task, err := r.s.repo.GetConceptOf(ctx, r.bundle, p)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			continue
+		case err != nil:
+			return nil, fmt.Errorf("import bundle: %w", err)
+		case task.Type != okf.TaskType:
+			continue
+		}
+		if under == nil {
+			under = make(map[string]*store.UnderTask)
+		}
+		under[c.ID] = &store.UnderTask{ConceptID: task.ID, Path: task.Path}
+	}
+	return under, nil
 }
 
 // end is the run after its writes: the prune when it was asked for, what follows the stored files, the row

@@ -235,8 +235,8 @@ func (r *Repo) writeConcept(ctx context.Context, c *Concept, b *Bundle, draft bo
 	if err != nil {
 		return UpsertConceptResult{}, err
 	}
-	if o.UnderTask != nil && (draft || o.UnderTask.ConceptID <= 0 || o.UnderTask.Path == "") {
-		// No task stands in a bundle nobody wrote into, nor under no id or path.
+	if o.UnderTask != nil && (o.UnderTask.ConceptID <= 0 || o.UnderTask.Path == "") {
+		// No task stands under no id or path.
 		return UpsertConceptResult{}, fmt.Errorf("upsert concept: no task of that bundle and path: %w", ErrNotFound)
 	}
 	var last int
@@ -250,6 +250,11 @@ func (r *Repo) writeConcept(ctx context.Context, c *Concept, b *Bundle, draft bo
 			if found {
 				b, draft = &Bundle{ID: row.Str("id"), Slug: b.Slug}, false
 			}
+		}
+		if draft && o.UnderTask != nil {
+			// No task stands in a bundle nobody wrote into. The lookup above settles a caller that
+			// says draft of a stored bundle — the import, whose every request is sent that way.
+			return UpsertConceptResult{}, fmt.Errorf("upsert concept: no task of that bundle and path: %w", ErrNotFound)
 		}
 		rd, err := r.readConceptOf(ctx, b.Slug+"/"+c.Path)
 		if err != nil {
