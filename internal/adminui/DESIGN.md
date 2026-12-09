@@ -318,12 +318,18 @@ field. A name already taken is said beside its field with the reason, the typed
 text kept. The minted token is one dialog that cannot be opened again, the token
 selected whole, with a copy. A bundle is deleted behind a dialog that takes the
 slug typed in a field of its own — the one destructive mass operation of the
-console.
+console. A bundle's row says what its manifest says: «read-only» in the warning
+ink, and «N fields mapped». The second is a button that opens the pairs, a
+field and the kind of its edge on a line, beside the write policy. A bundle
+whose last import said nothing says nothing. Nothing of a manifest is changed
+here: the bundle's `index.md` is the way, and one muted sentence under the
+table says so when a row gives it a reason.
 
 ```
 System
 TOKENS                                        BUNDLES
 name       scopes      bundles  last used     guide · 7 concep…
+                                            read-only · 3 fields mapped
 reviewer   read write  all      2 min ago     [New bundle]
 proof      read        guide     never        slug [         ]
 agent      read write  all      1 day ago           [Make]
