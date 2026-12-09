@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -234,4 +235,106 @@ func TestGraphLeavesAnUnknownStatusOut(t *testing.T) {
 	g, err := svc.Graph(t.Context(), &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeRead}}, "ops", GraphOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, byPath(g)[notePathB].Stubs, "b's link to a ends in a stub")
+}
+
+// Asked for the near edges, the map answers in the read of its stars those the configured identity made
+// between two stars it draws — in path order, each with its score — and how many of the drawn concepts
+// wait for the pass: all of them before it, none after. They are no link: the lines and the islands are
+// the same, and a limit leaves out an edge with an end outside the view. Not asked for, the answer
+// carries neither.
+func TestGraphAnswersTheNearEdgesWhenAsked(t *testing.T) {
+	svc, _ := newService(t, embed.NewFake(1024))
+	graphFixture(t, svc, "ops")
+	reader := &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeRead}}
+	drawn := map[string]bool{notePathA: true, notePathB: true, "notes/c": true, "notes/hub": true, "notes/d": true, "notes/e": true, "notes/f": true}
+
+	// Before the pass every drawn concept waits, and there is no edge.
+	g, err := svc.Graph(t.Context(), reader, "ops", GraphOptions{Near: true})
+	require.NoError(t, err)
+	assert.Empty(t, g.Near)
+	assert.Equal(t, 7, g.NearPending, "the notes wait; the task is not drawn and is not counted")
+
+	_, err = svc.IndexPass(t.Context(), 256)
+	require.NoError(t, err)
+	_, err = svc.NearPassAll(t.Context(), 256)
+	require.NoError(t, err)
+
+	g, err = svc.Graph(t.Context(), reader, "ops", GraphOptions{Near: true})
+	require.NoError(t, err)
+	assert.Equal(t, 0, g.NearPending, "the pass ran over every concept")
+	require.NotEmpty(t, g.Near, "the provider's vectors make edges")
+	leaving := map[string]int{}
+	previous := ""
+	for _, e := range g.Near {
+		assert.True(t, drawn[e.From] && drawn[e.To], "an edge joins two stars the map draws: %s → %s", e.From, e.To)
+		assert.NotEqual(t, e.From, e.To)
+		assert.GreaterOrEqual(t, e.Score, float64(-1), "a cosine")
+		assert.LessOrEqual(t, e.Score, float64(1))
+		assert.LessOrEqual(t, previous, e.From+" "+e.To, "in path order, by their ends")
+		previous = e.From + " " + e.To
+		leaving[e.From]++
+	}
+	for from, n := range leaving {
+		assert.LessOrEqual(t, n, 3, "%s keeps three edges at most", from)
+	}
+
+	plain, err := svc.Graph(t.Context(), reader, "ops", GraphOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, plain.Links, g.Links, "the links are the same lines")
+	assert.Equal(t, plain.Islands, g.Islands, "a near edge makes no island fewer")
+	assert.Nil(t, plain.Near)
+	assert.Equal(t, 0, plain.NearPending)
+	raw, err := json.Marshal(plain)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"near`, "not asked for, not answered")
+
+	// Cut to four stars: an edge is drawn only between two of them.
+	g, err = svc.Graph(t.Context(), reader, "ops", GraphOptions{Limit: 4, Near: true})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"notes/hub", notePathA, notePathB, "notes/c"}, starPaths(g))
+	inView := map[string]bool{}
+	for _, p := range starPaths(g) {
+		inView[p] = true
+	}
+	for _, e := range g.Near {
+		assert.True(t, inView[e.From] && inView[e.To], "limit 4: an edge joins two drawn stars: %s → %s", e.From, e.To)
+	}
+
+	// A changed write makes its concept wait again, and its edges go with the write.
+	writer := &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeWrite}}
+	_, _, err = svc.PutConcept(t.Context(), writer, "ops", "notes/d", graphFile("D", "again"))
+	require.NoError(t, err)
+	g, err = svc.Graph(t.Context(), reader, "ops", GraphOptions{Near: true})
+	require.NoError(t, err)
+	assert.Positive(t, g.NearPending, "a star waits for the pass again")
+	for _, e := range g.Near {
+		assert.NotEqual(t, "notes/d", e.From)
+		assert.NotEqual(t, "notes/d", e.To)
+	}
+}
+
+// The near edges are asked through the same read as the stars: a bundle the token may not read answers
+// ErrNoBundle, like an unknown one, and its own answers them.
+func TestGraphKeepsAForeignBundleUnreadWhenNearIsAsked(t *testing.T) {
+	svc, repo := newService(t, embed.NewFake(1024))
+	graphFixture(t, svc, "ops")
+	graphFixture(t, svc, "beta")
+	other, err := repo.GetBundle(t.Context(), "ops")
+	require.NoError(t, err)
+	restricted := &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeAdmin}, BundleIDs: []string{other.ID}}
+
+	_, err = svc.Graph(t.Context(), restricted, "beta", GraphOptions{Near: true})
+	require.ErrorIs(t, err, ErrNoBundle)
+	_, err = svc.Graph(t.Context(), restricted, "ghost", GraphOptions{Near: true})
+	require.ErrorIs(t, err, ErrNoBundle)
+
+	_, err = svc.IndexPass(t.Context(), 256)
+	require.NoError(t, err)
+	_, err = svc.NearPassAll(t.Context(), 256)
+	require.NoError(t, err)
+	g, err := svc.Graph(t.Context(), restricted, "ops", GraphOptions{Near: true})
+	require.NoError(t, err)
+	assert.Equal(t, 7, g.Total)
+	assert.Equal(t, 0, g.NearPending)
+	require.NotEmpty(t, g.Near)
 }
