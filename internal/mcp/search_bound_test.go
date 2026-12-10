@@ -28,8 +28,7 @@ func TestSearchQueryHasABound(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])
 	at := strings.Repeat("a", service.MaxQueryRunes)
-	env, text := e.call("memory_search", `{"query":"`+at+`"}`)
-	require.False(t, env.Result.IsError, "a query at the bound is searched with: %s", text)
+	assert.Contains(t, e.must("memory_search", `{"query":"`+at+`"}`), "mode", "a query at the bound is searched with")
 
 	env, text = e.call("memory_search", `{"query":"`+at+`a"}`)
 	require.True(t, env.Error != nil || env.Result.IsError, "a query one character over the bound is refused: %s", text)
