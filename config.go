@@ -781,17 +781,23 @@ func (c *Config) NewRepoAt(ctx context.Context, client *helixdb.Client, width ui
 // reachTimeout is how long the door waits for the database to answer at a start.
 const reachTimeout = 30 * time.Second
 
+// startTimeout is how long the door waits for the database to come to the schema this binary carries: the
+// ledger, and the index of the vector search at the provider's width. A start that ran out ends with that word;
+// the next one goes on from what was committed.
+const startTimeout = 2 * time.Minute
+
 // NewStore is how every process reaches the database. It opens the one CAPSA_DATABASE_URL names, asks of it what
 // a start needs — the two extensions and pg_textsearch's library, which capsa verifies and never installs —
-// brings it to the schema this binary carries (the ledger) and answers the store on it, as a store.Store. The
-// caller closes the store at its end. What is missing is capsa's own error under the setting's name, and no
-// error carries the address: the server's message is left at the store, and its code alone stands in its place.
+// brings it to the schema this binary carries (the ledger) and the index of the vector search at the configured
+// width, and answers the store on it, as a store.Store. The caller closes the store at its end. What is missing
+// is capsa's own error under the setting's name, and no error carries the address: the server's message is left
+// at the store, and its code alone stands in its place.
 func (c *Config) NewStore(ctx context.Context) (store.Store, error) {
 	db, err := postgres.Open(c.DatabaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("%s %w", envDatabaseURL, err)
 	}
-	st, err := openStore(ctx, db)
+	st, err := openStore(ctx, db, c.VectorWidth())
 	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("%s: %w", envDatabaseURL, doorWord(err))
@@ -801,16 +807,34 @@ func (c *Config) NewStore(ctx context.Context) (store.Store, error) {
 	return st, nil
 }
 
-// openStore is NewStore on an open database: what a start asks of it, then the ledger.
-func openStore(ctx context.Context, db *sql.DB) (store.Store, error) {
+// openStore is NewStore on an open database: what a start asks of it, then the ledger and the index of the
+// vector search at the width given — none built with no width, as without an embeddings provider.
+func openStore(ctx context.Context, db *sql.DB, width uint) (store.Store, error) {
+	if err := reachDatabase(ctx, db); err != nil {
+		return nil, err
+	}
+	return toSchema(ctx, db, width)
+}
+
+// reachDatabase asks of the database what a start needs, each question in its own time: a server that stops
+// answering ends a start instead of holding it.
+func reachDatabase(ctx context.Context, db *sql.DB) error {
 	reach, cancel := context.WithTimeout(ctx, reachTimeout)
 	defer cancel()
 	if err := postgres.Require(reach, db); err != nil {
-		return nil, err //nolint:wrapcheck // capsa's own error; NewStore words it under the setting's name
+		return err //nolint:wrapcheck // capsa's own error; NewStore words it under the setting's name
 	}
-	st, err := postgres.New(ctx, db)
+	return nil
+}
+
+// toSchema brings the database to the schema this binary carries and builds the index of the vector search at
+// the width given, under one bound: a statement left half-way by its end is taken back with its transaction.
+func toSchema(ctx context.Context, db *sql.DB, width uint) (store.Store, error) {
+	start, cancel := context.WithTimeout(ctx, startTimeout)
+	defer cancel()
+	st, err := postgres.NewDim(start, db, width)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // as Require's
+		return nil, err //nolint:wrapcheck // as reachDatabase's
 	}
 	return st, nil
 }

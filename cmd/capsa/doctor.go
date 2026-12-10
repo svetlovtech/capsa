@@ -20,8 +20,11 @@ func newDoctorCmd(c *cli) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			opts := []capsa.DoctorOption{}
-			if identity := c.cfg.VectorIdentity(); c.cfg.VectorWidth() > 0 && identity != "" {
-				opts = append(opts, capsa.WithVectorIdentity(identity))
+			if c.cfg.VectorWidth() > 0 {
+				opts = append(opts, capsa.WithVectorWidth(c.cfg.VectorWidth()))
+				if identity := c.cfg.VectorIdentity(); identity != "" {
+					opts = append(opts, capsa.WithVectorIdentity(identity))
+				}
 			}
 			// The door named decides which doctor examines: a PostgreSQL connection string, else the graph's.
 			examine := func() (*capsa.Report, error) {

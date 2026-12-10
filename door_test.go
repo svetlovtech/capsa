@@ -122,6 +122,44 @@ func TestNewStoreCutOffCarriesNoAddress(t *testing.T) {
 	assert.NotContains(t, err.Error(), p.Name)
 }
 
+// vectorIndexDefinition is what the catalogue says of the index of the vector search: "" when none stands.
+func vectorIndexDefinition(t *testing.T, db *sql.DB) string {
+	t.Helper()
+	var def sql.NullString
+	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT indexdef FROM pg_indexes WHERE indexname = $1`, "chunks_by_vector").Scan(&def))
+	return def.String
+}
+
+// atWidth is a configuration that names one database and an embeddings provider whose vectors are dim wide.
+func atWidth(dsn string, dim int) *Config {
+	return &Config{DatabaseURL: dsn, EmbeddingsBaseURL: "http://127.0.0.1:1/v1", EmbeddingsDim: dim}
+}
+
+// The index of the vector search is built at the configured provider's width as at every start, and at another
+// width replaces the one that stood — the model was switched. Without a provider nothing is built and the index
+// that stands is left.
+func TestNewStoreBuildsTheIndexAtTheConfiguredWidth(t *testing.T) {
+	p := doorDatabase(t)
+	db := p.DB(t)
+	open := func(cfg *Config) {
+		t.Helper()
+		st, err := cfg.NewStore(t.Context())
+		require.NoError(t, err)
+		require.NoError(t, st.Close())
+	}
+
+	open(atWidth(p.URL, 8))
+	assert.Contains(t, vectorIndexDefinition(t, db), "vector(8)")
+
+	open(atWidth(p.URL, 16))
+	definition := vectorIndexDefinition(t, db)
+	assert.Contains(t, definition, "vector(16)")
+	assert.NotContains(t, definition, "vector(8)", "one index stands, at the width in use")
+
+	open(doorConfig(p.URL))
+	assert.Equal(t, definition, vectorIndexDefinition(t, db), "no provider: nothing is built and nothing is dropped")
+}
+
 // A server that is reached and never speaks: the driver's error names where it dialled — the role, the database,
 // the address — and the door's word names the time alone. The listener is this test's own.
 func TestNewStoreUnansweredCarriesNoAddress(t *testing.T) {

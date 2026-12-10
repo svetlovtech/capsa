@@ -366,12 +366,20 @@ type DoctorOption func(*doctorConfig)
 type doctorConfig struct {
 	// identity is what a vector of the configured model, recipe and width is recorded with; "": no vectors check.
 	identity string
+	// width is the width the index of the vector search is built at; 0: no provider, no index and no check.
+	width uint
 }
 
 // WithVectorIdentity adds the `vectors` check: the chunks whose stored vector
 // the configured identity did not make are counted, and a warning names `capsa index`.
 func WithVectorIdentity(identity string) DoctorOption {
 	return func(c *doctorConfig) { c.identity = identity }
+}
+
+// WithVectorWidth adds the `index` check of the store on PostgreSQL: the index of the vector search is built
+// at the width given, as at every start, and the check says whether it stands.
+func WithVectorWidth(width uint) DoctorOption {
+	return func(c *doctorConfig) { c.width = width }
 }
 
 // vectors is the `vectors` check: a warning, never a failure; the old vectors are not ranked meanwhile.

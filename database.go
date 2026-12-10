@@ -30,6 +30,9 @@ func InspectDatabase(ctx context.Context, dsn string) (postgres.Facts, postgres.
 	if err != nil {
 		return facts, postgres.State{}, fmt.Errorf("the ledger cannot be read against the schema this binary carries: %w", err)
 	}
-	state, err := postgres.ReadState(ctx, db, schema)
+	// The ledger is read in the time the server's answer is: the same bound, set anew.
+	reach, cancel = context.WithTimeout(ctx, reachTimeout)
+	defer cancel()
+	state, err := postgres.ReadState(reach, db, schema)
 	return facts, state, doorWord(err)
 }

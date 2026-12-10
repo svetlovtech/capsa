@@ -1,6 +1,8 @@
 package capsa
 
 import (
+	"context"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -63,6 +65,68 @@ func TestDoctorDatabaseBringsTheLedgerAsAtEveryStart(t *testing.T) {
 	assert.Contains(t, doctorCheck(again, "ledger").Detail, "none pending")
 	assert.Equal(t, StatusOK, doctorCheck(again, "vectors").Status, "no chunk, so no stale vector")
 	assert.Equal(t, len(versions(t)), appliedMigrations(t, db))
+}
+
+// The `index` check of a database with an embeddings provider: the index of the vector search is built at the
+// width given as at every start, and the check says so; at another width the one that stood is replaced. Without
+// a width no index is asked of.
+func TestDoctorDatabaseBuildsTheIndexAtTheWidth(t *testing.T) {
+	p := doorDatabase(t)
+	db := p.DB(t)
+
+	report := mustDoctorDatabase(t, p.URL, WithVectorWidth(8))
+	assert.True(t, report.Ready, "%+v", report.Checks)
+	index := doctorCheck(report, "index")
+	require.NotNil(t, index)
+	assert.Equal(t, StatusOK, index.Status)
+	assert.Contains(t, index.Detail, "8 dimensions")
+	assert.Contains(t, vectorIndexDefinition(t, db), "vector(8)")
+
+	again := mustDoctorDatabase(t, p.URL, WithVectorWidth(16))
+	assert.Equal(t, StatusOK, doctorCheck(again, "index").Status)
+	assert.Contains(t, vectorIndexDefinition(t, db), "vector(16)")
+
+	none := mustDoctorDatabase(t, p.URL)
+	assert.Nil(t, doctorCheck(none, "index"), "no provider: no index check")
+	assert.Contains(t, vectorIndexDefinition(t, db), "vector(16)", "and the index that stands is left")
+}
+
+// A role that may not create in its schema carries the ledger that stands, and cannot build the index: the
+// `index` check fails and the `ledger` check does not.
+func TestDoctorDatabaseNamesTheIndexARoleMayNotBuild(t *testing.T) {
+	const role = "capsa_index_limited"
+	p := doorDatabase(t)
+	db := p.DB(t)
+	_, err := db.ExecContext(t.Context(), `DROP ROLE IF EXISTS `+role)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), `DROP ROLE IF EXISTS `+role) })
+	// The ledger is made by the owner; the role reads it and may not create in the schema.
+	require.True(t, mustDoctorDatabase(t, p.URL).Ready)
+	for _, statement := range []string{
+		`CREATE ROLE ` + role + ` LOGIN`,
+		`GRANT SELECT ON schema_migrations TO ` + role,
+	} {
+		_, err = db.ExecContext(t.Context(), statement)
+		require.NoError(t, err)
+	}
+	u, err := url.Parse(p.URL)
+	require.NoError(t, err)
+	u.User = url.User(role)
+
+	report := mustDoctorDatabase(t, u.String(), WithVectorWidth(8))
+
+	assert.False(t, report.Ready, "%+v", report.Checks)
+	ledger := doctorCheck(report, "ledger")
+	require.NotNil(t, ledger)
+	assert.Equal(t, StatusOK, ledger.Status, "the ledger that stands is carried")
+	assert.Equal(t, StatusWarn, doctorCheck(report, "role").Status)
+	index := doctorCheck(report, "index")
+	require.NotNil(t, index)
+	assert.Equal(t, StatusFailed, index.Status)
+	assert.Contains(t, index.Detail, "could not be built at 8 dimensions")
+	assert.Contains(t, index.Detail, "may not make the schema's tables")
+	assert.Equal(t, "", vectorIndexDefinition(t, db), "nothing was built")
+	assert.Contains(t, report.URL, role, "an address without a password is shown as it is")
 }
 
 // The three things an administrator does once are verified and never done: each missing one is a failed check

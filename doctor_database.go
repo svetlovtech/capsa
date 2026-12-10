@@ -61,6 +61,9 @@ func DoctorDatabase(ctx context.Context, dsn string, fix bool, logger *slog.Logg
 	if err := r.checkSettings(ctx, db); err != nil {
 		return nil, err
 	}
+	if err := r.checkIndex(ctx, db, cfg.width); err != nil {
+		return nil, err
+	}
 	r.vectorsOf(ctx, st, cfg.identity)
 	r.setReady()
 	return r, nil
@@ -107,7 +110,9 @@ func (r *Report) checkLedger(ctx context.Context, db *sql.DB) (store.Store, erro
 	if err != nil {
 		return nil, fmt.Errorf("the ledger cannot be read against the schema this binary carries: %w", err)
 	}
-	state, err := postgres.ReadState(ctx, db, schema)
+	reach, cancel := context.WithTimeout(ctx, reachTimeout)
+	defer cancel()
+	state, err := postgres.ReadState(reach, db, schema)
 	if err != nil {
 		if cutOff(err) {
 			return nil, fmt.Errorf("doctor: %w", err)
@@ -124,7 +129,9 @@ func (r *Report) checkLedger(ctx context.Context, db *sql.DB) (store.Store, erro
 		r.add("ledger", StatusFailed, "the ledger could not be read: "+firstLine(doorWord(err).Error()), doctorReachDatabaseFix)
 		return nil, nil
 	}
-	st, err := openStore(ctx, db)
+	// No width here: the ledger alone. The index of the width is its own check, so a role that may not build
+	// it is not read as one that may not carry the schema.
+	st, err := toSchema(ctx, db, 0)
 	if err != nil {
 		if cutOff(err) {
 			return nil, fmt.Errorf("doctor: %w", err)
@@ -146,11 +153,38 @@ func (r *Report) checkLedger(ctx context.Context, db *sql.DB) (store.Store, erro
 	return st, nil
 }
 
+// checkIndex is the `index` check of a database with an embeddings provider: the index of the vector search
+// stands at the configured width, built here as at every start — an index of another width is replaced, since
+// the model was switched. Without a width nothing is built and nothing is asked. A build that is refused is
+// this check's failure, never the ledger's. The error is only for a command that was cut off.
+func (r *Report) checkIndex(ctx context.Context, db *sql.DB, width uint) error {
+	if width == 0 {
+		return nil
+	}
+	const op = "index"
+	st, err := toSchema(ctx, db, width)
+	if st != nil {
+		_ = st.Close()
+	}
+	if err != nil {
+		if cutOff(err) {
+			return fmt.Errorf("doctor: %w", err)
+		}
+		r.add(op, StatusFailed, fmt.Sprintf("the index of the vector search could not be built at %d dimensions: %s", width, firstLine(doorWord(err).Error())),
+			"read the role check and the server's log")
+		return nil
+	}
+	r.add(op, StatusOK, fmt.Sprintf("the index of the vector search stands at %d dimensions", width), "")
+	return nil
+}
+
 // checkSettings is the `role` check and the `storage` check, on what the server says of itself. The role is asked
 // of the catalogue: whether it may create in the schema its tables go to. Neither refuses: a start answers a
 // role that may not, and a server without fsync keeps every write until it stops.
 func (r *Report) checkSettings(ctx context.Context, db *sql.DB) error {
-	s, err := postgres.ReadSettings(ctx, db)
+	reach, cancel := context.WithTimeout(ctx, reachTimeout)
+	defer cancel()
+	s, err := postgres.ReadSettings(reach, db)
 	if err != nil {
 		if cutOff(err) {
 			return fmt.Errorf("doctor: %w", err)
