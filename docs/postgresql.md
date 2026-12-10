@@ -296,19 +296,19 @@ operator is a score and not a condition: the ordered scan of the index answers
 the matches alone. A plan that scores every row — the planner may prefer it on
 a small table — answers the rest at a score of zero, and the store drops them.
 The statistics are the whole index's: another bundle carrying the same words
-weighs a bundle's hits down, as on the graph. The order among equal scores is
-set in Go: the path, the concept, the chunk's place.
+weighs a bundle's hits down, as on the store before 0.5.0. The order among
+equal scores is set in Go: the path, the concept, the chunk's place.
 
 ### The tokeniser
 
 `simple` is PostgreSQL's own parser under the dictionary that lower-cases
 alone: no stem, no prefix. The terms of a query are ORed, and the heading is
 not indexed. The table comes from a probe of 2026-12-10 on pg_textsearch 1.6.1
-and PostgreSQL 17.12, on invented words. On the graph a term is a run of
-letters or digits and everything else separates terms; that column follows
-the rule.
+and PostgreSQL 17.12, on invented words. On the store before 0.5.0 a term is a
+run of letters or digits and everything else separates terms; that column
+follows the rule.
 
-| Text | On the graph | Under `simple` |
+| Text | The store before 0.5.0 | Under `simple` |
 | --- | --- | --- |
 | `backend_runet_ip` | `backend`, `runet`, `ip` | the same |
 | `camelCase` | `camelcase` | `camelcase` |
@@ -652,7 +652,7 @@ over every bundle at once — and makes the three indexes the last column names.
 | The queue (`ClaimNextReadyTaskIn`) | A CTE takes the bundle's open tasks under the path prefix whose lease is free and whose every `depends_on` target is `done`, in the order of the board (`rank`, then `path`): `LIMIT 1 FOR UPDATE SKIP LOCKED`. The `UPDATE` claims that row under the claim's rule again. | `tasks_in_board_order (bundle_id, rank, path) WHERE type = 'Task'`. |
 | The janitor (`ExpireTaskLeases`) | One transaction. Three lists, lowest id first and at most `limit` each: `in_progress` with a lease that ran out, `in_progress` with none, another status with a lease that ran out. One statement clears a row of the first or the third where it still holds the token that was read, the lease has run out and the status is the one read. A task of the second list is returned and not written. | The first and the third: `tasks_by_lease_end (lease_until) WHERE lease_token IS NOT NULL`. The second: `tasks_without_lease (id) INCLUDE (bundle_id, path, lease_holder, lease_token) WHERE type = 'Task' AND status = 'in_progress' AND lease_token IS NULL`. |
 | Renew and release | `RenewTaskLease` moves `lease_until` alone, where the token is the holder's and the lease is live. `ReleaseTaskLease` empties the seven columns where the token is the holder's, a lease that ran out included. | The primary key. |
-| The leases' reads (`GetTaskLease`, `ListTaskLeases`) | One statement each, with `Live` on the database's clock: the lease of one task, live or ran out; every lease of a bundle's tasks, in the order of their ids. The second has no bound, as on the graph: a board's read is bounded at the flip, not here. | The primary key for the one. |
+| The leases' reads (`GetTaskLease`, `ListTaskLeases`) | One statement each, with `Live` on the database's clock: the lease of one task, live or ran out; every lease of a bundle's tasks, in the order of their ids. The second has no bound: the board and the task list read a bundle's leases whole. | The primary key for the one. |
 
 Under `READ COMMITTED` a second caller's claim waits on the row, then judges
 the rule again on the row as the first caller left it: it finds the lease
@@ -759,16 +759,15 @@ known only once every link is.
 
 - `Resends` answers zeros: a statement is sent once, and a transaction that
   could not commit answers its error. The status reads the counters as before.
-- `MissingIndexes`, `UnboundedScans` and `WholeLabelReads` read the engine's
-  diagnostics for `capsa doctor`. They are not methods of `store.Store` and
-  have no counterpart here; the checks of `capsa doctor` and `capsa ready` on
-  PostgreSQL are the flip's.
+- `MissingIndexes`, `UnboundedScans` and `WholeLabelReads` read the graph
+  store's diagnostics for `capsa doctor`. They are not methods of `store.Store`
+  and have no counterpart here; `capsa doctor` and `capsa config check` examine
+  a PostgreSQL database through `DoctorDatabase` (`doctor_database.go`) when
+  `CAPSA_DATABASE_URL` names the door.
 - `Rows` is a stub: it reads a page of the graph's nodes for the pass that
   walked them. Outside the store, only two white-box tests of the service call
-  it, with the graph's labels. It goes with the graph, and so do they.
+  it, with the graph's labels; the stub goes when the graph store goes.
 
-`store.Store` has 103 methods. The five of this family are ported here; `Rows`,
-in the same stub file, is not, and goes with the graph. A method of a family
-not yet merged into a branch is a stub there, and `stub_<family>_test.go`
-names each: the list of a family's stubs is empty on the branch where its port
-is complete.
+`store.Store` has 103 methods. All are ported here but `Rows`, which stays in
+`stub_rest.go` until the graph store is deleted. A method still waiting is
+answered there with `ErrNotBuilt`, and `stub_rest_test.go` names it.

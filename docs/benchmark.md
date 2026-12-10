@@ -16,7 +16,7 @@ Three kinds of figures stand here. Each says who measured it and what a reader c
 
 The rows are in [The public sets](#the-public-sets) and in [RuBQ 2.0](#rubq-20).
 
-**The private corpus.** Measured by the authors, through the product, retrieval alone. The corpus and its questions are not published, and nobody outside has reproduced these figures. The sections from «The search modes on the graph» to «The cost of one call at the store» are on it, and so is «The two stores on one corpus (2026-12-10)», whose PostgreSQL rows were read through a loader, not the product.
+**The private corpus.** Measured by the authors, through the product, retrieval alone. The corpus and its questions are not published, and nobody outside has reproduced these figures. The sections from «The search modes on the store before 0.5.0» to «The cost of one call at the store» are on it, and so is «The two stores on one corpus (2026-12-10)», whose PostgreSQL rows were read through a loader, not the product.
 
 **The answer's quality.** On the private corpus no figure is published: what is measured there is retrieval, and nothing is promised about how well a conversation is answered. One figure stands on a public set, LoCoMo: 75.9 % of 160 questions answered correctly from the word search's first five sessions, the verdict of a judge model the harness calls (2026-12-06, «LoCoMo: session retrieval and the answer quality»). One judge on one set is not a promise for another corpus.
 
@@ -66,7 +66,7 @@ R@5 by category (hits, of 15 · 15 · 15 · 10 · 10 · 5): vectors 10 · 11 · 
 
 ## The recipes, the widths and the presets
 
-`qwen3-embedding-8b` on the graph, the private corpus, no reranker unless named, 2026-12-05:
+`qwen3-embedding-8b` on the store before 0.5.0, the private corpus, no reranker unless named, 2026-12-05:
 
 | Recipe · width · reranker | R@1 | R@3 | R@5 | R@10 | MRR@10 |
 |---|---|---|---|---|---|
@@ -82,7 +82,7 @@ R@5 by category (hits, of 15 · 15 · 15 · 10 · 10 · 5): vectors 10 · 11 · 
 
 With the cross-encoder `v2` reads 85.7 against 88.6 without it, so the reranker stays opt-in. The Russian normalisation of the words reads 61.4 against 58.6 and loses two questions where one is allowed, so it stays opt-in.
 
-**The presets** — a named choice of a recipe, a model, its width and a reranker or none; the private corpus on the graph, 2026-12-05 and 2026-12-06:
+**The presets** — a named choice of a recipe, a model, its width and a reranker or none; the private corpus on the store before 0.5.0, 2026-12-05 and 2026-12-06:
 
 | Preset | What it is | R@5 / MRR@10 | USD per 1,000 searches | p50 / p95 |
 |---|---|---|---|---|
@@ -105,7 +105,7 @@ The first place is lost on seven questions of 70 and won on none (0 / 34 / 7 at 
 
 ## The line-up of embedding models
 
-Eight models on the graph, each on a server of its own; recipe `v2`, 1024 wide, no reranker, the private corpus; one run on 2026-12-05, `google/gemini-embedding-001` the night after, the 9b of the default's family on 2026-12-07. W / T / L is paired at R@5 against `qwen3-embedding-8b` over the 70 answerable questions, the 9b's against `pplx-embed-v2-context-0.6b`. Prices are the hosted router's list, USD per 1M input tokens, read on 2026-12-05 and on 2026-12-07; tokens and cost are counted at the endpoint.
+Eight models on the store before 0.5.0, each on a server of its own; recipe `v2`, 1024 wide, no reranker, the private corpus; one run on 2026-12-05, `google/gemini-embedding-001` the night after, the 9b of the default's family on 2026-12-07. W / T / L is paired at R@5 against `qwen3-embedding-8b` over the 70 answerable questions, the 9b's against `pplx-embed-v2-context-0.6b`. Prices are the hosted router's list, USD per 1M input tokens, read on 2026-12-05 and on 2026-12-07; tokens and cost are counted at the endpoint.
 
 | Model | R@5 / MRR@10 | W / T / L of 70 | A search, p50 / p95 | The corpus embedded | USD per 1M | The query's embedding, USD per 1,000 |
 |---|---|---|---|---|---|---|
@@ -154,7 +154,7 @@ Paired at eight, the 9b against the 0.6b: one won, 67 tied, two lost. The word s
 
 ## Latency and price of a search
 
-`qwen3-embedding-8b` on the graph, the private corpus; the service's time is the query log's own over 75 calls, the provider's call included; the store's call is 200 calls; 2026-12-05:
+`qwen3-embedding-8b` on the store before 0.5.0, the private corpus; the service's time is the query log's own over 75 calls, the provider's call included; the store's call is 200 calls; 2026-12-05:
 
 | Arm | The service, p50 / p95 | The store's call, p50 / p95 | The query's embedding, USD per 1,000 searches | An import of the 5,758 chunks |
 |---|---|---|---|---|
@@ -351,7 +351,7 @@ mixes this corpus with another. `or:` is the hosted router's name of a model. Th
 set is not published.
 
 Three rows of the same harness on `agentops-okf`, beside the product's rows of "The search
-modes on the graph":
+modes on the store before 0.5.0":
 
 | method | R@1 | R@3 | R@5 | R@10 | MRR@10 | how |
 |---|---|---|---|---|---|---|
