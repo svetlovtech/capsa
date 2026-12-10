@@ -7,11 +7,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
@@ -29,13 +32,37 @@ var settings = []string{
 	envInstructionsFile, "CAPSA_MCP_MAX_RESULT_BYTES", envTools, tokenEnv,
 }
 
-// clearSettings unsets every setting for the test and restores the environment afterwards.
+// envDatabaseKeyPrefix: a database's key is CAPSA_HELIX_API_KEY_<NAME>.
+const envDatabaseKeyPrefix = "CAPSA_HELIX_API_KEY_"
+
+// clearSettings unsets every setting for the test and restores the environment afterwards. A database's key
+// is CAPSA_HELIX_API_KEY_<NAME>: unset by its prefix, whichever is named in the shell.
 func clearSettings(t *testing.T) {
 	t.Helper()
-	for _, k := range settings {
+	names := slices.Clone(settings)
+	for _, entry := range os.Environ() {
+		if name, _, _ := strings.Cut(entry, "="); strings.HasPrefix(name, envDatabaseKeyPrefix) {
+			names = append(names, name)
+		}
+	}
+	for _, k := range names {
 		t.Setenv(k, "") // registers the restore to whatever the variable was
 		require.NoError(t, os.Unsetenv(k))
 	}
+}
+
+// A shell that carries a database's key would refuse every load of the suite: the harness unsets it under
+// the key's prefix, whichever database is named.
+func TestClearSettingsUnsetsADatabaseKey(t *testing.T) {
+	t.Setenv(envDatabaseKeyPrefix+"WORK", "MARKER-shell-key")
+	clearSettings(t)
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		assert.False(t, strings.HasPrefix(name, envDatabaseKeyPrefix), "%s is left in the environment", name)
+	}
+	t.Setenv(envHelixURL, "http://127.0.0.1:1")
+	_, err := capsa.LoadConfig("")
+	require.NoError(t, err, "no key of the shell reaches a load")
 }
 
 // captured is what a command printed, on stdout and on stderr.

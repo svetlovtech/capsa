@@ -55,20 +55,27 @@ type setting struct {
 	dsn     bool
 	dsnList bool
 	scope   scope
+	// pattern says the row is not a setting but the pattern of one — a database's
+	// key — and that settingsOf makes a row at run for each database named.
+	pattern bool
 	// note is the comment line before the key in an export.
 	note string
 }
 
-// envHelixDatabases is the table of named databases: the one setting whose row is followed by a key's own.
-const envHelixDatabases = "CAPSA_HELIX_DATABASES"
+// envDatabaseKeyPattern is a database's key as configSettings holds it: CAPSA_HELIX_API_KEY_<NAME>, the name
+// in upper case, - as _.
+const envDatabaseKeyPattern = "CAPSA_HELIX_API_KEY_<NAME>"
 
 var configSettings = []setting{
 	{name: "CAPSA_HELIX_URL", value: func(c *capsa.Config) string { return c.HelixURL }, dsn: true, scope: shared,
 		note: "the HelixDB server capsa talks to"},
 	{name: "CAPSA_HELIX_API_KEY", value: func(c *capsa.Config) string { return c.HelixAPIKey }, secret: true, scope: shared,
 		note: "the bearer key of an authenticating proxy in front of the server; empty for a server reached directly"},
-	{name: envHelixDatabases, value: databasesOf, dsnList: true, scope: shared,
-		note: "the other databases of the installation, name=address apart by commas: each a store of content; the server CAPSA_HELIX_URL names is the home"},
+	{name: "CAPSA_HELIX_DATABASES", value: databasesOf, dsnList: true, scope: shared,
+		note: "the other databases of the installation, name=address apart by commas; the server CAPSA_HELIX_URL names is the home"},
+	// A pattern: a row is made at run for each database the table names, in settingsOf.
+	{name: envDatabaseKeyPattern, secret: true, scope: shared, pattern: true,
+		note: "the bearer key of an authenticating proxy in front of the database of that name"},
 	{name: "CAPSA_HTTP_ADDR", value: func(c *capsa.Config) string { return c.HTTPAddr }, scope: local},
 	{name: "CAPSA_LOG_LEVEL", value: func(c *capsa.Config) string { return c.LogLevel }, scope: local},
 	{name: "CAPSA_LOG_FORMAT", value: func(c *capsa.Config) string { return c.LogFormat }, scope: local},
@@ -148,23 +155,27 @@ func keyOf(c *capsa.Config, name string) string {
 	return ""
 }
 
-// settingsOf is the table the three commands walk: the settings, and after the table of databases a row for
-// the key of each database named — a setting of the database's own, CAPSA_HELIX_API_KEY_<NAME>, which is
-// named nowhere else.
+// settingsOf is the table the three commands walk: configSettings, with a pattern's rows made at run — a
+// database's key (CAPSA_HELIX_API_KEY_<NAME>) is one setting by pattern, and each database the table names
+// has its row where the pattern stands. A Config that names no database has the settings alone.
 func settingsOf(c *capsa.Config) []setting {
 	rows := make([]setting, 0, len(configSettings)+len(c.Databases))
 	for _, k := range configSettings {
-		rows = append(rows, k)
-		if k.name != envHelixDatabases {
+		if !k.pattern {
+			rows = append(rows, k)
 			continue
 		}
 		for _, db := range c.Databases {
-			name := db.Name
-			rows = append(rows, setting{name: db.KeySetting(), value: func(c *capsa.Config) string { return keyOf(c, name) },
-				secret: true, scope: shared})
+			rows = append(rows, k.named(db.Name))
 		}
 	}
 	return rows
+}
+
+// named is a pattern's row for the database named name.
+func (k setting) named(name string) setting {
+	return setting{name: capsa.Database{Name: name}.KeySetting(), value: func(c *capsa.Config) string { return keyOf(c, name) },
+		secret: k.secret, scope: k.scope, note: k.note}
 }
 
 // readinessAddrEnvName is not a setting, but belongs to the machine as the local ones do.
@@ -172,7 +183,7 @@ const readinessAddrEnvName = "READINESS_ADDR"
 
 func keysOf(s scope) []string {
 	var names []string
-	for _, k := range configSettings {
+	for _, k := range settingsOf(&capsa.Config{}) {
 		if k.scope == s {
 			names = append(names, k.name)
 		}
@@ -755,7 +766,7 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 
 // askNamed asks one database of the table what the doctor asks the home, and folds the answer into its row:
 // reached, ready, the indexes built there, or why not — which fails the check, named. The users are the
-// home's — a store of content has none — and their check is not repeated. The bool is the database's readiness.
+// home's — a database of the table has none — and their check is not repeated. The bool is the database's readiness.
 func (r *checkReport) askNamed(ctx context.Context, c *cli, db capsa.Database) bool {
 	row := checkNamed{Name: db.Name, URL: maskDSN(db.URL), IndexesBuilt: []string{}}
 	ready := func() bool {

@@ -24,6 +24,7 @@ const (
 	keyURL              = "url"
 	envHelixURL         = "CAPSA_HELIX_URL"
 	envHelixAPIKey      = "CAPSA_HELIX_API_KEY"
+	envHelixDatabases   = "CAPSA_HELIX_DATABASES"
 	envHTTPAddr         = "CAPSA_HTTP_ADDR"
 	envLogLevel         = "CAPSA_LOG_LEVEL"
 	envLogFormat        = "CAPSA_LOG_FORMAT"
@@ -118,7 +119,7 @@ func TestConfigShow(t *testing.T) {
 	m := configured(t)
 	code, out := runArgs(t, cmdConfig, "show")
 	require.Equal(t, exitOK, code, out.stderr)
-	for _, k := range configSettings {
+	for _, k := range settingsOf(&capsa.Config{}) {
 		assert.Regexp(t, `(?m)^`+k.name+`\s+\S`, out.stdout, "%s is shown", k.name)
 	}
 	assert.Regexp(t, `(?m)^CAPSA_EMBEDDINGS_API_KEY\s+set$`, out.stdout)
@@ -132,13 +133,14 @@ func TestConfigShow(t *testing.T) {
 	assert.Regexp(t, `(?m)^CAPSA_RERANK_BASE_URL\s+https://api\.voyageai\.com/v1$`, out.stdout)
 	assert.Regexp(t, `(?m)^CAPSA_EMBEDDINGS_QUERY_INSTRUCTION\s+Instruct: "find" \\ \$HOME # à\\nQuery: $`, out.stdout,
 		"a line break inside a value is written, so the row stays a row; the trailing space is part of the value and is written")
-	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(configSettings), "one line per setting")
+	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(settingsOf(&capsa.Config{})), "one line per setting")
 	assertAbsent(t, m, out.stdout, out.stderr)
 
 	code, out = runArgs(t, cmdConfig, "show", "--json")
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
-	require.Len(t, got, len(configSettings))
+	require.Len(t, got, len(settingsOf(&capsa.Config{})))
+	assert.NotContains(t, got, envDatabaseKeyPattern, "a pattern is no setting until a database is named")
 	assert.NotContains(t, got, "CAPSA_CONTENT_KEY")
 	assert.Equal(t, "set", got[envEmbeddingsAPIKey])
 	assert.Equal(t, "set", got[envRerankAPIKey])
@@ -191,6 +193,13 @@ func TestSettingsTableMatchesEnvExample(t *testing.T) {
 	}
 	in := map[string]int{}
 	for _, k := range configSettings {
+		if k.pattern {
+			// A pattern stands in the template as a comment alone: it is no setting until a database is named.
+			assert.True(t, k.secret, "%s is a secret", k.name)
+			assert.Contains(t, string(raw), "# "+k.name, "%s is in .env.example", k.name)
+			assert.NotContains(t, listed, k.name)
+			continue
+		}
 		in[k.name]++
 		assert.Contains(t, listed, k.name, "%s is not in .env.example", k.name)
 		assert.NotEqual(t, readinessAddrEnvName, k.name, "READINESS_ADDR is not a server setting")
@@ -534,7 +543,7 @@ func TestConfigShowAndExportNamedDatabases(t *testing.T) {
 	assert.Regexp(t, `(?m)^CAPSA_HELIX_DATABASES\s+work=http://10\.0\.0\.2:6969,notes=https://u:\*\*\*@notes\.internal:6969$`, out.stdout)
 	assert.Regexp(t, `(?m)^CAPSA_HELIX_API_KEY_WORK\s+set$`, out.stdout, "a database's key has a row of its own")
 	assert.Regexp(t, `(?m)^CAPSA_HELIX_API_KEY_NOTES\s+empty$`, out.stdout, "a database whose key is not set has its row too, as the home's has")
-	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(configSettings)+2,
+	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(settingsOf(&capsa.Config{}))+2,
 		"one line per setting, and one per database")
 	for _, secret := range secrets {
 		assert.NotContains(t, out.stdout+out.stderr, secret)
