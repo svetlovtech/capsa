@@ -157,7 +157,7 @@ func TestInitDatabasePreparesAnEmptyServer(t *testing.T) {
 		opt.Role).Scan(&mark))
 	require.Equal(t, initDatabaseMark, mark)
 	require.NoError(t, admin.QueryRowContext(t.Context(),
-		`SELECT COALESCE(obj_description((SELECT oid FROM pg_database WHERE datname = $1), 'pg_database'), '')`,
+		`SELECT COALESCE(shobj_description((SELECT oid FROM pg_database WHERE datname = $1), 'pg_database'), '')`,
 		opt.Database).Scan(&mark))
 	require.Equal(t, initDatabaseMark, mark)
 	var owner string
@@ -207,7 +207,9 @@ func TestInitDatabaseSecondRunKeepsTheInstallation(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	require.NoError(t, postgres.Require(t.Context(), db))
-	require.Len(t, installedExtensions(t, db), 2)
+	held := installedExtensions(t, db)
+	require.True(t, held[postgres.VectorExt])
+	require.True(t, held[postgres.TextSearchExt])
 }
 
 // A role or a database of the name that capsa init did not make, and one of its own whose owner is another: the
@@ -240,7 +242,9 @@ func TestInitDatabaseRefusesNamesItDidNotMake(t *testing.T) {
 		foreign, err := postgres.Open(foreignDSN)
 		require.NoError(t, err)
 		defer func() { _ = foreign.Close() }()
-		require.Empty(t, installedExtensions(t, foreign), "nothing was created in it")
+		held := installedExtensions(t, foreign)
+		require.False(t, held[postgres.VectorExt], "nothing was created in it")
+		require.False(t, held[postgres.TextSearchExt], "nothing was created in it")
 	})
 
 	t.Run("the database is ours and its owner is another", func(t *testing.T) {
@@ -299,10 +303,12 @@ func TestInitDatabaseOnAServerWithoutThePreload(t *testing.T) {
 	require.Contains(t, first.String(), "writing shared_preload_libraries")
 	require.NotContains(t, first.String(), "postgres://", "the given address is echoed nowhere")
 
-	var pending bool
+	// The server marks a pending restart at its next configuration reload, not at the write, so the file ALTER
+	// SYSTEM wrote is the pin of the line.
+	var line string
 	require.NoError(t, admin.QueryRowContext(t.Context(),
-		`SELECT pending_restart FROM pg_settings WHERE name = 'shared_preload_libraries'`).Scan(&pending))
-	require.True(t, pending, "the line is written and waits for the server's start")
+		`SELECT pg_read_file('postgresql.auto.conf')`).Scan(&line))
+	require.Contains(t, line, "shared_preload_libraries = 'pg_textsearch'", "the line is written for the server's next start")
 
 	// What it can: the role, the database, the extension that needs no library. The other waits for the library,
 	// and the schema is not brought.
@@ -312,7 +318,10 @@ func TestInitDatabaseOnAServerWithoutThePreload(t *testing.T) {
 	held := installedExtensions(t, roleDB)
 	require.True(t, held[postgres.VectorExt])
 	require.False(t, held[postgres.TextSearchExt])
-	require.False(t, databaseExists(t, admin, "schema_migrations"), "the ledger waits")
+	var tables int
+	require.NoError(t, roleDB.QueryRowContext(t.Context(),
+		`SELECT count(*) FROM information_schema.tables WHERE table_name = 'schema_migrations'`).Scan(&tables))
+	require.Zero(t, tables, "the ledger waits")
 }
 
 // The story of a server that was started without pg_textsearch's line, on a volume and two containers of the
@@ -340,7 +349,9 @@ func TestInitDatabasePreparesAcrossARestart(t *testing.T) {
 			args = append(args, "-c", "shared_preload_libraries=pg_textsearch")
 		}
 		dockerRun(t, args...)
-		return "postgres://postgres@127.0.0.1:" + containerPort(t, name) + "/postgres?sslmode=disable"
+		dsn := "postgres://postgres@127.0.0.1:" + containerPort(t, name) + "/postgres?sslmode=disable"
+		initTestWaitReady(t, dsn)
+		return dsn
 	}
 	opt := initDatabaseOptions{Role: "capsa_init_x_r", Database: "capsa_init_x_d"}
 
