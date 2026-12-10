@@ -39,7 +39,7 @@ func TestDoctorCommand(t *testing.T) {
 	assert.Regexp(t, `^http://nobody:\*\*\*@127\.0\.0\.1:\d+$`, got["url"], "the report's address is masked")
 	assert.Contains(t, out.stderr, "error: the HelixDB server is not ready for capsa", "the failure is said in words")
 	assert.Contains(t, out.stderr, "server:", "and every check that is not ok warns with its fix")
-	assert.Contains(t, out.stderr, "connection refused", "the network's own reason, never a secret")
+	assert.Contains(t, out.stderr, "transport error", "the class of the failure: the network's own reason carries the address whole")
 	assert.NotContains(t, out.stdout+out.stderr, "nothing@127.0.0.1", "the password is not echoed")
 
 	// A URL that is not a server address is refused, not a crash.

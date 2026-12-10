@@ -14,6 +14,7 @@ import (
 	"hash/fnv"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -41,7 +42,7 @@ type config struct {
 
 // WithHTTPClient replaces the transport: a seam for the tests' fault
 // injections alone; no path of the product takes it. The default client sets
-// no timeout: each request's context decides.
+// no timeout: each request's context decides. A redirect is followed by neither: the one capsa builds and this.
 func WithHTTPClient(hc *http.Client) Option {
 	return func(c *config) {
 		if hc != nil {
@@ -69,6 +70,8 @@ func New(rawURL string, opts ...Option) (*Client, error) {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
+	// Whoever built the client, a redirect is not followed: a statement and its values reach the server named and no other.
+	cfg.http.CheckRedirect = noRedirect
 	sdkOpts := []helix.ClientOption{helix.WithHTTPClient(cfg.http)}
 	if cfg.apiKey != "" {
 		sdkOpts = append(sdkOpts, helix.WithAPIKey(cfg.apiKey))
@@ -323,12 +326,12 @@ func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("helixdb: GET %s: %w", path, err)
+		return nil, fmt.Errorf("helixdb: GET %s: %w", path, &notCompleted{err: err, timeout: timedOut(err)})
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return nil, fmt.Errorf("helixdb: GET %s: %w", path, err)
+		return nil, fmt.Errorf("helixdb: GET %s: %w", path, &notCompleted{err: err, timeout: timedOut(err)})
 	}
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%w: GET %s answered %d", ErrUnreachable, path, res.StatusCode)
@@ -338,3 +341,30 @@ func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
 
 // ErrUnreachable: the server did not answer a request as a healthy server does.
 var ErrUnreachable = errors.New("helixdb: server unreachable")
+
+// noRedirect makes a 3xx an answer like any other: the server's Location is never followed.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// notCompleted is an exchange that did not complete. Its text is a class, since Go's own error carries the address
+// whole, a key in its user info included; Unwrap keeps the cause for errors.Is.
+type notCompleted struct {
+	err     error
+	timeout bool
+}
+
+func (e *notCompleted) Error() string {
+	if e.timeout {
+		return "timeout"
+	}
+	return "transport error"
+}
+
+func (e *notCompleted) Unwrap() error { return e.err }
+
+// timedOut says whether an exchange ran out of its time: a deadline in the chain or a network timeout.
+func timedOut(err error) bool {
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+		return true
+	}
+	return errors.Is(err, context.DeadlineExceeded)
+}

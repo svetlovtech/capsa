@@ -173,12 +173,15 @@ func loopbackHTTP(u *url.URL) error {
 	return nil
 }
 
+// noRedirect makes a 3xx a failure like any other: the probe reaches the server named and no other.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
 func readinessCheck(addr string) error {
 	target, err := readinessURL(addr)
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 2 * time.Second}
+	client := &http.Client{Timeout: 2 * time.Second, CheckRedirect: noRedirect}
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, target, http.NoBody)
 	if err != nil {
 		return fmt.Errorf("readiness request: %w", err)
