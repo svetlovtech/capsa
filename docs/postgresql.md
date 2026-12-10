@@ -278,8 +278,11 @@ loses no row: the rows after it stand after the watermark.
 
 The prune deletes folded rows alone: `id` up to the watermark and `at`
 before the time given, the oldest first, at most `limit`, in one statement.
-A log never folded keeps every row, and the statistics lose nothing of what
-is deleted.
+Its page is read from `query_log_by_at` in the index's own order. The delete
+then finds those rows in the table, and at 2,000 rows reads it whole, by a
+hash join with the page (2026-12-10): the planner's choice at that size. A
+log never folded keeps every row, and the statistics lose nothing of what is
+deleted.
 
 #### The tokens
 
@@ -333,8 +336,8 @@ held to its commit, so no number is still in flight below the head.
 | --- | --- | --- |
 | `Audit`, `WriteAudit` | one transaction: the audit row | `audit_log_pkey` |
 | `AuditAfter` | `WHERE seq > $1 ORDER BY seq LIMIT $2` | `audit_log_pkey` |
-| `Changes`, `ChangesOf` | one statement: the page `WHERE seq > $1 … ORDER BY seq LIMIT $n`, and the head beside it | `audit_log_pkey` |
-| `RecentChanges` | the same page, `ORDER BY seq DESC` | `audit_log_pkey`, backwards |
+| `Changes`, `ChangesOf` | one statement: the page `WHERE seq > $1 … ORDER BY seq LIMIT $n`, and the head beside it | the page `audit_that_changed`, a concept's rows `audit_of_path`; the head `audit_log_pkey`, backwards |
+| `RecentChanges` | the same page, `ORDER BY seq DESC` | `audit_that_changed`, backwards; `audit_of_bundle` under a restriction, then a sort |
 
 A page of the feed and the head are one statement, so they are one snapshot:
 a row that commits under a reader is in the page or under the head it is
@@ -362,17 +365,13 @@ first row. The answer is exact after a step of the clock: it is the smallest
 number among the rows at or after the time, whatever order their times came
 in.
 
-Two plans answer by a time, one for each statement, and each is an index
-scan in the window measured (6,000 rows, 2026-12-10). The seek is answered
-from the primary key, never from `audit_log_by_at`: the planner walks it from
+Each index of the feed, the seek, the query log's page, the pulse and the
+prune is the one the planner chose for its statement, read from `EXPLAIN` on
+6,000 audit rows and 2,000 logged searches (2026-12-10). The seek alone is
+never answered from `audit_log_by_at`: the planner walks the primary key from
 the lowest number with the time as a filter, and stops at the first row at or
 after the time. That costs the rows before the time, so a recent time on a
-long log is the dear one. `audit_log_by_at (at, seq)` is the pulse's: its
-statement asks for the rows at or since a time, and the plan reads the index
-from that time, then sorts for the newest first. On the query log,
-`query_log_by_at (at, id)` serves both statements by a time: the prune's page,
-the oldest rows first, and the pulse's walk, read by a bitmap from the time
-and then sorted.
+long log is the dear one.
 
 #### The pulse
 
@@ -381,8 +380,8 @@ to a number of rows.
 
 | Method | The statement | The index it reads |
 | --- | --- | --- |
-| `ChangeTicks` | `WHERE changed AND action = ANY($1) AND at >= $2 … ORDER BY seq DESC LIMIT $n` | `audit_log_pkey`, backwards |
-| `QueryTicks` | `WHERE at >= $1 … ORDER BY id DESC LIMIT $n` | `query_log_pkey`, backwards |
+| `ChangeTicks` | `WHERE changed AND action = ANY($1) AND at >= $2 … ORDER BY seq DESC LIMIT $n` | `audit_log_by_at (at, seq)`, then a sort |
+| `QueryTicks` | `WHERE at >= $1 … ORDER BY id DESC LIMIT $n` | `query_log_by_at (at, id)` by a bitmap, then a sort |
 
 The bundle restriction is a filter of each statement. On the query log the
 bound is met by the rows answered: a row of another bundle is not read, and
