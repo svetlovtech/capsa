@@ -201,10 +201,11 @@ func TestV1BundleRestriction(t *testing.T) {
 		"POST /bundles/{slug}/tasks/claim-next", "POST /bundles/{slug}/tasks/renew", "POST /bundles/{slug}/tasks/complete",
 		"POST /bundles/{slug}/tasks/fail", "POST /bundles/{slug}/tasks/release", "POST /bundles/{slug}/tasks/cancel",
 		"POST /bundles/{slug}/tasks/reopen", "GET /bundles/{slug}/tasks/notes", "POST /bundles/{slug}/tasks/notes",
+		"GET /bundles/{slug}/export", "POST /bundles/{slug}/import",
 	} {
 		assert.True(t, walked[name], "%s was walked", name)
 	}
-	assert.Len(t, walked, 23, "every route of /api/v1 that takes a slug is in the list above")
+	assert.Len(t, walked, 25, "every route of /api/v1 that takes a slug is in the list above")
 	// Its own bundle is written as before; the seeded concept stays for the search below.
 	assert.Equal(t, http.StatusCreated, call(t, f.h, "PUT", V1Prefix+"/bundles/ops/concepts/howto/kept", f.other,
 		`{"content":"---\ntype: How-to\n---\nWritten by a token of the bundle.\n"}`).status, "a put into its own bundle")
