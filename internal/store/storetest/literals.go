@@ -48,7 +48,13 @@ const (
 	pathTasksX          = "tasks/x"
 	slugElsewhere       = "elsewhere"
 	// goneID is the id of no concept: nothing is stored at it.
-	goneID      int64 = 1 << 40
-	yamlDivider       = "---"
-	tokenTok          = "tok"
+	goneID                int64 = 1 << 40
+	yamlDivider                 = "---"
+	pathNotesLatin              = "notes/latin"
+	pathNotesChanges            = "notes/changes"
+	pathConventionsDeploy       = "conventions/deploy"
+	wordStopBackup              = "创建备份之前先停止服务"
+	termBackendRunetIP          = "backend_runet_ip"
+	queryBackend                = "backend"
+	tokenTok                    = "tok"
 )
