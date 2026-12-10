@@ -18,6 +18,20 @@
 // It takes both its ports, the HTTP one and the gRPC one, from the loopback: a pair probed and released
 // before the server binds it, so a start that finds a port taken is made again on another pair. Unset,
 // the gRPC one is a fixed port, and a second server on the host exits with "Address already in use".
+//
+// PostgreSQL is started beside it, for the store that is being moved onto it: `testdb.NewPG(tb)` gives a test an
+// empty database of its own, dropped when the test ends. One server serves a whole test binary, started at the
+// first NewPG and stopped by Main; never t.Parallel() with it. Where that server comes from, in order:
+//
+//   - DATABASE_URL names one, adopted, in the URL form (postgres://host:port/database): the role must be a
+//     superuser, the server must have pgvector and pg_textsearch installed, and pg_textsearch must be preloaded
+//     (shared_preload_libraries). Every test makes a database on it and drops it, under internal/testlock.
+//   - A server of one's own runs as a child process: PG_BIN names its postgres binary, with initdb beside it.
+//   - One container per test binary, of PG_IMAGE or the default ghcr.io/svetlovtech/capsa-db:17. It needs Docker.
+//   - None of these is possible: the test is skipped, and the message names the three ways. A skip is not a pass.
+//
+// A started server takes its port from the loopback, asks no password and loads pg_textsearch: the tests create
+// both extensions in every database.
 package testdb
 
 import (
@@ -165,10 +179,10 @@ func Another(tb testing.TB, opts ...Setting) *helixdb.Client {
 	return fresh(tb, srv, DefaultDim)
 }
 
-// answer is what a test does with the harness's failure: no server skips the test with the three ways to give it one; anything else is fatal.
+// answer is what a test does with the harness's failure: no server skips the test with the ways to give it one; anything else is fatal.
 func answer(tb testing.TB, err error) {
 	tb.Helper()
-	if errors.Is(err, errNoServer) {
+	if errors.Is(err, errNoServer) || errors.Is(err, errNoPGServer) {
 		tb.Skipf("testdb: %v", err)
 	}
 	tb.Fatalf("testdb: %v", err)
@@ -220,6 +234,7 @@ func stopShared() {
 		if shared != nil {
 			shared.stop(context.Background())
 		}
+		stopPG()
 	})
 }
 

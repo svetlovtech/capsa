@@ -1,0 +1,84 @@
+# The database image, ghcr.io/svetlovtech/capsa-db (Dockerfile.db): PostgreSQL
+# with pgvector and pg_textsearch, for the tests' server and for a compose
+# file. It is built and pushed when Dockerfile.db or its NOTICE changes on
+# main, and by hand (workflow_dispatch); on a pull request that changes them it
+# is built and never pushed. The tests of CI build it from their own tree and
+# name it in PG_IMAGE (ci.yml): they never depend on a published one.
+#
+# Every action is pinned to its commit with its release beside it, and every
+# checkout keeps no credential on the runner (AGENTS.md, §0).
+name: Database image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Dockerfile.db"
+      - "Dockerfile.db.dockerignore"
+      - "docs/licenses/CAPSA-DB-NOTICE.txt"
+  pull_request:
+    paths:
+      - "Dockerfile.db"
+      - "Dockerfile.db.dockerignore"
+      - "docs/licenses/CAPSA-DB-NOTICE.txt"
+  workflow_dispatch:
+
+# Nothing is granted by default: every job declares what it needs.
+permissions: {}
+
+# A push in flight is never cancelled by a newer one: a tag moves only from a whole build.
+concurrency:
+  group: db-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # The pins are release.yml's, looked up on 2026-12-05; Dependabot moves both.
+  # The image is for linux/amd64: it runs elsewhere through emulation.
+  image:
+    name: Image (ghcr.io/svetlovtech/capsa-db)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      packages: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Two tags move together at every build: the commit's, and 17, the
+      # PostgreSQL major of the base. The second is what internal/testdb runs
+      # when PG_IMAGE names none; it moves with the FROM line of Dockerfile.db.
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/svetlovtech/capsa-db
+          flavor: |
+            latest=false
+          tags: |
+            type=sha,format=long
+            type=raw,value=17
+
+      # A pull request reads the cache and writes none (zizmor's cache
+      # poisoning): a build that ships reads nothing a stranger may have put.
+      - name: Build and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile.db
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha,scope=capsa-db
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=capsa-db' || '' }}
