@@ -199,8 +199,11 @@ is one transaction: every chunk whose vector another model made is flagged
 pending with its place in the page, the vector kept; every concept waits for the
 near pass again; the row `embedding-model` of `meta` names the model, and
 `embedding-model-replaced` the one it replaced. Two adoptions at once read the
-marker in order, under a lock of the transaction: the second names the model the
-first adopted as the one it replaced.
+marker in order, under a lock of the transaction: of another model, the second
+names the one the first adopted as the model it replaced; of the same model, the
+second writes nothing. The place is the concept's key and the ordinal in six
+digits, more when the ordinal has more: past six digits the page is not in the
+ordinal's order, but each chunk keeps a place of its own.
 
 ### Pages
 
