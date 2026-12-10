@@ -109,9 +109,10 @@ type pruneCandidate struct {
 // directory does not hold; and how many concepts of the bundle an import
 // gave, the number a prune's tenth is taken of. A concept gone meanwhile —
 // another's delete, not this call's — is neither: nothing is added. An entry
-// of a task's journal is never a candidate: nothing takes it but its task's
-// delete, so the directory's not holding it leaves it, named among the
-// native paths.
+// of a task's journal is no candidate while a task stands behind it: the
+// task's delete takes it, so the directory's not holding it leaves it, named
+// among the native paths. Behind no task — its task gone, or never stored —
+// an entry is a candidate as any concept is.
 func pruneCandidates(ctx context.Context, r *Repo, bundleID string, paths []string) (candidates []pruneCandidate, native []string, total int, err error) {
 	keep := make(map[string]bool, len(paths))
 	for _, path := range paths {
@@ -132,9 +133,23 @@ func pruneCandidates(ctx context.Context, r *Repo, bundleID string, paths []stri
 	if err != nil {
 		return nil, nil, 0, fmt.Errorf("%s: %w", pruneOp, err)
 	}
+	// Every entry is asked for its task: one behind a task is left out as a whole, kept by the directory
+	// or not, as the count of what an import gave is taken without it.
+	var entries []int64
+	for i := range rows {
+		if rows[i].Str(propType) == okf.TaskEntryType {
+			entries = append(entries, ids[i])
+		}
+	}
+	behind, err := r.entriesBehindTasks(ctx, entries)
+	if err != nil {
+		return nil, nil, 0, err
+	}
 	for i := range rows {
 		path := rows[i].Str(propPath)
-		if rows[i].Str(propType) == okf.TaskEntryType {
+		if behind[ids[i]] {
+			// An entry behind its task: the task's delete takes it, and the directory's not holding it
+			// leaves it.
 			if !keep[path] {
 				native = append(native, path)
 			}
@@ -152,6 +167,35 @@ func pruneCandidates(ctx context.Context, r *Repo, bundleID string, paths []stri
 		}
 	}
 	return candidates, native, total, nil
+}
+
+// entriesBehindTasks is, in one read, which of the entries stand behind a
+// task: a HAS_NOTE edge reaches each of them. The others are orphans — their
+// task gone, or never stored — and a delete takes an orphan as any concept.
+// No entries: no request.
+func (r *Repo) entriesBehindTasks(ctx context.Context, ids []int64) (map[int64]bool, error) {
+	behind := make(map[int64]bool, len(ids))
+	if len(ids) == 0 {
+		return behind, nil
+	}
+	q := helix.ReadQuery("prune_orphans")
+	param := q.ParamArray("ids", ids, helix.ParamTypeI64())
+	q.VarAs("edges", helix.G().N(helix.NodeParam(param.Name)).InE(helixdb.EdgeHasNote).ValueMap("$from", "$to"))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("edges"), &out); err != nil {
+		return nil, opErr(pruneOp, err)
+	}
+	edges, err := Rows(out["edges"])
+	if err != nil {
+		return nil, opErr(pruneOp, err)
+	}
+	for i := range edges {
+		if err := edges[i].Err(); err != nil {
+			return nil, opErr(pruneOp, err)
+		}
+		behind[edges[i].Int64("$to")] = true
+	}
+	return behind, nil
 }
 
 // entriesBehind names, in one read, the entries of each of the candidates

@@ -272,9 +272,9 @@ func TestWriteKeepsAHasNoteLinkOutOfTheLinks(t *testing.T) {
 	require.Len(t, sources, 1, "the entry names the task")
 }
 
-// Nothing deletes an entry on its own. An entry an import gave is never a candidate of the prune: the
-// directory not holding it leaves it — its chunks and its edge — named among the native paths the prune
-// leaves. The bundle's delete takes it with everything else.
+// Nothing deletes an entry on its own while a task stands behind it. An entry an import gave is never a
+// candidate of the prune: the directory not holding it leaves it — its chunks and its edge — named among
+// the native paths the prune leaves. The bundle's delete takes it with everything else.
 func TestNothingDeletesAnEntryOnItsOwn(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
@@ -307,6 +307,35 @@ func TestNothingDeletesAnEntryOnItsOwn(t *testing.T) {
 	assert.Equal(t, int64(0), countNodes(ctx, t, r, helixdb.LabelConcept), "the bundle's delete takes the task and its entries")
 	assert.Equal(t, int64(0), countNodes(ctx, t, r, helixdb.LabelChunk))
 	assert.Equal(t, int64(0), countEdges(ctx, t, r, helixdb.EdgeHasNote))
+}
+
+// An entry behind no task is an ordinary concept for the delete: its task was never stored, an import gave
+// it and the directory no longer holds it, so the prune takes it as any concept — counted with what an
+// import gave, deleted with its chunks, and a row of the delete under its path.
+func TestAnOrphanEntryIsDeletedAsAnyConcept(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "journal")
+	const path = "tasks/never-stored"
+	ep := path + "/" + entryName
+	_, err := r.UpsertConceptIf(ctx, entry(b, ep, "step one"), actorImport, WriteOptions{
+		Imported: true, MustNotExist: true, Chunks: chunks("step one")})
+	require.NoError(t, err)
+
+	missing, native, total, err := r.MissingConcepts(ctx, b.ID, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{ep}, missing, "behind no task, the entry is a candidate")
+	assert.Empty(t, native)
+	assert.Equal(t, 1, total, "counted as any concept an import gave")
+
+	rows := auditRowsOf(t, r, actionConceptDelete)
+	gone, held, err := r.DeleteConceptsNotIn(ctx, b.ID, nil, &AuditRow{Actor: "cli:import", Action: actionConceptDelete})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), gone)
+	assert.Zero(t, held)
+	assert.Zero(t, nodeRow(ctx, r, b.Slug+"/"+ep).ID(), "the orphan entry is gone")
+	assert.Zero(t, countNodes(ctx, t, r, helixdb.LabelChunk), "its chunks went with it")
+	assert.Equal(t, rows+1, auditRowsOf(t, r, actionConceptDelete), "a row of the delete under its path")
 }
 
 // A task's delete takes each of its entries whole. The prune deletes a task an import gave, and the
