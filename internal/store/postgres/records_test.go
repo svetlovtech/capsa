@@ -67,10 +67,10 @@ func TestUsageRowsOnPostgreSQL(t *testing.T) {
 	assert.Equal(t, store.UsageRow{Day: "2026-02-01", Role: "embeddings", Kind: "document", Model: "m", Host: "stub:1", Calls: writers * rounds, Texts: 2 * writers * rounds}, rows[0],
 		"the sum of the two writers' deltas; a day after the one asked is answered too")
 	assert.Equal(t, store.UsageRow{Day: "2026-01-09", Role: "embeddings", Kind: "document", Model: "m", Host: "stub:1", Calls: 1, Texts: 2}, rows[1])
-	assert.Equal(t, store.UsageRow{Day: "2026-01-05", Role: "rerank", Kind: "document", Model: "m", Host: "stub:1", Calls: 1, Texts: 2}, rows[2],
-		"inside a day the primary key's order, read backwards: the role that sorts last is first")
-	assert.Equal(t, store.UsageRow{Day: "2026-01-05", Role: "embeddings", Kind: "document", Model: "m", Host: "stub:1", Calls: 6, Errors: 1, Texts: 12, Tokens: 9, NoUsage: 1}, rows[3],
+	assert.Equal(t, store.UsageRow{Day: "2026-01-05", Role: "embeddings", Kind: "document", Model: "m", Host: "stub:1", Calls: 6, Errors: 1, Texts: 12, Tokens: 9, NoUsage: 1}, rows[2],
 		"made with the first delta, grown by the next ones, each delta once")
+	assert.Equal(t, store.UsageRow{Day: "2026-01-05", Role: "rerank", Kind: "document", Model: "m", Host: "stub:1", Calls: 1, Texts: 2}, rows[3],
+		"inside a day by role, kind, model and host")
 
 	// The day before the one asked is not answered, nor is a day older still.
 	rows, err = s.UsageRows(ctx, time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC), 100)

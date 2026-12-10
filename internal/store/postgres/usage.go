@@ -74,16 +74,16 @@ func (s *Store) GrowUsage(ctx context.Context, deltas []usage.Delta, _ ...store.
 	return nil
 }
 
-// UsageRows returns the rows of the days from since on — a day is UTC's — the newest day first, cut to limit
-// (zero or less: none). The primary key is (day, role, kind, model, host): read backwards it answers the order
-// of the listing and stops at the limit.
+// UsageRows returns the rows of the days from since on — a day is UTC's — the newest day first, and inside a
+// day by role, kind, model and host, cut to limit (zero or less: none). The primary key is (day, role, kind,
+// model, host): its first column read backwards and the rest forwards answers that order and stops at the limit.
 func (s *Store) UsageRows(ctx context.Context, since time.Time, limit int) ([]store.UsageRow, error) {
 	if limit <= 0 {
 		return []store.UsageRow{}, nil
 	}
 	before := since.UTC().AddDate(0, 0, -1).Format(time.DateOnly)
 	rows, err := s.db.QueryContext(ctx, `SELECT `+usageColumns+` FROM usage
-		WHERE day > $1::date ORDER BY day DESC, role DESC, kind DESC, model DESC, host DESC LIMIT $2`, before, limit)
+		WHERE day > $1::date ORDER BY day DESC, role, kind, model, host LIMIT $2`, before, limit)
 	if err != nil {
 		return nil, fmt.Errorf("usage rows: %w", mapErr(err))
 	}

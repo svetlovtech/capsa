@@ -377,10 +377,10 @@ DO UPDATE SET calls = usage.calls + EXCLUDED.calls …`. Two writers of one
 row leave the sum of their deltas. A statement may not touch one row twice,
 so the deltas of one key are summed before it is sent.
 
-`UsageRows` reads `WHERE day > $1 ORDER BY day DESC, role DESC, kind DESC,
-model DESC, host DESC LIMIT $2`. `$1` is the day before `since`, and a day is
-UTC's. The primary key `(day, role, kind, model, host)`, read backwards,
-serves it: the newest day first, and inside a day the rows in one fixed order.
+`UsageRows` reads `WHERE day > $1 ORDER BY day DESC, role, kind, model, host
+LIMIT $2`. `$1` is the day before `since`, and a day is UTC's. The primary key
+`(day, role, kind, model, host)` serves it: the newest day first, and inside a
+day by role, kind, model and host.
 
 ## 8. The users
 
