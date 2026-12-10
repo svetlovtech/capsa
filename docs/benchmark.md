@@ -16,7 +16,7 @@ Three kinds of figures stand here. Each says who measured it and what a reader c
 
 The rows are in [The public sets](#the-public-sets) and in [RuBQ 2.0](#rubq-20).
 
-**The private corpus.** Measured by the authors, through the product, retrieval alone. The corpus and its questions are not published, and nobody outside has reproduced these figures. The sections from «The search modes on the graph» to «The cost of one call at the store» are on it.
+**The private corpus.** Measured by the authors, through the product, retrieval alone. The corpus and its questions are not published, and nobody outside has reproduced these figures. The sections from «The search modes on the graph» to «The cost of one call at the store» are on it, and so is «The two stores on one corpus (2026-12-10)», whose PostgreSQL rows were read through a loader, not the product.
 
 **The answer's quality.** On the private corpus no figure is published: what is measured there is retrieval, and nothing is promised about how well a conversation is answered. One figure stands on a public set, LoCoMo: 75.9 % of 160 questions answered correctly from the word search's first five sessions, the verdict of a judge model the harness calls (2026-12-06, «LoCoMo: session retrieval and the answer quality»). One judge on one set is not a promise for another corpus.
 
@@ -182,6 +182,54 @@ The private corpus in memory, 200 calls each, `limit: 50` for the two searches, 
 A write is 100 ms awaited and 1 ms unawaited, whatever the write: the engine's flush interval, paid once by a request that waits for it. Through `/mcp` a `memory_put` is the store's 101 ms to the millisecond. On the corpus the word search is 116 ms through the product and 55 ms at the store; on a small bundle a search costs 100.9 ms back to back and 52 ms when it is sent 150 ms after the previous call — a search waits after another call and a plain read does not; where the wait is was not found. The vector search is 293 ms against the word search's 55 ms on the same graph, for the same fifty chunks back; which of the request's two differences carries the 238 ms was not measured. Through the product, the vector arm's 829 ms is the store's 293 ms and the query's embedding call, not split further. The vector search is 293 ms against the word search's 55 ms; both are one request shape (`internal/store/search.go`).
 
 **The import.** The 898 files are stored in 15 s, their chunks pending — about 17 ms a file, the flush interval not paid a file. The wall with the vectors made in it was 361 s the first time and 703 s the second; the rest is the embedding pass, and it is the provider's.
+
+## The two stores on one corpus (2026-12-10)
+
+The private corpus — 898 concepts, 5,758 chunks, 75 questions, 70 with an answer in it — in HelixDB and in PostgreSQL, read on 2026-12-10. One embedding model on both sides, `pplx-embed-v2-context-0.6b` at 1024 wide on a local endpoint; the same vectors; the top-20 of each store's own order; one scorer. HelixDB was read through the product's binary, PostgreSQL through a loader over the same vectors. The latency of the first measurement, the vectors and `pg_search`, was taken on a quiet host; that of the second, pg_textsearch and `pgx-bm25`, beside an embedding pass of two cores — an upper bound, not a comparison.
+
+The product's own figures on HelixDB ([«The search modes on the graph»](#the-search-modes-on-the-graph), 2026-12-05) stand beside these tables: 80.0 % R@5 by vectors and 58.6 % by words. This section's HelixDB rows are the store's own order — one question apart (57 of 70 and 40 of 70).
+
+This section is not the product on PostgreSQL: its figures through the product are added when the store is ported, measured as the rest of this document is.
+
+**Vectors.** R@1 / R@5 / MRR@10 and the warm p50 of a search at the store — 75 questions, three passes:
+
+| Store and index | R@1 | R@5 | MRR@10 | warm p50 |
+|---|---|---|---|---|
+| HelixDB (the pinned image) | 52.9 % | 81.4 % | 0.664 | 288 ms |
+| PostgreSQL 17, pgvector 0.8.7, HNSW at `hnsw.ef_search` 40 (its default) | 50.0 % | 77.1 % | 0.628 | 2.5 ms |
+| The same at `hnsw.ef_search` 100 | 51.4 % | 80.0 % | 0.650 | 3.7 ms |
+| PostgreSQL 17, the exact scan, no index | 52.9 % | 81.4 % | 0.664 | 56 ms |
+
+The order of HNSW against the exact one, the top-20 of each question: the same for 51 questions of 75 at `ef_search` 40 and for 68 of 75 at `ef_search` 100.
+
+**Words.** The question's text, its terms ORed — R@1 / R@5 / MRR@10 and the cold and the warm p50 / p95:
+
+| Store and index | R@1 | R@5 | MRR@10 | cold p50 / p95 | warm p50 / p95 |
+|---|---|---|---|---|---|
+| HelixDB, its BM25 | 30.0 % | 57.1 % | 0.416 | 77.6 / 102.3 ms | 67.3 / 83.1 ms |
+| PostgreSQL 17, `pg_search` 0.28.0 | 28.6 % | 57.1 % | 0.395 | 6.9 / 9.7 ms | 6.8 / 10.3 ms |
+| PostgreSQL 17, pg_textsearch 1.6.1, `text_config = 'simple'` | 37.1 % | 61.4 % | 0.476 | 4.8 / 8.4 ms | 4.3 / 5.7 ms |
+| The same, `text_config = 'russian'` | 37.1 % | 62.9 % | 0.481 | 6.1 / 10.4 ms | 5.5 / 8.3 ms |
+| PostgreSQL 17, `pgx-bm25` 1.0.1, its default `english` index | 31.4 % | 60.0 % | 0.427 | 5.5 / 8.9 ms | 5.1 / 9.6 ms |
+
+R@5 by category:
+
+| Arm | exact, 15 | morph, 15 | paraphrase, 15 | xling, 10 | multi, 10 | current, 5 |
+|---|---|---|---|---|---|---|
+| pgvector, `hnsw.ef_search` 40 | 80.0 % | 46.7 % | 93.3 % | 90.0 % | 80.0 % | 80.0 % |
+| pgvector, `hnsw.ef_search` 100 | 80.0 % | 60.0 % | 93.3 % | 90.0 % | 80.0 % | 80.0 % |
+| pgvector, the exact scan | 80.0 % | 66.7 % | 93.3 % | 90.0 % | 80.0 % | 80.0 % |
+| pg_textsearch, `simple` | 46.7 % | 66.7 % | 66.7 % | 40.0 % | 80.0 % | 80.0 % |
+| pg_textsearch, `russian` | 53.3 % | 66.7 % | 66.7 % | 40.0 % | 80.0 % | 80.0 % |
+| `pg_search` and HelixDB's BM25 | 40.0 % | 60.0 % | 80.0 % | 20.0 % | 80.0 % | 60.0 % |
+
+`pgx-bm25` was measured under `english` alone: with two of its indexes on one column the planner served both arms from that one, so a `russian` index of its own was not measured.
+
+**Cost at 5,758 chunks.** HelixDB: 88 MiB at rest and 470 MiB after the searches, 199–395 MB on disk. PostgreSQL, the image with `pg_search` and pgvector: 392 MB at rest and 290 MB after, 216 MB on disk. pg_textsearch's index under `simple` is 4.69 MB, built in 0.81 s; with `russian`, 3.35 MB in 1.00 s. A cluster holding the two indexes is 78 MB, of which an empty cluster is 47; its RSS is 116 MB at rest.
+
+**The tokeniser of pg_textsearch under `simple`**, probed on invented words: `backend_runet_ip` makes three terms (a split at `_`, as the product's word search does); `camelCase` stays one term, lowercased; `don't` makes `don` and `t`; a run of Han characters is one term; a hyphenated word gives both parts and the whole word — wider than the product's rule, which splits at a hyphen; an ORed query returns every row holding any term. Under `russian` the behaviour moves: stop words and stemming (`как` makes no term, `don't` makes none).
+
+**The conditions.** PostgreSQL 17 from the ParadeDB image `0.28.0-pg17`, with pgvector 0.8.7 and `pg_search` 0.28.0 inside, for the first measurement, started with `--shm-size 512MB`; the index built by one session; `hnsw.ef_search` at 40 and at 100. pg_textsearch 1.6.1 and `pgx-bm25` 1.0.1 were built from source at their tags on `postgres:17`. Every version was looked up on 2026-12-10.
 
 ## The public sets
 
