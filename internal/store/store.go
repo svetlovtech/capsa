@@ -1,0 +1,122 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/svetlovtech/capsa/internal/feedsignal"
+	"github.com/svetlovtech/capsa/internal/usage"
+)
+
+// Store is every method of *Repo that a package outside the store calls: what the service and the other
+// packages need of a store. A method that only the store itself calls, the graph's own plumbing among
+// them, stays out of it.
+type Store interface {
+	Audit(ctx context.Context, tokenID, actor, action, bundleID, path string, detail json.RawMessage) error
+	RecentAudit(ctx context.Context, limit int) ([]AuditEntry, error)
+	AuditAfter(ctx context.Context, since int64, limit int) ([]AuditEntry, error)
+	AuditHead(ctx context.Context) (int64, error)
+	FirstChangeSince(ctx context.Context, at time.Time) (seq int64, ok bool, err error)
+	Changes(ctx context.Context, since int64, limit int, bundleIDs []string) ([]Change, int64, error)
+	ChangesOf(ctx context.Context, since int64, limit int, bundleIDs []string, path string) ([]Change, int64, error)
+	RecentChanges(ctx context.Context, limit int, bundleIDs []string) ([]Change, int64, error)
+	UpsertBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage, opts ...SendOption) (*Bundle, error)
+	CreateBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage, audit *AuditRow) (*Bundle, error)
+	GetBundle(ctx context.Context, slug string) (*Bundle, error)
+	ListBundles(ctx context.Context, model string) ([]BundleWithCount, error)
+	DeleteBundle(ctx context.Context, slug string, audit *AuditRow) error
+	CountPendingChunks(ctx context.Context, bundleID, model string) (int, error)
+	CountChunks(ctx context.Context) (int64, error)
+	CountStaleEmbeddings(ctx context.Context, bundleID, model string) (int, error)
+	ListConceptChunks(ctx context.Context, p *ChunkPage) (out []ConceptChunks, last string, more bool, err error)
+	ConceptFilesByKeys(ctx context.Context, keys []string) ([]ConceptContent, error)
+	StoreChunkVectors(ctx context.Context, identity string, in []ConceptVectorsIn, awaited bool) (int, error)
+	SetChunkEmbeddings(ctx context.Context, conceptID int64, version int, model string, ords []int, vecs [][]float32) (int, error)
+	ListPendingChunks(ctx context.Context, limit int, model string) ([]PendingChunk, error)
+	ListPendingChunksAfter(ctx context.Context, limit int, model string, after ChunkKey) ([]PendingChunk, error)
+	ListPendingChunksOf(ctx context.Context, conceptID int64, model string) ([]PendingChunk, error)
+	ListChunksOf(ctx context.Context, conceptID int64, after, limit int, model string) ([]ChunkSummary, error)
+	GetConcept(ctx context.Context, bundleID, path string) (*Concept, error)
+	GetConceptOf(ctx context.Context, b *Bundle, path string) (*Concept, error)
+	DeleteConceptsNotIn(ctx context.Context, bundleID string, paths []string, audit *AuditRow) (gone, kept int64, err error)
+	MissingConcepts(ctx context.Context, bundleID string, paths []string) (missing, native []string, total int, err error)
+	UpsertConcept(ctx context.Context, c *Concept, actor string) (UpsertConceptResult, error)
+	UpsertConceptIn(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions) (UpsertConceptResult, error)
+	FillTextNorm(ctx context.Context, after string, limit int, opts ...SendOption) (made int, last string, more bool, err error)
+	BundleGraph(ctx context.Context, bundleID string, opts GraphOptions) (nodes []GraphNode, links []GraphLink, near []GraphNearEdge, err error)
+	SearchGrep(ctx context.Context, needle string, f *Filter, limit int) ([]Hit, error)
+	EnsureSubstring(ctx context.Context) error
+	ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, error)
+	ListDependsOn(ctx context.Context, conceptIDs []int64) ([]DependencyEdge, error)
+	ListConcepts(ctx context.Context, slug, prefix string, includeNotCurrent bool) ([]ConceptSummary, error)
+	ListConceptsPage(ctx context.Context, slug, prefix, after string, limit int, includeNotCurrent bool) ([]ConceptSummary, error)
+	ListConceptsByType(ctx context.Context, slug, typ string, q TypedQuery) ([]TypedConcept, error)
+	ListConceptContents(ctx context.Context, slug string) ([]ConceptContent, error)
+	SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f *Filter, skip LiteralPos, limit int) (*LiteralPage, error)
+	NearPass(ctx context.Context, model, after string, limit int) (made int, next string, err error)
+	NearOf(ctx context.Context, conceptID int64, model string, limit int) (edges []NearEdge, pending bool, err error)
+	CountNearWaiting(ctx context.Context) (int64, error)
+	Rows(ctx context.Context, p *Page) ([]Row, error)
+	ChangeTicks(ctx context.Context, since time.Time, bundleIDs []string, atRows int) (out []ChangeTick, cut bool, err error)
+	QueryTicks(ctx context.Context, since time.Time, bundleIDs []string, atRows int) (out []QueryTick, cut bool, err error)
+	QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, opts ...SendOption) error
+	RecentQueries(ctx context.Context, limit int) ([]QueryLogEntry, error)
+	QueriesBefore(ctx context.Context, before int64, tool, mode string, limit int) ([]QueryLogEntry, error)
+	QueryByID(ctx context.Context, id int64) (QueryLogEntry, error)
+	QueryStats(ctx context.Context) ([]QueryStats, error)
+	FoldQueryLog(ctx context.Context, limit int, now time.Time) (int, error)
+	PruneQueryLog(ctx context.Context, before time.Time, limit int) (int, error)
+	RelinkBundle(ctx context.Context, slug, path string, linksOf func(RelinkSource) ([]LinkInput, error), opts ...SendOption) (edges int, err error)
+	CountLinks(ctx context.Context, bundleID string) (int, error)
+	SetNormalisedWords(on bool)
+	SetWake(s *feedsignal.Signal)
+	Resends() ResendStats
+	SearchVector(ctx context.Context, query []float32, f *Filter, limit int) ([]Hit, error)
+	SearchFTS(ctx context.Context, text string, f *Filter, limit int) ([]Hit, error)
+	ExpireTaskLeases(ctx context.Context, limit int) ([]StaleTask, error)
+	GetTaskLease(ctx context.Context, conceptID int64) (TaskLease, bool, error)
+	ListTaskLeases(ctx context.Context, bundleID string) ([]TaskLease, error)
+	AddTaskNote(ctx context.Context, conceptID int64, tokenID, text string, audit AuditRow, b *Bundle, path string) (TaskNote, error)
+	ListTaskNotes(ctx context.Context, conceptID, before int64, limit int) ([]TaskNote, error)
+	CountTaskNotes(ctx context.Context, conceptIDs []int64) (map[int64]int, error)
+	TaskNoteHeads(ctx context.Context, conceptIDs []int64) (counts map[int64]int, heads map[int64]TaskNote, err error)
+	ClaimNextReadyTaskIn(ctx context.Context, b *Bundle, prefix, tokenID string, who Claimant, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error)
+	FillTaskRanks(ctx context.Context) (filled int, err error)
+	SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID string, audit AuditRow, b *Bundle, path string) error
+	RenumberTaskRanks(ctx context.Context, ranks []TaskRank) (written int, err error)
+	ClaimTask(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration, opts ...SendOption) (TaskLease, bool, error)
+	ClaimTaskRowBy(ctx context.Context, conceptID int64, tokenID string, who Claimant, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error)
+	RenewTaskLease(ctx context.Context, conceptID int64, tokenID string, lease time.Duration) (TaskLease, bool, error)
+	ReleaseTaskLease(ctx context.Context, conceptID int64, tokenID string) (bool, error)
+	CreateToken(ctx context.Context, name, hash, prefix string, scopes, bundleIDs []string, audit *AuditRow) (*Token, error)
+	CreateTokenWithGroups(ctx context.Context, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, audit *AuditRow) (*Token, error)
+	GetTokenByHash(ctx context.Context, hash string) (*Token, error)
+	GetTokenByName(ctx context.Context, name string) (*Token, error)
+	ListTokens(ctx context.Context) ([]Token, error)
+	RevokeToken(ctx context.Context, id string, audit *AuditRow) error
+	ReleaseTokenName(ctx context.Context, id string) (bool, error)
+	TouchToken(ctx context.Context, id string) error
+	GrowUsage(ctx context.Context, deltas []usage.Delta, opts ...SendOption) error
+	UsageRows(ctx context.Context, since time.Time, limit int) ([]UsageRow, error)
+	CreateUser(ctx context.Context, login, passwordHash string, audit *AuditRow) (*User, error)
+	GetUser(ctx context.Context, id string) (*User, error)
+	GetUserByLogin(ctx context.Context, login string) (*User, error)
+	ListUsers(ctx context.Context) ([]User, error)
+	SetUserPassword(ctx context.Context, id, passwordHash string, audit *AuditRow) error
+	SetUserDisabled(ctx context.Context, id string, disabled bool, audit *AuditRow) error
+	CreateSession(ctx context.Context, userID, hash string, ttl time.Duration, audit *AuditRow) (*Session, error)
+	GetSession(ctx context.Context, hash string) (*Session, error)
+	DeleteSession(ctx context.Context, hash string, audit *AuditRow) error
+	DeleteUserSessions(ctx context.Context, userID string, audit *AuditRow) (int, error)
+	ExpireSessions(ctx context.Context, limit int) (int, error)
+	ListVersions(ctx context.Context, conceptID int64) ([]Version, error)
+	ListVersionsPage(ctx context.Context, conceptID int64, before, limit int) ([]VersionSummary, error)
+	GetVersion(ctx context.Context, conceptID int64, n int) (*Version, error)
+	ImportBases(ctx context.Context, conceptIDs []int64) (map[int64]ImportBase, error)
+	StoredHashes(ctx context.Context, bundleID string) (map[string]StoredConcept, error)
+	UpsertConceptInSeq(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions, opts ...SendOption) (UpsertConceptResult, error)
+}
+
+// A *Repo is a Store.
+var _ Store = (*Repo)(nil)

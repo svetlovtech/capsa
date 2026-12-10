@@ -50,7 +50,7 @@ func addUser(t *testing.T, svc *Service, login string) *store.User {
 }
 
 // recentRows answers the audit log's last rows, newest first.
-func recentRows(t *testing.T, repo *store.Repo, n int) []store.AuditEntry {
+func recentRows(t *testing.T, repo store.Store, n int) []store.AuditEntry {
 	t.Helper()
 	rows, err := repo.RecentAudit(context.Background(), n)
 	require.NoError(t, err)

@@ -70,7 +70,7 @@ func (t *baseTransport) resetAll() {
 }
 
 // baseRepo is a repository on the server the client names, every request of it counted.
-func baseRepo(b *testing.B, c *helixdb.Client) (*store.Repo, *baseTransport) {
+func baseRepo(b *testing.B, c *helixdb.Client) (store.Store, *baseTransport) {
 	b.Helper()
 	t := &baseTransport{}
 	t.base = http.DefaultTransport

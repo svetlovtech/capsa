@@ -104,7 +104,7 @@ func newFaultClient(t *testing.T) (*helixdb.Client, *faultGun) {
 // faultService is a service over a fault client: the same graph as a plain one, with the gun beside
 // it. Reads and writes go through the one client, so a marker on a read's body is refused alike, and
 // every marker a test arms must be one no honest request of the test carries.
-func faultService(t *testing.T) (*Service, *store.Repo, *faultGun) {
+func faultService(t *testing.T) (*Service, store.Store, *faultGun) {
 	t.Helper()
 	client, gun := newFaultClient(t)
 	repo := store.New(client)

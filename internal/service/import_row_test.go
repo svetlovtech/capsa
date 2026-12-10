@@ -27,7 +27,7 @@ func linkedNotes(t *testing.T) string {
 }
 
 // rowService is a service on a client of its own: a test reaches the graph through it.
-func rowService(t *testing.T) (*Service, *store.Repo, *helixdb.Client) {
+func rowService(t *testing.T) (*Service, store.Store, *helixdb.Client) {
 	t.Helper()
 	client := testdb.New(t)
 	repo := store.New(client)
@@ -36,7 +36,7 @@ func rowService(t *testing.T) (*Service, *store.Repo, *helixdb.Client) {
 
 // assertImportRows holds the number of kb's import rows: in the audit log, and in the change feed
 // from its beginning, which is what memory_changes reads.
-func assertImportRows(t *testing.T, svc *Service, repo *store.Repo, want int) {
+func assertImportRows(t *testing.T, svc *Service, repo store.Store, want int) {
 	t.Helper()
 	logged := 0
 	for _, a := range auditEntries(t, repo) {

@@ -36,7 +36,7 @@ func h1hSizes() []int {
 
 // h1hLanded waits until the log lists n rows: an unawaited row is read at
 // once after its answer.
-func h1hLanded(ctx context.Context, b *testing.B, repo *store.Repo, n int) {
+func h1hLanded(ctx context.Context, b *testing.B, repo store.Store, n int) {
 	b.Helper()
 	for range 300 {
 		entries, err := repo.RecentQueries(ctx, n)

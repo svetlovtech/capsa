@@ -84,9 +84,9 @@ func (c Config) RerankerName() string {
 	return c.Reranker.Name()
 }
 
-// Service wires the repository, the embedding provider and the audit log.
+// Service wires a store, the embedding provider and the audit log.
 type Service struct {
-	repo   *store.Repo
+	repo   store.Store
 	embed  embed.Provider // nil: full-text search only
 	logger *slog.Logger
 	cfg    Config
@@ -97,8 +97,9 @@ type Service struct {
 	providerFailure atomic.Value
 }
 
-// New creates the service. provider may be nil: the service then searches through the word index only.
-func New(repo *store.Repo, provider embed.Provider, logger *slog.Logger, cfg Config) *Service {
+// New creates the service over a store. provider may be nil: the service then searches through the word index
+// only.
+func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Config) *Service { //nolint:gocritic // the shape every caller writes; a pointer here would change them all
 	if cfg.MaxLimit <= 0 {
 		cfg.MaxLimit = 50
 	}

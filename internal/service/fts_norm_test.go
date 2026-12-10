@@ -39,7 +39,7 @@ func TestNormalisedWordsPass(t *testing.T) {
 }
 
 // chunksWithoutNorm counts the graph's chunks that carry no `text_norm`.
-func chunksWithoutNorm(t *testing.T, repo *store.Repo) int {
+func chunksWithoutNorm(t *testing.T, repo store.Store) int {
 	t.Helper()
 	rows, err := repo.Rows(t.Context(), store.NewPage(helixdb.LabelChunk).Asc("$id").Limit(50).Props(store.PropTextNorm))
 	require.NoError(t, err)
