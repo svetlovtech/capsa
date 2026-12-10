@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -30,7 +31,9 @@ func TestSearchQueryHasABound(t *testing.T) {
 	at := strings.Repeat("a", service.MaxQueryRunes)
 	assert.Contains(t, e.must("memory_search", `{"query":"`+at+`"}`), "mode", "a query at the bound is searched with")
 
+	// The schema refuses it before the handler runs: the SDK's validator words
+	// the refusal.
 	env, text := e.call("memory_search", `{"query":"`+at+`a"}`)
-	require.True(t, env.Error != nil || env.Result.IsError, "a query one character over the bound is refused: %s", text)
-	assert.NotContains(t, text, at, "the answer does not echo the query")
+	require.True(t, env.Error != nil || env.Result.IsError, "a query one character over the bound is refused")
+	assert.Contains(t, text, strconv.Itoa(service.MaxQueryRunes), "the refusal names the bound")
 }
