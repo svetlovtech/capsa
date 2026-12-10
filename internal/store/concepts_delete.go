@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 
 	helix "github.com/helixdb/helix-db/sdks/go"
 
@@ -19,16 +21,19 @@ import (
 // the version it had) in the request that deleted it: a deleted concept is
 // never without its row. Only the named bundle's concepts are touched,
 // whatever their path; an unknown bundle has none to delete. An entry of a
-// task's journal is left: nothing takes it but its task's delete.
+// task's journal is left: nothing takes it but its task's delete — and a
+// task's delete takes each of its entries whole, with a row of its own.
 //
-// Not one transaction: one read names the candidates, then one request
-// deletes each — under the version the read saw, and the lease judged
-// inside the request on the server's clock. A concept rewritten meanwhile is
-// left alone: the rule keeps what another's write touched, and the prune does
-// not ask which way wrote it. All but the last request are unawaited: the
-// last awaited one makes them durable (doc.go, "A sequence of requests").
-// gone counts what this call deleted, kept what stands — held by a live
-// lease, or another's write moved it since the read.
+// Not one transaction: one read names the candidates and, in one read more,
+// the entries behind each of them, then one request deletes each — under
+// the version the read saw, and the lease judged inside the request on the
+// server's clock. A concept rewritten meanwhile is left alone: the rule
+// keeps what another's write touched, and the prune does not ask which way
+// wrote it. All but the last request are unawaited: the last awaited one
+// makes them durable (doc.go, "A sequence of requests"). gone counts what
+// this call deleted — the candidates alone, an entry with its task — kept
+// what stands: held by a live lease, or another's write moved it since the
+// read.
 func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths []string, audit *AuditRow) (gone, kept int64, err error) {
 	slug, err := r.bundleSlug(ctx, bundleID)
 	if errors.Is(err, ErrNotFound) {
@@ -41,11 +46,15 @@ func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths [
 	if err != nil {
 		return 0, 0, err
 	}
+	entries, err := r.entriesBehind(ctx, candidates, bundleID)
+	if err != nil {
+		return 0, 0, err
+	}
 	b := &Bundle{ID: bundleID, Slug: slug}
 	for i, c := range candidates {
 		// All but the last request are unawaited: the last awaited one
 		// makes them durable.
-		deleted, stood, err := r.pruneOne(ctx, b, c, audit, i == len(candidates)-1)
+		deleted, stood, err := r.pruneOne(ctx, b, c, entries[c.id], audit, i == len(candidates)-1)
 		if err != nil {
 			return gone, kept, err
 		}
@@ -145,18 +154,73 @@ func pruneCandidates(ctx context.Context, r *Repo, bundleID string, paths []stri
 	return candidates, native, total, nil
 }
 
+// entriesBehind names, in one read, the entries of each of the candidates
+// a delete may take: the concepts the HAS_NOTE edges of the candidates lead
+// to, with the task they hang under — the path and the version as the read
+// saw them. Only a Concept of the bundle is an entry; a note of the older
+// kind behind the same edge is not one, and goes as that edge's node. No
+// candidates: no request.
+func (r *Repo) entriesBehind(ctx context.Context, candidates []pruneCandidate, bundleID string) (map[int64][]pruneCandidate, error) {
+	entries := make(map[int64][]pruneCandidate, len(candidates))
+	ids := make([]int64, len(candidates))
+	for i, c := range candidates {
+		ids[i] = c.id
+	}
+	if len(ids) == 0 {
+		return entries, nil
+	}
+	q := helix.ReadQuery("prune_entries")
+	param := q.ParamArray("ids", ids, helix.ParamTypeI64())
+	// The shape ImportBases reads in: the edges say whose an entry is.
+	q.VarAs("edges", helix.G().N(helix.NodeParam(param.Name)).OutE(helixdb.EdgeHasNote).ValueMap("$from", "$to"))
+	q.VarAs("entries", helix.G().N(helix.NodeParam(param.Name)).Out(helixdb.EdgeHasNote).
+		ValueMap(propID, propPath, propVersion, "bundle_id"))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("edges", "entries"), &out); err != nil {
+		return nil, opErr(pruneOp, err)
+	}
+	edges, err := Rows(out["edges"])
+	if err != nil {
+		return nil, opErr(pruneOp, err)
+	}
+	owner := make(map[int64]int64, len(edges))
+	for i := range edges {
+		if err := edges[i].Err(); err != nil {
+			return nil, opErr(pruneOp, err)
+		}
+		owner[edges[i].Int64("$to")] = edges[i].Int64("$from")
+	}
+	rows, err := Rows(out["entries"])
+	if err != nil {
+		return nil, opErr(pruneOp, err)
+	}
+	for i := range rows {
+		if err := rows[i].Err(); err != nil {
+			return nil, opErr(pruneOp, err)
+		}
+		if rows[i].Str("bundle_id") != bundleID || rows[i].Str(propPath) == "" {
+			continue
+		}
+		if task, ok := owner[rows[i].ID()]; ok {
+			entries[task] = append(entries[task], pruneCandidate{rows[i].ID(), rows[i].Str(propPath), rows[i].Int(propVersion)})
+		}
+	}
+	return entries, nil
+}
+
 // pruneOne sends one candidate's delete — under the version the read saw,
 // the lease judged inside the request on the server's clock — and answers
 // what it came to: 1 deleted by this call, or 1 kept (a live lease on it, or
 // another's write moved it since the read); neither when another's delete
 // took it meanwhile. awaited says it is the prune's last request, the one
-// the others are made durable by.
-func (r *Repo) pruneOne(ctx context.Context, b *Bundle, c pruneCandidate, audit *AuditRow, awaited bool) (deleted, kept int64, err error) {
+// the others are made durable by. entries are the task's, as entriesBehind
+// read them; they count for nothing here: an entry goes with its task.
+func (r *Repo) pruneOne(ctx context.Context, b *Bundle, c pruneCandidate, entries []pruneCandidate, audit *AuditRow, awaited bool) (deleted, kept int64, err error) {
 	var opts []SendOption
 	if !awaited {
 		opts = append(opts, Unawaited())
 	}
-	ans, err := r.Send(ctx, deleteConceptWrite(b, c.id, c.version, c.path, audit), opts...)
+	ans, err := r.Send(ctx, deleteConceptWrite(b, c.id, c.version, c.path, entries, audit), opts...)
 	if err != nil {
 		return 0, 0, fmt.Errorf("%s: %w", pruneOp, err)
 	}
@@ -175,11 +239,31 @@ func (r *Repo) pruneOne(ctx context.Context, b *Bundle, c pruneCandidate, audit 
 // concept (its chunks, versions and notes) with its relationships — the
 // LINKS and CITES edges go with the node — the node, then the counter and
 // the row.
-func deleteConceptWrite(b *Bundle, id int64, version int, path string, audit *AuditRow) *writeBatch {
+//
+// A task takes its journal whole. Each entry entriesBehind read behind it
+// has a lane of its own under the task's — a task the request keeps is left
+// with its journal — where its chunks and versions go and its row is
+// written, as the task's are below; then the node. An entry is not asked
+// for its version: one rewritten since the read still hangs under the task,
+// and goes with it. What the read did not see — an entry written after it, a note of
+// the older kind — goes as the edge's node, with its relationships and
+// without a row.
+func deleteConceptWrite(b *Bundle, id int64, version int, path string, entries []pruneCandidate, audit *AuditRow) *writeBatch {
 	w := newWrite("delete_concept")
 	w.Bind("cn", ByID(w.I64s("ids", []int64{id})))
 	w.Project("cr", "cn", propVersion)
 	w.When("k", "cn", Of("cn", helix.PredEq(propVersion, w.I64("read_version", int64(version))), leaseFree()))
+	for i, e := range entries {
+		lane := fmt.Sprintf("e%d", i)
+		w.When(lane, "k", ByID(w.I64s("_entry_ids"+strconv.Itoa(i), []int64{e.id})))
+		w.DropChildren(lane+"_chunks", lane, lane, helixdb.EdgeHasChunk)
+		w.DropChildren(lane+"_versions", lane, lane, helixdb.EdgeHasVersion)
+		if audit != nil {
+			w.CounterIf(lane, helixdb.AuditCounter)
+			w.AuditIf(lane, *audit, b, e.path, map[string]any{"deleted": true, propVersion: e.version, propChanged: true})
+		}
+		w.DropNodes(lane+"_gone", lane, lane)
+	}
 	w.DropChildren("chunks", "k", "k", helixdb.EdgeHasChunk)
 	w.DropChildren("versions", "k", "k", helixdb.EdgeHasVersion)
 	// A task's journal goes with it: its notes hang behind HAS_NOTE.

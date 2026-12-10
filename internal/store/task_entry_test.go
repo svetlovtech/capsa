@@ -303,3 +303,56 @@ func TestNothingDeletesAnEntryOnItsOwn(t *testing.T) {
 	assert.Equal(t, int64(0), countNodes(ctx, t, r, helixdb.LabelChunk))
 	assert.Equal(t, int64(0), countEdges(ctx, t, r, helixdb.EdgeHasNote))
 }
+
+// A task's delete takes each of its entries whole. The prune deletes a task an import gave, and the
+// entries behind its HAS_NOTE edges go with it — their nodes, their chunks, their versions — each with a
+// row of the delete under its own path. The prune counts the task alone, and the journal of a task the
+// directory keeps stays.
+func TestTheTasksDeleteTakesItsEntriesWhole(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "journal")
+	const path, keptPath = "tasks/a", "tasks/kept"
+	task := func(at string) int64 {
+		c := concept(b.ID, at, "the task")
+		c.Type, c.Status = okf.TaskType, okf.TaskOpen
+		stored, err := r.UpsertConceptIf(ctx, c, actorAgent, WriteOptions{Imported: true})
+		require.NoError(t, err)
+		return stored.ID
+	}
+	a, kept := task(path), task(keptPath)
+	ep := path + "/" + entryName
+	_, err := r.UpsertConceptIf(ctx, entry(b, ep, "step one"), actorImport, WriteOptions{
+		Imported: true, MustNotExist: true, Chunks: chunks("step one"),
+		UnderTask: &UnderTask{ConceptID: a, Path: path}})
+	require.NoError(t, err)
+	keptEntry := keptPath + "/" + entryName
+	_, err = r.UpsertConceptIf(ctx, entry(b, keptEntry, "kept"), actorImport, WriteOptions{
+		Imported: true, MustNotExist: true,
+		UnderTask: &UnderTask{ConceptID: kept, Path: keptPath}})
+	require.NoError(t, err)
+	versions := countNodes(ctx, t, r, helixdb.LabelVersion)
+	rows := auditRowsOf(t, r, actionConceptDelete)
+
+	gone, held, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{keptPath}, &AuditRow{Actor: "cli:import", Action: actionConceptDelete})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), gone, "the task alone is counted")
+	assert.Zero(t, held)
+	assert.Zero(t, nodeRow(ctx, r, b.Slug+"/"+path).ID(), "the task is gone")
+	assert.Zero(t, nodeRow(ctx, r, b.Slug+"/"+ep).ID(), "its entry went with it")
+	assert.Zero(t, countNodes(ctx, t, r, helixdb.LabelChunk), "the entry's chunks went with it")
+	assert.Equal(t, versions-2, countNodes(ctx, t, r, helixdb.LabelVersion), "the task's version and the entry's went with them")
+	assert.Equal(t, rows+2, auditRowsOf(t, r, actionConceptDelete), "a row for the task and one for its entry")
+	audit, err := r.RecentAudit(ctx, 500)
+	require.NoError(t, err)
+	named := 0
+	for _, row := range audit {
+		if row.Action == actionConceptDelete && row.Path == ep {
+			named++
+		}
+	}
+	assert.Equal(t, 1, named, "the entry's row names the entry's path")
+
+	assert.Len(t, entriesOf(t, r, kept), 1, "the journal of a task the directory keeps stays")
+	assert.NotZero(t, nodeRow(ctx, r, b.Slug+"/"+keptEntry).ID())
+}
