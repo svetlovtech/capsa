@@ -12,11 +12,12 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
+	"github.com/svetlovtech/capsa/internal/store/storetest"
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The users' cases on PostgreSQL that the suite's function does not hold: two connections side by side, the
-// two hashes and TouchSession, which the interface does not carry.
+// The users' suite over the PostgreSQL store, and the cases its function does not hold: two connections side by
+// side, the two hashes and TouchSession, which the interface does not carry.
 
 // A password's hash and a session's length as the store holds them. The hash is a string the store never reads.
 const (
@@ -26,6 +27,11 @@ const (
 
 // sessionHashOf stands for a session's hash: sixty-four hex characters, another one per n.
 func sessionHashOf(n int) string { return fmt.Sprintf("%064x", n) }
+
+// TestSuiteUsers is the suite of the users, lifted from the graph's store: what it asserts is the same there.
+func TestSuiteUsers(t *testing.T) {
+	storetest.Users(t, newEmptyStore)
+}
 
 // usersStore is the store on an empty database, and the database: a test that holds a connection of its own
 // beside the store's asks for both.
