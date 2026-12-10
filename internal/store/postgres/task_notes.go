@@ -38,7 +38,7 @@ const noteHeads = `SELECT h.concept_id, h.n, n.id, n.at, COALESCE(n.data->>'acto
 
 // addNote appends a note to the journal of the task on the lane of taskLane, and reads the note back.
 const addNote = `INSERT INTO task_notes (concept_id, at, data)
-	SELECT id, now(), jsonb_build_object('actor', $4::text, 'text', $5::text)` + taskLane + ` RETURNING id, at`
+	SELECT concepts.id, now(), jsonb_build_object('actor', $4::text, 'text', $5::text)` + taskLane + ` RETURNING id, at`
 
 // noteText is a note's text as it is stored: trimmed, 1 to store.MaxTaskNoteText characters, with the bundle and
 // the path its audit row names. Anything else is ErrInvalidTaskNote, before anything is sent.

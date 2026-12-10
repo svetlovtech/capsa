@@ -56,13 +56,13 @@ func staleRows(ctx context.Context, q querier, statement string, limit int) ([]s
 	var stale []staleTask
 	for rows.Next() {
 		var (
-			c      staleTask
-			holder sql.NullString
+			c             staleTask
+			holder, token sql.NullString
 		)
-		if err := rows.Scan(&c.id, &c.path, &c.bundleID, &c.slug, &holder, &c.token); err != nil {
+		if err := rows.Scan(&c.id, &c.path, &c.bundleID, &c.slug, &holder, &token); err != nil {
 			return nil, mapErr(err)
 		}
-		c.holder = holder.String
+		c.holder, c.token = holder.String, token.String
 		stale = append(stale, c)
 	}
 	return stale, mapErr(rows.Err())

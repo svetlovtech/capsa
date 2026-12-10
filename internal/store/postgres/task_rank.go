@@ -20,13 +20,16 @@ import (
 const fillRanks = `UPDATE concepts SET rank = floor(extract(epoch FROM created_at) * 1000)::bigint
 	WHERE type = 'Task' AND rank IS NULL`
 
-// taskLane is the lane of a note and of a reorder, the WHERE of a statement whose first four parameters are the
-// task's id, its bundle's id, its path and the calling token: a Task in that bundle at that path, under the lease
-// rule of a put. The holder writes freely; another token's lease, ran out or not, refuses.
-const taskLane = ` WHERE id = $1 AND type = 'Task' AND bundle_id = $2 AND path = $3 AND (lease_token IS NULL OR lease_token = $4)`
+// taskLane is the lane of a note: the FROM and the WHERE of a statement whose first four parameters are the task's
+// id, its bundle's id, its path and the calling token. A Task in that bundle at that path, under the lease rule of a
+// put: the holder writes freely; another token's lease, ran out or not, refuses. setRank is the same lane written for
+// an UPDATE, where the target needs no name.
+const taskLane = ` FROM concepts WHERE concepts.id = $1 AND concepts.type = 'Task' AND concepts.bundle_id = $2 AND concepts.path = $3
+	AND (concepts.lease_token IS NULL OR concepts.lease_token = $4)`
 
 // setRank is the reorder.
-const setRank = `UPDATE concepts SET rank = $5` + taskLane
+const setRank = `UPDATE concepts SET rank = $5 WHERE concepts.id = $1 AND concepts.type = 'Task' AND concepts.bundle_id = $2
+	AND concepts.path = $3 AND (concepts.lease_token IS NULL OR concepts.lease_token = $4)`
 
 // renumberOne gives a task the rank it takes while the rank is the one that was read, or while it has none.
 const renumberOne = `UPDATE concepts SET rank = $1 WHERE id = $2 AND type = 'Task' AND ((rank IS NULL AND $3) OR rank = $4)`
