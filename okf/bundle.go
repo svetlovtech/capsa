@@ -241,7 +241,8 @@ const (
 	EdgeDependsOn = "depends_on"
 	// EdgeBlocks is its reverse, from the dependency to the task it holds up; it is computed and never written to a file.
 	EdgeBlocks = "blocks"
-	// EdgeHasNote goes from an entry of a task's journal to the task it names (the TaskKey extension key).
+	// EdgeHasNote goes from an entry of a task's journal to the task it names (the TaskKey extension key) — the
+	// way a file writes it. The store's edge HAS_NOTE goes the other way, from the task to the entry.
 	EdgeHasNote = "has_note"
 )
 
