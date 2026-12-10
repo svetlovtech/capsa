@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"embed"
+	"fmt"
 	"io/fs"
 )
 
@@ -12,5 +13,9 @@ var migrationFiles embed.FS
 
 // Schema answers the migrations this binary carries, in the order of their numbers: what New applies.
 func Schema() (fs.FS, error) {
-	return fs.Sub(migrationFiles, "migrations")
+	sub, err := fs.Sub(migrationFiles, "migrations")
+	if err != nil {
+		return nil, fmt.Errorf("the schema's files: %w", err)
+	}
+	return sub, nil
 }

@@ -41,11 +41,6 @@ func notBuilt(method string) error {
 // uniqueViolation is the SQLSTATE of a unique index refusing a value (23505).
 const uniqueViolation = "23505"
 
-// pgError is the driver's answer for a server's error. Its message is never read.
-type pgError interface {
-	SQLState() string
-}
-
 // mapErr makes the store's own error of a failed statement; nil stays nil. A call that was cut off answers the
 // context's error. A unique violation is store.UniqueViolationError, naming the index that refused the value, as
 // on HelixDB. Everything else is an Error by its code: the class is what the service may tell apart, and the
@@ -58,8 +53,7 @@ func mapErr(err error) error {
 		return err
 	}
 	out := &Error{SQLState: "unknown", err: err}
-	var pe *pgconn.PgError
-	if errors.As(err, &pe) {
+	if pe, ok := errors.AsType[*pgconn.PgError](err); ok {
 		out.SQLState = pe.Code
 		out.Constraint = pe.ConstraintName
 		if pe.Code == uniqueViolation {

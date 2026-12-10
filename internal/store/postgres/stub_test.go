@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var errorType = reflect.TypeOf((*error)(nil)).Elem()
+var errorType = reflect.TypeFor[error]()
 
 // familyStubs pins one family's stubs against its file: the names are exactly the methods stub_<family>.go
 // declares, and each that answers an error answers ErrNotBuilt, naming itself. No server is needed, since a
@@ -19,7 +19,7 @@ func familyStubs(t *testing.T, family string, names []string) {
 	t.Helper()
 	declared := stubbedIn(t, "stub_"+family+".go")
 	require.ElementsMatch(t, names, declared, "stub_%s.go and the list beside it differ", family)
-	typ := reflect.TypeOf(&Store{})
+	typ := reflect.TypeFor[*Store]()
 	for _, name := range names {
 		m, ok := typ.MethodByName(name)
 		require.True(t, ok, "%s is not a method of *Store", name)
@@ -38,7 +38,7 @@ func familyStubs(t *testing.T, family string, names []string) {
 		if !last.Type().Implements(errorType) {
 			continue
 		}
-		err, _ := last.Interface().(error)
+		err, _ := reflect.TypeAssert[error](last)
 		require.ErrorIs(t, err, ErrNotBuilt)
 		require.ErrorContains(t, err, name)
 	}
