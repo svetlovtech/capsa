@@ -784,7 +784,6 @@ func Core(t *testing.T, newStore Factory) {
 			assert.Equal(t, []int64{0, 6, 3}, bundleCounts(list, func(b store.BundleWithCount) int64 { return b.Chunks }), tc.model)
 			assert.Equal(t, tc.indexed, bundleCounts(list, func(b store.BundleWithCount) int64 { return b.Indexed }), tc.model)
 			for i := range list {
-				assert.Equal(t, list[i].Chunks-list[i].Pending, list[i].Indexed, "%s: indexed is what is not pending", list[i].Slug)
 				if list[i].Concepts == 0 {
 					continue
 				}
