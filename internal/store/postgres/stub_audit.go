@@ -9,7 +9,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/usage"
 )
 
-// Not built on PostgreSQL yet: the audit log's reads, the feed, the pulse, the seek, the usage and the tokens.
+// Not built on PostgreSQL yet: the audit log's reads, the feed, the pulse, the seek and the usage.
 // Every method in this file answers ErrNotBuilt. The family's port takes its methods
 // off, and deletes the file with its test.
 
@@ -33,32 +33,12 @@ func (s *Store) ChangesOf(_ context.Context, _ int64, _ int, _ []string, _ strin
 	return nil, 0, notBuilt("ChangesOf")
 }
 
-func (s *Store) CreateToken(_ context.Context, _, _, _ string, _, _ []string, _ *store.AuditRow) (*store.Token, error) {
-	return nil, notBuilt("CreateToken")
-}
-
-func (s *Store) CreateTokenWithGroups(_ context.Context, _, _, _ string, _, _, _ []string, _ *store.AuditRow) (*store.Token, error) {
-	return nil, notBuilt("CreateTokenWithGroups")
-}
-
 func (s *Store) FirstChangeSince(_ context.Context, _ time.Time) (_ int64, _ bool, _ error) {
 	return 0, false, notBuilt("FirstChangeSince")
 }
 
-func (s *Store) GetTokenByHash(_ context.Context, _ string) (*store.Token, error) {
-	return nil, notBuilt("GetTokenByHash")
-}
-
-func (s *Store) GetTokenByName(_ context.Context, _ string) (*store.Token, error) {
-	return nil, notBuilt("GetTokenByName")
-}
-
 func (s *Store) GrowUsage(_ context.Context, _ []usage.Delta, _ ...store.SendOption) error {
 	return notBuilt("GrowUsage")
-}
-
-func (s *Store) ListTokens(_ context.Context) ([]store.Token, error) {
-	return nil, notBuilt("ListTokens")
 }
 
 func (s *Store) QueryTicks(_ context.Context, _ time.Time, _ []string, _ int) ([]store.QueryTick, bool, error) {
@@ -67,18 +47,6 @@ func (s *Store) QueryTicks(_ context.Context, _ time.Time, _ []string, _ int) ([
 
 func (s *Store) RecentChanges(_ context.Context, _ int, _ []string) ([]store.Change, int64, error) {
 	return nil, 0, notBuilt("RecentChanges")
-}
-
-func (s *Store) ReleaseTokenName(_ context.Context, _ string) (bool, error) {
-	return false, notBuilt("ReleaseTokenName")
-}
-
-func (s *Store) RevokeToken(_ context.Context, _ string, _ *store.AuditRow) error {
-	return notBuilt("RevokeToken")
-}
-
-func (s *Store) TouchToken(_ context.Context, _ string) error {
-	return notBuilt("TouchToken")
 }
 
 func (s *Store) UsageRows(_ context.Context, _ time.Time, _ int) ([]store.UsageRow, error) {
