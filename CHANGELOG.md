@@ -2,6 +2,7 @@
 
 ### Added
 
+- **init** — with `--database`, the address of an existing PostgreSQL server, `capsa init` prepares it as a superuser's connection can: the `shared_preload_libraries` line for the server's next start, a marked role with a generated password, its database, the two extensions, and the ledger as at every start; what no SQL can do — the extensions' packages and the restart — is named for the administrator, and a second run finishes.
 - **adminui** — the Bundles block of System — Tokens shows a bundle's manifest: a read-only bundle says «read-only», a bundle whose fields make edges says «N fields mapped» and opens the pairs with the write policy; nothing of it is changed there, the bundle's `index.md` is the way.
 - **bundle** — `x-capsa-write: read_only` in a bundle's manifest makes the bundle read-only for every token: a write through MCP, the console's editor or `capsa lint --fix` is refused with the reason and the way, and only `capsa import` writes it.
 - **import** — a file is not stored over a change made in capsa since the last import: the document counts it `kept` when the file did not change and a conflict when it did, and `--yes` takes the files of a conflict. Under `--prune` a concept written in capsa since stays, counted `kept_native`.

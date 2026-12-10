@@ -120,13 +120,6 @@ an issue with a closing keyword (`closes #12`) so it closes on merge.
 5. Update `CHANGELOG.md` under `[Unreleased]` for anything a user would notice,
    and the README when a flag, a variable or a tool changes.
 
-## HelixDB image updates
-
-The [HelixDB image watch](.github/workflows/helix-watch.yml) runs every Monday
-at 08:17 UTC and opens an upgrade checklist when a tag of the server image is
-newer than the Compose pin. To test the comparison, use **Run workflow** and set
-`expect` to a tag such as `v0.0.99`.
-
 ## Security reports
 
 Do not open a public issue for a vulnerability. Use GitHub Private Vulnerability
