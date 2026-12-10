@@ -264,10 +264,12 @@ func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, ch
 	query := `UPDATE concepts SET type = $1, status = $2, content_hash = $3, version = $4, near_queued = $5, updated_at = now(), data = $6::jsonb,
 		rank = CASE WHEN NOT $7 THEN rank WHEN $8::bigint IS NOT NULL THEN $8::bigint ELSE COALESCE(rank, $9::bigint) END
 		WHERE id = $10 AND version = $11`
-	rule, token := leaseRule(o, len(args)+1)
+	rule, token, guarded := leaseRule(o, len(args)+1)
 	why := []any{stored.ID}
-	if token != nil {
-		args, why = append(args, token), append(why, token)
+	if guarded {
+		if token != nil {
+			args, why = append(args, token), append(why, token)
+		}
 		//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 		query += ` AND ` + rule
 	}
@@ -276,10 +278,12 @@ func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, ch
 		return fmt.Errorf("upsert concept: %w", mapErr(err))
 	}
 	if n, err := written.RowsAffected(); err != nil || n == 0 {
-		// Nothing was written: the concept moved on since the read, or the lease rule refused the write.
+		// Nothing was written: the concept moved on since the read, or the lease rule refused the write. The rule
+		// is written again at its place in the diagnostic: its parameter is the diagnostic's second.
 		var version int
 		var passes bool
-		err := tx.QueryRowContext(ctx, `SELECT version, `+rule+` FROM concepts WHERE id = $1`, why...).Scan(&version, &passes)
+		diagnostic, _, _ := leaseRule(o, 2)
+		err := tx.QueryRowContext(ctx, `SELECT version, `+diagnostic+` FROM concepts WHERE id = $1`, why...).Scan(&version, &passes)
 		switch {
 		case errors.Is(err, sql.ErrNoRows) && o.ExpectedVersion > 0:
 			return &store.VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
@@ -330,17 +334,18 @@ func writeUnder(ctx context.Context, tx *sql.Tx, id int64, slug string, version 
 
 // leaseRule is the SQL condition that lets a changed write through under the options, on the server's clock: no
 // rule says true; AnyLeaseRefuses — a live lease refuses the write, whoever holds it; ExceptLeaseOf — another
-// token's lease refuses it, ran out or not. token is the rule's parameter (n its number), nil when it has none.
+// token's lease refuses it, ran out or not. token is the rule's parameter (n its number), nil when it has none;
+// guarded is false when the write carries no rule.
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
-func leaseRule(o store.WriteOptions, n int) (rule string, token any) {
+func leaseRule(o store.WriteOptions, n int) (rule string, token any, guarded bool) {
 	switch {
 	case o.AnyLeaseRefuses:
-		return `(lease_token IS NULL OR lease_until <= now())`, nil
+		return `(lease_token IS NULL OR lease_until <= now())`, nil, true
 	case o.ExceptLeaseOf != "":
-		return `(lease_token IS NULL OR lease_token = $` + strconv.Itoa(n) + `)`, o.ExceptLeaseOf
+		return `(lease_token IS NULL OR lease_token = $` + strconv.Itoa(n) + `)`, o.ExceptLeaseOf, true
 	}
-	return `true`, nil
+	return `true`, nil, false
 }
 
 // writeDetail is the audit row's detail of a concept write: what the write did — created, changed, at which version,
