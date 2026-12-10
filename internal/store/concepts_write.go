@@ -345,9 +345,11 @@ func (x *conceptRequest) head() {
 }
 
 // taskGuard is the read a write under a task begins with (WriteOptions.UnderTask): the task's node by
-// its id — a Task of the bundle at that path — under the lease rule of underTaskRule, in tk. Every
-// lane hangs under tk, so one that refused the write writes nothing. The lease that refused it is read
-// in the same request (held), for the answer to name the holder.
+// its id — a Task of the bundle at that path — read twice. tu is the task as it stands: the parent of
+// the lanes that change nothing, for a lease never refuses an unchanged write (lease.go). tk is the same
+// read under the lease rule of underTaskRule: the parent of the lanes that write, so one that refused the
+// write writes nothing. The lease that refused it is read in the same request (held), for the answer to
+// name the holder.
 func (x *conceptRequest) taskGuard() {
 	o := x.o
 	if o.UnderTask == nil {
@@ -360,12 +362,12 @@ func (x *conceptRequest) taskGuard() {
 	}
 	rule, refused := underTaskRule(token, o.AnyLeaseRefuses)
 	w.Bind("t", taskNode(o.UnderTask.ConceptID))
-	w.When("tk", "t", Of("t",
+	w.When("tu", "t", Of("t",
 		helix.PredEq(propType, okf.TaskType),
 		helix.PredEq("bundle", x.f.slug),
 		helix.PredEq(propPath, w.Str("task_path", o.UnderTask.Path)),
-		rule,
 	))
+	w.When("tk", "tu", Of("tu", rule))
 	w.Bind("held", taskNode(o.UnderTask.ConceptID).
 		Where(helix.PredAnd(helix.PredEq(propType, okf.TaskType), refused)).
 		ValueMap(leaseHolder, leaseUntil))
@@ -383,11 +385,20 @@ func underTaskRule(token string, anyRefuses bool) (rule, refused helix.Predicate
 	return exceptLeaseOf(token), leaseOfAnother(token)
 }
 
-// anchor is the variable a lane hangs under: the concept by its key, or —
-// under a task — the task's guarded read.
+// anchor is the variable a lane that writes hangs under: the concept by its key, or — under a task —
+// the task's guarded read.
 func (x *conceptRequest) anchor() string {
 	if x.o.UnderTask != nil {
 		return "tk"
+	}
+	return "cn"
+}
+
+// unchangedAnchor is the variable the lanes that change nothing hang under: the concept by its key or,
+// under a task, the task's plain read — a lease never refuses an unchanged write.
+func (x *conceptRequest) unchangedAnchor() string {
+	if x.o.UnderTask != nil {
+		return "tu"
 	}
 	return "cn"
 }
@@ -653,7 +664,7 @@ func (x *conceptRequest) tagRows(lane string) {
 func (x *conceptRequest) unchangedLanes() {
 	w := x.w
 	// The rows at the version the read saw.
-	w.When("u", x.anchor(), Of("cn", helix.PredEq(propVersion, x.read)))
+	w.When("u", x.unchangedAnchor(), Of("cn", helix.PredEq(propVersion, x.read)))
 	same := []helix.Predicate{helix.PredEq("content_hash", x.hash)}
 	if x.expected != nil {
 		same = append(same, helix.PredEq(propVersion, *x.expected))
@@ -679,8 +690,14 @@ func (x *conceptRequest) unchangedLanes() {
 // rank gets its default; then what hangs under it now, and the row.
 func (x *conceptRequest) changedLane() {
 	w, c, o, p := x.w, x.c, x.o, x.p
-	// The changed write, and its lease rule.
-	w.When("uch", "u", Of("u", laneGuard(o, append([]helix.Predicate{helix.PredNeq("content_hash", x.hash)}, x.atExpected()...)...)...))
+	// The changed write, and its lease rule. Under a task it hangs under the task's guarded read, not
+	// under the plain read of the lanes that change nothing.
+	rows := "u"
+	if o.UnderTask != nil {
+		w.When("uu", x.anchor(), Of("cn", helix.PredEq(propVersion, x.read)))
+		rows = "uu"
+	}
+	w.When("uch", rows, Of(rows, laneGuard(o, append([]helix.Predicate{helix.PredNeq("content_hash", x.hash)}, x.atExpected()...)...)...))
 	w.DropEdges("old_links", "uch", "uch", helixdb.EdgeLinks)
 	w.DropEdges("old_tags", "uch", "uch", helixdb.EdgeHasTag)
 	// The near edges go, out and in: the scores stood on vectors that are

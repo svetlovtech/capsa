@@ -177,7 +177,8 @@ func TestUpsertConceptUnderTask(t *testing.T) {
 }
 
 // A later write of an entry's path stands under the same rule: the holder changes it, and the edge of its
-// task is made again — one stands; another token's lease refuses a write, changed or not.
+// task is made again — one stands. Another token's lease refuses a write that changes the entry, and no
+// row is written for it; a write that changes nothing is never refused by a lease — a no-op with its row.
 func TestUpsertConceptUnderTaskLaterWrites(t *testing.T) {
 	r := newRepo(t)
 	b := seedBundle(t, r, "journal")
@@ -204,14 +205,18 @@ func TestUpsertConceptUnderTaskLaterWrites(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, UpsertConceptResult{ID: first.ID, Changed: false, Version: 2}, res, "a no-op answers the stored version")
 
-	// Another token's lease: nothing writes, changed or not, and no row.
+	// Another token's lease: a change is refused, and no row is written for it.
 	lease(t, r, task, other, 60_000)
 	rows := auditRowsOf(t, r, ActionTaskEntry)
-	_, err = later(me, "step two", 2)
-	require.ErrorIs(t, err, ErrLeaseHeld)
 	_, err = later(me, "step three", 2)
 	require.ErrorIs(t, err, ErrLeaseHeld)
 	assert.Equal(t, rows, auditRowsOf(t, r, ActionTaskEntry), "a refused later write writes no row")
+	// The stored content again: a no-op under another token's lease, with the row of an unchanged write.
+	res, err = later(me, "step two", 2)
+	require.NoError(t, err)
+	assert.Equal(t, UpsertConceptResult{ID: first.ID, Changed: false, Version: 2}, res, "an unchanged write is never refused by a lease")
+	assert.Equal(t, rows+1, auditRowsOf(t, r, ActionTaskEntry), "the row of an unchanged write")
+	assert.Equal(t, 2, nodeRow(t.Context(), r, b.Slug+"/"+ep, propVersion).Int(propVersion), "no version is written")
 	// The new holder does.
 	res, err = later(other, "step three", 2)
 	require.NoError(t, err)
