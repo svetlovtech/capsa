@@ -6,10 +6,10 @@ import (
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
-	usage "github.com/svetlovtech/capsa/internal/usage"
+	"github.com/svetlovtech/capsa/internal/usage"
 )
 
-// Not built on PostgreSQL yet: the audit log's reads, the feed, the pulse, the seek, the query log, the usage and the tokens.
+// Not built on PostgreSQL yet: the audit log's reads, the feed, the pulse, the seek, the fold and the prune of the query log, the usage and the tokens.
 // Every method in this file answers ErrNotBuilt. The family's port takes its methods
 // off, and deletes the file with its test.
 
@@ -45,7 +45,7 @@ func (s *Store) CreateTokenWithGroups(_ context.Context, _, _, _ string, _, _, _
 	return nil, notBuilt("CreateTokenWithGroups")
 }
 
-func (s *Store) FirstChangeSince(_ context.Context, _ time.Time) (int64, bool, error) {
+func (s *Store) FirstChangeSince(_ context.Context, _ time.Time) (_ int64, _ bool, _ error) {
 	return 0, false, notBuilt("FirstChangeSince")
 }
 
@@ -73,22 +73,6 @@ func (s *Store) PruneQueryLog(_ context.Context, _ time.Time, _ int) (int, error
 	return 0, notBuilt("PruneQueryLog")
 }
 
-func (s *Store) QueriesBefore(_ context.Context, _ int64, _, _ string, _ int) ([]store.QueryLogEntry, error) {
-	return nil, notBuilt("QueriesBefore")
-}
-
-func (s *Store) QueryByID(_ context.Context, _ int64) (store.QueryLogEntry, error) {
-	return store.QueryLogEntry{}, notBuilt("QueryByID")
-}
-
-func (s *Store) QueryLog(_ context.Context, _, _, _, _, _ string, _ time.Duration, _ int, _ *float32, _ []string, _ ...store.SendOption) error {
-	return notBuilt("QueryLog")
-}
-
-func (s *Store) QueryStats(_ context.Context) ([]store.QueryStats, error) {
-	return nil, notBuilt("QueryStats")
-}
-
 func (s *Store) QueryTicks(_ context.Context, _ time.Time, _ []string, _ int) ([]store.QueryTick, bool, error) {
 	return nil, false, notBuilt("QueryTicks")
 }
@@ -99,10 +83,6 @@ func (s *Store) RecentAudit(_ context.Context, _ int) ([]store.AuditEntry, error
 
 func (s *Store) RecentChanges(_ context.Context, _ int, _ []string) ([]store.Change, int64, error) {
 	return nil, 0, notBuilt("RecentChanges")
-}
-
-func (s *Store) RecentQueries(_ context.Context, _ int) ([]store.QueryLogEntry, error) {
-	return nil, notBuilt("RecentQueries")
 }
 
 func (s *Store) ReleaseTokenName(_ context.Context, _ string) (bool, error) {
