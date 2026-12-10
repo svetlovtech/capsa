@@ -1,0 +1,252 @@
+package storetest
+
+import (
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// claimNext claims the first ready task of the bundle under the path prefix, as a worker does.
+func claimNext(t *testing.T, r store.Store, b *store.Bundle, prefix, token, holder string) (store.ClaimedTaskRow, bool) {
+	t.Helper()
+	got, ok, err := r.ClaimNextReadyTaskIn(t.Context(), b, prefix, token, store.Claimant{Holder: holder}, testLease)
+	require.NoError(t, err)
+	return got, ok
+}
+
+// setStatus rewrites a task's status, as a transition's status write would: the body as it stands, the status in
+// the file, at the version read.
+func setStatus(t *testing.T, r store.Store, b *store.Bundle, path, status string) {
+	t.Helper()
+	c, err := r.GetConceptOf(t.Context(), b, path)
+	require.NoError(t, err)
+	_, err = r.UpsertConceptIn(t.Context(), taskConcept(b.ID, path, status, c.Body), b, actorAgent,
+		store.WriteOptions{ExpectedVersion: c.Version})
+	require.NoError(t, err)
+}
+
+// setRank gives a task its rank, as a reorder does.
+func setRank(t *testing.T, r store.Store, b *store.Bundle, path string, id, rank int64) {
+	t.Helper()
+	require.NoError(t, r.SetTaskRank(t.Context(), id, rank, tokenID(1),
+		store.AuditRow{TokenID: tokenID(1), Actor: actorAgent}, b, path))
+}
+
+// The queue: path order; blocked, busy, in_progress, another type and another bundle skipped; the prefix narrows
+// it; a task with no status is open; a dependency done makes the next one ready; an open task whose lease ran out
+// is claimable again.
+func claimNextReadyTask(t *testing.T, r store.Store) {
+	t.Helper()
+	b := seedBundle(t, r, "queue")
+	other := seedBundle(t, r, "elsewhere")
+	seedPlain(t, r, b, "tasks/not-a-task") // a Playbook in the tasks directory
+	seedTaskStatus(t, r, b, "tasks/00-dependency", okf.TaskInProgress)
+	// The blocked task waits for the dependency, by the link its write makes.
+	seedTaskWithLinks(t, r, b, "tasks/01-blocked", okf.TaskOpen, okf.EdgeDependsOn, "tasks/00-dependency")
+	readyA := seedTaskStatus(t, r, b, "tasks/02-ready", okf.TaskOpen)
+	seedTaskStatus(t, r, b, "work/03-ready", okf.TaskOpen)
+	busy := seedTaskStatus(t, r, b, "tasks/04-busy", okf.TaskOpen)
+	seedTaskStatus(t, r, b, "tasks/05-in-progress", okf.TaskInProgress)
+	seedTaskStatus(t, r, other, "tasks/06-other-bundle", okf.TaskOpen)
+	seedTaskStatus(t, r, b, "tasks/07-no-status", okf.StatusStable) // no status at all: open
+	ranOut := seedTaskStatus(t, r, b, "tasks/08-ran-out", okf.TaskOpen)
+	leaseHeldBy(t, r, busy, tokenID(9), "busy", testLease)
+	leaseRanOut(t, r, ranOut, tokenID(8), "ran-out")
+
+	got, ok := claimNext(t, r, b, "", tokenID(1), "w1")
+	require.True(t, ok)
+	assert.Equal(t, "tasks/02-ready", got.Path, "the first ready task in path order")
+	assert.Equal(t, readyA, got.ConceptID, "with the lease that was just created")
+	assert.Equal(t, tokenID(1), got.TokenID)
+	assert.Equal(t, "w1", got.Holder)
+	assert.True(t, got.Live)
+	assert.Equal(t, 1, got.Version, "the version the claim read")
+	assert.WithinDuration(t, time.Now().Add(testLease), got.LeaseUntil, time.Minute)
+
+	got, ok = claimNext(t, r, b, "work", tokenID(1), "w1")
+	require.True(t, ok)
+	assert.Equal(t, "work/03-ready", got.Path, "the prefix narrows the queue to work/")
+	_, ok = claimNext(t, r, b, "work", tokenID(1), "w1")
+	assert.False(t, ok, "nothing left under the prefix")
+	_, ok = claimNext(t, r, b, "tasks/02-ready", tokenID(1), "w1")
+	assert.False(t, ok, "a key the queue already claimed is held, prefix whole or not")
+	got, ok = claimNext(t, r, b, "", tokenID(1), "w1")
+	require.True(t, ok)
+	assert.Equal(t, "tasks/07-no-status", got.Path, "the task that has no status at all is open, and the busy one is skipped")
+
+	setStatus(t, r, b, "tasks/00-dependency", okf.TaskDone) // the dependency is done: the blocked task becomes ready
+	got, ok = claimNext(t, r, b, "", tokenID(1), "w1")
+	require.True(t, ok)
+	assert.Equal(t, "tasks/01-blocked", got.Path, "ready by its dependency's status")
+
+	got, ok = claimNext(t, r, b, "", tokenID(2), "w2")
+	require.True(t, ok)
+	assert.Equal(t, "tasks/08-ran-out", got.Path, "an open task whose lease ran out is claimable")
+	lease := leaseOf(t, r, ranOut)
+	assert.Equal(t, tokenID(2), lease.TokenID, "and the new claimer holds it")
+
+	_, ok = claimNext(t, r, b, "", tokenID(1), "w1")
+	assert.False(t, ok, "the in_progress task is not the queue's to hand out, and the busy one is held")
+	got, ok = claimNext(t, r, other, "tasks/06-other-bundle", tokenID(1), "w1")
+	require.True(t, ok, "each bundle is its own queue, and a prefix that names one task whole is its first row")
+	assert.Equal(t, "tasks/06-other-bundle", got.Path)
+	_, ok = claimNext(t, r, &store.Bundle{ID: "00000000-0000-0000-0000-000000000000"}, "", tokenID(1), "w1")
+	assert.False(t, ok, "an unknown bundle: nothing ready, no error")
+}
+
+// seedTaskWithLinks stores a Task concept with the status and the links its write makes, and gives its id.
+func seedTaskWithLinks(t *testing.T, r store.Store, b *store.Bundle, path, status, kind, to string) int64 {
+	t.Helper()
+	res, err := r.UpsertConceptIn(t.Context(), taskConcept(b.ID, path, status, "seeded"), b, actorAgent,
+		store.WriteOptions{Links: []store.LinkInput{{Kind: kind, Path: to}}})
+	require.NoError(t, err)
+	require.True(t, res.Created)
+	return res.ID
+}
+
+// Three workers pull from the queue at once and get three different tasks.
+func claimNextReadyTaskConcurrently(t *testing.T, r store.Store) {
+	t.Helper()
+	ctx := t.Context()
+	b := seedBundle(t, r, "queue")
+	for _, p := range []string{"tasks/a", "tasks/b", "tasks/c"} {
+		seedTaskStatus(t, r, b, p, okf.TaskOpen)
+	}
+	const workers = 3
+	start := make(chan struct{})
+	paths := make(chan string, workers)
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Go(func() {
+			<-start
+			got, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "", tokenID(i), store.Claimant{Holder: fmt.Sprintf("w%d", i)}, testLease)
+			assert.NoError(t, err)
+			if ok {
+				paths <- got.Path
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	close(paths)
+	var got []string
+	for p := range paths {
+		got = append(got, p)
+	}
+	assert.ElementsMatch(t, []string{"tasks/a", "tasks/b", "tasks/c"}, got, "every worker got a task, no two the same")
+	leases, err := r.ListTaskLeases(ctx, b.ID)
+	require.NoError(t, err)
+	assert.Len(t, leases, 3)
+}
+
+// A queue of N tasks and M workers pulling until nothing is ready: none left, none taken twice.
+func claimNextReadyTaskDrainsTheQueue(t *testing.T, r store.Store) {
+	t.Helper()
+	ctx := t.Context()
+	b := seedBundle(t, r, "drain")
+	want := make([]string, 0, 12)
+	for i := range 12 {
+		p := fmt.Sprintf("tasks/t-%02d", i)
+		want = append(want, p)
+		seedTaskStatus(t, r, b, p, okf.TaskOpen)
+	}
+	const workers = 4
+	var mu sync.Mutex
+	taken := map[string]int{}
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	workersDone := make(chan error, workers)
+	for i := range workers {
+		wg.Go(func() {
+			<-start
+			for {
+				got, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "", tokenID(i), store.Claimant{}, testLease)
+				if err != nil {
+					workersDone <- err
+					return
+				}
+				if !ok {
+					return
+				}
+				mu.Lock()
+				taken[got.Path]++
+				mu.Unlock()
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	close(workersDone)
+	for err := range workersDone {
+		assert.NoError(t, err)
+	}
+	assert.Len(t, taken, 12, "every task was taken")
+	for _, p := range want {
+		assert.Equal(t, 1, taken[p], "%s was taken once", p)
+	}
+	leases, err := r.ListTaskLeases(ctx, b.ID)
+	require.NoError(t, err)
+	assert.Len(t, leases, 12)
+}
+
+// The queue is in the board's order: the lowest rank first, whatever the path; a tie is in path order. A negative
+// rank is a rank. The prefix still narrows the queue, beside the order.
+func claimNextReadyTaskIsTheBoardsOrder(t *testing.T, r store.Store) {
+	t.Helper()
+	b := seedBundle(t, r, "board")
+	a := seedTaskStatus(t, r, b, "tasks/a", okf.TaskOpen)
+	c := seedTaskStatus(t, r, b, "tasks/c", okf.TaskOpen)
+	mid := seedTaskStatus(t, r, b, "tasks/b", okf.TaskOpen)
+	setRank(t, r, b, "tasks/c", c, 1)
+	setRank(t, r, b, "tasks/a", a, 2)
+	setRank(t, r, b, "tasks/b", mid, 3)
+	got, ok := claimNext(t, r, b, "", tokenID(1), "w1")
+	require.True(t, ok)
+	assert.Equal(t, "tasks/c", got.Path, "the lowest rank is the queue's first, whatever the path")
+	got, ok = claimNext(t, r, b, "", tokenID(1), "w1")
+	require.True(t, ok)
+	assert.Equal(t, "tasks/a", got.Path)
+	got, ok = claimNext(t, r, b, "", tokenID(1), "w1")
+	require.True(t, ok)
+	assert.Equal(t, "tasks/b", got.Path)
+
+	// A tie: two tasks at one rank come in path order, and before a higher one.
+	x := seedTaskStatus(t, r, b, "tasks/x-tie", okf.TaskOpen)
+	y := seedTaskStatus(t, r, b, "tasks/y-tie", okf.TaskOpen)
+	late := seedTaskStatus(t, r, b, "tasks/a-late", okf.TaskOpen)
+	setRank(t, r, b, "tasks/x-tie", x, 10)
+	setRank(t, r, b, "tasks/y-tie", y, 10)
+	setRank(t, r, b, "tasks/a-late", late, 11)
+	for _, p := range []string{"tasks/x-tie", "tasks/y-tie", "tasks/a-late"} {
+		got, ok = claimNext(t, r, b, "", tokenID(1), "w1")
+		require.True(t, ok)
+		assert.Equal(t, p, got.Path)
+	}
+
+	// A negative rank is a rank: the lowest comes first.
+	low := seedTaskStatus(t, r, b, "tasks/z-below", okf.TaskOpen)
+	setRank(t, r, b, "tasks/z-below", low, -5)
+	got, ok = claimNext(t, r, b, "", tokenID(1), "w1")
+	require.True(t, ok)
+	assert.Equal(t, "tasks/z-below", got.Path)
+
+	// The prefix still narrows the queue, to a path prefix of the board.
+	p1 := seedTaskStatus(t, r, b, "work/first", okf.TaskOpen)
+	p2 := seedTaskStatus(t, r, b, "tasks/under-tasks", okf.TaskOpen)
+	setRank(t, r, b, "tasks/under-tasks", p2, -9)
+	got, ok = claimNext(t, r, b, "work", tokenID(1), "w1")
+	require.True(t, ok)
+	assert.Equal(t, p1, got.ConceptID, "the prefix is a filter beside the order, not the order itself")
+	_, ok = claimNext(t, r, b, "work", tokenID(1), "w1")
+	assert.False(t, ok, "nothing left under the prefix, whatever its rank elsewhere")
+	got, ok = claimNext(t, r, b, "", tokenID(1), "w1")
+	require.True(t, ok)
+	assert.Equal(t, "tasks/under-tasks", got.Path)
+}

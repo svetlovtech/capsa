@@ -28,6 +28,14 @@ func Tasks(t *testing.T, newStore Factory) {
 	t.Run("a claim reads the journal back", func(t *testing.T) { claimReadsTheJournalBack(t, newStore(t)) })
 	t.Run("a note is not OKF content", func(t *testing.T) { taskNoteIsNotOKFContent(t, newStore(t)) })
 	t.Run("a task's delete drops its notes", func(t *testing.T) { taskDeleteDropsItsNotes(t, newStore(t)) })
+	t.Run("the queue hands the first ready task", func(t *testing.T) { claimNextReadyTask(t, newStore(t)) })
+	t.Run("the queue is in the board's order", func(t *testing.T) { claimNextReadyTaskIsTheBoardsOrder(t, newStore(t)) })
+	t.Run("three workers pull three different tasks", func(t *testing.T) {
+		claimNextReadyTaskConcurrently(t, newStore(t))
+	})
+	t.Run("workers drain the queue, none taken twice", func(t *testing.T) {
+		claimNextReadyTaskDrainsTheQueue(t, newStore(t))
+	})
 	t.Run("a reorder is one guarded set", func(t *testing.T) { setTaskRank(t, newStore(t)) })
 	t.Run("a renumber is guarded and writes no row", func(t *testing.T) { renumberTaskRanks(t, newStore(t)) })
 	t.Run("a task written with no rank takes its creation time", func(t *testing.T) {
