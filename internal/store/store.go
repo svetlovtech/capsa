@@ -71,6 +71,8 @@ type Store interface {
 	CountLinks(ctx context.Context, bundleID string) (int, error)
 	SetNormalisedWords(on bool)
 	SetWake(s *feedsignal.Signal)
+	// Close releases the store's connections to the database: a process's end.
+	Close() error
 	Resends() ResendStats
 	SearchVector(ctx context.Context, query []float32, f *Filter, limit int) ([]Hit, error)
 	SearchFTS(ctx context.Context, text string, f *Filter, limit int) ([]Hit, error)
@@ -98,6 +100,9 @@ type Store interface {
 	ReleaseTokenName(ctx context.Context, id string) (bool, error)
 	TouchToken(ctx context.Context, id string) error
 	GrowUsage(ctx context.Context, deltas []usage.Delta, opts ...SendOption) error
+	// Grow is the usage meter's sink (usage.Sink): the deltas grow their rows. A process binds its meter to the
+	// store as this interface, never to one store's concrete type.
+	Grow(ctx context.Context, deltas []usage.Delta) error
 	UsageRows(ctx context.Context, since time.Time, limit int) ([]UsageRow, error)
 	CreateUser(ctx context.Context, login, passwordHash string, audit *AuditRow) (*User, error)
 	GetUser(ctx context.Context, id string) (*User, error)
