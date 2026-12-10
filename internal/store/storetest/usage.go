@@ -18,6 +18,8 @@ func delta(day string, calls int64) usage.Delta {
 
 // Usage is the suite of the usage rows, through the store.
 func Usage(t *testing.T, newStore Factory) {
+	t.Helper()
+
 	t.Run("a row is made with the delta and grown in the request", func(t *testing.T) {
 		r := newStore(t)
 		ctx := t.Context()

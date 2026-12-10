@@ -12,6 +12,8 @@ import (
 
 // QueryLog is the suite of the query log, through the store.
 func QueryLog(t *testing.T, newStore Factory) {
+	t.Helper()
+
 	t.Run("a logged search is listed newest first and counted per tool", func(t *testing.T) {
 		r := newStore(t)
 		ctx := t.Context()
@@ -66,7 +68,6 @@ func QueryLog(t *testing.T, newStore Factory) {
 		queries, err = r.RecentQueries(ctx, 10)
 		require.NoError(t, err)
 		assert.Len(t, queries, 4)
-
 	})
 	t.Run("the row keeps the hits of a search", func(t *testing.T) {
 		r := newStore(t)
@@ -97,6 +98,5 @@ func QueryLog(t *testing.T, newStore Factory) {
 		one, err = r.QueryByID(ctx, queries[0].ID)
 		require.NoError(t, err)
 		assert.Nil(t, one.Hits)
-
 	})
 }

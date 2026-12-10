@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -12,6 +13,8 @@ import (
 
 // Tokens is the suite of the tokens: stored, read back, revoked and touched through the store.
 func Tokens(t *testing.T, newStore Factory) {
+	t.Helper()
+
 	t.Run("a token is stored with its hash and read back by hash and name", func(t *testing.T) {
 		r := newStore(t)
 		ctx := t.Context()
@@ -38,7 +41,7 @@ func Tokens(t *testing.T, newStore Factory) {
 			"by list": func() (*store.Token, error) {
 				tokens, err := r.ListTokens(ctx)
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("list tokens: %w", err)
 				}
 				return &tokens[0], nil
 			},
@@ -83,7 +86,7 @@ func Tokens(t *testing.T, newStore Factory) {
 			"by list": func() (*store.Token, error) {
 				tokens, err := r.ListTokens(ctx)
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("list tokens: %w", err)
 				}
 				for i := range tokens {
 					if tokens[i].ID == lean.ID {
