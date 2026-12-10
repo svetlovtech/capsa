@@ -37,14 +37,14 @@ func adminAPI(t *testing.T) (*service.Service, http.Handler, string) {
 // (search answers through the full-text index), and mints an admin token.
 func adminOver(t *testing.T, repo *store.Repo) (*service.Service, http.Handler, string) {
 	t.Helper()
-	return adminWith(t, repo, service.Config{})
+	return adminWith(t, repo, nil)
 }
 
-// adminWith is adminOver under a configuration of the service: a test of the
-// reads gives it the process's meter.
-func adminWith(t *testing.T, repo *store.Repo, cfg service.Config) (*service.Service, http.Handler, string) {
+// adminWith is adminOver with the process's meter: a test of the reads
+// counts what the doors read.
+func adminWith(t *testing.T, repo *store.Repo, meter *usage.Meter) (*service.Service, http.Handler, string) {
 	t.Helper()
-	svc := service.New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg)
+	svc := service.New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Meter: meter})
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)
@@ -1162,7 +1162,7 @@ func TestAdminConceptsAnswerTheirReads(t *testing.T) {
 	meter := usage.NewMeter(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	meter.Bind(repo)
 	t.Cleanup(func() { _ = meter.Close(t.Context()) })
-	svc, h, admin := adminWith(t, repo, service.Config{Meter: meter})
+	svc, h, admin := adminWith(t, repo, meter)
 	tok, err := svc.Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	// /api/v1 is behind a bearer with the route's scope: the admin scope alone does not carry read.

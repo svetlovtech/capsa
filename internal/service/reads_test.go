@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -36,13 +37,13 @@ func noteFile(title, body string) string {
 }
 
 // figures are the bundle's concepts by path with their reads.
-func figures(t *testing.T, svc *Service, tok *store.Token, slug string) map[string]store.Reads {
+func figures(t *testing.T, svc *Service, tok *store.Token) map[string]store.Reads {
 	t.Helper()
-	rows, err := svc.ListConceptUse(t.Context(), tok, slug, "", false, UseQuery{})
+	rows, err := svc.ListConceptUse(t.Context(), tok, "kb", "", false, UseQuery{})
 	require.NoError(t, err)
 	out := make(map[string]store.Reads, len(rows))
-	for _, u := range rows {
-		out[u.Path] = u.Reads
+	for i := range rows {
+		out[rows[i].Path] = rows[i].Reads
 	}
 	return out
 }
@@ -107,7 +108,7 @@ func TestASearchCountsEachConceptOfItsAnswerOnce(t *testing.T) {
 	assert.Equal(t, int64(4), held(t, meter), "an unlogged search counts nothing")
 
 	flush()
-	got := figures(t, svc, reader, "kb")
+	got := figures(t, svc, reader)
 	require.Len(t, got, 3)
 	for _, p := range []string{byVectors.Hits[0].Path, byVectors.Hits[1].Path} {
 		assert.Equal(t, int64(1), got[p].Vector, "%s stood once in the answer of the vectors", p)
@@ -131,7 +132,7 @@ func TestASearchCountsEachConceptOfItsAnswerOnce(t *testing.T) {
 	require.NoError(t, err)
 	flush()
 	var sum int64
-	for p, r := range figures(t, svc, reader, "kb") {
+	for p, r := range figures(t, svc, reader) {
 		sum += r.Vector
 		assert.Equal(t, got[p].Words, r.Words, "%s: the words are the same", p)
 	}
@@ -178,7 +179,7 @@ func TestADirectReadGrowsItsFigureAndARefusedOneCountsNothing(t *testing.T) {
 	assert.Equal(t, int64(3), reads, "the file, its section and its version; not the get, not the version that is not there")
 
 	require.NoError(t, meter.Flush(ctx))
-	got := figures(t, svc, reader, "kb")["notes/deploy"]
+	got := figures(t, svc, reader)["notes/deploy"]
 	assert.Equal(t, store.Reads{Vector: 0, Words: 0, Direct: 3, LastAt: got.LastAt}, got)
 	require.NotNil(t, got.LastAt)
 	_, reads = meter.HeldReads()
@@ -205,7 +206,7 @@ func TestAnImportAnEditAndARelinkLeaveTheReadsAndAnExportCarriesNone(t *testing.
 	_, err = svc.ReadConcept(ctx, reader, "kb", "notes/deploy")
 	require.NoError(t, err)
 	require.NoError(t, meter.Flush(ctx))
-	stood := figures(t, svc, reader, "kb")
+	stood := figures(t, svc, reader)
 	require.Equal(t, int64(1), stood["notes/deploy"].Words)
 	require.Equal(t, int64(1), stood["notes/deploy"].Direct)
 	require.Equal(t, int64(1), stood["notes/returned"].Words)
@@ -213,7 +214,7 @@ func TestAnImportAnEditAndARelinkLeaveTheReadsAndAnExportCarriesNone(t *testing.
 
 	same := func(when string) {
 		t.Helper()
-		assert.Equal(t, stood, figures(t, svc, reader, "kb"), when)
+		assert.Equal(t, stood, figures(t, svc, reader), when)
 	}
 
 	// An import over the bundle: the file it changes is stored, the figures stay.
@@ -291,11 +292,12 @@ func TestTheListingByUseThroughTheService(t *testing.T) {
 	require.NoError(t, meter.Flush(ctx))
 
 	paths := func(rows []store.ConceptUse) string {
-		out := ""
-		for _, u := range rows {
-			out += u.Path + " "
+		var out strings.Builder
+		for i := range rows {
+			out.WriteString(rows[i].Path)
+			out.WriteByte(' ')
 		}
-		return out
+		return out.String()
 	}
 	plain, err := svc.ListConceptUse(ctx, reader, "kb", "", false, UseQuery{})
 	require.NoError(t, err)

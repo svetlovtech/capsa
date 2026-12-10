@@ -35,7 +35,7 @@ type Stats struct {
 // Stats returns the aggregates. It folds a small page of the query log
 // first (foldQueryLogAt), so the statistics are read off the counters.
 func (s *Service) Stats(ctx context.Context) (*Stats, error) {
-	st, err := s.stats(ctx)
+	st, err := s.installation(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +45,7 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 // StatsOf is Stats with the two counts of one bundle's concepts beside its
 // other counts (BundleReadsOf). A bundle that is not there answers ErrNoBundle.
 func (s *Service) StatsOf(ctx context.Context, slug string) (*Stats, error) {
-	st, err := s.stats(ctx)
+	st, err := s.installation(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +57,8 @@ func (s *Service) StatsOf(ctx context.Context, slug string) (*Stats, error) {
 	return st, nil
 }
 
-func (s *Service) stats(ctx context.Context) (*Stats, error) {
+// installation is what the whole installation holds: the aggregates Stats and StatsOf read before either answers.
+func (s *Service) installation(ctx context.Context) (*Stats, error) {
 	bundles, err := s.ListBundles(ctx)
 	if err != nil {
 		return nil, err

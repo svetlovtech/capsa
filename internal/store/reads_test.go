@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -219,12 +220,9 @@ func useID(t *testing.T, r *Repo, slug, path string) int64 {
 }
 
 func usePaths(rows []ConceptUse) string {
-	out := ""
-	for i, u := range rows {
-		if i > 0 {
-			out += " "
-		}
-		out += u.Path
+	paths := make([]string, len(rows))
+	for i := range rows {
+		paths[i] = rows[i].Path
 	}
-	return out
+	return strings.Join(paths, " ")
 }

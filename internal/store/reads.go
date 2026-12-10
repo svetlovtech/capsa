@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sort"
 	"strconv"
 	"time"
 
@@ -32,16 +33,16 @@ const readsChunk = 100
 
 // GrowReads is the meter's read sink: what a flush holds, sent unawaited — readsChunk concepts a request.
 func (r *Repo) GrowReads(ctx context.Context, reads []usage.Read) error {
-	return r.growReads(ctx, reads, Unawaited())
+	return r.growInChunks(ctx, reads, Unawaited())
 }
 
-// growReads adds each read's figures to the properties of its concept's own node and stamps read_last_at with the
+// growInChunks adds each read's figures to the properties of its concept's own node and stamps read_last_at with the
 // server's clock. The figures of one request are whole or nothing: a conflicting request is sent again (Repo.Send),
 // so two writers leave the sum of their reads. A concept that is not there is left alone.
 //
 // The figures record use, not knowledge: the caller sends them unawaited (doc.go, "A sequence of requests" — the
 // exception). They grow no counter and write no audit row, so the change feed never shows them.
-func (r *Repo) growReads(ctx context.Context, reads []usage.Read, opts ...SendOption) error {
+func (r *Repo) growInChunks(ctx context.Context, reads []usage.Read, opts ...SendOption) error {
 	for len(reads) > 0 {
 		part := reads
 		if len(part) > readsChunk {
@@ -195,12 +196,12 @@ func (r *Repo) ListConceptsByUse(ctx context.Context, slug string, q UseQuery) (
 		return nil, opErr("list concepts by use", err)
 	}
 	out := slices.DeleteFunc(all, func(u ConceptUse) bool { return !q.keeps(u.Reads) })
-	slices.SortStableFunc(out, q.compare)
+	sort.SliceStable(out, func(i, j int) bool { return q.compare(&out[i], &out[j]) < 0 })
 	return out, nil
 }
 
 // compare is the order of a listing by use: the figure, the query's way, then the path.
-func (q UseQuery) compare(a, b ConceptUse) int {
+func (q UseQuery) compare(a, b *ConceptUse) int {
 	c := cmp.Compare(q.key(a.Reads), q.key(b.Reads))
 	if q.Desc {
 		c = -c
