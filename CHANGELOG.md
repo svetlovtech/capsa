@@ -2,7 +2,7 @@
 
 ### Added
 
-- **config** — `CAPSA_HELIX_DATABASES` names the other databases of the installation, each a store of content: `name=address`, apart by commas, with a key of its own behind an authenticating proxy (`CAPSA_HELIX_API_KEY_<NAME>`); `capsa config check` asks each of them after the home, and `config show` and `config export` carry the table.
+- **config** — `CAPSA_HELIX_DATABASES` names the other databases of the installation: `name=address`, apart by commas, with a key of its own behind an authenticating proxy (`CAPSA_HELIX_API_KEY_<NAME>`); `capsa config check` asks each of them after the home and builds their indexes, and `config show` and `config export` carry the table. Nothing is stored in or read from one yet.
 - **adminui** — the Bundles block of System — Tokens shows a bundle's manifest: a read-only bundle says «read-only», a bundle whose fields make edges says «N fields mapped» and opens the pairs with the write policy; nothing of it is changed there, the bundle's `index.md` is the way.
 - **bundle** — `x-capsa-write: read_only` in a bundle's manifest makes the bundle read-only for every token: a write through MCP, the console's editor or `capsa lint --fix` is refused with the reason and the way, and only `capsa import` writes it.
 - **import** — a file is not stored over a change made in capsa since the last import: the document counts it `kept` when the file did not change and a conflict when it did, and `--yes` takes the files of a conflict. Under `--prune` a concept written in capsa since stays, counted `kept_native`.
