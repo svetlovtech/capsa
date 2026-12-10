@@ -412,11 +412,10 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   command exits 1 naming what would go. `--exclude` leaves its patterns out:
   never linted, never stored, counted `excluded`; with `--prune` it needs
   `--yes`.
-- `capsa doctor`: a `warn` leaves `ready` true and names what to run — a server
-  without `HELIX_DATA_DIR` (all is lost at its stop), a query without its index
-  under `queries.missing_indexes` (the seek by a time needs none). A server that
-  does not answer, and an index that exists with another definition, are
-  failures: `ready: false`.
+- `capsa doctor`: a `warn` leaves `ready` true and names what to run — a role
+  that may not create in its schema (a ledger at the head runs without it), a
+  database whose storage has fsync off. A server that does not answer, and an
+  index that exists with another definition, are failures: `ready: false`.
 - A word is matched whole: no prefix, no stemming (`backend` finds
   `backend_runet_ip`). A question in one language does not find an answer in
   another. Another bundle carrying the same words weighs a bundle's hits down
@@ -477,8 +476,8 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   refused with the scope it needs; `write` does not imply `read`.
 - `memory_changes` with no `since` is a baseline at the head; a test that wants
   the history asks `since: 0`.
-- A page through the seek is not complete after the server's clock stepped back
-  ([docs/helixdb.md](docs/helixdb.md) §3).
+- A page is one indexed query with a keyset cursor; the cursor stays opaque
+  ([docs/postgresql.md](docs/postgresql.md)).
 - Over stdio a client sends `initialize` before any call; over HTTP the core is
   stateless.
 
