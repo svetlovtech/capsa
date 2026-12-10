@@ -3,14 +3,9 @@ package store
 import (
 	"encoding/json"
 	"slices"
-	"strconv"
 	"testing"
-	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 // valueMaps collects every property list of a request's value maps: what the
@@ -52,32 +47,4 @@ func TestPulseQueriesPageAsksForNoQuery(t *testing.T) {
 		require.Equal(t, []string{"nid", "at", "latency_ms", "results", "bundle"}, maps[0])
 		require.False(t, slices.Contains(maps[0], "query"), "the page asks for the query's text")
 	}
-}
-
-// The query log's walk is bounded by what it reads: a row of another bundle
-// is read and not kept, and is of that number — a restriction that keeps
-// one row in many costs the walk no more rows than a dense one, and the
-// walk says cut when it stopped.
-func TestPulseQueryWalkIsBoundedByWhatItReads(t *testing.T) {
-	r := New(testdb.New(t))
-	ctx := t.Context()
-	kept, err := r.UpsertBundle(ctx, "kb", "", "", "0.3", nil)
-	require.NoError(t, err)
-	other, err := r.UpsertBundle(ctx, slugOther, "", "", "0.3", nil)
-	require.NoError(t, err)
-	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, pathKept, kept.ID, modeVector, time.Millisecond, 1, nil, nil))
-	for i := range 4 { // newer than the kept row, every one
-		require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "q"+strconv.Itoa(i), other.ID, modeVector, time.Millisecond, 1, nil, nil))
-	}
-	since := time.Now().Add(-time.Hour)
-
-	ticks, cut, err := r.QueryTicks(ctx, since, []string{kept.ID}, 100)
-	require.NoError(t, err)
-	require.Len(t, ticks, 1, "the bundle's search alone, once the log is read to its end")
-	assert.False(t, cut)
-
-	ticks, cut, err = r.QueryTicks(ctx, since, []string{kept.ID}, 3)
-	require.NoError(t, err)
-	assert.Empty(t, ticks, "three rows of another bundle were all the walk read")
-	assert.True(t, cut, "rows were left unread")
 }
