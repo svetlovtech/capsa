@@ -130,6 +130,24 @@ jobs:
       - name: Test
         run: go test -race -shuffle=on -count=1 -coverprofile=coverage.out ./...
 
+      # The store's suite runs on both servers, and both are configured above:
+      # a skip in it is a defect, not a pass. The count is printed with the run.
+      - name: No test of the stores skipped
+        run: |
+          packages=(./internal/store/ ./internal/store/postgres/ ./internal/store/storetest/ ./internal/testdb/)
+          go test -race -count=1 -p 1 -json "${packages[@]}" > stores.json || {
+            echo "::error::a test of the stores failed:"
+            jq -r 'select(.Action == "output") | .Output' stores.json | tail -n 80
+            exit 1
+          }
+          jq -r 'select(.Action == "skip" and .Test != null) | .Test' stores.json > skipped.txt
+          echo "tests of the stores skipped: $(wc -l < skipped.txt)"
+          if test -s skipped.txt; then
+            echo "::error::a test of the stores skipped — both servers are configured here:"
+            cat skipped.txt
+            exit 1
+          fi
+
       - name: Coverage gate (>= 70%)
         run: |
           total="$(go tool cover -func=coverage.out | awk '/^total:/ { sub(/%/, "", $3); print $3 }')"

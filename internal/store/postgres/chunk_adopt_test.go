@@ -1,0 +1,113 @@
+package postgres_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// What the suite cannot see of an adoption: the marker, the place a flagged chunk takes in the page, and every
+// concept waiting for the near pass again. They are read by statements.
+func TestAnAdoptionFlagsStaleVectorsAndQueuesEveryConceptForNear(t *testing.T) {
+	s, db := storeWithItsDatabase(t)
+	ctx := t.Context()
+	b, err := s.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", nil)
+	require.NoError(t, err)
+	unit := func(i int) []float32 {
+		v := make([]float32, store.VectorDim)
+		v[i] = 1
+		return v
+	}
+	put := func(path string, texts ...string) store.UpsertConceptResult {
+		in := make([]store.ChunkInput, len(texts))
+		for i, text := range texts {
+			in[i] = store.ChunkInput{Ord: i, Heading: path, Text: text}
+		}
+		res, err := s.UpsertConceptIn(ctx, &store.Concept{
+			BundleID: b.ID, Path: path, Type: "Note", Title: path, Status: "stable", Content: path, ContentHash: path,
+		}, b, "editor", store.WriteOptions{Chunks: in})
+		require.NoError(t, err)
+		return res
+	}
+	a := put("a", "x", "y")
+	put("b", "z")
+	markers := func() map[string]string {
+		out := map[string]string{}
+		rows, err := db.QueryContext(ctx, `SELECT name, value FROM meta`)
+		require.NoError(t, err)
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var name, value string
+			require.NoError(t, rows.Scan(&name, &value))
+			out[name] = value
+		}
+		require.NoError(t, rows.Err())
+		return out
+	}
+	waiting := func() (n int) {
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM concepts WHERE near_queued IS NOT NULL`).Scan(&n))
+		return n
+	}
+
+	// No page has named a model yet: nothing was adopted. A created concept waits for the near pass from its write.
+	assert.Empty(t, markers())
+	assert.Equal(t, 2, waiting())
+
+	n, err := s.SetChunkEmbeddings(ctx, a.ID, 1, "old", []int{0}, [][]float32{unit(1)})
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	list, err := s.ListPendingChunks(ctx, 10, "new")
+	require.NoError(t, err)
+	assert.Len(t, list, 3, "the whole corpus again")
+
+	// The marker names the model, and beside it the one the adoption replaced: none, the first time.
+	assert.Equal(t, map[string]string{"embedding-model": "new", "embedding-model-replaced": ""}, markers())
+	// Every concept waits for the near pass again, each under its own key.
+	assert.Equal(t, 2, waiting())
+	// A vector another model made is flagged with its place in the page, and the vector is kept.
+	var model string
+	var flagged bool
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT embedding_model, pending FROM chunks WHERE concept_id = $1 AND ord = 0`, a.ID).
+		Scan(&model, &flagged))
+	assert.Equal(t, "old", model, "a flagged chunk keeps its vector")
+	assert.True(t, flagged)
+	places := func() (out []string) {
+		rows, err := db.QueryContext(ctx, `SELECT queued FROM chunks WHERE concept_id = $1 ORDER BY ord`, a.ID)
+		require.NoError(t, err)
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var place string
+			require.NoError(t, rows.Scan(&place))
+			out = append(out, place)
+		}
+		require.NoError(t, rows.Err())
+		return out
+	}()
+	assert.Equal(t, []string{"kb/a 000000", "kb/a 000001"}, places, "the concept's key, a space, the ordinal in six digits")
+
+	// A page that names the adopted model again adopts nothing.
+	_, err = db.ExecContext(ctx, `UPDATE concepts SET near_queued = NULL`)
+	require.NoError(t, err)
+	_, err = s.ListPendingChunks(ctx, 10, "new")
+	require.NoError(t, err)
+	assert.Zero(t, waiting())
+	assert.Equal(t, map[string]string{"embedding-model": "new", "embedding-model-replaced": ""}, markers())
+
+	// A second switch: the marker names the model it replaced.
+	_, err = s.ListPendingChunks(ctx, 10, "third")
+	require.NoError(t, err)
+	assert.Equal(t, 2, waiting())
+	assert.Equal(t, map[string]string{"embedding-model": "third", "embedding-model-replaced": "new"}, markers())
+
+	// With no model named nothing is adopted.
+	_, err = db.ExecContext(ctx, `UPDATE concepts SET near_queued = NULL`)
+	require.NoError(t, err)
+	list, err = s.ListPendingChunks(ctx, 10, "")
+	require.NoError(t, err)
+	assert.Len(t, list, 3, "a flagged chunk counts as pending with no model named")
+	assert.Zero(t, waiting())
+	assert.Equal(t, map[string]string{"embedding-model": "third", "embedding-model-replaced": "new"}, markers())
+}
