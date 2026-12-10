@@ -79,9 +79,11 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
 ## 1. What capsa is
 
 A memory and knowledge base for AI agents. OKF v0.3 markdown bundles (typed
-concepts with YAML frontmatter and links) live in **HelixDB** — one server, named
-by `CAPSA_HELIX_URL`, that only capsa talks to (the graph's shape is the package
-comment of `internal/helixdb/schema.go`). Agents reach them over MCP —
+concepts with YAML frontmatter and links) live in **PostgreSQL** — PostgreSQL 17
+with pgvector and pg_textsearch, one database named by `CAPSA_DATABASE_URL`, that
+only capsa talks to (the store's contract is
+[docs/postgresql.md](docs/postgresql.md); the schema's ledger is applied at every
+start). Agents reach them over MCP —
 Streamable HTTP at `/mcp` and stdio (`capsa mcp`), protocol revision
 2026-07-28 — with bearer tokens that carry scopes (`read`, `write`, `admin`)
 and an optional bundle restriction. What a token sees is the configured tool
@@ -94,9 +96,10 @@ peer under a loopback name in `Host` alone (404 from any other).
 
 Request flow: agent → `internal/bearer` (token → scope; the session's cookie on
 the admin API) → `internal/mcp` or `internal/api` (handlers, no logic) →
-`internal/service` (domain logic; it never speaks to the graph) →
-`internal/store` (the only place that reads or writes content and builds a
-request) → `internal/helixdb` (the client of one server) → HelixDB.
+`internal/service` (domain logic; it never speaks to the database) →
+`internal/store` (the contract: the types, the errors, the cursors, `Store`) →
+`internal/store/postgres` (the one implementation, the only package that speaks
+to the database) → PostgreSQL.
 
 ## 2. Commands
 
@@ -106,11 +109,10 @@ pass.
 ```bash
 go build ./... && go vet ./...
 go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/adminui/   # the unit packages: no server
-go test -race ./...                         # unit + server tests. testdb starts a HelixDB (v0.0.21) per test binary — from the pinned image (Docker), HELIX_BIN or HELIX_URL; without one they skip
+go test -race ./...                         # unit + server tests. testdb starts a PostgreSQL per test binary — from DATABASE_URL, PG_BIN or PG_IMAGE (Docker); without one they skip
 go test -race -count=1 -p 1 ./internal/store/postgres/  # the tests on PostgreSQL: testdb starts a server from DATABASE_URL, PG_BIN or PG_IMAGE; without one they skip (docs/postgresql.md §2)
-go test -race -count=1 -p 1 ./internal/store/ ./internal/store/postgres/ ./internal/store/storetest/ ./internal/testdb/   # the store's suite on both servers at once: HELIX_BIN names the HelixDB server and one of PG_IMAGE, PG_BIN, DATABASE_URL the PostgreSQL one; with both set nothing skips, and a skip is not a pass
-HELIX_URL=http://127.0.0.1:6969 go test -race -count=1 ./internal/helixdb/ -run '^TestLive'   # the live tests: a server that is already running, a throwaway
-go test -race ./internal/store/ -run TestSearchFTSMatchesWordsAsTheIndexTokenises -v   # one test
+go test -race -count=1 -p 1 ./internal/store/ ./internal/store/postgres/ ./internal/store/storetest/ ./internal/testdb/   # the store's suite: one of PG_IMAGE, PG_BIN, DATABASE_URL names the server; without one nothing skips, and a skip is not a pass
+go test -race -count=1 -p 1 ./internal/store/postgres/ -run TestSearchFTSMatchesWordsAsTheIndexTokenises -v   # one test
 make cover                                  # the suite with a profile
 golangci-lint run ./...                     # the CI gate (.golangci.yml; from the repo root)
 golangci-lint fmt ./...                     # gofmt + goimports
@@ -121,14 +123,15 @@ CAPSA_TOKEN=mem_… go run ./cmd/capsa mcp      # the same tools over stdio, as 
 scripts/thirdparty.sh                        # every module the binary bundles, with its licence
 ```
 
-`scripts/smoke.sh` takes `CAPSA_BIN` and optionally `SMOKE_HELIX_URL` (a server
-used as it is — nothing in it is emptied, so no bundle of it may be named
-`smoke` or `harbor`; without it a throwaway container of the pinned image is
-started). By hand, with a server at `127.0.0.1:6969` (`docker compose up -d helix`):
+`scripts/smoke.sh` takes `CAPSA_BIN` and optionally `SMOKE_DATABASE_URL` (a
+database used as it is — nothing in it is emptied, so no bundle of it may be
+named `smoke` or `harbor`; without it a throwaway container of the pinned image
+is started). By hand, with a database named in `CAPSA_DATABASE_URL`
+(`docker compose up -d` starts the compose file's):
 
 ```bash
-CAPSA_HELIX_URL=http://127.0.0.1:6969 go run ./cmd/capsa doctor --fix
-CAPSA_HELIX_URL=http://127.0.0.1:6969 CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434/v1 CAPSA_EMBEDDINGS_MODEL=bge-m3 CAPSA_EMBEDDINGS_QUERY_INSTRUCTION= go run ./cmd/capsa serve
+CAPSA_DATABASE_URL=postgres://…/capsa go run ./cmd/capsa doctor --fix
+CAPSA_DATABASE_URL=postgres://…/capsa CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434/v1 CAPSA_EMBEDDINGS_MODEL=bge-m3 CAPSA_EMBEDDINGS_QUERY_INSTRUCTION= go run ./cmd/capsa serve
 go run ./cmd/capsa import --dir testdata/smoke --slug smoke
 ```
 
@@ -140,10 +143,9 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 |---|---|---|
 | `cmd/capsa/` | The Cobra CLI, one file per command: `main.go` (exit codes), `root.go` (config, lazy service), `serve.go` (`serve`, `ready`), `doctor.go`, `user.go` (`user add`, `list`, `passwd`, `disable`, `enable`), `token.go` (`token create`, `list`, `revoke`; a revoke frees the name for the next token, the node keeps it as `called`; `--client` prints a client's entry over `--transport http\|stdio` — opencode, claude-code, codex — and `--apply` runs it), `bundle.go` (`import` with `--exclude` and `--prune`, `export` — `--vectors` adds the sidecar, taken by an import of the same identity —, `index`, `stats`), `init.go` (`init`: the env file first, `0600`; a usage error before anything is written; a failed step leaves what stands), `hook.go` (`hook session-start`, `hook pre-compact` — with `--summary`, the instruction for a compaction summary; both fail open), `mcp.go` (`mcp`: stdio, as the token in `CAPSA_TOKEN`; an entry names an env file through `ENV_FILE`). | Flags take two dashes plus a one-letter shorthand (`StringVarP`/`BoolVarP`). No `os.Exit` inside a command — return errors. JSON on stdout (`printJSON`), diagnostics on stderr. Commands never touch the graph: `c.service()`. `user add`: the password twice from the tty, or `--password-stdin` — never a flag, never an output; no token of its own, the audit actor `cli:user`. `--client`'s shape is looked up anew the day it is written. `cli.load` makes the process's meter (`Config.Meter`), `cli.wire` binds it to the repository and `cli.close` flushes it at the command's end — `capsa mcp`'s too. |
 | `cmd/capsa/lint.go` | `capsa lint`: `--dir PATH` or `--slug SLUG`, `--format text\|json\|sarif`, `--rules`, `--exclude PATTERN`, `--strict`, `--fix` with `--yes`. A lint that is not a fix prints the bundle's hygiene (`okf.HygieneOf`). | Usage errors through `usagef` before any configuration is read. A directory needs no configuration; a stored bundle goes through `c.service()` and writes as `cli:lint`. `--fix` without `--yes` is a dry run that exits 1 when something would change. The fixes are line edits by `okf.ApplyFixes`; nothing is re-marshalled. |
-| `cmd/capsa/config.go` | `capsa config`: `show` (secrets masked, no server), `export --out FILE [--redact] [--format env\|json] [--force]`, `check`. The shared keys live once in `configSettings`; a database's key is a pattern there, and `settingsOf` makes its row at run for each database named. | Usage errors through `usagef` first. Secrets never reach stdout: without `--redact`, `--out` is required. `CAPSA_HELIX_URL` is masked wherever capsa quotes it. |
+| `cmd/capsa/config.go` | `capsa config`: `show` (secrets masked, no server), `export --out FILE [--redact] [--format env\|json] [--force]`, `check`. The shared keys live once in `configSettings`; a database's key is a pattern there, and `settingsOf` makes its row at run for each database named. | Usage errors through `usagef` first. Secrets never reach stdout: without `--redact`, `--out` is required. `CAPSA_DATABASE_URL` is masked wherever capsa quotes it. |
 | `internal/api/` | Admin REST handlers under `/api/admin`, the HTTP API for automations under `/api/v1` (`v1.go`: the routes and the index; `openapi.go`: [docs/api.md](docs/api.md)), the login's three routes (`login.go`: `POST /login`, `POST /logout`, `GET /me`). One file per resource — `bundles.go`, `concepts.go`, `search.go`, `status.go`, `usage.go` (`GET /api/admin/usage`: the providers' use over the days asked — whole-installation data, 403 to a bundle-restricted token), `update.go`, `tokens.go`, `lint.go`, `hygiene.go`, `tasks.go` — mounted by `admin.go` (`Register`, `wholeInstallation`, `existingBundle`); `keys.go` holds the repeated strings. | Routes only; logic in `service`. The document is generated and never edited (`TestOpenAPIDocument`). The login's routes are outside the bearer, mounted through `bearer.MountLoopbackOnly` (`loopback.go`), and the login is under the origin check too. |
 | `internal/bearer/` | The one auth gate: `Wrap(svc, scope, next)` and `WrapAdmin` (`gate.go`); `LoopbackOnly`, `MountLoopbackOnly`, `LoopbackRoutes` (the six loopback-only routes, each with a method-less twin of its pattern), `RefusalLog` (`loopback.go`), `SetSessionCookie`, `Peer`, `LoopbackHost`, `LoopbackName` (`gate.go`). | MCP and admin API both go through it; never authenticate elsewhere. `/mcp` keeps `Wrap` and reads no cookie (`internal/mcp/cookie_test.go`). A session's cookie is admitted on the admin API alone, from the console's own origin and from loopback (the TCP peer — never a header). A bearer is exempt from the origin check; a session carries the `admin` scope alone and no bundle restriction. A refusal is one line a minute for each kind, by the peer and by the name, at `warn`: the peer's address and the route's name. The loopback-only routes answer a loopback peer under a loopback name in `Host` alone (`LoopbackHost`): another name gets the mux's own 404. |
-| `internal/helixdb/` | The client of one HelixDB server: `Client.Exec`, `Client.Cypher`, `RetryPolicy` (a 409 is sent again, a bounded number of times; an unknown outcome never is), `Ensure(ctx, dim)`, `Indexes(dim)`. The graph's contract is the package comment of `schema.go`. | It speaks to the server and nothing else: the shape of the graph and every request live in `internal/store`. Nothing is sent that was not measured first ([docs/helixdb.md](docs/helixdb.md)). |
 | `internal/embed/` | `Provider` (`Embed`, `Dim`, `Name`), the OpenAI-compatible client (batches of 64 texts, `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, three attempts on what can change), `cache.go` (`NewCached`: the query vectors, keyed by the model's name — it holds vectors, never answers), `failover.go` (the same-model mirror), `NewFake(dim)` for tests; every HTTP exchange is reported to the meter once it has returned (`OpenAIConfig.Report`). | The fallback is sent the first endpoint's model name, dimensions and prefixes, under its own key: a mirror of another model shows as vectors of the wrong identity, which the per-chunk record refuses. |
 | `internal/feedsignal/` | The change feed's wake: `New()`, `(*Signal).Ping()`, `(*Signal).Wake()`. | A leaf: the repository pings it after a write (`repo.SetWake`) and the event streams' reader waits on it. A wake says that something changed and never what — the rows are read from the feed. A nil `Signal` is nobody's: `Ping` does nothing, `Wake` never yields. |
 | `internal/httpx/` | JSON/error writers (`{"detail": ...}`), `StatusError`, query parsers. | |
@@ -167,11 +169,11 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `internal/adminui/` | The admin console at `/admin/`: a React application — the sources in `ui/`, the committed bundle in `static/` (what the binary embeds). The design notes are `internal/adminui/DESIGN.md`. | The page is built with `npm run build` in `ui/` (Vite; Node v22): it writes `static/` and the hash of `ui/` beside it, and a test fails on a bundle that does not match its sources. The CSP: no inline script, no inline style (React's styles go through the CSSOM, never a `style` attribute), no CDN, no source map; API strings are text nodes. |
 | `server.go` | `Server`: the routes (`/healthz`, `/readyz`, `/mcp`, `/api/admin`, `/api/v1`, `/admin/`, `/` — 302 to the console from loopback), the relink pass at start, the worker (the lease janitor always; chunks and a page of near edges when there is an embeddings provider), and the change feed's wake (`repo.SetWake`, the MCP server's `Options.Wake`) and the meter bound to the repository (`wire`).  The release check runs from `RunWorker` on a schedule of its own (`internal/updatecheck`); `wire` builds it. |
 | `okf/` | **Public** package: the OKF v0.3 consumer (the bundle scan with `ScanBundleOptions.Exclude`: a name at any depth, a directory with its tree, no `!`, no `**`), the Task vocabulary, the linter (`lint.go`, `fix.go`), `manifest.go` (`ParseManifest`: capsa's keys in a bundle's `index.md`) and `hygiene.go` (`HygieneOf`, `FactsOf`). | Importable by other projects; may import nothing from `internal/`. An exported name is a commitment. |
-| `internal/testdb/` | The tests' HelixDB: `New(t)`, `Another(t, …)`, `Main(m)` — every package that uses it carries `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }` — and, beside it, their PostgreSQL (`pg.go`): `NewPG(tb)` gives a test an empty database of its own, dropped when the test ends. | One server per test binary, its graph emptied before every test: never `t.Parallel()` with it. Without `HELIX_URL`, `HELIX_BIN` or Docker a test skips — a skip is not a pass. The PostgreSQL server comes from `DATABASE_URL` (adopted), `PG_BIN` (a child process) or `PG_IMAGE` (a container); without one of the three the test skips the same way ([docs/postgresql.md](docs/postgresql.md) §2). |
-| `config.go` | Every `CAPSA_*` setting: `Config`, `LoadConfig`, `Validate`, `Config.NewClient()`, `Config.NewRepo(ctx, client)` (the graph's indexes: built when missing, refused when one exists with another definition), `Config.NewService`. | `queryInstructionOf` gives an unset `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` what the named model needs. The word search sets nothing: the tokeniser and the ranking are the engine's. `UpdateCheck` is on unless `CAPSA_UPDATE_CHECK` is `off`: the one setting that makes capsa call a third party on its own. The two prices (`CAPSA_EMBEDDINGS_USD_PER_MTOK`, `CAPSA_RERANK_USD_PER_MTOK`) are the operator's, in USD per million tokens: unset they are nil and the tokens stand alone. `Config.Databases` is the table `CAPSA_HELIX_DATABASES` names: each meant for content — nothing is stored in or read from one yet; `capsa config check` alone asks them and builds their indexes — with a key of its own (`CAPSA_HELIX_API_KEY_<NAME>`); the home — the server `CAPSA_HELIX_URL` names — holds the installation, and `Config.NewDatabaseClient` opens one of the table as `NewClient` opens the home's. |
+| `internal/testdb/` | The tests' PostgreSQL (`pg.go`): `NewPG(tb)` gives a test an empty database of its own, dropped when the test ends; `Main(m)` — every package that uses it carries `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`. | One server per test binary: never `t.Parallel()` with it. The server comes from `DATABASE_URL` (adopted), `PG_BIN` (a child process) or `PG_IMAGE` (a container); without one of the three the test skips — a skip is not a pass ([docs/postgresql.md](docs/postgresql.md) §2). |
+| `config.go` | Every `CAPSA_*` setting: `Config`, `LoadConfig`, `Validate`, `Config.NewStore(ctx)` (the schema's ledger: applied at every start; a ledger ahead of the binary, or an applied file that changed, is refused by name). | `queryInstructionOf` gives an unset `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` what the named model needs. The word search sets nothing: the tokeniser and the ranking are the engine's. `UpdateCheck` is on unless `CAPSA_UPDATE_CHECK` is `off`: the one setting that makes capsa call a third party on its own. The two prices (`CAPSA_EMBEDDINGS_USD_PER_MTOK`, `CAPSA_RERANK_USD_PER_MTOK`) are the operator's, in USD per million tokens: unset they are nil and the tokens stand alone. `Config.Databases` is the table `CAPSA_DATABASES` names: `name=address`, an address a connection string in the URL form; the home — the database `CAPSA_DATABASE_URL` names — holds the installation, and each database the table names holds content; `capsa config check` asks each of them. |
 | `skills/` | `capsa-setup`, `capsa-resume`, `capsa-checkpoint`, `capsa-curate`. | Keep them in step with the CLI, the tools and the settings; every command in the setup skill must run, and every tool a skill names is in the catalog (`TestSkillsAreHeldToTheCatalog`). |
 | `testdata/smoke/` | Three fictional OKF concepts for the smoke test. | |
-| `docs/` | `benchmark.md` (every figure the README quotes, with its day), `design.md`, `helixdb.md`, `postgresql.md` (the contract of the store on PostgreSQL, a section for every family), `mcp.md` and `api.md` (the two contracts), `lint.md`, `tasks.md`, `hooks.md` (the two hooks, and what each host does with what they print), `releases.md`, `hardening.md`, `licenses/`, `media/`. | A figure the README quotes is held by `benchmark.md` (`TestReadmeQuotesTheBenchmark`); no number is rounded anew. A number in a document is measured, and the document names its day. Nothing in the tree names a step, a lane or a run's report (rule 11). |
+| `docs/` | `benchmark.md` (every figure the README quotes, with its day), `design.md`, `postgresql.md` (the contract of the store on PostgreSQL, a section for every family), `mcp.md` and `api.md` (the two contracts), `lint.md`, `tasks.md`, `hooks.md` (the two hooks, and what each host does with what they print), `releases.md`, `hardening.md`, `licenses/`, `media/`. | A figure the README quotes is held by `benchmark.md` (`TestReadmeQuotesTheBenchmark`); no number is rounded anew. A number in a document is measured, and the document names its day. Nothing in the tree names a step, a lane or a run's report (rule 11). |
 | `site/` | The landing page, published by `.github/workflows/pages.yml`. | No inline scripts or styles. The fonts are SIL OFL 1.1; their licence is in `docs/licenses/`. |
 | `.goreleaser.yml`, `.github/workflows/release.yml`, `server.json` | The release chain ([docs/releases.md](docs/releases.md)). | One product name, one pitch line, the same asset names everywhere. |
 
@@ -261,30 +263,32 @@ error it does not know is a 500, so add it there. Test in `admin_test.go`
 `internal/adminui/ui/src/` — then `npm run build` in `internal/adminui/ui` and a
 commit of `internal/adminui/static/` — if the page shows it.
 
-**Change the schema.** No migration ledger: a label, a property or an index is
-added to the package comment of `internal/helixdb/schema.go` and to `Indexes(dim)`;
-`Ensure` builds a missing index at the next start. An absent property is not
-there (never null), so a new one needs no backfill: its absence is the default,
-and a test pins that. An index that exists with another definition is refused,
-never dropped: that is a person's decision, and `capsa doctor` names it.
+**Change the schema.** The schema is the binary's: a migration file
+`NNNN_name.sql` under `internal/store/postgres/migrations/`, embedded in it,
+applied by the ledger at a start. A file that is applied is never edited: the
+ledger refuses a changed one. An index that exists with another definition is
+refused, never dropped: that is a person's decision, and `capsa doctor` names it.
 
-**Add a property that holds content.** Only `internal/store` reads or writes it:
-the decode of a node (`decode.go`) and the one request that writes it. A test
-pins that no log line, no error and no answer carries it.
+**Add a property that holds content.** Only `internal/store/postgres` reads or
+writes it: the column, plaintext, in the one place the row is written and in the
+reads that answer it. A test pins that no log line, no error and no answer
+carries it.
 
-**Change search.** The filter lives once: `store.Filter` and the one prefilter
-in `internal/store/search.go` — the token's restriction is the start of the
-traversal, tags go through `HAS_TAG` edges.
+**Change search.** The filter lives once: `store.Filter` and the one prefilter —
+the token's restriction stands in the SQL of both searches from the first bound.
 `TestTokenBundleRestrictionHoldsInEverySearchMode` and the default exclusion of
-non-current concepts are not negotiable. The word search names no language: a
-language's rule never enters the code; `CAPSA_FTS_NORM`, opt-in, is the one
-exception. Each search is one read request; its error carries the server's code,
-never its message (rule 1). Measure before you claim, through the product
-(`memory_search`), never through a spike's own loader, and on one corpus:
-[docs/benchmark.md](docs/benchmark.md). The graph's figures (2026-12-05): the
-vectors 80.0 % R@5, 90.0 % with `rerank-3-lite`; the word search 58.6 %. A number
-for the graph is written only after it is measured on it, with its day and its
-conditions, and the README quotes it from there (`TestReadmeQuotesTheBenchmark`).
+non-current concepts are not negotiable. The word search names no language:
+pg_textsearch runs under `simple`, and a language's rule never enters the code;
+`CAPSA_FTS_NORM`, opt-in, is the one exception. Each search is one query; its
+error carries the SQLSTATE class alone, never the server's message (rule 1).
+Measure before you claim, through the product (`memory_search`), never through a
+spike's own loader, and on one corpus: [docs/benchmark.md](docs/benchmark.md).
+The store before 0.5.0, measured through the product (2026-12-05): the vectors
+80.0 % R@5, 90.0 % with `rerank-3-lite`; the word search 58.6 % R@5. The store
+on PostgreSQL is measured the same way, and its figures stand in the same
+document with their day. A number is written only after it is measured, with its
+day and its conditions, and the README quotes it from there
+(`TestReadmeQuotesTheBenchmark`).
 `capsa eval run` writes the JSON that `capsa eval compare` sets against the last
 run, exiting 1 on a drop (README, "Measure").
 
@@ -299,8 +303,9 @@ skill.
 and exits non-zero on one it does not recognise or on a `NOTICE` file not
 reproduced under `docs/licenses/notices/<module>/` (`docs/licenses/README.md`);
 the release ships a generated `THIRD-PARTY.md`. A licence it has never seen gets
-a signature in the script. The HelixDB image's tag is the container's line
-(v0.0.N): when it moves, the engine's version in the person-facing texts (the
+a signature in the script. The database image's tag (`ghcr.io/svetlovtech/capsa-db`)
+is the container's line (17): when it moves, the engine's version in the
+person-facing texts (the
 README, CONTRIBUTING, the env template, the Dockerfile's comment, `server.json`,
 the setup skill, the landing) moves in the same pull request.
 
@@ -337,23 +342,19 @@ agent's run has ended — a clean tree proves nothing about a running one.
 5. **No setting takes a key.** Storage is described by its protection, never
    by the absence of one: a document that mentions storage says how the data is
    protected, with a link to `docs/hardening.md`, or says nothing.
-6. **The word search index is there before any search.** A chunk is in it from
-   its write, and every process finds the graph's indexes built at its start
-   (`Config.NewRepo` through `helixdb.Ensure`); anything that needs a chunk's
-   words reads through the store.
+6. **The word search index is there before any search.** The BM25 index is over
+   the chunk's text column and is created with its table; a chunk is in it from
+   its write, and anything that needs a chunk's words reads through the store.
 7. **No LLM in retrieval; hybrid ranking is never the default.** A failing
    reranker falls back to the search order, never to an error.
 8. **Tests come in kinds, and a test says its kind by what it calls — never by
-   its name alone** (`TestLive*` is the one name that is a kind):
+   its name alone**:
    - Unit — no server: the logic under an interface, `embed.NewFake`,
      `httptest`. A unit test never imports `internal/testdb`.
-   - With the test server — `testdb.New(t)`, or `testdb.Another(t, …)` for a
-     second one; never `t.Parallel()`; the package carries
+   - With the test server — `testdb.NewPG(t)` gives the store's tests an empty
+     database; never `t.Parallel()`; the package carries
      `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`. Without a server
      (§2) it skips, and a skip is not a pass.
-   - Live — `TestLive*`, in `internal/helixdb` alone: what the engine does with
-     a request, on a throwaway named by `HELIX_URL` — one empties the whole
-     graph. CI fails on a skip.
    - Over private material — skips without it, on purpose (`X1_KEPT_DIR`,
      `X1_QUESTIONS`): such a test never runs on a runner and never carries the
      material.
@@ -384,8 +385,8 @@ agent's run has ended — a clean tree proves nothing about a running one.
 The installer's messages, each with its cause and its fix: [docs/troubleshooting.md](docs/troubleshooting.md).
 
 - A green `go test ./...` proves what ran, not what was skipped — the server
-  tests skip without Docker, `HELIX_BIN` or `HELIX_URL`, the live tests wherever
-  `HELIX_URL` is unset. Count the skips with the exit status of `go test` kept,
+  tests skip without `DATABASE_URL`, `PG_BIN` or `PG_IMAGE`. Count the skips
+  with the exit status of `go test` kept,
   never through a pipe: `go test -race -json ./... > suite.json; echo "go test
   exit=$?"; grep -c '"Action":"skip"' suite.json`.
 - `.env` in the working directory wins over the environment (`godotenv.Overload`);
