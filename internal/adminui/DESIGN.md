@@ -50,7 +50,7 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 | Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's graph; the hygiene and the lint report |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
 | Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay | who changed what, when; what the agents asked; is the memory alive; how does the memory work | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's graph, its change feed and the query log |
-| System | `/state` — State; `/tokens` — Tokens | is it healthy; a token; a bundle | `/healthz`, `/status`, `/stats`, `/update`; `/tokens`, `/bundles` |
+| System | `/state` — State; `/tokens` — Tokens | is it healthy; a token; a bundle | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles` |
 
 The rail, 220px wide at 960px and more:
 
@@ -370,6 +370,19 @@ functions of `ui/src/status-lines.js` over `/status`.
 | `refused` | the embeddings endpoint would not take the request — a model it does not serve, or a text it will not take. Check `CAPSA_EMBEDDINGS_MODEL` and the newest rows in Logs, then run `capsa index`. |
 | `other` | the embeddings provider failed in a way this page does not name. Check `CAPSA_EMBEDDINGS_MODEL` against what the endpoint serves and the newest rows in Logs, then run `capsa index`. |
 
+«Use of the models» stands under «Latency by tool»: what the embeddings endpoint and the reranker were asked
+(`GET /api/admin/usage?days=N`), a row a role and a kind — the embeddings of the stored chunks, the
+embeddings of the queries, the reranker — with the model and the host under the name, a line for each pair
+the days asked hold. The calls (the errors beside them, when they are not zero), the texts and the tokens
+stand twice: for today and for the days asked. The days are 7, 30 or 90, chosen in the block's head; 30 is
+asked first. The last figure of each is an estimate in USD, on a row whose price the operator named; a note
+names that price, or says that none is set and names the setting — the configuration is the way, and the
+console writes no setting. A provider that is configured and was not asked is a row at zero; with no provider
+configured and no call in the days asked the block says so in one sentence. The calls and the tokens are what
+each provider's own answer reports: a call that reported none is counted in the note and adds no token, no
+number is guessed, and the days are UTC. The block is read once a mount, on a refresh and when its window
+changes; to a token restricted to its bundles the route is refused and the block says so.
+
 ```
 System
 State · Tokens
@@ -383,6 +396,10 @@ capsa 0.4.0            words only             0 of 6
 CONCEPTS 7 · CONTENT: how the data is protected · BUNDLES 1 · …
 INDEXING BY BUNDLE   guide · 7 concepts · 6 chunks · 0 vectors
 LATENCY BY TOOL      memory_search · 7 calls · 11.6 ms · 3.4
+USE OF THE MODELS                                   Last [30 days ▾]
+Use                 TODAY: calls · texts · tokens · estimate   LAST 30 DAYS: the same four
+Embeddings — stored chunks
+bge-m3 · 127.0.0.1:11434
 ```
 
 **System — Tokens** (`/tokens`). Two tables and two forms. A token's row: the
@@ -455,7 +472,7 @@ Every screen has each of the five.
 | Memory | «This bundle has no concept yet. New concept is the way in.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.» | the reader's measure is 72ch; the versions newest first |
 | Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first» | a lane shows its first fifty cards (ten of a bundle on `/board`) and says «First N of M»; the rail lists the newest six and names the catalogue; a title stops at two lines, a path and a note at one |
 | Activity | no change in the window: the window named, «Widen»; «No search in the log yet» | the feed pages by its cursor; the query log the newest fifty |
-| System | «No search in the log yet» where «Latency by tool» has no row | nine figures in rows of three under 1024 |
+| System | «No search in the log yet» where «Latency by tool» has no row; «Use of the models» says that no provider is configured and no model was asked | nine figures in rows of three under 1024; a figure of «Use of the models» never breaks, its name breaks at the dash and its model and its host between them |
 
 ### Density and type
 
