@@ -17,7 +17,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/svetlovtech/capsa/internal/bearer"
+	// bearergate is internal/bearer under another name: a function of this package holds the name bearer.
+	bearergate "github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -535,7 +536,7 @@ func mcpAddress(flag, addr string) (u string, warnings []string) {
 	switch {
 	case wildcard:
 		warnings = append(warnings, fmt.Sprintf("CAPSA_HTTP_ADDR is %s — every interface: the client configuration uses 127.0.0.1; pass --url with the address other machines can reach, behind TLS", addr))
-	case bearer.LoopbackName(host):
+	case bearergate.LoopbackName(host):
 		warnings = append(warnings, fmt.Sprintf("the server listens on %s: a client on another machine cannot reach it at this URL — pass --url with an address it can reach, behind TLS", addr))
 	}
 	return "http://" + target + "/mcp", warnings
@@ -545,7 +546,7 @@ func mcpAddress(flag, addr string) (u string, warnings []string) {
 func urlWarnings(flag string) []string {
 	var warnings []string
 	parsed, _ := url.Parse(flag) // checkClientFlags refused what does not parse
-	if parsed.Scheme == httpScheme && !bearer.LoopbackName(parsed.Hostname()) {
+	if parsed.Scheme == httpScheme && !bearergate.LoopbackName(parsed.Hostname()) {
 		warnings = append(warnings, fmt.Sprintf("the URL is not https: the bearer token travels to %s in clear — put TLS in front of /mcp", parsed.Host))
 	}
 	return warnings
