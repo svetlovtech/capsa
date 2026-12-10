@@ -186,7 +186,8 @@ func respond(w http.ResponseWriter, v any, err error) {
 // method: ErrInvalidVersion is an expected_version that makes no sense
 // where it was given, ErrInvalidSection an edit that cannot be made,
 // ErrTaskBody a section edit of a task, ErrInvalidUsageDays a number of days the
-// usage route does not answer; ErrSectionNotFound — a heading the body
+// usage route does not answer, ErrPartName a file of an import's request whose
+// name is not a path in the bundle; ErrSectionNotFound — a heading the body
 // does not have — is 404, like a version that is no version.
 func errorStatus(err error) int {
 	status := http.StatusInternalServerError
@@ -204,7 +205,8 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrTaskNotReady),
 		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup), errors.Is(err, service.ErrInvalidTokenName),
 		errors.Is(err, service.ErrInvalidVersion), errors.Is(err, service.ErrTaskBody),
-		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidStale), errors.Is(err, service.ErrInvalidTime), errors.Is(err, service.ErrInvalidUsageDays):
+		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidStale), errors.Is(err, service.ErrInvalidTime), errors.Is(err, service.ErrInvalidUsageDays),
+		errors.Is(err, service.ErrPartName):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
