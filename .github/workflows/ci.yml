@@ -134,8 +134,8 @@ jobs:
       # a skip in it is a defect, not a pass. The count is printed with the run.
       - name: No test of the stores skipped
         run: |
-          packages="./internal/store/ ./internal/store/postgres/ ./internal/store/storetest/ ./internal/testdb/"
-          go test -race -count=1 -p 1 -json $packages > stores.json || {
+          packages=(./internal/store/ ./internal/store/postgres/ ./internal/store/storetest/ ./internal/testdb/)
+          go test -race -count=1 -p 1 -json "${packages[@]}" > stores.json || {
             echo "::error::a test of the stores failed:"
             jq -r 'select(.Action == "output") | .Output' stores.json | tail -n 80
             exit 1

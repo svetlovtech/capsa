@@ -66,14 +66,16 @@ func conceptDataOf(c *store.Concept, linkPaths []string) conceptData {
 	return d
 }
 
-// scanConcept decodes one row of conceptColumns. The tags are not in it: they are read apart (tagsOf).
-func scanConcept(scan func(dest ...any) error) (*store.Concept, error) {
+// scanConcept decodes one row of conceptColumns, followed by whatever else the statement reads (extra, its
+// destinations in the statement's order). The tags are not among the columns: a statement that reads them with the
+// concept reads them after, as conceptByKey does.
+func scanConcept(scan func(dest ...any) error, extra ...any) (*store.Concept, error) {
 	var (
 		c    store.Concept
 		rank sql.NullInt64
 		raw  []byte
 	)
-	if err := scan(&c.ID, &c.BundleID, &c.Path, &c.Type, &c.Status, &c.Version, &c.ContentHash, &rank, &raw, &c.CreatedAt, &c.UpdatedAt); err != nil {
+	if err := scan(append([]any{&c.ID, &c.BundleID, &c.Path, &c.Type, &c.Status, &c.Version, &c.ContentHash, &rank, &raw, &c.CreatedAt, &c.UpdatedAt}, extra...)...); err != nil {
 		return nil, err
 	}
 	var d conceptData
@@ -95,25 +97,6 @@ func scanConcept(scan func(dest ...any) error) (*store.Concept, error) {
 	return &c, nil
 }
 
-// tagsOf reads a concept's tags in the order its file names them: nil when it carries none.
-func tagsOf(ctx context.Context, q querier, conceptID int64) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT t.name FROM concept_tags ct JOIN tags t ON t.id = ct.tag_id
-		WHERE ct.concept_id = $1 ORDER BY ct.position`, conceptID)
-	if err != nil {
-		return nil, mapErr(err)
-	}
-	defer func() { _ = rows.Close() }()
-	var tags []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, mapErr(err)
-		}
-		tags = append(tags, name)
-	}
-	return tags, mapErr(rows.Err())
-}
-
 // GetConcept returns the concept by bundle and path: the bundle's slug by its id, then the concept by its key — two
 // indexed lookups. A bundle that is not there answers ErrNotFound too, as a path that is not.
 func (s *Store) GetConcept(ctx context.Context, bundleID, path string) (*store.Concept, error) {
@@ -132,17 +115,23 @@ func (s *Store) GetConceptOf(ctx context.Context, b *store.Bundle, path string) 
 	return s.conceptByKey(ctx, b.Slug+"/"+path)
 }
 
-// conceptByKey reads one concept by its key with its tags; one that is not there is ErrNotFound.
+// conceptTags is a concept's tags as one array, in the order its file names them, for a statement that reads them
+// beside the concept's own columns: both from one snapshot, so a write that changes both is seen whole or not at all.
+const conceptTags = `(SELECT COALESCE(array_agg(t.name ORDER BY ct.position), '{}')
+	FROM concept_tags ct JOIN tags t ON t.id = ct.tag_id WHERE ct.concept_id = c.id)`
+
+// conceptByKey reads one concept by its key with its tags, from one statement; one that is not there is ErrNotFound.
 func (s *Store) conceptByKey(ctx context.Context, key string) (*store.Concept, error) {
-	c, err := scanConcept(s.db.QueryRowContext(ctx, `SELECT `+conceptColumns+` FROM concepts c WHERE c.key = $1`, key).Scan)
+	var tags []string
+	c, err := scanConcept(s.db.QueryRowContext(ctx, `SELECT `+conceptColumns+`, `+conceptTags+` FROM concepts c WHERE c.key = $1`, key).Scan, &tags)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, store.ErrNotFound
 		}
 		return nil, fmt.Errorf("get concept: %w", mapErr(err))
 	}
-	if c.Tags, err = tagsOf(ctx, s.db, c.ID); err != nil {
-		return nil, fmt.Errorf("get concept: %w", err)
+	if len(tags) > 0 {
+		c.Tags = tags
 	}
 	return c, nil
 }

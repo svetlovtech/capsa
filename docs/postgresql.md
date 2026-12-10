@@ -156,7 +156,9 @@ most, and answers the conflict then. `WriteOptions.Handoff` is refused before
 anything is written until the tasks' family is built.
 
 A created concept waits for the near pass. A changed write drops the near edges
-of both ends and makes both wait again.
+of both ends and makes both wait again, each under its own key. The lease rules
+hold for a writer with no token of its own (`AnyLeaseRefuses`) and for one that
+names the lease it holds (`ExceptLeaseOf`), on the server's clock.
 
 ### The audit number
 
@@ -172,7 +174,10 @@ below it. A sequence alone would not give that.
 Every error the store answers is the package's own. A statement the server
 refused is a `*postgres.Error` by its SQLSTATE, or a `store.UniqueViolationError`
 naming the index: the server's message is dropped at the store, since it can
-quote a literal of the statement.
+quote a literal of the statement. The driver's error is not kept either: nothing
+unwraps to it, so neither the message nor the detail of a unique violation is
+reachable through a chain. A call that was cut off answers the context's error
+itself.
 
 A method of `store.Store` that its family has not ported yet is a stub in
 `stub_<family>.go` and answers `ErrNotBuilt`. The core has none left. A pull
@@ -197,6 +202,8 @@ near pass again; the row `embedding-model` of `meta` names the model, and
 
 A page is one indexed query with a keyset cursor: a path, a version's number, or
 a concept's id and an ordinal. No page of the core hands out an opaque cursor.
+A listing under a path prefix reads a range that ends where the prefix does: the
+first text above every key of the prefix.
 
 ## 5. The searches
 

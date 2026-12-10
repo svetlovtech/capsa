@@ -191,13 +191,16 @@ func (s *Store) DeleteBundle(ctx context.Context, slug string, audit *store.Audi
 			}
 			return fmt.Errorf("delete bundle: %w", mapErr(err))
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM bundles WHERE id = $1`, id); err != nil {
+			return fmt.Errorf("delete bundle: %w", mapErr(err))
+		}
+		// The row comes after the deletion, as after every write: the audit number is taken under a lock every
+		// write asks for, and a deletion that held it while it waited for a concept's row would wait on a writer
+		// waiting on it.
 		if audit != nil {
 			if err := auditRow(ctx, tx, *audit, &store.Bundle{ID: id, Slug: slug}, slug, audit.Extra); err != nil {
 				return fmt.Errorf("delete bundle: %w", err)
 			}
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM bundles WHERE id = $1`, id); err != nil {
-			return fmt.Errorf("delete bundle: %w", mapErr(err))
 		}
 		return nil
 	})
