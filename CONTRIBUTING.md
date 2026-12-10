@@ -5,7 +5,7 @@ From a clone to a passing pull request. How the pieces fit and why:
 
 ## Prerequisites
 
-- **Go 1.27** — the module pins `go 1.27.0`, toolchain `go1.27.4`; a newer
+- **Go 1.27** — the module pins `go 1.27.0`, toolchain `go1.27.5`; a newer
   toolchain downloads itself.
 - **golangci-lint v2** — the lint gate; the configuration is `.golangci.yml` at
   the repo root.
