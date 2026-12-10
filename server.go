@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/netip"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -156,27 +155,24 @@ func (s *Server) wire(ctx context.Context, client *helixdb.Client, provider embe
 }
 
 // noteConsoleLoopback says at start, once, when the server binds an address
-// whose host is not loopback's: the console answers a loopback peer alone, and
-// the line says why its first 404 came.
+// whose host is not loopback's: the console answers a loopback peer under a
+// loopback name in Host alone, and the line says why its first 404 came and
+// what the way in is.
 func noteConsoleLoopback(logger *slog.Logger, addr string) {
 	if loopbackBind(addr) {
 		return
 	}
-	logger.Info("capsa: the console and the login answer a loopback peer alone", "addr", addr, "hint", bearer.LoopbackHint)
+	logger.Info("capsa: the console and the login answer a loopback peer under a loopback name alone", "addr", addr, "hint", bearer.LoopbackHint)
 }
 
-// loopbackBind tells whether an address binds loopback alone: `localhost` or a
-// loopback IP, with or without its port. A wildcard does not.
+// loopbackBind tells whether an address binds loopback alone: its host, without
+// the port, is a loopback name (bearer.LoopbackName). A wildcard does not.
 func loopbackBind(addr string) bool {
 	host := addr
 	if h, _, err := net.SplitHostPort(addr); err == nil {
 		host = h
 	}
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip, err := netip.ParseAddr(host)
-	return err == nil && ip.IsLoopback()
+	return bearer.LoopbackName(host)
 }
 
 func (s *Server) routes() {
@@ -196,8 +192,8 @@ func (s *Server) routes() {
 		Version: BuildVersion(), Instructions: s.instructions, MaxResultBytes: s.cfg.MaxResultBytes, Groups: s.cfg.Tools, Logger: s.logger,
 		Wake: s.feed,
 	}).Handler())
-	// The console answers a loopback peer alone: 404 from any other, as the three
-	// routes of its login; access from outside is the operator's tunnel or proxy.
+	// The console answers a loopback peer under a loopback name in Host alone: 404 from any other, as the three
+	// routes of its login; access from outside is the operator's tunnel or proxy, which sends a loopback Host.
 	// The page is open; the data behind it is not: every /api/admin call carries
 	// a session's cookie or the admin token. The root leads to it from loopback.
 	refusals := bearer.NewRefusalLog(s.logger)

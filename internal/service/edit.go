@@ -93,7 +93,7 @@ func (s *Service) editableConcept(ctx context.Context, tok *store.Token, slug, c
 	if err != nil {
 		return nil, err
 	}
-	if err := allowed(tok, b); err != nil {
+	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
 	c, err := s.repo.GetConcept(ctx, b.ID, NormalizePath(conceptPath))

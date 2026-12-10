@@ -65,8 +65,8 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      the feed cannot skip a change. The one best-effort row is a lint run's
      summary. A sequence of requests (an import, a relink pass) has no
      transaction across it: its audit row carries `complete: false` when the run
-     failed after it changed something. A new write path records its row the same
-     way.
+     failed after it changed something, and an import that changed nothing writes
+     no row. A new write path records its row the same way.
   5. A chunk records the model that made its vector (`embedding_model`). A
      vector another *known* model made is never ranked: it is pending until the
      worker or `capsa index` makes it again. One made before the model was
@@ -90,7 +90,7 @@ byte budget. Nothing is hosted but the database. The console: `capsa user add`
 makes a user, `POST /api/admin/login` answers a session in an `HttpOnly` cookie
 that **the admin API alone** reads (`/mcp` never reads a cookie; a test pins
 it), and the console, its files and the routes of the login answer a loopback
-peer alone (404 from any other).
+peer under a loopback name in `Host` alone (404 from any other).
 
 Request flow: agent → `internal/bearer` (token → scope; the session's cookie on
 the admin API) → `internal/mcp` or `internal/api` (handlers, no logic) →
@@ -140,7 +140,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `cmd/capsa/lint.go` | `capsa lint`: `--dir PATH` or `--slug SLUG`, `--format text\|json\|sarif`, `--rules`, `--exclude PATTERN`, `--strict`, `--fix` with `--yes`. A lint that is not a fix prints the bundle's hygiene (`okf.HygieneOf`). | Usage errors through `usagef` before any configuration is read. A directory needs no configuration; a stored bundle goes through `c.service()` and writes as `cli:lint`. `--fix` without `--yes` is a dry run that exits 1 when something would change. The fixes are line edits by `okf.ApplyFixes`; nothing is re-marshalled. |
 | `cmd/capsa/config.go` | `capsa config`: `show` (secrets masked, no server), `export --out FILE [--redact] [--format env\|json] [--force]`, `check`. The shared keys live once in `configSettings`. | Usage errors through `usagef` first. Secrets never reach stdout: without `--redact`, `--out` is required. `CAPSA_HELIX_URL` is masked wherever capsa quotes it. |
 | `internal/api/` | Admin REST handlers under `/api/admin`, the HTTP API for automations under `/api/v1` (`v1.go`: the routes and the index; `openapi.go`: [docs/api.md](docs/api.md)), the login's three routes (`login.go`: `POST /login`, `POST /logout`, `GET /me`). One file per resource — `bundles.go`, `concepts.go`, `search.go`, `status.go`, `usage.go` (`GET /api/admin/usage`: the providers' use over the days asked — whole-installation data, 403 to a bundle-restricted token), `update.go`, `tokens.go`, `lint.go`, `hygiene.go`, `tasks.go` — mounted by `admin.go` (`Register`, `wholeInstallation`, `existingBundle`); `keys.go` holds the repeated strings. | Routes only; logic in `service`. The document is generated and never edited (`TestOpenAPIDocument`). The login's routes are outside the bearer, mounted through `bearer.MountLoopbackOnly` (`loopback.go`), and the login is under the origin check too. |
-| `internal/bearer/` | The one auth gate: `Wrap(svc, scope, next)` and `WrapAdmin` (`gate.go`); `LoopbackOnly`, `MountLoopbackOnly`, `LoopbackRoutes` (the six loopback-only routes, each with a method-less twin of its pattern), `RefusalLog`, `SetSessionCookie`, `Peer` (`loopback.go`). | MCP and admin API both go through it; never authenticate elsewhere. `/mcp` keeps `Wrap` and reads no cookie (`internal/mcp/cookie_test.go`). A session's cookie is admitted on the admin API alone, from the console's own origin and from loopback (the TCP peer — never a header). A bearer is exempt from the origin check; a session carries the `admin` scope alone and no bundle restriction. A refusal is one line a minute at `warn`: the peer's address and the route's name. |
+| `internal/bearer/` | The one auth gate: `Wrap(svc, scope, next)` and `WrapAdmin` (`gate.go`); `LoopbackOnly`, `MountLoopbackOnly`, `LoopbackRoutes` (the six loopback-only routes, each with a method-less twin of its pattern), `RefusalLog` (`loopback.go`), `SetSessionCookie`, `Peer`, `LoopbackHost`, `LoopbackName` (`gate.go`). | MCP and admin API both go through it; never authenticate elsewhere. `/mcp` keeps `Wrap` and reads no cookie (`internal/mcp/cookie_test.go`). A session's cookie is admitted on the admin API alone, from the console's own origin and from loopback (the TCP peer — never a header). A bearer is exempt from the origin check; a session carries the `admin` scope alone and no bundle restriction. A refusal is one line a minute for each kind, by the peer and by the name, at `warn`: the peer's address and the route's name. The loopback-only routes answer a loopback peer under a loopback name in `Host` alone (`LoopbackHost`): another name gets the mux's own 404. |
 | `internal/helixdb/` | The client of one HelixDB server: `Client.Exec`, `Client.Cypher`, `RetryPolicy` (a 409 is sent again, a bounded number of times; an unknown outcome never is), `Ensure(ctx, dim)`, `Indexes(dim)`. The graph's contract is the package comment of `schema.go`. | It speaks to the server and nothing else: the shape of the graph and every request live in `internal/store`. Nothing is sent that was not measured first ([docs/helixdb.md](docs/helixdb.md)). |
 | `internal/embed/` | `Provider` (`Embed`, `Dim`, `Name`), the OpenAI-compatible client (batches of 64 texts, `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, three attempts on what can change), `cache.go` (`NewCached`: the query vectors, keyed by the model's name — it holds vectors, never answers), `failover.go` (the same-model mirror), `NewFake(dim)` for tests; every HTTP exchange is reported to the meter once it has returned (`OpenAIConfig.Report`). | The fallback is sent the first endpoint's model name, dimensions and prefixes, under its own key: a mirror of another model shows as vectors of the wrong identity, which the per-chunk record refuses. |
 | `internal/feedsignal/` | The change feed's wake: `New()`, `(*Signal).Ping()`, `(*Signal).Wake()`. | A leaf: the repository pings it after a write (`repo.SetWake`) and the event streams' reader waits on it. A wake says that something changed and never what — the rows are read from the feed. A nil `Signal` is nobody's: `Ping` does nothing, `Wake` never yields. |
@@ -221,7 +221,10 @@ condition: a refused write writes no row, and a row that cannot be written takes
 the write back with it. A write that needs several requests is a sequence,
 written unawaited with ONE awaited write at its end and a record of where it
 stopped (`complete: false` on a failed import; the prune only after every write
-succeeded). A writer with no token of its own (the CLI's `systemToken`, an
+succeeded). An import's row is written when the run changed something — a
+concept, the bundle's own record, a link that became an edge; a run that
+changed nothing writes no row and ends with the relink's last request awaited.
+A writer with no token of its own (the CLI's `systemToken`, an
 import) holds no lease, so any live lease refuses its write (`writeConcept` sets
 that rule; an import counts what it leaves as `claimed_left` and exits 0); a
 token's write is refused by a lease of ANOTHER token, ran out or not. The janitor
@@ -238,9 +241,10 @@ its diff read. The login's routes (`login.go`) are the exception: outside the
 bearer, inside `bearer.LoopbackOnly`, under the origin check
 (`fromConsoleOrigin`). The bundle restriction in three places: a read goes
 through the service (`visible`: 404 for a foreign bundle, like an unknown one);
-a write starts with `existingBundle(r, slug)` (404 unknown — the admin API never
-creates a bundle — 403 foreign); a route about the whole installation starts
-with `wholeInstallation(w, r)` (403 to a restricted token). A view type next to
+a write starts with `existingBundle(r, slug)` (404 for an unknown bundle — the
+admin API never creates one — and the same 404 for a foreign one); a route about
+the whole installation starts with `wholeInstallation(w, r)` (403 to a
+restricted token). A view type next to
 its handler (`statusView`) is rendered by `respond`, which maps `ErrNoBundle`
 and `ErrNotFound` to 404, `ErrForbidden` to 403, the invalid ones to 400,
 `ErrExists` to 409 and a 413 or 422 through `httpx.StatusCodeOf` — a service
@@ -314,8 +318,10 @@ agent's run has ended — a clean tree proves nothing about a running one.
 2. **Content is read and written only in `internal/store`**, the only package
    that speaks to the graph; the service and the transports never do.
 3. **Every search mode applies the token's bundle restriction** through
-   `store.Filter.BundleIDs`, never in a branch that resolves a bundle name. On
-   reads a foreign bundle answers 404 like an unknown one (`visible`); writes 403.
+   `store.Filter.BundleIDs`, never in a branch that resolves a bundle name. A
+   foreign bundle answers as an unknown one on every route and every tool, a
+   read and a write alike (`visible`, the service's one check): the token
+   learns no slug it was not given.
 4. **Destructive mass operations need `--yes`** (or default to `--dry-run`):
    `capsa lint --fix` is the model — nothing is written without `--yes`. `capsa
    import --prune` is opt-in and asks `--yes` above a tenth of a bundle;
@@ -429,11 +435,13 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   loopback. 403 — a token without the scope, or a cookie from another origin
   (`Sec-Fetch-Site` neither `same-origin` nor `none`): the session is left
   untouched, and the login route is under that check too. 404 — `/admin/`, its
-  files, the login's routes and the root to a peer that is not loopback,
-  whatever the method (one `warn` line a minute; from loopback `/` is a 302 to
-  `/admin/`). 429 — a login throttled: four failures of one login or one peer
-  inside a minute, `Retry-After: 60`. `/mcp` reads no cookie; behind a proxy
-  every browser is one peer to the throttle.
+  files, the login's routes and the root to a peer that is not loopback and to
+  a loopback peer under a name in `Host` that is not loopback's, whatever the
+  method (the mux's own 404; one `warn` line a minute for each kind; from
+  loopback under a loopback name `/` is a 302 to `/admin/`; a proxy on the
+  loopback sends a loopback `Host`). 429 — a login throttled: four failures of
+  one login or one peer inside a minute, `Retry-After: 60`. `/mcp` reads no
+  cookie; behind a proxy every browser is one peer to the throttle.
 - `skills` is a removed scope and tool group: refused as unknown, and a stored
   one is ignored by the gate. A stored `type: Skill` concept is an ordinary
   concept, served by nothing.
