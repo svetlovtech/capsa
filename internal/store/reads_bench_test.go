@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/svetlovtech/capsa/internal/testdb"
 	"github.com/svetlovtech/capsa/internal/usage"
@@ -33,6 +34,7 @@ func BenchmarkListingByUse(b *testing.B) {
 				b.Fatal(err)
 			}
 			ids := make([]int64, n)
+			t0 := time.Now()
 			for i := range n {
 				path := fmt.Sprintf("notes/%05d", i)
 				res, err := r.UpsertConceptIf(ctx, concept(bun.ID, path, path), "bench", WriteOptions{Chunks: h1Chunks(path, 1)})
@@ -41,6 +43,9 @@ func BenchmarkListingByUse(b *testing.B) {
 				}
 				ids[i] = res.ID
 			}
+			// A line after the seed: with -v it is written at once, and says the seed's time apart from the listing's.
+			b.Logf("%d concepts written, one request each, in %.1f s", n, time.Since(t0).Seconds())
+			t1 := time.Now()
 			for len(ids) > 0 {
 				part := ids
 				if len(part) > readsChunk {
@@ -55,6 +60,7 @@ func BenchmarkListingByUse(b *testing.B) {
 				}
 				ids = ids[len(part):]
 			}
+			b.Logf("%d concepts given a read, in requests of %d, in %.1f s", n, readsChunk, time.Since(t1).Seconds())
 			for _, ask := range []struct {
 				name string
 				call func() error
