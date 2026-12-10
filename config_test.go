@@ -3,6 +3,7 @@ package capsa
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net"
@@ -110,14 +111,36 @@ func TestUpdateCheckConfig(t *testing.T) {
 	assert.Contains(t, refusal(t, map[string]string{"CAPSA_UPDATE_CHECK": "false"}), `CAPSA_UPDATE_CHECK must be on or off, got "false"`)
 }
 
+// databaseKeysInEnv are the settings the shell carries that hold a database's key (CAPSA_HELIX_API_KEY_<NAME>),
+// whichever is named.
+func databaseKeysInEnv() []string {
+	var names []string
+	for _, entry := range os.Environ() {
+		if name, _, _ := strings.Cut(entry, "="); strings.HasPrefix(name, envDatabaseKeyPrefix) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // clearEnv unsets every setting (for the query instruction, empty means set to empty) and points ENV_FILE at nothing.
+// A database's key is unset under its prefix: one in the shell would refuse every load of the suite.
 func clearEnv(t *testing.T) {
 	t.Helper()
-	for _, k := range settings {
+	for _, k := range slices.Concat(settings, databaseKeysInEnv()) {
 		t.Setenv(k, "") // registers the restore to whatever the variable was
 		require.NoError(t, os.Unsetenv(k))
 	}
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
+}
+
+// A shell that carries a database's key refuses every load until the table names it: the harness unsets it.
+func TestClearEnvUnsetsADatabaseKey(t *testing.T) {
+	t.Setenv(envDatabaseKeyPrefix+"WORK", "MARKER-shell-key")
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Databases)
 }
 
 // withDatabase is the environment of a loadable configuration: clear, with the one setting capsa cannot default.
@@ -1217,6 +1240,8 @@ func TestNamedDatabasesRefusedAtLoad(t *testing.T) {
 	home := "http://127.0.0.1:6969"
 	tests := []struct{ name, table, want string }{
 		{"a name twice", "work=" + home + ",work=" + address, `CAPSA_HELIX_DATABASES: "work" is named twice`},
+		{"two names, one key setting", "my-notes=" + home + ",my_notes=" + address,
+			`CAPSA_HELIX_DATABASES: "my_notes" takes the key setting of "my-notes", CAPSA_HELIX_API_KEY_MY_NOTES: - and _ are one in a key's setting`},
 		{"the home's name", "home=" + home, `CAPSA_HELIX_DATABASES: "home" is the database CAPSA_HELIX_URL names`},
 		{"an upper-case name", "Work=" + home, `CAPSA_HELIX_DATABASES: a name is 1 to 32 runes of a-z, 0-9, - and _, not "Work"`},
 		{"a name of 33", strings.Repeat("a", 33) + "=" + home, "CAPSA_HELIX_DATABASES: a name is 1 to 32 runes"},
@@ -1253,9 +1278,11 @@ func TestNamedDatabasesRefusedAtLoad(t *testing.T) {
 	t.Setenv(envDatabaseKeyPrefix+"NOTES", "")
 	_, err := LoadConfig("")
 	require.NoError(t, err)
-	// A name under the other spelling is another database: in a key's setting - is _.
-	got := refusal(t, map[string]string{envHelixDatabases: "my-notes=" + home, envDatabaseKeyPrefix + "MYDB": "MARKER-db-key"})
-	assert.Contains(t, got, "CAPSA_HELIX_API_KEY_MYDB names no database")
+	// A name under the other spelling is another database: in a key's setting - is _, so MYNOTES is no name's
+	// where the table names my-notes — it would read its key under CAPSA_HELIX_API_KEY_MY_NOTES.
+	got := refusal(t, map[string]string{envHelixDatabases: "my-notes=" + home, envDatabaseKeyPrefix + "MYNOTES": "MARKER-db-key"})
+	assert.Contains(t, got, "CAPSA_HELIX_API_KEY_MYNOTES names no database")
+	assert.NotContains(t, got, "MARKER-db-key")
 }
 
 // A Config built by hand is held to the rule of the table by Validate.
@@ -1268,6 +1295,8 @@ func TestNamedDatabasesHeldByValidate(t *testing.T) {
 	}{
 		{"the home", []Database{{Name: "home", URL: "http://10.0.0.2:6969"}}, `CAPSA_HELIX_DATABASES: "home" is the database CAPSA_HELIX_URL names`},
 		{"a name twice", []Database{{Name: "work", URL: "http://10.0.0.2:6969"}, {Name: "work", URL: "http://10.0.0.3:6969"}}, `CAPSA_HELIX_DATABASES: "work" is named twice`},
+		{"two names, one key setting", []Database{{Name: "my-notes", URL: "http://10.0.0.2:6969", APIKey: "k"}, {Name: "my_notes", URL: "http://10.0.0.3:6969"}},
+			`CAPSA_HELIX_DATABASES: "my_notes" takes the key setting of "my-notes", CAPSA_HELIX_API_KEY_MY_NOTES`},
 		{"a name of another shape", []Database{{Name: "Work", URL: "http://10.0.0.2:6969"}}, "CAPSA_HELIX_DATABASES: a name is 1 to 32 runes"},
 		{"no name", []Database{{URL: "http://10.0.0.2:6969"}}, "CAPSA_HELIX_DATABASES: a name is 1 to 32 runes"},
 		{"an address with a path", []Database{{Name: "work", URL: "http://u:MARKER-database-password@10.0.0.2:6969/db"}}, `CAPSA_HELIX_DATABASES: "work" needs an address with no path and no query`},
@@ -1280,6 +1309,20 @@ func TestNamedDatabasesHeldByValidate(t *testing.T) {
 			assert.NotContains(t, err.Error(), "10.0.0.")
 		})
 	}
+}
+
+// A database prints its name and its address masked under every form — never its key.
+func TestDatabasePrintsNoKey(t *testing.T) {
+	db := Database{Name: "work", URL: "http://u:MARKER-password@10.0.0.2:6969", APIKey: "MARKER-key"}
+	for _, form := range []string{"%v", "%+v", "%s", "%#v"} {
+		for _, what := range []any{db, []Database{db}} {
+			shown := fmt.Sprintf(form, what)
+			assert.NotContains(t, shown, "MARKER-key", form)
+			assert.NotContains(t, shown, "MARKER-password", form)
+		}
+	}
+	assert.Equal(t, `work=http://u:***@10.0.0.2:6969`, db.String())
+	assert.Equal(t, `[]capsa.Database{work=http://u:***@10.0.0.2:6969}`, fmt.Sprintf("%#v", []Database{db}))
 }
 
 // A client of a second server asks that server alone: the vector index the harness dropped is built there

@@ -56,7 +56,7 @@ const VectorDim = store.VectorDim
 
 // The table of named databases. CAPSA_HELIX_DATABASES names every HelixDB server but the home, the one
 // CAPSA_HELIX_URL names, which holds the installation — its tokens, users and settings. A database of the
-// table is a store of content.
+// table is meant for content; nothing is stored in or read from one yet — `capsa config check` alone asks it.
 const (
 	envHelixDatabases = "CAPSA_HELIX_DATABASES"
 	// envDatabaseKeyPrefix: the key of a database behind an authenticating proxy is CAPSA_HELIX_API_KEY_<NAME> —
@@ -67,7 +67,7 @@ const (
 	maxDatabaseName = 32
 )
 
-// Database is one HelixDB server of the table: a store of content. The home is not among them.
+// Database is one HelixDB server of the table, meant for content. The home is not among them.
 type Database struct {
 	// Name is how a bundle's slug names it: 1 to 32 runes of a-z, 0-9, - and _, and never "home".
 	Name string
@@ -77,6 +77,13 @@ type Database struct {
 	// empty for a server reached directly.
 	APIKey string
 }
+
+// String is a database as a log line or an error may show it: its name and its address masked — never its key,
+// under %+v too. GoString keeps %#v to the same.
+func (db Database) String() string { return db.Name + "=" + maskURL(db.URL) }
+
+// GoString is String: %#v prints no key either.
+func (db Database) GoString() string { return db.String() }
 
 // queryInstructionOf is the instruction the queries need when the setting is
 // left to capsa: the Qwen3 embedding instruction for a model of that family,
@@ -95,8 +102,9 @@ type Config struct {
 	HelixURL    string
 	HelixAPIKey string
 	// Databases are the other HelixDB servers of the installation (CAPSA_HELIX_DATABASES), in the order named:
-	// each a store of content, with its key when an authenticating proxy stands in front of it. The home —
-	// the server CAPSA_HELIX_URL names, which holds the installation — is not among them; nil when none is named.
+	// each meant for content — nothing is stored in or read from one yet — with its key when an
+	// authenticating proxy stands in front of it. The home — the server CAPSA_HELIX_URL names, which holds
+	// the installation — is not among them; nil when none is named.
 	Databases []Database
 	// HTTPAddr is where the server listens (CAPSA_HTTP_ADDR): loopback by default, exposed deliberately, behind TLS.
 	HTTPAddr string
@@ -434,18 +442,24 @@ func (c *Config) readDatabases() error {
 	return c.unnamedDatabaseKeys()
 }
 
-// validateDatabases: each name, each address and no name twice — the rule a load holds, so a Config built
-// by hand is held to it too.
+// validateDatabases: each name, each address and no name twice — by its key's setting, where - and _ are
+// one — the rule a load holds, so a Config built by hand is held to it too.
 func (c *Config) validateDatabases() error {
-	seen := make(map[string]bool, len(c.Databases))
+	seen := make(map[string]string, len(c.Databases))
 	for _, db := range c.Databases {
 		if err := databaseName(db.Name); err != nil {
 			return fmt.Errorf("%s: %w", envHelixDatabases, err)
 		}
-		if seen[db.Name] {
-			return fmt.Errorf("%s: %q is named twice", envHelixDatabases, db.Name)
+		suffix := databaseKeySuffix(db.Name)
+		if first, taken := seen[suffix]; taken {
+			if first == db.Name {
+				return fmt.Errorf("%s: %q is named twice", envHelixDatabases, db.Name)
+			}
+			// Two names that differ by - for _ would read one key: which of them it opens is not for a person to guess.
+			return fmt.Errorf("%s: %q takes the key setting of %q, %s%s: - and _ are one in a key's setting, so one of the two needs another name",
+				envHelixDatabases, db.Name, first, envDatabaseKeyPrefix, suffix)
 		}
-		seen[db.Name] = true
+		seen[suffix] = db.Name
 		if err := databaseAddress(db.URL); err != nil {
 			return fmt.Errorf("%s: %q %w", envHelixDatabases, db.Name, err)
 		}
@@ -480,10 +494,10 @@ func quotedName(name string) string {
 // no path and no query: one server is one graph.
 func databaseAddress(raw string) error {
 	u, err := url.Parse(raw)
-	switch {
-	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
+	if err != nil || httpURL(raw) != nil {
 		return errors.New("needs an http(s) address with a host")
-	case (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
+	}
+	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return errors.New("needs an address with no path and no query")
 	}
 	return nil
