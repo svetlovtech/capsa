@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -48,7 +49,7 @@ type filePart struct {
 
 // form is the body of an import as a script sends it, its parts in the order given. It returns the
 // request's Content-Type and its body.
-func form(t *testing.T, parts ...filePart) (string, string) {
+func form(t *testing.T, parts ...filePart) (contentType, body string) {
 	t.Helper()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
@@ -69,6 +70,16 @@ func form(t *testing.T, parts ...filePart) (string, string) {
 	}
 	require.NoError(t, mw.Close())
 	return mw.FormDataContentType(), buf.String()
+}
+
+// cutForm is a form's body cut before its end: inside its last file's content, the byte before the
+// closing boundary. The file is shorter than it was sent and the form never closes. A cut inside a
+// part's headers is not this case: the standard reader takes such a body for a form that ended.
+func cutForm(t *testing.T, body string) string {
+	t.Helper()
+	end := strings.LastIndex(body, "\r\n--")
+	require.NotEqual(t, -1, end, "the form's closing boundary")
+	return body[:end-1]
 }
 
 // request is sent to the mounted routes with a bearer and the body's Content-Type: a form is
@@ -135,7 +146,7 @@ func archiveTree(t *testing.T, r io.Reader) map[string]string {
 	tr := tar.NewReader(gz)
 	for {
 		h, err := tr.Next()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		require.NoError(t, err)
@@ -150,7 +161,7 @@ func archiveTree(t *testing.T, r io.Reader) map[string]string {
 // smokeFiles is testdata/smoke as a form carries it: index.md and a concept's file each, in path order.
 func smokeFiles(t *testing.T) []filePart {
 	t.Helper()
-	var parts []filePart
+	parts := make([]filePart, 0, len(tree(t, smokeDir)))
 	for p, content := range tree(t, smokeDir) {
 		parts = append(parts, filePart{name: p, content: content})
 	}
@@ -173,7 +184,8 @@ func held(t *testing.T, f *v1Fix, tok *store.Token, slug string) map[string]stri
 	list, err := f.svc.ListConcepts(t.Context(), tok, slug, "", false)
 	require.NoError(t, err)
 	out := map[string]string{}
-	for _, c := range list {
+	for i := range list {
+		c := &list[i]
 		v, err := f.svc.GetConcept(t.Context(), tok, slug, c.Path)
 		require.NoError(t, err)
 		out[c.Path] = fmt.Sprintf("%s %s %d %d\n%s", c.Type, c.Status, c.Version, v.Version, v.Content)
@@ -228,7 +240,7 @@ func TestV1TransferNeedsItsScope(t *testing.T) {
 	assert.Equal(t, aWrite, send(f.h, http.MethodPost, f.path("/bundles/{slug}/import", "else"), f.other, ct, body).status, "a foreign bundle's import: as every write into it")
 	foreign := held(t, &f, mustToken(t, &f, f.full), "else")
 	assert.Len(t, foreign, 1, "nothing reached the foreign bundle: its one concept, and not the form's")
-	assert.NotContains(t, foreign, "howto/new.md")
+	assert.NotContains(t, foreign, "howto/new", "the form's file did not reach the foreign bundle")
 }
 
 // TestV1ExportIsWhatCapsaExportWrites: the archive's files are the directory capsa export writes,
@@ -325,19 +337,23 @@ func TestV1ImportRefusesBeforeAnythingIsStored(t *testing.T) {
 	assert.Equal(t, before, held(t, &f, tok, slugOps), "nothing was stored")
 	assert.Equal(t, rows, rowCount(t, &f), "nothing was audited")
 
-	// A field of the form is not a file: it is not stored, and the file beside it is.
+	// A field of the form is not a file: it is not stored, and the file beside it is. A concept's
+	// path is its file's without the extension.
 	ct, body := form(t, filePart{name: "howto/from-form.md", content: "a field, not a file", field: true}, filePart{name: "howto/from-form.md", content: v1FormConcept})
 	r := send(f.h, http.MethodPost, path, f.full, ct, body)
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	var got service.ImportStats
 	require.NoError(t, json.Unmarshal([]byte(r.raw), &got))
 	assert.Equal(t, 1, got.Created)
-	assert.Equal(t, v1FormConcept, held(t, &f, tok, slugOps)["howto/from-form.md"], "the field is not a file")
+	stored := held(t, &f, tok, slugOps)
+	require.Contains(t, stored, "howto/from-form", "the file's part is stored")
+	assert.Contains(t, stored["howto/from-form"], "Шаг один из формы.")
+	assert.NotContains(t, stored["howto/from-form"], "a field, not a file", "the field is not a file")
 
 	assert.Equal(t, http.StatusUnprocessableEntity, send(f.h, http.MethodPost, path, f.full, "application/json", `{"path":"tasks/first"}`).status, "not a form")
 	ct, body = form(t, filePart{name: "howto/cut.md", content: v1FormConcept})
-	assert.Equal(t, http.StatusUnprocessableEntity, send(f.h, http.MethodPost, path, f.full, ct, body[:len(body)/2]).status, "a body cut before its end")
-	assert.NotContains(t, held(t, &f, tok, slugOps), "howto/cut.md", "a cut body stores nothing")
+	assert.Equal(t, http.StatusUnprocessableEntity, send(f.h, http.MethodPost, path, f.full, ct, cutForm(t, body)).status, "a body cut before its end")
+	assert.NotContains(t, held(t, &f, tok, slugOps), "howto/cut", "a cut body stores nothing")
 }
 
 // TestV1ImportRefusesWhatLooksLikeASecret: a line that looks like a secret is 422 — the bundle, the
@@ -451,16 +467,9 @@ func watched(h http.Handler, req *http.Request, watch func()) resp {
 func TestV1TransferLeavesNoPrivateDirectory(t *testing.T) {
 	f := newV1Fix(t)
 	private := t.TempDir()
-	old, was := os.LookupEnv("TMPDIR")
-	require.NoError(t, os.Setenv("TMPDIR", private))
-	// Before the test ends, and so before the fixture's own cleanup: its server started under the old root.
-	defer func() {
-		if was {
-			_ = os.Setenv("TMPDIR", old)
-		} else {
-			_ = os.Unsetenv("TMPDIR")
-		}
-	}()
+	// The old value stands back before the test ends, and so before the fixture's own cleanup: its
+	// server started under the old root.
+	t.Setenv("TMPDIR", private)
 	tok := mustToken(t, &f, f.full)
 	_, err := f.svc.ImportBundleWith(t.Context(), "test", smokeDir, slugOps, service.ImportOptions{})
 	require.NoError(t, err)
@@ -479,7 +488,7 @@ func TestV1TransferLeavesNoPrivateDirectory(t *testing.T) {
 		{"an import", request(http.MethodPost, importPath, f.full, ct, strings.NewReader(good)), http.StatusOK, "capsa-import-"},
 		{"an import refused", request(http.MethodPost, importPath, f.full, refusedCT, strings.NewReader(refused)), http.StatusBadRequest, "capsa-import-"},
 		{"an import over the cap", request(http.MethodPost, importPath, f.full, overCT, overBody), http.StatusRequestEntityTooLarge, "capsa-import-"},
-		{"an import cut", request(http.MethodPost, importPath, f.full, cutCT, strings.NewReader(cut[:len(cut)/2])), http.StatusUnprocessableEntity, "capsa-import-"},
+		{"an import cut", request(http.MethodPost, importPath, f.full, cutCT, strings.NewReader(cutForm(t, cut))), http.StatusUnprocessableEntity, "capsa-import-"},
 		{"an export", request(http.MethodGet, exportPath, f.full, "", nil), http.StatusOK, "capsa-export-"},
 	} {
 		var during []string
@@ -497,7 +506,7 @@ func TestV1TransferLeavesNoPrivateDirectory(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, left, "%s: the directory is gone at the end", c.name)
 	}
-	assert.Contains(t, held(t, &f, tok, slugOps), "howto/from-form.md", "the import stored its file")
+	assert.Contains(t, held(t, &f, tok, slugOps), "howto/from-form", "the import stored its file")
 }
 
 // v1Call is call for a line of /api/v1 whose body has a type of its own: an import's is a multipart
