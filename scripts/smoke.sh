@@ -16,6 +16,9 @@
 #      without a token is refused with 401
 #   7. `export` writes the concept files back byte for byte, and refuses a
 #      directory that is not empty without `--yes`
+#   7b. over /api/v1 the export of the bundle answers one archive with the
+#      same files, and the import of what it exported changes nothing and
+#      writes no row
 #   8. a revoked token is refused (403) and `stats` reflects the run
 #   9. the server, the container and the temp dir are removed on exit
 #
@@ -154,6 +157,17 @@ search_query() { # search_query <token|"">
   [ "$status" = 200 ] || { cat "$SMOKE_TMP/mcp.body" >&2; die "memory_search answered HTTP $status, want 200"; }
   RESULT="$(rpc_result | jq -r 'if .error then error(.error | tostring) else .result.content[0].text end')" \
     || die "memory_search returned no tool result: $(head -c 400 "$SMOKE_TMP/mcp.body")"
+}
+
+# feed_rows prints how many rows the change feed of the bundle smoke holds,
+# read from its beginning through memory_changes.
+feed_rows() { # feed_rows <token>
+  local status
+  status="$(mcp "$1" tools/call '{"name":"memory_changes","arguments":{"since":0,"bundle":"smoke"}}')" \
+    || die "the request to $BASE/mcp failed"
+  [ "$status" = 200 ] || { cat "$SMOKE_TMP/mcp.body" >&2; die "memory_changes answered HTTP $status, want 200"; }
+  rpc_result | jq -r 'if .error then error(.error | tostring) else .result.content[0].text end' \
+    || die "memory_changes returned no tool result: $(head -c 400 "$SMOKE_TMP/mcp.body")"
 }
 
 # ---------------------------------------------------------------------------
@@ -299,6 +313,35 @@ if "$CAPSA_BIN" export --slug smoke --dir "$SMOKE_TMP/export" >/dev/null 2>&1; t
   die "export into a non-empty directory must be refused without --yes"
 fi
 "$CAPSA_BIN" export --slug smoke --dir "$SMOKE_TMP/export" --yes >/dev/null || die "export --yes failed"
+
+# ---------------------------------------------------------------------------
+# 7b. Import and export over /api/v1: a script's door, and no tool's
+# ---------------------------------------------------------------------------
+step 7b "export and import over /api/v1"
+# The export answers one gzip'd tar archive: the files `export` wrote into a
+# directory, the generated index.md among them, byte for byte.
+status="$(curl -sS --max-time 60 -o "$SMOKE_TMP/api-export.tar.gz" -w '%{http_code}' \
+  -H "Authorization: Bearer $AGENT_TOKEN" "$BASE/api/v1/bundles/smoke/export")" \
+  || die "the export over $BASE/api/v1 failed"
+[ "$status" = 200 ] || die "the export over /api/v1 answered HTTP $status, want 200"
+mkdir "$SMOKE_TMP/api-export"
+tar -xzf "$SMOKE_TMP/api-export.tar.gz" -C "$SMOKE_TMP/api-export" || die "the export over /api/v1 is not a gzip'd tar archive"
+diff -r "$SMOKE_TMP/export" "$SMOKE_TMP/api-export" || die "the archive over /api/v1 differs from what capsa export writes"
+log "export over /api/v1: the archive holds what capsa export writes, index.md among them"
+
+# The import of what was exported changes nothing and writes no row: a script
+# sends each file as a part named by its path in the bundle.
+before="$(feed_rows "$AGENT_TOKEN")"
+parts=()
+while IFS= read -r -d '' file; do
+  parts+=(-F "${file#"$SMOKE_TMP/api-export/"}=@$file")
+done < <(find "$SMOKE_TMP/api-export" -type f -print0 | sort -z)
+out="$(curl -sS --max-time 60 -X POST -H "Authorization: Bearer $AGENT_TOKEN" "${parts[@]}" \
+  "$BASE/api/v1/bundles/smoke/import")" || die "the import over $BASE/api/v1 failed"
+jq -e '(.concepts == 3) and (.created == 0) and (.updated == 0) and (.unchanged == 3) and (.complete == true)' <<<"$out" >/dev/null \
+  || { printf '%s\n' "$out" >&2; die "the import over /api/v1 did not find its three files unchanged"; }
+[ "$(feed_rows "$AGENT_TOKEN")" = "$before" ] || die "the import over /api/v1 wrote a row though nothing changed"
+log "import over /api/v1: $(jq -c '{concepts, unchanged, complete}' <<<"$out"), and no row"
 
 # ---------------------------------------------------------------------------
 # 8. Revoke and stats
