@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -249,7 +250,7 @@ func TestInitDatabaseRefusesNamesItDidNotMake(t *testing.T) {
 
 	t.Run("the database is ours and its owner is another", func(t *testing.T) {
 		marked := "capsa_init_o_m"
-		_, err := admin.ExecContext(t.Context(), `CREATE DATABASE ` + marked)
+		_, err := admin.ExecContext(t.Context(), `CREATE DATABASE `+marked)
 		require.NoError(t, err)
 		_, err = admin.ExecContext(t.Context(),
 			`COMMENT ON DATABASE `+marked+` IS '`+initDatabaseMark+`'`)
@@ -277,12 +278,12 @@ func TestInitDatabaseOnAServerWithoutThePreload(t *testing.T) {
 	require.NoError(t, err)
 	readerDSN, err := initAddressAs(plain.URL, reader, "", bare)
 	require.NoError(t, err)
-	var out strings.Builder
 	skipped := initDatabaseOptions{Role: "capsa_init_p_r", Database: "capsa_init_p_d"}
+	var out strings.Builder
 	_, err = prepareExistingDatabase(t.Context(), readerDSN, "", skipped, &out)
 	require.Error(t, err)
-	lost, ok := err.(*initNotSuperuserError)
-	require.True(t, ok, "%v", err)
+	var lost *initNotSuperuserError
+	require.True(t, errors.As(err, &lost), "%v", err)
 	require.Len(t, lost.Missing, 3)
 	require.ErrorContains(t, err, "not a superuser's")
 	require.ErrorContains(t, err, "CREATE EXTENSION "+postgres.VectorExt+";")
