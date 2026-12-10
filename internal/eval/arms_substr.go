@@ -252,7 +252,7 @@ func askSubstring(ctx context.Context, svc *service.Service, tok *store.Token, t
 	if lookup == nil {
 		return nil, ErrNoLiteral
 	}
-	res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: service.ModeWord, SkipRerank: true})
+	res, err := svc.Search(ctx, tok, &service.Query{Uncounted: true, Text: text, Limit: limit, Mode: service.ModeWord, SkipRerank: true})
 	if err != nil {
 		return nil, fmt.Errorf("the search: %w", err)
 	}

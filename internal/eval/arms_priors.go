@@ -179,7 +179,7 @@ func (p *Prior) prepare(ctx context.Context, svc *service.Service, tok *store.To
 // use counts what its first hits gave, age reads each hit's concept for its
 // date. An error names the count of questions fed before it, never a question.
 func (p *Prior) feed(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int) error {
-	res, err := svc.Search(ctx, tok, &service.Query{Text: q.Question, Limit: limit})
+	res, err := svc.Search(ctx, tok, &service.Query{Uncounted: true, Text: q.Question, Limit: limit})
 	if err != nil {
 		// A question is private material: an error quoting it is not
 		// shown, as in Run.

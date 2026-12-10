@@ -224,7 +224,7 @@ func askPPR(ctx context.Context, svc *service.Service, tok *store.Token, text st
 	if slices.Contains(pprWordArms, arm) {
 		leg, mode = service.ModeWord, ModeFTS
 	}
-	res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: leg, SkipRerank: true})
+	res, err := svc.Search(ctx, tok, &service.Query{Uncounted: true, Text: text, Limit: limit, Mode: leg, SkipRerank: true})
 	if err != nil {
 		return nil, fmt.Errorf("the %s leg: %w", leg, err)
 	}

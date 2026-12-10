@@ -85,6 +85,9 @@ type Query struct {
 	// Unlogged leaves the query log alone: a search the server made on its own is not one an agent asked
 	// for. No transport sets it.
 	Unlogged bool `json:"-"`
+	// Uncounted leaves the figures of the reads alone: a benchmark's search is not a person's or an
+	// agent's use of a concept. It is logged like any search. No transport sets it.
+	Uncounted bool `json:"-"`
 }
 
 // Hit is one result.
@@ -160,6 +163,8 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	res := s.hitsView(st, start)
 	if !q.Unlogged {
 		s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
+	}
+	if !q.Uncounted {
 		s.countReads(st)
 	}
 	return res, nil
@@ -168,7 +173,7 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 // countReads tells the meter what a search answered: every concept of the
 // answer once, under the mode that answered — the vectors, or the words when
 // the words answered (the fallback or the only mode asked for). A search the
-// server made on its own counts nothing, as it logs nothing. The figures
+// server made on its own and a benchmark's (Query.Uncounted) count nothing. The figures
 // record use; no search reads them.
 func (s *Service) countReads(st searchState) {
 	vector := strings.TrimSuffix(st.mode, rerankSuffix) == ModeVector

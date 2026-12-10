@@ -277,7 +277,7 @@ func askShape(ctx context.Context, svc *service.Service, tok *store.Token, q Que
 // a reranker answers it (SkipRerank: the arm is without a model), and a leg
 // that answered as another refuses the arm.
 func askLeg(ctx context.Context, svc *service.Service, tok *store.Token, mode, text string, limit int) (*service.Result, error) {
-	res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: mode, SkipRerank: true})
+	res, err := svc.Search(ctx, tok, &service.Query{Uncounted: true, Text: text, Limit: limit, Mode: mode, SkipRerank: true})
 	if err != nil {
 		// The reason names no query: the service's errors name none either.
 		return nil, fmt.Errorf("the search: %w", err)
@@ -368,7 +368,7 @@ func (sh *Shape) rare(ctx context.Context, svc *service.Service, tok *store.Toke
 			continue
 		}
 		text := strings.Join(words, " ")
-		res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: service.ModeWord, SkipRerank: true})
+		res, err := svc.Search(ctx, tok, &service.Query{Uncounted: true, Text: text, Limit: limit, Mode: service.ModeWord, SkipRerank: true})
 		if err != nil {
 			return fmt.Errorf("the rare words' search: %w", err)
 		}

@@ -282,7 +282,7 @@ type BM25Max func(ctx context.Context, text string) (float64, error)
 // seen, and a leg that answered as another refuses the arm.
 func ask(ctx context.Context, svc *service.Service, tok *store.Token, text string, limit int, a *Fusion, bm25max BM25Max, rerankOn bool) (*service.Result, error) {
 	if a == nil || a.Fusion == "" {
-		res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, RerankOn: rerankOn})
+		res, err := svc.Search(ctx, tok, &service.Query{Uncounted: true, Text: text, Limit: limit, RerankOn: rerankOn})
 		if err != nil {
 			return nil, fmt.Errorf("the search: %w", err)
 		}
@@ -318,7 +318,7 @@ func ask(ctx context.Context, svc *service.Service, tok *store.Token, text strin
 func twoLegs(ctx context.Context, svc *service.Service, tok *store.Token, text string, limit int) ([2][]service.Hit, error) {
 	var legs [2][]service.Hit
 	for i, leg := range [2][2]string{{service.ModeVector, ModeVector}, {service.ModeWord, ModeFTS}} {
-		res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: leg[0], SkipRerank: true})
+		res, err := svc.Search(ctx, tok, &service.Query{Uncounted: true, Text: text, Limit: limit, Mode: leg[0], SkipRerank: true})
 		if err != nil {
 			return legs, fmt.Errorf("the %s leg: %w", leg[0], err)
 		}

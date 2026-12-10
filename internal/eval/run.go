@@ -232,7 +232,8 @@ var ErrRerankerOrderedNothing = errors.New("capsa eval: the reranker ordered no 
 // Run measures one arm through the product, in process: the corpus is
 // imported (unless NoImport), every question is one search of the service —
 // the call `memory_search` makes, with no bundle named and Limit hits — and
-// the answers are scored. A search is logged like any agent's.
+// the answers are scored. A search is logged like any agent's, and it counts no concept's read:
+// a benchmark is not use (Query.Uncounted).
 func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, error) {
 	rep := newReport(opts)
 	if err := refuseArm(opts); err != nil {
