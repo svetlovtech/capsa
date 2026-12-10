@@ -31,8 +31,9 @@ const taskLane = ` FROM concepts WHERE concepts.id = $1 AND concepts.type = 'Tas
 const setRank = `UPDATE concepts SET rank = $5 WHERE concepts.id = $1 AND concepts.type = 'Task' AND concepts.bundle_id = $2
 	AND concepts.path = $3 AND (concepts.lease_token IS NULL OR concepts.lease_token = $4)`
 
-// renumberOne gives a task the rank it takes while the rank is the one that was read, or while it has none.
-const renumberOne = `UPDATE concepts SET rank = $1 WHERE id = $2 AND type = 'Task' AND ((rank IS NULL AND $3) OR rank = $4)`
+// renumberOne gives a task the rank it takes while the rank is the one that was read, or while it has none. A move
+// that read no rank takes the rank it sends as nothing: a task whose rank is 0 keeps it.
+const renumberOne = `UPDATE concepts SET rank = $1 WHERE id = $2 AND type = 'Task' AND ((rank IS NULL AND $3) OR (NOT $3 AND rank = $4))`
 
 // taskBundle answers the id of the bundle stored under the slug; one nobody stored is ErrNotFound.
 func (s *Store) taskBundle(ctx context.Context, slug string) (string, error) {

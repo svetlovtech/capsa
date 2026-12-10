@@ -385,6 +385,26 @@ func TestTaskRankIsTheBoardsOrder(t *testing.T) {
 	assert.Equal(t, int64(10), *rankOfTheTask(t, r))
 }
 
+// A rank of zero is a rank: a move that read no rank does not take it.
+func TestTaskRankOfZeroIsKeptByAMoveThatReadNoRank(t *testing.T) {
+	r := newEmptyStore(t)
+	b, err := r.UpsertBundle(t.Context(), "kb", "KB", "", "0.3", nil)
+	require.NoError(t, err)
+	zero := seedTask(t, r, b, "zero", "open")
+	require.NoError(t, r.SetTaskRank(t.Context(), zero.ID, 0, "tok1", store.AuditRow{TokenID: "tok1"}, b, "zero"))
+	written, err := r.RenumberTaskRanks(t.Context(), []store.TaskRank{{ID: zero.ID, Path: "zero", Becomes: 30}})
+	require.NoError(t, err)
+	assert.Zero(t, written, "a move that read no rank lands on a task only while it has none")
+	tasks, err := r.ListConceptsByType(t.Context(), "kb", "Task", store.TypedQuery{})
+	require.NoError(t, err)
+	for i := range tasks {
+		if tasks[i].Path == "zero" {
+			require.NotNil(t, tasks[i].Rank)
+			assert.Zero(t, *tasks[i].Rank, "the rank of zero stands")
+		}
+	}
+}
+
 // releaseTask is a Task concept with status open, as a release stores it. Its content differs from the seed's.
 func releaseTask(b *store.Bundle, path string) *store.Concept {
 	return &store.Concept{BundleID: b.ID, Path: path, Type: "Task", Title: path, Status: "open", TrustTier: "unverified",
