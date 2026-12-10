@@ -154,7 +154,8 @@ func checksum(body []byte) string {
 //
 // It refuses a ledger that holds a migration past the ones fsys carries (LedgerAheadError: a newer capsa made the
 // database, so capsa is to be upgraded) and an applied migration whose file is not the one that was applied
-// (MigrationChangedError). A migration the server refuses is MigrationFailedError.
+// (MigrationChangedError). A migration the server refuses is MigrationFailedError. An error of the server carries
+// its code alone (Error): the message may quote a literal of a statement or name the address that was reached.
 func Apply(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 	known, err := Load(fsys)
 	if err != nil {
@@ -171,7 +172,7 @@ func Apply(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 		checksum   text NOT NULL,
 		applied_at timestamptz NOT NULL DEFAULT now()
 	)`); err != nil {
-		return fmt.Errorf("the table schema_migrations: %w", err)
+		return mapErr(err)
 	}
 	applied, err := appliedRows(ctx, db)
 	if err != nil {
@@ -193,19 +194,19 @@ func Apply(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 func appliedRows(ctx context.Context, db *sql.DB) ([]appliedRow, error) {
 	rows, err := db.QueryContext(ctx, `SELECT version, name, checksum FROM schema_migrations ORDER BY version`)
 	if err != nil {
-		return nil, fmt.Errorf("reading schema_migrations: %w", err)
+		return nil, mapErr(err)
 	}
 	defer func() { _ = rows.Close() }()
 	var out []appliedRow
 	for rows.Next() {
 		var r appliedRow
 		if err := rows.Scan(&r.version, &r.name, &r.checksum); err != nil {
-			return nil, fmt.Errorf("reading schema_migrations: %w", err)
+			return nil, mapErr(err)
 		}
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("reading schema_migrations: %w", err)
+		return nil, mapErr(err)
 	}
 	return out, nil
 }
@@ -258,14 +259,14 @@ func changed(row appliedRow, detail string) error {
 func applyOne(ctx context.Context, db *sql.DB, m Migration) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("the transaction of %s: %w", m, err)
+		return mapErr(err)
 	}
 	if err := runInLedger(ctx, tx, m); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("committing %s: %w", m, err)
+		return mapErr(err)
 	}
 	return nil
 }
@@ -281,7 +282,7 @@ func runInLedger(ctx context.Context, tx *sql.Tx, m Migration) error {
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, name, checksum) VALUES ($1, $2, $3)`,
 		m.Version, m.Name, m.Checksum); err != nil {
-		return fmt.Errorf("writing the row of %s: %w", m, err)
+		return mapErr(err)
 	}
 	return nil
 }
@@ -301,16 +302,16 @@ func migrationFailed(m Migration, err error) error {
 func lockLedger(ctx context.Context, db *sql.DB) (*sql.Conn, int64, error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return nil, 0, fmt.Errorf("a connection for the ledger: %w", err)
+		return nil, 0, mapErr(err)
 	}
 	var pid int64
 	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, ledgerLock); err != nil {
 		_ = conn.Close()
-		return nil, 0, fmt.Errorf("the ledger's lock: %w", err)
+		return nil, 0, mapErr(err)
 	}
 	if err := conn.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 		_ = conn.Close()
-		return nil, 0, fmt.Errorf("the ledger's connection: %w", err)
+		return nil, 0, mapErr(err)
 	}
 	return conn, pid, nil
 }
