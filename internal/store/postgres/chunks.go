@@ -34,7 +34,7 @@ func (s *Store) CountChunks(ctx context.Context) (int64, error) {
 // model: no vector, or one another or no recorded model made. With no model named only a missing vector counts.
 // A status read: the exact rule on the chunks, and nothing is written.
 func (s *Store) CountPendingChunks(ctx context.Context, bundleID, model string) (int, error) {
-	return s.countChunks(ctx, "count pending chunks", bundleID, model, false)
+	return s.countChunksWhere(ctx, "count pending chunks", bundleID, model, false)
 }
 
 // CountStaleEmbeddings returns how many chunks of the bundle — of every bundle when bundleID is "" — carry a vector
@@ -43,12 +43,12 @@ func (s *Store) CountStaleEmbeddings(ctx context.Context, bundleID, model string
 	if model == "" {
 		return 0, nil
 	}
-	return s.countChunks(ctx, "count stale embeddings", bundleID, model, true)
+	return s.countChunksWhere(ctx, "count stale embeddings", bundleID, model, true)
 }
 
-// countChunks is the one count of the chunks under a bundle — of the whole table when bundleID is "" — that are
+// countChunksWhere is the one count of the chunks under a bundle — of the whole table when bundleID is "" — that are
 // pending for the model, or whose vector is stale for it.
-func (s *Store) countChunks(ctx context.Context, op, bundleID, model string, stale bool) (int, error) {
+func (s *Store) countChunksWhere(ctx context.Context, op, bundleID, model string, stale bool) (int, error) {
 	q := `SELECT count(*) FROM chunks k`
 	var args []any
 	if bundleID != "" {
