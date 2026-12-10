@@ -1268,9 +1268,10 @@ func TestAdminConceptsAnswerTheirReads(t *testing.T) {
 	r := call(t, h, methodGET, "/api/admin/bundles/ops/concepts/notes/b", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, map[string]any{"vector": float64(0), "words": float64(2), "direct": float64(1)}, r.obj()["reads"])
-	assert.Contains(t, r.obj(), "read_last_at")
+	assert.Contains(t, r.obj()["reads"], "read_last_at", "the time of the last read is inside reads, the listing's shape")
 	r = call(t, h, methodGET, "/api/v1/bundles/ops/concepts/notes/d", reader, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, map[string]any{"vector": float64(0), "words": float64(0), "direct": float64(0)}, r.obj()["reads"], "an absent property reads 0")
-	assert.NotContains(t, r.obj(), "read_last_at")
+	assert.NotContains(t, r.obj()["reads"], "read_last_at", "absent until the first read")
+	assert.NotContains(t, r.obj(), "read_last_at", "in one shape alone")
 }

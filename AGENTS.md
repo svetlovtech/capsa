@@ -67,8 +67,8 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      transaction across it: its audit row carries `complete: false` when the run
      failed after it changed something, and an import that changed nothing writes
      no row. A new write path records its row the same way. The one exception is
-     a write that records use — a usage row, a concept's reads — which grows in
-     place: no counter, no audit row.
+     a write that records use — a query-log row, a token's touch, a usage row,
+     a concept's reads — which grows in place: no counter, no audit row.
   5. A chunk records the model that made its vector (`embedding_model`). A
      vector another *known* model made is never ranked: it is pending until the
      worker or `capsa index` makes it again. One made before the model was

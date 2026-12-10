@@ -711,9 +711,10 @@ each), against 31–45 ms at 1 ms and at 5, and sent unawaited they gained
   `{120, 240, 360}`, the sum. The figures are stored as `f64`, as the server's
   `add` leaves them. Nothing else is written: no audit row, no counter, so
   the change feed never shows a read. A request that fails after an earlier
-  one grew its part names the rest, and the meter holds that alone: a part
-  grown is never sent again, and a part with no figure to grow sends no
-  request.
+  one grew its part names the rest, and the meter holds that alone: a part a
+  request grew is not sent again, while one whose request's outcome is unknown
+  is held and sent again — it may count twice; a part with no figure to grow
+  sends no request.
 - The listing by use: one page of 500 concepts with their properties a
   request and no index, ordered in the process (measured 2026-12-10 on the
   test server, v0.0.21, `BenchmarkListingByUse` in the tree, without
@@ -724,6 +725,7 @@ each), against 31–45 ms at 1 ms and at 5, and sent unawaited they gained
   333.1 / 390.5 ms and 234.4 / 293.4 ms. The seed of the benchmark is apart
   from its figures: 1,000 concepts written one request each in 11.1 s and
   5,000 in 67.2 s; their figures grown in 0.4 s and 2.7 s.
+
 ## 7. Known issues that touch capsa (GitHub, read 2026-12-03)
 
 | Issue | State | What it means here |

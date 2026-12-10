@@ -226,12 +226,12 @@ type conceptListView struct {
 	Concepts []store.ConceptUse `json:"concepts"`
 }
 
-// conceptReadView is a concept's file as the one-concept route answers it: the view, its three figures
-// (0 where the concept's node carries none) and the time of its last read, absent until the first one.
+// conceptReadView is a concept's file as the one-concept route answers it: the view and its reads —
+// the three figures (0 where the concept's node carries none) and the time of the last read, absent
+// until the first one.
 type conceptReadView struct {
 	*service.ConceptView
-	Reads      store.Reads `json:"reads"`
-	ReadLastAt *time.Time  `json:"read_last_at,omitempty"`
+	Reads store.Reads `json:"reads"`
 }
 
 // withReads is a concept's view with its reads; nil for none.
@@ -240,7 +240,7 @@ func withReads(c *service.ConceptView) *conceptReadView {
 		return nil
 	}
 	r := c.ReadsOf()
-	return &conceptReadView{ConceptView: c, Reads: store.Reads{Vector: r.Vector, Words: r.Words, Direct: r.Direct}, ReadLastAt: r.LastAt}
+	return &conceptReadView{ConceptView: c, Reads: store.Reads{Vector: r.Vector, Words: r.Words, Direct: r.Direct, LastAt: r.LastAt}}
 }
 
 // conceptPutBody is the body of a concept's put: the whole file, and the

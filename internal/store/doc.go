@@ -140,8 +140,9 @@
 // reads (`GrowReads`: how often it was answered or opened) — is
 // never awaited. It is not knowledge: the record is in the write-ahead log's
 // buffer when the call returns, durable at the next flush or with any awaited
-// write of any caller before it. What reads it is statistics (`QueryStats`,
-// `UsageRows`, the console's listings); no tool and no write path does. A
+// write of any caller before it. What reads it is no tool and no write path:
+// the statistics (`QueryStats`, `UsageRows`), the routes of the admin API (a
+// token's last use, a concept's reads) and the console. A
 // sequence's knowledge is durable before its caller is told so.
 //
 // # The size of one request

@@ -51,8 +51,8 @@ The authoritative list is the document; this is its map. Every path is under `/a
 | --- | --- | --- | --- |
 | **search** | `GET /search` (`?q=`, `?bundle=`, `?limit=`, `?mode=vector\|word`, `?rerank=on\|off`) | `read` | the `memory_search` answer itself: `mode` (`vector`, or `fts` when the words answered), `hits`, `low_confidence`, `fallback_reason` — none of the console's explanation |
 | **bundles** | `GET /bundles` | `read` | the bundles the token may see, with `concepts`, `chunks`, `indexed`, `pending_chunks` |
-| **concepts** | `GET /bundles/{slug}/concepts` (`?prefix=`, `?include_deprecated=true`) | `read` | `{concepts: […]}` |
-| | `GET /bundles/{slug}/concepts/{path}` | `read` | the current file: `content`, `version`, `status`, `trust_tier`, `neighbors` |
+| **concepts** | `GET /bundles/{slug}/concepts` (`?prefix=`, `?include_deprecated=true`; by use: `?sort=reads` or `opened`, `?order=asc` or `desc`, the filters `?unread=true`, `?unopened=true`) | `read` | `{concepts: […]}`, each concept with its `reads`: `vector`, `words`, `direct`, `read_last_at` |
+| | `GET /bundles/{slug}/concepts/{path}` | `read` | the current file: `content`, `version`, `status`, `trust_tier`, `neighbors`, and its `reads` (`vector`, `words`, `direct`, `read_last_at`: 0, and absent, until the first read) |
 | | `PUT /bundles/{slug}/concepts/{path}` — `{"content", "expected_version"}` | `write` | `bundle`, `path`, `version`, `created`, `status`, `trust_tier`; **201** when created, 200 when stored over |
 | | `PATCH /bundles/{slug}/concepts/{path}` — `memory_edit`'s `section`, `content`, `append`, `delete`, `rename`, with `expected_version` | `write` | the same without `created`, and `changed`, `op` (`replace`, `append`, `delete`, `rename`); the edit of a task's body is 400 |
 | | `DELETE /bundles/{slug}/concepts/{path}` (`?superseded_by=`, `?expected_version=`) | `write` | the deprecated concept, still readable: `status: deprecated`, `superseded_by`, `version`; the parameters are in the query — a body on `DELETE` has no defined semantics |
