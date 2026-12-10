@@ -623,39 +623,25 @@ func TestClaimNextReadyTaskAcrossPages(t *testing.T) {
 	}
 }
 
-// Only the depends_on edges that leave the concepts, with each target's
-// status, in (source, target) order; nothing for no ids.
-func TestListDependsOn(t *testing.T) {
+// An edge is read whatever bundle its target is of. Only a raw write makes
+// one across bundles — the one write never links outside its own — so this
+// stays beside the graph; the rest is the suite's (storetest.Links).
+func TestADependencyIsReadAcrossBundles(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
 	a := seedTaskStatus(t, r, b, pathTasksA, okf.TaskInProgress)
 	taskB := seedTaskStatus(t, r, b, pathTasksB, okf.TaskOpen)
-	c := seedTaskStatus(t, r, b, pathTasksC, okf.TaskDone)
 	d := seedTaskStatus(t, r, b, "tasks/d", okf.TaskOpen)
 	other := seedBundle(t, r, pathElsewhere)
 	foreign := seedTaskStatus(t, r, other, "tasks/foreign", okf.TaskOpen)
 	link(t, r, a, taskB, okf.EdgeDependsOn)
-	link(t, r, a, c, okf.EdgeDependsOn)
-	link(t, r, taskB, a, "blocks") // another kind: not a dependency
 	link(t, r, d, foreign, okf.EdgeDependsOn)
 
-	deps, err := r.ListDependsOn(ctx, []int64{a, taskB})
+	deps, err := r.ListDependsOn(ctx, []int64{a, taskB, d})
 	require.NoError(t, err)
-	assert.Equal(t, []DependencyEdge{
-		{SrcPath: pathTasksA, DstPath: pathTasksB, DstStatus: okf.TaskOpen},
-		{SrcPath: pathTasksA, DstPath: pathTasksC, DstStatus: okf.TaskDone},
-	}, deps, "only the depends_on edges, with the status of each dependency")
-	deps, err = r.ListDependsOn(ctx, []int64{a, taskB, d})
-	require.NoError(t, err)
-	require.Len(t, deps, 3)
-	assert.Equal(t, DependencyEdge{SrcPath: "tasks/d", DstPath: "tasks/foreign", DstStatus: okf.TaskOpen}, deps[2], "an edge is read whatever bundle its target is of")
-	deps, err = r.ListDependsOn(ctx, nil)
-	require.NoError(t, err)
-	assert.Empty(t, deps)
-	deps, err = r.ListDependsOn(ctx, []int64{goneID})
-	require.NoError(t, err)
-	assert.Empty(t, deps, "an unknown id is no row")
+	require.Len(t, deps, 2)
+	assert.Equal(t, DependencyEdge{SrcPath: "tasks/d", DstPath: "tasks/foreign", DstStatus: okf.TaskOpen}, deps[1], "an edge is read whatever bundle its target is of")
 }
 
 // setRank gives a task its rank, as a reorder does.
