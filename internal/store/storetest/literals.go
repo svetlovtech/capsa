@@ -26,5 +26,11 @@ const (
 	modeVectorRerank    = "vector+rerank"
 	toolMemorySearch    = "memory_search"
 	toolAdminSearch     = "admin_search"
+	needleAB            = "a.b"
+	pathMMD             = "m.md"
+	pathUMD             = "u.md"
+	pathZMD             = "z.md"
+	typeNote            = "Note"
+	yamlDivider         = "---"
 	tokenTok            = "tok"
 )
