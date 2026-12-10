@@ -60,8 +60,9 @@ func TestThePulseNamesNoQuery(t *testing.T) {
 	}
 }
 
-// The feed's page, the seek and the query log's page read an index: none scans a table whole. The log is
-// seeded over 6,000 seconds. The seek is asked twice: a time most rows stand after, and one few do.
+// The feed's page, the seek, the query log's page and the prune's read an index: none scans a table whole. The
+// log is seeded over 6,000 seconds. The seek is asked twice: a time most rows stand after, and one few do. The
+// prune's page is asked of the oldest thousand rows of the query log.
 func TestTheRecordsReadAnIndex(t *testing.T) {
 	_, db := recordsStore(t)
 	ctx := t.Context()
@@ -78,6 +79,9 @@ func TestTheRecordsReadAnIndex(t *testing.T) {
 
 	feed, feedArgs := feedStatement(3000, nil, 50, nil, false)
 	recent, recentArgs := feedStatement(0, nil, 50, []string{"b"}, true)
+	newest, newestArgs := feedStatement(0, nil, 50, nil, true)
+	path := "p3"
+	concept, conceptArgs := feedStatement(0, &path, 50, nil, false)
 	queries, queriesArgs := pulseQueriesStatement(time.Now().Add(-time.Minute), nil, 1000)
 	changes, changesArgs := pulseChangesStatement(time.Now().Add(-time.Minute), nil, 1000)
 	cases := map[string]struct {
@@ -85,12 +89,15 @@ func TestTheRecordsReadAnIndex(t *testing.T) {
 		args      []any
 	}{
 		"the feed's page":           {feed, feedArgs},
+		"the newest of the feed":    {newest, newestArgs},
 		"the newest of a bundle":    {recent, recentArgs},
+		"a concept's rows":          {concept, conceptArgs},
 		"the seek, most rows after": {seekSQL, []any{time.Now().Add(-50 * time.Minute)}},
 		"the seek, few rows after":  {seekSQL, []any{time.Now().Add(-30 * time.Second)}},
 		"the query log's page":      {`SELECT ` + queryLogColumns + ` FROM query_log ORDER BY id DESC LIMIT $1`, []any{50}},
 		"the pulse's queries":       {queries, queriesArgs},
 		"the pulse's changes":       {changes, changesArgs},
+		"the prune's page":          {prunePageSQL, []any{int64(1000), time.Now().Add(-time.Minute), 100}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

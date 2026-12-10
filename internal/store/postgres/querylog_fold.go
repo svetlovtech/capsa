@@ -179,6 +179,9 @@ func growCounters(ctx context.Context, tx *sql.Tx, rows []foldRow) error {
 	return nil
 }
 
+// prunePageSQL is the prune's page: the folded rows older than before, the oldest first, at most limit of them.
+const prunePageSQL = `SELECT id FROM query_log WHERE id <= $1 AND at < $2 ORDER BY at, id LIMIT $3`
+
 // PruneQueryLog deletes at most limit logged searches older than before — folded rows alone: the rows up to
 // the watermark are the rows a fold counted, so no row is deleted before a fold has counted it, and a log
 // never folded keeps every row. One statement, the oldest rows first. The statistics lose nothing: the
@@ -195,8 +198,7 @@ func (s *Store) PruneQueryLog(ctx context.Context, before time.Time, limit int) 
 		}
 		// The watermark read here is never ahead of the rows a fold has counted: a fold that lands after the
 		// read moves it on, and its rows are not under this bound.
-		deleted, err := tx.ExecContext(ctx, `DELETE FROM query_log WHERE id IN (
-			SELECT id FROM query_log WHERE id <= $1 AND at < $2 ORDER BY at, id LIMIT $3)`, wm, before, limit)
+		deleted, err := tx.ExecContext(ctx, `DELETE FROM query_log WHERE id IN (`+prunePageSQL+`)`, wm, before, limit)
 		if err != nil {
 			return mapErr(err)
 		}
