@@ -231,6 +231,12 @@ One process, bound to `CAPSA_HTTP_ADDR` (loopback by default). The routes and
   minute.
 - A write through the API is audited as `admin:<token name>`; the status codes
   are in [api.md](api.md).
+- An import and an export are asked for — by a person or by a script — and are never
+  MCP tools: the catalog is what a model picks from on every turn, and an import there
+  would be picked for a sync. `/api/v1` carries both for a script. The way in is a
+  multipart form, a file's part to a file of the bundle: no archive is parsed, nothing
+  is decompressed, no link entry, and a part's name is a path in the bundle or the
+  request is refused. The way out is one archive: a download is one body.
 
 ## 7. Decisions
 

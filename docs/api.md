@@ -50,6 +50,8 @@ The authoritative list is the document; this is its map. Every path is under `/a
 | --- | --- | --- | --- |
 | **search** | `GET /search` (`?q=`, `?bundle=`, `?limit=`, `?mode=vector\|word`, `?rerank=on\|off`) | `read` | the `memory_search` answer itself: `mode` (`vector`, or `fts` when the words answered), `hits`, `low_confidence`, `fallback_reason` — none of the console's explanation |
 | **bundles** | `GET /bundles` | `read` | the bundles the token may see, with `concepts`, `chunks`, `indexed`, `pending_chunks` |
+| | `GET /bundles/{slug}/export` | `read` | one gzip'd tar stream: the files `capsa export` writes, the generated `index.md` among them (below) |
+| | `POST /bundles/{slug}/import` — `multipart/form-data`, a file's part a file of the bundle | `write` | `ImportStats`: `concepts`, `created`, `updated`, `unchanged`, `edges`, `pending_chunks`, `lint`, `complete` (below) |
 | **concepts** | `GET /bundles/{slug}/concepts` (`?prefix=`, `?include_deprecated=true`) | `read` | `{concepts: […]}` |
 | | `GET /bundles/{slug}/concepts/{path}` | `read` | the current file: `content`, `version`, `status`, `trust_tier`, `neighbors` |
 | | `PUT /bundles/{slug}/concepts/{path}` — `{"content", "expected_version"}` | `write` | `bundle`, `path`, `version`, `created`, `status`, `trust_tier`; **201** when created, 200 when stored over |
@@ -77,6 +79,46 @@ follow a `{path}` wildcard with a literal. Only the lease's holder completes, fa
 a claimed task; an open task is cancelled, and a closed one reopened, by any token with `write`
 ([`docs/tasks.md`](tasks.md) §3).
 
+## A whole bundle in, a whole bundle out
+
+Two routes move a whole bundle for a script. Neither is an MCP tool: the catalog is what a model
+picks from on every turn, and an import is asked for by a person or a script, never picked
+([`docs/design.md`](design.md) §6).
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $CAPSA_TOKEN" \
+  -F 'concepts/ship.md=@concepts/ship.md' -F 'index.md=@index.md' \
+  'http://127.0.0.1:8116/api/v1/bundles/smoke/import'
+curl -s -OJ -H "Authorization: Bearer $CAPSA_TOKEN" \
+  'http://127.0.0.1:8116/api/v1/bundles/smoke/export'
+```
+
+- **`POST /bundles/{slug}/import`** takes `multipart/form-data`: each file's part is a file of the
+  bundle, and the part's name is its path — `concepts/ship.md`, `index.md`. A part with no
+  filename is a field of the form and is not taken. The import is the one `capsa import` runs
+  over a directory, with no option: no prune, no `--yes`, no wrap, no allowed secret, no
+  exclusion, no sidecar of vectors. The bundle must exist: an unknown one is 404, and the route
+  creates none. The answer is `ImportStats`; its audit row is the import's (`bundle.import`) under
+  `api:<token name>`, and a request that changed nothing writes none.
+- **The body is at most 64 MiB**; over it the import answers 413. No part is held in the server's
+  memory whole: a file is streamed into a private directory (0700, under the OS temp), which is
+  gone when the request ends — a failed one too. The server sets no bound on a request's time: an
+  import of many files holds its request until the import ends.
+- **A part's name is a path in the bundle**: relative, `/`-separated, no empty segment, no `..`,
+  no backslash, no leading slash. Anything else is 400 and nothing is stored — the request is
+  refused before the import runs. A body that is not a multipart form, or that ends before its
+  last part does, is 422. A line that looks like a secret is 422 with the bundle, the count of
+  lines and the rule (`CAPSA-W007`); an answer, a log line and an error carry the bundle's slug
+  and the counts, never a file's name or its content.
+- **`GET /bundles/{slug}/export`** answers one body, `Content-Type: application/gzip` and
+  `Content-Disposition: attachment; filename=<slug>.tar.gz`: a tar stream of the files `capsa
+  export` writes into a directory, byte for byte, the generated `index.md` among them and no
+  other file. The archive is a copy of the bundle's content: whoever downloads it protects it
+  ([`docs/hardening.md`](hardening.md)). The bundle restriction holds as on every read: a foreign
+  bundle is 404, like an unknown one. An export writes no row.
+- **The server's worker finishes an import** as it finishes any write: the vectors of the pending
+  chunks and the near edges are its passes, not the route's.
+
 ## The version check: `expected_version`
 
 It means on this door what it means on `memory_store` and `memory_edit`: **absent is no check,
@@ -100,7 +142,7 @@ Every error is JSON `{"detail": "…"}`, with the status the admin API answers f
 | 403 | an inactive or unknown token; a token without the route's scope; a write into a bundle outside a restricted token's list |
 | 404 | a bundle or a concept not there — or outside the token's restriction, on a read: the same answer; a heading an edit names that the body has not |
 | 409 | a version conflict (`expected_version`), a task claimed or held under another token's lease, a transition the task's state refuses |
-| 413 / 422 | a body over 4 MiB / a malformed one |
+| 413 / 422 | a body over 4 MiB (an import's over 64 MiB) / a malformed one; an import's part that is not a path in the bundle (400), a line that looks like a secret |
 | 503 | the token store or the graph is not answering — the token is fine, try again |
 
 ## The document, and how it is kept true

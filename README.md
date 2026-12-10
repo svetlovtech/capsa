@@ -20,7 +20,7 @@ Start a new chat and pick up where you left off. Ask your assistant to save a pr
 
 Four things a reader can check:
 
-- **Files.** A knowledge base is a directory of [OKF](https://okf.md) Markdown: typed concepts with YAML frontmatter and links. `capsa import` takes the directory in, and `capsa export` gives the same files back, byte for byte. **capsa is the store**: an agent writes a concept, a task and a task's note into it with its tools, and never a file to import later; `capsa import` is a way in once and `capsa export` a way out.
+- **Files.** A knowledge base is a directory of [OKF](https://okf.md) Markdown: typed concepts with YAML frontmatter and links. `capsa import` takes the directory in, and `capsa export` gives the same files back, byte for byte. **capsa is the store**: an agent writes a concept, a task and a task's note into it with its tools, and never a file to import later; `capsa import` is a way in once and `capsa export` a way out. The HTTP API does both for a script ([admin page and admin API](#admin-page-and-admin-api)).
 - **No model in retrieval.** A search costs one embeddings call and a sort. On a private corpus, 80 % of the 70 answerable questions had the right file among the first five hits (2026-12-05; [the benchmark](docs/benchmark.md)). The figure is the authors' own, and nobody outside has reproduced it. A raw note becomes a concept by the agent's own work and its own tokens. No model stands between a note and its store; capsa records the decision.
 - **One binary, one server.** OKF Markdown bundles live on one HelixDB server — the graph, the vectors and the words in one database, where others run one for each. `docker compose up -d` runs both, `capsa init` or the setup skill installs them, and one token connects an agent.
 - **Discipline.** Typed concepts and a linter of 54 rules. An audit feed lists every write (`memory_changes`), and no answer is larger than its budget (`CAPSA_MCP_MAX_RESULT_BYTES`).
@@ -463,6 +463,11 @@ The admin API is under `/api/admin`. Every route needs a bearer token with the `
 `GET /api/admin/update` says whether a newer release is out: the running version, the latest release GitHub names and whether it is a greater one — a `dev` build is never told it is behind. `POST /api/admin/update/check` asks again, at most once a minute: inside the minute it is 429 with `Retry-After`. `capsa serve` asks on its own, once a day, unless `CAPSA_UPDATE_CHECK` is `off`.
 
 Errors are JSON `{"detail": "…"}`. 401 is no credentials, 403 a missing scope, 404 an unknown bundle or concept, 400 an invalid input, 409 a version or a name taken.
+
+Two routes of `/api/v1` move a whole bundle for a script. Neither is an MCP tool: an import is asked for, never offered to a model on every turn.
+
+- `POST /api/v1/bundles/{slug}/import` stores a multipart form as `capsa import` stores a directory: a file's part is a file of the bundle, named by its path; the body is at most 64 MiB.
+- `GET /api/v1/bundles/{slug}/export` answers the files `capsa export` writes, the generated `index.md` among them, as one gzip'd tar archive.
 
 ### The console behind a login
 

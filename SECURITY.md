@@ -132,7 +132,9 @@ so a chunk is findable by its words from the moment it is written.
   where that separation is acceptable.
 - A bundle's policy: `x-capsa-write: read_only` in the frontmatter of a bundle's root `index.md`
   makes the bundle read-only for every token, whatever its scope — `admin` too. Only
-  `capsa import` writes it; a write through MCP answers `isError`, and the admin API 403.
+  an import writes it — `capsa import`, or `POST /api/v1/bundles/{slug}/import`, which any
+  `write` token may send — and an import whose `index.md` lacks the key makes the bundle
+  writable again; a write through MCP answers `isError`, and the admin API 403.
 - Tool groups: `--tools a,b` (CLI), `"tools": ["a","b"]` (API) or the «Tool
   groups» field of the console's Tokens screen — `core` (the five tools every
   agent needs: `memory_search`, `memory_get`, `memory_store`, `memory_edit`,
@@ -161,7 +163,10 @@ so a chunk is findable by its words from the moment it is written.
   time, each behind the least scope that fits it, behind a bearer alone: it
   reads no cookie and sends no CORS header. The bundle restriction holds on
   every route; `GET /api/v1` names the routes the calling token may call and
-  nobody else's; a write is audited as `api:<token name>`. A token with `read`
+  nobody else's; a write is audited as `api:<token name>`. A `write` token may import a
+  whole bundle in one request (`POST /api/v1/bundles/{slug}/import`, at most 64 MiB) and gains
+  no delete by it: the route offers no prune. A `read` token may download a whole bundle
+  (`GET /api/v1/bundles/{slug}/export`): the archive is a copy of the bundle's content. A token with `read`
   and `write` and no `admin` reaches nothing of `/api/admin`, so an automation
   is given that token, never the admin one. `docs/api/openapi.yaml` is generated
   from the handlers' own types (`TestOpenAPIDocument`).
