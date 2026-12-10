@@ -22,12 +22,18 @@ const (
 
 // flagStaleVectors flags, in one statement, every chunk whose stored vector the model did not make — one another
 // model made, or one of no recorded model — judged on what stands when it runs: pending again, with its place in
-// the page. The place is queuedOf's form: the concept's key, a space, the ordinal in six digits.
-const flagStaleVectors = `UPDATE chunks k SET pending = true, queued = c.key || ' ' || lpad(k.ord::text, 6, '0')
+// the page. The place is queuedOf's form: the concept's key, a space, the ordinal in six digits — more when the
+// ordinal has more: lpad cuts a longer text down to its width, and two chunks would take one place.
+const flagStaleVectors = `UPDATE chunks k SET pending = true, queued = c.key || ' ' ||
+	CASE WHEN k.ord < 1000000 THEN lpad(k.ord::text, 6, '0') ELSE k.ord::text END
 	FROM concepts c WHERE c.id = k.concept_id AND `
 
 // queueAllForNear makes every concept wait for the near pass again: each under its own key.
 const queueAllForNear = `UPDATE concepts SET near_queued = key`
+
+// adoptLock is the advisory lock of an adoption. It lives to the transaction's end, so two adoptions at once take
+// the marker in order: the second reads the first's model, and names it as the one it replaced.
+const adoptLock int64 = 5211037702
 
 // adoptModel makes every chunk whose stored vector the model did not make pending for model, and writes the
 // marker: the model, and beside it the one this adoption replaced ("" when none was adopted before). The vector
@@ -40,6 +46,17 @@ func (s *Store) adoptModel(ctx context.Context, model string) error {
 	}
 	return s.transact(ctx, func(tx *sql.Tx) error {
 		adopted, err := adoptedModel(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("adopt embedding model: %w", err)
+		}
+		if adopted != nil && *adopted == model {
+			return nil
+		}
+		// Another adoption may have committed since the read: the marker is read again under the lock.
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, adoptLock); err != nil {
+			return fmt.Errorf("adopt embedding model: %w", mapErr(err))
+		}
+		adopted, err = adoptedModel(ctx, tx)
 		if err != nil {
 			return fmt.Errorf("adopt embedding model: %w", err)
 		}
