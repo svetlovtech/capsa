@@ -21,7 +21,7 @@ Start a new chat and pick up where you left off. Ask your assistant to save a pr
 Four things a reader can check:
 
 - **Files.** A knowledge base is a directory of [OKF](https://okf.md) Markdown: typed concepts with YAML frontmatter and links. `capsa import` takes the directory in, and `capsa export` gives the same files back, byte for byte. **capsa is the store**: an agent writes a concept, a task and a task's note into it with its tools, and never a file to import later; `capsa import` is a way in once and `capsa export` a way out.
-- **No model in retrieval.** A search costs one embeddings call and a sort. On the benchmark corpus, 80 % of the 70 answerable questions had the right file among the first five hits (2026-12-05; [the benchmark](docs/benchmark.md)). A raw note becomes a concept by the agent's own work and its own tokens. No model stands between a note and its store; capsa records the decision.
+- **No model in retrieval.** A search costs one embeddings call and a sort. On a private corpus, 80 % of the 70 answerable questions had the right file among the first five hits (2026-12-05; [the benchmark](docs/benchmark.md)). The figure is the authors' own, and nobody outside has reproduced it. A raw note becomes a concept by the agent's own work and its own tokens. No model stands between a note and its store; capsa records the decision.
 - **One binary, one server.** OKF Markdown bundles live on one HelixDB server — the graph, the vectors and the words in one database, where others run one for each. `docker compose up -d` runs both, `capsa init` or the setup skill installs them, and one token connects an agent.
 - **Discipline.** Typed concepts and a linter of 54 rules. An audit feed lists every write (`memory_changes`), and no answer is larger than its budget (`CAPSA_MCP_MAX_RESULT_BYTES`).
 
@@ -279,7 +279,15 @@ What a token sees in `tools/list` is the groups the configuration enables met wi
 
 ## Quality and cost
 
-One corpus, measured through `memory_search` on HelixDB 3.9.0 on 2026-12-05: 75 questions over an OKF bundle of 898 concepts and 5,758 chunks. There are 70 answerable questions, each with one gold file, and 5 unanswerable. The question set is not published: it references private documents. The method and every figure: [the benchmark](docs/benchmark.md). R@k: the gold file among the first k hits; MRR@10: the mean of the reciprocal ranks, to ten.
+The public sets come first: anyone can rerun them from a clone, and [the benchmark](docs/benchmark.md#what-these-figures-are) says what each needs.
+
+| Public set | The figure | To rerun it |
+| --- | --- | --- |
+| NFCorpus (BEIR) | nDCG@10 0.379 by vectors, `pplx-embed-v2` (2026-12-06) | `python3 scripts/public_benchmark.py prepare --out DIR`, then `bash scripts/public-benchmark.sh nfcorpus vector DIR OUT`; `fts` for the words, with no model |
+| SciFact (BEIR) | nDCG@10 0.755, the same model (2026-12-06) | the same two commands with `scifact` |
+| RuBQ 2.0 | R@5 57.3 % by vectors, `intfloat/multilingual-e5-small` (2026-12-05) | the workflow «Eval RuBQ», `gh workflow run eval-rubq.yml`: a local model in a container |
+
+One private corpus, measured through `memory_search` on HelixDB 3.9.0 on 2026-12-05: 75 questions over an OKF bundle of 898 concepts and 5,758 chunks. There are 70 answerable questions, each with one gold file, and 5 unanswerable. The corpus and the question set are not published: they reference private documents. The figures are the authors' own, and nobody outside has reproduced them. The method and every figure: [the benchmark](docs/benchmark.md). R@k: the gold file among the first k hits; MRR@10: the mean of the reciprocal ranks, to ten.
 
 | Search | R@1 | R@3 | R@5 | R@10 | MRR@10 | A call at the store, p50 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -323,7 +331,7 @@ Each of these is a setting of the server's or of its host's; [docker-compose.yml
 - **An encrypted volume** for that directory — LUKS, or a provider's disk encryption — and **encrypted backups**. The first protects the drives when they are stolen; it does nothing while the file system is mounted.
 - **Telemetry off** (`HELIX_TELEMETRY_LEVEL=off`, as the compose file has it).
 
-[docs/hardening.md](docs/hardening.md) starts with the three protections — the data on an encrypted directory with `capsa init --data-dir`, an authenticating TLS proxy, a backup under a key — and has the recipes: a versioned and encrypted S3 bucket and a restore into a fresh server.
+The guide for an agent that installs is [docs/hardening.md](docs/hardening.md): what the compose file protects as it comes, the two limits — the server has no authentication of its own, and capsa serves HTTP with no TLS of its own — and three ways to reach `/mcp` from another machine, with the recipes: an encrypted directory, a backup and a restore, a versioned and encrypted S3 bucket.
 
 ### A copy of the data
 
@@ -437,7 +445,7 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 
 ## Measure
 
-`capsa eval` measures retrieval through the product — the call `memory_search` makes — and scores it: file-level R@1/3/5/10, MRR@10 and R@5 by category ([scripts/recompute_agentops.py](scripts/recompute_agentops.py)). The method, the splits and the gate: [the benchmark](docs/benchmark.md). A question set is a JSON list of `{id, question, category, gold}`. `gold` is the list of the files that answer the question, each written `<bundle>/<path>.md`; it is empty for a question no file answers. It references private documents: it is passed by path and never written to the tree.
+`capsa eval` measures retrieval through the product — the call `memory_search` makes — and scores it: file-level R@1/3/5/10, MRR@10 and R@5 by category ([scripts/recompute_agentops.py](scripts/recompute_agentops.py)). The method, the splits and the gate: [the benchmark](docs/benchmark.md). What a question set is, and how to measure on a corpus of your own: [measure on your own corpus](docs/benchmark.md#measure-on-your-own-corpus). A question set may reference private documents: it is passed by path and never written to the tree. A result on a corpus of your own is welcome as an issue with the label `benchmark` — aggregates alone, with the corpus's size, the model, the day and the conditions.
 
 - `capsa eval run --corpus DIR --questions SET.json [flags: --slug NAME, --mode vector\|fts, --limit N, --rerank MODEL\|none, --no-import, --baseline, --arm, --prior, --split FILE, --gate FILE, -o DIR]` imports the corpus under the slug, `eval-<the directory's name>` when none is named. `--wrap` and `--allow-secrets` are as for an import, whose secret gate stands here too. It then asks every question (`--limit` hits each, 50 by default) and writes `<UTC time>-<mode>.json` and `last.json` under `--out`: aggregates and ids only. `--rerank MODEL` asks the reranker on every question, whatever `CAPSA_RERANK_VECTOR` says. The report's `arm.reranker` names a model only when it ordered an answer; a run where it ordered none exits 1 and writes nothing. The answers only with `--raw FILE`, mode `0600`.
 - `capsa eval score --questions SET.json HITS.json [--split FILE] [-o FILE.json]` scores a kept answer into the same document.
