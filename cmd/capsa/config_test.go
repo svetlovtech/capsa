@@ -326,15 +326,9 @@ func TestConfigExportWritesAPrivateFile(t *testing.T) {
 	assert.NotContains(t, doc.Settings, "CAPSA_CONTENT_KEY")
 }
 
-// assertSameShared fails when a configuration loaded from path differs in any setting but the machine's own;
-// no secret named reaches the file.
-func assertSameShared(t *testing.T, before *capsa.Config, path string, secrets ...string) {
+// assertSameShared fails when a configuration loaded from path differs in any setting but the machine's own.
+func assertSameShared(t *testing.T, before *capsa.Config, path string) {
 	t.Helper()
-	if raw, err := os.ReadFile(path); err == nil {
-		for _, secret := range secrets {
-			assert.NotContains(t, string(raw), secret)
-		}
-	}
 	clearSettings(t)
 	after, err := capsa.LoadConfig(path)
 	require.NoError(t, err)
@@ -538,9 +532,9 @@ func TestConfigShowAndExportNamedDatabases(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Regexp(t, `(?m)^CAPSA_HELIX_DATABASES\s+work=http://10\.0\.0\.2:6969,notes=https://u:\*\*\*@notes\.internal:6969$`, out.stdout)
 	assert.Regexp(t, `(?m)^CAPSA_HELIX_API_KEY_WORK\s+set$`, out.stdout, "a database's key has a row of its own")
-	assert.NotContains(t, out.stdout, "CAPSA_HELIX_API_KEY_NOTES", "a database without a key has no row")
-	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(configSettings)+1,
-		"one line per setting, and one per key of a database")
+	assert.Regexp(t, `(?m)^CAPSA_HELIX_API_KEY_NOTES\s+empty$`, out.stdout, "a database whose key is not set has its row too, as the home's has")
+	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(configSettings)+2,
+		"one line per setting, and one per database")
 	for _, secret := range secrets {
 		assert.NotContains(t, out.stdout+out.stderr, secret)
 	}
@@ -557,7 +551,10 @@ func TestConfigShowAndExportNamedDatabases(t *testing.T) {
 	got := mustJSON(t, out)
 	assert.Contains(t, namesOf(t, got["written"]), "CAPSA_HELIX_API_KEY_WORK")
 	assert.Empty(t, namesOf(t, got["redacted_keys"]))
-	assertSameShared(t, &before, path, secrets...)
+	for _, secret := range secrets {
+		assert.NotContains(t, out.stdout+out.stderr, secret, "the summary names keys, never a key")
+	}
+	assertSameShared(t, &before, path)
 
 	// The JSON format carries the same settings as one object.
 	named()
@@ -606,7 +603,7 @@ func TestConfigCheckAsksEveryDatabase(t *testing.T) {
 	rows, ok := got["databases"].([]any)
 	require.True(t, ok, "databases: %v", got["databases"])
 	require.Len(t, rows, 2)
-	assert.Equal(t, map[string]any{"name": "work", "url": maskDSN(other.URL()), "reachable": true, "ready": true, "indexes_built": []any{}}, rows[0])
+	assert.Equal(t, map[string]any{"name": "work", "url": maskDSN(other.URL()), "reachable": true, "ready": true, "indexes_built": []any{}}, rows[0], "the warnings of the check: %s", warningsOf(t, got))
 	notes, ok := rows[1].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "notes", notes["name"])

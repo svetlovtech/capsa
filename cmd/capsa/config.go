@@ -789,7 +789,8 @@ func (r *checkReport) askNamed(ctx context.Context, c *cli, db capsa.Database) b
 			row.IndexesBuilt = report.IndexesBuilt
 		}
 		row.Error = strings.TrimSpace(strings.TrimSuffix(row.Error, ";"))
-		return report.Ready
+		row.Ready = report.Ready
+		return row.Ready
 	}()
 	r.Databases = append(r.Databases, row)
 	if !ready && row.Error != "" {
