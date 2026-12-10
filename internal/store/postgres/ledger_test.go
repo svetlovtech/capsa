@@ -121,8 +121,9 @@ func TestAMigrationTheServerRefusedIsNamedWithItsCodeAlone(t *testing.T) {
 	require.EqualError(t, err, "the migration 0001_a failed (SQLSTATE unknown) and left nothing of itself; nothing after it was applied")
 }
 
-// The ledger must be the beginning of the binary's migrations; what stands after it is pending.
-func TestTheLedgerMustBeTheBeginningOfTheMigrations(t *testing.T) {
+// A row is judged by the file of its own number; what this binary carries and the ledger does not hold is pending,
+// whatever number was applied last.
+func TestTheLedgerIsJudgedByTheNumberOfEachRow(t *testing.T) {
 	one := Migration{Version: 1, Name: "a", Checksum: "c1"}
 	two := Migration{Version: 2, Name: "b", Checksum: "c2"}
 	three := Migration{Version: 3, Name: "c", Checksum: "c3"}
@@ -142,13 +143,14 @@ func TestTheLedgerMustBeTheBeginningOfTheMigrations(t *testing.T) {
 		{name: "an empty ledger", known: []Migration{one, two, three}, pending: []Migration{one, two, three}},
 		{name: "everything applied", applied: []appliedRow{r1, r2, r3}, known: []Migration{one, two, three}},
 		{name: "the beginning applied", applied: []appliedRow{r1}, known: []Migration{one, two, three}, pending: []Migration{two, three}},
+		{name: "a later number applied first", applied: []appliedRow{r1, r3}, known: []Migration{one, two, three}, pending: []Migration{two}},
+		{name: "two later numbers applied first", applied: []appliedRow{r1, r3, {version: 4, name: "d", checksum: "c4"}},
+			known: []Migration{one, two, three, four, five}, pending: []Migration{two, five}},
 		{name: "a ledger past the last migration", applied: []appliedRow{r1, r2, r3, {version: 4, name: "d", checksum: "c4"}},
 			known: []Migration{one, two, three}, refusal: &LedgerAheadError{Applied: 4, Known: 3}, byNumber: 4},
 		{name: "a ledger and no migration", applied: []appliedRow{r1}, refusal: &LedgerAheadError{Applied: 1}, byNumber: 1},
-		{name: "a row past the migration at its place", applied: []appliedRow{r1, r3}, known: []Migration{one, two, three},
-			refusal: &LedgerAheadError{Applied: 3, Known: 2}, byNumber: 3},
-		{name: "a file of an applied migration is gone", applied: []appliedRow{r1, r2, r3}, known: []Migration{one, two, four},
-			refusal: &MigrationChangedError{Version: 3, Name: "c", Detail: "this capsa carries 0004_d at its place"}, byNumber: 3},
+		{name: "a number this binary does not carry, below its last", applied: []appliedRow{r1, r2, r3},
+			known: []Migration{one, two, four}, pending: []Migration{four}},
 		{name: "a file renamed", applied: []appliedRow{r1, {version: 2, name: "other", checksum: "c2"}}, known: []Migration{one, two, three},
 			refusal: &MigrationChangedError{Version: 2, Name: "other", Detail: "the file is named 0002_b"}, byNumber: 2},
 		{name: "a file edited", applied: []appliedRow{r1, {version: 2, name: "b", checksum: "another"}},
