@@ -14,18 +14,6 @@ func (s *Store) ConceptFilesByKeys(_ context.Context, _ []string) ([]store.Conce
 	return nil, notBuilt("ConceptFilesByKeys")
 }
 
-func (s *Store) DeleteConceptsNotIn(_ context.Context, _ string, _ []string, _ *store.AuditRow) (gone, kept int64, err error) {
-	return 0, 0, notBuilt("DeleteConceptsNotIn")
-}
-
-func (s *Store) GetVersion(_ context.Context, _ int64, _ int) (*store.Version, error) {
-	return nil, notBuilt("GetVersion")
-}
-
-func (s *Store) ImportBases(_ context.Context, _ []int64) (map[int64]store.ImportBase, error) {
-	return nil, notBuilt("ImportBases")
-}
-
 func (s *Store) ListChunksOf(_ context.Context, _ int64, _, _ int, _ string) ([]store.ChunkSummary, error) {
 	return nil, notBuilt("ListChunksOf")
 }
@@ -46,26 +34,10 @@ func (s *Store) ListPendingChunksOf(_ context.Context, _ int64, _ string) ([]sto
 	return nil, notBuilt("ListPendingChunksOf")
 }
 
-func (s *Store) ListVersions(_ context.Context, _ int64) ([]store.Version, error) {
-	return nil, notBuilt("ListVersions")
-}
-
-func (s *Store) ListVersionsPage(_ context.Context, _ int64, _, _ int) ([]store.VersionSummary, error) {
-	return nil, notBuilt("ListVersionsPage")
-}
-
-func (s *Store) MissingConcepts(_ context.Context, _ string, _ []string) (missing, native []string, total int, err error) {
-	return nil, nil, 0, notBuilt("MissingConcepts")
-}
-
 func (s *Store) SetChunkEmbeddings(_ context.Context, _ int64, _ int, _ string, _ []int, _ [][]float32) (int, error) {
 	return 0, notBuilt("SetChunkEmbeddings")
 }
 
 func (s *Store) StoreChunkVectors(_ context.Context, _ string, _ []store.ConceptVectorsIn, _ bool) (int, error) {
 	return 0, notBuilt("StoreChunkVectors")
-}
-
-func (s *Store) StoredHashes(_ context.Context, _ string) (map[string]store.StoredConcept, error) {
-	return nil, notBuilt("StoredHashes")
 }
