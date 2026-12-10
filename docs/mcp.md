@@ -215,7 +215,10 @@ cause ends with what to do next and carries a slug and a path, never content.
 | any tool that writes, into a bundle whose manifest says `x-capsa-write: read_only` | `Error: <tool>: capsa: bundle <bundle> is read-only (x-capsa-write: read_only in its manifest): only capsa import writes it; change the bundle's files and import them`. Refused before any read: no row, no version, no lease. |
 
 An argument outside its schema (`limit: 0`) is refused by the SDK before any
-handler, in its own words (`validating "arguments": …`).
+handler, in its own words (`validating "arguments": …`). A string argument
+over its schema's `maxLength` is refused first by capsa, with the argument's
+name, its length and the bound, never its text: `Error: memory_search: capsa:
+the query must be 1 to 8192 characters, not 8193`.
 
 ## 6a. How a client learns about changes
 
