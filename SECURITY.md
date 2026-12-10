@@ -319,8 +319,9 @@ beside it. The boundary is the one this policy draws today
 ([hardening.md](docs/hardening.md)): a server on loopback or behind the
 operator's proxy, an encrypted volume, encrypted backups — the operator's
 trade-off, promised as nothing. The backup of an installation is `pg_dump` of
-that one database — content, tokens, users, versions and the audit log
-together; a dump is as sensitive as the database, for capsa stores plaintext.
+its home database and of each content database it names: together they hold
+the installation's tokens, users, versions and audit log, and its content. A
+dump is as sensitive as the database, for capsa stores plaintext.
 The address of the database may carry a password: it is masked wherever capsa
 quotes it. The two extensions are packages of PostgreSQL's own repositories;
 installing them on a server and `CREATE EXTENSION` are an administrator's,

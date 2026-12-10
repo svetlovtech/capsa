@@ -191,7 +191,9 @@ The product's own figures on HelixDB ([«The search modes on the graph»](#the-s
 
 This section is not the product on PostgreSQL: its figures through the product are added when the store is ported, measured as the rest of this document is.
 
-**Vectors.** R@1 / R@5 / MRR@10 and the warm p50 of a search at the store — 75 questions, three passes:
+In every row the latency is of the measurement its quality figures come from. A cold figure is the first pass after a restart of the server, alone: 75 searches. A warm one is the two passes after it, pooled: 150. The percentile is the nearest rank, as `capsa eval` counts it.
+
+**Vectors.** R@1 / R@5 / MRR@10 and the warm p50 of a search at the store:
 
 | Store and index | R@1 | R@5 | MRR@10 | warm p50 |
 |---|---|---|---|---|
@@ -200,7 +202,7 @@ This section is not the product on PostgreSQL: its figures through the product a
 | The same at `hnsw.ef_search` 100 | 51.4 % | 80.0 % | 0.650 | 3.7 ms |
 | PostgreSQL 17, the exact scan, no index | 52.9 % | 81.4 % | 0.664 | 56 ms |
 
-The order of HNSW against the exact one, the top-20 of each question: the same for 51 questions of 75 at `ef_search` 40 and for 68 of 75 at `ef_search` 100.
+The order of HNSW against the exact one, the top-20 of each question: the same for 51 questions of 75 at `ef_search` 40 and for 68 of 75 at `ef_search` 100. The last two rows of the vectors are each one pass of 75 searches, taken after the three of the row at 40; their p50 is that pass's.
 
 **Words.** The question's text, its terms ORed — R@1 / R@5 / MRR@10 and the cold and the warm p50 / p95:
 
