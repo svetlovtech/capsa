@@ -65,9 +65,10 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      the feed cannot skip a change. The one best-effort row is a lint run's
      summary. A sequence of requests (an import, a relink pass) has no
      transaction across it: its audit row carries `complete: false` when the run
-     failed after it changed something. A new write path records its row the same
-     way. The one exception is a write that records use — a usage row, a
-     concept's reads — which grows in place: no counter, no audit row.
+     failed after it changed something, and an import that changed nothing writes
+     no row. A new write path records its row the same way. The one exception is
+     a write that records use — a usage row, a concept's reads — which grows in
+     place: no counter, no audit row.
   5. A chunk records the model that made its vector (`embedding_model`). A
      vector another *known* model made is never ranked: it is pending until the
      worker or `capsa index` makes it again. One made before the model was
@@ -222,7 +223,10 @@ condition: a refused write writes no row, and a row that cannot be written takes
 the write back with it. A write that needs several requests is a sequence,
 written unawaited with ONE awaited write at its end and a record of where it
 stopped (`complete: false` on a failed import; the prune only after every write
-succeeded). A writer with no token of its own (the CLI's `systemToken`, an
+succeeded). An import's row is written when the run changed something — a
+concept, the bundle's own record, a link that became an edge; a run that
+changed nothing writes no row and ends with the relink's last request awaited.
+A writer with no token of its own (the CLI's `systemToken`, an
 import) holds no lease, so any live lease refuses its write (`writeConcept` sets
 that rule; an import counts what it leaves as `claimed_left` and exits 0); a
 token's write is refused by a lease of ANOTHER token, ran out or not. The janitor

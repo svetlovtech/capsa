@@ -21,6 +21,7 @@
 - **search** — a configured reranker has a switch per mode: `CAPSA_RERANK_WORDS` (on) and `CAPSA_RERANK_VECTOR` (off) decide whether it orders the answer of the word search and of the vector search, the admin route's `rerank=on|off` chooses for one search, and `CAPSA_RERANK_TIMEOUT_SECONDS` bounds one call (30 s by default).
 - **compose** — the capsa container takes `CAPSA_RERANK_WORDS`, `CAPSA_RERANK_VECTOR` and `CAPSA_RERANK_TIMEOUT_SECONDS`.
 - **adminui** — the Search screen's reranker control chooses Default, On or Off for one search, and Default sends no `rerank`, leaving each leg to the server's switch.
+- **import** — a run that changed nothing writes no row in the change feed: the row is written when a file was stored, the bundle's own record changed or a link became an edge, so `memory_changes` no longer shows an import of an unchanged directory.
 
 ### Fixed
 
