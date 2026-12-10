@@ -1,0 +1,223 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The links of a concept: the edges its file names, read both ways, and made again by the relink pass. One edge
+// stands for a source, a target and a kind — the primary key of links — so no read has to take a duplicate away.
+
+// dependsOnKind is the one kind of a task edge the store keeps: `blocks` is its reverse, computed from it and never stored.
+const dependsOnKind = "depends_on"
+
+// ListNeighbors returns the concepts linked to and from a concept: each with the kind of its link and whether it leaves
+// the concept (Out) or reaches it. In path order, then by kind, with the link that reaches before the one that leaves.
+// A link the concept made to itself is both ways, as it was. An unknown concept has no neighbours.
+func (s *Store) ListNeighbors(ctx context.Context, conceptID int64) ([]store.Neighbor, error) {
+	// One statement over the two directions, each on its own index: the primary key of links serves the edges that
+	// leave, links_to_concept the edges that reach.
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT n.path, l.kind, true AS out FROM links l JOIN concepts n ON n.id = l.dst_id WHERE l.src_id = $1
+		UNION ALL
+		SELECT n.path, l.kind, false AS out FROM links l JOIN concepts n ON n.id = l.src_id WHERE l.dst_id = $1
+		ORDER BY path, kind, out`, conceptID)
+	if err != nil {
+		return nil, fmt.Errorf("list neighbors: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	out := []store.Neighbor{}
+	for rows.Next() {
+		var n store.Neighbor
+		if err := rows.Scan(&n.Path, &n.Kind, &n.Out); err != nil {
+			return nil, fmt.Errorf("list neighbors: %w", mapErr(err))
+		}
+		out = append(out, n)
+	}
+	return out, mapErr(rows.Err())
+}
+
+// ListDependsOn returns the depends_on links that leave the concepts, each with the path and the status of its
+// target: what tells a blocked task from a ready one. Ordered by the source's path, then the target's. A dependency
+// is read whatever bundle its target is of. No ids is no statement: an empty answer.
+func (s *Store) ListDependsOn(ctx context.Context, conceptIDs []int64) ([]store.DependencyEdge, error) {
+	if len(conceptIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT s.path, d.path, d.status
+		FROM links l
+		JOIN concepts s ON s.id = l.src_id
+		JOIN concepts d ON d.id = l.dst_id
+		WHERE l.src_id = ANY($1::bigint[]) AND l.kind = $2
+		ORDER BY s.path, d.path`, conceptIDs, dependsOnKind)
+	if err != nil {
+		return nil, fmt.Errorf("list dependencies: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	out := []store.DependencyEdge{}
+	for rows.Next() {
+		var d store.DependencyEdge
+		if err := rows.Scan(&d.SrcPath, &d.DstPath, &d.DstStatus); err != nil {
+			return nil, fmt.Errorf("list dependencies: %w", mapErr(err))
+		}
+		out = append(out, d)
+	}
+	return out, mapErr(rows.Err())
+}
+
+// CountLinks returns how many links leave the concepts of the bundle, whoever made them. An unknown bundle has none.
+func (s *Store) CountLinks(ctx context.Context, bundleID string) (int, error) {
+	var n int64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT count(*) FROM links l JOIN concepts c ON c.id = l.src_id WHERE c.bundle_id = $1`, bundleID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count links: %w", mapErr(err))
+	}
+	return int(n), nil
+}
+
+// RelinkSources lists the concepts of the bundle that are to be linked again, in key order, each with its file and
+// the version its file was read at. path "" is every concept of the bundle — the pass after a lint fix, and a
+// maintenance pass; otherwise the concepts whose link_paths name path: the ones that linked to it while it was
+// missing, to be linked now that it is stored. Unbounded.
+func (s *Store) RelinkSources(ctx context.Context, slug, path string) ([]store.RelinkSource, error) {
+	const columns = `c.id, c.key, c.path, c.version, COALESCE(c.data->>'content', '')`
+	var out []store.RelinkSource
+	take := func(rows *sql.Rows) (string, error) {
+		var (
+			v   store.RelinkSource
+			key string
+		)
+		if err := rows.Scan(&v.ID, &v.Key, &v.Path, &v.Version, &v.Content, &key); err != nil {
+			return "", mapErr(err)
+		}
+		out = append(out, v)
+		return key, nil
+	}
+	if path == "" {
+		err := s.listBundle(ctx, slug, "", "", "", nil, 0, columns, take, func() int { return len(out) })
+		if err != nil {
+			return nil, fmt.Errorf("relink sources: %w", err)
+		}
+		return out, nil
+	}
+	// The bundle is a range of the keys; link_paths is an array in the concept's data, so a member is asked of each
+	// of the bundle's rows.
+	query, args := listingQuery(columns, `c.key > $1 AND c.key < $2 AND COALESCE(c.data->'link_paths', '[]'::jsonb) ? $3`,
+		[]any{slug + "/", bundleEnd(slug), path}, "", nil)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("relink sources: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		if _, err := take(rows); err != nil {
+			return nil, fmt.Errorf("relink sources: %w", err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("relink sources: %w", mapErr(err))
+	}
+	return out, nil
+}
+
+// errRelinkStale ends a relink's transaction before it wrote: the source was rewritten after its file was read, and
+// its own write made its links.
+var errRelinkStale = errors.New("the source was rewritten since its file was read")
+
+// RelinkTo makes a concept's links again from links, in one transaction: its edges go, every link whose target is
+// stored — by its key, `bundle + "/" + path` — becomes an edge, and link_paths is what the links name, sorted. A
+// target that is not stored makes none. The guard is the version the file was read at: a source rewritten meanwhile
+// answers (0, false, nil) and writes nothing. No audit row: a link is made from what the file already says. edges is
+// how many links became edges.
+//
+// The send options are not read: every source is its own transaction, and a transaction is awaited or undone.
+func (s *Store) RelinkTo(ctx context.Context, src store.RelinkSource, links []store.LinkInput, _ ...store.SendOption) (edges int, relinked bool, err error) {
+	kinds, targets := linkRows(src.Key, links)
+	paths := linkPaths(links)
+	if paths == nil {
+		paths = []string{}
+	}
+	err = s.transact(ctx, func(tx *sql.Tx) error {
+		// The row is locked by the statement that judges the version, and holds the lock to the commit: a write
+		// that rewrote the source makes this one answer no row, and one that comes behind waits. A concept with
+		// no link carries no link_paths, as the write stores it.
+		var id int64
+		err := tx.QueryRowContext(ctx, `
+			UPDATE concepts SET data = CASE WHEN cardinality($3::text[]) = 0 THEN data - 'link_paths'
+				ELSE jsonb_set(data, '{link_paths}', to_jsonb($3::text[]), true) END
+			WHERE key = $1 AND version = $2 RETURNING id`, src.Key, src.Version, paths).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errRelinkStale
+		}
+		if err != nil {
+			return mapErr(err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM links WHERE src_id = $1`, id); err != nil {
+			return mapErr(err)
+		}
+		if len(kinds) == 0 {
+			return nil
+		}
+		made, err := tx.ExecContext(ctx, `INSERT INTO links (src_id, dst_id, kind)
+			SELECT $1, t.id, x.kind FROM unnest($2::text[], $3::text[]) AS x(target, kind) JOIN concepts t ON t.key = x.target`, id, targets, kinds)
+		if err != nil {
+			return mapErr(err)
+		}
+		n, _ := made.RowsAffected()
+		edges = int(n)
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, errRelinkStale) {
+			return 0, false, nil
+		}
+		return 0, false, fmt.Errorf("relink %s: %w", src.Path, err)
+	}
+	s.ping()
+	return edges, true, nil
+}
+
+// linkRows is the links as the statement inserts them: a link twice is one edge, and a target is named by its key —
+// the source's bundle and the path.
+func linkRows(sourceKey string, links []store.LinkInput) (kinds, targets []string) {
+	seen := make(map[string]bool, len(links))
+	slug, _, _ := strings.Cut(sourceKey, "/")
+	for _, l := range links {
+		k := l.Kind + "\x00" + l.Path
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		kinds, targets = append(kinds, l.Kind), append(targets, slug+"/"+l.Path)
+	}
+	return kinds, targets
+}
+
+// RelinkBundle is the relink pass of a bundle: every source RelinkSources lists is linked again from the links that
+// linksOf reads in its file — the caller's parser, for the store reads no OKF. edges is how many links became edges.
+// The pass is a transaction a source and stops at the first source that fails to parse, with the edges it made so far.
+func (s *Store) RelinkBundle(ctx context.Context, slug, path string, linksOf func(store.RelinkSource) ([]store.LinkInput, error), _ ...store.SendOption) (edges int, err error) {
+	sources, err := s.RelinkSources(ctx, slug, path)
+	if err != nil {
+		return 0, err
+	}
+	for _, src := range sources {
+		links, err := linksOf(src)
+		if err != nil {
+			return edges, fmt.Errorf("relink %s: %w", src.Path, err)
+		}
+		n, _, err := s.RelinkTo(ctx, src, links)
+		if err != nil {
+			return edges, err
+		}
+		edges += n
+	}
+	return edges, nil
+}
