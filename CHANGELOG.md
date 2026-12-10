@@ -28,6 +28,7 @@
 - **eval** — `capsa eval run --rerank MODEL` asks the reranker on every question of its arm, whatever the switch of the mode says; the report names the model only when it ordered an answer, and a run where it ordered none exits 1.
 - **adminui** — the console's texts name `memory_store` as the catalog does: the empty states of Browse, Hygiene, Map and Replay, and the help of the `write` scope on Tokens, which names the writers a token gets.
 - **lint** — `OKF-I014`'s message names `memory_store`, the tool that refuses a file without frontmatter.
+- **api** — every write route of `/api/admin` and `/api/v1` answers a bundle outside a restricted token's list 404, like an unknown one, as its reads do: a token learns no slug it was not given, and 403 stays for a scope it lacks.
 
 ## [0.4.0] - 2026-12-09
 

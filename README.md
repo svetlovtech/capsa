@@ -337,7 +337,7 @@ A copy of the server's data directory is the whole knowledge base. It holds the 
 | The embeddings provider | Sees the text of every chunk and every query — the first endpoint and the fallback alike; the reranker, when on, sees the query and the best chunk of each of its candidates. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers, not a guarantee. A local endpoint keeps the text on your host. |
 | A model | Is called by capsa nowhere — not in retrieval, not on a write. |
 | A token | Is the access control: anyone with a valid one reads the knowledge. A token is `mem_` plus 32 random base64url characters, shown once and stored as a hash; no default token exists, the first is made with the CLI. |
-| A scope | `read`, `write` or `admin`, with an optional bundle restriction that holds in every search mode and on every read and write: a foreign bundle answers 404 on reads, 403 on writes, and the routes of the whole installation answer 403 to a bundle-restricted admin token. |
+| A scope | `read`, `write` or `admin`, with an optional bundle restriction that holds in every search mode and on every read and write: a foreign bundle answers as an unknown one on every read (`not found` over MCP, 404 on the HTTP API), and a write into one is refused — 404 on the HTTP API, an error over MCP. The routes of the whole installation answer 403 to a bundle-restricted admin token. |
 | The console's session | A token's equal on the admin API alone: the `admin` scope, no bundle restriction, loopback alone. |
 | The server | Speaks plain HTTP on loopback and has no TLS: expose it only behind a TLS reverse proxy. JSON bodies are capped at 4 MiB; nothing is rate limited but the console's login. |
 
@@ -452,7 +452,7 @@ The admin API is under `/api/admin`. Every route needs a bearer token with the `
 
 `GET /api/admin/update` says whether a newer release is out: the running version, the latest release GitHub names and whether it is a greater one — a `dev` build is never told it is behind. `POST /api/admin/update/check` asks again, at most once a minute: inside the minute it is 429 with `Retry-After`. `capsa serve` asks on its own, once a day, unless `CAPSA_UPDATE_CHECK` is `off`.
 
-Errors are JSON `{"detail": "…"}`. 401 is no credentials, 403 a missing scope, 404 an unknown bundle or concept, 400 an invalid input, 409 a version or a name taken.
+Errors are JSON `{"detail": "…"}`. 401 is no credentials, 403 a missing scope, 404 an unknown bundle or concept — or one outside a restricted token's bundles, 400 an invalid input, 409 a version or a name taken.
 
 ### The console behind a login
 
