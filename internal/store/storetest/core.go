@@ -745,6 +745,9 @@ func Core(t *testing.T, newStore Factory) {
 		{"a listing reads past one page", listConceptsReadPastOnePage},
 		{"a listing by type lists every status of a type", listConceptsByTypeListsEveryStatusOfAType},
 		{"the whole files of a bundle are listed", listConceptContents},
+		{"the write creates its bundle, and a refused one leaves none", theWriteCreatesItsBundle},
+		{"an audit detail that does not marshal refuses the write", anAuditDetailThatDoesNotMarshalRefusesTheWrite},
+		{"concurrent writes of one key", concurrentWritesOfOneKey},
 	} {
 		t.Run(lifted.name, func(t *testing.T) { lifted.test(t, newStore) })
 	}
@@ -790,6 +793,11 @@ func fingerprint(heading, text string) string {
 const (
 	actorImport = "import"
 	actorEditor = "editor"
+	actorAgent  = "agent"
+
+	typeOne          = "one"
+	actionConceptPut = "concept.put"
+	extraBad         = "bad"
 
 	textOne   = "one"
 	textTwo   = "two"
