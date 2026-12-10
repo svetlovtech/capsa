@@ -58,9 +58,9 @@ const LoopbackHostHint = "the request reached capsa under another name — a nam
 const refusalMinute = time.Minute
 
 // RefusalLog is the Observer a server gives its loopback gates. A refusal is one line at warn, identifiers only
-// (the peer's address and the route's name) with the hint of its kind — the peer, or under loopback the Host —, and
-// at most one line a minute, so a stranger's probe cannot fill the log: the next line says with `refusals` how many
-// it stands for. One slot, on an injectable clock.
+// (the peer's address and the route's name) with the hint of its kind, LoopbackHint or LoopbackHostHint, and at most
+// one line a minute, so a stranger's probe cannot fill the log: the next line says with `refusals` how many it stands
+// for. One slot, on an injectable clock.
 type RefusalLog struct {
 	logger *slog.Logger
 	now    func() time.Time
