@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"encoding/json"
 	"fmt"
 	"sync"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // The write creates the bundle it is written into, and a refused write leaves
@@ -169,4 +171,107 @@ func conceptWriteAnswersItsConflicts(t *testing.T, newStore Factory) {
 	require.ErrorIs(t, err, store.ErrVersionConflict)
 	require.NotErrorIs(t, err, store.ErrNotFound)
 	require.EqualError(t, err, "capsa: version conflict: new exists, at version 1; it was to be created new")
+}
+
+// The write takes one of its lanes — a creation, a no-op, a change — and each
+// leaves what it should. What it counted by a label is read through the
+// interface: the concept's chunks, their state, its versions.
+//
+//nolint:thelper // a test lifted as it was, run as the body of its own subtest
+func conceptWriteTakesOneOfItsLanes(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	audit := store.AuditRow{Actor: actorAgent, Action: actionConceptPut, Extra: map[string]any{"op": "replace"}}
+	chunks := func(texts ...string) []store.ChunkInput {
+		out := make([]store.ChunkInput, len(texts))
+		for i, text := range texts {
+			out[i] = store.ChunkInput{Ord: i, Heading: "H", Text: text}
+		}
+		return out
+	}
+	var res store.UpsertConceptResult
+	chunksOf := func() []store.ChunkSummary {
+		list, err := r.ListChunksOf(ctx, res.ID, -1, 0, "")
+		require.NoError(t, err)
+		return list
+	}
+	versionsOf := func() []store.Version {
+		list, err := r.ListVersions(ctx, res.ID)
+		require.NoError(t, err)
+		return list
+	}
+
+	// The create lane: version 1, its version row, its chunks pending.
+	res, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "a", typeOne), b, actorImport,
+		store.WriteOptions{Chunks: chunks("first", "second"), Audit: &audit})
+	require.NoError(t, err)
+	assert.Equal(t, store.UpsertConceptResult{ID: res.ID, Changed: true, Version: 1, Created: true}, res)
+	assert.Positive(t, res.ID)
+	concepts, err := r.ListConcepts(ctx, "kb", "", false)
+	require.NoError(t, err)
+	assert.Len(t, concepts, 1)
+	assert.Equal(t, []store.ChunkSummary{
+		{Ord: 0, Heading: "H", Size: 5, Hash: fingerprint("H", "first"), Pending: true},
+		{Ord: 1, Heading: "H", Size: 6, Hash: fingerprint("H", "second"), Pending: true},
+	}, chunksOf(), "two chunks, pending")
+	assert.Len(t, versionsOf(), 1, "a version per change: the one written")
+
+	// Unchanged: a no-op that answers the stored version; no version.
+	same, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "a", typeOne), b, actorAgent,
+		store.WriteOptions{Chunks: chunks("first", "second"), Audit: &audit})
+	require.NoError(t, err)
+	assert.Equal(t, store.UpsertConceptResult{ID: res.ID, Changed: false, Version: 1}, same)
+	assert.Len(t, versionsOf(), 1, "nothing was written")
+
+	// Changed: version 2, the old chunks gone, a version that holds what was
+	// written, by its actor.
+	two := coreConcept(b.ID, "a", textTwo)
+	two.Status, two.SupersededBy = okf.StatusDeprecated, "/services/joy.md"
+	changed, err := r.UpsertConceptIn(ctx, two, b, actorAgent, store.WriteOptions{Chunks: chunks("first", "third"), Audit: &audit})
+	require.NoError(t, err)
+	assert.Equal(t, store.UpsertConceptResult{ID: res.ID, Changed: true, Version: 2}, changed)
+	assert.Equal(t, []store.ChunkSummary{
+		{Ord: 0, Heading: "H", Size: 5, Hash: fingerprint("H", "first"), Pending: true},
+		{Ord: 1, Heading: "H", Size: 5, Hash: fingerprint("H", "third"), Pending: true},
+	}, chunksOf(), "replaced, not added to")
+	versions := versionsOf()
+	require.Len(t, versions, 2)
+	actors := map[int]string{}
+	for i := range versions {
+		actors[versions[i].Version] = versions[i].Actor
+	}
+	assert.Equal(t, map[int]string{1: actorImport, 2: actorAgent}, actors, "each version is the write that made it")
+
+	got, err := r.GetConcept(ctx, b.ID, "a")
+	require.NoError(t, err)
+	assert.Equal(t, "a", got.Path, "the path comes back with the concept: the service writes by it")
+	assert.Equal(t, 2, got.Version)
+	assert.Equal(t, okf.StatusDeprecated, got.Status)
+	assert.Equal(t, "/services/joy.md", got.SupersededBy)
+	assert.Equal(t, []string{"ops"}, got.Tags)
+	assert.Equal(t, actorImport, got.CreatedBy, "the creator stays")
+	assert.Equal(t, b.ID, got.BundleID)
+	assert.Equal(t, two.Content, got.Content)
+	assert.Contains(t, got.Body, textTwo)
+	assert.False(t, got.CreatedAt.IsZero())
+	_, err = r.GetConcept(ctx, b.ID, pathNowhere)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	_, err = r.GetConcept(ctx, "00000000-0000-0000-0000-000000000000", "a")
+	require.ErrorIs(t, err, store.ErrNotFound, "no bundle, no concept")
+
+	rows, err := r.RecentAudit(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 3, "one row per write, the no-op's among them")
+	detail := func(row *store.AuditEntry) map[string]any {
+		var d map[string]any
+		require.NoError(t, json.Unmarshal(row.Detail, &d))
+		return d
+	}
+	assert.Equal(t, "a", rows[0].Path)
+	assert.Equal(t, true, detail(&rows[0])["changed"])
+	assert.Equal(t, false, detail(&rows[1])["changed"], "the row of a no-op says so")
+	assert.EqualValues(t, 2, detail(&rows[0])["version"])
+	assert.Equal(t, true, detail(&rows[2])["created"])
+	assert.Equal(t, "replace", detail(&rows[0])["op"], "what the caller adds")
 }

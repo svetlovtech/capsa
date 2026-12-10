@@ -176,6 +176,21 @@ func Core(t *testing.T, newStore Factory) {
 		assert.Empty(t, got.Tags, "a rewrite names its tags anew, and this one named none")
 	})
 
+	// A tag named twice is stored as written: the concept answers the list as its file names it, twice.
+	t.Run("a tag named twice comes back twice", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		b := seedBundle(t, r, "kb")
+		_, err := r.UpsertConceptIn(ctx, &store.Concept{
+			BundleID: b.ID, Path: "a", Type: "Note", Title: "a", Status: "draft", Tags: []string{"t", "t", "u", "t"},
+			Content: "x", ContentHash: "h",
+		}, b, "tok", store.WriteOptions{})
+		require.NoError(t, err)
+		got, err := r.GetConceptOf(ctx, b, "a")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"t", "t", "u", "t"}, got.Tags, "the list as it was written")
+	})
+
 	// The guards of the one write: the expected version, a creation only, and a bundle nobody wrote into.
 	t.Run("a write is refused by its guards, and writes nothing", func(t *testing.T) {
 		r := newStore(t)
@@ -749,6 +764,9 @@ func Core(t *testing.T, newStore Factory) {
 		{"an audit detail that does not marshal refuses the write", anAuditDetailThatDoesNotMarshalRefusesTheWrite},
 		{"concurrent writes of one key", concurrentWritesOfOneKey},
 		{"a write answers its conflicts", conceptWriteAnswersItsConflicts},
+		{"the write takes one of its lanes", conceptWriteTakesOneOfItsLanes},
+		{"an edit carries the stored vectors", anEditCarriesTheStoredVectors},
+		{"a write carries a thousand chunks", aWriteCarriesAThousandChunks},
 	} {
 		t.Run(lifted.name, func(t *testing.T) { lifted.test(t, newStore) })
 	}
