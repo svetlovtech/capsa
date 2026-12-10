@@ -26,6 +26,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/usage"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -793,6 +794,37 @@ func TestListSlimFollowsTheRowCount(t *testing.T) {
 	many := e.must(toolMemoryList, `{"bundle":"ops","limit":51}`)
 	assert.Len(t, many["concepts"].([]any), 51)
 	assert.NotContains(t, many, "slim", "limit: the whole row")
+}
+
+// A get that answers is one direct read of its concept, whatever window of the file it asked for. A
+// call refused on what it read — an offset past the end, a heading the file does not have, a version
+// it never had — is no read, and neither is one refused before it read.
+func TestAGetRefusedOnWhatItReadIsNoRead(t *testing.T) {
+	repo := store.New(testdb.New(t))
+	meter := usage.NewMeter(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	meter.Bind(repo)
+	t.Cleanup(func() { _ = meter.Close(t.Context()) })
+	f := newFixtureWith(t, service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Meter: meter}))
+	f.put(t, opsBundle, "notes/reads", "---\ntype: Note\ntitle: Reads\n---\n## Notes\n\nOne.\n")
+	e := f.endpoint(t, f.plain[tokenReader])
+
+	e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/reads"}`)
+	concepts, reads := meter.HeldReads()
+	assert.Equal(t, int64(1), concepts)
+	assert.Equal(t, int64(1), reads, "a get that answers is one read")
+
+	e.fails(toolMemoryGet, `{"bundle":"ops","path":"notes/reads","offset":100000}`)
+	e.fails(toolMemoryGet, `{"bundle":"ops","path":"notes/reads","section":"Nope","offset":100000}`)
+	e.fails(toolMemoryGet, `{"bundle":"ops","path":"notes/reads","section":"Nope"}`)
+	e.fails(toolMemoryGet, `{"bundle":"ops","path":"notes/reads","version":9}`)
+	e.fails(toolMemoryGet, `{"bundle":"ops","path":"notes/none"}`)
+	_, reads = meter.HeldReads()
+	assert.Equal(t, int64(1), reads, "a call refused on what it read is no read")
+
+	e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/reads","section":"Notes","offset":1}`)
+	e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/reads","limit":2}`)
+	_, reads = meter.HeldReads()
+	assert.Equal(t, int64(3), reads, "a section and a window are reads of the concept, once each")
 }
 
 // An answer never exceeds the budget: a long file comes back as a window with next_offset, the chunks

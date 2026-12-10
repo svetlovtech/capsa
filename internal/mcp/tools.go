@@ -580,6 +580,9 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 	if in.Offset > len(text) {
 		return invalid("memory_get", "offset %d is past the end of the %s (%d bytes)", in.Offset, part, len(text)), out, nil
 	}
+	// The read is counted here, after the last refusal that reads the file: a call that is refused on
+	// what it read has read nothing.
+	s.svc.CountRead(v)
 	base := newView(v)
 	base.Content = text
 	if sec != nil {
@@ -602,20 +605,15 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 
 // readFile is the read a call asks for — the file, the file of one version, or a section of either
 // — and the answer when it gives none: nil then. A call that names a section is read whole first,
-// at the version it names, and the section is taken from that file. Without a section the file is
-// read once: at a version through ConceptAtVersion, as it stands through ReadConcept. Each is a
-// direct read of the concept.
+// at the version it names, and the section is taken from that file. The read counts nothing here:
+// get counts it once it answers.
 func (s *Server) readFile(ctx context.Context, tok *store.Token, in *getInput) (*service.ConceptView, *service.SectionView, *gomcp.CallToolResult) {
+	section := ""
 	if notBlank(in.Section) {
-		v, sec, err := s.svc.ConceptSection(ctx, tok, in.Bundle, in.Path, in.Section, in.Version)
-		return v, sec, s.readFailure(in, sec, err)
+		section = in.Section
 	}
-	if in.Version > 0 {
-		v, err := s.svc.ConceptAtVersion(ctx, tok, in.Bundle, in.Path, in.Version)
-		return v, nil, s.readFailure(in, nil, err)
-	}
-	v, err := s.svc.ReadConcept(ctx, tok, in.Bundle, in.Path)
-	return v, nil, s.readFailure(in, nil, err)
+	v, sec, err := s.svc.ReadFile(ctx, tok, in.Bundle, in.Path, section, in.Version)
+	return v, sec, s.readFailure(in, sec, err)
 }
 
 // readFailure is the answer to a read that gives no file: a concept not there for this token, a

@@ -116,8 +116,18 @@ var ErrNoVersion = errors.New("capsa: no such version")
 
 // ConceptAtVersion is a concept with the file of one of its versions: every field is the concept's as
 // it stands, and Content is what version n wrote. A version the concept never had is a NoVersionError,
-// which is not found; so is a concept that is not there.
+// which is not found; so is a concept that is not there. The file is answered, so it is a direct read.
 func (s *Service) ConceptAtVersion(ctx context.Context, tok *store.Token, slug, conceptPath string, n int) (*ConceptView, error) {
+	v, err := s.versionFile(ctx, tok, slug, conceptPath, n)
+	if err != nil {
+		return nil, err
+	}
+	s.CountRead(v)
+	return v, nil
+}
+
+// versionFile is ConceptAtVersion without the count.
+func (s *Service) versionFile(ctx context.Context, tok *store.Token, slug, conceptPath string, n int) (*ConceptView, error) {
 	b, c, err := s.browserConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
 		return nil, err
@@ -137,8 +147,6 @@ func (s *Service) ConceptAtVersion(ctx context.Context, tok *store.Token, slug, 
 		return nil, err
 	}
 	v.Content = old.Content
-	// A version's file is a direct read too: memory_get asked for it.
-	s.CountRead(v)
 	return v, nil
 }
 
@@ -155,11 +163,30 @@ type SectionView struct {
 
 // ConceptSection is a concept and one section of its file: the text under the heading the name
 // addresses, as a section edit addresses one. n is the version read, 0 the latest. A name that
-// addresses several sections is invalid. A Task's section is read like any other's.
+// addresses several sections is invalid. A Task's section is read like any other's. A section the
+// file has is a direct read; one it has not is none — its headings are named, and no text is answered.
 func (s *Service) ConceptSection(ctx context.Context, tok *store.Token, slug, conceptPath, section string, n int) (*ConceptView, *SectionView, error) {
+	v, sec, err := s.ReadFile(ctx, tok, slug, conceptPath, section, n)
+	if err != nil {
+		return nil, nil, err
+	}
+	if sec.Found {
+		s.CountRead(v)
+	}
+	return v, sec, nil
+}
+
+// ReadFile is the file a door is asked for, and it counts nothing: the latest file, that of version
+// n, or the section the name addresses of either (Found false, with the headings, when the name
+// addresses none). The door counts the read with CountRead once it answers, so a call refused on what
+// it read — memory_get's offset past the end — is no read.
+func (s *Service) ReadFile(ctx context.Context, tok *store.Token, slug, conceptPath, section string, n int) (*ConceptView, *SectionView, error) {
 	v, err := s.fileAt(ctx, tok, slug, conceptPath, n)
 	if err != nil {
 		return nil, nil, err
+	}
+	if section == "" {
+		return v, nil, nil
 	}
 	sec, err := sectionOf(v.Content, section)
 	if err != nil {
@@ -168,12 +195,12 @@ func (s *Service) ConceptSection(ctx context.Context, tok *store.Token, slug, co
 	return v, sec, nil
 }
 
-// fileAt is the concept with its latest file (n 0) or that of version n. Both are direct reads.
+// fileAt is the concept with its latest file (n 0) or that of version n.
 func (s *Service) fileAt(ctx context.Context, tok *store.Token, slug, conceptPath string, n int) (*ConceptView, error) {
 	if n > 0 {
-		return s.ConceptAtVersion(ctx, tok, slug, conceptPath, n)
+		return s.versionFile(ctx, tok, slug, conceptPath, n)
 	}
-	return s.ReadConcept(ctx, tok, slug, conceptPath)
+	return s.GetConcept(ctx, tok, slug, conceptPath)
 }
 
 // sectionOf is the section a name addresses in a file, and the file's headings when it addresses none.
