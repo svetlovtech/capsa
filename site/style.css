@@ -658,6 +658,31 @@ footer > a {
     gap: 1rem;
   }
 }
+/* Three links a reader can check, under the opening. */
+.trust {
+  list-style: none;
+  margin: 0;
+  padding-block: 0.1rem clamp(2rem, 4vw, 3.25rem);
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: clamp(1.25rem, 3vw, 3rem);
+}
+.trust li {
+  border-top: 1px solid var(--cover-rule);
+  padding-top: 0.4rem;
+}
+.trust p {
+  margin: 0;
+  color: var(--pale);
+  font-size: 1rem;
+  line-height: 1.4;
+}
+@media (max-width: 43rem) {
+  .trust {
+    grid-template-columns: 1fr;
+    gap: 1.1rem;
+  }
+}
 @media (forced-colors: active) {
   .button {
     border: 1px solid ButtonText;

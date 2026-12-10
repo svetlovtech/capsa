@@ -192,10 +192,10 @@ func TestAdminTokenBundleRestriction(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/concepts", restricted, "").status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/beta/concepts", restricted, "").status, "a foreign bundle reads as not found")
-	// The same rule on a write: a foreign bundle is refused, its own open.
-	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/bundles/beta/tasks", restricted, `{"path":"tasks/x","title":"t","body":"b"}`).status)
+	// The same rule on a write: a foreign bundle is not found, like an unknown one; its own is open.
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodPOST, "/api/admin/bundles/beta/tasks", restricted, `{"path":"tasks/x","title":"t","body":"b"}`).status)
 	assert.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles/ops/tasks", restricted, `{"path":"tasks/x","title":"t","body":"b"}`).status, "its own bundle it may write")
-	assert.Equal(t, http.StatusForbidden, call(t, h, "DELETE", "/api/admin/bundles/beta", restricted, "").status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, "DELETE", "/api/admin/bundles/beta", restricted, "").status, "a foreign bundle is not deleted: not found")
 	assert.Equal(t, http.StatusNotFound, call(t, h, "DELETE", "/api/admin/bundles/ghost", restricted, "").status)
 	assert.Equal(t, http.StatusOK, call(t, h, "DELETE", "/api/admin/bundles/ops", restricted, "").status, "its own bundle it may delete")
 
@@ -205,6 +205,58 @@ func TestAdminTokenBundleRestriction(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/bundles", restricted, `{"slug":"x"}`).status)
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/tokens", restricted, `{"name":"x"}`).status)
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/stats", admin, "").status, "the unrestricted admin sees everything")
+}
+
+// TestAdminForeignBundleIsUnknown walks every line of the admin API that takes a bundle's slug. A
+// token restricted to another bundle gets 404 on each, a read and a write alike, with the body the
+// same route answers a slug that does not exist: the token learns no slug it was not given. Its own
+// bundle reaches the handlers, and a read-only token gets the scope's 403.
+func TestAdminForeignBundleIsUnknown(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	for _, slug := range []string{slugOps, slugBeta} {
+		require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, fmt.Sprintf(`{"slug":%q}`, slug)).status)
+	}
+	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, urlTasks, admin, `{"path":"tasks/first","title":"First"}`).status)
+	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	require.NoError(t, err)
+	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+
+	adminPath := func(pattern, slug string) string {
+		return Prefix + strings.NewReplacer("{slug}", slug, "{path...}", "howto/x", "{n}", "1").Replace(pattern)
+	}
+	walked := map[string]bool{}
+	for _, rt := range (&Handler{}).routes() {
+		if !rt.admin || !strings.Contains(rt.pattern, "{slug}") {
+			continue
+		}
+		name := rt.method + " " + rt.pattern
+		walked[name] = true
+		r := call(t, h, rt.method, adminPath(rt.pattern, slugBeta)+v1Query(rt.pattern), restricted, v1Body(rt))
+		unknown := call(t, h, rt.method, adminPath(rt.pattern, "ghost")+v1Query(rt.pattern), restricted, v1Body(rt))
+		assert.Equal(t, http.StatusNotFound, r.status, "%s of a foreign bundle: %s", name, r.raw)
+		assert.Equal(t, http.StatusNotFound, unknown.status, "%s of an unknown bundle", name)
+		assert.Equal(t, unknown.raw, strings.Replace(r.raw, slugBeta, "ghost", 1), "%s: a foreign bundle answers as an unknown one", name)
+		assert.NotContains(t, r.raw, "may not access", name)
+		assert.Equal(t, http.StatusForbidden, call(t, h, rt.method, adminPath(rt.pattern, slugBeta)+v1Query(rt.pattern), reader, v1Body(rt)).status,
+			"%s: a read-only token gets the scope's 403", name)
+	}
+	for _, name := range []string{
+		"PUT /bundles/{slug}/concepts/{path...}", "DELETE /bundles/{slug}", "POST /bundles/{slug}/lint/fix",
+		"POST /bundles/{slug}/tasks", "POST /bundles/{slug}/tasks/claim", "POST /bundles/{slug}/tasks/claim-next",
+		"POST /bundles/{slug}/tasks/renew", "POST /bundles/{slug}/tasks/complete", "POST /bundles/{slug}/tasks/fail",
+		"POST /bundles/{slug}/tasks/release", "POST /bundles/{slug}/tasks/cancel", "POST /bundles/{slug}/tasks/reopen",
+		"POST /bundles/{slug}/tasks/reorder", "POST /bundles/{slug}/tasks/notes", "POST /bundles/{slug}/tasks/edit",
+		"POST /bundles/{slug}/tasks/move",
+	} {
+		assert.True(t, walked[name], "%s was walked", name)
+	}
+
+	// The writes the admin API alone has: its own bundle reaches them.
+	base := Prefix + "/bundles/ops/tasks"
+	assert.Equal(t, http.StatusOK, call(t, h, methodPOST, base+"/edit", restricted, `{"path":"tasks/first","title":"Renamed"}`).status, "the card's editor")
+	assert.Equal(t, http.StatusOK, call(t, h, methodPOST, base+"/reorder", restricted, `{"path":"tasks/first","rank":1}`).status, "the reorder")
+	assert.Equal(t, http.StatusOK, call(t, h, methodPOST, base+"/move", restricted, `{"path":"tasks/first","to":"in_progress"}`).status, "a move")
 }
 
 // hitPaths lists "bundle/path" of every hit of a search answer.
@@ -565,8 +617,8 @@ func TestAdminPutConcept(t *testing.T) {
 	assert.Equal(t, 4, puts, "create, no-op, new version and the new path are each one concept.put")
 }
 
-// A bundle-restricted admin token writes to its own bundles only: 403 for a
-// foreign one, 404 for none.
+// A bundle-restricted admin token writes to its own bundles only: a foreign
+// bundle is not found, 404, like none.
 func TestAdminPutConceptBundleRestriction(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	for _, slug := range []string{slugOps, slugBeta} {
@@ -577,7 +629,7 @@ func TestAdminPutConceptBundleRestriction(t *testing.T) {
 	require.NoError(t, err)
 	body := fmt.Sprintf(`{"content":%q}`, "---\ntype: How-to\n---\nДеплой\n")
 	assert.Equal(t, http.StatusCreated, call(t, h, "PUT", "/api/admin/bundles/ops/concepts/howto/deploy", restricted, body).status, "its own bundle")
-	assert.Equal(t, http.StatusForbidden, call(t, h, "PUT", "/api/admin/bundles/beta/concepts/howto/deploy", restricted, body).status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, "PUT", "/api/admin/bundles/beta/concepts/howto/deploy", restricted, body).status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, "PUT", "/api/admin/bundles/ghost/concepts/howto/deploy", restricted, body).status)
 	r := call(t, h, methodGET, "/api/admin/bundles/beta/concepts", admin, "")
 	assert.Empty(t, r.obj()["concepts"], "the refused write stored nothing")
@@ -720,7 +772,7 @@ func TestAdminTasks(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, call(t, h, methodPOST, "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"tasks/first"}`).status, "a cancelled task is not claimed")
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodPOST, "/api/admin/bundles/ops/tasks/cancel", admin, `{"path":"tasks/ghost"}`).status)
 
-	// A concept that is not a task answers 400; a foreign bundle, 403 or 404.
+	// A concept that is not a task answers 400; a foreign bundle is not found, on a write as on a read.
 	require.Equal(t, http.StatusCreated, call(t, h, "PUT", "/api/admin/bundles/ops/concepts/notes/plain", admin, `{"content":"---\ntype: Note\n---\nPlain.\n"}`).status)
 	r = call(t, h, methodPOST, "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"notes/plain"}`)
 	assert.Equal(t, http.StatusBadRequest, r.status, r.raw)
@@ -728,7 +780,7 @@ func TestAdminTasks(t *testing.T) {
 	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/beta/tasks", restricted, "").status, "a foreign bundle reads as not found")
-	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/bundles/beta/tasks", restricted, `{"title":"x"}`).status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodPOST, "/api/admin/bundles/beta/tasks", restricted, `{"title":"x"}`).status)
 	assert.Equal(t, http.StatusCreated, call(t, h, methodPOST, urlTasks, restricted, `{"title":"Third"}`).status, "its own bundle it may work")
 
 	// Every write is audited under the admin actor.
@@ -835,12 +887,12 @@ func TestAdminTaskNotes(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, r.status, r.raw)
 	assert.Contains(t, r.obj()["detail"], "held by worker until")
 
-	// The restriction: a foreign bundle reads as not found and writes 403;
-	// its own bundle it may note.
+	// The restriction: a foreign bundle is not found, on a read as on a
+	// write; its own bundle it may note.
 	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/beta/tasks/notes?path=tasks/first", restricted, "").status)
-	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/bundles/beta/tasks/notes", restricted, `{"path":"tasks/x","text":"x"}`).status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodPOST, "/api/admin/bundles/beta/tasks/notes", restricted, `{"path":"tasks/x","text":"x"}`).status)
 	assert.Equal(t, http.StatusCreated, call(t, h, methodPOST, urlTasksNotes, restricted, `{"path":"tasks/first","text":"  kept for later  "}`).status)
 	r = call(t, h, methodGET, "/api/admin/bundles/ops/tasks/notes?path=tasks/first", restricted, "")
 	notes = r.obj()["notes"].([]any)
@@ -1008,7 +1060,7 @@ func TestAdminReorderTaskUnderALease(t *testing.T) {
 }
 
 // The bundle restriction holds as on every task route: a foreign bundle is
-// forbidden (403, as cancel is), its own bundle it may arrange.
+// not found, like an unknown one; its own bundle it may arrange.
 func TestAdminReorderTaskBundleRestriction(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	for _, slug := range []string{slugOps, slugBeta} {
@@ -1018,7 +1070,7 @@ func TestAdminReorderTaskBundleRestriction(t *testing.T) {
 	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 
-	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/bundles/beta/tasks/reorder", restricted, `{"path":"tasks/x","rank":1}`).status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodPOST, "/api/admin/bundles/beta/tasks/reorder", restricted, `{"path":"tasks/x","rank":1}`).status)
 	r := call(t, h, methodPOST, urlTasksReorder, restricted, `{"path":"tasks/first","rank":1}`)
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.InDelta(t, float64(1), r.obj()["rank"], 0)
@@ -1063,7 +1115,7 @@ func TestAdminLint(t *testing.T) {
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/lint", restricted, "").status, "its own bundle")
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"beta"}`).status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/beta/lint", restricted, "").status, "a foreign bundle reads as not found")
-	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/bundles/beta/lint/fix", restricted, `{"apply":true}`).status, "a write into one is refused")
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodPOST, "/api/admin/bundles/beta/lint/fix", restricted, `{"apply":true}`).status, "a write into one is not found")
 }
 
 // A claim through the admin API names its entry: the lease's harness

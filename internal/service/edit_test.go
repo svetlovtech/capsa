@@ -590,8 +590,8 @@ func TestEditConceptUnchanged(t *testing.T) {
 }
 
 // The scope and the bundle rule hold on an edit: a read token edits nothing,
-// a foreign bundle reads as not found, a write into it is forbidden. A
-// stored Skill is a concept like any other: `write` stores it and edits it.
+// and a foreign bundle answers an edit as an unknown one does. A stored
+// Skill is a concept like any other: `write` stores it and edits it.
 func TestEditConceptScopeAndBundle(t *testing.T) {
 	svc, writer, _, f := newEditor(t)
 	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "notes/a", "---\ntype: Note\n---\n## One\n\ntext\n")
@@ -609,7 +609,9 @@ func TestEditConceptScopeAndBundle(t *testing.T) {
 	require.ErrorIs(t, editor(writer, "no-bundle", "notes/a"), ErrNoBundle)
 	_, _, err = svc.PutConcept(t.Context(), writer, "other", notePathB, "---\ntype: Note\n---\n## One\n\ntext\n")
 	require.NoError(t, err)
-	require.ErrorIs(t, editor(restricted, "other", notePathB), ErrForbidden, "a foreign bundle is refused on a write")
+	err = editor(restricted, "other", notePathB)
+	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle answers a write as an unknown one")
+	assert.EqualError(t, editor(restricted, "no-bundle", notePathB), strings.Replace(err.Error(), "other", "no-bundle", 1))
 	v, _, err := svc.EditConcept(t.Context(), writer, f.slug, "skills/deploy", &Edit{Section: fixtureSteps, Content: "x"})
 	require.NoError(t, err)
 	assert.Contains(t, v.Content, "## Steps\n\nx\n")
