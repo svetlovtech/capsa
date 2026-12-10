@@ -150,8 +150,9 @@ func sourceOf(row *Row) (RelinkSource, error) {
 // own links, and nothing is written (relinked false). The node is touched
 // too — its link_paths are set again — so two link writers conflict and one
 // is sent again, instead of duplicating an edge. No audit row, no lease: the
-// pass draws what the stored files say. edges is how many links became edges,
-// the task's among them.
+// pass draws what the stored files say. edges is how many LINKS edges the
+// concept has now — what CountLinks counts over a bundle; the task's
+// HAS_NOTE edge is none of the answer.
 //
 // A pass over many sources is a sequence of requests (doc.go): every request
 // but the last Unawaited, the last awaited. RelinkBundle sends one so.
@@ -198,9 +199,11 @@ func (r *Repo) RelinkTo(ctx context.Context, src RelinkSource, links []LinkInput
 		w.When("nid", "tk", Of("u", helix.PredNot(helix.PredHasKey("nid"))))
 		w.When("nid_set", "nid", helix.G().N(helix.NodeVar("nid")).SetProperty("nid", helix.ExprID()))
 	}
-	// The links the concept has now: as many rows as there are edges, the task's edge among them.
+	// The links the concept has now: as many rows as there are edges. The
+	// task's HAS_NOTE edge is made above and is none of the answer: it is no
+	// LINKS edge, and the answer measures what CountLinks measures, so an
+	// import that changed nothing finds the same count before the pass.
 	w.Bind("made", helix.G().N(helix.NodeVar("u")).Out(helixdb.EdgeLinks).ValueMap(propID))
-	w.Bind("noted", helix.G().N(helix.NodeVar("u")).In(helixdb.EdgeHasNote).ValueMap(propID))
 	ans, err := r.Send(ctx, w, opts...)
 	if err != nil {
 		return 0, false, fmt.Errorf("relink %s: %w", src.Path, err)
@@ -208,7 +211,7 @@ func (r *Repo) RelinkTo(ctx context.Context, src RelinkSource, links []LinkInput
 	if !ans.Has("u") {
 		return 0, false, nil // a source rewritten meanwhile: its own write made its links
 	}
-	return ans.Len("made") + ans.Len("noted"), true, nil
+	return ans.Len("made"), true, nil
 }
 
 // bundleKey is the key of a link's target: the same bundle as the source's.

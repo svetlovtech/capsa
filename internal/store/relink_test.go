@@ -212,7 +212,7 @@ func TestRelinkMakesTheTasksEdge(t *testing.T) {
 	edges, relinked, err := r.RelinkTo(t.Context(), src, []LinkInput{{Kind: kindLink, Path: "notes/plain"}, {Kind: okf.EdgeHasNote, Path: "tasks/one"}})
 	require.NoError(t, err)
 	assert.True(t, relinked)
-	assert.Equal(t, 2, edges, "the link's edge and the task's")
+	assert.Equal(t, 1, edges, "the link's edge alone: the task's HAS_NOTE edge is no LINKS edge, and the answer counts what CountLinks counts")
 	assert.Equal(t, []int64{e}, entriesOf(t, r, one), "the edge runs from the task to the entry")
 	assert.Empty(t, entriesOf(t, r, two))
 	nb, err := r.ListNeighbors(t.Context(), one)
@@ -225,7 +225,7 @@ func TestRelinkMakesTheTasksEdge(t *testing.T) {
 		edges    int
 		one, two int // how many entries stand behind each task
 	}{
-		{name: "another task", task: "tasks/two", edges: 1, two: 1},
+		{name: "another task", task: "tasks/two", two: 1},
 		{name: "a concept that is not a task", task: "notes/plain"},
 		{name: "a target that is gone", task: "tasks/gone"},
 		{name: "no task named"},
