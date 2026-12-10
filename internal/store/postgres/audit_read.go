@@ -10,8 +10,9 @@ import (
 // The two reads of the audit log that the lifted tests of every family assert through. They are the core's, in a
 // file of their own; the rest of the log — the feed, the pulse, the seek — is the audit family's.
 
-// auditColumns is what a read of the log's rows selects, in scanAuditEntry's order. The actor is in the row's data.
-const auditColumns = `seq, data->>'actor', action, COALESCE(path, ''), COALESCE(data->'detail', '{}'), at`
+// auditColumns is what a read of the log's rows selects, in scanAuditEntry's order. The actor is in the row's data,
+// and a row written without one is read with an empty actor: a NULL never reaches the scan.
+const auditColumns = `seq, COALESCE(data->>'actor', ''), action, COALESCE(path, ''), COALESCE(data->'detail', '{}'), at`
 
 // scanAuditEntry decodes one row of auditColumns: who did what to which concept, and when.
 func scanAuditEntry(scan func(dest ...any) error) (store.AuditEntry, error) {

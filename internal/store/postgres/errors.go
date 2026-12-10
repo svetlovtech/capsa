@@ -10,15 +10,14 @@ import (
 )
 
 // Error is the server's refusal of a statement, by its code alone. The server's message never travels with it: a
-// message can quote a literal of the statement — an input that failed a cast, a value too long — and content must
-// reach no door, no log line and no stderr.
+// message can quote a literal of the statement — an input that failed a cast, a value too long, the refused value in
+// the detail of a unique violation — and content must reach no door, no log line and no stderr. The driver's error
+// is not kept and nothing unwraps to it, so no walk down a chain reaches the message or the detail.
 type Error struct {
 	// SQLState is the server's five characters of the error, "unknown" when the driver answered none.
 	SQLState string
 	// Constraint is the name of the index or the constraint that refused the statement, "" when none did.
 	Constraint string
-	// err is the driver's error, kept for errors.Is and errors.As and never printed.
-	err error
 }
 
 func (e *Error) Error() string {
@@ -27,8 +26,6 @@ func (e *Error) Error() string {
 	}
 	return "postgres: the server answered SQLSTATE " + e.SQLState
 }
-
-func (e *Error) Unwrap() error { return e.err }
 
 // ErrNotBuilt: the store on PostgreSQL does not answer this method yet.
 var ErrNotBuilt = errors.New("the store on PostgreSQL does not answer this method yet")
@@ -42,9 +39,9 @@ func notBuilt(method string) error {
 const uniqueViolation = "23505"
 
 // mapErr makes the store's own error of a failed statement; nil stays nil. A call that was cut off answers the
-// context's error. A unique violation is store.UniqueViolationError, naming the index that refused the value, as
-// on HelixDB. Everything else is an Error by its code: the class is what the service may tell apart, and the
-// message is dropped here, at the one boundary that saw it.
+// context's error itself, so errors.Is still knows it. A unique violation is store.UniqueViolationError, naming the
+// index that refused the value, as on HelixDB. Everything else is an Error by its code: the class is what the
+// service may tell apart, and the message is dropped here, at the one boundary that saw it.
 func mapErr(err error) error {
 	if err == nil {
 		return nil
@@ -52,7 +49,7 @@ func mapErr(err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	out := &Error{SQLState: "unknown", err: err}
+	out := &Error{SQLState: "unknown"}
 	if pe, ok := errors.AsType[*pgconn.PgError](err); ok {
 		out.SQLState = pe.Code
 		out.Constraint = pe.ConstraintName

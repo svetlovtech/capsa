@@ -114,6 +114,8 @@ service's decision.
   goes.
 - The lease of a task is seven columns of `concepts`: four of the lease and
   three of its identity. They are empty while nobody holds the task.
+- A concept's tags are in its `data` as its file names them, a name twice kept
+  twice. `concept_tags` holds each name once: a filter by a tag reads it.
 
 | Table | What a statement filters, orders or guards by | Indexes |
 | --- | --- | --- |
@@ -156,7 +158,9 @@ most, and answers the conflict then. `WriteOptions.Handoff` is refused before
 anything is written until the tasks' family is built.
 
 A created concept waits for the near pass. A changed write drops the near edges
-of both ends and makes both wait again.
+of both ends and makes both wait again, each under its own key. The lease rules
+hold for a writer with no token of its own (`AnyLeaseRefuses`) and for one that
+names the lease it holds (`ExceptLeaseOf`), on the server's clock.
 
 ### The audit number
 
@@ -172,7 +176,10 @@ below it. A sequence alone would not give that.
 Every error the store answers is the package's own. A statement the server
 refused is a `*postgres.Error` by its SQLSTATE, or a `store.UniqueViolationError`
 naming the index: the server's message is dropped at the store, since it can
-quote a literal of the statement.
+quote a literal of the statement. The driver's error is not kept either: nothing
+unwraps to it, so neither the message nor the detail of a unique violation is
+reachable through a chain. A call that was cut off answers the context's error
+itself.
 
 A method of `store.Store` that its family has not ported yet is a stub in
 `stub_<family>.go` and answers `ErrNotBuilt`. The core has none left. A pull
@@ -191,12 +198,19 @@ The page of the pending chunks adopts the model before it is read. An adoption
 is one transaction: every chunk whose vector another model made is flagged
 pending with its place in the page, the vector kept; every concept waits for the
 near pass again; the row `embedding-model` of `meta` names the model, and
-`embedding-model-replaced` the one it replaced.
+`embedding-model-replaced` the one it replaced. Two adoptions at once read the
+marker in order, under a lock of the transaction: of another model, the second
+names the one the first adopted as the model it replaced; of the same model, the
+second writes nothing. The place is the concept's key and the ordinal in six
+digits, more when the ordinal has more: past six digits the page is not in the
+ordinal's order, but each chunk keeps a place of its own.
 
 ### Pages
 
 A page is one indexed query with a keyset cursor: a path, a version's number, or
 a concept's id and an ordinal. No page of the core hands out an opaque cursor.
+A listing under a path prefix reads a range that ends where the prefix does: the
+first text above every key of the prefix.
 
 ## 5. The search
 
