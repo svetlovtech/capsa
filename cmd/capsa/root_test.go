@@ -72,7 +72,7 @@ func TestCLIService(t *testing.T) {
 		_, err := c.service()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "configuration:", "the indexes are the first question, and the refusal is the doctor's own words")
-		assert.Contains(t, err.Error(), "connection refused")
+		assert.Contains(t, err.Error(), "transport error", "the class of the failure: the network's own reason carries the address")
 		assert.Nil(t, c.client)
 	})
 	t.Run("the embeddings configuration", func(t *testing.T) {

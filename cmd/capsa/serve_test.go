@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -58,6 +59,35 @@ func TestReadinessCheck(t *testing.T) {
 			assert.Contains(t, err.Error(), tt.want)
 		})
 	}
+}
+
+// The probe's own failure is a class, and the address is in none of it: READINESS_ADDR may hold a path, a query
+// or a user name.
+func TestReadinessProbeNamesAClassAndNoAddress(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("READINESS_ADDR", "http://"+closedPort(t)+"/MARKER-what-was-sent?q=MARKER-what-was-sent")
+
+	err := readinessCheck(addrLoopback8116)
+
+	assert.Equal(t, "readiness probe: transport error", err.Error())
+}
+
+// The class keeps the cause: a caller that asks errors.Is or errors.As of a failed probe is answered as before the
+// class was named, and the text stays the class alone.
+func TestReadinessProbeClassKeepsItsCause(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("READINESS_ADDR", "http://"+closedPort(t)+"/readyz")
+
+	err := readinessCheck(addrLoopback8116)
+
+	assert.Equal(t, "readiness probe: transport error", err.Error())
+	var opErr *net.OpError
+	assert.ErrorAs(t, err, &opErr, "the exchange's own error stays in the chain")
+
+	// A deadline is asked of probeClass alone: no test waits a timeout out.
+	slow := probeClass(context.DeadlineExceeded)
+	assert.Equal(t, "timeout", slow.Error())
+	assert.ErrorIs(t, slow, context.DeadlineExceeded)
 }
 
 // The healthcheck follows the server's answer: 200 is ready, anything else is not.

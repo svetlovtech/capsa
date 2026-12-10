@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -17,6 +18,13 @@ import (
 type dead struct{ err error }
 
 func (d *dead) RoundTrip(*http.Request) (*http.Response, error) { return nil, d.err }
+
+// kernelWordError is the kernel's refusal of a connection as a transport returns it, never a timeout.
+type kernelWordError struct{ word string }
+
+func (e *kernelWordError) Error() string   { return "dial tcp 10.0.0.1:443: connect: " + e.word }
+func (e *kernelWordError) Timeout() bool   { return false }
+func (e *kernelWordError) Temporary() bool { return false }
 
 // The class is read off what came back through a real exchange, never off a message: a refused key, a request the
 // endpoint would not take, a server error, an unusable answer, a closed port, an answer cut on its way back, a request out of time.
@@ -63,7 +71,8 @@ func TestClassNamesWhatCameBack(t *testing.T) {
 	})
 
 	t.Run("an exchange that did not complete", func(t *testing.T) {
-		// The transport's own errors, as the client wraps them: an answer cut on its way back is not a deadline.
+		// The transport's own errors, as the client wraps them: an answer cut on its way back is not a deadline, and a
+		// dial that ran out of its time is one.
 		for name, tc := range map[string]struct {
 			err   error
 			class FailureClass
@@ -71,6 +80,10 @@ func TestClassNamesWhatCameBack(t *testing.T) {
 			"cut on its way back":    {io.ErrUnexpectedEOF, ClassUnreachable},
 			"reset before an answer": {errors.New("read: connection reset by peer"), ClassUnreachable},
 			"ran out of its time":    {context.DeadlineExceeded, ClassTimeout},
+			"a dial out of its time": {&net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: os.ErrDeadlineExceeded}}, ClassTimeout},
+			"a connection refused":   {&net.OpError{Op: "dial", Net: "tcp", Err: &kernelWordError{word: "connection refused"}}, ClassUnreachable},
+			"no route to the address": {&net.OpError{Op: "dial", Net: "tcp", Err: &kernelWordError{word: "no route to host"}},
+				ClassUnreachable},
 		} {
 			_, err := stubbed(t, &dead{tc.err}, 2).Embed(t.Context(), []string{textOne}, Document)
 			require.Error(t, err, name)
@@ -100,7 +113,7 @@ func TestClassIsOneOfFiveAndNeverAMessage(t *testing.T) {
 	assert.ElementsMatch(t, []FailureClass{"unauthorized", "timeout", "unreachable", "refused", "other"}, Classes)
 	for name, err := range map[string]error{
 		"the key refused, its message echoing it": &statusError{status: http.StatusUnauthorized, message: "refused: sk-live-0123456789 is no key of ours"},
-		"a closed port, its message naming it":    &transportError{errors.New(`dial tcp 10.0.0.1:443 (https://embeddings.internal/v1): connect: connection refused`)},
+		"a closed port, its message naming it":    &transportError{err: errors.New(`dial tcp 10.0.0.1:443 (https://embeddings.internal/v1): connect: connection refused`)},
 		"a server error":                          &statusError{status: http.StatusBadGateway, message: "upstream sk-live-0987654321 is down"},
 		"a plain error":                           errors.New("anything at all"),
 		"cancelled":                               context.Canceled,
