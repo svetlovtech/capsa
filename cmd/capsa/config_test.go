@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -546,7 +547,7 @@ func TestConfigShowAndExportNamedDatabases(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "\n"+envHelixDatabases+"=\""+table+"\"\n")
 	assert.Contains(t, string(raw), "\nCAPSA_HELIX_API_KEY_WORK=\""+key+"\"\n")
-	assert.Less(t, strings.Index(string(raw), "\n"+envHelixDatabases+"="), strings.Index(string(raw), "\nCAPSA_HELIX_API_KEY_WORK="),
+	assert.Less(t, bytes.Index(raw, []byte("\n"+envHelixDatabases+"=")), bytes.Index(raw, []byte("\nCAPSA_HELIX_API_KEY_WORK=")),
 		"a database's key follows the table")
 	got := mustJSON(t, out)
 	assert.Contains(t, namesOf(t, got["written"]), "CAPSA_HELIX_API_KEY_WORK")
