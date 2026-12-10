@@ -247,7 +247,8 @@ func (r *Repo) pruneOne(ctx context.Context, b *Bundle, c pruneCandidate, entrie
 // for its version: one rewritten since the read still hangs under the task,
 // and goes with it. What the read did not see — an entry written after it, a note of
 // the older kind — goes as the edge's node, with its relationships and
-// without a row.
+// without a row. A lane asks for the edge from this task, inside the request: an entry that a write
+// moved to another task after the read is not taken.
 func deleteConceptWrite(b *Bundle, id int64, version int, path string, entries []pruneCandidate, audit *AuditRow) *writeBatch {
 	w := newWrite("delete_concept")
 	w.Bind("cn", ByID(w.I64s("ids", []int64{id})))
@@ -255,7 +256,8 @@ func deleteConceptWrite(b *Bundle, id int64, version int, path string, entries [
 	w.When("k", "cn", Of("cn", helix.PredEq(propVersion, w.I64("read_version", int64(version))), leaseFree()))
 	for i, e := range entries {
 		lane := fmt.Sprintf("e%d", i)
-		w.When(lane, "k", ByID(w.I64s("_entry_ids"+strconv.Itoa(i), []int64{e.id})))
+		w.When(lane, "k", helix.G().N(helix.NodeVar("k")).Out(helixdb.EdgeHasNote).
+			Where(helix.PredEq(propID, w.I64("_entry_id"+strconv.Itoa(i), e.id))))
 		w.DropChildren(lane+"_chunks", lane, lane, helixdb.EdgeHasChunk)
 		w.DropChildren(lane+"_versions", lane, lane, helixdb.EdgeHasVersion)
 		if audit != nil {
@@ -266,7 +268,11 @@ func deleteConceptWrite(b *Bundle, id int64, version int, path string, entries [
 	}
 	w.DropChildren("chunks", "k", "k", helixdb.EdgeHasChunk)
 	w.DropChildren("versions", "k", "k", helixdb.EdgeHasVersion)
-	// A task's journal goes with it: its notes hang behind HAS_NOTE.
+	// A task's journal goes with it: its notes hang behind HAS_NOTE. An entry the read did not see goes
+	// whole too — what hangs under it, then the node.
+	w.Bind("late", helix.G().N(helix.NodeVar("k")).Out(helixdb.EdgeHasNote))
+	w.DropChildren("late_chunks", "late", "late", helixdb.EdgeHasChunk)
+	w.DropChildren("late_versions", "late", "late", helixdb.EdgeHasVersion)
 	w.DropChildren("notes", "k", "k", helixdb.EdgeHasNote)
 	if audit != nil {
 		// Before the node's own drop: a lane is EMPTY once its nodes are

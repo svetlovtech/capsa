@@ -354,6 +354,87 @@ func TestAnEntryGetsItsNidWhereItsEdgeIsFirstMade(t *testing.T) {
 	assert.Equal(t, []int64{first.ID, second.ID}, entriesOf(t, r, task), "both stand in the journal's order")
 }
 
+// A task's delete takes the entries behind it as its request finds them, not as its read saw them: an
+// entry that a write moved to another task between the read and the delete stays, behind its new task,
+// and no row is written for it.
+func TestTheTasksDeleteLeavesAnEntryMovedToAnotherTask(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "journal")
+	const path, otherPath = "tasks/a", "tasks/other"
+	task := func(at string) int64 {
+		c := concept(b.ID, at, "the task")
+		c.Type, c.Status = okf.TaskType, okf.TaskOpen
+		stored, err := r.UpsertConceptIf(ctx, c, actorAgent, WriteOptions{Imported: true})
+		require.NoError(t, err)
+		return stored.ID
+	}
+	a, other := task(path), task(otherPath)
+	ep := path + "/" + entryName
+	first, err := r.UpsertConceptIf(ctx, entry(b, ep, "step one"), actorImport, WriteOptions{
+		Imported: true, MustNotExist: true, UnderTask: &UnderTask{ConceptID: a, Path: path}})
+	require.NoError(t, err)
+
+	// The read of the prune, then a write that moves the entry to the other task.
+	candidates, _, _, err := pruneCandidates(ctx, r, b.ID, []string{otherPath})
+	require.NoError(t, err)
+	require.Len(t, candidates, 1)
+	entries, err := r.entriesBehind(ctx, candidates, b.ID)
+	require.NoError(t, err)
+	require.Len(t, entries[a], 1, "the read saw the entry behind its task")
+	_, err = r.UpsertConceptIf(ctx, entry(b, ep, "step two"), actorAgent, WriteOptions{
+		ExpectedVersion: 1, UnderTask: &UnderTask{ConceptID: other, Path: otherPath}})
+	require.NoError(t, err)
+	require.Equal(t, []int64{first.ID}, entriesOf(t, r, other), "the entry is the other task's now")
+
+	rows := auditRowsOf(t, r, actionConceptDelete)
+	gone, held, err := r.pruneOne(ctx, b, candidates[0], entries[a], &AuditRow{Actor: "cli:import", Action: actionConceptDelete}, true)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), gone, "the task alone is counted")
+	assert.Zero(t, held)
+	assert.Zero(t, nodeRow(ctx, r, b.Slug+"/"+path).ID(), "the task is gone")
+	assert.NotZero(t, nodeRow(ctx, r, b.Slug+"/"+ep).ID(), "the entry stays: it is another task's")
+	assert.Equal(t, []int64{first.ID}, entriesOf(t, r, other))
+	assert.Equal(t, rows+1, auditRowsOf(t, r, actionConceptDelete), "a row for the task alone")
+}
+
+// An entry the read did not see goes whole with its task: its node, its chunks and its versions — the edge's
+// node, without a row.
+func TestTheTasksDeleteTakesALateEntryWhole(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "journal")
+	const path = "tasks/a"
+	c := concept(b.ID, path, "the task")
+	c.Type, c.Status = okf.TaskType, okf.TaskOpen
+	stored, err := r.UpsertConceptIf(ctx, c, actorAgent, WriteOptions{Imported: true})
+	require.NoError(t, err)
+
+	// The read sees a task with no journal; the entry is written after it.
+	candidates, _, _, err := pruneCandidates(ctx, r, b.ID, nil)
+	require.NoError(t, err)
+	require.Len(t, candidates, 1)
+	entries, err := r.entriesBehind(ctx, candidates, b.ID)
+	require.NoError(t, err)
+	assert.Empty(t, entries[stored.ID])
+	ep := path + "/" + entryName
+	_, err = r.UpsertConceptIf(ctx, entry(b, ep, "late"), actorImport, WriteOptions{
+		Imported: true, MustNotExist: true, Chunks: chunks("late"),
+		UnderTask: &UnderTask{ConceptID: stored.ID, Path: path}})
+	require.NoError(t, err)
+	require.NotZero(t, countNodes(ctx, t, r, helixdb.LabelChunk))
+
+	rows := auditRowsOf(t, r, actionConceptDelete)
+	gone, held, err := r.pruneOne(ctx, b, candidates[0], nil, &AuditRow{Actor: "cli:import", Action: actionConceptDelete}, true)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), gone, "the task alone is counted")
+	assert.Zero(t, held)
+	assert.Zero(t, nodeRow(ctx, r, b.Slug+"/"+ep).ID(), "the late entry went with its task")
+	assert.Zero(t, countNodes(ctx, t, r, helixdb.LabelChunk), "its chunks went with it")
+	assert.Zero(t, countNodes(ctx, t, r, helixdb.LabelVersion), "and its versions")
+	assert.Equal(t, rows+1, auditRowsOf(t, r, actionConceptDelete), "no row for it: the read did not see it")
+}
+
 func TestTheTasksDeleteTakesItsEntriesWhole(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
