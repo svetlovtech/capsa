@@ -235,9 +235,11 @@ func (r *Repo) writeConcept(ctx context.Context, c *Concept, b *Bundle, draft bo
 	if err != nil {
 		return UpsertConceptResult{}, err
 	}
-	if o.UnderTask != nil && (o.UnderTask.ConceptID <= 0 || o.UnderTask.Path == "") {
-		// No task stands under no id or path.
-		return UpsertConceptResult{}, fmt.Errorf("upsert concept: no task of that bundle and path: %w", ErrNotFound)
+	for _, t := range underTasks(&o) {
+		if t.ConceptID <= 0 || t.Path == "" {
+			// No task stands under no id or path.
+			return UpsertConceptResult{}, fmt.Errorf("upsert concept: no task of that bundle and path: %w", ErrNotFound)
+		}
 	}
 	var last int
 	for range writeRounds {
@@ -251,7 +253,7 @@ func (r *Repo) writeConcept(ctx context.Context, c *Concept, b *Bundle, draft bo
 				b, draft = &Bundle{ID: row.Str("id"), Slug: b.Slug}, false
 			}
 		}
-		if draft && o.UnderTask != nil {
+		if draft && len(underTasks(&o)) > 0 {
 			// No task stands in a bundle nobody wrote into. The lookup above settles a caller that
 			// says draft of a stored bundle — the import, whose every request is sent that way.
 			return UpsertConceptResult{}, fmt.Errorf("upsert concept: no task of that bundle and path: %w", ErrNotFound)
@@ -344,33 +346,58 @@ func (x *conceptRequest) head() {
 	w.Project("cr", "cn", propID, propVersion, "content_hash")
 }
 
-// taskGuard is the read a write under a task begins with (WriteOptions.UnderTask): the task's node by
-// its id — a Task of the bundle at that path — read twice. tu is the task as it stands: the parent of
-// the lanes that change nothing, for a lease never refuses an unchanged write (lease.go). tk is the same
-// read under the lease rule of underTaskRule: the parent of the lanes that write, so one that refused the
-// write writes nothing. The lease that refused it is read in the same request (held), for the answer to
-// name the holder.
-func (x *conceptRequest) taskGuard() {
-	o := x.o
+// underTasks is every task a write hangs under (WriteOptions): the one its file names first, then
+// those the stored concept stands behind. Empty: an ordinary write.
+func underTasks(o *WriteOptions) []UnderTask {
 	if o.UnderTask == nil {
+		return o.BehindTasks
+	}
+	return append([]UnderTask{*o.UnderTask}, o.BehindTasks...)
+}
+
+// underTask reports whether the write hangs under a task at all (underTasks).
+func (x *conceptRequest) underTask() bool {
+	return x.o.UnderTask != nil || len(x.o.BehindTasks) > 0
+}
+
+// taskGuard is the read a write under a task begins with (WriteOptions.UnderTask, BehindTasks): every
+// task the write names, by its id — a Task of the bundle at that path — read twice, in two chains. tu
+// is each task as it stands: the parent of the lanes that change nothing, for a lease never refuses an
+// unchanged write (lease.go). tk is the same read under the lease rule of underTaskRule: the parent of
+// the lanes that write, so one that refused the write writes nothing. In a chain a task's read hangs
+// under the one before it, and a lane under the last: a write stands under every task's lease or under
+// none. The lease that refused a task is read in the same request (held), one a task, for the answer to
+// name the holder of the first that refused.
+func (x *conceptRequest) taskGuard() {
+	tasks := underTasks(&x.o)
+	if len(tasks) == 0 {
 		return
 	}
 	w := x.w
-	token := o.ExceptLeaseOf
-	if o.Audit != nil {
-		token = o.Audit.TokenID
+	token := x.o.ExceptLeaseOf
+	if x.o.Audit != nil {
+		token = x.o.Audit.TokenID
 	}
-	rule, refused := underTaskRule(token, o.AnyLeaseRefuses)
-	w.Bind("t", taskNode(o.UnderTask.ConceptID))
-	w.When("tu", "t", Of("t",
-		helix.PredEq(propType, okf.TaskType),
-		helix.PredEq("bundle", x.f.slug),
-		helix.PredEq(propPath, w.Str("task_path", o.UnderTask.Path)),
-	))
-	w.When("tk", "tu", Of("tu", rule))
-	w.Bind("held", taskNode(o.UnderTask.ConceptID).
-		Where(helix.PredAnd(helix.PredEq(propType, okf.TaskType), refused)).
-		ValueMap(leaseHolder, leaseUntil))
+	rule, refused := underTaskRule(token, x.o.AnyLeaseRefuses)
+	for i, t := range tasks {
+		n := strconv.Itoa(i)
+		node, plain, guarded := "t"+n, "tu"+n, "tk"+n
+		plainParent, guardedParent := node, node // the first read of a chain hangs under its node
+		if i > 0 {
+			plainParent, guardedParent = "tu"+strconv.Itoa(i-1), "tk"+strconv.Itoa(i-1)
+		}
+		w.Bind(node, taskNode(t.ConceptID))
+		isTask := []helix.Predicate{
+			helix.PredEq(propType, okf.TaskType),
+			helix.PredEq("bundle", x.f.slug),
+			helix.PredEq(propPath, w.Str("task_path"+n, t.Path)),
+		}
+		w.When(plain, plainParent, Of(node, isTask...))
+		w.When(guarded, guardedParent, Of(node, append(slices.Clone(isTask), rule)...))
+		w.Bind("held"+n, taskNode(t.ConceptID).
+			Where(helix.PredAnd(helix.PredEq(propType, okf.TaskType), refused)).
+			ValueMap(leaseHolder, leaseUntil))
+	}
 }
 
 // underTaskRule is the lease rule of a write under a task (taskGuard): the
@@ -386,19 +413,19 @@ func underTaskRule(token string, anyRefuses bool) (rule, refused helix.Predicate
 }
 
 // anchor is the variable a lane that writes hangs under: the concept by its key, or — under a task —
-// the task's guarded read.
+// the last task's guarded read, the one every chain runs through.
 func (x *conceptRequest) anchor() string {
-	if x.o.UnderTask != nil {
-		return "tk"
+	if x.underTask() {
+		return "tk" + strconv.Itoa(len(underTasks(&x.o))-1)
 	}
 	return "cn"
 }
 
 // unchangedAnchor is the variable the lanes that change nothing hang under: the concept by its key or,
-// under a task, the task's plain read — a lease never refuses an unchanged write.
+// under a task, the last task's plain read — a lease never refuses an unchanged write.
 func (x *conceptRequest) unchangedAnchor() string {
-	if x.o.UnderTask != nil {
-		return "tu"
+	if x.underTask() {
+		return "tu" + strconv.Itoa(len(underTasks(&x.o))-1)
 	}
 	return "cn"
 }
@@ -469,10 +496,10 @@ func (x *conceptRequest) createLane() {
 	w := x.w
 	source := "cx" // the concept hangs under the lane's node
 	switch {
-	case x.o.UnderTask != nil:
-		// Under a task the lane hangs under the task's guarded read; the
+	case x.underTask():
+		// Under a task the lane hangs under the tasks' guarded reads; the
 		// concept hangs under the bundle, as every concept does.
-		w.Unless("cx", "cn", Of("tk"))
+		w.Unless("cx", "cn", Of(x.anchor()))
 		source = "b"
 	case x.draft:
 		w.Unless("cx", "cn", Of("bn"))
@@ -502,12 +529,13 @@ func (x *conceptRequest) createLane() {
 }
 
 // noteEdge is the HAS_NOTE edge from the task to the concept a write under it stores: the entry of a
-// journal behind its task, as a note is. It hangs under the lane, which hangs under the task's read.
+// journal behind its task, as a note is. It hangs under the lane, which hangs under the task's read —
+// the guarded read of the task the file names, the first of the write's tasks.
 func (x *conceptRequest) noteEdge(lane string) {
 	if x.o.UnderTask == nil {
 		return
 	}
-	x.w.Edge("note_edge_"+lane, lane, "tk", helixdb.EdgeHasNote, lane, nil)
+	x.w.Edge("note_edge_"+lane, lane, "tk0", helixdb.EdgeHasNote, lane, nil)
 }
 
 // optionalProps are the properties a lane writes only when the concept has
@@ -693,7 +721,7 @@ func (x *conceptRequest) changedLane() {
 	// The changed write, and its lease rule. Under a task it hangs under the task's guarded read, not
 	// under the plain read of the lanes that change nothing.
 	rows := "u"
-	if o.UnderTask != nil {
+	if x.underTask() {
 		w.When("uu", x.anchor(), Of("cn", helix.PredEq(propVersion, x.read)))
 		rows = "uu"
 	}
@@ -704,8 +732,9 @@ func (x *conceptRequest) changedLane() {
 	// gone. The concept waits for the near pass again, and so does every
 	// concept whose edge reached it (near.go).
 	w.DropEdges("old_near", "uch", "uch", helixdb.EdgeNear)
-	if o.UnderTask != nil {
-		// The edges from the task the concept named before go: the lane makes the edge of its task again.
+	if x.underTask() {
+		// The edges from the tasks the concept stood behind go: the lane makes the edge of the task the
+		// file names again, when it names one.
 		w.When("old_notes", "uch", helix.G().N(helix.NodeVar("uch")).InE(helixdb.EdgeHasNote).Drop())
 	}
 	w.When("near_in", "uch", helix.G().N(helix.NodeVar("uch")).In(helixdb.EdgeNear))
@@ -786,8 +815,8 @@ func interpret(ans *Answer, c *Concept, o WriteOptions, p *conceptPlan) (res Ups
 			res.ID = id("upast")
 		}
 	default:
-		if o.UnderTask != nil {
-			if err, refused := taskRefused(ans); refused {
+		if o.UnderTask != nil || len(o.BehindTasks) > 0 {
+			if err, refused := taskRefused(ans, len(underTasks(&o))); refused {
 				return UpsertConceptResult{}, err, false
 			}
 		}
@@ -796,18 +825,24 @@ func interpret(ans *Answer, c *Concept, o WriteOptions, p *conceptPlan) (res Ups
 	return res, nil, false
 }
 
-// taskRefused is the answer of a write under a task (WriteOptions.UnderTask)
-// that no lane wrote: refused is false when the task let the write through —
-// the concept under the key is then the cause, and nothingWrote says which.
-// A lease of another token names the holder and the end (LeaseHeldError);
-// anything else is no task of that bundle and path.
-func taskRefused(ans *Answer) (err error, refused bool) {
-	if ans.Has("tk") {
+// taskRefused is the answer of a write under a task (WriteOptions.UnderTask,
+// BehindTasks; n is how many it named) that no lane wrote: refused is false
+// when every task let the write through — the concept under the key is then
+// the cause, and nothingWrote says which. A lease of another token names the
+// holder and the end (LeaseHeldError): of the first task that refused, where
+// the chain stopped. Anything else is no task of that bundle and path.
+func taskRefused(ans *Answer, n int) (err error, refused bool) {
+	if ans.Has("tk" + strconv.Itoa(n-1)) {
 		return nil, false
 	}
-	if held, ok, err := ans.Row("held"); err != nil {
-		return fmt.Errorf("upsert concept: the lease that refused it: %w", err), true
-	} else if ok {
+	for i := range n {
+		held, ok, err := ans.Row("held" + strconv.Itoa(i))
+		if err != nil {
+			return fmt.Errorf("upsert concept: the lease that refused it: %w", err), true
+		}
+		if !ok {
+			continue
+		}
 		if err := held.Err(); err != nil {
 			return fmt.Errorf("upsert concept: the lease that refused it: %w", err), true
 		}

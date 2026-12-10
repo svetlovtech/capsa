@@ -576,3 +576,91 @@ func TestTasksBehind(t *testing.T) {
 		assert.Empty(t, behind, "id %d", id)
 	}
 }
+
+// A write hangs under the lease of every task the stored concept stands behind (BehindTasks), as under the
+// one its file names. A task with no lease takes any token, and the edge of the task the entry stood behind
+// goes with the write that leaves it. Another token's lease on that task refuses a file that names no task
+// — no version, no row, its edge stands — and a file that names another: both name the holder. A write that
+// changes nothing is never refused by a lease. The new holder's write lands and drops the edge, making the
+// edge of the task the file names alone. A task of BehindTasks that stands there no longer is not found.
+func TestUpsertConceptUnderTheTasksBehind(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "journal")
+	me, other := tokenID(1), tokenID(2)
+	task, _ := seedTask(t, r, b, "tasks/mine")
+	const path = "tasks/mine"
+	under := UnderTask{ConceptID: task, Path: path}
+	behind := []UnderTask{under}
+	ep := path + "/" + entryName
+	first, err := writeEntry(t, r, b, ep, me, under, &WriteOptions{})
+	require.NoError(t, err)
+	row := func(token string) *AuditRow {
+		return &AuditRow{TokenID: token, Actor: actorAgent, Action: ActionTaskEntry}
+	}
+	noTask := func(token, body string, version int) (UpsertConceptResult, error) {
+		return r.UpsertConceptIf(ctx, entry(b, ep, body), actorAgent,
+			WriteOptions{ExpectedVersion: version, BehindTasks: behind, Audit: row(token)})
+	}
+	stands := func() []UnderTask {
+		got, err := r.TasksBehind(ctx, first.ID)
+		require.NoError(t, err)
+		return got
+	}
+
+	// A task with no lease takes any token; the edge of the task it stood behind goes with the write.
+	res, err := noTask(other, "names no task", 1)
+	require.NoError(t, err)
+	assert.Equal(t, 2, res.Version)
+	assert.Empty(t, stands(), "no edge is made")
+	assert.Empty(t, entriesOf(t, r, task))
+
+	// Under its task again, and the task claimed by another token.
+	again := entry(b, ep, "names the task again")
+	res, err = r.UpsertConceptIf(ctx, again, actorAgent, WriteOptions{ExpectedVersion: 2, UnderTask: &under, Audit: row(me)})
+	require.NoError(t, err)
+	require.Equal(t, 3, res.Version)
+	lease(t, r, task, other, 60_000)
+	rows := auditRowsOf(t, r, ActionTaskEntry)
+
+	// Another token's lease on the task the entry stands behind refuses a file that names no task.
+	_, err = noTask(me, "names no task", 3)
+	require.ErrorIs(t, err, ErrLeaseHeld)
+	var held *LeaseHeldError
+	require.ErrorAs(t, err, &held)
+	assert.Equal(t, claimantHolder, held.Holder)
+	assert.Equal(t, rows, auditRowsOf(t, r, ActionTaskEntry), "a refused write writes no row")
+	assert.Equal(t, 3, nodeRow(ctx, r, b.Slug+"/"+ep, propVersion).Int(propVersion), "no version is written")
+	assert.Equal(t, behind, stands(), "its edge stands")
+
+	// The stored content again: a no-op under another token's lease, with the row of an unchanged write.
+	res, err = r.UpsertConceptIf(ctx, again, actorAgent, WriteOptions{ExpectedVersion: 3, BehindTasks: behind, Audit: row(me)})
+	require.NoError(t, err)
+	assert.Equal(t, UpsertConceptResult{ID: first.ID, Changed: false, Version: 3}, res, "an unchanged write is never refused by a lease")
+	assert.Equal(t, rows+1, auditRowsOf(t, r, ActionTaskEntry), "the row of an unchanged write")
+
+	// A file that names another task asks the lease of the task the entry stands behind all the same.
+	moved, _ := seedTask(t, r, b, "tasks/moved")
+	toMoved := UnderTask{ConceptID: moved, Path: "tasks/moved"}
+	_, err = r.UpsertConceptIf(ctx, entry(b, ep, "names another task"), actorAgent,
+		WriteOptions{ExpectedVersion: 3, UnderTask: &toMoved, BehindTasks: behind, Audit: row(me)})
+	require.ErrorIs(t, err, ErrLeaseHeld)
+	require.ErrorAs(t, err, &held)
+	assert.Equal(t, claimantHolder, held.Holder)
+	// The new holder's write lands: the edge of the task the file names alone.
+	res, err = r.UpsertConceptIf(ctx, entry(b, ep, "names another task"), actorAgent,
+		WriteOptions{ExpectedVersion: 3, UnderTask: &toMoved, BehindTasks: behind, Audit: row(other)})
+	require.NoError(t, err)
+	assert.Equal(t, 4, res.Version)
+	assert.Equal(t, []int64{first.ID}, entriesOf(t, r, moved))
+	assert.Empty(t, entriesOf(t, r, task), "the edge of the task it stood behind is dropped")
+	assert.Equal(t, []UnderTask{toMoved}, stands())
+
+	// A task of BehindTasks that stands there no longer.
+	rows = auditRowsOf(t, r, ActionTaskEntry)
+	_, err = r.UpsertConceptIf(ctx, entry(b, ep, "names no task still"), actorAgent, WriteOptions{
+		ExpectedVersion: 4, BehindTasks: []UnderTask{{ConceptID: 999_999, Path: "tasks/gone"}}, Audit: row(other)})
+	require.ErrorIs(t, err, ErrNotFound)
+	assert.Equal(t, rows, auditRowsOf(t, r, ActionTaskEntry), "a refused write writes no row")
+	assert.Equal(t, []UnderTask{toMoved}, stands())
+}

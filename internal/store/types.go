@@ -191,18 +191,27 @@ type WriteOptions struct {
 	// token that notes (the note's actor); anything else, and a text outside
 	// the bound of a note, is ErrInvalidTaskNote before anything is sent.
 	Handoff string
-	// UnderTask, when set, hangs the write under a read of a task's node, as
-	// a note's hangs (task_notes.go): the task by its id must be a Task of
-	// the bundle at that path, and no lease of another token may sit on it.
-	// Every lane of the write hangs under that read, so a refused write
-	// leaves no node, no version and no row: ErrLeaseHeld — a
-	// LeaseHeldError naming the holder — or ErrNotFound when no task stands
-	// there. The write's own rule decides the lease (ExceptLeaseOf,
-	// AnyLeaseRefuses); a write with neither writes as its audit row's token,
-	// and one with no token is refused by any live lease. The concept the
-	// write stores gets a HAS_NOTE edge from the task, in the same request.
+	// UnderTask, when set, is the task the file of the write names in
+	// x-capsa-task: the write hangs under a read of its node, as a note's
+	// hangs (task_notes.go), and the concept gets a HAS_NOTE edge from it,
+	// in the same request.
+	// BehindTasks are the tasks the stored concept stands behind today
+	// (Repo.TasksBehind). A write under either hangs under a read of every
+	// task named — each by its id must be a Task of the bundle at that
+	// path, and no lease of another token may sit on any of them — and every
+	// lane of the write hangs under those reads, so a refused write leaves
+	// no node, no version and no row: ErrLeaseHeld — a LeaseHeldError naming
+	// the holder of the task that refused — or ErrNotFound when no task
+	// stands under one of them. A write that changes the concept drops the
+	// edges of BehindTasks in the same request and makes the edge of
+	// UnderTask alone. The write's own rule decides the lease
+	// (ExceptLeaseOf, AnyLeaseRefuses); a write with neither writes as its
+	// audit row's token, and one with no token is refused by any live lease.
 	// The bundle must be stored.
 	UnderTask *UnderTask
+	// BehindTasks hangs the write under every task the stored concept
+	// stands behind; UnderTask says the rule.
+	BehindTasks []UnderTask
 }
 
 // UnderTask names the task a write hangs under: its node, and the path the

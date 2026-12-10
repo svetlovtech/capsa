@@ -44,7 +44,7 @@ func TestValidVector(t *testing.T) {
 	// hangs under: an entry of a journal, like the handoff's note, is written
 	// under the task's lease.
 	assert.Equal(t, []string{"ID", "Changed", "Version", "Created", "Note"}, fieldNames[UpsertConceptResult]())
-	assert.Equal(t, []string{"ExpectedVersion", "MustNotExist", "ExceptLeaseOf", "AnyLeaseRefuses", "Imported", "Chunks", "Links", "Audit", "Handoff", "UnderTask"}, fieldNames[WriteOptions]())
+	assert.Equal(t, []string{"ExpectedVersion", "MustNotExist", "ExceptLeaseOf", "AnyLeaseRefuses", "Imported", "Chunks", "Links", "Audit", "Handoff", "UnderTask", "BehindTasks"}, fieldNames[WriteOptions]())
 	assert.Equal(t, []string{"Kind", "Path"}, fieldNames[LinkInput]())
 }
 
