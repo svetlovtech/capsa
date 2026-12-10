@@ -748,6 +748,7 @@ func Core(t *testing.T, newStore Factory) {
 		{"the write creates its bundle, and a refused one leaves none", theWriteCreatesItsBundle},
 		{"an audit detail that does not marshal refuses the write", anAuditDetailThatDoesNotMarshalRefusesTheWrite},
 		{"concurrent writes of one key", concurrentWritesOfOneKey},
+		{"a write answers its conflicts", conceptWriteAnswersItsConflicts},
 	} {
 		t.Run(lifted.name, func(t *testing.T) { lifted.test(t, newStore) })
 	}

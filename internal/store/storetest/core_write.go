@@ -116,3 +116,57 @@ func concurrentWritesOfOneKey(t *testing.T, newStore Factory) {
 	require.NoError(t, err)
 	assert.Len(t, versions, 2)
 }
+
+// A write answers its conflicts: another version than the stored one, unchanged content below the expected
+// version, a concept that is not there, a creation only over a concept that stands; and a retried write is a
+// no-op with the stored version.
+//
+//nolint:thelper // a test lifted as it was, run as the body of its own subtest
+func conceptWriteAnswersItsConflicts(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	one := coreConcept(b.ID, "a", typeOne)
+	_, err := r.UpsertConcept(ctx, one, "test")
+	require.NoError(t, err)
+	_, err = r.UpsertConceptIn(ctx, coreConcept(b.ID, "a", textTwo), b, actorAgent, store.WriteOptions{ExpectedVersion: 1})
+	require.NoError(t, err)
+
+	_, err = r.UpsertConceptIn(ctx, coreConcept(b.ID, "a", textThree), b, actorAgent, store.WriteOptions{ExpectedVersion: 1})
+	require.ErrorIs(t, err, store.ErrVersionConflict)
+	var conflict *store.VersionConflictError
+	require.ErrorAs(t, err, &conflict)
+	assert.Equal(t, store.VersionConflictError{Path: "a", Stored: 2, Expected: 1}, *conflict)
+	require.EqualError(t, err, "capsa: version conflict: a is at version 2, not 1")
+
+	// Unchanged content below the expected version is a conflict too.
+	_, err = r.UpsertConceptIn(ctx, coreConcept(b.ID, "a", textTwo), b, actorAgent, store.WriteOptions{ExpectedVersion: 3})
+	require.ErrorIs(t, err, store.ErrVersionConflict)
+	require.ErrorAs(t, err, &conflict)
+	assert.Equal(t, store.VersionConflictError{Path: "a", Stored: 2, Expected: 3}, *conflict)
+
+	// A retried write — the same content, at a version past the one its
+	// caller read — is a no-op with the stored version.
+	retried, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "a", textTwo), b, actorAgent, store.WriteOptions{ExpectedVersion: 1})
+	require.NoError(t, err)
+	assert.Equal(t, store.UpsertConceptResult{ID: retried.ID, Changed: false, Version: 2}, retried)
+	versions, err := r.ListVersions(ctx, retried.ID)
+	require.NoError(t, err)
+	assert.Len(t, versions, 2, "the retry wrote no version")
+
+	// A concept that does not exist, with an expected version: a conflict
+	// that is also not found; nothing was created.
+	_, err = r.UpsertConceptIn(ctx, coreConcept(b.ID, modelNew, "n"), b, actorAgent, store.WriteOptions{ExpectedVersion: 3})
+	require.ErrorIs(t, err, store.ErrVersionConflict)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	require.ErrorAs(t, err, &conflict)
+	assert.Equal(t, store.VersionConflictError{Path: modelNew, Expected: 3}, *conflict)
+
+	// Creation only, on a concept that is there: refused whatever the content.
+	_, err = r.UpsertConceptIn(ctx, coreConcept(b.ID, modelNew, "n"), b, actorAgent, store.WriteOptions{MustNotExist: true})
+	require.NoError(t, err)
+	_, err = r.UpsertConceptIn(ctx, coreConcept(b.ID, modelNew, "n"), b, actorAgent, store.WriteOptions{MustNotExist: true})
+	require.ErrorIs(t, err, store.ErrVersionConflict)
+	require.NotErrorIs(t, err, store.ErrNotFound)
+	require.EqualError(t, err, "capsa: version conflict: new exists, at version 1; it was to be created new")
+}
