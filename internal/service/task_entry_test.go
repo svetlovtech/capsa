@@ -91,28 +91,36 @@ func TestTaskEntryIsWrittenUnderTheTasksLease(t *testing.T) {
 
 // A file of an import that names a task is written under the task's lease, as a put is: a task with no
 // lease takes the file and the edge is made in the write; a live lease keeps a changed file out
-// (claimed_left), and nothing of it is stored.
+// (claimed_left), and nothing of it is stored. Every file that names the task hangs under it, not the
+// first alone: a second file of the same task is refused the same way, with no version and no row.
 func TestImportWritesAnEntryUnderTheTasksLease(t *testing.T) {
 	f := newServiceFixture(t)
 	worker := token(t, f.svc, store.ScopeWrite)
 	_, err := f.svc.TaskCreate(t.Context(), worker, "kb", TaskInput{Path: taskPathA, Title: "a"})
 	require.NoError(t, err)
 
+	second := taskPathA + "/02ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	file := func(body string) string {
-		return writeFiles(t, map[string]string{entryPathA + ".md": entryFile(taskPathA, body)})
+		return writeFiles(t, map[string]string{entryPathA + ".md": entryFile(taskPathA, body), second + ".md": entryFile(taskPathA, body)})
 	}
 	st, err := f.svc.ImportBundleWith(t.Context(), "import", file("from a file"), "kb", ImportOptions{})
 	require.NoError(t, err)
 	assert.Zero(t, st.ClaimedLeft)
-	assert.Equal(t, 1, f.notesOf(t, taskPathA), "the edge is made in the write")
-	stored := mustVersion(t, f, entryPathA)
+	assert.Equal(t, 2, f.notesOf(t, taskPathA), "the edge is made in the write, for each file")
+	stored, storedSecond := mustVersion(t, f, entryPathA), mustVersion(t, f, second)
 
 	_, err = f.svc.ClaimTask(t.Context(), worker, "kb", taskPathA, "")
 	require.NoError(t, err)
+	rowsOf := func() int {
+		return auditRowsOf(auditEntries(t, f.repo), entryPathA) + auditRowsOf(auditEntries(t, f.repo), second)
+	}
+	rows := rowsOf()
 	st, err = f.svc.ImportBundleWith(t.Context(), "import", file("from a file, changed"), "kb", ImportOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, 1, st.ClaimedLeft, "the journal is its holder's to change")
+	assert.Equal(t, 2, st.ClaimedLeft, "the journal is its holder's to change, every file of it")
 	assert.Equal(t, stored, mustVersion(t, f, entryPathA), "no version")
+	assert.Equal(t, storedSecond, mustVersion(t, f, second), "no version of the second file either")
+	assert.Equal(t, rows, rowsOf(), "no row")
 }
 
 // An entry written while its task is not stored is an ordinary concept: the write that stores the task makes

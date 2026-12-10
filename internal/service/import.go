@@ -568,30 +568,35 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 
 // entryTasks is the task each imported file hangs under (store.WriteOptions.UnderTask), by the file's
 // path: the file names one in okf.TaskKey and a Task of the bundle stands there. One read a task the
-// files name. A value that names no stored Task is a dangling target: an ordinary write, whose edge the
-// relink pass makes once the task is stored.
+// files name, its answer given to every file that names it. A value that names no stored Task is a
+// dangling target: an ordinary write, whose edge the relink pass makes once the task is stored.
 func (r *importRun) entryTasks(ctx context.Context, concepts []*okf.Concept) (map[string]*store.UnderTask, error) {
 	var under map[string]*store.UnderTask
-	seen := make(map[string]bool)
+	resolved := make(map[string]*store.UnderTask) // a path's lookup, nil when no Task stands there
 	for _, c := range concepts {
 		p, named := c.EntryTask()
-		if !named || seen[p] {
+		if !named {
 			continue
 		}
-		seen[p] = true
-		task, err := r.s.repo.GetConceptOf(ctx, r.bundle, p)
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			continue
-		case err != nil:
-			return nil, fmt.Errorf("import bundle: %w", err)
-		case task.Type != okf.TaskType:
+		task, ok := resolved[p]
+		if !ok {
+			t, err := r.s.repo.GetConceptOf(ctx, r.bundle, p)
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+			case err != nil:
+				return nil, fmt.Errorf("import bundle: %w", err)
+			case t.Type == okf.TaskType:
+				task = &store.UnderTask{ConceptID: t.ID, Path: t.Path}
+			}
+			resolved[p] = task
+		}
+		if task == nil {
 			continue
 		}
 		if under == nil {
 			under = make(map[string]*store.UnderTask)
 		}
-		under[c.ID] = &store.UnderTask{ConceptID: task.ID, Path: task.Path}
+		under[c.ID] = task
 	}
 	return under, nil
 }
