@@ -1159,7 +1159,7 @@ func TestAdminTokenNameTakenIs409(t *testing.T) {
 // order or a pair of filters that cannot be answered is 400.
 func TestAdminConceptsAnswerTheirReads(t *testing.T) {
 	repo := store.New(testdb.New(t))
-	meter := usage.NewMeter(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	meter := usage.NewMeter(nil, slog.New(slog.NewTextHandler(io.Discard, nil)), usage.ByHand())
 	meter.Bind(repo)
 	t.Cleanup(func() { _ = meter.Close(t.Context()) })
 	svc, h, admin := adminWith(t, repo, meter)
