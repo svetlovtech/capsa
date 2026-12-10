@@ -76,7 +76,7 @@ The flags, one a line:
   systemctl --user enable --now capsa`; elsewhere run it in the foreground, `capsa serve`, or ask before a service.
 - [ ] `capsa doctor` — `"ready": true` (a `"status": "warn"` row leaves it true: read its `fix`); `capsa ready` — `ok`.
 - [ ] The console: `server.console_url` of the document (`/admin/`) opens the login in a browser on the host
-  alone — it answers a loopback peer and no other.
+  alone — it answers a loopback peer under a loopback name in `Host` (`localhost`, `127.0.0.1`, `::1`) and no other.
 - [ ] The agent's first call, with the `agent` token in `CAPSA_TOKEN`, at that address's host and port (8116 unless `--http-port` named another):
 
   ```bash
@@ -128,7 +128,7 @@ Each in one line; the cause and the rest of the fix are in [docs/troubleshooting
 
 | What you see | What to do |
 |---|---|
-| `404` from `/admin/` | The console answers a loopback peer alone: open `server.console_url` on the host itself, through a tunnel to it, or a proxy on the same host. |
+| `404` from `/admin/` | The console answers a loopback peer under a loopback name in `Host` alone: open `server.console_url` on the host itself, through a tunnel to it, or a proxy on the same host that sends a loopback `Host` — one that passes the browser's name on gets 404. |
 | `401` from `/mcp` | `Authorization: Bearer <token>` exactly; a revoked or unknown token: `capsa token create` again. |
 | Search finds nothing, `"mode": "fts"` | No embeddings endpoint, or chunks still pending: `capsa stats` shows `pending`; set the endpoint in the env file, restart, `capsa index`. |
 | The import's gate: `the directory holds what looks like a secret` | Move the line out of the bundle or `-e FILE`; `--allow-secrets` only when the owner says so. |

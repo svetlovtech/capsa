@@ -198,14 +198,19 @@ so a chunk is findable by its words from the moment it is written.
 A person signs in with a login and a password and gets a session in a cookie.
 The three routes of the login (`/api/admin/login`, `/logout`, `/me`), the
 console's two patterns (`/admin`, `/admin/`) and the root (`/`, which leads to
-the console from loopback) answer a peer that is not loopback with 404 whatever
-the method — the same status, body and `Content-Type` an unknown path gets, so a
-hidden route is never named by a 405. Access from outside is the operator's
-tunnel or proxy. A refusal is one line in the server's log at `warn` — the
-peer's address and the route's name, identifiers only — at most one line a
-minute. Every sentence of this section is held by a test, in
-`internal/service/users_test.go`, `internal/api/login_test.go`,
-`internal/bearer/gate_test.go` and `server_test.go`.
+the console from loopback) answer a peer that is not loopback, and a loopback
+peer that names another host in `Host`, with 404 whatever the method — the same
+status, body and `Content-Type` an unknown path gets, so a hidden route is never
+named by a 405. The name must be `localhost` or a loopback address, with or
+without a port: a site on another name that resolves to loopback (DNS
+rebinding) is served nothing, and a proxy on the loopback must send a loopback
+`Host`. Access from outside is the operator's tunnel or proxy. A refusal is one
+line in the server's log at `warn` — the peer's address and the route's name,
+identifiers only — at most one line a minute for each kind, by the peer and by
+the name. Every sentence of this section is held by a test, in
+`internal/service/users_test.go`,
+`internal/api/login_test.go`, `internal/bearer/gate_test.go`,
+`internal/bearer/loopback_test.go` and `server_test.go`.
 
 - **The password is stored as PBKDF2-HMAC-SHA-256 at 600,000 iterations** —
   OWASP's work factor for that algorithm (its Password Storage Cheat Sheet, read
