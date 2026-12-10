@@ -361,7 +361,7 @@ docker compose exec capsa /capsa token create --name guide-agent --scopes read,w
               </p>
               <pre><code>CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
 CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
-              <p>On Linux Engine, use an address reachable from the capsa container. An Ollama service named <code>ollama</code> on the same Compose network is available at <code>http://ollama:11434/v1</code>.</p>
+              <p>On Linux Engine, use an address reachable from the capsa container. An Ollama service named <code>ollama</code> given <code>tools</code>, capsa's network in the Compose file, is available at <code>http://ollama:11434/v1</code>.</p>
             </details>
           </div>
         </section>

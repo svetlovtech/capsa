@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -247,12 +249,13 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 			c.TTLMs, c.CacheScope = cacheTTL, cacheScopePrivate
 		},
 	})
-	order, skipped := s.registerTools(sdk, set, eff)
+	order, skipped, bounds := s.registerTools(sdk, set, eff)
 	s.registerEvents(sdk)
 	sdk.AddReceivingMiddleware(orderTools(order))
 	if len(skipped) > 0 {
 		sdk.AddReceivingMiddleware(refuseUnlisted(skipped))
 	}
+	sdk.AddReceivingMiddleware(refuseOverBound(bounds))
 	s.servers[key] = sdk
 	return sdk
 }
@@ -399,8 +402,9 @@ func scopesOf(tok *store.Token) scopes {
 // registerTools adds the tools the group set and the scopes both allow and returns them in the
 // order tools/list answers them, with the tools the scopes leave out and the scope each needs.
 // A tool of a group the set does not hold is an unknown tool on this server.
-func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups) (order []string, skipped map[string]string) {
+func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups) (order []string, skipped map[string]string, bounds argumentBounds) {
 	skipped = map[string]string{}
+	bounds = argumentBounds{}
 	listed := func(core bool, group string) bool { return eff.has(group) || (core && eff.has(GroupCore)) }
 	add := func(core bool, bit scopes, scope, group, name string, register func()) {
 		if !listed(core, group) {
@@ -412,30 +416,31 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups) (order
 		}
 		register()
 	}
-	add(true, scRead, store.ScopeRead, GroupMemory, searchTool.Name, func() { addTool(&order, sdk, searchTool, s.search) })
-	add(true, scRead, store.ScopeRead, GroupMemory, getTool.Name, func() { addTool(&order, sdk, getTool, s.get) })
-	add(false, scRead, store.ScopeRead, GroupMemory, listTool.Name, func() { addTool(&order, sdk, listTool, s.list) })
-	add(false, scRead, store.ScopeRead, GroupMemory, changesTool.Name, func() { addTool(&order, sdk, changesTool, s.changes) })
-	add(true, scWrite, store.ScopeWrite, GroupMemory, editTool.Name, func() { addTool(&order, sdk, editTool, s.edit) })
-	add(true, scWrite, store.ScopeWrite, GroupMemory, putTool.Name, func() { addTool(&order, sdk, putTool, s.put) })
-	add(false, scWrite, store.ScopeWrite, GroupMemory, deprecateTool.Name, func() { addTool(&order, sdk, deprecateTool, s.deprecate) })
-	add(false, scRead, store.ScopeRead, GroupLiteral, grepTool.Name, func() { addTool(&order, sdk, grepTool, s.grep) })
-	add(false, scRead, store.ScopeRead, GroupLint, lintTool.Name, func() { addTool(&order, sdk, lintTool, s.lint) })
-	add(false, scRead, store.ScopeRead, GroupLint, healthTool.Name, func() { addTool(&order, sdk, healthTool, s.health) })
-	add(false, scRead, store.ScopeRead, GroupTasks, taskListTool.Name, func() { addTool(&order, sdk, taskListTool, s.taskList) })
-	add(false, scWrite, store.ScopeWrite, GroupTasks, taskClaimTool.Name, func() { addTool(&order, sdk, taskClaimTool, s.taskClaim) })
-	add(false, scWrite, store.ScopeWrite, GroupTasks, taskCreateTool.Name, func() { addTool(&order, sdk, taskCreateTool, s.taskCreate) })
-	add(false, scWrite, store.ScopeWrite, GroupTasks, taskUpdateTool.Name, func() { addTool(&order, sdk, taskUpdateTool, s.taskUpdate) })
-	add(false, scWrite, store.ScopeWrite, GroupTasks, taskNoteTool.Name, func() { addTool(&order, sdk, taskNoteTool, s.taskNote) })
+	add(true, scRead, store.ScopeRead, GroupMemory, searchTool.Name, func() { addTool(&order, bounds, sdk, searchTool, s.search) })
+	add(true, scRead, store.ScopeRead, GroupMemory, getTool.Name, func() { addTool(&order, bounds, sdk, getTool, s.get) })
+	add(false, scRead, store.ScopeRead, GroupMemory, listTool.Name, func() { addTool(&order, bounds, sdk, listTool, s.list) })
+	add(false, scRead, store.ScopeRead, GroupMemory, changesTool.Name, func() { addTool(&order, bounds, sdk, changesTool, s.changes) })
+	add(true, scWrite, store.ScopeWrite, GroupMemory, editTool.Name, func() { addTool(&order, bounds, sdk, editTool, s.edit) })
+	add(true, scWrite, store.ScopeWrite, GroupMemory, putTool.Name, func() { addTool(&order, bounds, sdk, putTool, s.put) })
+	add(false, scWrite, store.ScopeWrite, GroupMemory, deprecateTool.Name, func() { addTool(&order, bounds, sdk, deprecateTool, s.deprecate) })
+	add(false, scRead, store.ScopeRead, GroupLiteral, grepTool.Name, func() { addTool(&order, bounds, sdk, grepTool, s.grep) })
+	add(false, scRead, store.ScopeRead, GroupLint, lintTool.Name, func() { addTool(&order, bounds, sdk, lintTool, s.lint) })
+	add(false, scRead, store.ScopeRead, GroupLint, healthTool.Name, func() { addTool(&order, bounds, sdk, healthTool, s.health) })
+	add(false, scRead, store.ScopeRead, GroupTasks, taskListTool.Name, func() { addTool(&order, bounds, sdk, taskListTool, s.taskList) })
+	add(false, scWrite, store.ScopeWrite, GroupTasks, taskClaimTool.Name, func() { addTool(&order, bounds, sdk, taskClaimTool, s.taskClaim) })
+	add(false, scWrite, store.ScopeWrite, GroupTasks, taskCreateTool.Name, func() { addTool(&order, bounds, sdk, taskCreateTool, s.taskCreate) })
+	add(false, scWrite, store.ScopeWrite, GroupTasks, taskUpdateTool.Name, func() { addTool(&order, bounds, sdk, taskUpdateTool, s.taskUpdate) })
+	add(false, scWrite, store.ScopeWrite, GroupTasks, taskNoteTool.Name, func() { addTool(&order, bounds, sdk, taskNoteTool, s.taskNote) })
 	// memory_whoami is not gated: it is every valid token's, whatever the groups.
-	addTool(&order, sdk, whoamiTool, s.whoami)
-	return order, skipped
+	addTool(&order, bounds, sdk, whoamiTool, s.whoami)
+	return order, skipped, bounds
 }
 
 // addTool registers one tool under its handler and records its place. Its output schema is the
 // one the SDK derives from the handler's output type, less its validation-only keys
 // (slimOutput): the properties stay the code's, so the schema cannot drift from the answer.
-func addTool[In, Out any](order *[]string, sdk *gomcp.Server, t *gomcp.Tool, h gomcp.ToolHandlerFor[In, Out]) {
+func addTool[In, Out any](order *[]string, bounds argumentBounds, sdk *gomcp.Server, t *gomcp.Tool, h gomcp.ToolHandlerFor[In, Out]) {
+	bounds.read(t)
 	if t.OutputSchema == nil {
 		if schema, err := jsonschema.For[Out](nil); err == nil {
 			slimOutput(schema)
@@ -485,6 +490,89 @@ func refuseUnlisted(skipped map[string]string) gomcp.Middleware {
 			return next(ctx, method, req)
 		}
 	}
+}
+
+// argumentBounds is, per tool, the maxLength of each string property of its input schema.
+type argumentBounds map[string]map[string]int
+
+// read notes the maxLength of each string property of a tool's input schema.
+func (b argumentBounds) read(t *gomcp.Tool) {
+	raw, err := json.Marshal(t.InputSchema)
+	if err != nil {
+		return
+	}
+	var schema struct {
+		Properties map[string]struct {
+			MaxLength *int `json:"maxLength"`
+		} `json:"properties"`
+	}
+	if json.Unmarshal(raw, &schema) != nil { //nolint:errchkjson // a schema that does not parse is the SDK's to refuse
+		return
+	}
+	for name, prop := range schema.Properties {
+		if prop.MaxLength != nil {
+			if b[t.Name] == nil {
+				b[t.Name] = map[string]int{}
+			}
+			b[t.Name][name] = *prop.MaxLength
+		}
+	}
+}
+
+// refuseOverBound answers a call whose string argument is over its schema's
+// maxLength before the SDK reads the arguments. The SDK would refuse it too,
+// quoting the value whole, which is as long as the request.
+func refuseOverBound(bounds argumentBounds) gomcp.Middleware {
+	return func(next gomcp.MethodHandler) gomcp.MethodHandler {
+		return func(ctx context.Context, method string, req gomcp.Request) (gomcp.Result, error) {
+			call, ok := req.(*gomcp.CallToolRequest)
+			if ok && call.Params != nil {
+				if res := bounds.over(call.Params.Name, call.Params.Arguments); res != nil {
+					return res, nil
+				}
+			}
+			return next(ctx, method, req)
+		}
+	}
+}
+
+// over is the answer to the first of a call's string arguments that is over
+// its schema's maxLength, and nil when none is. It carries the argument's
+// name, its length and the bound, never its text. An argument that is not a
+// string, or arguments that are not an object, are the SDK's to refuse.
+func (b argumentBounds) over(tool string, args json.RawMessage) *gomcp.CallToolResult {
+	props := b[tool]
+	if len(props) == 0 {
+		return nil
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(args, &object) != nil { //nolint:errchkjson // not an object: the SDK refuses it
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(props)) {
+		raw, is := object[name]
+		if !is {
+			continue
+		}
+		var value string
+		if json.Unmarshal(raw, &value) != nil { //nolint:errchkjson // not a string: the SDK refuses it
+			continue
+		}
+		if n := utf8.RuneCountInString(value); n > props[name] {
+			return fail(tool, overBoundError(tool, name, n, props[name]))
+		}
+	}
+	return nil
+}
+
+// overBoundError words a refusal of an argument over its schema's maxLength,
+// as the schema counts it: in characters. The search's query is worded by the
+// service, whose sentence the HTTP routes answer too.
+func overBoundError(tool, name string, n, bound int) error {
+	if tool == searchTool.Name && name == "query" {
+		return fmt.Errorf("%w, not %d", service.ErrQueryTooLong, n)
+	}
+	return fmt.Errorf("%s: %d characters, at most %d", name, n, bound)
 }
 
 // orderTools restores the registration order of tools/list: the SDK lists tools by name.

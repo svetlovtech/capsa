@@ -92,6 +92,35 @@ func profileDefault(name, entry string) (value string, found bool) {
 	return value, true
 }
 
+// The engine has no authentication of its own, so its network holds capsa
+// alone: the embeddings service shares `tools` with capsa and reaches the
+// engine through nothing but it.
+func TestComposeNetworks(t *testing.T) {
+	raw, err := os.ReadFile("docker-compose.yml")
+	require.NoError(t, err)
+	var doc struct {
+		Services map[string]struct {
+			Networks []string `yaml:"networks"`
+		} `yaml:"services"`
+		Networks map[string]struct{} `yaml:"networks"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &doc))
+	assert.Len(t, doc.Networks, 2)
+	assert.Equal(t, []string{"db"}, doc.Services["helix"].Networks, "the engine's network holds capsa alone")
+	assert.Equal(t, []string{"db", "tools"}, doc.Services["capsa"].Networks, "capsa alone is on both")
+	assert.Equal(t, []string{"tools"}, doc.Services["embeddings"].Networks, "never on the engine's network")
+
+	// Every service of the file, not three: one added and given `db` fails here.
+	var onDB []string
+	for name, svc := range doc.Services {
+		if slices.Contains(svc.Networks, "db") {
+			onDB = append(onDB, name)
+		}
+	}
+	slices.Sort(onDB)
+	assert.Equal(t, []string{"capsa", "helix"}, onDB, "the engine and capsa alone name the engine's network")
+}
+
 // The `local-embeddings` profile is opt-in: one service more, and capsa pointed
 // at it by the interpolation, which sees COMPOSE_PROFILES and not `--profile`.
 // The profile's model is written once for both services.
@@ -396,16 +425,19 @@ func TestComposeHostFile(t *testing.T) {
 		keys = append(keys, capsa.Content[i].Value)
 	}
 	slices.Sort(keys)
-	assert.Equal(t, []string{"environment", "network_mode", "ports"}, keys,
+	assert.Equal(t, []string{"environment", "network_mode", "networks", "ports"}, keys,
 		"only what host networking changes is written here")
 	var svc struct {
 		NetworkMode string    `yaml:"network_mode"`
 		Ports       yaml.Node `yaml:"ports"`
+		Networks    yaml.Node `yaml:"networks"`
 		Environment []string  `yaml:"environment"`
 	}
 	require.NoError(t, capsa.Decode(&svc))
 	assert.Equal(t, "host", svc.NetworkMode)
 	assert.Equal(t, "!reset", svc.Ports.Tag, "the first file's 8116 is taken back: a service on the host's network publishes nothing")
+	// A service on the host's network is on none of the first file's: Compose refuses the two together.
+	assert.Equal(t, "!reset", svc.Networks.Tag, "the first file's networks are taken back: a service on the host's network stands on no other")
 	assert.Equal(t, []string{
 		"CAPSA_HELIX_URL=http://127.0.0.1:${CAPSA_HELIX_PORT:-6969}",
 		// Bound to loopback on the host, on the port the first file publishes.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +34,21 @@ const (
 
 // defaultPageDoc is what the document says of a limit left at 0.
 const defaultPageDoc = "0: the default page"
+
+// queryDescription is what the document says of q: the service's bound, read
+// from it, so the two cannot drift apart.
+func queryDescription() string {
+	return "what to find: 1 to " + withComma(service.MaxQueryRunes) + " characters"
+}
+
+// withComma writes a count as a document does, a comma every three digits.
+func withComma(n int) string {
+	digits := strconv.Itoa(n)
+	for i := len(digits) - 3; i > 0; i -= 3 {
+		digits = digits[:i] + "," + digits[i:]
+	}
+	return digits
+}
 
 // paramLimit is the query parameter every page has: its size.
 const paramLimit = "limit"
@@ -90,7 +106,8 @@ func (h *Handler) routes() []route {
 		adminOnly("GET", "/pulse", h.pulse),
 		adminOnly("GET", "/search", h.search),
 		v1Only("GET", "/search", store.ScopeRead, h.searchV1, &opDoc{summary: "A search, the answer memory_search gives", kind: "search", answer: reflect.TypeFor[*service.Result](),
-			query: []queryDoc{{"q", typeString, "what to find"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, "0: the default"}, {"mode", typeString, "vector or word; empty is the server's choice"}, {"rerank", typeString, "on asks a configured reranker, off leaves it out; empty is the mode's default"},
+			refuses: "a query over " + withComma(service.MaxQueryRunes) + " characters",
+			query: []queryDoc{{"q", typeString, queryDescription()}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, "0: the default"}, {"mode", typeString, "vector or word; empty is the server's choice"}, {"rerank", typeString, "on asks a configured reranker, off leaves it out; empty is the mode's default"},
 				{paramPathPrefix, typeString, "only the concepts whose path starts with it; empty is any"}, {paramStale, typeString, "only, exclude, or empty: either"},
 				{paramCreatedAfter, typeString, "a stamp with its offset, or a full date read as midnight UTC: first written at or after it; any other value is refused"}, {paramCreatedBefore, typeString, "a stamp with its offset, or a full date read as midnight UTC: first written at or before it; any other value is refused"}}}),
 		adminOnly("GET", "/status", h.status),
