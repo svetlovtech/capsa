@@ -1246,7 +1246,8 @@ func TestNamedDatabasesRefusedAtLoad(t *testing.T) {
 		{"an http address", "notes=http://10.0.0.2:6969", `CAPSA_DATABASES: "notes" is not a connection string in the URL form`},
 		{"the keyword form", "notes=host=127.0.0.1 dbname=notes", `CAPSA_DATABASES: "notes" is not a connection string in the URL form`},
 		{"no scheme", "notes=notes.internal:5432", `CAPSA_DATABASES: "notes" is not a connection string in the URL form`},
-		{"a password in the query", "notes=postgres://u@notes.internal:5432/notes?password=" + dsnPassword, `CAPSA_DATABASES: "notes" carries its password in its query`},
+		{"a password in the query", "notes=postgres://u@notes.internal:5432/notes?password=" + dsnPassword, `CAPSA_DATABASES: "notes" carries a password in its query`},
+		{"a key's password in the query", "notes=postgres://u@notes.internal:5432/notes?sslpassword=" + dsnPassword, `CAPSA_DATABASES: "notes" carries a password in its query`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1282,7 +1283,9 @@ func TestNamedDatabasesHeldByValidate(t *testing.T) {
 		{"an http address", []Database{{Name: "work", URL: "http://u:" + dsnPassword + "@10.0.0.2:6969/db"}},
 			`CAPSA_DATABASES: "work" is not a connection string in the URL form`},
 		{"a password in the query", []Database{{Name: "work", URL: "postgres://u@10.0.0.2:5432/work?password=" + dsnPassword}},
-			`CAPSA_DATABASES: "work" carries its password in its query`},
+			`CAPSA_DATABASES: "work" carries a password in its query`},
+		{"a key's password in the query", []Database{{Name: "work", URL: "postgres://u@10.0.0.2:5432/work?sslpassword=" + dsnPassword}},
+			`CAPSA_DATABASES: "work" carries a password in its query`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

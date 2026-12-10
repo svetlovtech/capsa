@@ -118,7 +118,7 @@ func TestDoctorDatabaseNamesTheIndexARoleMayNotBuild(t *testing.T) {
 	assert.False(t, report.Ready, "%+v", report.Checks)
 	ledger := doctorCheck(report, "ledger")
 	require.NotNil(t, ledger)
-	assert.Equal(t, StatusOK, ledger.Status, "the ledger that stands is carried")
+	assert.Equal(t, StatusOK, ledger.Status, "the ledger that stands is carried: %+v", report.Checks)
 	assert.Equal(t, StatusWarn, doctorCheck(report, "role").Status)
 	index := doctorCheck(report, "index")
 	require.NotNil(t, index)

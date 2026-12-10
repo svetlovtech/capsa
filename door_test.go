@@ -126,7 +126,11 @@ func TestNewStoreCutOffCarriesNoAddress(t *testing.T) {
 func vectorIndexDefinition(t *testing.T, db *sql.DB) string {
 	t.Helper()
 	var def sql.NullString
-	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT indexdef FROM pg_indexes WHERE indexname = $1`, "chunks_by_vector").Scan(&def))
+	err := db.QueryRowContext(t.Context(), `SELECT indexdef FROM pg_indexes WHERE indexname = $1`, "chunks_by_vector").Scan(&def)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ""
+	}
+	require.NoError(t, err)
 	return def.String
 }
 
@@ -189,11 +193,11 @@ func TestNewStoreUnansweredCarriesNoAddress(t *testing.T) {
 	for _, part := range []string{port, "127.0.0.1", "capsa@"} {
 		assert.NotContains(t, err.Error(), part, "no address reaches the word")
 	}
-	var driver error
+	var last error
 	for un := err; un != nil; un = errors.Unwrap(un) {
-		driver = un
+		last = un
 	}
-	assert.Same(t, context.DeadlineExceeded, driver, "the chain ends at the context's error, not the driver's")
+	assert.Equal(t, context.DeadlineExceeded, last, "the chain ends at the context's error, not the driver's")
 }
 
 // The door's word on a call that ran out of time keeps the class and drops the driver's text.

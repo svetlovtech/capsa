@@ -90,7 +90,9 @@ directory, naming the file and never its text.
 one another. Every migration not applied yet runs in a transaction of its own
 and writes its row in the same transaction: a migration that fails leaves
 neither its table nor its row, and nothing after it is applied. Applying again
-changes nothing.
+changes nothing. The table of the ledger is made when it stands not, and then
+alone: a role that may not create in its schema, an administrator having made the
+schema once, opens a schema that stands.
 
 | Error | When | What to do |
 | --- | --- | --- |
