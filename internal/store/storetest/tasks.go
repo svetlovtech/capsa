@@ -22,6 +22,11 @@ func Tasks(t *testing.T, newStore Factory) {
 	t.Run("the renewal and the release are the holder's", func(t *testing.T) {
 		renewAndReleaseAreTheHolders(t, newStore(t))
 	})
+	t.Run("a note lands for the holder alone", func(t *testing.T) { addTaskNote(t, newStore(t)) })
+	t.Run("the bound of a note's text", func(t *testing.T) { addTaskNoteTextBound(t, newStore(t)) })
+	t.Run("the journal's pages, counts and heads", func(t *testing.T) { listTaskNotes(t, newStore(t)) })
+	t.Run("a claim reads the journal back", func(t *testing.T) { claimReadsTheJournalBack(t, newStore(t)) })
+	t.Run("a note is not OKF content", func(t *testing.T) { taskNoteIsNotOKFContent(t, newStore(t)) })
 
 	// A handoff rides the lane that changed the task: it is written with
 	// the version, in one request, and read back by the same request; a write that
