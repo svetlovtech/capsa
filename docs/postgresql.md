@@ -114,6 +114,8 @@ service's decision.
   goes.
 - The lease of a task is seven columns of `concepts`: four of the lease and
   three of its identity. They are empty while nobody holds the task.
+- A concept's tags are in its `data` as its file names them, a name twice kept
+  twice. `concept_tags` holds each name once: a filter by a tag reads it.
 
 | Table | What a statement filters, orders or guards by | Indexes |
 | --- | --- | --- |
@@ -196,7 +198,9 @@ The page of the pending chunks adopts the model before it is read. An adoption
 is one transaction: every chunk whose vector another model made is flagged
 pending with its place in the page, the vector kept; every concept waits for the
 near pass again; the row `embedding-model` of `meta` names the model, and
-`embedding-model-replaced` the one it replaced.
+`embedding-model-replaced` the one it replaced. Two adoptions at once read the
+marker in order, under a lock of the transaction: the second names the model the
+first adopted as the one it replaced.
 
 ### Pages
 
