@@ -35,6 +35,7 @@
 - **bearer** — the console, its files, the root and the routes of the login answer 404 from a name in `Host` that is not loopback, from a loopback peer too: `/api/admin/logout` and `/api/admin/me` as a browser under another name asks them, and the rest of `/api/admin` is not touched; `localhost` or a loopback address is answered, and a proxy on the loopback sends a loopback `Host`.
 - **api** — a bundle outside a restricted token's list answers as an unknown one on every write, 404 on every route of `/api/admin` and `/api/v1` and `not found` from every write tool of MCP, as its reads do: a token learns no slug it was not given, and 403 stays for a scope it lacks, a read-only bundle and a task another token's lease holds.
 - **search** — a query is at most 8,192 characters on `memory_search`, `GET /api/v1/search` and `GET /api/admin/search`: a longer one is refused with its length and the bound, never its text (400 over HTTP), and nothing reaches the embeddings endpoint.
+- **compose** — the engine's network holds capsa alone: the `embeddings` service, of the `local-embeddings` profile, stands on a network of its own, `tools`, which it shares with capsa. A service of your own that reached capsa over the file's one network reaches neither capsa nor `embeddings` until it is given `tools`; and the earlier `docker-compose.host.yml` beside the first file is refused (`service capsa declares mutually exclusive network_mode and networks`): fetch it again with the first file.
 
 ## [0.4.0] - 2026-12-09
 
