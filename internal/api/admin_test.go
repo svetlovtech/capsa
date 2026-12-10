@@ -248,7 +248,7 @@ func TestAdminForeignBundleIsUnknown(t *testing.T) {
 	base := Prefix + "/bundles/ops/tasks"
 	assert.Equal(t, http.StatusOK, call(t, h, methodPOST, base+"/edit", restricted, `{"path":"tasks/first","title":"Renamed"}`).status, "the card's editor")
 	assert.Equal(t, http.StatusOK, call(t, h, methodPOST, base+"/reorder", restricted, `{"path":"tasks/first","rank":1}`).status, "the reorder")
-	assert.Equal(t, http.StatusOK, call(t, h, methodPOST, base+"/move", restricted, `{"path":"tasks/first","to":"done"}`).status, "a move")
+	assert.Equal(t, http.StatusOK, call(t, h, methodPOST, base+"/move", restricted, `{"path":"tasks/first","to":"in_progress"}`).status, "a move")
 }
 
 // hitPaths lists "bundle/path" of every hit of a search answer.

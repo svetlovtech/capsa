@@ -182,8 +182,8 @@ func TestV1BundleRestriction(t *testing.T) {
 		assert.Equal(t, unknown.raw, strings.Replace(r.raw, "else", "ghost", 1), "%s: a foreign bundle answers as an unknown one", name)
 		assert.NotContains(t, r.raw, "may not access", name)
 	}
-	// Its own bundle is written as before.
-	assert.Equal(t, http.StatusOK, call(t, f.h, "PUT", f.path("/bundles/{slug}/concepts/{path...}", "ops"), f.other,
+	// Its own bundle is written as before; the seeded concept stays for the search below.
+	assert.Equal(t, http.StatusCreated, call(t, f.h, "PUT", V1Prefix+"/bundles/ops/concepts/howto/kept", f.other,
 		`{"content":"---\ntype: How-to\n---\nWritten by a token of the bundle.\n"}`).status, "a put into its own bundle")
 	assert.Equal(t, http.StatusCreated, call(t, f.h, "POST", f.path("/bundles/{slug}/tasks/notes", "ops"), f.other, `{"path":"tasks/first","text":"kept"}`).status, "a note into its own bundle")
 	// A read that names a foreign bundle answers 404, named in the query as
