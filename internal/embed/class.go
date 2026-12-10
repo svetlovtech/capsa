@@ -13,9 +13,11 @@ type FailureClass string
 const (
 	// ClassUnauthorized: the endpoint refused the key (401, 403).
 	ClassUnauthorized FailureClass = "unauthorized"
-	// ClassTimeout: a request ran out of its time, the caller's or the endpoint's own word that it did (408, 504).
+	// ClassTimeout: a request ran out of its time — a deadline, the transport's own bound, a dial included — or
+	// the endpoint's own word that it did (408, 504).
 	ClassTimeout FailureClass = "timeout"
-	// ClassUnreachable: the exchange did not complete and nothing answered; a deadline is ClassTimeout.
+	// ClassUnreachable: the exchange did not complete and no time ran out: a connection refused, no route to
+	// the address, an answer cut on its way back.
 	ClassUnreachable FailureClass = "unreachable"
 	// ClassRefused: a 4xx that is not the key's: a model it does not serve, a text it will not take.
 	ClassRefused FailureClass = "refused"

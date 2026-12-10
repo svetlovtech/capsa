@@ -60,6 +60,17 @@ func TestReadinessCheck(t *testing.T) {
 	}
 }
 
+// The probe's own failure is a class, and the address is in none of it: READINESS_ADDR may hold a path, a query
+// or a user name.
+func TestReadinessProbeNamesAClassAndNoAddress(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("READINESS_ADDR", "http://"+closedPort(t)+"/MARKER-what-was-sent?q=MARKER-what-was-sent")
+
+	err := readinessCheck(addrLoopback8116)
+
+	assert.Equal(t, "readiness probe: transport error", err.Error())
+}
+
 // The healthcheck follows the server's answer: 200 is ready, anything else is not.
 func TestReadyCommand(t *testing.T) {
 	clearSettings(t)

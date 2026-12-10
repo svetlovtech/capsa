@@ -176,6 +176,16 @@ func loopbackHTTP(u *url.URL) error {
 // noRedirect makes a 3xx a failure like any other: the probe reaches the server named and no other.
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
+// probeClass is an exchange that did not complete as its class alone. Go's own error carries the address whole, and
+// READINESS_ADDR may hold a path, a query or a user name. A call that ran out of its time is a timeout.
+func probeClass(err error) error {
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() || errors.Is(err, context.DeadlineExceeded) {
+		return errors.New("timeout")
+	}
+	return errors.New("transport error")
+}
+
 func readinessCheck(addr string) error {
 	target, err := readinessURL(addr)
 	if err != nil {
@@ -188,7 +198,7 @@ func readinessCheck(addr string) error {
 	}
 	resp, err := client.Do(req) // #nosec G107 -- the URL is restricted to http(s) and loopback above
 	if err != nil {
-		return fmt.Errorf("readiness probe: %w", err)
+		return fmt.Errorf("readiness probe: %w", probeClass(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
