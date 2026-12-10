@@ -297,10 +297,10 @@ func TestComposeConfigResolvesTheEntries(t *testing.T) {
 }
 
 // The database's image is capsa-db, pinned by its digest — never a moving tag.
-// The old engine's image has gone from the compose file; CI's test job and the
-// smoke script still pin it while the old store's tests stand there, and that
-// pin moves with the deletion — a commit that takes either needle updates this
-// test in the same commit.
+// The old engine's image has gone from the compose file and the smoke script;
+// CI's test job still pins it while the old store's tests stand there, and
+// that pin moves with the deletion — a commit that takes the needle updates
+// this test in the same commit.
 func TestComposeDatabaseImagePinnedByDigest(t *testing.T) {
 	const engineImage = "ghcr.io/" + "helixdb" + "/" + "helixdb" + ":v0.0.21"
 	raw, err := os.ReadFile("docker-compose.yml")
@@ -321,8 +321,9 @@ func TestComposeDatabaseImagePinnedByDigest(t *testing.T) {
 		"the test job still copies the old engine out of its pinned image, until the deletion")
 	smoke, err := os.ReadFile("scripts/smoke.sh")
 	require.NoError(t, err)
-	assert.Contains(t, string(smoke), "SMOKE_HELIX_IMAGE:-"+engineImage,
-		"the smoke script's default server image is still the old engine's, until the deletion")
+	assert.Regexp(t, `SMOKE_DATABASE_IMAGE:-ghcr\.io/svetlovtech/capsa-db@sha256:[0-9a-f]{64}`, string(smoke),
+		"the smoke script's default database is the repository's image, pinned by its digest")
+	assert.NotContains(t, string(smoke), engineImage, "no old engine image anywhere in the smoke script")
 }
 
 // The database's service: the preload line on the server's command, both

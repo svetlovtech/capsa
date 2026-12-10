@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 #
 # scripts/smoke.sh — end-to-end smoke test of the capsa binary against a real
-# HelixDB server. It works locally and in CI (the CI smoke job calls it with
+# PostgreSQL server. It works locally and in CI (the CI smoke job calls it with
 # CAPSA_BIN pointing at the binary it just built). The first failure ends the
 # run with a non-zero status; everything it prints goes to stderr.
 #
 # What it proves, in order:
-#   1. a HelixDB server is available (a throwaway container, or SMOKE_HELIX_URL)
-#   2. `doctor --fix` builds the indexes of a fresh graph, and `doctor` agrees
-#      (a throwaway server keeps its data in memory: its storage check warns)
+#   1. a PostgreSQL server with the vector and pg_textsearch extensions is
+#      available (a throwaway container, or SMOKE_DATABASE_URL)
+#   2. `doctor --fix` applies the ledger of a fresh database, and `doctor`
+#      agrees
 #   3. `serve` starts and `capsa ready` answers (words only: no embeddings)
 #   4. tokens are minted (admin, agent)
 #   5. testdata/smoke is imported as the bundle "smoke"; its chunks stay pending
@@ -21,17 +22,21 @@
 #
 # Usage:
 #   CAPSA_BIN=./bin/capsa scripts/smoke.sh
-#   SMOKE_HELIX_URL=http://127.0.0.1:6969 CAPSA_BIN=/tmp/capsa scripts/smoke.sh
+#   SMOKE_DATABASE_URL=postgres://capsa:pw@127.0.0.1:5432/capsa?sslmode=disable \
+#     CAPSA_BIN=/tmp/capsa scripts/smoke.sh
 #
-# Server: without SMOKE_HELIX_URL a throwaway ghcr.io/helixdb/helixdb
-# container — the tag capsa is tested on — is started on a random loopback
-# port (docker must be available) and removed on exit. It keeps its data in
-# memory: everything it holds is the smoke test's, lost with the container.
-# With SMOKE_HELIX_URL that server is used as it is: its graph is emptied by
-# nothing here, so the bundles it holds before the run must not collide with
-# "smoke".
+# Server: without SMOKE_DATABASE_URL a throwaway ghcr.io/svetlovtech/capsa-db
+# container — pinned by its digest, as docker-compose.yml pins it — is started
+# on a random loopback port and removed on exit. The preload line goes on the
+# server's command, and the first start's init script creates both extensions:
+# a superuser's act the container does, so no hand is wanted for it. Its data
+# lives only in the container: everything it holds is the smoke test's, lost
+# with the container.
+# With SMOKE_DATABASE_URL that server is used as it is: nothing here empties
+# it, so the bundles and the token names it holds before the run must not
+# collide with this run's ("smoke", "admin", "agent").
 #
-# Needs: bash, curl, jq, and docker unless SMOKE_HELIX_URL is set.
+# Needs: bash, curl, jq, and docker unless SMOKE_DATABASE_URL is set.
 
 set -euo pipefail
 
@@ -42,10 +47,13 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CAPSA_BIN="${CAPSA_BIN:-$ROOT/bin/capsa}"
 case "$CAPSA_BIN" in /*) ;; *) CAPSA_BIN="$PWD/$CAPSA_BIN" ;; esac
 FIXTURE="$ROOT/testdata/smoke"
-HELIX_IMAGE="${SMOKE_HELIX_IMAGE:-ghcr.io/helixdb/helixdb:v0.0.21}"
+# The digest as docker-compose.yml pins it: one image everywhere.
+DB_IMAGE="${SMOKE_DATABASE_IMAGE:-ghcr.io/svetlovtech/capsa-db@sha256:4d33dbef33730499f5f5cb8e953dd4dc8a1ba4d1b80d1062effcffb09608db23}"
+DB_USER="${SMOKE_DATABASE_USER:-capsa}"
+DB_NAME="${SMOKE_DATABASE_NAME:-capsa}"
 QUERY="${SMOKE_QUERY:-beacon}"
 EXPECT_PATH="${SMOKE_EXPECT_PATH:-concepts/harbor-lighthouse}"
-READY_TIMEOUT="${READY_TIMEOUT:-20}"   # seconds the server gets to answer `capsa ready`
+READY_TIMEOUT="${READY_TIMEOUT:-30}"   # seconds the database gets to accept connections
 
 SERVER_PID=""
 SMOKE_CONTAINER=""
@@ -98,16 +106,18 @@ free_port() {
   die "no free loopback port found"
 }
 
-# wait_ready polls a HelixDB /readyz until it answers 200.
-wait_ready() { # wait_ready <url>
-  local url="$1" _
+# wait_pg polls until a TCP peer accepts connections at 127.0.0.1:$2:$3 —
+# a database that listens is one the binary can reach (its own error names
+# anything finer).
+wait_pg() { # wait_pg <label> <host> <port>
+  local label="$1" host="$2" port="$3" _
   for _ in $(seq 1 $(( READY_TIMEOUT * 4 ))); do
-    if [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 "$url/readyz" 2>/dev/null)" = 200 ]; then
+    if (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null; then
       return 0
     fi
     sleep 0.25
   done
-  die "the server at $url did not answer /readyz within ${READY_TIMEOUT}s"
+  die "$label did not accept connections within ${READY_TIMEOUT}s"
 }
 
 # mcp posts one JSON-RPC request to /mcp and prints the HTTP status; the body
@@ -168,32 +178,37 @@ log "capsa binary: $CAPSA_BIN (version $("$CAPSA_BIN" version 2>/dev/null || ech
 
 # The settings of the run. ENV_FILE names an env file that does not exist: a
 # developer's .env in the working directory would otherwise win over these.
+# A stale CAPSA_HELIX_* in the environment would be refused beside the
+# database's URL: the old engine is not part of this run.
 export ENV_FILE="$SMOKE_TMP/no.env"
 export CAPSA_LOG_FORMAT=text CAPSA_LOG_LEVEL=info
 unset CAPSA_EMBEDDINGS_BASE_URL CAPSA_EMBEDDINGS_API_KEY
+unset CAPSA_HELIX_URL CAPSA_HELIX_DATABASES
 
 # ---------------------------------------------------------------------------
-# 1. HelixDB server
+# 1. PostgreSQL server
 # ---------------------------------------------------------------------------
-step 1 "HelixDB server"
-if [ -n "${SMOKE_HELIX_URL:-}" ]; then
-  log "SMOKE_HELIX_URL is set: using that server"
-  CAPSA_HELIX_URL="$SMOKE_HELIX_URL"
-  wait_ready "$CAPSA_HELIX_URL"
+step 1 "PostgreSQL server"
+if [ -n "${SMOKE_DATABASE_URL:-}" ]; then
+  log "SMOKE_DATABASE_URL is set: using that server"
+  CAPSA_DATABASE_URL="$SMOKE_DATABASE_URL"
 else
-  command -v docker >/dev/null 2>&1 || die "docker is required without SMOKE_HELIX_URL"
+  command -v docker >/dev/null 2>&1 || die "docker is required without SMOKE_DATABASE_URL"
   SMOKE_CONTAINER="capsa-smoke-$$-$RANDOM"
-  log "starting $HELIX_IMAGE as $SMOKE_CONTAINER on a random loopback port"
+  DB_PASSWORD="smoke-$SMOKE_CONTAINER"
+  log "starting the database image as $SMOKE_CONTAINER on a random loopback port"
   docker run -d --rm --name "$SMOKE_CONTAINER" \
-    -e HELIX_WAL_FLUSH_INTERVAL_MS=1 -e HELIX_TELEMETRY_LEVEL=off -e DO_NOT_TRACK=1 \
-    -p 127.0.0.1::8080 "$HELIX_IMAGE" >/dev/null
-  port="$(docker port "$SMOKE_CONTAINER" 8080/tcp | head -1)"
+    -e POSTGRES_DB="$DB_NAME" -e POSTGRES_USER="$DB_USER" -e POSTGRES_PASSWORD="$DB_PASSWORD" \
+    -p 127.0.0.1::5432 \
+    "$DB_IMAGE" \
+    /bin/bash -c 'printf "CREATE EXTENSION IF NOT EXISTS vector;\nCREATE EXTENSION IF NOT EXISTS pg_textsearch;\n" > /docker-entrypoint-initdb.d/capsa-extensions.sql; exec docker-entrypoint.sh postgres -c shared_preload_libraries=pg_textsearch' >/dev/null
+  port="$(docker port "$SMOKE_CONTAINER" 5432/tcp | head -1)"
   port="${port##*:}"
-  CAPSA_HELIX_URL="http://127.0.0.1:$port"
-  wait_ready "$CAPSA_HELIX_URL"
+  wait_pg "the database container" 127.0.0.1 "$port"
+  CAPSA_DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$port/$DB_NAME?sslmode=disable"
 fi
-export CAPSA_HELIX_URL
-log "server: $CAPSA_HELIX_URL ($(curl -sS "$CAPSA_HELIX_URL/readyz" | jq -r '.mode, .storage' | tr '\n' ' ')no data dir)"
+export CAPSA_DATABASE_URL
+log "database: PostgreSQL accepts connections on 127.0.0.1:${port:-its published port}"
 
 # ---------------------------------------------------------------------------
 # 2. Doctor
@@ -202,8 +217,6 @@ step 2 "doctor --fix, then doctor"
 out="$("$CAPSA_BIN" doctor --fix 2>"$SMOKE_TMP/doctor.err")" || { cat "$SMOKE_TMP/doctor.err" >&2; die "doctor --fix failed"; }
 jq -e '.ready == true' <<<"$out" >/dev/null || { printf '%s\n' "$out" >&2; cat "$SMOKE_TMP/doctor.err" >&2; die "doctor --fix did not end with ready true"; }
 out="$("$CAPSA_BIN" doctor 2>"$SMOKE_TMP/doctor.err")" || { cat "$SMOKE_TMP/doctor.err" >&2; die "doctor failed"; }
-# A throwaway server keeps its data in memory: its storage check warns, and
-# the warning is the doctor's own advice (HELIX_DATA_DIR), not a failure.
 jq -e '.ready == true and all(.checks[]; .status != "failed")' <<<"$out" >/dev/null \
   || { printf '%s\n' "$out" >&2; cat "$SMOKE_TMP/doctor.err" >&2; die "doctor reports a failed check"; }
 log "doctor: ready, $(jq '[.checks[] | select(.status == "ok")] | length' <<<"$out") ok, $(jq '[.checks[] | select(.status == "warn")] | length' <<<"$out") warn"

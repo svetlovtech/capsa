@@ -16,7 +16,7 @@ COVERAGE_MIN := 70
 
 # Test and smoke settings pass through to the tools: `make test HELIX_BIN=…`.
 export HELIX_URL HELIX_BIN
-export SMOKE_HELIX_URL SMOKE_HELIX_IMAGE
+export SMOKE_DATABASE_URL SMOKE_DATABASE_IMAGE
 export GOWORK := off
 
 .DEFAULT_GOAL := build
