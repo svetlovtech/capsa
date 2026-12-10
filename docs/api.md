@@ -18,8 +18,9 @@ and what was left out.
   create --name automation --scopes read,write`. Every route states its scope in the
   document (`x-scope`) and in the index; a token without it answers 403.
 - **The bundle restriction holds on every route**, as everywhere (AGENTS.md §5, rule 3): a
-  token made with `--bundles ops` sees `ops` alone. A foreign bundle answers **404 on a read**
-  — exactly like an unknown one, so the difference reveals nothing — and **403 on a write**.
+  token made with `--bundles ops` sees `ops` alone. A foreign bundle answers **404 on every
+  route**, a read and a write alike — exactly like an unknown one, so the difference reveals
+  nothing.
   A read that names no bundle answers the token's own view: `GET /bundles` lists the bundles
   of the restriction alone, a search and the change feed show what the token may see.
 - **A write is audited and versioned as `api:<token name>`**, as a write of the admin API is
@@ -139,8 +140,8 @@ Every error is JSON `{"detail": "…"}`, with the status the admin API answers f
 | --- | --- |
 | 400 | an invalid argument (`rerank=maybe`, a cursor that is not a number, `newest` with `since`), an invalid concept, path or task body; an edit that cannot be made (two operations at once, a task's body); an `expected_version` under `0` |
 | 401 | no `Authorization` header — a session cookie alone is 401 here: the door reads no cookie |
-| 403 | an inactive or unknown token; a token without the route's scope; a write into a bundle outside a restricted token's list |
-| 404 | a bundle or a concept not there — or outside the token's restriction, on a read: the same answer; a heading an edit names that the body has not |
+| 403 | an inactive or unknown token; a token without the route's scope; a bundle made read-only by its manifest; a write to a task another token's lease holds |
+| 404 | a bundle or a concept not there — or a bundle outside the token's restriction, on a read and on a write: the same answer; a heading an edit names that the body has not |
 | 409 | a version conflict (`expected_version`), a task claimed or held under another token's lease, a transition the task's state refuses |
 | 413 / 422 | a body over 4 MiB (an import's over 64 MiB) / a malformed one; an import's part that is not a path in the bundle (400), a line that looks like a secret |
 | 503 | the token store or the graph is not answering — the token is fine, try again |

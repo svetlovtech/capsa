@@ -96,10 +96,10 @@ func TestServeCommandFailsOnItsAddress(t *testing.T) {
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "error: serve:")
 	assert.Empty(t, out.stdout)
-	line := "capsa: the console and the login answer a loopback peer alone"
+	line := "capsa: the console and the login answer a loopback peer under a loopback name alone"
 	if i, j := strings.Index(out.stderr, line), strings.Index(out.stderr, "error: serve:"); assert.NotEqual(t, -1, i, out.stderr) {
 		assert.Less(t, i, j, "read before the failure to listen")
 	}
 	assert.Contains(t, out.stderr, " addr=bogus")
-	assert.Contains(t, out.stderr, "the console and the login answer a loopback peer alone")
+	assert.Contains(t, out.stderr, "the console and the login answer a loopback peer under a loopback name alone")
 }

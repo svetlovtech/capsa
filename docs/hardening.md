@@ -21,8 +21,8 @@ On capsa's port, every route:
 | `/mcp` | The MCP server over Streamable HTTP | A bearer token. It gets the tools its scopes allow of the configured groups (`CAPSA_TOOLS`); with `--bundles`, only those bundles. |
 | `/api/v1` | The HTTP API for automations | A bearer token with the least scope that fits the route |
 | `/api/admin` | The admin API | An `admin` token, or the session of the console's login: a loopback peer, from the console's own page |
-| `/admin`, `/admin/`, `/` | The console and its files; `/` leads to it | A loopback peer alone: 404 from any other |
-| `/api/admin/login`, `/api/admin/logout`, `/api/admin/me` | The console's login, logout and session | A loopback peer alone: 404 from any other |
+| `/admin`, `/admin/`, `/` | The console and its files; `/` leads to it | A loopback peer under a loopback name in `Host`: 404 from any other |
+| `/api/admin/login`, `/api/admin/logout`, `/api/admin/me` | The console's login, logout and session | A loopback peer under a loopback name in `Host`: 404 from any other |
 | `/healthz` | `status: ok`, `service: capsa` and the running version | Whoever reaches the port |
 | `/readyz` | `status: ready`, or 503 `database is not answering` | Whoever reaches the port |
 
@@ -32,7 +32,8 @@ A loopback peer is a request that comes from the host itself over loopback. Behi
 the compose file publishes, a browser on the host is not one: its request comes from the Docker
 bridge's address, and the console answers 404. [docker-compose.host.yml](../docker-compose.host.yml) beside the first file
 puts capsa on the host's network, where the browser is a loopback peer. `capsa init --docker`
-uses both files.
+uses both files. The name in `Host` must be loopback's too (`localhost` or a loopback address): a proxy on the
+loopback sends a loopback `Host`.
 
 ## What is not protected
 
@@ -119,8 +120,9 @@ The token is made on the host, for that client:
 ### A TLS proxy in front of capsa's port
 
 Caddy ends TLS and passes `/mcp` alone: the token is inside the encrypted connection, and
-every other route on the port is 404 at the proxy. The proxy is a loopback peer to capsa, so
-capsa would answer it the console: the Caddyfile is what keeps the console out.
+every other route on the port is 404 at the proxy. The proxy is a loopback peer to capsa. Caddy passes the
+browser's `Host` on, and the console answers a loopback name in `Host` alone, so capsa answers it 404 too: the
+Caddyfile is what keeps the console out before capsa is asked.
 
 ~~~Caddyfile
 {

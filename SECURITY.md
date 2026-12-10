@@ -113,11 +113,16 @@ so a chunk is findable by its words from the moment it is written.
   not locked out — the gate ignores a scope that no longer exists.
 - Bundle restriction: `--bundles a,b` (CLI) or `"bundles": ["a","b"]` (API)
   limits the token to those bundles. An unrestricted token may touch every
-  bundle. The restriction holds in every search mode and on every MCP read and
-  write: a foreign bundle answers 404 on a read, exactly like an unknown one (so
-  the difference does not reveal that it exists), and 403 on a write. A
-  restricted token cannot create a bundle through MCP: its list, by definition,
-  holds existing ones. On the admin API (`internal/api/admin.go`):
+  bundle. The restriction holds in every search mode, on every read and on
+  every write, over MCP and on the HTTP API: a foreign bundle answers as an
+  unknown one (`not found` over MCP, 404 on the HTTP API), so the difference
+  does not reveal that it exists. A write answers the same way: its text
+  carries the slug the caller asked for and says nothing of whether that
+  bundle is there. A 403 is about the token or about one of its own bundles:
+  a scope it lacks, a route of the whole installation, a bundle made
+  read-only by its manifest, a task another token's lease holds. A restricted
+  token creates no bundle through MCP: a slug outside its list answers `not
+  found`, there or not. On the admin API (`internal/api/admin.go`):
   - **Its bundles:** `GET /api/admin/bundles` lists only the bundles of the
     restriction; their concepts, a concept written back, a bundle
     deleted, and `GET /api/admin/search` (with the admin token as the caller, so
@@ -198,14 +203,19 @@ so a chunk is findable by its words from the moment it is written.
 A person signs in with a login and a password and gets a session in a cookie.
 The three routes of the login (`/api/admin/login`, `/logout`, `/me`), the
 console's two patterns (`/admin`, `/admin/`) and the root (`/`, which leads to
-the console from loopback) answer a peer that is not loopback with 404 whatever
-the method — the same status, body and `Content-Type` an unknown path gets, so a
-hidden route is never named by a 405. Access from outside is the operator's
-tunnel or proxy. A refusal is one line in the server's log at `warn` — the
-peer's address and the route's name, identifiers only — at most one line a
-minute. Every sentence of this section is held by a test, in
-`internal/service/users_test.go`, `internal/api/login_test.go`,
-`internal/bearer/gate_test.go` and `server_test.go`.
+the console from loopback) answer a peer that is not loopback, and a loopback
+peer that names another host in `Host`, with 404 whatever the method — the same
+status, body and `Content-Type` an unknown path gets, so a hidden route is never
+named by a 405. The name must be `localhost` or a loopback address, with or
+without a port: a site on another name that resolves to loopback (DNS
+rebinding) is served nothing, and a proxy on the loopback must send a loopback
+`Host`. Access from outside is the operator's tunnel or proxy. A refusal is one
+line in the server's log at `warn` — the peer's address and the route's name,
+identifiers only — at most one line a minute for each kind, by the peer and by
+the name. Every sentence of this section is held by a test, in
+`internal/service/users_test.go`,
+`internal/api/login_test.go`, `internal/bearer/gate_test.go`,
+`internal/bearer/loopback_test.go` and `server_test.go`.
 
 - **The password is stored as PBKDF2-HMAC-SHA-256 at 600,000 iterations** —
   OWASP's work factor for that algorithm (its Password Storage Cheat Sheet, read
