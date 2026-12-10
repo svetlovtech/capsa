@@ -201,8 +201,9 @@ without a port: a site on another name that resolves to loopback (DNS
 rebinding) is served nothing, and a proxy on the loopback must send a loopback
 `Host`. Access from outside is the operator's tunnel or proxy. A refusal is one
 line in the server's log at `warn` — the peer's address and the route's name,
-identifiers only — at most one line a minute. Every sentence of this section is
-held by a test, in `internal/service/users_test.go`,
+identifiers only — at most one line a minute for each kind, by the peer and by
+the name. Every sentence of this section is held by a test, in
+`internal/service/users_test.go`,
 `internal/api/login_test.go`, `internal/bearer/gate_test.go`,
 `internal/bearer/loopback_test.go` and `server_test.go`.
 
