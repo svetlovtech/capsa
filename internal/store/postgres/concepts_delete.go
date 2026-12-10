@@ -39,7 +39,7 @@ func (s *Store) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths 
 	// A prune that stops on an error has deleted what it deleted: the feed is told of it on every way out.
 	defer func() {
 		if gone > 0 {
-			s.ping()
+			s.wakeFeed()
 		}
 	}()
 	var slug string

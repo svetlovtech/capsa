@@ -195,7 +195,7 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 		return nil
 	})
 	if err == nil && o.Audit != nil {
-		s.ping()
+		s.wakeFeed()
 	}
 	return res, read, err
 }

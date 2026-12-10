@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/url"
@@ -57,4 +58,12 @@ func Open(dsn string) (*sql.DB, error) {
 // waited for.
 func (s *Store) Close() error {
 	return s.db.Close() //nolint:wrapcheck // the driver's own error; no content and no address is in it
+}
+
+// Ping asks the store's database for one answer: the door's own probe, /readyz and a start's wait answer it.
+func (s *Store) Ping(ctx context.Context) error {
+	if err := s.db.PingContext(ctx); err != nil {
+		return mapErr(err)
+	}
+	return nil
 }

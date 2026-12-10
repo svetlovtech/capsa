@@ -21,6 +21,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/updatecheck"
 )
 
@@ -58,9 +59,16 @@ type Server struct {
 	providerOverride embed.Provider
 	embed            embed.Provider
 	svc              *service.Service
-	client           *helixdb.Client
-	logger           *slog.Logger
-	mux              *http.ServeMux
+	// store is the store of the door CAPSA_DATABASE_URL names, set by StartStore.
+	store store.Store
+	// client is the graph's client, set by Start while the graph's door stands.
+	client *helixdb.Client
+	logger *slog.Logger
+	mux    *http.ServeMux
+	// database is what the door read of the store's database at the start, for the status view to name;
+	// nil on a server told nothing. readLedger is how its ledger is read live.
+	database   *api.DatabaseFacts
+	readLedger ReadLedger
 	// checker asks GitHub whether a newer release is out (internal/updatecheck): the worker's
 	// goroutine runs its schedule, the admin API's update routes answer it. Nil until wire builds it.
 	checker *updatecheck.Checker
@@ -81,7 +89,8 @@ func NewServer(cfg *Config, provider embed.Provider) *Server {
 }
 
 // Start wires the server over the client of the HelixDB server: the provider,
-// the repository with its startup check, the service and the routes.
+// the repository with its startup check, the service and the routes. It is the graph door's start, while it
+// stands; StartStore is the store door's.
 func (s *Server) Start(ctx context.Context, client *helixdb.Client, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
@@ -95,7 +104,38 @@ func (s *Server) Start(ctx context.Context, client *helixdb.Client, logger *slog
 	if err != nil {
 		return err
 	}
-	return s.wire(ctx, client, provider, width, logger)
+	repo, err := s.cfg.NewRepoAt(ctx, client, width)
+	if err != nil {
+		// The error is the doctor's own message, as the CLI's is.
+		return fmt.Errorf("capsa: configuration: %w", err)
+	}
+	return s.wire(repo, provider, logger)
+}
+
+// StartStore wires the server over the store the door opened: the provider, the service and the routes. The
+// database was asked what a start needs and brought to the schema before StartStore ran (Config.NewStore); the
+// store is closed by the caller that opened it. It takes Start's name when the graph's door goes.
+func (s *Server) StartStore(_ context.Context, st store.Store, logger *slog.Logger) error {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	s.store, s.logger = st, logger
+	if err := s.cfg.Validate(); err != nil {
+		return fmt.Errorf("capsa: configuration: %w", err)
+	}
+	provider, _, err := s.embeddings(logger)
+	if err != nil {
+		return err
+	}
+	return s.wire(st, provider, logger)
+}
+
+// DatabaseFrom tells the server what the door read of the store's database at the start, and how its ledger is
+// read live, for the status view to name both. It is set before StartStore.
+func (s *Server) DatabaseFrom(facts postgres.Facts, read ReadLedger) *Server {
+	s.database = &api.DatabaseFacts{Version: facts.Version, Extensions: facts.Extensions}
+	s.readLedger = read
+	return s
 }
 
 // embeddings resolves the provider, the injected one first, and the width its
@@ -123,22 +163,17 @@ func (s *Server) embeddings(logger *slog.Logger) (embed.Provider, uint, error) {
 	return provider, width, nil
 }
 
-// wire builds the repository, the service and the routes. The service is the
+// wire builds the service over the store, and the routes. The service is the
 // same construction as the CLI's: `capsa serve` and `capsa mcp` search alike.
-func (s *Server) wire(ctx context.Context, client *helixdb.Client, provider embed.Provider, width uint, logger *slog.Logger) error {
-	repo, err := s.cfg.NewRepoAt(ctx, client, width)
-	if err != nil {
-		// The error is the doctor's own message, as the CLI's is.
-		return fmt.Errorf("capsa: configuration: %w", err)
-	}
-	s.cfg.Meter.Bind(repo)
-	svc, err := s.cfg.NewService(repo, provider, logger)
+func (s *Server) wire(st store.Store, provider embed.Provider, logger *slog.Logger) error {
+	s.cfg.Meter.Bind(st)
+	svc, err := s.cfg.NewService(st, provider, logger)
 	if err != nil {
 		return err
 	}
 	s.svc = svc
 	// The writes of this process wake the change feed's reader as they commit.
-	repo.SetWake(s.feed)
+	st.SetWake(s.feed)
 	if name := svc.RerankerName(); name != "" {
 		words, vector := svc.RerankSwitches()
 		logger.Info("capsa: reranker on", "reranker", name, "CAPSA_RERANK_WORDS", words, "CAPSA_RERANK_VECTOR", vector, "candidates", s.cfg.RerankCandidates)
@@ -180,9 +215,16 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "capsa", "version": BuildVersion()})
 	})
-	// Ready is the HelixDB server's own readiness: reached, its storage open.
+	// Ready is the database's own readiness: the store's probe answers it on the store door; the graph's
+	// client answers reach on its own.
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		if _, err := s.client.Reach(r.Context()); err != nil {
+		var err error
+		if s.store != nil {
+			err = s.store.Ping(r.Context())
+		} else {
+			_, err = s.client.Reach(r.Context())
+		}
+		if err != nil {
 			httpx.WriteError(w, http.StatusServiceUnavailable, "database is not answering")
 			return
 		}
@@ -197,7 +239,11 @@ func (s *Server) routes() {
 	// The page is open; the data behind it is not: every /api/admin call carries
 	// a session's cookie or the admin token. The root leads to it from loopback.
 	refusals := bearer.NewRefusalLog(s.logger)
-	api.NewHandler(s.svc).ChecksFrom(s.checker).RefusalsTo(refusals.See).Register(mux)
+	handler := api.NewHandler(s.svc).ChecksFrom(s.checker).RefusalsTo(refusals.See)
+	if s.database != nil {
+		handler.DatabaseFrom(*s.database, s.readLedger)
+	}
+	handler.Register(mux)
 	bearer.MountLoopbackOnly(mux, bearer.RouteRoot, http.RedirectHandler("/admin/", http.StatusFound), refusals.See)
 	bearer.MountLoopbackOnly(mux, bearer.RouteConsole, http.RedirectHandler("/admin/", http.StatusMovedPermanently), refusals.See)
 	bearer.MountLoopbackOnly(mux, bearer.RouteConsoleTree, http.StripPrefix("/admin", adminui.Handler()), refusals.See)

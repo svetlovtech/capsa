@@ -161,7 +161,7 @@ func TestDoctorDatabaseNamesWhatAnAdministratorDoes(t *testing.T) {
 // A ledger a newer capsa wrote is a failed check: nothing is applied over it, and nothing is taken.
 func TestDoctorDatabaseRefusesALedgerAheadOfTheBinary(t *testing.T) {
 	p := doorDatabase(t)
-	st, err := doorConfig(p.URL).NewStore(t.Context())
+	st, _, _, err := doorConfig(p.URL).NewStore(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, st.Close())
 	db := p.DB(t)

@@ -73,6 +73,8 @@ type Store interface {
 	SetWake(s *feedsignal.Signal)
 	// Close releases the store's connections to the database: a process's end.
 	Close() error
+	// Ping asks the store's database for one answer: the door's own probe, /readyz and a start's wait answer it.
+	Ping(ctx context.Context) error
 	Resends() ResendStats
 	SearchVector(ctx context.Context, query []float32, f *Filter, limit int) ([]Hit, error)
 	SearchFTS(ctx context.Context, text string, f *Filter, limit int) ([]Hit, error)

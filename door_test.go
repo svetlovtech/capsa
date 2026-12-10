@@ -49,7 +49,7 @@ func TestNewStoreBringsTheDatabaseToTheSchemaAndAnswers(t *testing.T) {
 	ctx := t.Context()
 	db := p.DB(t)
 
-	st, err := doorConfig(p.URL).NewStore(ctx)
+	st, _, _, err := doorConfig(p.URL).NewStore(ctx)
 	require.NoError(t, err)
 	defer func() { _ = st.Close() }()
 
@@ -63,7 +63,7 @@ func TestNewStoreBringsTheDatabaseToTheSchemaAndAnswers(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, migrations, appliedMigrations(t, db), "every file this binary carries is applied")
 
-	again, err := doorConfig(p.URL).NewStore(ctx)
+	again, _, _, err := doorConfig(p.URL).NewStore(ctx)
 	require.NoError(t, err)
 	require.NoError(t, again.Close())
 	assert.Len(t, migrations, appliedMigrations(t, db), "a second pass applies nothing")
@@ -80,7 +80,7 @@ func mustSchema(t *testing.T) (f fs.FS) {
 func TestNewStoreNamesWhatAStartCannotRunWith(t *testing.T) {
 	t.Run("an extension that is not installed", func(t *testing.T) {
 		p := testdb.NewPG(t)
-		_, err := doorConfig(p.URL).NewStore(t.Context())
+		_, _, _, err := doorConfig(p.URL).NewStore(t.Context())
 		var missing *postgres.ExtensionMissingError
 		require.ErrorAs(t, err, &missing)
 		assert.Equal(t, postgres.VectorExt, missing.Name)
@@ -89,24 +89,24 @@ func TestNewStoreNamesWhatAStartCannotRunWith(t *testing.T) {
 	})
 	t.Run("a library the server did not load", func(t *testing.T) {
 		p := testdb.PlainPG(t)
-		_, err := doorConfig(p.URL).NewStore(t.Context())
+		_, _, _, err := doorConfig(p.URL).NewStore(t.Context())
 		var notLoaded *postgres.LibraryNotLoadedError
 		require.ErrorAs(t, err, &notLoaded)
 	})
 	t.Run("a ledger ahead of the binary", func(t *testing.T) {
 		p := doorDatabase(t)
-		st, err := doorConfig(p.URL).NewStore(t.Context())
+		st, _, _, err := doorConfig(p.URL).NewStore(t.Context())
 		require.NoError(t, err)
 		require.NoError(t, st.Close())
 		_, err = p.DB(t).ExecContext(t.Context(), `INSERT INTO schema_migrations (version, name, checksum) VALUES (9999, 'future', 'x')`)
 		require.NoError(t, err)
-		_, err = doorConfig(p.URL).NewStore(t.Context())
+		_, _, _, err = doorConfig(p.URL).NewStore(t.Context())
 		var ahead *postgres.LedgerAheadError
 		require.ErrorAs(t, err, &ahead)
 		assert.Equal(t, 9999, ahead.Applied)
 	})
 	t.Run("a string that is not the URL form", func(t *testing.T) {
-		_, err := doorConfig("capsa:5432/capsa").NewStore(t.Context())
+		_, _, _, err := doorConfig("capsa:5432/capsa").NewStore(t.Context())
 		require.ErrorIs(t, err, postgres.ErrNotURL)
 		assert.NotContains(t, err.Error(), "5432", "the value is not echoed: one carries a password")
 	})
@@ -117,7 +117,7 @@ func TestNewStoreCutOffCarriesNoAddress(t *testing.T) {
 	p := doorDatabase(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := doorConfig(p.URL).NewStore(ctx)
+	_, _, _, err := doorConfig(p.URL).NewStore(ctx)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.NotContains(t, err.Error(), p.Name)
 }
@@ -147,7 +147,7 @@ func TestNewStoreBuildsTheIndexAtTheConfiguredWidth(t *testing.T) {
 	db := p.DB(t)
 	open := func(cfg *Config) {
 		t.Helper()
-		st, err := cfg.NewStore(t.Context())
+		st, _, _, err := cfg.NewStore(t.Context())
 		require.NoError(t, err)
 		require.NoError(t, st.Close())
 	}
@@ -186,7 +186,7 @@ func TestNewStoreUnansweredCarriesNoAddress(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 
-	_, err = doorConfig("postgres://capsa@127.0.0.1:" + port + "/capsa?sslmode=disable").NewStore(ctx)
+	_, _, _, err = doorConfig("postgres://capsa@127.0.0.1:" + port + "/capsa?sslmode=disable").NewStore(ctx)
 
 	require.ErrorIs(t, err, context.DeadlineExceeded, "the time ran out while the connect waited")
 	assert.Contains(t, err.Error(), envDatabaseURL, "under the setting's name")
