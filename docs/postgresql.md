@@ -215,6 +215,8 @@ in `0001_store_tables.sql`: `lease_token`, `lease_holder`, `lease_claimed_at`,
 three are empty when the claim's source named none. A rule about a lease is
 judged on the database's clock (`now()`), never on the caller's. No statement
 of this family writes a version: a claim is not a transition.
+`0005_task_leases.sql` drops `tasks_in_rank_order` of `0001` — the rank alone,
+over every bundle at once — and makes the three indexes the last column names.
 
 | Statement | Its rule, in the statement | Read by |
 | --- | --- | --- |
