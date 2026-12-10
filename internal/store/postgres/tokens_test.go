@@ -142,6 +142,28 @@ func TestTokensOfAnOldInstallation(t *testing.T) {
 	assert.Empty(t, fresh.Called, "a live token has no `called`")
 }
 
+// A touch is a use, and a use is no row: the audit's count is the same before and after, the token touched
+// or an id that is not there.
+func TestATouchWritesNoRow(t *testing.T) {
+	s, db := storeWithItsDatabase(t)
+	ctx := t.Context()
+	created, err := s.CreateToken(ctx, "agent-1", "hash-1", "mem_", []string{store.ScopeRead}, nil,
+		&store.AuditRow{Actor: store.ScopeAdmin, Action: "token.create"})
+	require.NoError(t, err)
+	count := func() int {
+		t.Helper()
+		var rows int
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM audit_log`).Scan(&rows))
+		return rows
+	}
+	before := count()
+	require.Equal(t, 1, before, "the create's row alone")
+
+	require.NoError(t, s.TouchToken(ctx, "00000000-0000-0000-0000-000000000000"))
+	require.NoError(t, s.TouchToken(ctx, created.ID))
+	assert.Equal(t, before, count(), "a use of a token is no row")
+}
+
 // The rows of a token's create and revoke name the token by its id. A create whose row cannot be written takes the
 // token back with it, and no row carries the hash.
 func TestTokenRowsNameTheToken(t *testing.T) {
