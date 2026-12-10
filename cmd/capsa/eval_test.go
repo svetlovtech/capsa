@@ -617,6 +617,59 @@ func TestReadmeQuotesTheBenchmark(t *testing.T) {
 	}
 }
 
+// rowNumber is a number as a document prints it: digits, with a thousands'
+// separator and a decimal part or without one.
+var rowNumber = regexp.MustCompile(`\d+(?:[ ,]\d{3})*(?:\.\d+)?`)
+
+// rowName is a day or a version of three parts: a name, not a figure.
+var rowName = regexp.MustCompile(`\d{4}-\d{2}-\d{2}|\d+\.\d+\.\d+`)
+
+// rowFigures is every number a text carries, a day and a version aside.
+func rowFigures(s string) []string {
+	out := rowNumber.FindAllString(rowName.ReplaceAllString(s, " "), -1)
+	for i, f := range out {
+		out[i] = strings.NewReplacer(" ", "", ",", "").Replace(f)
+	}
+	return out
+}
+
+// docSection is a document from one of its headings to the next heading of
+// the same level.
+func docSection(t *testing.T, doc, heading string) string {
+	t.Helper()
+	start := strings.Index(doc, heading+"\n")
+	require.True(t, start >= 0, "the heading %q", heading)
+	rest := doc[start+len(heading)+1:]
+	end := strings.Index(rest, "\n## ")
+	require.True(t, end >= 0, "a heading follows %q", heading)
+	return rest[:end]
+}
+
+// The decision's row quotes the benchmark's own figures: every number its
+// reason carries is in the benchmark's section on the two stores, written as
+// it is there and never rounded anew. Files alone: no server, no configuration.
+func TestDesignQuotesTheBenchmark(t *testing.T) {
+	design := readmeBytes(t, "../../docs/design.md")
+	var row string
+	for _, line := range strings.Split(design, "\n") {
+		if strings.HasPrefix(line, "| 2026-12-10 | The store moves to PostgreSQL 17") {
+			row = line
+		}
+	}
+	cells := strings.Split(row, "|")
+	require.Len(t, cells, 6, "docs/design.md, §7: the row of the move — a day, a decision, a reason, a rejected")
+	quoted := rowFigures(cells[2] + " " + cells[3])
+	require.NotEmpty(t, quoted, "docs/design.md, §7: the row of the move quotes figures")
+	twoStores := docSection(t, readmeBytes(t, "../../docs/benchmark.md"), "## The two stores on one corpus (2026-12-10)")
+	held := map[string]bool{}
+	for _, f := range rowFigures(twoStores) {
+		held[f] = true
+	}
+	for _, f := range quoted {
+		assert.True(t, held[f], "docs/design.md, §7 prints %s: docs/benchmark.md, «The two stores on one corpus», does not", f)
+	}
+}
+
 // readmeBytes reads a document of the tree, or fails the test.
 func readmeBytes(t *testing.T, path string) string {
 	t.Helper()
