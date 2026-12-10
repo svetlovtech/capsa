@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -149,6 +150,13 @@ func readinessURL(addr string) (string, error) {
 	if err := loopbackHTTP(u); err != nil {
 		return "", err
 	}
+	// A port out of range is refused here: the transport's own word for it would be a class, and the address is not
+	// quoted.
+	if p := u.Port(); p != "" {
+		if _, err := strconv.ParseUint(p, 10, 16); err != nil {
+			return "", errors.New("readiness address has an invalid port")
+		}
+	}
 	return addr, nil
 }
 
@@ -173,19 +181,46 @@ func loopbackHTTP(u *url.URL) error {
 	return nil
 }
 
+// noRedirect makes a 3xx a failure like any other: the probe reaches the server named and no other.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// classError is an exchange that did not complete as its class alone. Error says the class: Go's own error carries
+// the address whole, and READINESS_ADDR may hold a path, a query or a user name. Unwrap keeps the cause, so errors.Is
+// and errors.As answer of the failure as they did before the class was named.
+type classError struct {
+	class string
+	err   error
+}
+
+func (e *classError) Error() string { return e.class }
+
+func (e *classError) Unwrap() error { return e.err }
+
+// probeClass names the class of an exchange that did not complete. A call that ran out of its time is a timeout.
+func probeClass(err error) error {
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return &classError{class: "timeout", err: err}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &classError{class: "timeout", err: err}
+	}
+	return &classError{class: "transport error", err: err}
+}
+
 func readinessCheck(addr string) error {
 	target, err := readinessURL(addr)
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 2 * time.Second}
+	client := &http.Client{Timeout: 2 * time.Second, CheckRedirect: noRedirect}
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, target, http.NoBody)
 	if err != nil {
 		return fmt.Errorf("readiness request: %w", err)
 	}
 	resp, err := client.Do(req) // #nosec G107 -- the URL is restricted to http(s) and loopback above
 	if err != nil {
-		return fmt.Errorf("readiness probe: %w", err)
+		return fmt.Errorf("readiness probe: %w", probeClass(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
