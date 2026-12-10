@@ -536,8 +536,8 @@ func TestTaskJanitor(t *testing.T) {
 	assert.Equal(t, okf.TaskDone, done.Status)
 }
 
-// Bundle restriction on every task path: a foreign bundle reads as not
-// found, and a write into it is forbidden.
+// Bundle restriction on every task path: a foreign bundle answers as not
+// found, a read and a write alike.
 func TestTaskBundleRestriction(t *testing.T) {
 	f := newServiceFixtureIn(t, fixtureAlpha, Config{})
 	svc := f.svc
@@ -564,31 +564,31 @@ func TestTaskBundleRestriction(t *testing.T) {
 		"create": {func(tok *store.Token) error {
 			_, err := svc.TaskCreate(t.Context(), tok, fixtureBeta, TaskInput{Title: "x"})
 			return err
-		}, ErrForbidden},
+		}, ErrNoBundle},
 		fixtureClaim: {func(tok *store.Token) error {
 			_, err := svc.ClaimTask(t.Context(), tok, fixtureBeta, "tasks/one", "")
 			return err
-		}, ErrForbidden},
+		}, ErrNoBundle},
 		"next": {func(tok *store.Token) error {
 			_, err := svc.ClaimNextTask(t.Context(), tok, fixtureBeta, "", "")
 			return err
-		}, ErrForbidden},
+		}, ErrNoBundle},
 		fixtureRenew: {func(tok *store.Token) error {
 			_, err := svc.RenewTask(t.Context(), tok, fixtureBeta, "tasks/one", "")
 			return err
-		}, ErrForbidden},
+		}, ErrNoBundle},
 		fixtureComplete: {func(tok *store.Token) error {
 			_, err := svc.CompleteTask(t.Context(), tok, fixtureBeta, "tasks/one", "")
 			return err
-		}, ErrForbidden},
+		}, ErrNoBundle},
 		fixtureRelease: {func(tok *store.Token) error {
 			_, err := svc.ReleaseTask(t.Context(), tok, fixtureBeta, "tasks/one", "")
 			return err
-		}, ErrForbidden},
+		}, ErrNoBundle},
 		fixturePut: {func(tok *store.Token) error {
 			_, _, err := svc.PutConcept(t.Context(), tok, fixtureBeta, "tasks/one", "---\ntype: Task\n---\n")
 			return err
-		}, ErrForbidden},
+		}, ErrNoBundle},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.ErrorIs(t, tc.call(restricted), tc.want)
