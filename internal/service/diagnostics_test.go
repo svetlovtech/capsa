@@ -107,7 +107,6 @@ func TestNoWarningOnThePathsOfAWriteAndASearch(t *testing.T) {
 			return search(&Query{Text: "старый", IncludeNotCurrent: true}, "vector")
 		}},
 		{"a get", func() error { _, err := svc.GetConcept(ctx, reader, "kb", path); return err }},
-		{"a listing", func() error { _, err := svc.ListConcepts(ctx, reader, "kb", "", false); return err }},
 		{"a page of the listing", func() error { _, err := svc.ListConceptsPage(ctx, reader, "kb", "", "", 10, false); return err }},
 		{"the feed, at the head", func() error { _, err := svc.Changes(ctx, reader, nil, "", 100); return err }},
 		{"the feed, from the start", func() error { _, err := svc.Changes(ctx, reader, &fromTheStart, "kb", 100); return err }},

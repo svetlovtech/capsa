@@ -70,8 +70,9 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	st, err := svc.ImportBundle(t.Context(), "import", root, "import-target", false, false)
 	require.Error(t, err, "an import ends without its row: both its awaited row and the failed run's were refused")
 	require.NotNil(t, st, "what was stored comes back with the error")
-	concepts, err := svc.ListConcepts(t.Context(), writer, "import-target", "", false)
+	page, err := svc.ListConceptsPage(t.Context(), writer, "import-target", "", "", DefaultListLimit, false)
 	require.NoError(t, err)
+	concepts := page.Concepts
 	assert.NotEmpty(t, concepts, "the import is a sequence: the concepts' requests carried no rows, and what they wrote stands")
 	assert.Nil(t, auditOf(auditEntries(t, repo), "bundle.import", ""), "no row of the run anywhere")
 

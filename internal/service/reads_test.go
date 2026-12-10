@@ -107,6 +107,12 @@ func TestASearchCountsEachConceptOfItsAnswerOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(4), held(t, meter), "an unlogged search counts nothing")
 
+	// A benchmark's search is logged like any search, and counts nothing: a bundle's never-returned
+	// concepts stay never-returned under capsa eval run.
+	_, err = svc.Search(ctx, reader, &Query{Text: "ansible", Bundle: "kb", Limit: 3, Uncounted: true})
+	require.NoError(t, err)
+	assert.Equal(t, int64(4), held(t, meter), "an uncounted search counts nothing")
+
 	flush()
 	got := figures(t, svc, reader)
 	require.Len(t, got, 3)
@@ -165,12 +171,13 @@ func TestADirectReadGrowsItsFigureAndARefusedOneCountsNothing(t *testing.T) {
 
 	_, err = svc.ReadConcept(ctx, reader, "kb", "notes/deploy")
 	require.NoError(t, err)
-	_, sec, err := svc.ConceptSection(ctx, reader, "kb", "notes/deploy", "Notes", 0)
+	v, sec, err := svc.ReadFile(ctx, reader, "kb", "notes/deploy", "Notes", 0)
 	require.NoError(t, err)
 	require.True(t, sec.Found)
-	_, err = svc.ConceptAtVersion(ctx, reader, "kb", "notes/deploy", 1)
+	svc.CountRead(v)
+	_, err = svc.ConceptVersion(ctx, reader, "kb", "notes/deploy", 1)
 	require.NoError(t, err)
-	_, err = svc.ConceptAtVersion(ctx, reader, "kb", "notes/deploy", 9)
+	_, err = svc.ConceptVersion(ctx, reader, "kb", "notes/deploy", 9)
 	require.Error(t, err, "a version the concept never had")
 	_, err = svc.GetConcept(ctx, reader, "kb", "notes/deploy")
 	require.NoError(t, err)

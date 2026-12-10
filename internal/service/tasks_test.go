@@ -200,8 +200,9 @@ func TestTaskCreateAndList(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrNotFound)
 
 	// A task is not current knowledge: memory_list and memory_search leave it out.
-	list, err := svc.ListConcepts(t.Context(), reader, "kb", "", false)
+	page, err := svc.ListConceptsPage(t.Context(), reader, "kb", "", "", DefaultListLimit, false)
 	require.NoError(t, err)
+	list := page.Concepts
 	require.Len(t, list, 1)
 	assert.Equal(t, "tasks/notes", list[0].Path, "only the Note is current knowledge")
 	res, err := svc.Search(t.Context(), reader, &Query{Text: "playbook", Bundle: "kb"})

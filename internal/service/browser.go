@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/usage"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -85,7 +86,8 @@ func (s *Service) ConceptVersions(ctx context.Context, tok *store.Token, slug, c
 
 // ConceptVersion returns one version of a concept — n — as it was written:
 // the content under its number, its actor and its time. A number the
-// concept never had is not found.
+// concept never had is not found. The file is answered, so the read is a
+// direct one, as memory_get's of a version is.
 func (s *Service) ConceptVersion(ctx context.Context, tok *store.Token, slug, conceptPath string, n int) (*store.Version, error) {
 	_, c, err := s.browserConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
@@ -98,6 +100,7 @@ func (s *Service) ConceptVersion(ctx context.Context, tok *store.Token, slug, co
 	if err != nil {
 		return nil, wrap("get version", err)
 	}
+	s.cfg.Meter.Read(usage.Read{ConceptID: c.ID, Direct: 1})
 	return v, nil
 }
 
@@ -114,19 +117,9 @@ func (e *NoVersionError) Unwrap() error { return store.ErrNotFound }
 // ErrNoVersion marks a version the concept never had.
 var ErrNoVersion = errors.New("capsa: no such version")
 
-// ConceptAtVersion is a concept with the file of one of its versions: every field is the concept's as
+// versionFile is a concept with the file of one of its versions: every field is the concept's as
 // it stands, and Content is what version n wrote. A version the concept never had is a NoVersionError,
-// which is not found; so is a concept that is not there. The file is answered, so it is a direct read.
-func (s *Service) ConceptAtVersion(ctx context.Context, tok *store.Token, slug, conceptPath string, n int) (*ConceptView, error) {
-	v, err := s.versionFile(ctx, tok, slug, conceptPath, n)
-	if err != nil {
-		return nil, err
-	}
-	s.CountRead(v)
-	return v, nil
-}
-
-// versionFile is ConceptAtVersion without the count.
+// which is not found; so is a concept that is not there.
 func (s *Service) versionFile(ctx context.Context, tok *store.Token, slug, conceptPath string, n int) (*ConceptView, error) {
 	b, c, err := s.browserConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
@@ -159,21 +152,6 @@ type SectionView struct {
 	Next     string   // the heading that follows, "" at the last
 	Content  string   // the text under the heading, up to the next heading, as the file holds it
 	Headings []string // the body's headings, top to bottom, each once
-}
-
-// ConceptSection is a concept and one section of its file: the text under the heading the name
-// addresses, as a section edit addresses one. n is the version read, 0 the latest. A name that
-// addresses several sections is invalid. A Task's section is read like any other's. A section the
-// file has is a direct read; one it has not is none — its headings are named, and no text is answered.
-func (s *Service) ConceptSection(ctx context.Context, tok *store.Token, slug, conceptPath, section string, n int) (*ConceptView, *SectionView, error) {
-	v, sec, err := s.ReadFile(ctx, tok, slug, conceptPath, section, n)
-	if err != nil {
-		return nil, nil, err
-	}
-	if sec.Found {
-		s.CountRead(v)
-	}
-	return v, sec, nil
 }
 
 // ReadFile is the file a door is asked for, and it counts nothing: the latest file, that of version

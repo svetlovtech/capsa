@@ -10,8 +10,8 @@ import (
 )
 
 // A concept read at a version carries that version's file under the concept's own fields; a version it
-// never had is not found.
-func TestConceptAtVersion(t *testing.T) {
+// never had is not found. The read counts nothing here: a door counts it once it answers.
+func TestReadFileAtAVersion(t *testing.T) {
 	f := newServiceFixture(t)
 	ctx := t.Context()
 	tok := &store.Token{Scopes: []string{store.ScopeRead, store.ScopeWrite}}
@@ -26,13 +26,17 @@ func TestConceptAtVersion(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, i+1, mustVersion(t, f, path), "the write made version %d", i+1)
 	}
+	at := func(n int) (*ConceptView, error) {
+		v, _, err := f.svc.ReadFile(ctx, tok, f.slug, path, "", n)
+		return v, err
+	}
 
-	first, err := f.svc.ConceptAtVersion(ctx, tok, f.slug, path, 1)
+	first, err := at(1)
 	require.NoError(t, err)
 	assert.Equal(t, files[0], first.Content, "the file as version 1 wrote it")
 	assert.Equal(t, 3, first.Version, "the concept's version is the latest, whatever version was read")
 	assert.Equal(t, path, first.Path)
-	third, err := f.svc.ConceptAtVersion(ctx, tok, f.slug, path, 3)
+	third, err := at(3)
 	require.NoError(t, err)
 	assert.Equal(t, files[2], third.Content)
 	today, err := f.svc.GetConcept(ctx, tok, f.slug, path)
@@ -41,11 +45,11 @@ func TestConceptAtVersion(t *testing.T) {
 
 	// A version the concept never had, and one below the first, are not found.
 	for _, n := range []int{0, -1, 4} {
-		_, err := f.svc.ConceptAtVersion(ctx, tok, f.slug, path, n)
+		_, err := at(n)
 		assert.ErrorIs(t, err, store.ErrNotFound, "version %d", n)
 	}
 	// A concept that is not there is not found, at any version.
-	_, err = f.svc.ConceptAtVersion(ctx, tok, f.slug, "notes/never", 1)
+	_, _, err = f.svc.ReadFile(ctx, tok, f.slug, "notes/never", "", 1)
 	assert.ErrorIs(t, err, store.ErrNotFound)
 	assert.NotErrorIs(t, err, ErrNoBundle)
 }

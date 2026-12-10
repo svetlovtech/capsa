@@ -202,19 +202,6 @@ func (s *Service) BundleReadsOf(ctx context.Context, slug string) (*BundleReadCo
 	return &BundleReadCounts{Slug: slug, NeverReturned: never, ReturnedNeverOpened: neverOpened}, nil
 }
 
-// ListConcepts lists the concepts of a bundle under a prefix.
-func (s *Service) ListConcepts(ctx context.Context, tok *store.Token, slug, prefix string, includeNotCurrent bool) ([]store.ConceptSummary, error) {
-	b, err := s.bundle(ctx, slug)
-	if err != nil {
-		return nil, err
-	}
-	if err := visible(tok, b); err != nil {
-		return nil, err
-	}
-	concepts, err := s.repo.ListConcepts(ctx, b.Slug, NormalizePath(prefix), includeNotCurrent)
-	return concepts, wrap("list concepts", err)
-}
-
 // Page sizes of a bundle listing.
 const (
 	DefaultListLimit = 200
