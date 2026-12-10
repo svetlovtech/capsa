@@ -33,7 +33,7 @@ func (s *Store) ChangesOf(_ context.Context, _ int64, _ int, _ []string, _ strin
 	return nil, 0, notBuilt("ChangesOf")
 }
 
-func (s *Store) FirstChangeSince(_ context.Context, _ time.Time) (_ int64, _ bool, _ error) {
+func (s *Store) FirstChangeSince(_ context.Context, _ time.Time) (seq int64, ok bool, err error) {
 	return 0, false, notBuilt("FirstChangeSince")
 }
 

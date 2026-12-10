@@ -14,7 +14,7 @@ import (
 
 // A concept is one row of one bundle, unique by its key: the bundle's slug, a slash, and its path. What a statement
 // filters on, guards by or orders by is a column; the rest is one jsonb, read whole and stored as written. Its tags
-// are rows of their own, stored once under their name.
+// are rows of their own too, each name stored once under it: what a search and a listing filter by.
 
 // conceptData is what a concept's data holds.
 type conceptData struct {
@@ -27,6 +27,9 @@ type conceptData struct {
 	// StaleMalformed says the file's `stale_after` could not be read as an instant.
 	StaleMalformed bool `json:"stale_malformed,omitempty"`
 	// LinkPaths are the distinct paths the concept's links name, in order: what a relink reads.
+	// Tags are the concept's tags as its file names them, a name twice kept twice: what a read of the concept
+	// answers. concept_tags holds each name once, for a search and a listing that filter by a tag.
+	Tags        []string `json:"tags,omitempty"`
 	LinkPaths   []string `json:"link_paths,omitempty"`
 	Frontmatter string   `json:"frontmatter"`
 	Body        string   `json:"body"`
@@ -56,7 +59,7 @@ func (d *conceptData) raw() ([]byte, error) {
 func conceptDataOf(c *store.Concept, linkPaths []string) conceptData {
 	d := conceptData{
 		Title: c.Title, Description: c.Description, SupersededBy: c.SupersededBy, TrustTier: c.TrustTier,
-		StaleMalformed: c.StaleMalformed, LinkPaths: linkPaths, CreatedBy: c.CreatedBy,
+		StaleMalformed: c.StaleMalformed, Tags: c.Tags, LinkPaths: linkPaths, CreatedBy: c.CreatedBy,
 		Frontmatter: string(c.Frontmatter), Body: c.Body, Content: c.Content,
 	}
 	if c.StaleAfter != nil {
@@ -66,7 +69,7 @@ func conceptDataOf(c *store.Concept, linkPaths []string) conceptData {
 	return d
 }
 
-// scanConcept decodes one row of conceptColumns. The tags are not in it: they are read apart (tagsOf).
+// scanConcept decodes one row of conceptColumns. The tags are in the row's data: as its file names them.
 func scanConcept(scan func(dest ...any) error) (*store.Concept, error) {
 	var (
 		c    store.Concept
@@ -86,6 +89,7 @@ func scanConcept(scan func(dest ...any) error) (*store.Concept, error) {
 		c.StaleAfter = &at
 	}
 	c.StaleMalformed = d.StaleMalformed
+	c.Tags = d.Tags
 	c.Frontmatter, c.Body, c.Content, c.CreatedBy = []byte(d.Frontmatter), d.Body, d.Content, d.CreatedBy
 	if rank.Valid {
 		r := rank.Int64
@@ -93,25 +97,6 @@ func scanConcept(scan func(dest ...any) error) (*store.Concept, error) {
 	}
 	c.CreatedAt, c.UpdatedAt = utc(c.CreatedAt), utc(c.UpdatedAt)
 	return &c, nil
-}
-
-// tagsOf reads a concept's tags in the order its file names them: nil when it carries none.
-func tagsOf(ctx context.Context, q querier, conceptID int64) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT t.name FROM concept_tags ct JOIN tags t ON t.id = ct.tag_id
-		WHERE ct.concept_id = $1 ORDER BY ct.position`, conceptID)
-	if err != nil {
-		return nil, mapErr(err)
-	}
-	defer func() { _ = rows.Close() }()
-	var tags []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, mapErr(err)
-		}
-		tags = append(tags, name)
-	}
-	return tags, mapErr(rows.Err())
 }
 
 // GetConcept returns the concept by bundle and path: the bundle's slug by its id, then the concept by its key — two
@@ -132,7 +117,7 @@ func (s *Store) GetConceptOf(ctx context.Context, b *store.Bundle, path string) 
 	return s.conceptByKey(ctx, b.Slug+"/"+path)
 }
 
-// conceptByKey reads one concept by its key with its tags; one that is not there is ErrNotFound.
+// conceptByKey reads one concept by its key, its tags with it: they are in its row. One that is not there is ErrNotFound.
 func (s *Store) conceptByKey(ctx context.Context, key string) (*store.Concept, error) {
 	c, err := scanConcept(s.db.QueryRowContext(ctx, `SELECT `+conceptColumns+` FROM concepts c WHERE c.key = $1`, key).Scan)
 	if err != nil {
@@ -140,9 +125,6 @@ func (s *Store) conceptByKey(ctx context.Context, key string) (*store.Concept, e
 			return nil, store.ErrNotFound
 		}
 		return nil, fmt.Errorf("get concept: %w", mapErr(err))
-	}
-	if c.Tags, err = tagsOf(ctx, s.db, c.ID); err != nil {
-		return nil, fmt.Errorf("get concept: %w", err)
 	}
 	return c, nil
 }

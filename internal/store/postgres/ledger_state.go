@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"io/fs"
 )
 
@@ -28,9 +30,16 @@ func ReadState(ctx context.Context, db *sql.DB, fsys fs.FS) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	applied, err := appliedRows(ctx, db)
+	// The ledger is read on one connection, as Apply reads it on the one that holds its lock.
+	conn, err := db.Conn(ctx)
 	if err != nil {
-		if stateOf(err) != missingTable {
+		return State{}, fmt.Errorf("a connection for the ledger: %w", mapErr(err))
+	}
+	defer func() { _ = conn.Close() }()
+	applied, err := appliedRows(ctx, conn)
+	if err != nil {
+		// appliedRows answers the package's own error by the code alone: the driver's is not kept.
+		if refused, ok := errors.AsType[*Error](err); !ok || refused.SQLState != missingTable {
 			return State{}, err
 		}
 		applied = nil

@@ -14,7 +14,7 @@ func (s *Store) EnsureSubstring(_ context.Context) error {
 	return notBuilt("EnsureSubstring")
 }
 
-func (s *Store) FillTextNorm(_ context.Context, _ string, _ int, _ ...store.SendOption) (int, string, bool, error) {
+func (s *Store) FillTextNorm(_ context.Context, _ string, _ int, _ ...store.SendOption) (made int, last string, more bool, err error) {
 	return 0, "", false, notBuilt("FillTextNorm")
 }
 
