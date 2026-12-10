@@ -277,12 +277,18 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	assert.ElementsMatch(t, []store.Neighbor{{Path: "notes/fact", Kind: okf.EdgeLink, Out: true}, {Path: "notes/fact", Kind: okf.EdgeLink, Out: false}}, nb,
 		"the stored file's links, both ways")
 
-	// The rows: the import's own, carrying the count; none for the task.
-	audit := mustAudit(t, repo, auditBundleImport, root)
-	assert.EqualValues(t, 1, mustKey(t, audit.Detail, "conflicts"))
+	// The rows: the import stored nothing, so it is no change and writes no row of its own, as the
+	// task writes none; the log still says what was left alone.
+	rows := 0
+	for _, a := range auditEntries(t, repo) {
+		if a.Action == auditBundleImport && a.Path == root {
+			rows++
+		}
+	}
+	assert.Equal(t, 1, rows, "the first import's row alone: the second changed nothing")
 	page, err := svc.Changes(t.Context(), holder, new(since.Next), "", 0)
 	require.NoError(t, err)
-	assert.Equal(t, []string{auditBundleImport}, kinds(page), "a kept or a conflicting task is no change: no row, in the feed or the log")
+	assert.Empty(t, kinds(page), "a kept or a conflicting task is no change: no row, in the feed or the log, and neither is the import")
 	assert.Contains(t, logs.String(), "import left files alone")
 	assert.Contains(t, logs.String(), "count=1")
 	assert.Contains(t, logs.String(), "paths=[tasks/held]")
@@ -307,7 +313,7 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	nb, err = repo.ListNeighbors(t.Context(), held.ID)
 	require.NoError(t, err)
 	assert.Len(t, nb, 2, "fact ↔ held still")
-	audit = mustAudit(t, repo, auditBundleImport, root)
+	audit := mustAudit(t, repo, auditBundleImport, root)
 	pruned, ok := mustKey(t, audit.Detail, "prune").(map[string]any)
 	require.True(t, ok)
 	assert.EqualValues(t, 1, pruned["kept_native"])
@@ -572,7 +578,7 @@ func TestTokenScopesAndBundles(t *testing.T) {
 	_, err = svc.CreateBundle(t.Context(), "admin", "kb", "", "")
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), tok, "kb", "a", "---\ntype: x\n---\n")
-	require.ErrorIs(t, err, ErrForbidden)
+	require.ErrorIs(t, err, ErrNoBundle, "another bundle answers as an unknown one")
 	require.NoError(t, svc.RevokeToken(t.Context(), "admin", tok.ID))
 	_, err = svc.Authenticate(t.Context(), plaintext)
 	require.ErrorIs(t, err, ErrForbidden)
@@ -810,10 +816,15 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		assert.Empty(t, res.Hits, "%s: a range nothing was written in answers nothing", name)
 	}
 
-	_, _, err = svc.PutConcept(t.Context(), reader, fixtureBeta, "x", "---\ntype: x\n---\nзапись\n")
-	require.ErrorIs(t, err, ErrForbidden, "a write into a foreign bundle is forbidden: the restriction holds on writes too")
-	_, _, err = svc.PutConcept(t.Context(), reader, fixtureAlpha, "x", "---\ntype: x\n---\nзапись\n")
-	require.NoError(t, err, "and the token's own bundle is open to its writes")
+	// The same on a write: a foreign bundle answers as a slug that does not exist, text for text.
+	put := func(slug string) error {
+		_, _, err := svc.PutConcept(t.Context(), reader, slug, "x", "---\ntype: x\n---\nзапись\n")
+		return err
+	}
+	err = put(fixtureBeta)
+	require.ErrorIs(t, err, ErrNoBundle, "a write into a foreign bundle is not found: the restriction holds on writes too")
+	assert.EqualError(t, put("no-such-bundle"), strings.Replace(err.Error(), fixtureBeta, "no-such-bundle", 1), "an unknown slug answers the same")
+	require.NoError(t, put(fixtureAlpha), "and the token's own bundle is open to its writes")
 
 	// The literal search (memory_grep) holds the same restriction: a line of the other bundle
 	// never shows, and a foreign bundle reads as not found. Its needle's bounds are

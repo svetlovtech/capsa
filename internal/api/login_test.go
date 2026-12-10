@@ -34,13 +34,14 @@ const (
 	aliceBad      = `{"login":"alice","password":"wrong password"}`
 )
 
-// from is a request to h from a loopback peer, as the browser sends it: the
-// console's site named. The headers given replace the site. httptest's own
-// peer is not loopback and its request names no site: both are refused.
+// from is a request to h from a loopback peer, as the browser sends it: under
+// a loopback host and the console's site named. The headers given replace the
+// site. httptest's own peer is not loopback, its request names another host and
+// names no site: all three are refused.
 func from(t *testing.T, method, path, body string, headers ...string) *http.Request {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
-	req.RemoteAddr = "127.0.0.1:4000"
+	req.RemoteAddr, req.Host = "127.0.0.1:4000", "127.0.0.1:8116"
 	req.Header.Set(headerSecFetchSite, "same-origin")
 	for i := 0; i+1 < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
@@ -235,6 +236,17 @@ func TestLoginRoutesAnswerLoopbackAlone(t *testing.T) {
 	}
 	assert.Equal(t, http.StatusUnauthorized, outside(http.MethodGet, "/api/admin/bundles", "").Code)
 	assert.Equal(t, http.StatusOK, outside(http.MethodGet, "/api/admin/bundles", credentialBearer).Code)
+
+	// From loopback under another host: the same 404, and nothing of the login
+	// runs — four wrong passwords under that name spend none of the failures.
+	for _, host := range []string{"console.example.test:8116", "192.0.2.1:8116"} {
+		for range 4 {
+			req := from(t, http.MethodPost, "/api/admin/login", aliceBad)
+			req.Host = host
+			assert.Equal(t, http.StatusNotFound, write(h, req).Code, host)
+		}
+	}
+	assert.Equal(t, http.StatusNoContent, write(h, from(t, http.MethodPost, "/api/admin/login", aliceGood)).Code, "the good login is not throttled")
 
 	// Every other method too: from outside each method reads as an unknown path — the status, the
 	// headers, the body — and from loopback a wrong one keeps the mux's 405 with Allow.
