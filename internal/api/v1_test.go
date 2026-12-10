@@ -86,7 +86,7 @@ func (f *v1Fix) path(pattern, slug string) string {
 
 // TestV1Routes walks every line of /api/v1: with a token that has its scope the answer's status is
 // the documented one and its body validates against the document's schema; without the scope it is
-// 403; and for a token restricted to another bundle a read of it is 404 and a write into it 403.
+// 403; and for a token restricted to another bundle every route of it is 404, as for an unknown one.
 func TestV1Routes(t *testing.T) {
 	f := newV1Fix(t)
 	// The seeded flow's statuses where the task's state decides: the claim
@@ -159,28 +159,33 @@ func v1Query(pattern string) string {
 		return "?since=0"
 	case "/bundles/{slug}/tasks/notes":
 		return "?path=tasks/first"
+	case "/bundles/{slug}/tasks/edit":
+		return "?path=tasks/first"
 	}
 	return ""
 }
 
-// TestV1BundleRestriction: a token restricted to ops reads else as not found
-// (404), lists its bundles alone, and writes into else as refused (403).
+// TestV1BundleRestriction: a token restricted to ops finds else as not found
+// (404) on every route, a read and a write alike — the text of a bundle that
+// does not exist — lists its bundles alone, and writes into ops as before.
 func TestV1BundleRestriction(t *testing.T) {
 	f := newV1Fix(t)
 	for _, rt := range (&Handler{}).routes() {
-		if !rt.v1 {
-			continue
-		}
-		path := f.path(rt.pattern, "else")
-		if !strings.Contains(rt.pattern, "{slug}") {
+		if !rt.v1 || !strings.Contains(rt.pattern, "{slug}") {
 			continue // below: the reads that name no bundle
 		}
-		want := http.StatusNotFound
-		if rt.method != http.MethodGet {
-			want = http.StatusForbidden
-		}
-		assert.Equal(t, want, call(t, f.h, rt.method, path+v1Query(rt.pattern), f.other, v1Body(rt)).status, "%s %s of a foreign bundle", rt.method, rt.pattern)
+		name := rt.method + " " + rt.pattern
+		path := f.path(rt.pattern, "else")
+		r := call(t, f.h, rt.method, path+v1Query(rt.pattern), f.other, v1Body(rt))
+		assert.Equal(t, http.StatusNotFound, r.status, "%s of a foreign bundle: %s", name, r.raw)
+		unknown := call(t, f.h, rt.method, f.path(rt.pattern, "ghost")+v1Query(rt.pattern), f.other, v1Body(rt))
+		assert.Equal(t, unknown.raw, strings.Replace(r.raw, "else", "ghost", 1), "%s: a foreign bundle answers as an unknown one", name)
+		assert.NotContains(t, r.raw, "may not access", name)
 	}
+	// Its own bundle is written as before.
+	assert.Equal(t, http.StatusOK, call(t, f.h, "PUT", f.path("/bundles/{slug}/concepts/{path...}", "ops"), f.other,
+		`{"content":"---\ntype: How-to\n---\nWritten by a token of the bundle.\n"}`).status, "a put into its own bundle")
+	assert.Equal(t, http.StatusCreated, call(t, f.h, "POST", f.path("/bundles/{slug}/tasks/notes", "ops"), f.other, `{"path":"tasks/first","text":"kept"}`).status, "a note into its own bundle")
 	// A read that names a foreign bundle answers 404, named in the query as
 	// in the path; one that names no bundle answers the token's own view.
 	r := call(t, f.h, "GET", V1Prefix+"/search?q=деплой&bundle=else", f.other, "")
