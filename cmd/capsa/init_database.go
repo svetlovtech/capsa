@@ -274,8 +274,10 @@ func (f *initServerFacts) readNames(ctx context.Context, admin *sql.DB, opt init
 	case !errors.Is(err, sql.ErrNoRows):
 		return initRead("the role "+opt.Role, err)
 	}
+	// A database's comment is a shared object's: shobj_description reads it from any database of the cluster;
+	// obj_description reads the per-database catalogue and answers nothing here.
 	owner := ""
-	err = admin.QueryRowContext(ctx, `SELECT pg_get_userbyid(datdba), COALESCE(obj_description(oid, 'pg_database'), '') = $2 FROM pg_database WHERE datname = $1`,
+	err = admin.QueryRowContext(ctx, `SELECT pg_get_userbyid(datdba), COALESCE(shobj_description(oid, 'pg_database'), '') = $2 FROM pg_database WHERE datname = $1`,
 		opt.Database, initDatabaseMark).Scan(&owner, &marked)
 	switch {
 	case err == nil:
@@ -571,7 +573,10 @@ func initNotSuperuser(ctx context.Context, db *sql.DB) error {
 			missing = append(missing, &postgres.ExtensionMissingError{Name: name})
 		}
 	}
-	if len(missing) == 0 && !facts.Preloaded {
+	// A server that was started without the library is named as the third thing: the line is a start's to have,
+	// and an administrator reads all three together. When the extension is not installed Inspect answers
+	// Preloaded false, as a probe needs the extension.
+	if !facts.Preloaded {
 		missing = append(missing, &postgres.LibraryNotLoadedError{})
 	}
 	if len(missing) == 0 {
