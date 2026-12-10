@@ -270,6 +270,12 @@ keeps nothing does not walk the whole index). The score is `1 −` the cosine
 distance. The order among equal scores is set in Go: the nearest first, among
 equals the older concept, then the chunk's place.
 
+The bound is of the tuples the scan visits, and the filter stands behind the
+index in the plan: when the tuples nearest the query belong to other bundles —
+a token restricted to a small bundle — the statement answers fewer rows than
+the limit asks, or none. How a restriction and this bound behave together is
+measured at one scale, 5,758 chunks; nothing is claimed at a greater one.
+
 The plan is the planner's. On a small installation it may choose an exact scan
 with a sort over the index; nothing is forced either way.
 
