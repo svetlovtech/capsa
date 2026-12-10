@@ -11,7 +11,8 @@ import (
 // file of their own; the rest of the log — the feed, the pulse, the seek — is the audit family's.
 
 // auditColumns is what a read of the log's rows selects, in scanAuditEntry's order. The actor is in the row's data.
-const auditColumns = `seq, data->>'actor', action, COALESCE(path, ''), COALESCE(data->'detail', '{}'), at`
+// auditColumns is read without a NULL: a row written with no actor answers an empty one, as the writer was given.
+const auditColumns = `seq, COALESCE(data->>'actor', ''), action, COALESCE(path, ''), COALESCE(data->'detail', '{}'), at`
 
 // scanAuditEntry decodes one row of auditColumns: who did what to which concept, and when.
 func scanAuditEntry(scan func(dest ...any) error) (store.AuditEntry, error) {
