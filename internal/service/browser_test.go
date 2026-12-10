@@ -43,11 +43,13 @@ func TestReadFileAtAVersion(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, third.Content, today.Content, "the latest version is today's file")
 
-	// A version the concept never had, and one below the first, are not found.
-	for _, n := range []int{0, -1, 4} {
-		_, err := at(n)
-		assert.ErrorIs(t, err, store.ErrNotFound, "version %d", n)
-	}
+	// Without a version the latest file is read, as a door that names none reads it; a version the
+	// concept never had is not found.
+	none, err := at(0)
+	require.NoError(t, err)
+	assert.Equal(t, files[2], none.Content)
+	_, err = at(4)
+	assert.ErrorIs(t, err, store.ErrNotFound, "version 4")
 	// A concept that is not there is not found, at any version.
 	_, _, err = f.svc.ReadFile(ctx, tok, f.slug, "notes/never", "", 1)
 	assert.ErrorIs(t, err, store.ErrNotFound)
