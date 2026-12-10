@@ -12,10 +12,8 @@ import (
 )
 
 // The audit log as its own writes make it: a row of a transaction of its own, and the log read page by page.
-// The change feed over the same rows is in changes.go.
-
-// auditColumns is what a read of the audit log selects, in the order an AuditEntry is answered.
-const auditColumns = `seq, COALESCE(data->>'actor', ''), action, COALESCE(path, ''), data->'detail', at`
+// The change feed over the same rows is in changes.go; the two reads every lifted test asserts through —
+// RecentAudit and AuditHead — are in audit_read.go, with the columns a read of the log selects.
 
 // Audit records who did what to which concept, as a transaction of its own: the row alone, never inside another
 // write's. tokenID and bundleID may be empty; detail may be nil (an empty object then). A bundle that is gone
@@ -89,16 +87,6 @@ func (s *Store) WriteAudit(ctx context.Context, a store.AuditRow, c *store.Conce
 	return nil
 }
 
-// scanAudit decodes one row of auditColumns: the row as it is stored, its time the server's, in UTC.
-func scanAudit(scan func(dest ...any) error) (store.AuditEntry, error) {
-	var e store.AuditEntry
-	if err := scan(&e.ID, &e.Actor, &e.Action, &e.Path, &e.Detail, &e.CreatedAt); err != nil {
-		return store.AuditEntry{}, err
-	}
-	e.CreatedAt = utc(e.CreatedAt)
-	return e, nil
-}
-
 // AuditAfter returns up to limit audit rows after the cursor since, oldest first — a page of the log read from
 // where the last one stopped, never the newest rows of the whole log again. Every row is shown, with its
 // detail, the feed's hidden kinds among them. A limit of zero or less is no rows.
@@ -113,7 +101,7 @@ func (s *Store) AuditAfter(ctx context.Context, since int64, limit int) ([]store
 	defer func() { _ = rows.Close() }()
 	out := []store.AuditEntry{}
 	for rows.Next() {
-		e, err := scanAudit(rows.Scan)
+		e, err := scanAuditEntry(rows.Scan)
 		if err != nil {
 			return nil, fmt.Errorf("audit after: %w", mapErr(err))
 		}

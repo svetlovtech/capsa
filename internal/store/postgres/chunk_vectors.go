@@ -1,0 +1,133 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+
+	"github.com/pgvector/pgvector-go"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The indexer's own write and the sidecar's. A vector is stored under the version of the concept it was cut from,
+// and only on a chunk pending for the model: never over the model's own. No audit row and no number: a vector is
+// not knowledge.
+
+// usableVector says whether a vector can be stored: the configured width, finite, not all zero. With no width — no
+// embeddings provider — nothing is stored.
+func (s *Store) usableVector(v []float32) bool {
+	if len(v) != s.dim || s.dim <= 0 {
+		return false
+	}
+	var norm float64
+	for _, x := range v {
+		if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
+			return false
+		}
+		norm += float64(x) * float64(x)
+	}
+	return norm > 0
+}
+
+// SetChunkEmbeddings stores the vectors of a concept's chunks — ords[i] takes vecs[i] — under the concept's
+// version: a late answer, for a concept rewritten meanwhile, sets nothing. A chunk takes a vector only while it is
+// pending for the model. Every vector is checked before anything is sent; one unusable refuses the call and nothing
+// is written. The count is the chunks set.
+func (s *Store) SetChunkEmbeddings(ctx context.Context, conceptID int64, version int, model string, ords []int, vecs [][]float32) (int, error) {
+	if len(ords) != len(vecs) {
+		return 0, fmt.Errorf("store embeddings: %d ords for %d vectors", len(ords), len(vecs))
+	}
+	for i, ord := range ords {
+		if !s.usableVector(vecs[i]) {
+			return 0, fmt.Errorf("store embeddings: chunk %d has an unusable vector (length %d, NaN, Inf or all zero; the width is %d)", ord, len(vecs[i]), s.dim)
+		}
+	}
+	return setVectors(ctx, s.db, "store embeddings", conceptID, version, model, ords, vecs)
+}
+
+// execer is what setVectors asks of: the pool, or the transaction of a write.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// setVectors is one statement: each chunk named takes its vector and the model that made it, and leaves the page of
+// the pending — only while the concept stands at the version and the chunk is pending for the model. The count is
+// the chunks it set.
+func setVectors(ctx context.Context, q execer, op string, conceptID int64, version int, model string, ords []int, vecs [][]float32) (int, error) {
+	if len(ords) == 0 {
+		return 0, nil
+	}
+	res, err := q.ExecContext(ctx, `UPDATE chunks k SET embedding = v.vec, embedding_model = $3, pending = false, queued = NULL
+		FROM unnest($4::int[], $5::vector[]) AS v(ord, vec)
+		WHERE k.concept_id = $1 AND k.ord = v.ord AND $2 = (SELECT c.version FROM concepts c WHERE c.id = $1)
+			AND `+fmt.Sprintf(chunkPending, "k", 3),
+		conceptID, version, model, ords, vectorArray(vecs))
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	n, err := res.RowsAffected()
+	return int(n), mapErr(err)
+}
+
+// vectorArray is vectors as the text of a vector[]: each in pgvector's own form, quoted, in braces.
+func vectorArray(vecs [][]float32) string {
+	var b strings.Builder
+	b.WriteByte('{')
+	for i, v := range vecs {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('"')
+		b.WriteString(pgvector.NewVector(v).String())
+		b.WriteByte('"')
+	}
+	b.WriteByte('}')
+	return b.String()
+}
+
+// vectorOf is a vector the database answered as text.
+func vectorOf(text string) ([]float32, error) {
+	var v pgvector.Vector
+	if err := v.Parse(text); err != nil {
+		return nil, fmt.Errorf("a stored vector: %w", err)
+	}
+	return v.Slice(), nil
+}
+
+// StoreChunkVectors stores the vectors of concepts' chunks as the indexer does, each under its concept's version:
+// the sidecar of an import. One transaction holds everything the caller gives it, so it stands whole or none of it
+// does; awaited has nothing to decide here, a call that returns has committed. No audit row. Every vector is
+// checked before anything is written; one unusable refuses the page.
+func (s *Store) StoreChunkVectors(ctx context.Context, identity string, in []store.ConceptVectorsIn, _ bool) (int, error) {
+	if len(in) == 0 {
+		return 0, nil
+	}
+	if identity == "" {
+		return 0, errors.New("store vectors: no identity")
+	}
+	for _, c := range in {
+		if len(c.Ords) != len(c.Vectors) {
+			return 0, fmt.Errorf("store vectors: concept %d: %d ords for %d vectors", c.ID, len(c.Ords), len(c.Vectors))
+		}
+		for i, ord := range c.Ords {
+			if !s.usableVector(c.Vectors[i]) {
+				return 0, fmt.Errorf("store vectors: concept %d chunk %d has an unusable vector (length %d, NaN, Inf or all zero; the width is %d)", c.ID, ord, len(c.Vectors[i]), s.dim)
+			}
+		}
+	}
+	stored := 0
+	err := s.transact(ctx, func(tx *sql.Tx) error {
+		for _, c := range in {
+			n, err := setVectors(ctx, tx, "store vectors", c.ID, c.Version, identity, c.Ords, c.Vectors)
+			stored += n
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return stored, err
+}

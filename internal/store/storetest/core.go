@@ -3,6 +3,7 @@ package storetest
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -387,6 +388,387 @@ func Core(t *testing.T, newStore Factory) {
 			assert.NoError(t, err, path)
 		}
 	})
+
+	// putChunks stores a concept of three chunks, each headed by the concept's path, and gives the middle one a
+	// vector of the model m: the seed of the tests of the chunks.
+	putChunks := func(t *testing.T, r store.Store) (*store.Bundle, store.UpsertConceptResult) {
+		t.Helper()
+		b := seedBundle(t, r, "kb")
+		res, err := r.UpsertConceptIn(t.Context(), coreConcept(b.ID, "a", "three chunks"), b, actorEditor, store.WriteOptions{Chunks: []store.ChunkInput{
+			{Ord: 0, Heading: "a", Text: "first"}, {Ord: 1, Heading: "a", Text: "second"}, {Ord: 2, Heading: "a", Text: "third"}}})
+		require.NoError(t, err)
+		n, err := r.SetChunkEmbeddings(t.Context(), res.ID, 1, "m", []int{1}, [][]float32{unitVector(1)})
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+		return b, res
+	}
+
+	// The chunks of one concept: in ordinal order, after a bound, each with the size and the hash of its text and
+	// the state of its vector — pending by the exact rule — and never the text nor the vector.
+	t.Run("the chunks of one concept are listed with the state of their vectors", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		_, res := putChunks(t, r)
+
+		chunks, err := r.ListChunksOf(ctx, res.ID, -1, 0, "m")
+		require.NoError(t, err)
+		assert.Equal(t, []store.ChunkSummary{
+			{Ord: 0, Heading: "a", Size: 5, Hash: fingerprint("a", "first"), Pending: true},
+			{Ord: 1, Heading: "a", Size: 6, Hash: fingerprint("a", "second"), EmbeddingModel: "m"},
+			{Ord: 2, Heading: "a", Size: 5, Hash: fingerprint("a", "third"), Pending: true},
+		}, chunks)
+
+		// With no model named every vector is as good as any other's: only a missing one is pending.
+		chunks, err = r.ListChunksOf(ctx, res.ID, -1, 0, "")
+		require.NoError(t, err)
+		assert.Equal(t, []bool{true, false, true}, []bool{chunks[0].Pending, chunks[1].Pending, chunks[2].Pending})
+
+		// A bound and a limit cut the page; the pending rule holds inside it.
+		chunks, err = r.ListChunksOf(ctx, res.ID, 0, 1, "m")
+		require.NoError(t, err)
+		assert.Equal(t, []int{1}, []int{chunks[0].Ord})
+		assert.False(t, chunks[0].Pending)
+		chunks, err = r.ListChunksOf(ctx, res.ID, 0, 0, "m")
+		require.NoError(t, err)
+		assert.Equal(t, []int{1, 2}, []int{chunks[0].Ord, chunks[1].Ord})
+
+		chunks, err = r.ListChunksOf(ctx, goneID, -1, 0, "m")
+		require.NoError(t, err)
+		assert.Empty(t, chunks, "a concept that is not there has none")
+	})
+
+	// The chunks of one concept that are pending for a model, in ordinal order, each with its concept's path,
+	// version and title: what a write of that concept embeds. Another model's vector is pending too, and the read
+	// writes nothing.
+	t.Run("the pending chunks of one concept are listed for its write", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		_, res := putChunks(t, r)
+
+		pending, err := r.ListPendingChunksOf(ctx, res.ID, "m")
+		require.NoError(t, err)
+		require.Len(t, pending, 2)
+		assert.Equal(t, []int{0, 2}, []int{pending[0].Ord, pending[1].Ord})
+		assert.Equal(t, store.PendingChunk{ConceptID: res.ID, Ord: 0, Path: "a", Heading: "a", Text: "first", Version: 1, Title: "a"}, pending[0])
+
+		pending, err = r.ListPendingChunksOf(ctx, res.ID, "other")
+		require.NoError(t, err)
+		assert.Len(t, pending, 3, "a vector another model made is pending for this one")
+		pending, err = r.ListPendingChunksOf(ctx, res.ID, "")
+		require.NoError(t, err)
+		assert.Len(t, pending, 2, "with no model named only a missing one is")
+		pending, err = r.ListPendingChunksOf(ctx, goneID, "m")
+		require.NoError(t, err)
+		assert.Empty(t, pending, "a concept that is not there has none")
+	})
+
+	// The sidecar's read: a page of a bundle's concepts with their chunks — the import's, with the model of each
+	// vector and no vector; the export's, the vectors one identity made — and the files by their keys.
+	t.Run("a page of concepts comes with its chunks, and the files by their keys", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		b, res := putChunks(t, r)
+		other, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "b", "no chunks"), b, actorEditor, store.WriteOptions{})
+		require.NoError(t, err)
+
+		page, last, more, err := r.ListConceptChunks(ctx, &store.ChunkPage{Slug: "kb"})
+		require.NoError(t, err)
+		require.Len(t, page, 2)
+		assert.Equal(t, res.ID, page[0].ID)
+		assert.Equal(t, "a", page[0].Path)
+		assert.Equal(t, 1, page[0].Version)
+		assert.Equal(t, "a", page[0].Title)
+		assert.Equal(t, coreConcept(b.ID, "a", "three chunks").ContentHash, page[0].Hash)
+		assert.Nil(t, page[0].Rank)
+		require.Len(t, page[0].Chunks, 3)
+		assert.Equal(t, store.ChunkVector{Ord: 0, Heading: "a", Text: "first"}, page[0].Chunks[0], "no model made this one")
+		assert.Equal(t, store.ChunkVector{Ord: 1, Heading: "a", Text: "second", Model: "m"}, page[0].Chunks[1])
+		assert.Empty(t, page[1].Chunks, "a concept without chunks is in the page")
+		assert.Equal(t, "b", last)
+		assert.False(t, more)
+
+		page, _, _, err = r.ListConceptChunks(ctx, &store.ChunkPage{Slug: "kb", Identity: "m"})
+		require.NoError(t, err)
+		require.Len(t, page, 2)
+		assert.Equal(t, []store.ChunkVector{{Ord: 1, Heading: "a", Text: "second", Vector: unitVector(1)}}, page[0].Chunks,
+			"the identity's chunks, without the name of a model")
+		assert.Empty(t, page[1].Chunks)
+
+		// A limit of one: the first concept, and more follow; the next page is the last.
+		page, last, more, err = r.ListConceptChunks(ctx, &store.ChunkPage{Slug: "kb", Limit: 1})
+		require.NoError(t, err)
+		require.Len(t, page, 1)
+		assert.Equal(t, "a", last)
+		assert.True(t, more)
+		page, last, more, err = r.ListConceptChunks(ctx, &store.ChunkPage{Slug: "kb", After: "a", Limit: 1})
+		require.NoError(t, err)
+		require.Len(t, page, 1)
+		assert.Equal(t, "b", last)
+		assert.False(t, more)
+
+		// By keys: the concepts named, a key that is not there left out, and no more.
+		page, _, more, err = r.ListConceptChunks(ctx, &store.ChunkPage{Slug: "kb", Keys: []string{"kb/b", "kb/a", "kb/none"}})
+		require.NoError(t, err)
+		require.Len(t, page, 2)
+		assert.ElementsMatch(t, []int64{res.ID, other.ID}, []int64{page[0].ID, page[1].ID})
+		assert.False(t, more)
+
+		files, err := r.ConceptFilesByKeys(ctx, []string{"kb/b", "kb/a", "kb/none"})
+		require.NoError(t, err)
+		assert.Equal(t, []store.ConceptContent{
+			{ID: res.ID, Path: "a", Content: coreConcept(b.ID, "a", "three chunks").Content},
+			{ID: other.ID, Path: "b", Content: coreConcept(b.ID, "b", "no chunks").Content}}, files)
+		files, err = r.ConceptFilesByKeys(ctx, nil)
+		require.NoError(t, err)
+		assert.Empty(t, files)
+	})
+
+	// The sidecar's write: a concept's vectors are stored under its version, on a chunk pending for the identity
+	// alone — never over the identity's own — and nothing is stored for a concept that moved on. One unusable
+	// vector, or a count that does not match, refuses the page before anything is written.
+	t.Run("vectors are stored under the version of their concept", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		b, res := putChunks(t, r)
+		moved, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "moved", "rewritten"), b, actorEditor, store.WriteOptions{
+			Chunks: []store.ChunkInput{{Ord: 0, Heading: "moved", Text: "cut again"}}})
+		require.NoError(t, err)
+		_, err = r.UpsertConceptIn(ctx, coreConcept(b.ID, "moved", "rewritten again"), b, actorEditor, store.WriteOptions{
+			ExpectedVersion: 1, Chunks: []store.ChunkInput{{Ord: 0, Heading: "moved", Text: "cut again"}}})
+		require.NoError(t, err)
+
+		_, err = r.StoreChunkVectors(ctx, "m", []store.ConceptVectorsIn{
+			{ID: res.ID, Version: 1, Ords: []int{0}, Vectors: [][]float32{unitVector(0)}},
+			{ID: moved.ID, Version: 2, Ords: []int{0}, Vectors: [][]float32{make([]float32, store.VectorDim)}}}, false)
+		require.ErrorContains(t, err, "unusable vector")
+		_, err = r.StoreChunkVectors(ctx, "m", []store.ConceptVectorsIn{
+			{ID: res.ID, Version: 1, Ords: []int{0, 2}, Vectors: [][]float32{unitVector(0)}}}, false)
+		require.ErrorContains(t, err, "2 ords for 1 vectors")
+		_, err = r.StoreChunkVectors(ctx, "", []store.ConceptVectorsIn{{ID: res.ID}}, false)
+		require.ErrorContains(t, err, "no identity")
+		pending, err := r.ListPendingChunksOf(ctx, res.ID, "m")
+		require.NoError(t, err)
+		assert.Len(t, pending, 2, "nothing was written by a refused page")
+
+		set, err := r.StoreChunkVectors(ctx, "m", []store.ConceptVectorsIn{
+			{ID: res.ID, Version: 1, Ords: []int{0, 1, 2}, Vectors: [][]float32{unitVector(0), unitVector(2), unitVector(3)}},
+			{ID: moved.ID, Version: 1, Ords: []int{0}, Vectors: [][]float32{unitVector(4)}}}, true)
+		require.NoError(t, err)
+		assert.Equal(t, 2, set, "two chunks of a — the one that is the identity's own is left alone — and none of the concept that moved on")
+		page, _, _, err := r.ListConceptChunks(ctx, &store.ChunkPage{Slug: "kb", Identity: "m"})
+		require.NoError(t, err)
+		require.Len(t, page, 2)
+		assert.Equal(t, []store.ChunkVector{
+			{Ord: 0, Heading: "a", Text: "first", Vector: unitVector(0)},
+			{Ord: 1, Heading: "a", Text: "second", Vector: unitVector(1)},
+			{Ord: 2, Heading: "a", Text: "third", Vector: unitVector(3)}}, page[0].Chunks)
+		assert.Empty(t, page[1].Chunks)
+	})
+
+	// The indexer's write: every vector is checked before anything is sent — a zero vector, a count that does not
+	// match, a wrong width — and a refused call stores nothing. A vector lands on a pending chunk alone: never over
+	// the model's own, and a late answer for a version that is not the concept's any more stores nothing.
+	t.Run("the indexer's write stores a vector on a pending chunk alone", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		b := seedBundle(t, r, "kb")
+		res := putChunked(t, r, b, "a", "first", "second", "third")
+
+		_, err := r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{0, 1}, [][]float32{unitVector(1), make([]float32, store.VectorDim)})
+		require.ErrorContains(t, err, "store embeddings: chunk 1 has an unusable vector")
+		_, err = r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{0, 1}, [][]float32{unitVector(1)})
+		require.ErrorContains(t, err, "store embeddings: 2 ords for 1 vectors")
+		_, err = r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{0}, [][]float32{{1}})
+		require.ErrorContains(t, err, "chunk 0 has an unusable vector")
+		n, err := r.CountPendingChunks(ctx, "", "m")
+		require.NoError(t, err)
+		assert.Equal(t, 3, n, "nothing was stored")
+
+		n, err = r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{0, 1}, [][]float32{unitVector(1), unitVector(2)})
+		require.NoError(t, err)
+		assert.Equal(t, 2, n)
+		page, _, _, err := r.ListConceptChunks(ctx, &store.ChunkPage{Slug: "kb", Identity: "m"})
+		require.NoError(t, err)
+		require.Len(t, page, 1)
+		assert.Equal(t, []store.ChunkVector{
+			{Ord: 0, Heading: "a", Text: "first", Vector: unitVector(1)},
+			{Ord: 1, Heading: "a", Text: "second", Vector: unitVector(2)}}, page[0].Chunks, "a vector lands as it was sent, at the stored width")
+		page, _, _, err = r.ListConceptChunks(ctx, &store.ChunkPage{Slug: "kb"})
+		require.NoError(t, err)
+		assert.Equal(t, "m", page[0].Chunks[0].Model)
+		assert.Equal(t, "m", page[0].Chunks[1].Model)
+		assert.Equal(t, "", page[0].Chunks[2].Model, "a chunk nobody stored a vector for has none")
+
+		// Never over the model's own vector; a late answer for a version that is not the concept's any more
+		// stores nothing.
+		n, err = r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{0, 1}, [][]float32{unitVector(3), unitVector(4)})
+		require.NoError(t, err)
+		assert.Equal(t, 0, n)
+		n, err = r.SetChunkEmbeddings(ctx, res.ID, 7, "m", []int{2}, [][]float32{unitVector(5)})
+		require.NoError(t, err)
+		assert.Equal(t, 0, n)
+
+		// What a write of the concept embeds at once: its pending chunks, in order, with the concept's id, path
+		// and version.
+		pending, err := r.ListPendingChunksOf(ctx, res.ID, "m")
+		require.NoError(t, err)
+		require.Len(t, pending, 1)
+		assert.Equal(t, store.PendingChunk{ConceptID: res.ID, Ord: 2, Path: "a", Heading: "a", Text: "third", Version: 1, Title: "a"}, pending[0])
+		n, err = r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{2}, [][]float32{unitVector(3)})
+		require.NoError(t, err)
+		assert.Equal(t, 1, n)
+		pending, err = r.ListPendingChunksOf(ctx, res.ID, "m")
+		require.NoError(t, err)
+		assert.Empty(t, pending)
+		pending, err = r.ListPendingChunksOf(ctx, goneID, "m")
+		require.NoError(t, err)
+		assert.Empty(t, pending, "a concept that is not there has none")
+	})
+
+	// The page of the pending chunks over the whole installation: the concepts in the order of their keys, each
+	// chunk once in a walk, the concept behind each its own; a cursor whose concept is gone is the beginning.
+	t.Run("the pending chunks are walked in the order of the keys", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb := seedBundle(t, r, "kb")
+		other := seedBundle(t, r, "other")
+		putChunked(t, r, kb, "a", "a-0", "a-1", "a-2")
+		putChunked(t, r, other, "b", "b-0", "b-1")
+
+		page, err := r.ListPendingChunks(ctx, 3, "m")
+		require.NoError(t, err)
+		require.Len(t, page, 3)
+
+		all := make([]store.PendingChunk, 0, 2*4)
+		seen := map[store.ChunkKey]bool{}
+		key := store.ChunkKey{}
+		for range 4 {
+			page, err = r.ListPendingChunksAfter(ctx, 2, "m", key)
+			require.NoError(t, err)
+			for _, c := range page {
+				assert.False(t, seen[store.ChunkKey{ConceptID: c.ConceptID, Ord: c.Ord}], "a chunk is listed once in a walk")
+				seen[store.ChunkKey{ConceptID: c.ConceptID, Ord: c.Ord}] = true
+				// The pairing: a listed chunk's concept is its own — the heading is the concept's path.
+				assert.Equal(t, c.Path, c.Heading)
+				assert.Equal(t, fmt.Sprintf("%s-%d", c.Path, c.Ord), c.Text)
+				assert.Equal(t, 1, c.Version)
+				key = store.ChunkKey{ConceptID: c.ConceptID, Ord: c.Ord}
+				all = append(all, c)
+			}
+		}
+		assert.Len(t, all, 5, "three chunks of a, two of b, across two bundles")
+		// The order is the keys': kb/a's three chunks, then other/b's two.
+		assert.Equal(t, []string{"a", "a", "a", "b", "b"}, pendingPaths(all))
+
+		// A cursor whose concept is gone is the beginning of the page.
+		page, err = r.ListPendingChunksAfter(ctx, 10, "m", store.ChunkKey{ConceptID: goneID, Ord: 1})
+		require.NoError(t, err)
+		assert.Len(t, page, 5)
+	})
+
+	// A model switch: the old vectors stay, are counted stale and pending by the exact rule — a status read writes
+	// nothing — and are flagged by the page that adopts the model, the vector kept. The pass heals; the cursor
+	// tells what was made again from what still waits.
+	t.Run("a model switch flags the old vectors and keeps them", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb := seedBundle(t, r, "kb")
+		other := seedBundle(t, r, "other")
+		res := putChunked(t, r, kb, "a", "x", "y", "z")
+		putChunked(t, r, other, "b", "w")
+		n, err := r.SetChunkEmbeddings(ctx, res.ID, 1, pathOld, []int{0, 1, 2}, [][]float32{unitVector(1), unitVector(2), unitVector(3)})
+		require.NoError(t, err)
+		require.Equal(t, 3, n)
+
+		// The exact rule, installation-wide and per bundle: a's three vectors are the new model's to make again;
+		// b's chunk, with no vector, is pending for every model and stale for none.
+		counts := func(bundleID, model string) (pending, stale int) {
+			t.Helper()
+			pending, err := r.CountPendingChunks(ctx, bundleID, model)
+			require.NoError(t, err)
+			stale, err = r.CountStaleEmbeddings(ctx, bundleID, model)
+			require.NoError(t, err)
+			return pending, stale
+		}
+		pending, stale := counts("", modelNew)
+		assert.Equal(t, 4, pending, "pending for the new model")
+		assert.Equal(t, 3, stale, "stale for the new model")
+		pending, stale = counts(kb.ID, modelNew)
+		assert.Equal(t, 3, pending)
+		assert.Equal(t, 3, stale)
+		pending, stale = counts(other.ID, modelNew)
+		assert.Equal(t, 1, pending)
+		assert.Equal(t, 0, stale)
+		pending, stale = counts("", pathOld)
+		assert.Equal(t, 1, pending, "for the model that made them")
+		assert.Equal(t, 0, stale)
+		// With no model named only a missing vector counts: b's chunk.
+		pending, stale = counts("", "")
+		assert.Equal(t, 1, pending)
+		assert.Equal(t, 0, stale)
+
+		list, err := r.ListPendingChunks(ctx, 10, modelNew)
+		require.NoError(t, err)
+		assert.Len(t, list, 4, "the whole corpus again, b's vectorless chunk among it")
+		page, _, _, err := r.ListConceptChunks(ctx, &store.ChunkPage{Slug: "kb", Identity: pathOld})
+		require.NoError(t, err)
+		require.Len(t, page, 1)
+		require.Len(t, page[0].Chunks, 3)
+		assert.Equal(t, [][]float32{unitVector(1), unitVector(2), unitVector(3)},
+			[][]float32{page[0].Chunks[0].Vector, page[0].Chunks[1].Vector, page[0].Chunks[2].Vector}, "a flagged chunk keeps its vector")
+		pending, _ = counts(kb.ID, modelNew)
+		assert.Equal(t, 3, pending, "flagged is still pending by the exact rule")
+
+		// The pass heals.
+		n, err = r.SetChunkEmbeddings(ctx, res.ID, 1, modelNew, []int{0, 1, 2}, [][]float32{unitVector(4), unitVector(5), unitVector(6)})
+		require.NoError(t, err)
+		assert.Equal(t, 3, n, "a flagged chunk is written over: made again by the configured model")
+		// The cursor is a's first chunk: what stands after it in the page is b's vectorless chunk.
+		list, err = r.ListPendingChunksAfter(ctx, 10, modelNew, store.ChunkKey{ConceptID: res.ID, Ord: 0})
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+		assert.Equal(t, "b", list[0].Path)
+		left, err := r.ListPendingChunksOf(ctx, res.ID, modelNew)
+		require.NoError(t, err)
+		assert.Empty(t, left)
+		_, stale = counts("", modelNew)
+		assert.Equal(t, 0, stale)
+	})
+}
+
+// putChunked stores a concept with one chunk per text through the write, each chunk headed by the concept's path
+// — so a test can tell whose a listed chunk is — and gives the write's answer.
+func putChunked(t *testing.T, r store.Store, b *store.Bundle, path string, texts ...string) store.UpsertConceptResult {
+	t.Helper()
+	in := make([]store.ChunkInput, len(texts))
+	for i, text := range texts {
+		in[i] = store.ChunkInput{Ord: i, Heading: path, Text: text}
+	}
+	res, err := r.UpsertConceptIn(t.Context(), coreConcept(b.ID, path, path), b, actorEditor, store.WriteOptions{Chunks: in})
+	require.NoError(t, err)
+	return res
+}
+
+// pendingPaths is the path of the concept behind each chunk of a page, in the page's order.
+func pendingPaths(list []store.PendingChunk) []string {
+	out := make([]string, len(list))
+	for i := range list {
+		out[i] = list[i].Path
+	}
+	return out
+}
+
+// unitVector is a vector of the stored width: 1 at i, 0 elsewhere.
+func unitVector(i int) []float32 {
+	v := make([]float32, store.VectorDim)
+	v[i] = 1
+	return v
+}
+
+// fingerprint is what a listing shows of a chunk instead of its text: the heading and the text hashed together.
+func fingerprint(heading, text string) string {
+	sum := sha256.Sum256([]byte(heading + "\x00" + text))
+	return hex.EncodeToString(sum[:])
 }
 
 // The literals of the core's tests: the actors of a write, the bodies of a concept, and the id of a concept that
@@ -398,6 +780,9 @@ const (
 	textOne   = "one"
 	textTwo   = "two"
 	textThree = "three"
+
+	modelNew = "the-new-model"
+	pathOld  = "the-old-model"
 
 	goneID = int64(1) << 40
 )
