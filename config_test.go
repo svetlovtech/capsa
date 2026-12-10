@@ -679,6 +679,26 @@ func TestPrices(t *testing.T) {
 }
 
 // Validate is what the server and the commands run first: a hand-built configuration needs neither the defaults nor the env file.
+// An address capsa quotes in a refusal is masked, the fallback's and the reranker's as the server's is: a key
+// may sit in its user info. maskMarker stands for the password in the fixture.
+const maskMarker = "MARKER-what-was-sent"
+
+func TestARefusedAddressIsQuotedMasked(t *testing.T) {
+	refused := "ftp://operator:" + maskMarker + "@example.invalid/v1"
+
+	fallback := Config{HelixURL: urlHelixContainer, EmbeddingsBaseURL: urlXV1, EmbeddingsFallbackURL: refused}
+	err := fallback.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CAPSA_EMBEDDINGS_FALLBACK_URL")
+	assert.NotContains(t, err.Error(), maskMarker)
+
+	reranker := Config{HelixURL: urlHelixContainer, RerankBaseURL: refused}
+	_, err = reranker.NewReranker()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CAPSA_RERANK_BASE_URL")
+	assert.NotContains(t, err.Error(), maskMarker)
+}
+
 func TestValidate(t *testing.T) {
 	tests := []struct {
 		name string
