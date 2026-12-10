@@ -241,6 +241,7 @@ func TestTaskQueueTakesTheFirstReady(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "a", got.Path)
+	seedTask(t, r, b, "a", "done")
 	got, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "sub/", "tok3", claimant("w3"), time.Minute)
 	require.NoError(t, err)
 	require.True(t, ok)
