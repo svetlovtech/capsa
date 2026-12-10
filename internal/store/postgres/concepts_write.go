@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strconv"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -267,6 +268,7 @@ func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, ch
 	why := []any{stored.ID}
 	if token != nil {
 		args, why = append(args, token), append(why, token)
+		//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 		query += ` AND ` + rule
 	}
 	written, err := tx.ExecContext(ctx, query, args...)
@@ -336,7 +338,7 @@ func leaseRule(o store.WriteOptions, n int) (rule string, token any) {
 	case o.AnyLeaseRefuses:
 		return `(lease_token IS NULL OR lease_until <= now())`, nil
 	case o.ExceptLeaseOf != "":
-		return `(lease_token IS NULL OR lease_token = $` + fmt.Sprint(n) + `)`, o.ExceptLeaseOf
+		return `(lease_token IS NULL OR lease_token = $` + strconv.Itoa(n) + `)`, o.ExceptLeaseOf
 	}
 	return `true`, nil
 }
@@ -379,7 +381,7 @@ func readStored(ctx context.Context, q querier, key string) (*store.Concept, []c
 	if err != nil {
 		return nil, nil, mapErr(err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var chunks []chunkRow
 	for rows.Next() {
 		var k chunkRow

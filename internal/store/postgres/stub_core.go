@@ -14,7 +14,7 @@ func (s *Store) ConceptFilesByKeys(_ context.Context, _ []string) ([]store.Conce
 	return nil, notBuilt("ConceptFilesByKeys")
 }
 
-func (s *Store) DeleteConceptsNotIn(_ context.Context, _ string, _ []string, _ *store.AuditRow) (int64, int64, error) {
+func (s *Store) DeleteConceptsNotIn(_ context.Context, _ string, _ []string, _ *store.AuditRow) (gone, kept int64, err error) {
 	return 0, 0, notBuilt("DeleteConceptsNotIn")
 }
 
@@ -30,7 +30,7 @@ func (s *Store) ListChunksOf(_ context.Context, _ int64, _, _ int, _ string) ([]
 	return nil, notBuilt("ListChunksOf")
 }
 
-func (s *Store) ListConceptChunks(_ context.Context, _ *store.ChunkPage) ([]store.ConceptChunks, string, bool, error) {
+func (s *Store) ListConceptChunks(_ context.Context, _ *store.ChunkPage) (out []store.ConceptChunks, last string, more bool, err error) {
 	return nil, "", false, notBuilt("ListConceptChunks")
 }
 
@@ -54,7 +54,7 @@ func (s *Store) ListVersionsPage(_ context.Context, _ int64, _, _ int) ([]store.
 	return nil, notBuilt("ListVersionsPage")
 }
 
-func (s *Store) MissingConcepts(_ context.Context, _ string, _ []string) ([]string, []string, int, error) {
+func (s *Store) MissingConcepts(_ context.Context, _ string, _ []string) (missing, native []string, total int, err error) {
 	return nil, nil, 0, notBuilt("MissingConcepts")
 }
 

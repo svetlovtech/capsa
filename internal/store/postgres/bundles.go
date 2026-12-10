@@ -32,7 +32,7 @@ func dataOf(b *store.Bundle) bundleData {
 func (d bundleData) raw() ([]byte, error) {
 	raw, err := json.Marshal(d) //nolint:errchkjson // a bundle's metadata is strings and JSON
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("a bundle's data: %w", err)
 	}
 	return raw, nil
 }
@@ -149,6 +149,7 @@ func (s *Store) ListBundles(ctx context.Context, model string) ([]store.BundleWi
 	chunksWhere := func(rule string) string {
 		return `(SELECT count(*) FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE c.bundle_id = b.id AND (` + rule + `))`
 	}
+	//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 	rows, err := s.db.QueryContext(ctx, `SELECT b.id, b.slug, b.data, b.created_at, b.updated_at,
 		(SELECT count(*) FROM concepts c WHERE c.bundle_id = b.id),
 		`+chunksWhere("true")+`, `+chunksWhere(pending)+`, `+chunksWhere("NOT ("+pending+")")+`
@@ -156,7 +157,7 @@ func (s *Store) ListBundles(ctx context.Context, model string) ([]store.BundleWi
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	list := make([]store.BundleWithCount, 0, 8)
 	for rows.Next() {
 		var concepts, chunks, awaiting, indexed int64

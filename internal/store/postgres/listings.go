@@ -24,18 +24,18 @@ func bundleEnd(slug string) string { return slug + "0" }
 
 // listingQuery is a listing's statement: the columns it reads, the condition that names the bundle's rows (its
 // parameters first), then the type and the statuses, in the order of the keys.
-func listingQuery(columns, keyCond string, keys []any, typ string, statuses []string) (string, []any) {
-	q := `SELECT ` + columns + `, c.key FROM concepts c WHERE ` + keyCond
-	args := keys
+func listingQuery(columns, keyCond string, keys []any, typ string, statuses []string) (query string, args []any) {
+	query = `SELECT ` + columns + `, c.key FROM concepts c WHERE ` + keyCond
+	args = keys
 	if typ != "" {
 		args = append(args, typ)
-		q += fmt.Sprintf(` AND c.type = $%d`, len(args))
+		query += fmt.Sprintf(` AND c.type = $%d`, len(args))
 	}
 	if len(statuses) > 0 {
 		args = append(args, statuses)
-		q += fmt.Sprintf(` AND c.status = ANY($%d::text[])`, len(args))
+		query += fmt.Sprintf(` AND c.status = ANY($%d::text[])`, len(args))
 	}
-	return q + ` ORDER BY c.key`, args
+	return query + ` ORDER BY c.key`, args
 }
 
 // listBundle lists, in path order, the concepts of the bundle slug whose path is under prefix and after the cursor
@@ -49,7 +49,7 @@ func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string,
 		if err != nil {
 			return 0, "", mapErr(err)
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			if key, err := each(rows); err != nil {
 				return n, last, err
@@ -109,7 +109,7 @@ func (s *Store) ListConceptsPage(ctx context.Context, slug, prefix, after string
 			var v store.ConceptSummary
 			var key string
 			if err := rows.Scan(&v.BundleID, &v.Path, &v.Type, &v.Title, &v.Description, &v.Status, &v.Version, &v.UpdatedAt, &key); err != nil {
-				return "", err
+				return "", mapErr(err)
 			}
 			if strings.HasPrefix(v.Path, prefix) {
 				v.UpdatedAt = utc(v.UpdatedAt)
@@ -138,7 +138,7 @@ func (s *Store) ListConceptsByType(ctx context.Context, slug, typ string, q stor
 				key  string
 			)
 			if err := rows.Scan(&v.ID, &v.Path, &v.Type, &v.Title, &v.Description, &v.Status, &v.Version, &v.UpdatedAt, &v.Frontmatter, &rank, &key); err != nil {
-				return "", err
+				return "", mapErr(err)
 			}
 			if strings.HasPrefix(v.Path, q.Prefix) {
 				if rank.Valid {
@@ -169,7 +169,7 @@ func (s *Store) ListConceptContents(ctx context.Context, slug string) ([]store.C
 				key  string
 			)
 			if err := rows.Scan(&v.ID, &v.Path, &v.Content, &rank, &key); err != nil {
-				return "", err
+				return "", mapErr(err)
 			}
 			if rank.Valid {
 				r := rank.Int64
