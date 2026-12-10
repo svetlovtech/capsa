@@ -10,7 +10,7 @@ Start a new chat and pick up where you left off. Ask your assistant to save a pr
 
 ## What capsa is
 
-**capsa** is a memory and knowledge base for AI agents, over a HelixDB server you run yourself: nothing is hosted but the database. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and stores what it learns while the session lives. All of it goes over the Model Context Protocol: Streamable HTTP at `/mcp`, or stdio through `capsa mcp`.
+**capsa** is a memory and knowledge base for AI agents, over one PostgreSQL database you run yourself: nothing is hosted but the database. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and stores what it learns while the session lives. All of it goes over the Model Context Protocol: Streamable HTTP at `/mcp`, or stdio through `capsa mcp`.
 
 [![CI](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml/badge.svg)](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/svetlovtech/capsa)](https://github.com/svetlovtech/capsa/releases) [![License](https://img.shields.io/github/license/svetlovtech/capsa)](LICENSE) [![Go](https://img.shields.io/github/go-mod/go-version/svetlovtech/capsa)](https://go.dev/) [![Go Reference](https://pkg.go.dev/badge/github.com/svetlovtech/capsa.svg)](https://pkg.go.dev/github.com/svetlovtech/capsa) [![Codecov](https://codecov.io/gh/svetlovtech/capsa/graph/badge.svg)](https://codecov.io/gh/svetlovtech/capsa)
 
@@ -22,7 +22,7 @@ Four things a reader can check:
 
 - **Files.** A knowledge base is a directory of [OKF](https://okf.md) Markdown: typed concepts with YAML frontmatter and links. `capsa import` takes the directory in, and `capsa export` gives the same files back, byte for byte. **capsa is the store**: an agent writes a concept, a task and a task's note into it with its tools, and never a file to import later; `capsa import` is a way in once and `capsa export` a way out.
 - **No model in retrieval.** A search costs one embeddings call and a sort. On a private corpus, 80 % of the 70 answerable questions had the right file among the first five hits (2026-12-05; [the benchmark](docs/benchmark.md)). The figure is the authors' own, and nobody outside has reproduced it. A raw note becomes a concept by the agent's own work and its own tokens. No model stands between a note and its store; capsa records the decision.
-- **One binary, one server.** OKF Markdown bundles live on one HelixDB server — the graph, the vectors and the words in one database, where others run one for each. `docker compose up -d` runs both, `capsa init` or the setup skill installs them, and one token connects an agent.
+- **One binary, one database.** OKF Markdown bundles live in one PostgreSQL database — the concepts, the vectors and the words in it, where others run one store for each. `docker compose up -d` runs both, `capsa init` or the setup skill installs them, and one token connects an agent.
 - **Discipline.** Typed concepts and a linter of 54 rules. An audit feed lists every write (`memory_changes`), and no answer is larger than its budget (`CAPSA_MCP_MAX_RESULT_BYTES`).
 
 
@@ -50,7 +50,7 @@ Connect your assistant so it can read and update the guide. For Claude Code, run
 docker compose exec capsa /capsa token create --name guide-agent --scopes read,write --bundles guide --client claude-code
 ```
 
-Ask your assistant something the guide holds. To save a new decision, ask it to update the guide. Notes live as Markdown files in your own HelixDB. Word search works immediately; an [embeddings endpoint](#embeddings) adds search by meaning.
+Ask your assistant something the guide holds. To save a new decision, ask it to update the guide. Notes live as Markdown files in your own database. Word search works immediately; an [embeddings endpoint](#embeddings) adds search by meaning.
 
 | To explore | Start here |
 | --- | --- |
@@ -64,14 +64,14 @@ The current release is on [`releases/latest`](https://github.com/svetlovtech/cap
 
 | Way | Command | What you get |
 | --- | --- | --- |
-| One command | `capsa init` — from a binary of the rows below | The home `~/.config/capsa` (`--home` names another) with its env file, the console's login and two tokens, `admin` and `agent` (shown once). `--docker` starts a server by Docker Compose and waits for it; without it a systemd user unit is written, and `--helix URL` uses a server that exists. `--bundle DIR --slug SLUG` imports a directory; `--client NAME` hands the agent token to a client, and `--apply` runs its command. One JSON document on stdout; stderr names the next command. |
-| Docker Compose | `curl -fsSL -o compose.yaml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.yml && docker compose up -d` | HelixDB 3.9.0 (the image `ghcr.io/helixdb/helixdb:v0.0.21`, its graph on a named volume) and capsa on `http://127.0.0.1:8116`, from the published image `ghcr.io/svetlovtech/capsa:latest`. `CAPSA_HTTP_PORT` names another port, `CAPSA_IMAGE_TAG` another tag, and the settings reach capsa from a `.env` next to the compose file. The CLI is the image's own: `docker compose exec capsa /capsa <command>`, or `docker compose cp capsa:/capsa ./capsa` with `CAPSA_HELIX_URL=http://127.0.0.1:6969`. |
+| One command | `capsa init` — from a binary of the rows below | The home `~/.config/capsa` (`--home` names another) with its env file, the console's login and two tokens, `admin` and `agent` (shown once). `--docker` starts the compose file's two services and waits for them; without it a systemd user unit is written, and `--database URL` prepares an existing PostgreSQL instance — the superuser's address, given once, and the same command run again when it names a restart. `--bundle DIR --slug SLUG` imports a directory; `--client NAME` hands the agent token to a client, and `--apply` runs its command. One JSON document on stdout; stderr names the next command. |
+| Docker Compose | `curl -fsSL -o compose.yaml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.yml && docker compose up -d` | PostgreSQL 17 with pgvector and pg_textsearch (the repository's image `ghcr.io/svetlovtech/capsa-db`, pinned by its digest, the data on a named volume) and capsa on `http://127.0.0.1:8116`, from the published image `ghcr.io/svetlovtech/capsa:latest`. `CAPSA_HTTP_PORT` names another port, `CAPSA_IMAGE_TAG` another tag, and the settings reach capsa from a `.env` next to the compose file. The CLI is the image's own: `docker compose exec capsa /capsa <command>`, or `docker compose cp capsa:/capsa ./capsa` with `CAPSA_DATABASE_URL` naming the compose file's database. |
 | The same, with a local embeddings model | `COMPOSE_PROFILES=local-embeddings docker compose up -d` | One service more: Text Embeddings Inference (Apache-2.0, `cpu-1.10.1`) serving `BAAI/bge-m3` (MIT) on the CPU — no key, and no text leaves the machine while every endpoint capsa is given is local. The model is 1024 wide: capsa refuses to start on a graph that holds vectors of another width. With an endpoint of your own, name `CAPSA_EMBEDDINGS_MODEL` and `CAPSA_EMBEDDINGS_DIM` too: unset, they take the profile's. Name the profile through `COMPOSE_PROFILES`, not `--profile`, which does not reach the settings that point capsa at it. The model holds 4.1 GB of memory; the first start pulls 240 MB and downloads the model, 2.3 GB, kept on a volume. On a 4-vCPU host with 7.7 GB (2026-12-06) the import of an 898-concept corpus took 2 h 12 min on the CPU, against 4.5 min hosted. |
-| `go install` | `go install github.com/svetlovtech/capsa/cmd/capsa@latest` (Go 1.27; `@vX.Y.Z` for the release you read this at) | The binary in `$(go env GOPATH)/bin`; `capsa version` prints the release's number for `@vX.Y.Z`. It needs a HelixDB server, named by `CAPSA_HELIX_URL`. |
+| `go install` | `go install github.com/svetlovtech/capsa/cmd/capsa@latest` (Go 1.27; `@vX.Y.Z` for the release you read this at) | The binary in `$(go env GOPATH)/bin`; `capsa version` prints the release's number for `@vX.Y.Z`. It needs one PostgreSQL database, named by `CAPSA_DATABASE_URL`; `capsa init --database` prepares an existing instance. |
 | Linux package | `sudo apt install ./capsa_<version>_linux_amd64.deb` — the `.rpm` and the `.apk` likewise, from the release | `/usr/bin/capsa`, the README and `THIRD-PARTY.md` under `/usr/share/doc/capsa`. amd64 and arm64. |
 | Linux, macOS (script) | `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh \| sh` | The archive of the latest release, which the script reads from `releases/latest` itself, checked against `checksums.txt`, installed to `/usr/local/bin` or `~/.local/bin` (`--prefix DIR`, `--version vX.Y.Z`). |
 | Windows, macOS | `scoop bucket add capsa https://github.com/svetlovtech/capsa && scoop install capsa/capsa`; `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` | The Scoop manifest and the Homebrew cask are written back to this repository by the release. |
-| Container image | `docker network create capsa`; a HelixDB container on it (`docker run -d --name helix --network capsa -v helixdata:/var/lib/helix -e HELIX_DATA_DIR=/var/lib/helix -e HELIX_TELEMETRY_LEVEL=off ghcr.io/helixdb/helixdb:v0.0.21`); then `docker run -d --name capsa --network capsa -p 127.0.0.1:8116:8116 -e CAPSA_HELIX_URL=http://helix:8080 ghcr.io/svetlovtech/capsa:latest` and `docker exec capsa /capsa doctor` | The distroless image: `:latest`, the tag of its minor series, and `edge` from a push to `main`. Its CLI is `docker exec capsa /capsa <command>`, and the embeddings settings go in as `-e`. |
+| Container image | `docker run -d --name capsa -p 127.0.0.1:8116:8116 -e CAPSA_DATABASE_URL=postgres://… ghcr.io/svetlovtech/capsa:latest` and `docker exec capsa /capsa doctor`, against a database of your own | The distroless image: `:latest`, the tag of its minor series, and `edge` from a push to `main`. Its CLI is `docker exec capsa /capsa <command>`, and the embeddings settings go in as `-e`. The compose file is the way that starts the database too. |
 
 The console answers a loopback peer under a loopback name in `Host` alone, so behind a compose file's published port `/admin/` is 404. The second file puts capsa on the host's network. Put `curl -fsSL -o docker-compose.host.yml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.host.yml` beside the first, then run `docker compose -f compose.yaml -f docker-compose.host.yml up -d`. Nothing is published: capsa answers on `127.0.0.1:8116` of the host alone.
 
@@ -89,9 +89,10 @@ ENV_FILE=~/.config/capsa/.env capsa doctor
 The same by hand, each step a command:
 
 ```bash
-# a HelixDB server: from a clone, `docker compose up -d helix` runs one on 127.0.0.1:6969
-export CAPSA_HELIX_URL=http://127.0.0.1:6969
-capsa doctor                                                  # reached, ready, its indexes built
+# one PostgreSQL 17 database with pgvector and pg_textsearch: the compose file starts one,
+# and an existing instance takes `capsa init --database <the superuser's address, given once>`
+export CAPSA_DATABASE_URL=postgres://…/capsa                   # the role's connection string
+capsa doctor                                                  # reached, ready: the two extensions, the ledger
 # an embeddings endpoint — what search by meaning runs on. Hosted: one model by default (pplx-embed-v2), no model to name
 export CAPSA_EMBEDDINGS_BASE_URL=https://openrouter.ai/api/v1 CAPSA_EMBEDDINGS_API_KEY=sk-or-…   # every text of the bundle reaches that provider
 #    or a local model — no key, and nothing leaves the host:
@@ -175,7 +176,7 @@ Both fail open: without a token or a server they exit 0 and the session goes on.
 
 One `memory_search`, two modes, and no model on the path:
 
-- **By words** (`mode: "fts"`) is always on. The query's words are matched whole on the engine's own index of every chunk: no stemming, no prefix. A question in one language does not find an answer written in another.
+- **By words** (`mode: "fts"`) is always on. The query's words are matched whole on the BM25 index pg_textsearch keeps over every chunk: no stemming, no prefix. A question in one language does not find an answer written in another.
 - **By meaning** (`mode: "vector"`) needs an embeddings endpoint. The query is embedded and searched over the chunks' vectors, and only a chunk whose vector the configured model made is ranked. Without an endpoint, or when it fails, the word search answers and the answer says why in `fallback_reason`.
 
 A query is at most 8,192 characters, on `memory_search` and on both HTTP routes. A longer one is refused (400 over HTTP) and nothing reaches the embeddings endpoint.
@@ -246,7 +247,7 @@ capsa token revoke --name work-agent       # each old token
 
 ### From Basic Memory
 
-Export a Basic Memory project into a new directory outside the project, then import that directory into capsa. With both CLIs installed and capsa connected to HelixDB, these commands bring in the project named `workshop`:
+Export a Basic Memory project into a new directory outside the project, then import that directory into capsa. With both CLIs installed and capsa connected to its database, these commands bring in the project named `workshop`:
 
 ```sh
 bm okf export ./workshop-okf --project workshop
@@ -289,7 +290,7 @@ The public sets come first: anyone can rerun them from a clone, and [the benchma
 | SciFact (BEIR) | nDCG@10 0.755, the same model (2026-12-06) | the same two commands with `scifact` |
 | RuBQ 2.0 | R@5 57.3 % by vectors, `intfloat/multilingual-e5-small` (2026-12-05) | the workflow «Eval RuBQ», `gh workflow run eval-rubq.yml`: a local model in a container |
 
-One private corpus, measured through `memory_search` on HelixDB 3.9.0 on 2026-12-05: 75 questions over an OKF bundle of 898 concepts and 5,758 chunks. There are 70 answerable questions, each with one gold file, and 5 unanswerable. The corpus and the question set are not published: they reference private documents. The figures are the authors' own, and nobody outside has reproduced them. The method and every figure: [the benchmark](docs/benchmark.md). R@k: the gold file among the first k hits; MRR@10: the mean of the reciprocal ranks, to ten.
+One private corpus, measured through `memory_search` on the store before 0.5.0 on 2026-12-05: 75 questions over an OKF bundle of 898 concepts and 5,758 chunks. There are 70 answerable questions, each with one gold file, and 5 unanswerable. The corpus and the question set are not published: they reference private documents. The figures are the authors' own, and nobody outside has reproduced them. The method and every figure: [the benchmark](docs/benchmark.md). R@k: the gold file among the first k hits; MRR@10: the mean of the reciprocal ranks, to ten. The same questions measured on PostgreSQL stand in the benchmark's «The two stores on one corpus» (2026-12-10); the figures through the product on PostgreSQL are being made, and the table here keeps the store's own.
 
 | Search | R@1 | R@3 | R@5 | R@10 | MRR@10 | A call at the store, p50 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -297,11 +298,11 @@ One private corpus, measured through `memory_search` on HelixDB 3.9.0 on 2026-12
 | By vectors: `qwen3-embedding-8b` at 1024 wide, recipe `v1` — not the shipped values (`cheap`, below) — no reranker | 51 % | 74 % | 80 % | 86 % | 0.641 | 293 ms |
 | The same with the cross-encoder `rerank-3-lite` (opt-in) | 64 % | 89 % | 90 % | 90 % | 0.761 | 293 ms, plus the reranker's call |
 
-Also at the store, on a server keeping its graph in memory ([the benchmark](docs/benchmark.md#the-cost-of-one-call-at-the-store)). There a page of 20 concepts takes 3.0 ms at p50; a write takes 101 ms awaited and 1.1 ms unawaited. Through the product, with the providers' calls, a search by vectors answers in 829 ms at p50. The slowest call of that day took 46 s. Reranked, it is 1 434 ms; by words, 116 ms.
+Also at the store, with its data held in memory ([the benchmark](docs/benchmark.md#the-cost-of-one-call-at-the-store)). There a page of 20 concepts takes 3.0 ms at p50; a write takes 101 ms awaited and 1.1 ms unawaited. Through the product, with the providers' calls, a search by vectors answers in 829 ms at p50. The slowest call of that day took 46 s. Reranked, it is 1 434 ms; by words, 116 ms.
 
-The presets are a named choice of a recipe, a model and its width, and a reranker or none. On the same 75 questions, on the graph ([the benchmark](docs/benchmark.md), 2026-12-05):
+The presets are a named choice of a recipe, a model and its width, and a reranker or none. On the same 75 questions, on the store before 0.5.0 ([the benchmark](docs/benchmark.md), 2026-12-05):
 
-| Preset | What it is | R@5 / MRR@10 on the graph | USD per 1,000 searches | p50 / p95 |
+| Preset | What it is | R@5 / MRR@10 on the store before 0.5.0 | USD per 1,000 searches | p50 / p95 |
 | --- | --- | --- | --- | --- |
 | `local` | a local model; nothing leaves the host, nothing is billed | not measured through the product | 0 | not measured |
 | `cheap` | recipe `v2`, the default model (`pplx-embed-v2`) at 1024 wide — the default — no reranker | 84.3 % / 0.701 | 0.04 | 0.68 s / 0.91 s |
@@ -313,7 +314,7 @@ The default model's vector is 1024 wide. At 512 the first place is lost on seven
 
 The word search also ran two public test sets of BEIR, through the product on 2026-12-05 ([the benchmark](docs/benchmark.md)). On NFCorpus it reaches nDCG@10 0.297 against the published BM25's 0.325, and on SciFact 0.642 against 0.665; `all-minilm:22m`, a small local model 384 wide, reaches 0.325 and 0.671. By R@5: 61.6 % and 72.7 % by words, 64.4 % and 75.3 % by vectors. They are English retrieval sets, not memory: they say where the search stands among retrieval systems, not how well it answers an agent.
 
-The memory, CPU, disk and the latency of every tool under 1, 8 and 32 concurrent clients are in [the benchmark](docs/benchmark.md). The measurement took one runner and bundles of 1,000 and 10,000 concepts (2026-12-05). From idle to the 32-client stage: capsa 16 to 37 MiB, HelixDB 68 to 831 MiB. Under 32 clients, a search by words at p95 takes 1.2 s on 1,000 concepts and 3.8 s on 10,000.
+The memory, CPU, disk and the latency of every tool under 1, 8 and 32 concurrent clients are in [the benchmark](docs/benchmark.md). The measurement took one runner and bundles of 1,000 and 10,000 concepts (2026-12-05). From idle to the 32-client stage: capsa 16 to 37 MiB, the store before 0.5.0 68 to 831 MiB. Under 32 clients, a search by words at p95 takes 1.2 s on 1,000 concepts and 3.8 s on 10,000.
 
 With a local embeddings endpoint nothing is billed; with a hosted one, the query's embedding is — a repeated query reuses a cached vector.
 
@@ -321,29 +322,28 @@ What the two providers are asked is counted: every call to the embeddings endpoi
 
 ## Security
 
-capsa is as safe as the one HelixDB server that holds it. The concepts with their chunks and vectors, the tokens' hashes and the two logs are that server's data. Whoever reaches the server reads all of it. The protection is the host's — the rules below, and the recipes in [docs/hardening.md](docs/hardening.md). [SECURITY.md](SECURITY.md) has the threat model, the exact property lists and how to report a vulnerability.
+capsa is as safe as the one PostgreSQL database that holds it. The concepts with their chunks and vectors, the tokens' hashes and the two logs are the database's data. Whoever reaches the database as capsa's role reads all of it. The protection is the host's — the rules below, and the recipes in [docs/hardening.md](docs/hardening.md). [SECURITY.md](SECURITY.md) has the threat model, the exact property lists and how to report a vulnerability.
 
-### The server's protection
+### The database's protection
 
-Each of these is a setting of the server's or of its host's; [docker-compose.yml](docker-compose.yml) is the smallest example.
+Each of these is a setting of the database's or of its host's; [docker-compose.yml](docker-compose.yml) is the smallest example.
 
-- **Loopback or a private network** for the server: reachable from the host capsa runs on and nowhere else. It has no authentication of its own — never expose it. capsa's own `CAPSA_HTTP_ADDR` is loopback by default.
-- **An authenticating proxy** where the server must leave the host: its bearer key is `CAPSA_HELIX_API_KEY`, with TLS between capsa and the server. The connection carries the knowledge.
-- **A data directory that persists** — `HELIX_DATA_DIR`, a volume. A server without one loses everything at its stop; `capsa doctor` warns while it sees one.
-- **An encrypted volume** for that directory — LUKS, or a provider's disk encryption — and **encrypted backups**. The first protects the drives when they are stolen; it does nothing while the file system is mounted.
-- **Telemetry off** (`HELIX_TELEMETRY_LEVEL=off`, as the compose file has it).
+- **Loopback or a private network** for the database: the compose file publishes its port on loopback alone, and on a server of the operator's own `pg_hba.conf` asks the role's password. capsa's own `CAPSA_HTTP_ADDR` is loopback by default.
+- **TLS where the database leaves the host**: `sslmode=verify-full` in `CAPSA_DATABASE_URL`, or `verify-ca` over a private CA. The connection carries the knowledge.
+- **Durable storage** — the database's own. `capsa doctor` warns when its storage has fsync off: acknowledged writes may be lost at a crash or a power cut.
+- **An encrypted volume** for the database's data — LUKS, or a provider's disk encryption — and **encrypted backups**. The first protects the drives when they are stolen; it does nothing while the file system is mounted.
 
-The guide for an agent that installs is [docs/hardening.md](docs/hardening.md): what the compose file protects as it comes, the two limits — the server has no authentication of its own, and capsa serves HTTP with no TLS of its own — and three ways to reach `/mcp` from another machine, with the recipes: an encrypted directory, a backup and a restore, a versioned and encrypted S3 bucket.
+The guide for an agent that installs is [docs/hardening.md](docs/hardening.md): what the compose file protects as it comes, the two limits — the database holds its content in plaintext behind its port, and capsa serves HTTP with no TLS of its own — and three ways to reach `/mcp` from another machine, with the recipes: an encrypted directory for the database's volume, a backup by `pg_dump` and a restore into a fresh installation.
 
 ### A copy of the data
 
-A copy of the server's data directory is the whole knowledge base. It holds the concepts with their chunks and vectors, the tokens, the users and the sessions, and the two logs. `capsa export` carries the concepts alone; a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the named volume `helixdata`. Keep the configuration beside the archive (`capsa config export`). After a restore, a vector made under another model, recipe or width stays pending until `capsa index` makes it again. The backup and the restore, command by command, are in [docs/hardening.md](docs/hardening.md).
+A dump of the database (`pg_dump`) is the whole knowledge base. It holds the concepts with their chunks and vectors, the tokens, the users and the sessions, and the two logs — in plaintext, as sensitive as the database itself. `capsa export` carries the concepts alone; a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the database's named volume. Keep the configuration beside the archive (`capsa config export`). After a restore, a vector made under another model, recipe or width stays pending until `capsa index` makes it again. The backup and the restore, command by command, are in [docs/hardening.md](docs/hardening.md).
 
 ### The model
 
 | Who or what | What it sees or holds |
 | --- | --- |
-| The structure | Paths, types, tags, statuses, bundle titles and the link graph, readable to whoever reaches the server. |
+| The structure | Paths, types, tags, statuses, bundle titles and the link graph, readable to whoever reaches the database. |
 | The vectors | A function of the text: embedding inversion reconstructs part of a chunk's text (the measured rates are in [SECURITY.md](SECURITY.md)). Treat a stored vector as the text it came from. |
 | The capsa process | Holds the knowledge in memory: anyone who can run code as that user reads it and reaches the server as capsa. |
 | The embeddings provider | Sees the text of every chunk and every query — the first endpoint and the fallback alike; the reranker, when on, sees the query and the best chunk of each of its candidates. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers, not a guarantee. A local endpoint keeps the text on your host. |
@@ -359,17 +359,15 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `CAPSA_HELIX_URL` | none (required) | The HelixDB server, `http://127.0.0.1:6969` for the one the compose file runs. When capsa is not on the server's host, put TLS in front of it or tunnel ([docs/hardening.md](docs/hardening.md)). Masked wherever capsa quotes it — an address may carry a password. |
-| `CAPSA_HELIX_API_KEY` | *(empty)* | The bearer key of an authenticating proxy in front of the server; empty for a server reached directly. |
-| `CAPSA_HELIX_DATABASES` | *(empty)* | Other databases of the installation: `name=address`, apart by commas (`work=http://10.0.0.2:6969,notes=http://notes.internal:6969`). The server `CAPSA_HELIX_URL` names is the home — it holds the tokens, the users and the settings. A name is 1 to 32 of `a-z`, `0-9`, `-` and `_`, never `home`; an address is `http(s)://host[:port]`, with no path and no query, masked wherever capsa quotes it. Unset or empty: no other database. Nothing is stored in or read from a named database yet: `capsa config check` asks each of them after the home and builds their indexes, and `config show` and `config export` carry the table. |
-| `CAPSA_HELIX_API_KEY_<NAME>` | *(empty)* | The bearer key of an authenticating proxy in front of the database named `NAME`: the name in upper case, `-` as `_`. A key for a database the table does not name is refused at load. Two names that differ by `-` for `_` are refused too: they would read one key. |
+| `CAPSA_DATABASE_URL` | none (required) | The database: a PostgreSQL connection string in the URL form, `postgres://role:password@host:port/database` — the compose file's database is the local one. When the database is on another host, put `sslmode=verify-full` in the string or tunnel ([docs/hardening.md](docs/hardening.md)). Masked wherever capsa quotes it — the string carries the role's password. |
 | `CAPSA_HTTP_ADDR` | `127.0.0.1:8116` | Where the server listens. Loopback by default: expose it deliberately, behind TLS. |
+| `CAPSA_DATABASES` | *(empty)* | Other databases of the installation: `name=address`, apart by commas (`work=postgres://10.0.0.2/capsa,notes=postgres://notes.internal/capsa`), an address a connection string in the URL form. The database `CAPSA_DATABASE_URL` names is the home — it holds the installation. A name is 1 to 32 of `a-z`, `0-9`, `-` and `_`, never `home`. Unset or empty: no other database. `capsa config check` asks each of them after the home, and `config show` and `config export` carry the table. |
 | `CAPSA_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `CAPSA_LOG_FORMAT` | `text` | `text` for a terminal, `json` for a log pipeline. |
 | `CAPSA_EMBEDDINGS_BASE_URL` | *(empty)* | An OpenAI-compatible `/embeddings` base, any provider ([embeddings](#embeddings)). **Empty turns vector search off: the words alone answer** (`mode: fts`). |
 | `CAPSA_EMBEDDINGS_API_KEY` | *(empty)* | Bearer key for a hosted provider; empty for a local endpoint. |
 | `CAPSA_EMBEDDINGS_MODEL` | `perplexity/pplx-embed-v2-context-0.6b` | The model, whatever the endpoint is; set it for a local provider. Recorded per chunk: a switch is this variable changed and `capsa index` run. |
-| `CAPSA_EMBEDDINGS_DIM` | `1024` | The width of the model's vectors, from `64` to `4096`: what the provider is asked for and the width the vector index is built at. A graph that holds vectors of another width opens under that width — name it here — or starts again on a fresh graph. |
+| `CAPSA_EMBEDDINGS_DIM` | `1024` | The width of the model's vectors, from `64` to `4096`: what the provider is asked for and the width the vectors are stored at. A database that holds vectors of another width opens under that width — name it here — or starts again on a fresh database. |
 | `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` | *what the named model needs* | Unset: a model of the Qwen3-Embedding family gets Qwen's instruction before every query, any other model none. An explicit value is sent as written; an explicitly empty one sends none. |
 | `CAPSA_EMBEDDINGS_DOC_PREFIX` | *(empty)* | Put before every document text (e5 wants `passage:`). |
 | `CAPSA_EMBEDDINGS_INPUT_TYPE` | `true` | Sends `input_type: query\|document` with each request; set `false` for a provider that rejects the field. |
@@ -379,7 +377,7 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_EMBEDDINGS_DATA_COLLECTION` | *(empty)* | `deny` sends `provider.data_collection: deny` with every embeddings call — OpenRouter only, which then routes the text only to providers that do not collect user data. A request to the providers, not a guarantee. The field goes to a fallback endpoint too: it must accept it. |
 | `CAPSA_EMBEDDINGS_RECIPE` | `v2` | What text a chunk is embedded as: `v2`, the default, is the concept's title before the chunk's text; `v1` is the section's breadcrumb and the chunk's text. A switch makes every vector again at the next index pass ([the benchmark](docs/benchmark.md) has both measured). |
 | `CAPSA_EMBEDDINGS_USD_PER_MTOK` | *(empty)* | The price the embeddings' tokens are counted at, in USD per million. Unset, `/api/admin/usage` answers the tokens alone. An operator's figure — capsa knows no provider's price — and the dollars the route shows are an estimate at it; the tokens are the provider's own count. |
-| `CAPSA_FTS_NORM` | `0` | The word search's opt-in normalisation. `1`: a chunk's heading and text are stored normalised — lower case, `ё` → `е`, a Russian word reduced to its stem — under a BM25 index of its own. `0`: the engine's own index over the text. |
+| `CAPSA_FTS_NORM` | `0` | The word search's opt-in normalisation. `1`: a chunk's heading and text are stored normalised — lower case, `ё` → `е`, a Russian word reduced to its stem — under a BM25 index of its own. `0`: the BM25 index pg_textsearch keeps over the text, its tokeniser under `simple`. |
 | `CAPSA_INDEX_INTERVAL_SECONDS` | `120` | How often the worker embeds the chunks left pending, makes a page of near edges, and returns `in_progress` tasks whose lease ran out to `open`. |
 | `CAPSA_TASK_LEASE_SECONDS` | `900` | How long a claim holds a task; must be greater than 0. The server's clock decides when a lease has run out. |
 | `CAPSA_QUERYLOG_RETENTION_DAYS` | `30` | How long the query log keeps a logged search; `0` keeps every row, at most 3650. A row no fold of the statistics counted is never deleted. |
@@ -398,7 +396,7 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_RERANK_MIN_SCORE` | `0` (off) | Drop reranked candidates below this relevance; `0` keeps everything the provider scored. |
 | `CAPSA_RERANK_USD_PER_MTOK` | *(empty)* | The price the reranker's tokens are counted at, in USD per million — an estimate at the operator's figure, as `CAPSA_EMBEDDINGS_USD_PER_MTOK`. |
 
-Three more variables, not server settings: `ENV_FILE` (another env file than `.env`), `READINESS_ADDR` (what `capsa ready` probes) and `CAPSA_TOKEN` (the token `capsa mcp` acts as). The tests find their server through `HELIX_URL` and `HELIX_BIN` instead ([development](#development)).
+Three more variables, not server settings: `ENV_FILE` (another env file than `.env`), `READINESS_ADDR` (what `capsa ready` probes) and `CAPSA_TOKEN` (the token `capsa mcp` acts as). The tests find their database through `DATABASE_URL`, `PG_BIN` or `PG_IMAGE` instead ([development](#development)).
 
 ### Embeddings
 
@@ -417,15 +415,15 @@ With `CAPSA_RERANK_BASE_URL` set, the switch of the mode that answers decides wh
 
 ## CLI reference
 
-Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, its diagnostics on stderr. It exits `0` on success, `1` on failure, `2` on a usage error. Every command that opens the store ensures the graph's indexes first, so `import` works before the server has ever started.
+Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, its diagnostics on stderr. It exits `0` on success, `1` on failure, `2` on a usage error. Every command that opens the store applies the schema's ledger first, so `import` works before the server has ever started.
 
 | Command | Flags | What it does |
 | --- | --- | --- |
 | `capsa` | none | Prints help. |
 | `capsa serve` | none | The server — `/mcp`, `/api/admin`, `/admin/`, `/healthz`, `/readyz` — and the worker: it returns tasks whose lease ran out, and when there is an embeddings provider it embeds the chunks left pending and makes a page of near edges, at start and every `CAPSA_INDEX_INTERVAL_SECONDS`. |
 | `capsa ready` | none | Probes `/readyz` of a running server; the container healthcheck. Loopback only (`READINESS_ADDR` overrides). |
-| `capsa doctor` | `--fix` (accepted; changes nothing) | The server reached and ready, its storage, the graph's indexes and its own diagnostics. `warn` names what to run and keeps `ready` true; a server that does not answer, or an index of another definition, exits 1. |
-| `capsa init` | `--home` (default `~/.config/capsa`), `--docker`, `--data-dir DIR` (with `--docker`), `--helix URL`, `--http-port` (default 8116), `--helix-port` (default 6969), `--local-embeddings`, `--login`/`-l`, `--password-stdin`/`-p`, `--client`/`-c`, `--transport`/`-t`, `--apply`/`-a`, `--bundle`/`-b DIR`, `--slug`/`-s`, `--exclude`/`-e PATTERN` (repeatable), `--wrap`/`-w`, `--allow-secrets`, `--yes`/`-y` | Sets up capsa on a host (in a container: exit 2): the home's env file, a server, the console's login, two tokens (`admin`, `agent`) shown once, an import and a client's entry. `--docker` runs the compose files the binary carries — with `--data-dir DIR`, the server's data on that existing directory of the operator's, in place of the named volume; without it a systemd user unit is written, and `--helix URL` uses a server that exists. The document names the step it stopped at (exit 1, everything before it standing). An env file already in the home is refused (exit 1) unless `--yes`. |
+| `capsa doctor` | `--fix` (accepted; changes nothing) | The database reached and ready: its version, the two extensions, the preload line, the schema's ledger, the role's right in its schema, its storage, and its own diagnostics. `warn` names what to run and keeps `ready` true; a database that does not answer, or an index of another definition, exits 1. |
+| `capsa init` | `--home` (default `~/.config/capsa`), `--docker`, `--database URL` (an existing instance: the superuser's address, given once), `--http-port` (default 8116), `--local-embeddings`, `--login`/`-l`, `--password-stdin`/`-p`, `--client`/`-c`, `--transport`/`-t`, `--apply`/`-a`, `--bundle`/`-b DIR`, `--slug`/`-s`, `--exclude`/`-e PATTERN` (repeatable), `--wrap`/`-w`, `--allow-secrets`, `--yes`/`-y` | Sets up capsa on a host (in a container: exit 2): the home's env file, a database, the console's login, two tokens (`admin`, `agent`) shown once, an import and a client's entry. `--docker` runs the compose files the binary carries; `--database URL` prepares an existing PostgreSQL instance — the preload line for the server's next start, the role with a generated password, its database and the two extensions — and names what SQL cannot do (the packages' files, the restart); the same command run again finishes. The document names the step it stopped at (exit 1, everything before it standing). An env file already in the home is refused (exit 1) unless `--yes`. |
 | `capsa token create` | `--name`/`-n`, `--scopes`/`-s` (default `read`), `--bundles`/`-b` (slugs; empty = all), `--client`/`-c`, `--transport`/`-t` (`http`, the default; `stdio`), `--url`/`-u`, `--tools`/`-g`, `--apply`/`-a` | Creates a token; the secret is shown once. A name is free again once the token that held it is revoked: the next token may take it, and `id` tells two tokens of one name apart. `--tools` narrows the catalog this token is shown to the groups it names (`core` is the five tools every agent needs), at creation alone: revoke and create again to change them. With `--client` the answer carries the client's entry ([connect an MCP client](#connect-an-mcp-client)); with `--apply` the client's own command adds it. |
 | `capsa token revoke` | `--name`/`-n` | Revokes the token with that name; the name is free again. A token revoked under that name already is a success that writes nothing; a name no token ever had is not found (exit 1). |
 | `capsa token list` | none | Every token, the revoked ones included, newest first, as one JSON array: `name` (what it was called, live or revoked), `id`, `scopes`, `bundles` (the ids, or `all`), `tool_groups`, `created_at`, `last_used_at` and `revoked_at`, the last two absent until they have a value. No hash and no prefix. |
@@ -443,7 +441,7 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 | `capsa hook` | `session-start`: `--bundle`/`-b SLUG`, `--limit`/`-n` (0 to 100; 0 is 10), `--format`/`-f` (`text`, the default; `json`); `pre-compact`: `--summary` | For a host's hook. `session-start` prints where the work stood — the token, the open and the held tasks of the bundle named, the last changes — as at most 40 lines or one JSON document; `pre-compact` prints the line that names the checkpoint skill, or with `--summary` the instruction for a compaction summary. Both exit 0 whatever they meet, 2 on a usage error ([docs/hooks.md](docs/hooks.md)). |
 | `capsa config show` | `--json`/`-j` | Every `CAPSA_*` setting with the value in effect — a table or one JSON document — secrets masked. No server. |
 | `capsa config export` | `--out`/`-o`, `--format`/`-f` (`env`, the default; `json`), `--redact`/`-r`, `--force` | The shared settings as one `0600` env file for another machine. The file holds the keys themselves, so without `--redact` `--out` is required. |
-| `capsa config check` | none | On the other machine, with `ENV_FILE` naming the export: the server reached and ready, its indexes built, the embedding model this machine would use. Exits 1 when the server could not be reached. Every database of `CAPSA_HELIX_DATABASES` is asked after the home and named with what it answered; the exit is 1 when any of them is not ready. |
+| `capsa config check` | none | On the other machine, with `ENV_FILE` naming the export: the database reached and ready — reached, the two extensions, the preload library, no pending migration — and the embedding model this machine would use. Exits 1 when the database could not be reached. Every database of `CAPSA_DATABASES` is asked after the home and named with what it answered; the exit is 1 when any of them is not ready. |
 | `capsa eval` | `run`, `score`, `compare` | Measures retrieval through the product and sets one run against another with a gate ([measure](#measure)). |
 | `capsa version` | none | Prints the version. |
 
@@ -486,17 +484,17 @@ golangci-lint fmt --diff ./...     # gofmt + goimports: exits 1 on a file it wou
 golangci-lint run ./...            # .golangci.yml; the CI gate (new code is linted against origin/main)
 scripts/thirdparty.sh              # the licences of what the binary bundles; non-zero on a problem
 
-# four kinds of tests (AGENTS.md §5, rule 8). Unit: nothing to start. With the test server: the pinned image is
-# copied out once (Docker), or HELIX_BIN names a binary or HELIX_URL a server that keeps its graph in memory;
-# without any of the three they skip, and say so — a skip is not a pass
+# four kinds of tests (AGENTS.md §5, rule 8). Unit: nothing to start. With the test server: DATABASE_URL adopts one,
+# PG_BIN starts a child process, PG_IMAGE a container (the pinned image, pulled once); without one of the three
+# they skip, and say so — a skip is not a pass
 go test -race -shuffle=on -count=1 ./...
 go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/adminui/   # the unit packages alone
-HELIX_URL=http://127.0.0.1:6969 go test -race -count=1 ./internal/helixdb/ -run '^TestLive'      # the live tests: a throwaway server that is already running
+PG_IMAGE=ghcr.io/svetlovtech/capsa-db:17 go test -race -count=1 -p 1 ./internal/store/postgres/   # the store's tests on PostgreSQL
 make cover                         # the same with a profile: the coverage of every package and the total
 make smoke                         # end-to-end: build, doctor, serve, import, MCP search, export
 ```
 
-The fourth kind runs over private material and skips without it, on purpose. Before a change is reported: `golangci-lint fmt`, `golangci-lint run` (0 issues), `go vet`, `go build`. Then the suite with a server configured, the skips counted. These are the gates of AGENTS.md §7, which CI runs too. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions; [AGENTS.md](AGENTS.md) says the same for coding agents. [docs/design.md](docs/design.md) has the architecture and every decision: one process over one server, `internal/store` the only package that reads or writes content. [docs/releases.md](docs/releases.md) is how a release is cut.
+The fourth kind runs over private material and skips without it, on purpose. Before a change is reported: `golangci-lint fmt`, `golangci-lint run` (0 issues), `go vet`, `go build`. Then the suite with a server configured, the skips counted. These are the gates of AGENTS.md §7, which CI runs too. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions; [AGENTS.md](AGENTS.md) says the same for coding agents. [docs/design.md](docs/design.md) has the architecture and every decision: one process over one database, `internal/store/postgres` the only package that speaks to it. [docs/releases.md](docs/releases.md) is how a release is cut.
 
 ## Roadmap
 
