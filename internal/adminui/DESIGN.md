@@ -806,7 +806,7 @@ loaded host (upper bounds, not latencies): the palette at 1440, 820 and 390 on
 2026-12-08, 36 checks a size; the map on 2026-12-06, 68 checks and 24 of the AA
 gate, 898 stars and 534 lines settling in 1.59–1.63 s after the navigation; the
 pulse on 2026-12-06, 122 checks, drawn 215–271 ms after the navigation; the
-Search's created range against a stub on 2026-12-09, 290 checks over 1440,
+Search's created range against a stub on 2026-12-10, 402 checks over 1440,
 1024, 768 and 390, light and dark.
 
 ## The look
