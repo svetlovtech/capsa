@@ -1,6 +1,6 @@
 // Package store is capsa's store on HelixDB: OKF bundles and concepts with
-// their chunks and links, search, agent tokens, the consolidation queue, and
-// the audit and query logs. Its data is protected by the host, as
+// their chunks and links, tasks, search, agent tokens, and the audit and
+// query logs. Its data is protected by the host, as
 // docs/hardening.md says.
 //
 // It is the only package that speaks to the graph, through internal/helixdb

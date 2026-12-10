@@ -21,7 +21,7 @@ func storedConcept(t *testing.T, f serviceFixture, slug, conceptPath string) *st
 	return c
 }
 
-// A task made on each path — task_create, memory_put and an import — has its rank from the
+// A task made on each path — task_create, memory_store and an import — has its rank from the
 // same write: the creation's instant. Two readings of one clock in one request: within a
 // millisecond of each other, not always the same one.
 func TestTaskRankGivenOnEveryPath(t *testing.T) {

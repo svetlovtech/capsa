@@ -110,6 +110,14 @@ func (p *Page) Where(pred helix.SourcePredicate) *Page {
 	return p
 }
 
+// CreatedRange keeps the nodes whose first write (created_at) is at or
+// after the one and at or before the other — a search's created range on a
+// page's walk. The zero leaves that side open.
+func (p *Page) CreatedRange(after, before time.Time) *Page {
+	p.preds = append(p.preds, createdRangePreds(p.q, &Filter{CreatedAfter: after, CreatedBefore: before})...)
+	return p
+}
+
 // Limit cuts the page to n rows; zero and less (the default) is no limit —
 // every row, for a small label.
 func (p *Page) Limit(n int) *Page {

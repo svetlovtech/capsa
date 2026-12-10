@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -803,6 +804,16 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Bundle: fixtureAlpha})
 		require.NoError(t, err, name)
 		require.Len(t, res.Hits, 1, name)
+
+		// A created range is a filter beside the restriction: inside a range that keeps every concept the
+		// token's bundle alone answers, and a range nothing was written in answers nothing.
+		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, CreatedBefore: time.Now().Add(time.Hour)})
+		require.NoError(t, err, name)
+		require.NotEmpty(t, res.Hits, "%s: a range that keeps every concept", name)
+		assert.NotContains(t, only(res), fixtureBeta, "%s: the restriction holds inside a created range", name)
+		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, CreatedAfter: time.Now().Add(time.Hour)})
+		require.NoError(t, err, name)
+		assert.Empty(t, res.Hits, "%s: a range nothing was written in answers nothing", name)
 	}
 
 	_, _, err = svc.PutConcept(t.Context(), reader, fixtureBeta, "x", "---\ntype: x\n---\nзапись\n")
@@ -821,6 +832,15 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	}
 	_, err = svc.Grep(t.Context(), reader, fixtureBeta, &GrepQuery{Needle: fixtureDeployRu})
 	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle reads as not found, like an unknown one")
+	kept, err := svc.Grep(t.Context(), reader, fixtureAlpha, &GrepQuery{Needle: fixtureDeployRu, CreatedBefore: time.Now().Add(time.Hour)})
+	require.NoError(t, err)
+	require.NotEmpty(t, kept.Matches, "a range that keeps every concept")
+	for _, m := range kept.Matches {
+		assert.Equal(t, fixtureDeploy, m.Path, "the restriction holds inside a created range")
+	}
+	none, err := svc.Grep(t.Context(), reader, fixtureAlpha, &GrepQuery{Needle: fixtureDeployRu, CreatedAfter: time.Now().Add(time.Hour)})
+	require.NoError(t, err)
+	assert.Empty(t, none.Matches, "a range nothing was written in answers nothing")
 	for _, needle := range []string{"", "ab\ncd", strings.Repeat("x", MaxNeedle+1)} {
 		_, err = svc.Grep(t.Context(), reader, fixtureAlpha, &GrepQuery{Needle: needle})
 		require.ErrorIs(t, err, ErrInvalidNeedle, "a needle of %d characters with a control character among them is refused", len(needle))

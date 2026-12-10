@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 	"unicode"
 
 	helix "github.com/helixdb/helix-db/sdks/go"
@@ -102,9 +103,9 @@ func wordsMode(text, prop string) searchMode {
 }
 
 // search is one read request of either mode: the allowed bundles' concepts
-// (under the type, the status and the path-prefix filters), their chunks
-// (under the mode's), the ranking, and each hit with its chunk, its concept
-// and the score.
+// (under the type, the status, the path-prefix and the created-range
+// filters), their chunks (under the mode's), the ranking, and each hit with
+// its chunk, its concept and the score.
 func (r *Repo) search(ctx context.Context, f *Filter, limit int, m searchMode, op string) ([]Hit, error) {
 	allowed, ok := allowedBundles(f)
 	if !ok || limit <= 0 {
@@ -131,6 +132,9 @@ func searchQuery(f *Filter, limit int, m searchMode, allowed []string) *helix.Re
 	}
 	if f.PathPrefix != "" {
 		concepts = concepts.Where(helix.PredStartsWith(propPath, f.PathPrefix))
+	}
+	for _, pred := range createdRangePreds(q, f) {
+		concepts = concepts.Where(pred)
 	}
 	chunks := concepts.Out(helixdb.EdgeHasChunk)
 	if m.keep != nil {
@@ -300,3 +304,29 @@ func (e codedError) Error() string {
 }
 
 func (e codedError) Unwrap() error { return e.err }
+
+// lowerBoundMs is what a created range's lower bound compares `created_at` with: the bound less a millisecond,
+// the shape every bound from below takes in the store — `created_at > after − 1 ms` is at or after, for a
+// property of whole milliseconds. A bound with a fraction of a millisecond is taken up to the next one first:
+// the millisecond it falls in is before it, and is not admitted.
+func lowerBoundMs(after time.Time) int64 {
+	ms := after.UnixMilli()
+	if after.Nanosecond()%int(time.Millisecond) != 0 {
+		ms++
+	}
+	return ms - 1
+}
+
+// createdRangePreds are the comparisons of a created range on created_at —
+// at or after the one, at or before the other; the zero leaves that side
+// open. Both searches and the literal walk send the same two.
+func createdRangePreds(q *helix.ReadQueryBuilder, f *Filter) []helix.Predicate {
+	var preds []helix.Predicate
+	if !f.CreatedAfter.IsZero() {
+		preds = append(preds, helix.PredGt(propCreatedAt, q.ParamI64("created_after", lowerBoundMs(f.CreatedAfter))))
+	}
+	if !f.CreatedBefore.IsZero() {
+		preds = append(preds, helix.PredLte(propCreatedAt, q.ParamI64("created_before", f.CreatedBefore.UnixMilli())))
+	}
+	return preds
+}

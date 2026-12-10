@@ -204,8 +204,8 @@ func (s *Service) storedConcept(ctx context.Context, tok *store.Token, slug, con
 	return p, c, nil
 }
 
-// LintContent is the inline check before a memory_put: the rules of one
-// file, without the bundle. conceptPath is what memory_put would take.
+// LintContent is the inline check before a memory_store: the rules of one
+// file, without the bundle. conceptPath is what memory_store would take.
 func (s *Service) LintContent(conceptPath, content string, opts okf.LintOptions) []okf.Finding {
 	p := NormalizePath(conceptPath)
 	return okf.LintContent(p, path.Dir(p), []byte(content), opts)
