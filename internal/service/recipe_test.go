@@ -74,7 +74,7 @@ func TestRecipeIsPartOfTheVectorsIdentity(t *testing.T) {
 	}
 	paths := func(s *Service, q string) []string {
 		t.Helper()
-		res, err := s.Search(ctx, writer, &Query{Text: q, Bundle: "kb"})
+		res, err := s.Search(ctx, writer, &Query{Text: q, Bundle: "kb", Mode: ModeVector})
 		require.NoError(t, err)
 		require.Equal(t, "vector", res.Mode)
 		out := make([]string, 0, len(res.Hits))
@@ -111,7 +111,7 @@ func TestRecipeIsPartOfTheVectorsIdentity(t *testing.T) {
 	require.NoError(t, err)
 	sent = rec.sent()
 	assert.Equal(t, "title: Releases | text: undo the release thing", sent[len(sent)-1])
-	res, err := v2.Search(ctx, writer, &Query{Text: "undo the release thing", Bundle: "kb"})
+	res, err := v2.Search(ctx, writer, &Query{Text: "undo the release thing", Bundle: "kb", Mode: ModeVector})
 	require.NoError(t, err)
 	require.Equal(t, "vector", res.Mode)
 	require.NotEmpty(t, res.Hits)

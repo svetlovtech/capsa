@@ -48,9 +48,9 @@ func TestSearchHonoursTheLimitAskedFor(t *testing.T) {
 	}{
 		{1, 1}, {5, 5}, {50, 50}, {60, 50}, {0, 8}, {-3, 1},
 	} {
-		res, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb", Limit: tc.limit})
+		res, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb", Limit: tc.limit, Mode: ModeVector})
 		require.NoError(t, err)
-		assert.Equal(t, "vector", res.Mode)
+		assert.Equal(t, ModeVector, res.Mode)
 		assert.Len(t, res.Hits, tc.want, "limit %d", tc.limit)
 	}
 
@@ -73,7 +73,7 @@ func TestSearchLimitCutsOnlyTheAnswer(t *testing.T) {
 	seedMany(t, svc, 60)
 	reader := token(t, svc, store.ScopeRead)
 	for _, limit := range []int{1, 5} {
-		res, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb", Limit: limit})
+		res, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb", Limit: limit, Mode: ModeVector})
 		require.NoError(t, err)
 		assert.Equal(t, "vector+rerank", res.Mode)
 		assert.Len(t, res.Hits, limit)
@@ -313,7 +313,7 @@ func TestSearchRerankerSeesOneChunkPerConcept(t *testing.T) {
 	require.NoError(t, err)
 	seedMany(t, svc, 30)
 
-	res, err := svc.Search(t.Context(), token(t, svc, store.ScopeRead), &Query{Text: "деплой ansible длинная", Bundle: "kb", Limit: 5})
+	res, err := svc.Search(t.Context(), token(t, svc, store.ScopeRead), &Query{Text: "деплой ansible длинная", Bundle: "kb", Limit: 5, Mode: ModeVector})
 	require.NoError(t, err)
 	assert.Equal(t, "vector+rerank", res.Mode)
 	require.Len(t, rr.texts, 20, "twenty candidates went to the reranker")

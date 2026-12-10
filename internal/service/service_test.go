@@ -413,7 +413,7 @@ title: runet-ip
 	assert.Equal(t, 2, v.Version)
 
 	// Vector search through the fake embedder finds the concept by its words.
-	res, err := svc.Search(t.Context(), tok, &Query{Text: "какой порт у контейнера runet-ip", Bundle: "kb"})
+	res, err := svc.Search(t.Context(), tok, &Query{Text: "какой порт у контейнера runet-ip", Bundle: "kb", Mode: ModeVector})
 	require.NoError(t, err)
 	assert.Equal(t, ModeVector, res.Mode)
 	require.Len(t, res.Hits, 1)
@@ -688,9 +688,9 @@ func TestSearchAcrossBundlesAndFilters(t *testing.T) {
 	assert.Equal(t, []int64{1, 2}, []int64{hits[0].ConceptID, hits[1].ConceptID})
 
 	assert.True(t, lowConfidence(nil))
-	assert.True(t, lowConfidence([]store.Hit{{Score: 0.2}}))
-	assert.True(t, lowConfidence([]store.Hit{{Score: 0.6}, {Score: 0.595}}))
-	assert.False(t, lowConfidence([]store.Hit{{Score: 0.6}, {Score: 0.5}}))
+	assert.True(t, lowConfidence([]float32{0.2}))
+	assert.True(t, lowConfidence([]float32{0.6, 0.595}))
+	assert.False(t, lowConfidence([]float32{0.6, 0.5}))
 }
 
 // Grep is narrowed to a path prefix and to what is not stale, as Search is:
@@ -782,17 +782,25 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		}
 		return bundles
 	}
-	for name, tc := range map[string]struct {
+	// The hybrid is the default, so its case is first: the fusion reads both legs, and the
+	// restriction is the start of each. The word case asks the leg by name; the fallback case
+	// is the hybrid's when the provider fails.
+	for _, tc := range []struct {
+		name string
+		mode string
 		down bool
 	}{
-		ModeVector: {down: false},
-		ftsMode:    {down: true},
+		{ModeHybrid, "", false},
+		{modeFTS, "", true},
+		{ModeVector, ModeVector, false},
+		{modeFTS, ModeWord, false},
 	} {
+		name := tc.name
 		fake.Err = nil
 		if tc.down {
 			fake.Err = errors.New("provider down")
 		}
-		res, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu})
+		res, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Mode: tc.mode})
 		require.NoError(t, err, name)
 		require.NotEmpty(t, res.Hits, name)
 		assert.Equal(t, name, res.Mode, "the mode the case is named after")
@@ -867,13 +875,18 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	_, err = svc.IndexPending(t.Context(), 10)
 	require.NoError(t, err)
 	withRerank := New(svc.repo, fake, svc.logger, Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
-	for name, down := range map[string]bool{modeVectorRerank: false, "fts+rerank": true} {
+	for _, tc := range []struct {
+		name string
+		mode string
+	}{
+		{ModeHybrid + rerankSuffix, ""},
+		{ModeVector + rerankSuffix, ModeVector},
+		{modeFTS + rerankSuffix, ModeWord},
+	} {
+		name := tc.name
 		fake.Err = nil
-		if down {
-			fake.Err = errors.New("provider down")
-		}
 		base, _, _ := strings.Cut(name, "+")
-		res, err := withRerank.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Limit: 50, IncludeNotCurrent: true, Type: "Playbook", Tags: []string{"prod"}})
+		res, err := withRerank.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Limit: 50, IncludeNotCurrent: true, Type: "Playbook", Tags: []string{"prod"}, Mode: tc.mode})
 		require.NoError(t, err, name)
 		assert.True(t, strings.HasPrefix(res.Mode, base), "%s: got %s", name, res.Mode)
 		assert.NotEmpty(t, only(res), "%s: the token's own deprecated, tagged Playbook is there", name)
@@ -882,7 +895,7 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		require.ErrorIs(t, err, ErrNoBundle, "%s: a foreign bundle named is not found", name)
 		// The unrestricted writer sees both bundles' Playbooks, deprecated or not — and with
 		// four candidates the reranker does run, on a pool that was filtered before it.
-		res, err = withRerank.Search(t.Context(), writer, &Query{Text: fixtureDeployRu, Limit: 50, IncludeNotCurrent: true, Type: "Playbook"})
+		res, err = withRerank.Search(t.Context(), writer, &Query{Text: fixtureDeployRu, Limit: 50, IncludeNotCurrent: true, Type: "Playbook", Mode: tc.mode})
 		require.NoError(t, err, name)
 		assert.Equal(t, name, res.Mode, "the reranker ran")
 		assert.Len(t, res.Hits, 4, name)
@@ -1023,7 +1036,7 @@ func TestSearchWithReranker(t *testing.T) {
 		_, _, err := svc.PutConcept(t.Context(), writer, "kb", path, "---\ntype: Note\n---\n"+text+"\n")
 		require.NoError(t, err)
 	}
-	res, err := svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
+	res, err := svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: ModeVector})
 	require.NoError(t, err)
 	assert.Equal(t, modeVectorRerank, res.Mode)
 	assert.Equal(t, "fake-reranker", res.Reranker)
@@ -1039,7 +1052,7 @@ func TestSearchWithReranker(t *testing.T) {
 	// the lexical pass, and the reason in the answer.
 	down := &fakeReranker{err: errors.New("provider down")}
 	svc = New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: down, RerankWords: true, RerankVector: true})
-	res, err = svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
+	res, err = svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: ModeVector})
 	require.NoError(t, err)
 	assert.Equal(t, ModeVector, res.Mode)
 	assert.Contains(t, res.Fallback, "reranker failed")
