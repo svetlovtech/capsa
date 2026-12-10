@@ -42,8 +42,10 @@ func (h *Handler) importBundle(w http.ResponseWriter, r *http.Request) {
 
 // importParts is the body of an import as the service takes it: a multipart form, one file's part at a
 // time — only a file's part is taken, and its name is its path in the bundle. The body is decoded here
-// and nothing of it is written here. A body that is not a multipart form, or that ends before its last
-// part does, is errBody.
+// and nothing of it is written here. A body that is not a multipart form, or one that ends in an error
+// of the reader — an empty body, no boundary line, a file cut short — is errBody. The reader answers
+// io.EOF itself at the closing boundary; errors.Is would take the wrapped io.EOF of a body that ended
+// without it for a form that ended.
 func importParts(r *http.Request) service.ImportParts {
 	return func(yield func(path string, r io.Reader) error) error {
 		mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -53,7 +55,7 @@ func importParts(r *http.Request) service.ImportParts {
 		mr := multipart.NewReader(r.Body, params["boundary"])
 		for {
 			p, err := mr.NextPart()
-			if errors.Is(err, io.EOF) {
+			if err == io.EOF {
 				return nil
 			}
 			if err != nil {

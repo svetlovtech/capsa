@@ -82,6 +82,15 @@ func cutForm(t *testing.T, body string) string {
 	return body[:end-1]
 }
 
+// cutClosing is a form's body with its closing boundary line taken away: every part of it is whole,
+// and the form never says it ended.
+func cutClosing(t *testing.T, body string) string {
+	t.Helper()
+	end := strings.LastIndex(body, "\r\n--")
+	require.NotEqual(t, -1, end, "the form's closing boundary")
+	return body[:end]
+}
+
 // request is sent to the mounted routes with a bearer and the body's Content-Type: a form is
 // refused without it.
 func request(method, path, jwt, contentType string, body io.Reader) *http.Request {
@@ -351,10 +360,19 @@ func TestV1ImportRefusesBeforeAnythingIsStored(t *testing.T) {
 	assert.NotContains(t, stored["howto/from-form"], "a field, not a file", "the field is not a file")
 
 	assert.Equal(t, http.StatusUnprocessableEntity, send(f.h, http.MethodPost, path, f.full, "application/json", `{"path":"tasks/first"}`).status, "not a form")
+	// A body that is not a form — empty, with no boundary line — or one cut inside a file or right
+	// after one is 422: nothing is stored, and no answer names a file.
 	ct, body = form(t, filePart{name: "howto/cut.md", content: v1FormConcept})
-	assert.Equal(t, http.StatusUnprocessableEntity, send(f.h, http.MethodPost, path, f.full, ct, "no boundary line in this body").status, "a form's content type over a body without its boundary")
-	assert.Equal(t, http.StatusUnprocessableEntity, send(f.h, http.MethodPost, path, f.full, ct, "").status, "an empty body under a form's content type")
-	assert.Equal(t, http.StatusUnprocessableEntity, send(f.h, http.MethodPost, path, f.full, ct, cutForm(t, body)).status, "a body cut before its end")
+	for _, c := range []struct{ name, contentType, body string }{
+		{"a form's content type over a body without its boundary", ct, "no boundary line in this body"},
+		{"an empty body under a form's content type", ct, ""},
+		{"a body cut inside its last file", ct, cutForm(t, body)},
+		{"a form whose closing boundary is cut away", ct, cutClosing(t, body)},
+	} {
+		r := send(f.h, http.MethodPost, path, f.full, c.contentType, c.body)
+		assert.Equal(t, http.StatusUnprocessableEntity, r.status, "%s: %s", c.name, r.raw)
+		assert.NotContains(t, r.raw, "Шаг один", "%s: the answer carries no file's content", c.name)
+	}
 	assert.NotContains(t, held(t, &f, tok, slugOps), "howto/cut", "a cut body stores nothing")
 }
 

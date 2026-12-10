@@ -107,10 +107,10 @@ curl -s -OJ -H "Authorization: Bearer $CAPSA_TOKEN" \
   import of many files holds its request until the import ends.
 - **A part's name is a path in the bundle**: relative, `/`-separated, no empty segment, no `..`,
   no backslash, no leading slash. Anything else is 400 and nothing is stored — the request is
-  refused before the import runs. A body that is not a multipart form, or that ends before its
-  last part does, is 422. A line that looks like a secret is 422 with the bundle, the count of
-  lines and the rule (`CAPSA-W007`); an answer, a log line and an error carry the bundle's slug
-  and the counts, never a file's name or its content.
+  refused before the import runs. A body that is not a multipart form, or one that is cut inside a
+  file, is 422, and nothing is stored. A line that looks like a secret is 422 with the bundle, the
+  count of lines and the rule (`CAPSA-W007`); an answer, a log line and an error carry the bundle's
+  slug and the counts, never a file's name or its content.
 - **`GET /bundles/{slug}/export`** answers one body, `Content-Type: application/gzip` and
   `Content-Disposition: attachment; filename=<slug>.tar.gz`: a tar stream of the files `capsa
   export` writes into a directory, byte for byte, the generated `index.md` among them and no
