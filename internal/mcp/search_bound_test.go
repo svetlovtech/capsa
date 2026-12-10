@@ -75,7 +75,8 @@ func TestSearchQueryOverItsBoundIsRefusedInCapsasWords(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		ct, st := mcp.NewInMemoryTransports()
 		done := make(chan error, 1)
-		go func() { done <- f.srv.Serve(ctx, f.token(t, tokenReader), st) }()
+		tok := f.token(t, tokenReader)
+		go func() { done <- f.srv.Serve(ctx, tok, st) }()
 		client := mcp.NewClient(&mcp.Implementation{Name: testVersion, Version: "0"}, nil)
 		cs, err := client.Connect(ctx, ct, nil)
 		require.NoError(t, err)
@@ -112,12 +113,12 @@ func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, json.Unmarshal(raw, &props), tool.Name)
 		for _, name := range slices.Sorted(maps.Keys(props)) {
-			max := props[name].MaxLength
-			if max == 0 {
+			limit := props[name].MaxLength
+			if limit == 0 {
 				continue
 			}
 			bounded++
-			over := marker + strings.Repeat("a", max)
+			over := marker + strings.Repeat("a", limit)
 			args, err := json.Marshal(map[string]string{name: over})
 			require.NoError(t, err)
 			_, raw := e.request("tools/call", `{"name":"`+tool.Name+`","arguments":`+string(args)+`}`)
@@ -125,7 +126,7 @@ func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(raw), &answer), raw)
 			assert.Nil(t, answer.Error, "%s.%s: an answer, not a protocol error", tool.Name, name)
 			assert.True(t, answer.Result.IsError, "%s.%s is refused", tool.Name, name)
-			want := "Error: " + tool.Name + ": " + name + ": " + strconv.Itoa(len(over)) + " characters, at most " + strconv.Itoa(max)
+			want := "Error: " + tool.Name + ": " + name + ": " + strconv.Itoa(len(over)) + " characters, at most " + strconv.Itoa(limit)
 			if tool.Name == searchTool.Name && name == "query" {
 				want = queryRefusal(len(over))
 			}
