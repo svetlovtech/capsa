@@ -212,7 +212,150 @@ a concept's id and an ordinal. No page of the core hands out an opaque cursor.
 A listing under a path prefix reads a range that ends where the prefix does: the
 first text above every key of the prefix.
 
-## 5. The search
+## 5. The searches
+
+The two searches and the grep read the chunks of the concepts a filter keeps.
+Each is one statement, and no model is in the path of either search.
+
+### The indexes
+
+| Index | Over | Built |
+| --- | --- | --- |
+| `chunks_by_words` | `chunks.text`, BM25 under `text_config = 'simple'` | By the migration `0002`, with the schema. |
+| `chunks_by_vector` | `embedding::vector(n)` by cosine distance (HNSW), where a vector stands and is `n` wide | When a store opens, at the width of the model in use. A second start changes nothing; a start at another width replaces it; a store with no width builds none. |
+| `chunks_by_norm_words` | `chunks.text_norm`, BM25 under `simple` | When the word search's normalisation is turned on for a store, and by nothing else. |
+
+The vector column has no width, so its index is over the expression that casts
+to the provider's width, under a predicate that keeps out every vector of
+another width. The search names the same expression and the same predicate, as
+pgvector's README asks. A vector of another width is never ranked: it stays
+pending until it is made again.
+
+pg_textsearch is the administrator's or the image's (§1). A database without
+it is brought no further than the tables, and the start answers `the
+migration 0002_pg_textsearch_words_index failed (SQLSTATE 0A000)`: the ledger
+keeps the server's code alone, so the migration's name says which extension
+is missing. Nothing of the migration is left, and the same start stands once
+`CREATE EXTENSION pg_textsearch` ran.
+
+### The filter
+
+`store.Filter` is written once (`filter.go`), and the two searches and the
+grep read a chunk through it. It stands on the concept's row before the
+ranking or the order, so the limit is never spent on a concept the filter
+excludes: the token's bundle restriction, the type, the statuses (draft and
+stable unless the rest is asked for), the path prefix, the created range and
+the tags. Both bounds of a created range are inclusive; a lower bound with a
+fraction of a millisecond goes up to the next one. A filter that names a
+bundle outside the token's restriction answers no hits and sends no statement.
+
+### The vector search
+
+A chunk is ranked only when the configured model made its vector. At the
+first width (1024) a vector of no recorded model is ranked too: it was made
+before the model was kept. The statement joins the chunk to its concept and
+its bundle, keeps the concepts the filter keeps, and orders by the distance of
+the same expression the index is over:
+
+```sql
+ORDER BY k.embedding::vector(n) <=> $1::vector LIMIT $2
+```
+
+Its transaction sets three settings, for its statements alone:
+`hnsw.ef_search = 100` (how wide the index's list of candidates is),
+`hnsw.iterative_scan = strict_order` (the scan goes on past the first
+candidates until the filter is satisfied, in the exact order of the distance)
+and `hnsw.max_scan_tuples = 20000` (where that scan ends, so a filter that
+keeps nothing does not walk the whole index). The score is `1 −` the cosine
+distance. The order among equal scores is set in Go: the nearest first, among
+equals the older concept, then the chunk's place.
+
+The plan is the planner's. On a small installation it may choose an exact scan
+with a sort over the index; nothing is forced either way.
+
+### The word search
+
+The statement is the one the move was measured with. The query's text is a
+parameter, and the index is named: a statement with a parameter is a prepared
+one, and pg_textsearch asks for the name there.
+
+```sql
+ORDER BY k.text <@> to_bm25query($1, 'chunks_by_words') LIMIT $2
+```
+
+`<@>` answers the negative BM25 score, so the best rows come first. The
+operator is a score and not a condition: the ordered scan of the index answers
+the matches alone. A plan that scores every row — the planner may prefer it on
+a small table — answers the rest at a score of zero, and the store drops them.
+The statistics are the whole index's: another bundle carrying the same words
+weighs a bundle's hits down, as on the graph. The order among equal scores is
+set in Go: the path, the concept, the chunk's place.
+
+### The tokeniser
+
+`simple` is PostgreSQL's own parser under the dictionary that lower-cases
+alone: no stem, no prefix. The terms of a query are ORed, and the heading is
+not indexed. The table comes from a probe of 2026-12-10 on pg_textsearch 1.6.1
+and PostgreSQL 17.12, on invented words. On the graph a term is a run of
+letters or digits and everything else separates terms; that column follows
+the rule.
+
+| Text | On the graph | Under `simple` |
+| --- | --- | --- |
+| `backend_runet_ip` | `backend`, `runet`, `ip` | the same |
+| `camelCase` | `camelcase` | `camelcase` |
+| `кое-как` | `кое`, `как` | `кое-как`, `кое`, `как` |
+| `foo/bar` | `foo`, `bar` | `foo/bar` |
+| `user@example.com` | `user`, `example`, `com` | `user@example.com` |
+| `db.local:5432` | `db`, `local`, `5432` | `db.local:5432` |
+| `v1.2.3`, `10.0.0.1` | the numbers | the whole |
+| `https://example.com/page` | `https`, `example`, `com`, `page` | `example.com`, `/page` |
+
+A query is cut the same way as a chunk: `foo/bar` asked of the word search is
+one term. It finds a chunk with `foo/bar`, and neither a chunk with `foo bar`
+nor one with `foo` alone.
+
+### The normalised words
+
+`chunks.text_norm` holds a chunk's heading and text, word by word, as the Go
+stemmer makes them when `CAPSA_FTS_NORM` is on. With the setting on, a write
+carries the column and the word search reads it, the query made by the same
+stemmer; with it off, a write leaves the column empty and the search reads a
+chunk's text. `FillTextNorm` makes the column for the chunks that have none,
+written before the setting was turned on: a page of concepts in key order
+behind a cursor, 200 chunks a statement, no audit row. A chunk a later write
+takes over keeps the column as it had it, empty or not.
+
+### The grep
+
+The grep builds no index, and `EnsureSubstring` answers nil. A trigram index
+would be a third extension for an administrator to install. The grep is one
+statement, `strpos(lower(k.text), lower($1)) > 0`, on the same filter as the
+two searches, in the order of the concepts' keys and the chunks' places. It
+ranks nothing and every hit's score is zero. Its cost is a scan of the chunks
+of the concepts the filter keeps, and no search of the product calls it:
+`capsa eval` does.
+
+### The plans
+
+The plan is the planner's on every statement, and nothing is forced. On the
+suite's data — a few dozen chunks of 1024 dimensions, read with
+`EXPLAIN (ANALYZE, BUFFERS)` on 2026-12-10 — each statement takes this shape:
+
+- **The vector search** reads every chunk with a vector of the model's, joins
+  it to its concept and its bundle, sorts by the distance and cuts to the
+  limit. With so few candidates the exact scan costs less than a walk of
+  the index; where the planner finds the walk cheaper, it goes through
+  `chunks_by_vector` under the three settings above.
+- **The word search** scans `chunks_by_words` in the order of the score once
+  the table has its statistics, and the filter is applied to each match as it
+  comes: the scan goes on until the limit is filled or the matches end. A
+  table without statistics is scored whole and sorted, and that plan answers
+  the chunks that do not match at zero: the store drops them. The answer is
+  the same under both.
+- **The grep** reads every chunk's text, joins those carrying the needle to
+  their concepts and sorts by the concept's key and the chunk's place. That
+  scan is its cost, and nothing narrows it before.
 
 ## 6. The links
 

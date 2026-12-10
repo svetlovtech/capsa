@@ -1,6 +1,8 @@
 package storetest
 
 import (
+	"fmt"
+	"math"
 	"slices"
 	"testing"
 
@@ -8,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // hitPaths lists the concepts of the hits, in order.
@@ -33,6 +36,194 @@ func sortedPaths(hits []store.Hit) []string {
 // the store.
 func Search(t *testing.T, newStore Factory) {
 	t.Helper()
+
+	// The vector search ranks the chunks whose vector the configured model
+	// made, nearest first; a chunk with no vector and another model's vector
+	// are not candidates. Equal scores come back as the older concept's
+	// first, then in the chunk's place.
+	t.Run("the vector search ranks the configured model's chunks", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb := seedBundle(t, r, "kb")
+		ops := seedBundle(t, r, slugOps)
+		chat := seedConcept(t, r, kb, &concept{path: "services/chat", typ: typePlaybook, title: chatName, description: "the bridge",
+			chunks: []store.ChunkInput{{Heading: chatName, Text: textChatChunk}, {Ord: 1, Heading: chatName, Text: textSecondChunk},
+				{Ord: 2, Text: "pending chunk"}}})
+		joy := seedConcept(t, r, kb, &concept{path: "services/joy", chunks: []store.ChunkInput{{Text: textJoyChunk}}})
+		lab := seedConcept(t, r, ops, &concept{path: "hosts/dev-lab", chunks: []store.ChunkInput{{Text: textLabChunk}}})
+		foreign := seedConcept(t, r, kb, &concept{path: "other/model", chunks: []store.ChunkInput{{Text: "other chunk"}}})
+		seedVectors(t, r, chat, "m", unitAt(0), unitAt(7))
+		seedVectors(t, r, joy, "m", unitAt(7))
+		seedVectors(t, r, lab, "m", unitAt(0))
+		seedVectors(t, r, foreign, modelOther, unitAt(7))
+
+		q := unitAt(7)
+		hits, err := r.SearchVector(ctx, q, &store.Filter{EmbeddingModel: "m"}, 10)
+		require.NoError(t, err)
+		require.Len(t, hits, 4, "every chunk of the model's; pending and another model's are left out")
+		assert.Equal(t, []string{textSecondChunk, textJoyChunk, textChatChunk, textLabChunk}, texts(hits))
+		assert.Equal(t, store.Hit{ConceptID: chat.ID, BundleID: kb.ID, BundleSlug: "kb", Path: "services/chat", Type: typePlaybook, Title: chatName,
+			Description: "the bridge", Status: okf.StatusStable, Ord: 1, Heading: chatName, Text: textSecondChunk, Version: 1, Score: 1, EmbeddingModel: "m"}, hits[0])
+		assert.InDelta(t, 0.0, hits[2].Score, 1e-6, "orthogonal: a cosine of zero")
+		assert.Nil(t, hits[2].StaleAfter)
+		assert.Equal(t, "m", hits[0].EmbeddingModel, "a hit names the model that made its vector")
+
+		// The word leg ranks no vector: every chunk is a hit, and each names the
+		// model of its vector — none for a chunk without one.
+		words, err := r.SearchFTS(ctx, "chunk", &store.Filter{}, 10)
+		require.NoError(t, err)
+		models := map[string]string{}
+		for i := range words {
+			models[words[i].Text] = words[i].EmbeddingModel
+		}
+		assert.Equal(t, map[string]string{
+			textChatChunk: "m", textSecondChunk: "m", textJoyChunk: "m", textLabChunk: "m", "other chunk": modelOther,
+			"pending chunk": "",
+		}, models)
+
+		hits, err = r.SearchVector(ctx, q, &store.Filter{BundleID: ops.ID, EmbeddingModel: "m"}, 10)
+		require.NoError(t, err)
+		require.Len(t, hits, 1)
+		assert.Equal(t, store.Hit{ConceptID: lab.ID, BundleID: ops.ID, BundleSlug: slugOps, Path: "hosts/dev-lab", Type: "", Status: okf.StatusStable,
+			Text: textLabChunk, Version: 1, EmbeddingModel: "m"}, hits[0], "the one bundle asked for; its uuid is the concept's own property")
+		hits, err = r.SearchVector(ctx, q, &store.Filter{EmbeddingModel: "m"}, 2)
+		require.NoError(t, err)
+		assert.Len(t, hits, 2, "the limit is the candidate pool's width")
+		hits, err = r.SearchVector(ctx, q, &store.Filter{EmbeddingModel: "m"}, 0)
+		require.NoError(t, err)
+		assert.Empty(t, hits)
+
+		for name, bad := range map[string][]float32{"short": {1, 2, 3}} {
+			_, err = r.SearchVector(ctx, bad, &store.Filter{EmbeddingModel: "m"}, 10)
+			require.ErrorContains(t, err, "dimensions, want", name)
+		}
+		nanWide := unitAt(0)
+		nanWide[0] = float32(math.NaN())
+		for name, bad := range map[string][]float32{"NaN": nanWide, "zero": make([]float32, store.VectorDim)} {
+			_, err = r.SearchVector(ctx, bad, &store.Filter{EmbeddingModel: "m"}, 10)
+			require.ErrorContains(t, err, "unusable", name)
+		}
+		_, err = r.SearchVector(ctx, q, &store.Filter{}, 10)
+		assert.ErrorContains(t, err, "needs the model", "a vector search without the model is refused: another model's chunks would be ranked beside it")
+	})
+
+	// Every filter of Filter holds in both modes as a prefilter — the token's
+	// bundle restriction with and without a bundle named, the type, the tags,
+	// the current statuses — so an excluded concept never consumes the limit.
+	t.Run("every filter holds in both modes", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb := seedBundle(t, r, "kb")
+		ops := seedBundle(t, r, slugOps)
+		ssh := seedConcept(t, r, kb, &concept{path: pathConventionsDeploy, typ: typePlaybook, tags: []string{"prod"},
+			chunks: []store.ChunkInput{{Text: "Прямой SSH запрещён, всё деплоится ansible'ом из репо."}}})
+		port := seedConcept(t, r, kb, &concept{path: pathHostsContaboMain, typ: "Host", tags: []string{"dev"},
+			chunks: []store.ChunkInput{{Text: "Порт 8115 занят сервисом runet-ip, контейнер backend_runet_ip."}}})
+		stale := seedConcept(t, r, kb, &concept{path: "conventions/old", status: okf.StatusDeprecated,
+			chunks: []store.ChunkInput{{Text: "сервисом и ansible по-старому"}}})
+		far := seedConcept(t, r, ops, &concept{path: pathElsewhere, chunks: []store.ChunkInput{{Text: "сервисом тоже"}}})
+		seedVectors(t, r, ssh, "m", unitAt(1))
+		seedVectors(t, r, port, "m", unitAt(2))
+		seedVectors(t, r, stale, "m", unitAt(3))
+		seedVectors(t, r, far, "m", unitAt(4))
+
+		modes := []struct {
+			name string
+			run  func(f *store.Filter, limit int) ([]store.Hit, error)
+		}{
+			{modeVector, func(f *store.Filter, limit int) ([]store.Hit, error) {
+				f.EmbeddingModel = "m"
+				return r.SearchVector(ctx, unitAt(2), f, limit)
+			}},
+			{"words", func(f *store.Filter, limit int) ([]store.Hit, error) {
+				return r.SearchFTS(ctx, "ansible сервисом", f, limit)
+			}},
+		}
+		cases := []struct {
+			name   string
+			filter store.Filter
+			want   []string
+		}{
+			{"every bundle", store.Filter{}, []string{pathConventionsDeploy, pathElsewhere, pathHostsContaboMain}},
+			{"not current on request", store.Filter{IncludeNotCurrent: true}, []string{pathConventionsDeploy, "conventions/old", pathElsewhere, pathHostsContaboMain}},
+			{"a type", store.Filter{Type: "Host"}, []string{pathHostsContaboMain}},
+			{"a tag", store.Filter{Tags: []string{"prod"}}, []string{pathConventionsDeploy}},
+			{"another tag", store.Filter{Tags: []string{"dev"}}, []string{pathHostsContaboMain}},
+			{"two tags", store.Filter{Tags: []string{"prod", "dev"}}, []string{pathConventionsDeploy, pathHostsContaboMain}},
+			{"the restriction, no bundle named", store.Filter{BundleIDs: []string{kb.ID}}, []string{pathConventionsDeploy, pathHostsContaboMain}},
+			{"the other restricted bundle", store.Filter{BundleIDs: []string{ops.ID}}, []string{pathElsewhere}},
+			{"a bundle inside the restriction", store.Filter{BundleID: kb.ID, BundleIDs: []string{kb.ID, ops.ID}}, []string{pathConventionsDeploy, pathHostsContaboMain}},
+			{"a bundle outside the restriction", store.Filter{BundleID: kb.ID, BundleIDs: []string{ops.ID}}, nil},
+			{"a bundle nobody restricted", store.Filter{BundleID: ops.ID}, []string{pathElsewhere}},
+			{"a path prefix", store.Filter{PathPrefix: "conventions/"}, []string{pathConventionsDeploy}},
+			{"a path prefix with the not-current", store.Filter{PathPrefix: "conventions/", IncludeNotCurrent: true}, []string{pathConventionsDeploy, "conventions/old"}},
+			{"a path prefix that is a folder's own name", store.Filter{PathPrefix: "hosts"}, []string{pathHostsContaboMain}},
+			{"a path prefix inside the restriction", store.Filter{PathPrefix: "conventions/", BundleIDs: []string{kb.ID, ops.ID}}, []string{pathConventionsDeploy}},
+			{"a path prefix nothing is under", store.Filter{PathPrefix: "facts/"}, nil},
+		}
+		for i := range cases {
+			tc := &cases[i]
+			for _, mode := range modes {
+				hits, err := mode.run(&tc.filter, 50)
+				require.NoError(t, err, "%s: %s", mode.name, tc.name)
+				assert.Equal(t, tc.want, sortedPaths(hits), "%s: %s", mode.name, tc.name)
+				if tc.want != nil {
+					narrow, err := mode.run(&tc.filter, 1)
+					require.NoError(t, err, "%s: %s", mode.name, tc.name)
+					assert.Len(t, narrow, 1, "%s: %s: the limit", mode.name, tc.name)
+					assert.Contains(t, tc.want, narrow[0].Path)
+				}
+			}
+		}
+	})
+
+	// A path prefix that keeps every concept leaves the answer as it was: in
+	// both modes the top hits, in their order, are the search's own.
+	t.Run("a prefix that keeps every concept changes no hit", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb := seedBundle(t, r, "kb")
+		const concepts = 12
+		for i := range concepts {
+			c := seedConcept(t, r, kb, &concept{path: fmt.Sprintf("notes/%02d", i), typ: typeNote,
+				chunks: []store.ChunkInput{{Text: fmt.Sprintf("строка номер %d", i)}}})
+			// Near the query in proportion to i: no two as far, so the order is the distance's.
+			vec := unitAt(0)
+			vec[i+1] = float32(concepts-i) / concepts
+			seedVectors(t, r, c, "m", vec)
+		}
+		order := func(hits []store.Hit) []string {
+			out := make([]string, 0, len(hits))
+			for i := range hits {
+				out = append(out, hits[i].Path)
+			}
+			return out
+		}
+		modes := []struct {
+			name string
+			run  func(prefix string, limit int) ([]store.Hit, error)
+		}{
+			{modeVector, func(prefix string, limit int) ([]store.Hit, error) {
+				return r.SearchVector(ctx, unitAt(0), &store.Filter{EmbeddingModel: "m", PathPrefix: prefix}, limit)
+			}},
+			{"words", func(prefix string, limit int) ([]store.Hit, error) {
+				return r.SearchFTS(ctx, "строка номер", &store.Filter{PathPrefix: prefix}, limit)
+			}},
+		}
+		for _, m := range modes {
+			for _, limit := range []int{concepts, concepts / 2} {
+				plain, err := m.run("", limit)
+				require.NoError(t, err, m.name)
+				all, err := m.run("notes/", limit)
+				require.NoError(t, err, m.name)
+				require.Len(t, all, limit, "%s: limit %d", m.name, limit)
+				assert.Equal(t, order(plain), order(all), "%s: limit %d: a prefix that keeps every concept", m.name, limit)
+			}
+			none, err := m.run("facts/", concepts)
+			require.NoError(t, err, m.name)
+			assert.Empty(t, none, "%s: a prefix nothing is under is an empty answer", m.name)
+		}
+	})
 
 	// The word search names no language: the index's tokeniser splits every
 	// script the same way. A run of Han characters is one term — so Chinese and
