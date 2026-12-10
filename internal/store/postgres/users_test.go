@@ -118,28 +118,46 @@ func TestSixCreatorsHeldOnOneLoginAreRefusedByTheIndex(t *testing.T) {
 
 // A session is read through connections of its own while the database's clock passes its end: answered until
 // then, ErrNotFound from then on. The test asks nothing of this process's clock: it waits for the database's
-// answer to change and counts what was answered before.
+// answer to change and counts what was answered before. A session refused at its first read is made again, three
+// times at most: a slow machine may let its end pass between the write and the read, and the database says
+// whether it did.
 func TestASessionIsReadLiveUntilTheDatabaseClockPassesItsEnd(t *testing.T) {
 	r, pg := usersStore(t)
 	ctx := t.Context()
 	reader, err := postgres.New(ctx, pg.DB(t))
 	require.NoError(t, err)
 	ada := mustUserOf(t, r, "ada")
-	live, err := r.CreateSession(ctx, ada.ID, sessionHashOf(1), soon, nil)
-	require.NoError(t, err)
 
-	answered := 0
-	for {
-		got, err := reader.GetSession(ctx, live.Hash)
-		if err != nil {
-			require.ErrorIs(t, err, store.ErrNotFound)
+	var (
+		live     *store.Session
+		answered int
+	)
+	for n := 1; ; n++ {
+		live, err = r.CreateSession(ctx, ada.ID, sessionHashOf(n), soon, nil)
+		require.NoError(t, err)
+		for {
+			got, err := reader.GetSession(ctx, live.Hash)
+			if err != nil {
+				require.ErrorIs(t, err, store.ErrNotFound)
+				break
+			}
+			answered++
+			assert.Equal(t, live.ID, got.ID)
+			// The bound ends a loop whose session is never refused. It holds this process's clock against an end
+			// the database's clock wrote, and a server's clock may lag behind this process's: the thirty seconds
+			// are its room.
+			require.True(t, time.Now().Before(live.ExpiresAt.Add(30*time.Second)), "the session was never refused")
+			time.Sleep(5 * time.Millisecond)
+		}
+		if answered > 0 {
 			break
 		}
-		answered++
-		assert.Equal(t, live.ID, got.ID)
-		require.True(t, time.Now().Before(live.ExpiresAt.Add(30*time.Second)), "the session was never refused")
-		time.Sleep(5 * time.Millisecond)
+		var ranOut bool
+		require.NoError(t, pg.DB(t).QueryRowContext(ctx, `SELECT expires_at <= now() FROM sessions WHERE hash = $1`, live.Hash).Scan(&ranOut))
+		require.True(t, ranOut, "a session whose end the database's clock has not passed is refused")
+		require.Less(t, n, 3, "three sessions in a row ran out between the write and their first read")
 	}
+	require.Positive(t, answered, "a live session is answered at least once")
 	t.Logf("the session was answered live %d times before the database refused it", answered)
 	for range 3 {
 		_, err := reader.GetSession(ctx, live.Hash)
