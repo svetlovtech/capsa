@@ -55,16 +55,9 @@ type setting struct {
 	dsn     bool
 	dsnList bool
 	scope   scope
-	// pattern says the row is not a setting but the pattern of one — a database's
-	// key — and that settingsOf makes a row at run for each database named.
-	pattern bool
 	// note is the comment line before the key in an export.
 	note string
 }
-
-// envDatabaseKeyPattern is a database's key as configSettings holds it: CAPSA_HELIX_API_KEY_<NAME>, the name
-// in upper case, - as _.
-const envDatabaseKeyPattern = "CAPSA_HELIX_API_KEY_<NAME>"
 
 var configSettings = []setting{
 	{name: "CAPSA_HELIX_URL", value: func(c *capsa.Config) string { return c.HelixURL }, dsn: true, scope: shared,
@@ -73,11 +66,8 @@ var configSettings = []setting{
 		note: "the bearer key of an authenticating proxy in front of the server; empty for a server reached directly"},
 	{name: "CAPSA_DATABASE_URL", value: func(c *capsa.Config) string { return c.DatabaseURL }, dsn: true, scope: shared,
 		note: "the PostgreSQL database capsa opens: a connection string in the URL form"},
-	{name: "CAPSA_HELIX_DATABASES", value: databasesOf, dsnList: true, scope: shared,
-		note: "the other databases of the installation, name=address apart by commas; the server CAPSA_HELIX_URL names is the home"},
-	// A pattern: a row is made at run for each database the table names, in settingsOf.
-	{name: envDatabaseKeyPattern, secret: true, scope: shared, pattern: true,
-		note: "the bearer key of an authenticating proxy in front of the database of that name"},
+	{name: "CAPSA_DATABASES", value: databasesOf, dsnList: true, scope: shared,
+		note: "the other databases of the installation, name=address apart by commas, each address a PostgreSQL connection string in the URL form; the database CAPSA_DATABASE_URL names is the home"},
 	{name: "CAPSA_HTTP_ADDR", value: func(c *capsa.Config) string { return c.HTTPAddr }, scope: local},
 	{name: "CAPSA_LOG_LEVEL", value: func(c *capsa.Config) string { return c.LogLevel }, scope: local},
 	{name: "CAPSA_LOG_FORMAT", value: func(c *capsa.Config) string { return c.LogFormat }, scope: local},
@@ -147,45 +137,12 @@ func databasesOf(c *capsa.Config) string {
 	return strings.Join(entries, ",")
 }
 
-// keyOf is the key of the database named name: "" when the table names none such.
-func keyOf(c *capsa.Config, name string) string {
-	for _, db := range c.Databases {
-		if db.Name == name {
-			return db.APIKey
-		}
-	}
-	return ""
-}
-
-// settingsOf is the table the three commands walk: configSettings, with a pattern's rows made at run — a
-// database's key (CAPSA_HELIX_API_KEY_<NAME>) is one setting by pattern, and each database the table names
-// has its row where the pattern stands. A Config that names no database has the settings alone.
-func settingsOf(c *capsa.Config) []setting {
-	rows := make([]setting, 0, len(configSettings)+len(c.Databases))
-	for _, k := range configSettings {
-		if !k.pattern {
-			rows = append(rows, k)
-			continue
-		}
-		for _, db := range c.Databases {
-			rows = append(rows, k.named(db.Name))
-		}
-	}
-	return rows
-}
-
-// named is a pattern's row for the database named name.
-func (k setting) named(name string) setting {
-	return setting{name: capsa.Database{Name: name}.KeySetting(), value: func(c *capsa.Config) string { return keyOf(c, name) },
-		secret: k.secret, scope: k.scope, note: k.note}
-}
-
 // readinessAddrEnvName is not a setting, but belongs to the machine as the local ones do.
 const readinessAddrEnvName = "READINESS_ADDR"
 
 func keysOf(s scope) []string {
 	var names []string
-	for _, k := range settingsOf(&capsa.Config{}) {
+	for _, k := range configSettings {
 		if k.scope == s {
 			names = append(names, k.name)
 		}
@@ -223,7 +180,7 @@ func newConfigShowCmd(c *cli) *cobra.Command {
 		Short: "Print the effective configuration (secrets masked)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			rows := settingsOf(&c.cfg)
+			rows := configSettings
 			if asJSON {
 				shown := map[string]string{}
 				for _, k := range rows {
@@ -373,7 +330,7 @@ func placeholderWarning(name string) string {
 
 func placeholders(c *capsa.Config) []string {
 	var names []string
-	for _, k := range settingsOf(c) {
+	for _, k := range configSettings {
 		v := k.value(c)
 		if (k.secret && v == placeholderSet) || ((k.dsn || k.dsnList) && strings.Contains(v, ":"+placeholderPassword+"@")) {
 			names = append(names, k.name)
@@ -471,7 +428,7 @@ func renderExport(c *capsa.Config, format string, redact bool, madeAt time.Time)
 	}
 	sum := exportSummary{Format: format, Redacted: redact, LeftOut: leftOutKeys(),
 		RedactedKeys: []string{}, Commented: []string{}, Note: note}
-	rows := settingsOf(c)
+	rows := configSettings
 	// A default is written too: it can change between versions.
 	values := map[string]string{}
 	for _, k := range rows {
@@ -695,14 +652,13 @@ type checkDatabase struct {
 }
 
 // checkNamed is what one database of the table answered: its address masked, whether it was reached and is
-// ready, the indexes built there, or why it could not.
+// ready, or why it could not.
 type checkNamed struct {
-	Name         string   `json:"name"`
-	URL          string   `json:"url"`
-	Reachable    bool     `json:"reachable"`
-	Ready        bool     `json:"ready"`
-	IndexesBuilt []string `json:"indexes_built"`
-	Error        string   `json:"error,omitempty"`
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	Reachable bool   `json:"reachable"`
+	Ready     bool   `json:"ready"`
+	Error     string `json:"error,omitempty"`
 }
 
 // checkEmbeddings is what this machine would embed with.
@@ -760,7 +716,7 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 			// Every database of the table is asked after the home; one that is not ready fails the check.
 			ready := report.Ready
 			for _, db := range c.cfg.Databases {
-				if !r.askNamed(cmd.Context(), c, db) {
+				if !r.askNamed(cmd.Context(), db) {
 					ready = false
 				}
 			}
@@ -772,44 +728,29 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 	}
 }
 
-// askNamed asks one database of the table what the doctor asks the home, and folds the answer into its row:
-// reached, ready, the indexes built there, or why not — which fails the check, named. The users are the
-// home's — a database of the table has none — and their check is not repeated. The bool is the database's readiness.
-func (r *checkReport) askNamed(ctx context.Context, c *cli, db capsa.Database) bool {
-	row := checkNamed{Name: db.Name, URL: maskDSN(db.URL), IndexesBuilt: []string{}}
+// askNamed asks one database of the table what a start asks of it, and folds the answer into its row: reached,
+// ready, or why not — which fails the check, named. The home is the doctor's and is not among them. The bool is
+// the database's readiness. A migration this binary carries and the database does not hold yet is not ready:
+// `capsa doctor --fix` applies it.
+func (r *checkReport) askNamed(ctx context.Context, db capsa.Database) bool {
+	row := checkNamed{Name: db.Name, URL: maskDSN(db.URL)}
 	ready := func() bool {
-		client, err := c.cfg.NewDatabaseClient(db.Name)
+		facts, state, err := capsa.InspectDatabase(ctx, db.URL)
+		row.Reachable = facts.Version != ""
 		if err != nil {
 			row.Error = err.Error()
 			return false
 		}
-		defer func() { _ = client.Close() }()
-		report, err := capsa.Doctor(ctx, client, c.cfg.VectorWidth(), false, c.logger)
-		if err != nil {
+		if err := facts.Require(); err != nil {
 			row.Error = err.Error()
 			return false
 		}
-		row.Reachable = true
-		for _, check := range report.Checks {
-			switch check.Status {
-			case capsa.StatusFailed:
-				row.Error += check.Name + ": " + check.Detail + "; "
-				if check.Name == "server" {
-					row.Reachable = false
-				}
-			case capsa.StatusWarn:
-				if check.Name != "users" {
-					r.Warnings = append(r.Warnings, db.Name+": "+check.Name+": "+check.Detail)
-				}
-			case capsa.StatusOK:
-			}
+		if len(state.Pending) > 0 {
+			row.Error = fmt.Sprintf("the schema ledger is behind this binary by %d migration(s): capsa doctor --fix applies them", len(state.Pending))
+			return false
 		}
-		if report.IndexesBuilt != nil {
-			row.IndexesBuilt = report.IndexesBuilt
-		}
-		row.Error = strings.TrimSpace(strings.TrimSuffix(row.Error, ";"))
-		row.Ready = report.Ready
-		return row.Ready
+		row.Ready = true
+		return true
 	}()
 	r.Databases = append(r.Databases, row)
 	if !ready && row.Error != "" {
