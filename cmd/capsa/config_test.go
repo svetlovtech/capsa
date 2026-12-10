@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 // The `config` command, the keys of the check's database answer, and the settings the tests set.
@@ -325,9 +326,15 @@ func TestConfigExportWritesAPrivateFile(t *testing.T) {
 	assert.NotContains(t, doc.Settings, "CAPSA_CONTENT_KEY")
 }
 
-// assertSameShared fails when a configuration loaded from path differs in any setting but the machine's own.
-func assertSameShared(t *testing.T, before *capsa.Config, path string) {
+// assertSameShared fails when a configuration loaded from path differs in any setting but the machine's own;
+// no secret named reaches the file.
+func assertSameShared(t *testing.T, before *capsa.Config, path string, secrets ...string) {
 	t.Helper()
+	if raw, err := os.ReadFile(path); err == nil {
+		for _, secret := range secrets {
+			assert.NotContains(t, string(raw), secret)
+		}
+	}
 	clearSettings(t)
 	after, err := capsa.LoadConfig(path)
 	require.NoError(t, err)
@@ -507,4 +514,127 @@ func TestConfigCheck(t *testing.T) {
 	assert.Equal(t, "set", got["embeddings"].(map[string]any)["api_key"])
 	assert.Equal(t, true, got["embeddings"].(map[string]any)["vector_search"])
 	assert.NotContains(t, out.stdout, "MARKER-embed")
+}
+
+// The table of named databases in `config show` and `config export`: each address masked, each key masked;
+// the export carries the table and the keys as shared settings — as placeholders under --redact — and loads
+// back to the same configuration.
+func TestConfigShowAndExportNamedDatabases(t *testing.T) {
+	const key, password = "MARKER-database-key", "MARKER-notes-password"
+	table := "work=http://10.0.0.2:6969,notes=https://u:" + password + "@notes.internal:6969"
+	// named sets the table beside the settings `configured` sets, and names every secret of the environment.
+	named := func() []string {
+		clearSettings(t)
+		m := configured(t)
+		t.Setenv(envHelixDatabases, table)
+		t.Setenv("CAPSA_HELIX_API_KEY_WORK", key)
+		return append(m.all(), key, password)
+	}
+	secrets := named()
+	before, err := capsa.LoadConfig("")
+	require.NoError(t, err)
+
+	code, out := runArgs(t, cmdConfig, "show")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Regexp(t, `(?m)^CAPSA_HELIX_DATABASES\s+work=http://10\.0\.0\.2:6969,notes=https://u:\*\*\*@notes\.internal:6969$`, out.stdout)
+	assert.Regexp(t, `(?m)^CAPSA_HELIX_API_KEY_WORK\s+set$`, out.stdout, "a database's key has a row of its own")
+	assert.NotContains(t, out.stdout, "CAPSA_HELIX_API_KEY_NOTES", "a database without a key has no row")
+	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(configSettings)+1,
+		"one line per setting, and one per key of a database")
+	for _, secret := range secrets {
+		assert.NotContains(t, out.stdout+out.stderr, secret)
+	}
+
+	path := filepath.Join(t.TempDir(), "shared.env")
+	code, out = runArgs(t, cmdConfig, cmdExport, "--out", path)
+	require.Equal(t, exitOK, code, out.stderr)
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "\n"+envHelixDatabases+"=\""+table+"\"\n")
+	assert.Contains(t, string(raw), "\nCAPSA_HELIX_API_KEY_WORK=\""+key+"\"\n")
+	assert.Less(t, strings.Index(string(raw), "\n"+envHelixDatabases+"="), strings.Index(string(raw), "\nCAPSA_HELIX_API_KEY_WORK="),
+		"a database's key follows the table")
+	got := mustJSON(t, out)
+	assert.Contains(t, namesOf(t, got["written"]), "CAPSA_HELIX_API_KEY_WORK")
+	assert.Empty(t, namesOf(t, got["redacted_keys"]))
+	assertSameShared(t, &before, path, secrets...)
+
+	// The JSON format carries the same settings as one object.
+	named()
+	other := filepath.Join(t.TempDir(), "shared.json")
+	code, out = runArgs(t, cmdConfig, cmdExport, flagFormat, "json", "--out", other)
+	require.Equal(t, exitOK, code, out.stderr)
+	raw, err = os.ReadFile(other)
+	require.NoError(t, err)
+	var doc struct {
+		Settings map[string]string `json:"settings"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	assert.Equal(t, table, doc.Settings[envHelixDatabases])
+	assert.Equal(t, key, doc.Settings["CAPSA_HELIX_API_KEY_WORK"])
+
+	// Under --redact each password is a placeholder and each key `<set>`.
+	named()
+	code, out = runArgs(t, cmdConfig, cmdExport, "--redact", "--out", path, "--force")
+	require.Equal(t, exitOK, code, out.stderr)
+	raw, err = os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), envHelixDatabases+"=\"work=http://10.0.0.2:6969,notes=https://u:<password>@notes.internal:6969\"")
+	assert.Contains(t, string(raw), "CAPSA_HELIX_API_KEY_WORK=\"<set>\"\n")
+	got = mustJSON(t, out)
+	assert.Contains(t, namesOf(t, got["redacted_keys"]), envHelixDatabases)
+	assert.Contains(t, namesOf(t, got["redacted_keys"]), "CAPSA_HELIX_API_KEY_WORK")
+	for _, secret := range secrets {
+		assert.NotContains(t, string(raw)+out.stdout+out.stderr, secret)
+	}
+}
+
+// `config check` asks every database, the home first: each is named with what it answered, and one that
+// could not be reached fails the check — with no password and no key in the answer.
+func TestConfigCheckAsksEveryDatabase(t *testing.T) {
+	clearSettings(t)
+	home := scratch(t)
+	other := testdb.Another(t)
+	const key, password = "MARKER-database-key", "MARKER-notes-password"
+	t.Setenv(envHelixDatabases, "work="+other.URL()+",notes=http://u:"+password+"@"+closedPort(t))
+	t.Setenv("CAPSA_HELIX_API_KEY_WORK", key)
+	code, out := runArgs(t, cmdConfig, "check")
+	assert.Equal(t, exitFail, code)
+	got := mustJSON(t, out)
+	assert.Equal(t, false, got["ok"])
+	assert.Equal(t, map[string]any{keyURL: maskDSN(home), "reachable": true}, got["database"], "the home first, as it answered")
+	rows, ok := got["databases"].([]any)
+	require.True(t, ok, "databases: %v", got["databases"])
+	require.Len(t, rows, 2)
+	assert.Equal(t, map[string]any{"name": "work", "url": maskDSN(other.URL()), "reachable": true, "ready": true, "indexes_built": []any{}}, rows[0])
+	notes, ok := rows[1].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "notes", notes["name"])
+	assert.Equal(t, false, notes["reachable"])
+	assert.Equal(t, false, notes["ready"])
+	assert.Contains(t, notes["error"], "server:")
+	assert.Contains(t, got["error"], "notes: server:", "the check names the database that could not be asked")
+	assert.Contains(t, warningsOf(t, got), "work: storage:", "a database's warning is named with it")
+	assert.NotContains(t, warningsOf(t, got), "work: users:", "the users are the home's: a store of content has none")
+	assert.NotContains(t, out.stdout+out.stderr, password)
+	assert.NotContains(t, out.stdout+out.stderr, key)
+
+	// Both answering: the check passes, and names the database.
+	t.Setenv(envHelixDatabases, "work="+other.URL())
+	code, out = runArgs(t, cmdConfig, "check")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = mustJSON(t, out)
+	assert.Equal(t, true, got["ok"])
+	rows, ok = got["databases"].([]any)
+	require.True(t, ok)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "work", rows[0].(map[string]any)["name"])
+
+	// No database named: the answer is as it was.
+	require.NoError(t, os.Unsetenv("CAPSA_HELIX_API_KEY_WORK"))
+	t.Setenv(envHelixDatabases, "")
+	code, out = runArgs(t, cmdConfig, "check")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = mustJSON(t, out)
+	assert.NotContains(t, got, "databases")
 }

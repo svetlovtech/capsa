@@ -19,7 +19,7 @@ import (
 // settings: a test that does not set one wants it unset, so the shell's own value must not leak in.
 var settings = []string{
 	"ENV_FILE", "READINESS_ADDR",
-	envHelixURL, envHelixAPIKey, envHTTPAddr, envLogLevel, envLogFormat,
+	envHelixURL, envHelixAPIKey, envHelixDatabases, envHTTPAddr, envLogLevel, envLogFormat,
 	"CAPSA_EMBEDDINGS_BASE_URL", envEmbeddingsAPIKey, envEmbeddingsModel, "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION", "CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY",
 	"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS", "CAPSA_EMBEDDINGS_USD_PER_MTOK",
