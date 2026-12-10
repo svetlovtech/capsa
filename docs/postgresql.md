@@ -374,9 +374,19 @@ and a concept's neighbours are each answered once, with no duplicate to take awa
 
 ### The relink pass
 
-`RelinkSources` names the concepts to link again, in the order of their keys:
-the whole bundle, or those whose `link_paths` name a path. `link_paths` is in
-the concept's `data`, so the second read goes through the bundle's rows.
+`RelinkSources` names the concepts to link again, in the order of their
+keys: the whole bundle, in pages of 500 behind the key, or those whose
+`link_paths` name a path. `link_paths` is an array in the concept's `data`.
+`0007_concepts_naming_a_link.sql` makes a GIN index on `data->'link_paths'`
+under the default operator class, the one that answers `?` — a member of
+the array — by its key (`jsonb_path_ops` does not: the statement is read by
+a scan of the table then). The statement asks the expression as the index
+is written, under no `COALESCE`, and has no page: it answers the rows that
+name the path from the index, and no file of the bundle's other concepts
+is detoasted. This read follows every stored concept, in the path of a
+write. On 3,000 concepts, each naming one path (PostgreSQL 17.12,
+2026-12-10): 4 buffers, 0.05 ms by the index; the statement under
+`COALESCE`, a scan of the table — 55 buffers, 2.1 ms.
 
 `RelinkTo` is one transaction, and writes no audit row: a link is made from what
 the file already says. Its first statement judges the version the file was read
@@ -390,9 +400,10 @@ in order.
 
 `SearchLiteral` reads the stored file, never the chunks. A round is one
 statement: the next 128 concepts of the bundle behind the cursor, in the order
-of the keys, inside the token's restriction and the filter's created range. The
-needle is looked for in Go, line by line. The cursor is a key and a count of
-lines: not signed and not opaque.
+of the keys, inside the token's restriction (`allowedBundles`, the rule of
+every search) and the filter's created range, its bounds placed as the filter
+places them. The needle is looked for in Go, line by line. The cursor is a key
+and a count of lines: not signed and not opaque.
 
 ## 7. The audit
 

@@ -82,6 +82,12 @@ func (s *Store) CountLinks(ctx context.Context, bundleID string) (int, error) {
 	return int(n), nil
 }
 
+// namingCond is the condition of the concepts whose link_paths name a path, inside the range of the bundle's keys.
+// It is written as the index concepts_naming_a_link is — the expression alone, under no COALESCE — because the
+// planner answers a question on an expression by the index of that expression only. A concept with no link_paths
+// answers no row: a question put to an absent array is not true.
+const namingCond = `c.key > $1 AND c.key < $2 AND c.data->'link_paths' ? $3`
+
 // RelinkSources lists the concepts of the bundle that are to be linked again, in key order, each with its file and
 // the version its file was read at. path "" is every concept of the bundle — the pass after a lint fix, and a
 // maintenance pass; otherwise the concepts whose link_paths name path: the ones that linked to it while it was
@@ -107,10 +113,9 @@ func (s *Store) RelinkSources(ctx context.Context, slug, path string) ([]store.R
 		}
 		return out, nil
 	}
-	// The bundle is a range of the keys; link_paths is an array in the concept's data, so a member is asked of each
-	// of the bundle's rows.
-	query, args := listingQuery(columns, `c.key > $1 AND c.key < $2 AND COALESCE(c.data->'link_paths', '[]'::jsonb) ? $3`,
-		[]any{slug + "/", bundleEnd(slug), path}, "", nil)
+	// This read follows every stored concept, in a write's path: the index on the expression answers it, and the
+	// files of the bundle's other concepts are not detoasted.
+	query, args := listingQuery(columns, namingCond, []any{slug + "/", bundleEnd(slug), path}, "", nil)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("relink sources: %w", mapErr(err))
