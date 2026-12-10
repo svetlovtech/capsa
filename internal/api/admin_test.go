@@ -1267,8 +1267,8 @@ func TestAdminConceptsAnswerTheirReads(t *testing.T) {
 
 	r := call(t, h, methodGET, "/api/admin/bundles/ops/concepts/notes/b", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	assert.Equal(t, map[string]any{"vector": float64(0), "words": float64(2), "direct": float64(1)}, r.obj()["reads"])
-	assert.Contains(t, r.obj()["reads"], "read_last_at", "the time of the last read is inside reads, the listing's shape")
+	reads := r.obj()["reads"].(map[string]any)
+	assert.Equal(t, map[string]any{"vector": float64(0), "words": float64(2), "direct": float64(1), "read_last_at": reads["read_last_at"]}, reads, "the three figures, and the time of the last read inside reads, the listing's shape")
 	r = call(t, h, methodGET, "/api/v1/bundles/ops/concepts/notes/d", reader, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, map[string]any{"vector": float64(0), "words": float64(0), "direct": float64(0)}, r.obj()["reads"], "an absent property reads 0")
