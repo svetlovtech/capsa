@@ -15,7 +15,7 @@
 # What it costs: nothing is published for capsa — the server is where the
 # host's own processes are, bound to loopback alone (CAPSA_HTTP_ADDR below),
 # on the port of the first file's published one: CAPSA_HTTP_PORT, 8116 by
-# default, set where CAPSA_HELIX_PORT is — the shell's environment first,
+# default, set where CAPSA_DATABASE_PORT is — the shell's environment first,
 # then the .env beside the compose file (`--env-file` names another file in
 # its place; docs.docker.com/compose/how-tos/environment-variables/
 # variable-interpolation, "Ways to set variables with interpolation", read
