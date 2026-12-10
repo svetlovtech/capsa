@@ -19,9 +19,13 @@ const driver = "pgx"
 // keyword form is not read: one form is one thing to check.
 var ErrNotURL = errors.New("is not a connection string in the URL form (postgres://user:password@host:port/database)")
 
-// ErrPasswordInQuery: the connection string carries its password in its query. capsa hides the password of a
-// URL's userinfo and shows a query as it is, so the password goes into the userinfo alone.
-var ErrPasswordInQuery = errors.New("carries its password in its query: capsa hides the password of a URL's userinfo and shows its query as it is, so the password goes into the userinfo (postgres://user:password@host:port/database)")
+// ErrPasswordInQuery: the connection string carries a password in its query. capsa hides the password of a
+// URL's userinfo and shows a query as it is, so a password goes into the userinfo alone.
+var ErrPasswordInQuery = errors.New("carries a password in its query: capsa hides the password of a URL's userinfo and shows its query as it is, so the password goes into the userinfo (postgres://user:password@host:port/database)")
+
+// passwordQueries are the query parameters the driver reads a password from: the role's, and the one of the
+// client key's. Both are secrets, and capsa shows a query as it is.
+var passwordQueries = []string{"password", "sslpassword"}
 
 // CheckURL says whether a connection string is in the form capsa opens: the URL form, with no password in its
 // query. Nothing is echoed: one carries a password.
@@ -30,8 +34,11 @@ func CheckURL(dsn string) error {
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
 		return ErrNotURL
 	}
-	if _, inQuery := u.Query()["password"]; inQuery {
-		return ErrPasswordInQuery
+	query := u.Query()
+	for _, key := range passwordQueries {
+		if _, inQuery := query[key]; inQuery {
+			return ErrPasswordInQuery
+		}
 	}
 	return nil
 }

@@ -816,13 +816,14 @@ func openStore(ctx context.Context, db *sql.DB) (store.Store, error) {
 }
 
 // doorWord is the server's refusal in a person's words where a start meets the class: what to look at, never
-// what the server said. The error is wrapped, so its class is still told apart.
+// what the server said. The error is wrapped, so its class is still told apart. A call that ran out of time
+// wraps the context's error alone: the driver's says where it dialled — the role, the database, the address.
 func doorWord(err error) error {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return fmt.Errorf("the database did not answer in %s: check the address and that the server runs (%w)", reachTimeout, err)
+		return fmt.Errorf("the database did not answer in %s: check the address and that the server runs (%w)", reachTimeout, context.DeadlineExceeded)
 	case errors.Is(err, context.Canceled):
-		return err
+		return context.Canceled
 	}
 	refused, ok := errors.AsType[*postgres.Error](err)
 	if !ok {

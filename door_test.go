@@ -3,9 +3,12 @@ package capsa
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -119,9 +122,59 @@ func TestNewStoreCutOffCarriesNoAddress(t *testing.T) {
 	assert.NotContains(t, err.Error(), p.Name)
 }
 
+// A server that is reached and never speaks: the driver's error names where it dialled — the role, the database,
+// the address — and the door's word names the time alone. The listener is this test's own.
+func TestNewStoreUnansweredCarriesNoAddress(t *testing.T) {
+	heard, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = heard.Close() })
+	held := make(chan struct{})
+	t.Cleanup(func() { close(held) })
+	go func() {
+		for {
+			conn, err := heard.Accept()
+			if err != nil {
+				return
+			}
+			go func() { <-held; _ = conn.Close() }()
+		}
+	}()
+	_, port, err := net.SplitHostPort(heard.Addr().String())
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+
+	_, err = doorConfig("postgres://capsa@127.0.0.1:" + port + "/capsa?sslmode=disable").NewStore(ctx)
+
+	require.ErrorIs(t, err, context.DeadlineExceeded, "the time ran out while the connect waited")
+	assert.Contains(t, err.Error(), envDatabaseURL, "under the setting's name")
+	for _, part := range []string{port, "127.0.0.1", "capsa@"} {
+		assert.NotContains(t, err.Error(), part, "no address reaches the word")
+	}
+	var driver error
+	for un := err; un != nil; un = errors.Unwrap(un) {
+		driver = un
+	}
+	assert.Same(t, context.DeadlineExceeded, driver, "the chain ends at the context's error, not the driver's")
+}
+
+// The door's word on a call that ran out of time keeps the class and drops the driver's text.
+func TestDoorWordDropsTheDriverAddress(t *testing.T) {
+	dialled := fmt.Errorf("failed to connect to `user=capsa database=capsa`: 192.0.2.7:5432 (capsa.example): timeout: %w", context.DeadlineExceeded)
+	worded := doorWord(fmt.Errorf("the ledger: %w", dialled))
+	assert.Contains(t, worded.Error(), "did not answer in")
+	require.ErrorIs(t, worded, context.DeadlineExceeded)
+	assert.NotContains(t, worded.Error(), "192.0.2.7")
+	assert.NotContains(t, worded.Error(), "capsa.example")
+	assert.False(t, errors.Is(worded, dialled), "the driver's error is not in the chain")
+
+	cancelled := doorWord(fmt.Errorf("the ledger: %w", fmt.Errorf("dial: %w", context.Canceled)))
+	assert.Equal(t, context.Canceled, cancelled)
+}
+
 // The server's refusal in a person's words where a start meets the class; the class is still told apart.
 func TestDoorWord(t *testing.T) {
-	deadline := fmt.Errorf("the ledger: %w", context.DeadlineExceeded)
+	deadline := context.DeadlineExceeded
 	for _, tc := range []struct {
 		name, state, want string
 		err               error
@@ -176,6 +229,13 @@ func TestLoadConfigReadsTheDatabaseURL(t *testing.T) {
 	t.Run("a password in the query", func(t *testing.T) {
 		clearEnv(t)
 		t.Setenv(envDatabaseURL, "postgres://capsa@127.0.0.1:5432/capsa?pass"+"word=one-two-three")
+		_, err := LoadConfig("")
+		require.ErrorIs(t, err, postgres.ErrPasswordInQuery)
+		assert.NotContains(t, err.Error(), "one-two-three", "the value is not echoed")
+	})
+	t.Run("the TLS key's password in the query", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv(envDatabaseURL, "postgres://capsa@127.0.0.1:5432/capsa?sslpass"+"word=one-two-three")
 		_, err := LoadConfig("")
 		require.ErrorIs(t, err, postgres.ErrPasswordInQuery)
 		assert.NotContains(t, err.Error(), "one-two-three", "the value is not echoed")
