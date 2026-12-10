@@ -152,3 +152,40 @@ The prune deletes folded rows alone: `id` up to the watermark and `at`
 before the time given, the oldest first, at most `limit`, in one statement.
 A log never folded keeps every row, and the statistics lose nothing of what
 is deleted.
+
+### The tokens
+
+A bearer token is one row of `tokens`. `name` and `hash` are columns under
+their own unique indexes; `created_at`, `last_used_at` and `revoked_at` are
+its instants. The rest is `data`, one jsonb: the prefix, the scopes, the
+bundle restriction, the tool groups and `called`. No `bundle_ids` is every
+bundle and no `tool_groups` the installation's groups. `created_at` is kept
+to the microsecond, so two tokens made one after the other are listed in
+that order; every other instant of the schema is kept to the millisecond.
+
+The two unique indexes are named `token.name` and `token.hash`, as the
+graph named them: a refused create answers the index by its name.
+
+| Method | The statement | The index it reads |
+| --- | --- | --- |
+| `CreateTokenWithGroups` | one transaction: `INSERT … RETURNING`, then the audit row | `token.name`, `token.hash` |
+| `GetTokenByHash`, `GetToken`, `GetTokenByName` | `WHERE hash = $1`, `WHERE id = $1`, `WHERE name = $1` | `token.hash`, `tokens_pkey`, `token.name` |
+| `ListTokens` | `ORDER BY created_at DESC, id DESC LIMIT $1` | `tokens_newest_first` |
+| `RevokeToken` | one transaction: `SELECT … FOR UPDATE`, one guarded `UPDATE`, then the audit row | `tokens_pkey` |
+| `ReleaseTokenName` | one guarded `UPDATE` | `tokens_pkey` |
+| `TouchToken` | `UPDATE … WHERE id = $1` | `tokens_pkey` |
+
+A create whose name is taken answers `ErrTokenNameTaken`, naming the name. A
+create whose hash is taken answers the violation that names `token.hash`.
+Neither leaves a token or a row behind: the audit row is written in the
+create's own transaction, after the token's.
+
+A revoke renames the row: `name` becomes `<called>#revoked-<8 of id>` and
+`called` keeps what it was named, so no create can meet the old name on the
+index. The statement stands on the row the transaction read under a lock —
+live, and still under that name. Revoked twice, it writes no second row.
+
+`ReleaseTokenName` is for a token of an old installation, revoked while its
+row still held its name. The same guarded write frees the name, and no audit
+row is written: the revoke's row named the token. A live token, a renamed
+one and an unknown id answer false.
