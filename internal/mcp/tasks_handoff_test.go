@@ -50,9 +50,9 @@ func TestTaskUpdateReleaseCarriesAHandoff(t *testing.T) {
 	assert.EqualValues(t, note["id"], first["id"])
 
 	// A retry after that claim changes nothing; and the bound is the
-	// schema's own.
+	// schema's own, refused in capsa's words.
 	assert.Contains(t, a.fails(toolTaskUpdate, fmt.Sprintf(`{"bundle":"ops","path":%q,"action":"release","handoff":"late"}`, path)), "held by another token")
-	assert.Contains(t, a.fails(toolTaskUpdate, fmt.Sprintf(`{"bundle":"ops","path":%q,"action":"release","handoff":%q}`, path, strings.Repeat("a", 2001))), "validating")
+	assert.Contains(t, a.fails(toolTaskUpdate, fmt.Sprintf(`{"bundle":"ops","path":%q,"action":"release","handoff":%q}`, path, strings.Repeat("a", 2001))), "Error: "+toolTaskUpdate+": handoff: 2001 characters, at most 2000")
 	b.must(toolTaskUpdate, fmt.Sprintf(`{"bundle":"ops","path":%q,"action":"release"}`, path))
 	out = a.must(toolTaskUpdate, fmt.Sprintf(`{"bundle":"ops","path":%q,"action":"cancel"}`, path))
 	_, has := out["note"]
