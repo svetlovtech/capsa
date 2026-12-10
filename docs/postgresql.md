@@ -210,7 +210,7 @@ them:
 
 | Table | What `0003_records.sql` adds | What a query filters or orders by |
 | --- | --- | --- |
-| `audit_log` | `audit_log_by_at (at, seq)` | the seek by a time |
+| `audit_log` | `audit_log_by_at (at, seq)` | the pulse's walk of the feed over a window of time |
 | `query_log` | `query_log_by_at (at, id)` | the prune, the oldest rows first |
 | `tokens` | `tokens_newest_first (created_at DESC, id DESC)`; the two unique indexes renamed `token.name` and `token.hash` | the listing, newest first; a create's refused name and hash |
 | `tokens` | `created_at` to the microsecond | two tokens made one after the other, listed in that order |
@@ -345,9 +345,11 @@ first row. The answer is exact after a step of the clock: it is the smallest
 number among the rows at or after the time, whatever order their times came
 in.
 
-`audit_log_by_at (at, seq)` is the index of the seek. The planner reads it
-when few rows are at or after the time, and the primary key, with the time as
-a filter, when most are.
+The planner walks the primary key from the lowest number with the time as a
+filter, and stops at the first row at or after the time: an index scan in
+every window asked, at the cost of the rows before the time (6,000 rows, two
+windows, 2026-12-10). The index on the time, `audit_log_by_at`, serves the
+pulse's walk.
 
 #### The pulse
 

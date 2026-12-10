@@ -61,7 +61,7 @@ func TestThePulseNamesNoQuery(t *testing.T) {
 }
 
 // The feed's page, the seek and the query log's page read an index: none scans a table whole. The log is
-// seeded by statements over a minute; the window asked of the seek is the newest half of it.
+// seeded over 6,000 seconds. The seek is asked twice: a time most rows stand after, and one few do.
 func TestTheRecordsReadAnIndex(t *testing.T) {
 	_, db := recordsStore(t)
 	ctx := t.Context()
@@ -84,12 +84,13 @@ func TestTheRecordsReadAnIndex(t *testing.T) {
 		statement string
 		args      []any
 	}{
-		"the feed's page":        {feed, feedArgs},
-		"the newest of a bundle": {recent, recentArgs},
-		"the seek":               {seekSQL, []any{time.Now().Add(-30 * time.Second)}},
-		"the query log's page":   {`SELECT ` + queryLogColumns + ` FROM query_log ORDER BY id DESC LIMIT $1`, []any{50}},
-		"the pulse's queries":    {queries, queriesArgs},
-		"the pulse's changes":    {changes, changesArgs},
+		"the feed's page":           {feed, feedArgs},
+		"the newest of a bundle":    {recent, recentArgs},
+		"the seek, most rows after": {seekSQL, []any{time.Now().Add(-50 * time.Minute)}},
+		"the seek, few rows after":  {seekSQL, []any{time.Now().Add(-30 * time.Second)}},
+		"the query log's page":      {`SELECT ` + queryLogColumns + ` FROM query_log ORDER BY id DESC LIMIT $1`, []any{50}},
+		"the pulse's queries":       {queries, queriesArgs},
+		"the pulse's changes":       {changes, changesArgs},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
