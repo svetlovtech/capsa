@@ -77,7 +77,6 @@ func TestAStartNamesAMissingExtensionAndInstallsNothing(t *testing.T) {
 			require.ErrorAs(t, err, &missing)
 			require.Equal(t, tc.missing, missing.Name)
 			require.Contains(t, err.Error(), "CREATE EXTENSION "+tc.missing+";")
-
 		})
 	}
 }
