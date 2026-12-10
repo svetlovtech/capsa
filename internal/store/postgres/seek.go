@@ -7,9 +7,8 @@ import (
 	"time"
 )
 
-// The seek by a time: the cursor a time opens the feed at. The index audit_log_by_at serves it in one statement,
-// and the answer is exact after a step of the clock — the smallest number among the rows at or after the time,
-// whatever order the times came in.
+// The seek by a time: the cursor a time opens the feed at — one statement, and the answer is exact after a step
+// of the clock: the smallest number among the rows at or after the time, whatever order the times came in.
 
 // seekSQL is the seek: every audit row is searched, the hidden ones among them, and the smallest number is
 // answered. No row at or after the time answers NULL, which is no row.

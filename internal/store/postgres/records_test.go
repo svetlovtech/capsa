@@ -2,7 +2,6 @@ package postgres_test
 
 import (
 	"database/sql"
-	"fmt"
 	"testing"
 	"time"
 
@@ -13,8 +12,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/usage"
 )
 
-// The installation's own records on PostgreSQL, read back by a statement where the audit's two reads are not
-// built yet: the usage rows, the audit rows, the feed, the seek and the pulse.
+// The installation's own records on PostgreSQL, as its rows keep them: the usage rows, the audit rows, the feed,
+// the seek and the pulse.
 
 func cursorsOf(changes []store.Change) []int64 {
 	out := make([]int64, len(changes))
@@ -144,43 +143,8 @@ func mustOne(t *testing.T, db *sql.DB, query string) string {
 	return out
 }
 
-// Eight writers, twenty-five rows each: the numbers are distinct and the set is gapless 1…200.
-func TestTheAuditSequenceSurvivesEightWritersOnPostgreSQL(t *testing.T) {
-	s, _ := storeWithItsDatabase(t)
-	const writers, rows = 8, 25
-	start := make(chan struct{})
-	done := make(chan error, writers)
-	for w := range writers {
-		go func(w int) {
-			<-start
-			for i := range rows {
-				if err := s.Audit(t.Context(), "tok", fmt.Sprintf("w%d", w), "concept.put", "", fmt.Sprintf("p%d", i), nil); err != nil {
-					done <- err
-					return
-				}
-			}
-			done <- nil
-		}(w)
-	}
-	close(start)
-	for range writers {
-		require.NoError(t, <-done)
-	}
-	entries, err := s.AuditAfter(t.Context(), 0, 300)
-	require.NoError(t, err)
-	require.Len(t, entries, writers*rows)
-	seen := map[int64]bool{}
-	for _, e := range entries {
-		assert.False(t, seen[e.ID], "the number %d is written twice", e.ID)
-		seen[e.ID] = true
-	}
-	for n := int64(1); n <= writers*rows; n++ {
-		assert.True(t, seen[n], "the number %d is missing", n)
-	}
-}
-
-// The feed shows the rows that changed the knowledge: oldest first from a cursor, the head beside the page, the
-// token's bundles a filter of the statement, and a concept's rows alone.
+// The feed's page and its head are one statement: no rows asked for still answers the head, and a concept's rows
+// are asked for by a path. What the feed shows is the suite's.
 func TestTheFeedOnPostgreSQL(t *testing.T) {
 	s, _ := storeWithItsDatabase(t)
 	ctx := t.Context()
@@ -188,7 +152,7 @@ func TestTheFeedOnPostgreSQL(t *testing.T) {
 	require.NoError(t, err)
 	beta, err := s.CreateBundle(ctx, "beta", "", "", "0.3.0", nil, nil)
 	require.NoError(t, err)
-	// A token's row is not a change.
+	// 1: a token's row is not a change.
 	require.NoError(t, s.Audit(ctx, "tok", "ann", "token.create", "", "agent", nil))
 	// 2: a write that changed nothing is hidden.
 	require.NoError(t, s.Audit(ctx, "tok", "ann", "concept.put", alpha.ID, "notes/a", []byte(`{"changed":false,"version":1}`)))
@@ -203,32 +167,10 @@ func TestTheFeedOnPostgreSQL(t *testing.T) {
 	// 7.
 	require.NoError(t, s.Audit(ctx, "tok", "ann", "concept.delete", alpha.ID, "notes/old", []byte(`{"deleted":true,"version":4,"changed":true}`)))
 
-	// The baseline at the head: nothing, and the head again.
-	changes, head, err := s.Changes(ctx, 7, 10, nil)
-	require.NoError(t, err)
-	assert.Empty(t, changes)
-	assert.Equal(t, int64(7), head)
-	changes, head, err = s.Changes(ctx, 7, 0, nil)
+	changes, head, err := s.Changes(ctx, 7, 0, nil)
 	require.NoError(t, err)
 	assert.Empty(t, changes)
 	assert.Equal(t, int64(7), head, "no rows asked for: the head still")
-
-	changes, head, err = s.Changes(ctx, 0, 3, nil)
-	require.NoError(t, err)
-	assert.Equal(t, []int64{3, 4, 5}, cursorsOf(changes), "oldest first, an exclusive cursor")
-	assert.Equal(t, int64(7), head)
-	assert.Equal(t, []string{"tok", "", "tok"}, []string{changes[0].TokenID, changes[1].TokenID, changes[2].TokenID})
-	assert.Equal(t, "", changes[1].Path, "a whole bundle's row is shown with no path")
-	assert.Equal(t, "beta", changes[1].Bundle)
-	assert.Equal(t, 2, changes[0].Version)
-
-	// The token's restriction is a filter of the statement: a row of another bundle, or of none, never appears.
-	changes, _, err = s.Changes(ctx, 0, 10, []string{beta.ID})
-	require.NoError(t, err)
-	assert.Equal(t, []int64{4, 5}, cursorsOf(changes))
-	changes, _, err = s.Changes(ctx, 0, 10, []string{alpha.ID, beta.ID})
-	require.NoError(t, err)
-	assert.Equal(t, []int64{3, 4, 5, 7}, cursorsOf(changes))
 
 	changes, _, err = s.ChangesOf(ctx, 0, 10, nil, "notes/a")
 	require.NoError(t, err)
@@ -241,24 +183,9 @@ func TestTheFeedOnPostgreSQL(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, changes, "no path names no concept")
 	assert.Equal(t, int64(7), head)
-
-	changes, head, err = s.RecentChanges(ctx, 2, nil)
-	require.NoError(t, err)
-	assert.Equal(t, []int64{7, 5}, cursorsOf(changes), "the newest first")
-	assert.Equal(t, int64(7), head)
-	changes, _, err = s.RecentChanges(ctx, 1, []string{alpha.ID})
-	require.NoError(t, err)
-	assert.Equal(t, []int64{7}, cursorsOf(changes), "a bundle's own window")
-
-	// A row written after the baseline is the next page, and the head moved with it.
-	require.NoError(t, s.Audit(ctx, "tok", "ann", "concept.put", alpha.ID, "notes/new", []byte(`{"changed":true,"version":1}`)))
-	changes, head, err = s.Changes(ctx, 7, 10, nil)
-	require.NoError(t, err)
-	assert.Equal(t, []int64{8}, cursorsOf(changes))
-	assert.Equal(t, int64(8), head)
 }
 
-// The seek is the smallest number among the rows at or after a time, by the index on the time: exact after a
+// The seek is the smallest number among the rows at or after a time, exact after a
 // step of the clock, first at a time before the first row, and none after the last.
 func TestTheSeekOnPostgreSQL(t *testing.T) {
 	s, db := storeWithItsDatabase(t)
