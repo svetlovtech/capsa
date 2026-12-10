@@ -67,6 +67,6 @@ func (s *Store) SetTaskRank(_ context.Context, _, _ int64, _ string, _ store.Aud
 	return notBuilt("SetTaskRank")
 }
 
-func (s *Store) TaskNoteHeads(_ context.Context, _ []int64) (map[int64]int, map[int64]store.TaskNote, error) {
+func (s *Store) TaskNoteHeads(_ context.Context, _ []int64) (counts map[int64]int, heads map[int64]store.TaskNote, err error) {
 	return nil, nil, notBuilt("TaskNoteHeads")
 }

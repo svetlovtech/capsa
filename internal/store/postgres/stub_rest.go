@@ -18,7 +18,7 @@ func (s *Store) NearOf(_ context.Context, _ int64, _ string, _ int) ([]store.Nea
 	return nil, false, notBuilt("NearOf")
 }
 
-func (s *Store) NearPass(_ context.Context, _, _ string, _ int) (int, string, error) {
+func (s *Store) NearPass(_ context.Context, _, _ string, _ int) (made int, next string, err error) {
 	return 0, "", notBuilt("NearPass")
 }
 
