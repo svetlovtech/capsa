@@ -298,7 +298,8 @@ known only once every link is.
   have no counterpart here; the checks of `capsa doctor` and `capsa ready` on
   PostgreSQL are the flip's.
 - `Rows` is a stub: it reads a page of the graph's nodes for the pass that
-  walked them, no caller outside the store uses it, and it goes with the graph.
+  walked them. Outside the store, only two white-box tests of the service call
+  it, with the graph's labels. It goes with the graph, and so do they.
 
 `store.Store` has 103 methods. The five of this family are ported here; `Rows`,
 in the same stub file, is not, and goes with the graph. A method of a family
