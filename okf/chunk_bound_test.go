@@ -9,9 +9,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// queryRunes is the bound of a search's query, in characters (the service's
-// MaxQueryRunes). A chunk is asked about again by its text — a search for
-// more like it — so the longest chunk the chunker makes has to stay under it.
+// queryRunes copies the bound of a search's query, service.MaxQueryRunes in
+// internal/service/search.go, which this package cannot import: the two change
+// together. It counts characters. A chunk is asked about again by its text, a
+// search for more like it, so the longest chunk the chunker makes has to stay
+// under it.
 const queryRunes = 8192
 
 // chunkTestBodies are the bodies the chunker's tests chunk, built as its
