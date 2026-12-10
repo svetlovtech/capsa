@@ -20,6 +20,9 @@
 - **search** — a configured reranker has a switch per mode: `CAPSA_RERANK_WORDS` (on) and `CAPSA_RERANK_VECTOR` (off) decide whether it orders the answer of the word search and of the vector search, the admin route's `rerank=on|off` chooses for one search, and `CAPSA_RERANK_TIMEOUT_SECONDS` bounds one call (30 s by default).
 - **compose** — the capsa container takes `CAPSA_RERANK_WORDS`, `CAPSA_RERANK_VECTOR` and `CAPSA_RERANK_TIMEOUT_SECONDS`.
 - **adminui** — the Search screen's reranker control chooses Default, On or Off for one search, and Default sends no `rerank`, leaving each leg to the server's switch.
+- **import** — a run that changed nothing writes no row in the change feed: the row is written when a file was stored, the bundle's own record changed or a link became an edge, so `memory_changes` no longer shows an import of an unchanged directory.
+- **docs** — `docs/hardening.md` is the guide to protecting an installation, for an agent that installs: what the compose file protects as it comes, what it does not, three ways to reach `/mcp` from another machine and five lines at the install, which the install page and the setup skill repeat.
+- **docs** — the benchmark says what each figure is: a public set anyone can rerun from a clone (NFCorpus, SciFact, RuBQ 2.0), the authors' private corpus or the answer's quality; the README and the landing say the corpus is private beside 80 %, and a section says how to measure on a corpus of your own and to share the result in an issue with the label `benchmark`.
 
 ### Fixed
 

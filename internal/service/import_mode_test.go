@@ -117,15 +117,18 @@ func TestImportOfANewBundleAwaitsOneWrite(t *testing.T) {
 	require.NoError(t, err)
 	oneAwaited(t, tr, auditBundleImport, 3+3)
 
-	// The same directory again: nothing changes in the graph, and the run still ends with its row —
-	// the refresh, three writes that change nothing and the pass under it.
+	// The same directory again: nothing changes in the graph, and no row is written. The bundle's
+	// record is not sent, three writes change nothing, and the pass ends awaited, for no row follows it.
 	_, err = svc.ImportBundle(t.Context(), "import", root, "new", false, false)
 	require.NoError(t, err)
-	oneAwaited(t, tr, auditBundleImport, 1+3+3)
+	awaited, others := split(tr.take())
+	require.Len(t, awaited, 1, "one awaited write a run: the rest are %d unawaited", len(others))
+	assert.Empty(t, awaited[0].actions, "the pass's last request, not a row")
+	assert.Len(t, others, 3+2, "every other write of the sequence goes unawaited")
 
-	// One file changes: the same shape.
+	// One file changes: the same shape as the first, beside the record, which says the same.
 	require.NoError(t, writeFile(root, fileNameA, "---\ntype: Note\ntitle: A\n---\n# A\n\nChanged, and still linking [b](b.md).\n"))
 	_, err = svc.ImportBundle(t.Context(), "import", root, "new", false, false)
 	require.NoError(t, err)
-	oneAwaited(t, tr, auditBundleImport, 1+3+3)
+	oneAwaited(t, tr, auditBundleImport, 3+3)
 }
