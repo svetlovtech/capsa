@@ -63,10 +63,9 @@ const (
 	vectorCastExpression = `k.embedding::vector(%d)`
 )
 
-// searchVectors is the statement of the vector search, in a transaction of its own: the settings hold for its
-// statements alone. The index is over the expression the order names, under the predicate the WHERE repeats.
+// searchVectors runs the statement of the vector search in a transaction of its own, so the settings hold for its
+// statements alone.
 func (s *Store) searchVectors(ctx context.Context, query []float32, f *store.Filter, allowed []string, limit int) ([]store.Hit, error) {
-	q := stmt{}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("vector search: %w", mapErr(err))
@@ -77,6 +76,19 @@ func (s *Store) searchVectors(ctx context.Context, query []float32, f *store.Fil
 			return nil, fmt.Errorf("vector search: %w", mapErr(err))
 		}
 	}
+	hits, err := s.vectorStatement(query, f, allowed, limit).hits(ctx, tx, "vector search")
+	if err != nil {
+		return nil, err
+	}
+	return hits, mapErr(tx.Commit())
+}
+
+// vectorStatement is the statement of the vector search, on the store's width. The index is over the expression the
+// order names, under the predicate the WHERE repeats: a vector stands, is as wide, and was made by the configured
+// model — or, at the first width, by no recorded model. The filter stands before the order, and the score is
+// 1 − the cosine distance.
+func (s *Store) vectorStatement(query []float32, f *store.Filter, allowed []string, limit int) *stmt {
+	q := &stmt{}
 	score := fmt.Sprintf(`1 - (`+vectorCastExpression+` <=> %s::vector)`, s.dim, q.param(pgvector.NewVector(query).String()))
 	model := q.param(f.EmbeddingModel)
 	q.sql = hitColumns + score + hitFrom + ` WHERE k.embedding IS NOT NULL AND vector_dims(k.embedding) = ` + strconv.Itoa(s.dim) +
@@ -88,11 +100,7 @@ func (s *Store) searchVectors(ctx context.Context, query []float32, f *store.Fil
 	q.add(`)`)
 	q.filter(f, allowed)
 	q.add(fmt.Sprintf(` ORDER BY `+vectorCastExpression+` LIMIT `, s.dim) + q.param(limit))
-	hits, err := q.hits(ctx, tx, "vector search")
-	if err != nil {
-		return nil, err
-	}
-	return hits, mapErr(tx.Commit())
+	return q
 }
 
 // SearchFTS ranks the chunks by the words of the query with BM25, over the same filter: the fallback when no
@@ -115,14 +123,7 @@ func (s *Store) SearchFTS(ctx context.Context, text string, f *store.Filter, lim
 		}
 		column, indexName, asked = `k.text_norm`, normWordsIndex, normWords(text)
 	}
-	q := stmt{}
-	query, index := q.param(asked), q.param(indexName)
-	rank := column + ` <@> to_bm25query(` + query + `, ` + index + `)`
-	// A row without the column scores NULL, not zero: the scan reads it as no hit.
-	q.sql = hitColumns + `-COALESCE(` + rank + `, 0)` + hitFrom + ` WHERE true`
-	q.filter(f, allowed)
-	q.add(` ORDER BY ` + rank + ` LIMIT ` + q.param(limit))
-	hits, err := q.hits(ctx, s.db, "word search")
+	hits, err := s.wordsStatement(column, indexName, asked, f, allowed, limit).hits(ctx, s.db, "word search")
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +135,18 @@ func (s *Store) SearchFTS(ctx context.Context, text string, f *store.Filter, lim
 	}
 	orderWords(hits)
 	return hits, nil
+}
+
+// wordsStatement is the statement of the word search over one column, text or text_norm, through the index over it.
+// The score is the negative BM25, so the best rows come first; a row without the column scores NULL, not zero.
+func (*Store) wordsStatement(column, indexName, asked string, f *store.Filter, allowed []string, limit int) *stmt {
+	q := &stmt{}
+	query, index := q.param(asked), q.param(indexName)
+	rank := column + ` <@> to_bm25query(` + query + `, ` + index + `)`
+	q.sql = hitColumns + `-COALESCE(` + rank + `, 0)` + hitFrom + ` WHERE true`
+	q.filter(f, allowed)
+	q.add(` ORDER BY ` + rank + ` LIMIT ` + q.param(limit))
+	return q
 }
 
 // hitColumns and hitFrom are what each search reads of a hit: the chunk's, its concept's and its bundle's slug.

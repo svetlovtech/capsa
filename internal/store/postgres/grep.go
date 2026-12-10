@@ -26,10 +26,16 @@ func (s *Store) SearchGrep(ctx context.Context, needle string, f *store.Filter, 
 	if !ok {
 		return nil, nil
 	}
-	q := stmt{}
+	return grepStatement(needle, f, allowed, limit).hits(ctx, s.db, "grep")
+}
+
+// grepStatement is the statement of the grep: the chunks whose text carries the needle, whatever the case, on the
+// filter, in the order of the concepts' keys and the chunks' places. Nothing ranks: every score is zero.
+func grepStatement(needle string, f *store.Filter, allowed []string, limit int) *stmt {
+	q := &stmt{}
 	n := q.param(needle)
 	q.sql = hitColumns + `0` + hitFrom + ` WHERE strpos(lower(k.text), lower(` + n + `)) > 0`
 	q.filter(f, allowed)
 	q.add(` ORDER BY c.key, k.ord LIMIT ` + q.param(limit))
-	return q.hits(ctx, s.db, "grep")
+	return q
 }
