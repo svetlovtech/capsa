@@ -71,7 +71,7 @@ nfpms:
     homepage: https://svetlovtech.github.io/capsa/
     maintainer: Aleksei Svetlov <svetlovtech@users.noreply.github.com>
     description: >-
-      A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP.
+      A memory and knowledge base for AI agents: OKF markdown in PostgreSQL, searched by meaning and by words, served over MCP.
     license: Apache-2.0
     formats:
       - deb
@@ -106,7 +106,7 @@ scoops:
       name: svetlovtech
       email: svetlovtech@users.noreply.github.com
     homepage: https://svetlovtech.github.io/capsa/
-    description: "A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP."
+    description: "A memory and knowledge base for AI agents: OKF markdown in PostgreSQL, searched by meaning and by words, served over MCP."
     license: Apache-2.0
     # A pre-release tag (v1.2.3-rc1) does not move the stable channels.
     skip_upload: auto
@@ -134,7 +134,7 @@ homebrew_casks:
       name: svetlovtech
       email: svetlovtech@users.noreply.github.com
     homepage: https://svetlovtech.github.io/capsa/
-    description: "A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP."
+    description: "A memory and knowledge base for AI agents: OKF markdown in PostgreSQL, searched by meaning and by words, served over MCP."
     caveats: |
       capsa is not signed with an Apple Developer ID. The cask clears the
       quarantine flag at install time; if macOS still refuses to run it:
@@ -185,7 +185,7 @@ release:
     **Read this before you run it.**
 
     - **Upgrading from 0.3.8:** the binary or the image replaced. A client that calls a tool that left gets an unknown tool: `memory_remember`, `memory_inbox`, `memory_consolidate`, and the former name `memory_put`. `CAPSA_TOOLS` naming `consolidate` is refused at start as removed. A graph that holds episodes keeps them: nothing reads them, and a start builds nothing and drops nothing.
-    - The HelixDB server answers to no password of its own: the compose file keeps it on loopback, with its data on a volume. `docs/hardening.md` says how to put the data on an encrypted disk, a proxy in front of it and a backup under a key.
+    - The database is PostgreSQL with its own authentication: the compose file publishes its port on loopback alone, with its data on a volume. `docs/hardening.md` says who reaches the database's port, and how to put the data on an encrypted disk and a backup under a key.
   footer: |
     **Install.** Archives for linux, darwin and windows (amd64, arm64), Linux
     packages (`.deb`, `.rpm`, `.apk`), the Docker image
@@ -204,6 +204,6 @@ release:
     | macOS (Homebrew) | `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` |
     | From source (Go 1.27) | `go install github.com/svetlovtech/capsa/cmd/capsa@{{ .Version }}` |
 
-    Then `capsa doctor --fix` against a HelixDB server, named in
-    `CAPSA_HELIX_URL` (the compose file runs one). Settings are
+    Then `capsa doctor --fix` against the database named in
+    `CAPSA_DATABASE_URL` (the compose file runs one). Settings are
     `CAPSA_*` environment variables — see the README and `.env.example`.

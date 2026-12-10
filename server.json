@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.svetlovtech/capsa",
   "title": "capsa",
-  "description": "A memory and knowledge base for AI agents: OKF markdown in HelixDB, served over MCP.",
+  "description": "A memory and knowledge base for AI agents: OKF markdown in PostgreSQL, served over MCP.",
   "version": "0.4.0",
   "websiteUrl": "https://svetlovtech.github.io/capsa/",
   "repository": {
@@ -27,8 +27,8 @@
       },
       "environmentVariables": [
         {
-          "name": "CAPSA_HELIX_URL",
-          "description": "http://host:6969 — the HelixDB server capsa owns (HelixDB 3.9.0 — the image `ghcr.io/helixdb/helixdb:v0.0.21` — is what capsa is tested on); the binary builds the graph's indexes at every start.",
+          "name": "CAPSA_DATABASE_URL",
+          "description": "postgres://user:password@host:5432/database — the home database capsa owns (PostgreSQL 17 with pgvector and pg_textsearch); the binary applies the schema's ledger at every start.",
           "isRequired": true,
           "isSecret": true,
           "format": "string"
