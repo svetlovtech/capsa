@@ -1,8 +1,7 @@
 # PostgreSQL: what capsa's store stands on
 
 The store moves to PostgreSQL, one family of `internal/store` at a time, and
-every family has a section here. Today the page holds what every family
-stands on. Nothing a user can install or run asks for a
+every family has a section here. Nothing a user can install or run asks for a
 PostgreSQL server yet: no setting, no command and no route reaches it.
 [helixdb.md](helixdb.md) is the contract of the store on the graph, the one in
 place until the move ends.
@@ -76,8 +75,8 @@ pass: the `test` job of CI builds the image from the tree and names it in
 ## 3. The ledger
 
 `internal/store/postgres` holds the schema's ledger, with no dependency for
-it. No migration is in the binary yet: the first comes with the first family,
-embedded, and the root of the `fs.FS` it is read through is their directory.
+it. The migrations are in the binary: `Schema()` gives the `fs.FS` the ledger
+reads them through, and `New` applies it before it answers a store.
 
 | Call | Input | Output |
 | --- | --- | --- |
@@ -98,3 +97,129 @@ changes nothing.
 | `*LedgerAheadError` (`Applied`, `Known`) | The ledger holds a version past the one this binary carries at that place: a newer capsa made the database. | Upgrade capsa. |
 | `*MigrationChangedError` (`Version`, `Name`, `Detail`) | A migration is applied, and the file this binary carries is not the one that was applied. | Never edit an applied migration; write a new one. |
 | `*MigrationFailedError` (`Version`, `Name`, `SQLState`) | The server refused a migration. | The error carries the SQLSTATE alone, since the server's message may quote a file's text. |
+
+## 4. The core
+
+`0001_store_tables.sql` holds every table of the store, so that the families add
+to them in migrations of their own and none makes a table twice. One schema
+serves every database of an installation: which rows a database holds is the
+service's decision.
+
+- Every text column a statement compares, pages or walks by a prefix is in byte
+  order (`COLLATE "C"`): a page orders as Go's strings do, whatever the
+  database's collation says.
+- A column is what a statement filters, orders or guards by, and every instant.
+  What is only carried is the row's `data`, one `jsonb`.
+- A child stands under a foreign key to its parent and goes when the parent
+  goes.
+- The lease of a task is seven columns of `concepts`: four of the lease and
+  three of its identity. They are empty while nobody holds the task.
+- A concept's tags are in its `data` as its file names them, a name twice kept
+  twice. `concept_tags` holds each name once: a filter by a tag reads it.
+
+| Table | What a statement filters, orders or guards by | Indexes |
+| --- | --- | --- |
+| `bundles` | `id`, `slug` | `bundles_by_slug` (unique) |
+| `concepts` | `id`, `bundle_id`, `key`, `type`, `status`, `version`, `rank`, `near_queued`, the lease columns | `concepts_by_key` (unique), `concepts_of_bundle`, `concepts_of_type`, `concepts_in_status`, `tasks_in_rank_order`, `concepts_waiting_for_near` |
+| `chunks` | `concept_id` with `ord`, `embedding`, `embedding_model`, `pending`, `queued` | the primary key, `chunks_waiting_for_vectors`, `chunks_pending`, `chunks_by_vector_model` |
+| `versions` | `concept_id` with `version`, `imported` | the primary key, `versions_imported` |
+| `tags`, `concept_tags` | `name`; `tag_id`, `concept_id`, `position` | `tags_by_name` (unique), `concept_tags_of_tag` |
+| `links` | `src_id`, `kind`, `dst_id` | the primary key, `links_to_concept` |
+| `audit_log` | `seq`, `at`, `action`, `bundle_id`, `path`, `changed` | the primary key, `audit_of_bundle`, `audit_by_action`, `audit_that_changed`, `audit_of_path` |
+| `near_edges` | `src_id` with `dst_id`, `embedding_model` | the primary key, `near_edges_to_concept` |
+| `task_notes` | `concept_id` with `id` | the primary key, `task_notes_of_task` |
+| `query_log` | `id`, `at`, `tool`, `mode` | the primary key, `query_log_by_tool`, `query_log_by_mode` |
+| `usage` | `day` with `role`, `kind`, `model`, `host` | the primary key |
+| `counters` | `name` | the primary key |
+| `meta` | `name` | the primary key |
+| `tokens` | `id`, `name`, `hash` | the primary key, `tokens_by_hash`, `tokens_by_name` (unique) |
+| `users` | `id`, `login` | the primary key, `users_by_login` (unique) |
+| `sessions` | `id`, `user_id`, `hash`, `expires_at` | the primary key, `sessions_by_hash`, `sessions_of_user`, `sessions_that_ran_out` |
+
+A column's comment in the migration names the query its index serves.
+
+### The one write
+
+`UpsertConceptIn` is one transaction. It reads the stored concept by its key and
+judges the guards: the expected version, `MustNotExist`, the lease rule. Then:
+
+1. The concept's row, by one statement that carries the guards: an `INSERT`
+   under the unique key, or an `UPDATE` that names the version the write read
+   and the lease rule.
+2. What hangs under it: the chunks (a chunk whose text did not change keeps its
+   vector), the links, the tags, the version.
+3. The audit row, last.
+
+A refused write writes no row, and a row that cannot be written takes the write
+back with it. A write of unchanged content writes no version and changes no row;
+its audit row alone is written, when there is one. A write whose statement found
+the concept moved on since its read is read again and sent again, four times at
+most, and answers the conflict then. `WriteOptions.Handoff` is refused before
+anything is written until the tasks' family is built.
+
+A created concept waits for the near pass. A changed write drops the near edges
+of both ends and makes both wait again, each under its own key. The lease rules
+hold for a writer with no token of its own (`AnyLeaseRefuses`) and for one that
+names the lease it holds (`ExceptLeaseOf`), on the server's clock.
+
+### The audit number
+
+`auditRow` is the one function that writes a row of `audit_log`, and every
+write that records itself calls it last, in its own transaction. It takes an
+advisory lock of the transaction, then `max(seq) + 1`. The lock lives to the
+commit, so two writers take their numbers in the order they commit: no number is
+passed before its row is visible, and a reader at the head has seen every row
+below it. A sequence alone would not give that.
+
+### Errors and stubs
+
+Every error the store answers is the package's own. A statement the server
+refused is a `*postgres.Error` by its SQLSTATE, or a `store.UniqueViolationError`
+naming the index: the server's message is dropped at the store, since it can
+quote a literal of the statement. The driver's error is not kept either: nothing
+unwraps to it, so neither the message nor the detail of a unique violation is
+reachable through a chain. A call that was cut off answers the context's error
+itself.
+
+A method of `store.Store` that its family has not ported yet is a stub in
+`stub_<family>.go` and answers `ErrNotBuilt`. The core has none left. A pull
+request that adds a method to `store.Store` adds its port or its stub with it.
+
+### Vectors
+
+`chunks.embedding` is a `vector` with no width: the column takes any, and a
+vector of another width than the store's is refused before anything is sent. A
+chunk records the model that made its vector. `SetChunkEmbeddings` is the
+indexer's write: it stores a vector on a chunk pending for the model alone, under
+the concept's version, and writes no audit row. A chunk with no vector, or one
+another or no recorded model made, is pending.
+
+The page of the pending chunks adopts the model before it is read. An adoption
+is one transaction: every chunk whose vector another model made is flagged
+pending with its place in the page, the vector kept; every concept waits for the
+near pass again; the row `embedding-model` of `meta` names the model, and
+`embedding-model-replaced` the one it replaced. Two adoptions at once read the
+marker in order, under a lock of the transaction: of another model, the second
+names the one the first adopted as the model it replaced; of the same model, the
+second writes nothing. The place is the concept's key and the ordinal in six
+digits, more when the ordinal has more: past six digits the page is not in the
+ordinal's order, but each chunk keeps a place of its own.
+
+### Pages
+
+A page is one indexed query with a keyset cursor: a path, a version's number, or
+a concept's id and an ordinal. No page of the core hands out an opaque cursor.
+A listing under a path prefix reads a range that ends where the prefix does: the
+first text above every key of the prefix.
+
+## 5. The search
+
+## 6. The links
+
+## 7. The audit
+
+## 8. The users
+
+## 9. The tasks
+
+## 10. The rest
