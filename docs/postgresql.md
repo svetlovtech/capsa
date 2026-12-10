@@ -225,7 +225,7 @@ them:
 | Table | What `0003_records.sql` adds | What a query filters or orders by |
 | --- | --- | --- |
 | `audit_log` | `audit_log_by_at (at, seq)` | the pulse's walk of the feed over a window of time |
-| `query_log` | `query_log_by_at (at, id)` | the prune, the oldest rows first |
+| `query_log` | `query_log_by_at (at, id)` | the prune, the oldest rows first; the pulse's walk, the newest |
 | `tokens` | `tokens_newest_first (created_at DESC, id DESC)`; the two unique indexes renamed `token.name` and `token.hash` | the listing, newest first; a create's refused name and hash |
 | `tokens` | `created_at` to the microsecond | two tokens made one after the other, listed in that order |
 
@@ -237,7 +237,10 @@ transaction of its own, so a search never waits for the change feed's number.
 `id` is the row's own number: unique where the time ties at a millisecond,
 and the key of every listing. `tool`, `mode` and `at` are columns; the rest is
 `data`, one jsonb. The query is content: it is stored as written, and no
-statement reads it but one that answers the row.
+statement reads it but one that answers the row. One text is not stored: a
+query with a NUL character in it is refused by jsonb, and the row is not
+written. The sender drops the error, as it drops every error of a logged
+search: the search is answered, and its row of the log is missing.
 
 | Method | The statement | The index it reads |
 | --- | --- | --- |
@@ -359,11 +362,17 @@ first row. The answer is exact after a step of the clock: it is the smallest
 number among the rows at or after the time, whatever order their times came
 in.
 
-The planner walks the primary key from the lowest number with the time as a
-filter, and stops at the first row at or after the time: an index scan in
-every window asked, at the cost of the rows before the time (6,000 rows, two
-windows, 2026-12-10). The index on the time, `audit_log_by_at`, serves the
-pulse's walk.
+Two plans answer by a time, one for each statement, and each is an index
+scan in the window measured (6,000 rows, 2026-12-10). The seek is answered
+from the primary key, never from `audit_log_by_at`: the planner walks it from
+the lowest number with the time as a filter, and stops at the first row at or
+after the time. That costs the rows before the time, so a recent time on a
+long log is the dear one. `audit_log_by_at (at, seq)` is the pulse's: its
+statement asks for the rows at or since a time, and the plan reads the index
+from that time, then sorts for the newest first. On the query log,
+`query_log_by_at (at, id)` serves both statements by a time: the prune's page,
+the oldest rows first, and the pulse's walk, read by a bitmap from the time
+and then sorted.
 
 #### The pulse
 
