@@ -314,6 +314,12 @@ type Filter struct {
 	// both (StaleAny, the zero). Staleness is under no index: a read applies
 	// it to the candidates it has, by Hit.StaleAt.
 	Stale StaleFilter
+	// CreatedAfter and CreatedBefore keep the concepts whose first write in
+	// the store (`created_at`) is at or after the one and at or before the
+	// other; the zero leaves that side open. A concept outside is never a
+	// candidate: both searches compare the time before the ranking.
+	CreatedAfter  time.Time
+	CreatedBefore time.Time
 }
 
 // StaleFilter is what a read keeps of the stale concepts.

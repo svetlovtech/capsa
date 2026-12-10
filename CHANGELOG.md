@@ -10,6 +10,9 @@
 - **adminui** — System — State has a Release figure and the shell's foot names the running version: a newer release is said once, in the accent ink, with a link to its page; «Check now» asks the check again, and a failure is a quiet clause.
 - **adminui** — System — State names a configured reranker's two switches and the installation's tool groups as the server has them; `GET /api/admin/status` answers `tools`, the groups that are on.
 - **admin** — every call to the embeddings endpoint and to the reranker is counted per day in the graph — the calls, the errors, the texts and the tokens the provider's answer reported — and `GET /api/admin/usage?days=N` answers the rows with their sums, in dollars at the operator's price where `CAPSA_EMBEDDINGS_USD_PER_MTOK` or `CAPSA_RERANK_USD_PER_MTOK` names one.
+- **search** — `memory_search` and `memory_grep` take `created_after` and `created_before` (a stamp with its offset, or a full date): only the concepts first written between the two times, in the vector and in the word mode.
+- **api** — `GET /api/v1/search` takes what `memory_search` takes: `path_prefix`, `stale`, `created_after` and `created_before`.
+- **adminui** — System — State has «Use of the models»: what the embeddings endpoint and the reranker were asked, today and over 7, 30 or 90 days — the calls, the texts and the tokens the provider's answer reported, and an estimate in USD at the operator's price; with no price the tokens stand alone, and the console writes no setting.
 
 ### Changed
 

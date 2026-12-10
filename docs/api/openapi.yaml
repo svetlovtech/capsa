@@ -794,6 +794,32 @@ paths:
             on asks a configured reranker, off leaves it out; empty is the mode's default
           schema:
             type: string
+        - name: path_prefix
+          in: query
+          required: false
+          description: only the concepts whose path starts with it; empty is any
+          schema:
+            type: string
+        - name: stale
+          in: query
+          required: false
+          description: 'only, exclude, or empty: either'
+          schema:
+            type: string
+        - name: created_after
+          in: query
+          required: false
+          description: >-
+            a stamp with its offset, or a full date read as midnight UTC: first written at or after it; any other value is refused
+          schema:
+            type: string
+        - name: created_before
+          in: query
+          required: false
+          description: >-
+            a stamp with its offset, or a full date read as midnight UTC: first written at or before it; any other value is refused
+          schema:
+            type: string
       responses:
         "200":
           description: A search, the answer memory_search gives
