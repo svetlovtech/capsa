@@ -52,6 +52,9 @@ type Store interface {
 	ListConcepts(ctx context.Context, slug, prefix string, includeNotCurrent bool) ([]ConceptSummary, error)
 	ListConceptsPage(ctx context.Context, slug, prefix, after string, limit int, includeNotCurrent bool) ([]ConceptSummary, error)
 	ListConceptsByType(ctx context.Context, slug, typ string, q TypedQuery) ([]TypedConcept, error)
+	ListConceptUsePage(ctx context.Context, slug, prefix, after string, limit int, includeNotCurrent bool) ([]ConceptUse, error)
+	ListConceptsByUse(ctx context.Context, slug string, q UseQuery) ([]ConceptUse, error)
+	ReadCounts(ctx context.Context, slug string) (neverReturned, returnedNeverOpened int64, err error)
 	ListConceptContents(ctx context.Context, slug string) ([]ConceptContent, error)
 	SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f *Filter, skip LiteralPos, limit int) (*LiteralPage, error)
 	NearPass(ctx context.Context, model, after string, limit int) (made int, next string, err error)
@@ -98,6 +101,7 @@ type Store interface {
 	ReleaseTokenName(ctx context.Context, id string) (bool, error)
 	TouchToken(ctx context.Context, id string) error
 	GrowUsage(ctx context.Context, deltas []usage.Delta, opts ...SendOption) error
+	GrowReads(ctx context.Context, reads []usage.Read) error
 	UsageRows(ctx context.Context, since time.Time, limit int) ([]UsageRow, error)
 	CreateUser(ctx context.Context, login, passwordHash string, audit *AuditRow) (*User, error)
 	GetUser(ctx context.Context, id string) (*User, error)
