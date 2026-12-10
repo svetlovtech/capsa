@@ -22,6 +22,10 @@ Why capsa is the way it is: what it stores, how a search is answered, how the
   Markdown files: `capsa import` stores it and `capsa export` gives the same
   files back, byte for byte.
 
+The store moves to PostgreSQL 17 with pgvector and pg_textsearch — decided,
+    with the port in progress (§7) — and until it lands this page describes the
+    store as it runs today, on HelixDB.
+
 ## 1. Goals and non-goals
 
 Goals:
@@ -198,6 +202,8 @@ The graph holds every content property as written, the properties the filters
     need, the vectors with the model that made each, the tokens and the two logs.
     The full lists are in [SECURITY.md](../SECURITY.md).
 
+The graph is HelixDB's until the store's move to PostgreSQL lands (§7).
+
 How the data is protected is in [hardening.md](hardening.md): the server has no
     authentication of its own beyond the optional `CAPSA_HELIX_API_KEY`, so the
     boundary is the network.
@@ -240,7 +246,8 @@ A day is given where the decision has one. The tables behind the comparisons are
 | Day | Decision | Reason | Rejected |
 |---|---|---|---|
 | — | OKF Markdown is the format | Agents and people read it, it diffs, and it survives the tool | A schema of capsa's own |
-| — | One HelixDB server for the graph, the vectors and the words | One thing to operate; no embedded schema, no migrations | A second vector store: two to operate, and a consistency problem |
+| — | One HelixDB server for the graph, the vectors and the words — until 2026-12-10, the next row | One thing to operate; no embedded schema, no migrations | A second vector store: two to operate, and a consistency problem |
+| 2026-12-10 | The store moves to PostgreSQL 17 with pgvector and pg_textsearch | Measured on one corpus, one embedding model, the same vectors and the top-20 of each store's own order, 2026-12-10 ([the benchmark](benchmark.md), «The two stores on one corpus»): by vectors pgvector at `hnsw.ef_search` 100 reaches 80.0 % R@5 and MRR@10 0.650 against HelixDB's 81.4 % and 0.664 — one question of 70 apart — at a warm p50 of 3.7 ms against 288 ms; by words pg_textsearch under `simple` reaches 61.4 % R@5 and MRR@10 0.476 against HelixDB's 57.1 % and 0.416. Under `russian` it reaches 62.9 % and 0.481, and `russian` is not built: the word search names no language. HelixDB holds 88 MiB at rest and 470 MiB after the searches, PostgreSQL (the image with `pg_search` and pgvector) 392 MB and 290 MB; on disk 199–395 MB against 216 MB. Both extensions are under the PostgreSQL Licence, the database's own. The install is one container, or the home database on an existing instance after an administrator has put the two packages on the server, set `shared_preload_libraries` and run `CREATE EXTENSION`; each content database the installation names holds content beside the home. The backup is `pg_dump` of the home database and of each content database it names. HelixDB leaves the repository in the release that carries the move (0.5.0). | ParadeDB's image and `pg_search` (AGPL-3.0); `VectorChord-bm25` (AGPL-3.0 or Elastic License v2); `pgx-bm25` and `pg_fts` (under the PostgreSQL Licence, but too young: `pgx-bm25` has two commits and was first released 2026-10-07); a plugin for graphs (Apache AGE under Apache-2.0 is the proven one; the graph is a tree two hops deep and four kinds of one-hop links, and no request of the store walks further, so tables and a recursive CTE hold it; PostgreSQL 19.0, released 2026-11-19, came out without property graph queries; both looked up on 2026-12-10); staying on HelixDB (the figures of speed, memory and disk in this row) |
 | — | No transaction across requests, no lock | A conflicting write commits nothing and is sent again whole; a link is resolved inside the request that writes its source | A lock |
 | — | A write carries its audit row or not at all | The row is the request's last entry, its number from a counter grown inside it: the change feed cannot skip a change ([helixdb.md](helixdb.md) §4) | An audit written after the write |
 | — | An import is not atomic | The engine caps a request at 16 MiB; a failed run leaves what it wrote, its row says `complete: false` | One request an import |
@@ -315,6 +322,8 @@ Rejected outright: typed relations, MCP resources as a second read path for conc
   — done.
 - Near edges, made from the stored vectors and answered by `memory_get` with
   `near: true` — done (§3), and drawn by the console's Map, where a control chooses them or the links.
+- The store on PostgreSQL 17, with pgvector and pg_textsearch (§7) — decided;
+  the port is in progress.
 
 - Memory and forgetting — an agent stores while the session lives and capsa
   calls no model; no queue is built or planned. Not built: `memory_restore`, and

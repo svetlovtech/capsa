@@ -20,6 +20,14 @@ import (
 // ErrInvalidQuery marks an empty search.
 var ErrInvalidQuery = errors.New("capsa: query is empty")
 
+// MaxQueryRunes bounds a search's query, in characters as the tool's schema
+// counts them. Over it nothing is embedded: a query is not cut and searched
+// in part, it is refused.
+const MaxQueryRunes = 8192
+
+// ErrQueryTooLong marks a query over MaxQueryRunes characters.
+var ErrQueryTooLong = fmt.Errorf("capsa: the query must be 1 to %d characters", MaxQueryRunes)
+
 // ErrInvalidMode marks a mode that names no leg of the search.
 var ErrInvalidMode = errors.New("capsa: unknown search mode (vector or word)")
 
@@ -197,6 +205,10 @@ func (q *Query) textOf() (string, error) {
 	text := strings.TrimSpace(q.Text)
 	if text == "" {
 		return "", ErrInvalidQuery
+	}
+	// Counted before trimming, as the schema counts the argument it is given.
+	if n := utf8.RuneCountInString(q.Text); n > MaxQueryRunes {
+		return "", fmt.Errorf("%w, not %d", ErrQueryTooLong, n)
 	}
 	if q.Mode != "" && q.Mode != ModeVector && q.Mode != ModeWord {
 		return "", ErrInvalidMode

@@ -321,6 +321,23 @@ three ways to reach `/mcp` from another machine, and a checklist at the install.
   limited but the console's login: put it in the reverse proxy if the endpoint
   is reachable by others.
 
+The store moves to PostgreSQL ([design.md](docs/design.md), §7). After the move
+the database is PostgreSQL: capsa's tables in its home database, in an
+instance of the operator's or in the image capsa ships, and each content
+database that the table of named databases points to in the same instance or
+beside it. The boundary is the one this policy draws today
+([hardening.md](docs/hardening.md)): a server on loopback or behind the
+operator's proxy, an encrypted volume, encrypted backups — the operator's
+trade-off, promised as nothing. The backup of an installation is `pg_dump` of
+its home database and of each content database it names: together they hold
+the installation's tokens, users, versions and audit log, and its content. A
+dump is as sensitive as the database, for capsa stores plaintext.
+The address of the database may carry a password: it is masked wherever capsa
+quotes it. The two extensions are packages of PostgreSQL's own repositories;
+installing them on a server and `CREATE EXTENSION` are an administrator's,
+done once; capsa runs on an ordinary role after it and installs nothing
+itself. There is no key and no setting takes one.
+
 ## What capsa logs
 
 Log lines carry identifiers — bundle slugs, concept paths, token names — and
