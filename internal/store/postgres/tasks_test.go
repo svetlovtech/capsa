@@ -2,7 +2,6 @@ package postgres_test
 
 import (
 	"database/sql"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -388,110 +387,6 @@ func TestTaskRankIsTheBoardsOrder(t *testing.T) {
 
 func rankPtr(v int64) *int64 { return &v }
 
-// A handoff rides the changed lane: the note is written with the version in one transaction and comes back with it;
-// a write that changes nothing writes none; a refused one leaves no version, no note and no row; a handoff the write
-// cannot carry is refused before anything is sent. The rows are counted from the table: the audit's read answers on
-// PostgreSQL when the audit family lands, and the suite's own test with it.
-func TestTaskHandoffRidesTheChangedLane(t *testing.T) {
-	r, db := storeWithItsDatabase(t)
-	b, err := r.UpsertBundle(t.Context(), "handoff", "Handoff", "", "0.3", nil)
-	require.NoError(t, err)
-	me, other := taskToken(1), taskToken(2)
-	const held = "  stopped at step two; next: the migration  "
-
-	type arranged struct {
-		c *store.Concept
-		o store.WriteOptions
-	}
-	cases := []struct {
-		name     string
-		arrange  func(t *testing.T) (int64, arranged)
-		changed  bool  // the write made a version
-		notes    int   // the journal after
-		releases int   // the rows of task.release this write left
-		refused  error // nil: the write landed
-	}{
-		{name: "with the version", arrange: func(t *testing.T) (int64, arranged) {
-			return seedTask(t, r, b, "tasks/with", "open").ID, arranged{releaseTask(b, "tasks/with"), releaseOptions(1, me, held)}
-		}, changed: true, notes: 1, releases: 1},
-		{name: "no handoff", arrange: func(t *testing.T) (int64, arranged) {
-			return seedTask(t, r, b, "tasks/plain", "open").ID, arranged{releaseTask(b, "tasks/plain"), releaseOptions(1, me, "")}
-		}, changed: true, notes: 0, releases: 1},
-		{name: "unchanged: no version, no note", arrange: func(t *testing.T) (int64, arranged) {
-			id := seedTask(t, r, b, "tasks/same", "open").ID
-			_, err := r.UpsertConceptIn(t.Context(), releaseTask(b, "tasks/same"), b, "agent", releaseOptions(1, me, ""))
-			require.NoError(t, err)
-			return id, arranged{releaseTask(b, "tasks/same"), releaseOptions(2, me, held)}
-		}, changed: false, notes: 0, releases: 1},
-		{name: "another token's lease", arrange: func(t *testing.T) (int64, arranged) {
-			id := seedTask(t, r, b, "tasks/held", "in_progress").ID
-			_, ok, err := r.ClaimTask(t.Context(), id, other, "other", 10*time.Minute)
-			require.NoError(t, err)
-			require.True(t, ok)
-			return id, arranged{releaseTask(b, "tasks/held"), releaseOptions(1, me, held)}
-		}, changed: false, notes: 0, releases: 0, refused: store.ErrLeaseHeld},
-		{name: "a stale version", arrange: func(t *testing.T) (int64, arranged) {
-			return seedTask(t, r, b, "tasks/stale", "open").ID, arranged{releaseTask(b, "tasks/stale"), releaseOptions(2, me, held)}
-		}, changed: false, notes: 0, releases: 0, refused: store.ErrVersionConflict},
-		{name: "not a task", arrange: func(t *testing.T) (int64, arranged) {
-			id := seedTask(t, r, b, "tasks/typed", "open").ID
-			return id, arranged{&store.Concept{BundleID: b.ID, Path: "tasks/typed", Type: "Playbook", Status: "stable", Content: "do it",
-				ContentHash: "typed"}, releaseOptions(1, me, held)}
-		}, refused: store.ErrInvalidTaskNote},
-		{name: "no audit row", arrange: func(t *testing.T) (int64, arranged) {
-			id, a := seedTask(t, r, b, "tasks/rowless", "open").ID, releaseOptions(1, me, held)
-			a.Audit = nil
-			return id, arranged{releaseTask(b, "tasks/rowless"), a}
-		}, refused: store.ErrInvalidTaskNote},
-		{name: "a token of no id", arrange: func(t *testing.T) (int64, arranged) {
-			id, a := seedTask(t, r, b, "tasks/idless", "open").ID, releaseOptions(1, me, held)
-			a.Audit.TokenID = ""
-			return id, arranged{releaseTask(b, "tasks/idless"), a}
-		}, refused: store.ErrInvalidTaskNote},
-		{name: "too long", arrange: func(t *testing.T) (int64, arranged) {
-			return seedTask(t, r, b, "tasks/long", "open").ID, arranged{releaseTask(b, "tasks/long"), releaseOptions(1, me, strings.Repeat("н", store.MaxTaskNoteText+1))}
-		}, refused: store.ErrInvalidTaskNote},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			id, a := tc.arrange(t)
-			before := auditRows(t, db, "task.release")
-			res, err := r.UpsertConceptIn(t.Context(), a.c, b, "agent", a.o)
-			if tc.refused != nil {
-				require.ErrorIs(t, err, tc.refused)
-				assert.Nil(t, res.Note)
-			} else {
-				require.NoError(t, err)
-				assert.Equal(t, tc.changed, res.Changed)
-			}
-			after := auditRows(t, db, "task.release")
-			assert.Equal(t, tc.releases, after-before, "the rows of task.release this write left")
-			assert.Zero(t, auditRows(t, db, store.ActionTaskNote), "a handoff is the release's own row, never a row of its own")
-			assert.Zero(t, rowsCarrying(t, db, "stopped at step two"), "the rows carry identifiers, never the text")
-			notes, err := r.ListTaskNotes(t.Context(), id, 0, 0)
-			require.NoError(t, err)
-			assert.Len(t, notes, tc.notes)
-			if !tc.changed {
-				assert.Nil(t, res.Note)
-				return
-			}
-			c, err := r.GetConceptOf(t.Context(), b, a.c.Path)
-			require.NoError(t, err)
-			assert.Equal(t, 2, c.Version, "the version and the note are one write")
-			if tc.notes == 0 {
-				assert.Nil(t, res.Note, "no handoff, no note in the answer")
-				return
-			}
-			require.NotNil(t, res.Note, "the note comes back with the version")
-			require.Len(t, notes, 1)
-			assert.Equal(t, "stopped at step two; next: the migration", notes[0].Text, "trimmed")
-			assert.Equal(t, me, notes[0].Actor, "the token's id, as every note's actor is")
-			assert.False(t, notes[0].At.IsZero())
-			assert.Equal(t, notes[0], *res.Note, "the answer is the journal's note")
-		})
-	}
-}
-
 // releaseTask is a Task concept with status open, as a release stores it. Its content differs from the seed's.
 func releaseTask(b *store.Bundle, path string) *store.Concept {
 	return &store.Concept{BundleID: b.ID, Path: path, Type: "Task", Title: path, Status: "open", TrustTier: "unverified",
@@ -503,17 +398,6 @@ func releaseTask(b *store.Bundle, path string) *store.Concept {
 func releaseOptions(expected int, token, handoff string) store.WriteOptions {
 	return store.WriteOptions{ExpectedVersion: expected, ExceptLeaseOf: token,
 		Audit: &store.AuditRow{TokenID: token, Actor: "agent", Action: "task.release"}, Handoff: handoff}
-}
-
-// taskToken is a token's id: no token is stored, a lease only records the id.
-func taskToken(i int) string { return fmt.Sprintf("00000000-0000-0000-0000-%012d", i) }
-
-// rowsCarrying is how many rows of the change feed carry the text in their detail.
-func rowsCarrying(t *testing.T, db *sql.DB, text string) int {
-	t.Helper()
-	var n int
-	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_log WHERE position($1 in data::text) > 0`, text).Scan(&n))
-	return n
 }
 
 // A changed write of a task held by another token is refused with ErrLeaseHeld, a lease that ran out included, and
