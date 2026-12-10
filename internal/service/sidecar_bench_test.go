@@ -93,7 +93,7 @@ func (t *countingTransport) RoundTrip(req *http.Request) (*http.Response, error)
 
 // countedRepo is a repository on the server the client names, every request
 // of it counted.
-func countedRepo(b *testing.B, c *helixdb.Client) (*store.Repo, *countingTransport) {
+func countedRepo(b *testing.B, c *helixdb.Client) (store.Store, *countingTransport) {
 	b.Helper()
 	t := &countingTransport{base: http.DefaultTransport}
 	cc, err := helixdb.New(c.URL(), helixdb.WithHTTPClient(&http.Client{Transport: t}))
@@ -120,7 +120,7 @@ func indexedWhole(b *testing.B, s *Service) {
 func BenchmarkVectorsSidecar(b *testing.B) {
 	ctx := b.Context()
 	files := sidecarBenchFiles()
-	svc := func(r *store.Repo, p embed.Provider) *Service {
+	svc := func(r store.Store, p embed.Provider) *Service {
 		return New(r, p, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	}
 	kib := func(n int64) float64 { return float64(n) / 1024 }

@@ -24,7 +24,7 @@ import (
 // any test may arm its fault (fault_test.go): a refusal of requests so marked.
 type serviceFixture struct {
 	svc    *Service
-	repo   *store.Repo
+	repo   store.Store
 	client *helixdb.Client
 	gun    *faultGun
 	slug   string
@@ -84,7 +84,7 @@ func (f serviceFixture) expire(t *testing.T, conceptPath string) {
 	require.NoError(t, err)
 }
 
-func auditEntries(t *testing.T, repo *store.Repo) []store.AuditEntry {
+func auditEntries(t *testing.T, repo store.Store) []store.AuditEntry {
 	t.Helper()
 	audit, err := repo.RecentAudit(t.Context(), 1000)
 	require.NoError(t, err)
@@ -101,7 +101,7 @@ func auditOf(audit []store.AuditEntry, action, conceptPath string) *store.AuditE
 	return nil
 }
 
-func mustAudit(t *testing.T, repo *store.Repo, action, conceptPath string) store.AuditEntry {
+func mustAudit(t *testing.T, repo store.Store, action, conceptPath string) store.AuditEntry {
 	t.Helper()
 	e := auditOf(auditEntries(t, repo), action, conceptPath)
 	require.NotNil(t, e, "no audit row %s for %s", action, conceptPath)
