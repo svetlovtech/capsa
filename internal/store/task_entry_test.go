@@ -308,6 +308,52 @@ func TestNothingDeletesAnEntryOnItsOwn(t *testing.T) {
 // entries behind its HAS_NOTE edges go with it — their nodes, their chunks, their versions — each with a
 // row of the delete under its own path. The prune counts the task alone, and the journal of a task the
 // directory keeps stays.
+// An entry's nid — the node's own id, the journal's order — is set where its edge is first made and kept
+// after: by the relink pass for an entry written before its task, by the changed lane for a concept
+// rewritten to name a stored task, and by neither one twice.
+func TestAnEntryGetsItsNidWhereItsEdgeIsFirstMade(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "journal")
+	task, _ := seedTask(t, r, b, "tasks/one")
+	under := UnderTask{ConceptID: task, Path: "tasks/one"}
+	nid := func(path string) int64 {
+		t.Helper()
+		return nodeRow(ctx, r, b.Slug+"/"+path, "nid").Int64("nid")
+	}
+	note := LinkInput{Kind: okf.EdgeHasNote, Path: "tasks/one"}
+
+	// The relink pass: an entry written before its task is stored.
+	linkPath := "tasks/one/" + entryName
+	first, err := r.UpsertConceptIf(ctx, entry(b, linkPath, "before the task"), actorImport, WriteOptions{MustNotExist: true, Links: []LinkInput{note}})
+	require.NoError(t, err)
+	assert.Zero(t, nid(linkPath), "no edge yet, no nid")
+	sources, err := r.RelinkSources(ctx, b.Slug, "tasks/one")
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	_, relinked, err := r.RelinkTo(ctx, sources[0], []LinkInput{note})
+	require.NoError(t, err)
+	require.True(t, relinked)
+	assert.Equal(t, first.ID, nid(linkPath), "the pass sets the entry's nid as it makes its edge")
+	_, relinked, err = r.RelinkTo(ctx, sources[0], []LinkInput{note})
+	require.NoError(t, err)
+	require.True(t, relinked)
+	assert.Equal(t, first.ID, nid(linkPath), "a later pass keeps it")
+
+	// The changed lane: a concept rewritten to name a stored task.
+	late := "tasks/one/02ARZ3NDEKTSV4RRFFQ69G5FAV"
+	second, err := r.UpsertConceptIf(ctx, entry(b, late, "no task named"), actorImport, WriteOptions{MustNotExist: true})
+	require.NoError(t, err)
+	assert.Zero(t, nid(late))
+	_, err = r.UpsertConceptIf(ctx, entry(b, late, "names the task"), actorAgent, WriteOptions{ExpectedVersion: 1, UnderTask: &under})
+	require.NoError(t, err)
+	assert.Equal(t, second.ID, nid(late), "the write that first hangs it under a task sets its nid")
+	_, err = r.UpsertConceptIf(ctx, entry(b, late, "names the task still"), actorAgent, WriteOptions{ExpectedVersion: 2, UnderTask: &under})
+	require.NoError(t, err)
+	assert.Equal(t, second.ID, nid(late), "a later write keeps it: the entry does not move in the journal")
+	assert.Equal(t, []int64{first.ID, second.ID}, entriesOf(t, r, task), "both stand in the journal's order")
+}
+
 func TestTheTasksDeleteTakesItsEntriesWhole(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()

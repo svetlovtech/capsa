@@ -704,6 +704,11 @@ func (x *conceptRequest) changedLane() {
 	}
 	x.under("uch", true)
 	x.noteEdge("uch")
+	if o.UnderTask != nil {
+		// The node's own id orders the journal, newest last: set as the entry first gains its edge, kept after.
+		w.When("entry_nid", "uch", Of("uch", helix.PredNot(helix.PredHasKey("nid"))))
+		w.When("entry_nid_set", "entry_nid", helix.G().N(helix.NodeVar("entry_nid")).SetProperty("nid", helix.ExprID()))
+	}
 	// The handoff, when the write carries one: after the version, before
 	// the row — one request holds them.
 	x.handoff("uch")

@@ -194,6 +194,9 @@ func (r *Repo) RelinkTo(ctx context.Context, src RelinkSource, links []LinkInput
 		w.When("tk", "u", helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq(propKey, w.Str("_task_key", src.bundleKey(task)))).
 			Where(helix.PredEq(propType, okf.TaskType)))
 		w.When("note_edge", "tk", helix.G().N(helix.NodeVar("tk")).AddE(helixdb.EdgeHasNote, helix.NodeVar("u"), nil))
+		// The node's own id orders the journal, newest last: set as the entry first gains its edge, kept after.
+		w.When("nid", "tk", Of("u", helix.PredNot(helix.PredHasKey("nid"))))
+		w.When("nid_set", "nid", helix.G().N(helix.NodeVar("nid")).SetProperty("nid", helix.ExprID()))
 	}
 	// The links the concept has now: as many rows as there are edges, the task's edge among them.
 	w.Bind("made", helix.G().N(helix.NodeVar("u")).Out(helixdb.EdgeLinks).ValueMap(propID))
