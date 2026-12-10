@@ -19,12 +19,12 @@ type dead struct{ err error }
 
 func (d *dead) RoundTrip(*http.Request) (*http.Response, error) { return nil, d.err }
 
-// kernelWord is the kernel's refusal of a connection as a transport returns it, never a timeout.
-type kernelWord struct{ word string }
+// kernelWordError is the kernel's refusal of a connection as a transport returns it, never a timeout.
+type kernelWordError struct{ word string }
 
-func (e *kernelWord) Error() string   { return "dial tcp 10.0.0.1:443: connect: " + e.word }
-func (e *kernelWord) Timeout() bool   { return false }
-func (e *kernelWord) Temporary() bool { return false }
+func (e *kernelWordError) Error() string   { return "dial tcp 10.0.0.1:443: connect: " + e.word }
+func (e *kernelWordError) Timeout() bool   { return false }
+func (e *kernelWordError) Temporary() bool { return false }
 
 // The class is read off what came back through a real exchange, never off a message: a refused key, a request the
 // endpoint would not take, a server error, an unusable answer, a closed port, an answer cut on its way back, a request out of time.
@@ -81,8 +81,8 @@ func TestClassNamesWhatCameBack(t *testing.T) {
 			"reset before an answer": {errors.New("read: connection reset by peer"), ClassUnreachable},
 			"ran out of its time":    {context.DeadlineExceeded, ClassTimeout},
 			"a dial out of its time": {&net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: os.ErrDeadlineExceeded}}, ClassTimeout},
-			"a connection refused":   {&net.OpError{Op: "dial", Net: "tcp", Err: &kernelWord{word: "connection refused"}}, ClassUnreachable},
-			"no route to the address": {&net.OpError{Op: "dial", Net: "tcp", Err: &kernelWord{word: "no route to host"}},
+			"a connection refused":   {&net.OpError{Op: "dial", Net: "tcp", Err: &kernelWordError{word: "connection refused"}}, ClassUnreachable},
+			"no route to the address": {&net.OpError{Op: "dial", Net: "tcp", Err: &kernelWordError{word: "no route to host"}},
 				ClassUnreachable},
 		} {
 			_, err := stubbed(t, &dead{tc.err}, 2).Embed(t.Context(), []string{textOne}, Document)
