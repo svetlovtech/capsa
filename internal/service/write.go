@@ -130,14 +130,24 @@ func (s *Service) standsBehind(ctx context.Context, stored, task *store.Concept)
 	if stored == nil {
 		return nil, nil
 	}
-	behind, err := s.repo.TasksBehind(ctx, stored.ID)
+	behind, err := s.repo.TasksBehind(ctx, []int64{stored.ID})
 	if err != nil {
 		return nil, fmt.Errorf("put concept: %w", err)
 	}
-	if task == nil {
-		return behind, nil
+	var named *store.UnderTask
+	if task != nil {
+		named = &store.UnderTask{ConceptID: task.ID, Path: task.Path}
 	}
-	return slices.DeleteFunc(behind, func(t store.UnderTask) bool { return t.ConceptID == task.ID }), nil
+	return behindTasks(behind[stored.ID], named), nil
+}
+
+// behindTasks is the tasks a stored concept stands behind, less the one its new file names: a write
+// asks each task once.
+func behindTasks(behind []store.UnderTask, named *store.UnderTask) []store.UnderTask {
+	if named == nil {
+		return behind
+	}
+	return slices.DeleteFunc(behind, func(t store.UnderTask) bool { return t.ConceptID == named.ConceptID })
 }
 
 // writeBundle is the bundle a write goes into, and what the caller read of the path: the bundle and

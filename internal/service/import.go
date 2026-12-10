@@ -473,13 +473,13 @@ type changedFile struct {
 	storedHash string
 }
 
-// ways is, for each concept of the directory, what the import does with its file. Two reads answer it:
-// the bundle's stored concepts, and the base of each whose content differs. A concept that is not stored,
-// or whose file says what it stores, is taken as it always was.
-func (r *importRun) ways(ctx context.Context, rows []*store.Concept) ([]importWay, error) {
+// ways is, for each concept of the directory, what the import does with its file, and the bundle's
+// stored concepts as the first of its two reads saw them: the base of each whose content differs is the
+// second. A concept that is not stored, or whose file says what it stores, is taken as it always was.
+func (r *importRun) ways(ctx context.Context, rows []*store.Concept) ([]importWay, map[string]store.StoredConcept, error) {
 	stored, err := r.s.repo.StoredHashes(ctx, r.bundle.ID)
 	if err != nil {
-		return nil, fmt.Errorf("import bundle: %w", err)
+		return nil, nil, fmt.Errorf("import bundle: %w", err)
 	}
 	ways := make([]importWay, len(rows))
 	changed := make([]changedFile, 0, len(rows))
@@ -494,12 +494,12 @@ func (r *importRun) ways(ctx context.Context, rows []*store.Concept) ([]importWa
 	}
 	bases, err := r.s.repo.ImportBases(ctx, ids)
 	if err != nil {
-		return nil, fmt.Errorf("import bundle: %w", err)
+		return nil, nil, fmt.Errorf("import bundle: %w", err)
 	}
 	for _, c := range changed {
 		ways[c.row] = wayOf(bases[c.id], c.fileHash, c.storedHash)
 	}
-	return ways, nil
+	return ways, stored, nil
 }
 
 // storeConcepts is the import's writes, one request a concept, unawaited: the import's row makes them
@@ -518,11 +518,15 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 			rows[i].ContentHash = h
 		}
 	}
-	ways, err := r.ways(ctx, rows)
+	ways, stored, err := r.ways(ctx, rows)
 	if err != nil {
 		return nil, nil, err
 	}
 	under, err := r.entryTasks(ctx, concepts)
+	if err != nil {
+		return nil, nil, err
+	}
+	behind, err := r.standsBehind(ctx, rows, ways, stored)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -547,7 +551,7 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 		}
 		res, err := r.s.repo.UpsertConceptInSeq(ctx, row, r.bundle, r.actor, store.WriteOptions{
 			Imported: true, AnyLeaseRefuses: true, Chunks: chunkInputs(concepts[i].Body), Links: linkInputs(concepts[i], r.manifest),
-			UnderTask: under[row.Path],
+			UnderTask: under[row.Path], BehindTasks: behindTasks(behind[row.Path], under[row.Path]),
 		}, store.Unawaited())
 		switch {
 		case errors.Is(err, store.ErrLeaseHeld):
@@ -611,6 +615,31 @@ func (r *importRun) entryTasks(ctx context.Context, concepts []*okf.Concept) (ma
 		under[c.ID] = task
 	}
 	return under, nil
+}
+
+// standsBehind is the tasks each stored concept the import rewrites stands behind today
+// (store.TasksBehind, one read for every file), by the file's path. A file that is kept is not sent,
+// and is not asked; one with no stored twin stands behind none.
+func (r *importRun) standsBehind(ctx context.Context, rows []*store.Concept, ways []importWay, stored map[string]store.StoredConcept) (map[string][]store.UnderTask, error) {
+	var ids []int64
+	pathOf := make(map[int64]string)
+	for i, row := range rows {
+		if s, ok := stored[row.Path]; ok && ways[i] != keep {
+			ids = append(ids, s.ID)
+			pathOf[s.ID] = row.Path
+		}
+	}
+	behind, err := r.s.repo.TasksBehind(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("import bundle: %w", err)
+	}
+	out := make(map[string][]store.UnderTask, len(ids))
+	for id, at := range pathOf {
+		if tasks := behind[id]; len(tasks) > 0 {
+			out[at] = tasks
+		}
+	}
+	return out, nil
 }
 
 // end is the run after its writes: the prune when it was asked for, what follows the stored files, the row

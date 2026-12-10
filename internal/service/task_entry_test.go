@@ -206,6 +206,47 @@ func TestAFileThatNamesAnotherTaskAsksTheTaskItStandsBehind(t *testing.T) {
 	assert.Equal(t, 1, f.notesOf(t, taskPathB), "the edge of the task the file names alone")
 }
 
+// A file of an import that comes to name no task leaves a journal only by its holder's hand, as a put
+// does: while a live lease sits on the task the stored entry stands behind, the changed file is left
+// (claimed_left), with no version, no row and its edge standing; once the task is free, the file is
+// stored and the edge goes with the write.
+func TestImportLeavesAJournalByItsHoldersHand(t *testing.T) {
+	f := newServiceFixture(t)
+	worker := token(t, f.svc, store.ScopeWrite)
+	_, err := f.svc.TaskCreate(t.Context(), worker, "kb", TaskInput{Path: taskPathA, Title: "a"})
+	require.NoError(t, err)
+	file := func(body string, task bool) string {
+		content := "---\ntype: TaskEntry\ntitle: an entry\nstatus: draft\n---\n" + body
+		if task {
+			content = entryFile(taskPathA, body)
+		}
+		return writeFiles(t, map[string]string{entryPathA + ".md": content})
+	}
+	st, err := f.svc.ImportBundleWith(t.Context(), "import", file("first", true), "kb", ImportOptions{})
+	require.NoError(t, err)
+	assert.Zero(t, st.ClaimedLeft)
+	assert.Equal(t, 1, f.notesOf(t, taskPathA))
+	stored := mustVersion(t, f, entryPathA)
+
+	_, err = f.svc.ClaimTask(t.Context(), worker, "kb", taskPathA, "")
+	require.NoError(t, err)
+	rows := auditRowsOf(auditEntries(t, f.repo), entryPathA)
+	st, err = f.svc.ImportBundleWith(t.Context(), "import", file("no task named", false), "kb", ImportOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, st.ClaimedLeft, "the entry stands behind the claimed task: its holder's hand alone leaves the journal")
+	assert.Equal(t, stored, mustVersion(t, f, entryPathA), "no version")
+	assert.Equal(t, rows, auditRowsOf(auditEntries(t, f.repo), entryPathA), "no row")
+	assert.Equal(t, 1, f.notesOf(t, taskPathA), "its edge stands")
+
+	_, err = f.svc.ReleaseTask(t.Context(), worker, "kb", taskPathA, "")
+	require.NoError(t, err)
+	st, err = f.svc.ImportBundleWith(t.Context(), "import", file("no task named", false), "kb", ImportOptions{})
+	require.NoError(t, err)
+	assert.Zero(t, st.ClaimedLeft, "the task is free")
+	assert.NotEqual(t, stored, mustVersion(t, f, entryPathA), "a version")
+	assert.Zero(t, f.notesOf(t, taskPathA), "the edge goes with the write")
+}
+
 // readErr is the error of a read of the path; nil when the concept stands there.
 func readErr(t *testing.T, svc *Service, conceptPath string) error {
 	t.Helper()

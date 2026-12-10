@@ -352,37 +352,59 @@ func (r *Repo) taskNoteEdges(ctx context.Context, conceptIDs []int64) ([]noteEdg
 	return edges, nil
 }
 
-// TasksBehind is the tasks a concept stands behind today: a HAS_NOTE edge runs from each of them to
-// it, as an entry of a journal hangs under its task — each with its id and its path, in path order.
-// Only a Task is answered, and a concept behind no task, or no concept, has none: no id, no request.
-// The read is bounded by the concept it starts from. A write of the concept asks the lease of each,
-// beside the one its new file names (WriteOptions.UnderTask): a file that drops x-capsa-task or
-// names another task leaves a journal only by its holder's hand.
-func (r *Repo) TasksBehind(ctx context.Context, conceptID int64) ([]UnderTask, error) {
+// TasksBehind is the tasks the concepts conceptIDs stand behind today: a
+// HAS_NOTE edge runs from each of them to a concept, as an entry of a journal
+// hangs under its task. In one read — the edges that reach the concepts, and
+// the Tasks among the nodes they come from — each concept's tasks, each with
+// its id and its path, in path order. Only a Task is answered, and a concept
+// behind no task, or no concept, is absent from the answer. No ids, no
+// request. The read is bounded by the concepts it starts from. A write of a
+// concept asks the lease of each, beside the one its new file names
+// (WriteOptions.UnderTask): a file that drops x-capsa-task or names another
+// task leaves a journal only by its holder's hand.
+func (r *Repo) TasksBehind(ctx context.Context, conceptIDs []int64) (map[int64][]UnderTask, error) {
 	const op = "tasks behind"
-	if conceptID <= 0 {
-		return nil, nil
+	behind := make(map[int64][]UnderTask, len(conceptIDs))
+	if len(conceptIDs) == 0 {
+		return behind, nil
 	}
 	q := helix.ReadQuery("tasks_behind")
-	q.VarAs("tasks", helix.G().N(helix.NodeID(uint64(conceptID))).In(helixdb.EdgeHasNote).
+	ids := q.ParamArray("ids", conceptIDs, helix.ParamTypeI64())
+	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).InE(helixdb.EdgeHasNote).ValueMap("$from", "$to"))
+	q.VarAs("tasks", helix.G().N(helix.NodeParam(ids.Name)).In(helixdb.EdgeHasNote).
 		Where(helix.PredEq(propType, okf.TaskType)).ValueMap(propID, propPath))
 	var out map[string]json.RawMessage
-	if err := r.read(ctx, q.Returning("tasks"), &out); err != nil {
+	if err := r.read(ctx, q.Returning("edges", "tasks"), &out); err != nil {
 		return nil, opErr(op, err)
 	}
-	rows, err := Rows(out["tasks"])
+	edges, err := Rows(out["edges"])
 	if err != nil {
 		return nil, opErr(op, err)
 	}
-	tasks := make([]UnderTask, 0, len(rows))
-	for i := range rows {
-		if err := rows[i].Err(); err != nil {
+	nodes, err := Rows(out["tasks"])
+	if err != nil {
+		return nil, opErr(op, err)
+	}
+	tasks := make(map[int64]UnderTask, len(nodes))
+	for i := range nodes {
+		if err := nodes[i].Err(); err != nil {
 			return nil, opErr(op, err)
 		}
-		tasks = append(tasks, UnderTask{ConceptID: rows[i].ID(), Path: rows[i].Str(propPath)})
+		tasks[nodes[i].ID()] = UnderTask{ConceptID: nodes[i].ID(), Path: nodes[i].Str(propPath)}
 	}
-	slices.SortFunc(tasks, func(a, b UnderTask) int { return cmp.Compare(a.Path, b.Path) })
-	return tasks, nil
+	for i := range edges {
+		if err := edges[i].Err(); err != nil {
+			return nil, opErr(op, err)
+		}
+		if task, ok := tasks[edges[i].Int64("$from")]; ok {
+			behind[edges[i].Int64("$to")] = append(behind[edges[i].Int64("$to")], task)
+		}
+	}
+	for id, list := range behind {
+		slices.SortFunc(list, func(a, b UnderTask) int { return cmp.Compare(a.Path, b.Path) })
+		behind[id] = list
+	}
+	return behind, nil
 }
 
 // CountTaskNotes is how many notes each of the tasks conceptIDs carries, by
