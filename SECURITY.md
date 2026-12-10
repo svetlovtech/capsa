@@ -301,6 +301,13 @@ three ways to reach `/mcp` from another machine, and a checklist at the install.
   in `CAPSA_DATABASE_URL` where it must leave the host; its storage on an
   encrypted volume; backups under a key.
   [`docker-compose.yml`](docker-compose.yml) is the smallest example.
+- **What `capsa init` changes on an existing instance.** On a server capsa did not
+  start it changes one thing: the parameter `shared_preload_libraries`, said before
+  it is written; it never restarts and never signals the server — the packages of the
+  two extensions and the restart are the administrator's. The role it makes may log in
+  and nothing more (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`) and owns its
+  database. The superuser's address serves this one preparation and is kept nowhere:
+  no file, no log, no error and no summary carries it.
 - **The database's storage is durable by default.** `capsa doctor` warns when
   its storage has fsync off (`storage`): acknowledged writes may be lost at a
   crash or a power cut.
