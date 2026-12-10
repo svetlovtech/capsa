@@ -9,7 +9,6 @@ func TestAuditStubs(t *testing.T) {
 	familyStubs(t, "audit", []string{
 		"Audit",
 		"AuditAfter",
-		"AuditHead",
 		"ChangeTicks",
 		"Changes",
 		"ChangesOf",
@@ -27,7 +26,6 @@ func TestAuditStubs(t *testing.T) {
 		"QueryLog",
 		"QueryStats",
 		"QueryTicks",
-		"RecentAudit",
 		"RecentChanges",
 		"RecentQueries",
 		"ReleaseTokenName",
