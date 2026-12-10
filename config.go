@@ -409,13 +409,13 @@ func (c *Config) readUpdateCheck() error {
 }
 
 // readDatabases reads the table of named databases — name=address, apart by commas — and the key of each.
-// Unset or empty: no other database. A refusal names the setting and the name, never an address: one may
-// carry a password.
+// Unset or empty: no other database, and a key of the setting's own form is still refused. A refusal names
+// the setting and the name, never an address: one may carry a password.
 func (c *Config) readDatabases() error {
 	c.Databases = nil
 	raw := strings.TrimSpace(os.Getenv(envHelixDatabases))
 	if raw == "" {
-		return nil
+		return c.unnamedDatabaseKeys()
 	}
 	for i, entry := range strings.Split(raw, ",") {
 		entry = strings.TrimSpace(entry)
@@ -498,17 +498,19 @@ func databaseKeySuffix(name string) string {
 // CAPSA_HELIX_API_KEY_<NAME>, the name in upper case, - as _.
 func (db Database) KeySetting() string { return envDatabaseKeyPrefix + databaseKeySuffix(db.Name) }
 
-// unnamedDatabaseKeys refuses a key of the CAPSA_HELIX_API_KEY_<NAME> form that names no database of the
-// table: a key capsa would never send is not left unnoticed. The first one, in the order of the alphabet.
+// unnamedDatabaseKeys refuses a key that is set for a database the table does not name: a key capsa would
+// never send is not left unnoticed. An empty one is no key — as an exported secret nobody set is none.
+// The first one, in the order of the alphabet.
 func (c *Config) unnamedDatabaseKeys() error {
-	var names []string
+	var keys []string
 	for _, entry := range os.Environ() {
-		if name, _, _ := strings.Cut(entry, "="); strings.HasPrefix(name, envDatabaseKeyPrefix) {
-			names = append(names, strings.TrimPrefix(name, envDatabaseKeyPrefix))
+		name, value, _ := strings.Cut(entry, "=")
+		if suffix, found := strings.CutPrefix(name, envDatabaseKeyPrefix); found && strings.TrimSpace(value) != "" {
+			keys = append(keys, suffix)
 		}
 	}
-	slices.Sort(names)
-	for _, suffix := range names {
+	slices.Sort(keys)
+	for _, suffix := range keys {
 		if slices.ContainsFunc(c.Databases, func(db Database) bool { return databaseKeySuffix(db.Name) == suffix }) {
 			continue
 		}

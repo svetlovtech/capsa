@@ -1247,8 +1247,14 @@ func TestNamedDatabasesRefusedAtLoad(t *testing.T) {
 		assert.Contains(t, got, "CAPSA_HELIX_API_KEY_NOTES names no database of CAPSA_HELIX_DATABASES")
 		assert.NotContains(t, got, "MARKER-notes-key")
 	}
+	// An empty key is no key: it refuses nothing.
+	withDatabase(t)
+	t.Setenv(envHelixDatabases, "")
+	t.Setenv(envDatabaseKeyPrefix+"NOTES", "")
+	_, err := LoadConfig("")
+	require.NoError(t, err)
 	// A name under the other spelling is another database: in a key's setting - is _.
-	got := refusal(t, map[string]string{envHelixDatabases: "my-notes=" + home, envDatabaseKeyPrefix + "MYDB": ""})
+	got := refusal(t, map[string]string{envHelixDatabases: "my-notes=" + home, envDatabaseKeyPrefix + "MYDB": "MARKER-db-key"})
 	assert.Contains(t, got, "CAPSA_HELIX_API_KEY_MYDB names no database")
 }
 
@@ -1276,10 +1282,15 @@ func TestNamedDatabasesHeldByValidate(t *testing.T) {
 	}
 }
 
-// A client of a second server asks that server alone: the indexes are built on it, at the configured width,
-// and nothing is asked of the home — which here answers nothing.
+// A client of a second server asks that server alone: the vector index the harness dropped is built there
+// again, at the configured width, and nothing is asked of the home — which here answers nothing.
 func TestDatabaseClientAsksItsOwnServer(t *testing.T) {
 	other := testdb.Another(t)
+	// The harness built the second server's vector index at the shipped width: dropped, what builds it again
+	// says which server was asked, and at what width. The server is this test's own, so it is not put back.
+	for _, vix := range helixdb.VectorIndexes(testdb.DefaultDim) {
+		require.NoError(t, other.Drop(t.Context(), vix))
+	}
 	clearEnv(t)
 	t.Setenv("CAPSA_HELIX_URL", closedAddress(t))
 	t.Setenv(envHelixDatabases, "work="+other.URL())
@@ -1296,7 +1307,7 @@ func TestDatabaseClientAsksItsOwnServer(t *testing.T) {
 	require.NotNil(t, repo)
 	built, err := other.Ensure(context.Background(), cfg.VectorWidth())
 	require.NoError(t, err)
-	assert.Empty(t, built, "every index of the configured width is on that server already")
+	assert.Empty(t, built, "the vector index stands at the configured width on that server: nothing is left to build")
 }
 
 // A database's key travels on every request to it, as the home's does; a database without one sends none.
