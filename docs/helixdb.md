@@ -697,7 +697,20 @@ each), against 31–45 ms at 1 ms and at 5, and sent unawaited they gained
   120 calls, the sum. The counts are stored as `f64`, as the server's `add`
   leaves them. The route reads one page: the range index on `day` from the day
   before the first day asked, the newest first, cut to its bound.
-
+- A concept's reads: four properties grown in one request (measured
+  2026-12-10 on the test server, v0.0.21,
+  `TestTwoWritersGrowingOneConceptLeaveTheSum` in the tree). A flush sends
+  one request per hundred concepts: per concept a lookup by its `id` and, for
+  each figure the process holds, a `When` that sets the property to its old
+  value plus the read — through a `Case`, which writes the read alone where
+  the property is absent — and one that stamps `read_last_at` with the
+  server's clock. Two writers growing one concept — two requests in flight
+  together, released as one every round, 60 rounds each, a figure of
+  `{1, 2, 3}` a request — sent 120 writes; the counter of what was sent
+  again after a conflict read 12, and nothing was exhausted; the node holds
+  `{120, 240, 360}`, the sum. The figures are stored as `f64`, as the server's
+  `add` leaves them. Nothing else is written: no audit row, no counter, so
+  the change feed never shows a read.
 ## 7. Known issues that touch capsa (GitHub, read 2026-12-03)
 
 | Issue | State | What it means here |
