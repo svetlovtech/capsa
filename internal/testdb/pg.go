@@ -473,7 +473,7 @@ func runPGContainer(ctx context.Context, volume string, preload bool) (*pgServer
 	//nolint:gosec // G204, G702: docker is the one on the PATH; the rest is this function's own
 	out, err := exec.CommandContext(ctx, docker, args...).CombinedOutput()
 	if err != nil {
-		return nil, errors.Join(errNoPGServer, fmt.Errorf("docker run %s: %w: %s", pgImage(), err, lastLine(out)))
+		return nil, containerRefusal(fmt.Errorf("docker run %s: %w: %s", pgImage(), err, lastLine(out)))
 	}
 	srv := &pgServer{container: strings.TrimSpace(string(out)), volume: volume}
 	out, err = dockerCmd(ctx, docker, "port", srv.container, "5432/tcp")
@@ -524,6 +524,17 @@ func plainPGContainer(ctx context.Context) (*pgServer, error) {
 	}
 	plain.template = first.template
 	return plain, nil
+}
+
+// containerRefusal is the error of a container that did not start. PG_IMAGE naming an image is a way named: in CI it
+// is the image the job built, and a skip there would leave every test of a package green on nothing — so the error
+// stands alone and ends the binary. The default image is the last resort of a machine that named no way: there the
+// refusal is errNoPGServer, and the test is skipped.
+func containerRefusal(err error) error {
+	if os.Getenv("PG_IMAGE") != "" {
+		return err
+	}
+	return errors.Join(errNoPGServer, err)
 }
 
 // pgImage is the PostgreSQL server image: PG_IMAGE, or the default.

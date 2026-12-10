@@ -3,6 +3,7 @@ package testdb
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -101,6 +102,20 @@ func TestPGNoServerNamesTheThreeWays(t *testing.T) {
 func TestPGBinaryThatIsNoFileSkips(t *testing.T) {
 	_, err := spawnPG(context.Background(), "/nonexistent/postgres")
 	require.ErrorIs(t, err, errNoPGServer)
+}
+
+// A container of the image PG_IMAGE names that does not start ends the test binary, never skips it: in CI that image
+// is the job's own, and a skip would leave every test of a package green on nothing. The default image is the last
+// resort of a machine that named no way: there the refusal is the skip's.
+func TestPGANamedImageThatDoesNotStartIsFatal(t *testing.T) {
+	t.Setenv("PG_IMAGE", "example.org/none:v99")
+	err := containerRefusal(errors.New("docker run: exit status 125"))
+	require.NotErrorIs(t, err, errNoPGServer)
+	require.ErrorContains(t, err, "exit status 125")
+	t.Setenv("PG_IMAGE", "")
+	err = containerRefusal(errors.New("docker run: exit status 125"))
+	require.ErrorIs(t, err, errNoPGServer)
+	require.ErrorContains(t, err, "exit status 125")
 }
 
 // The server of PG_BIN keeps its socket in the cluster's working directory, so that it starts as a user on a
