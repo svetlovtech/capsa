@@ -55,8 +55,8 @@ func NewDim(ctx context.Context, db *sql.DB, dim uint) (*Store, error) {
 // SetWake gives the store the change feed's signal: a write pings it after it has committed.
 func (s *Store) SetWake(sig *feedsignal.Signal) { s.wake = sig }
 
-// ping wakes the change feed's reader after a write.
-func (s *Store) ping() {
+// wakeFeed wakes the change feed's reader after a write.
+func (s *Store) wakeFeed() {
 	if s.wake != nil {
 		s.wake.Ping()
 	}

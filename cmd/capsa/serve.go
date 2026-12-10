@@ -18,6 +18,8 @@ import (
 
 	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/store/postgres"
 )
 
 // Timeouts of the HTTP server. There is no write timeout: an MCP response may
@@ -47,21 +49,36 @@ func serve(parent context.Context, c *cli) error {
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	client, err := c.cfg.NewClient()
-	if err != nil {
-		return fmt.Errorf("serve: %w", err)
+	srv := capsa.NewServer(&c.cfg, nil)
+	if c.cfg.DatabaseURL != "" {
+		st, facts, readLedger, err := waitStore(ctx, &c.cfg)
+		if err != nil {
+			return fmt.Errorf("serve: %w", err)
+		}
+		// Deferred before the meter's close below, so the meter's runs first: the server's shutdown sends
+		// what the meter holds. The context is cancelled by the very signal that ends the server, so the
+		// last flush does not follow it.
+		defer func() { _ = st.Close() }()
+		srv.DatabaseFrom(facts, readLedger)
+		if err := srv.StartStore(ctx, st, c.logger); err != nil {
+			return fmt.Errorf("serve: %w", err)
+		}
+	} else {
+		client, err := c.cfg.NewClient()
+		if err != nil {
+			return fmt.Errorf("serve: %w", err)
+		}
+		defer func() { _ = client.Close() }()
+		if err := waitReady(ctx, client); err != nil {
+			return fmt.Errorf("serve: %w", err)
+		}
+		if err := srv.Start(ctx, client, c.logger); err != nil {
+			return fmt.Errorf("serve: %w", err)
+		}
 	}
-	defer func() { _ = client.Close() }()
-	// Deferred after the client's close, so it runs first: the server's shutdown sends what the meter holds. The
+	// Deferred after the store's close, so it runs first: the server's shutdown sends what the meter holds. The
 	// context is cancelled by the very signal that ends the server, so the last flush does not follow it.
 	defer func() { _ = c.cfg.Meter.Close(context.WithoutCancel(ctx)) }()
-	if err := waitReady(ctx, client); err != nil {
-		return fmt.Errorf("serve: %w", err)
-	}
-	srv := capsa.NewServer(&c.cfg, nil)
-	if err := srv.Start(ctx, client, c.logger); err != nil {
-		return fmt.Errorf("serve: %w", err)
-	}
 
 	// The worker owns its exit (ctx); the server is shut down from outside.
 	workerDone := make(chan struct{})
@@ -112,6 +129,31 @@ func waitReady(ctx context.Context, client *helixdb.Client) error {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("serve: %w", ctx.Err())
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// waitStore opens the store the compose way waits for: a database on a volume
+// takes a moment to open, so the door is asked again until the server answers.
+// Its words are the door's own; none carries the address.
+func waitStore(ctx context.Context, cfg *capsa.Config) (store.Store, postgres.Facts, capsa.ReadLedger, error) {
+	deadline := time.Now().Add(serverWaitTimeout)
+	for {
+		st, facts, read, err := cfg.NewStore(ctx)
+		if err == nil {
+			return st, facts, read, nil
+		}
+		if ctx.Err() != nil {
+			return nil, postgres.Facts{}, nil, fmt.Errorf("serve: %w", ctx.Err())
+		}
+		if time.Now().After(deadline) {
+			//nolint:wrapcheck // the door's own error: NewStore has worded it under the setting's name, and no address is in it
+			return nil, postgres.Facts{}, nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, postgres.Facts{}, nil, fmt.Errorf("serve: %w", ctx.Err())
 		case <-time.After(250 * time.Millisecond):
 		}
 	}

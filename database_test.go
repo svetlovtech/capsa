@@ -47,7 +47,7 @@ func TestInspectDatabaseReadsAndChangesNothing(t *testing.T) {
 	assert.Equal(t, versions(t), state.Pending)
 	assert.False(t, hasLedgerTable(t, db), "the reading made the ledger's table")
 
-	st, err := doorConfig(p.URL).NewStore(t.Context())
+	st, _, _, err := doorConfig(p.URL).NewStore(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, st.Close())
 
@@ -81,7 +81,7 @@ func TestInspectDatabaseReadsWhatIsMissingAsAFact(t *testing.T) {
 func TestInspectDatabaseRefusesAsTheDoorDoes(t *testing.T) {
 	t.Run("a ledger ahead of the binary", func(t *testing.T) {
 		p := doorDatabase(t)
-		st, err := doorConfig(p.URL).NewStore(t.Context())
+		st, _, _, err := doorConfig(p.URL).NewStore(t.Context())
 		require.NoError(t, err)
 		require.NoError(t, st.Close())
 		_, err = p.DB(t).ExecContext(t.Context(), `INSERT INTO schema_migrations (version, name, checksum) VALUES (9999, 'future', 'x')`)

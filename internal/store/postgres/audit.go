@@ -51,7 +51,7 @@ func (s *Store) Audit(ctx context.Context, tokenID, actor, action, bundleID, pat
 	if err != nil {
 		return err
 	}
-	s.ping()
+	s.wakeFeed()
 	return nil
 }
 
@@ -83,7 +83,7 @@ func (s *Store) WriteAudit(ctx context.Context, a store.AuditRow, c *store.Conce
 	if err != nil {
 		return err
 	}
-	s.ping()
+	s.wakeFeed()
 	return nil
 }
 

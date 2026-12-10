@@ -148,7 +148,7 @@ func (s *Store) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text 
 		return auditRow(ctx, tx, audit, &store.Bundle{ID: bundleID, Slug: b.Slug}, path, detail)
 	})
 	if err == nil {
-		s.ping()
+		s.wakeFeed()
 	}
 	return note, err
 }

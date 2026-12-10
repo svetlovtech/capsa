@@ -499,11 +499,26 @@ func (r *evalRun) openService(c *cli) error {
 	return nil
 }
 
-// substringLiteral opens the repository the substring arm reads through; the
-// index is built here, never by a start. The answered function closes the client.
+// substringLiteral opens the store the substring arm reads through; the index
+// is built here, never by a start. The answered function closes the store.
 func (c *cli) substringLiteral(cmd *cobra.Command, fused []eval.Fusion, limit int) (eval.Literal, func(), error) {
 	if !slices.ContainsFunc(fused, func(a eval.Fusion) bool { return eval.IsSubstring(a.Fusion) }) {
 		return nil, nil, nil
+	}
+	if c.cfg.DatabaseURL != "" {
+		st, _, _, err := c.cfg.NewStore(cmd.Context())
+		if err != nil {
+			return nil, nil, fmt.Errorf("open the database: %w", err)
+		}
+		if err := st.EnsureSubstring(cmd.Context()); err != nil {
+			_ = st.Close()
+			return nil, nil, fmt.Errorf("the substring index: %w", err)
+		}
+		literal := func(ctx context.Context, needle string) ([]store.Hit, error) {
+			// One more than the rare arm's bound, so it can tell a full answer.
+			return st.SearchGrep(ctx, needle, &store.Filter{}, max(limit, eval.SubstrRare+1))
+		}
+		return literal, func() { _ = st.Close() }, nil
 	}
 	client, err := c.cfg.NewClient()
 	if err != nil {
@@ -718,6 +733,24 @@ func (c *cli) evalArmService(mode, rerank string) (*service.Service, error) {
 		cfg.RerankModel = rerank
 	}
 	ctx := context.Background()
+	if cfg.DatabaseURL != "" {
+		st, _, _, err := cfg.NewStore(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("open the database: %w", err)
+		}
+		provider, err := cfg.NewProvider()
+		if err != nil {
+			_ = st.Close()
+			return nil, fmt.Errorf("embeddings configuration: %w", err)
+		}
+		svc, err := cfg.NewService(st, provider, c.logger)
+		if err != nil {
+			_ = st.Close()
+			return nil, fmt.Errorf("configuration: %w", err)
+		}
+		c.st, c.svc = st, svc
+		return svc, nil
+	}
 	client, err := cfg.NewClient()
 	if err != nil {
 		return nil, fmt.Errorf("open the database: %w", err)

@@ -156,7 +156,7 @@ func (s *Store) CreateTokenWithGroups(ctx context.Context, name, hash, prefix st
 		return nil, err
 	}
 	if audit != nil {
-		s.ping()
+		s.wakeFeed()
 	}
 	return made, nil
 }
@@ -240,7 +240,7 @@ func (s *Store) RevokeToken(ctx context.Context, id string, audit *store.AuditRo
 		return err
 	}
 	if wrote {
-		s.ping()
+		s.wakeFeed()
 	}
 	return nil
 }

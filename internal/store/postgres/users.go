@@ -136,7 +136,7 @@ func (s *Store) CreateUser(ctx context.Context, login, passwordHash string, audi
 		}
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
-	s.ping()
+	s.wakeFeed()
 	return made, nil
 }
 
@@ -208,7 +208,7 @@ func (s *Store) set(ctx context.Context, op string, audit *store.AuditRow, id st
 	if err != nil {
 		return userErr(op, err)
 	}
-	s.ping()
+	s.wakeFeed()
 	return nil
 }
 
@@ -312,7 +312,7 @@ func (s *Store) CreateSession(ctx context.Context, userID, hash string, ttl time
 	if err != nil {
 		return nil, userErr(op, err)
 	}
-	s.ping()
+	s.wakeFeed()
 	return made, nil
 }
 
@@ -370,7 +370,7 @@ func (s *Store) DeleteSession(ctx context.Context, hash string, audit *store.Aud
 		return userErr(op, err)
 	}
 	if audit != nil {
-		s.ping()
+		s.wakeFeed()
 	}
 	return nil
 }
@@ -396,7 +396,7 @@ func (s *Store) DeleteUserSessions(ctx context.Context, userID string, audit *st
 		return 0, userErr(op, err)
 	}
 	if audit != nil {
-		s.ping()
+		s.wakeFeed()
 	}
 	return gone, nil
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/usage"
 )
 
@@ -22,7 +23,9 @@ type cli struct {
 	cfg    capsa.Config
 	logger *slog.Logger
 	svc    *service.Service
-	// client is kept so close can release it.
+	// st is the store of the door CAPSA_DATABASE_URL names, kept so close can release it.
+	st store.Store
+	// client is the graph's client, kept so close can release it while the graph's door stands.
 	client *helixdb.Client
 }
 
@@ -74,18 +77,38 @@ func (c *cli) load(_ string) error {
 	return nil
 }
 
-// service opens the service once per process: the indexes are built here, so
-// an import works before the server has ever started.
+// service opens the service once per process: the database is brought to the
+// schema here, so an import works before the server has ever started. The door
+// a setting names decides how it opens, while both stand.
 func (c *cli) service() (*service.Service, error) {
 	if c.svc != nil {
 		return c.svc, nil
 	}
 	ctx := context.Background()
+	if c.cfg.DatabaseURL != "" {
+		st, _, _, err := c.cfg.NewStore(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("open the database: %w", err)
+		}
+		svc, err := c.wire(st)
+		if err != nil {
+			_ = st.Close()
+			return nil, err
+		}
+		c.st, c.svc = st, svc
+		return svc, nil
+	}
 	client, err := c.cfg.NewClient()
 	if err != nil {
 		return nil, fmt.Errorf("open the database: %w", err)
 	}
-	svc, err := c.wire(ctx, client)
+	repo, err := c.cfg.NewRepo(ctx, client)
+	if err != nil {
+		_ = client.Close()
+		// What NewRepo refuses is the server's own refusal; capsa doctor names the remedy.
+		return nil, fmt.Errorf("configuration: %w", err)
+	}
+	svc, err := c.wire(repo)
 	if err != nil {
 		_ = client.Close()
 		return nil, err
@@ -94,23 +117,23 @@ func (c *cli) service() (*service.Service, error) {
 	return svc, nil
 }
 
-func (c *cli) wire(ctx context.Context, client *helixdb.Client) (*service.Service, error) {
+// wire binds the meter to the store and builds the service. The provider is the
+// embeddings configuration's; a nil one searches by words only.
+func (c *cli) wire(st store.Store) (*service.Service, error) {
 	provider, err := c.cfg.NewProvider()
 	if err != nil {
 		return nil, fmt.Errorf("embeddings configuration: %w", err)
 	}
-	repo, err := c.cfg.NewRepo(ctx, client)
-	if err != nil {
-		// What NewRepo refuses is the server's own refusal; capsa doctor names the remedy.
-		return nil, fmt.Errorf("configuration: %w", err)
-	}
-	c.cfg.Meter.Bind(repo)
-	return c.cfg.NewService(repo, provider, c.logger) //nolint:wrapcheck // its one error is the reranker's, worded with the setting's name already
+	c.cfg.Meter.Bind(st)
+	return c.cfg.NewService(st, provider, c.logger) //nolint:wrapcheck // its one error is the reranker's, worded with the setting's name already
 }
 
 func (c *cli) close() {
 	// What the meter holds is sent before the connection goes: a command's end.
 	_ = c.cfg.Meter.Close(context.Background())
+	if c.st != nil {
+		_ = c.st.Close()
+	}
 	if c.client != nil {
 		_ = c.client.Close()
 	}

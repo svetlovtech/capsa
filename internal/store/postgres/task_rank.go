@@ -111,7 +111,7 @@ func (s *Store) SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID 
 		return auditRow(ctx, tx, audit, &store.Bundle{ID: bundleID, Slug: b.Slug}, path, detail)
 	})
 	if err == nil {
-		s.ping()
+		s.wakeFeed()
 	}
 	return err
 }

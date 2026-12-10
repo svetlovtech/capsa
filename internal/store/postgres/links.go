@@ -185,7 +185,7 @@ func (s *Store) RelinkTo(ctx context.Context, src store.RelinkSource, links []st
 		}
 		return 0, false, fmt.Errorf("relink %s: %w", src.Path, err)
 	}
-	s.ping()
+	s.wakeFeed()
 	return edges, true, nil
 }
 

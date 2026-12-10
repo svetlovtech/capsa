@@ -110,7 +110,7 @@ func (s *Store) CreateBundle(ctx context.Context, slug, title, description, vers
 		return nil, err
 	}
 	if audit != nil {
-		s.ping()
+		s.wakeFeed()
 	}
 	return made, nil
 }
@@ -208,7 +208,7 @@ func (s *Store) DeleteBundle(ctx context.Context, slug string, audit *store.Audi
 		return err
 	}
 	if audit != nil {
-		s.ping()
+		s.wakeFeed()
 	}
 	return nil
 }

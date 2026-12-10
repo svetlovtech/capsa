@@ -789,42 +789,71 @@ const startTimeout = 2 * time.Minute
 // NewStore is how every process reaches the database. It opens the one CAPSA_DATABASE_URL names, asks of it what
 // a start needs — the two extensions and pg_textsearch's library, which capsa verifies and never installs —
 // brings it to the schema this binary carries (the ledger) and the index of the vector search at the configured
-// width, and answers the store on it, as a store.Store. The caller closes the store at its end. What is missing
-// is capsa's own error under the setting's name, and no error carries the address: the server's message is left
-// at the store, and its code alone stands in its place.
-func (c *Config) NewStore(ctx context.Context) (store.Store, error) {
+// width, and answers the store on it, as a store.Store. Beside the store it answers what the start already read
+// of the database (the facts) and how its ledger is read live (ReadLedger), for the status view; a caller that
+// needs neither drops both. The caller closes the store at its end. What is missing is capsa's own error under
+// the setting's name, and no error carries the address: the server's message is left at the store, and its code
+// alone stands in its place.
+func (c *Config) NewStore(ctx context.Context) (store.Store, postgres.Facts, ReadLedger, error) {
 	db, err := postgres.Open(c.DatabaseURL)
 	if err != nil {
-		return nil, fmt.Errorf("%s %w", envDatabaseURL, err)
+		return nil, postgres.Facts{}, nil, fmt.Errorf("%s %w", envDatabaseURL, err)
 	}
-	st, err := openStore(ctx, db, c.VectorWidth())
+	st, facts, err := openStore(ctx, db, c.VectorWidth())
 	if err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("%s: %w", envDatabaseURL, doorWord(err))
+		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", envDatabaseURL, doorWord(err))
 	}
 	// The normalisation is read by a write and by a search alike: set here, before the first statement.
 	st.SetNormalisedWords(c.FTSNorm)
-	return st, nil
+	schema, err := postgres.Schema()
+	if err != nil {
+		_ = st.Close()
+		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", envDatabaseURL, err)
+	}
+	// The ledger read live on the pool the store serves from: what the next start would apply.
+	read := func(ctx context.Context) ([]int, []int, error) {
+		state, err := postgres.ReadState(ctx, db, schema)
+		if err != nil {
+			return nil, nil, err //nolint:wrapcheck // the store's own error: the code alone, and the ledger's words name what it read
+		}
+		return state.Applied, state.Pending, nil
+	}
+	return st, facts, read, nil
 }
+
+// ReadLedger reads the schema ledger of the database the door opened: the versions applied, and the ones this
+// binary applies at its next start. The status view asks it live; a start reads it once itself.
+type ReadLedger func(ctx context.Context) (applied, pending []int, err error)
 
 // openStore is NewStore on an open database: what a start asks of it, then the ledger and the index of the
 // vector search at the width given — none built with no width, as without an embeddings provider.
-func openStore(ctx context.Context, db *sql.DB, width uint) (store.Store, error) {
-	if err := reachDatabase(ctx, db); err != nil {
-		return nil, err
+func openStore(ctx context.Context, db *sql.DB, width uint) (store.Store, postgres.Facts, error) {
+	facts, err := reachDatabase(ctx, db)
+	if err != nil {
+		return nil, postgres.Facts{}, err
 	}
-	return toSchema(ctx, db, width)
+	st, err := toSchema(ctx, db, width)
+	if err != nil {
+		return nil, postgres.Facts{}, err
+	}
+	return st, facts, nil
 }
 
 // reachDatabase asks of the database what a start needs, each question in its own time: a server that stops
-// answering ends a start instead of holding it.
-func reachDatabase(ctx context.Context, db *sql.DB) error {
+// answering ends a start instead of holding it. The facts it read are the start's answer too: a second read
+// would ask the same of the server again.
+func reachDatabase(ctx context.Context, db *sql.DB) (postgres.Facts, error) {
 	reach, cancel := context.WithTimeout(ctx, reachTimeout)
 	defer cancel()
-	if err := postgres.Require(reach, db); err != nil {
-		return err //nolint:wrapcheck // capsa's own error; NewStore words it under the setting's name
+	facts, err := postgres.Inspect(reach, db)
+	if err != nil {
+		return postgres.Facts{}, err //nolint:wrapcheck // capsa's own error; NewStore words it under the setting's name
 	}
-	return nil
+	if err := facts.Require(); err != nil {
+		return postgres.Facts{}, err //nolint:wrapcheck // as Inspect's
+	}
+	return facts, nil
 }
 
 // toSchema brings the database to the schema this binary carries and builds the index of the vector search at
