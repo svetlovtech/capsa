@@ -138,7 +138,8 @@ const (
 	EdgeHasTag     = "HAS_TAG"
 	// EdgeNear joins a concept to one of its nearest concepts of its bundle.
 	EdgeNear = "NEAR"
-	// EdgeHasNote leads from a task to a note of its journal (TaskNote).
+	// EdgeHasNote leads from a task to a note of its journal (TaskNote) or to
+	// an entry of it (a Concept of type TaskEntry).
 	EdgeHasNote = "HAS_NOTE"
 	// EdgeHasSession leads from a user to a session of theirs.
 	EdgeHasSession = "HAS_SESSION"
