@@ -250,3 +250,88 @@ func claimNextReadyTaskIsTheBoardsOrder(t *testing.T, r store.Store) {
 	require.True(t, ok)
 	assert.Equal(t, "tasks/under-tasks", got.Path)
 }
+
+// pathsOf lists the paths of the tasks the janitor returned.
+func pathsOf(stale []store.StaleTask) []string {
+	paths := make([]string, 0, len(stale))
+	for _, s := range stale {
+		paths = append(paths, s.Path)
+	}
+	return paths
+}
+
+// hasLease reads whether the task holds a lease.
+func hasLease(t *testing.T, r store.Store, task int64) bool {
+	t.Helper()
+	_, ok, err := r.GetTaskLease(t.Context(), task)
+	require.NoError(t, err)
+	return ok
+}
+
+// The janitor: an in_progress task whose lease ran out, or that has none, is returned once its lease is cleared,
+// and on every pass until its status is written; a live lease is left alone; a ran-out lease on a task that is not
+// in_progress is cleared and not returned; at most limit a call, the lowest id first; and no row of the feed.
+func janitorReturnsWhatRanOut(t *testing.T, r store.Store) {
+	t.Helper()
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	live := make([]int64, 4)
+	for i := range live {
+		live[i] = seedTaskStatus(t, r, b, fmt.Sprintf("tasks/live-%d", i), okf.TaskInProgress)
+		leaseHeldBy(t, r, live[i], tokenID(i), fmt.Sprintf("w%d", i), testLease)
+	}
+
+	stale, err := r.ExpireTaskLeases(ctx, 100)
+	require.NoError(t, err)
+	assert.Empty(t, stale, "every lease is live")
+
+	// A worker died and its lease ran out; another lost its lease altogether; a third is alive; a fourth was
+	// completed, but its lease was not released and ran out too.
+	dead := seedTaskStatus(t, r, b, "tasks/dead", okf.TaskInProgress)
+	leaseRanOut(t, r, dead, tokenID(4), "dead-worker")
+	zombie := seedTaskStatus(t, r, b, "tasks/zombie", okf.TaskInProgress)
+	alive := seedTaskStatus(t, r, b, "tasks/alive", okf.TaskInProgress)
+	leaseHeldBy(t, r, alive, tokenID(5), "alive-worker", testLease)
+	finished := seedTaskStatus(t, r, b, "tasks/finished", okf.TaskInProgress)
+	leaseRanOut(t, r, finished, tokenID(6), "finished-worker")
+	setStatus(t, r, b, "tasks/finished", okf.TaskDone)
+	rows := len(auditRows(t, r))
+
+	stale, err = r.ExpireTaskLeases(ctx, 100)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []store.StaleTask{
+		{ConceptID: dead, BundleID: b.ID, Slug: "kb", Path: "tasks/dead", Holder: "dead-worker"},
+		{ConceptID: zombie, BundleID: b.ID, Slug: "kb", Path: "tasks/zombie", Holder: ""},
+	}, stale)
+	assert.False(t, hasLease(t, r, dead), "the lease that ran out is gone")
+	assert.True(t, hasLease(t, r, alive), "a live lease is left alone")
+	assert.False(t, hasLease(t, r, finished), "the ran-out lease of a task that is not in_progress is cleared, not returned")
+
+	// A returned task is stale on every call until the service writes it back to open.
+	stale, err = r.ExpireTaskLeases(ctx, 100)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"tasks/dead", "tasks/zombie"}, pathsOf(stale), "again, until the status is written")
+	setStatus(t, r, b, "tasks/dead", okf.TaskOpen)
+	setStatus(t, r, b, "tasks/zombie", okf.TaskOpen)
+	stale, err = r.ExpireTaskLeases(ctx, 100)
+	require.NoError(t, err)
+	assert.Empty(t, stale, "written back to open, they are no one's to release")
+
+	// The limit: one task a call once two ran out, the lower id first.
+	low := seedTaskStatus(t, r, b, "tasks/low", okf.TaskInProgress)
+	leaseRanOut(t, r, low, tokenID(7), "again")
+	high := seedTaskStatus(t, r, b, "tasks/high", okf.TaskInProgress)
+	leaseRanOut(t, r, high, tokenID(8), "other")
+	for _, want := range []struct{ path, holder string }{{"tasks/low", "again"}, {"tasks/high", "other"}} {
+		stale, err = r.ExpireTaskLeases(ctx, 1)
+		require.NoError(t, err)
+		require.Len(t, stale, 1, "at most limit a call")
+		assert.Equal(t, want.path, stale[0].Path)
+		assert.Equal(t, want.holder, stale[0].Holder, "the holder of the lost lease")
+		setStatus(t, r, b, want.path, okf.TaskOpen)
+	}
+	stale, err = r.ExpireTaskLeases(ctx, 1)
+	require.NoError(t, err)
+	assert.Empty(t, stale, "nothing left")
+	assert.Len(t, auditRows(t, r), rows, "the janitor writes no row")
+}

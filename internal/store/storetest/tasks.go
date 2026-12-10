@@ -36,6 +36,15 @@ func Tasks(t *testing.T, newStore Factory) {
 	t.Run("workers drain the queue, none taken twice", func(t *testing.T) {
 		claimNextReadyTaskDrainsTheQueue(t, newStore(t))
 	})
+	t.Run("the janitor returns what ran out, lowest id first", func(t *testing.T) {
+		janitorReturnsWhatRanOut(t, newStore(t))
+	})
+	t.Run("the claim carries the holder's identity", func(t *testing.T) {
+		claimCarriesTheHoldersIdentity(t, newStore(t))
+	})
+	t.Run("an identifier outside the grammar is refused", func(t *testing.T) {
+		claimRefusesAnIdentifierOutsideTheGrammar(t, newStore(t))
+	})
 	t.Run("a reorder is one guarded set", func(t *testing.T) { setTaskRank(t, newStore(t)) })
 	t.Run("a renumber is guarded and writes no row", func(t *testing.T) { renumberTaskRanks(t, newStore(t)) })
 	t.Run("a task written with no rank takes its creation time", func(t *testing.T) {
