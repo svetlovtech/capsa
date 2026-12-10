@@ -46,20 +46,20 @@ First.
 Keep this.
 `
 
-func newEditor(t *testing.T) (*Service, *store.Token, *store.Repo, *serviceFixture) {
+func newEditor(t *testing.T) (*Service, *store.Token, store.Store, *serviceFixture) {
 	t.Helper()
 	f := newServiceFixture(t)
 	return f.svc, token(t, f.svc, store.ScopeRead, store.ScopeWrite), f.repo, &f
 }
 
 // editInfoOf reads what the newest concept.edit row of a concept says.
-func editInfoOf(t *testing.T, repo *store.Repo) (op string, heading any) {
+func editInfoOf(t *testing.T, repo store.Store) (op string, heading any) {
 	t.Helper()
 	return editInfoOfPath(t, repo, "guide")
 }
 
 // editInfoOfPath reads what the newest concept.edit row of a concept says.
-func editInfoOfPath(t *testing.T, repo *store.Repo, conceptPath string) (op string, heading any) {
+func editInfoOfPath(t *testing.T, repo store.Store, conceptPath string) (op string, heading any) {
 	t.Helper()
 	e := mustAudit(t, repo, "concept.edit", conceptPath)
 	opv, _ := mustKey(t, e.Detail, "op").(string)

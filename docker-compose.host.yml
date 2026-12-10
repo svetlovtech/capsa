@@ -39,11 +39,15 @@
 # file (docs.docker.com/reference/compose-file/merge, "Reset value"; read on
 # 2026-12-08, run on Compose v2.40.3): the first file publishes 8116, and a
 # service on the host's network publishes nothing (Compose refuses both).
+# `networks` is reset the same way: on the host's network capsa reaches the
+# engine through the host's loopback, and no network of the first file can
+# stop another container from doing the same.
 
 services:
   capsa:
     network_mode: host
     ports: !reset []
+    networks: !reset []
     environment:
       # The HelixDB container, where the first file publishes it on loopback.
       - CAPSA_HELIX_URL=http://127.0.0.1:${CAPSA_HELIX_PORT:-6969}

@@ -199,7 +199,7 @@ func New(current string, on bool, opt ...Option) *Checker {
 		current: current,
 		on:      on,
 		address: DefaultAddress,
-		client:  &http.Client{Timeout: DefaultTimeout},
+		client:  &http.Client{Timeout: DefaultTimeout, CheckRedirect: noRedirect},
 		clock:   time.Now,
 		after:   time.After,
 		first:   firstCheck,
@@ -208,8 +208,13 @@ func New(current string, on bool, opt ...Option) *Checker {
 	for _, o := range opt {
 		o(c)
 	}
+	// Whoever built the client, a redirect is not followed: the check reaches GitHub and no other.
+	c.client.CheckRedirect = noRedirect
 	return c
 }
+
+// noRedirect makes a 3xx an answer like any other: the Location is never followed.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // State is what the checker knows now.
 func (c *Checker) State() State {

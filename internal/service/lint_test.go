@@ -219,7 +219,7 @@ func TestFixBundleAsLeavesAClaimedTaskAlone(t *testing.T) {
 }
 
 // assertActor checks who stored one version of a concept.
-func assertActor(t *testing.T, repo *store.Repo, slug, p string, version int, actor, msg string) {
+func assertActor(t *testing.T, repo store.Store, slug, p string, version int, actor, msg string) {
 	t.Helper()
 	b, err := repo.GetBundle(t.Context(), slug)
 	require.NoError(t, err)
