@@ -32,7 +32,8 @@ const flagStaleVectors = `UPDATE chunks k SET pending = true, queued = c.key || 
 const queueAllForNear = `UPDATE concepts SET near_queued = key`
 
 // adoptLock is the advisory lock of an adoption. It lives to the transaction's end, so two adoptions at once take
-// the marker in order: the second reads the first's model, and names it as the one it replaced.
+// the marker in order: the second reads the first's. Of another model it names that one as the model it replaced;
+// of the same model it writes nothing.
 const adoptLock int64 = 5211037702
 
 // adoptModel makes every chunk whose stored vector the model did not make pending for model, and writes the
@@ -106,9 +107,11 @@ const (
 )
 
 // ListPendingChunksAfter is ListPendingChunks from after the key on, in the order of the page: the concept's key,
-// then the ordinal. A pass over the chunks resumes after the last one it took, so a chunk the provider refused is
-// tried again by the next; a concept that is gone puts the cursor back at the beginning. The model is adopted
-// first. With no model named nothing is adopted and a flagged chunk counts as pending.
+// then the ordinal in six digits, more when the ordinal has more. That is the order of a text: past six digits it
+// is not the ordinal's, but each chunk has a place of its own, so a page resumes where the last one stopped and
+// takes every chunk once. A pass over the chunks resumes after the last one it took, so a chunk the provider
+// refused is tried again by the next; a concept that is gone puts the cursor back at the beginning. The model is
+// adopted first. With no model named nothing is adopted and a flagged chunk counts as pending.
 func (s *Store) ListPendingChunksAfter(ctx context.Context, limit int, model string, after store.ChunkKey) ([]store.PendingChunk, error) {
 	if err := s.adoptModel(ctx, model); err != nil {
 		return nil, err
