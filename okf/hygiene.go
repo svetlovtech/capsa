@@ -86,8 +86,7 @@ type HygieneKey struct {
 }
 
 // HygieneSummary says where the mess of a bundle is: the counts of the whole bundle, then by folder, by type and by
-// writer. Counts and identifiers only — no body, no title, no description. The backlog of the consolidation queue
-// is not here: the service adds it to what it answers for a stored bundle.
+// writer. Counts and identifiers only — no body, no title, no description.
 type HygieneSummary struct {
 	Bundle   string `json:"bundle"`
 	Concepts int    `json:"concepts"`

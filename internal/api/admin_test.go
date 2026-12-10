@@ -321,7 +321,7 @@ func TestAdminSearchPlayground(t *testing.T) {
 
 	// What the route refuses: a leg that is not one, a rerank that is not
 	// on or off.
-	for _, query := range []string{"&mode=hybrid", "&rerank=maybe"} {
+	for _, query := range []string{"&mode=hybrid", "&rerank=maybe", "&stale=maybe", "&created_after=yesterday", "&created_before="} {
 		assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, "/api/admin/search?q=canary"+query, admin, "").status, query)
 	}
 
@@ -484,7 +484,7 @@ func TestAdminSearchPreview(t *testing.T) {
 }
 
 // The editor's write: a whole file into an existing bundle, versioned the way
-// memory_put versions it, with a stale editor refused through expected_version.
+// memory_store versions it, with a stale editor refused through expected_version.
 func TestAdminPutConcept(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	r := call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops"}`)

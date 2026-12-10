@@ -87,7 +87,7 @@ func (e *PruneNeedsYesError) Error() string {
 
 func (e *PruneNeedsYesError) Unwrap() error { return ErrPruneNeedsYes }
 
-// changed says whether a failed run left anything behind that its row must speak for.
+// changed is how many concepts the run created, updated or removed.
 func (st *ImportStats) changed() int { return st.Created + st.Updated + st.Removed }
 
 // row is the import's audit document: the counts, saying whether the run is complete.
@@ -164,6 +164,7 @@ func (e *SecretsError) Unwrap() error { return ErrSecrets }
 //
 // A sequence of requests, not atomic: a run that fails leaves what it wrote, its audit row carries
 // complete:false, and the same command finishes the work; the prune runs only after every write succeeded.
+// A run that changes nothing writes no row in the change feed.
 func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, prune, wrap bool) (*ImportStats, error) {
 	return s.ImportBundleWith(ctx, actor, dir, slug, ImportOptions{Prune: prune, Wrap: wrap})
 }
@@ -237,14 +238,15 @@ func indexManifest(b *okf.Bundle) *okf.Manifest {
 // runImport is the body of an import: the sequence of its requests. Nothing is
 // read from the directory inside it: the first write stands after every read.
 func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, slug, title string, manifest *okf.Manifest, opts ImportOptions, lint ImportLint, secrets int, wrapped map[string][]byte) (*ImportStats, error) {
-	bundle, err := s.importTarget(ctx, slug, title, b.Description, b.Version, manifest)
+	bundle, written, err := s.importTarget(ctx, slug, title, b.Description, b.Version, manifest)
 	if err != nil {
 		return nil, err
 	}
 	concepts, sourceHashes := importConcepts(b, wrapped)
 	r := &importRun{
 		s: s, actor: actor, slug: slug, root: b.Root, bundle: bundle, manifest: importManifest(manifest, bundle),
-		st: &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lint, SecretsAllowed: secrets},
+		st:     &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lint, SecretsAllowed: secrets},
+		record: written,
 	}
 	if opts.Prune {
 		if err := r.planPrune(ctx, concepts); err != nil {
@@ -382,7 +384,16 @@ type importRun struct {
 	// conflicts and noBase name, by path, the files the import did not store and those it took with no
 	// base on record; over, those Yes stored over what capsa held.
 	conflicts, noBase, over []string
+	// record says the run wrote the bundle's own record, and became how many links it made edges.
+	// Neither is printed: with the concepts they say whether the run is a change.
+	record bool
+	became int
 }
+
+// isChange says whether the run changed the bundle: a concept, the bundle's own record, or a link
+// that became an edge. The change feed is a log of changes, so the run's row is written when this is
+// true, and then only.
+func (r *importRun) isChange() bool { return r.st.changed() > 0 || r.record || r.became > 0 }
 
 // prunePlan is what a prune would do, read before the import's first write: missing, the paths the
 // directory does not hold and an import gave, in path order; native, the paths of the others the directory
@@ -417,8 +428,9 @@ func (p *prunePlan) named() []string { return p.missing[:min(pruneNamed, len(p.m
 func (p *prunePlan) namedNative() []string { return p.native[:min(pruneNamed, len(p.native))] }
 
 // fail ends a run that failed after it changed something: what it wrote stands, and its row says so.
+// A change is what isChange names: a link the run made an edge before the failure counts.
 func (r *importRun) fail(ctx context.Context, err error) (*ImportStats, error) {
-	return importFailed(ctx, r.s, r.actor, "bundle.import", r.slug, r.bundle, r.root, r.st, err)
+	return importFailed(ctx, r.s, r.actor, "bundle.import", r.slug, r.bundle, r.root, r.st, r.isChange(), err)
 }
 
 // importWay is what the import does with one file.
@@ -603,7 +615,7 @@ func (r *importRun) entryTasks(ctx context.Context, concepts []*okf.Concept) (ma
 
 // end is the run after its writes: the prune when it was asked for, what follows the stored files, the row
 // of the import and its log line. A prune above the line without Yes deletes nothing and is the run's
-// error; the files are stored and the row is written all the same.
+// error; the files are stored and what changed is written all the same.
 func (r *importRun) end(ctx context.Context, paths, left []string, opts ImportOptions) (*ImportStats, error) {
 	r.st.ClaimedLeft = len(left)
 	refused := r.decidePrune(opts)
@@ -649,8 +661,23 @@ func (r *importRun) prune(ctx context.Context, paths, left []string) error {
 
 // follow is what follows the stored files: their links, made again from what each stores, and the chunks
 // still without a vector.
+//
+// The pass answers how many links are edges now, not how many it made. A run that changed nothing so far
+// asks that: the bundle's edges are counted before the pass, and a link that became an edge is a change,
+// whose row follows. No row is certain then, so the pass ends with its own awaited request: nothing of
+// the run is left to the next awaited write of another.
 func (r *importRun) follow(ctx context.Context) error {
-	edges, err := r.s.relinkBundleWith(ctx, r.slug, r.manifest, store.Unawaited())
+	mode := []store.SendOption{store.Unawaited()}
+	var before int
+	if !r.isChange() {
+		n, err := r.s.repo.CountLinks(ctx, r.bundle.ID)
+		if err != nil {
+			return fmt.Errorf("import bundle: %w", err)
+		}
+		before, mode = n, nil
+	}
+	edges, err := r.s.relinkBundleWith(ctx, r.slug, r.manifest, mode...)
+	r.became = max(0, edges-before) // with an error too: what the pass made stands
 	if err != nil {
 		return err
 	}
@@ -664,14 +691,17 @@ func (r *importRun) follow(ctx context.Context) error {
 }
 
 // row is the import's row, the sequence's one awaited write: what the run wrote unawaited is durable
-// with it. A row the store refuses answers the stats with the error.
+// with it. It is written when the run changed something, and then only: the change feed is a log of
+// changes. A row the store refuses answers the stats with the error.
 func (r *importRun) row(ctx context.Context) (*ImportStats, error) {
-	detail, err := r.st.row(true)
-	if err != nil {
-		return nil, err
-	}
-	if err := r.s.repo.Audit(ctx, "", r.actor, "bundle.import", r.bundle.ID, r.root, detail); err != nil {
-		return r.st, fmt.Errorf("import bundle: %w", err)
+	if r.isChange() {
+		detail, err := r.st.row(true)
+		if err != nil {
+			return nil, err
+		}
+		if err := r.s.repo.Audit(ctx, "", r.actor, "bundle.import", r.bundle.ID, r.root, detail); err != nil {
+			return r.st, fmt.Errorf("import bundle: %w", err)
+		}
 	}
 	args := []any{"bundle", r.slug, "concepts", r.st.Concepts, "created", r.st.Created, "updated", r.st.Updated, "pending", r.st.Pending,
 		"claimed_left", r.st.ClaimedLeft, "excluded", r.st.Excluded, "lint_errors", r.st.Lint.Errors, "lint_warnings", r.st.Lint.Warnings}
@@ -707,15 +737,16 @@ func (s *Service) storedDraft(ctx context.Context, slug string, draft *store.Bun
 	return stored, nil
 }
 
-// importProgress is what a failed import says of itself: whether the run changed anything, and its row's document.
+// importProgress is what a failed import says of itself: how many concepts it changed, and its row's document.
 type importProgress interface {
 	changed() int
 	row(complete bool) (json.RawMessage, error)
 }
 
-// importFailed ends an import that failed after it began to write. A run that changed something writes
-// its row with complete:false, the awaited write that makes the rest durable; a run that changed nothing writes none.
-func importFailed[P importProgress](ctx context.Context, s *Service, actor, action, slug string, bundle *store.Bundle, root string, st P, err error) (P, error) {
+// importFailed ends an import that failed after it began to write; changed is isChange's answer, read
+// after the failure. A run that changed something writes its row with complete:false, the awaited write
+// that makes the rest durable; a run that changed nothing writes none.
+func importFailed[P importProgress](ctx context.Context, s *Service, actor, action, slug string, bundle *store.Bundle, root string, st P, changed bool, err error) (P, error) {
 	if fresh(bundle) {
 		stored, derr := s.storedDraft(ctx, slug, bundle)
 		if errors.Is(derr, ErrNoBundle) {
@@ -726,7 +757,7 @@ func importFailed[P importProgress](ctx context.Context, s *Service, actor, acti
 		}
 		bundle = stored
 	}
-	if st.changed() == 0 {
+	if !changed {
 		return st, err
 	}
 	detail, derr := st.row(false)

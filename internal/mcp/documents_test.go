@@ -172,6 +172,72 @@ func TestSkillsAreHeldToTheCatalog(t *testing.T) {
 	}
 }
 
+// consoleSources is the console's sources, by their path from the root.
+const consoleSources = "internal/adminui/ui/src"
+
+// consoleRemovedTools names a tool that left where a text of the console says it left: the
+// catalog has none of them. A name goes here only when a text names it as removed.
+var consoleRemovedTools = []string{}
+
+// unknownTools is every name shaped like a tool in text that the catalog has not and removed
+// does not name.
+func unknownTools(text string, known, removed map[string]bool) []string {
+	var unknown []string
+	for _, name := range toolName.FindAllString(text, -1) {
+		if !known[name] && !removed[name] {
+			unknown = append(unknown, name)
+		}
+	}
+	return unknown
+}
+
+// TestConsoleIsHeldToTheCatalog reads every source of the console as
+// TestSkillsAreHeldToTheCatalog reads the skills: a name shaped like a tool is
+// in the catalog — every group on — or named as removed. A text of the
+// console that names a tool that is not there sends a person to look for one
+// an agent cannot call.
+func TestConsoleIsHeldToTheCatalog(t *testing.T) {
+	tools, _ := listedTools(t, allScopes, []string{GroupMemory, GroupTasks, GroupLint, GroupLiteral})
+	known := map[string]bool{}
+	for _, tool := range tools.Tools {
+		known[tool.Name] = true
+	}
+	removed := map[string]bool{}
+	for _, name := range consoleRemovedTools {
+		removed[name] = true
+	}
+	root := filepath.Join("..", "..", consoleSources)
+	entries, err := os.ReadDir(root)
+	require.NoError(t, err)
+	require.NotEmpty(t, entries, "no source under "+consoleSources)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(root, entry.Name()))
+		require.NoError(t, err)
+		unknown := unknownTools(string(raw), known, removed)
+		require.Empty(t, unknown, "%s/%s names %s, which is not a tool of the catalog", consoleSources, entry.Name(), strings.Join(unknown, ", "))
+	}
+
+	// The rule itself: a name the catalog has not is named, and one a text names as removed is not.
+	t.Run("the rule", func(t *testing.T) {
+		known := map[string]bool{"memory_store": true}
+		for _, c := range []struct{ text, removed, want string }{
+			{"through memory_store", "", ""},
+			{"through memory_put", "", "memory_put"},
+			{"memory_put left: memory_store", "memory_put", ""},
+		} {
+			removed := map[string]bool{}
+			if c.removed != "" {
+				removed[c.removed] = true
+			}
+			got := strings.Join(unknownTools(c.text, known, removed), " ")
+			require.Equal(t, c.want, got, c.text)
+		}
+	})
+}
+
 // TestCurateSkillPlansFirst holds the curate skill to its one promise: the
 // plan is a section before the writes, and no write goes before the user's
 // answer.
