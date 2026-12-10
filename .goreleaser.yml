@@ -170,7 +170,7 @@ release:
   header: |
     ## capsa {{ .Tag }}
 
-    A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP.
+    A memory and knowledge base for AI agents: OKF markdown in PostgreSQL, searched by meaning and by words, served over MCP.
 
     The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.3.8:**
 
