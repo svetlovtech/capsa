@@ -734,6 +734,20 @@ func Core(t *testing.T, newStore Factory) {
 		_, stale = counts("", modelNew)
 		assert.Equal(t, 0, stale)
 	})
+
+	// The listings, lifted from the HelixDB store's tests as they were.
+	for _, lifted := range []struct {
+		name string
+		test func(*testing.T, Factory)
+	}{
+		{"a listing is a keyset on the key", listConceptsPageIsAKeysetOnTheKey},
+		{"a listing shows the current knowledge in byte order", listConceptsShowCurrentKnowledgeInByteOrder},
+		{"a listing reads past one page", listConceptsReadPastOnePage},
+		{"a listing by type lists every status of a type", listConceptsByTypeListsEveryStatusOfAType},
+		{"the whole files of a bundle are listed", listConceptContents},
+	} {
+		t.Run(lifted.name, func(t *testing.T) { lifted.test(t, newStore) })
+	}
 }
 
 // putChunked stores a concept with one chunk per text through the write, each chunk headed by the concept's path
@@ -780,9 +794,6 @@ const (
 	textOne   = "one"
 	textTwo   = "two"
 	textThree = "three"
-
-	modelNew = "the-new-model"
-	pathOld  = "the-old-model"
 
 	goneID = int64(1) << 40
 )

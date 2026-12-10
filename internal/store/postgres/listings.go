@@ -65,6 +65,9 @@ func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string,
 		if _, _, err := read(q+` LIMIT 1`, args...); err != nil {
 			return err
 		}
+		if limit > 0 && gathered() >= limit {
+			return nil // the page is full with the concept whose path is the prefix
+		}
 	}
 	var cursor string
 	for {
@@ -130,15 +133,20 @@ func (s *Store) ListConceptsPage(ctx context.Context, slug, prefix, after string
 func (s *Store) ListConceptsByType(ctx context.Context, slug, typ string, q store.TypedQuery) ([]store.TypedConcept, error) {
 	var out []store.TypedConcept
 	err := s.listBundle(ctx, slug, q.Prefix, q.After, typ, q.Statuses, q.Limit,
-		`c.id, c.path, c.type, COALESCE(c.data->>'title', ''), COALESCE(c.data->>'description', ''), c.status, c.version, c.updated_at, COALESCE(c.data->>'frontmatter', ''), c.rank`,
+		// The frontmatter is read as it stands — absent is nil, an empty one is empty bytes — never filled in.
+		`c.id, c.path, c.type, COALESCE(c.data->>'title', ''), COALESCE(c.data->>'description', ''), c.status, c.version, c.updated_at, c.data->>'frontmatter', c.rank`,
 		func(rows *sql.Rows) (string, error) {
 			var (
-				v    store.TypedConcept
-				rank sql.NullInt64
-				key  string
+				v           store.TypedConcept
+				frontmatter sql.Null[string]
+				rank        sql.NullInt64
+				key         string
 			)
-			if err := rows.Scan(&v.ID, &v.Path, &v.Type, &v.Title, &v.Description, &v.Status, &v.Version, &v.UpdatedAt, &v.Frontmatter, &rank, &key); err != nil {
+			if err := rows.Scan(&v.ID, &v.Path, &v.Type, &v.Title, &v.Description, &v.Status, &v.Version, &v.UpdatedAt, &frontmatter, &rank, &key); err != nil {
 				return "", mapErr(err)
+			}
+			if frontmatter.Valid {
+				v.Frontmatter = []byte(frontmatter.V)
 			}
 			if strings.HasPrefix(v.Path, q.Prefix) {
 				if rank.Valid {
