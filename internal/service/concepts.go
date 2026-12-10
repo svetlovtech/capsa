@@ -167,6 +167,8 @@ func (s *Service) ListConceptUse(ctx context.Context, tok *store.Token, slug, pr
 		rows, err := s.repo.ListConceptUsePage(ctx, b.Slug, NormalizePath(prefix), "", 0, includeNotCurrent)
 		return rows, wrap("list concepts", err)
 	}
+	// The prefix is the store's: it reads the concepts under it and no other, before it orders them.
+	sq.Prefix = NormalizePath(prefix)
 	rows, err := s.repo.ListConceptsByUse(ctx, b.Slug, sq)
 	if err != nil {
 		return nil, wrap("list concepts by use", err)

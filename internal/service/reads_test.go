@@ -20,13 +20,13 @@ import (
 
 // A concept's reads through the service, with the test server: what a search and a direct read count, what
 // counts nothing, and what a write leaves alone. The process's meter is bound to the repository from the start
-// and the test flushes it when it asks; a figure is read back through the listing, which counts nothing.
+// and flushes by hand alone, when the test asks; a figure is read back through the listing, which counts nothing.
 
 // meteredService is a service over the test server with the process's meter bound to its repository.
 func meteredService(t *testing.T, provider embed.Provider) (*Service, *usage.Meter) {
 	t.Helper()
 	repo := store.New(testdb.New(t))
-	meter := usage.NewMeter(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	meter := usage.NewMeter(nil, slog.New(slog.NewTextHandler(io.Discard, nil)), usage.ByHand())
 	meter.Bind(repo)
 	t.Cleanup(func() { _ = meter.Close(t.Context()) })
 	return New(repo, provider, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Meter: meter}), meter
