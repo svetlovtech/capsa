@@ -26,7 +26,7 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-func newService(t *testing.T, provider embed.Provider) (*Service, *store.Repo) {
+func newService(t *testing.T, provider embed.Provider) (*Service, store.Store) {
 	t.Helper()
 	repo := store.New(testdb.New(t))
 	svc := New(repo, provider, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
