@@ -401,3 +401,45 @@ func TestTaskRankIsTheBoardsOrder(t *testing.T) {
 }
 
 func rankPtr(v int64) *int64 { return &v }
+
+// releaseTask is a Task concept with status open, as a release stores it. Its content differs from the seed's.
+func releaseTask(b *store.Bundle, path string) *store.Concept {
+	return &store.Concept{BundleID: b.ID, Path: path, Type: "Task", Title: path, Status: "open", TrustTier: "unverified",
+		Content: "---\ntype: Task\nstatus: open\n---\ndo it", ContentHash: "released " + path}
+}
+
+// releaseOptions are the options of a release as the service writes it: the version read, the holder's lease rule,
+// the audit row, and a handoff when the text is not empty.
+func releaseOptions(expected int, token, handoff string) store.WriteOptions {
+	return store.WriteOptions{ExpectedVersion: expected, ExceptLeaseOf: token,
+		Audit: &store.AuditRow{TokenID: token, Actor: "agent", Action: "task.release"}, Handoff: handoff}
+}
+
+// A changed write of a task held by another token is refused with ErrLeaseHeld, a lease that ran out included, and
+// the concept stands as it was; the holder's own token writes. The refusal is read back under the write's own rule.
+func TestTaskWriteUnderAnotherTokensLeaseIsRefused(t *testing.T) {
+	r := newEmptyStore(t)
+	b, err := r.UpsertBundle(t.Context(), "kb", "KB", "", "0.3", nil)
+	require.NoError(t, err)
+	task := seedTask(t, r, b, "a", "open")
+	release := releaseTask(b, "a")
+	release.ContentHash += " again"
+
+	_, ok, err := r.ClaimTaskRowBy(t.Context(), task.ID, "tok1", claimant("holder-1"), 0)
+	require.NoError(t, err)
+	require.True(t, ok)
+	_, err = r.UpsertConceptIn(t.Context(), release, b, "agent", releaseOptions(1, "tok2", ""))
+	require.ErrorIs(t, err, store.ErrLeaseHeld, "a lease that ran out still refuses another token")
+
+	_, ok, err = r.ClaimTaskRowBy(t.Context(), task.ID, "tok1", claimant("holder-1"), time.Minute)
+	require.NoError(t, err)
+	require.True(t, ok)
+	_, err = r.UpsertConceptIn(t.Context(), release, b, "agent", releaseOptions(1, "tok2", ""))
+	require.ErrorIs(t, err, store.ErrLeaseHeld, "a live lease refuses another token")
+	stored, err := r.GetConceptOf(t.Context(), b, "a")
+	require.NoError(t, err)
+	assert.Equal(t, task.Version, stored.Version, "a refused write leaves the version")
+
+	_, err = r.UpsertConceptIn(t.Context(), release, b, "agent", releaseOptions(1, "tok1", ""))
+	require.NoError(t, err, "the holder writes")
+}

@@ -276,10 +276,12 @@ func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, ch
 		return fmt.Errorf("upsert concept: %w", mapErr(err))
 	}
 	if n, err := written.RowsAffected(); err != nil || n == 0 {
-		// Nothing was written: the concept moved on since the read, or the lease rule refused the write.
+		// Nothing was written: the concept moved on since the read, or the lease rule refused the write. The rule
+		// is written again for the read, where the token is its second parameter.
+		readRule, _ := leaseRule(o, 2)
 		var version int
 		var passes bool
-		err := tx.QueryRowContext(ctx, `SELECT version, `+rule+` FROM concepts WHERE id = $1`, why...).Scan(&version, &passes)
+		err := tx.QueryRowContext(ctx, `SELECT version, `+readRule+` FROM concepts WHERE id = $1`, why...).Scan(&version, &passes)
 		switch {
 		case errors.Is(err, sql.ErrNoRows) && o.ExpectedVersion > 0:
 			return &store.VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
