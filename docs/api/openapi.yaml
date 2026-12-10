@@ -710,7 +710,7 @@ paths:
         - name: q
           in: query
           required: false
-          description: what to find
+          description: 'what to find: 1 to 8,192 characters'
           schema:
             type: string
         - name: bundle
