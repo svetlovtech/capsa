@@ -78,16 +78,24 @@ func TestAStartNamesAMissingExtensionAndInstallsNothing(t *testing.T) {
 			require.Equal(t, tc.missing, missing.Name)
 			require.Contains(t, err.Error(), "CREATE EXTENSION "+tc.missing+";")
 
-			var installed int
-			require.NoError(t, db.QueryRowContext(t.Context(),
-				`SELECT count(*) FROM pg_extension WHERE extname IN ('`+VectorExt+`', '`+TextSearchExt+`')`).Scan(&installed))
-			want := 0
-			if tc.made != "" {
-				want = 1
-			}
-			require.Equal(t, want, installed, "the refusal installed nothing")
 		})
 	}
+}
+
+// CREATE EXTENSION is a superuser's, and capsa never runs it: on the tests' server, where the role may create an
+// extension, a refused start leaves the catalogue as it was.
+func TestARefusedStartInstallsNothingARoleMayCreate(t *testing.T) {
+	db := testdb.NewPG(t).DB(t)
+	// The role is a superuser's on every server the tests take: it may run the command the refusal names.
+	var may bool
+	require.NoError(t, db.QueryRowContext(t.Context(),
+		`SELECT rolsuper FROM pg_roles WHERE rolname = current_user`).Scan(&may))
+	require.True(t, may)
+	require.Error(t, Require(t.Context(), db))
+	var installed int
+	require.NoError(t, db.QueryRowContext(t.Context(),
+		`SELECT count(*) FROM pg_extension WHERE extname IN ('`+VectorExt+`', '`+TextSearchExt+`')`).Scan(&installed))
+	require.Zero(t, installed)
 }
 
 // A database with both extensions answers what it is: the server's version and each extension's, and the library
@@ -116,4 +124,19 @@ func TestARefusedStartWroteNoSchema(t *testing.T) {
 	var has bool
 	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT to_regclass('schema_migrations') IS NOT NULL`).Scan(&has))
 	require.False(t, has)
+}
+
+// A server that lost the line after the installation — a restart without it — is refused by name: what to put in
+// the configuration and that the server restarts. The extensions stand: the refusal installs nothing and removes
+// nothing.
+func TestAStartNamesTheLineTheServerLost(t *testing.T) {
+	db := testdb.PlainPG(t).DB(t)
+	facts, err := Inspect(t.Context(), db)
+	require.NoError(t, err)
+	require.Len(t, facts.Extensions, len(neededExtensions))
+	require.False(t, facts.Preloaded)
+	var notLoaded *LibraryNotLoadedError
+	require.ErrorAs(t, Require(t.Context(), db), &notLoaded)
+	require.Contains(t, notLoaded.Error(), PreloadLine)
+	require.Contains(t, notLoaded.Error(), "restart")
 }

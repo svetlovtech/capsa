@@ -103,12 +103,29 @@ func TestPGBinaryThatIsNoFileSkips(t *testing.T) {
 // The server of PG_BIN keeps its socket in the cluster's working directory, so that it starts as a user on a
 // distribution whose own directory only root may write; the line of pg_textsearch and loopback alone come with it.
 func TestPGServerArgsKeepTheSocketInTheClusterDirectory(t *testing.T) {
-	args := pgServerArgs("/cluster/data", 54329, "/cluster")
+	args := pgServerArgs("/cluster/data", 54329, "/cluster", true)
 	require.Equal(t, []string{"-D", "/cluster/data", "-p", "54329",
 		"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=/cluster", "-c", pgPreload, "-c", "fsync=off"}, args)
 	for _, a := range args {
 		require.NotContains(t, a, "/var/run")
 	}
+	// Without the line: the server that lost it starts on the same cluster.
+	plain := pgServerArgs("/cluster/data", 54329, "/cluster", false)
+	require.Equal(t, []string{"-D", "/cluster/data", "-p", "54329",
+		"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=/cluster", "-c", "fsync=off"}, plain)
+}
+
+// The plain server lost pg_textsearch's line after the installation: its databases hold both extensions, and a
+// call of the extension's function is refused by the server's own code.
+func TestPlainPGKeepsTheExtensionsAndLostTheLine(t *testing.T) {
+	p := PlainPG(t)
+	db := p.DB(t)
+	var installed int
+	require.NoError(t, db.QueryRowContext(t.Context(),
+		`SELECT count(*) FROM pg_extension WHERE extname IN ('vector', 'pg_textsearch')`).Scan(&installed))
+	require.Equal(t, 2, installed)
+	_, err := db.ExecContext(t.Context(), `SELECT to_bm25query('hello')`)
+	require.ErrorContains(t, err, "55000")
 }
 
 // A server that does not answer is a failure, not a skip: DATABASE_URL was set, and the tests that follow would

@@ -73,6 +73,10 @@ type pgServer struct {
 	container string
 	// shared: the server was adopted (DATABASE_URL), so other test binaries may be on it.
 	shared bool
+	// template is the database the test's databases are made from, "" for none: the plain server's, with both extensions.
+	template string
+	// volume is the Docker volume that holds the cluster, "" when there is none.
+	volume string
 	// next is the number of the last database made.
 	next int
 	mu   sync.Mutex
@@ -106,6 +110,105 @@ func stopPG() {
 	if pgShared != nil {
 		pgShared.stop(context.Background())
 	}
+	stopPlainPG()
+}
+
+var (
+	plainOnce    sync.Once
+	plainShared  *pgServer
+	errPlainOnce error
+)
+
+// PlainPG gives the test an empty database of its own on a server that lost pg_textsearch's line: one of the
+// binary's own, started with the line and given both extensions, then started again without it — what a restart
+// does to an installation when the configuration lost the line. PG_BIN's binary or the image stands for it, never
+// the adopted server; without one the test is skipped.
+func PlainPG(tb testing.TB) *PG {
+	tb.Helper()
+	plainOnce.Do(func() { plainShared, errPlainOnce = startPlainPG(context.Background()) })
+	if errPlainOnce != nil {
+		answer(tb, errPlainOnce)
+		return nil
+	}
+	return plainShared.fresh(tb)
+}
+
+func stopPlainPG() {
+	if plainShared != nil {
+		plainShared.stop(context.Background())
+	}
+}
+
+// startPlainPG makes the server that lost the line from PG_BIN's binary, or from the image by Docker.
+func startPlainPG(ctx context.Context) (*pgServer, error) {
+	if bin := pgBinary(); bin != "" {
+		return spawnPlainPG(ctx, bin)
+	}
+	return plainPGContainer(ctx)
+}
+
+// makeTemplate makes, on a server that loads pg_textsearch, the database its test databases are made from: an
+// empty one with both extensions installed, as an administrator leaves one.
+func (s *pgServer) makeTemplate(ctx context.Context) error {
+	name := fmt.Sprintf("capsa_tpl_%d", os.Getpid())
+	if _, err := s.admin.ExecContext(ctx, `CREATE DATABASE "`+name+`"`); err != nil {
+		return fmt.Errorf("testdb: make the template database: %w", err)
+	}
+	u, err := url.Parse(s.dsn)
+	if err != nil {
+		return fmt.Errorf("testdb: the server's address: %w", err)
+	}
+	u.Path, u.RawPath = "/"+name, ""
+	db, err := sql.Open(pgDriver, u.String())
+	if err != nil {
+		return fmt.Errorf("testdb: open the template database: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+	for _, ext := range []string{"vector", "pg_textsearch"} {
+		if _, err := db.ExecContext(ctx, `CREATE EXTENSION `+ext); err != nil {
+			return fmt.Errorf("testdb: %s in the template database: %w", ext, err)
+		}
+	}
+	s.template = name
+	return nil
+}
+
+// spawnPlainPG starts PG_BIN's server twice on one cluster: with pg_textsearch's line, to make the template, and
+// without it. The first life is killed rather than stopped: a stop takes its cluster away, and the second life
+// starts on it.
+func spawnPlainPG(ctx context.Context, bin string) (*pgServer, error) {
+	p, err := probePorts(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errPorts, err)
+	}
+	srv, err := spawnPGOnce(ctx, bin, p.http)
+	if err != nil {
+		return nil, err
+	}
+	if err := srv.makeTemplate(ctx); err != nil {
+		srv.stop(ctx)
+		return nil, err
+	}
+	first := srv.child
+	if first.cmd.Process != nil {
+		_ = first.cmd.Process.Kill()
+	}
+	<-first.done
+	second, err := startPGChild(ctx, bin, pgServerArgs(filepath.Join(first.dir, "data"), p.http, first.dir, false), first.dir)
+	if err != nil {
+		return nil, err
+	}
+	srv.child = second
+	_ = srv.admin.Close()
+	if err := srv.open(); err != nil {
+		srv.stop(ctx)
+		return nil, err
+	}
+	if err := waitPGReady(ctx, srv, second); err != nil {
+		srv.stop(ctx)
+		return nil, fmt.Errorf("%w — the last lines of the server's output:\n%s", err, first.tail)
+	}
+	return srv, nil
 }
 
 // fresh makes a database of the test's own on the server. Its name carries the binary's pid, so a test binary
@@ -119,7 +222,12 @@ func (s *pgServer) fresh(tb testing.TB) *PG {
 	s.next++
 	name := fmt.Sprintf("capsa_test_%d_%d", os.Getpid(), s.next)
 	s.mu.Unlock()
-	if _, err := s.admin.ExecContext(tb.Context(), `CREATE DATABASE "`+name+`"`); err != nil {
+	// A database of the plain server is made from its template: that one holds both extensions.
+	from := ""
+	if s.template != "" {
+		from = ` TEMPLATE "` + s.template + `"`
+	}
+	if _, err := s.admin.ExecContext(tb.Context(), `CREATE DATABASE "`+name+`"`+from); err != nil {
 		tb.Fatalf("testdb: make the database %s: %v", name, err)
 	}
 	// Cleanups run last registered first: the pool DB opened is closed before the database is dropped.
@@ -151,7 +259,7 @@ func startPG(ctx context.Context) (*pgServer, error) {
 	if bin := pgBinary(); bin != "" {
 		return spawnPG(ctx, bin)
 	}
-	return runPGContainer(ctx)
+	return runPGContainer(ctx, "", true)
 }
 
 // pgBinary is the server binary PG_BIN names: "" when it names none.
@@ -271,23 +379,12 @@ func spawnPGOnce(ctx context.Context, bin string, port int) (*pgServer, error) {
 		_ = os.RemoveAll(dir)
 		return nil, fmt.Errorf("initdb %s: %w: %s", initdb, err, lastLine(out))
 	}
-	t := newTail(40)
-	// The server lives as long as the test binary, never as a context: the context only names the moment of the start.
-	args := pgServerArgs(data, port, dir)
-	//nolint:gosec // G204, G702: the binary is PG_BIN's, the operator's own setting
-	cmd := exec.CommandContext(context.WithoutCancel(ctx), bin, args...)
-	cmd.Dir = dir
-	cmd.Stdout, cmd.Stderr = t, t
-	killWithParent(cmd)
-	if err := cmd.Start(); err != nil {
+	args := pgServerArgs(data, port, dir, true)
+	ch, err := startPGChild(ctx, bin, args, dir)
+	if err != nil {
 		_ = os.RemoveAll(dir)
-		return nil, fmt.Errorf("start %s: %w", bin, err)
+		return nil, err
 	}
-	ch := &child{cmd: cmd, dir: dir, tail: t, done: make(chan struct{})}
-	go func() {
-		ch.err = cmd.Wait()
-		close(ch.done)
-	}()
 	srv := &pgServer{child: ch, dsn: "postgres://postgres@127.0.0.1:" + strconv.Itoa(port) + "/postgres?sslmode=disable"}
 	if err := srv.open(); err != nil {
 		ch.kill()
@@ -295,18 +392,43 @@ func spawnPGOnce(ctx context.Context, bin string, port int) (*pgServer, error) {
 	}
 	if err := waitPGReady(ctx, srv, ch); err != nil {
 		ch.kill()
-		return nil, fmt.Errorf("%w — the last lines of the server's output:\n%s", err, t)
+		return nil, fmt.Errorf("%w — the last lines of the server's output:\n%s", err, ch.tail)
 	}
 	return srv, nil
 }
 
+// startPGChild starts the server's binary in dir with a command line of the caller's. The server lives as long as
+// the test binary, never as a context: the context only names the moment of the start.
+func startPGChild(ctx context.Context, bin string, args []string, dir string) (*child, error) {
+	t := newTail(40)
+	//nolint:gosec // G204, G702: the binary is PG_BIN's, the operator's own setting
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), bin, args...)
+	cmd.Dir = dir
+	cmd.Stdout, cmd.Stderr = t, t
+	killWithParent(cmd)
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("start %s: %w", bin, err)
+	}
+	ch := &child{cmd: cmd, dir: dir, tail: t, done: make(chan struct{})}
+	go func() {
+		ch.err = cmd.Wait()
+		close(ch.done)
+	}()
+	return ch, nil
+}
+
 // pgServerArgs is the command line of a server of one's own after its binary: loopback alone, nothing synced to disk,
-// pg_textsearch loaded, and the socket inside the cluster's working directory. A distribution's server keeps its lock
-// file beside its socket, in a directory only root may write (/var/run/postgresql on Debian and Ubuntu), and ends
-// there before the first connection when the directory is its own default.
-func pgServerArgs(data string, port int, dir string) []string {
-	return []string{"-D", data, "-p", strconv.Itoa(port),
-		"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=" + dir, "-c", pgPreload, "-c", "fsync=off"}
+// the socket inside the cluster's working directory, and pg_textsearch loaded when preload says so. A
+// distribution's server keeps its lock file beside its socket, in a directory only root may write
+// (/var/run/postgresql on Debian and Ubuntu), and ends there before the first connection when the directory is its
+// own default.
+func pgServerArgs(data string, port int, dir string, preload bool) []string {
+	args := []string{"-D", data, "-p", strconv.Itoa(port),
+		"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=" + dir}
+	if preload {
+		args = append(args, "-c", pgPreload)
+	}
+	return append(args, "-c", "fsync=off")
 }
 
 // open makes the pool through which a test's database is made and dropped.
@@ -319,23 +441,41 @@ func (s *pgServer) open() error {
 	return nil
 }
 
-// runPGContainer starts one container for the binary and reads its port back; without Docker it names the three
-// ways to give the tests a server: the errNoPGServer a test reads as a skip.
-func runPGContainer(ctx context.Context) (*pgServer, error) {
+// runPGContainer starts one container of the image for the binary and reads its port back. The cluster is the
+// container's own, or the volume's when one is named; pg_textsearch is loaded when preload says so. Without Docker
+// it names the three ways to give the tests a server: the errNoPGServer a test reads as a skip.
+func runPGContainer(ctx context.Context, volume string, preload bool) (*pgServer, error) {
 	docker, err := exec.LookPath("docker")
 	if err != nil {
 		return nil, fmt.Errorf("%w: set DATABASE_URL to a server with pgvector and pg_textsearch, PG_BIN to a postgres binary, or install Docker to run %s",
 			errNoPGServer, pgImage())
 	}
 	name := fmt.Sprintf("capsa-pg-test-%d", os.Getpid())
-	out, err := dockerCmd(ctx, docker, "run", "-d", "--rm", "--name", name,
+	if volume != "" {
+		// Two lives of one volume never run at once, and each goes with a name of its own.
+		if preload {
+			name = volume + "-first"
+		} else {
+			name = volume + "-second"
+		}
+	}
+	args := []string{"run", "-d", "--rm", "--name", name,
 		"-p", "127.0.0.1::5432",
-		"-e", "POSTGRES_HOST_AUTH_METHOD=trust",
-		pgImage(), "postgres", "-c", pgPreload, "-c", "fsync=off")
+		"-e", "POSTGRES_HOST_AUTH_METHOD=trust"}
+	if volume != "" {
+		args = append(args, "-v", volume+":/var/lib/postgresql/data")
+	}
+	args = append(args, pgImage(), "postgres")
+	if preload {
+		args = append(args, "-c", pgPreload)
+	}
+	args = append(args, "-c", "fsync=off")
+	//nolint:gosec // G204, G702: docker is the one on the PATH; the rest is this function's own
+	out, err := exec.CommandContext(ctx, docker, args...).CombinedOutput()
 	if err != nil {
 		return nil, errors.Join(errNoPGServer, fmt.Errorf("docker run %s: %w: %s", pgImage(), err, lastLine(out)))
 	}
-	srv := &pgServer{container: strings.TrimSpace(string(out))}
+	srv := &pgServer{container: strings.TrimSpace(string(out)), volume: volume}
 	out, err = dockerCmd(ctx, docker, "port", srv.container, "5432/tcp")
 	if err != nil {
 		srv.stop(ctx)
@@ -357,6 +497,33 @@ func runPGContainer(ctx context.Context) (*pgServer, error) {
 		return nil, err
 	}
 	return srv, nil
+}
+
+// plainPGContainer starts the image twice on one volume: with pg_textsearch's line, to make the template, and
+// without it. Without Docker the test is skipped: an adopted server cannot stand for one that lost the line.
+func plainPGContainer(ctx context.Context) (*pgServer, error) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		return nil, fmt.Errorf("%w: a server that lost pg_textsearch's line comes from PG_BIN's binary or from the image %s by Docker", errNoPGServer, pgImage())
+	}
+	volume := fmt.Sprintf("capsa-pg-plain-%d", os.Getpid())
+	first, err := runPGContainer(ctx, volume, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := first.makeTemplate(ctx); err != nil {
+		first.stop(ctx)
+		return nil, err
+	}
+	// The first life ends: its container goes and its volume stands, since the second starts on it.
+	first.volume = ""
+	first.stop(ctx)
+	plain, err := runPGContainer(ctx, volume, false)
+	if err != nil {
+		removePGVolume(ctx, volume)
+		return nil, err
+	}
+	plain.template = first.template
+	return plain, nil
 }
 
 // pgImage is the PostgreSQL server image: PG_IMAGE, or the default.
@@ -405,5 +572,16 @@ func (s *pgServer) stop(ctx context.Context) {
 	}
 	if s.admin != nil {
 		_ = s.admin.Close()
+	}
+	removePGVolume(ctx, s.volume)
+}
+
+// removePGVolume takes the volume away, "" being none: the plain server's cluster outlives its containers.
+func removePGVolume(ctx context.Context, volume string) {
+	if volume == "" {
+		return
+	}
+	if docker, err := exec.LookPath("docker"); err == nil {
+		_, _ = dockerCmd(ctx, docker, "volume", "rm", volume)
 	}
 }
