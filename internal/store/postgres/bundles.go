@@ -1,0 +1,211 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// A bundle is one row: named by its slug (unique), carrying the uuid every API hands out. Its metadata — the
+// title, the description, the OKF version, the settings — is one jsonb: no statement filters on it.
+
+// bundleData is what a bundle's data holds.
+type bundleData struct {
+	Title       string          `json:"title"`
+	Description string          `json:"description"`
+	OKFVersion  string          `json:"okf_version"`
+	Settings    json.RawMessage `json:"settings"`
+}
+
+// bundleColumns is what every read of a bundle selects, in scanBundle's order.
+const bundleColumns = `id, slug, data, created_at, updated_at`
+
+// dataOf is the bundle's metadata as it is stored.
+func dataOf(b *store.Bundle) bundleData {
+	return bundleData{Title: b.Title, Description: b.Description, OKFVersion: b.OKFVersion, Settings: b.Settings}
+}
+
+func (d bundleData) raw() ([]byte, error) {
+	raw, err := json.Marshal(d) //nolint:errchkjson // a bundle's metadata is strings and JSON
+	if err != nil {
+		return nil, fmt.Errorf("a bundle's data: %w", err)
+	}
+	return raw, nil
+}
+
+// scanBundle decodes one row of bundleColumns: the bundle as it is stored, its times the server's, in UTC.
+func scanBundle(scan func(dest ...any) error) (*store.Bundle, error) {
+	var (
+		b   store.Bundle
+		raw []byte
+	)
+	if err := scan(&b.ID, &b.Slug, &raw, &b.CreatedAt, &b.UpdatedAt); err != nil {
+		return nil, err
+	}
+	var d bundleData
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return nil, fmt.Errorf("a bundle's data: %w", err)
+	}
+	b.Title, b.Description, b.OKFVersion, b.Settings = d.Title, d.Description, d.OKFVersion, d.Settings
+	if len(b.Settings) == 0 {
+		b.Settings = json.RawMessage(`{}`)
+	}
+	b.CreatedAt, b.UpdatedAt = utc(b.CreatedAt), utc(b.UpdatedAt)
+	return &b, nil
+}
+
+// UpsertBundle creates the bundle or refreshes its metadata; the settings are replaced as a whole. One statement:
+// two first writers of one slug are decided by the unique index, and the loser's refresh writes over the winner's
+// metadata, as the graph's second request did. The send options are the graph's own: a transaction is always awaited.
+func (s *Store) UpsertBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage, _ ...store.SendOption) (*store.Bundle, error) {
+	b := store.DraftBundle(slug, title, description, version, settings)
+	raw, err := dataOf(b).raw()
+	if err != nil {
+		return nil, fmt.Errorf("upsert bundle: %w", err)
+	}
+	stored, err := scanBundle(s.db.QueryRowContext(ctx, `INSERT INTO bundles (id, slug, data, created_at, updated_at)
+		VALUES ($1, $2, $3::jsonb, now(), now())
+		ON CONFLICT (slug) DO UPDATE SET data = EXCLUDED.data, updated_at = now()
+		RETURNING `+bundleColumns, b.ID, slug, raw).Scan)
+	if err != nil {
+		return nil, fmt.Errorf("upsert bundle: %w", mapErr(err))
+	}
+	return stored, nil
+}
+
+// CreateBundle stores a new bundle and records its row in the same transaction; it never updates. A slug that is
+// taken is refused here, not typed: the service answers ErrExists before it comes to that — and nothing is written,
+// no row among it. Without an audit row the bundle alone is stored: the import's way of a bare bundle.
+func (s *Store) CreateBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage, audit *store.AuditRow) (*store.Bundle, error) {
+	b := store.DraftBundle(slug, title, description, version, settings)
+	raw, err := dataOf(b).raw()
+	if err != nil {
+		return nil, fmt.Errorf("create bundle: %w", err)
+	}
+	var made *store.Bundle
+	err = s.transact(ctx, func(tx *sql.Tx) error {
+		stored, err := scanBundle(tx.QueryRowContext(ctx, `INSERT INTO bundles (id, slug, data, created_at, updated_at)
+			VALUES ($1, $2, $3::jsonb, now(), now())
+			ON CONFLICT (slug) DO NOTHING
+			RETURNING `+bundleColumns, b.ID, slug, raw).Scan)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("create bundle: slug %s is taken", slug)
+		}
+		if err != nil {
+			return fmt.Errorf("create bundle: %w", mapErr(err))
+		}
+		if audit != nil {
+			if err := auditRow(ctx, tx, *audit, b, slug, audit.Extra); err != nil {
+				return fmt.Errorf("create bundle: %w", err)
+			}
+		}
+		made = stored
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if audit != nil {
+		s.ping()
+	}
+	return made, nil
+}
+
+// GetBundle returns the bundle by slug; one that is not there is ErrNotFound.
+func (s *Store) GetBundle(ctx context.Context, slug string) (*store.Bundle, error) {
+	b, err := scanBundle(s.db.QueryRowContext(ctx, `SELECT `+bundleColumns+` FROM bundles WHERE slug = $1`, slug).Scan)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, store.ErrNotFound
+		}
+		return nil, fmt.Errorf("get bundle: %w", mapErr(err))
+	}
+	return b, nil
+}
+
+// maxListing is how many bundles a listing answers; listingLimit is what it asks the database for, so a row past
+// the bound is seen and refused — the bound of every listing on the graph.
+const (
+	maxListing   = 10000
+	listingLimit = maxListing + 1
+)
+
+// ListBundles returns every bundle with its counts — the concepts under it, its chunks, among them the indexed and
+// the pending ones for the model — by slug, in one statement. model is the configured embedding identity, ""
+// without a provider: with none named every vector is as good as any other's, and only a missing one is pending.
+// More than maxListing bundles is ErrListingBounded, never a cut listing.
+func (s *Store) ListBundles(ctx context.Context, model string) ([]store.BundleWithCount, error) {
+	const op = "list bundles"
+	args := []any{listingLimit}
+	pending := fmt.Sprintf(chunkNoVector, "k")
+	if model != "" {
+		args = append(args, model)
+		pending = fmt.Sprintf(chunkPending, "k", len(args))
+	}
+	chunksWhere := func(rule string) string {
+		return `(SELECT count(*) FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE c.bundle_id = b.id AND (` + rule + `))`
+	}
+	//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
+	rows, err := s.db.QueryContext(ctx, `SELECT b.id, b.slug, b.data, b.created_at, b.updated_at,
+		(SELECT count(*) FROM concepts c WHERE c.bundle_id = b.id),
+		`+chunksWhere("true")+`, `+chunksWhere(pending)+`, `+chunksWhere("NOT ("+pending+")")+`
+		FROM bundles b ORDER BY b.slug LIMIT $1`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	list := make([]store.BundleWithCount, 0, 8)
+	for rows.Next() {
+		var concepts, chunks, awaiting, indexed int64
+		// The bundle's columns, then its counts: one statement answered them in one row.
+		b, err := scanBundle(func(dest ...any) error {
+			return rows.Scan(append(dest, &concepts, &chunks, &awaiting, &indexed)...)
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
+		}
+		list = append(list, store.BundleWithCount{Bundle: *b, Concepts: concepts, Pending: awaiting, Chunks: chunks, Indexed: indexed})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	if len(list) >= listingLimit {
+		return nil, fmt.Errorf("%s: more than %d bundles, and a listing is bounded at %d: %w", op, maxListing, maxListing, store.ErrListingBounded)
+	}
+	return list, nil
+}
+
+// DeleteBundle removes a bundle with everything that hangs under it — its concepts with their chunks, versions,
+// links and notes — and records its row in the same transaction: a row that cannot be written takes the deletion
+// back with it. An unknown slug is ErrNotFound; the audit rows and the tags outlive the bundle.
+func (s *Store) DeleteBundle(ctx context.Context, slug string, audit *store.AuditRow) error {
+	err := s.transact(ctx, func(tx *sql.Tx) error {
+		var id string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM bundles WHERE slug = $1 FOR UPDATE`, slug).Scan(&id); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return store.ErrNotFound
+			}
+			return fmt.Errorf("delete bundle: %w", mapErr(err))
+		}
+		if audit != nil {
+			if err := auditRow(ctx, tx, *audit, &store.Bundle{ID: id, Slug: slug}, slug, audit.Extra); err != nil {
+				return fmt.Errorf("delete bundle: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM bundles WHERE id = $1`, id); err != nil {
+			return fmt.Errorf("delete bundle: %w", mapErr(err))
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if audit != nil {
+		s.ping()
+	}
+	return nil
+}

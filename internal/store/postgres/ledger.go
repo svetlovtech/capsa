@@ -210,33 +210,42 @@ func appliedRows(ctx context.Context, db *sql.DB) ([]appliedRow, error) {
 	return out, nil
 }
 
-// pendingMigrations sets the ledger against the migrations this binary carries. The ledger must be their
-// beginning: its n-th row is the n-th migration, with the name and the checksum of its file. What stands after
-// that beginning is pending.
+// pendingMigrations sets the ledger against the migrations this binary carries. A row is judged by the file of
+// its own number: the same name and the same checksum, or MigrationChangedError. A row past the last number this
+// binary carries is a newer capsa's (LedgerAheadError); a number this binary does not carry, below its last, is
+// another family's and is left as it is. What this binary carries and the ledger does not hold is pending, in the
+// order of the numbers, whatever number was applied last: two migrations may be written at once, each in a
+// build of its own, and the later number may reach a database first.
 func pendingMigrations(applied []appliedRow, known []Migration) ([]Migration, error) {
-	for i, row := range applied {
-		if i >= len(known) {
-			last := 0
-			if len(known) > 0 {
-				last = known[len(known)-1].Version
-			}
-			return nil, &LedgerAheadError{Applied: row.version, Known: last}
-		}
-		m := known[i]
+	last := 0
+	if len(known) > 0 {
+		last = known[len(known)-1].Version
+	}
+	carried := make(map[int]Migration, len(known))
+	for _, m := range known {
+		carried[m.Version] = m
+	}
+	held := make(map[int]bool, len(applied))
+	for _, row := range applied {
+		m, ok := carried[row.version]
 		switch {
-		case row.version > m.Version:
-			return nil, &LedgerAheadError{Applied: row.version, Known: m.Version}
-		case row.version < m.Version:
-			return nil, changed(row, fmt.Sprintf("this capsa carries %s at its place", m))
+		case !ok && row.version > last:
+			return nil, &LedgerAheadError{Applied: row.version, Known: last}
+		case !ok:
+			held[row.version] = true
+			continue
 		case row.name != m.Name:
 			return nil, changed(row, "the file is named "+m.String())
 		case row.checksum != m.Checksum:
 			return nil, changed(row, "another checksum")
 		}
+		held[row.version] = true
 	}
-	pending := known[len(applied):]
-	if len(pending) == 0 {
-		return nil, nil
+	var pending []Migration
+	for _, m := range known {
+		if !held[m.Version] {
+			pending = append(pending, m)
+		}
 	}
 	return pending, nil
 }

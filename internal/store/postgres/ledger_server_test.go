@@ -147,6 +147,26 @@ func TestALedgerOneAheadIsRefusedByItsNumber(t *testing.T) {
 	require.Equal(t, []int{1, 2, 3}, numbersOf(ledger(t, db)))
 }
 
+// A file that is not applied yet is applied whatever number was applied last: a database that holds 0001 and 0003,
+// and a binary that carries 0002 beside them, gets 0002 alone. 0003 does not run a second time.
+func TestAFileIsAppliedWhateverNumberWasAppliedLast(t *testing.T) {
+	db := testdb.NewPG(t).DB(t)
+	// A build that carries 0001 and 0003 and not 0002.
+	require.NoError(t, Apply(t.Context(), db, files(map[string]string{
+		"0001_one.sql":   "CREATE TABLE one (k text)",
+		"0003_three.sql": "CREATE TABLE three (k text); INSERT INTO three VALUES ('a')",
+	})))
+	require.Equal(t, []int{1, 3}, numbersOf(ledger(t, db)))
+	require.NoError(t, Apply(t.Context(), db, files(map[string]string{
+		"0001_one.sql":   "CREATE TABLE one (k text)",
+		"0002_two.sql":   "CREATE TABLE two (k text)",
+		"0003_three.sql": "CREATE TABLE three (k text); INSERT INTO three VALUES ('a')",
+	})))
+	require.True(t, hasTable(t, db, "two"))
+	require.Equal(t, 1, rowsOf(t, db, "three"), "the applied migration ran again")
+	require.Equal(t, []int{1, 2, 3}, numbersOf(ledger(t, db)))
+}
+
 // An applied migration whose file changed is refused by its number and its name: an edited file and a renamed one alike.
 func TestAChangedAppliedMigrationIsRefused(t *testing.T) {
 	for _, tc := range []struct {
