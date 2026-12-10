@@ -43,6 +43,7 @@ encrypted storage.
 | A backup | An archive of the stopped server, encrypted with `age` to a public key; the recovery key in a separate protected location |
 | An object store behind the server | A private bucket with versioning and default encryption, the server's identity scoped to it; an HTTPS endpoint across hosts |
 | Telemetry | The compose file sets `HELIX_TELEMETRY_LEVEL=off` |
+| The engine's network | `db` holds the engine and capsa alone; the embeddings service has `tools`, which it shares with capsa. A service added to the compose file is given `tools` alone: given `db`, it reaches the engine as capsa does |
 
 `capsa doctor` warns of an HTTP address that may be public — it reads the
 configured hostname, with no DNS lookup — and a warning leaves a healthy
