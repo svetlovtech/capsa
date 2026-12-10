@@ -68,7 +68,10 @@ in `x-capsa-task`, and the edge `HAS_NOTE` goes from the task to the entry.
 | The delete | Nothing deletes an entry but its task's delete and the bundle's delete. A task's delete takes each of its entries whole, in the same request: their chunks, their versions and a row of the delete under each one's own path. An entry written after the delete's read goes whole too, and no row names it: the one delete without a row of its own. |
 
 A note is where a worker says where it stopped: a separate node (label
-`TaskNote`, the edge `HAS_NOTE` from the task), never a part of the body.
+`TaskNote`, the edge `HAS_NOTE` from the task), never a part of the body. An
+entry stands behind the same edge: every read of the notes — a claim's head,
+a page of the journal, the board's count and its newest note — answers the
+notes alone.
 
 | Rule | |
 | --- | --- |

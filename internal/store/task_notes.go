@@ -18,7 +18,9 @@ import (
 // A task's journal: the notes a worker leaves behind the task, where it
 // stopped. A note is a node of the label TaskNote behind a HAS_NOTE edge from
 // the task's own node — not a property of the task and not a part of its body
-// — and it is never OKF content: an export writes none of it.
+// — and it is never OKF content: an export writes none of it. An entry of
+// the journal is a Concept behind the same edge (concepts_write.go, a write
+// under a task); every read here answers the notes alone.
 //
 // There is no counter and no version (doc.go, rule 3 is kept another way):
 // the journal's order is the node's own id, `nid`, set by the entry after
@@ -45,11 +47,18 @@ const ActionTaskEntry = "task.entry"
 // noteProps are what a read of the journal asks of a note.
 var noteProps = []string{propID, "nid", "at", "actor", propText}
 
+// notesBehind is the journal of the nodes a traversal stands on: the notes
+// behind their HAS_NOTE edges. An entry of the journal is a Concept behind
+// the same edge, and no read of the notes answers it: the label alone does.
+func notesBehind(from *helix.Traversal) *helix.Traversal {
+	return from.Out(helixdb.EdgeHasNote).HasLabel(helixdb.LabelTaskNote)
+}
+
 // headOf is the head of the journal of the nodes of from: the newest notes
 // behind them, at most limit, newest first — the newest-first page's one
 // bound (below the smallest id a node has), read through the traversal.
 func headOf(from string, limit int) *helix.Traversal {
-	return helix.G().N(helix.NodeVar(from)).Out(helixdb.EdgeHasNote).
+	return notesBehind(helix.G().N(helix.NodeVar(from))).
 		Where(helix.PredGt("nid", -1)).
 		OrderBy("nid", helix.OrderDesc).Limit(limit)
 }
@@ -207,7 +216,7 @@ func (r *Repo) ListTaskNotes(ctx context.Context, conceptID, before int64, limit
 		limit = TaskNotePage
 	}
 	q := helix.ReadQuery("task_notes")
-	notes := taskNode(conceptID).Out(helixdb.EdgeHasNote)
+	notes := notesBehind(taskNode(conceptID))
 	if before > 0 {
 		notes = notes.Where(helix.PredLt("nid", q.ParamI64("before", before)))
 	} else {
@@ -292,9 +301,12 @@ func handoffWrote(ans *Answer, o *WriteOptions) (*TaskNote, error) {
 }
 
 // taskNoteEdges is one native read of the HAS_NOTE edges that leave the
-// tasks conceptIDs, each with its `$from` (the shape ListDependsOn reads
-// links in). No ids, no request; no edge, nil. The read is bounded by the
-// tasks it starts from; the journal itself is paged by ListTaskNotes.
+// tasks conceptIDs and lead to a note — an entry of the journal is a
+// Concept behind the same edge, and is no note here — each with its `$from`
+// (the shape ListDependsOn reads links in): the edges as they stand, and the
+// notes among the nodes they lead to, in one request. No ids, no request; no
+// edge, nil. The read is bounded by the tasks it starts from; the journal
+// itself is paged by ListTaskNotes.
 func (r *Repo) taskNoteEdges(ctx context.Context, conceptIDs []int64) ([]noteEdge, error) {
 	const op = "count task notes"
 	if len(conceptIDs) == 0 {
@@ -303,19 +315,33 @@ func (r *Repo) taskNoteEdges(ctx context.Context, conceptIDs []int64) ([]noteEdg
 	q := helix.ReadQuery("task_note_counts")
 	ids := q.ParamArray("ids", conceptIDs, helix.ParamTypeI64())
 	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).OutE(helixdb.EdgeHasNote).ValueMap("$from", "$to"))
+	q.VarAs("notes", notesBehind(helix.G().N(helix.NodeParam(ids.Name))).ValueMap(propID))
 	var out map[string]json.RawMessage
-	if err := r.read(ctx, q.Returning("edges"), &out); err != nil {
+	if err := r.read(ctx, q.Returning("edges", "notes"), &out); err != nil {
 		return nil, opErr(op, err)
 	}
 	rows, err := Rows(out["edges"])
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
-	edges := make([]noteEdge, len(rows))
+	notes, err := Rows(out["notes"])
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	isNote := make(map[int64]bool, len(notes))
+	for i := range notes {
+		if err := notes[i].Err(); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
+		}
+		isNote[notes[i].ID()] = true
+	}
+	edges := make([]noteEdge, 0, len(rows))
 	for i := range rows {
-		edges[i] = noteEdge{from: rows[i].Int64("$from"), to: rows[i].Int64("$to")}
 		if err := rows[i].Err(); err != nil {
 			return nil, fmt.Errorf("%s: %w", op, err)
+		}
+		if to := rows[i].Int64("$to"); isNote[to] {
+			edges = append(edges, noteEdge{from: rows[i].Int64("$from"), to: to})
 		}
 	}
 	return edges, nil
