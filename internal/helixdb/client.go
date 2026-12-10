@@ -103,7 +103,7 @@ func (c *Client) Exec(ctx context.Context, req helix.Request, out any, opts ...h
 	err := c.sdk.Exec(ctx, req, out, opts...)
 	if err != nil {
 		slog.Debug("capsa: helix request failed", "code", CodeOf(err))
-		return fmt.Errorf("helixdb: %w", err)
+		return fmt.Errorf("helixdb: %w", notReached(err))
 	}
 	return nil
 }
@@ -114,7 +114,7 @@ func (c *Client) Cypher(ctx context.Context, name, stmt string, params map[strin
 	res, err := c.sdk.Cypher(ctx, helix.CypherRequest{Query: stmt, Parameters: params, QueryName: name})
 	if err != nil {
 		slog.Debug("capsa: helix statement failed", "statement", name, "code", CodeOf(err))
-		return nil, fmt.Errorf("helixdb: %s: %w", name, err)
+		return nil, fmt.Errorf("helixdb: %s: %w", name, notReached(err))
 	}
 	return res, nil
 }
@@ -360,6 +360,15 @@ func (e *notCompleted) Error() string {
 }
 
 func (e *notCompleted) Unwrap() error { return e.err }
+
+// notReached is an exchange that did not complete as the class alone, and any other error as it came: the server's
+// own answer is read by its code.
+func notReached(err error) error {
+	if he, ok := errors.AsType[*helix.HelixError](err); ok && he.Kind == helix.ErrorNetwork {
+		return &notCompleted{err: err, timeout: timedOut(err)}
+	}
+	return err
+}
 
 // timedOut says whether an exchange ran out of its time: a deadline in the chain or a network timeout.
 func timedOut(err error) bool {

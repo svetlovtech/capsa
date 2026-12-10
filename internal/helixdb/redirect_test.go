@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	helix "github.com/helixdb/helix-db/sdks/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -62,6 +63,15 @@ func TestATransportFailureNamesItsClassAndNoAddress(t *testing.T) {
 	_, err = c.Reach(t.Context())
 	require.Error(t, err)
 	assert.Equal(t, "helixdb: GET /healthz: transport error", err.Error())
+
+	// The statement routes too: the address reaches no error and no log line.
+	err = c.Exec(t.Context(), helix.ReadQuery("nothing").Returning(), nil)
+	require.Error(t, err)
+	assert.Equal(t, "helixdb: transport error", err.Error())
+	assert.Empty(t, CodeOf(err), "not the server's own answer")
+	_, err = c.Cypher(t.Context(), "probe", "MATCH (c:Concept) RETURN c", nil)
+	require.Error(t, err)
+	assert.Equal(t, "helixdb: probe: transport error", err.Error())
 }
 
 // marker stands for what must never leave the server: the key in the address's user info.

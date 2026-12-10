@@ -366,7 +366,7 @@ func TestServerStartRefusals(t *testing.T) {
 	err := NewServer(&Config{HelixURL: refused.URL()}, nil).Start(t.Context(), refused, quietLogger())
 	require.Error(t, err, "a nil logger is the default one")
 	assert.Contains(t, err.Error(), "capsa: configuration:")
-	assert.Contains(t, err.Error(), "connection refused")
+	assert.Contains(t, err.Error(), "transport error", "the class of the failure: the network's own reason carries the address")
 
 	fresh := NewServer(&Config{}, nil)
 	assert.Nil(t, fresh.Handler(), "no routes before Start")
