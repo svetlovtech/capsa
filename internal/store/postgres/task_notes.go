@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // noteColumns reads the journal of a task: the note, when it was written, who wrote it and the text. At the head
@@ -39,6 +40,38 @@ const noteHeads = `SELECT h.concept_id, h.n, n.id, n.at, COALESCE(n.data->>'acto
 // addNote appends a note to the journal of the task on the lane of taskLane, and reads the note back.
 const addNote = `INSERT INTO task_notes (concept_id, at, data)
 	SELECT concepts.id, now(), jsonb_build_object('actor', $4::text, 'text', $5::text)` + taskLane + ` RETURNING id, at`
+
+// handoffNote is the note a concept write carries (store.WriteOptions.Handoff), written in the write's transaction
+// under the lane that changed the task, after its version: the write's guards are the note's.
+const handoffNote = `INSERT INTO task_notes (concept_id, at, data)
+	VALUES ($1, now(), jsonb_build_object('actor', $2::text, 'text', $3::text)) RETURNING id, at`
+
+// handoffOf is the handoff a concept write carries as it is stored — "" when it carries none — and its refusals,
+// before anything is sent: a handoff is a note the write of a stored Task leaves, with its audit row and the token
+// that notes. A creation, a concept of another type and a write without its row leave none.
+func handoffOf(o store.WriteOptions, c *store.Concept, b *store.Bundle) (string, error) {
+	if o.Handoff == "" {
+		return "", nil
+	}
+	if o.MustNotExist || c.Type != okf.TaskType || o.Audit == nil || o.Audit.TokenID == "" {
+		return "", fmt.Errorf("%w: a handoff is a note the write of a stored Task leaves, with its audit row and the token that notes", store.ErrInvalidTaskNote)
+	}
+	return noteText(o.Handoff, b, c.Path)
+}
+
+// addHandoff writes the note the write carries into the task's journal, as the journal's own add does.
+func addHandoff(ctx context.Context, q querier, conceptID int64, actor, text string) (*store.TaskNote, error) {
+	var at sql.NullTime
+	var note store.TaskNote
+	if err := q.QueryRowContext(ctx, handoffNote, conceptID, actor, text).Scan(&note.ID, &at); err != nil {
+		return nil, mapErr(err)
+	}
+	if at.Valid {
+		note.At = utc(at.Time)
+	}
+	note.Actor, note.Text = actor, text
+	return &note, nil
+}
 
 // noteText is a note's text as it is stored: trimmed, 1 to store.MaxTaskNoteText characters, with the bundle and
 // the path its audit row names. Anything else is ErrInvalidTaskNote, before anything is sent.

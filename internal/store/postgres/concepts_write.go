@@ -17,8 +17,8 @@ import (
 
 // The concept write: one transaction. The concept's row is written by one statement that carries its guards — the
 // version the write read, and the lease rule — then what hangs under it (the version, the chunks, the links, the
-// tags, the near queue), and last the audit row; or none of it is. A write that changed nothing writes nothing but
-// its row.
+// tags, the near queue, the note of a handoff), and last the audit row; or none of it is. A write that changed
+// nothing writes nothing but its row.
 //
 // A write whose statement found the concept moved on since its read — another writer got there first — is read
 // again and sent again, a bounded number of times (writeRounds).
@@ -87,13 +87,13 @@ func (s *Store) UpsertConceptInSeq(ctx context.Context, c *store.Concept, b *sto
 
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func (s *Store) writeConcept(ctx context.Context, c *store.Concept, b *store.Bundle, draft bool, actor string, o store.WriteOptions) (store.UpsertConceptResult, error) {
-	if o.Handoff != "" {
-		// A note of a task's journal is not stored here yet: refused before anything is written.
-		return store.UpsertConceptResult{}, fmt.Errorf("upsert concept: the handoff of a task's note: %w", ErrNotBuilt)
+	text, err := handoffOf(o, c, b)
+	if err != nil {
+		return store.UpsertConceptResult{}, err
 	}
 	var read int
 	for range writeRounds {
-		res, at, err := s.writeOnce(ctx, c, b, draft, actor, o)
+		res, at, err := s.writeOnce(ctx, c, b, draft, actor, o, text)
 		if !errors.Is(err, errWriteAgain) {
 			return res, err
 		}
@@ -103,10 +103,11 @@ func (s *Store) writeConcept(ctx context.Context, c *store.Concept, b *store.Bun
 }
 
 // writeOnce is one read and one write of a concept. read is the version the read saw, for the conflict a write
-// answers when every round moved on.
+// answers when every round moved on. handoff is the note the write leaves in the task's journal when it changes a
+// stored task ("" when it carries none).
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
-func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle, draft bool, actor string, o store.WriteOptions) (res store.UpsertConceptResult, read int, err error) {
+func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle, draft bool, actor string, o store.WriteOptions, handoff string) (res store.UpsertConceptResult, read int, err error) {
 	key := b.Slug + "/" + c.Path
 	d := conceptDataOf(c, linkPaths(o.Links))
 	isTask := c.Type == okf.TaskType
@@ -114,10 +115,15 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 	if isTask && c.Rank != nil {
 		rank = c.Rank
 	}
+	var left *store.TaskNote
 	err = s.transact(ctx, func(tx *sql.Tx) error {
 		stored, chunks, err := readStored(ctx, tx, key)
 		if err != nil {
 			return fmt.Errorf("upsert concept: %w", err)
+		}
+		if handoff != "" && stored == nil {
+			// A handoff goes with the write that changes a stored task: nothing under the key leaves none.
+			return fmt.Errorf("upsert concept: the task of the handoff is not there: %w", store.ErrNotFound)
 		}
 		switch {
 		case stored == nil && o.ExpectedVersion > 0:
@@ -167,6 +173,14 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 				return err
 			}
 			id = stored.ID
+			if handoff != "" {
+				// After the version, before the audit row: the write's guards are the note's.
+				note, err := addHandoff(ctx, tx, id, o.Audit.TokenID, handoff)
+				if err != nil {
+					return fmt.Errorf("upsert concept: %w", err)
+				}
+				left = note
+			}
 		}
 		created, version := stored == nil, 1
 		if stored != nil {
@@ -177,7 +191,7 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 				return fmt.Errorf("upsert concept: %w", err)
 			}
 		}
-		res = store.UpsertConceptResult{ID: id, Changed: true, Version: version, Created: created}
+		res = store.UpsertConceptResult{ID: id, Changed: true, Version: version, Created: created, Note: left}
 		return nil
 	})
 	if err == nil && o.Audit != nil {
