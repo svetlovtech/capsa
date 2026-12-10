@@ -52,6 +52,15 @@ func claimCarriesTheHoldersIdentity(t *testing.T, r store.Store) {
 	require.True(t, has)
 	assert.Equal(t, want, identityOf(&one))
 
+	// The queue's claim is the same request as a claim by id.
+	queued := seedTask(t, r, b, "tasks/queued")
+	fromQueue, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "tasks/q", tokenID(2), who, testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, queued, fromQueue.ConceptID)
+	assert.Equal(t, want, identityOf(&fromQueue.TaskLease), "written by the queue's claim and read back by it")
+	assert.Equal(t, who.Holder, fromQueue.Holder)
+
 	// The release takes the lease; the next claim names the holder alone, and the three are empty.
 	ok, err = r.ReleaseTaskLease(ctx, task, tokenID(1))
 	require.NoError(t, err)

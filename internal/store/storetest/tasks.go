@@ -39,8 +39,14 @@ func Tasks(t *testing.T, newStore Factory) {
 	t.Run("the janitor returns what ran out, lowest id first", func(t *testing.T) {
 		janitorReturnsWhatRanOut(t, newStore(t))
 	})
+	t.Run("a lease taken again before the janitor's pass stands", func(t *testing.T) {
+		aTakeoverKeepsItsLease(t, newStore(t))
+	})
 	t.Run("the claim carries the holder's identity", func(t *testing.T) {
 		claimCarriesTheHoldersIdentity(t, newStore(t))
+	})
+	t.Run("a write under a lease is refused by the two rules", func(t *testing.T) {
+		aWriteUnderALease(t, newStore(t))
 	})
 	t.Run("an identifier outside the grammar is refused", func(t *testing.T) {
 		claimRefusesAnIdentifierOutsideTheGrammar(t, newStore(t))
