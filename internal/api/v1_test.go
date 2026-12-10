@@ -115,8 +115,13 @@ func TestV1Routes(t *testing.T) {
 		if rt.method == http.MethodGet {
 			path += v1Query(rt.pattern)
 		}
-		r := call(t, f.h, rt.method, path, f.full, v1Body(rt))
+		r := v1Call(t, f.h, rt.method, path, f.full, rt.pattern)
 		require.Equal(t, status, r.status, "%s %s: %s", rt.method, rt.pattern, r.raw)
+		if rt.doc.archive {
+			// An archive answers, not JSON: its bytes are transfer_test.go's.
+			assert.Equal(t, http.StatusForbidden, call(t, f.h, rt.method, path, f.writer, "").status, "%s %s without the scope", rt.method, rt.pattern)
+			continue
+		}
 		derived, err := schemaType(rt.doc.answer)
 		require.NoError(t, err)
 		validator, err := derived.Resolve(nil)
@@ -146,7 +151,7 @@ func TestV1Routes(t *testing.T) {
 		if rt.method != http.MethodGet {
 			without = f.reader
 		}
-		assert.Equal(t, http.StatusForbidden, call(t, f.h, rt.method, path, without, v1Body(rt)).status, "%s %s without the scope", rt.method, rt.pattern)
+		assert.Equal(t, http.StatusForbidden, v1Call(t, f.h, rt.method, path, without, rt.pattern).status, "%s %s without the scope", rt.method, rt.pattern)
 	}
 }
 
@@ -206,7 +211,7 @@ func TestV1Index(t *testing.T) {
 	for _, tok := range []struct {
 		name, plaintext string
 		reads, writes   int
-	}{{"full", f.full, 12, 14}, {"reader", f.reader, 12, 0}, {"writer", f.writer, 0, 14}, {"other", f.other, 12, 14}} {
+	}{{"full", f.full, 13, 15}, {"reader", f.reader, 13, 0}, {"writer", f.writer, 0, 15}, {"other", f.other, 13, 15}} {
 		r := call(t, f.h, "GET", "/api/v1", tok.plaintext, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		require.Equal(t, APIVersion, r.obj()["version"], tok.name)

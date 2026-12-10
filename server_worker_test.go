@@ -1,12 +1,17 @@
 package capsa
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -307,4 +313,56 @@ func TestWorkerFoldsAndPrunesTheQueryLog(t *testing.T) {
 			assert.WithinDuration(t, time.Time{}.Add(tt.want.youngest), time.Time{}.Add(got.youngest), tolerance, "the youngest row's age")
 		})
 	}
+}
+
+// The worker finishes an import that came over /api/v1 as it finishes any write: one pass of
+// indexOnce gives the pending chunks their vectors and, in the same tick, its nearOnce makes the
+// near edges. The route does neither.
+func TestWorkerFinishesAnImportOverTheAPI(t *testing.T) {
+	client := testdb.New(t)
+	srv := NewServer(&Config{HelixURL: urlLocalHelix}, embed.NewFake(store.VectorDim))
+	logger, logs := logging()
+	require.NoError(t, srv.Start(t.Context(), client, logger))
+	admin, _, err := srv.svc.CreateToken(t.Context(), "test", "admin", []string{store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	full, tok, err := srv.svc.CreateToken(t.Context(), "test", "agent", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	post := func(path, plaintext, contentType string, r io.Reader) int {
+		req := httptest.NewRequest(http.MethodPost, path, r)
+		req.Header.Set("Authorization", "Bearer "+plaintext)
+		req.Header.Set("Content-Type", contentType)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		return rec.Code
+	}
+	require.Equal(t, http.StatusCreated, post("/api/admin/bundles", admin, "application/json", strings.NewReader(`{"slug":"kb"}`)))
+
+	// A form, as a script sends it: a file's part to a file of the bundle.
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	for _, p := range []string{"a", "b", "c"} {
+		w, err := mw.CreateFormFile(p+".md", "file.md")
+		require.NoError(t, err)
+		_, err = io.WriteString(w, "---\ntype: Note\n---\n# "+p+"\n\n"+p+" the note.\n")
+		require.NoError(t, err)
+	}
+	require.NoError(t, mw.Close())
+	require.Equal(t, http.StatusOK, post("/api/v1/bundles/kb/import", full, mw.FormDataContentType(), &body))
+	waiting, err := srv.svc.NearWaiting(t.Context())
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, waiting, "the route makes no edge: the concepts wait for the worker")
+
+	logs.Reset()
+	srv.indexOnce(t.Context())
+	waiting, err = srv.svc.NearWaiting(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, waiting, "indexOnce, and its nearOnce in the same tick, finished the import")
+	assert.Contains(t, logs.String(), "capsa: near edges made")
+	assert.Contains(t, logs.String(), "concepts=3", "the three concepts of the import")
+	v, err := srv.svc.GetConcept(t.Context(), tok, "kb", "a")
+	require.NoError(t, err)
+	edges, pending, err := srv.svc.NearEdges(t.Context(), v)
+	require.NoError(t, err)
+	assert.False(t, pending)
+	assert.Len(t, edges, 2, "the two other concepts of the bundle")
 }
