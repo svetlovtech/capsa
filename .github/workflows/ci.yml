@@ -73,7 +73,9 @@ jobs:
   # -------------------------------------------------------------------------
   # Test: the suite against a real HelixDB server (the pinned image's binary,
   # copied out once; every test binary starts its own server and the packages
-  # run in parallel), with -race, shuffled, and a coverage gate on the total.
+  # run in parallel) and a real PostgreSQL server (a container of the database
+  # image, built here from the tree), with -race, shuffled, and a coverage
+  # gate on the total.
   # -------------------------------------------------------------------------
   # The unit tests and the tests with the server, in one go test ./...: the
   # live tests are the job after this one.
@@ -87,6 +89,11 @@ jobs:
       # Every test binary spawns its own server from this binary (the harness,
       # internal/testdb): its graph is emptied at every test.
       HELIX_BIN: /usr/local/bin/helix-server
+      # Every test binary starts its own container of this image as its
+      # PostgreSQL server (internal/testdb). It is built below from the tree:
+      # never a published one, so the tests depend on nothing a pull request
+      # has not merged.
+      PG_IMAGE: capsa-db:ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,10 +115,17 @@ jobs:
           docker rm helix-extract
           chmod 0755 /usr/local/bin/helix-server
 
+      # The database image (Dockerfile.db) takes one file from the tree, its
+      # NOTICE, and two packages of PostgreSQL's own repository.
+      - name: Build the database image
+        run: docker build -f Dockerfile.db -t "$PG_IMAGE" .
+
       # A skip is not a pass: without a server the database tests would skip
       # and the job would go green on nothing.
       - name: A server is configured
-        run: test -n "$HELIX_BIN" || test -n "$HELIX_URL"
+        run: |
+          test -n "$HELIX_BIN" || test -n "$HELIX_URL"
+          test -n "$PG_IMAGE" || test -n "$PG_BIN" || test -n "$DATABASE_URL"
 
       - name: Test
         run: go test -race -shuffle=on -count=1 -coverprofile=coverage.out ./...

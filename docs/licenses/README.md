@@ -46,6 +46,18 @@ What the verification on 2026-12-03 found:
   (CSS and the name table, with the copyright and licence metadata kept), ship
   unmodified conversions, or obtain Adobe's permission.
 
+## The database image's NOTICE
+
+`Dockerfile.db` builds an image of PostgreSQL with pgvector and pg_textsearch,
+all three under the PostgreSQL Licence, which asks that the copyright notice
+travel with a copy. [`CAPSA-DB-NOTICE.txt`](CAPSA-DB-NOTICE.txt) holds the
+three copyright lines and the licence's text, and the image carries it at
+`/usr/share/doc/capsa-db/NOTICE`. The texts were read on 2026-12-10:
+postgres.org/about/licence, pgvector's `LICENSE` at v0.8.7, and pg_textsearch's
+copyright file in Debian (Tiger Data, 2025-2026; its upstream `LICENSE` at
+v1.6.1 carries no copyright line). [postgresql.md](../postgresql.md) §1 names
+the image and its versions.
+
 ## The dependencies in the binaries
 
 [`scripts/thirdparty.sh`](../../scripts/thirdparty.sh) lists every module the
@@ -59,16 +71,18 @@ under a module. It exits non-zero on a licence it does not recognise and on a
 `NOTICE` file be reproduced with a derivative work when there is one; the
 script is how the repository knows when there is.
 
-What it finds today, on this tree (2026-12-05, 16 modules):
+What it finds today, on this tree (2026-12-10, 18 modules):
 
 | Bundled | Module | Version | Licence | NOTICE |
 | --- | --- | --- | --- | --- |
 | direct | `github.com/google/jsonschema-go` | v0.4.3 | MIT | none |
 | direct | `github.com/helixdb/helix-db/sdks/go` (the HelixDB client) | v0.5.0 | Apache-2.0 | none |
+| direct, tests only | `github.com/jackc/pgx/v5` (the PostgreSQL driver) | v5.13.0 | MIT | none |
 | direct | `github.com/joho/godotenv` | v1.5.1 | MIT | none |
 | direct | `github.com/modelcontextprotocol/go-sdk` (the MCP SDK) | v1.9.0 | Apache-2.0 and MIT | none |
 | direct | `github.com/spf13/cobra` | v1.10.2 | Apache-2.0 | none |
 | direct | `go.yaml.in/yaml/v3` | v3.0.6 | Apache-2.0 and MIT, by file | one (reproduced) |
+| direct | `golang.org/x/term` | v0.48.0 | BSD-3-Clause | none |
 | direct, tests only | `github.com/stretchr/testify` | v1.12.1 | MIT | — |
 | indirect | `github.com/inconshreveable/mousetrap` | v1.1.0 | Apache-2.0 | none |
 | indirect | `github.com/segmentio/asm` | v1.1.3 | MIT | none |
@@ -77,14 +91,18 @@ What it finds today, on this tree (2026-12-05, 16 modules):
 | indirect | `github.com/yosida95/uritemplate/v3` | v3.0.2 | BSD-3-Clause | none |
 | indirect | `golang.org/x/oauth2` | v0.36.0 | BSD-3-Clause | none |
 | indirect | `golang.org/x/sync` | v0.22.0 | BSD-3-Clause | none |
-| indirect | `golang.org/x/sys` | v0.47.0 | BSD-3-Clause | none |
+| indirect | `golang.org/x/sys` | v0.50.0 | BSD-3-Clause | none |
 | indirect | `golang.org/x/time` | v0.15.0 | BSD-3-Clause | none |
 
 The HelixDB client came with `internal/helixdb` on 2026-12-04,
-v0.5.0, zero dependencies of its own; the database driver and the migration
-tool of the store before it are gone with their indirect modules, and the
-table above is what the script lists on the tree that has the store on the
-graph.
+v0.5.0, zero dependencies of its own; the migration tool of the store before
+it is gone with its indirect modules.
+
+The PostgreSQL driver came back for the store on PostgreSQL:
+`github.com/jackc/pgx/v5` v5.13.0, MIT (`Copyright (c) 2013-2021 Jack
+Christensen`, the module's `LICENSE`; no `NOTICE`), read on 2026-12-10. No
+release binary bundles it yet, since only the tests import it: it enters
+`THIRD-PARTY.md` when the store does, and the script writes its notice then.
 
 The one NOTICE file is `go.yaml.in/yaml/v3`'s. That module is not a dual
 licence: its `LICENSE` splits by file — the files ported from libyaml are under

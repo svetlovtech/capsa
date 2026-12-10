@@ -1,0 +1,176 @@
+package testdb
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net/url"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// hasProbe: the database holds the tests' own table. Nothing of it is of any schema.
+func hasProbe(ctx context.Context, tb testing.TB, db *sql.DB) bool {
+	tb.Helper()
+	var has bool
+	require.NoError(tb, db.QueryRowContext(ctx, `SELECT to_regclass('testdb_probe') IS NOT NULL`).Scan(&has))
+	return has
+}
+
+// pgDatabases is how many databases of that name the server holds: one, or none after a drop.
+func pgDatabases(ctx context.Context, tb testing.TB, srv *pgServer, name string) int {
+	tb.Helper()
+	var n int
+	require.NoError(tb, srv.admin.QueryRowContext(ctx, `SELECT count(*) FROM pg_database WHERE datname = $1`, name).Scan(&n))
+	return n
+}
+
+// The database is the test's alone: what one test made, the next one does not see. Two tests in a row, each through NewPG.
+func TestEachTestGetsAnEmptyDatabase(t *testing.T) {
+	t.Run("the first makes a table", func(t *testing.T) {
+		db := NewPG(t).DB(t)
+		require.False(t, hasProbe(t.Context(), t, db), "an empty database to begin with")
+		_, err := db.ExecContext(t.Context(), `CREATE TABLE testdb_probe (k text)`)
+		require.NoError(t, err)
+		require.True(t, hasProbe(t.Context(), t, db))
+	})
+	t.Run("the second sees none of it", func(t *testing.T) {
+		db := NewPG(t).DB(t)
+		require.False(t, hasProbe(t.Context(), t, db), "the first test's table went with its database")
+	})
+}
+
+// Two handles of one test are two databases: a subtest and its parent never share one.
+func TestTwoHandlesAreTwoDatabases(t *testing.T) {
+	first, second := NewPG(t), NewPG(t)
+	require.NotEqual(t, first.Name, second.Name)
+	_, err := first.DB(t).ExecContext(t.Context(), `CREATE TABLE testdb_probe (k text)`)
+	require.NoError(t, err)
+	require.False(t, hasProbe(t.Context(), t, second.DB(t)))
+}
+
+// The database is dropped with the test: nothing of it is left on the server.
+func TestPGDatabaseIsDroppedWithTheTest(t *testing.T) {
+	srv, err := sharedPG()
+	require.NoError(t, err)
+	var name string
+	t.Run("the test", func(t *testing.T) {
+		name = NewPG(t).Name
+		require.Equal(t, 1, pgDatabases(t.Context(), t, srv, name))
+	})
+	require.Zero(t, pgDatabases(context.Background(), t, srv, name))
+}
+
+// The image has both extensions, and the preload line is there: a test creates them in its own database.
+func TestPGHasBothExtensions(t *testing.T) {
+	db := NewPG(t).DB(t)
+	_, err := db.ExecContext(t.Context(), `CREATE EXTENSION vector`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(t.Context(), `CREATE EXTENSION pg_textsearch`)
+	require.NoError(t, err)
+	var vector, textsearch, server string
+	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT extversion FROM pg_extension WHERE extname = 'vector'`).Scan(&vector))
+	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT extversion FROM pg_extension WHERE extname = 'pg_textsearch'`).Scan(&textsearch))
+	require.NoError(t, db.QueryRowContext(t.Context(), `SHOW server_version`).Scan(&server))
+	t.Logf("vector %s, pg_textsearch %s, PostgreSQL %s", vector, textsearch, server)
+	require.NotEmpty(t, vector)
+	require.NotEmpty(t, textsearch)
+}
+
+// Without a server, the message names the three ways to give the tests one: no DATABASE_URL, no PG_BIN, no Docker
+// on the PATH.
+func TestPGNoServerNamesTheThreeWays(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("PG_BIN", "")
+	t.Setenv("PG_IMAGE", "example.org/none:v99")
+	t.Setenv("PATH", "")
+	_, err := startPG(context.Background())
+	require.ErrorIs(t, err, errNoPGServer)
+	for _, way := range []string{"DATABASE_URL", "PG_BIN", "Docker"} {
+		require.Contains(t, err.Error(), way)
+	}
+}
+
+// PG_BIN that names no file is no server: the test skips, as without the variable.
+func TestPGBinaryThatIsNoFileSkips(t *testing.T) {
+	_, err := spawnPG(context.Background(), "/nonexistent/postgres")
+	require.ErrorIs(t, err, errNoPGServer)
+}
+
+// The server of PG_BIN keeps its socket in the cluster's working directory, so that it starts as a user on a
+// distribution whose own directory only root may write; the line of pg_textsearch and loopback alone come with it.
+func TestPGServerArgsKeepTheSocketInTheClusterDirectory(t *testing.T) {
+	args := pgServerArgs("/cluster/data", 54329, "/cluster")
+	require.Equal(t, []string{"-D", "/cluster/data", "-p", "54329",
+		"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=/cluster", "-c", pgPreload, "-c", "fsync=off"}, args)
+	for _, a := range args {
+		require.NotContains(t, a, "/var/run")
+	}
+}
+
+// A server that does not answer is a failure, not a skip: DATABASE_URL was set, and the tests that follow would
+// all pass on nothing.
+func TestPGAnUnansweringServerIsFatal(t *testing.T) {
+	// The wait for a server is cut here: the test is about the answer, not the wait.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := adoptPG(ctx, "postgres://postgres@127.0.0.1:1/postgres?sslmode=disable")
+	require.Error(t, err)
+	require.NotErrorIs(t, err, errNoPGServer)
+	require.ErrorContains(t, err, "does not answer")
+}
+
+// A connection string in the keyword form is refused by name, without quoting the address: it may carry a password.
+func TestPGRefusesAConnectionStringNotInURLForm(t *testing.T) {
+	_, err := adoptPG(context.Background(), "host=/var/run/postgresql dbname=postgres")
+	require.ErrorIs(t, err, errPGNotURL)
+	require.NotContains(t, err.Error(), "/var/run")
+}
+
+// The binary's own server, adopted: it answers what the tests need, and a database is made on it the same way.
+func TestPGAdoptsAServerThatAnswersWhatTheTestsNeed(t *testing.T) {
+	own, err := sharedPG()
+	require.NoError(t, err)
+	srv, err := adoptPG(context.Background(), own.dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = srv.admin.Close() })
+	_, err = srv.fresh(t).DB(t).ExecContext(t.Context(), `CREATE EXTENSION pg_textsearch`)
+	require.NoError(t, err)
+}
+
+// A role that is not a superuser's is refused on a real server: CREATE EXTENSION would fail in every test.
+func TestPGRefusesAServerWhereTheRoleIsNotASuperuser(t *testing.T) {
+	own, err := sharedPG()
+	require.NoError(t, err)
+	// The role's name carries the binary's pid: on an adopted server, another binary may make its own.
+	role := fmt.Sprintf("capsatest_plain_%d", os.Getpid())
+	_, err = own.admin.ExecContext(context.Background(), `CREATE ROLE `+role+` LOGIN`)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = own.admin.ExecContext(context.Background(), `DROP ROLE `+role) })
+	u, err := url.Parse(own.dsn)
+	require.NoError(t, err)
+	u.User = url.User(role)
+	_, err = adoptPG(context.Background(), u.String())
+	require.ErrorIs(t, err, errPGNotSuperuser)
+}
+
+// Each refusal names what the server lacks, and a server that lacks nothing is adopted.
+func TestPGRefusalNamesWhatTheServerLacks(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		needs  pgNeeds
+		refuse error
+	}{
+		{"not a superuser", pgNeeds{extensions: 2, preload: "pg_textsearch"}, errPGNotSuperuser},
+		{"an extension missing", pgNeeds{superuser: true, extensions: 1, preload: "pg_textsearch"}, errPGNoExtensions},
+		{"not preloaded", pgNeeds{superuser: true, extensions: 2}, errPGNotPreloaded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.ErrorIs(t, tc.needs.check(), tc.refuse)
+		})
+	}
+	require.NoError(t, pgNeeds{superuser: true, extensions: 2, preload: "pg_textsearch"}.check())
+}
