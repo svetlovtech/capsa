@@ -517,3 +517,62 @@ func TestTheTasksDeleteTakesItsEntriesWhole(t *testing.T) {
 	assert.Len(t, entriesOf(t, r, kept), 1, "the journal of a task the directory keeps stays")
 	assert.NotZero(t, nodeRow(ctx, r, b.Slug+"/"+keptEntry).ID())
 }
+
+// The tasks a concept stands behind are read from the HAS_NOTE edges that reach it: the task it was
+// written under, then the one a later write moved it to — the first gone from the answer — and the one
+// the relink pass hung it under when it was written before its task. Each with its id and its path. A
+// task, an ordinary concept and an unknown id stand behind none.
+func TestTasksBehind(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "journal")
+	const path, otherPath = "tasks/a", "tasks/other"
+	a, _ := seedTask(t, r, b, path)
+	other, _ := seedTask(t, r, b, otherPath)
+	ep := path + "/" + entryName
+	first, err := r.UpsertConceptIf(ctx, entry(b, ep, "step one"), actorImport, WriteOptions{
+		Imported: true, MustNotExist: true, UnderTask: &UnderTask{ConceptID: a, Path: path}})
+	require.NoError(t, err)
+
+	behind, err := r.TasksBehind(ctx, first.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []UnderTask{{ConceptID: a, Path: path}}, behind, "the task it was written under")
+
+	// A later write moves the entry to the other task: its edge goes with it.
+	_, err = r.UpsertConceptIf(ctx, entry(b, ep, "step two"), actorAgent, WriteOptions{
+		ExpectedVersion: 1, UnderTask: &UnderTask{ConceptID: other, Path: otherPath}})
+	require.NoError(t, err)
+	behind, err = r.TasksBehind(ctx, first.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []UnderTask{{ConceptID: other, Path: otherPath}}, behind, "the task it stood behind is gone from the answer")
+
+	// An entry written before its task stands behind none until the relink pass makes its edge.
+	note := LinkInput{Kind: okf.EdgeHasNote, Path: otherPath}
+	late := otherPath + "/" + entryName
+	lateEntry, err := r.UpsertConceptIf(ctx, entry(b, late, "before the task"), actorImport, WriteOptions{
+		Imported: true, MustNotExist: true, Links: []LinkInput{note}})
+	require.NoError(t, err)
+	behind, err = r.TasksBehind(ctx, lateEntry.ID)
+	require.NoError(t, err)
+	assert.Empty(t, behind, "no edge yet")
+	sources, err := r.RelinkSources(ctx, b.Slug, otherPath)
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	_, relinked, err := r.RelinkTo(ctx, sources[0], []LinkInput{note})
+	require.NoError(t, err)
+	require.True(t, relinked)
+	behind, err = r.TasksBehind(ctx, lateEntry.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []UnderTask{{ConceptID: other, Path: otherPath}}, behind, "the pass hung it under the task")
+
+	// A task — with a journal behind it — an ordinary concept and an unknown id stand behind none.
+	_, err = r.AddTaskNote(ctx, a, tokenID(1), "a note", AuditRow{TokenID: tokenID(1), Actor: actorAgent, Action: ActionTaskNote}, b, path)
+	require.NoError(t, err)
+	plain, err := r.UpsertConceptIf(ctx, concept(b.ID, "notes/plain", "no task"), actorAgent, WriteOptions{MustNotExist: true})
+	require.NoError(t, err)
+	for _, id := range []int64{a, other, plain.ID, 999_999, 0} {
+		behind, err := r.TasksBehind(ctx, id)
+		require.NoError(t, err)
+		assert.Empty(t, behind, "id %d", id)
+	}
+}

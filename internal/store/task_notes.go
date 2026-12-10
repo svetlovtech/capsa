@@ -1,10 +1,12 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -345,6 +347,39 @@ func (r *Repo) taskNoteEdges(ctx context.Context, conceptIDs []int64) ([]noteEdg
 		}
 	}
 	return edges, nil
+}
+
+// TasksBehind is the tasks a concept stands behind today: a HAS_NOTE edge runs from each of them to
+// it, as an entry of a journal hangs under its task — each with its id and its path, in path order.
+// Only a Task is answered, and a concept behind no task, or no concept, has none: no id, no request.
+// The read is bounded by the concept it starts from. A write of the concept asks the lease of each,
+// beside the one its new file names (WriteOptions.UnderTask): a file that drops x-capsa-task or
+// names another task leaves a journal only by its holder's hand.
+func (r *Repo) TasksBehind(ctx context.Context, conceptID int64) ([]UnderTask, error) {
+	const op = "tasks behind"
+	if conceptID <= 0 {
+		return nil, nil
+	}
+	q := helix.ReadQuery("tasks_behind")
+	q.VarAs("tasks", helix.G().N(helix.NodeID(uint64(conceptID))).In(helixdb.EdgeHasNote).
+		Where(helix.PredEq(propType, okf.TaskType)).ValueMap(propID, propPath))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("tasks"), &out); err != nil {
+		return nil, opErr(op, err)
+	}
+	rows, err := Rows(out["tasks"])
+	if err != nil {
+		return nil, opErr(op, err)
+	}
+	tasks := make([]UnderTask, 0, len(rows))
+	for i := range rows {
+		if err := rows[i].Err(); err != nil {
+			return nil, opErr(op, err)
+		}
+		tasks = append(tasks, UnderTask{ConceptID: rows[i].ID(), Path: rows[i].Str(propPath)})
+	}
+	slices.SortFunc(tasks, func(a, b UnderTask) int { return cmp.Compare(a.Path, b.Path) })
+	return tasks, nil
 }
 
 // CountTaskNotes is how many notes each of the tasks conceptIDs carries, by
