@@ -7,8 +7,6 @@ import "testing"
 // The list only shrinks: a port takes names off it.
 func TestSearchStubs(t *testing.T) {
 	familyStubs(t, "search", []string{
-		"EnsureSubstring",
-		"FillTextNorm",
 		"SearchFTS",
 		"SearchGrep",
 		"SearchVector",
