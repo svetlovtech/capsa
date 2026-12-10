@@ -28,7 +28,7 @@
 - **eval** — `capsa eval run --rerank MODEL` asks the reranker on every question of its arm, whatever the switch of the mode says; the report names the model only when it ordered an answer, and a run where it ordered none exits 1.
 - **adminui** — the console's texts name `memory_store` as the catalog does: the empty states of Browse, Hygiene, Map and Replay, and the help of the `write` scope on Tokens, which names the writers a token gets.
 - **lint** — `OKF-I014`'s message names `memory_store`, the tool that refuses a file without frontmatter.
-- **clients** — capsa follows no redirect from an endpoint it speaks with (the embeddings endpoint, the reranker, the release check, the HelixDB server), and an error that leaves one of them names a class: a status with its code, a transport error or a timeout, never the provider's own text or address, which its own log keeps.
+- **clients** — capsa follows no redirect from the embeddings endpoint, the reranker, the release check, the probe of `capsa ready` or the HelixDB server. The error of each but the last is a class — a status with its code, a transport error, a timeout — and never the provider's own text or address, which its own log keeps; of the HelixDB server only an exchange that did not complete names one. An endpoint reached through a redirect, http to https or a proxy, now fails with its status: name the address it ends at.
 
 ## [0.4.0] - 2026-12-09
 
