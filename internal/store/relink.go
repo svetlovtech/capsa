@@ -234,3 +234,24 @@ func (r *Repo) RelinkBundle(ctx context.Context, slug, path string, linksOf func
 	}
 	return edges, nil
 }
+
+// CountLinks returns how many LINKS edges leave the concepts of the bundle,
+// whoever made them: one count, alone in its request. A read an import makes
+// before it links the bundle again, to know how many of the links the pass
+// made. An unknown bundle has none.
+func (r *Repo) CountLinks(ctx context.Context, bundleID string) (int, error) {
+	const op = "count links"
+	q := helix.ReadQuery("count_links")
+	bundle := q.ParamString("bundle", bundleID)
+	q.VarAs("n", helix.G().NWithLabelWhere(helixdb.LabelBundle, helix.SourceEq("id", bundle)).
+		Out(helixdb.EdgeHasConcept).OutE(helixdb.EdgeLinks).Count())
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("n"), &out); err != nil {
+		return 0, opErr(op, err)
+	}
+	n, err := countOf(out["n"])
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", op, err)
+	}
+	return int(n), nil
+}

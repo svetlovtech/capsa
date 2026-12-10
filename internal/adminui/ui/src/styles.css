@@ -1187,7 +1187,8 @@ code {
   font-weight: 600;
 }
 
-.filters select {
+.filters select,
+.usage-head select {
   min-height: 32px;
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--color-border-strong);
@@ -1408,6 +1409,60 @@ code {
 
 .release-check {
   margin-left: var(--space-2);
+}
+
+/* «Use of the models»: the head of the block carries the window's control at
+   its right. A row is named by its use, in the body's ink, and the model and
+   the host stand under the name in the muted ink: the name breaks at its
+   dash and the line between the model and the host, never inside an
+   identifier. A figure never breaks. */
+.usage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin: var(--space-5) 0 var(--space-2);
+}
+
+.usage-head h2 {
+  margin: 0;
+}
+
+.usage-head label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.usage-head select {
+  margin-left: var(--space-1);
+}
+
+.usage-table tbody th {
+  color: var(--color-fg);
+  font-weight: 400;
+  white-space: normal;
+}
+
+/* A row's name is on the row's own ground, on a hover on the row's own. */
+.usage-table tbody th:first-child {
+  background: var(--color-raised);
+}
+
+.usage-table tbody tr:hover th:first-child {
+  background: var(--color-surface);
+}
+
+.usage-table td.num {
+  white-space: nowrap;
+}
+
+.usage-sub {
+  display: block;
+  margin-top: var(--space-1);
+  font-family: var(--font-mono);
+  color: var(--color-muted);
 }
 
 /* An age on every screen — the component When: the mono, small. */

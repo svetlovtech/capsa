@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
@@ -6,18 +6,22 @@ import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { ReleaseFigure } from './release.jsx'
 import { SYSTEM_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { switches, toolGroups } from './status-lines.js'
+import { FIRST_WINDOW, WINDOWS } from './usage-rows.js'
+import UseOfModels from './usage.jsx'
 
 // The state of the instance: the strip's figures, the indexing a bundle a
-// row, capsa's own memory and the tools' averages. A figure that is wrong
-// carries its reason and its way forward — once: one cause, one remedy, under
-// the figure the cause belongs to. Every number carries its own age.
+// row, capsa's own memory, the tools' averages and the use of the models. A
+// figure that is wrong carries its reason and its way forward — once: one
+// cause, one remedy, under the figure the cause belongs to. Every number
+// carries its own age.
 //
 // What is asked: /healthz and /status while the tab is visible, every
 // POLL_MS — two counts over the chunks, no walk over the listing;
-// /status?rows=1 (the indexing a bundle a row, which walks every chunk) and
-// /stats once a mount and on a refresh. No percentile is computed here from
-// a sample. /status is the whole installation's: to a token restricted to
-// its bundles it is refused whole, and the rows are read on /bundles, which
+// /status?rows=1 (the indexing a bundle a row, which walks every chunk),
+// /stats and /usage once a mount and on a refresh — the use of the models
+// again when its window is changed. No percentile is computed here from a
+// sample. /status is the whole installation's: to a token restricted to its
+// bundles it is refused whole, and the rows are read on /bundles, which
 // answers that token its bundles alone.
 //
 // The release check's line is the shell's: `release` is what its one reader
@@ -85,14 +89,20 @@ const PROVIDER_ISSUE = {
 
 export default function StateScreen({ release }) {
   // health: { data, at } | null. status: { data, at } | { restricted, at } | null.
-  // rows: { data, at } | null. stats: { data, at } | null — the last three are asked on a refresh alone.
+  // rows: { data, at } | null. stats: { data, at } | null. usage: { data, at } |
+  // { restricted, at } | null — the last three are asked on a refresh alone.
   const [health, setHealth] = useState(null)
   const [status, setStatus] = useState(null)
   const [rows, setRows] = useState(null)
   const [stats, setStats] = useState(null)
+  const [usage, setUsage] = useState(null)
+  // The use of the models is read over a window of days: the route's `days`.
+  const [usageDays, setUsageDays] = useState(FIRST_WINDOW)
   const [error, setError] = useState(null)
   const [rowsError, setRowsError] = useState(null)
   const [statsError, setStatsError] = useState(null)
+  const [usageError, setUsageError] = useState(null)
+  const usageAsk = useRef(0)
   const [refresh, setRefresh] = useState(0)
 
   const load = useCallback(async () => {
@@ -143,6 +153,28 @@ export default function StateScreen({ release }) {
     }
   }, [])
 
+  // The use of the models is the whole installation's: to a token restricted
+  // to its bundles the route answers 403, and the block says so. An answer
+  // that comes after the window was changed again is left alone.
+  const loadUsage = useCallback(async (days) => {
+    const ask = ++usageAsk.current
+    const at = Date.now()
+    try {
+      const data = await api.get(`/api/admin/usage?days=${days}`)
+      if (ask !== usageAsk.current) return
+      setUsage({ data, at })
+      setUsageError(null)
+    } catch (err) {
+      if (ask !== usageAsk.current) return
+      if (err.status === 403) {
+        setUsage({ restricted: true, at })
+        setUsageError(null)
+        return
+      }
+      setUsageError(err)
+    }
+  }, [])
+
   // The poll runs while the tab is visible and pauses when it is hidden.
   useEffect(() => {
     let timer = null
@@ -165,9 +197,10 @@ export default function StateScreen({ release }) {
   useEffect(() => {
     loadRows()
     loadStats()
+    loadUsage(usageDays)
     // The release was read at the shell's mount: a refresh reads it again.
     if (refresh > 0) release?.read()
-  }, [loadRows, loadStats, release?.read, refresh])
+  }, [loadRows, loadStats, loadUsage, usageDays, release?.read, refresh])
 
   if (!health && !status && !error) {
     return (
@@ -344,6 +377,32 @@ export default function StateScreen({ release }) {
           </div>
         </>
       )}
+
+      <div className="usage-head">
+        <h2>Use of the models</h2>
+        <label>
+          Last{' '}
+          <select
+            value={usageDays}
+            onChange={(e) => {
+              // Another window: the rows read over the old one never stand under the new one's head.
+              setUsage(null)
+              setUsageError(null)
+              setUsageDays(Number(e.target.value))
+            }}
+          >
+            {WINDOWS.map((d) => (
+              <option key={d} value={d}>
+                {d} days
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {usage?.restricted && <p className="state">The use of the models is the whole installation&apos;s: not answered to a token restricted to its bundles.</p>}
+      {!usage && !usageError && <Loading what="the use of the models" />}
+      {usageError && <Failure error={usageError} onRetry={() => setRefresh(refresh + 1)} />}
+      {usage?.data && <UseOfModels view={usage.data} status={s} updated={fresh(usage)} />}
     </View>
   )
 }

@@ -456,6 +456,39 @@ then with every one stale.
 The wider read costs nothing measurable: every row is within the spread of
 the runs.
 
+A created range on a search (`created_after` and `created_before` in
+[mcp.md](mcp.md) §6): two comparisons on the concept's `created_at`, the time
+of its first write, inside the traversal and in both modes. The lower bound is
+a `>` of the bound less a millisecond: for a property of whole milliseconds
+it keeps the bound's own instant. Measured 2026-12-09 on a throwaway server of the
+pinned image, one process, without `-race`, through the store's two searches:
+one bundle of 300 concepts and one of 3,000, one chunk each with a vector of
+1024 dimensions the test makes from the concept's index; `created_at` is
+written by the test's own hand, each concept at the year's share
+`(7i mod n) / n`; `limit = 20`; 15 runs after 2 warm-ups
+(`TestCreatedRangeCostOf300Concepts`, `TestCreatedRangeCostOf3000Concepts`).
+
+| Range | Concepts kept | Vector, p50 / p95 | Word, p50 / p95 | Hits outside the range |
+|---|---|---|---|---|
+| none | 300 | 13.6 / 18.0 ms | 10.3 / 19.6 ms | — |
+| every concept | 300 | 14.2 / 27.1 ms | 11.1 / 24.0 ms | 0 |
+| a tenth | 30 | 9.3 / 28.5 ms | 6.7 / 9.9 ms | 0 |
+| since the middle, one bound | 150 | 10.1 / 16.6 ms | 8.9 / 17.6 ms | 0 |
+| before the middle, one bound | 150 | 11.9 / 19.2 ms | 8.3 / 15.0 ms | 0 |
+| none | 3,000 | 79.2 / 102.0 ms | 38.9 / 52.3 ms | — |
+| every concept | 3,000 | 81.8 / 133.6 ms | 54.8 / 70.1 ms | 0 |
+| a tenth | 300 | 25.9 / 34.2 ms | 21.8 / 39.5 ms | 0 |
+| since the middle, one bound | 1,500 | 49.0 / 84.7 ms | 31.1 / 41.8 ms | 0 |
+| before the middle, one bound | 1,500 | 52.2 / 61.9 ms | 31.8 / 40.5 ms | 0 |
+
+- Under every range, in both modes, the answer is the exact order of the
+  concepts in range, and the recall at 5 against that order is 5 of 5. A range
+  that keeps every concept answers the search's own 20 rows, in order
+  (`TestARangeThatKeepsEveryConceptChangesNoHit`); no hit falls outside a range
+  (`TestASearchIsNarrowedToTheCreatedRange`).
+- `created_at` is under no index, and none is added: the engine's diagnostics
+  name the range `Concept.created_at (node range)`.
+
 A concept's nearest concepts, for the near edges ([design.md](design.md), "Near
 edges"). Measured 2026-12-09 on a throwaway server of the pinned image, one
 process, without `-race`: one bundle of 1,500 concepts and 6,000 chunks, every
