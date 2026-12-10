@@ -100,6 +100,17 @@ func TestPGBinaryThatIsNoFileSkips(t *testing.T) {
 	require.ErrorIs(t, err, errNoPGServer)
 }
 
+// The server of PG_BIN keeps its socket in the cluster's working directory, so that it starts as a user on a
+// distribution whose own directory only root may write; the line of pg_textsearch and loopback alone come with it.
+func TestPGServerArgsKeepTheSocketInTheClusterDirectory(t *testing.T) {
+	args := pgServerArgs("/cluster/data", 54329, "/cluster")
+	require.Equal(t, []string{"-D", "/cluster/data", "-p", "54329",
+		"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=/cluster", "-c", pgPreload, "-c", "fsync=off"}, args)
+	for _, a := range args {
+		require.NotContains(t, a, "/var/run")
+	}
+}
+
 // A server that does not answer is a failure, not a skip: DATABASE_URL was set, and the tests that follow would
 // all pass on nothing.
 func TestPGAnUnansweringServerIsFatal(t *testing.T) {

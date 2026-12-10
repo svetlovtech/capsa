@@ -273,9 +273,9 @@ func spawnPGOnce(ctx context.Context, bin string, port int) (*pgServer, error) {
 	}
 	t := newTail(40)
 	// The server lives as long as the test binary, never as a context: the context only names the moment of the start.
+	args := pgServerArgs(data, port, dir)
 	//nolint:gosec // G204, G702: the binary is PG_BIN's, the operator's own setting
-	cmd := exec.CommandContext(context.WithoutCancel(ctx), bin, "-D", data, "-p", strconv.Itoa(port),
-		"-c", "listen_addresses=127.0.0.1", "-c", pgPreload, "-c", "fsync=off")
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), bin, args...)
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = t, t
 	killWithParent(cmd)
@@ -298,6 +298,15 @@ func spawnPGOnce(ctx context.Context, bin string, port int) (*pgServer, error) {
 		return nil, fmt.Errorf("%w — the last lines of the server's output:\n%s", err, t)
 	}
 	return srv, nil
+}
+
+// pgServerArgs is the command line of a server of one's own after its binary: loopback alone, nothing synced to disk,
+// pg_textsearch loaded, and the socket inside the cluster's working directory. A distribution's server keeps its lock
+// file beside its socket, in a directory only root may write (/var/run/postgresql on Debian and Ubuntu), and ends
+// there before the first connection when the directory is its own default.
+func pgServerArgs(data string, port int, dir string) []string {
+	return []string{"-D", data, "-p", strconv.Itoa(port),
+		"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=" + dir, "-c", pgPreload, "-c", "fsync=off"}
 }
 
 // open makes the pool through which a test's database is made and dropped.
