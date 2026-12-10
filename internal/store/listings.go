@@ -2,11 +2,17 @@ package store
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
 )
+
+// ErrListingNoPath marks a page of a listing whose row of the bundle carries no path: the walk's
+// cursor cannot move past such a row, so the walk ends here instead of asking for the page again.
+var ErrListingNoPath = errors.New("capsa: a listing's page carries no path")
 
 // ConceptSummary is a listing entry: what memory_list and the admin listing
 // show of a concept. BundleID is its bundle's uuid.
@@ -220,13 +226,19 @@ func (w *listingWalk[T]) askFor(wide int) int {
 
 // take keeps the rows that are the bundle's and under the prefix, up to the
 // limit; done says the walk left the bundle or enough rows are gathered, and
-// added is how many it kept.
+// added is how many it kept. A row of the bundle that carries no path ends
+// the walk by ErrListingNoPath: the cursor could not move past it.
 func (w *listingWalk[T]) take(rows []Row) (done bool, added int, err error) {
 	for i := range rows {
 		if key := rows[i].Str(propKey); !strings.HasPrefix(key, w.prefixKey) {
 			return true, added, rows[i].Err()
 		}
 		w.after = rows[i].Str(propPath)
+		if !rows[i].Has(propPath) {
+			// A page the cursor cannot move past would be asked again whole,
+			// for ever: the walk ends here, by an error.
+			return false, added, fmt.Errorf("%w: the page's row %d carries no path", ErrListingNoPath, i)
+		}
 		if w.skips(w.after) {
 			continue
 		}
