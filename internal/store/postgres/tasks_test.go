@@ -1,6 +1,7 @@
 package postgres_test
 
 import (
+	"context"
 	"database/sql"
 	"strings"
 	"testing"
@@ -427,4 +428,116 @@ func TestTaskWriteUnderAnotherTokensLeaseIsRefused(t *testing.T) {
 
 	_, err = r.UpsertConceptIn(t.Context(), release, b, "agent", releaseOptions(1, "tok1", ""))
 	require.NoError(t, err, "the holder writes")
+}
+
+// waitForALockWait blocks until a session of this database waits on a lock: the statement the test holds a row
+// against has reached that row. It fails the test when none waits in time.
+func waitForALockWait(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var waiting int
+		err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+			WHERE NOT l.granted AND a.datname = current_database()`).Scan(&waiting)
+		require.NoError(t, err)
+		if waiting > 0 {
+			return
+		}
+		require.True(t, time.Now().Before(deadline), "no session waited on the row")
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// lockTask holds a task's row in a transaction of the test's own: FOR UPDATE taken, the transaction left open for
+// the test's statements and its commit, rolled back at the test's end when it never committed.
+func lockTask(t *testing.T, ctx context.Context, db *sql.DB, task int64) *sql.Tx {
+	t.Helper()
+	held, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = held.Rollback() })
+	var id int64
+	require.NoError(t, held.QueryRowContext(ctx, `SELECT id FROM concepts WHERE id = $1 FOR UPDATE`, task).Scan(&id))
+	return held
+}
+
+// A claim is one statement on the database's clock: a second caller's statement waits on the row and judges the rule
+// again on the row as the first caller left it — and finds the lease taken. Two connections make the moment: one
+// holds the row with a lease that is not committed until the other's claim has reached it.
+func TestTaskClaimJudgesTheRowAgainAfterAWait(t *testing.T) {
+	r, db := storeWithItsDatabase(t)
+	ctx := t.Context()
+	b, err := r.UpsertBundle(ctx, "kb", "KB", "", "0.3", nil)
+	require.NoError(t, err)
+	task := seedTask(t, r, b, "a", "open")
+
+	first := lockTask(t, ctx, db, task.ID)
+	_, err = first.ExecContext(ctx, `UPDATE concepts SET lease_token = 'tok1', lease_claimed_at = now(),
+		lease_until = now() + interval '1 minute' WHERE id = $1`, task.ID)
+	require.NoError(t, err)
+
+	type answered struct {
+		ok  bool
+		err error
+	}
+	second := make(chan answered, 1)
+	go func() {
+		_, ok, err := r.ClaimTaskRowBy(ctx, task.ID, "tok2", claimant("second"), time.Minute)
+		second <- answered{ok, err}
+	}()
+	waitForALockWait(t, ctx, db)
+	require.NoError(t, first.Commit())
+
+	got := <-second
+	require.NoError(t, got.err)
+	assert.False(t, got.ok, "the second caller judged the rule again on the row as the first left it")
+	lease, ok, err := r.GetTaskLease(ctx, task.ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "tok1", lease.TokenID, "one winner")
+	assert.True(t, lease.Live)
+}
+
+// The janitor's clear is guarded: a lease renewed between its read and its clear keeps the lease, and its task is
+// neither cleared nor returned. Two connections make the moment: one holds the row against the janitor's clear
+// until it has renewed the lease. A task in the same state beside it is returned: the pass read the same list.
+func TestTaskJanitorKeepsALeaseRenewedUnderIt(t *testing.T) {
+	r, db := storeWithItsDatabase(t)
+	ctx := t.Context()
+	b, err := r.UpsertBundle(ctx, "kb", "KB", "", "0.3", nil)
+	require.NoError(t, err)
+	renewed := seedTask(t, r, b, "a", "in_progress")
+	cleared := seedTask(t, r, b, "c", "in_progress")
+	for _, task := range []store.UpsertConceptResult{renewed, cleared} {
+		_, ok, err := r.ClaimTaskRowBy(ctx, task.ID, "tok1", claimant("holder"), 0)
+		require.NoError(t, err)
+		require.True(t, ok, "a lease that ran out")
+	}
+
+	first := lockTask(t, ctx, db, renewed.ID)
+	type answered struct {
+		stale []store.StaleTask
+		err   error
+	}
+	pass := make(chan answered, 1)
+	go func() {
+		stale, err := r.ExpireTaskLeases(ctx, 10)
+		pass <- answered{stale, err}
+	}()
+	waitForALockWait(t, ctx, db)
+	_, err = first.ExecContext(ctx, `UPDATE concepts SET lease_until = now() + interval '1 hour' WHERE id = $1`, renewed.ID)
+	require.NoError(t, err)
+	require.NoError(t, first.Commit())
+
+	got := <-pass
+	require.NoError(t, got.err)
+	require.Len(t, got.stale, 1, "the lease renewed under the janitor is neither cleared nor returned")
+	assert.Equal(t, cleared.ID, got.stale[0].ConceptID)
+	lease, ok, err := r.GetTaskLease(ctx, renewed.ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.True(t, lease.Live, "the renewal stands")
+	assert.Equal(t, "tok1", lease.TokenID)
+	_, ok, err = r.GetTaskLease(ctx, cleared.ID)
+	require.NoError(t, err)
+	assert.False(t, ok, "the other lease was cleared and its task returned")
 }
