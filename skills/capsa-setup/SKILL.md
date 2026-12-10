@@ -23,8 +23,7 @@ Every message an installer meets, with its cause and its fix, is in
   `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh | sh`
   (it reads the current release from `releases/latest` itself; `--prefix DIR`, `--version vX.Y.Z`),
   or `go install github.com/svetlovtech/capsa/cmd/capsa@latest` (Go 1.27). The current release is
-  [the latest one](https://github.com/svetlovtech/capsa/releases/latest) — no document of capsa names
-  its number; to pin one, `@v<the release you read this at>`.
+  [the latest one](https://github.com/svetlovtech/capsa/releases/latest) — no document of capsa names its number; to pin one, `@v<the release you read this at>`.
 - [ ] The ports, 8116 and 6969: Linux `ss -ltn | grep -E ':(8116|6969) '`, macOS `lsof -nP -iTCP:8116 -iTCP:6969 -sTCP:LISTEN` —
   a line: taken (`--http-port` or `--helix-port` in step 2); none: free; neither command there: not checked — say so.
 - [ ] An embeddings endpoint — optional; without it a search answers by words alone.
@@ -33,8 +32,7 @@ Every message an installer meets, with its cause and its fix, is in
   written into its env file; with Docker, `--local-embeddings` keeps the text on the machine.
 - [ ] Say that `capsa serve` asks GitHub once a day whether a newer release is out — the running version in its `User-Agent`, nothing else; `CAPSA_UPDATE_CHECK=off` in the env file turns it off.
 - [ ] A price for the providers' tokens — optional: `CAPSA_EMBEDDINGS_USD_PER_MTOK` and `CAPSA_RERANK_USD_PER_MTOK`, the operator's figures in USD per million tokens — capsa knows no provider's price; with one set, `/api/admin/usage` estimates the dollars beside the tokens it counted; unset, the tokens stand alone.
-- [ ] Other databases of the installation — optional: `CAPSA_HELIX_DATABASES` names each, `name=address` apart by commas (a name is `a-z`, `0-9`, `-` and `_`, never `home`; an address is `http(s)://host[:port]`) — each a store of content; the server `CAPSA_HELIX_URL` names is the home, with the tokens and the users. `capsa config check` asks each of them.
-- [ ] A database behind an authenticating proxy: its key is `CAPSA_HELIX_API_KEY_<NAME>` — the name in upper case, `-` as `_`; a key for a database the table does not name is refused at load.
+- [ ] Other databases of the installation — optional: `CAPSA_HELIX_DATABASES` names each, `name=address` apart by commas (a name is `a-z`, `0-9`, `-` and `_`, never `home`; an address is `http(s)://host[:port]`) — each a store of content; the server `CAPSA_HELIX_URL` names is the home, with the tokens and the users. A database behind an authenticating proxy takes a key of its own, `CAPSA_HELIX_API_KEY_<NAME>` — the name in upper case, `-` as `_`. `capsa config check` asks each of them.
 
 ## 2. Install — `capsa init`
 
