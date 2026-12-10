@@ -51,7 +51,7 @@ func TestALiteralSearchIsNarrowedToTheCreatedRange(t *testing.T) {
 			in.BundleID = b.ID
 			var want [][2]any
 			for i := range concepts {
-				if !ats[i].Before(c.f.CreatedAfter) && !ats[i].After(c.f.CreatedBefore) {
+				if keptBy(ats[i], &c.f) {
 					want = append(want, [2]any{paths[i], 1})
 				}
 			}
@@ -72,6 +72,18 @@ func TestALiteralSearchIsNarrowedToTheCreatedRange(t *testing.T) {
 			assert.Equal(t, want, got, "the lines of the concepts in range alone, in the order of the keys")
 		})
 	}
+}
+
+// keptBy reports whether the filter's created range keeps a concept first written at at: a bound the filter does
+// not name keeps its side open.
+func keptBy(at time.Time, f *store.Filter) bool {
+	if !f.CreatedAfter.IsZero() && at.Before(f.CreatedAfter) {
+		return false
+	}
+	if !f.CreatedBefore.IsZero() && at.After(f.CreatedBefore) {
+		return false
+	}
+	return true
 }
 
 // Two things the key range alone does not make. The bundle clause keeps out a row that stands under the bundle's
@@ -96,7 +108,9 @@ func TestALiteralLineCarriesItsStalenessAndTheBundleClauseAloneKeepsARowOut(t *t
 	} {
 		storedWithLinks(t, s, kb, path, "needle "+path+"\n", "1")
 		if flag.name != "" {
-			_, err = db.ExecContext(ctx, `UPDATE concepts SET data = data || jsonb_build_object($2, $3) WHERE key = $1`, "kb/"+path, flag.name, flag.value)
+			raw, err := json.Marshal(map[string]any{flag.name: flag.value})
+			require.NoError(t, err)
+			_, err = db.ExecContext(ctx, `UPDATE concepts SET data = data || $2::jsonb WHERE key = $1`, "kb/"+path, string(raw))
 			require.NoError(t, err, path)
 		}
 	}

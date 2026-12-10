@@ -130,15 +130,14 @@ func TestRelinkClosesTheLinksOfACreatedPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, sources, "the concept names the path no more")
 
-	// An edge to a concept of the bundle, and its deletion: the edge goes with the target.
+	// An edge to a concept of the bundle, and the target's deletion: the edge goes with it, by the table's cascade.
+	// The row is deleted straight from the table: a write made in capsa is not the import's to take back.
 	storedWithLinks(t, s, kb, "notes/y", "---\ntype: Note\n---\nlinks: z\n", "3", store.LinkInput{Kind: "link", Path: "notes/z"})
 	n, err := s.CountLinks(ctx, kb.ID)
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
-	gone, kept, err := s.DeleteConceptsNotIn(ctx, kb.ID, []string{"notes/w", "notes/x", "notes/y"}, nil)
+	_, err = db.ExecContext(ctx, `DELETE FROM concepts WHERE key = $1`, "kb/notes/z")
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), gone, "z alone is deleted")
-	assert.Zero(t, kept)
 	n, err = s.CountLinks(ctx, kb.ID)
 	require.NoError(t, err)
 	assert.Zero(t, n, "the edge to a deleted concept goes with it")
@@ -153,8 +152,8 @@ func TestRelinkToNoLinksDropsTheCount(t *testing.T) {
 	ctx := t.Context()
 	kb, err := s.UpsertBundle(ctx, "kb", "kb", "", "0.3", json.RawMessage(`{}`))
 	require.NoError(t, err)
-	a := storedWithLinks(t, s, kb, "a", "---\ntype: Note\n---\nlinks: b\n", "1", store.LinkInput{Kind: "link", Path: "b"})
 	b := storedWithLinks(t, s, kb, "b", "b\n", "1")
+	a := storedWithLinks(t, s, kb, "a", "---\ntype: Note\n---\nlinks: b\n", "1", store.LinkInput{Kind: "link", Path: "b"})
 	n, err := s.CountLinks(ctx, kb.ID)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
