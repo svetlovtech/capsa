@@ -5,11 +5,15 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -77,7 +81,7 @@ const (
 )
 
 // settings are every variable LoadConfig reads.
-var settings = []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HTTP_ADDR", envLogLevel, envLogFormat,
+var settings = []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", envHelixDatabases, "CAPSA_HTTP_ADDR", envLogLevel, envLogFormat,
 	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
@@ -1160,5 +1164,160 @@ func TestNewServiceCarriesTheToolGroups(t *testing.T) {
 		svc, err := (&Config{Tools: groups}).NewService(nil, nil, slog.New(slog.DiscardHandler))
 		require.NoError(t, err)
 		assert.Equal(t, c.want, svc.ToolGroups(), "CAPSA_TOOLS=%q", c.variable)
+	}
+}
+
+// closedAddress is a loopback address nothing listens on: a request to it is refused at once.
+func closedAddress(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	address := "http://" + l.Addr().String()
+	require.NoError(t, l.Close())
+	return address
+}
+
+// The table of named databases: unset or empty names no other database; what is named is read in order, with
+// the key of its own setting when one is set.
+func TestNamedDatabasesLoad(t *testing.T) {
+	for _, empty := range []string{"", "   "} {
+		withDatabase(t)
+		t.Setenv(envHelixDatabases, empty)
+		cfg, err := LoadConfig("")
+		require.NoError(t, err)
+		assert.Empty(t, cfg.Databases, "no other database")
+	}
+	// A name of 32 is the longest, and the last rune counts.
+	withDatabase(t)
+	long := strings.Repeat("a", 31) + "_"
+	t.Setenv(envHelixDatabases, long+"="+closedAddress(t))
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	require.Len(t, cfg.Databases, 1)
+	assert.Equal(t, long, cfg.Databases[0].Name)
+
+	withDatabase(t)
+	t.Setenv(envHelixDatabases, "work=http://10.0.0.2:6969, notes-2=https://u:MARKER-database-password@notes.internal:6969 , plain=http://127.0.0.1:6969/")
+	t.Setenv(envDatabaseKeyPrefix+"WORK", "MARKER-database-key")
+	t.Setenv(envDatabaseKeyPrefix+"NOTES_2", " MARKER-notes-key ")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, []Database{
+		{Name: "work", URL: "http://10.0.0.2:6969", APIKey: "MARKER-database-key"},
+		{Name: "notes-2", URL: "https://u:MARKER-database-password@notes.internal:6969", APIKey: "MARKER-notes-key"},
+		{Name: "plain", URL: "http://127.0.0.1:6969/"},
+	}, cfg.Databases, "in the order named; the spaces around an entry are cut; the address and the key as written")
+	_, err = cfg.NewDatabaseClient("notes_2")
+	require.ErrorContains(t, err, `CAPSA_HELIX_DATABASES names no database "notes_2"`, "a key's spelling is not a name")
+}
+
+// Every refusal of the table names the setting and the name, and never an address: one may carry a password.
+func TestNamedDatabasesRefusedAtLoad(t *testing.T) {
+	const address = "http://u:MARKER-database-password@notes.internal:6969"
+	home := "http://127.0.0.1:6969"
+	tests := []struct{ name, table, want string }{
+		{"a name twice", "work=" + home + ",work=" + address, `CAPSA_HELIX_DATABASES: "work" is named twice`},
+		{"the home's name", "home=" + home, `CAPSA_HELIX_DATABASES: "home" is the database CAPSA_HELIX_URL names`},
+		{"an upper-case name", "Work=" + home, `CAPSA_HELIX_DATABASES: a name is 1 to 32 runes of a-z, 0-9, - and _, not "Work"`},
+		{"a name of 33", strings.Repeat("a", 33) + "=" + home, "CAPSA_HELIX_DATABASES: a name is 1 to 32 runes"},
+		{"a name of another shape", address, "CAPSA_HELIX_DATABASES: entry 1 is not name=address"},
+		{"no name", "=" + home, `CAPSA_HELIX_DATABASES: a name is 1 to 32 runes of a-z, 0-9, - and _, not ""`},
+		{"a space around the name", "work =" + home, `CAPSA_HELIX_DATABASES: a name is 1 to 32 runes of a-z, 0-9, - and _, not "work "`},
+		{"an empty entry", "work=" + home + ",,notes=" + home, "CAPSA_HELIX_DATABASES: entry 2 is not name=address"},
+		{"a trailing comma", "work=" + home + ",", "CAPSA_HELIX_DATABASES: entry 2 is not name=address"},
+		{"no address", "notes=", `CAPSA_HELIX_DATABASES: "notes" needs an http(s) address with a host`},
+		{"a path", "notes=" + address + "/db", `CAPSA_HELIX_DATABASES: "notes" needs an address with no path and no query`},
+		{"a query", "notes=" + address + "?x=1", `CAPSA_HELIX_DATABASES: "notes" needs an address with no path and no query`},
+		{"no scheme", "notes=notes.internal:6969", `CAPSA_HELIX_DATABASES: "notes" needs an http(s) address with a host`},
+		{"no host", "notes=http://", `CAPSA_HELIX_DATABASES: "notes" needs an http(s) address with a host`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := refusal(t, map[string]string{envHelixDatabases: tt.table})
+			assert.Contains(t, got, tt.want)
+			for _, part := range []string{"MARKER-database-password", "notes.internal", "127.0.0.1"} {
+				assert.NotContains(t, got, part, "no address reaches an error")
+			}
+		})
+	}
+
+	// A key for a database the table does not name is refused, an empty table included, its value left out.
+	for _, table := range []string{"", "work=" + home} {
+		got := refusal(t, map[string]string{envHelixDatabases: table, envDatabaseKeyPrefix + "NOTES": "MARKER-notes-key"})
+		assert.Contains(t, got, "CAPSA_HELIX_API_KEY_NOTES names no database of CAPSA_HELIX_DATABASES")
+		assert.NotContains(t, got, "MARKER-notes-key")
+	}
+	// A name under the other spelling is another database: in a key's setting - is _.
+	got := refusal(t, map[string]string{envHelixDatabases: "my-notes=" + home, envDatabaseKeyPrefix + "MYDB": ""})
+	assert.Contains(t, got, "CAPSA_HELIX_API_KEY_MYDB names no database")
+}
+
+// A Config built by hand is held to the rule of the table by Validate.
+func TestNamedDatabasesHeldByValidate(t *testing.T) {
+	require.NoError(t, (&Config{HelixURL: urlLocalHelix, Databases: []Database{{Name: "work", URL: "http://10.0.0.2:6969", APIKey: "k"}}}).Validate())
+	tests := []struct {
+		name string
+		dbs  []Database
+		want string
+	}{
+		{"the home", []Database{{Name: "home", URL: "http://10.0.0.2:6969"}}, `CAPSA_HELIX_DATABASES: "home" is the database CAPSA_HELIX_URL names`},
+		{"a name twice", []Database{{Name: "work", URL: "http://10.0.0.2:6969"}, {Name: "work", URL: "http://10.0.0.3:6969"}}, `CAPSA_HELIX_DATABASES: "work" is named twice`},
+		{"a name of another shape", []Database{{Name: "Work", URL: "http://10.0.0.2:6969"}}, "CAPSA_HELIX_DATABASES: a name is 1 to 32 runes"},
+		{"no name", []Database{{URL: "http://10.0.0.2:6969"}}, "CAPSA_HELIX_DATABASES: a name is 1 to 32 runes"},
+		{"an address with a path", []Database{{Name: "work", URL: "http://u:MARKER-database-password@10.0.0.2:6969/db"}}, `CAPSA_HELIX_DATABASES: "work" needs an address with no path and no query`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := (&Config{HelixURL: urlLocalHelix, Databases: tt.dbs}).Validate()
+			require.ErrorContains(t, err, tt.want)
+			assert.NotContains(t, err.Error(), "MARKER-database-password")
+			assert.NotContains(t, err.Error(), "10.0.0.")
+		})
+	}
+}
+
+// A client of a second server asks that server alone: the indexes are built on it, at the configured width,
+// and nothing is asked of the home — which here answers nothing.
+func TestDatabaseClientAsksItsOwnServer(t *testing.T) {
+	other := testdb.Another(t)
+	clearEnv(t)
+	t.Setenv("CAPSA_HELIX_URL", closedAddress(t))
+	t.Setenv(envHelixDatabases, "work="+other.URL())
+	t.Setenv(envEmbeddingsBaseURL, "http://127.0.0.1:1/v1")
+	t.Setenv(envEmbeddingsDim, "64")
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	require.Equal(t, uint(64), cfg.VectorWidth())
+	client, err := cfg.NewDatabaseClient("work")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	repo, err := cfg.NewRepoAt(context.Background(), client, cfg.VectorWidth())
+	require.NoError(t, err, "the indexes are built on the database named; the home, which answers nothing, is not asked")
+	require.NotNil(t, repo)
+	built, err := other.Ensure(context.Background(), cfg.VectorWidth())
+	require.NoError(t, err)
+	assert.Empty(t, built, "every index of the configured width is on that server already")
+}
+
+// A database's key travels on every request to it, as the home's does; a database without one sends none.
+func TestDatabaseClientSendsItsKey(t *testing.T) {
+	var saw atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		saw.Store(r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(`{"ready":true}`))
+	}))
+	t.Cleanup(srv.Close)
+	withDatabase(t)
+	t.Setenv(envHelixDatabases, "work="+srv.URL+",plain="+srv.URL)
+	t.Setenv(envDatabaseKeyPrefix+"WORK", "MARKER-database-key")
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	for name, want := range map[string]string{"work": "Bearer MARKER-database-key", "plain": ""} {
+		client, err := cfg.NewDatabaseClient(name)
+		require.NoError(t, err)
+		_, err = client.Reach(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, want, saw.Load(), name)
+		require.NoError(t, client.Close())
 	}
 }
