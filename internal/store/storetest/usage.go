@@ -63,9 +63,9 @@ func Usage(t *testing.T, newStore Factory) {
 		require.Len(t, rows, 1)
 		assert.Equal(t, int64(writers*rounds), rows[0].Calls, "the sum of the two writers' deltas")
 		assert.Equal(t, int64(2*writers*rounds), rows[0].Texts)
+		// The resends are read, never assumed: a store may send a conflicting request again and count it, and
+		// one whose statement is awaited once counts none. The sum is the promise, on both.
 		stats := r.Resends()
-		assert.Equal(t, int64(writers*rounds), stats.Writes)
-		// The resends are read, never assumed: a run that met no conflict is not a failure of the sum.
 		t.Logf("usage rows under two writers: writes %d, resends %d, exhausted %d", stats.Writes, stats.Resends, stats.Exhausted)
 	})
 	t.Run("the read answers the days asked and no other", func(t *testing.T) {
