@@ -244,6 +244,44 @@ func isRUVowel(r rune) bool {
 // fillBatch is how many chunks one statement of a fill sets.
 const fillBatch = 200
 
+// normWordsIndex is the index of the normalised word search: BM25 over text_norm, under the same configuration as
+// the word search's own. It is built when the setting is turned on and by nothing else: the ledger builds no index
+// an installation may never read.
+const normWordsIndex = "chunks_by_norm_words"
+
+// SetNormalisedWords turns the word search's opt-in normalisation (CAPSA_FTS_NORM=1) on or off. On, a write carries
+// each new chunk's text_norm and the word search reads that column; off, the column is left alone and the search
+// reads a chunk's text. The index over the column is built here, at the door every process passes and before the
+// first request, as the vector index is. The method answers nothing, so a build the server refused is kept and is
+// answered by the first search that needs the index. It is called before the first request: the two fields are not
+// guarded against a goroutine.
+func (s *Store) SetNormalisedWords(on bool) {
+	s.norm, s.normErr = on, error(nil)
+	if on {
+		s.normErr = s.ensureNormIndex(context.Background())
+	}
+}
+
+// textNormOf is the text_norm a new chunk is written with: its heading and its text, normalised, when the word
+// search's normalisation is on; nil — the column empty — when it is off.
+func textNormOf(on bool, heading, text string) *string {
+	if !on {
+		return nil
+	}
+	n := normChunkText(heading, text)
+	return &n
+}
+
+// ensureNormIndex builds the index of the normalised word search where the database has none. A second start
+// changes nothing.
+func (s *Store) ensureNormIndex(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS `+normWordsIndex+` ON chunks USING bm25 (text_norm) WITH (text_config = 'simple')`)
+	if err != nil {
+		return fmt.Errorf("the index of the normalised words: %w", mapErr(err))
+	}
+	return nil
+}
+
 // pageOfConcepts is the concepts of one page of a fill: their keys after the cursor, in key order.
 const pageOfConcepts = `SELECT c.id, c.key FROM concepts c WHERE c.key > $1 ORDER BY c.key LIMIT $2`
 

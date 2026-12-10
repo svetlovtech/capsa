@@ -10,7 +10,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// wordsIndex is the name of the word search's index in the schema.
+// wordsIndex is the name of the word search's index in the schema: the package's own constant, repeated because
+// this is the external test package.
 const wordsIndex = "chunks_by_words"
 
 // databaseWithoutWords is an empty database of the test's with pgvector alone: the ledger brings the tables to it,

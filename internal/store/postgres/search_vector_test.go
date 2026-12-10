@@ -22,8 +22,8 @@ func indexDefinition(t *testing.T, db *sql.DB) string {
 	return def
 }
 
-// The index of the vector search is built at the store's width: a store of no width builds none, a second start
-// changes nothing, and a store of another width takes the index to its own.
+// The index of the vector search is built when a store opens, at its width: a store of no width builds none, a
+// second start changes nothing, and a store of another width takes the index to its own.
 func TestTheIndexOfTheVectorSearchIsBuiltOverTheConfiguredWidth(t *testing.T) {
 	db := testdb.NewPG(t).DB(t)
 	for _, extension := range []string{"vector", "pg_textsearch"} {
@@ -31,13 +31,12 @@ func TestTheIndexOfTheVectorSearchIsBuiltOverTheConfiguredWidth(t *testing.T) {
 		require.NoError(t, err)
 	}
 	ctx := t.Context()
-	narrow, err := NewDim(ctx, db, 3)
+	_, err := NewDim(ctx, db, 0)
 	require.NoError(t, err)
-
-	require.NoError(t, (&Store{db: db}).ensureVectorIndex(ctx))
 	require.Empty(t, indexDefinition(t, db), "no width: no index")
 
-	require.NoError(t, narrow.ensureVectorIndex(ctx))
+	narrow, err := NewDim(ctx, db, 3)
+	require.NoError(t, err)
 	def := indexDefinition(t, db)
 	require.Contains(t, def, "USING hnsw")
 	require.Contains(t, def, "vector(3)")
