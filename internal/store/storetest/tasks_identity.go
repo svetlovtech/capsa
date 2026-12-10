@@ -12,7 +12,7 @@ import (
 )
 
 // identityOf is what a lease names of its holder's session, harness and machine.
-func identityOf(l store.TaskLease) [3]string {
+func identityOf(l *store.TaskLease) [3]string {
 	return [3]string{l.Session, l.Harness, l.Machine}
 }
 
@@ -25,31 +25,32 @@ func claimCarriesTheHoldersIdentity(t *testing.T, r store.Store) {
 	b := seedBundle(t, r, "who")
 	task := seedTask(t, r, b, "tasks/one")
 	who := store.Claimant{Holder: "worker", Session: "ses_abc123", Harness: "opencode", Machine: "vps-1"}
-	want := identityOf(store.TaskLease{Session: who.Session, Harness: who.Harness, Machine: who.Machine})
+	full := store.TaskLease{Session: who.Session, Harness: who.Harness, Machine: who.Machine}
+	want := identityOf(&full)
 
 	// The claim's own request wrote them and read them back.
 	got, ok, err := r.ClaimTaskRowBy(ctx, task, tokenID(1), who, testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, want, identityOf(got.TaskLease))
+	assert.Equal(t, want, identityOf(&got.TaskLease))
 	assert.Equal(t, who.Holder, got.Holder)
 
 	// A renewal keeps who took the lease: only the end moves.
 	renewed, ok, err := r.RenewTaskLease(ctx, task, tokenID(1), testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, want, identityOf(renewed))
+	assert.Equal(t, want, identityOf(&renewed))
 
 	// The board's read, and the point read.
 	leases, err := r.ListTaskLeases(ctx, b.ID)
 	require.NoError(t, err)
 	require.Len(t, leases, 1)
-	assert.Equal(t, want, identityOf(leases[0]))
+	assert.Equal(t, want, identityOf(&leases[0]))
 	assert.Equal(t, who.Holder, leases[0].Holder)
 	one, has, err := r.GetTaskLease(ctx, task)
 	require.NoError(t, err)
 	require.True(t, has)
-	assert.Equal(t, want, identityOf(one))
+	assert.Equal(t, want, identityOf(&one))
 
 	// The release takes the lease; the next claim names the holder alone, and the three are empty.
 	ok, err = r.ReleaseTaskLease(ctx, task, tokenID(1))
@@ -59,7 +60,7 @@ func claimCarriesTheHoldersIdentity(t *testing.T, r store.Store) {
 	next, ok, err := r.ClaimTaskRowBy(ctx, task, tokenID(2), store.Claimant{Holder: "other"}, testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, [3]string{}, identityOf(next.TaskLease), "a claim that names nobody leaves the three empty")
+	assert.Equal(t, [3]string{}, identityOf(&next.TaskLease), "a claim that names nobody leaves the three empty")
 	assert.Equal(t, "other", next.Holder)
 
 	// The janitor takes a lease that ran out with its identity.
@@ -75,7 +76,7 @@ func claimCarriesTheHoldersIdentity(t *testing.T, r store.Store) {
 	after, ok, err := r.ClaimTaskRowBy(ctx, lost, tokenID(4), store.Claimant{Holder: "later"}, testLease)
 	require.NoError(t, err)
 	require.True(t, ok, "in progress and free, it is claimable")
-	assert.Equal(t, [3]string{}, identityOf(after.TaskLease), "the janitor cleared the identity with the lease")
+	assert.Equal(t, [3]string{}, identityOf(&after.TaskLease), "the janitor cleared the identity with the lease")
 }
 
 // Each of the three identifiers is refused outside its grammar, through the claim by the id and through the
@@ -119,7 +120,7 @@ func claimRefusesAnIdentifierOutsideTheGrammar(t *testing.T, r store.Store) {
 		got, ok, err := r.ClaimTaskRowBy(ctx, task, tokenID(1), who, testLease)
 		require.NoError(t, err)
 		require.True(t, ok)
-		assert.Equal(t, [3]string{value, value, value}, identityOf(got.TaskLease))
+		assert.Equal(t, [3]string{value, value, value}, identityOf(&got.TaskLease))
 		has = true
 	}
 }
