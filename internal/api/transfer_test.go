@@ -212,7 +212,7 @@ func loggedV1(t *testing.T, logs io.Writer) (*service.Service, http.Handler, str
 func TestV1TransferNeedsItsScope(t *testing.T) {
 	f := newV1Fix(t)
 	importPath, exportPath := f.path("/bundles/{slug}/import", slugOps), f.path("/bundles/{slug}/export", slugOps)
-	ct, body := form(t, filePart{name: "howto/new", content: v1FormConcept})
+	ct, body := form(t, filePart{name: "howto/new.md", content: v1FormConcept})
 	assert.Equal(t, http.StatusForbidden, send(f.h, http.MethodPost, importPath, f.reader, ct, body).status, "an import needs write")
 	assert.Equal(t, http.StatusForbidden, send(f.h, http.MethodGet, exportPath, f.writer, "", "").status, "an export needs read")
 	assert.Equal(t, http.StatusUnauthorized, send(f.h, http.MethodPost, importPath, "", ct, body).status)
@@ -228,7 +228,7 @@ func TestV1TransferNeedsItsScope(t *testing.T) {
 	assert.Equal(t, aWrite, send(f.h, http.MethodPost, f.path("/bundles/{slug}/import", "else"), f.other, ct, body).status, "a foreign bundle's import: as every write into it")
 	foreign := held(t, &f, mustToken(t, &f, f.full), "else")
 	assert.Len(t, foreign, 1, "nothing reached the foreign bundle: its one concept, and not the form's")
-	assert.NotContains(t, foreign, "howto/new")
+	assert.NotContains(t, foreign, "howto/new.md")
 }
 
 // TestV1ExportIsWhatCapsaExportWrites: the archive's files are the directory capsa export writes,
@@ -326,18 +326,18 @@ func TestV1ImportRefusesBeforeAnythingIsStored(t *testing.T) {
 	assert.Equal(t, rows, rowCount(t, &f), "nothing was audited")
 
 	// A field of the form is not a file: it is not stored, and the file beside it is.
-	ct, body := form(t, filePart{name: "howto/from-form", content: "a field, not a file", field: true}, filePart{name: "howto/from-form", content: v1FormConcept})
+	ct, body := form(t, filePart{name: "howto/from-form.md", content: "a field, not a file", field: true}, filePart{name: "howto/from-form.md", content: v1FormConcept})
 	r := send(f.h, http.MethodPost, path, f.full, ct, body)
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	var got service.ImportStats
 	require.NoError(t, json.Unmarshal([]byte(r.raw), &got))
 	assert.Equal(t, 1, got.Created)
-	assert.Equal(t, v1FormConcept, held(t, &f, tok, slugOps)["howto/from-form"], "the field is not a file")
+	assert.Equal(t, v1FormConcept, held(t, &f, tok, slugOps)["howto/from-form.md"], "the field is not a file")
 
 	assert.Equal(t, http.StatusUnprocessableEntity, send(f.h, http.MethodPost, path, f.full, "application/json", `{"path":"tasks/first"}`).status, "not a form")
-	ct, body = form(t, filePart{name: "howto/cut", content: v1FormConcept})
+	ct, body = form(t, filePart{name: "howto/cut.md", content: v1FormConcept})
 	assert.Equal(t, http.StatusUnprocessableEntity, send(f.h, http.MethodPost, path, f.full, ct, body[:len(body)/2]).status, "a body cut before its end")
-	assert.NotContains(t, held(t, &f, tok, slugOps), "howto/cut", "a cut body stores nothing")
+	assert.NotContains(t, held(t, &f, tok, slugOps), "howto/cut.md", "a cut body stores nothing")
 }
 
 // TestV1ImportRefusesWhatLooksLikeASecret: a line that looks like a secret is 422 — the bundle, the
@@ -465,10 +465,10 @@ func TestV1TransferLeavesNoPrivateDirectory(t *testing.T) {
 	_, err := f.svc.ImportBundleWith(t.Context(), "test", smokeDir, slugOps, service.ImportOptions{})
 	require.NoError(t, err)
 	importPath, exportPath := f.path("/bundles/{slug}/import", slugOps), f.path("/bundles/{slug}/export", slugOps)
-	ct, good := form(t, filePart{name: "howto/from-form", content: v1FormConcept})
+	ct, good := form(t, filePart{name: "howto/from-form.md", content: v1FormConcept})
 	refusedCT, refused := form(t, filePart{name: "../zzrefused.md", content: "x\n"})
 	overCT, overBody := overCap()
-	cutCT, cut := form(t, filePart{name: "howto/cut", content: v1FormConcept})
+	cutCT, cut := form(t, filePart{name: "howto/cut.md", content: v1FormConcept})
 
 	for _, c := range []struct {
 		name   string
@@ -497,7 +497,7 @@ func TestV1TransferLeavesNoPrivateDirectory(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, left, "%s: the directory is gone at the end", c.name)
 	}
-	assert.Contains(t, held(t, &f, tok, slugOps), "howto/from-form", "the import stored its file")
+	assert.Contains(t, held(t, &f, tok, slugOps), "howto/from-form.md", "the import stored its file")
 }
 
 // v1Call is call for a line of /api/v1 whose body has a type of its own: an import's is a multipart
@@ -505,7 +505,7 @@ func TestV1TransferLeavesNoPrivateDirectory(t *testing.T) {
 func v1Call(t *testing.T, h http.Handler, method, path, jwt, pattern string) resp {
 	t.Helper()
 	if pattern == "/bundles/{slug}/import" {
-		ct, body := form(t, filePart{name: "howto/from-form", content: v1FormConcept})
+		ct, body := form(t, filePart{name: "howto/from-form.md", content: v1FormConcept})
 		return send(h, method, path, jwt, ct, body)
 	}
 	return call(t, h, method, path, jwt, v1Body(route{method: method, pattern: pattern}))
