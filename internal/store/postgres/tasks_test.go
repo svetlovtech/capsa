@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"database/sql"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -566,4 +567,132 @@ func TestTaskJanitorKeepsALeaseRenewedUnderIt(t *testing.T) {
 	_, ok, err = r.GetTaskLease(ctx, cleared.ID)
 	require.NoError(t, err)
 	assert.False(t, ok, "the other lease was cleared and its task returned")
+}
+
+// The janitor's clear names the token it read: a claim that lands on the task between the read and the clear — by
+// another token, whose lease ran out again before the clear reached the row — is neither cleared nor returned by this
+// pass, and the next pass clears it. Two connections make the moment: one holds the row against the janitor's clear.
+func TestTaskJanitorSeesATakeoverBetweenTheReadAndTheClear(t *testing.T) {
+	r, db := storeWithItsDatabase(t)
+	ctx := t.Context()
+	b, err := r.UpsertBundle(ctx, "kb", "KB", "", "0.3", nil)
+	require.NoError(t, err)
+	task := seedTask(t, r, b, "a", "in_progress")
+	_, ok, err := r.ClaimTaskRowBy(ctx, task.ID, "tok1", claimant("first"), 0)
+	require.NoError(t, err)
+	require.True(t, ok, "a lease that ran out")
+
+	first := lockTask(t, db, task.ID)
+	type answered struct {
+		stale []store.StaleTask
+		err   error
+	}
+	pass := make(chan answered, 1)
+	go func() {
+		stale, err := r.ExpireTaskLeases(ctx, 10)
+		pass <- answered{stale, err}
+	}()
+	waitForALockWait(t, db)
+	_, err = first.ExecContext(ctx, `UPDATE concepts SET lease_token = 'tok2', lease_holder = 'second',
+		lease_until = now() - interval '1 second' WHERE id = $1`, task.ID)
+	require.NoError(t, err)
+	require.NoError(t, first.Commit())
+
+	got := <-pass
+	require.NoError(t, got.err)
+	assert.Empty(t, got.stale, "the lease changed since the read: nothing is cleared, nothing is returned")
+	lease, ok, err := r.GetTaskLease(ctx, task.ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "tok2", lease.TokenID, "the claim that landed keeps its lease")
+	assert.False(t, lease.Live)
+
+	stale, err := r.ExpireTaskLeases(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, stale, 1, "the next pass clears it and returns it")
+	assert.Equal(t, "second", stale[0].Holder)
+	_, ok, err = r.GetTaskLease(ctx, task.ID)
+	require.NoError(t, err)
+	assert.False(t, ok)
+}
+
+// rankOfPath is the stored rank of the task at the path, nil when it has none.
+func rankOfPath(t *testing.T, r store.Store, path string) *int64 {
+	t.Helper()
+	tasks, err := r.ListConceptsByType(t.Context(), "kb", "Task", store.TypedQuery{})
+	require.NoError(t, err)
+	for i := range tasks {
+		if tasks[i].Path == path {
+			return tasks[i].Rank
+		}
+	}
+	t.Fatalf("no task %s", path)
+	return nil
+}
+
+// The fill gives a task that has no rank its creation time, in milliseconds, and keeps a rank that stands; after it
+// the queue hands the older first. A task without a rank is made here by a statement: the one write gives every task
+// its rank, so a page never meets one without.
+func TestTaskFillGivesTheCreationTime(t *testing.T) {
+	r, db := storeWithItsDatabase(t)
+	ctx := t.Context()
+	b, err := r.UpsertBundle(ctx, "kb", "KB", "", "0.3", nil)
+	require.NoError(t, err)
+	const base = 1_700_000_000
+	older := seedTask(t, r, b, "older", "open")
+	newer := seedTask(t, r, b, "newer", "open")
+	for i, id := range []int64{older.ID, newer.ID} {
+		_, err := db.ExecContext(ctx, `UPDATE concepts SET rank = NULL, created_at = to_timestamp($1::double precision) WHERE id = $2`,
+			base+int64(5*i), id)
+		require.NoError(t, err)
+	}
+	assert.Nil(t, rankOfPath(t, r, "older"))
+
+	filled, err := r.FillTaskRanks(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 2, filled)
+	assert.Equal(t, int64(base*1000), *rankOfPath(t, r, "older"), "the rank is the creation time, in milliseconds")
+	assert.Equal(t, int64((base+5)*1000), *rankOfPath(t, r, "newer"))
+	filled, err = r.FillTaskRanks(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, filled, "idempotent: a second pass finds nothing")
+
+	for _, path := range []string{"older", "newer"} {
+		got, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "", "tok1", claimant("w"), time.Minute)
+		require.NoError(t, err)
+		require.True(t, ok, path)
+		assert.Equal(t, path, got.Path, "claimed after the fill, the oldest ready first")
+	}
+}
+
+// A task behind a page of one rank is reached: the queue's statement walks the board's order past the candidates a
+// worker cannot take — more than a page of tasks of one rank, each waiting for a dependency — to the first that is
+// ready.
+func TestTaskQueueReachesPastAPageOfOneRank(t *testing.T) {
+	r := newEmptyStore(t)
+	ctx := t.Context()
+	b, err := r.UpsertBundle(ctx, "kb", "KB", "", "0.3", nil)
+	require.NoError(t, err)
+	seedTask(t, r, b, "tasks/gate", "in_progress")
+	atOneRank := func(path string, id int64) {
+		t.Helper()
+		require.NoError(t, r.SetTaskRank(ctx, id, 5, "tok1", store.AuditRow{TokenID: "tok1"}, b, path))
+	}
+	const blocked = 55
+	for i := range blocked {
+		path := fmt.Sprintf("tasks/a-%03d", i)
+		id := seedTask(t, r, b, path, "open", store.LinkInput{Kind: "depends_on", Path: "tasks/gate"})
+		atOneRank(path, id.ID)
+	}
+	ready := seedTask(t, r, b, "tasks/z-ready", "open")
+	atOneRank("tasks/z-ready", ready.ID)
+
+	got, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "", "tok1", claimant("w"), time.Minute)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "tasks/z-ready", got.Path, "the first ready task, behind a page of one rank")
+	assert.Equal(t, ready.ID, got.ConceptID)
+	_, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "", "tok2", claimant("w"), time.Minute)
+	require.NoError(t, err)
+	assert.False(t, ok, "the rest waits for the gate")
 }
