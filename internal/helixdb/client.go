@@ -42,7 +42,8 @@ type config struct {
 
 // WithHTTPClient replaces the transport: a seam for the tests' fault
 // injections alone; no path of the product takes it. The default client sets
-// no timeout: each request's context decides. A redirect is followed by neither: the one capsa builds and this.
+// no timeout: each request's context decides. A client given here follows no
+// redirect either, as the one capsa builds does.
 func WithHTTPClient(hc *http.Client) Option {
 	return func(c *config) {
 		if hc != nil {

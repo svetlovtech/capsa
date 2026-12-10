@@ -180,7 +180,10 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 // READINESS_ADDR may hold a path, a query or a user name. A call that ran out of its time is a timeout.
 func probeClass(err error) error {
 	var ne net.Error
-	if errors.As(err, &ne) && ne.Timeout() || errors.Is(err, context.DeadlineExceeded) {
+	if errors.As(err, &ne) && ne.Timeout() {
+		return errors.New("timeout")
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
 		return errors.New("timeout")
 	}
 	return errors.New("transport error")
