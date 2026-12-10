@@ -134,7 +134,7 @@ COMMENT ON TABLE task_notes IS 'A note in a task''s journal. It is not OKF conte
 CREATE INDEX task_notes_of_task ON task_notes (concept_id, id DESC);
 
 CREATE TABLE audit_log (
-    seq       bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    seq       bigint      PRIMARY KEY,
     at        timestamptz(3) NOT NULL DEFAULT now(),
     action    text        COLLATE "C" NOT NULL,
     bundle_id text        COLLATE "C",
