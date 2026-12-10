@@ -109,6 +109,16 @@ func TestComposeNetworks(t *testing.T) {
 	assert.Equal(t, []string{"db"}, doc.Services["helix"].Networks, "the engine's network holds capsa alone")
 	assert.Equal(t, []string{"db", "tools"}, doc.Services["capsa"].Networks, "capsa alone is on both")
 	assert.Equal(t, []string{"tools"}, doc.Services["embeddings"].Networks, "never on the engine's network")
+
+	// Every service of the file, not three: one added and given `db` fails here.
+	var onDB []string
+	for name, svc := range doc.Services {
+		if slices.Contains(svc.Networks, "db") {
+			onDB = append(onDB, name)
+		}
+	}
+	slices.Sort(onDB)
+	assert.Equal(t, []string{"capsa", "helix"}, onDB, "the engine and capsa alone name the engine's network")
 }
 
 // The `local-embeddings` profile is opt-in: one service more, and capsa pointed
