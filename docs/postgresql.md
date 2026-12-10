@@ -189,3 +189,84 @@ live, and still under that name. Revoked twice, it writes no second row.
 row still held its name. The same guarded write frees the name, and no audit
 row is written: the revoke's row named the token. A live token, a renamed
 one and an unknown id answer false.
+
+### The audit log and the change feed
+
+An audit row is one row of `audit_log`, written by the write it records or by
+`Audit` and `WriteAudit` in a transaction of its own. `seq`, `at`, `action`,
+`bundle_id`, `path` and `changed` are columns; `data` is one jsonb holding the
+token, the actor, the bundle's slug and the detail. A bundle that is gone
+keeps its id on the row and names itself in the detail.
+
+The head of the log is its newest `seq`. A row takes its number under a lock
+held to its commit, so no number is still in flight below the head.
+
+| Method | The statement | The index it reads |
+| --- | --- | --- |
+| `Audit`, `WriteAudit` | one transaction: the audit row | `audit_log_pkey` |
+| `AuditAfter` | `WHERE seq > $1 ORDER BY seq LIMIT $2` | `audit_log_pkey` |
+| `Changes`, `ChangesOf` | one statement: the page `WHERE seq > $1 … ORDER BY seq LIMIT $n`, and the head beside it | `audit_log_pkey` |
+| `RecentChanges` | the same page, `ORDER BY seq DESC` | `audit_log_pkey`, backwards |
+
+A page of the feed and the head are one statement, so they are one snapshot:
+a row that commits under a reader is in the page or under the head it is
+answered, never between the two. The statement answers one row even when the
+page is empty: the head alone. A limit of zero or less is no rows, and the
+head still.
+
+The page's filters are the statement's own: the feed's kinds, `changed`, the
+token's bundles and — `ChangesOf` alone — the path. A row of another bundle,
+or of none, is never read for a restricted token. A row answers identifiers
+and a version alone: of the detail, two keys are read where the row stands,
+the slug of a bundle that is gone and the version, and the rest never leaves
+the database.
+
+`ChangesOf` with no path answers an empty page and the head: no row of a
+concept stands without a path, and a row of a bundle as a whole is not one
+of them.
+
+### The seek by a time
+
+`FirstChangeSince` is one statement: `SELECT min(seq) FROM audit_log WHERE
+at >= $1`. Every audit row is searched, the hidden ones among them. No row
+at or after the time answers false; a time before the first row answers the
+first row. The answer is exact after a step of the clock: it is the smallest
+number among the rows at or after the time, whatever order their times came
+in.
+
+`audit_log_by_at (at, seq)` is the index of the seek. The planner reads it
+when few rows are at or after the time, and the primary key, with the time as
+a filter, when most are.
+
+### The pulse
+
+The pulse is two walks over a window, each one statement, newest first, cut
+to a number of rows.
+
+| Method | The statement | The index it reads |
+| --- | --- | --- |
+| `ChangeTicks` | `WHERE changed AND action = ANY($1) AND at >= $2 … ORDER BY seq DESC LIMIT $n` | `audit_log_pkey`, backwards |
+| `QueryTicks` | `WHERE at >= $1 … ORDER BY id DESC LIMIT $n` | `query_log_pkey`, backwards |
+
+The bundle restriction is a filter of each statement. On the query log the
+bound is met by the rows answered: a row of another bundle is not read, and
+`cut` is true only when the rows kept reached the number asked for.
+`QueryTicks` never names the query's text: of a row's `data` it reads the
+latency, the count of the results and the bundle.
+
+### The usage
+
+A usage row is one day's use of one provider: one row of `usage` by a day, a
+role, a kind, a model and a host. It records use, not knowledge: it is grown,
+never audited and in no feed.
+
+`GrowUsage` is one statement for every delta:
+`INSERT … SELECT * FROM unnest(…) ON CONFLICT (day, role, kind, model, host)
+DO UPDATE SET calls = usage.calls + EXCLUDED.calls …`. Two writers of one
+row leave the sum of their deltas. A statement may not touch one row twice,
+so the deltas of one key are summed before it is sent.
+
+`UsageRows` reads `WHERE day > $1 ORDER BY day DESC, role DESC, kind DESC,
+model DESC, host DESC LIMIT $2`. `$1` is the day before `since`, and a day is
+UTC's. The primary key `(day, role, kind, model, host)`, read backwards,
+serves it: the newest day first, and inside a day the rows in one fixed order.
