@@ -360,19 +360,30 @@ suite's data — a few dozen chunks of 1024 dimensions, read with
 ## 6. The links
 
 ## 7. The audit
-
 The audit log and the change feed over it, the query log, the usage and the
-tokens: each is a table of its own, and none holds OKF content. A family
-adds its part here as it moves.
+tokens: each is a table `0001_store_tables.sql` made, and none holds OKF
+content. `0003_records.sql` changes three of them as the statements here need
+them:
 
-### The query log
+| Table | What `0003_records.sql` adds | What a query filters or orders by |
+| --- | --- | --- |
+| `audit_log` | `audit_log_by_at (at, seq)` | the pulse's walk of the feed over a window of time |
+| `query_log` | `query_log_by_at (at, id)` | the prune, the oldest rows first; the pulse's walk, the newest |
+| `tokens` | `tokens_newest_first (created_at DESC, id DESC)`; the two unique indexes renamed `token.name` and `token.hash` | the listing, newest first; a create's refused name and hash |
+| `tokens` | `created_at` to the microsecond | two tokens made one after the other, listed in that order |
+
+
+#### The query log
 
 A logged search is one row of `query_log`: no counter, no audit row, a
 transaction of its own, so a search never waits for the change feed's number.
 `id` is the row's own number: unique where the time ties at a millisecond,
 and the key of every listing. `tool`, `mode` and `at` are columns; the rest is
 `data`, one jsonb. The query is content: it is stored as written, and no
-statement reads it but one that answers the row.
+statement reads it but one that answers the row. One text is not stored: a
+query with a NUL character in it is refused by jsonb, and the row is not
+written. The sender drops the error, as it drops every error of a logged
+search: the search is answered, and its row of the log is missing.
 
 | Method | The statement | The index it reads |
 | --- | --- | --- |
@@ -410,10 +421,13 @@ loses no row: the rows after it stand after the watermark.
 
 The prune deletes folded rows alone: `id` up to the watermark and `at`
 before the time given, the oldest first, at most `limit`, in one statement.
-A log never folded keeps every row, and the statistics lose nothing of what
-is deleted.
+Its page is read from `query_log_by_at` in the index's own order. The delete
+then finds those rows in the table, and at 2,000 rows reads it whole, by a
+hash join with the page (2026-12-10): the planner's choice at that size. A
+log never folded keeps every row, and the statistics lose nothing of what is
+deleted.
 
-### The tokens
+#### The tokens
 
 A bearer token is one row of `tokens`. `name` and `hash` are columns under
 their own unique indexes; `created_at`, `last_used_at` and `revoked_at` are
@@ -449,6 +463,91 @@ live, and still under that name. Revoked twice, it writes no second row.
 row still held its name. The same guarded write frees the name, and no audit
 row is written: the revoke's row named the token. A live token, a renamed
 one and an unknown id answer false.
+
+#### The audit log and the change feed
+
+An audit row is one row of `audit_log`, written by the write it records or by
+`Audit` and `WriteAudit` in a transaction of its own. `seq`, `at`, `action`,
+`bundle_id`, `path` and `changed` are columns; `data` is one jsonb holding the
+token, the actor, the bundle's slug and the detail. A bundle that is gone
+keeps its id on the row and names itself in the detail.
+
+The head of the log is its newest `seq`. A row takes its number under a lock
+held to its commit, so no number is still in flight below the head.
+
+| Method | The statement | The index it reads |
+| --- | --- | --- |
+| `Audit`, `WriteAudit` | one transaction: the audit row | `audit_log_pkey` |
+| `AuditAfter` | `WHERE seq > $1 ORDER BY seq LIMIT $2` | `audit_log_pkey` |
+| `Changes`, `ChangesOf` | one statement: the page `WHERE seq > $1 … ORDER BY seq LIMIT $n`, and the head beside it | the page `audit_that_changed`, a concept's rows `audit_of_path`; the head `audit_log_pkey`, backwards |
+| `RecentChanges` | the same page, `ORDER BY seq DESC` | `audit_that_changed`, backwards; `audit_of_bundle` under a restriction, then a sort |
+
+A page of the feed and the head are one statement, so they are one snapshot:
+a row that commits under a reader is in the page or under the head it is
+answered, never between the two. The statement answers one row even when the
+page is empty: the head alone. A limit of zero or less is no rows, and the
+head still.
+
+The page's filters are the statement's own: the feed's kinds, `changed`, the
+token's bundles and — `ChangesOf` alone — the path. A row of another bundle,
+or of none, is never read for a restricted token. A row answers identifiers
+and a version alone: of the detail, two keys are read where the row stands,
+the slug of a bundle that is gone and the version, and the rest never leaves
+the database.
+
+`ChangesOf` with no path answers an empty page and the head: no row of a
+concept stands without a path, and a row of a bundle as a whole is not one
+of them.
+
+#### The seek by a time
+
+`FirstChangeSince` is one statement: `SELECT min(seq) FROM audit_log WHERE
+at >= $1`. Every audit row is searched, the hidden ones among them. No row
+at or after the time answers false; a time before the first row answers the
+first row. The answer is exact after a step of the clock: it is the smallest
+number among the rows at or after the time, whatever order their times came
+in.
+
+Each index of the feed, the seek, the query log's page, the pulse and the
+prune is the one the planner chose for its statement, read from `EXPLAIN` on
+6,000 audit rows and 2,000 logged searches (2026-12-10). The seek alone is
+never answered from `audit_log_by_at`: the planner walks the primary key from
+the lowest number with the time as a filter, and stops at the first row at or
+after the time. That costs the rows before the time, so a recent time on a
+long log is the dear one.
+
+#### The pulse
+
+The pulse is two walks over a window, each one statement, newest first, cut
+to a number of rows.
+
+| Method | The statement | The index it reads |
+| --- | --- | --- |
+| `ChangeTicks` | `WHERE changed AND action = ANY($1) AND at >= $2 … ORDER BY seq DESC LIMIT $n` | `audit_log_by_at (at, seq)`, then a sort |
+| `QueryTicks` | `WHERE at >= $1 … ORDER BY id DESC LIMIT $n` | `query_log_by_at (at, id)` by a bitmap, then a sort |
+
+The bundle restriction is a filter of each statement. On the query log the
+bound is met by the rows answered: a row of another bundle is not read, and
+`cut` is true only when the rows kept reached the number asked for.
+`QueryTicks` never names the query's text: of a row's `data` it reads the
+latency, the count of the results and the bundle.
+
+#### The usage
+
+A usage row is one day's use of one provider: one row of `usage` by a day, a
+role, a kind, a model and a host. It records use, not knowledge: it is grown,
+never audited and in no feed.
+
+`GrowUsage` is one statement for every delta:
+`INSERT … SELECT * FROM unnest(…) ON CONFLICT (day, role, kind, model, host)
+DO UPDATE SET calls = usage.calls + EXCLUDED.calls …`. Two writers of one
+row leave the sum of their deltas. A statement may not touch one row twice,
+so the deltas of one key are summed before it is sent.
+
+`UsageRows` reads `WHERE day > $1 ORDER BY day DESC, role, kind, model, host
+LIMIT $2`. `$1` is the day before `since`, and a day is UTC's. The primary key
+`(day, role, kind, model, host)` serves it: the newest day first, and inside a
+day by role, kind, model and host.
 
 ## 8. The users
 

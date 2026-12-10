@@ -71,7 +71,7 @@ func chunkedWrite(t *testing.T, r store.Store, b *store.Bundle, path, file strin
 
 // seedVectors gives a concept's chunks the vectors the model made, one a chunk in their order. A concept changed
 // since the version given takes none.
-func seedVectors(t *testing.T, r store.Store, id int64, version int, model string, vecs ...[]float32) {
+func seedVectorsOf(t *testing.T, r store.Store, id int64, version int, model string, vecs ...[]float32) {
 	t.Helper()
 	ords := make([]int, len(vecs))
 	for i := range ords {
@@ -100,7 +100,7 @@ func seedNearThreeAs(t *testing.T, r store.Store, b *store.Bundle, o *store.Writ
 		id  int64
 		vec []float32
 	}{{a, axisVector(0)}, {m, nearMiddle()}, {d, axisVector(1)}} {
-		seedVectors(t, r, c.id, 1, modelNear, c.vec)
+		seedVectorsOf(t, r, c.id, 1, modelNear, c.vec)
 	}
 	return a, m, d
 }

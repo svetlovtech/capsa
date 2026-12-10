@@ -1,15 +1,12 @@
 package postgres
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"net/url"
 
 	// The driver of every statement: pgx under database/sql, as the tests' server opens a database.
 	_ "github.com/jackc/pgx/v5/stdlib"
-
-	"github.com/svetlovtech/capsa/internal/usage"
 )
 
 // driver is pgx registered under database/sql.
@@ -60,10 +57,4 @@ func Open(dsn string) (*sql.DB, error) {
 // waited for.
 func (s *Store) Close() error {
 	return s.db.Close() //nolint:wrapcheck // the driver's own error; no content and no address is in it
-}
-
-// Grow is the usage meter's sink (usage.Sink): every delta grows its row in one statement. A failed one is held
-// by the meter and sent again with its next flush.
-func (s *Store) Grow(ctx context.Context, deltas []usage.Delta) error {
-	return s.GrowUsage(ctx, deltas)
 }

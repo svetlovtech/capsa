@@ -42,7 +42,7 @@ func nearAsksPastItsOwnChunks(t *testing.T, r store.Store, count int) {
 		vecs[i] = axisVector(0)
 	}
 	big := chunkedWrite(t, r, b, "big", "big", &store.WriteOptions{}, texts...)
-	seedVectors(t, r, big.ID, big.Version, modelNear, vecs...)
+	seedVectorsOf(t, r, big.ID, big.Version, modelNear, vecs...)
 
 	made, _, err := r.NearPass(ctx, modelNear, "", 0)
 	require.NoError(t, err)
@@ -167,7 +167,7 @@ func nearChangedWriteDropsEdges(t *testing.T, r store.Store) {
 	assert.Equal(t, "a", edges[0].Path)
 
 	// d's new chunk gets its vector; the pass makes the three again.
-	seedVectors(t, r, d, rewritten.Version, modelNear, axisVector(1))
+	seedVectorsOf(t, r, d, rewritten.Version, modelNear, axisVector(1))
 	made, _, err := r.NearPass(ctx, modelNear, "", 0)
 	require.NoError(t, err)
 	assert.Equal(t, 3, made)
@@ -208,7 +208,7 @@ func nearModelSwitchMakesEdges(t *testing.T, r store.Store) {
 		id  int64
 		vec []float32
 	}{{a, axisVector(0)}, {m, nearMiddle()}, {d, axisVector(1)}} {
-		seedVectors(t, r, c.id, 1, modelSwitched, c.vec)
+		seedVectorsOf(t, r, c.id, 1, modelSwitched, c.vec)
 	}
 	made, _, err := r.NearPass(ctx, modelSwitched, "", 0)
 	require.NoError(t, err)
@@ -239,7 +239,7 @@ func nearMakesTheNearestEdges(t *testing.T, r store.Store) {
 	// A concept of another bundle, as near to a as m is: never a's neighbour.
 	other := seedBundle(t, r, "elsewhere")
 	x := seedChunked(t, r, other, "x", "x")
-	seedVectors(t, r, x, 1, modelNear, nearMiddle())
+	seedVectorsOf(t, r, x, 1, modelNear, nearMiddle())
 	ids := map[string]int64{"elsewhere/x": x, "near/a": a, "near/bare": bare, "near/d": d, "near/m": m}
 	assert.Equal(t, []string{"elsewhere/x", "near/a", "near/bare", "near/d", "near/m"}, nearWaiting(t, r, modelNear, ids),
 		"a concept is created waiting")
@@ -301,9 +301,9 @@ func nearCancelledMeanIsNoKey(t *testing.T, r store.Store) {
 		v[i] = 2
 		return v
 	}
-	seedVectors(t, r, m, 1, modelNear, nearMiddle())
-	seedVectors(t, r, cancel, 1, modelNear, axisVector(0), opposite)
-	seedVectors(t, r, scaledConcept, 1, modelNear, twice(0), twice(1))
+	seedVectorsOf(t, r, m, 1, modelNear, nearMiddle())
+	seedVectorsOf(t, r, cancel, 1, modelNear, axisVector(0), opposite)
+	seedVectorsOf(t, r, scaledConcept, 1, modelNear, twice(0), twice(1))
 
 	made, _, err := r.NearPass(ctx, modelNear, "", 0)
 	require.NoError(t, err)

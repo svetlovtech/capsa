@@ -168,6 +168,8 @@ func Tokens(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		assert.Nil(t, got.LastUsedAt, "another token's touch is not its use")
 
+		entries, err := r.RecentAudit(ctx, 100)
+		require.NoError(t, err)
 		before := time.Now()
 		require.NoError(t, r.TouchToken(ctx, tok.ID))
 		got, err = r.GetTokenByHash(ctx, "hash-1")
@@ -175,6 +177,9 @@ func Tokens(t *testing.T, newStore Factory) {
 		require.NotNil(t, got.LastUsedAt)
 		assert.WithinDuration(t, before, *got.LastUsedAt, time.Second)
 		assert.False(t, got.LastUsedAt.Before(got.CreatedAt))
+		after, err := r.RecentAudit(ctx, 100)
+		require.NoError(t, err)
+		assert.Len(t, after, len(entries), "a use is no row")
 	})
 
 	// A revoke frees the name: the next token under that name is another
