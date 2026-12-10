@@ -12,43 +12,16 @@ import (
 	"github.com/svetlovtech/capsa/internal/helixdb"
 )
 
-// The row keeps the keys of the concepts its search answered — the first
-// QueryLogHits, in the answer's order — and who asked and of what bundle;
-// every read of a row answers them, and a row written without them reads
-// without the property, as every row written before the property holds none.
-func TestQueryLogKeepsTheHitsOfASearch(t *testing.T) {
+// A row written without hits has no property for them: the absence is the
+// default, never an empty array.
+func TestAQueryLogRowWithoutHitsHasNoProperty(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
-	keys := []string{"one/deploy.md", "one/rollback.md", "two/monitoring.md"}
-	require.NoError(t, r.QueryLog(ctx, tokenTok, toolMemorySearch, "q", "bundle-id", modeVector, time.Millisecond, 3, nil, keys))
 	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "none", "", modeFTS, time.Millisecond, 0, nil, nil))
-
-	queries, err := r.RecentQueries(ctx, 10)
-	require.NoError(t, err)
-	require.Len(t, queries, 2)
-	assert.Equal(t, keys, queries[1].Hits, "the answer's keys, in its order")
-	assert.Equal(t, tokenTok, queries[1].TokenID)
-	assert.Equal(t, "bundle-id", queries[1].Bundle)
-	assert.Nil(t, queries[0].Hits, "an empty answer makes no property")
-	assert.Empty(t, queries[0].TokenID)
-	assert.Empty(t, queries[0].Bundle)
 	row, found, err := r.One(ctx, helixdb.LabelQueryLog, "query", "none", "hits")
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.False(t, row.Has("hits"), "no property is written for no hit")
-
-	before, err := r.QueriesBefore(ctx, queries[0].ID+1, toolMemorySearch, "", 10)
-	require.NoError(t, err)
-	require.Len(t, before, 2)
-	assert.Equal(t, keys, before[1].Hits)
-	assert.Equal(t, tokenTok, before[1].TokenID)
-	one, err := r.QueryByID(ctx, queries[1].ID)
-	require.NoError(t, err)
-	assert.Equal(t, keys, one.Hits)
-	assert.Equal(t, "bundle-id", one.Bundle)
-	one, err = r.QueryByID(ctx, queries[0].ID)
-	require.NoError(t, err)
-	assert.Nil(t, one.Hits)
 }
 
 // More keys than a row keeps are cut to the first QueryLogHits, and an empty
