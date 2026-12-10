@@ -128,7 +128,9 @@ type listingWalk[T any] struct {
 // bundleListing is one listing of a bundle's concepts.
 type bundleListing[T any] struct {
 	// page builds a page: the filters beside the bound, the order and the
-	// properties of its rows.
+	// properties of its rows — the key and the path among them, for the walk
+	// reads the first to know it left the bundle and moves its cursor by the
+	// second.
 	page func() *Page
 	// size is how many rows a request asks while the listing has no limit.
 	size int

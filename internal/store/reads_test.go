@@ -1,9 +1,11 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -201,6 +203,28 @@ func TestReadCountsCountsTheUnreadAndTheUnopened(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), never, "a and d were never answered")
 	assert.Equal(t, int64(1), unopened, "b alone was answered and never opened")
+}
+
+// The counts read page after page to the bundle's end: the cursor of the walk is the path a page carries, so a
+// concept of its last page is counted as one of its first. The ask is bounded on purpose: a page read again and
+// again — one without the path was — ends here in an error, not in a walk that never ends.
+func TestReadCountsReadPastOnePage(t *testing.T) {
+	r := newRepo(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	b := seedBundle(t, r, "many")
+	seedBundle(t, r, "zz")
+	n := 2*listingPage + 3
+	seedMany(t, r, b, n, func(i int) string { return fmt.Sprintf("p/%04d", i) })
+	answered := useID(t, r, "many", "p/0700")
+	opened := useID(t, r, "many", fmt.Sprintf("p/%04d", n-1))
+	require.NoError(t, r.GrowReads(ctx, []usage.Read{
+		{ConceptID: answered, Words: 2}, {ConceptID: opened, Vector: 1, Direct: 1},
+	}))
+	never, unopened, err := r.ReadCounts(ctx, "many")
+	require.NoError(t, err)
+	assert.Equal(t, int64(n-2), never, "every concept but the two read was never answered")
+	assert.Equal(t, int64(1), unopened, "one was answered and never opened")
 }
 
 // mustUse is the bundle's concepts with their reads, in path order.

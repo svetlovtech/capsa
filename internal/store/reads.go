@@ -236,8 +236,10 @@ func (q UseQuery) keeps(r Reads) bool {
 // concepts with the four properties at a time.
 func (r *Repo) ReadCounts(ctx context.Context, slug string) (neverReturned, returnedNeverOpened int64, err error) {
 	l := bundleListing[Reads]{
+		// The key says the walk that it left the bundle and the path is its cursor: a page read without the path
+		// is the first one again, and the walk would never end.
 		page: func() *Page {
-			return NewPage(helixdb.LabelConcept).In(propStatus, currentStatuses).Asc(propKey).Props(append([]string{propKey}, readsProps...)...)
+			return NewPage(helixdb.LabelConcept).In(propStatus, currentStatuses).Asc(propKey).Props(append([]string{propKey, propPath}, readsProps...)...)
 		},
 		size: listingPage,
 		of:   func(row *Row) (Reads, error) { return readsOf(row), row.Err() },
