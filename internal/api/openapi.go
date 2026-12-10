@@ -101,8 +101,8 @@ func openAPIDocument(routes []route) (*yaml.Node, error) {
 
 // documentIntro says what the API is, and what it has not.
 const documentIntro = "The routes of /api/v1, each behind the least scope that fits it: read for a read, " +
-	"write for a write. A token restricted to some bundles sees those alone: a foreign bundle answers 404 on a read " +
-	"and 403 on a write. GET /api/v1 answers the routes the calling token may call. An error is {\"detail\": …}. " +
+	"write for a write. A token restricted to some bundles sees those alone: a foreign bundle answers 404 on every route, " +
+	"like an unknown one. GET /api/v1 answers the routes the calling token may call. An error is {\"detail\": …}. " +
 	"Not in v1: CORS (a bearer token has no place in a browser), rate limits beyond the login's, webhooks, and the " +
 	"console's session cookie. A route marked planned is in this document and on no server yet."
 
@@ -201,7 +201,7 @@ func operationResponses(rt route) (*yaml.Node, error) {
 		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, schema})})},
 	)})
 	put(responses, "default", ymap(
-		nodePair{keyDescription, ystr("An error with {\"detail\": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.")},
+		nodePair{keyDescription, ystr("An error with {\"detail\": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope the token lacks, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.")},
 		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, errorSchema()})})},
 	))
 	return responses, nil

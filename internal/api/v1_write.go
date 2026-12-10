@@ -15,7 +15,7 @@ import (
 // section edited, a concept deprecated. Their bodies are the memory tools'
 // inputs without the bundle — the bundle is the path's — and a field means
 // here what it means there. Each is behind the write scope; the bundle must
-// exist (404) and one outside a restricted token's list is refused (403);
+// exist (404), and one outside a restricted token's list answers the same;
 // the write is audited as api:<token name>. The service writes the audit
 // row in the request of the write itself: the handler adds nothing.
 
