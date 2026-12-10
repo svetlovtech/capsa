@@ -36,6 +36,12 @@ func (s *Store) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths 
 	if err != nil {
 		return 0, 0, err
 	}
+	// A prune that stops on an error has deleted what it deleted: the feed is told of it on every way out.
+	defer func() {
+		if gone > 0 {
+			s.ping()
+		}
+	}()
 	var slug string
 	if audit != nil && len(candidates) > 0 {
 		// A row names the bundle by its slug.
@@ -49,9 +55,6 @@ func (s *Store) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths 
 			return gone, kept, err
 		}
 		gone, kept = gone+deleted, kept+stands
-	}
-	if gone > 0 {
-		s.ping()
 	}
 	return gone, kept, nil
 }
@@ -158,8 +161,8 @@ func (s *Store) pruneOne(ctx context.Context, bundleID, slug string, c pruneCand
 			}
 			return nil
 		}
-		deleted = 1
 		if audit == nil {
+			deleted = 1
 			return nil
 		}
 		detail := maps.Clone(audit.Extra)
@@ -167,7 +170,12 @@ func (s *Store) pruneOne(ctx context.Context, bundleID, slug string, c pruneCand
 			detail = map[string]any{}
 		}
 		detail["deleted"], detail[detailChanged], detail["version"] = true, true, c.version
-		return auditRow(ctx, tx, *audit, &store.Bundle{ID: bundleID, Slug: slug}, c.path, detail)
+		if err := auditRow(ctx, tx, *audit, &store.Bundle{ID: bundleID, Slug: slug}, c.path, detail); err != nil {
+			return err
+		}
+		// Counted once its row stands too: a refused row takes the deletion back, and the count with it.
+		deleted = 1
+		return nil
 	})
 	return deleted, kept, err
 }

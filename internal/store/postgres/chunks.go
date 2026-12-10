@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
 
@@ -152,6 +153,12 @@ func (s *Store) ListPendingChunksOf(ctx context.Context, conceptID int64, model 
 	if err != nil {
 		return nil, fmt.Errorf("list pending chunks: %w", mapErr(err))
 	}
+	return pendingPage(rows)
+}
+
+// pendingPage reads the rows of a listing of the pending chunks — each with the concept behind it — in the
+// statement's own order. Every listing of them is in this shape.
+func pendingPage(rows *sql.Rows) ([]store.PendingChunk, error) {
 	defer func() { _ = rows.Close() }()
 	out := make([]store.PendingChunk, 0)
 	for rows.Next() {

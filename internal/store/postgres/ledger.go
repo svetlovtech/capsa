@@ -154,8 +154,7 @@ func checksum(body []byte) string {
 //
 // It refuses a ledger that holds a migration past the ones fsys carries (LedgerAheadError: a newer capsa made the
 // database, so capsa is to be upgraded) and an applied migration whose file is not the one that was applied
-// (MigrationChangedError). A migration the server refuses is MigrationFailedError. An error of the server carries
-// its code alone (Error): the message may quote a literal of a statement or name the address that was reached.
+// (MigrationChangedError). A migration the server refuses is MigrationFailedError.
 func Apply(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 	known, err := Load(fsys)
 	if err != nil {
@@ -166,15 +165,17 @@ func Apply(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 		return err
 	}
 	defer unlock(ctx, conn, pid, db)
-	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+	// Every statement runs on the connection that holds the lock: a pool that holds one connection is not left
+	// waiting for a second.
+	if _, err := conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version    integer PRIMARY KEY,
 		name       text NOT NULL,
 		checksum   text NOT NULL,
 		applied_at timestamptz NOT NULL DEFAULT now()
 	)`); err != nil {
-		return mapErr(err)
+		return fmt.Errorf("the table schema_migrations: %w", mapErr(err))
 	}
-	applied, err := appliedRows(ctx, db)
+	applied, err := appliedRows(ctx, conn)
 	if err != nil {
 		return err
 	}
@@ -183,7 +184,7 @@ func Apply(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 		return err
 	}
 	for _, m := range pending {
-		if err := applyOne(ctx, db, m); err != nil {
+		if err := applyOne(ctx, conn, m); err != nil {
 			return err
 		}
 	}
@@ -191,22 +192,22 @@ func Apply(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 }
 
 // appliedRows reads the ledger: the version, the name and the checksum of every applied migration, in the order of the versions.
-func appliedRows(ctx context.Context, db *sql.DB) ([]appliedRow, error) {
-	rows, err := db.QueryContext(ctx, `SELECT version, name, checksum FROM schema_migrations ORDER BY version`)
+func appliedRows(ctx context.Context, conn *sql.Conn) ([]appliedRow, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT version, name, checksum FROM schema_migrations ORDER BY version`)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, fmt.Errorf("reading schema_migrations: %w", mapErr(err))
 	}
 	defer func() { _ = rows.Close() }()
 	var out []appliedRow
 	for rows.Next() {
 		var r appliedRow
 		if err := rows.Scan(&r.version, &r.name, &r.checksum); err != nil {
-			return nil, mapErr(err)
+			return nil, fmt.Errorf("reading schema_migrations: %w", mapErr(err))
 		}
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, mapErr(err)
+		return nil, fmt.Errorf("reading schema_migrations: %w", mapErr(err))
 	}
 	return out, nil
 }
@@ -256,19 +257,32 @@ func changed(row appliedRow, detail string) error {
 }
 
 // applyOne runs one migration and writes its row, in one transaction: the server takes both back when either fails.
-func applyOne(ctx context.Context, db *sql.DB, m Migration) error {
-	tx, err := db.BeginTx(ctx, nil)
+func applyOne(ctx context.Context, conn *sql.Conn, m Migration) error {
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
-		return mapErr(err)
+		if ctx.Err() != nil {
+			return cutOff(m, ctx.Err())
+		}
+		return fmt.Errorf("the transaction of %s: %w", m, mapErr(err))
 	}
 	if err := runInLedger(ctx, tx, m); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return mapErr(err)
+		// A constraint trigger that waited for the commit raises here: the migration's, by its code alone, and the
+		// transaction took everything back.
+		if ctx.Err() != nil {
+			return cutOff(m, ctx.Err())
+		}
+		return migrationFailed(m, err)
 	}
 	return nil
+}
+
+// cutOff is a migration whose call ended before the server answered: it left nothing of itself.
+func cutOff(m Migration, err error) error {
+	return fmt.Errorf("the migration %s was cut off and left nothing of itself: %w", m, err)
 }
 
 // runInLedger is a migration inside its transaction. The file's text is sent with no argument, so its statements
@@ -276,13 +290,16 @@ func applyOne(ctx context.Context, db *sql.DB, m Migration) error {
 func runInLedger(ctx context.Context, tx *sql.Tx, m Migration) error {
 	if _, err := tx.ExecContext(ctx, m.sql); err != nil {
 		if ctx.Err() != nil {
-			return fmt.Errorf("the migration %s was cut off and left nothing of itself: %w", m, ctx.Err())
+			return cutOff(m, ctx.Err())
 		}
 		return migrationFailed(m, err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, name, checksum) VALUES ($1, $2, $3)`,
 		m.Version, m.Name, m.Checksum); err != nil {
-		return mapErr(err)
+		if ctx.Err() != nil {
+			return cutOff(m, ctx.Err())
+		}
+		return fmt.Errorf("writing the row of %s: %w", m, mapErr(err))
 	}
 	return nil
 }
@@ -302,16 +319,21 @@ func migrationFailed(m Migration, err error) error {
 func lockLedger(ctx context.Context, db *sql.DB) (*sql.Conn, int64, error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return nil, 0, mapErr(err)
+		return nil, 0, fmt.Errorf("a connection for the ledger: %w", mapErr(err))
 	}
+	// The process is named before the lock is taken: after it, a failure ends that process, and no connection goes
+	// back to the pool with the lock — there it would keep every later Apply waiting.
 	var pid int64
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, ledgerLock); err != nil {
-		_ = conn.Close()
-		return nil, 0, mapErr(err)
-	}
 	if err := conn.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 		_ = conn.Close()
-		return nil, 0, mapErr(err)
+		return nil, 0, fmt.Errorf("the ledger's connection: %w", mapErr(err))
+	}
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, ledgerLock); err != nil {
+		ended, cancel := context.WithTimeout(context.WithoutCancel(ctx), unlockTimeout)
+		_, _ = db.ExecContext(ended, `SELECT pg_terminate_backend($1)`, pid)
+		cancel()
+		_ = conn.Close()
+		return nil, 0, fmt.Errorf("the ledger's lock: %w", mapErr(err))
 	}
 	return conn, pid, nil
 }

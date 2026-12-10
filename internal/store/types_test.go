@@ -1,11 +1,13 @@
 package store
 
 import (
+	"encoding/json"
 	"math"
 	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // A vector is stored and compared when it has the store's width, finite
@@ -59,4 +61,23 @@ func fieldNames[T any]() []string {
 		out[i] = typ.Field(i).Name
 	}
 	return out
+}
+
+// The scopes are what the bearer gate checks, and the hash never travels in
+// a token's JSON.
+func TestScopesAreWhatTheBearerGateChecks(t *testing.T) {
+	tok := &Token{Scopes: []string{ScopeRead, ScopeWrite}}
+	for scope, has := range map[string]bool{ScopeRead: true, ScopeWrite: true, ScopeAdmin: false, "root": false} {
+		assert.Equal(t, has, tok.HasScope(scope), scope)
+	}
+	assert.Empty(t, (&Token{}).Scopes, "no scope given: none carried, the gate refuses")
+	assert.True(t, (&Token{}).AllowsBundle("anything"), "no restriction")
+	restricted := &Token{BundleIDs: []string{"one"}}
+	assert.True(t, restricted.AllowsBundle("one"))
+	assert.False(t, restricted.AllowsBundle("two"))
+
+	raw, err := json.Marshal(&Token{ID: "i", Name: "n", TokenHash: "secret-hash", Prefix: "mem_x", Scopes: []string{ScopeRead}})
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "secret-hash", "what an attacker would need is never shown")
+	assert.Contains(t, string(raw), `"all_bundles":false`)
 }
