@@ -710,7 +710,20 @@ each), against 31–45 ms at 1 ms and at 5, and sent unawaited they gained
   conflict from one run to the next, and none exhausted; the node holds
   `{120, 240, 360}`, the sum. The figures are stored as `f64`, as the server's
   `add` leaves them. Nothing else is written: no audit row, no counter, so
-  the change feed never shows a read.
+  the change feed never shows a read. A request that fails after an earlier
+  one grew its part names the rest, and the meter holds that alone: a part
+  grown is never sent again, and a part with no figure to grow sends no
+  request.
+- The listing by use: one page of 500 concepts with their properties a
+  request and no index, ordered in the process (measured 2026-12-10 on the
+  test server, v0.0.21, `BenchmarkListingByUse` in the tree, without
+  `-race`, the server's graph in memory, a host other work shared). At 1,000
+  concepts, 3 requests a call: the most answered first p50 40.9 / p95 50.0 ms,
+  the never-returned p50 40.7 / p95 45.6 ms, the bundle's two counts p50 29.4
+  / p95 35.5 ms. At 5,000 concepts, 11 requests a call: 327.4 / 386.5 ms,
+  333.1 / 390.5 ms and 234.4 / 293.4 ms. The seed of the benchmark is apart
+  from its figures: 1,000 concepts written one request each in 11.1 s and
+  5,000 in 67.2 s; their figures grown in 0.4 s and 2.7 s.
 ## 7. Known issues that touch capsa (GitHub, read 2026-12-03)
 
 | Issue | State | What it means here |
