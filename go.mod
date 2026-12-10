@@ -2,7 +2,7 @@ module github.com/svetlovtech/capsa
 
 go 1.27.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 // These versions' sources, as the Go module proxy keeps them, differ from the
 // repository's: take a later one.
