@@ -217,6 +217,12 @@ export default function StateScreen({ release }) {
   const concepts = rowList.reduce((sum, r) => sum + (r.concepts || 0), 0)
   const share = s && s.chunks_total > 0 ? Math.round((100 * s.chunks_indexed) / s.chunks_total) : null
   const fresh = (o) => (o ? <When at={o.at} /> : 'not yet')
+  // The store's database as /status names it: identifiers and versions, never an address.
+  const db = s?.database
+  const extensionsLine = db ? Object.entries(db.extensions || {}).map(([name, v]) => `${name} ${v}`).join(' · ') : ''
+  const ledgerLine = db?.ledger
+    ? `${count(db.ledger.applied?.length)} applied${db.ledger.pending?.length ? ` · ${count(db.ledger.pending.length)} a start applies` : ''}`
+    : ''
 
   return (
     <View title="State">
@@ -287,11 +293,17 @@ export default function StateScreen({ release }) {
           </Figure>
           <Figure term="Content" value="as written" at={status.at}>
             <p>
-              Stored as written. The server runs on loopback or behind a proxy with TLS, its data directory on an
-              encrypted disk —{' '}
+              Stored as written. The server runs on loopback or behind a proxy with TLS; the data lives in the
+              database, protected as its host protects it —{' '}
               <a href="https://github.com/svetlovtech/capsa/blob/main/docs/hardening.md">how the data is protected</a>.
             </p>
           </Figure>
+          {s.database && (
+            <Figure term="Database" value={s.database.version} at={status.at}>
+              <p>{extensionsLine || 'no extension listed'}</p>
+              <p>Schema: {ledgerLine}</p>
+            </Figure>
+          )}
           <Figure term="Bundles" value={count(rowList.length)} at={rows?.at} />
           <Figure term="Concepts" value={count(concepts)} at={rows?.at} />
           <Figure term="Chunks pending" value={count(pending)} at={status.at} />
@@ -299,7 +311,7 @@ export default function StateScreen({ release }) {
             {statsError && <Issue>capsa answered {statsError.status || 'nothing'} for /stats.</Issue>}
           </Figure>
           <Figure term="Memory" value={`${bytes(s.memory?.heap_in_use_bytes)} heap · ${bytes(s.memory?.resident_bytes)} resident`} at={status.at}>
-            <p>capsa&apos;s own process. The engine&apos;s memory is its own to report (docs/helixdb.md).</p>
+            <p>capsa&apos;s own process.</p>
           </Figure>
         </dl>
       )}

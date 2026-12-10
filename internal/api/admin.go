@@ -8,6 +8,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -32,6 +33,12 @@ type Handler struct {
 	// checker says whether a newer release is out; the two update routes
 	// answer it. Nil until ChecksFrom names one: they answer `off`.
 	checker *updatecheck.Checker
+	// database is what the door read of the store's database at the start.
+	// Nil on a handler told nothing: /status answers no database then.
+	database *DatabaseFacts
+	// readLedger reads the schema ledger live, for /status to say what the
+	// next start would apply. Nil beside a nil database.
+	readLedger func(ctx context.Context) (applied, pending []int, err error)
 }
 
 // NewHandler creates the handler.
@@ -49,6 +56,15 @@ func (h *Handler) RefusalsTo(onRefusal bearer.Observer) *Handler {
 // asks. It is set before Register.
 func (h *Handler) ChecksFrom(checker *updatecheck.Checker) *Handler {
 	h.checker = checker
+	return h
+}
+
+// DatabaseFrom tells the handler what the store's database answered at the
+// start, and how its ledger is read live, for GET /status to name both. It is
+// set before Register; a handler told nothing answers no database.
+func (h *Handler) DatabaseFrom(facts DatabaseFacts, readLedger func(ctx context.Context) (applied, pending []int, err error)) *Handler {
+	h.database = &facts
+	h.readLedger = readLedger
 	return h
 }
 

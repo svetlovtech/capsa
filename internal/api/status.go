@@ -44,9 +44,38 @@ type statusView struct {
 	// alone: the listing walks every chunk, and the poll asks the totals
 	// without it. The rows add up to ChunksIndexed and ChunksTotal.
 	Bundles []service.IndexingRow `json:"bundles,omitempty"`
+	// Database is the store's database as the start read it — the server's
+	// version and the two extensions — with the ledger read live: identifiers
+	// and versions, never an address. Absent when the store names none.
+	Database *databaseView `json:"database,omitempty"`
 	// Memory is capsa's own process — the heap in use and the resident size,
-	// in bytes; the engine's memory is the engine's own to report.
+	// in bytes.
 	Memory memoryView `json:"memory"`
+}
+
+// databaseView is the store's database as the console names it: the server's
+// version and the extensions installed in the database, with the schema
+// ledger's state read live. No address and no setting name is in it.
+type databaseView struct {
+	Version    string            `json:"version"`
+	Extensions map[string]string `json:"extensions"`
+	Ledger     *ledgerView       `json:"ledger"`
+}
+
+// ledgerView is the schema ledger against this binary: the versions applied,
+// and the ones its next start applies.
+type ledgerView struct {
+	Applied []int `json:"applied"`
+	Pending []int `json:"pending"`
+}
+
+// DatabaseFacts is what a start read of the store's database: identifiers and
+// versions, never an address.
+type DatabaseFacts struct {
+	// Version is the database server's number.
+	Version string
+	// Extensions maps each extension installed in the database to its version.
+	Extensions map[string]string
 }
 
 // memoryView is the process's memory as two numbers: never a path.
@@ -108,6 +137,21 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	}
 	view := statusView{Embeddings: h.svc.HasEmbeddings(), ProviderError: h.svc.ProviderFailure(), StaleEmbeddings: stale,
 		Reranker: h.svc.RerankerName(), Tools: h.svc.ToolGroups(), ChunksIndexed: indexed, ChunksTotal: total, Memory: processMemory()}
+	if h.database != nil {
+		db := &databaseView{Version: h.database.Version, Extensions: h.database.Extensions}
+		if db.Extensions == nil {
+			db.Extensions = map[string]string{}
+		}
+		if h.readLedger != nil {
+			applied, pending, err := h.readLedger(r.Context())
+			if err != nil {
+				respond(w, nil, err)
+				return
+			}
+			db.Ledger = &ledgerView{Applied: applied, Pending: pending}
+		}
+		view.Database = db
+	}
 	if view.Reranker != "" {
 		words, vector := h.svc.RerankSwitches()
 		view.Rerank = &rerankSwitches{Words: words, Vector: vector}
