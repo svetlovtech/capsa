@@ -57,7 +57,7 @@ func TestAdminSearchNamesTheClassOfAProvidersFailure(t *testing.T) {
 
 	r := call(t, h, methodGET, "/api/admin/search?q=canary&mode=word", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	assert.Equal(t, "reranker failed: rerank: status 400", r.obj()["fallback_reason"])
+	assert.Equal(t, "reranker failed: rerank rerank:m: rerank: status 400", r.obj()["fallback_reason"])
 	assert.NotContains(t, r.raw, marker, "no HTTP answer")
 	assert.NotContains(t, logs.String(), marker, "no log line")
 }

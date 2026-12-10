@@ -52,7 +52,7 @@ func TestSearchAnswerNamesTheClassOfAProvidersFailure(t *testing.T) {
 
 	e := f.endpoint(t, plain)
 	const args = `{"bundle":"kb","query":"canary"}`
-	assert.Equal(t, "reranker failed: rerank: status 400", e.must(toolMemorySearch, args)["fallback_reason"])
+	assert.Equal(t, "reranker failed: rerank rerank:m: rerank: status 400", e.must(toolMemorySearch, args)["fallback_reason"])
 	_, text := e.call(toolMemorySearch, args)
 	assert.NotContains(t, text, marker, "no tool answer")
 	assert.NotContains(t, logs.String(), marker, "no log line")

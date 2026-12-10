@@ -61,7 +61,7 @@ func TestAProvidersFailureCarriesItsClassOnEveryPath(t *testing.T) {
 	withRerank := New(repo, emb, logger, Config{Reranker: rr, RerankCandidates: 20, RerankWords: true})
 	res, err = withRerank.Search(t.Context(), writer, &Query{Text: "canary", Bundle: "kb"})
 	require.NoError(t, err)
-	assert.Equal(t, "reranker failed: rerank: status 400", res.Fallback)
+	assert.Equal(t, "reranker failed: rerank rerank:m: rerank: status 400", res.Fallback)
 	assert.Len(t, res.Hits, 2)
 
 	// An indexing pass ends in the class.
