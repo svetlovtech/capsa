@@ -23,6 +23,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/usage"
 )
 
 // adminAPI mounts the admin routes the way the server does, on a plain mux,
@@ -36,7 +37,14 @@ func adminAPI(t *testing.T) (*service.Service, http.Handler, string) {
 // (search answers through the full-text index), and mints an admin token.
 func adminOver(t *testing.T, repo *store.Repo) (*service.Service, http.Handler, string) {
 	t.Helper()
-	svc := service.New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	return adminWith(t, repo, service.Config{})
+}
+
+// adminWith is adminOver under a configuration of the service: a test of the
+// reads gives it the process's meter.
+func adminWith(t *testing.T, repo *store.Repo, cfg service.Config) (*service.Service, http.Handler, string) {
+	t.Helper()
+	svc := service.New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg)
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)
@@ -1142,4 +1150,75 @@ func TestAdminTokenNameTakenIs409(t *testing.T) {
 	r = call(t, h, methodGET, "/api/admin/tokens", jwt, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Len(t, r.obj()["tokens"], 2, "the admin's and the agent's: no third")
+}
+
+// A concept's view on both doors answers its reads — three figures, 0 where a property is absent —
+// and the listing answers every row's. Asked for a figure, the listing orders by it: sort=reads by
+// what a search answered, the most first, the ties by path; order=asc the least first; sort=opened by
+// the direct reads. The filters keep the never-returned and the returned-never-opened. A sort, an
+// order or a pair of filters that cannot be answered is 400.
+func TestAdminConceptsAnswerTheirReads(t *testing.T) {
+	repo := store.New(testdb.New(t))
+	meter := usage.NewMeter(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	meter.Bind(repo)
+	t.Cleanup(func() { _ = meter.Close(t.Context()) })
+	svc, h, admin := adminWith(t, repo, service.Config{Meter: meter})
+	tok, err := svc.Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	// /api/v1 is behind a bearer with the route's scope: the admin scope alone does not carry read.
+	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+	_, err = svc.CreateBundle(t.Context(), nameTest, slugOps, "", "")
+	require.NoError(t, err)
+	for path, word := range map[string]string{"notes/a": "alpha", "notes/b": "bravo", "notes/c": "charlie", "notes/d": "delta"} {
+		_, _, err := svc.PutConcept(t.Context(), tok, slugOps, path, "---\ntype: Note\n---\n"+word+"\n")
+		require.NoError(t, err)
+	}
+	// Without an embeddings provider a search answers by its words.
+	search := func(word, path string) {
+		r := call(t, h, methodGET, "/api/admin/search?q="+word+"&"+keyBundle+"=ops", admin, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		hits, _ := r.obj()["hits"].([]any)
+		require.NotEmpty(t, hits)
+		for _, hit := range hits {
+			assert.Equal(t, path, hit.(map[string]any)["path"], "a word answers its concept alone")
+		}
+	}
+	search("bravo", "notes/b")
+	search("bravo", "notes/b")
+	search("alpha", "notes/a")
+	require.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/concepts/notes/c", admin, "").status)
+	require.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/v1/bundles/ops/concepts/notes/b", reader, "").status)
+	require.NoError(t, meter.Flush(t.Context()))
+
+	const listing = "/api/admin/bundles/ops/concepts"
+	paths := func(query string) []string {
+		r := call(t, h, methodGET, listing+query, admin, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		rows, _ := r.obj()["concepts"].([]any)
+		out := make([]string, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, row.(map[string]any)["path"].(string))
+		}
+		return out
+	}
+	assert.Equal(t, []string{"notes/a", "notes/b", "notes/c", "notes/d"}, paths(""), "no sort: the path order")
+	assert.Equal(t, []string{"notes/b", "notes/a", "notes/c", "notes/d"}, paths("?sort=reads"), "the most answered first, the ties by path")
+	assert.Equal(t, []string{"notes/c", "notes/d", "notes/a", "notes/b"}, paths("?sort=reads&order=asc"))
+	assert.Equal(t, []string{"notes/b", "notes/c", "notes/a", "notes/d"}, paths("?sort=opened"), "two opened once: the path decides")
+	assert.Equal(t, []string{"notes/d"}, paths("?unread=true"), "never answered, never opened")
+	assert.Equal(t, []string{"notes/a"}, paths("?unopened=true"), "answered, never opened")
+	for _, query := range []string{"?sort=nope", "?order=sideways", "?unread=true&unopened=true"} {
+		assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, listing+query, admin, "").status, query)
+	}
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/ghost/concepts?sort=reads", admin, "").status)
+
+	r := call(t, h, methodGET, "/api/admin/bundles/ops/concepts/notes/b", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, map[string]any{"vector": float64(0), "words": float64(2), "direct": float64(1)}, r.obj()["reads"])
+	assert.Contains(t, r.obj(), "read_last_at")
+	r = call(t, h, methodGET, "/api/v1/bundles/ops/concepts/notes/d", reader, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, map[string]any{"vector": float64(0), "words": float64(0), "direct": float64(0)}, r.obj()["reads"], "an absent property reads 0")
+	assert.NotContains(t, r.obj(), "read_last_at")
 }
