@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -15,9 +14,9 @@ import (
 // What changes with the database is the round alone: the next page of concepts behind the key, in byte order.
 
 // SearchLiteral answers the lines of one bundle's concepts that hold the needle as written — at most limit, with
-// their context — current or not, a Task alike. The token's restriction holds as in every search: the bundle asked
-// for is searched only inside it, and no statement is made for one outside. Filter.PathPrefix narrows the walk to the
-// concepts under it, and its created range to those first written between its two times.
+// their context — current or not, a Task alike. The token's restriction is allowedBundles, as in every search: the
+// bundle asked for is searched only inside it, and no statement is made for one outside. Filter.PathPrefix narrows
+// the walk to the concepts under it, and its created range to those first written between its two times.
 //
 // It is a walk over the stored source of the bundle's concepts, in the order of the concepts' keys: a round reads
 // the next page of concepts behind the cursor and the needle is looked for here, line by line — a literal, never a
@@ -25,7 +24,7 @@ import (
 // what the prefix keeps (Next: nil).
 func (s *Store) SearchLiteral(ctx context.Context, slug string, q store.LiteralQuery, f *store.Filter, skip store.LiteralPos, limit int) (*store.LiteralPage, error) {
 	page := &store.LiteralPage{Matches: []store.LiteralMatch{}}
-	allowed, ok := bundlesAllowed(f)
+	allowed, ok := allowedBundles(f)
 	if !ok || limit <= 0 || q.Needle == "" {
 		return page, nil // a bundle outside the token's restriction, or nothing asked: no statement
 	}
@@ -54,22 +53,6 @@ func (s *Store) SearchLiteral(ctx context.Context, slug string, q store.LiteralQ
 	return page, nil
 }
 
-// bundlesAllowed names the bundles a literal search may read, and false when the bundle asked for is outside the
-// token's restriction. It is the rule of every search, written here until the filter's condition stands once.
-func bundlesAllowed(f *store.Filter) (ids []string, ok bool) {
-	if len(f.BundleIDs) == 0 {
-		if f.BundleID == "" {
-			return nil, true
-		}
-		return []string{f.BundleID}, true
-	}
-	if f.BundleID == "" {
-		return f.BundleIDs, true
-	}
-	// A bundle is named: it alone is searched, and only inside the restriction.
-	return []string{f.BundleID}, slices.Contains(f.BundleIDs, f.BundleID)
-}
-
 // literalConcepts is one statement: the next page of the bundle's concepts behind pos, in the order of the keys
 // (byte order), with their stored source. The bundle's keys are contiguous, so the walk is bounded by the bundle's
 // end and never reads another bundle's. The token's restriction stands beside the bound: a cursor's key is not
@@ -83,12 +66,14 @@ func (s *Store) literalConcepts(ctx context.Context, slug string, allowed []stri
 		args = append(args, allowed)
 		query += fmt.Sprintf(` AND c.bundle_id = ANY($%d::text[])`, len(args))
 	}
+	// The created range is the searches' rule: the column keeps whole milliseconds, and a bound with a fraction of
+	// one stands where the filter places it.
 	if !f.CreatedAfter.IsZero() {
-		args = append(args, f.CreatedAfter)
+		args = append(args, lowerBound(f.CreatedAfter))
 		query += fmt.Sprintf(` AND c.created_at >= $%d`, len(args))
 	}
 	if !f.CreatedBefore.IsZero() {
-		args = append(args, f.CreatedBefore)
+		args = append(args, f.CreatedBefore.Truncate(time.Millisecond).UTC())
 		query += fmt.Sprintf(` AND c.created_at <= $%d`, len(args))
 	}
 	rows, err := s.db.QueryContext(ctx, query+fmt.Sprintf(` ORDER BY c.key LIMIT %d`, store.LiteralBatch), args...)
