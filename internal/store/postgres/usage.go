@@ -48,7 +48,8 @@ func (s *Store) GrowUsage(ctx context.Context, deltas []usage.Delta, _ ...store.
 		key := store.UsageKey(d.Day, d.Role, d.Kind, d.Model, d.Host)
 		sum, seen := merged[key]
 		if !seen {
-			sum = d
+			merged[key] = d
+			continue
 		}
 		sum.Calls += d.Calls
 		sum.Errors += d.Errors

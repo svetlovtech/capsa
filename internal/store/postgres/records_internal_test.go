@@ -47,12 +47,14 @@ func plan(t *testing.T, db *sql.DB, statement string, args ...any) string {
 // The walk of the query log names the query's text nowhere: once the table, and of a row's data three keys and
 // the bundle.
 func TestThePulseNamesNoQuery(t *testing.T) {
-	for _, statement := range []func() (string, []any){
-		func() (string, []any) { return pulseQueriesStatement(time.Now(), nil, 10) },
-		func() (string, []any) { return pulseQueriesStatement(time.Now(), []string{"b"}, 10) },
+	for _, c := range []struct {
+		bundles []string
+	}{
+		{bundles: nil},
+		{bundles: []string{"b"}},
 	} {
-		statement, args := statement()
-		require.Len(t, args, 3)
+		statement, args := pulseQueriesStatement(time.Now(), c.bundles, 10)
+		require.Len(t, args, 2+len(c.bundles))
 		require.Equal(t, 1, strings.Count(statement, "query"), "the table's name alone: %s", statement)
 		require.NotContains(t, statement, "'query'", "the query's text is never named")
 	}

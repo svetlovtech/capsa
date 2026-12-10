@@ -31,8 +31,10 @@ const feedColumns = "seq, at, action, COALESCE(data->>'actor', '') AS actor, COA
 // between the two. The head is of the whole log, the page of the filter. A page with no row still answers one
 // row: the head and no row of the feed. The primary key serves the page's order from its cursor, the newest rows
 // backwards and the head — the last row of the index. The kinds, `changed` and the bundles are filters on it.
-// cond is made of this file's constants; every value is a parameter.
-const feedPageSQL = `SELECT p.seq, p.at, p.action, p.actor, p.token, p.bundle, p.path, p.slug, p.version, h.value
+// cond is made of this file's constants; every value is a parameter. An empty page answers the head beside a row
+// of NULLs, so the outer select reads every column of the page through COALESCE.
+const feedPageSQL = `SELECT p.seq, p.at, COALESCE(p.action, ''), COALESCE(p.actor, ''), COALESCE(p.token, ''),
+	COALESCE(p.bundle, ''), COALESCE(p.path, ''), COALESCE(p.slug, ''), p.version, h.value
 FROM (SELECT COALESCE((SELECT seq FROM audit_log ORDER BY seq DESC LIMIT 1), 0) AS value) AS h
 LEFT JOIN (
 	SELECT ` + feedColumns + ` FROM audit_log WHERE `

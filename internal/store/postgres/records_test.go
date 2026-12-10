@@ -63,20 +63,26 @@ func TestUsageRowsOnPostgreSQL(t *testing.T) {
 	since := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
 	rows, err := s.UsageRows(ctx, since, 100)
 	require.NoError(t, err)
-	require.Len(t, rows, 3)
-	assert.Equal(t, store.UsageRow{Day: "2026-01-09", Role: "embeddings", Kind: "document", Model: "m", Host: "stub:1", Calls: 1, Texts: 2}, rows[0])
-	assert.Equal(t, store.UsageRow{Day: "2026-01-05", Role: "rerank", Kind: "document", Model: "m", Host: "stub:1", Calls: 1, Texts: 2}, rows[1],
+	require.Len(t, rows, 4)
+	assert.Equal(t, store.UsageRow{Day: "2026-02-01", Role: "embeddings", Kind: "document", Model: "m", Host: "stub:1", Calls: writers * rounds, Texts: 2 * writers * rounds}, rows[0],
+		"the sum of the two writers' deltas; a day after the one asked is answered too")
+	assert.Equal(t, store.UsageRow{Day: "2026-01-09", Role: "embeddings", Kind: "document", Model: "m", Host: "stub:1", Calls: 1, Texts: 2}, rows[1])
+	assert.Equal(t, store.UsageRow{Day: "2026-01-05", Role: "rerank", Kind: "document", Model: "m", Host: "stub:1", Calls: 1, Texts: 2}, rows[2],
 		"inside a day the primary key's order, read backwards: the role that sorts last is first")
-	assert.Equal(t, store.UsageRow{Day: "2026-01-05", Role: "embeddings", Kind: "document", Model: "m", Host: "stub:1", Calls: 6, Errors: 1, Texts: 12, Tokens: 9, NoUsage: 1}, rows[2])
-	february, err := s.UsageRows(ctx, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), 100)
+	assert.Equal(t, store.UsageRow{Day: "2026-01-05", Role: "embeddings", Kind: "document", Model: "m", Host: "stub:1", Calls: 6, Errors: 1, Texts: 12, Tokens: 9, NoUsage: 1}, rows[3],
+		"made with the first delta, grown by the next ones, each delta once")
+
+	// The day before the one asked is not answered, nor is a day older still.
+	rows, err = s.UsageRows(ctx, time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC), 100)
 	require.NoError(t, err)
-	require.Len(t, february, 1)
-	assert.Equal(t, int64(writers*rounds), february[0].Calls, "the sum of the two writers' deltas")
+	require.Len(t, rows, 2)
+	assert.Equal(t, "2026-02-01", rows[0].Day)
+	assert.Equal(t, "2026-01-09", rows[1].Day)
 
 	rows, err = s.UsageRows(ctx, since, 1)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	assert.Equal(t, "2026-01-09", rows[0].Day)
+	assert.Equal(t, "2026-02-01", rows[0].Day)
 	rows, err = s.UsageRows(ctx, since, 0)
 	require.NoError(t, err)
 	assert.Empty(t, rows)
