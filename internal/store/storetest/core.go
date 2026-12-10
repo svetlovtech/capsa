@@ -802,7 +802,7 @@ const (
 	textTwo   = "two"
 	textThree = "three"
 
-	modelNew = "the-new-model"
+	modelNew = "new"
 	modelOld = "the-old-model"
 )
 
