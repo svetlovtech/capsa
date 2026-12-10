@@ -11,7 +11,7 @@ package mcp
 const searchSchema = `{
   "type": "object",
   "properties": {
-    "query": {"type": "string", "minLength": 1, "description": "Any language the embedding model covers"},
+    "query": {"type": "string", "minLength": 1, "maxLength": 8192, "description": "Any language the embedding model covers"},
     "bundle": {"type": "string", "description": "Omit: every bundle this token may read"},
     "type": {"type": "string", "description": "An OKF type, e.g. Service; case-sensitive"},
     "tags": {"type": "array", "items": {"type": "string"}, "description": "Any of these tags"},

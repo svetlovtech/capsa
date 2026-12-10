@@ -199,7 +199,7 @@ func errorStatus(err error) int {
 	case errors.Is(err, service.ErrForbidden):
 		status = http.StatusForbidden
 	case errors.Is(err, service.ErrInvalidConcept), errors.Is(err, service.ErrInvalidPath),
-		errors.Is(err, service.ErrInvalidScope), errors.Is(err, service.ErrInvalidQuery),
+		errors.Is(err, service.ErrInvalidScope), errors.Is(err, service.ErrInvalidQuery), errors.Is(err, service.ErrQueryTooLong),
 		errors.Is(err, service.ErrInvalidTask), errors.Is(err, service.ErrNotATask),
 		errors.Is(err, service.ErrTaskNotReady),
 		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup), errors.Is(err, service.ErrInvalidTokenName),
