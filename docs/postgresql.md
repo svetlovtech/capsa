@@ -98,3 +98,57 @@ changes nothing.
 | `*LedgerAheadError` (`Applied`, `Known`) | The ledger holds a version past the one this binary carries at that place: a newer capsa made the database. | Upgrade capsa. |
 | `*MigrationChangedError` (`Version`, `Name`, `Detail`) | A migration is applied, and the file this binary carries is not the one that was applied. | Never edit an applied migration; write a new one. |
 | `*MigrationFailedError` (`Version`, `Name`, `SQLState`) | The server refused a migration. | The error carries the SQLSTATE alone, since the server's message may quote a file's text. |
+
+## 4. The searches
+
+The three searches and the grep read one table, `chunks`. This section holds
+what stands of them on PostgreSQL.
+
+### The word search's index
+
+| Index | Over | Built |
+| --- | --- | --- |
+| `chunks_by_words` | `chunks.text`, BM25 under `text_config = 'simple'` | By the migration `0002`, with the schema. |
+
+pg_textsearch is the administrator's or the image's (§1). A database without
+it is brought no further than the tables, and the start answers `the
+migration 0002_pg_textsearch_words_index failed (SQLSTATE 0A000)`: the ledger
+keeps the server's code alone, so the migration's name says which extension
+is missing. Nothing of the migration is left, and the same start stands once
+`CREATE EXTENSION pg_textsearch` ran.
+
+### The tokeniser
+
+`simple` is PostgreSQL's own parser under the dictionary that lower-cases
+alone: no stem, no prefix. The terms of a query are ORed, and the heading is
+not indexed. The table comes from a probe of 2026-12-10 on pg_textsearch 1.6.1
+and PostgreSQL 17.12, on invented words. On the graph a term is a run of
+letters or digits and everything else separates terms; that column follows
+the rule.
+
+| Text | On the graph | Under `simple` |
+| --- | --- | --- |
+| `backend_runet_ip` | `backend`, `runet`, `ip` | the same |
+| `camelCase` | `camelcase` | `camelcase` |
+| `кое-как` | `кое`, `как` | `кое-как`, `кое`, `как` |
+| `foo/bar` | `foo`, `bar` | `foo/bar` |
+| `user@example.com` | `user`, `example`, `com` | `user@example.com` |
+| `db.local:5432` | `db`, `local`, `5432` | `db.local:5432` |
+| `v1.2.3`, `10.0.0.1` | the numbers | the whole |
+| `https://example.com/page` | `https`, `example`, `com`, `page` | `example.com`, `/page` |
+
+A query is cut the same way as a chunk: `foo/bar` asked of the word search is
+one term. It finds a chunk with `foo/bar`, and neither a chunk with `foo bar`
+nor one with `foo` alone.
+
+### The normalised words
+
+`chunks.text_norm` holds a chunk's heading and text, word by word, as the Go
+stemmer makes them when `CAPSA_FTS_NORM` is on. `FillTextNorm` makes it for
+the chunks that have none: a page of concepts in key order behind a cursor,
+200 chunks a statement, no audit row.
+
+### The grep
+
+The grep builds no index, and `EnsureSubstring` answers nil. A trigram index
+would be a third extension for an administrator to install.
