@@ -12,9 +12,11 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/joho/godotenv"
 
@@ -52,6 +54,37 @@ const (
 // every vector again by `capsa index`.
 const VectorDim = store.VectorDim
 
+// The table of named databases. CAPSA_HELIX_DATABASES names every HelixDB server but the home, the one
+// CAPSA_HELIX_URL names, which holds the installation — its tokens, users and settings. A database of the
+// table is meant for content; nothing is stored in or read from one yet — `capsa config check` alone asks it.
+const (
+	envHelixDatabases = "CAPSA_HELIX_DATABASES"
+	// envDatabaseKeyPrefix: the key of a database behind an authenticating proxy is CAPSA_HELIX_API_KEY_<NAME> —
+	// its name in upper case, - as _. CAPSA_HELIX_API_KEY stays the home's.
+	envDatabaseKeyPrefix = "CAPSA_HELIX_API_KEY_"
+	// homeName is what the database CAPSA_HELIX_URL names is called: the table gives every other one its own name.
+	homeName        = "home"
+	maxDatabaseName = 32
+)
+
+// Database is one HelixDB server of the table, meant for content. The home is not among them.
+type Database struct {
+	// Name is how a bundle's slug names it: 1 to 32 runes of a-z, 0-9, - and _, and never "home".
+	Name string
+	// URL is its address, http(s)://host[:port]: no path and no query.
+	URL string
+	// APIKey is the bearer key of an authenticating proxy in front of it (CAPSA_HELIX_API_KEY_<NAME>);
+	// empty for a server reached directly.
+	APIKey string
+}
+
+// String is a database as a log line or an error may show it: its name and its address masked — never its key,
+// under %+v too. GoString keeps %#v to the same.
+func (db Database) String() string { return db.Name + "=" + maskURL(db.URL) }
+
+// GoString is String: %#v prints no key either.
+func (db Database) GoString() string { return db.String() }
+
 // queryInstructionOf is the instruction the queries need when the setting is
 // left to capsa: the Qwen3 embedding instruction for a model of that family,
 // none for any other. A wrong instruction in front of a query is worse than none.
@@ -68,6 +101,11 @@ type Config struct {
 	// HelixAPIKey is the bearer key of an authenticating proxy in front of it; empty for a server reached directly.
 	HelixURL    string
 	HelixAPIKey string
+	// Databases are the other HelixDB servers of the installation (CAPSA_HELIX_DATABASES), in the order named:
+	// each meant for content — nothing is stored in or read from one yet — with its key when an
+	// authenticating proxy stands in front of it. The home — the server CAPSA_HELIX_URL names, which holds
+	// the installation — is not among them; nil when none is named.
+	Databases []Database
 	// HTTPAddr is where the server listens (CAPSA_HTTP_ADDR): loopback by default, exposed deliberately, behind TLS.
 	HTTPAddr string
 	// LogLevel is debug, info, warn or error; LogFormat is text or json.
@@ -175,6 +213,7 @@ func LoadConfig(envFile string) (Config, error) {
 	cfg := defaultConfig()
 	// The reads keep the settings' order: the first invalid one is the one the error names.
 	for _, read := range []func(*Config) error{
+		(*Config).readDatabases,
 		(*Config).readMCP,
 		(*Config).readEmbeddings,
 		(*Config).readSearch,
@@ -377,6 +416,124 @@ func (c *Config) readUpdateCheck() error {
 	return nil
 }
 
+// readDatabases reads the table of named databases — name=address, apart by commas — and the key of each.
+// Unset or empty: no other database, and a key of the setting's own form is still refused. A refusal names
+// the setting and the name, never an address: one may carry a password.
+func (c *Config) readDatabases() error {
+	c.Databases = nil
+	raw := strings.TrimSpace(os.Getenv(envHelixDatabases))
+	if raw == "" {
+		return c.unnamedDatabaseKeys()
+	}
+	for i, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		name, address, found := strings.Cut(entry, "=")
+		if entry == "" || !found {
+			return fmt.Errorf("%s: entry %d is not name=address", envHelixDatabases, i+1)
+		}
+		c.Databases = append(c.Databases, Database{Name: name, URL: address})
+	}
+	if err := c.validateDatabases(); err != nil {
+		return err
+	}
+	for i := range c.Databases {
+		c.Databases[i].APIKey = strings.TrimSpace(os.Getenv(c.Databases[i].KeySetting()))
+	}
+	return c.unnamedDatabaseKeys()
+}
+
+// validateDatabases: each name, each address and no name twice — by its key's setting, where - and _ are
+// one — the rule a load holds, so a Config built by hand is held to it too.
+func (c *Config) validateDatabases() error {
+	seen := make(map[string]string, len(c.Databases))
+	for _, db := range c.Databases {
+		if err := databaseName(db.Name); err != nil {
+			return fmt.Errorf("%s: %w", envHelixDatabases, err)
+		}
+		suffix := databaseKeySuffix(db.Name)
+		if first, taken := seen[suffix]; taken {
+			if first == db.Name {
+				return fmt.Errorf("%s: %q is named twice", envHelixDatabases, db.Name)
+			}
+			// Two names that differ by - for _ would read one key: which of them it opens is not for a person to guess.
+			return fmt.Errorf("%s: %q takes the key setting of %q, %s%s: - and _ are one in a key's setting, so one of the two needs another name",
+				envHelixDatabases, db.Name, first, envDatabaseKeyPrefix, suffix)
+		}
+		seen[suffix] = db.Name
+		if err := databaseAddress(db.URL); err != nil {
+			return fmt.Errorf("%s: %q %w", envHelixDatabases, db.Name, err)
+		}
+	}
+	return nil
+}
+
+// databaseName: a database is named by 1 to 32 runes of a-z, 0-9, - and _, and never as the home.
+func databaseName(name string) error {
+	switch {
+	case name == homeName:
+		return fmt.Errorf("%q is the database CAPSA_HELIX_URL names: another database takes another name", name)
+	case name == "" || len(name) > maxDatabaseName || strings.Trim(name, "abcdefghijklmnopqrstuvwxyz0123456789-_") != "":
+		return fmt.Errorf("a name is 1 to 32 runes of a-z, 0-9, - and _, not %s", quotedName(name))
+	}
+	return nil
+}
+
+// quotedName is a name in an error's words when it cannot be an address — letters, digits, spaces, - and _
+// alone — and "one of another shape" when it holds anything else: a mistaken name may carry a password.
+func quotedName(name string) string {
+	other := func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != ' '
+	}
+	if strings.IndexFunc(name, other) < 0 {
+		return strconv.Quote(name)
+	}
+	return "one of another shape"
+}
+
+// databaseAddress: a database's address is read as the home's is — an http(s) URL with a host — and holds
+// no path and no query: one server is one graph.
+func databaseAddress(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || httpURL(raw) != nil {
+		return errors.New("needs an http(s) address with a host")
+	}
+	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return errors.New("needs an address with no path and no query")
+	}
+	return nil
+}
+
+// databaseKeySuffix is a database's name as the suffix of its key's setting: upper case, - as _.
+func databaseKeySuffix(name string) string {
+	return strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+}
+
+// KeySetting is the setting that holds the key of the database behind an authenticating proxy:
+// CAPSA_HELIX_API_KEY_<NAME>, the name in upper case, - as _.
+func (db Database) KeySetting() string { return envDatabaseKeyPrefix + databaseKeySuffix(db.Name) }
+
+// unnamedDatabaseKeys refuses a key that is set for a database the table does not name: a key capsa would
+// never send is not left unnoticed. An empty one is no key — as an exported secret nobody set is none.
+// The first one, in the order of the alphabet.
+func (c *Config) unnamedDatabaseKeys() error {
+	var keys []string
+	for _, entry := range os.Environ() {
+		name, value, _ := strings.Cut(entry, "=")
+		if suffix, found := strings.CutPrefix(name, envDatabaseKeyPrefix); found && strings.TrimSpace(value) != "" {
+			keys = append(keys, suffix)
+		}
+	}
+	slices.Sort(keys)
+	for _, suffix := range keys {
+		if slices.ContainsFunc(c.Databases, func(db Database) bool { return databaseKeySuffix(db.Name) == suffix }) {
+			continue
+		}
+		return fmt.Errorf("%s%s names no database of %s: a database's key is read under its name, in upper case, - as _",
+			envDatabaseKeyPrefix, suffix, envHelixDatabases)
+	}
+	return nil
+}
+
 // isPrice says whether a number is a price: finite and zero or more. NaN, an infinity and a negative are not.
 func isPrice(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 }
 
@@ -409,6 +566,9 @@ func durationEnv(name string, fallback time.Duration) (time.Duration, error) {
 
 // Validate refuses a configuration the server cannot run with.
 func (c *Config) Validate() error {
+	if err := c.validateDatabases(); err != nil {
+		return err
+	}
 	if err := c.validateDatabase(); err != nil {
 		return err
 	}
@@ -624,6 +784,27 @@ func (c *Config) NewClient() (*helixdb.Client, error) {
 		return nil, fmt.Errorf("CAPSA_HELIX_URL: %w (%s)", helixdb.ErrInvalidURL, maskURL(c.HelixURL))
 	}
 	return client, nil
+}
+
+// NewDatabaseClient opens the connection to the database the table names under name, as NewClient opens
+// the home's: nothing is sent until Reach or Ensure. A name the table does not have is an error.
+func (c *Config) NewDatabaseClient(name string) (*helixdb.Client, error) {
+	for _, db := range c.Databases {
+		if db.Name != name {
+			continue
+		}
+		var opts []helixdb.Option
+		if db.APIKey != "" {
+			opts = append(opts, helixdb.WithAPIKey(db.APIKey))
+		}
+		client, err := helixdb.New(db.URL, opts...)
+		if err != nil {
+			// The client's error quotes the address as it was given; capsa's word is the masked one.
+			return nil, fmt.Errorf("%s: %w (%s)", envHelixDatabases, helixdb.ErrInvalidURL, maskURL(db.URL))
+		}
+		return client, nil
+	}
+	return nil, fmt.Errorf("%s names no database %s", envHelixDatabases, quotedName(name))
 }
 
 // NewRepo returns the repository over the client once the graph has its indexes,

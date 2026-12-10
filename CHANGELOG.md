@@ -12,6 +12,7 @@
 - **search** — `memory_search` and `memory_grep` take `created_after` and `created_before` (a stamp with its offset, or a full date): only the concepts first written between the two times, in the vector and in the word mode.
 - **api** — `GET /api/v1/search` takes what `memory_search` takes: `path_prefix`, `stale`, `created_after` and `created_before`.
 - **adminui** — System — State has «Use of the models»: what the embeddings endpoint and the reranker were asked, today and over 7, 30 or 90 days — the calls, the texts and the tokens the provider's answer reported, and an estimate in USD at the operator's price; with no price the tokens stand alone, and the console writes no setting.
+- **config** — `CAPSA_HELIX_DATABASES` names the other databases of the installation: `name=address`, apart by commas, with a key of its own behind an authenticating proxy (`CAPSA_HELIX_API_KEY_<NAME>`); `capsa config check` asks each of them after the home and builds their indexes, and `config show` and `config export` carry the table. Nothing is stored in or read from one yet.
 
 ### Changed
 
@@ -26,7 +27,6 @@
 
 ### Fixed
 
-- **search** — a query is at most 8,192 characters on `memory_search`, `GET /api/v1/search` and `GET /api/admin/search`: a longer one is refused with its length and the bound, never its text (400 over HTTP), and nothing reaches the embeddings endpoint.
 - **adminui** — a search run again from the query log sets the Search screen's reranker control to the reranker it ran with, On or Off, and the next search sends the same.
 - **tasks** — a task held by another token is refused by its own words, the task and the holder; a refusal never says that a token may not access the bundle it is reading.
 - **eval** — `capsa eval run --rerank MODEL` asks the reranker on every question of its arm, whatever the switch of the mode says; the report names the model only when it ordered an answer, and a run where it ordered none exits 1.
@@ -34,6 +34,7 @@
 - **lint** — `OKF-I014`'s message names `memory_store`, the tool that refuses a file without frontmatter.
 - **bearer** — the console, its files, the root and the routes of the login answer 404 from a name in `Host` that is not loopback, from a loopback peer too: `/api/admin/logout` and `/api/admin/me` as a browser under another name asks them, and the rest of `/api/admin` is not touched; `localhost` or a loopback address is answered, and a proxy on the loopback sends a loopback `Host`.
 - **api** — a bundle outside a restricted token's list answers as an unknown one on every write, 404 on every route of `/api/admin` and `/api/v1` and `not found` from every write tool of MCP, as its reads do: a token learns no slug it was not given, and 403 stays for a scope it lacks, a read-only bundle and a task another token's lease holds.
+- **search** — a query is at most 8,192 characters on `memory_search`, `GET /api/v1/search` and `GET /api/admin/search`: a longer one is refused with its length and the bound, never its text (400 over HTTP), and nothing reaches the embeddings endpoint.
 
 ## [0.4.0] - 2026-12-09
 
