@@ -10,8 +10,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// CoreAudit is the core's suite as far as it reads the change feed. It runs on a store whose audit reads are
-// built: the feed's own family ports them.
+// CoreAudit is the core's suite as far as it reads the audit log: RecentAudit and AuditHead are the core's own, so
+// a lifted test of any family asserts through them on either store.
 func CoreAudit(t *testing.T, newStore Factory) {
 	t.Helper()
 
@@ -59,5 +59,55 @@ func CoreAudit(t *testing.T, newStore Factory) {
 		rows, err = r.RecentAudit(ctx, 10)
 		require.NoError(t, err)
 		assert.Len(t, rows, 1)
+	})
+
+	// The newest rows are read backwards from the head, each with its actor, its action and its detail; the head
+	// is the newest number. A limit of zero is no rows.
+	t.Run("the newest rows are read backwards from the head", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		head, err := r.AuditHead(ctx)
+		require.NoError(t, err)
+		assert.Zero(t, head, "before the first row")
+		rows, err := r.RecentAudit(ctx, 10)
+		require.NoError(t, err)
+		assert.Empty(t, rows)
+
+		kb, err := r.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", nil)
+		require.NoError(t, err)
+		for _, path := range []string{textOne, textTwo, textThree} {
+			_, err := r.UpsertConceptIn(ctx, coreConcept(kb.ID, path, path), kb, actorEditor, store.WriteOptions{
+				Audit: &store.AuditRow{TokenID: "mem_suite", Actor: actorEditor, Action: "concept.put"}})
+			require.NoError(t, err)
+		}
+		head, err = r.AuditHead(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, int64(3), head, "the newest number")
+		rows, err = r.RecentAudit(ctx, 2)
+		require.NoError(t, err)
+		require.Len(t, rows, 2, "at most the limit")
+		assert.Equal(t, []int64{3, 2}, []int64{rows[0].ID, rows[1].ID}, "the newest first")
+		assert.Equal(t, []string{textThree, textTwo}, []string{rows[0].Path, rows[1].Path})
+		assert.Equal(t, "concept.put", rows[0].Action)
+		assert.Equal(t, actorEditor, rows[0].Actor)
+		detail := auditDetail(&rows[0])
+		assert.Equal(t, true, detail["created"])
+		assert.Equal(t, float64(1), detail["version"])
+
+		// A write that changes nothing writes its row alone, and the log shows it like any other.
+		_, err = r.UpsertConceptIn(ctx, coreConcept(kb.ID, textThree, textThree), kb, actorEditor, store.WriteOptions{
+			Audit: &store.AuditRow{TokenID: "mem_suite", Actor: actorEditor, Action: "concept.put"}})
+		require.NoError(t, err)
+		rows, err = r.RecentAudit(ctx, 1)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, int64(4), rows[0].ID)
+		detail = auditDetail(&rows[0])
+		assert.Equal(t, false, detail["created"])
+		assert.Equal(t, false, detail["changed"])
+
+		rows, err = r.RecentAudit(ctx, 0)
+		require.NoError(t, err)
+		assert.Empty(t, rows, "a limit of zero is no rows")
 	})
 }

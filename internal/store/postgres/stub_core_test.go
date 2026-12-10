@@ -7,13 +7,7 @@ import "testing"
 // The list only shrinks: a port takes names off it.
 func TestCoreStubs(t *testing.T) {
 	familyStubs(t, "core", []string{
-		"ConceptFilesByKeys",
-		"ListChunksOf",
-		"ListConceptChunks",
 		"ListPendingChunks",
 		"ListPendingChunksAfter",
-		"ListPendingChunksOf",
-		"SetChunkEmbeddings",
-		"StoreChunkVectors",
 	})
 }

@@ -21,10 +21,6 @@ func (s *Store) AuditAfter(_ context.Context, _ int64, _ int) ([]store.AuditEntr
 	return nil, notBuilt("AuditAfter")
 }
 
-func (s *Store) AuditHead(_ context.Context) (int64, error) {
-	return 0, notBuilt("AuditHead")
-}
-
 func (s *Store) ChangeTicks(_ context.Context, _ time.Time, _ []string, _ int) ([]store.ChangeTick, bool, error) {
 	return nil, false, notBuilt("ChangeTicks")
 }
@@ -67,10 +63,6 @@ func (s *Store) ListTokens(_ context.Context) ([]store.Token, error) {
 
 func (s *Store) QueryTicks(_ context.Context, _ time.Time, _ []string, _ int) ([]store.QueryTick, bool, error) {
 	return nil, false, notBuilt("QueryTicks")
-}
-
-func (s *Store) RecentAudit(_ context.Context, _ int) ([]store.AuditEntry, error) {
-	return nil, notBuilt("RecentAudit")
 }
 
 func (s *Store) RecentChanges(_ context.Context, _ int, _ []string) ([]store.Change, int64, error) {

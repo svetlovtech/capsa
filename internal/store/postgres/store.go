@@ -11,6 +11,9 @@ import (
 // Store is the store on PostgreSQL: one database, brought to the schema this binary carries.
 type Store struct {
 	db *sql.DB
+	// dim is the width a vector is stored at: the configured model's. Zero is no width — no embeddings provider —
+	// and no vector is stored.
+	dim int
 	// wake is the change feed's signal. A write pings it once it has committed. nil is nobody's.
 	wake *feedsignal.Signal
 }
@@ -18,9 +21,16 @@ type Store struct {
 // A *Store is a store.Store. A method added to the interface is given its port or its stub with it.
 var _ store.Store = (*Store)(nil)
 
-// New brings a database to the schema this binary carries (the ledger) and answers the store on it. The
-// extensions the schema needs are the administrator's: capsa verifies them and installs nothing.
+// New brings a database to the schema this binary carries (the ledger) and answers the store on it, its vectors
+// store.VectorDim wide. The extensions the schema needs are the administrator's: capsa verifies them and installs
+// nothing.
 func New(ctx context.Context, db *sql.DB) (*Store, error) {
+	return NewDim(ctx, db, store.VectorDim)
+}
+
+// NewDim is New with the vectors dim wide: the configured model's. The column takes any width — the index that
+// casts to this one is the search's — and a vector of another width is refused before anything is sent.
+func NewDim(ctx context.Context, db *sql.DB, dim uint) (*Store, error) {
 	fsys, err := Schema()
 	if err != nil {
 		return nil, err
@@ -28,7 +38,7 @@ func New(ctx context.Context, db *sql.DB) (*Store, error) {
 	if err := Apply(ctx, db, fsys); err != nil {
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, dim: int(dim)}, nil
 }
 
 // SetWake gives the store the change feed's signal: a write pings it after it has committed.
