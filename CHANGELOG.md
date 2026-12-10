@@ -28,6 +28,7 @@
 - **eval** — `capsa eval run --rerank MODEL` asks the reranker on every question of its arm, whatever the switch of the mode says; the report names the model only when it ordered an answer, and a run where it ordered none exits 1.
 - **adminui** — the console's texts name `memory_store` as the catalog does: the empty states of Browse, Hygiene, Map and Replay, and the help of the `write` scope on Tokens, which names the writers a token gets.
 - **lint** — `OKF-I014`'s message names `memory_store`, the tool that refuses a file without frontmatter.
+- **bearer** — the console, its files, the root and the routes of the login answer a loopback peer under a loopback name in `Host` alone (`localhost` or a loopback address): another name gets the mux's own 404, and a proxy on the loopback must send a loopback `Host`.
 
 ## [0.4.0] - 2026-12-09
 
