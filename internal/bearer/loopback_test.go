@@ -42,8 +42,12 @@ func askAs(h http.Handler, method, path, peer, host string) answer {
 	return answer{rec.Code, rec.Header().Clone(), rec.Body.String()}
 }
 
-// hostLoopback is the name a request of the tests gives when it is not the test's subject.
-const hostLoopback = "127.0.0.1:4000"
+const (
+	// hostLoopback is the name a request of the tests gives when it is not the test's subject.
+	hostLoopback = "127.0.0.1:4000"
+	// hostOther is a site's own name: one that may resolve to loopback and is not loopback's.
+	hostOther = "console.example.test:8116"
+)
 
 // loopbackHosts are the names the console is answered under from loopback: localhost in any case and a loopback
 // address of either family, with a port or without.
@@ -53,7 +57,7 @@ var loopbackHosts = []string{
 
 // otherHosts are names that are not loopback's: a site's own, an address of another network, no Host at all, a name
 // that only starts with localhost's, and a bracketed address with no port, which does not parse.
-var otherHosts = []string{"console.example.test:8116", "192.0.2.1:8116", "", "localhost.example.test", "[::1]", "localhost.:8116"}
+var otherHosts = []string{hostOther, "192.0.2.1:8116", "", "localhost.example.test", "[::1]", "localhost.:8116"}
 
 // pathsOf is the paths a route covers: its pattern, and under a prefix one of its own, a file of the console. The
 // root is `/` alone: another path is an unknown one, not the root's.
@@ -252,7 +256,7 @@ func TestTheGateTellsItsObserverOfEveryRefusal(t *testing.T) {
 	require.Len(t, told, len(everyMethod)+1)
 	assert.Equal(t, Refusal{peer, "the root", false}, told[len(everyMethod)])
 	// From loopback under another host: refused as from outside, and told so — the peer's address, ByHost, never the name.
-	assert.Equal(t, http.StatusNotFound, askAs(mux, http.MethodGet, "/admin/", inside, "console.example.test:8116").code)
+	assert.Equal(t, http.StatusNotFound, askAs(mux, http.MethodGet, "/admin/", inside, hostOther).code)
 	require.Len(t, told, len(everyMethod)+2)
 	assert.Equal(t, Refusal{"127.0.0.1", "the console's files", true}, told[len(everyMethod)+1])
 	assert.Equal(t, 2, reached, "nothing more reached the handler")
@@ -309,9 +313,8 @@ func TestRefusalLogWritesOneLineAMinute(t *testing.T) {
 
 	// A refusal by the host is a line of its own: the peer is loopback's, and the name asked for is never written.
 	now = now.Add(refusalMinute)
-	const other = "console.example.test:8116"
 	req = httptest.NewRequest(http.MethodGet, "/admin/", http.NoBody)
-	req.RemoteAddr, req.Host = "127.0.0.1:4000", other
+	req.RemoteAddr, req.Host = "127.0.0.1:4000", hostOther
 	mux.ServeHTTP(httptest.NewRecorder(), req)
 	lines = logs.lines()
 	require.Len(t, lines, 3)
@@ -319,5 +322,5 @@ func TestRefusalLogWritesOneLineAMinute(t *testing.T) {
 	assert.Contains(t, lines[2], " peer=127.0.0.1")
 	assert.Contains(t, lines[2], " route=the console's files")
 	assert.Contains(t, lines[2], " hint="+LoopbackHostHint)
-	assert.NotContains(t, lines[2], other, "no name reaches the line")
+	assert.NotContains(t, lines[2], hostOther, "no name reaches the line")
 }
