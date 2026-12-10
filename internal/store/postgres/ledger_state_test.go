@@ -88,16 +88,19 @@ func TestReadStateRefusesAsApplyDoes(t *testing.T) {
 	})
 }
 
-// A statement the server refuses is told by its code alone, as the store's are.
+// A statement the server refuses is told by its code alone, as the store's are: the server's message is left at
+// the store, and capsa's own words name what was read.
 func TestReadStateCarriesTheCodeOfARefusedStatement(t *testing.T) {
 	db := testdb.NewPG(t).DB(t)
 	require.NoError(t, Apply(t.Context(), db, files(stateFiles)))
 	// A table of another shape: the reading's statement is refused.
 	_, _ = db.ExecContext(context.Background(), `ALTER TABLE schema_migrations RENAME TO ledger_of_another_shape`)
 	_, _ = db.ExecContext(context.Background(), `CREATE TABLE schema_migrations (other text)`)
+	_, raw := db.ExecContext(context.Background(), `SELECT version, name, checksum FROM schema_migrations`)
+	require.ErrorContains(t, raw, "does not exist", "the server quotes the column it did not find")
 	_, err := ReadState(t.Context(), db, files(stateFiles))
 	refused, ok := errors.AsType[*Error](err)
 	require.True(t, ok, "the error is the store's own: %v", err)
 	require.Equal(t, "42703", refused.SQLState)
-	require.NotContains(t, err.Error(), "schema_migrations", "a name of the statement reached the error")
+	require.NotContains(t, err.Error(), "does not exist", "the server's message, which quotes a column, reached the error")
 }

@@ -919,19 +919,21 @@ func fingerprint(heading, text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// The literals of the core's tests: an actor of a write and the bodies of a concept. The suite's other actors
-// and the id of a concept that was never stored are literals.go's.
+// The literals of the core's tests: the actors of a write, the bodies of a concept, and the id of a concept that
+// was never stored.
 const (
+	actorImport = "import"
 	actorEditor = "editor"
 	actorAgent  = "agent"
 
-	typeOne          = "one"
-	actionConceptPut = "concept.put"
-	extraBad         = "bad"
+	typeOne  = "one"
+	extraBad = "bad"
 
 	textOne   = "one"
 	textTwo   = "two"
 	textThree = "three"
+
+	goneID = int64(1) << 40
 )
 
 // coreConcept is a stored concept as the service builds one: any text that changes when the content does stands

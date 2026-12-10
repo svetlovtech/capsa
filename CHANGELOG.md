@@ -13,6 +13,7 @@
 - **api** — `GET /api/v1/search` takes what `memory_search` takes: `path_prefix`, `stale`, `created_after` and `created_before`.
 - **adminui** — System — State has «Use of the models»: what the embeddings endpoint and the reranker were asked, today and over 7, 30 or 90 days — the calls, the texts and the tokens the provider's answer reported, and an estimate in USD at the operator's price; with no price the tokens stand alone, and the console writes no setting.
 - **config** — `CAPSA_DATABASES` names the other databases of the installation: `name=address`, apart by commas, each address a PostgreSQL connection string in the URL form that carries the database's own credentials; `capsa config check` asks each of them after the home — reached, the two extensions, the library and the ledger at the binary's head — and `config show` and `config export` carry the table. Nothing is stored in or read from one yet.
+- **doctor** — `capsa doctor` and the home of `capsa config check` examine a PostgreSQL database when `CAPSA_DATABASE_URL` names the door: the server's version, the two extensions and the preload library — a missing one is a failed check with what an administrator runs once —, the ledger brought to this binary's head as at every start, the role's right in its schema, the server's `fsync`, the transport and the stored vectors. The flags, the statuses, the exit codes and the shape of the report are as they were; no detail carries the address, and the report's is masked.
 
 ### Changed
 

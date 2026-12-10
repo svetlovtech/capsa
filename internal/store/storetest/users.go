@@ -267,4 +267,53 @@ func Users(t *testing.T, newStore Factory) {
 		assert.Equal(t, ada.ID, entries[0].Path)
 		assert.NotContains(t, string(entries[0].Detail), two.Hash, "no hash in a row")
 	})
+	t.Run("a user disabled twice leaves one row and the first time", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		ada := mustUser(t, r, "ada", hashOfAda)
+		row := &store.AuditRow{Actor: harnessCLI, Action: "user.disable"}
+		require.NoError(t, r.SetUserDisabled(ctx, ada.ID, true, row))
+		first, err := r.GetUser(ctx, ada.ID)
+		require.NoError(t, err)
+		require.NotNil(t, first.DisabledAt, "a disabled user is returned, with its time")
+
+		// The same state again: no second row, and the time does not move.
+		require.NoError(t, r.SetUserDisabled(ctx, ada.ID, true, row))
+		again, err := r.GetUser(ctx, ada.ID)
+		require.NoError(t, err)
+		require.NotNil(t, again.DisabledAt)
+		assert.True(t, first.DisabledAt.Equal(*again.DisabledAt), "the first time stays")
+		entries, err := r.RecentAudit(ctx, 10)
+		require.NoError(t, err)
+		require.Len(t, entries, 1, "one row for two calls")
+		assert.Equal(t, ada.ID, entries[0].Path)
+	})
+	t.Run("the janitor takes the session that ended first", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		ada := mustUser(t, r, "ada", hashOfAda)
+		hour := mustSession(t, r, ada, 40, -time.Hour)
+		minute := mustSession(t, r, ada, 41, -time.Minute)
+		second := mustSession(t, r, ada, 42, -time.Second)
+		live := mustSession(t, r, ada, 43, sessionTTL)
+		assert.Equal(t, 1, mustExpire(t, r, 1))
+
+		// DeleteSession judges nothing, so it tells the three apart: the one it
+		// cannot find is the one the janitor took. A live session is never taken.
+		for name, s := range map[string]*store.Session{
+			"an hour ago":  hour,
+			"a minute ago": minute,
+			"a second ago": second,
+		} {
+			err := r.DeleteSession(ctx, s.Hash, nil)
+			if s == hour {
+				assert.ErrorIs(t, err, store.ErrNotFound, name)
+			} else {
+				assert.NoError(t, err, name)
+			}
+		}
+		got, err := r.GetSession(ctx, live.Hash)
+		require.NoError(t, err, "a live session is never taken")
+		assert.Equal(t, live, got)
+	})
 }

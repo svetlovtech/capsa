@@ -44,7 +44,7 @@ func Audit(t *testing.T, newStore Factory) {
 		changes, _, err := r.Changes(ctx, 2, 10, nil)
 		require.NoError(t, err)
 		require.Len(t, changes, 1)
-		assert.Equal(t, store.Change{Cursor: 3, At: changes[0].At, Kind: "bundle.delete", Actor: store.ScopeAdmin, Bundle: pathOld}, changes[0])
+		assert.Equal(t, store.Change{Cursor: 3, At: changes[0].At, Kind: "bundle.delete", Actor: store.ScopeAdmin, Bundle: slugOld}, changes[0])
 	})
 	t.Run("the audit sequence survives eight writers", func(t *testing.T) {
 		r := newStore(t)

@@ -17,7 +17,8 @@ import (
 )
 
 // The created range on a search (Filter.CreatedAfter, Filter.CreatedBefore):
-// what it keeps, and what it costs.
+// what it costs the searches and keeps for the literal search. What it keeps
+// is the suite's (storetest.CreatedRange): the same cases run on every store.
 
 // datedBase is where a dated litter's year starts.
 var datedBase = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -121,84 +122,6 @@ func datedModes(ctx context.Context, r *Repo) []struct {
 		{"words", func(f *Filter, limit int) ([]Hit, error) {
 			return r.SearchFTS(ctx, "строка номер", f, limit)
 		}},
-	}
-}
-
-// A created range that keeps every concept leaves the answer as it was: in
-// both modes the top hits, in their order, are the search's own.
-func TestARangeThatKeepsEveryConceptChangesNoHit(t *testing.T) {
-	r := newRepo(t)
-	kb := seedBundle(t, r, "kb")
-	const concepts = 12
-	seedDated(t, r, kb, concepts)
-	after, before := rangeOf(concepts, concepts)
-	for _, m := range datedModes(t.Context(), r) {
-		for _, limit := range []int{concepts, concepts / 2} {
-			plain, err := m.run(&Filter{}, limit)
-			require.NoError(t, err, m.name)
-			all, err := m.run(&Filter{CreatedAfter: after, CreatedBefore: before}, limit)
-			require.NoError(t, err, m.name)
-			require.Len(t, all, limit, "%s: limit %d", m.name, limit)
-			assert.Equal(t, hitPaths(plain), hitPaths(all), "%s: limit %d: a range that keeps every concept", m.name, limit)
-		}
-	}
-}
-
-// A created range is a prefilter in both modes: a tenth of the year leaves
-// the tenth's concepts alone as candidates — no hit outside, whatever the
-// limit — one bound alone keeps its side, a range nothing was written in is
-// an empty answer, and the token's restriction holds inside it.
-func TestASearchIsNarrowedToTheCreatedRange(t *testing.T) {
-	r := newRepo(t)
-	ctx := t.Context()
-	kb := seedBundle(t, r, "kb")
-	ops := seedBundle(t, r, slugOps)
-	const concepts = 30
-	seedDated(t, r, kb, concepts)
-	seedDated(t, r, ops, concepts)
-	after, before := rangeOf(concepts, concepts/10)
-	mid := datedBase.Add(datedYear / 2)
-	noneAfter := datedBase.Add(datedYear)
-	// 7 × 15 is the middle share of a litter of 30: a concept first written
-	// at the bound's own instant is kept — at or after.
-	require.True(t, datedAt(15, concepts).Equal(mid), "the fixture: a concept on the bound's instant")
-	for _, m := range datedModes(ctx, r) {
-		for name, f := range map[string]Filter{
-			"a tenth of the year":              {CreatedAfter: after, CreatedBefore: before},
-			"written since the year's middle":  {CreatedAfter: mid},
-			"written before the year's middle": {CreatedBefore: mid},
-		} {
-			hits, err := m.run(&f, 50)
-			require.NoError(t, err, "%s: %s", m.name, name)
-			require.NotEmpty(t, hits, "%s: %s", m.name, name)
-			// Both modes rank the litter in the order of its paths — the
-			// vectors by their distance, the words by their tie — and a
-			// path's two bundles by the older concept first.
-			var want []string
-			for i := range concepts {
-				if keptBy(i, concepts, &f) {
-					want = append(want, datedPath(i), datedPath(i))
-				}
-			}
-			got := hitPaths(hits)
-			assert.Equal(t, want, got, "%s: %s: the kept concepts alone, in order", m.name, name)
-			for i := 0; i < len(hits)-1; i += 2 {
-				assert.Less(t, hits[i].ConceptID, hits[i+1].ConceptID, "%s: %s: a path's two bundles, the older concept first", m.name, name)
-			}
-			narrowed, err := m.run(&f, 1)
-			require.NoError(t, err, "%s: %s", m.name, name)
-			require.Len(t, narrowed, 1, "%s: %s: the limit", m.name, name)
-			assert.Contains(t, want, narrowed[0].Path, "%s: %s: the limit spends itself on a kept concept", m.name, name)
-			restricted, err := m.run(&Filter{CreatedAfter: after, CreatedBefore: before, BundleIDs: []string{ops.ID}}, 50)
-			require.NoError(t, err, "%s: the restriction inside the range", m.name)
-			require.Len(t, restricted, concepts/10, "%s: the restriction holds inside the range", m.name)
-			for _, h := range restricted {
-				assert.Equal(t, slugOps, h.BundleSlug, "%s: the restriction holds inside the range", m.name)
-			}
-		}
-		hits, err := m.run(&Filter{CreatedAfter: noneAfter}, 50)
-		require.NoError(t, err, m.name)
-		assert.Empty(t, hits, "%s: a range nothing was written in", m.name)
 	}
 }
 

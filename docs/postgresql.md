@@ -120,7 +120,7 @@ service's decision.
 | Table | What a statement filters, orders or guards by | Indexes |
 | --- | --- | --- |
 | `bundles` | `id`, `slug` | `bundles_by_slug` (unique) |
-| `concepts` | `id`, `bundle_id`, `key`, `type`, `status`, `version`, `rank`, `near_queued`, the lease columns | `concepts_by_key` (unique), `concepts_of_bundle`, `concepts_of_type`, `concepts_in_status`, `tasks_in_rank_order`, `concepts_waiting_for_near` |
+| `concepts` | `id`, `bundle_id`, `key`, `type`, `status`, `version`, `rank`, `near_queued`, the lease columns | `concepts_by_key` (unique), `concepts_of_bundle`, `concepts_of_type`, `concepts_in_status`, `tasks_in_board_order`, `tasks_by_lease_end`, `tasks_without_lease` (the three of `0005`, §9), `concepts_waiting_for_near` |
 | `chunks` | `concept_id` with `ord`, `embedding`, `embedding_model`, `pending`, `queued` | the primary key, `chunks_waiting_for_vectors`, `chunks_pending`, `chunks_by_vector_model` |
 | `versions` | `concept_id` with `version`, `imported` | the primary key, `versions_imported` |
 | `tags`, `concept_tags` | `name`; `tag_id`, `concept_id`, `position` | `tags_by_name` (unique), `concept_tags_of_tag` |
@@ -154,8 +154,8 @@ A refused write writes no row, and a row that cannot be written takes the write
 back with it. A write of unchanged content writes no version and changes no row;
 its audit row alone is written, when there is one. A write whose statement found
 the concept moved on since its read is read again and sent again, four times at
-most, and answers the conflict then. `WriteOptions.Handoff` is refused before
-anything is written until the tasks' family is built.
+most, and answers the conflict then. `WriteOptions.Handoff` is the note the write
+carries (§9): inserted in the write's transaction, before the audit row.
 
 A created concept waits for the near pass. A changed write drops the near edges
 of both ends and makes both wait again, each under its own key. The lease rules
@@ -212,14 +212,325 @@ a concept's id and an ordinal. No page of the core hands out an opaque cursor.
 A listing under a path prefix reads a range that ends where the prefix does: the
 first text above every key of the prefix.
 
-## 5. The search
+## 5. The searches
+
+The two searches and the grep read the chunks of the concepts a filter keeps.
+Each is one statement, and no model is in the path of either search.
+
+### The indexes
+
+| Index | Over | Built |
+| --- | --- | --- |
+| `chunks_by_words` | `chunks.text`, BM25 under `text_config = 'simple'` | By the migration `0002`, with the schema. |
+| `chunks_by_vector` | `embedding::vector(n)` by cosine distance (HNSW), where a vector stands and is `n` wide | When a store opens, at the width of the model in use. A second start changes nothing; a start at another width replaces it; a store with no width builds none. |
+| `chunks_by_norm_words` | `chunks.text_norm`, BM25 under `simple` | When the word search's normalisation is turned on for a store, and by nothing else. |
+
+The vector column has no width, so its index is over the expression that casts
+to the provider's width, under a predicate that keeps out every vector of
+another width. The search names the same expression and the same predicate, as
+pgvector's README asks. A vector of another width is never ranked: it stays
+pending until it is made again.
+
+pg_textsearch is the administrator's or the image's (§1). A database without
+it is brought no further than the tables, and the start answers `the
+migration 0002_pg_textsearch_words_index failed (SQLSTATE 0A000)`: the ledger
+keeps the server's code alone, so the migration's name says which extension
+is missing. Nothing of the migration is left, and the same start stands once
+`CREATE EXTENSION pg_textsearch` ran.
+
+### The filter
+
+`store.Filter` is written once (`filter.go`), and the two searches and the
+grep read a chunk through it. It stands on the concept's row before the
+ranking or the order, so the limit is never spent on a concept the filter
+excludes: the token's bundle restriction, the type, the statuses (draft and
+stable unless the rest is asked for), the path prefix, the created range and
+the tags. Both bounds of a created range are inclusive; a lower bound with a
+fraction of a millisecond goes up to the next one. A filter that names a
+bundle outside the token's restriction answers no hits and sends no statement.
+
+### The vector search
+
+A chunk is ranked only when the configured model made its vector. At the
+first width (1024) a vector of no recorded model is ranked too: it was made
+before the model was kept. The statement joins the chunk to its concept and
+its bundle, keeps the concepts the filter keeps, and orders by the distance of
+the same expression the index is over:
+
+```sql
+ORDER BY k.embedding::vector(n) <=> $1::vector LIMIT $2
+```
+
+Its transaction sets three settings, for its statements alone:
+`hnsw.ef_search = 100` (how wide the index's list of candidates is),
+`hnsw.iterative_scan = strict_order` (the scan goes on past the first
+candidates until the filter is satisfied, in the exact order of the distance)
+and `hnsw.max_scan_tuples = 20000` (where that scan ends, so a filter that
+keeps nothing does not walk the whole index). The score is `1 −` the cosine
+distance. The order among equal scores is set in Go: the nearest first, among
+equals the older concept, then the chunk's place.
+
+The plan is the planner's. On a small installation it may choose an exact scan
+with a sort over the index; nothing is forced either way.
+
+### The word search
+
+The statement is the one the move was measured with. The query's text is a
+parameter, and the index is named: a statement with a parameter is a prepared
+one, and pg_textsearch asks for the name there.
+
+```sql
+ORDER BY k.text <@> to_bm25query($1, 'chunks_by_words') LIMIT $2
+```
+
+`<@>` answers the negative BM25 score, so the best rows come first. The
+operator is a score and not a condition: the ordered scan of the index answers
+the matches alone. A plan that scores every row — the planner may prefer it on
+a small table — answers the rest at a score of zero, and the store drops them.
+The statistics are the whole index's: another bundle carrying the same words
+weighs a bundle's hits down, as on the graph. The order among equal scores is
+set in Go: the path, the concept, the chunk's place.
+
+### The tokeniser
+
+`simple` is PostgreSQL's own parser under the dictionary that lower-cases
+alone: no stem, no prefix. The terms of a query are ORed, and the heading is
+not indexed. The table comes from a probe of 2026-12-10 on pg_textsearch 1.6.1
+and PostgreSQL 17.12, on invented words. On the graph a term is a run of
+letters or digits and everything else separates terms; that column follows
+the rule.
+
+| Text | On the graph | Under `simple` |
+| --- | --- | --- |
+| `backend_runet_ip` | `backend`, `runet`, `ip` | the same |
+| `camelCase` | `camelcase` | `camelcase` |
+| `кое-как` | `кое`, `как` | `кое-как`, `кое`, `как` |
+| `foo/bar` | `foo`, `bar` | `foo/bar` |
+| `user@example.com` | `user`, `example`, `com` | `user@example.com` |
+| `db.local:5432` | `db`, `local`, `5432` | `db.local:5432` |
+| `v1.2.3`, `10.0.0.1` | the numbers | the whole |
+| `https://example.com/page` | `https`, `example`, `com`, `page` | `example.com`, `/page` |
+
+A query is cut the same way as a chunk: `foo/bar` asked of the word search is
+one term. It finds a chunk with `foo/bar`, and neither a chunk with `foo bar`
+nor one with `foo` alone.
+
+### The normalised words
+
+`chunks.text_norm` holds a chunk's heading and text, word by word, as the Go
+stemmer makes them when `CAPSA_FTS_NORM` is on. With the setting on, a write
+carries the column and the word search reads it, the query made by the same
+stemmer; with it off, a write leaves the column empty and the search reads a
+chunk's text. `FillTextNorm` makes the column for the chunks that have none,
+written before the setting was turned on: a page of concepts in key order
+behind a cursor, 200 chunks a statement, no audit row. A chunk a later write
+takes over keeps the column as it had it, empty or not.
+
+### The grep
+
+The grep builds no index, and `EnsureSubstring` answers nil. A trigram index
+would be a third extension for an administrator to install. The grep is one
+statement, `strpos(lower(k.text), lower($1)) > 0`, on the same filter as the
+two searches, in the order of the concepts' keys and the chunks' places. It
+ranks nothing and every hit's score is zero. Its cost is a scan of the chunks
+of the concepts the filter keeps, and no search of the product calls it:
+`capsa eval` does.
+
+### The plans
+
+The plan is the planner's on every statement, and nothing is forced. On the
+suite's data — a few dozen chunks of 1024 dimensions, read with
+`EXPLAIN (ANALYZE, BUFFERS)` on 2026-12-10 — each statement takes this shape:
+
+- **The vector search** reads every chunk with a vector of the model's, joins
+  it to its concept and its bundle, sorts by the distance and cuts to the
+  limit. With so few candidates the exact scan costs less than a walk of
+  the index; where the planner finds the walk cheaper, it goes through
+  `chunks_by_vector` under the three settings above.
+- **The word search** scans `chunks_by_words` in the order of the score once
+  the table has its statistics, and the filter is applied to each match as it
+  comes: the scan goes on until the limit is filled or the matches end. A
+  table without statistics is scored whole and sorted, and that plan answers
+  the chunks that do not match at zero: the store drops them. The answer is
+  the same under both.
+- **The grep** reads every chunk's text, joins those carrying the needle to
+  their concepts and sorts by the concept's key and the chunk's place. That
+  scan is its cost, and nothing narrows it before.
 
 ## 6. The links
 
 ## 7. The audit
 
+The audit log and the change feed over it, the query log, the usage and the
+tokens: each is a table of its own, and none holds OKF content. A family
+adds its part here as it moves.
+
+### The query log
+
+A logged search is one row of `query_log`: no counter, no audit row, a
+transaction of its own, so a search never waits for the change feed's number.
+`id` is the row's own number: unique where the time ties at a millisecond,
+and the key of every listing. `tool`, `mode` and `at` are columns; the rest is
+`data`, one jsonb. The query is content: it is stored as written, and no
+statement reads it but one that answers the row.
+
+| Method | The statement | The index it reads |
+| --- | --- | --- |
+| `QueryLog` | `INSERT INTO query_log …` | none |
+| `RecentQueries` | `ORDER BY id DESC LIMIT $1` | `query_log_pkey`, backwards |
+| `QueriesBefore` | `WHERE id < $1`, the tool and the mode when named, `ORDER BY id DESC` | `query_log_pkey`, backwards |
+| `QueryByID` | `WHERE id = $1` | `query_log_pkey` |
+| `QueryStats` | the fold's counters and the rows after the watermark, one statement | `counters_pkey`, `query_log_pkey` |
+| `FoldQueryLog` | one transaction: the page, the watermark, the counters | `query_log_pkey` |
+| `PruneQueryLog` | `DELETE … WHERE id IN (SELECT id … ORDER BY at, id LIMIT $3)` | `query_log_by_at` |
+
+A limit of zero or less answers no rows on every read.
+
+`QueryStats` adds up two parts in one statement, so they are one snapshot:
+the counters the fold keeps — rows of `counters`, named `query_log:` and the
+tool — and the unfolded tail, the rows after the watermark. No answer walks
+the folded log, and a fold changes no count.
+
+The fold is one transaction:
+
+1. The page: at most `limit` rows after the watermark by `id`, keeping the
+   rows up to the first younger than a minute. A row can commit after a row
+   stamped later than it; a fold that stopped at the head would pass it by
+   for good.
+2. The watermark moves by a compare-and-set: `INSERT INTO counters … ON
+   CONFLICT (name) DO UPDATE SET value = EXCLUDED.value … WHERE
+   counters.value = $expected`. The value is the `id` of the last row the
+   page took.
+3. Each tool's counter grows by its rows' sums, in one statement.
+
+A second caller of the same page fails the compare: it answers 0 rows and
+no error, and nothing of it is written. The watermark is an `id`, which does
+not tie as a time does, so a page that the limit ends inside a millisecond
+loses no row: the rows after it stand after the watermark.
+
+The prune deletes folded rows alone: `id` up to the watermark and `at`
+before the time given, the oldest first, at most `limit`, in one statement.
+A log never folded keeps every row, and the statistics lose nothing of what
+is deleted.
+
+### The tokens
+
+A bearer token is one row of `tokens`. `name` and `hash` are columns under
+their own unique indexes; `created_at`, `last_used_at` and `revoked_at` are
+its instants. The rest is `data`, one jsonb: the prefix, the scopes, the
+bundle restriction, the tool groups and `called`. No `bundle_ids` is every
+bundle and no `tool_groups` the installation's groups. `created_at` is kept
+to the microsecond, so two tokens made one after the other are listed in
+that order; every other instant of the schema is kept to the millisecond.
+
+The two unique indexes are named `token.name` and `token.hash`, as the
+graph named them: a refused create answers the index by its name.
+
+| Method | The statement | The index it reads |
+| --- | --- | --- |
+| `CreateTokenWithGroups` | one transaction: `INSERT … RETURNING`, then the audit row | `token.name`, `token.hash` |
+| `GetTokenByHash`, `GetToken`, `GetTokenByName` | `WHERE hash = $1`, `WHERE id = $1`, `WHERE name = $1` | `token.hash`, `tokens_pkey`, `token.name` |
+| `ListTokens` | `ORDER BY created_at DESC, id DESC LIMIT $1` | `tokens_newest_first` |
+| `RevokeToken` | one transaction: `SELECT … FOR UPDATE`, one guarded `UPDATE`, then the audit row | `tokens_pkey` |
+| `ReleaseTokenName` | one guarded `UPDATE` | `tokens_pkey` |
+| `TouchToken` | `UPDATE … WHERE id = $1` | `tokens_pkey` |
+
+A create whose name is taken answers `ErrTokenNameTaken`, naming the name. A
+create whose hash is taken answers the violation that names `token.hash`.
+Neither leaves a token or a row behind: the audit row is written in the
+create's own transaction, after the token's.
+
+A revoke renames the row: `name` becomes `<called>#revoked-<8 of id>` and
+`called` keeps what it was named, so no create can meet the old name on the
+index. The statement stands on the row the transaction read under a lock —
+live, and still under that name. Revoked twice, it writes no second row.
+
+`ReleaseTokenName` is for a token of an old installation, revoked while its
+row still held its name. The same guarded write frees the name, and no audit
+row is written: the revoke's row named the token. A live token, a renamed
+one and an unknown id answer false.
+
 ## 8. The users
 
-## 9. The tasks
+The console's login: twelve methods on `users` and `sessions`, two tables of
+the first migration. The family needed no migration of its own: the tables, a
+session's foreign key to its user and the four indexes serve every statement.
+
+| Index | What it serves |
+| --- | --- |
+| `users_by_login` (unique, `login`) | The read by a login, and the decision between creators of one login. |
+| `sessions_by_hash` (unique, `hash`) | The read of a session: one statement. |
+| `sessions_of_user` (`user_id`) | `DeleteUserSessions`: every session of a user goes together. |
+| `sessions_that_ran_out` (`expires_at`) | The janitor's page: `expires_at <= now()`, the earliest first, stopped by the limit. |
+
+The store hashes nothing and compares nothing: PBKDF2 and the comparison are
+the service's. `User.PasswordHash` and `Session.Hash` are never JSON, and no
+error and no audit row carries either. An audit row names the user by its id.
+
+| Statement | Clock | Answer |
+| --- | --- | --- |
+| `CreateSession`: one `INSERT`, `created_at` and `expires_at` from one reading of `now()` | The database's | `ExpiresAt - CreatedAt` is the ttl; an unknown user is `ErrNotFound`. |
+| `GetSession`: one `SELECT`, `expires_at > now()`, beside its user's `disabled_at` | The database's | Ran out or unknown: `ErrNotFound`; the user disabled: `ErrUserDisabled`. |
+| `ExpireSessions`: one `DELETE` of the page, each row found by its address | The database's | How many went; a live session is never taken; no audit row. |
+
+- `CreateUser` reads the login first. A creator that raced another is refused
+  by `users_by_login`, with the same `ErrLoginTaken`.
+- `SetUserDisabled` writes nothing for the state the user is in already: no
+  row, and `disabled_at` keeps its first time.
+- `DeleteSession` judges nothing. `DeleteUserSessions` writes one row, when
+  something went.
+- `ListUsers` has no bound: every user, in login order.
+
+## 9. The tasks and their leases
+
+A task is a concept of `type: Task`. Its lease is seven columns of `concepts`
+in `0001_store_tables.sql`: `lease_token`, `lease_holder`, `lease_claimed_at`,
+`lease_until`, and the holder's `lease_session`, `lease_harness` and
+`lease_machine`. The four are empty while nobody holds the task; the holder's
+three are empty when the claim's source named none. A rule about a lease is
+judged on the database's clock (`now()`), never on the caller's. No statement
+of this family writes a version: a claim is not a transition.
+`0005_task_leases.sql` drops `tasks_in_rank_order` of `0001` — the rank alone,
+over every bundle at once — and makes the three indexes the last column names.
+
+| Statement | Its rule, in the statement | Read by |
+| --- | --- | --- |
+| The claim by the id (`ClaimTaskRowBy`) | `UPDATE concepts SET lease_token = $2, lease_holder = $3, lease_claimed_at = now(), lease_until = now() + $4 * interval '1 millisecond', … WHERE id = $1 AND type = 'Task' AND status IN ('open', 'stable', 'in_progress') AND (lease_token IS NULL OR lease_until <= now()) RETURNING …` | The primary key: one row. |
+| The queue (`ClaimNextReadyTaskIn`) | A CTE takes the bundle's open tasks under the path prefix whose lease is free and whose every `depends_on` target is `done`, in the order of the board (`rank`, then `path`): `LIMIT 1 FOR UPDATE SKIP LOCKED`. The `UPDATE` claims that row under the claim's rule again. | `tasks_in_board_order (bundle_id, rank, path) WHERE type = 'Task'`. |
+| The janitor (`ExpireTaskLeases`) | One transaction. Three lists, lowest id first and at most `limit` each: `in_progress` with a lease that ran out, `in_progress` with none, another status with a lease that ran out. One statement clears a row of the first or the third where it still holds the token that was read, the lease has run out and the status is the one read. A task of the second list is returned and not written. | The first and the third: `tasks_by_lease_end (lease_until) WHERE lease_token IS NOT NULL`. The second: `tasks_without_lease (id) INCLUDE (bundle_id, path, lease_holder, lease_token) WHERE type = 'Task' AND status = 'in_progress' AND lease_token IS NULL`. |
+| Renew and release | `RenewTaskLease` moves `lease_until` alone, where the token is the holder's and the lease is live. `ReleaseTaskLease` empties the seven columns where the token is the holder's, a lease that ran out included. | The primary key. |
+| The leases' reads (`GetTaskLease`, `ListTaskLeases`) | One statement each, with `Live` on the database's clock: the lease of one task, live or ran out; every lease of a bundle's tasks, in the order of their ids. The second has no bound, as on the graph: a board's read is bounded at the flip, not here. | The primary key for the one. |
+
+Under `READ COMMITTED` a second caller's claim waits on the row, then judges
+the rule again on the row as the first caller left it: it finds the lease
+taken and answers `false`. Two workers of the queue never take one task, and
+a task behind a page of one rank is reached: there are no pages.
+
+The journal is the table `task_notes` (`0001_store_tables.sql`): `id`, an
+identity column and the journal's order; `concept_id`; `at`; and `data` with
+the token that noted (`actor`) and the `text`. A note goes behind the task
+it names under the lease rule of a put, with the audit row `task.note` last,
+and its detail carries the task's id, never the text. The text reaches the
+journal's reads and nothing else.
+
+The handoff is a note a concept write carries (`WriteOptions.Handoff`). The
+write inserts it in its own transaction, after the version and before the
+audit row, so the write's guards are the note's: a refused write leaves no
+note, by the version or by a lease. A write that changes nothing takes no
+lane: it leaves no note, and no lease judges it.
+
+The board's order is the task's `rank`. A task written with no rank takes its
+creation time in milliseconds; `FillTaskRanks` gives it to the tasks written
+before the rank existed and never overwrites one that stands. `SetTaskRank`
+is the rank alone under the lease rule of a put, with the audit row
+`task.reorder` written last. `RenumberTaskRanks` is one transaction of
+guarded statements, one a task, each checked against the rank that was read.
+
+| Error | When |
+| --- | --- |
+| `ErrBadClaimant` | An identifier of the claim is outside its grammar. Refused before anything is sent. |
+| `ErrLeaseHeld` (`*LeaseHeldError`: the holder and the end) | A reorder or a note under a lease of another token, ran out or not. |
+| `ErrNotFound` | A reorder or a note where no task of the bundle stands at the path; a handoff on a task that is not there. |
+| `ErrInvalidTaskNote` | A note's text is empty after trimming or longer than `MaxTaskNoteText` characters; a handoff on a creation, on a concept of another type, or on a write without its audit row or its token's id. |
 
 ## 10. The rest

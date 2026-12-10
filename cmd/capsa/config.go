@@ -677,16 +677,16 @@ const modelWarning = "the database records which embedding model made each vecto
 	"the texts were sent with: compare CAPSA_EMBEDDINGS_QUERY_INSTRUCTION and CAPSA_EMBEDDINGS_DOC_PREFIX with the export " +
 	"of the machine that indexed it — a query embedded under another instruction does not compare, and the search degrades without a word"
 
-// newConfigCheckCmd is `capsa config check`: the doctor's own checks, and
-// the indexes of the graph built as every process builds them at its start.
+// newConfigCheckCmd is `capsa config check`: the doctor's own checks on the home, and
+// what a start asks of every database of the table.
 func newConfigCheckCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "check",
-		Short: "Check that this machine can use the configured HelixDB server and every database of the table",
+		Short: "Check that this machine can use the configured database and every database of the table",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			r := checkReport{Version: buildVersion(), Warnings: []string{}, IndexesBuilt: []string{},
-				Database: checkDatabase{URL: maskDSN(c.cfg.HelixURL)},
+				Database: checkDatabase{URL: maskDSN(homeURL(&c.cfg))},
 				Embeddings: checkEmbeddings{BaseURL: c.cfg.EmbeddingsBaseURL, Model: c.cfg.EmbeddingsModel, Dim: c.cfg.EmbeddingsDim,
 					APIKey: "empty", VectorSearch: c.cfg.EmbeddingsBaseURL != ""},
 			}
@@ -697,13 +697,19 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 			if c.cfg.EmbeddingsAPIKey != "" {
 				r.Embeddings.APIKey = "set"
 			}
-			client, err := c.cfg.NewClient()
-			if err != nil {
-				r.Error = err.Error()
-				return r.finish()
+			// The home is examined by the doctor of the door it was named by.
+			examine := func() (*capsa.Report, error) {
+				if c.cfg.DatabaseURL != "" {
+					return capsa.DoctorDatabase(cmd.Context(), c.cfg.DatabaseURL, false, c.logger)
+				}
+				client, err := c.cfg.NewClient()
+				if err != nil {
+					return nil, err //nolint:wrapcheck // the root's own error, under its setting's name: the report says it as it is
+				}
+				defer func() { _ = client.Close() }()
+				return capsa.Doctor(cmd.Context(), client, c.cfg.VectorWidth(), false, c.logger)
 			}
-			defer func() { _ = client.Close() }()
-			report, err := capsa.Doctor(cmd.Context(), client, c.cfg.VectorWidth(), false, c.logger)
+			report, err := examine()
 			if err != nil {
 				r.Error = err.Error()
 				return r.finish()
@@ -726,6 +732,15 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 			return r.finish()
 		},
 	}
+}
+
+// homeURL is the address of the home as it was named: the PostgreSQL connection string, else the graph's
+// address — the door a setting names decides which doctor examines it.
+func homeURL(c *capsa.Config) string {
+	if c.DatabaseURL != "" {
+		return c.DatabaseURL
+	}
+	return c.HelixURL
 }
 
 // askNamed asks one database of the table what a start asks of it, and folds the answer into its row: reached,
