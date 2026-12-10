@@ -14,7 +14,7 @@ import (
 
 // A concept is one row of one bundle, unique by its key: the bundle's slug, a slash, and its path. What a statement
 // filters on, guards by or orders by is a column; the rest is one jsonb, read whole and stored as written. Its tags
-// are rows of their own, stored once under their name.
+// are rows of their own too, each name stored once under it: what a search and a listing filter by.
 
 // conceptData is what a concept's data holds.
 type conceptData struct {
@@ -27,6 +27,9 @@ type conceptData struct {
 	// StaleMalformed says the file's `stale_after` could not be read as an instant.
 	StaleMalformed bool `json:"stale_malformed,omitempty"`
 	// LinkPaths are the distinct paths the concept's links name, in order: what a relink reads.
+	// Tags are the concept's tags as its file names them, a name twice kept twice: what a read of the concept
+	// answers. concept_tags holds each name once, for a search and a listing that filter by a tag.
+	Tags        []string `json:"tags,omitempty"`
 	LinkPaths   []string `json:"link_paths,omitempty"`
 	Frontmatter string   `json:"frontmatter"`
 	Body        string   `json:"body"`
@@ -56,7 +59,7 @@ func (d *conceptData) raw() ([]byte, error) {
 func conceptDataOf(c *store.Concept, linkPaths []string) conceptData {
 	d := conceptData{
 		Title: c.Title, Description: c.Description, SupersededBy: c.SupersededBy, TrustTier: c.TrustTier,
-		StaleMalformed: c.StaleMalformed, LinkPaths: linkPaths, CreatedBy: c.CreatedBy,
+		StaleMalformed: c.StaleMalformed, Tags: c.Tags, LinkPaths: linkPaths, CreatedBy: c.CreatedBy,
 		Frontmatter: string(c.Frontmatter), Body: c.Body, Content: c.Content,
 	}
 	if c.StaleAfter != nil {
@@ -66,16 +69,14 @@ func conceptDataOf(c *store.Concept, linkPaths []string) conceptData {
 	return d
 }
 
-// scanConcept decodes one row of conceptColumns, followed by whatever else the statement reads (extra, its
-// destinations in the statement's order). The tags are not among the columns: a statement that reads them with the
-// concept reads them after, as conceptByKey does.
-func scanConcept(scan func(dest ...any) error, extra ...any) (*store.Concept, error) {
+// scanConcept decodes one row of conceptColumns. The tags are in the row's data: as its file names them.
+func scanConcept(scan func(dest ...any) error) (*store.Concept, error) {
 	var (
 		c    store.Concept
 		rank sql.NullInt64
 		raw  []byte
 	)
-	if err := scan(append([]any{&c.ID, &c.BundleID, &c.Path, &c.Type, &c.Status, &c.Version, &c.ContentHash, &rank, &raw, &c.CreatedAt, &c.UpdatedAt}, extra...)...); err != nil {
+	if err := scan(&c.ID, &c.BundleID, &c.Path, &c.Type, &c.Status, &c.Version, &c.ContentHash, &rank, &raw, &c.CreatedAt, &c.UpdatedAt); err != nil {
 		return nil, err
 	}
 	var d conceptData
@@ -88,6 +89,7 @@ func scanConcept(scan func(dest ...any) error, extra ...any) (*store.Concept, er
 		c.StaleAfter = &at
 	}
 	c.StaleMalformed = d.StaleMalformed
+	c.Tags = d.Tags
 	c.Frontmatter, c.Body, c.Content, c.CreatedBy = []byte(d.Frontmatter), d.Body, d.Content, d.CreatedBy
 	if rank.Valid {
 		r := rank.Int64
@@ -115,23 +117,14 @@ func (s *Store) GetConceptOf(ctx context.Context, b *store.Bundle, path string) 
 	return s.conceptByKey(ctx, b.Slug+"/"+path)
 }
 
-// conceptTags is a concept's tags as one array, in the order its file names them, for a statement that reads them
-// beside the concept's own columns: both from one snapshot, so a write that changes both is seen whole or not at all.
-const conceptTags = `(SELECT COALESCE(array_agg(t.name ORDER BY ct.position), '{}')
-	FROM concept_tags ct JOIN tags t ON t.id = ct.tag_id WHERE ct.concept_id = c.id)`
-
-// conceptByKey reads one concept by its key with its tags, from one statement; one that is not there is ErrNotFound.
+// conceptByKey reads one concept by its key, its tags with it: they are in its row. One that is not there is ErrNotFound.
 func (s *Store) conceptByKey(ctx context.Context, key string) (*store.Concept, error) {
-	var tags []string
-	c, err := scanConcept(s.db.QueryRowContext(ctx, `SELECT `+conceptColumns+`, `+conceptTags+` FROM concepts c WHERE c.key = $1`, key).Scan, &tags)
+	c, err := scanConcept(s.db.QueryRowContext(ctx, `SELECT `+conceptColumns+` FROM concepts c WHERE c.key = $1`, key).Scan)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, store.ErrNotFound
 		}
 		return nil, fmt.Errorf("get concept: %w", mapErr(err))
-	}
-	if len(tags) > 0 {
-		c.Tags = tags
 	}
 	return c, nil
 }
