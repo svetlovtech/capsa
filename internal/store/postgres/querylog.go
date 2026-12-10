@@ -173,7 +173,7 @@ const queryStatsSQL = `WITH folded AS (
 		sum((data->>'results')::bigint) AS results_sum,
 		max(at) AS last_at
 	FROM query_log
-	WHERE at > COALESCE((SELECT last_at FROM counters WHERE name = $2), '-infinity'::timestamptz)
+	WHERE id > COALESCE((SELECT value::bigint FROM counters WHERE name = $2), 0)
 	GROUP BY tool
 )
 SELECT tool, calls, vector_calls, latency_sum, results_sum, last_at FROM folded

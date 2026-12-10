@@ -9,7 +9,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/usage"
 )
 
-// Not built on PostgreSQL yet: the audit log's reads, the feed, the pulse, the seek, the fold and the prune of the query log, the usage and the tokens.
+// Not built on PostgreSQL yet: the audit log's reads, the feed, the pulse, the seek, the usage and the tokens.
 // Every method in this file answers ErrNotBuilt. The family's port takes its methods
 // off, and deletes the file with its test.
 
@@ -49,10 +49,6 @@ func (s *Store) FirstChangeSince(_ context.Context, _ time.Time) (_ int64, _ boo
 	return 0, false, notBuilt("FirstChangeSince")
 }
 
-func (s *Store) FoldQueryLog(_ context.Context, _ int, _ time.Time) (int, error) {
-	return 0, notBuilt("FoldQueryLog")
-}
-
 func (s *Store) GetTokenByHash(_ context.Context, _ string) (*store.Token, error) {
 	return nil, notBuilt("GetTokenByHash")
 }
@@ -67,10 +63,6 @@ func (s *Store) GrowUsage(_ context.Context, _ []usage.Delta, _ ...store.SendOpt
 
 func (s *Store) ListTokens(_ context.Context) ([]store.Token, error) {
 	return nil, notBuilt("ListTokens")
-}
-
-func (s *Store) PruneQueryLog(_ context.Context, _ time.Time, _ int) (int, error) {
-	return 0, notBuilt("PruneQueryLog")
 }
 
 func (s *Store) QueryTicks(_ context.Context, _ time.Time, _ []string, _ int) ([]store.QueryTick, bool, error) {
