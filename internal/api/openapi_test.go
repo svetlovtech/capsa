@@ -103,14 +103,14 @@ func TestRouteTable(t *testing.T) {
 		}
 		require.Equal(t, want, rt.scope, "%s %s: the least scope that fits it", rt.method, rt.pattern)
 		require.NotNil(t, rt.doc, "%s %s: the document of the line", rt.method, rt.pattern)
-		require.NotNil(t, rt.doc.answer, "%s %s: the document needs the answer's type", rt.method, rt.pattern)
+		require.True(t, rt.doc.answer != nil || rt.doc.archive, "%s %s: the document needs the answer's type", rt.method, rt.pattern)
 		require.NotEmpty(t, rt.doc.summary, "%s %s", rt.method, rt.pattern)
 		id := operationID(rt)
 		require.False(t, ids[id], "the operation id %q is taken twice", id)
 		ids[id] = true
 	}
-	require.Equal(t, 26, v1, "the lines of /api/v1")
-	require.Len(t, ids, 26, "an operation id a line")
+	require.Equal(t, 28, v1, "the lines of /api/v1")
+	require.Len(t, ids, 28, "an operation id a line")
 }
 
 // mustDocument is the document as the table builds it.

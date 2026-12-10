@@ -36,6 +36,8 @@ const (
 	keyType        = "type"
 	securityScheme = "bearerAuth"
 	mimeJSON       = "application/json"
+	mimeGZIP       = "application/gzip"
+	mimeForm       = "multipart/form-data"
 	typeString     = "string"
 	typeInteger    = "integer"
 	typeBoolean    = "boolean"
@@ -57,6 +59,11 @@ type opDoc struct {
 	body    reflect.Type
 	answer  reflect.Type
 	status  int
+	// form is a body that is a multipart form: a file's part is a file of the
+	// bundle, named by the part's name. archive is an answer that is one
+	// gzip'd tar stream, not JSON.
+	form    bool
+	archive bool
 }
 
 // queryDoc is one query parameter a handler reads.
@@ -166,8 +173,17 @@ func pathParamType(name string) string {
 }
 
 // operationBody is the operation's requestBody — the handler's type as a
-// JSON Schema under application/json — and nil for a line with no body.
+// JSON Schema under application/json, a multipart form for a line whose body
+// is one — and nil for a line with no body.
 func operationBody(rt route) (*yaml.Node, error) {
+	if rt.doc.form {
+		file := ymap(nodePair{keyType, ystr(typeString)}, nodePair{"format", ystr("binary")})
+		schema := ymap(nodePair{keyType, ystr("object")}, nodePair{"additionalProperties", file})
+		return ymap(
+			nodePair{"required", ybool(true)},
+			nodePair{keyContent, ymap(nodePair{mimeForm, ymap(nodePair{keySchema, schema})})},
+		), nil
+	}
 	if rt.doc.body == nil {
 		return nil, nil
 	}
@@ -185,10 +201,7 @@ func operationBody(rt route) (*yaml.Node, error) {
 // when it names none) with the answer's type as a JSON Schema, and the
 // default — the body of every error.
 func operationResponses(rt route) (*yaml.Node, error) {
-	if rt.doc.answer == nil {
-		return nil, errors.New("the document needs the answer's type")
-	}
-	schema, err := schemaOf(rt.doc.answer)
+	schema, err := answerSchema(rt)
 	if err != nil {
 		return nil, err
 	}
@@ -196,15 +209,31 @@ func operationResponses(rt route) (*yaml.Node, error) {
 	if status == 0 {
 		status = 200
 	}
+	typ := mimeJSON
+	if rt.doc.archive {
+		typ = mimeGZIP
+	}
 	responses := ymap(nodePair{strconv.Itoa(status), ymap(
 		nodePair{keyDescription, ystr(rt.doc.summary)},
-		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, schema})})},
+		nodePair{keyContent, ymap(nodePair{typ, ymap(nodePair{keySchema, schema})})},
 	)})
 	put(responses, "default", ymap(
 		nodePair{keyDescription, ystr("An error with {\"detail\": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.")},
 		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, errorSchema()})})},
 	))
 	return responses, nil
+}
+
+// answerSchema is the JSON Schema of a line's answer: the handler's type, or
+// a binary stream for an archive.
+func answerSchema(rt route) (*yaml.Node, error) {
+	if rt.doc.archive {
+		return ymap(nodePair{keyType, ystr(typeString)}, nodePair{"format", ystr("binary")}), nil
+	}
+	if rt.doc.answer == nil {
+		return nil, errors.New("the document needs the answer's type")
+	}
+	return schemaOf(rt.doc.answer)
 }
 
 // operationID is the operation's id in the document: the method and the pattern, a path's wildcards

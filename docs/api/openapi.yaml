@@ -2240,6 +2240,156 @@ paths:
                 properties:
                   detail:
                     type: string
+  /api/v1/bundles/{slug}/export:
+    get:
+      operationId: get-bundles-slug-export
+      summary: >-
+        A bundle's files as one gzip'd tar archive, with the generated index.md
+      tags:
+        - bundles
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      responses:
+        "200":
+          description: >-
+            A bundle's files as one gzip'd tar archive, with the generated index.md
+          content:
+            application/gzip:
+              schema:
+                type: string
+                format: binary
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/import:
+    post:
+      operationId: post-bundles-slug-import
+      summary: >-
+        A bundle's files, stored as capsa import stores a directory
+      tags:
+        - bundles
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties:
+                type: string
+                format: binary
+      responses:
+        "200":
+          description: >-
+            A bundle's files, stored as capsa import stores a directory
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  concepts:
+                    type: integer
+                  created:
+                    type: integer
+                  updated:
+                    type: integer
+                  unchanged:
+                    type: integer
+                  removed:
+                    type: integer
+                  claimed_left:
+                    type: integer
+                  edges:
+                    type: integer
+                  pending_chunks:
+                    type: integer
+                  excluded:
+                    type: integer
+                  complete:
+                    type: boolean
+                  kept:
+                    type: integer
+                  conflicts:
+                    type: integer
+                  taken_unknown_base:
+                    type: integer
+                  taken_conflicts:
+                    type: integer
+                  lint:
+                    type: object
+                    properties:
+                      errors:
+                        type: integer
+                      warnings:
+                        type: integer
+                      top_rules:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                            severity:
+                              type: string
+                            count:
+                              type: integer
+                  secrets_allowed:
+                    type: integer
+                  prune:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      would_delete:
+                        type: integer
+                      of:
+                        type: integer
+                      deleted:
+                        type: integer
+                      needs_yes:
+                        type: boolean
+                      kept_native:
+                        type: integer
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
 components:
   securitySchemes:
     bearerAuth:

@@ -29,6 +29,7 @@ const APIVersion = "v1"
 const (
 	kindConcepts = "concepts"
 	kindTasks    = "tasks"
+	kindBundles  = "bundles"
 )
 
 // defaultPageDoc is what the document says of a limit left at 0.
@@ -69,7 +70,7 @@ func v1Only(method, pattern, scope string, h http.HandlerFunc, d *opDoc) route {
 // with v1. The table's order is the admin API's.
 func (h *Handler) routes() []route {
 	return []route{
-		both("GET", "/bundles", store.ScopeRead, h.listBundles, &opDoc{summary: "The bundles the token may see", kind: "bundles", answer: reflect.TypeFor[[]service.BundleInfo]()}),
+		both("GET", "/bundles", store.ScopeRead, h.listBundles, &opDoc{summary: "The bundles the token may see", kind: kindBundles, answer: reflect.TypeFor[[]service.BundleInfo]()}),
 		adminOnly("POST", "/bundles", h.createBundle),
 		adminOnly("DELETE", "/bundles/{slug}", h.deleteBundle),
 		both("GET", "/bundles/{slug}/concepts", store.ScopeRead, h.listConcepts, &opDoc{summary: "A bundle's concepts", kind: kindConcepts, answer: reflect.TypeFor[conceptListView](),
@@ -144,6 +145,10 @@ func (h *Handler) routes() []route {
 		v1Only("DELETE", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.deprecateConcept, &opDoc{summary: "A concept deprecated, kept and readable (memory_deprecate)", kind: kindConcepts,
 			answer: reflect.TypeFor[*service.ConceptView](),
 			query:  []queryDoc{{keySupersededBy, typeString, "the replacement's path; empty: none"}, {keyExpectedNumber, typeInteger, "the stored version the write expects, 1 or more; absent is no check"}}}),
+		// The import and the export of a whole bundle: asked for by a script, and a tool never.
+		v1Only("GET", "/bundles/{slug}/export", store.ScopeRead, h.exportBundle, &opDoc{summary: "A bundle's files as one gzip'd tar archive, with the generated index.md", kind: kindBundles, archive: true}),
+		v1Only("POST", "/bundles/{slug}/import", store.ScopeWrite, h.importBundle, &opDoc{summary: "A bundle's files, stored as capsa import stores a directory", kind: kindBundles, form: true,
+			answer: reflect.TypeFor[*service.ImportStats]()}),
 	}
 }
 
