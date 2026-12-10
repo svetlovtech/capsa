@@ -706,8 +706,8 @@ each), against 31–45 ms at 1 ms and at 5, and sent unawaited they gained
   the property is absent — and one that stamps `read_last_at` with the
   server's clock. Two writers growing one concept — two requests in flight
   together, released as one every round, 60 rounds each, a figure of
-  `{1, 2, 3}` a request — sent 120 writes; the counter of what was sent
-  again after a conflict read 12, and nothing was exhausted; the node holds
+  `{1, 2, 3}` a request — sent 120 writes, of them 10 to 19 again after a
+  conflict from one run to the next, and none exhausted; the node holds
   `{120, 240, 360}`, the sum. The figures are stored as `f64`, as the server's
   `add` leaves them. Nothing else is written: no audit row, no counter, so
   the change feed never shows a read.
