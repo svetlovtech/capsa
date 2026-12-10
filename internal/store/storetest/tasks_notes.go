@@ -300,3 +300,37 @@ func taskNoteIsNotOKFContent(t *testing.T, r store.Store) {
 		assert.NotContains(t, text, "the-journal-marker", "no file's content carries a note")
 	}
 }
+
+// A task's delete drops its notes in the same request: the import's prune leaves no note behind, with the task gone,
+// and the journal of a task that stays is untouched.
+func taskDeleteDropsItsNotes(t *testing.T, r store.Store) {
+	t.Helper()
+	ctx := t.Context()
+	b := seedBundle(t, r, "dropped")
+
+	// The prune takes back only what an import gave: one task carries the mark, the other none.
+	one := coreConcept(b.ID, "tasks/one", "tasks/one")
+	one.Type = okf.TaskType
+	made, err := r.UpsertConceptIn(ctx, one, b, actorImport, store.WriteOptions{Imported: true})
+	require.NoError(t, err)
+	gone := made.ID
+	kept := seedTask(t, r, b, "tasks/kept")
+	me := tokenID(1)
+	for _, task := range []struct {
+		id   int64
+		path string
+	}{{gone, "tasks/one"}, {kept, "tasks/kept"}} {
+		_, err := noted(t, r, b, task.id, task.path, me, "a note")
+		require.NoError(t, err)
+	}
+	require.Len(t, notesOf(t, r, gone), 1)
+
+	deleted, held, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"tasks/kept"}, &store.AuditRow{Actor: "cli:import"})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), deleted)
+	assert.Equal(t, int64(0), held)
+	_, err = r.GetConceptOf(ctx, b, "tasks/one")
+	assert.ErrorIs(t, err, store.ErrNotFound, "the task is gone")
+	assert.Empty(t, notesOf(t, r, gone), "the notes went with the task")
+	assert.Len(t, notesOf(t, r, kept), 1, "the other task's journal stays")
+}

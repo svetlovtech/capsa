@@ -27,6 +27,15 @@ func Tasks(t *testing.T, newStore Factory) {
 	t.Run("the journal's pages, counts and heads", func(t *testing.T) { listTaskNotes(t, newStore(t)) })
 	t.Run("a claim reads the journal back", func(t *testing.T) { claimReadsTheJournalBack(t, newStore(t)) })
 	t.Run("a note is not OKF content", func(t *testing.T) { taskNoteIsNotOKFContent(t, newStore(t)) })
+	t.Run("a task's delete drops its notes", func(t *testing.T) { taskDeleteDropsItsNotes(t, newStore(t)) })
+	t.Run("a reorder is one guarded set", func(t *testing.T) { setTaskRank(t, newStore(t)) })
+	t.Run("a renumber is guarded and writes no row", func(t *testing.T) { renumberTaskRanks(t, newStore(t)) })
+	t.Run("a task written with no rank takes its creation time", func(t *testing.T) {
+		updateIntoTaskGetsTheDefaultRank(t, newStore(t))
+	})
+	t.Run("a task with a rank is written through both lanes", func(t *testing.T) {
+		taskWithARankIsWrittenThroughBothLanes(t, newStore(t))
+	})
 
 	// A handoff rides the lane that changed the task: it is written with
 	// the version, in one request, and read back by the same request; a write that
