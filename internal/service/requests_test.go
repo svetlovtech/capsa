@@ -240,6 +240,7 @@ func TestRequestsPerCall(t *testing.T) {
 			"depends_on",                   // ready or blocked
 			"write claim_task (unawaited)", // the lease: durable with the status write below
 			fixturePageConceptByKey,        // claimed reads the task: still claimable
+			"tasks_behind",                 // the tasks the stored concept stands behind: a put asks the lease of each
 			fixtureConceptRead,             // the plan's read
 			fixtureWriteUpsertConcept,      // the status in_progress: the claim's one awaited write
 			fixtureNeighbors,

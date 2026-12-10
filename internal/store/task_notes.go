@@ -102,12 +102,15 @@ type TaskNote struct {
 // sent: empty after trimming, or longer than MaxTaskNoteText.
 var ErrInvalidTaskNote = errors.New("capsa: invalid task note")
 
-// LeaseHeldError is ErrLeaseHeld with the two things the next holder needs
-// to know: who holds the task and until when (the server's clock, as the
-// lease names it). The holder is an identifier — never content.
+// LeaseHeldError is ErrLeaseHeld with what the next holder needs to know:
+// who holds the task and until when (the server's clock, as the lease names
+// it). The holder is an identifier — never content. Path is the task's path,
+// where the store read it: a concept write names the task that refused — the
+// one the file names or the one the stored entry stands behind.
 type LeaseHeldError struct {
 	Holder string
 	Until  time.Time
+	Path   string
 }
 
 func (e *LeaseHeldError) Error() string {

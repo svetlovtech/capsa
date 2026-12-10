@@ -124,8 +124,8 @@ func TestImportWritesAnEntryUnderTheTasksLease(t *testing.T) {
 }
 
 // An entry written while its task is not stored is an ordinary concept: the write that stores the task makes
-// the edge, by the relink pass, and so does a pass of the whole bundle. A file that comes to name no task leaves
-// its edge to the pass, which drops it.
+// the edge, by the relink pass, and so does a pass of the whole bundle. A file that comes to name no task takes
+// its edge away with the write — the entry stood behind the task — and the pass makes none.
 func TestTaskEntryIsLinkedWhenItsTaskIsStored(t *testing.T) {
 	f := newServiceFixture(t)
 	writer := token(t, f.svc, store.ScopeWrite)
@@ -137,16 +137,17 @@ func TestTaskEntryIsLinkedWhenItsTaskIsStored(t *testing.T) {
 
 	_, _, err = f.svc.PutConcept(t.Context(), writer, "kb", entryPathA, "---\ntype: TaskEntry\ntitle: an entry\nstatus: draft\n---\nno task named")
 	require.NoError(t, err)
-	assert.Equal(t, 1, f.notesOf(t, taskPathA), "the edge stands until a pass reads the file")
+	assert.Zero(t, f.notesOf(t, taskPathA), "the edge goes with the write: the entry stood behind the task, and its file names none")
 	_, err = f.svc.relinkBundle(t.Context(), "kb")
 	require.NoError(t, err)
-	assert.Zero(t, f.notesOf(t, taskPathA), "the pass drops the edge of a file that names no task")
+	assert.Zero(t, f.notesOf(t, taskPathA), "and the pass makes none for a file that names no task")
 }
 
-// A later write of an entry's path stands under the task its new file names. One whose file comes to name no
-// task stands under none: the lease of the task it was an entry of is not asked, the write lands, and its edge
-// stands until the relink pass reads the file.
-func TestTaskEntryThatNamesNoTaskStandsUnderNoLease(t *testing.T) {
+// A write of an entry's path hangs under the lease of every task the stored entry stands behind, and
+// under the one its new file names. One whose file comes to name no task leaves the journal only by its
+// holder's hand: under another token's lease the write is refused, naming the task and the holder, and
+// no version is written; the holder's lands and drops the edge in the same request.
+func TestAFileThatNamesNoTaskLeavesTheJournalByItsHoldersHand(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
 	worker := token(t, svc, store.ScopeWrite)
@@ -161,10 +162,48 @@ func TestTaskEntryThatNamesNoTaskStandsUnderNoLease(t *testing.T) {
 	_, _, err = svc.PutConcept(t.Context(), rival, "kb", entryPathA, entryFile(taskPathA, "still the task's"))
 	require.ErrorIs(t, err, store.ErrLeaseHeld, "the file names the claimed task")
 
-	_, _, err = svc.PutConcept(t.Context(), rival, "kb", entryPathA, "---\ntype: TaskEntry\ntitle: an entry\nstatus: draft\n---\nno task named")
-	require.NoError(t, err, "the file names no task: no lease is asked")
-	assert.Equal(t, 2, f.versions(t, entryPathA)[0].Version, "a version")
-	assert.Equal(t, 1, f.notesOf(t, taskPathA), "the edge stands until a pass reads the file")
+	noTask := "---\ntype: TaskEntry\ntitle: an entry\nstatus: draft\n---\nno task named"
+	_, _, err = svc.PutConcept(t.Context(), rival, "kb", entryPathA, noTask)
+	require.ErrorIs(t, err, store.ErrLeaseHeld, "the entry stands behind the claimed task: its holder's hand alone leaves the journal")
+	assert.ErrorContains(t, err, taskPathA+" is held by", "the refusal names the task the entry stands behind")
+	assert.Len(t, f.versions(t, entryPathA), 1, "no version")
+	assert.Equal(t, 1, f.notesOf(t, taskPathA), "the edge stands")
+
+	// The holder's write lands and drops the edge in the same request.
+	_, _, err = svc.PutConcept(t.Context(), worker, "kb", entryPathA, noTask)
+	require.NoError(t, err, "the holder leaves the journal")
+	assert.Len(t, f.versions(t, entryPathA), 2, "a version")
+	assert.Zero(t, f.notesOf(t, taskPathA), "the edge is dropped with the write")
+}
+
+// A file that names another task asks the lease of the task the entry stands behind all the same: it
+// is refused while another token holds that task, and the refusal names that task; once it is free,
+// the write lands behind the task the file names alone.
+func TestAFileThatNamesAnotherTaskAsksTheTaskItStandsBehind(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	worker := token(t, svc, store.ScopeWrite)
+	rival := token(t, svc, store.ScopeWrite)
+	for _, path := range []string{taskPathA, taskPathB} {
+		_, err := svc.TaskCreate(t.Context(), worker, "kb", TaskInput{Path: path, Title: "a", Body: "do a"})
+		require.NoError(t, err)
+	}
+	_, _, err := svc.PutConcept(t.Context(), rival, "kb", entryPathA, entryFile(taskPathA, "first"), MustNotExist())
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(t.Context(), worker, "kb", taskPathA, "")
+	require.NoError(t, err)
+
+	_, _, err = svc.PutConcept(t.Context(), rival, "kb", entryPathA, entryFile(taskPathB, "moved"))
+	require.ErrorIs(t, err, store.ErrLeaseHeld)
+	assert.ErrorContains(t, err, taskPathA+" is held by", "the task that refused is the one the entry stands behind")
+	assert.Equal(t, 1, f.notesOf(t, taskPathA), "its edge stands")
+
+	_, err = svc.ReleaseTask(t.Context(), worker, "kb", taskPathA, "")
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), rival, "kb", entryPathA, entryFile(taskPathB, "moved"))
+	require.NoError(t, err, "the task it stands behind is free")
+	assert.Zero(t, f.notesOf(t, taskPathA), "its edge is dropped with the write")
+	assert.Equal(t, 1, f.notesOf(t, taskPathB), "the edge of the task the file names alone")
 }
 
 // readErr is the error of a read of the path; nil when the concept stands there.

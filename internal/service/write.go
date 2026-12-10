@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,6 +78,7 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 		}
 	}
 	var row, stored *store.Concept
+	var behind []store.UnderTask
 	task, err := s.entryTask(ctx, b, c)
 	if err != nil {
 		return nil, nil, res, err
@@ -87,14 +89,17 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 		if err != nil {
 			return nil, nil, res, err
 		}
-		res, err = s.repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, &o, c, stored, task, bundleManifest(b)))
+		if behind, err = s.standsBehind(ctx, stored, task); err != nil {
+			return nil, nil, res, err
+		}
+		res, err = s.repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, &o, c, stored, task, behind, bundleManifest(b)))
 		if !errors.Is(err, store.ErrVersionConflict) || o.versionChecked {
 			break // the write's answer: a checked conflict, a lease, a failure — or the write itself
 		}
 		// An unchecked write that met another: read again, decide again.
 	}
 	if err != nil {
-		return nil, nil, res, s.writeAnswer(ctx, tok, stored, task, err)
+		return nil, nil, res, s.writeAnswer(ctx, tok, stored, err)
 	}
 	return s.storedBundleOf(ctx, slug, b), row, res, nil
 }
@@ -118,6 +123,23 @@ func (s *Service) entryTask(ctx context.Context, b *store.Bundle, c *okf.Concept
 	return task, nil
 }
 
+// standsBehind is the tasks the concept a write overwrites stands behind today (store.TasksBehind),
+// less the one its new file names — entryTask: the write hangs under both. A new path stands behind
+// none, and no request is sent for it.
+func (s *Service) standsBehind(ctx context.Context, stored, task *store.Concept) ([]store.UnderTask, error) {
+	if stored == nil {
+		return nil, nil
+	}
+	behind, err := s.repo.TasksBehind(ctx, stored.ID)
+	if err != nil {
+		return nil, fmt.Errorf("put concept: %w", err)
+	}
+	if task == nil {
+		return behind, nil
+	}
+	return slices.DeleteFunc(behind, func(t store.UnderTask) bool { return t.ConceptID == task.ID }), nil
+}
+
 // writeBundle is the bundle a write goes into, and what the caller read of the path: the bundle and
 // the read it hands (o.resolved), else the bundle looked up for a write.
 func (s *Service) writeBundle(ctx context.Context, tok *store.Token, slug string, o writeOptions) (b *store.Bundle, known *store.Concept, knownNow bool, err error) {
@@ -132,16 +154,14 @@ func (s *Service) writeBundle(ctx context.Context, tok *store.Token, slug string
 
 // writeAnswer is the error of a write that did not land: a lease another
 // token holds names the holder; a version conflict is the write's own answer.
-// Under a task (entryTask) the lease sits on the task, and the store's answer names the holder.
-func (s *Service) writeAnswer(ctx context.Context, tok *store.Token, stored, task *store.Concept, err error) error {
+// Under a task (entryTask, standsBehind) the lease sits on the task that
+// refused, and the store's answer names it: the task, the holder and the end.
+func (s *Service) writeAnswer(ctx context.Context, tok *store.Token, stored *store.Concept, err error) error {
+	held, named := errors.AsType[*store.LeaseHeldError](err)
 	switch {
-	case errors.Is(err, store.ErrLeaseHeld) && task != nil:
-		held, ok := errors.AsType[*store.LeaseHeldError](err)
-		if !ok {
-			return store.ErrLeaseHeld
-		}
+	case named && held.Path != "":
 		return fmt.Errorf("%w: %s is held by %s until %s; the holder changes the task's journal, and any token writes it once the task is free",
-			store.ErrLeaseHeld, task.Path, held.Holder, held.Until.UTC().Format(time.RFC3339))
+			store.ErrLeaseHeld, held.Path, held.Holder, held.Until.UTC().Format(time.RFC3339))
 	case errors.Is(err, store.ErrLeaseHeld):
 		return s.leaseHeldOn(ctx, stored, tok)
 	case errors.Is(err, store.ErrVersionConflict):
@@ -224,9 +244,10 @@ func (s *Service) rowToWrite(tok *store.Token, b *store.Bundle, p string, c *okf
 }
 
 // storeWrite is the repository's view of the write: the caller's options,
-// what the write replaces in the same request, the task it hangs under, and
+// what the write replaces in the same request, the tasks it hangs under —
+// the one its file names and the ones the stored concept stands behind — and
 // the audit row. The detail carries identifiers only.
-func storeWrite(tok *store.Token, o *writeOptions, c *okf.Concept, stored, task *store.Concept, m okf.Manifest) store.WriteOptions {
+func storeWrite(tok *store.Token, o *writeOptions, c *okf.Concept, stored, task *store.Concept, behind []store.UnderTask, m okf.Manifest) store.WriteOptions {
 	so := o.storeOptions(tok)
 	so.Chunks, so.Links = chunkInputs(c.Body), linkInputs(c, m)
 
@@ -245,9 +266,13 @@ func storeWrite(tok *store.Token, o *writeOptions, c *okf.Concept, stored, task 
 	if c.Type == okf.TaskType || (stored != nil && stored.Type == okf.TaskType) {
 		setLeaseRule(&so, o, tok)
 	}
-	if task != nil {
-		// An entry's write hangs under its task, under the lease rule of a put of that task.
-		so.UnderTask = &store.UnderTask{ConceptID: task.ID, Path: task.Path}
+	if task != nil || len(behind) > 0 {
+		// An entry's write hangs under its task, under the lease rule of a put of that task — and under
+		// every task the stored concept stands behind: a journal is its holder's to change.
+		if task != nil {
+			so.UnderTask = &store.UnderTask{ConceptID: task.ID, Path: task.Path}
+		}
+		so.BehindTasks = behind
 		setLeaseRule(&so, o, tok)
 	}
 	return so

@@ -629,6 +629,7 @@ func TestUpsertConceptUnderTheTasksBehind(t *testing.T) {
 	var held *LeaseHeldError
 	require.ErrorAs(t, err, &held)
 	assert.Equal(t, claimantHolder, held.Holder)
+	assert.Equal(t, path, held.Path, "the task that refused: the one the entry stands behind")
 	assert.Equal(t, rows, auditRowsOf(t, r, ActionTaskEntry), "a refused write writes no row")
 	assert.Equal(t, 3, nodeRow(ctx, r, b.Slug+"/"+ep, propVersion).Int(propVersion), "no version is written")
 	assert.Equal(t, behind, stands(), "its edge stands")
@@ -647,6 +648,7 @@ func TestUpsertConceptUnderTheTasksBehind(t *testing.T) {
 	require.ErrorIs(t, err, ErrLeaseHeld)
 	require.ErrorAs(t, err, &held)
 	assert.Equal(t, claimantHolder, held.Holder)
+	assert.Equal(t, path, held.Path, "the task that refused is the one the entry stands behind, not the one the file names")
 	// The new holder's write lands: the edge of the task the file names alone.
 	res, err = r.UpsertConceptIf(ctx, entry(b, ep, "names another task"), actorAgent,
 		WriteOptions{ExpectedVersion: 3, UnderTask: &toMoved, BehindTasks: behind, Audit: row(other)})

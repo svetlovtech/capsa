@@ -396,7 +396,7 @@ func (x *conceptRequest) taskGuard() {
 		w.When(guarded, guardedParent, Of(node, append(slices.Clone(isTask), rule)...))
 		w.Bind("held"+n, taskNode(t.ConceptID).
 			Where(helix.PredAnd(helix.PredEq(propType, okf.TaskType), refused)).
-			ValueMap(leaseHolder, leaseUntil))
+			ValueMap(leaseHolder, leaseUntil, propPath))
 	}
 }
 
@@ -829,8 +829,9 @@ func interpret(ans *Answer, c *Concept, o WriteOptions, p *conceptPlan) (res Ups
 // BehindTasks; n is how many it named) that no lane wrote: refused is false
 // when every task let the write through — the concept under the key is then
 // the cause, and nothingWrote says which. A lease of another token names the
-// holder and the end (LeaseHeldError): of the first task that refused, where
-// the chain stopped. Anything else is no task of that bundle and path.
+// holder, the end and the path (LeaseHeldError): of the first task that
+// refused, where the chain stopped. Anything else is no task of that bundle
+// and path.
 func taskRefused(ans *Answer, n int) (err error, refused bool) {
 	if ans.Has("tk" + strconv.Itoa(n-1)) {
 		return nil, false
@@ -846,7 +847,7 @@ func taskRefused(ans *Answer, n int) (err error, refused bool) {
 		if err := held.Err(); err != nil {
 			return fmt.Errorf("upsert concept: the lease that refused it: %w", err), true
 		}
-		return &LeaseHeldError{Holder: held.Str(leaseHolder), Until: held.Time(leaseUntil)}, true
+		return &LeaseHeldError{Holder: held.Str(leaseHolder), Until: held.Time(leaseUntil), Path: held.Str(propPath)}, true
 	}
 	return fmt.Errorf("upsert concept: no task of that bundle and path: %w", ErrNotFound), true
 }
