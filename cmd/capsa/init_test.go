@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -20,6 +21,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/store/postgres"
+	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 // fakeDocker is the Docker of a test; nothing runs.
@@ -85,7 +88,6 @@ func refused(string) error { return errors.New("connection refused") }
 func TestInitDockerWritesTheHomeAndWaitsForTheServer(t *testing.T) {
 	clearSettings(t)
 	t.Setenv(envEmbeddingsAPIKey, "k")
-	t.Setenv(initKeyHelixKey, "behind-a-proxy")
 	home := filepath.Join(t.TempDir(), "home")
 	docker := &fakeDocker{}
 	useDocker(t, docker)
@@ -95,7 +97,7 @@ func TestInitDockerWritesTheHomeAndWaitsForTheServer(t *testing.T) {
 	require.Equal(t, exitFail, code, out.stderr)
 	assert.Equal(t, "ready", doc.Stopped)
 	assert.Equal(t, initModeDocker, doc.Server.Mode)
-	assert.Equal(t, "http://127.0.0.1:6969", doc.Server.URL)
+	assert.Equal(t, "postgres://capsa:***@127.0.0.1:5432/capsa?sslmode=disable", doc.Server.URL)
 	assert.Equal(t, "http://127.0.0.1:8116/admin/", doc.Server.ConsoleURL)
 	sum := sha256.Sum256([]byte(home))
 	assert.Equal(t, "home-"+hex.EncodeToString(sum[:4]), doc.Server.Project, "Compose's project: the home's name and its path's digest")
@@ -106,20 +108,20 @@ func TestInitDockerWritesTheHomeAndWaitsForTheServer(t *testing.T) {
 	assert.Contains(t, out.stderr, "still waiting for capsa on 127.0.0.1:8116: 10s")
 	assert.Contains(t, out.stderr, "stopped at ready: the env file stands")
 
-	// The env file carries the embeddings settings, a key among them, and never the key of a server behind a proxy.
+	// The env file carries the embeddings settings, a key among them, and the database of the compose way.
 	raw, err := os.ReadFile(filepath.Join(home, initEnvName))
 	require.NoError(t, err)
 	info, err := os.Stat(filepath.Join(home, initEnvName))
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	for _, line := range []string{
-		"CAPSA_HELIX_URL=http://127.0.0.1:6969", "CAPSA_HTTP_ADDR=127.0.0.1:8116",
-		initKeyHTTPPort + "=8116", initKeyHelixPort + "=6969", initKeyProfiles + "=" + initLocalProfile,
+		"CAPSA_DATABASE_URL=postgres://capsa:", "CAPSA_HTTP_ADDR=127.0.0.1:8116",
+		initKeyHTTPPort + "=8116", initKeyDatabasePort + "=5432", initKeyDatabasePassword + "=",
+		initKeyProfiles + "=" + initLocalProfile,
 		envEmbeddingsAPIKey + "=k",
 	} {
 		assert.Contains(t, string(raw), line)
 	}
-	assert.NotContains(t, string(raw), "behind-a-proxy")
 
 	// The two compose files are the binary's, and no data file: the named volume.
 	for name, want := range map[string]string{initComposeName: capsa.ComposeYAML, initHostName: capsa.ComposeHostYAML} {
@@ -206,22 +208,23 @@ func TestInitUsageErrors(t *testing.T) {
 	docker := &fakeDocker{available: errors.New("`docker` is not on the PATH")}
 	useDocker(t, docker)
 	home := filepath.Join(t.TempDir(), "home")
-	server := "http://127.0.0.1:6969"
+	server := "postgres://127.0.0.1:5432/capsa"
 	for _, tc := range []struct {
 		name string
 		args []string
 		want []string
 	}{
-		{"two servers", []string{"--docker", "--helix", server}, []string{"--docker and --helix name two servers"}},
-		{"no docker and no server", nil, []string{"--docker", "--helix URL"}},
+		{"the flag that went", []string{"--helix", server}, []string{"--helix is removed"}},
+		{"two servers", []string{"--docker", "--database", server}, []string{"--docker and --database name two servers"}},
+		{"no docker and no server", nil, []string{"--docker", "--database"}},
 		{"apply without a client", []string{"--docker", "--apply"}, []string{"--apply goes with --client"}},
 		{"a bundle without its slug", []string{"--docker", "--bundle", "dir"}, []string{"--bundle and --slug go together"}},
-		{"one port for both", []string{"--docker", "--helix-port", "8116"}, []string{"same port"}},
+		{"one port for both", []string{"--docker", "--database-port", "8116"}, []string{"same port"}},
 		{"a port that is not one", []string{"--docker", "--http-port", "http"}, []string{"1 to 65535"}},
-		{"the profile without docker", []string{"--helix", server, "--local-embeddings"}, []string{"goes with --docker"}},
-		{"an address that is not a URL", []string{"--helix", "127.0.0.1:6969"}, []string{"http(s) URL"}},
+		{"the profile with an existing server", []string{"--database", server, "--local-embeddings"}, []string{"goes with --docker"}},
+		{"an address that is not PostgreSQL's", []string{"--database", "127.0.0.1:5432"}, []string{"URL form"}},
 		{"a login that is not one", []string{"--docker", "--login", "a b"}, []string{"--login"}},
-		{"the data directory with an existing server", []string{"--helix", server, "--data-dir", home}, []string{"--data-dir", "goes with --docker"}},
+		{"the data directory with an existing server", []string{"--database", server, "--data-dir", home}, []string{"--data-dir", "goes with --docker"}},
 		{"a data directory that is not there", []string{"--docker", "--data-dir", filepath.Join(home, "nowhere")}, []string{"--data-dir must be a directory that exists"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -263,7 +266,7 @@ func TestInitAgainKeepsTheEnvFile(t *testing.T) {
 	docker := &fakeDocker{}
 	useDocker(t, docker)
 	useProbe(t, refused)
-	old := "CAPSA_HELIX_URL=http://127.0.0.1:1\nCAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:9/v1\n"
+	old := "CAPSA_DATABASE_URL=postgres://capsa:" + dsnPassword + "@127.0.0.1:1/capsa\nCAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:9/v1\n"
 	require.NoError(t, os.WriteFile(filepath.Join(home, initEnvName), []byte(old), 0o600))
 
 	code, out := runArgs(t, "init", "--home", home, "--docker")
@@ -286,7 +289,7 @@ func TestInitAgainKeepsTheEnvFile(t *testing.T) {
 	assert.Contains(t, doc.Backup, initBackupSuffix)
 	raw, err := os.ReadFile(filepath.Join(home, initEnvName))
 	require.NoError(t, err)
-	assert.Contains(t, string(raw), "CAPSA_HELIX_URL=http://127.0.0.1:6969")
+	assert.Contains(t, string(raw), "CAPSA_DATABASE_URL=postgres://capsa:")
 	assert.Contains(t, string(raw), "CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:9/v1")
 	assert.NoFileExists(t, filepath.Join(home, initEnvName+".tmp"), "the temporary file took the env file's name")
 	entries, err := os.ReadDir(home)
@@ -334,9 +337,9 @@ func TestInitImportsBeforeTheClient(t *testing.T) {
 	clearSettings(t)
 	bundle, err := filepath.Abs(filepath.Join("..", "..", "testdata", "smoke"))
 	require.NoError(t, err)
-	url := scratch(t)
+	dsn := roleDatabase(t)
 	home := filepath.Join(t.TempDir(), "home")
-	args := []string{"--home", home, "--helix", url, "--login", "owner", "--bundle", bundle, "--slug", "smoke", "--client", "claude-desktop"}
+	args := []string{"--home", home, "--database", dsn, "--login", "owner", "--bundle", bundle, "--slug", "smoke", "--client", "claude-desktop"}
 
 	code, out, doc := initRun(t, append([]string{"init"}, args...)...)
 	require.Equal(t, exitOK, code, out.stderr)
@@ -358,9 +361,9 @@ func TestInitImportsBeforeTheClient(t *testing.T) {
 // A revoked token's name is free again on a rerun: the token is made under it, its secret shown, the active one kept.
 func TestInitMakesATokenAgainUnderARevokedName(t *testing.T) {
 	clearSettings(t)
-	url := scratch(t)
+	dsn := roleDatabase(t)
 	home := filepath.Join(t.TempDir(), "home")
-	args := []string{"--home", home, "--helix", url, "--login", "owner"}
+	args := []string{"--home", home, "--database", dsn, "--login", "owner"}
 
 	code, out, _ := initRun(t, append([]string{"init"}, args...)...)
 	require.Equal(t, exitOK, code, out.stderr)
@@ -381,9 +384,6 @@ func TestInitMakesATokenAgainUnderARevokedName(t *testing.T) {
 // An interrupt in a write through the service ends that step: the document is printed, with no secret.
 func TestInitInterruptedAfterTheServerPrintsTheDocument(t *testing.T) {
 	clearSettings(t)
-	url := scratch(t)
-	_, port, err := net.SplitHostPort(strings.TrimPrefix(url, "http://"))
-	require.NoError(t, err)
 	var interrupt func()
 	armed := false
 	prev := applyContext
@@ -404,7 +404,7 @@ func TestInitInterruptedAfterTheServerPrintsTheDocument(t *testing.T) {
 		return nil
 	})
 
-	code, out, doc := initRun(t, "init", "--home", home, "--docker", "--helix-port", port, "--login", "owner", "--client", "claude-desktop")
+	code, out, doc := initRun(t, "init", "--home", home, "--docker", "--database-port", initDockerReady(t), "--login", "owner", "--client", "claude-desktop")
 	assert.Equal(t, exitFail, code)
 	assert.Equal(t, "login", doc.Stopped)
 	assert.Empty(t, doc.Login, "no login was made under the interrupt")
@@ -497,28 +497,28 @@ func TestInitUnitText(t *testing.T) {
 
 // The settings of init's environment reach the env file as they were; on a rerun the environment's value stands over the old file's.
 func TestInitEnvPassesTheEnvironment(t *testing.T) {
-	in := &initOptions{httpPort: "8116", helixPort: "6969"}
-	environ := []string{"PATH=/bin", "CAPSA_EMBEDDINGS_MODEL=m", "CAPSA_EMBEDDINGS_BASE_URL=", initKeyImageTag + "=edge", initKeyHelixKey + "=k", "CAPSA_EMBEDDINGS_API_KEY=k"}
-	docker := initEnv(in, initModeDocker, "http://127.0.0.1:6969", environ, nil)
+	in := &initOptions{httpPort: "8116", databasePort: "5432", databasePassword: "generated-" + "one"}
+	environ := []string{"PATH=/bin", "CAPSA_EMBEDDINGS_MODEL=m", "CAPSA_EMBEDDINGS_BASE_URL=", initKeyImageTag + "=edge", "CAPSA_EMBEDDINGS_API_KEY=k"}
+	docker := initEnv(in, initModeDocker, "postgres://capsa:generated-one@127.0.0.1:5432/capsa?sslmode=disable", environ, nil)
 	assert.Equal(t, []envLine{
-		{initKeyHelixURL, "http://127.0.0.1:6969"}, {initKeyHTTPAddr, "127.0.0.1:8116"}, {initKeyHTTPPort, "8116"}, {initKeyHelixPort, "6969"},
+		{initKeyDatabaseURL, "postgres://capsa:generated-one@127.0.0.1:5432/capsa?sslmode=disable"}, {initKeyHTTPAddr, "127.0.0.1:8116"},
+		{initKeyHTTPPort, "8116"}, {initKeyDatabasePort, "5432"}, {initKeyDatabasePassword, "generated-one"},
 		{"CAPSA_EMBEDDINGS_API_KEY", "k"}, {"CAPSA_EMBEDDINGS_BASE_URL", ""}, {"CAPSA_EMBEDDINGS_MODEL", "m"}, {initKeyImageTag, "edge"},
 	}, docker)
 	assert.Equal(t, "none", in.embeddings(docker), "no endpoint: search by words alone")
-	helix := initEnv(in, initModeHelix, "http://helix.example:6969/", environ, nil)
+	standalone := initEnv(in, initModeDatabase, "postgres://capsa:pw@db.example:5432/capsa", environ, nil)
 	assert.Equal(t, []envLine{
-		{initKeyHelixURL, "http://helix.example:6969/"}, {initKeyHTTPAddr, "127.0.0.1:8116"},
-		{"CAPSA_EMBEDDINGS_API_KEY", "k"}, {"CAPSA_EMBEDDINGS_BASE_URL", ""}, {"CAPSA_EMBEDDINGS_MODEL", "m"}, {initKeyHelixKey, "k"},
-	}, helix, "the image tag is Compose's alone; a server's key is the server's")
+		{initKeyDatabaseURL, "postgres://capsa:pw@db.example:5432/capsa"}, {initKeyHTTPAddr, "127.0.0.1:8116"},
+		{"CAPSA_EMBEDDINGS_API_KEY", "k"}, {"CAPSA_EMBEDDINGS_BASE_URL", ""}, {"CAPSA_EMBEDDINGS_MODEL", "m"},
+	}, standalone, "the image tag and the database's password are the compose way's")
 
-	old := oldEnv([]byte("CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:9/v1\nCAPSA_EMBEDDINGS_MODEL=the-old-one\nCAPSA_HELIX_API_KEY=the-server-s\nCAPSA_IMAGE_TAG=0.3.0\nCAPSA_TOOLS=memory\n"))
+	old := oldEnv([]byte("CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:9/v1\nCAPSA_EMBEDDINGS_MODEL=the-old-one\nCAPSA_DATABASE_PASSWORD=the-old-password\nCAPSA_IMAGE_TAG=0.3.0\nCAPSA_TOOLS=memory\n"))
 	assert.Len(t, old, 5)
-	again := initEnv(in, initModeHelix, "http://helix.example:6969", environ, old)
+	again := initEnv(in, initModeDatabase, "postgres://capsa:pw@db.example:5432/capsa", environ, old)
 	assert.Equal(t, []envLine{
-		{initKeyHelixURL, "http://helix.example:6969"}, {initKeyHTTPAddr, "127.0.0.1:8116"},
+		{initKeyDatabaseURL, "postgres://capsa:pw@db.example:5432/capsa"}, {initKeyHTTPAddr, "127.0.0.1:8116"},
 		{"CAPSA_EMBEDDINGS_API_KEY", "k"}, {"CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:9/v1"}, {"CAPSA_EMBEDDINGS_MODEL", "m"},
-		{initKeyHelixKey, "k"},
-	}, again, "the endpoint of the file alone comes back — the environment holds its key empty; the key and the model are the environment's; the tag is Compose's; CAPSA_TOOLS is nobody's")
+	}, again, "the endpoint of the file alone comes back — the environment holds its key empty; the key and the model are the environment's; the tag and the password are the compose way's; CAPSA_TOOLS is nobody's")
 	assert.Equal(t, "set", in.embeddings(again))
 	assert.Empty(t, oldEnv(nil), "no file: nothing to write again")
 }
@@ -534,47 +534,57 @@ func TestInitProject(t *testing.T) {
 // A server's address is shown without its password; a refused value is not echoed.
 func TestInitShowsNoPasswordOfAServer(t *testing.T) {
 	assert.Equal(t, "http://u:***@helix.example:6969/v1", initMaskURL("http://u:secret-one@helix.example:6969/v1"))
-	assert.Equal(t, "https://helix.example:6969", initMaskURL("https://helix.example:6969"))
-	assert.Equal(t, "(not an http(s) URL with a host)", initMaskURL("ftp://u:secret-two@helix.example"))
-	assert.Equal(t, "(not an http(s) URL with a host)", initMaskURL("http://u:secret-three@"))
+	assert.Equal(t, "postgres://u:***@db.example:5432/capsa", initMaskURL("postgres://u:secret-two@db.example:5432/capsa"))
+	assert.Equal(t, "(not a URL with a host)", initMaskURL("ftp://u:secret-three@helix.example"))
+	assert.Equal(t, "(not a URL with a host)", initMaskURL("http://u:secret-four@"))
 
 	clearSettings(t)
 	docker := &fakeDocker{}
 	useDocker(t, docker)
 	home := filepath.Join(t.TempDir(), "home")
-	code, out := runArgs(t, "init", "--home", home, "--helix", "ftp://u:secret-four@helix.example")
+	code, out := runArgs(t, "init", "--home", home, "--database", "mysql://u:secret-five@db.example/capsa")
 	assert.Equal(t, exitUsage, code)
-	assert.Contains(t, out.stderr, "http(s) URL")
-	assert.NotContains(t, out.stderr, "secret-four")
+	assert.Contains(t, out.stderr, "URL form")
+	assert.NotContains(t, out.stderr, "secret-five")
 	assert.NoDirExists(t, home)
 
-	url := scratch(t)
-	_, port, err := net.SplitHostPort(strings.TrimPrefix(url, "http://"))
-	require.NoError(t, err)
-	// Whether the test's server answers or not, the document prints no password.
-	code, out, doc := initRun(t, "init", "--home", home, "--helix", "http://u:secret-five@"+net.JoinHostPort("127.0.0.1", port))
-	assert.Contains(t, []int{exitOK, exitFail}, code, out.stderr)
-	assert.Equal(t, "http://u:***@"+net.JoinHostPort("127.0.0.1", port), doc.Server.URL)
-	assert.NotContains(t, out.stdout, "secret-five")
-	assert.NotContains(t, out.stderr, "secret-five")
-	got, err := godotenv.Read(filepath.Join(home, initEnvName))
-	require.NoError(t, err)
-	assert.Contains(t, got[initKeyHelixURL], "u:secret-five@", "the env file holds the address as it was given")
+	// An address that names no server: the run stops at the database, the
+	// document prints, and nothing of the address is written anywhere.
+	code, out, doc := initRun(t, "init", "--home", home, "--database", "postgres://u:secret-six@"+closedPort(t)+"/capsa")
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Equal(t, "database", doc.Stopped)
+	assert.Nil(t, doc.Database, "the server was never read")
+	assert.Empty(t, doc.Server.URL)
+	assert.NotContains(t, out.stdout+out.stderr, "secret-six")
+	assert.NoFileExists(t, filepath.Join(home, initEnvName), "nothing was written")
 }
 
-// On a server that exists: the home, the login, the two tokens and the import; again with --yes, the login and the tokens kept.
+// On a superuser's address, one run makes the role, the database and the schema, and the home, the login,
+// the two tokens and the import stand on it; again with --yes, the installation and its password are kept.
 func TestInitOnAnExistingServer(t *testing.T) {
 	clearSettings(t)
 	bundle, err := filepath.Abs(filepath.Join("..", "..", "testdata", "smoke"))
 	require.NoError(t, err)
-	url := scratch(t)
+	p := testdb.NewPG(t)
+	admin := p.DB(t)
+	// The names are the run's own: whatever an earlier test's home left on them is dropped, so the run
+	// meets a server that carries nothing of capsa's.
+	// The names are the run's own: whatever an earlier test's home left on them is dropped, so the run
+	// meets a server that carries nothing of capsa's.
+	_, err = admin.ExecContext(t.Context(), `DROP DATABASE IF EXISTS capsa WITH (FORCE)`)
+	require.NoError(t, err)
+	_, err = admin.ExecContext(t.Context(), `DROP ROLE IF EXISTS capsa`)
+	require.NoError(t, err)
 	home := filepath.Join(t.TempDir(), "home")
-	args := []string{"--home", home, "--helix", url, "--login", "owner", "--bundle", bundle, "--slug", "smoke"}
+	args := []string{"--home", home, "--database", p.URL, "--login", "owner", "--bundle", bundle, "--slug", "smoke"}
 
 	code, out, doc := initRun(t, append([]string{"init"}, args...)...)
 	require.Equal(t, exitOK, code, out.stderr)
-	assert.Equal(t, initModeHelix, doc.Server.Mode)
-	assert.Equal(t, url, doc.Server.URL)
+	assert.Equal(t, initModeDatabase, doc.Server.Mode)
+	require.NotNil(t, doc.Database)
+	assert.Equal(t, initDatabaseMade, doc.Database.Status)
+	assert.NotEmpty(t, doc.Database.Password, "the role's password, shown once")
+	assert.NotContains(t, out.stderr, doc.Database.Password, "a password is on stderr never")
 	assert.Equal(t, "http://127.0.0.1:8116/admin/", doc.Server.ConsoleURL)
 	assert.Equal(t, filepath.Join(home, initUnitName), doc.Server.Unit)
 	assert.Equal(t, "owner", doc.Login)
@@ -599,9 +609,22 @@ func TestInitOnAnExistingServer(t *testing.T) {
 	assert.Contains(t, out.stderr, "next: ENV_FILE="+shQuote(filepath.Join(home, initEnvName))+" capsa doctor")
 	assert.Contains(t, out.stderr, "systemctl --user enable --now capsa")
 
+	// The env file takes the role's address, with the password in its userinfo alone.
 	got, err := godotenv.Read(filepath.Join(home, initEnvName))
 	require.NoError(t, err)
-	assert.Equal(t, url, got[initKeyHelixURL], "the file names the server, as it was given")
+	u, err := url.Parse(got[initKeyDatabaseURL])
+	require.NoError(t, err)
+	assert.Equal(t, "capsa", u.User.Username())
+	filePassword, set := u.User.Password()
+	require.True(t, set, "the address carries the role's password")
+	assert.NotEmpty(t, filePassword)
+	assert.Equal(t, "/capsa", u.Path)
+	_, port, err := net.SplitHostPort(u.Host)
+	require.NoError(t, err)
+	parsed, err := url.Parse(p.URL)
+	require.NoError(t, err)
+	assert.Equal(t, parsed.Port(), port, "the role's database stands on the tests' server")
+	assert.Equal(t, "postgres://capsa:***@"+u.Host+"/capsa?sslmode=disable", doc.Server.URL)
 	unit, err := os.ReadFile(doc.Server.Unit)
 	require.NoError(t, err)
 	assert.Contains(t, string(unit), "EnvironmentFile="+filepath.Join(home, initEnvName)+"\n")
@@ -609,6 +632,9 @@ func TestInitOnAnExistingServer(t *testing.T) {
 
 	code, out, doc = initRun(t, append([]string{"init"}, append(args, "--yes")...)...)
 	require.Equal(t, exitOK, code, out.stderr)
+	require.NotNil(t, doc.Database)
+	assert.Equal(t, initDatabaseKept, doc.Database.Status, "the installation stood: nothing was made again")
+	assert.Empty(t, doc.Database.Password, "the password is kept: there is none to show")
 	assert.True(t, doc.LoginKept)
 	assert.Empty(t, doc.Password, "the login is kept: there is no password to show")
 	assert.NotEmpty(t, doc.Backup)
@@ -628,9 +654,9 @@ func TestInitSaysHowManyBundlesAfterTheFirstImport(t *testing.T) {
 	clearSettings(t)
 	bundle, err := filepath.Abs(filepath.Join("..", "..", "testdata", "smoke"))
 	require.NoError(t, err)
-	url := scratch(t)
+	dsn := roleDatabase(t)
 	home := filepath.Join(t.TempDir(), "home")
-	args := []string{"--home", home, "--helix", url, "--login", "owner", "--bundle", bundle, "--slug", "smoke"}
+	args := []string{"--home", home, "--database", dsn, "--login", "owner", "--bundle", bundle, "--slug", "smoke"}
 
 	code, out, doc := initRun(t, append([]string{"init"}, args...)...)
 	require.Equal(t, exitOK, code, out.stderr)
@@ -646,12 +672,11 @@ func TestInitSaysHowManyBundlesAfterTheFirstImport(t *testing.T) {
 	assert.NotContains(t, out.stderr, "bundles: ")
 }
 
-// Docker's mode on the test's server: the client's entry points a stdio server at the home's env file.
+// Docker's mode with the database of the compose way on the tests' server: the client's entry points a stdio
+// server at the home's env file.
 func TestInitDockerModeOnTheTestServer(t *testing.T) {
 	clearSettings(t)
-	url := scratch(t)
-	_, port, err := net.SplitHostPort(strings.TrimPrefix(url, "http://"))
-	require.NoError(t, err)
+	port := initDockerReady(t)
 	home := filepath.Join(t.TempDir(), "home")
 	docker := &fakeDocker{}
 	useDocker(t, docker)
@@ -660,10 +685,10 @@ func TestInitDockerModeOnTheTestServer(t *testing.T) {
 		return nil
 	})
 
-	code, out, doc := initRun(t, "init", "--home", home, "--docker", "--helix-port", port, "--client", "claude-desktop")
+	code, out, doc := initRun(t, "init", "--home", home, "--docker", "--database-port", port, "--client", "claude-desktop")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Equal(t, initModeDocker, doc.Server.Mode)
-	assert.Equal(t, "http://127.0.0.1:"+port, doc.Server.URL)
+	assert.Contains(t, doc.Server.URL, "postgres://capsa:***@127.0.0.1:"+port+"/capsa", "the database of the compose way, masked")
 	assert.Empty(t, doc.Server.Unit, "no unit: Compose runs the server")
 	require.Len(t, doc.Tokens, 2)
 	require.NotNil(t, doc.Client)
@@ -681,7 +706,7 @@ func TestInitDockerModeOnTheTestServer(t *testing.T) {
 // A refused import stops the command after everything else stands; each finding is on stderr, never a value.
 func TestInitStopsAtARefusedImport(t *testing.T) {
 	clearSettings(t)
-	url := scratch(t)
+	dsn := roleDatabase(t)
 	root := t.TempDir()
 	line := "ghp_" + "A1b2A1b2A1b2A1b2A1b2A1b2A1b2"
 	generated := "generated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n"
@@ -689,7 +714,7 @@ func TestInitStopsAtARefusedImport(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "leaky.md"), []byte(body), 0o600))
 	home := filepath.Join(t.TempDir(), "home")
 
-	code, out, doc := initRun(t, "init", "--home", home, "--helix", url, "--login", "owner", "--bundle", root, "--slug", "kb")
+	code, out, doc := initRun(t, "init", "--home", home, "--database", dsn, "--login", "owner", "--bundle", root, "--slug", "kb")
 	assert.Equal(t, exitFail, code)
 	assert.Equal(t, "import", doc.Stopped)
 	assert.Equal(t, "owner", doc.Login, "the login stands")
@@ -704,4 +729,76 @@ func TestInitStopsAtARefusedImport(t *testing.T) {
 	assert.NotContains(t, out.stderr, "A1b2", "the value never reaches stderr")
 	assert.Contains(t, out.stderr, "the way back in")
 	assert.NotContains(t, out.stderr, "next: ENV_FILE=", "a stopped run names what stands, not what is next")
+}
+
+// initTestPassword is the password the replaced generator makes for the database of the compose way: a made-up
+// one, for a server of the tests' own.
+const initTestPassword = "compose-init-" + "db-password"
+
+// initDockerReady points the compose way at the tests' server: the database its compose files name — the role
+// and the database capsa — stands there fresh, on the password the replaced generator makes, both extensions in
+// it, and the port it publishes is answered. Whatever stood on the name is dropped first: one test's home never
+// holds another's.
+func initDockerReady(t *testing.T) string {
+	t.Helper()
+	prev := initGeneratePassword
+	initGeneratePassword = func() (string, error) { return initTestPassword, nil }
+	t.Cleanup(func() { initGeneratePassword = prev })
+	p := testdb.NewPG(t)
+	admin := p.DB(t)
+	_, err := admin.ExecContext(t.Context(), `DROP DATABASE IF EXISTS capsa WITH (FORCE)`)
+	require.NoError(t, err)
+	_, err = admin.ExecContext(t.Context(), `DROP ROLE IF EXISTS capsa`)
+	require.NoError(t, err)
+	_, err = admin.ExecContext(t.Context(), `CREATE ROLE capsa LOGIN PASSWORD '`+initTestPassword+`'`)
+	require.NoError(t, err)
+	_, err = admin.ExecContext(t.Context(), `CREATE DATABASE capsa OWNER capsa`)
+	require.NoError(t, err)
+	// The extensions are a superuser's act, in the database the role owns.
+	adminDSN, err := initAddressAs(p.URL, "", "", "capsa")
+	require.NoError(t, err)
+	adb, err := postgres.Open(adminDSN)
+	require.NoError(t, err)
+	for _, extension := range []string{postgres.VectorExt, postgres.TextSearchExt} {
+		_, err := adb.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
+		require.NoError(t, err)
+	}
+	require.NoError(t, adb.Close())
+	parsed, err := url.Parse(p.URL)
+	require.NoError(t, err)
+	return parsed.Port()
+}
+
+// roleDatabase is a ready database as an administrator leaves it for capsa: both extensions and the ledger in
+// it, owned by a LOGIN role that is not a superuser's. Its connection string is answered — `capsa init
+// --database` reads it, writes nothing on the server, and goes on with the console's login and the tokens.
+func roleDatabase(t *testing.T) string {
+	t.Helper()
+	p := testdb.NewPG(t)
+	admin := p.DB(t)
+	name := "cli_" + p.Name // a role is the server's; the database's name is this test's own
+	_, err := admin.ExecContext(t.Context(),
+		`CREATE ROLE `+name+` LOGIN NOSUPERUSER PASSWORD '`+dsnPassword+`'`)
+	require.NoError(t, err)
+	_, err = admin.ExecContext(t.Context(), `CREATE DATABASE `+name+` OWNER `+name)
+	require.NoError(t, err)
+	// The extensions are a superuser's act, in the database the role owns.
+	adminDSN, err := initAddressAs(p.URL, "", "", name)
+	require.NoError(t, err)
+	adb, err := postgres.Open(adminDSN)
+	require.NoError(t, err)
+	for _, extension := range []string{postgres.VectorExt, postgres.TextSearchExt} {
+		_, err := adb.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
+		require.NoError(t, err)
+	}
+	require.NoError(t, adb.Close())
+	dsn, err := initAddressAs(p.URL, name, dsnPassword, name)
+	require.NoError(t, err)
+	db, err := postgres.Open(dsn)
+	require.NoError(t, err)
+	schema, err := postgres.Schema()
+	require.NoError(t, err)
+	require.NoError(t, postgres.Apply(t.Context(), db, schema))
+	require.NoError(t, db.Close())
+	return dsn
 }
