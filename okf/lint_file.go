@@ -567,8 +567,8 @@ func (f *fileLint) mapped() {
 // taskEntry queues the task an entry's x-capsa-task names: a Task of the bundle, judged once the bundle is known.
 func (f *fileLint) taskEntry() {
 	v, ok := f.c.Frontmatter[TaskKey].(string)
-	if !ok {
-		return
+	if !ok || v == "" {
+		return // an empty value is an absent key
 	}
 	f.s.pending = append(f.s.pending, pendingTarget{key: TaskKey, target: v, line: f.d.keyLine(TaskKey), mapped: true, task: true})
 }

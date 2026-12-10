@@ -56,13 +56,13 @@ const DependsOnKey = "x-capsa-depends-on"
 const TaskKey = "x-capsa-task"
 
 // EntryTask returns the task an entry's TaskKey names — its concept id, resolved as a link target is, from the
-// entry's directory or the bundle root — and whether the key names one. A concept without the key, a value that
-// is not a string and a value that resolves to nothing inside the bundle name no task. Whether what it names is
-// a Task of the bundle is the caller's to say.
+// entry's directory or the bundle root — and whether the key names one. A concept without the key, an empty
+// value, a value that is not a string and a value that resolves to nothing inside the bundle name no task.
+// Whether what it names is a Task of the bundle is the caller's to say.
 func (c *Concept) EntryTask() (string, bool) {
 	v, ok := c.Frontmatter[TaskKey].(string)
-	if !ok {
-		return "", false
+	if !ok || v == "" {
+		return "", false // an empty value is an absent key
 	}
 	p, ok := ResolvePath(c.Dir, v)
 	if !ok {

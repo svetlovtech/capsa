@@ -63,6 +63,9 @@ func TestParseManifest(t *testing.T) {
 		{name: "the journal's key is never mapped", index: index("x-capsa-links: { related: related, x-capsa-task: has_note }\n"),
 			want:     Manifest{Links: map[string]string{"related": "related"}}, // what could be read; the problem says it is not to be stored
 			problems: []string{ManifestLinksKey + "/" + TaskKey}},
+		{name: "the journal's kind maps no field", index: index("x-capsa-links: { related: related, about: has_note }\n"),
+			want:     Manifest{Links: map[string]string{"related": "related"}}, // what could be read; the problem says it is not to be stored
+			problems: []string{ManifestLinksKey + "/about"}},
 		{name: "an unknown policy word", index: index("x-capsa-write: readonly\n"), problems: []string{ManifestWriteKey}},
 		{name: "a policy that is a list", index: index("x-capsa-write: [read_only]\n"), problems: []string{ManifestWriteKey}},
 		{name: "an unknown key", index: index("x-capsa-links: { related: related }\nx-capsa-vectors: dense\n"),

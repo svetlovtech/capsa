@@ -652,6 +652,18 @@ func TestHasDescription(t *testing.T) {
 	assert.True(t, hasDescription(" - How to deploy.") && hasDescription(": the thing"))
 }
 
+// An empty x-capsa-task is an absent key: it names nothing, so nothing dangles.
+func TestLintTaskEntryEmptyIsAbsent(t *testing.T) {
+	files := map[string]string{
+		indexName:    "---\nokf_version: \"0.3\"\n---\n# KB\n",
+		"notes/g.md": "---\ntype: TaskEntry\ntitle: G, an entry\n" + TaskKey + ": \"\"\n---\nStep.\n",
+	}
+	rep := lintFiles(t, files, LintOptions{Now: lintNow})
+	for _, f := range rep.Findings {
+		assert.NotEqual(t, "CAPSA-W009", f.Rule, "%s", key(&f))
+	}
+}
+
 // An entry of a journal names a Task of the bundle; anything else it names is dangling, and no task depends on it.
 func TestLintTaskEntry(t *testing.T) {
 	files := map[string]string{
