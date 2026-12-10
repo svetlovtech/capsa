@@ -164,7 +164,7 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	if !q.Unlogged {
 		s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
 	}
-	if !q.Uncounted {
+	if !q.Unlogged && !q.Uncounted {
 		s.countReads(st)
 	}
 	return res, nil
@@ -173,7 +173,8 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 // countReads tells the meter what a search answered: every concept of the
 // answer once, under the mode that answered — the vectors, or the words when
 // the words answered (the fallback or the only mode asked for). A search the
-// server made on its own and a benchmark's (Query.Uncounted) count nothing. The figures
+// server made on its own (Query.Unlogged) and a benchmark's (Query.Uncounted)
+// count nothing. The figures
 // record use; no search reads them.
 func (s *Service) countReads(st searchState) {
 	vector := strings.TrimSuffix(st.mode, rerankSuffix) == ModeVector
