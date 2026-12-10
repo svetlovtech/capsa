@@ -578,7 +578,7 @@ func TestTokenScopesAndBundles(t *testing.T) {
 	_, err = svc.CreateBundle(t.Context(), "admin", "kb", "", "")
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), tok, "kb", "a", "---\ntype: x\n---\n")
-	require.ErrorIs(t, err, ErrForbidden)
+	require.ErrorIs(t, err, ErrNoBundle, "another bundle answers as an unknown one")
 	require.NoError(t, svc.RevokeToken(t.Context(), "admin", tok.ID))
 	_, err = svc.Authenticate(t.Context(), plaintext)
 	require.ErrorIs(t, err, ErrForbidden)
@@ -816,10 +816,15 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		assert.Empty(t, res.Hits, "%s: a range nothing was written in answers nothing", name)
 	}
 
-	_, _, err = svc.PutConcept(t.Context(), reader, fixtureBeta, "x", "---\ntype: x\n---\nзапись\n")
-	require.ErrorIs(t, err, ErrForbidden, "a write into a foreign bundle is forbidden: the restriction holds on writes too")
-	_, _, err = svc.PutConcept(t.Context(), reader, fixtureAlpha, "x", "---\ntype: x\n---\nзапись\n")
-	require.NoError(t, err, "and the token's own bundle is open to its writes")
+	// The same on a write: a foreign bundle answers as a slug that does not exist, text for text.
+	put := func(slug string) error {
+		_, _, err := svc.PutConcept(t.Context(), reader, slug, "x", "---\ntype: x\n---\nзапись\n")
+		return err
+	}
+	err = put(fixtureBeta)
+	require.ErrorIs(t, err, ErrNoBundle, "a write into a foreign bundle is not found: the restriction holds on writes too")
+	assert.EqualError(t, put("no-such-bundle"), strings.Replace(err.Error(), fixtureBeta, "no-such-bundle", 1), "an unknown slug answers the same")
+	require.NoError(t, put(fixtureAlpha), "and the token's own bundle is open to its writes")
 
 	// The literal search (memory_grep) holds the same restriction: a line of the other bundle
 	// never shows, and a foreign bundle reads as not found. Its needle's bounds are

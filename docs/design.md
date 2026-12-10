@@ -267,7 +267,7 @@ A day is given where the decision has one. The tables behind the comparisons are
 | — | No hybrid of vectors and words | Reciprocal rank fusion: 89 % against 91 % R@5 on the repository-docs corpus, 74–79 % against 87 % on `agentops-okf` (2026-12-04) | Reciprocal rank fusion |
 | — | No GraphRAG for ranking | Expansion over the links scored MRR 0.61 against 0.68 | Ranking over the links |
 | — | Bearer tokens with scopes | No signing key to leak; revocation is a timestamp | JWT |
-| — | A session cookie for a person, read by the admin API alone | The console and the login answer loopback alone. Defaults taken: twelve hours a session, 429 for a throttled login. Behind a proxy every browser is one peer to the throttle; a trusted-proxy setting is not built | A person's way in through a token |
+| — | A session cookie for a person, read by the admin API alone | The console and the login answer a loopback peer under a loopback name in `Host`. Defaults taken: twelve hours a session, 429 for a throttled login. Behind a proxy every browser is one peer to the throttle; a trusted-proxy setting is not built | A person's way in through a token |
 | — | `low_confidence` is advisory | No model tells an unanswerable question from an answerable one by cosine ([the benchmark](benchmark.md), "The repository-docs corpus") | A threshold that refuses |
 | — | A task is a concept with a lease | The lifecycle is OKF's `status`, so a bundle with tasks exports 1:1 (§9) | A jobs table |
 | — | The linter is permissive | An error is non-conformance or a file that cannot be read; a fix is a line edit checked by re-parsing ([`lint.md`](lint.md)) | A strict linter |
