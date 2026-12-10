@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
-	usage "github.com/svetlovtech/capsa/internal/usage"
+	"github.com/svetlovtech/capsa/internal/usage"
 )
 
 // Not built on PostgreSQL yet: the audit log's reads, the feed, the pulse, the seek, the query log, the usage and the tokens.
@@ -41,7 +41,7 @@ func (s *Store) CreateTokenWithGroups(_ context.Context, _, _, _ string, _, _, _
 	return nil, notBuilt("CreateTokenWithGroups")
 }
 
-func (s *Store) FirstChangeSince(_ context.Context, _ time.Time) (int64, bool, error) {
+func (s *Store) FirstChangeSince(_ context.Context, _ time.Time) (seq int64, ok bool, err error) {
 	return 0, false, notBuilt("FirstChangeSince")
 }
 
