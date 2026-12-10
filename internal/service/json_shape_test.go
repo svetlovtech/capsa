@@ -49,6 +49,7 @@ var neverJSON = map[string]string{
 	"store.EdgeInput":        "an edge to store, computed by the service",
 	"store.Filter":           "the parameters of the searches' WHERE clause, built by the service",
 	"store.TypedQuery":       "the page of a typed listing, built by the service",
+	"store.UseQuery":         "how a listing by use is asked — the sort, its way and the two filters; built by the service",
 	"store.WriteOptions":     "the conditions of a concept write, built by the service",
 	"store.AuditRow":         "what a write records with itself, built by the service",
 	"store.TaskRank":         "a renumber's row — the rank a task had and the one it takes; the service applies it and the reorder's row carries a count",
