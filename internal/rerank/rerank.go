@@ -126,7 +126,8 @@ func endpointOf(baseURL string) (*url.URL, error) {
 }
 
 // maskAddress is an address with its password replaced by ***: the error that quotes a refused one reaches an
-// operator, and a key may sit in its user info. One that does not parse is not quoted at all.
+// operator, and a key may sit in its user info. The rest is quoted as it was given. One that does not parse is not
+// quoted at all.
 func maskAddress(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -134,6 +135,9 @@ func maskAddress(raw string) string {
 	}
 	if _, set := u.User.Password(); !set {
 		return raw
+	}
+	if i := strings.Index(raw, u.User.String()); i >= 0 {
+		return raw[:i] + url.User(u.User.Username()).String() + ":***" + raw[i+len(u.User.String()):]
 	}
 	u.User = url.UserPassword(u.User.Username(), "***")
 	return u.String()

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -148,6 +149,13 @@ func readinessURL(addr string) (string, error) {
 	}
 	if err := loopbackHTTP(u); err != nil {
 		return "", err
+	}
+	// A port out of range is refused here: the transport's own word for it would be a class, and the address is not
+	// quoted.
+	if p := u.Port(); p != "" {
+		if _, err := strconv.ParseUint(p, 10, 16); err != nil {
+			return "", errors.New("readiness address has an invalid port")
+		}
 	}
 	return addr, nil
 }

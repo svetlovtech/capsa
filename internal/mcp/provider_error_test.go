@@ -74,7 +74,7 @@ func TestStoreAnswerNamesTheClassOfAProvidersFailureInNear(t *testing.T) {
 	f.put(t, "kb", "b", "---\ntype: Note\ntitle: canary two\n---\ncanary two\n")
 	e := f.endpoint(t, plain)
 
-	const args = `{"bundle":"kb","path":"a","content":` + js("---\ntype: Note\ntitle: canary one\n---\ncanary one\n") + `}`
+	args := `{"bundle":"kb","path":"a","content":` + js("---\ntype: Note\ntitle: canary one\n---\ncanary one\n") + `}`
 	put := e.must(toolMemoryStore, args)
 	near, ok := put["near"].(map[string]any)
 	require.True(t, ok, "a create answers near")

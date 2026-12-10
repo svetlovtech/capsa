@@ -659,12 +659,14 @@ const maskMarker = "MARKER-what-was-sent"
 func TestARefusedAddressIsQuotedMasked(t *testing.T) {
 	refused := "ftp://operator:" + maskMarker + "@example.invalid/v1"
 
-	err := (Config{HelixURL: urlHelixContainer, EmbeddingsBaseURL: urlXV1, EmbeddingsFallbackURL: refused}).Validate()
+	fallback := Config{HelixURL: urlHelixContainer, EmbeddingsBaseURL: urlXV1, EmbeddingsFallbackURL: refused}
+	err := fallback.Validate()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CAPSA_EMBEDDINGS_FALLBACK_URL")
 	assert.NotContains(t, err.Error(), maskMarker)
 
-	_, err = (&Config{HelixURL: urlHelixContainer, RerankBaseURL: refused}).NewReranker()
+	reranker := Config{HelixURL: urlHelixContainer, RerankBaseURL: refused}
+	_, err = reranker.NewReranker()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CAPSA_RERANK_BASE_URL")
 	assert.NotContains(t, err.Error(), maskMarker)
