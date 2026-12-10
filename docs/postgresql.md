@@ -282,11 +282,12 @@ with a sort over the index; nothing is forced either way.
 ### The word search
 
 The statement is the one the move was measured with. The query's text is a
-parameter, and the index is named: a statement with a parameter is a prepared
-one, and pg_textsearch asks for the name there.
+parameter, and the index's name is bound beside it: a statement with a
+parameter is a prepared one, and pg_textsearch asks for the index's name
+there.
 
 ```sql
-ORDER BY k.text <@> to_bm25query($1, 'chunks_by_words') LIMIT $2
+ORDER BY k.text <@> to_bm25query($1, $2) LIMIT $3
 ```
 
 `<@>` answers the negative BM25 score, so the best rows come first. The
