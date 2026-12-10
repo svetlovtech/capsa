@@ -85,7 +85,7 @@ func TestV1Edit(t *testing.T) {
 
 	// /api/v1's refusals: the bundle, the scope.
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodPatch, V1Prefix+"/bundles/ghost/concepts/a", f.writer, `{`+replace+`}`).status, "an unknown bundle")
-	assert.Equal(t, http.StatusForbidden, call(t, f.h, http.MethodPatch, V1Prefix+"/bundles/else/concepts/howto/x", f.other, `{`+replace+`}`).status, "a bundle outside the token's list")
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodPatch, V1Prefix+"/bundles/else/concepts/howto/x", f.other, `{`+replace+`}`).status, "a bundle outside the token's list")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, http.MethodPatch, v1PathDeploy, f.reader, `{`+replace+`}`).status, "no write scope")
 	assert.Equal(t, http.StatusUnprocessableEntity, call(t, f.h, http.MethodPatch, v1PathDeploy, f.writer, `{`).status, "a malformed body")
 
@@ -133,7 +133,7 @@ func TestV1Deprecate(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/ops/concepts/howto/none", f.writer, "").status, "a concept that is not there")
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/ghost/concepts/a", f.writer, "").status, "an unknown bundle")
-	assert.Equal(t, http.StatusForbidden, call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/else/concepts/howto/x", f.other, "").status, "a bundle outside the token's list")
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/else/concepts/howto/x", f.other, "").status, "a bundle outside the token's list")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, http.MethodDelete, v1PathDeploy, f.reader, "").status, "no write scope")
 
 	// A deprecation that changed nothing is still a write: its row is there, with the two that changed

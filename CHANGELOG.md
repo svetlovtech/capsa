@@ -12,6 +12,7 @@
 - **search** — `memory_search` and `memory_grep` take `created_after` and `created_before` (a stamp with its offset, or a full date): only the concepts first written between the two times, in the vector and in the word mode.
 - **api** — `GET /api/v1/search` takes what `memory_search` takes: `path_prefix`, `stale`, `created_after` and `created_before`.
 - **adminui** — System — State has «Use of the models»: what the embeddings endpoint and the reranker were asked, today and over 7, 30 or 90 days — the calls, the texts and the tokens the provider's answer reported, and an estimate in USD at the operator's price; with no price the tokens stand alone, and the console writes no setting.
+- **config** — `CAPSA_HELIX_DATABASES` names the other databases of the installation: `name=address`, apart by commas, with a key of its own behind an authenticating proxy (`CAPSA_HELIX_API_KEY_<NAME>`); `capsa config check` asks each of them after the home and builds their indexes, and `config show` and `config export` carry the table. Nothing is stored in or read from one yet.
 - **adminui** — the Search screen takes a created range, written from a day to a day: a day is the browser's own, each day is whole, an empty one leaves that side open, the answer's caption names the range, and a «from» later than its «to» is refused on the screen and never sent.
 
 ### Changed
@@ -21,6 +22,9 @@
 - **search** — a configured reranker has a switch per mode: `CAPSA_RERANK_WORDS` (on) and `CAPSA_RERANK_VECTOR` (off) decide whether it orders the answer of the word search and of the vector search, the admin route's `rerank=on|off` chooses for one search, and `CAPSA_RERANK_TIMEOUT_SECONDS` bounds one call (30 s by default).
 - **compose** — the capsa container takes `CAPSA_RERANK_WORDS`, `CAPSA_RERANK_VECTOR` and `CAPSA_RERANK_TIMEOUT_SECONDS`.
 - **adminui** — the Search screen's reranker control chooses Default, On or Off for one search, and Default sends no `rerank`, leaving each leg to the server's switch.
+- **import** — a run that changed nothing writes no row in the change feed: the row is written when a file was stored, the bundle's own record changed or a link became an edge, so `memory_changes` no longer shows an import of an unchanged directory.
+- **docs** — `docs/hardening.md` is the guide to protecting an installation, for an agent that installs: what the compose file protects as it comes, what it does not, three ways to reach `/mcp` from another machine and five lines at the install, which the install page and the setup skill repeat.
+- **docs** — the benchmark says what each figure is: a public set anyone can rerun from a clone (NFCorpus, SciFact, RuBQ 2.0), the authors' private corpus or the answer's quality; the README and the landing say the corpus is private beside 80 %, and a section says how to measure on a corpus of your own and to share the result in an issue with the label `benchmark`.
 
 ### Fixed
 
@@ -29,6 +33,8 @@
 - **eval** — `capsa eval run --rerank MODEL` asks the reranker on every question of its arm, whatever the switch of the mode says; the report names the model only when it ordered an answer, and a run where it ordered none exits 1.
 - **adminui** — the console's texts name `memory_store` as the catalog does: the empty states of Browse, Hygiene, Map and Replay, and the help of the `write` scope on Tokens, which names the writers a token gets.
 - **lint** — `OKF-I014`'s message names `memory_store`, the tool that refuses a file without frontmatter.
+- **bearer** — the console, its files, the root and the routes of the login answer 404 from a name in `Host` that is not loopback, from a loopback peer too: `/api/admin/logout` and `/api/admin/me` as a browser under another name asks them, and the rest of `/api/admin` is not touched; `localhost` or a loopback address is answered, and a proxy on the loopback sends a loopback `Host`.
+- **api** — a bundle outside a restricted token's list answers as an unknown one on every write, 404 on every route of `/api/admin` and `/api/v1` and `not found` from every write tool of MCP, as its reads do: a token learns no slug it was not given, and 403 stays for a scope it lacks, a read-only bundle and a task another token's lease holds.
 
 ## [0.4.0] - 2026-12-09
 

@@ -127,6 +127,40 @@ func TestRelinkBundleIsAPassOverTheBundle(t *testing.T) {
 	require.ErrorContains(t, err, "relink a: a parser that fails", "the pass stops at the first source that does not parse")
 }
 
+// CountLinks is the edges that leave a bundle's concepts, and only its own: made again, they are the
+// same number; dropped, none.
+func TestCountLinksIsTheEdgesOfOneBundle(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	kb := seedBundle(t, r, "kb")
+	other := seedBundle(t, r, "zz")
+	a := seedFull(t, r, kb, &conceptSpec{path: "a", linkPaths: []string{"b"}, content: "---\ntype: Note\n---\nlinks: b\n"})
+	b := seedFull(t, r, kb, &conceptSpec{path: "b"})
+	x := seedFull(t, r, other, &conceptSpec{path: "x"})
+	y := seedFull(t, r, other, &conceptSpec{path: "y"})
+	linkConcepts(t, r, a, b, kindLink)
+	linkConcepts(t, r, x, y, kindSource)
+
+	n, err := r.CountLinks(ctx, kb.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "a to b; the other bundle's edge is not counted")
+	edges, err := r.RelinkBundle(ctx, "kb", "", linksOfLine)
+	require.NoError(t, err)
+	assert.Equal(t, 1, edges, "the pass answers the links that are edges")
+	n, err = r.CountLinks(ctx, kb.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "made again, they are as many: the pass made none")
+	sources, err := r.RelinkSources(ctx, "kb", "b")
+	require.NoError(t, err)
+	require.Len(t, sources, 1, "a names b")
+	_, relinked, err := r.RelinkTo(ctx, sources[0], nil)
+	require.NoError(t, err)
+	require.True(t, relinked)
+	n, err = r.CountLinks(ctx, kb.ID)
+	require.NoError(t, err)
+	assert.Zero(t, n, "the link dropped, none")
+}
+
 // Two writers that make the same concept's links again do not duplicate an
 // edge: the request touches the node, so one of them conflicts and is sent
 // again by the write sender, onto the links the other made.

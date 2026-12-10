@@ -746,6 +746,10 @@ func (c *cli) evalArmService(mode, rerank string) (*service.Service, error) {
 func recordedConfiguration(cfg *capsa.Config) map[string]string {
 	shown := map[string]string{}
 	for _, k := range configSettings {
+		if k.pattern {
+			// A pattern is no setting: a run records no database's key.
+			continue
+		}
 		shown[k.name] = shownValue(k, cfg)
 	}
 	return shown

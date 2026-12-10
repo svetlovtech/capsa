@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -81,8 +82,8 @@ func (s *Service) bundle(ctx context.Context, slug string) (*store.Bundle, error
 // it. A bundle that does not exist yet is a draft — nothing is stored, and
 // its id is a fresh one no read can find: the write creates the bundle in
 // its own request, so a refused write leaves no empty bundle behind. A
-// token restricted to a list of bundles may not write into one that is
-// not there.
+// token restricted to a list of bundles makes no draft: a slug that is not
+// one of them answers as one that does not exist, whichever is true.
 func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug string) (*store.Bundle, error) {
 	b, err := s.bundle(ctx, slug)
 	switch {
@@ -91,7 +92,7 @@ func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug str
 	case !errors.Is(err, ErrNoBundle):
 		return nil, err
 	case len(tok.BundleIDs) > 0:
-		return nil, fmt.Errorf("%w: %s is not one of the token's bundles", ErrForbidden, slug)
+		return nil, err
 	}
 	if !validSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
@@ -103,7 +104,7 @@ func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug str
 // then the bundle's policy — refused before a lease is taken or a path is read, so that no step of a
 // task's claim is undone by it.
 func bundlePolicy(tok *store.Token, b *store.Bundle) error {
-	if err := allowed(tok, b); err != nil {
+	if err := visible(tok, b); err != nil {
 		return err
 	}
 	return writable(b)
@@ -114,14 +115,16 @@ func bundlePolicy(tok *store.Token, b *store.Bundle) error {
 func fresh(b *store.Bundle) bool { return b.CreatedAt.IsZero() }
 
 // importTarget is the bundle an import writes into: a stored one — whose metadata the import
-// refreshes, one request of its own — or a draft that the first concept it stores creates. The answer
-// carries the stored id. The refresh goes Unawaited: the sequence's one awaited write is the audit row
-// that ends it (store/doc.go).
+// refreshes when the directory says something else, one request of its own — or a draft that the first
+// concept it stores creates. The answer carries the stored id, and says whether the record was
+// written: the bundle changed then. The refresh goes Unawaited: the sequence's one awaited write is
+// the audit row that ends it (store/doc.go). A record that already says what the import would write
+// is not sent.
 //
 // manifest is what the imported index.md states; nil is a file that stated none readably (CAPSA-W008),
 // and a stored bundle then keeps the manifest it had. The defaults take the bundle's away: the store
 // says what the last import's file said.
-func (s *Service) importTarget(ctx context.Context, slug, title, description, version string, manifest *okf.Manifest) (*store.Bundle, error) {
+func (s *Service) importTarget(ctx context.Context, slug, title, description, version string, manifest *okf.Manifest) (*store.Bundle, bool, error) {
 	if version == "" {
 		version = "0.3"
 	}
@@ -134,20 +137,36 @@ func (s *Service) importTarget(ctx context.Context, slug, title, description, ve
 		}
 		settings, err := withManifest(s.bundleSettings(), kept)
 		if err != nil {
-			return nil, err
+			return nil, false, err
+		}
+		if sameRecord(b, title, description, version, settings) {
+			return b, false, nil
 		}
 		if _, err := s.repo.UpsertBundle(ctx, slug, title, description, version, settings, store.Unawaited()); err != nil {
-			return nil, fmt.Errorf("ensure bundle %s: %w", slug, err)
+			return nil, false, fmt.Errorf("ensure bundle %s: %w", slug, err)
 		}
-		return b, nil
+		return b, true, nil
 	case !errors.Is(err, ErrNoBundle):
-		return nil, err
+		return nil, false, err
 	}
 	settings, err := withManifest(s.bundleSettings(), storedManifest(manifest))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return store.DraftBundle(slug, title, description, version, settings), nil
+	return store.DraftBundle(slug, title, description, version, settings), false, nil
+}
+
+// sameRecord says whether a stored bundle already says what an import would write of it. The settings
+// are read as JSON: another writer may have spaced them another way.
+func sameRecord(b *store.Bundle, title, description, version string, settings json.RawMessage) bool {
+	if b.Title != title || b.Description != description || b.OKFVersion != version {
+		return false
+	}
+	var have, want any
+	if json.Unmarshal(b.Settings, &have) != nil || json.Unmarshal(settings, &want) != nil {
+		return false
+	}
+	return reflect.DeepEqual(have, want)
 }
 
 // Manifest is what the bundle slug names says of itself: the mapping of a frontmatter field to the

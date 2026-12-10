@@ -21,7 +21,7 @@ Start a new chat and pick up where you left off. Ask your assistant to save a pr
 Four things a reader can check:
 
 - **Files.** A knowledge base is a directory of [OKF](https://okf.md) Markdown: typed concepts with YAML frontmatter and links. `capsa import` takes the directory in, and `capsa export` gives the same files back, byte for byte. **capsa is the store**: an agent writes a concept, a task and a task's note into it with its tools, and never a file to import later; `capsa import` is a way in once and `capsa export` a way out.
-- **No model in retrieval.** A search costs one embeddings call and a sort. On the benchmark corpus, 80 % of the 70 answerable questions had the right file among the first five hits (2026-12-05; [the benchmark](docs/benchmark.md)). A raw note becomes a concept by the agent's own work and its own tokens. No model stands between a note and its store; capsa records the decision.
+- **No model in retrieval.** A search costs one embeddings call and a sort. On a private corpus, 80 % of the 70 answerable questions had the right file among the first five hits (2026-12-05; [the benchmark](docs/benchmark.md)). The figure is the authors' own, and nobody outside has reproduced it. A raw note becomes a concept by the agent's own work and its own tokens. No model stands between a note and its store; capsa records the decision.
 - **One binary, one server.** OKF Markdown bundles live on one HelixDB server — the graph, the vectors and the words in one database, where others run one for each. `docker compose up -d` runs both, `capsa init` or the setup skill installs them, and one token connects an agent.
 - **Discipline.** Typed concepts and a linter of 54 rules. An audit feed lists every write (`memory_changes`), and no answer is larger than its budget (`CAPSA_MCP_MAX_RESULT_BYTES`).
 
@@ -73,7 +73,7 @@ The current release is on [`releases/latest`](https://github.com/svetlovtech/cap
 | Windows, macOS | `scoop bucket add capsa https://github.com/svetlovtech/capsa && scoop install capsa/capsa`; `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` | The Scoop manifest and the Homebrew cask are written back to this repository by the release. |
 | Container image | `docker network create capsa`; a HelixDB container on it (`docker run -d --name helix --network capsa -v helixdata:/var/lib/helix -e HELIX_DATA_DIR=/var/lib/helix -e HELIX_TELEMETRY_LEVEL=off ghcr.io/helixdb/helixdb:v0.0.21`); then `docker run -d --name capsa --network capsa -p 127.0.0.1:8116:8116 -e CAPSA_HELIX_URL=http://helix:8080 ghcr.io/svetlovtech/capsa:latest` and `docker exec capsa /capsa doctor` | The distroless image: `:latest`, the tag of its minor series, and `edge` from a push to `main`. Its CLI is `docker exec capsa /capsa <command>`, and the embeddings settings go in as `-e`. |
 
-The console answers a loopback peer alone, so behind a compose file's published port `/admin/` is 404. The second file puts capsa on the host's network. Put `curl -fsSL -o docker-compose.host.yml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.host.yml` beside the first, then run `docker compose -f compose.yaml -f docker-compose.host.yml up -d`. Nothing is published: capsa answers on `127.0.0.1:8116` of the host alone.
+The console answers a loopback peer under a loopback name in `Host` alone, so behind a compose file's published port `/admin/` is 404. The second file puts capsa on the host's network. Put `curl -fsSL -o docker-compose.host.yml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.host.yml` beside the first, then run `docker compose -f compose.yaml -f docker-compose.host.yml up -d`. Nothing is published: capsa answers on `127.0.0.1:8116` of the host alone.
 
 The HelixDB server is a separate program, and capsa is tested on 3.9.0. A server has no authentication of its own: keep it on loopback or behind a proxy you trust. Turn its telemetry off (`HELIX_TELEMETRY_LEVEL=off`; the compose file does). Give it a `HELIX_DATA_DIR`: without one it keeps its graph in memory and loses it at every stop. Set `HELIX_WAL_FLUSH_INTERVAL_MS=5`, as the compose file does. At the engine's default, 100 ms, every awaited write costs that much beyond its own work ([docs/helixdb.md](docs/helixdb.md) §6). capsa links the server's Go client (Apache-2.0, [docs/licenses/README.md](docs/licenses/README.md)) and neither links nor ships the server.
 
@@ -213,6 +213,8 @@ capsa export --slug kb --dir /tmp/kb             # the same files back, plus a g
 capsa export --slug kb --dir /tmp/kb -v -y       # the same, and the bundle's vectors beside the files
 ```
 
+An import of a directory that changed nothing writes no row in the change feed; a stored file, the bundle's own record or a link that became an edge makes the run a change.
+
 `-v` (`--vectors`) also writes `.capsa/vectors.jsonl.gz`: the vectors the configured embeddings model made, a concept a line, about 4.1 KiB a vector at the width 1024. The next `capsa import` of that directory stores a vector only when the same model, recipe and width are configured there. It takes one only where its hashes equal the bytes it stored; the rest stays pending. The document of either command says under `vectors` what was written or taken. The files are as without the flag, byte for byte, and the sidecar is a dot-path that the scan, the lint and the secret gate never read.
 
 A bundle says what it is in the frontmatter of its root `index.md`, under capsa's prefix: `x-capsa-links` maps a frontmatter field to the kind of the edge it makes, and `x-capsa-write` is `read_only` or `writable`. `capsa import` keeps both in the bundle's settings and `capsa export` writes them into the `index.md` it makes, so a bundle carries its manifest through export and import. A bundle never imported with them maps nothing and is writable. The store says what the last import's file said: an import without the keys takes them away, and a value of the wrong shape (`CAPSA-W008`) stores nothing.
@@ -277,7 +279,15 @@ What a token sees in `tools/list` is the groups the configuration enables met wi
 
 ## Quality and cost
 
-One corpus, measured through `memory_search` on HelixDB 3.9.0 on 2026-12-05: 75 questions over an OKF bundle of 898 concepts and 5,758 chunks. There are 70 answerable questions, each with one gold file, and 5 unanswerable. The question set is not published: it references private documents. The method and every figure: [the benchmark](docs/benchmark.md). R@k: the gold file among the first k hits; MRR@10: the mean of the reciprocal ranks, to ten.
+The public sets come first: anyone can rerun them from a clone, and [the benchmark](docs/benchmark.md#what-these-figures-are) says what each needs.
+
+| Public set | The figure | To rerun it |
+| --- | --- | --- |
+| NFCorpus (BEIR) | nDCG@10 0.379 by vectors, `pplx-embed-v2` (2026-12-06) | `python3 scripts/public_benchmark.py prepare --out DIR`, then `bash scripts/public-benchmark.sh nfcorpus vector DIR OUT`; `fts` for the words, with no model |
+| SciFact (BEIR) | nDCG@10 0.755, the same model (2026-12-06) | the same two commands with `scifact` |
+| RuBQ 2.0 | R@5 57.3 % by vectors, `intfloat/multilingual-e5-small` (2026-12-05) | the workflow «Eval RuBQ», `gh workflow run eval-rubq.yml`: a local model in a container |
+
+One private corpus, measured through `memory_search` on HelixDB 3.9.0 on 2026-12-05: 75 questions over an OKF bundle of 898 concepts and 5,758 chunks. There are 70 answerable questions, each with one gold file, and 5 unanswerable. The corpus and the question set are not published: they reference private documents. The figures are the authors' own, and nobody outside has reproduced them. The method and every figure: [the benchmark](docs/benchmark.md). R@k: the gold file among the first k hits; MRR@10: the mean of the reciprocal ranks, to ten.
 
 | Search | R@1 | R@3 | R@5 | R@10 | MRR@10 | A call at the store, p50 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -321,7 +331,7 @@ Each of these is a setting of the server's or of its host's; [docker-compose.yml
 - **An encrypted volume** for that directory — LUKS, or a provider's disk encryption — and **encrypted backups**. The first protects the drives when they are stolen; it does nothing while the file system is mounted.
 - **Telemetry off** (`HELIX_TELEMETRY_LEVEL=off`, as the compose file has it).
 
-[docs/hardening.md](docs/hardening.md) starts with the three protections — the data on an encrypted directory with `capsa init --data-dir`, an authenticating TLS proxy, a backup under a key — and has the recipes: a versioned and encrypted S3 bucket and a restore into a fresh server.
+The guide for an agent that installs is [docs/hardening.md](docs/hardening.md): what the compose file protects as it comes, the two limits — the server has no authentication of its own, and capsa serves HTTP with no TLS of its own — and three ways to reach `/mcp` from another machine, with the recipes: an encrypted directory, a backup and a restore, a versioned and encrypted S3 bucket.
 
 ### A copy of the data
 
@@ -337,7 +347,7 @@ A copy of the server's data directory is the whole knowledge base. It holds the 
 | The embeddings provider | Sees the text of every chunk and every query — the first endpoint and the fallback alike; the reranker, when on, sees the query and the best chunk of each of its candidates. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers, not a guarantee. A local endpoint keeps the text on your host. |
 | A model | Is called by capsa nowhere — not in retrieval, not on a write. |
 | A token | Is the access control: anyone with a valid one reads the knowledge. A token is `mem_` plus 32 random base64url characters, shown once and stored as a hash; no default token exists, the first is made with the CLI. |
-| A scope | `read`, `write` or `admin`, with an optional bundle restriction that holds in every search mode and on every read and write: a foreign bundle answers 404 on reads, 403 on writes, and the routes of the whole installation answer 403 to a bundle-restricted admin token. |
+| A scope | `read`, `write` or `admin`, with an optional bundle restriction that holds in every search mode and on every read and write: a foreign bundle answers as an unknown one on every read and on every write (`not found` over MCP, 404 on the HTTP API). The routes of the whole installation answer 403 to a bundle-restricted admin token. |
 | The console's session | A token's equal on the admin API alone: the `admin` scope, no bundle restriction, loopback alone. |
 | The server | Speaks plain HTTP on loopback and has no TLS: expose it only behind a TLS reverse proxy. JSON bodies are capped at 4 MiB; nothing is rate limited but the console's login. |
 
@@ -349,6 +359,8 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | --- | --- | --- |
 | `CAPSA_HELIX_URL` | none (required) | The HelixDB server, `http://127.0.0.1:6969` for the one the compose file runs. When capsa is not on the server's host, put TLS in front of it or tunnel ([docs/hardening.md](docs/hardening.md)). Masked wherever capsa quotes it — an address may carry a password. |
 | `CAPSA_HELIX_API_KEY` | *(empty)* | The bearer key of an authenticating proxy in front of the server; empty for a server reached directly. |
+| `CAPSA_HELIX_DATABASES` | *(empty)* | Other databases of the installation: `name=address`, apart by commas (`work=http://10.0.0.2:6969,notes=http://notes.internal:6969`). The server `CAPSA_HELIX_URL` names is the home — it holds the tokens, the users and the settings. A name is 1 to 32 of `a-z`, `0-9`, `-` and `_`, never `home`; an address is `http(s)://host[:port]`, with no path and no query, masked wherever capsa quotes it. Unset or empty: no other database. Nothing is stored in or read from a named database yet: `capsa config check` asks each of them after the home and builds their indexes, and `config show` and `config export` carry the table. |
+| `CAPSA_HELIX_API_KEY_<NAME>` | *(empty)* | The bearer key of an authenticating proxy in front of the database named `NAME`: the name in upper case, `-` as `_`. A key for a database the table does not name is refused at load. Two names that differ by `-` for `_` are refused too: they would read one key. |
 | `CAPSA_HTTP_ADDR` | `127.0.0.1:8116` | Where the server listens. Loopback by default: expose it deliberately, behind TLS. |
 | `CAPSA_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `CAPSA_LOG_FORMAT` | `text` | `text` for a terminal, `json` for a log pipeline. |
@@ -429,13 +441,13 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 | `capsa hook` | `session-start`: `--bundle`/`-b SLUG`, `--limit`/`-n` (0 to 100; 0 is 10), `--format`/`-f` (`text`, the default; `json`); `pre-compact`: `--summary` | For a host's hook. `session-start` prints where the work stood — the token, the open and the held tasks of the bundle named, the last changes — as at most 40 lines or one JSON document; `pre-compact` prints the line that names the checkpoint skill, or with `--summary` the instruction for a compaction summary. Both exit 0 whatever they meet, 2 on a usage error ([docs/hooks.md](docs/hooks.md)). |
 | `capsa config show` | `--json`/`-j` | Every `CAPSA_*` setting with the value in effect — a table or one JSON document — secrets masked. No server. |
 | `capsa config export` | `--out`/`-o`, `--format`/`-f` (`env`, the default; `json`), `--redact`/`-r`, `--force` | The shared settings as one `0600` env file for another machine. The file holds the keys themselves, so without `--redact` `--out` is required. |
-| `capsa config check` | none | On the other machine, with `ENV_FILE` naming the export: the server reached and ready, its indexes built, the embedding model this machine would use. Exits 1 when the server could not be reached. |
+| `capsa config check` | none | On the other machine, with `ENV_FILE` naming the export: the server reached and ready, its indexes built, the embedding model this machine would use. Exits 1 when the server could not be reached. Every database of `CAPSA_HELIX_DATABASES` is asked after the home and named with what it answered; the exit is 1 when any of them is not ready. |
 | `capsa eval` | `run`, `score`, `compare` | Measures retrieval through the product and sets one run against another with a gate ([measure](#measure)). |
 | `capsa version` | none | Prints the version. |
 
 ## Measure
 
-`capsa eval` measures retrieval through the product — the call `memory_search` makes — and scores it: file-level R@1/3/5/10, MRR@10 and R@5 by category ([scripts/recompute_agentops.py](scripts/recompute_agentops.py)). The method, the splits and the gate: [the benchmark](docs/benchmark.md). A question set is a JSON list of `{id, question, category, gold}`. `gold` is the list of the files that answer the question, each written `<bundle>/<path>.md`; it is empty for a question no file answers. It references private documents: it is passed by path and never written to the tree.
+`capsa eval` measures retrieval through the product — the call `memory_search` makes — and scores it: file-level R@1/3/5/10, MRR@10 and R@5 by category ([scripts/recompute_agentops.py](scripts/recompute_agentops.py)). The method, the splits and the gate: [the benchmark](docs/benchmark.md). What a question set is, and how to measure on a corpus of your own: [measure on your own corpus](docs/benchmark.md#measure-on-your-own-corpus). A question set may reference private documents: it is passed by path and never written to the tree. A result on a corpus of your own is welcome as an issue with the label `benchmark` — aggregates alone, with the corpus's size, the model, the day and the conditions.
 
 - `capsa eval run --corpus DIR --questions SET.json [flags: --slug NAME, --mode vector\|fts, --limit N, --rerank MODEL\|none, --no-import, --baseline, --arm, --prior, --split FILE, --gate FILE, -o DIR]` imports the corpus under the slug, `eval-<the directory's name>` when none is named. `--wrap` and `--allow-secrets` are as for an import, whose secret gate stands here too. It then asks every question (`--limit` hits each, 50 by default) and writes `<UTC time>-<mode>.json` and `last.json` under `--out`: aggregates and ids only. `--rerank MODEL` asks the reranker on every question, whatever `CAPSA_RERANK_VECTOR` says. The report's `arm.reranker` names a model only when it ordered an answer; a run where it ordered none exits 1 and writes nothing. The answers only with `--raw FILE`, mode `0600`.
 - `capsa eval score --questions SET.json HITS.json [--split FILE] [-o FILE.json]` scores a kept answer into the same document.
@@ -452,11 +464,11 @@ The admin API is under `/api/admin`. Every route needs a bearer token with the `
 
 `GET /api/admin/update` says whether a newer release is out: the running version, the latest release GitHub names and whether it is a greater one — a `dev` build is never told it is behind. `POST /api/admin/update/check` asks again, at most once a minute: inside the minute it is 429 with `Retry-After`. `capsa serve` asks on its own, once a day, unless `CAPSA_UPDATE_CHECK` is `off`.
 
-Errors are JSON `{"detail": "…"}`. 401 is no credentials, 403 a missing scope, 404 an unknown bundle or concept, 400 an invalid input, 409 a version or a name taken.
+Errors are JSON `{"detail": "…"}`. 401 is no credentials, 403 a missing scope, 404 an unknown bundle or concept — or one outside a restricted token's bundles, 400 an invalid input, 409 a version or a name taken.
 
 ### The console behind a login
 
-A person signs in with a login and a password, and the admin API answers with a session in a cookie. The console, its files, the routes of the login and the root answer 404 to a peer that is not loopback (`127.0.0.0/8`, `::1`). Every refusal is one line in the log: the peer's address and the route's name. From another machine, reach the console through a tunnel to the loopback port or a proxy on that machine, never through a port of capsa's. A reverse proxy on the same host must pass `Host` unchanged, and `X-Forwarded-Proto: https` makes the cookie `Secure`.
+A person signs in with a login and a password, and the admin API answers with a session in a cookie. The console, its files, the routes of the login and the root answer 404 to a peer that is not loopback (`127.0.0.0/8`, `::1`) and to a loopback peer whose `Host` is not `localhost` or a loopback address, with or without its port: the mux's own 404, as an unknown path gets. Every refusal is one line in the log: the peer's address and the route's name. From another machine, reach the console through a tunnel to the loopback port or a proxy on that machine, never through a port of capsa's. A reverse proxy on the same host must send `Host` as the loopback name of the upstream: one that passes the browser's name on gets 404, and the log's line says the `Host` is not loopback's. nginx does it by default (`proxy_set_header Host $proxy_host;`, the upstream's name and port); `proxy_set_header Host $host;` sends the browser's name on and is the wrong line here. Caddy passes `Host` through by default: its `reverse_proxy` block needs `header_up Host {upstream_hostport}` (both read in the proxies' documents on 2026-12-10). `X-Forwarded-Proto: https` makes the cookie `Secure`.
 
 The users are made from the command line ([the CLI reference](#cli-reference)), not from the API; `capsa doctor` warns while none exists. The cookie, `capsa_session`, is `HttpOnly`, `SameSite=Strict`, twelve hours absolute. The admin API alone reads it, only from the console's own origin; `/mcp` never reads a cookie. The store holds a hash of the session's token, so nothing stored opens a session. An unknown login answers as a wrong password does. After four failures of one login, or from one peer, inside a minute, the fifth is refused with 429 until the minute has passed. Behind a proxy every browser is one peer to the throttle.
 
