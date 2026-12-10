@@ -135,6 +135,30 @@ func TestTaskEntryIsLinkedWhenItsTaskIsStored(t *testing.T) {
 	assert.Zero(t, f.notesOf(t, taskPathA), "the pass drops the edge of a file that names no task")
 }
 
+// A later write of an entry's path stands under the task its new file names. One whose file comes to name no
+// task stands under none: the lease of the task it was an entry of is not asked, the write lands, and its edge
+// stands until the relink pass reads the file.
+func TestTaskEntryThatNamesNoTaskStandsUnderNoLease(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	worker := token(t, svc, store.ScopeWrite)
+	rival := token(t, svc, store.ScopeWrite)
+	_, err := svc.TaskCreate(t.Context(), worker, "kb", TaskInput{Path: taskPathA, Title: "a", Body: "do a"})
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), rival, "kb", entryPathA, entryFile(taskPathA, "first"), MustNotExist())
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(t.Context(), worker, "kb", taskPathA, "")
+	require.NoError(t, err)
+
+	_, _, err = svc.PutConcept(t.Context(), rival, "kb", entryPathA, entryFile(taskPathA, "still the task's"))
+	require.ErrorIs(t, err, store.ErrLeaseHeld, "the file names the claimed task")
+
+	_, _, err = svc.PutConcept(t.Context(), rival, "kb", entryPathA, "---\ntype: TaskEntry\ntitle: an entry\nstatus: draft\n---\nno task named")
+	require.NoError(t, err, "the file names no task: no lease is asked")
+	assert.Equal(t, 2, f.versions(t, entryPathA)[0].Version, "a version")
+	assert.Equal(t, 1, f.notesOf(t, taskPathA), "the edge stands until a pass reads the file")
+}
+
 // readErr is the error of a read of the path; nil when the concept stands there.
 func readErr(t *testing.T, svc *Service, conceptPath string) error {
 	t.Helper()
