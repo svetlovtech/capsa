@@ -1,10 +1,8 @@
 # PostgreSQL: what capsa's store stands on
 
-The store moves to PostgreSQL, one family of `internal/store` at a time, and
-every family has a section here. Nothing a user can install or run asks for a
-PostgreSQL server yet: no setting, no command and no route reaches it.
-[helixdb.md](helixdb.md) is the contract of the store on the graph, the one in
-place until the move ends.
+The store is PostgreSQL: one database named by `CAPSA_DATABASE_URL`, opened by
+every process through `Config.NewStore`, which applies the schema's ledger at
+every start. Every family of `internal/store` has a section here.
 
 Every version and digest on this page was looked up on its day (AGENTS.md §0)
 and is looked up again before it moves.
@@ -53,7 +51,8 @@ architecture through emulation.
 
 ## 2. The tests' server
 
-`internal/testdb` starts a PostgreSQL beside the HelixDB it starts, and
+`internal/testdb` starts a PostgreSQL server from `DATABASE_URL` (one adopted),
+`PG_BIN` (a child process) or `PG_IMAGE` (a container), and
 `testdb.NewPG(tb)` gives a test an empty database of its own, dropped when the
 test ends. One server serves a whole test binary: started at the first `NewPG`
 and stopped by `testdb.Main`, so a package keeps one `TestMain`. Never
@@ -271,6 +270,13 @@ and `hnsw.max_scan_tuples = 20000` (where that scan ends, so a filter that
 keeps nothing does not walk the whole index). The score is `1 −` the cosine
 distance. The order among equal scores is set in Go: the nearest first, among
 equals the older concept, then the chunk's place.
+
+The tuple bound is protection for an empty filter, not a recall bound under a
+restriction. When the planner takes the index, the scan stops at 20,000
+tuples whether or not the concepts' filter is satisfied by then: a token
+restricted to a small bundle can answer short, or nothing, when 20,000
+vectors outside its bundle stand nearer to the query than the answer does.
+The bound is measured at 5,758 chunks alone; a larger corpus is not measured.
 
 The plan is the planner's. On a small installation it may choose an exact scan
 with a sort over the index; nothing is forced either way.
@@ -727,8 +733,7 @@ audit row: an edge is not knowledge.
 | `NearOf` | the concept by `id`; its edges by `src_id` and `embedding_model` | the primary key of `near_edges` |
 | `CountNearWaiting` | `near_queued` is set | `concepts_waiting_for_near` |
 
-On the graph a stored vector could not key a search inside a request, so a
-concept took two ([helixdb.md](helixdb.md) §6). Here a mean is a vector like any
+Here a mean is a vector like any
 other and `pgvector` compares it: one statement is the search, the ranking and
 the write.
 
