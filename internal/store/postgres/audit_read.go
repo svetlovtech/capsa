@@ -10,8 +10,8 @@ import (
 // The two reads of the audit log that the lifted tests of every family assert through. They are the core's, in a
 // file of their own; the rest of the log — the feed, the pulse, the seek — is the audit family's.
 
-// auditColumns is what a read of the log's rows selects, in scanAuditEntry's order. The actor is in the row's data.
-// auditColumns is read without a NULL: a row written with no actor answers an empty one, as the writer was given.
+// auditColumns is what a read of the log's rows selects, in scanAuditEntry's order. The actor is in the row's data,
+// and a row written without one is read with an empty actor: a NULL never reaches the scan.
 const auditColumns = `seq, COALESCE(data->>'actor', ''), action, COALESCE(path, ''), COALESCE(data->'detail', '{}'), at`
 
 // scanAuditEntry decodes one row of auditColumns: who did what to which concept, and when.
