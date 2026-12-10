@@ -322,6 +322,27 @@ ranks nothing and every hit's score is zero. Its cost is a scan of the chunks
 of the concepts the filter keeps, and no search of the product calls it:
 `capsa eval` does.
 
+### The plans
+
+The plan is the planner's on every statement, and nothing is forced. On the
+suite's data — a few dozen chunks of 1024 dimensions, read with
+`EXPLAIN (ANALYZE, BUFFERS)` on 2026-12-10 — each statement takes this shape:
+
+- **The vector search** reads every chunk with a vector of the model's, joins
+  it to its concept and its bundle, sorts by the distance and cuts to the
+  limit. With so few candidates the exact scan costs less than a walk of
+  the index; where the planner finds the walk cheaper, it goes through
+  `chunks_by_vector` under the three settings above.
+- **The word search** scans `chunks_by_words` in the order of the score once
+  the table has its statistics, and the filter is applied to each match as it
+  comes: the scan goes on until the limit is filled or the matches end. A
+  table without statistics is scored whole and sorted, and that plan answers
+  the chunks that do not match at zero: the store drops them. The answer is
+  the same under both.
+- **The grep** reads every chunk's text, joins those carrying the needle to
+  their concepts and sorts by the concept's key and the chunk's place. That
+  scan is its cost, and nothing narrows it before.
+
 ## 6. The links
 
 ## 7. The audit
