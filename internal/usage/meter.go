@@ -56,8 +56,9 @@ type Sink interface {
 	Grow(ctx context.Context, deltas []Delta) error
 }
 
-// ReadSink grows the figures of the concepts a flush holds, all in one request. An error leaves them the caller's.
-// The repository is both sinks; a sink that is no ReadSink has its reads held, never dropped.
+// ReadSink grows the figures of the concepts a flush holds, all in one request. An error leaves the caller what was
+// not written: all of them, or the part an UnwrittenError names. The repository is both sinks; a sink that is no
+// ReadSink has its reads held, never dropped.
 type ReadSink interface {
 	GrowReads(ctx context.Context, reads []Read) error
 }
@@ -66,8 +67,8 @@ var errNoReadSink = errors.New("the sink grows no reads")
 
 // Meter is a process's Reporter. It holds the calls its clients report and the reads its readers count in the memory
 // and, when something is held and Interval has passed since its last flush, grows the rows and the figures, each in
-// one request; a request that fails leaves what it held for the next call's flush or for Close, and is one log line of
-// counts. Close is the last flush, under FlushTimeout;
+// one request; a request that fails leaves what it did not write for the next call's flush or for Close, and is one
+// log line of counts. Close is the last flush, under FlushTimeout;
 // a call reported after it is nobody's. A nil Meter counts nothing.
 //
 // The sink is the repository, bound once it stands (Bind): until then a meter holds what it is told and sends nothing.
@@ -99,6 +100,13 @@ func withTimeout(d time.Duration) MeterOption  { return func(m *Meter) { m.timeo
 func withClock(now func() time.Time) MeterOption {
 	return func(m *Meter) { m.now = now }
 }
+
+// ByHand is a test's meter: the runner never flushes on the interval, so Flush and Close alone send what is held,
+// and no flush of the meter's own carries what a test is about to look at.
+func ByHand() MeterOption { return withInterval(forever) }
+
+// forever is an interval no clock of a test reaches.
+const forever = time.Duration(1 << 62)
 
 // NewMeter is a meter over the sink, which may be nil until Bind.
 func NewMeter(sink Sink, logger *slog.Logger, opts ...MeterOption) *Meter {
@@ -247,7 +255,7 @@ func (m *Meter) sleep(d time.Duration) bool {
 }
 
 // Flush sends what the meter holds now, whatever Interval says, in one request: the runner's flush and Close's. An
-// error leaves the deltas held and logs one line of counts.
+// error leaves what was not written held and logs one line of counts.
 func (m *Meter) Flush(ctx context.Context) error {
 	if m == nil {
 		return nil
@@ -272,9 +280,10 @@ func (m *Meter) Flush(ctx context.Context) error {
 	if len(deltas) > 0 {
 		errRows = sink.Grow(ctx, deltas)
 	}
-	if reads := sortedReads(heldReads); len(reads) > 0 {
+	sent := sortedReads(heldReads)
+	if len(sent) > 0 {
 		if rs, ok := sink.(ReadSink); ok {
-			errReads = rs.GrowReads(ctx, reads)
+			errReads = rs.GrowReads(ctx, sent)
 		} else {
 			errReads = errNoReadSink
 		}
@@ -286,19 +295,29 @@ func (m *Meter) Flush(ctx context.Context) error {
 		return nil
 	}
 	// What was not written is held again, beside what came in the meantime, and the clock alone does not retry it.
+	// What was written is not: the figures are grown where they stand, and a read sent again would be counted twice.
+	rows, calls := 0, int64(0)
 	if errRows != nil {
+		rows, calls = len(held), callsOf(held)
 		for k := range held {
 			d := held[k]
 			m.hold(&d)
 		}
 	}
-	for id, r := range heldReads {
-		m.heldReads[id] = sumReads(m.heldReads[id], r)
+	var left []Read
+	if errReads != nil {
+		left = sent
+		if u, ok := errors.AsType[*UnwrittenError](errReads); ok {
+			left = u.Reads
+		}
+		for _, r := range left {
+			m.heldReads[r.ConceptID] = sumReads(m.heldReads[r.ConceptID], r)
+		}
 	}
 	m.failed = true
-	m.logger.Warn("usage: a flush wrote nothing; what it held is held for the next one", "rows", len(held), "calls", callsOf(held),
-		"concepts", len(heldReads), "reads", readsOf(heldReads))
-	return fmt.Errorf("usage: a flush wrote nothing: %w", errors.Join(errRows, errReads))
+	m.logger.Warn("usage: a flush did not write all it held; what it did not write is held for the next one", "rows", rows, "calls", calls,
+		"concepts", len(left), "reads", readsOfSlice(left))
+	return fmt.Errorf("usage: a flush did not write all it held: %w", errors.Join(errRows, errReads))
 }
 
 // sumReads adds a read's figures to a concept's held ones.
@@ -325,10 +344,21 @@ func sortedReads(held map[int64]Read) []Read {
 func readsOf(held map[int64]Read) int64 {
 	var n int64
 	for _, r := range held {
-		n += r.Vector + r.Words + r.Direct
+		n += readsIn(r)
 	}
 	return n
 }
+
+// readsOfSlice is readsOf over the reads of one sending.
+func readsOfSlice(reads []Read) int64 {
+	var n int64
+	for _, r := range reads {
+		n += readsIn(r)
+	}
+	return n
+}
+
+func readsIn(r Read) int64 { return r.Vector + r.Words + r.Direct }
 
 // HeldReads is what the meter holds of the concepts' reads: the concepts and the reads among them — counts a test reads.
 func (m *Meter) HeldReads() (concepts, reads int64) {

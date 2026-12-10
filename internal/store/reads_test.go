@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/internal/testdb"
 	"github.com/svetlovtech/capsa/internal/usage"
 	"github.com/svetlovtech/capsa/okf"
 )
@@ -249,4 +252,68 @@ func usePaths(rows []ConceptUse) string {
 		paths[i] = rows[i].Path
 	}
 	return strings.Join(paths, " ")
+}
+
+// refusing is a transport that refuses every request of those it carries from the one at `at`, counted from one,
+// until `at` is nought again.
+type refusing struct {
+	http.RoundTripper
+	n  int
+	at int
+}
+
+func (f *refusing) RoundTrip(req *http.Request) (*http.Response, error) {
+	f.n++
+	if f.at > 0 && f.n >= f.at {
+		return nil, errors.New("refused by the test")
+	}
+	return f.RoundTripper.RoundTrip(req)
+}
+
+// A walk of two requests refused on its second leaves the first's figures grown and names the reads no request
+// grew. Sent again, the first request's figures are not counted twice.
+func TestARefusedLaterRequestNamesTheReadsItLeft(t *testing.T) {
+	base := testdb.New(t)
+	r := New(base)
+	ctx := t.Context()
+	b := seedBundle(t, r, "left")
+	id := seedFull(t, r, b, &conceptSpec{path: "a", typ: typeNote})
+	// A second repository on the same server, through a transport that refuses the request it is told.
+	f := &refusing{RoundTripper: http.DefaultTransport}
+	client, err := helixdb.New(base.URL(), helixdb.WithHTTPClient(&http.Client{Transport: f}))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	r2 := New(client)
+
+	// One read, then reads of concepts that are not there — left alone, each still one of a request: the second
+	// request carries the last.
+	reads := make([]usage.Read, 0, 1+readsChunk)
+	reads = append(reads, usage.Read{ConceptID: id, Vector: 1})
+	for i := range readsChunk {
+		reads = append(reads, usage.Read{ConceptID: 1_000_000 + int64(i), Direct: 1})
+	}
+	f.at = f.n + 2
+	err = r2.GrowReads(ctx, reads)
+	require.Error(t, err)
+	var u *usage.UnwrittenError
+	require.ErrorAs(t, err, &u)
+	assert.Equal(t, reads[readsChunk:], u.Reads, "the reads no request grew")
+	after := mustUse(t, r, "left")
+	require.Len(t, after, 1)
+	assert.Equal(t, int64(1), after[0].Reads.Vector, "the first request's figure stands")
+
+	f.at = 0
+	require.NoError(t, r2.GrowReads(ctx, u.Reads))
+	after = mustUse(t, r, "left")
+	require.Len(t, after, 1)
+	assert.Equal(t, int64(1), after[0].Reads.Vector, "sent again, the first request's is not counted twice")
+}
+
+// A read of nothing — no concept, no figure — grows nothing and sends no request: an empty one the server refuses.
+func TestAReadOfNothingSendsNothing(t *testing.T) {
+	r := newRepo(t)
+	seedBundle(t, r, "nothing")
+	before := r.Resends().Writes
+	require.NoError(t, r.GrowReads(t.Context(), []usage.Read{{}, {ConceptID: 1_000_000}, {ConceptID: -1, Vector: 1}}))
+	assert.Equal(t, before, r.Resends().Writes, "no request")
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"sync"
 	"testing"
@@ -134,6 +135,98 @@ func TestAFailedFlushLeavesItsDeltasHeld(t *testing.T) {
 			assert.Equal(t, int64(5), d.Tokens)
 		}
 	}
+}
+
+// readSink keeps the reads it grew and may refuse them: whole, or naming the part it left.
+type readSink struct {
+	sink
+	accepted []Read
+	fail     int
+	left     []Read
+}
+
+func (s *readSink) GrowReads(_ context.Context, reads []Read) error {
+	if s.fail > 0 {
+		s.fail--
+		if s.left != nil {
+			return &UnwrittenError{Err: errors.New("refused"), Reads: s.left}
+		}
+		return errors.New("refused")
+	}
+	s.accepted = append(s.accepted, reads...)
+	return nil
+}
+
+// A flush whose rows are refused and whose figures grew holds the rows again and the reads no more: a figure sent
+// again would be counted twice.
+func TestReadsGrownAreNotHeldAgainWhenTheRowsAreNot(t *testing.T) {
+	s := &readSink{sink: sink{fail: 1}}
+	m := NewMeter(s, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer func() { _ = m.Close(context.Background()) }()
+	m.Report(call(KindQuery, false, 4))
+	m.Read(Read{ConceptID: 7, Direct: 1})
+
+	require.Error(t, m.Flush(t.Context()))
+	rows, calls := m.Held()
+	assert.Equal(t, int64(1), rows, "the row is held")
+	assert.Equal(t, int64(1), calls)
+	concepts, reads := m.HeldReads()
+	assert.Zero(t, concepts, "the figure grew: it is the store's")
+	assert.Zero(t, reads)
+	require.Len(t, s.accepted, 1)
+
+	require.NoError(t, m.Flush(t.Context()))
+	assert.Len(t, s.accepted, 1, "the figure is not sent again")
+	rows, _ = m.Held()
+	assert.Zero(t, rows)
+}
+
+// A flush that grew a part of its figures and was refused the rest holds the part it left and no more: the next
+// flush sends that alone, beside what came in the meantime.
+func TestAPartLeftUnwrittenIsHeldAgainAndNoMore(t *testing.T) {
+	s := &readSink{fail: 1, left: []Read{{ConceptID: 3, Vector: 1}}}
+	m := NewMeter(s, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer func() { _ = m.Close(context.Background()) }()
+	for id := int64(1); id <= 3; id++ {
+		m.Read(Read{ConceptID: id, Vector: 1})
+	}
+
+	require.Error(t, m.Flush(t.Context()))
+	concepts, reads := m.HeldReads()
+	assert.Equal(t, int64(1), concepts, "the read no request grew")
+	assert.Equal(t, int64(1), reads)
+
+	m.Read(Read{ConceptID: 3, Direct: 1})
+	require.NoError(t, m.Flush(t.Context()))
+	require.Len(t, s.accepted, 1)
+	assert.Equal(t, Read{ConceptID: 3, Vector: 1, Direct: 1}, s.accepted[0])
+}
+
+// A flush refused every read names them all as left, when its sink says no part: the whole is held again.
+func TestAReadSinkThatIsNoneLeavesAllTheReadsHeld(t *testing.T) {
+	s := &sink{}
+	m := NewMeter(s, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer func() { _ = m.Close(context.Background()) }()
+	m.Read(Read{ConceptID: 5, Words: 2})
+
+	require.Error(t, m.Flush(t.Context()))
+	concepts, reads := m.HeldReads()
+	assert.Equal(t, int64(1), concepts)
+	assert.Equal(t, int64(2), reads)
+}
+
+// A meter by hand flushes when asked and only then: the runner is woken by what is held and still sends nothing,
+// and a flush by hand sends it.
+func TestAMeterByHandSendsWhenAskedAlone(t *testing.T) {
+	s := &sink{}
+	m := NewMeter(s, nil, ByHand())
+	defer func() { _ = m.Close(context.Background()) }()
+	m.Report(call(KindQuery, false, 4))
+	rows, _ := m.Held()
+	assert.Equal(t, int64(1), rows, "held: the interval is no clock's")
+	require.Empty(t, s.sent())
+	require.NoError(t, m.Flush(t.Context()))
+	require.Len(t, s.sent(), 1)
 }
 
 // Close is the last flush, under the timeout: what is held is sent, and a call after it is nobody's.

@@ -84,6 +84,16 @@ type Read struct {
 	Direct    int64
 }
 
+// UnwrittenError is a read sink's answer when it wrote a part of what it was given and no more: Err is why it wrote no
+// more, Reads the ones it left. A meter holds those again and no more — a figure grown once is not sent again.
+type UnwrittenError struct {
+	Err   error
+	Reads []Read
+}
+
+func (u *UnwrittenError) Error() string { return "usage: " + u.Err.Error() }
+func (u *UnwrittenError) Unwrap() error { return u.Err }
+
 // Send reports a call to a reporter, which may be nil: nobody is told.
 func Send(r Reporter, c Call) {
 	if r != nil {

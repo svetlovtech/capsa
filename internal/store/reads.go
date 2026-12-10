@@ -38,7 +38,9 @@ func (r *Repo) GrowReads(ctx context.Context, reads []usage.Read) error {
 
 // growInChunks adds each read's figures to the properties of its concept's own node and stamps read_last_at with the
 // server's clock. The figures of one request are whole or nothing: a conflicting request is sent again (Repo.Send),
-// so two writers leave the sum of their reads. A concept that is not there is left alone.
+// so two writers leave the sum of their reads. A request that fails ends the walk, and the answer names the reads
+// it left: the meter holds those again, not the ones a request before grew. A concept that is not there is left
+// alone.
 //
 // The figures record use, not knowledge: the caller sends them unawaited (doc.go, "A sequence of requests" — the
 // exception). They grow no counter and write no audit row, so the change feed never shows them.
@@ -49,20 +51,23 @@ func (r *Repo) growInChunks(ctx context.Context, reads []usage.Read, opts ...Sen
 			part = reads[:readsChunk]
 		}
 		if err := r.growReadChunk(ctx, part, opts...); err != nil {
-			return err
+			return &usage.UnwrittenError{Err: err, Reads: reads}
 		}
 		reads = reads[len(part):]
 	}
 	return nil
 }
 
-// growReadChunk grows the figures of at most readsChunk concepts in ONE request.
+// growReadChunk grows the figures of at most readsChunk concepts in ONE request. A part with no figure to grow sends
+// nothing: an empty request is one the server refuses.
 func (r *Repo) growReadChunk(ctx context.Context, part []usage.Read, opts ...SendOption) error {
 	w := newWrite("reads_grow")
+	lanes := 0
 	for i := range part {
 		if part[i].ConceptID <= 0 || part[i].Vector+part[i].Words+part[i].Direct == 0 {
 			continue
 		}
+		lanes++
 		n := strconv.Itoa(i)
 		w.Bind("c"+n, ByID(w.I64s("ids"+n, []int64{part[i].ConceptID})))
 		for _, f := range []struct {
@@ -79,6 +84,9 @@ func (r *Repo) growReadChunk(ctx context.Context, part []usage.Read, opts ...Sen
 			w.When("g"+f.name+n, "c"+n, Of("c"+n).Limit(1).SetProperty(f.prop, grown(f.prop, float64(f.n))))
 		}
 		w.When("l"+n, "c"+n, Of("c"+n).Limit(1).SetProperty(propReadLastAt, now()))
+	}
+	if lanes == 0 {
+		return nil
 	}
 	if _, err := r.Send(ctx, w, opts...); err != nil {
 		return fmt.Errorf("concept reads: %w", mapErr(err))
