@@ -55,7 +55,10 @@ func TestTwoHandlesAreTwoDatabases(t *testing.T) {
 // The database is dropped with the test: nothing of it is left on the server.
 func TestPGDatabaseIsDroppedWithTheTest(t *testing.T) {
 	srv, err := sharedPG()
-	require.NoError(t, err)
+	if err != nil {
+		answer(t, err)
+		return
+	}
 	var name string
 	t.Run("the test", func(t *testing.T) {
 		name = NewPG(t).Name
@@ -150,7 +153,10 @@ func TestPGRefusesAConnectionStringNotInURLForm(t *testing.T) {
 // The binary's own server, adopted: it answers what the tests need, and a database is made on it the same way.
 func TestPGAdoptsAServerThatAnswersWhatTheTestsNeed(t *testing.T) {
 	own, err := sharedPG()
-	require.NoError(t, err)
+	if err != nil {
+		answer(t, err)
+		return
+	}
 	srv, err := adoptPG(context.Background(), own.dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = srv.admin.Close() })
@@ -161,7 +167,10 @@ func TestPGAdoptsAServerThatAnswersWhatTheTestsNeed(t *testing.T) {
 // A role that is not a superuser's is refused on a real server: CREATE EXTENSION would fail in every test.
 func TestPGRefusesAServerWhereTheRoleIsNotASuperuser(t *testing.T) {
 	own, err := sharedPG()
-	require.NoError(t, err)
+	if err != nil {
+		answer(t, err)
+		return
+	}
 	// The role's name carries the binary's pid: on an adopted server, another binary may make its own.
 	role := fmt.Sprintf("capsatest_plain_%d", os.Getpid())
 	_, err = own.admin.ExecContext(context.Background(), `CREATE ROLE `+role+` LOGIN`)
