@@ -173,6 +173,22 @@ func manifestLink(field string, v any) (kind string, shape manifestShape) {
 	return kind, manifestOK
 }
 
+// KeptLinks is the mapping of a manifest as it was stored, without what ParseManifest refuses today: a field
+// mapped to the journal's kind, a field that makes edges of its own, a name that is no name. A manifest stored
+// before a name was capsa's own may still hold one; from then on it maps nothing. No mapping answers nil.
+func KeptLinks(links map[string]string) map[string]string {
+	kept := make(map[string]string, len(links))
+	for field, kind := range links {
+		if k, shape := manifestLink(field, kind); shape == manifestOK {
+			kept[field] = k
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return kept
+}
+
 // mappedLink is what one value of a concept's mapped field names.
 type mappedLink struct {
 	field, kind, value string

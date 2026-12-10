@@ -181,12 +181,15 @@ func (s *Service) Manifest(ctx context.Context, slug string) (okf.Manifest, erro
 }
 
 // bundleManifest reads a bundle's manifest out of its settings; the defaults when it has none, or
-// when what is there does not read as one.
+// when what is there does not read as one. A mapping capsa no longer reads is no mapping: a manifest
+// stored before the journal's kind was capsa's own may map a field to it, and no field makes the edge
+// of a journal from then on.
 func bundleManifest(b *store.Bundle) okf.Manifest {
 	var m okf.Manifest
 	if raw := manifestOf(b); raw != nil {
 		_ = json.Unmarshal(raw, &m)
 	}
+	m.Links = okf.KeptLinks(m.Links)
 	if m.Write != okf.WriteReadOnly {
 		m.Write = "" // any other policy is writable
 	}

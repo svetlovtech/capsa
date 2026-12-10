@@ -109,6 +109,15 @@ func TestManifestRoundTripsThroughFrontmatter(t *testing.T) {
 	assert.False(t, m.IsDefault())
 }
 
+// A mapping a manifest stored before a name was capsa's own maps nothing from then on: what ParseManifest
+// refuses is left out, what it keeps is kept, and nothing kept is no mapping.
+func TestKeptLinks(t *testing.T) {
+	links := map[string]string{"about": EdgeHasNote, "serves": "supports", TaskKey: "notes", "": "kind", "a b": "kind", "fine": "no kind"}
+	assert.Equal(t, map[string]string{"serves": "supports"}, KeptLinks(links))
+	assert.Nil(t, KeptLinks(nil), "no mapping is no mapping")
+	assert.Nil(t, KeptLinks(map[string]string{TaskKey: "notes"}), "nothing kept is no mapping")
+}
+
 // The defaults are nothing in a file and nothing on the wire.
 func TestDefaultManifestIsNothing(t *testing.T) {
 	for _, m := range []Manifest{{}, {Links: map[string]string{}}, {Write: WriteWritable}} {

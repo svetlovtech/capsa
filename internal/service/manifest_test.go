@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -139,4 +140,46 @@ func TestABundleMadeThroughAWriteHasNoManifest(t *testing.T) {
 	assert.True(t, m.IsDefault(), "no mapping, writable")
 	assert.False(t, m.ReadOnly())
 	assert.Empty(t, m.Frontmatter(), "the defaults add no line to a generated index.md")
+}
+
+// A manifest stored before the journal's kind was capsa's own may still map a field to it. Read back the
+// mapping is not there: no field makes the edge of a journal but x-capsa-task.
+func TestAStoredManifestMapsNoFieldToTheJournalsKind(t *testing.T) {
+	stored := json.RawMessage(`{"chunks":{"size":512},"manifest":{"links":{"about":"has_note","serves":"supports"}}}`)
+	m := bundleManifest(&store.Bundle{Settings: stored})
+	assert.Equal(t, okf.Manifest{Links: map[string]string{"serves": "supports"}}, m, "the other mapping stands")
+
+	stored = json.RawMessage(`{"manifest":{"links":{"about":"has_note","x-capsa-task":"notes"}}}`)
+	assert.True(t, bundleManifest(&store.Bundle{Settings: stored}).IsDefault(), "nothing left is no mapping")
+}
+
+// The same from a write and from the pass: with that mapping stored, a write of a concept whose field
+// names a task makes no HAS_NOTE edge, and neither does the pass — the concept stays an ordinary one, and
+// the task's delete is not its delete. A file's x-capsa-task makes its edge as ever.
+func TestAStoredMappingToTheJournalsKindMakesNoEntry(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	_, err := f.svc.TaskCreate(t.Context(), writer, f.slug, TaskInput{Path: taskPathA, Title: "a", Body: "do a"})
+	require.NoError(t, err)
+	// The bundle's settings as an import kept them before the kind was reserved.
+	b, err := f.svc.bundle(t.Context(), f.slug)
+	require.NoError(t, err)
+	settings, err := withManifest(b.Settings, json.RawMessage(`{"links":{"about":"has_note"}}`))
+	require.NoError(t, err)
+	_, err = f.repo.UpsertBundle(t.Context(), b.Slug, b.Title, b.Description, b.OKFVersion, settings, store.Unawaited())
+	require.NoError(t, err)
+	m, err := f.svc.Manifest(t.Context(), f.slug)
+	require.NoError(t, err)
+	assert.True(t, m.IsDefault(), "the mapping is read as none")
+
+	_, _, err = f.svc.PutConcept(t.Context(), writer, f.slug, "notes/n", noteAbout("N", "about: /"+taskPathA+".md\n"))
+	require.NoError(t, err)
+	assert.Zero(t, f.notesOf(t, taskPathA), "the write makes no journal of a mapped field")
+	_, _, err = f.svc.PutConcept(t.Context(), writer, f.slug, entryPathA, entryFile(taskPathA, "step one"))
+	require.NoError(t, err)
+	assert.Equal(t, 1, f.notesOf(t, taskPathA), "the entry alone, before the pass")
+
+	_, err = f.svc.relinkBundle(t.Context(), f.slug)
+	require.NoError(t, err)
+	assert.Equal(t, 1, f.notesOf(t, taskPathA), "the pass neither: the entry alone stands behind the task")
 }
