@@ -1,7 +1,6 @@
 package store
 
 import (
-	"fmt"
 	"math"
 	"slices"
 	"testing"
@@ -44,6 +43,10 @@ func sortedPaths(hits []Hit) []string {
 // and those of no recorded model, nearest first; a chunk with no vector and
 // another model's vector are not candidates. Equal scores come back as the
 // older concept's first, then in the chunk's place.
+//
+// A chunk with a vector and no recorded model cannot be written through the
+// store — the indexer's door always names one — so this test stays by the
+// graph; the rest of its assertions are in the suite (storetest.Search).
 func TestSearchVectorRanksTheConfiguredModelsChunks(t *testing.T) {
 	r := NewDim(testdb.NewDim(t, FirstVectorDim), FirstVectorDim) // a graph made before the model was recorded is 1024 wide
 	ctx := t.Context()
@@ -116,6 +119,8 @@ func TestSearchVectorRanksTheConfiguredModelsChunks(t *testing.T) {
 // Every filter of Filter holds in both modes as a prefilter — the token's
 // bundle restriction with and without a bundle named, the type, the tags,
 // the current statuses — so an excluded concept never consumes the limit.
+// The filters alone are in the suite (storetest.Search); this test stays for
+// its last assertion, which reads the engine's diagnostics.
 func TestSearchFiltersHoldInBothModes(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
@@ -183,51 +188,4 @@ func TestSearchFiltersHoldInBothModes(t *testing.T) {
 		}
 	}
 	assert.Empty(t, engineAdded(before, engineQueries(ctx, t, r.client, diagnosed)), "the path prefix asked for no scan of Concept.path")
-}
-
-// A path prefix that keeps every concept leaves the answer as it was: in both
-// modes the top hits, in their order, are the search's own.
-func TestAPrefixThatKeepsEveryConceptChangesNoHit(t *testing.T) {
-	r := newRepo(t)
-	ctx := t.Context()
-	kb := seedBundle(t, r, "kb")
-	const concepts = 12
-	for i := range concepts {
-		c := seedFull(t, r, kb, &conceptSpec{path: fmt.Sprintf("notes/%02d", i), typ: typeNote})
-		// Near the query in proportion to i: no two as far, so the order is the distance's.
-		vec := unit(0)
-		vec[i+1] = float32(concepts-i) / concepts
-		seedChunk(t, r, c, &chunkSpec{text: fmt.Sprintf("строка номер %d", i), vec: vec, model: "m"})
-	}
-	order := func(hits []Hit) []string {
-		out := make([]string, 0, len(hits))
-		for _, h := range hits {
-			out = append(out, h.Path)
-		}
-		return out
-	}
-	modes := []struct {
-		name string
-		run  func(prefix string, limit int) ([]Hit, error)
-	}{
-		{modeVector, func(prefix string, limit int) ([]Hit, error) {
-			return r.SearchVector(ctx, unit(0), &Filter{EmbeddingModel: "m", PathPrefix: prefix}, limit)
-		}},
-		{"words", func(prefix string, limit int) ([]Hit, error) {
-			return r.SearchFTS(ctx, "строка номер", &Filter{PathPrefix: prefix}, limit)
-		}},
-	}
-	for _, m := range modes {
-		for _, limit := range []int{concepts, concepts / 2} {
-			plain, err := m.run("", limit)
-			require.NoError(t, err, m.name)
-			all, err := m.run("notes/", limit)
-			require.NoError(t, err, m.name)
-			require.Len(t, all, limit, "%s: limit %d", m.name, limit)
-			assert.Equal(t, order(plain), order(all), "%s: limit %d: a prefix that keeps every concept", m.name, limit)
-		}
-		none, err := m.run("facts/", concepts)
-		require.NoError(t, err, m.name)
-		assert.Empty(t, none, "%s: a prefix nothing is under is an empty answer", m.name)
-	}
 }
