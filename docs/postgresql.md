@@ -454,12 +454,13 @@ one and an unknown id answer false.
 
 The console's login: twelve methods on `users` and `sessions`, two tables of
 the first migration. The family needed no migration of its own: the tables, a
-session's foreign key to its user and the three indexes serve every statement.
+session's foreign key to its user and the four indexes serve every statement.
 
 | Index | What it serves |
 | --- | --- |
 | `users_by_login` (unique, `login`) | The read by a login, and the decision between creators of one login. |
 | `sessions_by_hash` (unique, `hash`) | The read of a session: one statement. |
+| `sessions_of_user` (`user_id`) | `DeleteUserSessions`: every session of a user goes together. |
 | `sessions_that_ran_out` (`expires_at`) | The janitor's page: `expires_at <= now()`, the earliest first, stopped by the limit. |
 
 The store hashes nothing and compares nothing: PBKDF2 and the comparison are

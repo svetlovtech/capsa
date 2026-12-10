@@ -48,11 +48,17 @@ func TestTheSessionReadAndTheJanitorGoThroughTheirIndexes(t *testing.T) {
 	}
 
 	read := plan(getSessionSQL, strings.Repeat("0", 59)+"abc")
+	t.Logf("the read's plan:\n%s", read)
 	assert.Contains(t, read, "Index Scan using sessions_by_hash on sessions s", read)
 	assert.NotContains(t, read, "Seq Scan on sessions", read)
 	janitor := plan(expireSQL, 256)
+	t.Logf("the janitor's plan:\n%s", janitor)
 	assert.Contains(t, janitor, "Index Scan using sessions_that_ran_out on sessions", janitor)
 	assert.Contains(t, janitor, "Index Cond: (expires_at <= now())", janitor)
+	// The index brings the rows in the order of expires_at, and the sort by id goes forward from the first one:
+	// the page stops at its limit. A plain Sort reads every session that ran out before the first is given back.
+	assert.Contains(t, janitor, "Incremental Sort", janitor)
+	assert.Contains(t, janitor, "Presorted Key: sessions_1.expires_at", janitor)
 	assert.Contains(t, janitor, "Tid Scan on sessions", janitor)
 	assert.NotContains(t, janitor, "Seq Scan on sessions", janitor)
 }
