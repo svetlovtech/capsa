@@ -1,8 +1,9 @@
 # Protect an installation
 
-For the person who runs capsa and for the agent that installs it. An installation is two
-processes, capsa and one HelixDB server. This page says what they protect as they come, what
-they do not protect, and what to add.
+For the person who runs capsa and for the agent that installs it. An installation is capsa
+and one PostgreSQL 17 server: the compose file starts one, and an existing instance is
+prepared by `capsa init`. This page says what they protect as they come, what they do not
+protect, and what to add.
 
 ## What is protected as it comes
 
@@ -11,7 +12,7 @@ they do not protect, and what to add.
 | Port on the host | What listens | Who gets in |
 | --- | --- | --- |
 | `8116` (`CAPSA_HTTP_PORT`) | capsa: MCP, the two APIs, the console, the two probes | By route, the table below |
-| `6969` (`CAPSA_HELIX_PORT`) | The HelixDB server | Whoever reaches it: the server has no authentication of its own |
+| The database's port | PostgreSQL | What `pg_hba.conf` answers: a password, or `trust` on a host whose local users are trusted already |
 | `8081` (`CAPSA_EMBEDDINGS_PORT`, the `local-embeddings` profile only) | The local embeddings model | Whoever reaches it: it takes no key |
 
 On capsa's port, every route:
@@ -37,72 +38,49 @@ loopback sends a loopback `Host`.
 
 ## What is not protected
 
-- The HelixDB server has no authentication of its own. Whoever reaches its port reads all of it
-  and writes to it: the knowledge, the users, the tokens' hashes and the two logs. Its port is
-  the operator's to keep: loopback, or the proxy of [the next section](#the-servers-own-port).
+- The database holds the store in plaintext. Whoever reaches PostgreSQL with the role's
+  connection string reads every concept, the users, the tokens' hashes and the two logs, and
+  writes as the role may. The protection is the port's: loopback, the password in
+  `pg_hba.conf`, and the operator's hand on the connection string.
 - capsa serves HTTP and has no TLS of its own. A bearer token travels in a header as it is
   written. On loopback it stays inside the host. On any other network it is read wherever that
   network is watched, unless the network is a tunnel's or a proxy's.
 
-## The server's own port
+## The database's port
 
-Loopback, or a TLS proxy that answers 401 without the bearer and strips it before forwarding.
-Where the server is not on capsa's host, the proxy is the way:
-`CAPSA_HELIX_API_KEY=<key> capsa init --helix https://db.example.test:8443`.
+The compose file publishes it on loopback alone. What the port answers is `pg_hba.conf`'s:
+`scram-sha-256` asks the role's password, and `trust` answers whoever reaches the port, with
+no password — a line for a host whose local users are trusted already. The file is read at
+the server's start and at its reload (`pg_ctl reload` or `pg_reload_conf()`), and its first
+matching line is the one applied (PostgreSQL 17 docs, read on 2026-12-10).
 
-| What | How |
-| --- | --- |
-| The certificate | Issued for the server's DNS name; the CA certificate goes to the clients over a trusted channel, the keys stay in the server's secret store |
-| The data volume | An encrypted filesystem |
-| A backup | An archive of the stopped server, encrypted with `age` to a public key; the recovery key in a separate protected location |
-| An object store behind the server | A private bucket with versioning and default encryption, the server's identity scoped to it; an HTTPS endpoint across hosts |
-| Telemetry | The compose file sets `HELIX_TELEMETRY_LEVEL=off` |
-| The engine's network | `db` holds the engine and capsa alone; the embeddings service has `tools`, which it shares with capsa. A service added to the compose file is given `tools` alone: it reaches capsa and every other service given `tools`, never the engine; given `db`, it reaches the engine as capsa does |
+capsa's role is the one `capsa init` makes: `LOGIN` and nothing more
+(`NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`), a generated
+password, the owner of its database and of what it created in its schema. `CREATE EXTENSION`
+is not among its rights: neither extension is a trusted one
+([docs/postgresql.md](postgresql.md) §1), and an untrusted extension is a superuser's to
+create — done once, by an administrator (read on 2026-12-10). The superuser's address serves
+that one preparation and is kept nowhere.
 
-`capsa doctor` warns of an HTTP address that may be public — it reads the configured hostname,
-with no DNS lookup — and a warning leaves a healthy server `ready`.
+Where the database is on another host, the connection string in `CAPSA_DATABASE_URL` carries
+`sslmode=verify-full`, or `verify-ca` over a private CA: `require` encrypts the connection
+but does not name the server, so a wrong server answers it too (read on 2026-12-10).
+`capsa doctor`'s `transport` row reads it the same way: `verify-full` or `verify-ca` is TLS,
+and a public address without one is a `warn` — a warning leaves a healthy server `ready`.
 
-### A TLS proxy that checks the bearer
+## What a proxy on loopback is trusted with
 
-Caddy joins the client's network and the database's; nothing else does. The client carries
-`CAPSA_HELIX_URL`, `CAPSA_HELIX_API_KEY` and the CA certificate (`SSL_CERT_FILE`).
-
-~~~Caddyfile
-{
-  admin off
-  persist_config off
-  auto_https disable_redirects
-}
-https://db.example.test:8443 {
-  tls /cert/tls.crt /cert/tls.key
-  @authorized header Authorization "Bearer {$CAPSA_HELIX_API_KEY}"
-  handle @authorized {
-    reverse_proxy helix:8080 {
-      header_up -Authorization
-    }
-  }
-  handle {
-    respond 401
-  }
-}
-~~~
-
-~~~bash
-docker run -d --name proxy --network front --network-alias db.example.test \
-  -p 127.0.0.1:8443:8443 -e CAPSA_HELIX_API_KEY \
-  -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" \
-  -v "$PWD/tls.crt:/cert/tls.crt:ro" -v "$PWD/tls.key:/cert/tls.key:ro" caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
-docker network connect dbnet proxy
-docker run -d --name helix --network dbnet --network-alias helix \
-  --cap-drop ALL --security-opt no-new-privileges --ulimit nofile=65536:65536 \
-  -e HELIX_TELEMETRY_LEVEL=off -e HELIX_DATA_DIR=/var/lib/helix \
-  -v helix-data:/var/lib/helix ghcr.io/helixdb/helixdb:v0.0.21@sha256:fad31d89f5d5b9236cca1bd7ede69a0dc55212679d87b14968efc45a252d77d3
-~~~
+The console, its files and the login answer a loopback peer under a loopback name in `Host`.
+An operator's proxy on the loopback is such a peer: it is trusted with the console and the
+login, and every browser behind it is one peer to capsa — one peer to the login's throttle,
+one client of the console. That is the owner's decision, kept as it is. A proxy that is not
+to carry the console forwards `/mcp` alone and answers 404 on the rest, as the Caddyfile
+[below](#a-tls-proxy-in-front-of-capsas-port) keeps it.
 
 ## Three ways to reach `/mcp` from another machine
 
 As the compose file comes, no other machine reaches `/mcp`. To let an agent's client in, take
-one of these three; the server's own port stays where its section puts it.
+one of these three; the database's port stays where its section puts it.
 
 ### Not exposed: an SSH tunnel
 
@@ -168,6 +146,22 @@ A cloud's private subnet alone has none, so the proxy above goes on it there. Th
 publishes capsa's port on `127.0.0.1` alone; to publish it on the network's address, an
 override file resets `ports`, as [docker-compose.host.yml](../docker-compose.host.yml) does.
 
+## The first start's three things
+
+A server capsa did not start needs three things once. `capsa init --database <the
+superuser's address, given once>` does what SQL can and names the rest:
+
+1. The two packages' files in the server: `postgresql-17-pgvector` and
+   `postgresql-17-pg-textsearch`, of PostgreSQL's own repository; a managed instance takes
+   the provider's way.
+2. `pg_textsearch` in `shared_preload_libraries`: capsa writes the line for the server's next
+   start, says when it must be started again, and stops; the same command run again finishes.
+3. `CREATE EXTENSION` for `vector` and `pg_textsearch` in the database: a superuser's, done
+   by the preparation.
+
+The superuser's address is kept nowhere: no file, no log, no error and no summary carries it.
+The env file takes the role's connection string.
+
 ## The checklist at the install
 
 Five lines, run once at the end of an install. [The setup skill](../skills/capsa-setup/SKILL.md)
@@ -175,17 +169,17 @@ has the same five.
 
 | Run | Right when | When it is not |
 | --- | --- | --- |
-| `docker compose ps`, then `ss -ltn \| grep -E ':(8116\|6969) '` | `127.0.0.1:8116->8116/tcp` and `127.0.0.1:6969->8080/tcp`; on `ss`, `127.0.0.1:8116` and `127.0.0.1:6969` as the local addresses | A local address of `0.0.0.0` or `[::]` is a port every machine reaches. The server: stop it and bind it to loopback (`HELIX_HTTP_ADDR=127.0.0.1:6969`), or put the proxy that checks the bearer in front. capsa: loopback, or the TLS proxy. |
+| `docker compose ps`, then `ss -ltn \| grep '127.0.0.1'` | Every published address is `127.0.0.1`: capsa's, the database's, and under the profile the embeddings' | A local address of `0.0.0.0` or `[::]` is a port every machine reaches: stop it and bind it to loopback, or put the TLS proxy in front. |
 | `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply` | A `read,write` token for the client, with `--bundles <slug>` for one knowledge base; the `admin` token for administration alone | A token with more than it needs: `capsa token revoke --name <name>`, then create it again with the least scopes. |
 | `capsa user list` | The console's login is there | `capsa user add --login NAME`; `--password-stdin` where there is no terminal. |
-| `capsa doctor`: its `storage` row | No `warn`: the server keeps its data on a volume | The server keeps everything in memory and loses it at its stop: give it `HELIX_DATA_DIR` and [back it up](#back-up-the-stopped-server-and-restore-into-a-fresh-volume). |
+| `capsa doctor`: its `storage` row | No `warn`: the database's storage answers `fsync` | `fsync` off: the server may lose acknowledged writes at a crash or a power cut. The row names the setting; a server of the operator's own is the operator's to set. |
 | `capsa doctor` | `"ready": true`, and no `warn` row | Read the row's `fix`; [docs/troubleshooting.md](troubleshooting.md) has the rest. |
 
-## The data on an encrypted directory
+## The database's volume on an encrypted directory
 
-`capsa init --docker --data-dir /srv/capsa-data` puts the server's volume on a directory that
-must exist and be yours; the summary says whether its disk is encrypted: `yes`, `no` or
-`unknown`.
+The volume the compose file keeps the database on, or a data directory of an installation of
+one's own, can live on a directory that must exist and be yours; the disk under it decides
+whether the data is encrypted at rest.
 
 - A disk the provider encrypts: any directory of yours on it.
 - LUKS: `sudo cryptsetup open /dev/sdX capsa && sudo mount /dev/mapper/capsa /srv`, and the directory under `/srv`.
@@ -194,52 +188,39 @@ must exist and be yours; the summary says whether its disk is encrypted: `yes`, 
 An encrypted disk protects the data when the drive is taken. It hides nothing from the host's
 root or from the server's own process, which read it in the clear.
 
-## Back up the stopped server and restore into a fresh volume
+## Back up the database and restore it
 
-Capture after a clean shutdown. The archive streams from the volume into
-`age`; a backup job needs only the recipient's public key.
+`pg_dump` makes a consistent dump while capsa serves: nothing stops, nothing blocks, nothing
+is lost (read on 2026-12-10). What a dump carries is the whole store in plaintext — the
+concepts, the users, the tokens' hashes and the two logs — as sensitive as the database
+itself. The plain format is SQL text; the custom and directory formats are compressed, and
+compression is not encryption. A dump is kept encrypted, like the database's own disk.
 
 ~~~bash
 capsa stats | jq -S . > before.json
-docker stop --time 120 helix && docker rm helix
+pg_dump --format=custom --file=capsa.dump "$CAPSA_DATABASE_URL"
 age-keygen -o recovery.key && recipient=$(age-keygen -y recovery.key)
-docker run --rm --user 65532:65532 -v helix-data:/data:ro busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec \
-  tar -C /data -cf - . | age -r "$recipient" -o graph.tar.age
+age -r "$recipient" -o capsa.dump.age capsa.dump
+rm -- capsa.dump
 ~~~
 
-To restore, a volume takes the image's ownership (a container that is never
-started), the archive is unpacked into it, and a server started on it answers
-the same `capsa stats`.
+To restore, a fresh installation takes the dump: `capsa init` makes the role, the database
+and the schema, then the archive is decrypted over it, and a server started on it answers
+the same `capsa stats`. The dump is one database; the role and its password are the
+preparation's, or a cluster's move carries them with `pg_dumpall --globals-only`.
 
 ~~~bash
-docker create --name init -v helix-restored:/var/lib/helix ghcr.io/helixdb/helixdb:v0.0.21@sha256:fad31d89f5d5b9236cca1bd7ede69a0dc55212679d87b14968efc45a252d77d3 && docker rm init
-age -d -i recovery.key graph.tar.age | docker run -i --rm --user 65532:65532 \
-  -v helix-restored:/data busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec tar -C /data -xf -
+age -d -i recovery.key capsa.dump.age > capsa.dump
+capsa init --database <the superuser's address, given once>
+pg_restore --clean --dbname="$CAPSA_DATABASE_URL" capsa.dump
+rm -- capsa.dump
 ~~~
 
-## An S3 bucket with versioning and default encryption
-
-Versioning and default encryption are on before the first write, and the
-server's identity reaches that bucket alone. Across hosts the endpoint is
-HTTPS with a trusted certificate; `AWS_ALLOW_HTTP=true` is for a private
-Docker network only. The disk cache (`HELIX_DISK_CACHE_DIR`) gets a volume of
-its own, on encrypted storage.
-
-~~~bash
-aws s3api create-bucket --bucket "$bucket"
-aws s3api put-bucket-versioning --bucket "$bucket" --versioning-configuration Status=Enabled
-aws s3api put-bucket-encryption --bucket "$bucket" --server-side-encryption-configuration \
-  '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
-~~~
-
-The server takes `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT` and `HELIX_DISK_CACHE_DIR=/var/cache/helix`
-in the place of `HELIX_DATA_DIR` above.
-
-The upstream references were read on 2026-12-05:
-[HelixDB local server](https://docs.helix-db.com/database/helix-db/start-here/local-development/local-server),
-[Caddy header matcher](https://caddyserver.com/docs/caddyfile/matchers#header),
-[SeaweedFS encryption](https://github.com/seaweedfs/seaweedfs/wiki/Server-Side-Encryption),
-[S3 bucket encryption](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketEncryption.html),
+The upstream references were read on 2026-12-10:
+[pg_hba.conf](https://www.postgresql.org/docs/17/auth-pg-hba-conf.html),
+[libpq's SSL modes](https://www.postgresql.org/docs/17/libpq-ssl.html),
+[CREATE EXTENSION](https://www.postgresql.org/docs/17/sql-createextension.html),
+[pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html);
 and on 2026-12-09: the [Caddy path matcher](https://caddyserver.com/docs/caddyfile/matchers#path),
-Caddy's image with its tag and its digest on Docker Hub, and the two pages above name their day.
+Caddy's image with its tag and its digest on Docker Hub, and the two private networks above
+name their day.
