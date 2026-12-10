@@ -51,7 +51,10 @@ func Classify(err error) FailureClass {
 		}
 		return ClassOther
 	}
-	if _, cut := errors.AsType[*transportError](err); cut {
+	if cut, ok := errors.AsType[*transportError](err); ok {
+		if cut.timeout {
+			return ClassTimeout
+		}
 		return ClassUnreachable
 	}
 	return ClassOther

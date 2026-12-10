@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -59,6 +60,9 @@ type Config struct {
 // DefaultTimeout is how long one reranker call gets when no setting names it (CAPSA_RERANK_TIMEOUT_SECONDS, 30 by default).
 const DefaultTimeout = 30 * time.Second
 
+// noRedirect makes a 3xx an answer like any other: the endpoint's Location is never followed.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
 var providerDomains = map[API][]string{
 	APIVoyage: {"voyageai.com"},
 	APICohere: {"cohere.com", "cohere.ai"},
@@ -107,7 +111,7 @@ func New(cfg *Config) (Provider, error) {
 		key:      cfg.APIKey,
 		model:    cfg.Model,
 		api:      api,
-		client:   &http.Client{Timeout: timeout},
+		client:   &http.Client{Timeout: timeout, CheckRedirect: noRedirect},
 		meter:    cfg.Report,
 		hostPort: usage.HostOf(cfg.BaseURL),
 	}, nil
@@ -140,7 +144,7 @@ func shapeOf(cfg *Config) (API, error) {
 
 type httpProvider struct {
 	base  string
-	host  string // the endpoint's host, named in errors and, without a model, in Name
+	host  string // the endpoint's host: the name of an endpoint that serves whatever it serves
 	key   string
 	model string
 	api   API
@@ -174,7 +178,7 @@ func (h *httpProvider) Rerank(ctx context.Context, query string, texts []string)
 	scores, err := parse(raw)
 	if err != nil {
 		h.report(len(texts), raw, err)
-		return nil, fmt.Errorf("rerank %s: %w", h.host, err)
+		return nil, fmt.Errorf("rerank: %w", err)
 	}
 	h.report(len(texts), raw, nil)
 	return scores, nil
@@ -188,7 +192,7 @@ func (h *httpProvider) exchange(ctx context.Context, query string, texts []strin
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.base+"/rerank", body)
 	if err != nil {
-		return nil, fmt.Errorf("rerank request: %w", err)
+		return nil, errors.New("rerank request: the base URL is not a URL")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -199,17 +203,41 @@ func (h *httpProvider) exchange(ctx context.Context, query string, texts []strin
 	}
 	resp, err := h.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("rerank %s: %w", h.host, err)
+		return nil, &exchangeError{err: err, timeout: timedOut(err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return nil, fmt.Errorf("rerank response: %w", err)
+		return nil, &exchangeError{err: err, timeout: timedOut(err)}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("rerank %s: status %d: %s", h.host, resp.StatusCode, snippet(raw))
+		return nil, fmt.Errorf("rerank: status %d", resp.StatusCode)
 	}
 	return raw, nil
+}
+
+// exchangeError is an exchange that did not complete. Its text is a class, since the error it wraps carries the
+// address whole; Unwrap keeps the cause for errors.Is.
+type exchangeError struct {
+	err     error
+	timeout bool
+}
+
+func (e *exchangeError) Error() string {
+	if e.timeout {
+		return "rerank: timeout"
+	}
+	return "rerank: transport error"
+}
+
+func (e *exchangeError) Unwrap() error { return e.err }
+
+// timedOut says whether an exchange ran out of its time: the client's own bound or a deadline in the chain.
+func timedOut(err error) bool {
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+		return true
+	}
+	return errors.Is(err, context.DeadlineExceeded)
 }
 
 // report counts one exchange: the usage of an answer is read in the provider's shape, and an answer without it
@@ -273,7 +301,7 @@ func parse(raw []byte) ([]Score, error) {
 	if len(items) == 0 && envelopeErr != nil {
 		var arr []item
 		if err := json.Unmarshal(raw, &arr); err != nil {
-			return nil, fmt.Errorf("malformed response: %w", err)
+			return nil, errors.New("malformed response")
 		}
 		items = arr
 	}
@@ -304,14 +332,6 @@ func scoreOf(it item) (Score, bool) {
 		return Score{}, false
 	}
 	return Score{Index: int(*it.Index), Value: float32(*v)}, true
-}
-
-func snippet(b []byte) string {
-	s := strings.TrimSpace(string(b))
-	if len(s) > 200 {
-		return s[:200] + "…"
-	}
-	return s
 }
 
 // tokensIn reads the usage of an answer in the provider's shape. A provider that reports none — the bare array of TEI

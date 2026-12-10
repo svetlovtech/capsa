@@ -100,7 +100,7 @@ func TestClassIsOneOfFiveAndNeverAMessage(t *testing.T) {
 	assert.ElementsMatch(t, []FailureClass{"unauthorized", "timeout", "unreachable", "refused", "other"}, Classes)
 	for name, err := range map[string]error{
 		"the key refused, its message echoing it": &statusError{status: http.StatusUnauthorized, message: "refused: sk-live-0123456789 is no key of ours"},
-		"a closed port, its message naming it":    &transportError{errors.New(`dial tcp 10.0.0.1:443 (https://embeddings.internal/v1): connect: connection refused`)},
+		"a closed port, its message naming it":    &transportError{err: errors.New(`dial tcp 10.0.0.1:443 (https://embeddings.internal/v1): connect: connection refused`)},
 		"a server error":                          &statusError{status: http.StatusBadGateway, message: "upstream sk-live-0987654321 is down"},
 		"a plain error":                           errors.New("anything at all"),
 		"cancelled":                               context.Canceled,

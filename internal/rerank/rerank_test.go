@@ -209,7 +209,7 @@ func TestErrorsAndEmpties(t *testing.T) {
 	_, err = p.Rerank(context.Background(), "q", []string{"a"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "status 502")
-	assert.Contains(t, err.Error(), "upstream error")
+	assert.NotContains(t, err.Error(), "upstream error", "the endpoint's words are not capsa's")
 
 	rec.status, rec.reply = 0, `{not json`
 	_, err = p.Rerank(context.Background(), "q", []string{"a"})
@@ -258,7 +258,7 @@ func TestCallIsBoundedByTheTimeout(t *testing.T) {
 
 // What the client refuses: an answer it cannot read, a body it cannot parse, scores that are not scores.
 func TestRerankFailureShapes(t *testing.T) {
-	// A long error body is cut to a snippet.
+	// A long error body is not in the error: the status is.
 	rec := &recorded{status: http.StatusBadGateway, reply: strings.Repeat("upstream error; ", 30)}
 	srv := httptest.NewServer(rec.handler(t))
 	t.Cleanup(srv.Close)
@@ -266,8 +266,7 @@ func TestRerankFailureShapes(t *testing.T) {
 	require.NoError(t, err)
 	_, err = p.Rerank(t.Context(), "q", []string{"a"})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "status 502: upstream error;")
-	assert.Contains(t, err.Error(), "…")
+	assert.Equal(t, "rerank: status 502", err.Error())
 
 	// Scores without an index, or without a value, are not scores.
 	for _, reply := range []string{
@@ -308,7 +307,7 @@ func TestRerankFailureShapes(t *testing.T) {
 	require.NoError(t, err)
 	_, err = p.Rerank(t.Context(), "q", []string{"a"})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "rerank response:")
+	assert.Equal(t, "rerank: transport error", err.Error(), "an answer cut midway: a class, and not the address")
 
 	// Without a model the host is the name; an unknown host is generic.
 	p, err = New(&Config{BaseURL: "http://tei.internal:8080/v1"})
