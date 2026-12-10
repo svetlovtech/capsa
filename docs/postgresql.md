@@ -98,3 +98,57 @@ changes nothing.
 | `*LedgerAheadError` (`Applied`, `Known`) | The ledger holds a version past the one this binary carries at that place: a newer capsa made the database. | Upgrade capsa. |
 | `*MigrationChangedError` (`Version`, `Name`, `Detail`) | A migration is applied, and the file this binary carries is not the one that was applied. | Never edit an applied migration; write a new one. |
 | `*MigrationFailedError` (`Version`, `Name`, `SQLState`) | The server refused a migration. | The error carries the SQLSTATE alone, since the server's message may quote a file's text. |
+
+## 4. The installation's own records
+
+The audit log and the change feed over it, the query log, the usage and the
+tokens: each is a table of its own, and none holds OKF content. A family
+adds its part here as it moves.
+
+### The query log
+
+A logged search is one row of `query_log`: no counter, no audit row, a
+transaction of its own, so a search never waits for the change feed's number.
+`id` is the row's own number: unique where the time ties at a millisecond,
+and the key of every listing. `tool`, `mode` and `at` are columns; the rest is
+`data`, one jsonb. The query is content: it is stored as written, and no
+statement reads it but one that answers the row.
+
+| Method | The statement | The index it reads |
+| --- | --- | --- |
+| `QueryLog` | `INSERT INTO query_log …` | none |
+| `RecentQueries` | `ORDER BY id DESC LIMIT $1` | `query_log_pkey`, backwards |
+| `QueriesBefore` | `WHERE id < $1`, the tool and the mode when named, `ORDER BY id DESC` | `query_log_pkey`, backwards |
+| `QueryByID` | `WHERE id = $1` | `query_log_pkey` |
+| `QueryStats` | the fold's counters and the rows after the watermark, one statement | `counters_pkey`, `query_log_pkey` |
+| `FoldQueryLog` | one transaction: the page, the watermark, the counters | `query_log_pkey` |
+| `PruneQueryLog` | `DELETE … WHERE id IN (SELECT id … ORDER BY at, id LIMIT $3)` | `query_log_by_at` |
+
+A limit of zero or less answers no rows on every read.
+
+`QueryStats` adds up two parts in one statement, so they are one snapshot:
+the counters the fold keeps — rows of `counters`, named `query_log:` and the
+tool — and the unfolded tail, the rows after the watermark. No answer walks
+the folded log, and a fold changes no count.
+
+The fold is one transaction:
+
+1. The page: at most `limit` rows after the watermark by `id`, keeping the
+   rows up to the first younger than a minute. A row can commit after a row
+   stamped later than it; a fold that stopped at the head would pass it by
+   for good.
+2. The watermark moves by a compare-and-set: `INSERT INTO counters … ON
+   CONFLICT (name) DO UPDATE SET value = EXCLUDED.value … WHERE
+   counters.value = $expected`. The value is the `id` of the last row the
+   page took.
+3. Each tool's counter grows by its rows' sums, in one statement.
+
+A second caller of the same page fails the compare: it answers 0 rows and
+no error, and nothing of it is written. The watermark is an `id`, which does
+not tie as a time does, so a page that the limit ends inside a millisecond
+loses no row: the rows after it stand after the watermark.
+
+The prune deletes folded rows alone: `id` up to the watermark and `at`
+before the time given, the oldest first, at most `limit`, in one statement.
+A log never folded keeps every row, and the statistics lose nothing of what
+is deleted.
