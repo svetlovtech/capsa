@@ -1,12 +1,16 @@
 package postgres
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // The server's message never travels: it can quote a literal of the statement. A statement that fails on a
@@ -28,7 +32,9 @@ func TestAServerMessageNeverTravels(t *testing.T) {
 	assert.Equal(t, pe.Code, own.SQLState)
 	assert.Regexp(t, `^[0-9A-Z]{5}$`, own.SQLState)
 	assert.Empty(t, own.Constraint)
-	require.ErrorIs(t, mapped, err, "the driver's error stays reachable for errors.Is and errors.As")
+	assert.Nil(t, errors.Unwrap(mapped), "nothing unwraps to the driver's error")
+	require.NotErrorIs(t, mapped, err)
+	require.False(t, errors.As(mapped, &pe), "the detail of a PgError quotes the refused value: it is not reachable")
 	wrapped := fmt.Errorf("list chunks: %w", mapped)
 	for name, form := range map[string]string{
 		"its own":      mapped.Error(),
@@ -38,4 +44,39 @@ func TestAServerMessageNeverTravels(t *testing.T) {
 	} {
 		assert.NotContains(t, form, literal, name)
 	}
+
+	// A unique violation keeps the index's name and the code: what tells it apart. The value the server quotes in
+	// its detail stays there.
+	ctx := t.Context()
+	_, err = db.ExecContext(ctx, `CREATE TABLE refused (k text UNIQUE)`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO refused (k) VALUES ($1)`, literal)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO refused (k) VALUES ($1)`, literal)
+	require.Error(t, err)
+	var unique *store.UniqueViolationError
+	after := mapErr(err)
+	require.ErrorAs(t, after, &unique)
+	assert.Equal(t, "refused_k_key", unique.Index)
+	// The chain is walked by hand, since that is what it holds: the typed violation, the store's own error, nothing.
+	inner := errors.Unwrap(unique)
+	var ownViolation *Error
+	require.ErrorAs(t, inner, &ownViolation, "the typed violation unwraps to the store's own error alone")
+	assert.Nil(t, errors.Unwrap(inner), "and that to nothing")
+	assert.False(t, errors.As(after, &pe))
+	assert.NotContains(t, fmt.Sprintf("%v %+v", after, after), literal)
+}
+
+// A call that was cut off answers the context's error itself: a caller that waits on errors.Is still knows it.
+func TestACallThatWasCutOffAnswersTheContextsError(t *testing.T) {
+	_, db := storeOnItsDatabase(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := db.ExecContext(ctx, `SELECT pg_sleep(5)`)
+	require.ErrorIs(t, err, context.Canceled)
+	mapped := mapErr(err)
+	assert.Same(t, err, mapped, "the context's error itself, not one of the package's own")
+	assert.ErrorIs(t, mapped, context.Canceled)
+	var own *Error
+	assert.False(t, errors.As(mapped, &own))
 }

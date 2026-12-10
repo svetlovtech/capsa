@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -21,6 +22,25 @@ const listingPage = 500
 // bundleEnd is where a bundle's keys end: every key under slug + "/" sorts before it, and no key of another bundle
 // between — "/" is the byte before "0".
 func bundleEnd(slug string) string { return slug + "0" }
+
+// keyAfterPrefix is the first text, in byte order, that does not start with prefix: the prefix with its last rune one
+// higher. A rune that is the last code point is dropped and the one before it is raised; of a prefix made of them
+// alone nothing is left (""), and the caller ends its range elsewhere. The answer is a valid UTF-8 text, as a key
+// is: it crosses to the server as a parameter.
+func keyAfterPrefix(prefix string) string {
+	for prefix != "" {
+		r, size := utf8.DecodeLastRuneInString(prefix)
+		if r < utf8.MaxRune {
+			next := r + 1
+			if r == 0xD7FF {
+				next = 0xE000 // the surrogates are no text
+			}
+			return prefix[:len(prefix)-size] + string(utf8.AppendRune(nil, next))
+		}
+		prefix = prefix[:len(prefix)-size]
+	}
+	return ""
+}
 
 // listingQuery is a listing's statement: the columns it reads, the condition that names the bundle's rows (its
 // parameters first), then the type and the statuses, in the order of the keys.
@@ -42,7 +62,8 @@ func listingQuery(columns, keyCond string, keys []any, typ string, statuses []st
 // after: with the type ("" any) and one of the statuses (nil: every one). limit of zero or less is every one.
 // gathered is how many rows the caller keeps so far; each reads one — its last column is the concept's key — and
 // answers that key. The concept whose path is the prefix itself sorts before the prefix's own bound: it is read
-// first, by its key. A row the range meets outside the prefix is the caller's to pass over.
+// first, by its key. The range ends where the prefix does: a listing under a narrow prefix of a large bundle reads
+// no row of another path.
 func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string, statuses []string, limit int, columns string, each func(*sql.Rows) (string, error), gathered func() int) error {
 	read := func(q string, args ...any) (n int, last string, err error) {
 		rows, err := s.db.QueryContext(ctx, q, args...)
@@ -69,6 +90,10 @@ func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string,
 			return nil // the page is full with the concept whose path is the prefix
 		}
 	}
+	hi := bundleEnd(slug)
+	if end := keyAfterPrefix(slug + "/" + prefix); end != "" {
+		hi = end
+	}
 	var cursor string
 	for {
 		ask := listingPage
@@ -79,7 +104,7 @@ func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string,
 		if cursor != "" {
 			lo = cursor
 		}
-		q, args := listingQuery(columns, `c.key > $1 AND c.key < $2`, []any{lo, bundleEnd(slug)}, typ, statuses)
+		q, args := listingQuery(columns, `c.key > $1 AND c.key < $2`, []any{lo, hi}, typ, statuses)
 		n, last, err := read(q+fmt.Sprintf(` LIMIT %d`, ask), args...)
 		switch {
 		case err != nil:

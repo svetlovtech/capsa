@@ -176,6 +176,21 @@ func Core(t *testing.T, newStore Factory) {
 		assert.Empty(t, got.Tags, "a rewrite names its tags anew, and this one named none")
 	})
 
+	// A tag named twice is stored as written: the concept answers the list as its file names it, twice.
+	t.Run("a tag named twice comes back twice", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		b := seedBundle(t, r, "kb")
+		_, err := r.UpsertConceptIn(ctx, &store.Concept{
+			BundleID: b.ID, Path: "a", Type: "Note", Title: "a", Status: "draft", Tags: []string{"t", "t", "u", "t"},
+			Content: "x", ContentHash: "h",
+		}, b, "tok", store.WriteOptions{})
+		require.NoError(t, err)
+		got, err := r.GetConceptOf(ctx, b, "a")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"t", "t", "u", "t"}, got.Tags, "the list as it was written")
+	})
+
 	// The guards of the one write: the expected version, a creation only, and a bundle nobody wrote into.
 	t.Run("a write is refused by its guards, and writes nothing", func(t *testing.T) {
 		r := newStore(t)
@@ -735,6 +750,101 @@ func Core(t *testing.T, newStore Factory) {
 		assert.Equal(t, 0, stale)
 	})
 
+	// The bundles are listed with the counts of their chunks: a row a bundle, by slug. What is pending depends on
+	// the model named and what is indexed is what is not; each row's pending is the count the bundle's status answers.
+	t.Run("the bundles are listed with the counts of their chunks", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb := seedBundle(t, r, "kb")
+		other := seedBundle(t, r, "other")
+		seedBundle(t, r, "empty")
+		for i, b := range []*store.Bundle{kb, kb, other} {
+			res := putChunked(t, r, b, fmt.Sprintf("notes/%d", i), "no vector", "the model's own", "another model's")
+			n, err := r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{1}, [][]float32{unitVector(0)})
+			require.NoError(t, err)
+			require.Equal(t, 1, n)
+			n, err = r.SetChunkEmbeddings(ctx, res.ID, 1, "other", []int{2}, [][]float32{unitVector(1)})
+			require.NoError(t, err)
+			require.Equal(t, 1, n)
+		}
+		for _, tc := range []struct {
+			model     string
+			kb, other int64 // the chunks of each pending for the model
+			indexed   []int64
+		}{
+			{"m", 4, 2, []int64{0, 2, 1}}, // no vector, or one another model made
+			{"", 2, 1, []int64{0, 4, 2}},  // no model named: only a missing vector, and any vector is indexed
+		} {
+			list, err := r.ListBundles(ctx, tc.model)
+			require.NoError(t, err)
+			require.Len(t, list, 3)
+			assert.Equal(t, []string{"empty", "kb", "other"}, bundleSlugs(list), "by slug")
+			assert.Equal(t, []int64{0, 2, 1}, bundleCounts(list, func(b store.BundleWithCount) int64 { return b.Concepts }), tc.model)
+			assert.Equal(t, []int64{0, tc.kb, tc.other}, bundleCounts(list, func(b store.BundleWithCount) int64 { return b.Pending }), tc.model)
+			assert.Equal(t, []int64{0, 6, 3}, bundleCounts(list, func(b store.BundleWithCount) int64 { return b.Chunks }), tc.model)
+			assert.Equal(t, tc.indexed, bundleCounts(list, func(b store.BundleWithCount) int64 { return b.Indexed }), tc.model)
+			for i := range list {
+				if list[i].Concepts == 0 {
+					continue
+				}
+				n, err := r.CountPendingChunks(ctx, list[i].ID, tc.model)
+				require.NoError(t, err)
+				assert.Equal(t, list[i].Pending, int64(n), "%s, model %q: the listing's pending count is the one of the bundle's status", list[i].Slug, tc.model)
+			}
+		}
+	})
+
+	// A rewrite keeps what the page made of a chunk that waits for a vector: the vector of another model, the model
+	// that made it, the flag and the place on the page. The pass then heals it under the rewrite's version.
+	t.Run("a kept chunk keeps its place while pending", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb := seedBundle(t, r, "kb")
+		res := putChunked(t, r, kb, "a", "x", "y")
+		n, err := r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{0}, [][]float32{unitVector(1)})
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+		n, err = r.SetChunkEmbeddings(ctx, res.ID, 1, pathOld, []int{1}, [][]float32{unitVector(2)})
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+		// For the model m, y's vector is another model's: the page adopts it and flags it.
+		page, err := r.ListPendingChunks(ctx, 10, "m")
+		require.NoError(t, err)
+		require.Len(t, page, 1, "y alone")
+		assert.Equal(t, 1, page[0].Ord)
+
+		// The same chunks under a changed body: both are kept, with what each was.
+		rewritten, err := r.UpsertConceptIn(ctx, coreConcept(kb.ID, "a", "a, written again"), kb, actorEditor, store.WriteOptions{
+			Chunks: []store.ChunkInput{{Ord: 0, Heading: "a", Text: "x"}, {Ord: 1, Heading: "a", Text: "y"}}})
+		require.NoError(t, err)
+		require.True(t, rewritten.Changed)
+		require.Equal(t, 2, rewritten.Version)
+		chunks, err := r.ListChunksOf(ctx, res.ID, -1, 0, "m")
+		require.NoError(t, err)
+		require.Len(t, chunks, 2, "the old chunks are replaced, not added to")
+		assert.Equal(t, []bool{false, true}, []bool{chunks[0].Pending, chunks[1].Pending},
+			"x keeps a vector of the model's; y keeps one to be made again")
+		assert.Equal(t, []string{"m", pathOld}, []string{chunks[0].EmbeddingModel, chunks[1].EmbeddingModel})
+		sidecar, _, _, err := r.ListConceptChunks(ctx, &store.ChunkPage{Slug: "kb", Identity: pathOld})
+		require.NoError(t, err)
+		require.Len(t, sidecar, 1)
+		assert.Equal(t, []store.ChunkVector{{Ord: 1, Heading: "a", Text: "y", Vector: unitVector(2)}}, sidecar[0].Chunks,
+			"y keeps the vector the other model made; x, of the model's own, is not the identity's")
+		page, err = r.ListPendingChunks(ctx, 10, "m")
+		require.NoError(t, err)
+		require.Len(t, page, 1, "y again, after the rewrite")
+		assert.Equal(t, store.ChunkKey{ConceptID: res.ID, Ord: 1}, store.ChunkKey{ConceptID: page[0].ConceptID, Ord: page[0].Ord})
+		assert.Equal(t, 2, page[0].Version, "cut from the rewrite")
+
+		// The pass heals it, under the rewrite's version.
+		n, err = r.SetChunkEmbeddings(ctx, res.ID, 2, "m", []int{1}, [][]float32{unitVector(3)})
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+		page, err = r.ListPendingChunks(ctx, 10, "m")
+		require.NoError(t, err)
+		assert.Empty(t, page)
+	})
+
 	// The listings, lifted from the HelixDB store's tests as they were.
 	for _, lifted := range []struct {
 		name string
@@ -749,6 +859,9 @@ func Core(t *testing.T, newStore Factory) {
 		{"an audit detail that does not marshal refuses the write", anAuditDetailThatDoesNotMarshalRefusesTheWrite},
 		{"concurrent writes of one key", concurrentWritesOfOneKey},
 		{"a write answers its conflicts", conceptWriteAnswersItsConflicts},
+		{"the write takes one of its lanes", conceptWriteTakesOneOfItsLanes},
+		{"an edit carries the stored vectors", anEditCarriesTheStoredVectors},
+		{"a write carries a thousand chunks", aWriteCarriesAThousandChunks},
 	} {
 		t.Run(lifted.name, func(t *testing.T) { lifted.test(t, newStore) })
 	}
@@ -765,6 +878,23 @@ func putChunked(t *testing.T, r store.Store, b *store.Bundle, path string, texts
 	res, err := r.UpsertConceptIn(t.Context(), coreConcept(b.ID, path, path), b, actorEditor, store.WriteOptions{Chunks: in})
 	require.NoError(t, err)
 	return res
+}
+
+// bundleCounts is what pick reads of each row of a listing, and bundleSlugs their slugs, in the listing's order.
+func bundleCounts(list []store.BundleWithCount, pick func(store.BundleWithCount) int64) []int64 {
+	out := make([]int64, len(list))
+	for i := range list {
+		out[i] = pick(list[i])
+	}
+	return out
+}
+
+func bundleSlugs(list []store.BundleWithCount) []string {
+	out := make([]string, len(list))
+	for i := range list {
+		out[i] = list[i].Slug
+	}
+	return out
 }
 
 // pendingPaths is the path of the concept behind each chunk of a page, in the page's order.

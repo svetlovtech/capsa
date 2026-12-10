@@ -15,7 +15,8 @@ import (
 func CoreAudit(t *testing.T, newStore Factory) {
 	t.Helper()
 
-	auditDetail := func(entry *store.AuditEntry) map[string]any {
+	auditDetail := func(t *testing.T, entry *store.AuditEntry) map[string]any {
+		t.Helper()
 		var detail map[string]any
 		require.NoError(t, json.Unmarshal(entry.Detail, &detail), "the detail of %s %s", entry.Action, entry.Path)
 		return detail
@@ -33,7 +34,7 @@ func CoreAudit(t *testing.T, newStore Factory) {
 		require.Len(t, rows, 1)
 		assert.Equal(t, actionBundleCreate, rows[0].Action)
 		assert.Equal(t, "kb", rows[0].Path)
-		assert.Equal(t, "kb", auditDetail(&rows[0])["slug"])
+		assert.Equal(t, "kb", auditDetail(t, &rows[0])["slug"])
 
 		// A taken slug is refused and nothing is written: no node, no row.
 		_, err = r.CreateBundle(ctx, "kb", "Again", "", "0.3", nil, &store.AuditRow{Actor: store.ScopeAdmin, Action: actionBundleCreate})
@@ -90,7 +91,7 @@ func CoreAudit(t *testing.T, newStore Factory) {
 		assert.Equal(t, []string{textThree, textTwo}, []string{rows[0].Path, rows[1].Path})
 		assert.Equal(t, "concept.put", rows[0].Action)
 		assert.Equal(t, actorEditor, rows[0].Actor)
-		detail := auditDetail(&rows[0])
+		detail := auditDetail(t, &rows[0])
 		assert.Equal(t, true, detail["created"])
 		assert.Equal(t, float64(1), detail["version"])
 
@@ -102,12 +103,25 @@ func CoreAudit(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		require.Len(t, rows, 1)
 		assert.Equal(t, int64(4), rows[0].ID)
-		detail = auditDetail(&rows[0])
+		detail = auditDetail(t, &rows[0])
 		assert.Equal(t, false, detail["created"])
 		assert.Equal(t, false, detail["changed"])
 
 		rows, err = r.RecentAudit(ctx, 0)
 		require.NoError(t, err)
 		assert.Empty(t, rows, "a limit of zero is no rows")
+	})
+
+	// A row written without an actor is read with an empty one: the import makes a bundle without naming who.
+	t.Run("a row written without an actor is read with an empty one", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		_, err := r.CreateBundle(ctx, "kb", "Knowledge", "", "0.3", nil, &store.AuditRow{Action: actionBundleCreate})
+		require.NoError(t, err)
+		rows, err := r.RecentAudit(ctx, 10)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, actionBundleCreate, rows[0].Action)
+		assert.Equal(t, "", rows[0].Actor)
 	})
 }
