@@ -83,6 +83,22 @@ func Loopback(r *http.Request) bool {
 	return err == nil && addr.IsLoopback()
 }
 
+// LoopbackHost tells whether the request's Host names loopback: without its port, `localhost` in any case or an
+// address net.ParseIP says is loopback. No Host, or one that does not parse, does not. The routes that answer a
+// loopback peer alone answer it under a loopback host alone too: a site on another name that resolves to loopback
+// would be served the console, and the login's origin check compares that name with itself.
+func LoopbackHost(r *http.Request) bool {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 // Peer is the host of the request's peer: the TCP peer, never a header, since a forwarded address is whoever sent
 // it. The login's throttle counts a caller by it.
 func Peer(r *http.Request) string {
@@ -93,24 +109,26 @@ func Peer(r *http.Request) string {
 	return host
 }
 
-// LoopbackOnly answers 404 to a peer that is not loopback, before next runs: the console, its files and the routes
-// of the login are nobody's from outside. The answer is the mux's own not-found, so a peer from outside cannot tell a
-// hidden route from one that is not there. The route is mounted with MountLoopbackOnly, whose twin puts the other
-// methods behind this gate too; LoopbackOnly itself tells nobody of a refusal.
+// LoopbackOnly answers 404 to a peer that is not loopback and to a loopback peer that names another host, before
+// next runs: the console, its files and the routes of the login are nobody's from outside, nor under another site's
+// name. The answer is the mux's own not-found, so a peer from outside cannot tell a hidden route from one that is not
+// there. The route is mounted with MountLoopbackOnly, whose twin puts the other methods behind this gate too;
+// LoopbackOnly itself tells nobody of a refusal.
 func LoopbackOnly(next http.Handler) http.Handler {
 	return refusedOutside(nil, "", next)
 }
 
+// refusedOutside is the gate of every loopback-only route: the peer, then the host the request names.
 func refusedOutside(onRefusal Observer, route string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !Loopback(r) {
-			http.NotFound(w, r)
-			if onRefusal != nil {
-				onRefusal(Refusal{Peer: Peer(r), Route: route})
-			}
+		if Loopback(r) && LoopbackHost(r) {
+			next.ServeHTTP(w, r)
 			return
 		}
-		next.ServeHTTP(w, r)
+		http.NotFound(w, r)
+		if onRefusal != nil {
+			onRefusal(Refusal{Peer: Peer(r), Route: route, ByHost: Loopback(r)})
+		}
 	})
 }
 

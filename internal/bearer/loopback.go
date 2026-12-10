@@ -33,10 +33,12 @@ func LoopbackRoutes() []LoopbackRoute {
 	return []LoopbackRoute{RouteLogin, RouteLogout, RouteMe, RouteConsole, RouteConsoleTree, RouteRoot}
 }
 
-// Refusal is one request the loopback gate refused, as it tells the Observer: the peer's address and the route's name, identifiers only.
+// Refusal is one request the loopback gate refused, as it tells the Observer: the peer's address and the route's name,
+// identifiers only. ByHost is true when the peer was loopback and the request named another host; that name is never told.
 type Refusal struct {
-	Peer  string
-	Route string
+	Peer   string
+	Route  string
+	ByHost bool
 }
 
 // Observer is told of every refusal of a loopback-only gate; a nil Observer tells nothing.
@@ -47,12 +49,18 @@ type Observer func(Refusal)
 const LoopbackHint = "a container's published port, or a proxy, makes this peer the gateway's address; " +
 	"the console and the login answer a loopback peer alone — docker-compose.host.yml, or a proxy on the loopback, is the way in"
 
+// LoopbackHostHint is the clause that closes the line of a refusal by Host: a loopback peer's request was refused for the
+// name it asked for, and a proxy on the loopback is to send a loopback Host.
+const LoopbackHostHint = "the request reached capsa under another name — a name that resolves to loopback, or a proxy " +
+	"that passes the browser's Host on; a proxy on the loopback must send a loopback Host: localhost, 127.0.0.1 or ::1, with its port"
+
 // refusalMinute is how long after a line the next refusal is passed over.
 const refusalMinute = time.Minute
 
 // RefusalLog is the Observer a server gives its loopback gates. A refusal is one line at warn, identifiers only
-// (the peer's address and the route's name) with LoopbackHint, and at most one line a minute, so a stranger's probe
-// cannot fill the log: the next line says with `refusals` how many it stands for. One slot, on an injectable clock.
+// (the peer's address and the route's name) with the hint of its kind — the peer, or under loopback the Host —, and
+// at most one line a minute, so a stranger's probe cannot fill the log: the next line says with `refusals` how many
+// it stands for. One slot, on an injectable clock.
 type RefusalLog struct {
 	logger *slog.Logger
 	now    func() time.Time
@@ -80,7 +88,11 @@ func (l *RefusalLog) See(r Refusal) {
 	if n := l.passed + 1; n > 1 {
 		attrs = append(attrs, "refusals", n)
 	}
-	l.logger.Warn("capsa: a request for the console was refused: the peer is not loopback", append(attrs, "hint", LoopbackHint)...)
+	message, hint := "capsa: a request for the console was refused: the peer is not loopback", LoopbackHint
+	if r.ByHost {
+		message, hint = "capsa: a request for the console was refused: the Host is not loopback's", LoopbackHostHint
+	}
+	l.logger.Warn(message, append(attrs, "hint", hint)...)
 	l.last, l.passed = now, 0
 }
 

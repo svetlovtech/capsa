@@ -60,11 +60,12 @@ func TestServerWiresEverything(t *testing.T) {
 	assert.True(t, srv.svc.HasEmbeddings())
 
 	// Routes: health open, the admin API behind the admin scope, MCP at /mcp. Every
-	// request is made from loopback: httptest's own peer is not, and the console answers a loopback peer alone.
+	// request is made from loopback under a loopback host: httptest's own peer is
+	// not, and the console answers a loopback peer alone.
 	get := func(method, path, token string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, http.NoBody)
-		req.RemoteAddr = "127.0.0.1:4000"
+		req.RemoteAddr, req.Host = "127.0.0.1:4000", "127.0.0.1:8116"
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -179,7 +180,7 @@ func TestLoopbackRoutesAnswerAsAnUnknownPathFromOutside(t *testing.T) {
 	ask := func(h http.Handler, method, path, peer string) answer {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, http.NoBody)
-		req.RemoteAddr = peer
+		req.RemoteAddr, req.Host = peer, "127.0.0.1:8116"
 		h.ServeHTTP(rec, req)
 		return answer{rec.Code, rec.Header().Clone(), rec.Body.String()}
 	}
@@ -284,10 +285,48 @@ func TestRootLeadsToTheConsoleFromLoopback(t *testing.T) {
 		get(http.MethodGet, target, outside)
 	}
 	assert.Equal(t, 1, refused(), "an unknown path and an open route are nobody's refusal")
-	post := get(http.MethodPost, "/", inside)
+	post := get(http.MethodPost, "http://127.0.0.1:8116/", inside)
 	assert.Equal(t, http.StatusMethodNotAllowed, post.Code)
 	assert.Equal(t, "GET, HEAD", post.Header().Get("Allow"))
 	assert.Equal(t, 1, refused())
+}
+
+// From loopback under another host the console, the root and the login answer the mux's bare 404, as a peer that is
+// not loopback does: a site on a name that resolves to loopback is served nothing. The line of the log is the one of
+// a refusal by Host, with the peer's address and the route's name.
+func TestLoopbackRoutesAnswerAsAnUnknownPathToAnotherHost(t *testing.T) {
+	client := testdb.New(t)
+	srv := NewServer(&Config{HelixURL: urlLocalHelix, EmbeddingsModel: providerFake}, embed.NewFake(store.VectorDim))
+	logger, logs := logging()
+	require.NoError(t, srv.Start(context.Background(), client, logger))
+	h := srv.Handler()
+	const inside = "127.0.0.1:4000"
+	get := func(method, target, host string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, http.NoBody)
+		req.RemoteAddr, req.Host = inside, host
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	for _, host := range []string{"console.example.test:8116", "192.0.2.1:8116"} {
+		unknown := get(http.MethodGet, "/no-such-path", host)
+		require.Equal(t, http.StatusNotFound, unknown.Code, host)
+		for _, tt := range []struct{ method, target string }{
+			{http.MethodGet, "/admin/"}, {http.MethodGet, "/"}, {http.MethodPost, "/api/admin/login"},
+		} {
+			got := get(tt.method, tt.target, host)
+			require.Equal(t, http.StatusNotFound, got.Code, "%s %s Host=%s", tt.method, tt.target, host)
+			assert.Equal(t, unknown.Body.String(), got.Body.String(), "%s %s Host=%s", tt.method, tt.target, host)
+		}
+	}
+	// Under a loopback name each is answered as before.
+	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/admin/", "localhost:8116").Code)
+	assert.Equal(t, http.StatusFound, get(http.MethodGet, "/", "LOCALHOST:8116").Code)
+	assert.NotEqual(t, http.StatusNotFound, get(http.MethodPost, "/api/admin/login", "[::1]:8116").Code)
+	assert.Equal(t, 1, strings.Count(logs.String(), "was refused: the Host is not loopback"), "one line a minute")
+	assert.Contains(t, logs.String(), "peer=127.0.0.1")
+	assert.NotContains(t, logs.String(), "console.example.test", "no name reaches the log")
 }
 
 func TestServerWithoutProvider(t *testing.T) {
