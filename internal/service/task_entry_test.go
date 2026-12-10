@@ -91,8 +91,9 @@ func TestTaskEntryIsWrittenUnderTheTasksLease(t *testing.T) {
 
 // A file of an import that names a task is written under the task's lease, as a put is: a task with no
 // lease takes the file and the edge is made in the write; a live lease keeps a changed file out
-// (claimed_left), and nothing of it is stored. Every file that names the task hangs under it, not the
-// first alone: a second file of the same task is refused the same way, with no version and no row.
+// (claimed_left), and nothing of it is stored. The same files again are no change: never refused, never
+// claimed_left. Every file that names the task hangs under it, not the first alone: a second file of the
+// same task is refused the same way, with no version and no row.
 func TestImportWritesAnEntryUnderTheTasksLease(t *testing.T) {
 	f := newServiceFixture(t)
 	worker := token(t, f.svc, store.ScopeWrite)
@@ -114,6 +115,13 @@ func TestImportWritesAnEntryUnderTheTasksLease(t *testing.T) {
 	rowsOf := func() int {
 		return auditRowsOf(auditEntries(t, f.repo), entryPathA) + auditRowsOf(auditEntries(t, f.repo), second)
 	}
+	// The same files again under the claim change nothing: a lease refuses no unchanged write.
+	st, err = f.svc.ImportBundleWith(t.Context(), "import", file("from a file"), "kb", ImportOptions{})
+	require.NoError(t, err)
+	assert.Zero(t, st.ClaimedLeft, "not left to its holder")
+	assert.Equal(t, 2, st.Unchanged)
+	assert.Equal(t, stored, mustVersion(t, f, entryPathA), "no version")
+
 	rows := rowsOf()
 	st, err = f.svc.ImportBundleWith(t.Context(), "import", file("from a file, changed"), "kb", ImportOptions{})
 	require.NoError(t, err)
