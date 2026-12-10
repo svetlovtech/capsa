@@ -245,24 +245,33 @@ func TestTaskQueueTakesTheFirstReady(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "sub/x", got.Path)
 
-	// Two workers pulling at once get two different tasks.
+	// Two workers pulling at once get two different tasks: each answer is read, an error or an empty hand fails the test.
 	for _, path := range []string{"t1", "t2"} {
 		seedTask(t, r, b, path, "open")
 	}
-	taken := make(chan int64, 2)
+	answers := make(chan answer, 2)
 	start := make(chan struct{})
 	for i := range 2 {
 		go func() {
 			<-start
 			got, ok, err := r.ClaimNextReadyTaskIn(t.Context(), b, "t", "worker", claimant(strings.Repeat("w", i+1)), time.Minute)
-			if err == nil && ok {
-				taken <- got.ConceptID
-			}
+			answers <- answer{path: got.Path, ok: ok, err: err}
 		}()
 	}
 	close(start)
-	first, second := <-taken, <-taken
-	assert.NotEqual(t, first, second, "two workers never share a task")
+	first, second := <-answers, <-answers
+	for _, got := range []answer{first, second} {
+		require.NoError(t, got.err)
+		require.True(t, got.ok, "a worker takes a task")
+	}
+	assert.NotEqual(t, first.path, second.path, "two workers never share a task")
+}
+
+// answer is what one of two workers got from the queue.
+type answer struct {
+	path string
+	ok   bool
+	err  error
 }
 
 // A note is content: it is trimmed and bounded, refused under another token's lease, and reaches the journal's
