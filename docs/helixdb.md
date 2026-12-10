@@ -109,6 +109,11 @@ The rules these numbers stand on:
   concepts with their text (a Cypher literal list 6–12 ms, `UNWIND $ids … WHERE
   id(n) = i` 170–650 ms). A concept with its counts is 3.8 ms, its chunks
   3.5 ms, two hops of links 1.5 ms.
+- The reads of a task's journal, each from a list of ids (measured 2026-12-10
+  on the test server the suite starts, under `-race`, 100 reads a way): the
+  tasks concepts stand behind — 1 concept 3.9 ms p50, 100 concepts 18.0 ms,
+  1,000 117.5 ms; one concept alone, read by its id, is 2.2 ms. The entries
+  behind tasks: 1 id 2.1 ms, 1,000 ids 57.6 ms.
 
 **The exact lookups are index hits** (measured 2026-12-06 on v0.0.21). Every
 read of `internal/store` by a full key was sent as the Repo sends it, to an
