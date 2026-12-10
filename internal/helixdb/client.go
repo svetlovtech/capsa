@@ -326,12 +326,12 @@ func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("helixdb: GET %s: %w", path, &notCompleted{err: err, timeout: timedOut(err)})
+		return nil, fmt.Errorf("helixdb: GET %s: %w", path, &transportError{err: err, timeout: timedOut(err)})
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return nil, fmt.Errorf("helixdb: GET %s: %w", path, &notCompleted{err: err, timeout: timedOut(err)})
+		return nil, fmt.Errorf("helixdb: GET %s: %w", path, &transportError{err: err, timeout: timedOut(err)})
 	}
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%w: GET %s answered %d", ErrUnreachable, path, res.StatusCode)
@@ -345,27 +345,27 @@ var ErrUnreachable = errors.New("helixdb: server unreachable")
 // noRedirect makes a 3xx an answer like any other: the server's Location is never followed.
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-// notCompleted is an exchange that did not complete. Its text is a class, since Go's own error carries the address
+// transportError is an exchange that did not complete. Its text is a class, since Go's own error carries the address
 // whole, a key in its user info included; Unwrap keeps the cause for errors.Is.
-type notCompleted struct {
+type transportError struct {
 	err     error
 	timeout bool
 }
 
-func (e *notCompleted) Error() string {
+func (e *transportError) Error() string {
 	if e.timeout {
 		return "timeout"
 	}
 	return "transport error"
 }
 
-func (e *notCompleted) Unwrap() error { return e.err }
+func (e *transportError) Unwrap() error { return e.err }
 
 // notReached is an exchange that did not complete as the class alone, and any other error as it came: the server's
 // own answer is read by its code.
 func notReached(err error) error {
 	if he, ok := errors.AsType[*helix.HelixError](err); ok && he.Kind == helix.ErrorNetwork {
-		return &notCompleted{err: err, timeout: timedOut(err)}
+		return &transportError{err: err, timeout: timedOut(err)}
 	}
 	return err
 }
