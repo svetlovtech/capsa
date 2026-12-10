@@ -13,6 +13,7 @@
 - **api** — `GET /api/v1/search` takes what `memory_search` takes: `path_prefix`, `stale`, `created_after` and `created_before`.
 - **api** — `/api/v1` imports and exports a whole bundle for a script: `POST /api/v1/bundles/{slug}/import` stores a multipart form as `capsa import` stores a directory (the body at most 64 MiB), and `GET /api/v1/bundles/{slug}/export` answers the files of `capsa export` as one archive; neither is an MCP tool.
 - **adminui** — System — State has «Use of the models»: what the embeddings endpoint and the reranker were asked, today and over 7, 30 or 90 days — the calls, the texts and the tokens the provider's answer reported, and an estimate in USD at the operator's price; with no price the tokens stand alone, and the console writes no setting.
+- **config** — `CAPSA_HELIX_DATABASES` names the other databases of the installation: `name=address`, apart by commas, with a key of its own behind an authenticating proxy (`CAPSA_HELIX_API_KEY_<NAME>`); `capsa config check` asks each of them after the home and builds their indexes, and `config show` and `config export` carry the table. Nothing is stored in or read from one yet.
 
 ### Changed
 
