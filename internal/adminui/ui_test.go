@@ -375,7 +375,8 @@ func TestTheReplaySetsTheRerankerControl(t *testing.T) {
 // asked, a «from» later than its «to», whichever way the search is reached.
 // Each leg's answer carries the range it ran with, for its caption, and the
 // last state keeps the days. The query log's row names no range: a search run
-// again from the log leaves the two days as they stand.
+// again from the log leaves the two days as they stand when its row is read,
+// and a request refused while the row is read ends the replay.
 func TestTheSearchScreenTakesACreatedRange(t *testing.T) {
 	search := sources(t, ".jsx")["ui/src/search.jsx"]
 	rng := sources(t, ".js")["ui/src/search-range.js"]
@@ -390,6 +391,16 @@ func TestTheSearchScreenTakesACreatedRange(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(search, "api.get(`/api/admin/search?"), "one place asks the search route")
 	assert.True(t, 0 <= refused && refused < asked, "a refused range returns before the request is built")
 	assert.Contains(t, search, "Nothing was sent", "the refusal says that nothing was asked for")
+
+	// The days a search runs with are the ones on the screen as it runs: a
+	// replay's row is read into the first render's run, which takes them
+	// through the ref, once. A request refused is the user's own as well — it
+	// ends a replay in flight before it returns.
+	assert.Contains(t, search, "const { from, to } = days.current", "the days are read as they stand when the search runs")
+	assert.Equal(t, 1, strings.Count(search, "rangeParams("), "one place makes the parameters, of those days")
+	assert.Equal(t, 1, strings.Count(search, "rangeWords("), "and one names them for the caption")
+	ended := strings.Index(search, "replay.current += 1")
+	assert.True(t, 0 <= ended && ended < refused, "a request refused ends a replay in flight")
 
 	// The caption names the range of the answer, kept with it.
 	assert.Contains(t, search, "{ status: 'done', result, words }", "a leg's answer carries the range it ran with")

@@ -155,6 +155,11 @@ export default function SearchScreen() {
   // as every choice of the screen does; refused is the range that was not
   // asked for, until a day changes.
   const [written, setWritten] = useState(() => (last ? last.written : { from: '', to: '' }))
+  // The days as they stand when a search runs. A replay (below) runs from the
+  // first render's run, and takes them through the ref: the days set while its
+  // row was read are the ones it runs with.
+  const days = useRef(written)
+  days.current = written
   const [refused, setRefused] = useState(false)
   const [bundles, setBundles] = useState(() => (last ? last.bundles : null))
   const [server, setServer] = useState(() => (last ? last.server : null))
@@ -198,15 +203,18 @@ export default function SearchScreen() {
   const [replayError, setReplayError] = useState(null)
 
   async function run(query, chosen = legs, withRerank = rerank) {
-    // The created range is read before anything is asked: a «from» later than
-    // its «to» is refused here, whichever way run is reached — the form, a
-    // hit's «more like this», a row of the log — and never sent.
-    const range = rangeParams(written.from, written.to)
+    // The created range is read once, as the days stand now, before anything
+    // is asked: a «from» later than its «to» is refused here, whichever way
+    // run is reached — the form, a hit's «more like this», a row of the log —
+    // and never sent.
+    const { from, to } = days.current
+    const range = rangeParams(from, to)
+    // A request refused is the user's own as well: it ends a replay in flight.
+    replay.current += 1
     if (!range) {
       setRefused(true)
       return
     }
-    replay.current += 1
     setRefused(false)
     const params = new URLSearchParams({ q: query, limit: String(limit) })
     for (const [name, day] of Object.entries(range)) params.set(name, day)
@@ -214,7 +222,7 @@ export default function SearchScreen() {
     if (withRerank === 'on' || withRerank === 'off') params.set('rerank', withRerank)
     if (bundle) params.set('bundle', bundle)
     // Each leg's answer carries the range it ran with, for its caption.
-    const words = rangeWords(written.from, written.to)
+    const words = rangeWords(from, to)
     setAnswers(Object.fromEntries(chosen.map((id) => [id, { status: 'loading', words }])))
     await Promise.all(
       chosen.map(async (id) => {
