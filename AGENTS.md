@@ -42,12 +42,13 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      words and off for the vectors (`CAPSA_RERANK_WORDS`, `CAPSA_RERANK_VECTOR`)
      — and judges the best chunk of each of the first twenty concepts, never the
      first twenty chunks ([the benchmark](docs/benchmark.md)). **No LLM call is
-     in the retrieval path.** The word search is **BM25 on the engine's own
-     index over a chunk's text**: every chunk is in it from its write (no
-     vector, no backfill), and `store.SearchFTS` matches the query's terms with
-     the engine's tokeniser —
+     in the retrieval path.** The word search is **a BM25 over a chunk's text
+     by pg_textsearch, under `simple`**: every chunk is in its index from its
+     write (no vector, no backfill), and `store.SearchFTS` matches the query's
+     terms with that tokeniser —
      no language named, no stemming, no prefix, the terms ORed, the heading not
-     matched. It is a fallback. **Its recall on the graph is 58.6 % R@5 and
+     matched; the tokeniser is the measured one. It is a fallback. **Its recall
+     on the store before 0.5.0 was 58.6 % R@5 and
      MRR@10 0.419** — through the product, 75 questions, 2026-12-05
      ([the benchmark](docs/benchmark.md)).
   3. `type: Task` carries a meaning in the domain layer (a lifecycle in the OKF
@@ -112,7 +113,7 @@ go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./in
 go test -race ./...                         # unit + server tests. testdb starts a PostgreSQL per test binary — from DATABASE_URL, PG_BIN or PG_IMAGE (Docker); without one they skip
 go test -race -count=1 -p 1 ./internal/store/postgres/  # the tests on PostgreSQL: testdb starts a server from DATABASE_URL, PG_BIN or PG_IMAGE; without one they skip (docs/postgresql.md §2)
 go test -race -count=1 -p 1 ./internal/store/ ./internal/store/postgres/ ./internal/store/storetest/ ./internal/testdb/   # the store's suite: one of PG_IMAGE, PG_BIN, DATABASE_URL names the server; without one nothing skips, and a skip is not a pass
-go test -race -count=1 -p 1 ./internal/store/postgres/ -run TestSearchFTSMatchesWordsAsTheIndexTokenises -v   # one test
+go test -race -count=1 -p 1 ./internal/store/postgres/ -run TestSuiteSearch -v   # one family of the store's suite over the PostgreSQL store
 make cover                                  # the suite with a profile
 golangci-lint run ./...                     # the CI gate (.golangci.yml; from the repo root)
 golangci-lint fmt ./...                     # gofmt + goimports
@@ -163,7 +164,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `internal/store/search.go` | The two searches over one filter: `SearchVector` and `SearchFTS` (the word search: the query's text is a parameter, the engine's tokeniser splits it). | A chunk is indexed from its write. The word search names no language (§0). A chunk is ranked in `vector` mode only when the configured model made its vector. |
 | `internal/store/usage.go` | The usage rows: `GrowUsage` (the meter's sink — every delta in ONE request, sent unawaited: a row is looked up by its key and grown where it stands, made with the delta where it does not) and `UsageRows` (one page: the days asked, the newest first). | A row is a day, role, kind, model and host with counts — names and numbers, never a text. It is no audit row, grows no counter and is in no change feed: a write that records use (doc.go's one exception). Two writers leave the sum of their deltas: a conflicting request is sent again whole. |
 | `internal/store/tasks.go`, `task_*.go` | The lease is four properties of a `Task` concept: `ClaimTask` (one guarded request), `RenewTaskLease`, `ReleaseTaskLease`, `ClaimNextReadyTask`, `ListHeldTasks`, `ExpireTaskLeases`, the rank, the notes. | The server's clock decides when a lease has run out. A zombie task (in progress, no lease) is returned to every replica that reads it, and only the expected-version write lets one land. |
-| `internal/store/postgres/` | The store on PostgreSQL, built family by family beside the one on the graph; nothing reaches it yet. `New` applies the ledger (`Load`, `Apply` — the table `schema_migrations`, every migration in one transaction with its row) and the migrations in `migrations/` (`0001` holds every table). The core is ported: bundles, concepts, their versions and chunks, and the one write — one transaction, `auditRow` (`audit_write.go`) the one function that writes a row of the feed, called last by every write that carries one. Every other method is a stub in `stub_<family>.go`, answering `ErrNotBuilt`. The contract: [docs/postgresql.md](docs/postgresql.md). | The driver is `github.com/jackc/pgx/v5` through `database/sql`. `Apply` refuses a ledger that stands ahead of the binary and an applied migration whose file changed; a migration that fails leaves nothing of itself. A family deletes its own pair of stub files and touches no other. A server's message never leaves the package: every error is the package's own, made by the SQLSTATE (`errors.go`). |
+| `internal/store/postgres/` | The store on PostgreSQL, built family by family beside the one on the graph. `New` applies the ledger (`Load`, `Apply` — the table `schema_migrations`, every migration in one transaction with its row) and the migrations in `migrations/` (`0001` holds every table). Nearly every family is ported — bundles, concepts and their versions and chunks, the two searches and the word normalisation, the links, the literal lines, the near edges, tasks and their leases, the audit and the feed, the query log, the usage, the tokens, the users — and the one write is one transaction, `auditRow` (`audit_write.go`) the one function that writes a row of the feed, called last by every write that carries one. What is not ported answers `ErrNotBuilt` from `stub_rest.go` (`Rows`, for now). The contract: [docs/postgresql.md](docs/postgresql.md). | The driver is `github.com/jackc/pgx/v5` through `database/sql`. `Apply` refuses a ledger that stands ahead of the binary and an applied migration whose file changed; a migration that fails leaves nothing of itself. A family's port takes its methods off the stub file. A server's message never leaves the package: every error is the package's own, made by the SQLSTATE (`errors.go`). |
 | `internal/store/storetest/` | The store's suite: black-box tests over `store.Store`, one function by family (`Core`, `CoreAudit`, …), each in a file of its own and run from a test file of each implementation with a `Factory` that gives an empty store. | A test seeds through the interface alone and asserts through its answers alone: the same function passes on both stores. Never `t.Parallel()`. A family lifts its tests here as they are, and calls its function in a test file of its own beside each store. |
 | `Dockerfile.db` | The database image `ghcr.io/svetlovtech/capsa-db`: PostgreSQL 17 with pgvector and pg_textsearch, and their NOTICE inside. | CI builds it from the tree for the tests; `.github/workflows/db-image.yml` pushes it when the file or the NOTICE changes on `main` ([docs/postgresql.md](docs/postgresql.md) §1). |
 | `internal/adminui/` | The admin console at `/admin/`: a React application — the sources in `ui/`, the committed bundle in `static/` (what the binary embeds). The design notes are `internal/adminui/DESIGN.md`. | The page is built with `npm run build` in `ui/` (Vite; Node v22): it writes `static/` and the hash of `ui/` beside it, and a test fails on a bundle that does not match its sources. The CSP: no inline script, no inline style (React's styles go through the CSSOM, never a `style` attribute), no CDN, no source map; API strings are text nodes. |
@@ -459,10 +460,11 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   It carries the service's configuration (`Config.NewService` builds it). The
   token is in the process's environment, which every child process reads: a stdio
   server gets the least token that suffices.
-- The vector indexes are the engine's; their recall on the graph is measured at
-  one scale — 5,758 chunks: 80.0 % R@5 ([the benchmark](docs/benchmark.md),
-  2026-12-05); another scale is not measured. `CAPSA_VECTOR_EF_SEARCH` is no
-  setting.
+- The vector indexes are pgvector's; the recall measured so far is the store
+  before 0.5.0's, at one scale — 5,758 chunks: 80.0 % R@5
+  ([the benchmark](docs/benchmark.md), 2026-12-05); another scale is not
+  measured, and no figure for pgvector's indexes stands yet.
+  `CAPSA_VECTOR_EF_SEARCH` is no setting.
 - A vector another *known* model made is never ranked; one with no recorded
   model keeps being ranked and is pending. Do not re-import — `capsa index` is
   the remedy.
