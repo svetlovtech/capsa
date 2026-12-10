@@ -637,12 +637,11 @@ func rowFigures(s string) []string {
 // the same level.
 func docSection(t *testing.T, doc, heading string) string {
 	t.Helper()
-	start := strings.Index(doc, heading+"\n")
-	require.True(t, start >= 0, "the heading %q", heading)
-	rest := doc[start+len(heading)+1:]
-	end := strings.Index(rest, "\n## ")
-	require.True(t, end >= 0, "a heading follows %q", heading)
-	return rest[:end]
+	_, rest, found := strings.Cut(doc, heading+"\n")
+	require.True(t, found, "the heading %q", heading)
+	section, _, found := strings.Cut(rest, "\n## ")
+	require.True(t, found, "a heading follows %q", heading)
+	return section
 }
 
 // The decision's row quotes the benchmark's own figures: every number its
@@ -651,7 +650,7 @@ func docSection(t *testing.T, doc, heading string) string {
 func TestDesignQuotesTheBenchmark(t *testing.T) {
 	design := readmeBytes(t, "../../docs/design.md")
 	var row string
-	for _, line := range strings.Split(design, "\n") {
+	for line := range strings.SplitSeq(design, "\n") {
 		if strings.HasPrefix(line, "| 2026-12-10 | The store moves to PostgreSQL 17") {
 			row = line
 		}
