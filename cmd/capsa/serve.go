@@ -184,17 +184,28 @@ func loopbackHTTP(u *url.URL) error {
 // noRedirect makes a 3xx a failure like any other: the probe reaches the server named and no other.
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-// probeClass is an exchange that did not complete as its class alone. Go's own error carries the address whole, and
-// READINESS_ADDR may hold a path, a query or a user name. A call that ran out of its time is a timeout.
+// classError is an exchange that did not complete as its class alone. Error says the class: Go's own error carries
+// the address whole, and READINESS_ADDR may hold a path, a query or a user name. Unwrap keeps the cause, so errors.Is
+// and errors.As answer of the failure as they did before the class was named.
+type classError struct {
+	class string
+	err   error
+}
+
+func (e *classError) Error() string { return e.class }
+
+func (e *classError) Unwrap() error { return e.err }
+
+// probeClass names the class of an exchange that did not complete. A call that ran out of its time is a timeout.
 func probeClass(err error) error {
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {
-		return errors.New("timeout")
+		return &classError{class: "timeout", err: err}
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return errors.New("timeout")
+		return &classError{class: "timeout", err: err}
 	}
-	return errors.New("transport error")
+	return &classError{class: "transport error", err: err}
 }
 
 func readinessCheck(addr string) error {
