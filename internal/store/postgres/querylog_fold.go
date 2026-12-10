@@ -67,12 +67,18 @@ func foldPage(ctx context.Context, tx *sql.Tx, limit int, wm int64, folded bool,
 	if err := rows.Err(); err != nil {
 		return nil, mapErr(err)
 	}
-	cutoff := now.Add(-foldGrace)
+	return cutFoldPage(page, now.Add(-foldGrace)), nil
+}
+
+// cutFoldPage keeps of a fold's page what one fold may take: the rows up to the first younger than the grace.
+// The others stand after the watermark and wait for the next page. A page the limit ends inside a millisecond
+// is taken as it is: the watermark is a row's id, so the rows after it are never passed by.
+func cutFoldPage(page []foldRow, cutoff time.Time) []foldRow {
 	n := 0
 	for n < len(page) && !page[n].at.After(cutoff) {
 		n++
 	}
-	return page[:n], nil
+	return page[:n]
 }
 
 // FoldQueryLog folds at most limit rows of the query log into the counters and answers how many it took. One

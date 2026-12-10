@@ -6,8 +6,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/store/storetest"
 )
 
-// The suite of the installation's own records over the PostgreSQL store. The walk of the query log is bounded by
-// the rows it keeps: the token's bundles are a filter of its statement.
+// The suite of the installation's own records over the PostgreSQL store.
 func TestSuiteUsage(t *testing.T) {
 	storetest.Usage(t, newEmptyStore)
 }
@@ -24,6 +23,14 @@ func TestSuiteChanges(t *testing.T) {
 	storetest.Changes(t, newEmptyStore)
 }
 
-func TestSuitePulse(t *testing.T) {
-	storetest.Pulse(t, newEmptyStore, storetest.BoundByKept)
+func TestSuiteWriteAudit(t *testing.T) {
+	storetest.WriteAudit(t, newEmptyStore)
+}
+
+func TestSuiteChangeTicks(t *testing.T) {
+	storetest.ChangeTicks(t, newEmptyStore)
+}
+
+func TestSuiteQueryLogRow(t *testing.T) {
+	storetest.QueryLogRow(t, newEmptyStore)
 }

@@ -1,12 +1,16 @@
 package postgres_test
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/store/postgres"
 )
 
 // The suite of the tokens (storetest.Tokens) asserts through the audit's reads. These are what it does not see: the
@@ -34,6 +38,22 @@ func TestTokensTakenNameAndHash(t *testing.T) {
 	assert.Equal(t, "token.hash", violation.Index)
 	assert.Contains(t, err.Error(), "create token: capsa: the index token.hash")
 	assert.NotContains(t, err.Error(), "hash-1", "the server's text never travels with the error")
+	// The chain is walked by hand, since that is what it holds: the typed violation, the store's own error, nothing.
+	// The driver's error quotes the refused value in its detail; it is on no link of the chain.
+	inner := errors.Unwrap(violation)
+	var own *postgres.Error
+	require.ErrorAs(t, inner, &own, "the typed violation unwraps to the store's own error alone")
+	assert.Nil(t, errors.Unwrap(inner), "and that to nothing")
+	var driver *pgconn.PgError
+	assert.False(t, errors.As(err, &driver), "the driver's error is not on the chain")
+	assert.False(t, errors.As(violation, &driver))
+	assert.Equal(t, "23505", own.SQLState)
+	for name, form := range map[string]string{
+		"printed": fmt.Sprintf("%v %+v %s", err, err, err),
+		"typed":   fmt.Sprintf("%v %+v", violation, violation),
+	} {
+		assert.NotContains(t, form, "hash-1", name)
+	}
 
 	tokens, err := s.ListTokens(ctx)
 	require.NoError(t, err)
@@ -41,6 +61,35 @@ func TestTokensTakenNameAndHash(t *testing.T) {
 	var rows int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM audit_log`).Scan(&rows))
 	assert.Zero(t, rows, "and no row")
+}
+
+// A token is read by its id with all it was made with, its own tool groups included; an id that is not there is
+// ErrNotFound. The read is in no interface, so the case is not the suite's.
+func TestATokenIsReadByItsID(t *testing.T) {
+	s, _ := storeWithItsDatabase(t)
+	ctx := t.Context()
+	b, err := s.CreateBundle(ctx, "kb", "", "", "0.3.0", nil, nil)
+	require.NoError(t, err)
+	created, err := s.CreateToken(ctx, "agent-1", "hash-1", "mem_abc", []string{store.ScopeRead, store.ScopeWrite}, []string{b.ID}, nil)
+	require.NoError(t, err)
+	got, err := s.GetToken(ctx, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, created.ID, got.ID)
+	assert.Equal(t, created.TokenHash, got.TokenHash)
+	assert.Equal(t, "mem_abc", got.Prefix)
+	assert.Equal(t, []string{store.ScopeRead, store.ScopeWrite}, got.Scopes)
+	assert.Equal(t, []string{b.ID}, got.BundleIDs)
+	assert.False(t, got.AllBundles)
+	assert.True(t, got.Active())
+	assert.Equal(t, created.CreatedAt, got.CreatedAt)
+	_, err = s.GetToken(ctx, "00000000-0000-0000-0000-000000000000")
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	lean, err := s.CreateTokenWithGroups(ctx, "agent-2", "hash-2", "mem_", []string{store.ScopeRead}, nil, []string{"core"}, nil)
+	require.NoError(t, err)
+	got, err = s.GetToken(ctx, lean.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"core"}, got.ToolGroups, "a token's own tool groups, read by the id")
 }
 
 // The listing is newest first: by the clock at the creation and by the id where two are close. A token revoked
