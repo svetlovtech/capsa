@@ -12,6 +12,7 @@
 - **search** — `memory_search` and `memory_grep` take `created_after` and `created_before` (a stamp with its offset, or a full date): only the concepts first written between the two times, in the vector and in the word mode.
 - **api** — `GET /api/v1/search` takes what `memory_search` takes: `path_prefix`, `stale`, `created_after` and `created_before`.
 - **adminui** — System — State has «Use of the models»: what the embeddings endpoint and the reranker were asked, today and over 7, 30 or 90 days — the calls, the texts and the tokens the provider's answer reported, and an estimate in USD at the operator's price; with no price the tokens stand alone, and the console writes no setting.
+- **config** — `CAPSA_HELIX_DATABASES` names the other databases of the installation: `name=address`, apart by commas, with a key of its own behind an authenticating proxy (`CAPSA_HELIX_API_KEY_<NAME>`); `capsa config check` asks each of them after the home and builds their indexes, and `config show` and `config export` carry the table. Nothing is stored in or read from one yet.
 
 ### Changed
 
@@ -33,6 +34,8 @@
 - **lint** — `OKF-I014`'s message names `memory_store`, the tool that refuses a file without frontmatter.
 - **bearer** — the console, its files, the root and the routes of the login answer 404 from a name in `Host` that is not loopback, from a loopback peer too: `/api/admin/logout` and `/api/admin/me` as a browser under another name asks them, and the rest of `/api/admin` is not touched; `localhost` or a loopback address is answered, and a proxy on the loopback sends a loopback `Host`.
 - **api** — a bundle outside a restricted token's list answers as an unknown one on every write, 404 on every route of `/api/admin` and `/api/v1` and `not found` from every write tool of MCP, as its reads do: a token learns no slug it was not given, and 403 stays for a scope it lacks, a read-only bundle and a task another token's lease holds.
+- **search** — a query is at most 8,192 characters on `memory_search`, `GET /api/v1/search` and `GET /api/admin/search`: a longer one is refused with its length and the bound, never its text (400 over HTTP), and nothing reaches the embeddings endpoint.
+- **compose** — the engine's network holds capsa alone: the `embeddings` service, of the `local-embeddings` profile, stands on a network of its own, `tools`, which it shares with capsa. A service of your own that reached capsa over the file's one network reaches neither capsa nor `embeddings` until it is given `tools`; and the earlier `docker-compose.host.yml` beside the first file is refused (`service capsa declares mutually exclusive network_mode and networks`): fetch it again with the first file.
 - **clients** — capsa follows no redirect from the embeddings endpoint, the reranker, the release check, the probe of `capsa ready` or the HelixDB server. The error of each but the last is a class — a status with its code, a transport error, a timeout — and never the provider's own text or address, which its own log keeps; of the HelixDB server only an exchange that did not complete names one. An endpoint reached through a redirect, http to https or a proxy, now fails with its status: name the address it ends at.
 
 ## [0.4.0] - 2026-12-09

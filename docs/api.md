@@ -49,7 +49,7 @@ The authoritative list is the document; this is its map. Every path is under `/a
 
 | Resource | Route | Scope | Answers |
 | --- | --- | --- | --- |
-| **search** | `GET /search` (`?q=`, `?bundle=`, `?limit=`, `?mode=vector\|word`, `?rerank=on\|off`) | `read` | the `memory_search` answer itself: `mode` (`vector`, or `fts` when the words answered), `hits`, `low_confidence`, `fallback_reason` — none of the console's explanation |
+| **search** | `GET /search` (`?q=` of 1 to 8,192 characters, `?bundle=`, `?limit=`, `?mode=vector\|word`, `?rerank=on\|off`, `?path_prefix=`, `?stale=`, `?created_after=`, `?created_before=`) | `read` | the `memory_search` answer itself: `mode` (`vector`, or `fts` when the words answered), `hits`, `low_confidence`, `fallback_reason` — none of the console's explanation |
 | **bundles** | `GET /bundles` | `read` | the bundles the token may see, with `concepts`, `chunks`, `indexed`, `pending_chunks` |
 | **concepts** | `GET /bundles/{slug}/concepts` (`?prefix=`, `?include_deprecated=true`) | `read` | `{concepts: […]}` |
 | | `GET /bundles/{slug}/concepts/{path}` | `read` | the current file: `content`, `version`, `status`, `trust_tier`, `neighbors` |
@@ -96,7 +96,7 @@ Every error is JSON `{"detail": "…"}`, with the status the admin API answers f
 
 | Status | When |
 | --- | --- |
-| 400 | an invalid argument (`rerank=maybe`, a cursor that is not a number, `newest` with `since`), an invalid concept, path or task body; an edit that cannot be made (two operations at once, a task's body); an `expected_version` under `0` |
+| 400 | an invalid argument (`rerank=maybe`, a cursor that is not a number, `newest` with `since`, a query over 8,192 characters), an invalid concept, path or task body; an edit that cannot be made (two operations at once, a task's body); an `expected_version` under `0` |
 | 401 | no `Authorization` header — a session cookie alone is 401 here: the door reads no cookie |
 | 403 | an inactive or unknown token; a token without the route's scope; a bundle made read-only by its manifest; a write to a task another token's lease holds |
 | 404 | a bundle or a concept not there — or a bundle outside the token's restriction, on a read and on a write: the same answer; a heading an edit names that the body has not |

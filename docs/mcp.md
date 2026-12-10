@@ -84,21 +84,21 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 8 | 14 911 | 14 911 |
-| `all` | `write` | 15 | 25 143 | 25 143 |
-| `all` | `all` | 15 | 25 143 | 25 143 |
-| `memory` | `read` | 5 | 8 694 | 8 694 |
-| `memory` | `write` | 8 | 12 636 | 12 636 |
-| `memory` | `all` | 8 | 12 636 | 12 636 |
-| `memory+lint` | `read` | 7 | 13 322 | 13 322 |
-| `memory+lint` | `write` | 10 | 17 264 | 17 264 |
-| `memory+lint` | `all` | 10 | 17 264 | 17 264 |
-| `memory+tasks` | `read` | 6 | 10 283 | 10 283 |
-| `memory+tasks` | `write` | 13 | 20 515 | 20 515 |
-| `memory+tasks` | `all` | 13 | 20 515 | 20 515 |
-| `core` | `read` | 3 | 5 610 | 5 610 |
-| `core` | `write` | 5 | 8 704 | 8 704 |
-| `core` | `all` | 5 | 8 704 | 8 704 |
+| `all` | `read` | 8 | 14 928 | 14 928 |
+| `all` | `write` | 15 | 25 160 | 25 160 |
+| `all` | `all` | 15 | 25 160 | 25 160 |
+| `memory` | `read` | 5 | 8 711 | 8 711 |
+| `memory` | `write` | 8 | 12 653 | 12 653 |
+| `memory` | `all` | 8 | 12 653 | 12 653 |
+| `memory+lint` | `read` | 7 | 13 339 | 13 339 |
+| `memory+lint` | `write` | 10 | 17 281 | 17 281 |
+| `memory+lint` | `all` | 10 | 17 281 | 17 281 |
+| `memory+tasks` | `read` | 6 | 10 300 | 10 300 |
+| `memory+tasks` | `write` | 13 | 20 532 | 20 532 |
+| `memory+tasks` | `all` | 13 | 20 532 | 20 532 |
+| `core` | `read` | 3 | 5 627 | 5 627 |
+| `core` | `write` | 5 | 8 721 | 8 721 |
+| `core` | `all` | 5 | 8 721 | 8 721 |
 | — | `instructions` | — | 1 208 |
 | — | `instructions, four rules` | — | 952 |
 | — | `instructions, three rules` | — | 666 |
@@ -165,7 +165,7 @@ both bounds are inclusive. A range that ends with November's last instant takes
 
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
-| `memory_search` | read | `query` (required), `bundle`, `type` (an exact, case-sensitive match), `tags[]` (a concept carrying any of them), `limit` (1–50, default 8), `include_deprecated`, `path_prefix` (only the concepts whose path starts with it, e.g. `facts/`), `stale` (`any`, the default; `only`: `stale_after` has passed; `exclude`: none of those), `created_after`, `created_before` (a stamp with its offset, or a full date: the concepts first written at or after it and at or before it), `fields[]` (the hit's keys; at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?, filtered?}`. `filtered` is how many candidates `stale` took out of the pool before the answer was chosen; a short answer after many is the pool's end. `mode` is `vector`, or `fts` when no embeddings provider answered and the word search did (BM25), with `+rerank`, and `reranker` naming the model, when a configured reranker ordered the candidates — it runs by the switch of the mode that answered (`CAPSA_RERANK_WORDS`, on by default; `CAPSA_RERANK_VECTOR`, off), which this tool takes as its default. `fallback_reason` is capsa's own sentence, never a byte of the provider's answer: the class of a failure of the embeddings endpoint or of the reranker — a status with its code, a transport error or a timeout — or capsa's verdict on an answer it cannot use, such as `no scores in the response`. `score` is the cosine similarity in `vector` mode and the BM25 score in `fts`; the two are not comparable. `fields` projects each hit to the named keys. |
+| `memory_search` | read | `query` (required: 1 to 8,192 characters), `bundle`, `type` (an exact, case-sensitive match), `tags[]` (a concept carrying any of them), `limit` (1–50, default 8), `include_deprecated`, `path_prefix` (only the concepts whose path starts with it, e.g. `facts/`), `stale` (`any`, the default; `only`: `stale_after` has passed; `exclude`: none of those), `created_after`, `created_before` (a stamp with its offset, or a full date: the concepts first written at or after it and at or before it), `fields[]` (the hit's keys; at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?, filtered?}`. `filtered` is how many candidates `stale` took out of the pool before the answer was chosen; a short answer after many is the pool's end. `mode` is `vector`, or `fts` when no embeddings provider answered and the word search did (BM25), with `+rerank`, and `reranker` naming the model, when a configured reranker ordered the candidates — it runs by the switch of the mode that answered (`CAPSA_RERANK_WORDS`, on by default; `CAPSA_RERANK_VECTOR`, off), which this tool takes as its default. `fallback_reason` is capsa's own sentence, never a byte of the provider's answer: the class of a failure of the embeddings endpoint or of the reranker — a status with its code, a transport error or a timeout — or capsa's verdict on an answer it cannot use, such as `no scores in the response`. `score` is the cosine similarity in `vector` mode and the BM25 score in `fts`; the two are not comparable. `fields` projects each hit to the named keys. |
 
 | `memory_get` | read | `bundle`, `path` (required), `near`, `offset`, `limit`, `section` (a heading, as `memory_edit` names one: `Rollback`, or `Restore > Backup` when the text appears twice), `version` (minimum 1) | `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, near?, near_pending?, truncated, next_offset?, content_bytes?, section?, next_section?, latest_version?, current?, neighbors_total?}`; a neighbour is `{path, kind, out}` — `out` true when the link leaves the concept. `near: true` adds `near`, the concept's three nearest of its bundle by their vectors, the nearest first — `{path, title, score}` — or `near_pending: true` while the pass has not made them. With neither `section` nor `version`: the file as it stands. With `section` (`{"bundle": "ops", "path": "runbooks/restore", "section": "Rollback"}`): the section's text alone — `section` is the heading as the file writes it and `next_section` the heading that follows it, absent at the last. With `version` (`"version": 1`): the file as it was written then, under the concept's fields as they stand — `version` is the one read, `latest_version` the concept's, `current` false when they differ. Both given: that version's section. |
 | `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `fields[]` (the row's keys) | `{concepts[…], next_cursor?, slim?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}`. Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search`. |
@@ -215,7 +215,10 @@ cause ends with what to do next and carries a slug and a path, never content.
 | any tool that writes, into a bundle whose manifest says `x-capsa-write: read_only` | `Error: <tool>: capsa: bundle <bundle> is read-only (x-capsa-write: read_only in its manifest): only capsa import writes it; change the bundle's files and import them`. Refused before any read: no row, no version, no lease. |
 
 An argument outside its schema (`limit: 0`) is refused by the SDK before any
-handler, in its own words (`validating "arguments": …`).
+handler, in its own words (`validating "arguments": …`). A string argument
+over its schema's `maxLength` is refused first by capsa, with the argument's
+name, its length and the bound, never its text: `Error: memory_search: capsa:
+the query must be 1 to 8192 characters, not 8193`.
 
 ## 6a. How a client learns about changes
 

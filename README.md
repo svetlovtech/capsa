@@ -178,6 +178,8 @@ One `memory_search`, two modes, and no model on the path:
 - **By words** (`mode: "fts"`) is always on. The query's words are matched whole on the engine's own index of every chunk: no stemming, no prefix. A question in one language does not find an answer written in another.
 - **By meaning** (`mode: "vector"`) needs an embeddings endpoint. The query is embedded and searched over the chunks' vectors, and only a chunk whose vector the configured model made is ranked. Without an endpoint, or when it fails, the word search answers and the answer says why in `fallback_reason`.
 
+A query is at most 8,192 characters, on `memory_search` and on both HTTP routes. A longer one is refused (400 over HTTP) and nothing reaches the embeddings endpoint.
+
 The reranker is off by default. With `CAPSA_RERANK_BASE_URL` set, a cross-encoder re-orders the best chunk of each of the first twenty concepts in the answers of the modes it is on for: on for the word search, off for the vector search — `CAPSA_RERANK_WORDS` and `CAPSA_RERANK_VECTOR` decide, and the admin route's `rerank=on` or `rerank=off` chooses for one search ([reranking](#reranking-optional)). When it fails, the search's own order stands. Over the vectors alone, a term of the query found in a chunk adds to its score: 0.02 a term, 0.06 at most. Both modes keep one chunk of a concept among the first eight hits. A page of eight then holds eight distinct files whenever the answer has them. Alone, the word search finds 59 % of the same questions; every figure of the two modes, with its day, is in [the benchmark](docs/benchmark.md).
 
 The answer is JSON: `mode`, `hits`, `fallback_reason` and `low_confidence`, which is advisory. Each hit carries `bundle`, `path`, `type`, `title`, `description`, `status`, `trust_tier`, `stale`, `heading`, `text`, `score` and `version`. `fields` projects each hit: `["path", "score"]`, then `memory_get` the concepts wanted. `memory_get` answers a whole file, one section (`section`, by its heading) or the file of an earlier version (`version`). Every input and every answer is in [docs/mcp.md](docs/mcp.md). `path_prefix` keeps only the concepts under a path and `stale` only the stale ones (`only`) or only the rest (`exclude`), in both modes. `created_after` and `created_before` keep only the concepts first written between two times, each a stamp with its offset or a full date. `memory_grep` takes all four.
@@ -359,6 +361,8 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | --- | --- | --- |
 | `CAPSA_HELIX_URL` | none (required) | The HelixDB server, `http://127.0.0.1:6969` for the one the compose file runs. When capsa is not on the server's host, put TLS in front of it or tunnel ([docs/hardening.md](docs/hardening.md)). Masked wherever capsa quotes it — an address may carry a password. |
 | `CAPSA_HELIX_API_KEY` | *(empty)* | The bearer key of an authenticating proxy in front of the server; empty for a server reached directly. |
+| `CAPSA_HELIX_DATABASES` | *(empty)* | Other databases of the installation: `name=address`, apart by commas (`work=http://10.0.0.2:6969,notes=http://notes.internal:6969`). The server `CAPSA_HELIX_URL` names is the home — it holds the tokens, the users and the settings. A name is 1 to 32 of `a-z`, `0-9`, `-` and `_`, never `home`; an address is `http(s)://host[:port]`, with no path and no query, masked wherever capsa quotes it. Unset or empty: no other database. Nothing is stored in or read from a named database yet: `capsa config check` asks each of them after the home and builds their indexes, and `config show` and `config export` carry the table. |
+| `CAPSA_HELIX_API_KEY_<NAME>` | *(empty)* | The bearer key of an authenticating proxy in front of the database named `NAME`: the name in upper case, `-` as `_`. A key for a database the table does not name is refused at load. Two names that differ by `-` for `_` are refused too: they would read one key. |
 | `CAPSA_HTTP_ADDR` | `127.0.0.1:8116` | Where the server listens. Loopback by default: expose it deliberately, behind TLS. |
 | `CAPSA_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `CAPSA_LOG_FORMAT` | `text` | `text` for a terminal, `json` for a log pipeline. |
@@ -403,7 +407,7 @@ Any OpenAI-compatible `/embeddings` endpoint works; the model must produce vecto
 | Provider | `CAPSA_EMBEDDINGS_BASE_URL` | `CAPSA_EMBEDDINGS_MODEL` | Key |
 | --- | --- | --- | --- |
 | OpenRouter | `https://openrouter.ai/api/v1` | `perplexity/pplx-embed-v2-context-0.6b` (the default) | yes |
-| Ollama, native or Docker | `http://127.0.0.1:11434/v1` with native capsa; `http://host.docker.internal:11434/v1` on Docker Desktop; `http://ollama:11434/v1` for a service named `ollama` on the same Compose network. `bge-m3` or `qwen3-embedding:0.6b` | no |
+| Ollama, native or Docker | `http://127.0.0.1:11434/v1` with native capsa; `http://host.docker.internal:11434/v1` on Docker Desktop; `http://ollama:11434/v1` for a service named `ollama` given `tools`, capsa's network in the Compose file. `bge-m3` or `qwen3-embedding:0.6b` | no |
 | Text Embeddings Inference | `http://127.0.0.1:8080/v1` | whatever TEI serves | no |
 | OpenAI | `https://api.openai.com/v1` | `text-embedding-3-small` or `-large` | yes |
 
@@ -439,7 +443,7 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 | `capsa hook` | `session-start`: `--bundle`/`-b SLUG`, `--limit`/`-n` (0 to 100; 0 is 10), `--format`/`-f` (`text`, the default; `json`); `pre-compact`: `--summary` | For a host's hook. `session-start` prints where the work stood — the token, the open and the held tasks of the bundle named, the last changes — as at most 40 lines or one JSON document; `pre-compact` prints the line that names the checkpoint skill, or with `--summary` the instruction for a compaction summary. Both exit 0 whatever they meet, 2 on a usage error ([docs/hooks.md](docs/hooks.md)). |
 | `capsa config show` | `--json`/`-j` | Every `CAPSA_*` setting with the value in effect — a table or one JSON document — secrets masked. No server. |
 | `capsa config export` | `--out`/`-o`, `--format`/`-f` (`env`, the default; `json`), `--redact`/`-r`, `--force` | The shared settings as one `0600` env file for another machine. The file holds the keys themselves, so without `--redact` `--out` is required. |
-| `capsa config check` | none | On the other machine, with `ENV_FILE` naming the export: the server reached and ready, its indexes built, the embedding model this machine would use. Exits 1 when the server could not be reached. |
+| `capsa config check` | none | On the other machine, with `ENV_FILE` naming the export: the server reached and ready, its indexes built, the embedding model this machine would use. Exits 1 when the server could not be reached. Every database of `CAPSA_HELIX_DATABASES` is asked after the home and named with what it answered; the exit is 1 when any of them is not ready. |
 | `capsa eval` | `run`, `score`, `compare` | Measures retrieval through the product and sets one run against another with a gate ([measure](#measure)). |
 | `capsa version` | none | Prints the version. |
 
