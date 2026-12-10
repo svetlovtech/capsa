@@ -9,16 +9,10 @@ func TestCoreStubs(t *testing.T) {
 	familyStubs(t, "core", []string{
 		"ConceptFilesByKeys",
 		"DeleteConceptsNotIn",
-		"GetConcept",
-		"GetConceptOf",
 		"GetVersion",
 		"ImportBases",
 		"ListChunksOf",
 		"ListConceptChunks",
-		"ListConceptContents",
-		"ListConcepts",
-		"ListConceptsByType",
-		"ListConceptsPage",
 		"ListPendingChunks",
 		"ListPendingChunksAfter",
 		"ListPendingChunksOf",
@@ -28,8 +22,5 @@ func TestCoreStubs(t *testing.T) {
 		"SetChunkEmbeddings",
 		"StoreChunkVectors",
 		"StoredHashes",
-		"UpsertConcept",
-		"UpsertConceptIn",
-		"UpsertConceptInSeq",
 	})
 }

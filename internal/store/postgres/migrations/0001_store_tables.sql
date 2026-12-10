@@ -96,9 +96,10 @@ CREATE UNIQUE INDEX tags_by_name ON tags (name);
 CREATE TABLE concept_tags (
     concept_id bigint NOT NULL REFERENCES concepts (id) ON DELETE CASCADE,
     tag_id     bigint NOT NULL REFERENCES tags (id),
+    position   integer NOT NULL,
     PRIMARY KEY (concept_id, tag_id)
 );
-COMMENT ON TABLE concept_tags IS 'The tags of a concept: a search and a listing filter by a tag through this table.';
+COMMENT ON TABLE concept_tags IS 'The tags of a concept: a search and a listing filter by a tag through this table. position is the tag''s place among the concept''s tags, as its file names them.';
 -- The concepts carrying a tag.
 CREATE INDEX concept_tags_of_tag ON concept_tags (tag_id, concept_id);
 
