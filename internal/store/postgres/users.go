@@ -15,7 +15,8 @@ import (
 // reaches a log line, an error or an answer (store.User, store.Session).
 //
 // Time is the database's clock. A session's two times are written by one statement from one reading of now(),
-// and a session is judged where it is read, on the same clock.
+// and a session is judged where it is read, on the same clock. A user's id and a session's id are uuids the
+// database makes, in the form every API hands out.
 
 // idxUserLogin is the unique index of the logins: its violation is a login that is taken. sessions_by_hash, the
 // session's, refuses a session made twice under one hash, a caller's bug: its refusal is the index's own.
@@ -104,7 +105,7 @@ func (s *Store) CreateUser(ctx context.Context, login, passwordHash string, audi
 	}
 	insert := func(q userDB) (*store.User, error) {
 		u, err := scanUser(q.QueryRowContext(ctx, `INSERT INTO users (id, login, password_hash, created_at)
-			VALUES ($1, $2, $3, now()) RETURNING `+userColumns, newUUID(), login, passwordHash).Scan)
+			VALUES (gen_random_uuid()::text, $1, $2, now()) RETURNING `+userColumns, login, passwordHash).Scan)
 		if err != nil {
 			return nil, loginTaken(mapErr(err))
 		}
@@ -278,9 +279,9 @@ func (s *Store) CreateSession(ctx context.Context, userID, hash string, ttl time
 	const op = "create session"
 	insert := func(q userDB) (*store.Session, error) {
 		sess, err := scanSession(q.QueryRowContext(ctx, `INSERT INTO sessions (id, user_id, hash, created_at, expires_at, data)
-			SELECT $1, u.id, $3, now(), now() + $4::bigint * interval '1 microsecond', jsonb_build_object('user_login', u.login)
-			FROM users u WHERE u.id = $2
-			RETURNING `+sessionColumns, newUUID(), userID, hash, ttl.Microseconds()).Scan)
+			SELECT gen_random_uuid()::text, u.id, $1, now(), now() + $2::bigint * interval '1 microsecond', jsonb_build_object('user_login', u.login)
+			FROM users u WHERE u.id = $3
+			RETURNING `+sessionColumns, hash, ttl.Microseconds(), userID).Scan)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, store.ErrNotFound
 		}

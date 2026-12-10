@@ -43,10 +43,10 @@ type querier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-func (d conceptData) raw() ([]byte, error) {
+func (d *conceptData) raw() ([]byte, error) {
 	raw, err := json.Marshal(d) //nolint:errchkjson // a concept's fields are strings, numbers and JSON
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("a concept's data: %w", err)
 	}
 	return raw, nil
 }
@@ -102,7 +102,7 @@ func tagsOf(ctx context.Context, q querier, conceptID int64) ([]string, error) {
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var tags []string
 	for rows.Next() {
 		var name string
@@ -124,16 +124,16 @@ func (s *Store) GetConcept(ctx context.Context, bundleID, path string) (*store.C
 		}
 		return nil, fmt.Errorf("get concept: %w", mapErr(err))
 	}
-	return s.getConcept(ctx, slug+"/"+path)
+	return s.conceptByKey(ctx, slug+"/"+path)
 }
 
 // GetConceptOf is GetConcept for a caller that has the bundle: the concept by its key alone.
 func (s *Store) GetConceptOf(ctx context.Context, b *store.Bundle, path string) (*store.Concept, error) {
-	return s.getConcept(ctx, b.Slug+"/"+path)
+	return s.conceptByKey(ctx, b.Slug+"/"+path)
 }
 
-// getConcept reads one concept by its key with its tags; one that is not there is ErrNotFound.
-func (s *Store) getConcept(ctx context.Context, key string) (*store.Concept, error) {
+// conceptByKey reads one concept by its key with its tags; one that is not there is ErrNotFound.
+func (s *Store) conceptByKey(ctx context.Context, key string) (*store.Concept, error) {
 	c, err := scanConcept(s.db.QueryRowContext(ctx, `SELECT `+conceptColumns+` FROM concepts c WHERE c.key = $1`, key).Scan)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
