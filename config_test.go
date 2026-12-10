@@ -82,7 +82,7 @@ const (
 )
 
 // settings are every variable LoadConfig reads.
-var settings = []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", envHelixDatabases, "CAPSA_HTTP_ADDR", envLogLevel, envLogFormat,
+var settings = []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", envDatabaseURL, envHelixDatabases, "CAPSA_HTTP_ADDR", envLogLevel, envLogFormat,
 	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,

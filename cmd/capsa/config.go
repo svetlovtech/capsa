@@ -71,6 +71,8 @@ var configSettings = []setting{
 		note: "the HelixDB server capsa talks to"},
 	{name: "CAPSA_HELIX_API_KEY", value: func(c *capsa.Config) string { return c.HelixAPIKey }, secret: true, scope: shared,
 		note: "the bearer key of an authenticating proxy in front of the server; empty for a server reached directly"},
+	{name: "CAPSA_DATABASE_URL", value: func(c *capsa.Config) string { return c.DatabaseURL }, dsn: true, scope: shared,
+		note: "the PostgreSQL database capsa opens: a connection string in the URL form"},
 	{name: "CAPSA_HELIX_DATABASES", value: databasesOf, dsnList: true, scope: shared,
 		note: "the other databases of the installation, name=address apart by commas; the server CAPSA_HELIX_URL names is the home"},
 	// A pattern: a row is made at run for each database the table names, in settingsOf.
@@ -307,8 +309,11 @@ func isURL(dsn string) bool {
 	return err == nil && u.Host != ""
 }
 
-// maskDSN is the server's address with its password under ***.
+// maskDSN is the server's address with its password under ***; empty stays empty.
 func maskDSN(dsn string) string {
+	if dsn == "" {
+		return ""
+	}
 	if !isURL(dsn) {
 		return "(not a URL)"
 	}
@@ -316,8 +321,11 @@ func maskDSN(dsn string) string {
 	return masked
 }
 
-// redactDSN is maskDSN with a placeholder; changed says whether there was one.
+// redactDSN is maskDSN with a placeholder; changed says whether there was one. An empty address is nobody's.
 func redactDSN(dsn string) (string, bool) {
+	if dsn == "" {
+		return "", false
+	}
 	if !isURL(dsn) {
 		return "(not a URL)", true
 	}

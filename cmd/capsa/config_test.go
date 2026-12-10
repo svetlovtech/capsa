@@ -23,6 +23,7 @@ const (
 	cmdConfig           = "config"
 	keyURL              = "url"
 	envHelixURL         = "CAPSA_HELIX_URL"
+	envDatabaseURL      = "CAPSA_DATABASE_URL"
 	envHelixAPIKey      = "CAPSA_HELIX_API_KEY"
 	envHelixDatabases   = "CAPSA_HELIX_DATABASES"
 	envHTTPAddr         = "CAPSA_HTTP_ADDR"

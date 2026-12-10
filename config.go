@@ -6,6 +6,7 @@ package capsa
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -26,6 +27,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/usage"
 )
 
@@ -67,6 +69,10 @@ const (
 	maxDatabaseName = 32
 )
 
+// envDatabaseURL names the home database: a PostgreSQL connection string in the URL form. It may carry a
+// password, so it is masked wherever capsa quotes it.
+const envDatabaseURL = "CAPSA_DATABASE_URL"
+
 // Database is one HelixDB server of the table, meant for content. The home is not among them.
 type Database struct {
 	// Name is how a bundle's slug names it: 1 to 32 runes of a-z, 0-9, - and _, and never "home".
@@ -101,6 +107,9 @@ type Config struct {
 	// HelixAPIKey is the bearer key of an authenticating proxy in front of it; empty for a server reached directly.
 	HelixURL    string
 	HelixAPIKey string
+	// DatabaseURL is the PostgreSQL database capsa opens (CAPSA_DATABASE_URL): a connection string in the URL
+	// form, which may carry a password. One of it and HelixURL is named: a process passes one door.
+	DatabaseURL string
 	// Databases are the other HelixDB servers of the installation (CAPSA_HELIX_DATABASES), in the order named:
 	// each meant for content — nothing is stored in or read from one yet — with its key when an
 	// authenticating proxy stands in front of it. The home — the server CAPSA_HELIX_URL names, which holds
@@ -237,6 +246,7 @@ func defaultConfig() Config {
 	return Config{
 		HelixURL:                   strings.TrimSpace(os.Getenv("CAPSA_HELIX_URL")),
 		HelixAPIKey:                strings.TrimSpace(os.Getenv("CAPSA_HELIX_API_KEY")),
+		DatabaseURL:                strings.TrimSpace(os.Getenv(envDatabaseURL)),
 		HTTPAddr:                   envOr("CAPSA_HTTP_ADDR", defaultHTTPAddr),
 		LogLevel:                   envOr("CAPSA_LOG_LEVEL", "info"),
 		LogFormat:                  envOr("CAPSA_LOG_FORMAT", "text"),
@@ -569,6 +579,9 @@ func (c *Config) Validate() error {
 	if err := c.validateDatabases(); err != nil {
 		return err
 	}
+	if err := c.validateDoor(); err != nil {
+		return err
+	}
 	if err := c.validateDatabase(); err != nil {
 		return err
 	}
@@ -614,13 +627,30 @@ func (c *Config) validatePrices() error {
 	return nil
 }
 
+// validateDoor: a database is named by one of the two settings, never by both, and a connection string is in the
+// form the door opens. Its value is not echoed: one carries a password.
+func (c *Config) validateDoor() error {
+	if c.DatabaseURL == "" {
+		return nil
+	}
+	if c.HelixURL != "" {
+		return errors.New("CAPSA_DATABASE_URL and CAPSA_HELIX_URL are both set: capsa opens one database, so name the one it is to open")
+	}
+	if err := postgres.CheckURL(c.DatabaseURL); err != nil {
+		return fmt.Errorf("CAPSA_DATABASE_URL %w", err)
+	}
+	return nil
+}
+
 // validateDatabase: the graph's address is required and an http(s) URL with a host; the width is in the range a provider takes.
 func (c *Config) validateDatabase() error {
-	if c.HelixURL == "" {
+	if c.HelixURL == "" && c.DatabaseURL == "" {
 		return errors.New("CAPSA_HELIX_URL is required (http://host:6969, the HelixDB server)")
 	}
-	if err := httpURL(c.HelixURL); err != nil {
-		return fmt.Errorf("CAPSA_HELIX_URL must be an http(s) URL with a host, got %q", maskURL(c.HelixURL))
+	if c.HelixURL != "" {
+		if err := httpURL(c.HelixURL); err != nil {
+			return fmt.Errorf("CAPSA_HELIX_URL must be an http(s) URL with a host, got %q", maskURL(c.HelixURL))
+		}
 	}
 	if c.EmbeddingsDim != 0 && (c.EmbeddingsDim < minEmbeddingsDim || c.EmbeddingsDim > maxEmbeddingsDim) {
 		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be from %d to %d, got %d", minEmbeddingsDim, maxEmbeddingsDim, c.EmbeddingsDim)
@@ -832,6 +862,69 @@ func (c *Config) NewRepoAt(ctx context.Context, client *helixdb.Client, width ui
 	return repo, nil
 }
 
+// reachTimeout is how long the door waits for the database to answer at a start.
+const reachTimeout = 30 * time.Second
+
+// NewStore is how every process reaches the database. It opens the one CAPSA_DATABASE_URL names, asks of it what
+// a start needs — the two extensions and pg_textsearch's library, which capsa verifies and never installs —
+// brings it to the schema this binary carries (the ledger) and answers the store on it, as a store.Store. The
+// caller closes the store at its end. What is missing is capsa's own error under the setting's name, and no
+// error carries the address: the server's message is left at the store, and its code alone stands in its place.
+func (c *Config) NewStore(ctx context.Context) (store.Store, error) {
+	db, err := postgres.Open(c.DatabaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("%s %w", envDatabaseURL, err)
+	}
+	st, err := openStore(ctx, db)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("%s: %w", envDatabaseURL, doorWord(err))
+	}
+	// The normalisation is read by a write and by a search alike: set here, before the first statement.
+	st.SetNormalisedWords(c.FTSNorm)
+	return st, nil
+}
+
+// openStore is NewStore on an open database: what a start asks of it, then the ledger.
+func openStore(ctx context.Context, db *sql.DB) (store.Store, error) {
+	reach, cancel := context.WithTimeout(ctx, reachTimeout)
+	defer cancel()
+	if err := postgres.Require(reach, db); err != nil {
+		return nil, err //nolint:wrapcheck // capsa's own error; NewStore words it under the setting's name
+	}
+	st, err := postgres.New(ctx, db)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // as Require's
+	}
+	return st, nil
+}
+
+// doorWord is the server's refusal in a person's words where a start meets the class: what to look at, never
+// what the server said. The error is wrapped, so its class is still told apart.
+func doorWord(err error) error {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("the database did not answer in %s: check the address and that the server runs (%w)", reachTimeout, err)
+	case errors.Is(err, context.Canceled):
+		return err
+	}
+	refused, ok := errors.AsType[*postgres.Error](err)
+	if !ok {
+		return err
+	}
+	switch refused.SQLState {
+	case "unknown":
+		return fmt.Errorf("the database does not answer, or its address is wrong; the server sent no code (%w)", err)
+	case "28P01", "28000":
+		return fmt.Errorf("the server refused the role or its password (%w)", err)
+	case "3D000":
+		return fmt.Errorf("the database is not on this server (%w)", err)
+	case "42501":
+		return fmt.Errorf("the role may not make the schema's tables in this database: give it the right, or name the owner's (%w)", err)
+	}
+	return err
+}
+
 // VectorWidth is the width the vector indexes are built at: the configured provider's, none without a provider.
 func (c *Config) VectorWidth() uint {
 	if c.EmbeddingsBaseURL == "" {
@@ -895,13 +988,13 @@ func httpURL(raw string) error {
 }
 
 // NewService builds the service the server and the CLI share, so that a search
-// or a claim over stdio is what it is over HTTP.
-func (c *Config) NewService(repo *store.Repo, provider embed.Provider, logger *slog.Logger) (*service.Service, error) {
+// or a claim over stdio is what it is over HTTP. It holds the store as the interface: whatever door it came by.
+func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slog.Logger) (*service.Service, error) {
 	reranker, err := c.NewReranker()
 	if err != nil {
 		return nil, err
 	}
-	return service.New(repo, provider, logger, service.Config{
+	return service.New(st, provider, logger, service.Config{
 		Reranker: reranker, RerankCandidates: c.RerankCandidates, RerankMinScore: c.RerankMinScore, TaskLease: c.TaskLease,
 		RerankWords: c.RerankWords, RerankVector: c.RerankVector,
 		Tools:                c.Tools,
