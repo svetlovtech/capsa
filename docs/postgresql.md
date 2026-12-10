@@ -359,6 +359,52 @@ suite's data — a few dozen chunks of 1024 dimensions, read with
 
 ## 6. The links
 
+A link is one row of `links`. The primary key on `src_id`, `kind` and `dst_id`
+holds one edge for a source, a target and a kind: a link made twice is one edge,
+and a concept's neighbours are each answered once, with no duplicate to take away.
+
+- `ListNeighbors` is one statement over the two directions: the edges that leave
+  the concept, on the primary key, and those that reach it, on
+  `links_to_concept`, united and ordered by path, kind and direction. A link to
+  itself is both ways.
+- `ListDependsOn` reads the `depends_on` edges of the concepts given, with the
+  path and the status of each target. The target is joined with no condition on
+  its bundle: a dependency may point out of the bundle. No id is no statement.
+- `CountLinks` counts the edges that leave the concepts of one bundle.
+
+### The relink pass
+
+`RelinkSources` names the concepts to link again, in the order of their
+keys: the whole bundle, in pages of 500 behind the key, or those whose
+`link_paths` name a path. `link_paths` is an array in the concept's `data`.
+`0007_concepts_naming_a_link.sql` makes a GIN index on `data->'link_paths'`
+under the default operator class, the one that answers `?` — a member of
+the array — by its key (`jsonb_path_ops` does not: the statement is read by
+a scan of the table then). The statement asks the expression as the index
+is written, under no `COALESCE`, and has no page: it answers the rows that
+name the path from the index, and no file of the bundle's other concepts
+is detoasted. This read follows every stored concept, in the path of a
+write. On 3,000 concepts, each naming one path (PostgreSQL 17.12,
+2026-12-10): 4 buffers, 0.05 ms by the index; the statement under
+`COALESCE`, a scan of the table — 55 buffers, 2.1 ms.
+
+`RelinkTo` is one transaction, and writes no audit row: a link is made from what
+the file already says. Its first statement judges the version the file was read
+at and locks the row until the commit (`WHERE key = $1 AND version = $2`). No
+row means the source was rewritten since its file was read: nothing is written
+and `(0, false, nil)` is the answer. Then the source's edges go, an edge is made
+per link whose target is stored, and `link_paths` becomes what the links name,
+in order.
+
+### The literal page
+
+`SearchLiteral` reads the stored file, never the chunks. A round is one
+statement: the next 128 concepts of the bundle behind the cursor, in the order
+of the keys, inside the token's restriction (`allowedBundles`, the rule of
+every search) and the filter's created range, its bounds placed as the filter
+places them. The needle is looked for in Go, line by line. The cursor is a key
+and a count of lines: not signed and not opaque.
+
 ## 7. The audit
 The audit log and the change feed over it, the query log, the usage and the
 tokens: each is a table `0001_store_tables.sql` made, and none holds OKF

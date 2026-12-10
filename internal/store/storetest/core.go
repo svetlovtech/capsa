@@ -691,7 +691,7 @@ func Core(t *testing.T, newStore Factory) {
 		other := seedBundle(t, r, "other")
 		res := putChunked(t, r, kb, "a", "x", "y", "z")
 		putChunked(t, r, other, "b", "w")
-		n, err := r.SetChunkEmbeddings(ctx, res.ID, 1, pathOld, []int{0, 1, 2}, [][]float32{unitVector(1), unitVector(2), unitVector(3)})
+		n, err := r.SetChunkEmbeddings(ctx, res.ID, 1, modelOld, []int{0, 1, 2}, [][]float32{unitVector(1), unitVector(2), unitVector(3)})
 		require.NoError(t, err)
 		require.Equal(t, 3, n)
 
@@ -714,7 +714,7 @@ func Core(t *testing.T, newStore Factory) {
 		pending, stale = counts(other.ID, modelNew)
 		assert.Equal(t, 1, pending)
 		assert.Equal(t, 0, stale)
-		pending, stale = counts("", pathOld)
+		pending, stale = counts("", modelOld)
 		assert.Equal(t, 1, pending, "for the model that made them")
 		assert.Equal(t, 0, stale)
 		// With no model named only a missing vector counts: b's chunk.
@@ -725,7 +725,7 @@ func Core(t *testing.T, newStore Factory) {
 		list, err := r.ListPendingChunks(ctx, 10, modelNew)
 		require.NoError(t, err)
 		assert.Len(t, list, 4, "the whole corpus again, b's vectorless chunk among it")
-		page, _, _, err := r.ListConceptChunks(ctx, &store.ChunkPage{Slug: "kb", Identity: pathOld})
+		page, _, _, err := r.ListConceptChunks(ctx, &store.ChunkPage{Slug: "kb", Identity: modelOld})
 		require.NoError(t, err)
 		require.Len(t, page, 1)
 		require.Len(t, page[0].Chunks, 3)
@@ -922,7 +922,6 @@ func fingerprint(heading, text string) string {
 // The literals of the core's tests: the actors of a write, the bodies of a concept, and the id of a concept that
 // was never stored.
 const (
-	actorImport = "import"
 	actorEditor = "editor"
 	actorAgent  = "agent"
 
@@ -933,7 +932,8 @@ const (
 	textTwo   = "two"
 	textThree = "three"
 
-	goneID = int64(1) << 40
+	modelNew = "new"
+	modelOld = "the-old-model"
 )
 
 // coreConcept is a stored concept as the service builds one: any text that changes when the content does stands
