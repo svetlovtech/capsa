@@ -1,7 +1,6 @@
 package postgres_test
 
 import (
-	"context"
 	"database/sql"
 	"strings"
 	"testing"
@@ -29,16 +28,16 @@ func claimant(holder string) store.Claimant {
 	return store.Claimant{Holder: holder, Session: "session-1"}
 }
 
-func rankOf(t *testing.T, r store.Store, slug, path string) *int64 {
+func rankOfTheTask(t *testing.T, r store.Store) *int64 {
 	t.Helper()
-	tasks, err := r.ListConceptsByType(t.Context(), slug, "Task", store.TypedQuery{})
+	tasks, err := r.ListConceptsByType(t.Context(), "kb", "Task", store.TypedQuery{})
 	require.NoError(t, err)
-	for _, task := range tasks {
-		if task.Path == path {
-			return task.Rank
+	for i := range tasks {
+		if tasks[i].Path == "a" {
+			return tasks[i].Rank
 		}
 	}
-	t.Fatalf("no task %s", path)
+	t.Fatal("no task a")
 	return nil
 }
 
@@ -130,7 +129,7 @@ func TestTaskClaimRefusals(t *testing.T) {
 	_, ok, err = r.GetTaskLease(ctx, task.ID)
 	require.NoError(t, err)
 	assert.False(t, ok, "a refused claim wrote no lease")
-	_, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "", "tok1", store.Claimant{Holder: "h", Harness: "bad harness"}, time.Minute)
+	_, _, err = r.ClaimNextReadyTaskIn(ctx, b, "", "tok1", store.Claimant{Holder: "h", Harness: "bad harness"}, time.Minute)
 	require.ErrorIs(t, err, store.ErrBadClaimant)
 
 	// A task whose status is not one a claim takes: cancelled.
@@ -350,11 +349,11 @@ func TestTaskRankIsTheBoardsOrder(t *testing.T) {
 	b, err := r.UpsertBundle(ctx, "kb", "KB", "", "0.3", nil)
 	require.NoError(t, err)
 	task := seedTask(t, r, b, "a", "open")
-	require.NotNil(t, rankOf(t, r, "kb", "a"), "a task is written with a rank: its creation time")
+	require.NotNil(t, rankOfTheTask(t, r), "a task is written with a rank: its creation time")
 
 	err = r.SetTaskRank(ctx, task.ID, 500, "tok1", store.AuditRow{TokenID: "tok1"}, b, "a")
 	require.NoError(t, err)
-	assert.Equal(t, int64(500), *rankOf(t, r, "kb", "a"))
+	assert.Equal(t, int64(500), *rankOfTheTask(t, r))
 	err = r.SetTaskRank(ctx, task.ID, 500, "tok1", store.AuditRow{TokenID: "tok1"}, b, "elsewhere")
 	require.ErrorIs(t, err, store.ErrNotFound)
 	err = r.SetTaskRank(ctx, task.ID, 500, "tok1", store.AuditRow{TokenID: "tok1"}, nil, "")
@@ -373,20 +372,18 @@ func TestTaskRankIsTheBoardsOrder(t *testing.T) {
 	var held *store.LeaseHeldError
 	require.ErrorAs(t, err, &held)
 	assert.Equal(t, "holder-2", held.Holder)
-	assert.Equal(t, int64(500), *rankOf(t, r, "kb", "a"))
+	assert.Equal(t, int64(500), *rankOfTheTask(t, r))
 
 	// A renumber is guarded by the rank that was read.
 	written, err := r.RenumberTaskRanks(ctx, []store.TaskRank{
-		{ID: task.ID, Path: "a", Was: rankPtr(int64(999)), Becomes: 20},
-		{ID: task.ID, Path: "a", Was: rankPtr(int64(500)), Becomes: 10},
+		{ID: task.ID, Path: "a", Was: new(int64(999)), Becomes: 20},
+		{ID: task.ID, Path: "a", Was: new(int64(500)), Becomes: 10},
 		{ID: task.ID, Path: "a", Becomes: 30},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 1, written)
-	assert.Equal(t, int64(10), *rankOf(t, r, "kb", "a"))
+	assert.Equal(t, int64(10), *rankOfTheTask(t, r))
 }
-
-func rankPtr(v int64) *int64 { return &v }
 
 // releaseTask is a Task concept with status open, as a release stores it. Its content differs from the seed's.
 func releaseTask(b *store.Bundle, path string) *store.Concept {
@@ -432,12 +429,12 @@ func TestTaskWriteUnderAnotherTokensLeaseIsRefused(t *testing.T) {
 
 // waitForALockWait blocks until a session of this database waits on a lock: the statement the test holds a row
 // against has reached that row. It fails the test when none waits in time.
-func waitForALockWait(t *testing.T, ctx context.Context, db *sql.DB) {
+func waitForALockWait(t *testing.T, db *sql.DB) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		var waiting int
-		err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+		err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
 			WHERE NOT l.granted AND a.datname = current_database()`).Scan(&waiting)
 		require.NoError(t, err)
 		if waiting > 0 {
@@ -450,13 +447,13 @@ func waitForALockWait(t *testing.T, ctx context.Context, db *sql.DB) {
 
 // lockTask holds a task's row in a transaction of the test's own: FOR UPDATE taken, the transaction left open for
 // the test's statements and its commit, rolled back at the test's end when it never committed.
-func lockTask(t *testing.T, ctx context.Context, db *sql.DB, task int64) *sql.Tx {
+func lockTask(t *testing.T, db *sql.DB, task int64) *sql.Tx {
 	t.Helper()
-	held, err := db.BeginTx(ctx, nil)
+	held, err := db.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = held.Rollback() })
 	var id int64
-	require.NoError(t, held.QueryRowContext(ctx, `SELECT id FROM concepts WHERE id = $1 FOR UPDATE`, task).Scan(&id))
+	require.NoError(t, held.QueryRowContext(t.Context(), `SELECT id FROM concepts WHERE id = $1 FOR UPDATE`, task).Scan(&id))
 	return held
 }
 
@@ -470,7 +467,7 @@ func TestTaskClaimJudgesTheRowAgainAfterAWait(t *testing.T) {
 	require.NoError(t, err)
 	task := seedTask(t, r, b, "a", "open")
 
-	first := lockTask(t, ctx, db, task.ID)
+	first := lockTask(t, db, task.ID)
 	_, err = first.ExecContext(ctx, `UPDATE concepts SET lease_token = 'tok1', lease_claimed_at = now(),
 		lease_until = now() + interval '1 minute' WHERE id = $1`, task.ID)
 	require.NoError(t, err)
@@ -484,7 +481,7 @@ func TestTaskClaimJudgesTheRowAgainAfterAWait(t *testing.T) {
 		_, ok, err := r.ClaimTaskRowBy(ctx, task.ID, "tok2", claimant("second"), time.Minute)
 		second <- answered{ok, err}
 	}()
-	waitForALockWait(t, ctx, db)
+	waitForALockWait(t, db)
 	require.NoError(t, first.Commit())
 
 	got := <-second
@@ -513,7 +510,7 @@ func TestTaskJanitorKeepsALeaseRenewedUnderIt(t *testing.T) {
 		require.True(t, ok, "a lease that ran out")
 	}
 
-	first := lockTask(t, ctx, db, renewed.ID)
+	first := lockTask(t, db, renewed.ID)
 	type answered struct {
 		stale []store.StaleTask
 		err   error
@@ -523,7 +520,7 @@ func TestTaskJanitorKeepsALeaseRenewedUnderIt(t *testing.T) {
 		stale, err := r.ExpireTaskLeases(ctx, 10)
 		pass <- answered{stale, err}
 	}()
-	waitForALockWait(t, ctx, db)
+	waitForALockWait(t, db)
 	_, err = first.ExecContext(ctx, `UPDATE concepts SET lease_until = now() + interval '1 hour' WHERE id = $1`, renewed.ID)
 	require.NoError(t, err)
 	require.NoError(t, first.Commit())

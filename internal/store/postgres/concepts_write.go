@@ -87,7 +87,7 @@ func (s *Store) UpsertConceptInSeq(ctx context.Context, c *store.Concept, b *sto
 
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func (s *Store) writeConcept(ctx context.Context, c *store.Concept, b *store.Bundle, draft bool, actor string, o store.WriteOptions) (store.UpsertConceptResult, error) {
-	text, err := handoffOf(o, c, b)
+	text, err := handoffOf(&o, c, b)
 	if err != nil {
 		return store.UpsertConceptResult{}, err
 	}

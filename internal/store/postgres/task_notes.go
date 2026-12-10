@@ -49,7 +49,7 @@ const handoffNote = `INSERT INTO task_notes (concept_id, at, data)
 // handoffOf is the handoff a concept write carries as it is stored — "" when it carries none — and its refusals,
 // before anything is sent: a handoff is a note the write of a stored Task leaves, with its audit row and the token
 // that notes. A creation, a concept of another type and a write without its row leave none.
-func handoffOf(o store.WriteOptions, c *store.Concept, b *store.Bundle) (string, error) {
+func handoffOf(o *store.WriteOptions, c *store.Concept, b *store.Bundle) (string, error) {
 	if o.Handoff == "" {
 		return "", nil
 	}

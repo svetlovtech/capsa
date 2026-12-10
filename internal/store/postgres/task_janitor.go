@@ -111,7 +111,7 @@ func (s *Store) ExpireTaskLeases(ctx context.Context, limit int) ([]store.StaleT
 			return fmt.Errorf("%s: %w", op, err)
 		}
 		// The lowest ids of the union, each list being cut to limit already.
-		stale := append(ran, none...)
+		stale := slices.Concat(ran, none)
 		slices.SortFunc(stale, func(a, b staleTask) int { return cmp.Compare(a.id, b.id) })
 		stale = stale[:min(len(stale), limit)]
 		leased := make([]staleTask, 0, len(stale))

@@ -75,14 +75,14 @@ func releasesOf(t *testing.T, r store.Store) []store.AuditEntry {
 	return out
 }
 
-// auditRowsOf counts the audit rows of the action.
-func auditRowsOf(t *testing.T, r store.Store, action string) int {
+// noteRowsOf counts the audit rows of task.note.
+func noteRowsOf(t *testing.T, r store.Store) int {
 	t.Helper()
 	rows, err := r.RecentAudit(t.Context(), 500)
 	require.NoError(t, err)
 	n := 0
 	for _, row := range rows {
-		if row.Action == action {
+		if row.Action == store.ActionTaskNote {
 			n++
 		}
 	}

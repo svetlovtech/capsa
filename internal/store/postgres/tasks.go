@@ -110,8 +110,6 @@ func claimArgs(first any, tokenID string, who store.Claimant, lease time.Duratio
 
 // claim runs a claim's statement and reads the journal's head behind the task it took, in one transaction. No row
 // came back: unknown, not a task or taken, and nothing was written.
-//
-//nolint:gocritic // hugeParam: a Claimant travels by value everywhere, as the frozen signatures take it
 func (s *Store) claim(ctx context.Context, op, statement string, args []any) (store.ClaimedTaskRow, bool, error) {
 	var (
 		got     store.ClaimedTaskRow

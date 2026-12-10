@@ -49,7 +49,7 @@ func (s *Store) taskBundle(ctx context.Context, slug string) (string, error) {
 
 // laneRefused names what refused the lane: ErrNotFound when no Task of that bundle stands at that path, or its
 // lease is the caller's own; another token's lease as *store.LeaseHeldError, naming the holder and the end.
-func laneRefused(ctx context.Context, tx *sql.Tx, conceptID int64, bundleID string, path, tokenID string) error {
+func laneRefused(ctx context.Context, tx *sql.Tx, conceptID int64, bundleID, path, tokenID string) error {
 	var (
 		isTask, inBundle, at bool
 		l                    leaseRow

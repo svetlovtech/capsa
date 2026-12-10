@@ -124,7 +124,7 @@ func Tasks(t *testing.T, newStore Factory) {
 				}
 				after := releasesOf(t, r)
 				assert.Equal(t, tc.releases, len(after)-before, "the rows of task.release this write left")
-				assert.Zero(t, auditRowsOf(t, r, store.ActionTaskNote), "a handoff is the release's own row, never a row of its own")
+				assert.Zero(t, noteRowsOf(t, r), "a handoff is the release's own row, never a row of its own")
 				notes := notesOf(t, r, a.id)
 				assert.Len(t, notes, tc.notes)
 				for _, row := range after {

@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,11 @@ import (
 // noted writes a note as the service does: the audit row names the token.
 func noted(t *testing.T, r store.Store, b *store.Bundle, task int64, path, token, text string) (store.TaskNote, error) {
 	t.Helper()
-	return r.AddTaskNote(t.Context(), task, token, text, store.AuditRow{TokenID: token, Actor: actorAgent}, b, path)
+	note, err := r.AddTaskNote(t.Context(), task, token, text, store.AuditRow{TokenID: token, Actor: actorAgent}, b, path)
+	if err != nil {
+		return note, fmt.Errorf("add task note: %w", err)
+	}
+	return note, nil
 }
 
 // seedPlain stores a concept that is not a task, through the one write, and gives its id.
@@ -30,11 +35,12 @@ func seedPlain(t *testing.T, r store.Store, b *store.Bundle, path string) int64 
 // named; anything that is not the task of that bundle and path is not found. A note writes no version, and a refused
 // note writes no row.
 func addTaskNote(t *testing.T, r store.Store) {
+	t.Helper()
 	b := seedBundle(t, r, "journal")
 	me, other := tokenID(1), tokenID(2)
 
 	type arranged struct {
-		task   int64
+		task int64
 		own  string // the task's path
 		path string // where the note goes
 	}
@@ -92,7 +98,7 @@ func addTaskNote(t *testing.T, r store.Store) {
 			got := c.arrange(t)
 			path := got.path
 			before := versionOf(t, r, b, got.own)
-			rows := auditRowsOf(t, r, store.ActionTaskNote)
+			rows := noteRowsOf(t, r)
 			note, err := noted(t, r, b, got.task, path, c.token, c.text)
 			if c.refused == nil {
 				require.NoError(t, err)
@@ -105,11 +111,11 @@ func addTaskNote(t *testing.T, r store.Store) {
 				notes := notesOf(t, r, got.task)
 				require.Len(t, notes, 1)
 				assert.Equal(t, note, notes[0])
-				assert.Equal(t, rows+1, auditRowsOf(t, r, store.ActionTaskNote), "one row, under the lane")
+				assert.Equal(t, rows+1, noteRowsOf(t, r), "one row, under the lane")
 			} else {
 				require.ErrorIs(t, err, c.refused)
 				assert.Empty(t, notesOf(t, r, got.task), "a refused note is not there")
-				assert.Equal(t, rows, auditRowsOf(t, r, store.ActionTaskNote), "a refused note writes no row")
+				assert.Equal(t, rows, noteRowsOf(t, r), "a refused note writes no row")
 				var held *store.LeaseHeldError
 				if c.held {
 					require.ErrorAs(t, err, &held)
@@ -128,6 +134,7 @@ func addTaskNote(t *testing.T, r store.Store) {
 // The text's bound: one character at least, 2,000 at most, after trimming; longer is refused before anything is
 // sent.
 func addTaskNoteTextBound(t *testing.T, r store.Store) {
+	t.Helper()
 	b := seedBundle(t, r, "bound")
 	task := seedTask(t, r, b, "tasks/one")
 	me := tokenID(1)
@@ -164,6 +171,7 @@ func addTaskNoteTextBound(t *testing.T, r store.Store) {
 // The journal is newest first, by the note's own id; a page is one bound, and the next page starts at the last note
 // shown. The counts and the heads answer for the tasks asked about, and nothing for none.
 func listTaskNotes(t *testing.T, r store.Store) {
+	t.Helper()
 	ctx := t.Context()
 	b := seedBundle(t, r, "pages")
 	task := seedTask(t, r, b, "tasks/one")
@@ -241,6 +249,7 @@ func listTaskNotes(t *testing.T, r store.Store) {
 // a task with none answers the lease it answered before (Notes nil), and a claim that lost answers nothing of the
 // journal.
 func claimReadsTheJournalBack(t *testing.T, r store.Store) {
+	t.Helper()
 	b := seedBundle(t, r, "back")
 	task := seedTask(t, r, b, "tasks/one")
 	bare := seedTask(t, r, b, "tasks/bare")
@@ -276,6 +285,7 @@ func claimReadsTheJournalBack(t *testing.T, r store.Store) {
 // A note is not OKF content: the bundle's concepts are what they were, and no file's content carries a note — an
 // export writes none of it.
 func taskNoteIsNotOKFContent(t *testing.T, r store.Store) {
+	t.Helper()
 	b := seedBundle(t, r, "plain")
 	task := seedTask(t, r, b, "tasks/one")
 	_, err := noted(t, r, b, task, "tasks/one", tokenID(1), "the-journal-marker")

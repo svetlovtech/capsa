@@ -42,6 +42,7 @@ func leaseOf(t *testing.T, r store.Store, task int64) store.TaskLease {
 
 // Eight workers claim the same task at once: exactly one gets the lease. The store decides, not the scheduling.
 func claimRace(t *testing.T, r store.Store) {
+	t.Helper()
 	b := seedBundle(t, r, "race")
 	task := seedTask(t, r, b, "tasks/one")
 
@@ -80,6 +81,7 @@ func claimRace(t *testing.T, r store.Store) {
 // The lease's two times are the server's: taken and extended in one request, one clock — the difference is the
 // lease's length, to the millisecond.
 func leaseTimesAreTheServers(t *testing.T, r store.Store) {
+	t.Helper()
 	b := seedBundle(t, r, "clock")
 	task := seedTask(t, r, b, "tasks/one")
 
@@ -99,6 +101,7 @@ func leaseTimesAreTheServers(t *testing.T, r store.Store) {
 // loses; the renewal is the holder's alone while the lease is live; a lease that ran out is not renewed and leaves
 // the task free for anybody; a task in progress without a lease is claimable; the release is the holder's alone.
 func claimLifecycle(t *testing.T, r store.Store) {
+	t.Helper()
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
 	open := seedTask(t, r, b, "tasks/open")
@@ -192,6 +195,7 @@ func claimLifecycle(t *testing.T, r store.Store) {
 // Another token renews nothing and releases nothing — the lease that is not its own stays exactly as it was, ran out
 // or not.
 func renewAndReleaseAreTheHolders(t *testing.T, r store.Store) {
+	t.Helper()
 	b := seedBundle(t, r, "holders")
 	live := seedTask(t, r, b, "tasks/live")
 	ranOut := seedTask(t, r, b, "tasks/ran-out")
