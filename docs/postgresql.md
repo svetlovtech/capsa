@@ -152,3 +152,33 @@ The prune deletes folded rows alone: `id` up to the watermark and `at`
 before the time given, the oldest first, at most `limit`, in one statement.
 A log never folded keeps every row, and the statistics lose nothing of what
 is deleted.
+
+## The users and the sessions
+
+The console's login: twelve methods on `users` and `sessions`, two tables of
+the first migration. The family needed no migration of its own: the tables, a
+session's foreign key to its user and the three indexes serve every statement.
+
+| Index | What it serves |
+| --- | --- |
+| `users_by_login` (unique, `login`) | The read by a login, and the decision between creators of one login. |
+| `sessions_by_hash` (unique, `hash`) | The read of a session: one statement. |
+| `sessions_that_ran_out` (`expires_at`) | The janitor's page: `expires_at <= now()`, the earliest first, stopped by the limit. |
+
+The store hashes nothing and compares nothing: PBKDF2 and the comparison are
+the service's. `User.PasswordHash` and `Session.Hash` are never JSON, and no
+error and no audit row carries either. An audit row names the user by its id.
+
+| Statement | Clock | Answer |
+| --- | --- | --- |
+| `CreateSession`: one `INSERT`, `created_at` and `expires_at` from one reading of `now()` | The database's | `ExpiresAt - CreatedAt` is the ttl; an unknown user is `ErrNotFound`. |
+| `GetSession`: one `SELECT`, `expires_at > now()`, beside its user's `disabled_at` | The database's | Ran out or unknown: `ErrNotFound`; the user disabled: `ErrUserDisabled`. |
+| `ExpireSessions`: one `DELETE` of the page, each row found by its address | The database's | How many went; a live session is never taken; no audit row. |
+
+- `CreateUser` reads the login first. A creator that raced another is refused
+  by `users_by_login`, with the same `ErrLoginTaken`.
+- `SetUserDisabled` writes nothing for the state the user is in already: no
+  row, and `disabled_at` keeps its first time.
+- `DeleteSession` judges nothing. `DeleteUserSessions` writes one row, when
+  something went.
+- `ListUsers` has no bound: every user, in login order.

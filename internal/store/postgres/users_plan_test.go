@@ -1,0 +1,58 @@
+package postgres
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/testdb"
+)
+
+// The session's read and the janitor's page go through their indexes: neither reads the whole table. The
+// planner chooses by the table's size, so the table is given one.
+func TestTheSessionReadAndTheJanitorGoThroughTheirIndexes(t *testing.T) {
+	pg := testdb.NewPG(t)
+	ctx := t.Context()
+	db := pg.DB(t)
+	for _, extension := range []string{"vector", "pg_textsearch"} {
+		_, err := db.ExecContext(ctx, `CREATE EXTENSION `+extension)
+		require.NoError(t, err)
+	}
+	_, err := New(ctx, db)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO users (id, login, password_hash, created_at) VALUES ('u1', 'ada', 'held', now())`)
+	require.NoError(t, err)
+	// Sessions that end one second apart: a third ran out, the rest are live.
+	_, err = db.ExecContext(ctx, `INSERT INTO sessions (id, user_id, hash, created_at, expires_at, data)
+		SELECT 's' || g, 'u1', lpad(to_hex(g), 64, '0'), now() - interval '3 hours',
+			now() - interval '3 hours' + make_interval(secs => g), jsonb_build_object('user_login', 'ada')
+		FROM generate_series(1, 20000) g`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `ANALYZE sessions`)
+	require.NoError(t, err)
+
+	plan := func(query string, args ...any) string {
+		rows, err := db.QueryContext(ctx, `EXPLAIN (COSTS OFF) `+query, args...)
+		require.NoError(t, err)
+		defer rows.Close()
+		var lines []string
+		for rows.Next() {
+			var line string
+			require.NoError(t, rows.Scan(&line))
+			lines = append(lines, line)
+		}
+		require.NoError(t, rows.Err())
+		return strings.Join(lines, "\n")
+	}
+
+	read := plan(getSessionSQL, strings.Repeat("0", 59)+"abc")
+	assert.Contains(t, read, "Index Scan using sessions_by_hash on sessions s", read)
+	assert.NotContains(t, read, "Seq Scan on sessions", read)
+	janitor := plan(expireSQL, 256)
+	assert.Contains(t, janitor, "Index Scan using sessions_that_ran_out on sessions", janitor)
+	assert.Contains(t, janitor, "Index Cond: (expires_at <= now())", janitor)
+	assert.Contains(t, janitor, "Tid Scan on sessions", janitor)
+	assert.NotContains(t, janitor, "Seq Scan on sessions", janitor)
+}
