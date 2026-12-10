@@ -12,7 +12,7 @@
 - **search** — `memory_search` and `memory_grep` take `created_after` and `created_before` (a stamp with its offset, or a full date): only the concepts first written between the two times, in the vector and in the word mode.
 - **api** — `GET /api/v1/search` takes what `memory_search` takes: `path_prefix`, `stale`, `created_after` and `created_before`.
 - **adminui** — System — State has «Use of the models»: what the embeddings endpoint and the reranker were asked, today and over 7, 30 or 90 days — the calls, the texts and the tokens the provider's answer reported, and an estimate in USD at the operator's price; with no price the tokens stand alone, and the console writes no setting.
-- **adminui** — the Search screen takes a created range, written from a day to a day: each day is whole, an empty one leaves that side open, the answer's caption names the range, and a «from» later than its «to» is refused on the screen and never sent.
+- **adminui** — the Search screen takes a created range, written from a day to a day: a day is the browser's own, each day is whole, an empty one leaves that side open, the answer's caption names the range, and a «from» later than its «to» is refused on the screen and never sent.
 
 ### Changed
 

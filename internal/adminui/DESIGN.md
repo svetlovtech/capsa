@@ -161,9 +161,12 @@ alone, never in the address, a link or a history row; the request is
 The created range is two day controls read as one line, «Written from» and
 «to»: only the concepts first written between the days, by the store's time
 of a first write — never a date of the document's. An empty day leaves that
-side open, and both send no parameter. A «to» day is whole: it goes as the
-next day's date, since the server reads a full date as its midnight UTC and
-holds both bounds inclusive. A «from» later than its «to» is refused on the
+side open, and both send no parameter. A day is the person's, of the
+browser's zone as `When` reads a stamp: each leg goes as the first instant of
+its day, a stamp with its offset, so a concept the `When` column shows on a
+day is in that day wherever the browser stands. A «to» day is whole: it goes
+as the next day's first instant, since the server holds both bounds inclusive.
+A «from» later than its «to» is refused on the
 screen before it is asked — one line under the form, naming the two days —
 and never sent, whichever way the search is started. The days stay with the
 screen's last state, and the caption names the range the answer ran with: the
@@ -536,7 +539,9 @@ moments in UTC in a drawer under the card while it is hovered or holds the focus
 unparsable time is «never» on Tokens' Last used
 and «—» elsewhere. Ages are computed as a page renders; no timer redraws. Not a
 stamp: a chart's days are a scale (`dayKey`, the server's UTC days), and Board's
-«Updated N s ago» is the poll's line, in seconds.
+«Updated N s ago» is the poll's line, in seconds. The Search's created range
+takes the browser's zone as `When` does: a day picked there goes as the first
+instant of that day in it, a «to» day as the next day's.
 
 ### The dead ends
 

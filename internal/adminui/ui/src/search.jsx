@@ -20,9 +20,10 @@ import * as walker from './walker.js'
 // /search#again-<id>. The query is content: it lives in the page's memory
 // alone — never in the URL, never in a storage.
 // The created range is two days, «Written from» and «to» (search-range.js):
-// a «to» day goes as the day after it, since the server holds both bounds
-// inclusive and reads a full date as its midnight UTC — the day whole. A
-// «from» later than its «to» is refused on the screen and never asked.
+// each goes as the first instant of its day in the browser's zone, and a «to»
+// day as the next day's — the day whole, since the server holds both bounds
+// inclusive. A «from» later than its «to» is refused on the screen and never
+// asked.
 
 // shown is what the screen showed when it was left: the way back from a hit
 // (walker.js) finds its results as they were, and asks for nothing again.
@@ -378,9 +379,10 @@ export default function SearchScreen() {
 }
 
 // Written is the created range: two days on one line, read as a sentence —
-// written from a day to a day. The days are the store's, the time of a
-// concept's first write; an empty one leaves its side open, and the «to» day
-// is whole. A refused range marks both days and names its line to them.
+// written from a day to a day. The days are the person's, those of the When
+// column; the time is the store's, a concept's first write. An empty one
+// leaves its side open, and the «to» day is whole. A refused range marks both
+// days and names its line to them.
 function Written({ value, refused, onChange }) {
   return (
     <div className="written" role="group" aria-labelledby="written-name">
@@ -393,7 +395,7 @@ function Written({ value, refused, onChange }) {
           id="written-from"
           type="date"
           autoComplete="off"
-          title="Only the concepts first written from this day on — the time of the first write, as the store keeps it. Empty leaves this side open."
+          title="Only the concepts first written from this day on — the time of the first write, as the store keeps it. The days are those of the When column. Empty leaves this side open."
           value={value.from}
           aria-labelledby="written-name written-from-name"
           aria-invalid={refused || undefined}
@@ -409,7 +411,7 @@ function Written({ value, refused, onChange }) {
           id="written-to"
           type="date"
           autoComplete="off"
-          title="Only the concepts first written up to this day, the day whole. Empty leaves this side open."
+          title="Only the concepts first written up to this day, the day whole — the time of the first write, as the store keeps it. The days are those of the When column. Empty leaves this side open."
           value={value.to}
           aria-labelledby="written-name written-to-name"
           aria-invalid={refused || undefined}

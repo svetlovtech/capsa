@@ -370,8 +370,9 @@ func TestTheReplaySetsTheRerankerControl(t *testing.T) {
 }
 
 // TestTheSearchScreenTakesACreatedRange: the Search screen sends the two days
-// of its created range through search-range.js — a «to» day as the day after
-// it, so the day is whole — and refuses on the screen, before anything is
+// of its created range through search-range.js — each as the first instant of
+// the browser's own day, a «to» day as the next day's, so the day is whole —
+// and refuses on the screen, before anything is
 // asked, a «from» later than its «to», whichever way the search is reached.
 // Each leg's answer carries the range it ran with, for its caption, and the
 // last state keeps the days. The query log's row names no range: a search run
@@ -381,8 +382,11 @@ func TestTheSearchScreenTakesACreatedRange(t *testing.T) {
 	search := sources(t, ".jsx")["ui/src/search.jsx"]
 	rng := sources(t, ".js")["ui/src/search-range.js"]
 	assert.Contains(t, search, "from './search-range.js'", "the range's functions are the module's, which the node tests hold")
-	assert.Contains(t, rng, "out.created_after = from")
-	assert.Contains(t, rng, "out.created_before = nextDay(to)", "a «to» day goes as the day after it")
+	assert.Contains(t, rng, "out.created_after = dayStamp(from)", "a «from» day goes as its first instant")
+	assert.Contains(t, rng, "out.created_before = dayStamp(nextDay(to))", "a «to» day goes as the next day's first instant")
+	assert.Contains(t, rng, "at.setFullYear(", "the day's instant is the browser's zone's, the year as written")
+	assert.Equal(t, 2, strings.Count(search, "The days are those of the When column."), "each day's tooltip says whose days they are")
+	assert.NotContains(t, search, "UTC", "the screen says nothing of UTC")
 	assert.Contains(t, rng, "if (from && to && from > to) return null", "a «from» later than its «to» names no parameters")
 
 	// The refusal stands before the request, and one place asks the route.
