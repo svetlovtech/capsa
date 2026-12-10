@@ -8,19 +8,12 @@ import "testing"
 func TestCoreStubs(t *testing.T) {
 	familyStubs(t, "core", []string{
 		"ConceptFilesByKeys",
-		"DeleteConceptsNotIn",
-		"GetVersion",
-		"ImportBases",
 		"ListChunksOf",
 		"ListConceptChunks",
 		"ListPendingChunks",
 		"ListPendingChunksAfter",
 		"ListPendingChunksOf",
-		"ListVersions",
-		"ListVersionsPage",
-		"MissingConcepts",
 		"SetChunkEmbeddings",
 		"StoreChunkVectors",
-		"StoredHashes",
 	})
 }
