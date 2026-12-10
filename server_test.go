@@ -61,7 +61,7 @@ func TestServerWiresEverything(t *testing.T) {
 
 	// Routes: health open, the admin API behind the admin scope, MCP at /mcp. Every
 	// request is made from loopback under a loopback host: httptest's own peer is
-	// not, and the console answers a loopback peer alone.
+	// not, and the console answers a loopback peer under a loopback name alone.
 	get := func(method, path, token string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, http.NoBody)
@@ -103,7 +103,7 @@ func TestServerWiresEverything(t *testing.T) {
 	legacyScript := get(http.MethodGet, "/admin/legacy/static/app.js", "")
 	assert.Equal(t, http.StatusOK, legacyScript.Code)
 	assert.Equal(t, adminPage.Body.String(), legacyScript.Body.String())
-	// The console and its login answer a loopback peer alone, with a session, a bearer or nothing; the bearer routes answer as they did.
+	// The console and its login answer a loopback peer under a loopback name alone, with a session, a bearer or nothing; the bearer routes answer as they did.
 	outside := func(method, path, token string) int {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, http.NoBody) // the peer: 192.0.2.1
@@ -236,7 +236,7 @@ func TestStartNamesTheConsoleLoopbackRule(t *testing.T) {
 		}
 		assert.Contains(t, out.String(), "level=INFO", tt.addr)
 		assert.Contains(t, out.String(), "addr="+tt.addr, tt.addr)
-		assert.Contains(t, out.String(), "capsa: the console and the login answer a loopback peer alone", tt.addr)
+		assert.Contains(t, out.String(), "capsa: the console and the login answer a loopback peer under a loopback name alone", tt.addr)
 		assert.Contains(t, out.String(), "docker-compose.host.yml", tt.addr)
 	}
 }
@@ -278,7 +278,7 @@ func TestRootLeadsToTheConsoleFromLoopback(t *testing.T) {
 	assert.Contains(t, logs.String(), "level=WARN")
 	assert.Contains(t, logs.String(), "peer=192.0.2.1") // the address, never the port
 	assert.Contains(t, logs.String(), `route="the root"`)
-	assert.Contains(t, logs.String(), "the console and the login answer a loopback peer alone")
+	assert.Contains(t, logs.String(), "the console and the login answer a loopback peer under a loopback name alone")
 	assert.NotContains(t, logs.String(), needle, "no path and no header reaches the line")
 
 	for _, target := range []string{"/no-such-path", "/healthz", "/api/admin/bundles", "/mcp"} {

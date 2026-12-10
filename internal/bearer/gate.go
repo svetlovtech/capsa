@@ -83,20 +83,28 @@ func Loopback(r *http.Request) bool {
 	return err == nil && addr.IsLoopback()
 }
 
-// LoopbackHost tells whether the request's Host names loopback: without its port, `localhost` in any case or an
-// address net.ParseIP says is loopback. No Host, or one that does not parse, does not. The routes that answer a
-// loopback peer alone answer it under a loopback host alone too: a site on another name that resolves to loopback
-// would be served the console, and the login's origin check compares that name with itself.
-func LoopbackHost(r *http.Request) bool {
-	host := r.Host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
+// LoopbackName tells whether a host names loopback: `localhost` in any case, or an address net.ParseIP says is
+// loopback (127.0.0.0/8, ::1, and the IPv4 that ::ffff:127.0.0.1 carries). It is the one definition of a loopback
+// name: the gate of the loopback-only routes, the server's line at its start and the warning of `capsa token
+// create` stand on it. The host comes without its port.
+func LoopbackName(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// LoopbackHost tells whether the request's Host names loopback: LoopbackName on the host without its port. No Host,
+// or one that does not parse, does not. The routes that answer a loopback peer alone answer it under a loopback host
+// alone too: a site on another name that resolves to loopback would be served the console, and the login's origin
+// check compares that name with itself.
+func LoopbackHost(r *http.Request) bool {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return LoopbackName(host)
 }
 
 // Peer is the host of the request's peer: the TCP peer, never a header, since a forwarded address is whoever sent

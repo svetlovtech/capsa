@@ -47,7 +47,8 @@ type Observer func(Refusal)
 // LoopbackHint is the clause that says why a peer is refused and what the way in is; it closes every line of a refusal,
 // and the line the server writes at its start when it binds an address that is not loopback's.
 const LoopbackHint = "a container's published port, or a proxy, makes this peer the gateway's address; " +
-	"the console and the login answer a loopback peer alone — docker-compose.host.yml, or a proxy on the loopback, is the way in"
+	"the console and the login answer a loopback peer under a loopback name in Host alone — docker-compose.host.yml, " +
+	"or a proxy on the loopback that sends a loopback Host (localhost, 127.0.0.1 or ::1, with its port), is the way in"
 
 // LoopbackHostHint is the clause that closes the line of a refusal by Host: a loopback peer's request was refused for the
 // name it asked for, and a proxy on the loopback is to send a loopback Host.
@@ -59,13 +60,20 @@ const refusalMinute = time.Minute
 
 // RefusalLog is the Observer a server gives its loopback gates. A refusal is one line at warn, identifiers only
 // (the peer's address and the route's name) with the hint of its kind, LoopbackHint or LoopbackHostHint, and at most
-// one line a minute, so a stranger's probe cannot fill the log: the next line says with `refusals` how many it stands
-// for. One slot, on an injectable clock.
+// one line a minute for each kind of refusal, by the peer and by the name, so a stranger's probe cannot keep the
+// line of a misread proxy unwritten: the next line of a kind says with `refusals` how many it stands for. A slot
+// for each kind, on an injectable clock.
 type RefusalLog struct {
 	logger *slog.Logger
 	now    func() time.Time
 	mu     sync.Mutex
-	// last is when the last line was written (zero before the first); passed the refusals since it that wrote nothing.
+	// byPeer and byHost are the slots of the two kinds: when their last line was written (the zero time before the
+	// first) and the refusals since it that wrote nothing.
+	byPeer, byHost refusalSlot
+}
+
+// refusalSlot is one kind's place in the minute: its last line and the refusals since it that wrote nothing.
+type refusalSlot struct {
 	last   time.Time
 	passed int
 }
@@ -80,12 +88,16 @@ func (l *RefusalLog) See(r Refusal) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	if !l.last.IsZero() && now.Sub(l.last) < refusalMinute {
-		l.passed++
+	slot := &l.byPeer
+	if r.ByHost {
+		slot = &l.byHost
+	}
+	if !slot.last.IsZero() && now.Sub(slot.last) < refusalMinute {
+		slot.passed++
 		return
 	}
 	attrs := []any{"peer", r.Peer, "route", r.Route}
-	if n := l.passed + 1; n > 1 {
+	if n := slot.passed + 1; n > 1 {
 		attrs = append(attrs, "refusals", n)
 	}
 	message, hint := "capsa: a request for the console was refused: the peer is not loopback", LoopbackHint
@@ -93,7 +105,7 @@ func (l *RefusalLog) See(r Refusal) {
 		message, hint = "capsa: a request for the console was refused: the Host is not loopback's", LoopbackHostHint
 	}
 	l.logger.Warn(message, append(attrs, "hint", hint)...)
-	l.last, l.passed = now, 0
+	slot.last, slot.passed = now, 0
 }
 
 // MountLoopbackOnly mounts one route that answers a loopback peer alone: its pattern under its method behind the

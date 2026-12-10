@@ -163,6 +163,7 @@ func TestLoopbackHost(t *testing.T) {
 		{"127.0.0.2:8116", true},
 		{"[::1]:8116", true},
 		{"::1", true},
+		{"[::ffff:127.0.0.1]:8116", true},
 		{"console.example.test:8116", false},
 		{"192.0.2.1:8116", false},
 		{"", false},
@@ -262,8 +263,8 @@ func TestTheGateTellsItsObserverOfEveryRefusal(t *testing.T) {
 	assert.Equal(t, 2, reached, "nothing more reached the handler")
 }
 
-// The log of the refusals: one line a minute. The first writes the line at warn, the peer, the route's name and
-// the hint, and nothing of what the request carried beyond them. A second inside the minute writes nothing and is
+// The log of the refusals: one line a minute for each kind, by the peer and by the name. The first writes the line
+// at warn, the peer, the route's name and the hint, and nothing of what the request carried beyond them. A second inside the minute writes nothing and is
 // counted: the next line stands for the one passed over and itself, `refusals=2`. A request from loopback under a
 // loopback host writes nothing.
 func TestRefusalLogWritesOneLineAMinute(t *testing.T) {
@@ -311,8 +312,8 @@ func TestRefusalLogWritesOneLineAMinute(t *testing.T) {
 	assert.Contains(t, lines[1], " peer=192.0.2.9")
 	assert.Contains(t, lines[1], " refusals=2")
 
-	// A refusal by the host is a line of its own: the peer is loopback's, and the name asked for is never written.
-	now = now.Add(refusalMinute)
+	// A refusal by the host has a slot of its own: written inside the minute of the peer's line, with no count.
+	// The peer is loopback's, and the name asked for is never written.
 	req = httptest.NewRequest(http.MethodGet, "/admin/", http.NoBody)
 	req.RemoteAddr, req.Host = "127.0.0.1:4000", hostOther
 	mux.ServeHTTP(httptest.NewRecorder(), req)
@@ -323,4 +324,45 @@ func TestRefusalLogWritesOneLineAMinute(t *testing.T) {
 	assert.Contains(t, lines[2], " route=the console's files")
 	assert.Contains(t, lines[2], " hint="+LoopbackHostHint)
 	assert.NotContains(t, lines[2], hostOther, "no name reaches the line")
+	assert.NotContains(t, lines[2], "refusals=", "the host's slot counts none of the peer's")
+
+	// Inside the minute each kind is passed over alone: one more by the host and one more by the peer write nothing.
+	mux.ServeHTTP(httptest.NewRecorder(), req)
+	refuse(http.MethodGet, outside)
+	assert.Len(t, logs.lines(), 3)
+
+	// The minute past: each writes its line, standing for the one passed over and itself.
+	now = now.Add(refusalMinute)
+	mux.ServeHTTP(httptest.NewRecorder(), req)
+	refuse(http.MethodGet, outside)
+	lines = logs.lines()
+	require.Len(t, lines, 5)
+	assert.Contains(t, lines[3], "the Host is not loopback")
+	assert.Contains(t, lines[3], " refusals=2")
+	assert.Contains(t, lines[4], "the peer is not loopback")
+	assert.Contains(t, lines[4], " refusals=2")
+}
+
+// LoopbackName is the one definition of a loopback name, and takes the host without its port: no brackets, and no
+// port of its own.
+func TestLoopbackName(t *testing.T) {
+	for _, tt := range []struct {
+		host string
+		want bool
+	}{
+		{"localhost", true},
+		{"LocalHost", true},
+		{"127.0.0.2", true},
+		{"::1", true},
+		{"::ffff:127.0.0.1", true},
+		{"localhost:8116", false},
+		{"[::1]", false},
+		{"localhost.example.test", false},
+		{"0.0.0.0", false},
+		{"::", false},
+		{"192.0.2.1", false},
+		{"", false},
+	} {
+		assert.Equal(t, tt.want, LoopbackName(tt.host), "host=%q", tt.host)
+	}
 }
