@@ -581,8 +581,7 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 		return invalid("memory_get", "offset %d is past the end of the %s (%d bytes)", in.Offset, part, len(text)), out, nil
 	}
 	// The read is counted here, after the last refusal that reads the file: a call that is refused on
-	// what it read has read nothing.
-	s.svc.CountRead(v)
+	// what it read has read nothing — a near lookup that fails among them.
 	base := newView(v)
 	base.Content = text
 	if sec != nil {
@@ -599,6 +598,7 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 		}
 		base.Near, base.NearPending = nearViews(edges), pending
 	}
+	s.svc.CountRead(v)
 	out = s.concept(base, text, in.Offset, in.Limit)
 	return nil, out, nil
 }

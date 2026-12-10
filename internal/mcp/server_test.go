@@ -801,7 +801,7 @@ func TestListSlimFollowsTheRowCount(t *testing.T) {
 // it never had — is no read, and neither is one refused before it read.
 func TestAGetRefusedOnWhatItReadIsNoRead(t *testing.T) {
 	repo := store.New(testdb.New(t))
-	meter := usage.NewMeter(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	meter := usage.NewMeter(nil, slog.New(slog.NewTextHandler(io.Discard, nil)), usage.ByHand())
 	meter.Bind(repo)
 	t.Cleanup(func() { _ = meter.Close(t.Context()) })
 	f := newFixtureWith(t, service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Meter: meter}))
