@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"slices"
 	"strconv"
@@ -64,6 +65,9 @@ const (
 // DefaultTimeout is how long one embeddings request gets when no setting names it (CAPSA_EMBEDDINGS_TIMEOUT_SECONDS, 30 by default).
 const DefaultTimeout = 30 * time.Second
 
+// noRedirect makes a 3xx an answer like any other: the endpoint's Location is never followed.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
 // NewOpenAI validates the configuration and returns the provider.
 func NewOpenAI(cfg *OpenAIConfig) (*OpenAI, error) {
 	cfg.BaseURL = strings.TrimSuffix(strings.TrimSpace(cfg.BaseURL), "/")
@@ -87,6 +91,8 @@ func NewOpenAI(cfg *OpenAIConfig) (*OpenAI, error) {
 	if cfg.Client == nil {
 		cfg.Client = &http.Client{Timeout: cfg.Timeout}
 	}
+	// Whoever built the client, a redirect is not followed: the texts and the key reach the address named and no other.
+	cfg.Client.CheckRedirect = noRedirect
 	attempts := cfg.Attempts
 	if attempts <= 0 {
 		attempts = maxAttempts
@@ -262,7 +268,8 @@ func Retryable(err error) bool {
 	return cut
 }
 
-// statusError is an HTTP failure; retryable marks 429 and 5xx.
+// statusError is an HTTP failure; retryable marks 429 and 5xx. message is capsa's own sentence or none: no byte
+// of the answer, which may echo the texts or the key it was sent.
 type statusError struct {
 	status     int
 	message    string
@@ -271,18 +278,35 @@ type statusError struct {
 }
 
 func (e *statusError) Error() string {
-	if e.status == http.StatusOK {
-		return "embeddings API: " + e.message
+	if e.message == "" || e.status != http.StatusOK {
+		return fmt.Sprintf("embeddings API status %d", e.status)
 	}
-	return fmt.Sprintf("embeddings API status %d: %s", e.status, e.message)
+	return "embeddings API: " + e.message
 }
 
-// transportError is an exchange that did not complete: no answer was given, so the next attempt is worth making.
-type transportError struct{ err error }
+// transportError is an exchange that did not complete: no answer was given, so the next attempt is worth making. Its
+// text is a class, since the error it wraps carries the address whole; Unwrap keeps the cause for errors.Is.
+type transportError struct {
+	err     error
+	timeout bool
+}
 
-func (e *transportError) Error() string { return e.err.Error() }
+func (e *transportError) Error() string {
+	if e.timeout {
+		return "embeddings API: timeout"
+	}
+	return "embeddings API: transport error"
+}
 
 func (e *transportError) Unwrap() error { return e.err }
+
+// timedOut says whether an exchange ran out of its time: the client's own bound or a deadline in the chain.
+func timedOut(err error) bool {
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+		return true
+	}
+	return errors.Is(err, context.DeadlineExceeded)
+}
 
 // post is one exchange with the endpoint, counted once it has returned — answered or failed.
 func (p *OpenAI) post(ctx context.Context, body []byte, want int, kind Kind) ([][]float32, error) {
@@ -327,7 +351,7 @@ type exchange struct {
 func (p *OpenAI) send(ctx context.Context, body []byte, limit int64) (*exchange, error) {
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/embeddings", bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("build request: %w", err)
+		return nil, errors.New("build request: the base URL is not a URL")
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	if p.cfg.APIKey != "" {
@@ -335,12 +359,12 @@ func (p *OpenAI) send(ctx context.Context, body []byte, limit int64) (*exchange,
 	}
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
-		return nil, &transportError{fmt.Errorf("call embeddings API: %w", err)}
+		return nil, &transportError{err: err, timeout: timedOut(err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
-		return nil, &transportError{fmt.Errorf("read embeddings response: %w", err)}
+		return nil, &transportError{err: err, timeout: timedOut(err)}
 	}
 	return &exchange{raw: raw, status: resp.StatusCode, header: resp.Header}, nil
 }
@@ -348,13 +372,13 @@ func (p *OpenAI) send(ctx context.Context, body []byte, limit int64) (*exchange,
 // judge reads an answer once parsed: out is what of it the JSON gave, and parseErr why it did not parse.
 func (p *OpenAI) judge(x *exchange, out embeddingsResponse, parseErr error, want int) ([][]float32, error) {
 	if parseErr != nil && x.status == http.StatusOK {
-		return nil, fmt.Errorf("embeddings API answer does not parse: %w", parseErr)
+		return nil, errors.New("embeddings API answer does not parse")
 	}
 	if x.status != http.StatusOK {
-		return nil, p.statusError(x, out)
+		return nil, p.statusError(x)
 	}
 	if out.Error != nil {
-		return nil, &statusError{status: x.status, message: truncate(out.Error.Message, 300)}
+		return nil, &statusError{status: x.status, message: "the answer carries an error"}
 	}
 	// A 200 with fewer vectors than texts is a provider hiccup, not an answer: retryable, so that the next attempt lands elsewhere.
 	if len(out.Data) != want {
@@ -364,13 +388,11 @@ func (p *OpenAI) judge(x *exchange, out embeddingsResponse, parseErr error, want
 	return p.vectors(out, want)
 }
 
-// statusError is the error of an answer whose status is not 200; 429 and 5xx come back retryable, 429 with the wait its header names.
-func (p *OpenAI) statusError(x *exchange, out embeddingsResponse) error {
-	message := ""
-	if out.Error != nil {
-		message = out.Error.Message
-	}
-	se := &statusError{status: x.status, message: truncate(message, 300)}
+// statusError is the error of an answer whose status is not 200 — a 3xx among them, which is not followed; 429 and
+// 5xx come back retryable, 429 with the wait its header names. The error names the status: the answer's body is the
+// provider's and may echo what was sent.
+func (p *OpenAI) statusError(x *exchange) error {
+	se := &statusError{status: x.status}
 	switch {
 	case x.status == http.StatusTooManyRequests:
 		se.retryable = true
@@ -379,9 +401,6 @@ func (p *OpenAI) statusError(x *exchange, out embeddingsResponse) error {
 		}
 	case x.status >= 500:
 		se.retryable = true
-	}
-	if se.message == "" {
-		se.message = truncate(string(x.raw), 300)
 	}
 	return se
 }
@@ -399,11 +418,4 @@ func (p *OpenAI) vectors(out embeddingsResponse, want int) ([][]float32, error) 
 		vecs[i] = d.Embedding
 	}
 	return vecs, nil
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
 }

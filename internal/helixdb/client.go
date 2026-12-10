@@ -14,6 +14,7 @@ import (
 	"hash/fnv"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -41,7 +42,8 @@ type config struct {
 
 // WithHTTPClient replaces the transport: a seam for the tests' fault
 // injections alone; no path of the product takes it. The default client sets
-// no timeout: each request's context decides.
+// no timeout: each request's context decides. A client given here follows no
+// redirect either, as the one capsa builds does.
 func WithHTTPClient(hc *http.Client) Option {
 	return func(c *config) {
 		if hc != nil {
@@ -69,6 +71,8 @@ func New(rawURL string, opts ...Option) (*Client, error) {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
+	// Whoever built the client, a redirect is not followed: a statement and its values reach the server named and no other.
+	cfg.http.CheckRedirect = noRedirect
 	sdkOpts := []helix.ClientOption{helix.WithHTTPClient(cfg.http)}
 	if cfg.apiKey != "" {
 		sdkOpts = append(sdkOpts, helix.WithAPIKey(cfg.apiKey))
@@ -100,7 +104,7 @@ func (c *Client) Exec(ctx context.Context, req helix.Request, out any, opts ...h
 	err := c.sdk.Exec(ctx, req, out, opts...)
 	if err != nil {
 		slog.Debug("capsa: helix request failed", "code", CodeOf(err))
-		return fmt.Errorf("helixdb: %w", err)
+		return fmt.Errorf("helixdb: %w", notReached(err))
 	}
 	return nil
 }
@@ -111,7 +115,7 @@ func (c *Client) Cypher(ctx context.Context, name, stmt string, params map[strin
 	res, err := c.sdk.Cypher(ctx, helix.CypherRequest{Query: stmt, Parameters: params, QueryName: name})
 	if err != nil {
 		slog.Debug("capsa: helix statement failed", "statement", name, "code", CodeOf(err))
-		return nil, fmt.Errorf("helixdb: %s: %w", name, err)
+		return nil, fmt.Errorf("helixdb: %s: %w", name, notReached(err))
 	}
 	return res, nil
 }
@@ -323,12 +327,12 @@ func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("helixdb: GET %s: %w", path, err)
+		return nil, fmt.Errorf("helixdb: GET %s: %w", path, &transportError{err: err, timeout: timedOut(err)})
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return nil, fmt.Errorf("helixdb: GET %s: %w", path, err)
+		return nil, fmt.Errorf("helixdb: GET %s: %w", path, &transportError{err: err, timeout: timedOut(err)})
 	}
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%w: GET %s answered %d", ErrUnreachable, path, res.StatusCode)
@@ -338,3 +342,39 @@ func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
 
 // ErrUnreachable: the server did not answer a request as a healthy server does.
 var ErrUnreachable = errors.New("helixdb: server unreachable")
+
+// noRedirect makes a 3xx an answer like any other: the server's Location is never followed.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// transportError is an exchange that did not complete. Its text is a class, since Go's own error carries the address
+// whole, a key in its user info included; Unwrap keeps the cause for errors.Is.
+type transportError struct {
+	err     error
+	timeout bool
+}
+
+func (e *transportError) Error() string {
+	if e.timeout {
+		return "timeout"
+	}
+	return "transport error"
+}
+
+func (e *transportError) Unwrap() error { return e.err }
+
+// notReached is an exchange that did not complete as the class alone, and any other error as it came: the server's
+// own answer is read by its code.
+func notReached(err error) error {
+	if he, ok := errors.AsType[*helix.HelixError](err); ok && he.Kind == helix.ErrorNetwork {
+		return &transportError{err: err, timeout: timedOut(err)}
+	}
+	return err
+}
+
+// timedOut says whether an exchange ran out of its time: a deadline in the chain or a network timeout.
+func timedOut(err error) bool {
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+		return true
+	}
+	return errors.Is(err, context.DeadlineExceeded)
+}
