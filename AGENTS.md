@@ -316,9 +316,9 @@ agent's run has ended — a clean tree proves nothing about a running one.
    that speaks to the graph; the service and the transports never do.
 3. **Every search mode applies the token's bundle restriction** through
    `store.Filter.BundleIDs`, never in a branch that resolves a bundle name. A
-   foreign bundle answers 404 like an unknown one on every route, a read
-   (`visible`) and a write (`existingBundle`) alike: the token learns no slug
-   it was not given.
+   foreign bundle answers as an unknown one on every route and every tool, a
+   read and a write alike (`visible`, the service's one check): the token
+   learns no slug it was not given.
 4. **Destructive mass operations need `--yes`** (or default to `--dry-run`):
    `capsa lint --fix` is the model — nothing is written without `--yes`. `capsa
    import --prune` is opt-in and asks `--yes` above a tenth of a bundle;

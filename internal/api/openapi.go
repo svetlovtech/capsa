@@ -201,7 +201,7 @@ func operationResponses(rt route) (*yaml.Node, error) {
 		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, schema})})},
 	)})
 	put(responses, "default", ymap(
-		nodePair{keyDescription, ystr("An error with {\"detail\": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope the token lacks, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.")},
+		nodePair{keyDescription, ystr("An error with {\"detail\": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.")},
 		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, errorSchema()})})},
 	))
 	return responses, nil

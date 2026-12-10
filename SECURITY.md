@@ -113,14 +113,15 @@ so a chunk is findable by its words from the moment it is written.
   not locked out — the gate ignores a scope that no longer exists.
 - Bundle restriction: `--bundles a,b` (CLI) or `"bundles": ["a","b"]` (API)
   limits the token to those bundles. An unrestricted token may touch every
-  bundle. The restriction holds in every search mode and on every read, over
-  MCP and on the HTTP API: a foreign bundle answers as an unknown one (`not
-  found` over MCP, 404 on the HTTP API), so the difference does not reveal that
-  it exists. On the HTTP API a write into a foreign bundle answers the same
-  404 — a 403 is about the token, a scope it lacks or a route of the whole
-  installation, never a bundle's name — and a write through MCP into one is
-  refused. A restricted token cannot create a bundle through MCP: its list, by
-  definition, holds existing ones. On the admin API (`internal/api/admin.go`):
+  bundle. The restriction holds in every search mode, on every read and on
+  every write, over MCP and on the HTTP API: a foreign bundle answers as an
+  unknown one (`not found` over MCP, 404 on the HTTP API), so the difference
+  does not reveal that it exists — a write names no slug either. A 403 is
+  about the token or about one of its own bundles: a scope it lacks, a route
+  of the whole installation, a bundle made read-only by its manifest, a task
+  another token's lease holds. A restricted token creates no bundle through
+  MCP: a slug outside its list answers `not found`, there or not. On the admin
+  API (`internal/api/admin.go`):
   - **Its bundles:** `GET /api/admin/bundles` lists only the bundles of the
     restriction; their concepts, a concept written back, a bundle
     deleted, and `GET /api/admin/search` (with the admin token as the caller, so

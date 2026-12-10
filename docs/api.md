@@ -98,7 +98,7 @@ Every error is JSON `{"detail": "…"}`, with the status the admin API answers f
 | --- | --- |
 | 400 | an invalid argument (`rerank=maybe`, a cursor that is not a number, `newest` with `since`), an invalid concept, path or task body; an edit that cannot be made (two operations at once, a task's body); an `expected_version` under `0` |
 | 401 | no `Authorization` header — a session cookie alone is 401 here: the door reads no cookie |
-| 403 | an inactive or unknown token; a token without the route's scope |
+| 403 | an inactive or unknown token; a token without the route's scope; a bundle made read-only by its manifest; a write to a task another token's lease holds |
 | 404 | a bundle or a concept not there — or a bundle outside the token's restriction, on a read and on a write: the same answer; a heading an edit names that the body has not |
 | 409 | a version conflict (`expected_version`), a task claimed or held under another token's lease, a transition the task's state refuses |
 | 413 / 422 | a body over 4 MiB / a malformed one |
