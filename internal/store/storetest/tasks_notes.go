@@ -149,21 +149,17 @@ func addTaskNoteTextBound(t *testing.T, r store.Store) {
 		{name: "the most", text: strings.Repeat("ё", store.MaxTaskNoteText)},
 		{name: "one too many", text: strings.Repeat("a", store.MaxTaskNoteText+1), refused: true},
 	}
-	var landed int
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			_, err := noted(t, r, b, task, "tasks/one", me, c.text)
-			if c.refused {
-				require.ErrorIs(t, err, store.ErrInvalidTaskNote)
-				return
-			}
+	t.Run(c.name, func(t *testing.T) {
+		_, err := noted(t, r, b, task, "tasks/one", me, c.text)
+		if c.refused {
+			require.ErrorIs(t, err, store.ErrInvalidTaskNote)
+		} else {
 			require.NoError(t, err)
-			landed++
-		})
-	}
+		}
+	})
+	// The journal says what landed: the two that passed the bound, and not one that was refused.
 	notes := notesOf(t, r, task)
 	require.Len(t, notes, 2)
-	assert.Equal(t, 2, landed, "every note that passed the bound landed")
 	assert.Equal(t, strings.Repeat("ё", store.MaxTaskNoteText), notes[0].Text, "newest first")
 	assert.Equal(t, "x", notes[1].Text)
 }
