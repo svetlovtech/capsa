@@ -277,7 +277,7 @@ func TestAdminTaskMoveRefusals(t *testing.T) {
 }
 
 // The bundle restriction holds as on every read: a foreign bundle is not
-// found, like an unknown one; a move into it is forbidden.
+// found, like an unknown one, and a move into it answers the same.
 func TestAdminTaskBoardBundleRestriction(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	for _, slug := range []string{slugOps, slugBeta} {
@@ -288,9 +288,9 @@ func TestAdminTaskBoardBundleRestriction(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/beta/tasks/board", restricted, "").status)
-	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/bundles/beta/tasks/move", restricted, `{"path":"tasks/a","to":"done"}`).status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodPOST, "/api/admin/bundles/beta/tasks/move", restricted, `{"path":"tasks/a","to":"done"}`).status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/beta/tasks/edit?path=tasks/a", restricted, "").status)
-	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/bundles/beta/tasks/edit", restricted, `{"path":"tasks/a","title":"X"}`).status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodPOST, "/api/admin/bundles/beta/tasks/edit", restricted, `{"path":"tasks/a","title":"X"}`).status)
 	r := call(t, h, methodGET, "/api/admin/bundles/ops/tasks/board", restricted, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, slugOps, r.obj()["bundle"])

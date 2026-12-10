@@ -82,8 +82,8 @@ func (s *Service) bundle(ctx context.Context, slug string) (*store.Bundle, error
 // it. A bundle that does not exist yet is a draft — nothing is stored, and
 // its id is a fresh one no read can find: the write creates the bundle in
 // its own request, so a refused write leaves no empty bundle behind. A
-// token restricted to a list of bundles may not write into one that is
-// not there.
+// token restricted to a list of bundles makes no draft: a slug that is not
+// one of them answers as one that does not exist, whichever is true.
 func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug string) (*store.Bundle, error) {
 	b, err := s.bundle(ctx, slug)
 	switch {
@@ -92,7 +92,7 @@ func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug str
 	case !errors.Is(err, ErrNoBundle):
 		return nil, err
 	case len(tok.BundleIDs) > 0:
-		return nil, fmt.Errorf("%w: %s is not one of the token's bundles", ErrForbidden, slug)
+		return nil, err
 	}
 	if !validSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
@@ -104,7 +104,7 @@ func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug str
 // then the bundle's policy — refused before a lease is taken or a path is read, so that no step of a
 // task's claim is undone by it.
 func bundlePolicy(tok *store.Token, b *store.Bundle) error {
-	if err := allowed(tok, b); err != nil {
+	if err := visible(tok, b); err != nil {
 		return err
 	}
 	return writable(b)

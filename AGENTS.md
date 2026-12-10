@@ -241,9 +241,10 @@ its diff read. The login's routes (`login.go`) are the exception: outside the
 bearer, inside `bearer.LoopbackOnly`, under the origin check
 (`fromConsoleOrigin`). The bundle restriction in three places: a read goes
 through the service (`visible`: 404 for a foreign bundle, like an unknown one);
-a write starts with `existingBundle(r, slug)` (404 unknown — the admin API never
-creates a bundle — 403 foreign); a route about the whole installation starts
-with `wholeInstallation(w, r)` (403 to a restricted token). A view type next to
+a write starts with `existingBundle(r, slug)` (404 for an unknown bundle — the
+admin API never creates one — and the same 404 for a foreign one); a route about
+the whole installation starts with `wholeInstallation(w, r)` (403 to a
+restricted token). A view type next to
 its handler (`statusView`) is rendered by `respond`, which maps `ErrNoBundle`
 and `ErrNotFound` to 404, `ErrForbidden` to 403, the invalid ones to 400,
 `ErrExists` to 409 and a 413 or 422 through `httpx.StatusCodeOf` — a service
@@ -317,8 +318,10 @@ agent's run has ended — a clean tree proves nothing about a running one.
 2. **Content is read and written only in `internal/store`**, the only package
    that speaks to the graph; the service and the transports never do.
 3. **Every search mode applies the token's bundle restriction** through
-   `store.Filter.BundleIDs`, never in a branch that resolves a bundle name. On
-   reads a foreign bundle answers 404 like an unknown one (`visible`); writes 403.
+   `store.Filter.BundleIDs`, never in a branch that resolves a bundle name. A
+   foreign bundle answers as an unknown one on every route and every tool, a
+   read and a write alike (`visible`, the service's one check): the token
+   learns no slug it was not given.
 4. **Destructive mass operations need `--yes`** (or default to `--dry-run`):
    `capsa lint --fix` is the model — nothing is written without `--yes`. `capsa
    import --prune` is opt-in and asks `--yes` above a tenth of a bundle;

@@ -20,7 +20,7 @@ func (s *Service) lease() time.Duration {
 
 // bundleForTaskWrite resolves the bundle of a task write without creating it, and checks the token
 // against it: a token without the write scope is refused before anything is read (mayWrite); a foreign
-// bundle is ErrForbidden.
+// bundle answers as an unknown one.
 func (s *Service) bundleForTaskWrite(ctx context.Context, tok *store.Token, slug string) (*store.Bundle, error) {
 	if err := mayWrite(tok); err != nil {
 		return nil, err
