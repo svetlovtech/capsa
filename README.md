@@ -213,6 +213,8 @@ capsa export --slug kb --dir /tmp/kb             # the same files back, plus a g
 capsa export --slug kb --dir /tmp/kb -v -y       # the same, and the bundle's vectors beside the files
 ```
 
+An import of a directory that changed nothing writes no row in the change feed; a stored file, the bundle's own record or a link that became an edge makes the run a change.
+
 `-v` (`--vectors`) also writes `.capsa/vectors.jsonl.gz`: the vectors the configured embeddings model made, a concept a line, about 4.1 KiB a vector at the width 1024. The next `capsa import` of that directory stores a vector only when the same model, recipe and width are configured there. It takes one only where its hashes equal the bytes it stored; the rest stays pending. The document of either command says under `vectors` what was written or taken. The files are as without the flag, byte for byte, and the sidecar is a dot-path that the scan, the lint and the secret gate never read.
 
 A bundle says what it is in the frontmatter of its root `index.md`, under capsa's prefix: `x-capsa-links` maps a frontmatter field to the kind of the edge it makes, and `x-capsa-write` is `read_only` or `writable`. `capsa import` keeps both in the bundle's settings and `capsa export` writes them into the `index.md` it makes, so a bundle carries its manifest through export and import. A bundle never imported with them maps nothing and is writable. The store says what the last import's file said: an import without the keys takes them away, and a value of the wrong shape (`CAPSA-W008`) stores nothing.
@@ -321,7 +323,7 @@ Each of these is a setting of the server's or of its host's; [docker-compose.yml
 - **An encrypted volume** for that directory — LUKS, or a provider's disk encryption — and **encrypted backups**. The first protects the drives when they are stolen; it does nothing while the file system is mounted.
 - **Telemetry off** (`HELIX_TELEMETRY_LEVEL=off`, as the compose file has it).
 
-[docs/hardening.md](docs/hardening.md) starts with the three protections — the data on an encrypted directory with `capsa init --data-dir`, an authenticating TLS proxy, a backup under a key — and has the recipes: a versioned and encrypted S3 bucket and a restore into a fresh server.
+The guide for an agent that installs is [docs/hardening.md](docs/hardening.md): what the compose file protects as it comes, the two limits — the server has no authentication of its own, and capsa serves HTTP with no TLS of its own — and three ways to reach `/mcp` from another machine, with the recipes: an encrypted directory, a backup and a restore, a versioned and encrypted S3 bucket.
 
 ### A copy of the data
 

@@ -287,8 +287,9 @@ held by a test, in `internal/service/users_test.go`,
 
 ## Operational guidance
 
-The [HelixDB hardening recipes](docs/hardening.md) exercise TLS and bearer
-authentication, an encrypted volume, and a stopped-writer backup and restore.
+[Protect an installation](docs/hardening.md) is the guide for the person who runs capsa and
+the agent that installs it: what the compose file protects as it comes, what it does not,
+three ways to reach `/mcp` from another machine, and a checklist at the install.
 
 - **Harden the server**: on loopback or a private network, never exposed — it
   has no authentication of its own; an authenticating proxy in front of it where
