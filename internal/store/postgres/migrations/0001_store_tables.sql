@@ -38,7 +38,7 @@ CREATE TABLE concepts (
     created_at       timestamptz(3) NOT NULL,
     updated_at       timestamptz(3) NOT NULL
 );
-COMMENT ON TABLE concepts IS 'One stored OKF concept. key is the slug of its bundle, a slash, and its path. A task alone carries rank and a lease, the seven lease columns are empty while nobody holds it. data holds title, description, superseded_by, trust_tier, the stale flags, frontmatter, body, content and created_by.';
+COMMENT ON TABLE concepts IS 'One stored OKF concept. key is the slug of its bundle, a slash, and its path. A task alone carries rank and a lease, the seven lease columns are empty while nobody holds it. data holds title, description, superseded_by, trust_tier, the stale flags, tags as written, frontmatter, body, content and created_by.';
 COMMENT ON COLUMN concepts.content_hash IS 'The hash of the stored file: an import compares it with the hash of the file in the directory, beside data.content.';
 -- A concept is found by its key, unique; the listing of a bundle is a page over the same index, from a cursor.
 CREATE UNIQUE INDEX concepts_by_key ON concepts (key);
@@ -99,7 +99,7 @@ CREATE TABLE concept_tags (
     position   integer NOT NULL,
     PRIMARY KEY (concept_id, tag_id)
 );
-COMMENT ON TABLE concept_tags IS 'The tags of a concept, each name once: a search and a listing filter by a tag through this table. position is the first place of the name among the concept''s tags, as its file names them; the list as written is in the concept''s data.';
+COMMENT ON TABLE concept_tags IS 'The tags of a concept, each name once: a search and a listing filter by a tag through this table. position is the name''s place among the concept''s distinct tags, in the order its file first names them; the list as written is in the concept''s data.';
 -- The concepts carrying a tag.
 CREATE INDEX concept_tags_of_tag ON concept_tags (tag_id, concept_id);
 
@@ -197,7 +197,7 @@ CREATE TABLE meta (
     name  text COLLATE "C" PRIMARY KEY,
     value text COLLATE "C" NOT NULL
 );
-COMMENT ON TABLE meta IS 'The store''s own settings: embedding_model names the model the store was last indexed with.';
+COMMENT ON TABLE meta IS 'The store''s own settings: embedding-model names the model the chunks were last adopted to, and embedding-model-replaced the one before it.';
 
 CREATE TABLE tokens (
     id           text        COLLATE "C" PRIMARY KEY,
