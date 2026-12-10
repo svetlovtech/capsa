@@ -23,15 +23,16 @@ func aWriteUnderALease(t *testing.T, r store.Store) {
 	leaseHeldBy(t, r, id, me, "holder", testLease)
 	next := openTask(b, path)
 
-	for _, tc := range []struct {
+	cases := []struct {
 		name string
 		o    store.WriteOptions
 	}{
 		{name: "another token's lease", o: store.WriteOptions{ExceptLeaseOf: other}},
 		{name: "a writer with no token of its own", o: store.WriteOptions{AnyLeaseRefuses: true}},
-	} {
-		_, err := r.UpsertConceptIn(ctx, next, b, actorAgent, tc.o)
-		require.ErrorIs(t, err, store.ErrLeaseHeld, tc.name)
+	}
+	for i := range cases { // by index: a WriteOptions is too large to copy for nothing
+		_, err := r.UpsertConceptIn(ctx, next, b, actorAgent, cases[i].o)
+		require.ErrorIs(t, err, store.ErrLeaseHeld, cases[i].name)
 		assert.Equal(t, int64(1), versionOf(t, r, b, path), "a refused write leaves the version")
 	}
 	res, err := r.UpsertConceptIn(ctx, next, b, actorAgent, store.WriteOptions{ExceptLeaseOf: me})
