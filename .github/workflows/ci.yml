@@ -628,7 +628,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           # `stable` is the newest stable release on the day of the run:
-          # go1.27.4 on 2026-12-05 (go.dev/dl), which go.mod names today.
+          # go1.27.5 on 2026-12-08 (go.dev/dl), which go.mod names today.
           go-version: stable
           cache: true
 
