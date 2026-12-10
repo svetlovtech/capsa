@@ -55,7 +55,8 @@ func (s *Store) SearchVector(ctx context.Context, query []float32, f *store.Filt
 
 // What the vector search's transaction sets: how wide the index's list of candidates is, the scan that goes on past
 // the first candidates until the filter is satisfied — in the exact order of the distance — and where that scan
-// ends, so a filter that keeps nothing does not walk the whole index.
+// ends, so a filter that keeps nothing does not walk the whole index. The end is of tuples visited: a filter that
+// keeps a small part of the chunks can answer fewer rows than the limit, when the nearest ones are not its own.
 const (
 	vectorEFSearch       = `SET LOCAL hnsw.ef_search = 100`
 	vectorIterativeScan  = `SET LOCAL hnsw.iterative_scan = strict_order`
@@ -71,10 +72,8 @@ func (s *Store) searchVectors(ctx context.Context, query []float32, f *store.Fil
 		return nil, fmt.Errorf("vector search: %w", mapErr(err))
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, setting := range []string{vectorEFSearch, vectorIterativeScan, vectorMaxScanTuples} {
-		if _, err := tx.ExecContext(ctx, setting); err != nil {
-			return nil, fmt.Errorf("vector search: %w", mapErr(err))
-		}
+	if err := setVectorSettings(ctx, tx); err != nil {
+		return nil, fmt.Errorf("vector search: %w", err)
 	}
 	hits, err := s.vectorStatement(query, f, allowed, limit).hits(ctx, tx, "vector search")
 	if err != nil {
@@ -83,13 +82,24 @@ func (s *Store) searchVectors(ctx context.Context, query []float32, f *store.Fil
 	return hits, mapErr(tx.Commit())
 }
 
+// setVectorSettings sets the three in the transaction given, so they hold for its statements alone.
+func setVectorSettings(ctx context.Context, tx *sql.Tx) error {
+	for _, setting := range []string{vectorEFSearch, vectorIterativeScan, vectorMaxScanTuples} {
+		if _, err := tx.ExecContext(ctx, setting); err != nil {
+			return mapErr(err)
+		}
+	}
+	return nil
+}
+
 // vectorStatement is the statement of the vector search, on the store's width. The index is over the expression the
 // order names, under the predicate the WHERE repeats: a vector stands, is as wide, and was made by the configured
 // model — or, at the first width, by no recorded model. The filter stands before the order, and the score is
 // 1 − the cosine distance.
 func (s *Store) vectorStatement(query []float32, f *store.Filter, allowed []string, limit int) *stmt {
 	q := &stmt{}
-	score := fmt.Sprintf(`1 - (`+vectorCastExpression+` <=> %s::vector)`, s.dim, q.param(pgvector.NewVector(query).String()))
+	distance := fmt.Sprintf(`(`+vectorCastExpression+` <=> %s::vector)`, s.dim, q.param(pgvector.NewVector(query).String()))
+	score := `1 - ` + distance
 	model := q.param(f.EmbeddingModel)
 	q.sql = hitColumns + score + hitFrom + ` WHERE k.embedding IS NOT NULL AND vector_dims(k.embedding) = ` + strconv.Itoa(s.dim) +
 		` AND (k.embedding_model = ` + model
@@ -99,7 +109,7 @@ func (s *Store) vectorStatement(query []float32, f *store.Filter, allowed []stri
 	}
 	q.add(`)`)
 	q.filter(f, allowed)
-	q.add(fmt.Sprintf(` ORDER BY `+vectorCastExpression+` LIMIT `, s.dim) + q.param(limit))
+	q.add(` ORDER BY ` + distance + ` LIMIT ` + q.param(limit))
 	return q
 }
 
