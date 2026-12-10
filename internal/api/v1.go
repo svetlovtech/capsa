@@ -15,9 +15,9 @@ import (
 // The HTTP API for automations: /api/v1. The admin API's handlers, mounted a second time where their
 // shape is fit for a contract — each behind the least scope that fits it — and never behind the
 // console's session cookie: a bearer token has no place in a browser. The token's bundle restriction
-// holds on every route: a foreign bundle answers 404 on a read and on a write, like an unknown one. What the API has is
-// the table below (routes), the document built from it (docs/api/openapi.yaml, openapi.go) and the
-// index a token reads first.
+// holds on every route: a foreign bundle answers 404 on a read and on a write, like an unknown one.
+// What the API has is the table below (routes), the document built from it (docs/api/openapi.yaml,
+// openapi.go) and the index a token reads first.
 
 // V1Prefix is where the HTTP API for automations is mounted.
 const V1Prefix = "/api/v1"

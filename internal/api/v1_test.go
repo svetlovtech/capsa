@@ -86,7 +86,7 @@ func (f *v1Fix) path(pattern, slug string) string {
 
 // TestV1Routes walks every line of /api/v1: with a token that has its scope the answer's status is
 // the documented one and its body validates against the document's schema; without the scope it is
-// 403; and for a token restricted to another bundle every route of it is 404, as for an unknown one.
+// 403.
 func TestV1Routes(t *testing.T) {
 	f := newV1Fix(t)
 	// The seeded flow's statuses where the task's state decides: the claim
@@ -165,23 +165,41 @@ func v1Query(pattern string) string {
 	return ""
 }
 
-// TestV1BundleRestriction: a token restricted to ops finds else as not found
-// (404) on every route, a read and a write alike — the text of a bundle that
-// does not exist — lists its bundles alone, and writes into ops as before.
+// TestV1BundleRestriction: a token restricted to ops. Every route of /api/v1
+// that takes a bundle's slug answers its foreign bundle with the 404 an
+// unknown slug gets (the list of the routes is pinned), and its own bundle
+// takes its writes; a search and the change feed that name the foreign bundle
+// answer 404, and naming none, the token's view; GET /bundles lists ops alone.
 func TestV1BundleRestriction(t *testing.T) {
 	f := newV1Fix(t)
+	walked := map[string]bool{}
 	for _, rt := range (&Handler{}).routes() {
 		if !rt.v1 || !strings.Contains(rt.pattern, "{slug}") {
 			continue // below: the reads that name no bundle
 		}
 		name := rt.method + " " + rt.pattern
+		walked[name] = true
 		path := f.path(rt.pattern, "else")
 		r := call(t, f.h, rt.method, path+v1Query(rt.pattern), f.other, v1Body(rt))
 		assert.Equal(t, http.StatusNotFound, r.status, "%s of a foreign bundle: %s", name, r.raw)
 		unknown := call(t, f.h, rt.method, f.path(rt.pattern, "ghost")+v1Query(rt.pattern), f.other, v1Body(rt))
+		assert.Equal(t, http.StatusNotFound, unknown.status, "%s of an unknown bundle", name)
 		assert.Equal(t, unknown.raw, strings.Replace(r.raw, "else", "ghost", 1), "%s: a foreign bundle answers as an unknown one", name)
 		assert.NotContains(t, r.raw, "may not access", name)
 	}
+	for _, name := range []string{
+		"GET /bundles/{slug}/concepts", "GET /bundles/{slug}/concepts/{path...}", "PUT /bundles/{slug}/concepts/{path...}",
+		"PATCH /bundles/{slug}/concepts/{path...}", "DELETE /bundles/{slug}/concepts/{path...}",
+		"GET /bundles/{slug}/versions/{path...}", "GET /bundles/{slug}/version/{n}/{path...}", "GET /bundles/{slug}/chunks/{path...}",
+		"GET /bundles/{slug}/lint", "POST /bundles/{slug}/lint/fix", "GET /bundles/{slug}/hygiene",
+		"GET /bundles/{slug}/tasks", "POST /bundles/{slug}/tasks", "POST /bundles/{slug}/tasks/claim",
+		"POST /bundles/{slug}/tasks/claim-next", "POST /bundles/{slug}/tasks/renew", "POST /bundles/{slug}/tasks/complete",
+		"POST /bundles/{slug}/tasks/fail", "POST /bundles/{slug}/tasks/release", "POST /bundles/{slug}/tasks/cancel",
+		"POST /bundles/{slug}/tasks/reopen", "GET /bundles/{slug}/tasks/notes", "POST /bundles/{slug}/tasks/notes",
+	} {
+		assert.True(t, walked[name], "%s was walked", name)
+	}
+	assert.Len(t, walked, 23, "every route of /api/v1 that takes a slug is in the list above")
 	// Its own bundle is written as before; the seeded concept stays for the search below.
 	assert.Equal(t, http.StatusCreated, call(t, f.h, "PUT", V1Prefix+"/bundles/ops/concepts/howto/kept", f.other,
 		`{"content":"---\ntype: How-to\n---\nWritten by a token of the bundle.\n"}`).status, "a put into its own bundle")
