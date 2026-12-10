@@ -271,12 +271,11 @@ keeps nothing does not walk the whole index). The score is `1 −` the cosine
 distance. The order among equal scores is set in Go: the nearest first, among
 equals the older concept, then the chunk's place.
 
-The tuple bound is protection for an empty filter, not a recall bound under a
-restriction. When the planner takes the index, the scan stops at 20,000
-tuples whether or not the concepts' filter is satisfied by then: a token
-restricted to a small bundle can answer short, or nothing, when 20,000
-vectors outside its bundle stand nearer to the query than the answer does.
-The bound is measured at 5,758 chunks alone; a larger corpus is not measured.
+The bound is of the tuples the scan visits, and the filter stands behind the
+index in the plan: when the tuples nearest the query belong to other bundles —
+a token restricted to a small bundle — the statement answers fewer rows than
+the limit asks, or none. How a restriction and this bound behave together is
+measured at one scale, 5,758 chunks; nothing is claimed at a greater one.
 
 The plan is the planner's. On a small installation it may choose an exact scan
 with a sort over the index; nothing is forced either way.
@@ -284,11 +283,12 @@ with a sort over the index; nothing is forced either way.
 ### The word search
 
 The statement is the one the move was measured with. The query's text is a
-parameter, and the index is named: a statement with a parameter is a prepared
-one, and pg_textsearch asks for the name there.
+parameter, and the index's name is bound beside it: a statement with a
+parameter is a prepared one, and pg_textsearch asks for the index's name
+there.
 
 ```sql
-ORDER BY k.text <@> to_bm25query($1, 'chunks_by_words') LIMIT $2
+ORDER BY k.text <@> to_bm25query($1, $2) LIMIT $3
 ```
 
 `<@>` answers the negative BM25 score, so the best rows come first. The

@@ -53,7 +53,7 @@ DB_USER="${SMOKE_DATABASE_USER:-capsa}"
 DB_NAME="${SMOKE_DATABASE_NAME:-capsa}"
 QUERY="${SMOKE_QUERY:-beacon}"
 EXPECT_PATH="${SMOKE_EXPECT_PATH:-concepts/harbor-lighthouse}"
-READY_TIMEOUT="${READY_TIMEOUT:-30}"   # seconds the database gets to accept connections
+READY_TIMEOUT="${READY_TIMEOUT:-60}"   # seconds the database gets to become ready
 
 SERVER_PID=""
 SMOKE_CONTAINER=""
@@ -106,18 +106,21 @@ free_port() {
   die "no free loopback port found"
 }
 
-# wait_pg polls until a TCP peer accepts connections at 127.0.0.1:$2:$3 —
-# a database that listens is one the binary can reach (its own error names
-# anything finer).
-wait_pg() { # wait_pg <label> <host> <port>
-  local label="$1" host="$2" port="$3" _
+# wait_container_pg polls until the postgres server inside a container answers
+# pg_isready over TCP. A TCP connect to the published port says nothing: the
+# port is bound as soon as the container starts, and docker's proxy accepts the
+# connection while initdb and the entrypoint's temporary server are still
+# running (that server listens on the unix socket alone, so the TCP probe
+# reaches only the real server).
+wait_container_pg() { # wait_container_pg <container> <user> <database>
+  local container="$1" user="$2" database="$3" _
   for _ in $(seq 1 $(( READY_TIMEOUT * 4 ))); do
-    if (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null; then
+    if docker exec "$container" pg_isready -h 127.0.0.1 -U "$user" -d "$database" >/dev/null 2>&1; then
       return 0
     fi
     sleep 0.25
   done
-  die "$label did not accept connections within ${READY_TIMEOUT}s"
+  die "the database container did not become ready within ${READY_TIMEOUT}s"
 }
 
 # mcp posts one JSON-RPC request to /mcp and prints the HTTP status; the body
@@ -204,11 +207,11 @@ else
     /bin/bash -c 'printf "CREATE EXTENSION IF NOT EXISTS vector;\nCREATE EXTENSION IF NOT EXISTS pg_textsearch;\n" > /docker-entrypoint-initdb.d/capsa-extensions.sql; exec docker-entrypoint.sh postgres -c shared_preload_libraries=pg_textsearch' >/dev/null
   port="$(docker port "$SMOKE_CONTAINER" 5432/tcp | head -1)"
   port="${port##*:}"
-  wait_pg "the database container" 127.0.0.1 "$port"
+  wait_container_pg "$SMOKE_CONTAINER" "$DB_USER" "$DB_NAME"
   CAPSA_DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$port/$DB_NAME?sslmode=disable"
 fi
 export CAPSA_DATABASE_URL
-log "database: PostgreSQL accepts connections on 127.0.0.1:${port:-its published port}"
+log "database: PostgreSQL ready on 127.0.0.1:${port:-its published port}"
 
 # ---------------------------------------------------------------------------
 # 2. Doctor
