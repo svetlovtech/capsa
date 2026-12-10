@@ -352,6 +352,8 @@ func TestV1ImportRefusesBeforeAnythingIsStored(t *testing.T) {
 
 	assert.Equal(t, http.StatusUnprocessableEntity, send(f.h, http.MethodPost, path, f.full, "application/json", `{"path":"tasks/first"}`).status, "not a form")
 	ct, body = form(t, filePart{name: "howto/cut.md", content: v1FormConcept})
+	assert.Equal(t, http.StatusUnprocessableEntity, send(f.h, http.MethodPost, path, f.full, ct, "no boundary line in this body").status, "a form's content type over a body without its boundary")
+	assert.Equal(t, http.StatusUnprocessableEntity, send(f.h, http.MethodPost, path, f.full, ct, "").status, "an empty body under a form's content type")
 	assert.Equal(t, http.StatusUnprocessableEntity, send(f.h, http.MethodPost, path, f.full, ct, cutForm(t, body)).status, "a body cut before its end")
 	assert.NotContains(t, held(t, &f, tok, slugOps), "howto/cut", "a cut body stores nothing")
 }
