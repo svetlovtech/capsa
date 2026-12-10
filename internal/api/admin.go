@@ -106,8 +106,9 @@ func wholeInstallation(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// allowed checks the token's bundle restriction against a bundle named by
-// its slug (ErrNoBundle when there is no such bundle).
+// allowed checks the token's bundle restriction against a bundle named by its slug for a write: a bundle
+// outside a restricted token's list answers ErrNoBundle, like an unknown one, so the token learns no slug
+// it was not given.
 func (h *Handler) allowed(r *http.Request, slug string) error {
 	tok := adminToken(r)
 	if tok == nil || len(tok.BundleIDs) == 0 {
@@ -118,12 +119,8 @@ func (h *Handler) allowed(r *http.Request, slug string) error {
 		return fmt.Errorf("check the bundle restriction: %w", err)
 	}
 	for i := range bundles {
-		b := &bundles[i]
-		if b.Slug == slug {
-			if tok.AllowsBundle(b.ID) {
-				return nil
-			}
-			return fmt.Errorf("%w: %s", service.ErrForbidden, slug)
+		if bundles[i].Slug == slug && tok.AllowsBundle(bundles[i].ID) {
+			return nil
 		}
 	}
 	return fmt.Errorf("%w: %s", service.ErrNoBundle, slug)
@@ -131,7 +128,7 @@ func (h *Handler) allowed(r *http.Request, slug string) error {
 
 // existingBundle checks the token's bundle restriction against a bundle named by its slug for a write
 // through the admin API, which does not create a bundle on first use: ErrNoBundle when there is no
-// such bundle, ErrForbidden for one outside a restricted token's list.
+// such bundle, and the same for one outside a restricted token's list.
 func (h *Handler) existingBundle(r *http.Request, slug string) error {
 	if err := h.allowed(r, slug); err != nil {
 		return err

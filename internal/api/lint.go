@@ -10,10 +10,10 @@ import (
 
 // Lint and tasks: the other transport over the same service. The
 // MCP tools are the contract; these routes answer the same shapes, so the
-// console and a script see what an agent sees. A read goes to the service,
-// which answers a bundle the token may not read as not found; a write does
-// not create a bundle (POST /bundles does), is refused with 403 for a
-// foreign one, and runs under "admin:<token name>".
+// console and a script see what an agent sees. A bundle the token may not
+// read answers 404 on a read and on a write alike, like an unknown one. A
+// write creates no bundle (POST /bundles does) and runs under
+// "admin:<token name>".
 
 // lintFixView is the report after the run and what it changed (or would).
 type lintFixView struct {

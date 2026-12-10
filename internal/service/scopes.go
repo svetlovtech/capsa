@@ -8,17 +8,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// allowed checks a token's bundle restriction against a bundle for a write.
-func allowed(tok *store.Token, b *store.Bundle) error {
-	if !tok.AllowsBundle(b.ID) {
-		return fmt.Errorf("%w: %s", ErrForbidden, b.Slug)
-	}
-	return nil
-}
-
-// visible is allowed for a read: a bundle the token may not read answers
-// "not found", exactly like an unknown one — the difference would tell that
-// it exists.
+// visible is the token's bundle restriction against a stored bundle, on a read and on a write
+// alike: a bundle the token may not touch answers "not found", exactly like an unknown one — the
+// difference would tell that it exists.
 func visible(tok *store.Token, b *store.Bundle) error {
 	if !tok.AllowsBundle(b.ID) {
 		return fmt.Errorf("%w: %s", ErrNoBundle, b.Slug)

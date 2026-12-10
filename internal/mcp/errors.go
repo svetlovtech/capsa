@@ -47,7 +47,8 @@ func (s *Server) require(ctx context.Context, scope string) (*store.Token, *gomc
 
 // fail is the isError answer for a service error: its text names the tool and the cause, and nothing
 // else — no transport failure, no partial result. A bundle that is unknown, or one the token may not
-// read (the two answer alike), ends with where a slug comes from: the one reading that lists them.
+// touch (the two answer alike, on a read and on a write), ends with where a slug comes from: the
+// one reading that lists them.
 func fail(tool string, err error) *gomcp.CallToolResult {
 	if errors.Is(err, service.ErrNoBundle) {
 		err = fmt.Errorf("%w; memory_whoami lists the bundles this token may read", err)

@@ -225,8 +225,8 @@ fix}]` — plus `fixes[{path, applied, version}]` with a fix, and
 | `POST /api/admin/bundles/{slug}/lint/fix` | `{report, fixes}`: a dry run unless the body says `{"apply": true}` |
 | `GET /api/admin/bundles/{slug}/hygiene` (`/api/v1` too, behind `read`) | the hygiene of a stored bundle |
 
-All are behind the admin scope, answer 404 for a bundle the token may not
-read, and the fix 403 for a bundle outside a restricted token's list.
+All are behind the admin scope, and a bundle outside a restricted token's
+list answers 404 on each, like an unknown one.
 
 ## Decisions
 
