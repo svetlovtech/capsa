@@ -65,7 +65,7 @@ in `x-capsa-task`, and the edge `HAS_NOTE` goes from the task to the entry.
 | The order | The node's own id, newest last. |
 | The lease | The write hangs under the task's lease, in one request. The holder writes freely; a lease of another token, live or run out, refuses the write naming the holder; a task with no lease takes any token with `write`; a file of an import holds no token, so a live lease alone refuses it. A later write of the entry's path stands under the same rule while its frontmatter names the task: `memory_store`, `memory_edit` and a file of an import. |
 | A refusal | No version and no row. |
-| The delete | Nothing deletes an entry but its task's delete and the bundle's delete; the prune leaves it. A task's delete takes each of its entries whole, in the same request: their chunks, their versions and a row of the delete under each one's own path. |
+| The delete | Nothing deletes an entry but its task's delete and the bundle's delete. A task's delete takes each of its entries whole, in the same request: their chunks, their versions and a row of the delete under each one's own path. An entry written after the delete's read goes whole too, and no row names it: the one delete without a row of its own. |
 
 A note is where a worker says where it stopped: a separate node (label
 `TaskNote`, the edge `HAS_NOTE` from the task), never a part of the body.
@@ -103,7 +103,7 @@ each path (a foreign bundle reads as `ErrNoBundle`, a write into one is
 | The lease invariant | No write path changes a claimed task but its holder's. The guard is the repository's (`leaseGuard`), judged in the request that writes, on the server's clock. |
 | A token's write | `WriteOptions.ExceptLeaseOf` counts a lease of another token, ran out or not: the write is refused with `store.ErrLeaseHeld`, naming the holder. The holder's own put lands; a put of the same content changes nothing and is never refused. |
 | A write with no token | `WriteOptions.AnyLeaseRefuses` counts live leases alone: the CLI's fixer, `okf_lint` and `capsa import` leave a claimed task alone. The import counts what a lease kept it from writing (`claimed_left`), names the paths on stderr and exits 0. |
-| A prune | Takes back only what an import gave: a task claimed or made in capsa stays, counted `kept_native`. |
+| A prune | Takes back only what an import gave: a task claimed or made in capsa stays, counted `kept_native`. An entry is never a candidate on its own; a task the prune takes goes with the entries of its journal, made in capsa or not. |
 | A section edit | Refuses every Task (`ErrTaskBody`): the body is the work and the outcome. |
 | The janitor | `ExpireTaskLeases` removes the lease that ran out before the write, which is refused while a live lease sits on the task. |
 | A note | Follows the invariant: while a lease of another token sits on the task, ran out or not, the note is refused. Its audit action is `task.note`, with identifiers only. |

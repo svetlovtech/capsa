@@ -70,7 +70,9 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      summary. A sequence of requests (an import, a relink pass) has no
      transaction across it: its audit row carries `complete: false` when the run
      failed after it changed something, and an import that changed nothing writes
-     no row. A new write path records its row the same way.
+     no row. A task's delete takes an entry written after its read whole, and no
+     row names it: the one delete without a row of its own. A new write path
+     records its row the same way.
   5. A chunk records the model that made its vector (`embedding_model`). A
      vector another *known* model made is never ranked: it is pending until the
      worker or `capsa index` makes it again. One made before the model was
