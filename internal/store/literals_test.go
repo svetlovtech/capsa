@@ -87,8 +87,6 @@ const (
 	pathNotesZ            = "notes/z"
 	pathNotesDep          = "notes/dep"
 	pathNotesGone         = "notes/gone"
-	pathNotesLatin        = "notes/latin"
-	pathNotesChanges      = "notes/changes"
 	pathConventionsDeploy = "conventions/deploy"
 	pathHostsContaboMain  = "hosts/contabo-main"
 	pathOpsDeploy         = "ops/deploy"
