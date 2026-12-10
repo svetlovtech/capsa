@@ -534,3 +534,89 @@ guarded statements, one a task, each checked against the rank that was read.
 | `ErrInvalidTaskNote` | A note's text is empty after trimming or longer than `MaxTaskNoteText` characters; a handoff on a creation, on a concept of another type, or on a write without its audit row or its token's id. |
 
 ## 10. The rest
+
+### The near edges
+
+A concept's near edges are the three concepts of its bundle nearest to it by the
+meaning of its chunks ([design.md](design.md) §3). No model makes them: the
+stored vectors do. The one write keeps a created concept waiting for the pass,
+and makes both ends of an edge wait again on a changed write (§4).
+
+`NearPass` reads a page of the concepts that wait, by their keys after a cursor,
+and runs **one statement per concept**. `0006_near_model.sql` gives `concepts`
+its `near_model`: the identity that made its edges, empty until the pass ran
+for it. The statement, in the order of its parts:
+
+1. **The guard.** The concept is found by its id, at the version the page read,
+   and still waiting.
+2. **Ready.** Every chunk carries a vector of the identity asked for. A concept
+   with no chunk is ready; one with a chunk that is not the identity's stays
+   waiting for a later pass.
+3. **The key.** The mean of the vectors, by the database's own `avg`. A mean
+   that is nothing, or of vectors that cancel, is no key: the concept is made
+   with no edge.
+4. **The search.** The chunks of the bundle's concepts that are current and not
+   Tasks, nearest to the key by the cosine distance: at most the concept's own
+   chunk count plus 13, since its own chunks come first.
+5. **The three.** Each concept once, by its nearest chunk; itself left out; the
+   higher cosine first and among equals the lower id. A target that is not
+   current, or is a Task, is not in the search, so it gets no edge.
+6. **The write**, under the guard judged a second time: the identity is set and
+   the waiting ends; the edges the three do not keep go, and the three stand
+   with their scores. A concept the guard refuses answers no row, and nothing of
+   it is written.
+
+The statement answers each edge made with the version its target had in the
+search. After each sixteen made concepts, and at the end of a page, their
+targets are read once: a source whose target has moved, or is gone, waits again,
+and the next pass makes its edges from what stands. Nothing here writes an
+audit row: an edge is not knowledge.
+
+| Statement | What it filters, orders or guards by | Index |
+| --- | --- | --- |
+| The page of the waiting | `near_queued` is set, `key` after a cursor | `concepts_waiting_for_near` |
+| One concept's statement | `id` with `version` and `near_queued`; the chunks of the identity in a bundle | the primary keys, `chunks_by_vector_model`, `concepts_of_bundle` |
+| The read after a page | `id` | the primary key |
+| `NearOf` | the concept by `id`; its edges by `src_id` and `embedding_model` | the primary key of `near_edges` |
+| `CountNearWaiting` | `near_queued` is set | `concepts_waiting_for_near` |
+
+On the graph a stored vector could not key a search inside a request, so a
+concept took two ([helixdb.md](helixdb.md) §6). Here a mean is a vector like any
+other and `pgvector` compares it: one statement is the search, the ranking and
+the write.
+
+- `NearOf` is one statement: the concept, the edges the identity made and their
+  targets that are still current, the nearest first and at most the limit.
+  `pending` is true while the concept waits or its edges stand from another
+  identity. A concept that is not there answers `store.ErrNotFound`.
+- `CountNearWaiting` is a count of the waiting: a status read, and nothing is
+  written.
+
+### The graph
+
+`BundleGraph` reads a whole bundle in one read-only transaction, so its answers
+stand in one snapshot: every concept in path order with the count of its chunks,
+the links that leave its concepts — the table's key makes each of them unique —
+and how many of those links leave and reach each concept. No task is left out:
+the service decides what a view draws. Asked for the near edges, the same
+transaction answers those the identity made and whether each concept waits for
+the pass. It is the store's one read that is not a page, on purpose: a degree is
+known only once every link is.
+
+### What is not ported
+
+- `Resends` answers zeros: a statement is sent once, and a transaction that
+  could not commit answers its error. The status reads the counters as before.
+- `MissingIndexes`, `UnboundedScans` and `WholeLabelReads` read the engine's
+  diagnostics for `capsa doctor`. They are not methods of `store.Store` and
+  have no counterpart here; the checks of `capsa doctor` and `capsa ready` on
+  PostgreSQL are the flip's.
+- `Rows` is a stub: it reads a page of the graph's nodes for the pass that
+  walked them. Outside the store, only two white-box tests of the service call
+  it, with the graph's labels. It goes with the graph, and so do they.
+
+`store.Store` has 103 methods. The five of this family are ported here; `Rows`,
+in the same stub file, is not, and goes with the graph. A method of a family
+not yet merged into a branch is a stub there, and `stub_<family>_test.go`
+names each: the list of a family's stubs is empty on the branch where its port
+is complete.
