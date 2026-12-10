@@ -135,7 +135,7 @@ func TestASearchCountsEachConceptOfItsAnswerOnce(t *testing.T) {
 		sum += r.Vector
 		assert.Equal(t, got[p].Words, r.Words, "%s: the words are the same", p)
 	}
-	assert.Equal(t, int64(2+2+3+3), sum, "every search's concepts once, summed over the flushes")
+	assert.Equal(t, int64(2+3+3), sum, "every search's concepts once, summed over the flushes: two hits, then three, then three")
 }
 
 // held is how many reads the meter holds now.
