@@ -12,9 +12,6 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// actorAgent is the actor of a write in the tasks' tests.
-const actorAgent = "agent"
-
 // tokenID is a deterministic uuid for a synthetic token: no token is stored, a lease only records the id.
 func tokenID(i int) string { return fmt.Sprintf("00000000-0000-0000-0000-%012d", i) }
 
