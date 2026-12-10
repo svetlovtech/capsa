@@ -72,7 +72,7 @@ Structural properties (the filters, the listings and the pages need them):
 | Label | Properties | What for |
 |---|---|---|
 | `Bundle` | `slug`, `title`, `description`, `okf_version`, `settings` | a bundle is addressed by its slug; `settings` names the embedding model, which lets a reader of a copy run it on the vectors |
-| `Concept` | `bundle`, `bundle_id`, `path`, `type`, `status`, `stale_after`, `superseded_by`, `trust_tier`, `content_hash`, `version`, `created_by`, timestamps; for a Task only: `lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until` | search filters, listings, version detection, the lease |
+| `Concept` | `bundle`, `bundle_id`, `path`, `type`, `status`, `stale_after`, `superseded_by`, `trust_tier`, `content_hash`, `version`, `created_by`, timestamps, and the counts of its reads (`reads_vector`, `reads_words`, `reads_direct`, `read_last_at`); for a Task only: `lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until` | search filters, listings, version detection, the lease, a listing by use |
 | `Chunk` | `ord`, `embedding` (vector), `embedding_model`, `pending` | ranking; the model that made the vector is an identifier |
 | `Version` | `version`, `content_hash`, `actor`, `created_at` | history |
 | `Token` | `name`, `hash` (hex SHA-256 of the token), `prefix` (the token's first 12 characters), `scopes`, `bundle_ids`, timestamps | authentication and display |
@@ -317,7 +317,9 @@ counts. They never carry content, query text, a token's value or a key. The
 query log stores the text of every search: a content property, in the server's
 care like the rest; the audit log stores who did what to which path, with the
 content hash and version as detail. The usage rows are names and counts: a
-text sent to a provider is in none of them, as in no log line.
+text sent to a provider is in none of them, as in no log line. A concept's
+reads are counts too: how many times a search answered it, how many times it
+was opened, and when — never what was asked.
 
 ## Scope of this policy
 

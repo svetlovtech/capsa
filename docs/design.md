@@ -372,3 +372,9 @@ tokens stand alone. The meter holds its deltas in memory and grows the rows in
 one request, unawaited, ten seconds after its last flush, and once more before
 a process ends: contention is the price of a counter, and one request a call
 would pay it for nothing. `GET /api/admin/usage` answers the rows.
+
+## 12. A concept's reads (2026-12-09)
+
+Every concept keeps four properties of use: how many times a search by meaning answered it, how many times the search by words did, how many times it was read directly, and when it was last read of any kind. They are kept for a person: the owner of a memory sees what is asked for and what never is — a concept no search returns is irrelevant or badly described, and one returned and never opened is probably not what the queries wanted. The admin API's listing orders and filters by them (`sort=reads|opened`, `order`, `unread`, `unopened`), `capsa stats --slug` counts them, and the console will show them.
+
+What they are not: a signal of the search. No search reads them and they rank nothing. A count that fed the ranking would make the often-returned forever more returnable, and nobody could tell a good document from a lucky one. They are counts, as the usage rows are: grown in place by the meter's flush, with no audit row and no row in the change feed; every write of a concept's file leaves them as they stand, an export carries none of them, and a delete takes them with the node.
