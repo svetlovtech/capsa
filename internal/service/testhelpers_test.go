@@ -70,7 +70,7 @@ const (
 	fixtureOtherModel         = "other-model"
 	fixtureOut                = "out"
 	fixturePageBundleBySlug   = "page Bundle by slug (8 props)"
-	fixturePageConceptByKey   = "page Concept by key (21 props)"
+	fixturePageConceptByKey   = "page Concept by key (25 props)"
 	fixturePassword           = "password"
 	fixturePlain              = "plain"
 	fixturePut                = "put"
