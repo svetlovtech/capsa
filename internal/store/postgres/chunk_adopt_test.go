@@ -113,9 +113,10 @@ func TestAnAdoptionFlagsStaleVectorsAndQueuesEveryConceptForNear(t *testing.T) {
 }
 
 // A flagged chunk keeps the place the write gave it at any width of the ordinal: two chunks with one place would
-// make the page skip one of them.
+// make the page skip one of them. The chunks carry vectors of a model of their own first, since an adoption
+// rewrites the place of a chunk that has a vector and of no other.
 func TestAFlaggedChunkKeepsItsPlaceAtSevenDigits(t *testing.T) {
-	s, _ := storeWithItsDatabase(t)
+	s, db := storeWithItsDatabase(t)
 	ctx := t.Context()
 	b, err := s.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", nil)
 	require.NoError(t, err)
@@ -125,8 +126,37 @@ func TestAFlaggedChunkKeepsItsPlaceAtSevenDigits(t *testing.T) {
 		{Ord: 999_999, Heading: "a", Text: "x"}, {Ord: 1_000_000, Heading: "a", Text: "y"}, {Ord: 1_000_001, Heading: "a", Text: "z"},
 	}})
 	require.NoError(t, err)
-	// The page is walked one chunk at a time to its end: every chunk once. The places are texts, so past six digits
-	// the walk is not in the order of the ordinals — but it is the same order for the cursor, and nothing is skipped.
+	places := func() (out []string) {
+		rows, err := db.QueryContext(ctx, `SELECT queued FROM chunks WHERE concept_id = $1 ORDER BY queued`, made.ID)
+		require.NoError(t, err)
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var place string
+			require.NoError(t, rows.Scan(&place))
+			out = append(out, place)
+		}
+		require.NoError(t, rows.Err())
+		return out
+	}
+	written := places()
+	require.Equal(t, []string{"kb/a 1000000", "kb/a 1000001", "kb/a 999999"}, written, "the places the write gave, as texts")
+
+	// A page adopts a model, and the three chunks get its vectors: none is pending now.
+	_, err = s.ListPendingChunks(ctx, 1, "old")
+	require.NoError(t, err)
+	unit := func(i int) []float32 {
+		v := make([]float32, store.VectorDim)
+		v[i] = 1
+		return v
+	}
+	n, err := s.SetChunkEmbeddings(ctx, made.ID, 1, "old", []int{999_999, 1_000_000, 1_000_001},
+		[][]float32{unit(0), unit(1), unit(2)})
+	require.NoError(t, err)
+	require.Equal(t, 3, n)
+
+	// The page is walked one chunk at a time to its end, under another model: the adoption flags the three vectors
+	// and gives each chunk its place again. The places are texts, so past six digits the walk is not in the order
+	// of the ordinals — but it is the same order for the cursor, and nothing is skipped.
 	var walked []int
 	var after store.ChunkKey
 	for {
@@ -139,4 +169,5 @@ func TestAFlaggedChunkKeepsItsPlaceAtSevenDigits(t *testing.T) {
 		after = store.ChunkKey{ConceptID: made.ID, Ord: page[0].Ord}
 	}
 	assert.Equal(t, []int{1_000_000, 1_000_001, 999_999}, walked, "each chunk on a place of its own")
+	assert.Equal(t, written, places(), "a flagged chunk keeps the place the write gave it")
 }
