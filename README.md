@@ -180,7 +180,7 @@ One `memory_search`, two modes, and no model on the path:
 
 The reranker is off by default. With `CAPSA_RERANK_BASE_URL` set, a cross-encoder re-orders the best chunk of each of the first twenty concepts in the answers of the modes it is on for: on for the word search, off for the vector search — `CAPSA_RERANK_WORDS` and `CAPSA_RERANK_VECTOR` decide, and the admin route's `rerank=on` or `rerank=off` chooses for one search ([reranking](#reranking-optional)). When it fails, the search's own order stands. Over the vectors alone, a term of the query found in a chunk adds to its score: 0.02 a term, 0.06 at most. Both modes keep one chunk of a concept among the first eight hits. A page of eight then holds eight distinct files whenever the answer has them. Alone, the word search finds 59 % of the same questions; every figure of the two modes, with its day, is in [the benchmark](docs/benchmark.md).
 
-The answer is JSON: `mode`, `hits`, `fallback_reason` and `low_confidence`, which is advisory. Each hit carries `bundle`, `path`, `type`, `title`, `description`, `status`, `trust_tier`, `stale`, `heading`, `text`, `score` and `version`. `fields` projects each hit: `["path", "score"]`, then `memory_get` the concepts wanted. `memory_get` answers a whole file, one section (`section`, by its heading) or the file of an earlier version (`version`). Every input and every answer is in [docs/mcp.md](docs/mcp.md). `path_prefix` keeps only the concepts under a path and `stale` only the stale ones (`only`) or only the rest (`exclude`), in both modes. `memory_grep` takes both.
+The answer is JSON: `mode`, `hits`, `fallback_reason` and `low_confidence`, which is advisory. Each hit carries `bundle`, `path`, `type`, `title`, `description`, `status`, `trust_tier`, `stale`, `heading`, `text`, `score` and `version`. `fields` projects each hit: `["path", "score"]`, then `memory_get` the concepts wanted. `memory_get` answers a whole file, one section (`section`, by its heading) or the file of an earlier version (`version`). Every input and every answer is in [docs/mcp.md](docs/mcp.md). `path_prefix` keeps only the concepts under a path and `stale` only the stale ones (`only`) or only the rest (`exclude`), in both modes. `created_after` and `created_before` keep only the concepts first written between two times, each a stamp with its offset or a full date. `memory_grep` takes all four.
 
 ## A concept
 
@@ -212,6 +212,8 @@ capsa import --dir ~/notes/kb --slug kb          # every .md with a type under t
 capsa export --slug kb --dir /tmp/kb             # the same files back, plus a generated index.md
 capsa export --slug kb --dir /tmp/kb -v -y       # the same, and the bundle's vectors beside the files
 ```
+
+An import of a directory that changed nothing writes no row in the change feed; a stored file, the bundle's own record or a link that became an edge makes the run a change.
 
 `-v` (`--vectors`) also writes `.capsa/vectors.jsonl.gz`: the vectors the configured embeddings model made, a concept a line, about 4.1 KiB a vector at the width 1024. The next `capsa import` of that directory stores a vector only when the same model, recipe and width are configured there. It takes one only where its hashes equal the bytes it stored; the rest stays pending. The document of either command says under `vectors` what was written or taken. The files are as without the flag, byte for byte, and the sidecar is a dot-path that the scan, the lint and the secret gate never read.
 
@@ -329,7 +331,7 @@ Each of these is a setting of the server's or of its host's; [docker-compose.yml
 - **An encrypted volume** for that directory — LUKS, or a provider's disk encryption — and **encrypted backups**. The first protects the drives when they are stolen; it does nothing while the file system is mounted.
 - **Telemetry off** (`HELIX_TELEMETRY_LEVEL=off`, as the compose file has it).
 
-[docs/hardening.md](docs/hardening.md) starts with the three protections — the data on an encrypted directory with `capsa init --data-dir`, an authenticating TLS proxy, a backup under a key — and has the recipes: a versioned and encrypted S3 bucket and a restore into a fresh server.
+The guide for an agent that installs is [docs/hardening.md](docs/hardening.md): what the compose file protects as it comes, the two limits — the server has no authentication of its own, and capsa serves HTTP with no TLS of its own — and three ways to reach `/mcp` from another machine, with the recipes: an encrypted directory, a backup and a restore, a versioned and encrypted S3 bucket.
 
 ### A copy of the data
 

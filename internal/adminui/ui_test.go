@@ -369,6 +369,27 @@ func TestTheReplaySetsTheRerankerControl(t *testing.T) {
 	assert.Contains(t, search, "onMore={again}", "the leg's hits run again through again")
 }
 
+// TestStateDrawsTheUseOfTheModelsFromTheRoute: the block's rows and figures
+// are the functions of usage-rows.js over the answer of /api/admin/usage —
+// never a number a page writes itself, and no setting written from here.
+func TestStateDrawsTheUseOfTheModelsFromTheRoute(t *testing.T) {
+	jsx := sources(t, ".jsx")
+	state := jsx["ui/src/state.jsx"]
+	assert.Contains(t, state, "/api/admin/usage?days=", "the route the block asks, with its window")
+	assert.Contains(t, state, "<UseOfModels", "the block is its component's")
+	assert.NotContains(t, state, "api.put('/api/admin/usage", "the console writes no setting")
+	assert.NotContains(t, state, "api.post('/api/admin/usage", "the console writes no setting")
+	usage := jsx["ui/src/usage.jsx"]
+	assert.Contains(t, usage, "table(view, status)", "the rows are the module's")
+	for _, name := range []string{"calls(", "texts(", "tokens(", "usd("} {
+		assert.Contains(t, usage, name, "a figure is the module's")
+	}
+	assert.Contains(t, usage, `scope="colgroup"`, "the two windows name their columns to a screen reader")
+	assert.Contains(t, usage, `scope="row"`, "a row is named to a screen reader")
+	assert.NotContains(t, usage, "toFixed", "no number is made in the page")
+	assert.Contains(t, usage, "the console writes no setting", "the note says the way is the configuration")
+}
+
 var (
 	// A colour written as a value: a colour function with a number in it,
 	// or a hex triplet. A function whose every part is a var() is not one.

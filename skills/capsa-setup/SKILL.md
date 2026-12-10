@@ -12,8 +12,6 @@ serves them over MCP. At the end the user has a server on loopback, a token in t
 their knowledge searchable.
 
 Tick a box when its command ran and its output was read. Ask the user only where a box says so.
-Every message an installer meets, with its cause and its fix, is in
-[docs/troubleshooting.md](../../docs/troubleshooting.md); step 7 has the ten that come first.
 
 ## 1. Preflight
 
@@ -95,11 +93,7 @@ The flags, one a line:
 A bundle is a directory of markdown: each concept carries YAML frontmatter with a `type:`, and links to other concepts by path; plain markdown becomes concepts with `--wrap`. Ask the user first: one bundle for all their memory, or work apart from personal? [How many bundles](../../README.md#how-many-bundles) says what each costs.
 
 - [ ] `capsa lint --dir ~/notes/kb` — 54 rules against OKF v0.3; an error means not conformant, a warning does not block the import.
-- [ ] `capsa import --dir ~/notes/kb --slug kb` — the import refuses the directory while a line looks
-  like a secret (exit 1, `path:line (the kind)`, never the value): the line goes out of the bundle, or
-  the file stays out — `capsa import --dir ~/notes/kb --slug kb -e secrets.md` (`--exclude`,
-  repeatable: a name at any depth, a folder with its tree); `--allow-secrets` stores it as written —
-  only when the bundle's owner says so.
+- [ ] `capsa import --dir ~/notes/kb --slug kb` — the import refuses the directory while a line looks like a secret (exit 1, `path:line (the kind)`, never the value): the line goes out of the bundle, or the file stays out — `capsa import --dir ~/notes/kb --slug kb -e secrets.md` (`--exclude`, repeatable: a name at any depth, a folder with its tree); `--allow-secrets` stores it as written — only when the bundle's owner says so.
 - [ ] `capsa stats` — `pending_chunks` and `near_waiting` reach 0 once an endpoint embeds the chunks; `capsa index` does
   both now (exit 1 while no endpoint is set). `export -v` moves a bundle with its vectors when both ends rank the same identity. A bundle's manifest (`x-capsa-links`, `x-capsa-write` in the frontmatter of its root `index.md`) travels with the files: an import keeps it, an export writes it back. A field `x-capsa-links` maps is an edge of that kind: `about: ./x.md` under `about: about` is an `about` edge to `x`, made at the import. `CAPSA-W009` names a value that is no concept of the bundle. `x-capsa-write: read_only` in that manifest makes the bundle read-only for every token: only `capsa import` writes it.
 - [ ] The import's document says `lint: {errors, warnings, top_rules}` — the five rules most of its
@@ -107,24 +101,28 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
 
 ## 5. Connect a client
 
-- [ ] `capsa token create --name <client>-<user> --scopes read,write --client opencode --apply` — also
-  `claude-code` and `codex`; `--transport stdio` is the local form (`capsa mcp` as a process;
-  `claude-desktop` takes it alone). The entry names `CAPSA_TOKEN` where the token goes: set it in
-  the client's environment, as the answer's `applied.env` says. `applied: null` — the client is not
-  on `PATH` or could not start: add the answer's `client_config` by hand.
+- [ ] `capsa token create --name <client>-<user> --scopes read,write --client opencode --apply` — also `claude-code` and `codex`; `--transport stdio` is the local form (`capsa mcp` as a process; `claude-desktop` takes it alone).
+  The entry names `CAPSA_TOKEN` where the token goes: set it in the client's environment, as the answer's `applied.env` says.
+  `applied: null` — the client is not on `PATH` or could not start: add the answer's `client_config` by hand.
 - [ ] Give the agent three skills with this one: [capsa-resume](../capsa-resume/SKILL.md) at the start of a session, [capsa-checkpoint](../capsa-checkpoint/SKILL.md) before its context ends, [capsa-curate](../capsa-curate/SKILL.md) when a bundle needs tidying; a host's hook runs `capsa hook session-start` by itself ([docs/hooks.md](../../docs/hooks.md)).
-- [ ] The client lists the tools and a search answers. `--bundles kb` limits a token to those bundles (import them first, step 4); a `read,write` token writes concepts and tasks, `read` alone does not. capsa is the store: a concept, a task and a task's note go into it with its tools, never a file to import later — `capsa import` is a way in once and `capsa export` a way out.
-- [ ] The answer of step 4 sets the tokens: one bundle, and no token names `--bundles`; work apart from personal, and each agent's token names its own bundle with `--bundles`.
+- [ ] The client lists the tools and a search answers. `--bundles kb` limits a token to those bundles (import them first, step 4); a `read,write` token writes concepts and tasks, `read` alone does not. capsa is the store: a concept, a task and a task's note go into it with its tools, never a file to import later — `capsa import` is a way in once and `capsa export` a way out. The answer of step 4 sets the tokens: one bundle, and no token names `--bundles`; work apart from personal, and each agent's token names its own bundle with `--bundles`.
 
-## 6. Hand over
+## 6. Keep it safe
 
-- [ ] A short report: what was installed and where; the server's and the console's address; where the
-  tokens are stored (not their values); what protects the content — loopback, the server's data
-  directory, encrypted backups; which embeddings option is active and who sees the text; what was
-  imported; and the one command to check it is alive: `capsa ready`.
+| Run | Right when | When it is not |
+|---|---|---|
+| `docker compose ps`, then `ss -ltn \| grep -E ':(8116\|6969) '` | `127.0.0.1:8116->8116/tcp` and `127.0.0.1:6969->8080/tcp`; on `ss`, `127.0.0.1` as the local address of each | A local address of `[::]`, a star, or any but `127.0.0.1` is a port other machines reach: the server stops and binds loopback (`HELIX_HTTP_ADDR=127.0.0.1:6969`), or goes behind the proxy that checks the bearer; capsa goes behind TLS — [docs/hardening.md](../../docs/hardening.md). |
+| `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply` | A `read,write` token for the client, `--bundles <slug>` for one knowledge base, the `admin` token for administration alone | A token with more than it needs: `capsa token revoke --name <name>`, then create it again with the least scopes. |
+| `capsa user list` | The console's login is there | `capsa user add --login NAME`. |
+| `capsa doctor`: its `storage` row | No `warn`: the server keeps its data on a volume | All is lost at the server's stop: give it `HELIX_DATA_DIR`, and back it up under a key ([the guide](../../docs/hardening.md)). |
+| `capsa doctor`, then `capsa ready` | `"ready": true`, no `warn` row; `ok` | Read the row's `fix`; [docs/troubleshooting.md](../../docs/troubleshooting.md) has the rest. |
+
+## 7. Hand over
+
+- [ ] A short report: what was installed and where; the server's and the console's address; where the tokens are stored (not their values); what protects the content — loopback, the server's data directory, encrypted backups; which embeddings option is active and who sees the text; what was imported; and the one command to check it is alive: `capsa ready`.
 - [ ] A second machine on the same server: `capsa config export --out FILE` here (the server's address and the keys: mode `0600`, never into a repository). There the file's `CAPSA_HELIX_URL` is a loopback address: make it reachable — a tunnel (`ssh -L 6969:127.0.0.1:6969`) or an authenticating proxy, never a published port — and edit it; then `ENV_FILE=FILE capsa config check`, and `ENV_FILE=FILE capsa token create --client <name>` with `--url` of a reachable address, or `--transport stdio` (the `capsa mcp` process there).
 
-## 7. When something fails
+## 8. When something fails
 
 Each in one line; the cause and the rest of the fix are in [docs/troubleshooting.md](../../docs/troubleshooting.md).
 

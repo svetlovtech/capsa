@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -276,12 +277,18 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	assert.ElementsMatch(t, []store.Neighbor{{Path: "notes/fact", Kind: okf.EdgeLink, Out: true}, {Path: "notes/fact", Kind: okf.EdgeLink, Out: false}}, nb,
 		"the stored file's links, both ways")
 
-	// The rows: the import's own, carrying the count; none for the task.
-	audit := mustAudit(t, repo, auditBundleImport, root)
-	assert.EqualValues(t, 1, mustKey(t, audit.Detail, "conflicts"))
+	// The rows: the import stored nothing, so it is no change and writes no row of its own, as the
+	// task writes none; the log still says what was left alone.
+	rows := 0
+	for _, a := range auditEntries(t, repo) {
+		if a.Action == auditBundleImport && a.Path == root {
+			rows++
+		}
+	}
+	assert.Equal(t, 1, rows, "the first import's row alone: the second changed nothing")
 	page, err := svc.Changes(t.Context(), holder, new(since.Next), "", 0)
 	require.NoError(t, err)
-	assert.Equal(t, []string{auditBundleImport}, kinds(page), "a kept or a conflicting task is no change: no row, in the feed or the log")
+	assert.Empty(t, kinds(page), "a kept or a conflicting task is no change: no row, in the feed or the log, and neither is the import")
 	assert.Contains(t, logs.String(), "import left files alone")
 	assert.Contains(t, logs.String(), "count=1")
 	assert.Contains(t, logs.String(), "paths=[tasks/held]")
@@ -306,7 +313,7 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	nb, err = repo.ListNeighbors(t.Context(), held.ID)
 	require.NoError(t, err)
 	assert.Len(t, nb, 2, "fact ↔ held still")
-	audit = mustAudit(t, repo, auditBundleImport, root)
+	audit := mustAudit(t, repo, auditBundleImport, root)
 	pruned, ok := mustKey(t, audit.Detail, "prune").(map[string]any)
 	require.True(t, ok)
 	assert.EqualValues(t, 1, pruned["kept_native"])
@@ -797,6 +804,16 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Bundle: fixtureAlpha})
 		require.NoError(t, err, name)
 		require.Len(t, res.Hits, 1, name)
+
+		// A created range is a filter beside the restriction: inside a range that keeps every concept the
+		// token's bundle alone answers, and a range nothing was written in answers nothing.
+		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, CreatedBefore: time.Now().Add(time.Hour)})
+		require.NoError(t, err, name)
+		require.NotEmpty(t, res.Hits, "%s: a range that keeps every concept", name)
+		assert.NotContains(t, only(res), fixtureBeta, "%s: the restriction holds inside a created range", name)
+		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, CreatedAfter: time.Now().Add(time.Hour)})
+		require.NoError(t, err, name)
+		assert.Empty(t, res.Hits, "%s: a range nothing was written in answers nothing", name)
 	}
 
 	_, _, err = svc.PutConcept(t.Context(), reader, fixtureBeta, "x", "---\ntype: x\n---\nзапись\n")
@@ -815,6 +832,15 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	}
 	_, err = svc.Grep(t.Context(), reader, fixtureBeta, &GrepQuery{Needle: fixtureDeployRu})
 	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle reads as not found, like an unknown one")
+	kept, err := svc.Grep(t.Context(), reader, fixtureAlpha, &GrepQuery{Needle: fixtureDeployRu, CreatedBefore: time.Now().Add(time.Hour)})
+	require.NoError(t, err)
+	require.NotEmpty(t, kept.Matches, "a range that keeps every concept")
+	for _, m := range kept.Matches {
+		assert.Equal(t, fixtureDeploy, m.Path, "the restriction holds inside a created range")
+	}
+	none, err := svc.Grep(t.Context(), reader, fixtureAlpha, &GrepQuery{Needle: fixtureDeployRu, CreatedAfter: time.Now().Add(time.Hour)})
+	require.NoError(t, err)
+	assert.Empty(t, none.Matches, "a range nothing was written in answers nothing")
 	for _, needle := range []string{"", "ab\ncd", strings.Repeat("x", MaxNeedle+1)} {
 		_, err = svc.Grep(t.Context(), reader, fixtureAlpha, &GrepQuery{Needle: needle})
 		require.ErrorIs(t, err, ErrInvalidNeedle, "a needle of %d characters with a control character among them is refused", len(needle))
