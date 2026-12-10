@@ -35,7 +35,7 @@ var ErrPartName = errors.New("a part's name is not a path in the bundle")
 // ImportParts is what a request carried, one file at a time: each is handed to yield with its path and
 // a reader of its bytes, which is read where it stands and never held whole. It ends with nil after the
 // last file, or sooner with the error yield answered.
-type ImportParts func(yield func(path string, r io.Reader) error) error
+type ImportParts func(yield func(name string, r io.Reader) error) error
 
 // ImportRequest stores what a request carried as the import of a directory: the files go into a private
 // directory and ImportBundleWith runs over it with no option set — no prune, no wrap, no allowed
@@ -149,7 +149,7 @@ func writeArchive(dir string, w io.Writer) (int, error) {
 		}
 		info, err := d.Info()
 		if err != nil {
-			return err
+			return fmt.Errorf("export bundle: read a file's info: %w", err)
 		}
 		if !info.Mode().IsRegular() {
 			return nil

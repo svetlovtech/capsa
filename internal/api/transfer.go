@@ -74,10 +74,13 @@ type bodyPart struct{ io.Reader }
 
 func (b bodyPart) Read(p []byte) (int, error) {
 	n, err := b.Reader.Read(p)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return n, fmt.Errorf("%w: %w", errBody, err)
+	if err == nil {
+		return n, nil
 	}
-	return n, err
+	if errors.Is(err, io.EOF) {
+		return n, io.EOF
+	}
+	return n, fmt.Errorf("%w: %w", errBody, err)
 }
 
 // importAnswer is the import's error as the route answers it: a body over the cap (413) or cut and
