@@ -266,3 +266,40 @@ func TestWriteKeepsAHasNoteLinkOutOfTheLinks(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, sources, 1, "the entry names the task")
 }
+
+// Nothing deletes an entry on its own. An entry an import gave is never a candidate of the prune: the
+// directory not holding it leaves it — its chunks and its edge — named among the native paths the prune
+// leaves. The bundle's delete takes it with everything else.
+func TestNothingDeletesAnEntryOnItsOwn(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "journal")
+	const path = "tasks/a"
+	task := concept(b.ID, path, "the task")
+	task.Type, task.Status = okf.TaskType, okf.TaskOpen
+	stored, err := r.UpsertConceptIf(ctx, task, actorAgent, WriteOptions{MustNotExist: true})
+	require.NoError(t, err)
+	ep := path + "/" + entryName
+	_, err = r.UpsertConceptIf(ctx, entry(b, ep, "step one"), actorImport, WriteOptions{
+		Imported: true, MustNotExist: true, Chunks: chunks("step one"),
+		UnderTask: &UnderTask{ConceptID: stored.ID, Path: path}})
+	require.NoError(t, err)
+
+	missing, native, total, err := r.MissingConcepts(ctx, b.ID, nil)
+	require.NoError(t, err)
+	assert.Empty(t, missing, "an entry is never a candidate")
+	assert.ElementsMatch(t, []string{ep, path}, native, "what the directory does not hold, the prune leaves")
+	assert.Zero(t, total, "an entry is not counted among what an import gave")
+
+	gone, held, err := r.DeleteConceptsNotIn(ctx, b.ID, nil, &AuditRow{Actor: "cli:import"})
+	require.NoError(t, err)
+	assert.Zero(t, gone)
+	assert.Zero(t, held)
+	assert.Len(t, entriesOf(t, r, stored.ID), 1, "the entry stays behind its task's edge")
+	assert.Equal(t, int64(1), countNodes(ctx, t, r, helixdb.LabelChunk), "its chunks stay")
+
+	require.NoError(t, r.DeleteBundle(ctx, b.Slug, nil))
+	assert.Equal(t, int64(0), countNodes(ctx, t, r, helixdb.LabelConcept), "the bundle's delete takes the task and its entries")
+	assert.Equal(t, int64(0), countNodes(ctx, t, r, helixdb.LabelChunk))
+	assert.Equal(t, int64(0), countEdges(ctx, t, r, helixdb.EdgeHasNote))
+}

@@ -8,6 +8,7 @@ import (
 	helix "github.com/helixdb/helix-db/sdks/go"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // DeleteConceptsNotIn removes the concepts of the bundle whose path is not
@@ -17,7 +18,8 @@ import (
 // row, each deleted concept gets one (the action, the bundle, its path and
 // the version it had) in the request that deleted it: a deleted concept is
 // never without its row. Only the named bundle's concepts are touched,
-// whatever their path; an unknown bundle has none to delete.
+// whatever their path; an unknown bundle has none to delete. An entry of a
+// task's journal is left: nothing takes it but its task's delete.
 //
 // Not one transaction: one read names the candidates, then one request
 // deletes each — under the version the read saw, and the lease judged
@@ -97,13 +99,16 @@ type pruneCandidate struct {
 // import gave, with the version the read saw; the paths of the others the
 // directory does not hold; and how many concepts of the bundle an import
 // gave, the number a prune's tenth is taken of. A concept gone meanwhile —
-// another's delete, not this call's — is neither: nothing is added.
+// another's delete, not this call's — is neither: nothing is added. An entry
+// of a task's journal is never a candidate: nothing takes it but its task's
+// delete, so the directory's not holding it leaves it, named among the
+// native paths.
 func pruneCandidates(ctx context.Context, r *Repo, bundleID string, paths []string) (candidates []pruneCandidate, native []string, total int, err error) {
 	keep := make(map[string]bool, len(paths))
 	for _, path := range paths {
 		keep[path] = true
 	}
-	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("bundle_id", bundleID).Props(propID, propPath, propVersion))
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("bundle_id", bundleID).Props(propID, propPath, propVersion, propType))
 	if err != nil {
 		return nil, nil, 0, opErr(pruneOp, err)
 	}
@@ -120,6 +125,12 @@ func pruneCandidates(ctx context.Context, r *Repo, bundleID string, paths []stri
 	}
 	for i := range rows {
 		path := rows[i].Str(propPath)
+		if rows[i].Str(propType) == okf.TaskEntryType {
+			if !keep[path] {
+				native = append(native, path)
+			}
+			continue
+		}
 		if !bases[ids[i]].NewestImported {
 			if !keep[path] {
 				native = append(native, path)
