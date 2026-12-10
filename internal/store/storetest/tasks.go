@@ -16,6 +16,13 @@ import (
 func Tasks(t *testing.T, newStore Factory) {
 	t.Helper()
 
+	t.Run("one of eight workers claims", func(t *testing.T) { claimRace(t, newStore(t)) })
+	t.Run("the lease's two times are the server's", func(t *testing.T) { leaseTimesAreTheServers(t, newStore(t)) })
+	t.Run("the lifecycle of a claim", func(t *testing.T) { claimLifecycle(t, newStore(t)) })
+	t.Run("the renewal and the release are the holder's", func(t *testing.T) {
+		renewAndReleaseAreTheHolders(t, newStore(t))
+	})
+
 	// A handoff rides the lane that changed the task: it is written with
 	// the version, in one request, and read back by the same request; a write that
 	// changes nothing writes none, and a refused one — by the lease, by the
