@@ -21,7 +21,7 @@ Start a new chat and pick up where you left off. Ask your assistant to save a pr
 Four things a reader can check:
 
 - **Files.** A knowledge base is a directory of [OKF](https://okf.md) Markdown: typed concepts with YAML frontmatter and links. `capsa import` takes the directory in, and `capsa export` gives the same files back, byte for byte. **capsa is the store**: an agent writes a concept, a task and a task's note into it with its tools, and never a file to import later; `capsa import` is a way in once and `capsa export` a way out.
-- **No model in retrieval.** A search costs one embeddings call and a sort. On a private corpus, 80 % of the 70 answerable questions had the right file among the first five hits (2026-12-05; [the benchmark](docs/benchmark.md)). The figure is the authors' own, and nobody outside has reproduced it. A raw note becomes a concept by the agent's own work and its own tokens. No model stands between a note and its store; capsa records the decision.
+- **No model in retrieval.** A search costs one embeddings call and a sort. A raw note becomes a concept by the agent's own work and its own tokens. No model stands between a note and its store; capsa records the decision.
 - **One binary, one database.** OKF Markdown bundles live in one PostgreSQL database — the concepts, the vectors and the words in it, where others run one store for each. `docker compose up -d` runs both, `capsa init` or the setup skill installs them, and one token connects an agent.
 - **Discipline.** Typed concepts and a linter of 54 rules. An audit feed lists every write (`memory_changes`), and no answer is larger than its budget (`CAPSA_MCP_MAX_RESULT_BYTES`).
 

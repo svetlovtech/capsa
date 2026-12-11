@@ -332,8 +332,7 @@ Rejected outright: typed relations, MCP resources as a second read path for conc
 
 - Skeleton, OKF import and export with a round trip, MCP over Streamable HTTP
   with tokens, the audit and query logs — done.
-- The reranker stage, opt-in — done: 80.0 → 90.0 % R@5 with `rerank-3-lite`
-  through the product (2026-12-05).
+- The reranker stage, opt-in — done (§3).
 - `memory_edit` on one section with a version check — done, with the change
   feed.
 - Files and assets: blobs, upload, text extraction — not planned, by choice: the agent
