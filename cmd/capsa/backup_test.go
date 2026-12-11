@@ -1,0 +1,152 @@
+package main
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/testdb"
+)
+
+// `capsa backup` and `capsa restore`: the manifest on stdout and nothing of the address in it, the file and its
+// mode, a file that stands kept without --yes, a failed backup that leaves nothing, and a restore that gives back
+// what was backed up — a bundle exported from the source and from the restored database is the same, byte for byte.
+func TestBackupAndRestoreCommands(t *testing.T) {
+	clearSettings(t)
+	smoke, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	from := testdb.NewPG(t)
+	t.Setenv(envDatabaseURL, from.URL)
+	code, out := runArgs(t, "import", "--dir", smoke, "--slug", "smoke")
+	require.Equal(t, exitOK, code, out.stderr)
+
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "capsa.bak")
+	code, out = runArgs(t, "backup", "--out", archive)
+	require.Equal(t, exitOK, code, out.stderr)
+	m := mustJSON(t, out)
+	assert.Equal(t, float64(1), m["format"])
+	assert.Regexp(t, `^[0-9a-f]{64}$`, m["sha256"])
+	assert.Greater(t, m["rows"], float64(0))
+	assert.NotEmpty(t, m["capsa"].(map[string]any)["version"], "the capsa that made it")
+	databases, ok := m["databases"].([]any)
+	require.True(t, ok, "databases: %v", m["databases"])
+	require.Len(t, databases, 1)
+	home, ok := databases[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "home", home["name"])
+	assert.Contains(t, home, "ledger")
+	assert.Contains(t, home, "tables")
+	assert.NotContains(t, out.stdout, "postgres://", "no address is in the manifest")
+	info, err := os.Stat(archive)
+	require.NoError(t, err)
+	assert.Equal(t, fs.FileMode(0o600), info.Mode().Perm(), "whoever reads the file reads the store")
+	assert.Equal(t, []string{"capsa.bak"}, entryNames(t, dir), "nothing is left beside the archive")
+
+	// Without --yes a file that stands is kept as it is.
+	was, err := os.ReadFile(archive)
+	require.NoError(t, err)
+	code, out = runArgs(t, "backup", "--out", archive)
+	assert.Equal(t, exitFail, code)
+	assert.Contains(t, out.stderr, "--yes")
+	assert.Empty(t, out.stdout)
+	same, err := os.ReadFile(archive)
+	require.NoError(t, err)
+	assert.Equal(t, was, same)
+	assert.Equal(t, []string{"capsa.bak"}, entryNames(t, dir))
+
+	// With --yes the file is written over: a damaged one is the archive again — the same, for the same database.
+	require.NoError(t, os.WriteFile(archive, []byte("damaged"), 0o600))
+	code, out = runArgs(t, "backup", "--out", archive, "--yes")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, m["sha256"], mustJSON(t, out)["sha256"])
+	same, err = os.ReadFile(archive)
+	require.NoError(t, err)
+	assert.Equal(t, was, same)
+
+	// The default name: under the working directory, with the UTC stamp.
+	code, out = runArgs(t, "backup")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Regexp(t, `^capsa-\d{8}T\d{6}Z\.bak$`, entryNames(t, ".")[0])
+
+	// A backup that fails leaves nothing: neither the file nor a part of it, and no password in the error.
+	t.Setenv(envDatabaseURL, "postgres://nobody:"+dsnPassword+"@"+closedPort(t)+"/capsa")
+	code, out = runArgs(t, "backup", "--out", filepath.Join(dir, "none.bak"))
+	assert.Equal(t, exitFail, code)
+	assert.Empty(t, out.stdout)
+	assert.NotContains(t, out.stderr, dsnPassword)
+	assert.Equal(t, []string{"capsa.bak"}, entryNames(t, dir))
+
+	// Restore: into an empty database, and the archive's manifest is the answer.
+	to := testdb.NewPG(t)
+	t.Setenv(envDatabaseURL, to.URL)
+	code, out = runArgs(t, "restore", archive)
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, m, mustJSON(t, out))
+
+	// Again: the database is not empty, and nothing is written.
+	code, out = runArgs(t, "restore", archive)
+	assert.Equal(t, exitFail, code)
+	assert.Contains(t, out.stderr, "not empty")
+	assert.Empty(t, out.stdout)
+
+	// A file that is not a backup, and a file that is not there.
+	code, out = runArgs(t, "restore", smoke)
+	assert.Equal(t, exitFail, code)
+	assert.NotContains(t, out.stderr, dsnPassword)
+	code, out = runArgs(t, "restore", filepath.Join(dir, "missing.bak"))
+	assert.Equal(t, exitFail, code)
+
+	// What it holds is what the source holds: an export of each is the same, byte for byte.
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	t.Setenv(envDatabaseURL, from.URL)
+	code, out = runArgs(t, "export", "--dir", a, "--slug", "smoke")
+	require.Equal(t, exitOK, code, out.stderr)
+	t.Setenv(envDatabaseURL, to.URL)
+	code, out = runArgs(t, "export", "--dir", b, "--slug", "smoke")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, treeOf(t, a), treeOf(t, b))
+}
+
+// entryNames is the names of a directory's entries, in order.
+func entryNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.Name())
+	}
+	slices.Sort(out)
+	return out
+}
+
+// treeOf is every file of a directory tree by its path from the root, with its bytes.
+func treeOf(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		out[rel] = string(b)
+		return nil
+	}))
+	return out
+}
