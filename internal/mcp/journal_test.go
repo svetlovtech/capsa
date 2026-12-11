@@ -118,10 +118,10 @@ func TestJournalUnitReadsTheCall(t *testing.T) {
 	args := map[string]string{
 		`{"bundle":"notes","path":"x"}`:    journalBundle,
 		`{"bundles":["a"],"path":"notes"}`: "",
-		`{"bundle":5}`:                           "",
-		`[]`:                                     "",
-		`{"bundle":""}`:                          "",
-		`{}`:                                     "",
+		`{"bundle":5}`:                     "",
+		`[]`:                               "",
+		`{"bundle":""}`:                    "",
+		`{}`:                               "",
 		`{"bundle":"` + strings.Repeat("b", maxBundleArg+1) + `"}`: "",
 	}
 	for raw, want := range args {
