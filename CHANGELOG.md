@@ -77,7 +77,6 @@ The search narrows further — by a concept's last change in the store, by its f
 - **bearer** — the console, its files, the root and the routes of the login answer 404 from a name in `Host` that is not loopback, from a loopback peer too: `/api/admin/logout` and `/api/admin/me` as a browser under another name asks them, and the rest of `/api/admin` is not touched; `localhost` or a loopback address is answered, and a proxy on the loopback sends a loopback `Host`.
 - **api** — a bundle outside a restricted token's list answers as an unknown one on every write, 404 on every route of `/api/admin` and `/api/v1` and `not found` from every write tool of MCP, as its reads do: a token learns no slug it was not given, and 403 stays for a scope it lacks, a read-only bundle and a task another token's lease holds.
 - **search** — a query is at most 8,192 characters on `memory_search`, `GET /api/v1/search` and `GET /api/admin/search`: a longer one is refused with its length and the bound, never its text (400 over HTTP), and nothing reaches the embeddings endpoint.
-- **compose** — the engine's network holds capsa alone: the `embeddings` service, of the `local-embeddings` profile, stands on a network of its own, `tools`, which it shares with capsa. A service of your own that reached capsa over the file's one network reaches neither capsa nor `embeddings` until it is given `tools`; and the earlier `docker-compose.host.yml` beside the first file is refused (`service capsa declares mutually exclusive network_mode and networks`): fetch it again with the first file.
 - **clients** — capsa follows no redirect from the embeddings endpoint, the reranker, the release check or the probe of `capsa ready`. The error of each is a class — a status with its code, a transport error, a timeout — and never the provider's own text or address, which its own log keeps. An endpoint reached through a redirect, http to https or a proxy, now fails with its status: name the address it ends at.
 
 ## [0.4.0] - 2026-12-09
@@ -228,17 +227,14 @@ filtered, and the hygiene of a bundle kept as files.
 
 ## [0.3.4] - 2026-12-08
 
-A write that shows what it nearly repeats, a feed that opens at a time, the findings of a bundle under its hygiene,
-and a doctor that reads the engine's own word on indexes.
+A write that shows what it nearly repeats, a feed that opens at a time, and the findings of a bundle under its
+hygiene.
 
 - **mcp** — `memory_store` of a new path answers `near`: up to three concepts nearest to the new one — one search by
   its title and description, no refusal — so a writer updates instead of writing beside. `memory_changes` takes
   `since_time` beside the cursor: the feed opens at the first change at or after a time.
 - **adminui** — The findings under the hygiene: a bundle's lint findings fifty a page, by rule, each a way to its
   concept, and the safe fixes in one button behind a dialog that stays while its request is in flight.
-- **store** — The seek by a time: `FirstChangeSince` and `EpisodesInWindow` through a binary search over the counter —
-  no index in the contract.
-- **cli** — `capsa doctor` reads the engine's `queries.missing_indexes`, the line of its diagnostics it did not read.
 - **api** — The episodes' route takes `until`: a window of the log through the admin API.
 
 ## [0.3.3] - 2026-12-08
