@@ -117,7 +117,7 @@ func TestAMembersGrantsAnswerTheirGroups(t *testing.T) {
 	_, err := svc.AddUserAs(t.Context(), "cli", "gated", alicePassword, service.RoleUser, []string{"gate:write:tasks,lint", "plain:read"})
 	require.NoError(t, err)
 	cookie := signIn(t, h, "gated", "127.0.0.2:4000")
-	as := func(method, path string) resp { return get(t, h, carrying(from(t, method, path, ""), cookie)) }
+	as := func(method, path, body string) resp { return get(t, h, carrying(from(t, method, path, body), cookie)) }
 
 	me := as(http.MethodGet, "/api/admin/me", "")
 	require.Equal(t, http.StatusOK, me.status, me.raw)
