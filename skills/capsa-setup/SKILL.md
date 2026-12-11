@@ -35,7 +35,7 @@ Tick a box when its command ran and its output was read. Ask the user only where
 
 ## 2. Install — `capsa init`
 
-The flags, one a line:
+A person at a terminal: `capsa init` alone asks the way (the database, the port, a home that holds an env file). An agent passes the flags:
 
 - `--docker` — Compose starts capsa and its PostgreSQL database from the compose files the binary carries (the default when
   `docker` is on the PATH and its daemon answers): the database is the repository's image pinned by its digest, the data on a named volume.

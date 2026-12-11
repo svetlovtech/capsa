@@ -607,12 +607,8 @@ func (b argumentBounds) over(tool string, args json.RawMessage) *gomcp.CallToolR
 }
 
 // overBoundError words a refusal of an argument over its schema's maxLength,
-// as the schema counts it: in characters. The search's query is worded by the
-// service, whose sentence the HTTP routes answer too.
+// as the schema counts it: in characters.
 func overBoundError(tool, name string, n, bound int) error {
-	if tool == searchTool.Name && name == "query" {
-		return fmt.Errorf("%w, not %d", service.ErrQueryTooLong, n)
-	}
 	return fmt.Errorf("%s: %d characters, at most %d", name, n, bound)
 }
 
