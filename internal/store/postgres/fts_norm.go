@@ -389,12 +389,12 @@ func (s *Store) CountChunksWithoutNorm(ctx context.Context) (int, error) {
 // normColumns is a new chunk's text_norm and the rule it was made by: the heading and the text normalised under the
 // rule a write carries; under the zero rule — the normalisation off — the column is empty and the rule is the
 // first one's, the column's default: nothing was made.
-func normColumns(rule NormRule, heading, text string) (*string, int16) {
-	if rule == 0 {
+func normColumns(of NormRule, heading, text string) (norm *string, rule int16) {
+	if of == 0 {
 		return nil, int16(NormRuleWhole)
 	}
-	n := normChunkText(heading, text, rule)
-	return &n, int16(rule)
+	n := normChunkText(heading, text, of)
+	return &n, int16(of)
 }
 
 // writeRule is what a write of this store makes a chunk's normalised words by: its rule under the normalisation,

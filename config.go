@@ -956,7 +956,7 @@ func (c *Config) NewStore(ctx context.Context) (store.Store, postgres.Facts, Rea
 	}
 	// The rule is set before the normalisation, so the statement of the setting asks under it: the words a write
 	// makes, the words the pass makes and the words a search asks by are one rule's.
-	st.SetNormRule(postgres.NormRule(c.FTSCamel + 1))
+	st.SetNormRule(normRuleOf(c.FTSCamel))
 	st.SetNormalisedWords(c.FTSNorm)
 	schema, err := postgres.Schema()
 	if err != nil {
@@ -990,6 +990,18 @@ func openStore(ctx context.Context, db *sql.DB, width uint) (*postgres.Store, po
 		return nil, postgres.Facts{}, err
 	}
 	return st, facts, nil
+}
+
+// normRuleOf is the rule CAPSA_FTS_CAMEL names: the first one for 0 — and for anything else, since readSearch
+// refused what is not 0, 1 or 2.
+func normRuleOf(camel int) postgres.NormRule {
+	switch camel {
+	case 1:
+		return postgres.NormRuleCase
+	case 2:
+		return postgres.NormRuleDigit
+	}
+	return postgres.NormRuleWhole
 }
 
 // reachDatabase asks of the database what a start needs, each question in its own time: a server that stops
