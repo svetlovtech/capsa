@@ -776,6 +776,34 @@ LIMIT $2`. `$1` is the day before `since`, and a day is UTC's. The primary key
 `(day, role, kind, model, host)` serves it: the newest day first, and inside a
 day by role, kind, model and host.
 
+#### The journal
+
+A call of an MCP tool and a call of a route of `/api/v1` or `/api/admin` is
+one row of `journal` (`0013_journal.sql`): `seq` an identity — the page's
+cursor; `at`; `token_id`, the row's id and never a value; `actor`, the token's
+name as the audit log carries it; `kind`, `tool` or `api` under a check; `name`,
+a tool's name, or the method and the route's pattern with a space between;
+`bundle`, the slug the call names, NULL when it names none; `status` — a tool's
+`answered`, `is_error` or `refused`, a route's three digits; and `ms`. It
+records use, not knowledge: no counter grows, no audit row is written and no
+feed carries it. No column can hold what a call carried — an argument, a query,
+a body, a concept's path or a token's value: the recorder of each door makes a
+row of identifiers it names itself, and reads one argument, the `bundle`.
+
+| Method | The statement | The index it reads |
+| --- | --- | --- |
+| `Journal` | `INSERT INTO journal …` | none |
+| `JournalPage` | `WHERE seq > $1`, the kind, the token and the bundle when named, `ORDER BY seq LIMIT $n`, and the head's `seq`, in one statement | `journal_pkey`; `journal_of_token`, `journal_of_bundle` under a filter |
+| `PruneJournal` | `DELETE … WHERE seq IN (SELECT seq … WHERE at < $1 ORDER BY at LIMIT $2)` | `journal_by_at` |
+
+The row is written after the call's work is done, outside the call's own
+transaction, on a wait of two seconds: a store that is slow or refuses takes
+nothing from the answer, and the row is lost — the gap a lost row leaves in
+`seq` is read by nothing. A page is read from the newest number backwards only
+by its cursor: `since` absent is a baseline at the head, and the rows come
+oldest first. The worker deletes the rows older than
+`CAPSA_JOURNAL_RETENTION_DAYS`, pages of a thousand, as it prunes the query log.
+
 ## 8. The users
 
 The console's login: fourteen methods on `users`, `sessions` and
