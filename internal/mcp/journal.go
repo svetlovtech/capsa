@@ -44,7 +44,7 @@ func (s *Server) journal(listed []string, skipped map[string]string, bounds argu
 			s.svc.Journal(ctx, store.JournalEntry{
 				At: start, TokenID: tok.ID, Actor: tok.Name, Kind: store.JournalTool, Name: name,
 				Bundle: bundleArg(call.Params.Arguments), Ms: int(time.Since(start).Milliseconds()),
-				Status: journalOutcome(call.Params, res, err, skipped, bounds),
+				Status: journalOutcome(call, res, err, skipped, bounds),
 			})
 			return res, err
 		}
