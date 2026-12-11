@@ -73,6 +73,8 @@ type Server struct {
 	instructions string
 	// prunedAt: when the worker last ran the query log's retention; the worker's goroutine alone touches it.
 	prunedAt time.Time
+	// prunedJournalAt: when the worker last ran the journal's retention; the worker's goroutine alone touches it.
+	prunedJournalAt time.Time
 	// feed is the change feed's wake: the repository pings it after a write that carried audit rows,
 	// and the event streams (docs/mcp.md §6a) read the feed on it.
 	feed *feedsignal.Signal
@@ -246,6 +248,7 @@ func (s *Server) RunWorker(ctx context.Context) error {
 		s.expireSessions(ctx)
 		s.foldQueryLog(ctx)
 		s.pruneQueryLog(ctx)
+		s.pruneJournal(ctx)
 		if first {
 			s.relinkOnce(ctx)
 			s.fillRanksOnce(ctx)
@@ -303,6 +306,28 @@ func (s *Server) pruneQueryLog(ctx context.Context) {
 	}
 	if n > 0 {
 		s.logger.Info("capsa: query log rows pruned", "count", n)
+	}
+}
+
+// pruneJournal is the journal's retention, the query log's twin: at most ten pages a run, at 0 nothing is
+// deleted, and never more often than once an hour after the first pass. A failure is one line and never
+// stops the worker.
+func (s *Server) pruneJournal(ctx context.Context) {
+	days := s.cfg.JournalRetentionDays
+	if days <= 0 || (!s.prunedJournalAt.IsZero() && time.Since(s.prunedJournalAt) < queryLogPruneInterval) {
+		return
+	}
+	now := time.Now()
+	s.prunedJournalAt = now
+	n, err := s.svc.PruneJournal(ctx, now.Add(-time.Duration(days)*24*time.Hour))
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			s.logger.Warn("capsa: pruning the journal", "error", err)
+		}
+		return
+	}
+	if n > 0 {
+		s.logger.Info("capsa: journal rows pruned", "count", n)
 	}
 }
 
