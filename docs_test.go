@@ -22,6 +22,7 @@ func TestDocumentsDescribeStorageByItsProtection(t *testing.T) {
 		{"docs/hardening.md"},
 		{"docs/postgresql.md"},
 		{"llms-install.md"},
+		{"llms.txt"},
 		{"skills/capsa-setup/SKILL.md"},
 		{"site/index.html"},
 	} {
