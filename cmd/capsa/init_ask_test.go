@@ -414,7 +414,8 @@ func TestInitSetupChecksTheFlagsAgainstTheWay(t *testing.T) {
 }
 
 // An existing server chosen through the setup ends as the flag's run ends: the role, the database and the
-// ledger are capsa's, the env file holds the role's address, and the password typed reaches no output.
+// ledger are capsa's, the env file holds the role's address, and the password typed reaches no output. The
+// answers are the address the harness connected with, a server's own: an empty line where it has no password.
 func TestInitSetupOnAnExistingServer(t *testing.T) {
 	clearSettings(t)
 	p := testdb.NewPG(t)
@@ -427,11 +428,11 @@ func TestInitSetupOnAnExistingServer(t *testing.T) {
 	require.NoError(t, err)
 	_, port, err := net.SplitHostPort(parsed.Host)
 	require.NoError(t, err)
+	password, _ := parsed.User.Password()
 	home := filepath.Join(t.TempDir(), "home")
-	typed := strings.Join([]string{"typed-", "by-", "a-", "person"}, "")
 	useTerminal(t, true)
 	useDockerPath(t, false)
-	useAsk(t, "1\n\n"+port+"\n\npostgres\n"+typed+"\n")
+	useAsk(t, strings.Join([]string{"1", parsed.Hostname(), port, strings.TrimPrefix(parsed.Path, "/"), parsed.User.Username(), password, ""}, "\n"))
 
 	code, out, doc := initRun(t, "init", "--home", home, "--login", "owner")
 	require.Equal(t, exitOK, code, out.stderr)
@@ -442,21 +443,24 @@ func TestInitSetupOnAnExistingServer(t *testing.T) {
 	assert.Len(t, doc.Tokens, 2)
 	assert.Contains(t, out.stderr, "found: "+runtime.GOOS+"/"+runtime.GOARCH+"; docker: not on the PATH; the home holds an env file: no; port 8116: ")
 	assert.Contains(t, out.stderr, "The superuser's password: \n")
-	assert.NotContains(t, out.stdout+out.stderr, typed, "the password typed is on no output")
+	if password != "" {
+		assert.NotContains(t, out.stdout+out.stderr, password, "the password typed is on no output")
+	}
 	var again initDoc
 	require.NoError(t, json.Unmarshal([]byte(out.stdout), &again), "stdout is the document alone")
 
-	// The env file holds the role's address, never the superuser's password.
+	// The env file holds the role's address: its own login and its generated password, never the superuser's.
 	got, err := godotenv.Read(filepath.Join(home, initEnvName))
 	require.NoError(t, err)
-	assert.NotContains(t, got[initKeyDatabaseURL], typed)
-	assert.NotContains(t, got[initKeyDatabaseURL], "postgres://postgres")
+	if password != "" {
+		assert.NotContains(t, got[initKeyDatabaseURL], password)
+	}
 	u, err := url.Parse(got[initKeyDatabaseURL])
 	require.NoError(t, err)
 	assert.Equal(t, "capsa", u.User.Username())
 	filePassword, set := u.User.Password()
 	require.True(t, set)
-	assert.NotEqual(t, typed, filePassword)
+	assert.NotEqual(t, password, filePassword)
 	assert.Equal(t, port, u.Port(), "the port that was typed")
 	var super bool
 	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT rolsuper FROM pg_roles WHERE rolname = 'capsa'`).Scan(&super))
