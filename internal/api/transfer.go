@@ -219,10 +219,13 @@ func unpackArchive(body io.Reader, dir string) error {
 }
 
 // checkEntry says whether an entry may be written: a regular file under a plain name, within the bounds.
+// A name over its bound is a bound gone over — 413 — as the count of files and the size are.
 func checkEntry(hdr *tar.Header, files int, total int64) error {
 	switch {
 	case hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA:
 		return errArchive("an entry that is not a regular file or a directory")
+	case len(hdr.Name) > maxImportName:
+		return errImportBound("a name over " + strconv.Itoa(maxImportName) + " bytes")
 	case !plainName(hdr.Name):
 		return errArchive("a name that is not a plain relative path")
 	case files == maxImportFiles:
@@ -233,11 +236,11 @@ func checkEntry(hdr *tar.Header, files int, total int64) error {
 	return nil
 }
 
-// plainName says whether name is a plain relative path under the archive's root: at most maxImportName bytes,
-// / between its parts, no empty part, no . or .., and no leading slash.
+// plainName says whether name is a plain relative path under the archive's root: / between its parts,
+// no empty part, no . or .., and no leading slash. Its length is a bound of its own (checkEntry).
 func plainName(name string) bool {
-	return len(name) <= maxImportName && name != "" && name != "." && name != ".." &&
-		!strings.HasPrefix(name, "/") && !strings.HasPrefix(name, "../") && path.Clean(name) == name
+	return name != "" && name != "." && name != ".." && !strings.HasPrefix(name, "/") &&
+		!strings.HasPrefix(name, "../") && path.Clean(name) == name
 }
 
 // readerError is what a reader of the archive answered: the body over its bound is 413; the rest — a body
