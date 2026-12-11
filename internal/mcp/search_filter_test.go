@@ -63,33 +63,53 @@ func TestSearchTakesWhereTagsMatchAndTheUpdatedRange(t *testing.T) {
 	assert.Contains(t, e.fails(toolMemorySearch, `{"query":"реестр порта","updated_after":"yesterday"}`), "updated_after")
 	assert.Contains(t, e.fails(toolMemorySearch, `{"query":"реестр порта","updated_before":""}`), "updated_before")
 
-	// A where past the schema's bounds is refused before the tool: the server answers it as the tool's error,
-	// whose text names the schema's path and the bound, and no text of the call — seventeen keys on
-	// memory_search and on memory_list, a value of 257 characters.
+	// A where past the schema's bounds is refused before the tool, and the refusal carries no text of the
+	// call. Seventeen keys is the schema's to refuse, in its own words: the path and the bound.
 	manyWhere := map[string]string{}
 	for i := range maxWhereKeys + 1 {
 		manyWhere["k"+strconv.Itoa(i)] = "v"
 	}
-	longValue := map[string]string{"title": strings.Repeat("a", maxWhereValue+1)}
 	for _, tc := range []struct {
-		tool, bound string
-		in          map[string]any
+		tool string
+		in   map[string]any
 	}{
-		{toolMemorySearch, "maxProperties", map[string]any{"query": "реестр порта", "where": manyWhere}},
-		{toolMemoryList, "maxProperties", map[string]any{"bundle": "kb", "where": manyWhere}},
-		{toolMemorySearch, "maxLength", map[string]any{"query": "реестр порта", "where": longValue}},
+		{toolMemorySearch, map[string]any{"query": "реестр порта", "where": manyWhere}},
+		{toolMemoryList, map[string]any{"bundle": "kb", "where": manyWhere}},
 	} {
 		args, err := json.Marshal(tc.in)
 		require.NoError(t, err)
 		refused := e.fails(tc.tool, string(args))
 		assert.Contains(t, refused, "/properties/where", tc.tool)
-		assert.Contains(t, refused, tc.bound, tc.tool)
+		assert.Contains(t, refused, "maxProperties", tc.tool)
 		assert.NotContains(t, refused, "реестр порта", "a refusal echoes no text of the call")
 	}
-	// A key's length the schema does not name: the tool refuses it by its own word.
-	longKey, err := json.Marshal(map[string]any{"query": "реестр порта", "where": map[string]string{strings.Repeat("k", maxWhereValue+1): "v"}})
-	require.NoError(t, err)
-	assert.Contains(t, e.fails(toolMemorySearch, string(longKey)), "where: a key and a value are at most")
+	// A value over the bound is refused before the SDK reads the call — the SDK's own refusal quotes the
+	// value whole. The answer names where, the length and the bound, and no letter of the value.
+	for _, tc := range []struct {
+		tool string
+		in   map[string]any
+	}{
+		{toolMemorySearch, map[string]any{"query": "реестр порта"}},
+		{toolMemoryList, map[string]any{"bundle": "kb"}},
+	} {
+		over := marker + strings.Repeat("a", maxWhereValue)
+		tc.in["where"] = map[string]string{"title": over}
+		args, err := json.Marshal(tc.in)
+		require.NoError(t, err)
+		refused := e.fails(tc.tool, string(args))
+		assert.Contains(t, refused, "where: a value of "+strconv.Itoa(len(over))+" characters, at most "+strconv.Itoa(maxWhereValue), tc.tool)
+		assert.NotContains(t, refused, marker, tc.tool+": the length, never the value")
+	}
+	// The bound is in characters, as the schema counts a string: a value of 256 Cyrillic letters (512 bytes) is
+	// within it, and one letter over it is refused as 257 — never as bytes.
+	wide := strings.Repeat("я", maxWhereValue)
+	assert.Empty(t, paths(`,"where":{"owner":"`+wide+`"}`), "a value at the bound is searched with")
+	refused := e.fails(toolMemorySearch, `{"query":"реестр порта","bundle":"kb","where":{"owner":"`+wide+`я"}}`)
+	assert.Contains(t, refused, "where: a value of "+strconv.Itoa(maxWhereValue+1)+" characters, at most "+strconv.Itoa(maxWhereValue))
+	// A key's length the schema does not name: the tool refuses it by its own word — in characters too.
+	assert.Empty(t, paths(`,"where":{"`+wide+`":"v"}`), "a key at the bound is searched with")
+	refused = e.fails(toolMemorySearch, `{"query":"реестр порта","bundle":"kb","where":{"`+wide+`я":"v"}}`)
+	assert.Contains(t, refused, "where: a key and a value are at most "+strconv.Itoa(maxWhereValue)+" characters")
 
 	// The updated range: what was last written since the cut alone. The two sleeps only widen the gaps a
 	// slow machine keeps.

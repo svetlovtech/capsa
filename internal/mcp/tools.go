@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -124,13 +125,15 @@ const (
 )
 
 // whereRefused names a where past its bounds: more keys than maxWhereKeys, a key or a value longer than
-// maxWhereValue. A client's text is echoed nowhere.
+// maxWhereValue — in characters, as the schema counts a string. A value over the bound is refused before
+// the SDK reads the call (refuseOverBound), whose word a client meets first; this is the tool's own, and
+// the only one for a key, whose length the schema does not name. A client's text is echoed nowhere.
 func whereRefused(tool string, where map[string]string) *gomcp.CallToolResult {
 	if len(where) > maxWhereKeys {
 		return invalid(tool, "where: at most %d keys", maxWhereKeys)
 	}
 	for key, value := range where {
-		if len(key) > maxWhereValue || len(value) > maxWhereValue {
+		if utf8.RuneCountInString(key) > maxWhereValue || utf8.RuneCountInString(value) > maxWhereValue {
 			return invalid(tool, "where: a key and a value are at most %d characters", maxWhereValue)
 		}
 	}

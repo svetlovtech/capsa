@@ -243,7 +243,10 @@ An argument outside its schema (`limit: 0`) is refused by the SDK before any
 handler, in its own words (`validating "arguments": …`). A string argument
 over its schema's `maxLength` is refused first by capsa, with the argument's
 name, its length and the bound, never its text: `Error: memory_search: capsa:
-the query must be 1 to 8192 characters, not 8193`.
+the query must be 1 to 8192 characters, not 8193`. A value of `where` — an
+object of strings, each bounded in the schema — is refused the same way,
+never by its key: `Error: memory_search: where: a value of 257 characters, at
+most 256`.
 
 ## 6a. How a client learns about changes
 
