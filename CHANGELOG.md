@@ -9,6 +9,7 @@
 - **docs** — `llms.txt` at the root says what capsa is by the convention of llmstxt.org: one short page of sections of links — what capsa is, and what it is not by choice. The Pages workflow copies it onto the site, and the README names it beside the install page for agents. The eleven link definitions of releases whose tags are gone (`[0.4.0]` … `[0.2.0]`) are dropped; the next release writes its own.
 - **docs** — the landing says what capsa is, and its quick start names the password the compose file requires.
 - **docs** — The README, the benchmark and the CHANGELOG tell what capsa is: one store, for whom — one person or a small team and their agents — and what capsa leaves to the agent (a PDF, an image or a binary; TLS and the rate limiting of the HTTP routes; the restoring of an old version).
+- **docs** — storage is described by its protection: the places of the README, `SECURITY.md`, `docs/hardening.md`, `llms-install.md` and `llms.txt` that described the store as unprotected say how the data is protected instead, and a test pins the rule.
 
 ### Fixed
 
