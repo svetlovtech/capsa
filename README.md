@@ -169,7 +169,7 @@ A client on the same host can also run the server as a process: `capsa mcp` spea
 
 The token is in the process's environment, so every process that client spawns can read it. Give a stdio server the least token that suffices. `{env:CAPSA_TOKEN}` keeps it out of the file: the client expands it there. That entry is the one the MCP Registry publishes ([`server.json`](server.json)).
 
-On macOS and Windows the binary is a client of a server — the server runs on Linux (the images, the packages). There a client that runs a command takes the same stdio entry with `CAPSA_SERVER_URL` (the server's address) and `CAPSA_TOKEN` in the environment of `capsa mcp`: it is the bridge, the stdio binding carried to that server's `/mcp`, every message as it came ([docs/mcp.md](docs/mcp.md) §7). Nothing else of capsa is needed on the machine, and a client that reaches a URL needs nothing of it there. The address and the token belong together: the token is sent to that address, in the clear over a plain `http` one.
+On macOS and Windows the binary is a client of a server — the server runs on Linux (the images, the packages). There a client that runs a command takes the same stdio entry with `CAPSA_SERVER_URL` (the server's address) and `CAPSA_TOKEN` in the environment of `capsa mcp`: it is the bridge, the stdio binding carried to that server's `/mcp`, every message as it came ([docs/mcp.md](docs/mcp.md) §7). Nothing else of capsa is needed on the machine, and a client that reaches a URL needs nothing of it there. The address and the token belong together: the token is sent to that address, so give the bridge an `https` address — the loopback address of a tunnel is as good.
 
 ### Hooks
 
