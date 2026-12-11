@@ -61,13 +61,13 @@ fmt:
 vet:
 	$(GO) vet ./...
 
-## fuzz: every fuzz target of okf, 20 seconds each (CI runs the same list)
+## fuzz: every fuzz target of okf, 20 seconds each, under the race detector (CI runs the same list)
 fuzz:
 	@targets=$$(grep -h -o '^func Fuzz[A-Za-z0-9_]*' okf/*_test.go | sed 's/^func //' | sort); \
 	n=0; \
 	for target in $$targets; do \
 		echo "fuzz $$target (20 s)"; \
-		$(GO) test -run '^$$' -fuzz "^$$target$$" -fuzztime 20s -fuzzminimizetime 10s ./okf/ || exit $$?; \
+		$(GO) test -race -run '^$$' -fuzz "^$$target$$" -fuzztime 20s -fuzzminimizetime 10s ./okf/ || exit $$?; \
 		n=$$((n + 1)); \
 	done; \
 	echo "fuzz: $$n targets of okf, 20 s each, no crash"
