@@ -26,7 +26,7 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	require.NoError(t, err)
 	concept := "/concepts/" + journalMarked + ".md"
 	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPost, "/api/admin/bundles", admin, `{"slug":"ops","title":"Ops"}`).status)
-	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPut, "/api/v1/bundles/ops"+concept, admin, fmt.Sprintf(`{"content":%q}`, journalMarked)).status)
+	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPut, "/api/v1/bundles/ops"+concept, admin, fmt.Sprintf(`{"content":%q}`, "---\ntype: Note\n---\n"+journalMarked+"\n")).status)
 	require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/admin/bundles/ops"+concept, admin, "").status)
 	require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/v1/search?bundle=ops&q="+url.QueryEscape(journalMarked), admin, "").status)
 

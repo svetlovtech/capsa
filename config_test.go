@@ -375,6 +375,7 @@ func TestQueryLogRetentionConfig(t *testing.T) {
 		assert.Contains(t, refusal(t, map[string]string{envQueryLogRetentionDays: days}), "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650")
 	}
 	// The journal's retention has the query log's bound and the same reads.
+	t.Setenv(envQueryLogRetentionDays, "30") // the refusals above leave the last one set
 	for _, tt := range []struct {
 		env  string
 		want int

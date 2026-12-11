@@ -35,7 +35,7 @@ func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 	f := newFixture(t)
 	writer := f.endpoint(t, f.plain[tokenWriter])
 	reader := f.endpoint(t, f.plain[tokenReader])
-	writer.must(putTool.Name, fmt.Sprintf(`{"bundle":"notes","path":%q,"content":%q}`, journalMarked+".md", journalMarked))
+	writer.must(putTool.Name, fmt.Sprintf(`{"bundle":"notes","path":%q,"content":%q}`, journalMarked+".md", "---\ntype: Note\n---\n"+journalMarked+"\n"))
 	writer.must(toolMemorySearch, fmt.Sprintf(`{"bundle":"notes","query":%q}`, journalMarked))
 	reader.must(toolMemoryGet, fmt.Sprintf(`{"bundle":"notes","path":%q}`, journalMarked))
 	reader.fails(toolMemoryGet, `{"bundle":"notes","path":"gone"}`)
