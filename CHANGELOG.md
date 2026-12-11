@@ -53,6 +53,7 @@
 
 - **store** — HelixDB leaves the repository: the graph's store, `internal/helixdb` and `docs/helixdb.md` are gone, and every test stands on PostgreSQL.
 - **config** — `CAPSA_HELIX_URL`, `CAPSA_HELIX_API_KEY`, `CAPSA_HELIX_DATABASES` and a name's `CAPSA_HELIX_API_KEY_*` are read no more: an environment that holds one is refused by its name (`... was removed: capsa stores on PostgreSQL; name CAPSA_DATABASE_URL (a postgres:// address)`).
+- **benchmark** — the public sets' harnesses leave the tree: the scripts and the workflows that measured them spoke to the store that is gone. The figures stay in docs/benchmark.md with their day and their conditions.
 
 ## [0.4.0] - 2026-12-09
 
