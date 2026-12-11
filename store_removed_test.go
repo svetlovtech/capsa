@@ -26,7 +26,7 @@ func TestNoFileNamesTheRemovedStore(t *testing.T) {
 		name := d.Name()
 		if d.IsDir() {
 			switch name {
-			case ".git", "node_modules":
+			case ".git", "node_modules", ".ruff_cache", "__pycache__": // a working copy's, not the tree's
 				return filepath.SkipDir
 			}
 			return nil
