@@ -13,6 +13,16 @@ const (
 	RoleUser  = "user"
 )
 
+// The three levels of a member's grant on a base — the two scopes' names, and the owner's. A member at read
+// searches and reads the base; at write they store in it too; at owner they write and manage the base itself.
+// A grant that stands with no level recorded is at write: reads and writes, what a grant gave before levels
+// were — the absence of the property is the default.
+const (
+	LevelRead  = "read"
+	LevelWrite = "write"
+	LevelOwner = "owner"
+)
+
 // User is one account of the console's login. PasswordHash is what the
 // service made of the password; it is held and never read, and never JSON.
 type User struct {
@@ -23,30 +33,37 @@ type User struct {
 	DisabledAt   *time.Time `json:"disabled_at,omitempty"`
 	// Role is one of RoleAdmin and RoleUser.
 	Role string `json:"role"`
-	// Bundles is what the user is given, in slug order: what a user sees, and
-	// what an admin holds ready for the day the role changes.
-	Bundles []UserBundle `json:"bundles,omitempty"`
+	// Bundles is what the user is given, in slug order, each with its level:
+	// what a user sees, and what an admin holds ready for the day the role
+	// changes.
+	Bundles []Grant `json:"bundles,omitempty"`
 }
 
-// UserBundle is one bundle a user is given.
-type UserBundle struct {
-	ID   string `json:"id"`
-	Slug string `json:"slug"`
+// Grant is one base a member is given and the level on it: the bundle by its
+// id and its slug. A user's grants are as they are stored; a session's are
+// read again at every request, the level on each. A store's write takes the id
+// and the level alone.
+type Grant struct {
+	ID    string `json:"id"`
+	Slug  string `json:"slug"`
+	Level string `json:"level"`
 }
 
 // Session is one login of a user. Hash is the SHA-256 hex of the token its
 // holder carries, and never JSON. UserLogin is the login of its user as it
 // stood when the session was made, copied from the user by the request that
 // made it; a Session without it — the absence is the default — has a token
-// named by the user's id. Role and BundleIDs are the user's grants as they
-// stand where the session is read, at every request: a bundle given or taken
-// is seen at the next one.
+// named by the user's id. Role and Grants are the user's grants as they stand
+// where the session is read, at every request — each with the bundle's slug
+// and the level on it: a bundle given, taken or moved to another level is
+// seen at the next one. None is nil, never an empty list: an empty list is
+// every bundle.
 type Session struct {
 	ID         string     `json:"id"`
 	UserID     string     `json:"user_id"`
 	UserLogin  string     `json:"user_login,omitempty"`
 	Role       string     `json:"role,omitempty"`
-	BundleIDs  []string   `json:"bundle_ids,omitempty"`
+	Grants     []Grant    `json:"grants,omitempty"`
 	Hash       string     `json:"-"`
 	CreatedAt  time.Time  `json:"created_at"`
 	ExpiresAt  time.Time  `json:"expires_at"`

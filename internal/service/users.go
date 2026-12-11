@@ -62,6 +62,8 @@ var (
 	ErrLoginThrottled = errors.New("capsa: too many failed logins; try again in a minute")
 	// ErrBadRole marks a role outside the two, admin and user.
 	ErrBadRole = errors.New("capsa: a role is admin or user")
+	// ErrBadLevel marks a level outside the three, read, write and owner.
+	ErrBadLevel = errors.New("capsa: a level is read, write or owner")
 )
 
 // RoleAdmin and RoleUser name the two roles of a console user: an admin sees the whole installation; a user
@@ -73,6 +75,60 @@ const (
 
 // ValidRole tells whether role is one of the two a user has.
 func ValidRole(role string) bool { return role == RoleAdmin || role == RoleUser }
+
+// LevelRead, LevelWrite and LevelOwner name the three levels of a member's grant on a base: at read the base
+// is read; at write it is stored in too; at owner it is written and managed.
+const (
+	LevelRead  = store.LevelRead
+	LevelWrite = store.LevelWrite
+	LevelOwner = store.LevelOwner
+)
+
+// ValidLevel tells whether level is one of the three a grant has.
+func ValidLevel(level string) bool {
+	return level == LevelRead || level == LevelWrite || level == LevelOwner
+}
+
+// Grant is a member's grant on a base as a command gives it: the base by its slug and the level on it.
+type Grant struct {
+	Slug  string `json:"slug"`
+	Level string `json:"level"`
+}
+
+// String is a grant as a command takes it and prints it: `slug:level`.
+func (g Grant) String() string { return g.Slug + ":" + g.Level }
+
+// ParseGrants reads the bases a user is given as a command gives them: each a slug, or `slug:level` — a bare
+// slug is at write, the default — trimmed, without a repeat and without the empty ones, in their order. A
+// level outside the three is ErrBadLevel.
+func ParseGrants(list []string) ([]Grant, error) {
+	out := make([]Grant, 0, len(list))
+	for _, item := range list {
+		slug, level, _ := strings.Cut(strings.TrimSpace(item), ":")
+		if slug == "" {
+			continue
+		}
+		if level == "" {
+			level = LevelWrite
+		}
+		if !ValidLevel(level) {
+			return nil, fmt.Errorf("%w, not %q", ErrBadLevel, level)
+		}
+		if !slices.ContainsFunc(out, func(g Grant) bool { return g.Slug == slug }) {
+			out = append(out, Grant{Slug: slug, Level: level})
+		}
+	}
+	return out, nil
+}
+
+// grantNames is a list of grants in the form a command prints them.
+func grantNames(grants []Grant) []string {
+	out := make([]string, 0, len(grants))
+	for _, g := range grants {
+		out = append(out, g.String())
+	}
+	return out
+}
 
 // hashPassword makes what the store holds for a password:
 // `pbkdf2-sha256$<iterations>$<salt>$<key>`, salt and key base64url.
@@ -334,21 +390,68 @@ func newSessionToken() (string, error) {
 }
 
 // SessionToken resolves what a cookie carries into the token the admin API admits: ONE read, on the
-// server's clock. The token is named by the session's user as the session carries it — the login.
+// server's clock. The token is named by the session's user as the session carries it — the login. A route
+// naming no base, it is the union of the member's grants; SessionOn is the read a route's own base narrows.
 func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token, error) {
+	tok, _, err := s.SessionOn(ctx, token, "")
+	return tok, err
+}
+
+// SessionOn resolves what a cookie carries for a request: ONE read, on the server's clock — the token the
+// admin API admits and the session it was built from. The token is built with the route's base in view. A
+// route naming a base (slug, from its path) gets the member's level on that base: the scopes of the level over
+// that base alone, and ErrNoBundle when the member is not given it — as an unknown base is, so the token
+// learns no slug it was not given. A route naming none gets the union: read always, write when some grant is
+// at write or owner, over the granted bases. An admin's session is the admin scope over every base, whatever
+// the route names. Read at every request, so a level changed is seen at the next one.
+func (s *Service) SessionOn(ctx context.Context, token, slug string) (*store.Token, *store.Session, error) {
 	const op = "session"
 	token = strings.TrimSpace(token)
 	if token == "" {
-		return nil, store.ErrNotFound
+		return nil, nil, store.ErrNotFound
 	}
 	sess, err := s.repo.GetSession(ctx, hashToken(token))
 	if err != nil {
-		return nil, wrap(op, err)
+		return nil, nil, wrap(op, err)
 	}
-	if sess.Role == store.RoleUser && len(sess.BundleIDs) == 0 {
-		return nil, wrap(op, store.ErrUserDisabled) // closed out: an empty list is every bundle, and is never one
+	if sess.Role == store.RoleUser && len(sess.Grants) == 0 {
+		return nil, nil, wrap(op, store.ErrUserDisabled) // closed out: an empty list is every bundle, and is never one
 	}
-	return sessionToken(sess), nil
+	tok := sessionToken(sess)
+	if slug != "" {
+		tok, err = tokenOn(tok, sess, slug)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return tok, sess, nil
+}
+
+// tokenOn narrows a session's token to the base a route names: the member's level on it, over that base
+// alone. An admin's token stands as it is: every base is theirs.
+func tokenOn(tok *store.Token, sess *store.Session, slug string) (*store.Token, error) {
+	if tok.HasScope(store.ScopeAdmin) {
+		return tok, nil
+	}
+	for _, g := range sess.Grants {
+		if g.Slug != slug {
+			continue
+		}
+		tok.Scopes, tok.AllBundles, tok.BundleIDs = scopesOfLevel(g.Level), false, []string{g.ID}
+		return tok, nil
+	}
+	return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
+}
+
+// scopesOfLevel is what a level lets a member do on a base, in the names of the scopes: read at read; read
+// and write at write and at owner.
+func scopesOfLevel(level string) []string {
+	switch level {
+	case store.LevelWrite, store.LevelOwner:
+		return []string{store.ScopeRead, store.ScopeWrite}
+	default:
+		return []string{store.ScopeRead}
+	}
 }
 
 // sessionToken is what a session's cookie becomes — the session is a token, read with the user's grants at
@@ -367,7 +470,15 @@ func sessionToken(sess *store.Session) *store.Token {
 		Scopes: []string{store.ScopeAdmin}, AllBundles: true,
 	}
 	if sess.Role == store.RoleUser {
-		tok.Scopes, tok.AllBundles, tok.BundleIDs = []string{store.ScopeRead, store.ScopeWrite}, false, sess.BundleIDs
+		ids := make([]string, 0, len(sess.Grants))
+		scopes := []string{store.ScopeRead}
+		for _, g := range sess.Grants {
+			ids = append(ids, g.ID)
+			if g.Level != store.LevelRead {
+				scopes = []string{store.ScopeRead, store.ScopeWrite}
+			}
+		}
+		tok.Scopes, tok.AllBundles, tok.BundleIDs = scopes, false, ids
 	}
 	return tok
 }
@@ -406,10 +517,11 @@ func (s *Service) AddUser(ctx context.Context, actor, login, password string) (*
 	return s.AddUserAs(ctx, actor, login, password, store.RoleAdmin, nil)
 }
 
-// AddUserAs makes a user with a role and the bundles it is given, by slug. The login is stored in lowercase;
-// one that is taken is store.ErrLoginTaken. A role outside the two is ErrBadRole, a slug that is no bundle is
-// ErrNoBundle, and a user of role user with no bundle is store.ErrUserNoBundle — each before anything is
-// written. The audit row is `user.add`, with the role and the slugs.
+// AddUserAs makes a user with a role and the bases it is given — each a slug, or `slug:level`; a bare slug is
+// at write. The login is stored in lowercase; one that is taken is store.ErrLoginTaken. A role outside the two
+// is ErrBadRole, a level outside the three is ErrBadLevel, a slug that is no bundle is ErrNoBundle, and a user
+// of role user with no bundle is store.ErrUserNoBundle — each before anything is written. The audit row is
+// `user.add`, with the role and the bases, each with its level.
 func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role string, slugs []string) (*store.User, error) {
 	if !ValidLogin(login) {
 		return nil, fmt.Errorf("%w: %d bytes", ErrBadLoginName, len(login))
@@ -420,7 +532,11 @@ func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role st
 	if !ValidRole(role) {
 		return nil, ErrBadRole
 	}
-	ids, err := s.bundlesBySlug(ctx, role, slugs)
+	grants, err := ParseGrants(slugs)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := s.grantsBySlug(ctx, role, grants)
 	if err != nil {
 		return nil, err
 	}
@@ -429,7 +545,7 @@ func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role st
 		return nil, err
 	}
 	u, err := s.repo.CreateUserAs(ctx, normalizeLogin(login), h, role, ids, &store.AuditRow{Actor: actor, Action: "user.add",
-		Extra: map[string]any{"login": normalizeLogin(login), "role": role, "bundles": slugList(slugs)}})
+		Extra: map[string]any{"login": normalizeLogin(login), "role": role, "bundles": grantNames(grants)}})
 	if err != nil {
 		return nil, wrap("add user", err)
 	}
@@ -455,29 +571,48 @@ func (s *Service) SetUserRole(ctx context.Context, actor, login, role string) er
 		Extra: map[string]any{"login": u.Login, "role": role}}))
 }
 
-// SetUserBundles replaces the bundles a user is given, by slug; the audit row `user.bundles` rides the
-// request, with the login and the slugs. A slug that is no bundle is ErrNoBundle, before anything is written.
-// A user of role user keeps at least one: an empty list is store.ErrUserNoBundle. An admin's list may be
-// emptied. A grant is read at the next request of a live session: nobody signs in again.
+// SetUserBundles replaces the bases a user is given — each a slug, or `slug:level`; a bare slug is at write;
+// the audit row `user.bundles` rides the request, with the login and the bases, each with its level. The same
+// list with the same levels again moves nothing and writes no row. A slug that is no bundle is ErrNoBundle and
+// a level outside the three is ErrBadLevel, before anything is written. A user of role user keeps at least
+// one: an empty list is store.ErrUserNoBundle. An admin's list may be emptied. A grant is read at the next
+// request of a live session: nobody signs in again.
 func (s *Service) SetUserBundles(ctx context.Context, actor, login string, slugs []string) error {
+	grants, err := ParseGrants(slugs)
+	if err != nil {
+		return err
+	}
 	u, err := s.userByLogin(ctx, login)
 	if err != nil {
 		return err
 	}
-	ids, err := s.bundlesBySlug(ctx, u.Role, slugs)
+	ids, err := s.grantsBySlug(ctx, u.Role, grants)
 	if err != nil {
 		return err
 	}
 	return wrap("set user bundles", s.repo.SetUserBundles(ctx, u.ID, ids, &store.AuditRow{Actor: actor, Action: "user.bundles",
-		Extra: map[string]any{"login": u.Login, "bundles": slugList(slugs)}}))
+		Extra: map[string]any{"login": u.Login, "bundles": grantNames(grants)}}))
 }
 
-// bundlesBySlug resolves the slugs of a grant to the bundles' ids. A slug that is no bundle is ErrNoBundle,
-// and a user of role user given none is store.ErrUserNoBundle — both before anything is written. The list
-// is read once, whole: a slug is found by it as a token's is.
-func (s *Service) bundlesBySlug(ctx context.Context, role string, slugs []string) ([]string, error) {
-	slugs = slugList(slugs)
-	if len(slugs) == 0 {
+// UserGrants answers the bases a user is given with the level on each, in slug order: what `capsa user
+// bundles LOGIN` lists.
+func (s *Service) UserGrants(ctx context.Context, login string) ([]Grant, error) {
+	u, err := s.userByLogin(ctx, login)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Grant, 0, len(u.Bundles))
+	for _, g := range u.Bundles {
+		out = append(out, Grant{Slug: g.Slug, Level: g.Level})
+	}
+	return out, nil
+}
+
+// grantsBySlug resolves the bases of a grant to the bundles' ids, each with its level. A slug that is no
+// bundle is ErrNoBundle, and a user of role user given none is store.ErrUserNoBundle — both before anything
+// is written. The list is read once, whole: a slug is found by it as a token's is.
+func (s *Service) grantsBySlug(ctx context.Context, role string, grants []Grant) ([]store.Grant, error) {
+	if len(grants) == 0 {
 		if role == store.RoleUser {
 			return nil, store.ErrUserNoBundle
 		}
@@ -487,33 +622,21 @@ func (s *Service) bundlesBySlug(ctx context.Context, role string, slugs []string
 	if err != nil {
 		return nil, fmt.Errorf("resolve the bundles of a user: %w", err)
 	}
-	ids := make([]string, 0, len(slugs))
-	for _, slug := range slugs {
+	ids := make([]store.Grant, 0, len(grants))
+	for _, g := range grants {
 		found := false
 		for i := range bundles {
-			if bundles[i].Slug == slug {
-				ids = append(ids, bundles[i].ID)
+			if bundles[i].Slug == g.Slug {
+				ids = append(ids, store.Grant{ID: bundles[i].ID, Level: g.Level})
 				found = true
 				break
 			}
 		}
 		if !found {
-			return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
+			return nil, fmt.Errorf("%w: %s", ErrNoBundle, g.Slug)
 		}
 	}
 	return ids, nil
-}
-
-// slugList is a list of slugs as a command gives it: trimmed, without a repeat and without the empty ones,
-// in their order.
-func slugList(slugs []string) []string {
-	out := make([]string, 0, len(slugs))
-	for _, slug := range slugs {
-		if slug = strings.TrimSpace(slug); slug != "" && !slices.Contains(out, slug) {
-			out = append(out, slug)
-		}
-	}
-	return out
 }
 
 // ListUsers answers every user, in login order, without a hash.

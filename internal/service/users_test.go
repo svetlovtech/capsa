@@ -931,10 +931,10 @@ func TestAUsersRoleAndBundlesAreGivenAndRefused(t *testing.T) {
 	// The rows carry identifiers and the grants, never a password.
 	added := rowsOf(auditUserAdd)
 	require.Len(t, added, 3)
-	assert.JSONEq(t, `{"login":"bob","role":"user","bundles":["beta","ops"]}`, string(added[0].Detail))
+	assert.JSONEq(t, `{"login":"bob","role":"user","bundles":["beta:write","ops:write"]}`, string(added[0].Detail))
 	grants := rowsOf("user.bundles")
 	require.NotEmpty(t, grants)
-	assert.JSONEq(t, `{"login":"bob","bundles":["beta"]}`, string(grants[0].Detail))
+	assert.JSONEq(t, `{"login":"bob","bundles":["beta:write"]}`, string(grants[0].Detail))
 	for _, row := range append(added, append(grants, rowsOf("user.role")...)...) {
 		assert.Equal(t, "cli:user", row.Actor)
 	}
