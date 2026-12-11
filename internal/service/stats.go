@@ -24,7 +24,7 @@ type Stats struct {
 	NearWaiting int64 `json:"near_waiting"`
 	// Resends is what this process's write sender counted: the requests it
 	// took, the sends that followed a transaction conflict, and the writes that
-	// ended in ErrConflict. A counter of the process, never of the graph.
+	// ended in ErrConflict. A counter of the process, never of what is stored.
 	Resends store.ResendStats `json:"resends"`
 }
 
