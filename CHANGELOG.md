@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-11
+
 ### Added
 
 - **init** — one command, two ways: with `--docker` the compose file's two services are started and waited for — capsa and its PostgreSQL 17 database, the database the repository's image pinned by its digest, the data on a named volume; with `--database`, the address of an existing PostgreSQL server, `capsa init` prepares it as a superuser's connection can: the `shared_preload_libraries` line for the server's next start, a marked role with a generated password, its database, the two extensions, and the ledger as at every start; what no SQL can do — the extensions' packages and the restart — is named for the administrator, and a second run finishes.
@@ -18,6 +20,8 @@
 
 ### Changed
 
+- **search** — the hybrid of the vector search and the word search is the search's default: both legs are asked at once under one filter and their orders are fused by reciprocal rank at k = 60; a hit's `score` is its rank's share. `memory_search` takes `mode` (`hybrid`, the default; `vector`; `word`), the HTTP API's search the same, and `capsa eval run --mode hybrid` asks it. One leg failing leaves the other to answer, and `fallback_reason` names which.
+- **search** — the word search on PostgreSQL is BM25 by pg_textsearch under the `simple` configuration: no language named, no stem. Through the product it finds 52.9 % R@5 and MRR@10 0.375 where the store before found 58.6 % and 0.419 (the private corpus, 70 answerable questions, 2026-12-11; [the benchmark](docs/benchmark.md)); with `CAPSA_FTS_NORM=1` it finds 58.6 % and 0.410.
 - **store** — the store is PostgreSQL 17 with pgvector and pg_textsearch: one database, the one `CAPSA_DATABASE_URL` names, the schema's ledger applied at every start. A write is one transaction with its row of the change feed in it, a page is one indexed query with a keyset cursor, and a task's lease is claimed by one statement on the server's clock. An installation moves the bundles' way: export every bundle with 0.4.x, import it here, and make the tokens and the users again — versions, the audit log, the query log and the usage start anew.
 - **smoke** — `scripts/smoke.sh` walks PostgreSQL: it starts the repository's database image (pinned by its digest, the preload line on the server's command, the two extensions made by the first start's init script), or takes `SMOKE_DATABASE_URL`; `SMOKE_HELIX_URL` and `SMOKE_HELIX_IMAGE` are gone, and the Makefile passes the new names through.
 - **build** — the toolchain `go.mod` names is go1.27.5 (released 2026-12-08): `net/http`'s GO-2026-7052, CVE-2026-97047, is fixed there.
