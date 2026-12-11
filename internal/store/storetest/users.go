@@ -85,7 +85,7 @@ func Users(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		assert.NotContains(t, string(raw), hashOfAda, "the hash is never JSON")
 		assert.NotContains(t, string(raw), "password_hash")
-		assert.JSONEq(t, `{"id":"`+ada.ID+`","login":"ada","created_at":"`+ada.CreatedAt.Format(time.RFC3339Nano)+`"}`, string(raw))
+		assert.JSONEq(t, `{"id":"`+ada.ID+`","login":"ada","role":"admin","created_at":"`+ada.CreatedAt.Format(time.RFC3339Nano)+`"}`, string(raw))
 
 		// A password is replaced.
 		require.NoError(t, r.SetUserPassword(ctx, ada.ID, hashOfBob, nil))
