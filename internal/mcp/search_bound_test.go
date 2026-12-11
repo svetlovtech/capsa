@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
@@ -20,55 +21,67 @@ import (
 // value carries its length alone, so the marker is in none of them.
 const marker = "Zq7marker"
 
-// queryRefusal is what memory_search answers to a query of n characters over
-// its bound: the sentence the HTTP routes answer, behind the tool's name.
-func queryRefusal(n int) string {
-	return "Error: " + searchTool.Name + ": " + service.ErrQueryTooLong.Error() + ", not " + strconv.Itoa(n)
-}
-
-// The query of memory_search has a bound in its schema: a query over it is
-// refused before the handler runs, and one at the bound is searched with. The
-// number is the service's, which refuses a longer query again behind the schema.
+// The schema no longer refuses a query over the bound: `minLength` stays, the
+// query's `maxLength` is gone, and the description names the bound the
+// service cuts to. The number is the service's, read from it, never copied
+// into the description by hand. A query one character over the bound, in
+// either script, is cut to its first characters and searched; one at the
+// bound is searched whole and names no cut.
 func TestSearchQueryHasABound(t *testing.T) {
 	var schema struct {
 		Properties struct {
 			Query struct {
-				MaxLength int `json:"maxLength"`
+				MinLength   int    `json:"minLength"`
+				MaxLength   int    `json:"maxLength"`
+				Description string `json:"description"`
 			} `json:"query"`
 		} `json:"properties"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(searchSchema), &schema))
-	assert.Equal(t, service.MaxQueryRunes, schema.Properties.Query.MaxLength, "the schema and the service bound a query alike")
+	assert.Equal(t, 1, schema.Properties.Query.MinLength, "an empty query is refused as before")
+	assert.Zero(t, schema.Properties.Query.MaxLength, "the bound is the service's cut now, not the schema's refusal")
+	assert.Contains(t, schema.Properties.Query.Description, strconv.Itoa(service.MaxQueryRunes), "the description names the bound the service cuts to")
 
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])
-	// A Cyrillic letter is two bytes: at the bound the query is searched with,
-	// and one letter over it is refused as 8,193 characters, never as bytes.
+	// A Cyrillic letter is two bytes: the cut is counted in characters, and
+	// one character over the bound is searched, never refused.
 	for _, letter := range []string{"a", "ы"} {
 		at := strings.Repeat(letter, service.MaxQueryRunes)
-		assert.Contains(t, e.must("memory_search", `{"query":"`+at+`"}`), "mode", "a query at the bound is searched with: "+letter)
-		env, text := e.call("memory_search", `{"query":"`+at+letter+`"}`)
+		out := e.must("memory_search", `{"query":"`+at+`"}`)
+		_, cut := out["query_runes"]
+		assert.False(t, cut, "a query at the bound names no cut: "+letter)
+		assert.Contains(t, out, "mode", "a query at the bound is searched with: "+letter)
+
+		over := strings.Repeat(letter, service.MaxQueryRunes+1)
+		env, text := e.call("memory_search", `{"query":"`+over+`"}`)
 		assert.Nil(t, env.Error, "an answer, not a protocol error: "+letter)
-		assert.True(t, env.Result.IsError, "a query one character over the bound is refused: "+letter)
-		assert.Equal(t, queryRefusal(service.MaxQueryRunes+1), text, letter)
+		assert.False(t, env.Result.IsError, "nothing is refused by the bound: "+letter)
+		out = mustJSON(t, text)
+		assert.EqualValues(t, service.MaxQueryRunes+1, out["query_runes"], "the answer names the length the query had: "+letter)
+		assert.Contains(t, out, "mode", "the cut query is searched with: "+letter)
 	}
 }
 
-// A query over its bound is refused before the SDK reads it, in capsa's own
-// words: an isError answer, never a protocol error, with the length and the
-// bound — on both transports. The SDK's own refusal quotes the query whole.
-func TestSearchQueryOverItsBoundIsRefusedInCapsasWords(t *testing.T) {
+// A query over the bound is answered, not refused, on both transports: the
+// cut query is searched, the answer names the length the query had, and it
+// carries no word of the query itself.
+func TestSearchQueryOverItsBoundIsSearchedOnBothTransports(t *testing.T) {
 	f := newFixture(t)
 	over := marker + strings.Repeat("a", service.MaxQueryRunes)
 	args := `{"query":"` + over + `"}`
+	n := utf8.RuneCountInString(over)
 
 	t.Run("HTTP", func(t *testing.T) {
 		e := f.endpoint(t, f.plain[tokenReader])
-		status, raw := e.request("tools/call", `{"name":"`+searchTool.Name+`","arguments":`+args+`}`)
+		status, env := e.rpc("tools/call", `{"name":"`+searchTool.Name+`","arguments":`+args+`}`)
 		require.Equal(t, status, 200)
-		assert.Contains(t, raw, `"isError":true`)
-		assert.Contains(t, raw, queryRefusal(len(over)))
-		assert.NotContains(t, raw, marker, "the answer carries the length of the query, never the query")
+		assert.Nil(t, env.Error, "an answer, not a protocol error")
+		assert.False(t, env.Result.IsError, "nothing is refused by the bound")
+		var out map[string]any
+		require.NoError(t, json.Unmarshal(env.Result.StructuredContent, &out))
+		assert.EqualValues(t, n, out["query_runes"], "the answer names the length the query had")
+		assert.NotContains(t, string(env.Result.StructuredContent), marker, "the answer carries the length of the query, never the query")
 	})
 
 	t.Run("stdio", func(t *testing.T) {
@@ -83,10 +96,10 @@ func TestSearchQueryOverItsBoundIsRefusedInCapsasWords(t *testing.T) {
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: searchTool.Name, Arguments: map[string]any{"query": over}})
 		require.NoError(t, err, "an answer, not a protocol error")
 		require.NotNil(t, res)
-		require.True(t, res.IsError)
+		require.False(t, res.IsError)
 		raw, err := json.Marshal(res)
 		require.NoError(t, err)
-		assert.Contains(t, string(raw), queryRefusal(len(over)))
+		assert.Contains(t, string(raw), `"query_runes":`+strconv.Itoa(n))
 		assert.NotContains(t, string(raw), marker, "the answer carries the length of the query, never the query")
 		require.NoError(t, cs.Close())
 		cancel()
@@ -96,7 +109,8 @@ func TestSearchQueryOverItsBoundIsRefusedInCapsasWords(t *testing.T) {
 
 // Every string argument with a maxLength in a listed tool's schema is refused
 // over it before the SDK reads it: the answer is an isError one that names the
-// argument, its length and the bound, and carries no word of the value.
+// argument, its length and the bound, and carries no word of the value. The
+// search's query carries no maxLength — its bound is the service's cut.
 func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenWriter])
@@ -126,16 +140,13 @@ func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(raw), &answer), raw)
 			assert.Nil(t, answer.Error, "%s.%s: an answer, not a protocol error", tool.Name, name)
 			assert.True(t, answer.Result.IsError, "%s.%s is refused", tool.Name, name)
-			want := "Error: " + tool.Name + ": " + name + ": " + strconv.Itoa(len(over)) + " characters, at most " + strconv.Itoa(limit)
-			if tool.Name == searchTool.Name && name == "query" {
-				want = queryRefusal(len(over))
-			}
 			text, _ := answer.Result.Content[0]["text"].(string)
+			want := "Error: " + tool.Name + ": " + name + ": " + strconv.Itoa(len(over)) + " characters, at most " + strconv.Itoa(limit)
 			assert.Equal(t, want, text, tool.Name+"."+name)
 			assert.NotContains(t, raw, marker, "%s.%s: the answer carries the length, never the value", tool.Name, name)
 		}
 	}
-	assert.Equal(t, 7, bounded, "the bounded arguments of the writer's catalog")
+	assert.Equal(t, 6, bounded, "the bounded arguments of the writer's catalog")
 }
 
 // The values of an object of strings (where, on memory_search and memory_list) carry a bound in the

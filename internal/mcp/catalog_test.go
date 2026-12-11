@@ -261,11 +261,11 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:        {26552, 3730, 10390, 9820, 1180}, // 26 543 B, ~6 305 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema, 630 bytes; where's bounds in two schemas, 142 bytes; descriptions 3 728, input 10 382, output 9 811, annotations 1 180
-	GroupMemory:      {14035, 1970, 6662, 3950, 600},   // 14 026 B, ~3 332 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema; where's bounds in two schemas, 142 bytes; descriptions 1 969, input 6 654, output 3 948, annotations 595
-	groupsMemoryLint: {18663, 2490, 7402, 7000, 760},   // 18 654 B, ~4 431 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema; where's bounds in two schemas, 142 bytes; descriptions 2 487, input 7 394, output 6 995, annotations 751
-	"memory+tasks":   {21924, 3210, 9650, 6770, 1030},  // 21 915 B, ~5 205 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema; where's bounds in two schemas, 142 bytes; descriptions 3 210, input 9 642, output 6 764, annotations 1 024
-	GroupCore:        {9809, 1250, 4622, 2970, 380},    // 9 800 B, ~2 328 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema; where's bounds in two schemas, 71 bytes; descriptions 1 242, input 4 614, output 2 968, annotations 376
+	groupsAll:        {27580, 3840, 10740, 10300, 1180}, // 26 774 B, ~6 360 tokens at 4.21 B/t, 2026-12-11: the query's bound is the service's cut — the schema's description names it, 34 bytes, and the answer's query_runes is in the output schema, 181 bytes; descriptions 3 728, input 10 424, output 10 000, annotations 1 180
+	GroupMemory:      {14690, 1970, 6900, 4270, 600},    // 14 257 B, ~3 386 tokens at 4.21 B/t, 2026-12-11: the query's cut named in the schema and in the answer (query_runes); descriptions 1 969, input 6 696, output 4 137, annotations 595
+	groupsMemoryLint: {19460, 2490, 7660, 7400, 760},    // 18 885 B, ~4 486 tokens at 4.21 B/t, 2026-12-11: the query's cut named in the schema and in the answer (query_runes); descriptions 2 487, input 7 436, output 7 184, annotations 751
+	"memory+tasks":   {22810, 3210, 9980, 7170, 1030},   // 22 146 B, ~5 260 tokens at 4.21 B/t, 2026-12-11: the query's cut named in the schema and in the answer (query_runes); descriptions 3 210, input 9 684, output 6 953, annotations 1 024
+	GroupCore:        {10340, 1250, 4800, 3260, 380},    // 10 031 B, ~2 383 tokens at 4.21 B/t, 2026-12-11: the query's cut named in the schema and in the answer (query_runes); descriptions 1 242, input 4 656, output 3 157, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap

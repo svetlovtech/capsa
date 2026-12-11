@@ -251,6 +251,9 @@ type searchOutput struct {
 	// Filtered is how many candidates the stale filter took out before the answer was chosen:
 	// a short answer after many is the candidate pool's end.
 	Filtered int `json:"filtered,omitempty"`
+	// QueryRunes is how many characters the query had when it was over the bound and was cut to
+	// its first MaxQueryRunes before the search; absent when it was searched whole.
+	QueryRunes int `json:"query_runes,omitempty" jsonschema:"how many characters the query had when it was over the server's bound and was searched as its first ones; absent when it was searched whole"`
 }
 
 type getInput struct {
@@ -526,7 +529,7 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	if err != nil {
 		return fail("memory_search", err), out, nil
 	}
-	out = searchOutput{Mode: r.Mode, Hits: make([]hitView, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Reranker: r.Reranker, Filtered: r.Filtered}
+	out = searchOutput{Mode: r.Mode, Hits: make([]hitView, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Reranker: r.Reranker, Filtered: r.Filtered, QueryRunes: r.QueryRunes}
 	keep := projection(in.Fields)
 	for i := range r.Hits {
 		out.Hits = append(out.Hits, hitView{Hit: r.Hits[i], keep: keep})
