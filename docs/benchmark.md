@@ -212,7 +212,7 @@ The order of HNSW against the exact one, the top-20 of each question: the same f
 | PostgreSQL 17, `pg_search` 0.28.0 | 28.6 % | 57.1 % | 0.395 | 6.9 / 9.7 ms | 6.8 / 10.3 ms |
 | PostgreSQL 17, `pgx-bm25` 1.0.1, its default `english` index | 31.4 % | 60.0 % | 0.427 | 5.5 / 8.9 ms | 5.1 / 9.6 ms |
 
-The pg_textsearch rows of this read are not trusted: two BM25 indexes stood on one column, and each statement was answered in the other index's order. They are replaced by the rows through the product.
+The pg_textsearch rows of this read are not trusted: two BM25 indexes stood on one column, and the statement of `simple` was answered in the `russian` index's order (reproduced to the position, 2026-12-11). They are replaced by the rows through the product.
 
 **The words through the product** — on PostgreSQL, one `memory_search` a question with `limit: 50`, no embeddings endpoint, no reranker, 2026-12-11:
 
