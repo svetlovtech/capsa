@@ -30,7 +30,7 @@ func TestDocumentsDescribeStorageByItsProtection(t *testing.T) {
 			require.NoError(t, err)
 			for n, line := range strings.Split(string(raw), "\n") {
 				lower := strings.ToLower(line)
-				for _, word := range strings.Split(words, "|") {
+				for word := range strings.SplitSeq(words, "|") {
 					if strings.Contains(lower, word) {
 						t.Errorf("%s:%d: the word %q says the store is kept unprotected; storage is described by its protection, never by the absence of a key: a document that mentions storage says how the data is protected, with a link to docs/hardening.md, or says nothing", tc.file, n+1, word)
 					}
