@@ -29,6 +29,7 @@ const (
 	envEmbeddingsAPIKey = "CAPSA_EMBEDDINGS_API_KEY"
 	envEmbeddingsModel  = "CAPSA_EMBEDDINGS_MODEL"
 	envRerankAPIKey     = "CAPSA_RERANK_API_KEY"
+	envAdminPassword    = "CAPSA_ADMIN_PASSWORD"
 	envInstructionsFile = "CAPSA_INSTRUCTIONS_FILE"
 	envTools            = "CAPSA_TOOLS"
 	msgUnknownCommand   = `unknown command "extra"`
@@ -359,7 +360,7 @@ func TestConfigExportRedacted(t *testing.T) {
 	assert.Contains(t, out.stdout, "CAPSA_EMBEDDINGS_MODEL=\"bge-m3\"\n", "what is not a secret is written as it is")
 	assert.NotContains(t, out.stdout, "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "a secret nobody set is not written: <empty> read back as a key")
 	assert.NotContains(t, out.stdout, "<empty>")
-	assert.Contains(t, out.stderr, fmt.Sprintf("%d keys to stdout, %d redacted", len(keysOf(shared))-1, 3))
+	assert.Contains(t, out.stderr, fmt.Sprintf("%d keys to stdout, %d redacted", len(keysOf(shared))-1, 4))
 	assertAbsent(t, m, out.stdout, out.stderr)
 
 	path := filepath.Join(t.TempDir(), "shared.env")
@@ -367,7 +368,7 @@ func TestConfigExportRedacted(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
 	assert.Equal(t, true, got["redacted"])
-	assert.Equal(t, []string{envDatabaseURL, envEmbeddingsAPIKey, envRerankAPIKey}, namesOf(t, got["redacted_keys"]))
+	assert.Equal(t, []string{envDatabaseURL, envAdminPassword, envEmbeddingsAPIKey, envRerankAPIKey}, namesOf(t, got["redacted_keys"]))
 	assert.NotContains(t, namesOf(t, got["written"]), "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "written names what the file holds")
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)

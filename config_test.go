@@ -355,7 +355,6 @@ func TestAdminConfig(t *testing.T) {
 		want string
 	}{
 		{"a login that is not a login", map[string]string{envAdminLogin: "bad login!"}, "CAPSA_ADMIN_LOGIN must be"},
-		{"an empty login", map[string]string{envAdminLogin: "   "}, "CAPSA_ADMIN_LOGIN must be"},
 		{"a password that is too short", map[string]string{envAdminPassword: "short"}, "CAPSA_ADMIN_PASSWORD must be 8 to 1024 bytes"},
 		{"a password that is too long", map[string]string{envAdminPassword: strings.Repeat("x", 1025)}, "CAPSA_ADMIN_PASSWORD must be 8 to 1024 bytes"},
 	} {
@@ -368,6 +367,15 @@ func TestAdminConfig(t *testing.T) {
 	hand := &Config{DatabaseURL: urlLocalDatabase, AdminPassword: "correct horse battery staple"}
 	require.NoError(t, hand.Validate())
 	assert.Equal(t, "admin", hand.EnvAdminLogin())
+
+	// A blank value is unset, as envOr reads every setting: the login is the default's, and the
+	// start asserts the account of that default against the password.
+	withDatabase(t)
+	t.Setenv(envAdminLogin, "   ")
+	t.Setenv(envAdminPassword, "correct horse battery staple")
+	blank, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, "admin", blank.AdminLogin)
 }
 
 // The task lease is a length: a lease that ends at once would hand every task to whoever asks.
