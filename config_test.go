@@ -75,7 +75,7 @@ const (
 )
 
 // settings are every variable LoadConfig reads.
-var settings = []string{envDatabaseURL, envDatabases, "CAPSA_HTTP_ADDR", envLogLevel, envLogFormat,
+var settings = []string{envDatabaseURL, envDatabases, envServerURL, "CAPSA_HTTP_ADDR", envLogLevel, envLogFormat,
 	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
@@ -122,6 +122,62 @@ func TestSearchConfig(t *testing.T) {
 	assert.True(t, cfg.FTSNorm)
 
 	assert.Contains(t, refusal(t, map[string]string{"CAPSA_FTS_NORM": "maybe"}), `CAPSA_FTS_NORM must be a boolean, got "maybe"`)
+}
+
+// The door: a server alone loads and names the client; both doors are refused by the command that walks
+// through one; neither is the error of a configuration that cannot run.
+func TestServerURLConfig(t *testing.T) {
+	clearEnv(t)
+	t.Setenv(envServerURL, "http://127.0.0.1:8116")
+	cfg, err := LoadConfig("")
+	require.NoError(t, err, "a server alone loads")
+	assert.Equal(t, "http://127.0.0.1:8116", cfg.ServerURL)
+	assert.Empty(t, cfg.DatabaseURL)
+	assert.NoError(t, cfg.OneDoor())
+	t.Setenv(envDatabaseURL, urlLocalDatabase)
+	_, err = LoadConfig("")
+	require.NoError(t, err, "the configuration loads; the door is a command's to refuse")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Contains(t, cfg.OneDoor().Error(), "CAPSA_DATABASE_URL and CAPSA_SERVER_URL are both set")
+
+	withDatabase(t)
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.NoError(t, cfg.OneDoor(), "a database alone is one door")
+}
+
+// wordOfMouth is the password of the one address of a test that carries user information.
+const wordOfMouth = "word-of-mouth"
+
+// A server's address is a scheme, a host and a port at most. The refusal names the setting and the rule,
+// never the value.
+func TestServerURLShape(t *testing.T) {
+	for _, tt := range []struct{ name, address, want string }{
+		{"a host", "https://capsa.example.com", ""},
+		{"a path", "http://127.0.0.1:8116/mcp", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
+		{"a trailing slash", "https://capsa.example.com/", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
+		{"a query", "https://capsa.example.com?x=1", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
+		// The address is made of pieces: a fixture must not read as a credential.
+		{"user information", "https://agent:" + wordOfMouth + "@capsa.example.com", "CAPSA_SERVER_URL must not carry user information: the token is set apart, in CAPSA_TOKEN"},
+		{"no scheme", "capsa.example.com/mcp", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
+		{"another scheme", "ftp://capsa.example.com", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
+		{"no host", "https://?x=1", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
+		{"not a port", "http://127.0.0.1:eight", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			clearEnv(t)
+			t.Setenv(envServerURL, tt.address)
+			_, err := LoadConfig("")
+			if tt.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.want)
+			assert.NotContains(t, err.Error(), tt.address, "the value is never in the error")
+		})
+	}
 }
 
 // clearEnv unsets every setting (for the query instruction, empty means set to empty) and points ENV_FILE at nothing.
@@ -703,6 +759,8 @@ func TestValidate(t *testing.T) {
 		want string // "" for a configuration that validates
 	}{
 		{name: "only a database", cfg: Config{DatabaseURL: urlLocalDatabase}},
+		{name: "only a server", cfg: Config{ServerURL: "https://capsa.example.com"}},
+		{name: "a server with a path", cfg: Config{ServerURL: "https://capsa.example.com/mcp"}, want: "CAPSA_SERVER_URL must name the server alone"},
 		{name: "no database", cfg: Config{}, want: "CAPSA_DATABASE_URL is required"},
 		{name: "an address that is not the URL form", cfg: Config{DatabaseURL: "capsa:5432/capsa"}, want: "CAPSA_DATABASE_URL is not a connection string in the URL form"},
 		{name: "a zero dimension is the stored one", cfg: Config{DatabaseURL: urlLocalDatabase, EmbeddingsBaseURL: "http://x", EmbeddingsModel: "m"}},
