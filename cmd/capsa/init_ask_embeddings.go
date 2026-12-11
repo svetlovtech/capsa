@@ -165,7 +165,7 @@ func (in *initOptions) askEmbeddingsEndpoint(ctx context.Context, ask initAsker,
 	return in.askKept(ask, "the embeddings provider at "+usage.HostOf(base)+" did not answer: check the address, "+
 		"the key and the model, or that the server runs", func() {
 		in.decide([]envLine{{initKeyEmbedURL, base}, {initKeyEmbedModel, model}, {initKeyEmbedKey, key}}, initEmbedKeys)
-	})
+	}, func() { in.decide(nil, initEmbedKeys) })
 }
 
 // askReranker asks the reranker: off unless chosen, a hosted one by its address, its key and its model. The
@@ -214,7 +214,7 @@ func (in *initOptions) askRerankerEndpoint(ctx context.Context, ask initAsker) (
 		return true, nil
 	}
 	return in.askKept(ask, "the reranker at "+usage.HostOf(base)+" did not answer: check the address, the key and "+
-		"the model", func() { in.decide(lines, initRerankKeys) })
+		"the model", func() { in.decide(lines, initRerankKeys) }, func() { in.decide(nil, initRerankKeys) })
 }
 
 // initAskURL asks an http(s) URL until it is one, without the slash at its end.
@@ -246,9 +246,10 @@ func initAskName(ask initAsker, question string) (string, error) {
 	}
 }
 
-// askKept asks what to do with a provider that did not answer. It answers whether the answer stands: kept
-// anyway, or none for now; choosing again answers false, and the question is asked anew.
-func (in *initOptions) askKept(ask initAsker, said string, keep func()) (bool, error) {
+// askKept asks what to do with a provider that did not answer: keep is what keeping it anyway records, none
+// what none for now does. It answers whether the question is settled; choosing again answers false, and the
+// ways are asked anew.
+func (in *initOptions) askKept(ask initAsker, said string, keep, none func()) (bool, error) {
 	ask.say(said + ".")
 	i, err := ask.choose("Keep it anyway?", []string{"Choose again", "Keep it anyway", "None for now"}, 1)
 	if err != nil {
@@ -259,7 +260,8 @@ func (in *initOptions) askKept(ask initAsker, said string, keep func()) (bool, e
 		keep()
 		return true, nil
 	case 2:
-		return false, nil
+		none()
+		return true, nil
 	}
 	return false, nil
 }
