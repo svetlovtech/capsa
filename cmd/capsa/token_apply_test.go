@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +16,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// skipShellClient is for a test that runs the fake client, a `#!/bin/sh` script.
+// Windows runs no such file: it looks an executable up by its extensions, and a
+// name with none is not on the PATH. The test skips there and is counted.
+func skipShellClient(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake client is a shell script, which Windows does not run")
+	}
+}
 
 // flagApply is the flag of `token create` that runs the client's own command.
 const flagApply = "--apply"
@@ -344,6 +355,7 @@ func TestTokenCreateApplyEndedWellWithAChildHoldingTheOutput(t *testing.T) {
 // Interrupted before the client could start, nothing ran: applied is nil, the note says
 // so, and the entry is to be added by hand.
 func TestApplyEntryInterruptedBeforeTheStart(t *testing.T) {
+	skipShellClient(t)
 	scriptOnPATH(t, clientOpencode, sleepingStub)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -360,6 +372,7 @@ func TestApplyEntryInterruptedBeforeTheStart(t *testing.T) {
 // A client whose documentation puts no reference where the token goes gets the token
 // once, in the child's arguments: the token is masked in the command and the client's lines.
 func TestApplyEntryByArguments(t *testing.T) {
+	skipShellClient(t)
 	argsFile, _ := stubOnPATH(t, clientOpencode)
 	t.Setenv("STUB_EXIT", "1")
 	const token = "mem_plaintext"

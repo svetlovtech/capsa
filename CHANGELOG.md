@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+### Added
+
+- **ci** — the packages that need no server (`cmd/capsa`, the root package, `internal/adminui`, `okf`, `internal/embed`, `internal/rerank`, `internal/httpx`) are tested on Windows, macOS and Linux by the `cli-platforms` job, built as the release builds them (`CGO_ENABLED=0`). The tests that need a server skip there and are counted and named, never passed; the job is red on a failed test and on a package that ran none of its own.
+- **store** — a concept's reads are kept: how many times a search's answer showed it, by the leg that placed the hit and with the place it had, how many times it was opened directly, and the time of the last of each — one row a concept, counts and stamps alone. They rank nothing: no search reads them. `memory_get` answers them, `memory_list` sorts and filters by them (`sort`, `order`, `unopened`, `unshown`), the `GET` of one concept on either HTTP door counts an opening, and the admin API's listing orders by them.
+- **docs** — `docs/glossary.md`: one page names every term the documents use in passing, each in one to three sentences from those documents with a link to the page that says more; the README links it where «What capsa is» ends, and a test pins that the page holds the fixed list of terms, that each section carries a link, and that the README links it once.
 ### Changed
 
 - **search** — the normalised words of the word search are on by default: a Russian word is found by its stem, in any case or form. `CAPSA_FTS_NORM=0` is the word search over a chunk's text as written. After an upgrade the worker of `capsa serve` gives a stored base its normalised words, and until the last chunk has them the search reads the text: nothing is found less than before. `capsa stats` counts the chunks that wait (`words_waiting`).

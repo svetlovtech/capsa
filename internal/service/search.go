@@ -185,6 +185,7 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	res := s.hitsView(st, start)
 	if !q.Unlogged {
 		s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
+		s.countReads(ctx, shownDeltas(&st, res))
 	}
 	return res, nil
 }
