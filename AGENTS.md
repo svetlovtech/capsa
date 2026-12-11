@@ -144,7 +144,7 @@ golangci-lint fmt ./...                     # gofmt + goimports
 make smoke                                  # end-to-end: build, doctor, serve, import, MCP search, export
 go run ./cmd/capsa lint --dir testdata/smoke # the linter over a directory; no server, exit 0
 go run ./cmd/capsa lint --rules              # the registry: 54 ids with their severity
-CAPSA_TOKEN=mem_… go run ./cmd/capsa mcp      # the same tools over stdio, as that token
+CAPSA_TOKEN=sk-capsa-… go run ./cmd/capsa mcp      # the same tools over stdio, as that token
 scripts/thirdparty.sh                        # every module the binary bundles, with its licence
 ```
 
