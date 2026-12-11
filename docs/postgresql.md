@@ -808,7 +808,8 @@ oldest first. The worker deletes the rows older than
 
 The console's login: fourteen methods on `users`, `sessions` and
 `user_bundles`. The first two are of the first migration; `0009_user_roles.sql`
-adds a user's role and the table of the bundles a user is given. A session's
+adds a user's role and the table of the bundles a user is given, and
+`0010_member_levels.sql` the level of a grant. A session's
 foreign key to its user and the indexes below serve every statement.
 
 | Index | What it serves |
@@ -826,7 +827,7 @@ error and no audit row carries either. An audit row names the user by its id.
 | Statement | Clock | Answer |
 | --- | --- | --- |
 | `CreateSession`: one `INSERT`, `created_at` and `expires_at` from one reading of `now()` | The database's | `ExpiresAt - CreatedAt` is the ttl; an unknown user is `ErrNotFound`. |
-| `GetSession`: one `SELECT`, `expires_at > now()`, beside its user's `disabled_at`, role and grants | The database's | Ran out or unknown: `ErrNotFound`; the user disabled, or a user with no bundle: `ErrUserDisabled`. |
+| `GetSession`: one `SELECT`, `expires_at > now()`, beside its user's `disabled_at`, role and grants, each with its slug and level | The database's | Ran out or unknown: `ErrNotFound`; the user disabled, or a user with no bundle: `ErrUserDisabled`. |
 | `ExpireSessions`: one `DELETE` of the page, each row found by its address | The database's | How many went; a live session is never taken; no audit row. |
 
 - `CreateUser` reads the login first. A creator that raced another is refused
@@ -840,17 +841,21 @@ error and no audit row carries either. An audit row names the user by its id.
   a user made before the column stood is an admin. `user_bundles` stands under
   two foreign keys, `ON DELETE CASCADE` — a bundle deleted takes its grants, a
   user deleted takes theirs — with the pair as its primary key. It holds ids
-  alone.
+  alone. `user_bundles.level` is `read`, `write` or `owner` under a check, and
+  its default is `write`: a grant made before the column stood gives what it
+  gave.
 - `CreateUserAs` makes the user and its grants under one audit row. A role is
   never written outside the two: the check refuses it.
 - `SetUserRole` is one statement. Its `admins` CTE locks every admin in id order
   and counts them where they stand, so two admins demoting themselves at once
   leave one (`ErrLastAdmin`); a user is made only where a bundle is given
   (`ErrUserNoBundle`). A role already the user's moves nothing and writes no row.
-- `SetUserBundles` is one statement: a grant outside the list goes, one of the
-  list that stands not comes in, and the count of what moved decides the audit
-  row — the same list again writes none. A user of role `user` keeps at least
-  one: an empty list is `ErrUserNoBundle`; an admin's may be emptied.
+- `SetUserBundles` is one statement in three parts: a grant outside the list
+  goes, one of the list that stands not comes in, and a grant whose level moved
+  is a move — the count of what moved decides the audit row, so the same bases
+  at the same levels again write none and a level moved writes one. A user of
+  role `user` keeps at least one: an empty list is `ErrUserNoBundle`; an
+  admin's may be emptied.
 
 ## 9. The tasks and their leases
 
