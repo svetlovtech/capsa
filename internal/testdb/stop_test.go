@@ -139,10 +139,12 @@ func TestPGAnInterruptStopsTheServer(t *testing.T) {
 	require.True(t, found, "the child named its server's container and volumes:\n%s", out)
 	container = strings.TrimSpace(strings.TrimPrefix(container, "container "))
 
+	volumes, _, _ = strings.Cut(volumes, "\n") // the binary's PASS follows
+	names := strings.Fields(volumes)
+	require.Len(t, names, 1, "the server's one anonymous volume is named:\n%s", out)
+
 	require.True(t, gone(t, docker, "container", container), "the server's container is gone")
-	for volume := range strings.FieldsSeq(volumes) {
-		require.True(t, gone(t, docker, "volume", volume), "its anonymous volume is gone")
-	}
+	require.True(t, gone(t, docker, "volume", names[0]), "its anonymous volume is gone")
 }
 
 // beInterrupted is the child's part: the binary's server is started, named, and the binary sends itself the
@@ -163,7 +165,13 @@ func beInterrupted() {
 	if err != nil {
 		os.Exit(5) //nolint:revive // deep-exit: the parent reads the code
 	}
-	mounts, _ := dockerCmd(context.Background(), docker, "inspect", srv.container, "--format", mountNames)
+	mounts, err := dockerCmd(context.Background(), docker, "inspect", srv.container, "--format", mountNames)
+	if err != nil || len(strings.Fields(string(mounts))) != 1 {
+		// A volume the child could not name is checked by nobody: the parent reads a failure, never an empty list.
+		fmt.Printf("the server's volumes: %v: %s", err, lastLine(mounts))
+		stopPG()
+		os.Exit(6) //nolint:revive // deep-exit: the parent reads the code, not a test's failure
+	}
 	fmt.Printf("container %s volumes %s", srv.container, mounts)
 	self, err := os.FindProcess(os.Getpid())
 	if err != nil {
