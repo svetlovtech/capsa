@@ -19,6 +19,10 @@
 - **search** — a query over 8,192 characters is no longer refused: it is cut to its first 8,192 characters, on `memory_search` and on both HTTP routes, and the answer names `query_runes` — the length the query had — when it happened. The tool's schema carries `minLength: 1` alone; a query of nothing but space is refused as before.
 - **capsa-db** — the database's image is published for linux/arm64 beside linux/amd64: each is built on the processor it runs on, with no emulation, and the two stand under the same two tags, `17` and `sha-<commit>`, which move only when both are built. A pull request builds each and proves it on its own runner, and pushes nothing.
 
+### Fixed
+
+- **init** — the setup's probes and its document match the configuration the service will run: the embeddings probe asks the width and the input type the environment or the env file keeps (the product's defaults when none stands or the value is not one), the reranker's probe sends the request shape `CAPSA_RERANK_API` names over the host's guess and needs a usable score for each text it reranks, «None for now» clears a kept fallback beside the endpoint it belongs to and a rerun keeps the reranker's lines of the old file and the environment, and the stopped document names an address whose host cannot be read instead of stopping for it.
+
 ## [0.5.2] - 2026-12-11
 
 A patch release on 0.5.1: a server that already preloads another library starts again after `capsa init --database`, four more defects are fixed, the database's server preloads two of PostgreSQL's own libraries that show where the time goes, and the documents say what capsa is and how the data is protected.
