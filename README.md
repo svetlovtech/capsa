@@ -444,7 +444,7 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 
 ## Admin page and admin API
 
-The admin page, `/admin/`, is a React application the binary serves. Its rail has six sections: Today, Search, Memory, Tasks, Activity, System. A screen is a route, and a palette (Ctrl+K) reaches any screen and any concept.
+The admin page, `/admin/`, is a React application the binary serves. Its rail has seven sections: Today, Search, Memory, Tasks, Activity, System, API. A screen is a route, and a palette (Ctrl+K) reaches any screen and any concept.
 Under Activity, the replay plays a bundle's writes and searches over time. Its sources are in `internal/adminui/ui/`; `npm run build` there writes the bundle the binary embeds, so `go build` and CI need no Node. The page loads nothing from another origin and runs no inline script.
 
 The admin API is under `/api/admin`. Every route needs a bearer token with the `admin` scope or, on the admin API alone, the session cookie of a login ([below](#the-console-behind-a-login)). A write is audited as `admin:<token name>`; made from the console, under a session's cookie, the name is `user:<login>`. `GET /api/admin/usage?days=N` answers what the providers were asked over the last N days (30 by default, 366 at most): a row a day, role, kind, model and host with its calls, errors, texts and tokens, the sums per role and kind, and the dollars at the operator's prices where they are set ([quality and cost](#quality-and-cost)). [docs/api.md](docs/api.md) is the contract — every route, its parameters and its answers, generated from the code.
@@ -464,6 +464,8 @@ A user has a role. An **admin** sees the whole installation: every bundle, and t
 ## An HTTP API for automations
 
 A script, a CI job or a cron calls `/api/v1` with a `read,write` token: the admin API's routes behind the least scope that fits each. `GET /api/v1` answers every route the token may call. [docs/api.md](docs/api.md) has every route, its parameters and an example of each answer.
+
+The server answers the API's own OpenAPI document: `GET /api/openapi.yaml` and `GET /api/openapi.json` answer it to any active token and to a signed-in session of the console. The console's page **API** (`/admin/api`) renders that document as the server serves it — a block a group of routes, its parameters and the schema of its body and its answers — and sends a call with the session; a write or a delete asks first.
 
 ## Development
 

@@ -14,11 +14,12 @@ import PulseScreen from './pulse.jsx'
 import ReplayScreen from './replay.jsx'
 import LogsScreen from './logs.jsx'
 import TokensScreen from './tokens.jsx'
+import ApiScreen from './api.jsx'
 import { ACTIVITY_SCREENS, MEMORY_SCREENS, SYSTEM_SCREENS } from './switcher.jsx'
 import { Palette } from './palette.jsx'
 import { BarNews, FootRelease, useRelease } from './release.jsx'
 
-// The navigation is by the users' tasks, not by the API: six sections in the
+// The navigation is by the users' tasks, not by the API: seven sections in the
 // rail — the tasks of DESIGN.md's table, Today first — where nine listings
 // stood. A section of three screens (Activity, Memory) or two (System) keeps
 // every route as it was: the first is the
@@ -33,7 +34,7 @@ import { BarNews, FootRelease, useRelease } from './release.jsx'
 // the right.
 //
 // Under 760px the rail is one control (styles.css): «Menu · <the current
-// section>» in the bar's one row, opening these six as a list under it; over
+// section>» in the bar's one row, opening these as a list under it; over
 // it the control is not drawn and the rail shows the list. Escape closes the
 // list and returns the focus to the control; a choice closes it, and the focus
 // goes to the screen's heading. The control's aria-expanded says the state.
@@ -56,20 +57,22 @@ const SECTIONS = [
     task: 'Who changed what, when; what the agents asked; is the memory alive.',
   },
   { path: '/state', label: 'System', glyph: 'system', screens: SYSTEM_SCREENS, task: 'Is it healthy; a token; a bundle.' },
+  // API is the reference of the HTTP API — the document as the server answers it (api.jsx).
+  { path: '/api', label: 'API', glyph: 'api', task: 'What a route of the HTTP API takes and answers; send a call.' },
 ]
 
 // GROUPS is the rail's three groups, in the order of the navigation.
 const GROUPS = [
   { label: 'Workspace', paths: ['/', '/search', '/browse'] },
   { label: 'Operations', paths: ['/board', '/logs'] },
-  { label: 'Administration', paths: ['/state'] },
+  { label: 'Administration', paths: ['/state', '/api'] },
 ]
 
 // screensOf is a section's screens: its own route alone, or those of its switcher.
 const screensOf = (section) => section.screens || [{ path: section.path }]
 
 // SCREENS maps every screen's path to its component: a section's second and third screens have one of their own.
-const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/map': MapScreen, '/hygiene': HygieneScreen, '/board': BoardScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/replay': ReplayScreen, '/state': StateScreen, '/tokens': TokensScreen }
+const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/map': MapScreen, '/hygiene': HygieneScreen, '/board': BoardScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/replay': ReplayScreen, '/state': StateScreen, '/tokens': TokensScreen, '/api': ApiScreen }
 
 // isScreen says whether a route is a screen's own or runs under it (/browse/<slug>/<path…>, /map/<slug>, /hygiene/<slug>).
 const isScreen = (route, path) => route === path || route.startsWith(path + '/')
