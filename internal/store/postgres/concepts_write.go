@@ -21,9 +21,11 @@ import (
 // nothing writes nothing but its row.
 //
 // A write whose statement found the concept moved on since its read — another writer got there first — is read
-// again and sent again, a bounded number of times (writeRounds).
+// again and sent again, a bounded number of times (writeRounds). So is a write that was the victim of a cycle of
+// locks the server broke: nothing of it stands. The order of the locks is written at changeConcept.
 
-// writeRounds bounds the read–write: then the write answers the conflict it is.
+// writeRounds bounds the read–write and the rounds of a transaction the server made the victim of a cycle: then
+// the write answers the conflict it is, or the deadlock.
 const writeRounds = 4
 
 // untakenOrd is where a stored chunk waits while the new chunking picks its chunks: below any ordinal a chunker
@@ -33,17 +35,49 @@ const untakenOrd = -1 << 30
 // foreignKeyViolation is the SQLSTATE of a row that names a parent gone meanwhile (23503).
 const foreignKeyViolation = "23503"
 
+// deadlockDetected is the SQLSTATE of the server breaking a cycle of locks (40P01): the transaction that was
+// the victim wrote nothing.
+const deadlockDetected = "40P01"
+
 // errWriteAgain says the concept moved on between the write's read and its statement, and nothing was written.
 var errWriteAgain = errors.New("the concept moved on since the read")
 
-// race reports whether a failed statement met another writer: a concept another request made under the key
-// meanwhile, or a bundle gone between the read and the insert. Nothing was written.
+// race reports whether a failed statement met another writer and nothing was written: a concept another request
+// made under the key meanwhile, a bundle gone between the read and the insert — or a cycle of locks the server
+// broke, whose victim the statement was. The round is taken again. It reads the driver's error and the package's
+// own alike: the create lane's insert answers the first, every other statement the second, by its code alone.
 func race(err error) bool {
+	var code, constraint string
 	var pe *pgconn.PgError
-	if !errors.As(err, &pe) {
+	var own *Error
+	switch {
+	case errors.As(err, &pe):
+		code, constraint = pe.Code, pe.ConstraintName
+	case errors.As(err, &own):
+		code, constraint = own.SQLState, own.Constraint
+	default:
 		return false
 	}
-	return pe.Code == foreignKeyViolation || (pe.Code == uniqueViolation && pe.ConstraintName == "concepts_by_key")
+	switch code {
+	case deadlockDetected, foreignKeyViolation:
+		return true
+	case uniqueViolation:
+		return constraint == "concepts_by_key"
+	}
+	return false
+}
+
+// transactAgain is transact for a transaction that can stand in a cycle with a write and writes nothing under a
+// key — an adoption, a bundle's deletion: there the deadlock alone makes a race. The transaction is taken again,
+// writeRounds times at most; then it answers the deadlock.
+func (s *Store) transactAgain(ctx context.Context, write func(tx *sql.Tx) error) error {
+	var err error
+	for range writeRounds {
+		if err = s.transact(ctx, write); !race(err) {
+			return err
+		}
+	}
+	return err
 }
 
 // UpsertConcept is UpsertConceptIf with no condition: a new version, carrying the actor, when the content hash
@@ -92,12 +126,18 @@ func (s *Store) writeConcept(ctx context.Context, c *store.Concept, b *store.Bun
 		return store.UpsertConceptResult{}, err
 	}
 	var read int
+	var last error
 	for range writeRounds {
 		res, at, err := s.writeOnce(ctx, c, b, draft, actor, o, text)
-		if !errors.Is(err, errWriteAgain) {
+		if !errors.Is(err, errWriteAgain) && !race(err) {
 			return res, err
 		}
-		read = at
+		// The concept moved on, or the server made the write the victim of a cycle: read again, and sent again.
+		read, last = at, err
+	}
+	if race(last) {
+		// The last round's error is the server's, not the concept's move: the write answers it.
+		return store.UpsertConceptResult{}, last
 	}
 	return store.UpsertConceptResult{}, &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
 }
@@ -273,6 +313,14 @@ func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.B
 // rule — the near edges of both ends dropped and their ends queued again, the chunks, and what hangs under the
 // concept written anew. A concept that moved on since the read answers errWriteAgain; one everything else passed and
 // the lease rule refused answers ErrLeaseHeld.
+//
+// The order of the locks is this function's: the concept's row first, then what hangs under it — the concepts whose
+// near edge reaches it, the chunks, the links' targets and the tags, each under FOR KEY SHARE. An adoption takes
+// every concept's row and then the chunk rows (adoptModel): the same way, a concept's row before its chunks. A
+// bundle's deletion takes its concepts' rows one by one (DeleteBundle), and every row of an adoption against a
+// write's few is another order: there a write holding its own row and waiting for a row the other took, while the
+// other waits for that row, stands in a cycle. An order would cost a statement on every write; the server breaks
+// the cycle (40P01) and the transaction that was the victim takes the round again (race, transactAgain).
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, chunks []chunkRow, slug, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64, norm bool) error {

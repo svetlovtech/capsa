@@ -155,8 +155,13 @@ A refused write writes no row, and a row that cannot be written takes the write
 back with it. A write of unchanged content writes no version and changes no row;
 its audit row alone is written, when there is one. A write whose statement found
 the concept moved on since its read is read again and sent again, four times at
-most, and answers the conflict then. `WriteOptions.Handoff` is the note the write
-carries (§9): inserted in the write's transaction, before the audit row.
+most, and answers the conflict then. A write that was the victim of a cycle of
+locks — with an adoption, with a bundle's deletion — is sent again the same way:
+the server answers 40P01 and nothing of the write stands; after the fourth round
+the write answers the deadlock. An adoption and a bundle's deletion, the other
+side of either cycle, take their round again under the same bound.
+`WriteOptions.Handoff` is the note the write carries (§9): inserted in the write's
+transaction, before the audit row.
 
 A created concept waits for the near pass. A changed write drops the near edges
 of both ends and makes both wait again, each under its own key. The lease rules
