@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+### Added
+
+- **ci** — the packages that need no server (`cmd/capsa`, the root package, `internal/adminui`, `okf`, `internal/embed`, `internal/rerank`, `internal/httpx`) are tested on Windows, macOS and Linux by the `cli-platforms` job, built as the release builds them (`CGO_ENABLED=0`). The tests that need a server skip there and are counted and named, never passed; the job is red on a failed test and on a package that ran none of its own.
+
+
 ## [0.5.2] - 2026-12-11
 
 A patch release on 0.5.1: a server that already preloads another library starts again after `capsa init --database`, four more defects are fixed, the database's server preloads two of PostgreSQL's own libraries that show where the time goes, and the documents say what capsa is and how the data is protected.
