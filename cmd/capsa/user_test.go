@@ -214,7 +214,7 @@ func TestUserRolesAndBundles(t *testing.T) {
 	}{
 		{[]string{cmdUser, cmdUserAdd, flagLogin, "bob", "--role", "owner", flagPasswordStdin}, "takes --role admin or user"},
 		{[]string{cmdUser, "role", "alice"}, "accepts 2 arg(s)"},
-		{[]string{cmdUser, "role", "alice", "owner"}, "owner"},
+		{[]string{cmdUser, "role", "alice", "owner"}, `takes admin or user, not "owner"`},
 		{[]string{cmdUser, "role", "nobody", "admin", "user"}, "accepts 2 arg(s)"},
 		{[]string{cmdUser, "bundles", "alice"}, "accepts 2 arg(s)"},
 		{[]string{cmdUser, "bundles", "alice", "ops", "beta"}, "accepts 2 arg(s)"},
@@ -271,6 +271,8 @@ func TestUserRolesAndBundles(t *testing.T) {
 	code, out = runArgs(t, cmdUser, "bundles", "bob", " "+bundleOps+" ")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.JSONEq(t, `{"login":"bob","bundles":["ops"]}`, strings.TrimSpace(out.stdout))
+	code, out = runArgs(t, cmdUser, "role", "bob", roleUser)
+	require.Equal(t, exitOK, code, out.stderr, "a user given a bundle is made a user")
 
 	// The refusals: a user left with no bundle; the last admin demoted — a grant held does not make a
 	// second admin; a slug that is no bundle; an unknown login.
@@ -297,8 +299,9 @@ func TestUserRolesAndBundles(t *testing.T) {
 	}
 	users, err = svc.ListUsers(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, roleAdmin, users[1].Role)
+	assert.Equal(t, roleUser, users[1].Role)
 	assert.ElementsMatch(t, []string{bundleOps}, slugsOf(users[1]))
+	assert.Equal(t, roleAdmin, users[0].Role, "the last admin stands")
 	assert.ElementsMatch(t, []string{bundleBeta}, slugsOf(users[0]), "a refused command changed nothing")
 }
 

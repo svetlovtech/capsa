@@ -186,7 +186,7 @@ func newUserRoleCmd(c *cli) *cobra.Command {
 		Use:       "role LOGIN admin|user",
 		Short:     "Set a user's role: admin sees the whole installation, user works in the bundles they are given",
 		ValidArgs: []string{service.RoleAdmin, service.RoleUser},
-		Args:      cobra.MatchAll(cobra.ExactArgs(2), cobra.OnlyValidArgs),
+		Args:      cobra.MatchAll(cobra.ExactArgs(2), roleArg),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			svc, err := c.service()
 			if err != nil {
@@ -199,6 +199,15 @@ func newUserRoleCmd(c *cli) *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// roleArg refuses a second positional that is not one of the two roles, as a usage error. OnlyValidArgs is not
+// it: that judges every positional, the login beside the role.
+func roleArg(_ *cobra.Command, args []string) error {
+	if !service.ValidRole(args[1]) {
+		return usagef("user role takes admin or user, not %q", args[1])
+	}
+	return nil
 }
 
 // newUserBundlesCmd is `capsa user bundles LOGIN a,b`: the list replaces the bundles a user is given, by
