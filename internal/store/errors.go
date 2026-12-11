@@ -42,6 +42,11 @@ func (e *UniqueViolationError) Unwrap() error { return e.Err }
 // nothing is answered, where a cut page would be wrong.
 var ErrListingBounded = errors.New("capsa: the listing is bounded")
 
+// ErrAnalyzeDenied marks a refresh of the search statistics a role may not run: ANALYZE needs the
+// table's owner or a member of pg_maintain. The command that called says on stderr what to run as
+// the owner and does not fail for it: what it wrote stands.
+var ErrAnalyzeDenied = errors.New("capsa: the role may not run ANALYZE on the store's tables")
+
 // VersionConflictError says which version the concept is at instead of the
 // one the caller expected. For a concept that does not exist, Stored is 0
 // and the error is also ErrNotFound: a transport may answer either. For a
