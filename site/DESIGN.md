@@ -8,7 +8,7 @@ The opening follows a sample decision from a save request in yesterday’s chat 
 
 The capsa mark folds two warm planes around a blue bookmark to form a C. Blue marks the chat and apricot leads to the reply. Source Sans carries controls and Source Serif gives the saved decision and recalled words a distinct voice. The share image and repository cover show the same saved guide decision. Fonts, scripts and artwork are self-hosted.
 
-The search illustration starts with a collection of chunks. A question brings a matching note into focus. The assistant can follow a link in that note to read a second detail. The hiking guide supplies the examples. The performance figures come from the [benchmark](../docs/benchmark.md), and every link of the page that quotes one goes to that document.
+The search illustration starts with a collection of chunks. A question brings a matching note into focus. The assistant can follow a link in that note to read a second detail. The hiking guide supplies the examples. The page quotes no figure of its own: it says that retrieval is what capsa measures, and its link goes to the [benchmark](../docs/benchmark.md), where every figure stands with its day and its conditions.
 
 ## Why choose capsa
 
@@ -26,7 +26,7 @@ Desktop and mobile use the same guide and controls. A native note picker and lin
 
 ## Installation and evidence
 
-The quick start imports the three demonstrated decisions into capsa. The illustrated guide is sample content. Retrieval claims identify their test sets and link to the public reports. GitHub Pages publishes this directory as a static site.
+The quick start imports the three demonstrated decisions into capsa. The illustrated guide is sample content. Retrieval is said as what capsa measures; the page quotes no figure, and its link goes to the benchmark. GitHub Pages publishes this directory as a static site.
 
 ## What stays true of every capsa page
 

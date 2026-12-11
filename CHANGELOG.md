@@ -2,6 +2,7 @@
 
 ### Changed
 
+- **docs** — the landing says what capsa is, and its quick start names the password the compose file requires.
 - **docs** — The README, the benchmark and the CHANGELOG tell what capsa is: one store, for whom — one person or a small team and their agents — and what capsa leaves to the agent (a PDF, an image or a binary; TLS and the rate limiting of the HTTP routes; the restoring of an old version).
 
 ### Fixed
