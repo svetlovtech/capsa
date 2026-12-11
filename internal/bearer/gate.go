@@ -1,6 +1,7 @@
 package bearer
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -19,10 +20,16 @@ import (
 const SessionCookie = "capsa_session"
 
 // WrapAdmin is the gate of the admin API alone. A bearer goes through Wrap exactly as on /mcp, exempt from the
-// origin check. A session cookie is admitted through svc.SessionToken as a token with the admin scope when it comes
+// origin check. A session cookie is admitted through svc.SessionOn as a token with the admin scope when it comes
 // from the console's own origin (SameOrigin; else 403, the session untouched) and from loopback (Loopback): a session
 // that ran out or belongs to a disabled user is 401 with the cookie cleared, and a store that fails is 503. A request
 // with neither is Wrap's own 401.
+//
+// The session's token is the request's: it is built with the route's base in view. A route naming a base
+// (`{slug}` in its path) gets the member's level on it — no grant: 404, as an unknown base, the session
+// standing; a level below the route's scope: 403 naming the scope, as a token's. A route naming none gets the
+// union of the member's grants. An admin's session answers the admin scope on every route. The session is read
+// at every request, so a level changed is seen at the next one.
 func WrapAdmin(svc *service.Service, scope string, next http.Handler) http.Handler {
 	return WrapAdminAs(svc, scope, scope, next)
 }
@@ -51,9 +58,13 @@ func WrapAdminAs(svc *service.Service, scope, sessionScope string, next http.Han
 			writeError(w, http.StatusUnauthorized, "a session cookie is accepted from loopback only")
 			return
 		}
-		tok, err := svc.SessionToken(r.Context(), cookie.Value)
+		tok, sess, err := svc.SessionOn(r.Context(), cookie.Value, r.PathValue("slug"))
 		switch {
 		case err == nil:
+		case errors.Is(err, service.ErrNoBundle):
+			// A base the member is not given: as an unknown one. The session stands — it is not what failed.
+			writeError(w, http.StatusNotFound, err.Error())
+			return
 		case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrUserDisabled):
 			ClearSessionCookie(w, r)
 			writeError(w, http.StatusUnauthorized, "no session, or the session ran out")
@@ -63,7 +74,7 @@ func WrapAdminAs(svc *service.Service, scope, sessionScope string, next http.Han
 			writeError(w, http.StatusServiceUnavailable, "Session storage is unavailable, try again later")
 			return
 		}
-		serve(w, r, tok, scopeOfSession(tok, sessionScope), next)
+		serve(w, r.WithContext(context.WithValue(r.Context(), sessionKey, sess)), tok, scopeOfSession(tok, sessionScope), next)
 	})
 }
 
