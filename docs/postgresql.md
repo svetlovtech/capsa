@@ -509,13 +509,20 @@ scored whole and sorted instead of walking its index. So `capsa import` that
 created or updated a concept, and `capsa index` that embedded or normalised
 a chunk, end with `ANALYZE` of the tables the plans read — `chunks`,
 `concepts`, `bundles`, `tags` and `concept_tags` — one statement a table,
-awaited, through the store. A run that changed nothing calls none, and the
-server's worker runs none: autovacuum does the rest there. A role that owns
-no table and is no member of `pg_maintain` is not refused its statement: the
-server skips it with a warning, the store sees the statistics did not move,
-and the command says once on stderr what to run as the owner — the document
-says `analyzed: false`, and the command still exits 0, for what it wrote
-stands.
+awaited, through the store. The refresh runs on what the command committed,
+whatever a later step of it does; a run that changed nothing calls none, and
+the server's worker runs none: autovacuum does the rest there. A role that
+owns no table and is no member of `pg_maintain` is not refused its statement:
+the server skips it with a warning. Whether the role may take each table is
+read from the catalog before the statement — PostgreSQL 17's `MAINTAIN`
+privilege — never from the statistics' stamps, which a server with
+`track_counts` off keeps unmoved by a successful `ANALYZE`; the five
+statements run whatever the statistics say, and the store answers
+`ErrAnalyzeDenied` when the role may not. The command says once on stderr what
+to run as the owner — the document says `analyzed: false`, and the command's
+exit status is its own: a refused refresh changes nothing in it, so an import
+whose prune is refused above the line exits 1 with `analyzed: false` in its
+document, for what it wrote stands.
 
 ## 6. The links
 
