@@ -214,7 +214,7 @@ func TestInitUsageErrors(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"the flag that went", []string{"--he" + "lix", server}, []string{"--he" + "lix is removed"}},
+		{"the flag of a store capsa no longer reads", []string{"--he" + "lix", server}, []string{"--he" + "lix is removed"}},
 		{"two servers", []string{"--docker", "--database", server}, []string{"--docker and --database name two servers"}},
 		{"no docker and no server", nil, []string{"--docker", "--database"}},
 		{"apply without a client", []string{"--docker", "--apply"}, []string{"--apply goes with --client"}},

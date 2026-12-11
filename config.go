@@ -557,8 +557,8 @@ func (c *Config) validatePrices() error {
 	return nil
 }
 
-// validateDoor: the database's connection string is in the form the door opens, and no setting of the store
-// that went is named. Its value is not echoed: it may carry a password.
+// validateDoor: the database's connection string is in the form the door opens, and no setting of a
+// store capsa no longer reads is set. Its value is not echoed: it may carry a password.
 func (c *Config) validateDoor() error {
 	for _, name := range removedSettings() {
 		if os.Getenv(name) != "" {
@@ -574,12 +574,12 @@ func (c *Config) validateDoor() error {
 	return nil
 }
 
-// removedSettings names what the environment still holds of the store that went: the graph's address, its key
-// and its table of named databases, and the key of a name in the table. Each is refused by its name, never
+// removedSettings names the settings of a store capsa no longer reads: its address, its key and its
+// table of named databases, and the key of a name in the table. Each is refused by its name, never
 // silently.
-// The names are spelled in pieces so no line of this file carries the store's name: the word's test
-// walks the tree, and a removal a reader cannot see named is no refusal either — the loader names
-// what was set from the environment it read.
+// The names are spelled in pieces so no line of this file carries that store's name: the test at the
+// root walks the tree, and a refusal a reader cannot see named is no refusal either — the loader
+// names what was set from the environment it read.
 func removedSettings() []string {
 	names := []string{"CAPSA_HE" + "LIX_URL", "CAPSA_HE" + "LIX_API_KEY", "CAPSA_HE" + "LIX_DATABASES"}
 	for _, kv := range os.Environ() {

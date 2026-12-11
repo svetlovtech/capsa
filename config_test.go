@@ -111,7 +111,7 @@ func clearEnv(t *testing.T) {
 		t.Setenv(k, "") // registers the restore to whatever the variable was
 		require.NoError(t, os.Unsetenv(k))
 	}
-	// What the store that went read is unset too: a value left in the environment is refused as removed,
+	// What a store capsa no longer reads is unset too: a value left in the environment is refused as removed,
 	// and no test here means to meet that refusal.
 	for _, k := range []string{"CAPSA_HE" + "LIX_URL", "CAPSA_HE" + "LIX_API_KEY", "CAPSA_HE" + "LIX_DATABASES"} {
 		t.Setenv(k, "")

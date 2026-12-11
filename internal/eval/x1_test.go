@@ -23,10 +23,10 @@ const (
 	figure100          = "100.0"
 )
 
-// x1Arms are the three arms through the product on the graph (2026-12-05;
-// docs/benchmark.md, "The search modes on the graph"): the figures of each,
-// as the benchmark prints them — R@k to one decimal, MRR@10 to three — and R@5 by
-// category. Aggregates only: the questions and the answers are private.
+// x1Arms are the three arms of a run kept through the product (2026-12-05):
+// the figures of each as that run printed them — R@k to one decimal, MRR@10 to
+// three — and R@5 by category. Aggregates only: the questions and the answers
+// are private.
 var x1Arms = []struct {
 	file                 string
 	r1, r3, r5, r10, mrr string
@@ -41,7 +41,7 @@ var x1Arms = []struct {
 }
 
 // TestX1KeptAnswers is the check `capsa eval run` shipped on: the scorer on
-// the three kept answers give the three rows of the graph, R@k and MRR to
+// the three kept answers gives the three rows above, R@k and MRR to
 // the digit, rank for rank with the runner's own. The files are private
 // and not in the tree: X1_KEPT_DIR names the directory of the kept answers
 // and X1_QUESTIONS the question set. Without them this is a skip — not a pass.

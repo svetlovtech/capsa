@@ -167,8 +167,9 @@ type initOptions struct {
 	yes              bool
 }
 
-// removedFlag is the flag the store before 0.5.0 was named by, spelled in pieces so no line of this
-// file carries its name: the word's test walks the tree, and the refusal still names the flag at run.
+// removedFlag is the flag of a store capsa no longer reads, spelled in pieces so no line of this
+// file carries that store's name: the test at the root walks the tree, and the refusal still names
+// the flag at run.
 const removedFlagName = "he" + "lix"
 
 var removedFlag = "--" + removedFlagName

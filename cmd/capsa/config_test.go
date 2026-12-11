@@ -493,7 +493,7 @@ func TestConfigCheck(t *testing.T) {
 	assert.Contains(t, warningsOf(t, got), "records which embedding model made each vector")
 	assert.Contains(t, warningsOf(t, got), "CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "and what is not recorded is named")
 	for _, gone := range []string{"key", "content_key_configured", "sealed_values", "plaintext_values"} {
-		assert.NotContains(t, got, gone, "the content states have gone with the store that sealed")
+		assert.NotContains(t, got, gone, "no content state is named: capsa stores plaintext and no setting seals a value")
 	}
 
 	// The embeddings key masked, and the search it would serve.
