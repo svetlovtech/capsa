@@ -28,9 +28,10 @@ A session's cookie becomes a token at every request, and it is the request's own
 - **On a route naming a base** (`{slug}` in its path) it is the member's level on that base: `read` at
   `read`; `read` and `write` at `write` and at `owner`; over that base alone. A base the member is not
   given is 404, as an unknown one. A level below the route's need is 403, naming the scope.
-- **On a route naming no base** (`GET /api/admin/bundles`, `GET /api/admin/changes`, a search) it is the
-  union of the grants: `read` always, `write` when some grant is at `write` or `owner`, over the granted
-  bases alone.
+- **On a route naming no base** (`GET /api/admin/bundles`, `GET /api/admin/changes`) it is the union of
+  the grants: `read` always, `write` when some grant is at `write` or `owner`, over the granted bases
+  alone. The admin API's search (`GET /api/admin/search`) is the admin's alone: a member's search is
+  **not built**.
 - **An admin's session** is a token with `admin` over every base, whatever the route names.
 
 The session is read at every request, so a level given, taken or moved is seen at the next one, with no new
@@ -47,14 +48,15 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 | Tokens of the installation: list, make, revoke | yes | no (403) | `admin` |
 | The server's configuration (embeddings, reranker) | through the files on the server; **not built** in the console | no | — |
 | Status, stats, usage, the query log, the audit log, the update check | yes | no (403) | `admin` |
-| A search over the whole installation (`/api/admin/search`), the pulse | yes | no (403) | `admin` |
+| A search (`/api/admin/search`), the pulse | yes | **not built** (403) | `admin` |
 | The console | every screen | the screens are an admin's as yet: **not built** for a member | — |
 
 ## A base
 
 | Action on a base | An admin's session | A session at `owner` | A session at `write` | A session at `read` | A token |
 |---|---|---|---|---|---|
-| Search inside; concepts, versions and chunks; the lint report; hygiene; tasks; the task's journal; the change feed of the base | yes | yes | yes | yes | `read` |
+| Concepts, versions and chunks; the lint report; hygiene; tasks; the task's journal; the change feed of the base | yes | yes | yes | yes | `read` |
+| Search inside the base | yes (`GET /api/admin/search`) | **not built** (403) | **not built** (403) | **not built** (403) | `GET /api/v1/search`: `read`; `GET /api/admin/search`: `admin` |
 | Store, edit and deprecate a concept; a task's transitions and its notes; the lint's fixes | yes | yes | yes | no (403, naming `write`) | `write` |
 | A lease, the map of a base, the board, the move, the form and the edit of a task, the reorder | yes | no (403) | no (403) | no (403) | `admin` |
 | List the members and their levels | the command line (`capsa user list`) | **not built** | — | — | — |
