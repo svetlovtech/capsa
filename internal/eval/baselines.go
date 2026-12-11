@@ -14,7 +14,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 )
 
-// The two baselines beside the product's arm (docs/benchmark.md, "The answer quality"). A baseline
+// The two baselines beside the product's arm (docs/benchmark.md, "What these figures are"). A baseline
 // asks no search: its answer is the same for every question, and what the run records is retrieval-only —
 // the share of the questions whose answer-bearing concept is in the answer, and what the answer costs.
 // The quality of an answer is a judge's to say, and a judge is a generative model: the harness's to call

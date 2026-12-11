@@ -535,41 +535,14 @@ func TestEvalCompareByAGateFile(t *testing.T) {
 // quoted is a figure the README takes from the benchmark document: how the
 // README writes it, and how the document does.
 var quoted = []struct{ readme, says string }{
-	{"| 30 % | 50 % | 59 % | 67 % | 0.419 |", "| 30 % | 50 % | **59 %** | 67 % | 0.419 |"},
-	{"| 51 % | 74 % | 80 % | 86 % | 0.641 |", "| 51 % | 74 % | **80 %** | 86 % | 0.641 |"},
-	{"| 64 % | 89 % | 90 % | 90 % | 0.761 |", "| 64 % | 89 % | **90 %** | 90 % | 0.761 |"},
-	{"61.6 %", "| Word | 61.6 % | 68.1 % |"},
-	{"72.7 % by words", "| Word | 72.7 % | 79.0 % |"},
-	{"64.4 %", "| Vector | 64.4 % | 70.6 % |"},
-	{"75.3 % by vectors", "| Vector | 75.3 % | 81.3 % |"},
+	// The word search through the product: its two rows, as the benchmark writes them.
+	{"| 25.7 % | 42.9 % | 52.9 % | 62.9 % | 0.375 |", "| The word search, the default under `simple` | 25.7 % | 42.9 % | **52.9 %** | 62.9 % | 0.375 |"},
+	{"| 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 |", "| The same with `CAPSA_FTS_NORM=1` (opt-in) | 27.1 % | 52.9 % | **58.6 %** | 65.7 % | 0.410 |"},
+	// The call the rows were measured with, and its day.
+	{"one `memory_search` a question with `limit: 50`, no embeddings endpoint, no reranker", "**The words through the product** — on PostgreSQL, one `memory_search` a question with `limit: 50`, no embeddings endpoint, no reranker,"},
+	{"2026-12-11", "no embeddings endpoint, no reranker, 2026-12-11:"},
 	{"898 concepts", "imported as 898 concepts, 5,758 chunks"},
 	{"70 answerable", "70 answerable, each with one gold file"},
-	{"55 ms", "the word search's 55 ms"},
-	{"293 ms", "The vector search is 293 ms against the word search's 55 ms"},
-	{"3.0 ms", "| A page, 20 rows | **3.0 ms** | 3.8 ms |"},
-	{"101 ms", "a `memory_put` is the store's 101 ms to the millisecond"},
-	{"1.1 ms", "| **1.1 ms** | 1.5 ms |"},
-	{"829 ms", "the vector arm's 829 ms is the store's 293 ms"},
-	{"46 s", "The slowest call of that morning took 46 s"},
-	{"116 ms", "the word search is 116 ms through the product and 55 ms at the store"},
-	// The `cheap` row's three figures and the `best` row's, as the benchmark's presets table writes them.
-	{"1 434 ms", "| `v1` · 1024 · `rerank-3-lite` | 1 434 ms / 9.5 s |"},
-	{"84.3 % / 0.701", "| **84.3 % / 0.701** | 0.04 | 0.68 s / 0.91 s |"},
-	{"0.68 s / 0.91 s", "| **84.3 % / 0.701** | 0.04 | 0.68 s / 0.91 s |"},
-	{"0.04", "| **84.3 % / 0.701** | 0.04 | 0.68 s / 0.91 s |"},
-	{"90.0 % / 0.761", "| 90.0 % / 0.761 | 0.14, plus the query's embedding | 1 434 ms / 9.5 s |"},
-	{"11.8 MB", "11.8 MB for the benchmark's 5,758 chunks"},
-	{"23.6 MB", "against 23.6 MB at 1024"},
-	{"28 %", "293 (−28 %) under"},
-	// The width of the default model, and its two rows on the public sets beside the former default's.
-	{"the first place is lost on seven questions of 70 and won on none", "The first place is lost on seven questions of 70 and won on none (0 / 34 / 7 at R@1)"},
-	{"the default model reaches 0.379 and 0.755", "NFCorpus nDCG@10 0.379 at 1024 against 0.369 at 512, SciFact 0.755 against 0.756"},
-	{"0.379 against 0.369", "NFCorpus nDCG@10 0.379 at 1024 against 0.369 at 512"},
-	{"0.755 against 0.756", "SciFact 0.755 against 0.756"},
-	// The benchmark gives the public sets' nDCG@10 to more decimals than the README prints.
-	{"nDCG@10 0.297", "the word search 0.297 and 0.642"},
-	{"on SciFact 0.642", "and 0.642"},
-	{"reaches 0.325 and 0.671", "A small local model reaches nDCG@10 0.325 and 0.671"},
 }
 
 // decimalFigure is a number written with a decimal point.
@@ -644,8 +617,9 @@ func docSection(t *testing.T, doc, heading string) string {
 
 // The decision's row quotes the benchmark's own figures: every number its
 // reason carries is in the benchmark's rows of the words through the product,
-// written as it is there and never rounded anew. Files alone: no server, no
-// configuration.
+// written as it is there and never rounded anew. The decision's own cell is
+// not read: it carries names, BM25 among them, and no figure. Files alone: no
+// server, no configuration.
 func TestDesignQuotesTheBenchmark(t *testing.T) {
 	design := readmeBytes(t, "../../docs/design.md")
 	var row string
@@ -656,7 +630,7 @@ func TestDesignQuotesTheBenchmark(t *testing.T) {
 	}
 	cells := strings.Split(row, "|")
 	require.Len(t, cells, 6, "docs/design.md, §7: the row of the word search — a day, a decision, a reason, a rejected")
-	quoted := rowFigures(cells[2] + " " + cells[3])
+	quoted := rowFigures(cells[3])
 	require.NotEmpty(t, quoted, "docs/design.md, §7: the row of the word search quotes figures")
 	words := docSection(t, readmeBytes(t, "../../docs/benchmark.md"),
 		"**The words through the product** — on PostgreSQL, one `memory_search` a question with `limit: 50`, no embeddings endpoint, no reranker, 2026-12-11:")

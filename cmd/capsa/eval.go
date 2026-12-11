@@ -258,7 +258,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.StringVar(&in.prior, "prior", "", "a second ranking over the door's own answer, no model in it: "+strings.Join(eval.Priors, "|")+", each with a dash and λ of the grid (00, 05, 10, 20), or several apart by commas; use and age are fed by the dev half of the questions")
 	f.BoolVarP(&in.wrap, "wrap", "w", true, "the directory's plain markdown becomes concepts, as an import's --wrap does")
 	f.BoolVar(&in.allowSecrets, "allow-secrets", false, "import the corpus although a line looks like a secret (CAPSA-W007); the run is refused before anything is written otherwise, as an import is")
-	f.StringVar(&in.baseline, "baseline", "", "a baseline beside the product's arm, no search asked: "+strings.Join(eval.Baselines, "|")+" (docs/benchmark.md, \"The answer quality\")")
+	f.StringVar(&in.baseline, "baseline", "", "a baseline beside the product's arm, no search asked: "+strings.Join(eval.Baselines, "|")+" (docs/benchmark.md, \"What these figures are\")")
 	f.IntVar(&in.contextTokens, "context-tokens", 0, "with --baseline "+eval.BaselineFull+": the answering model's context window, in tokens — the concepts are taken longest first until it is full")
 	f.StringVar(&in.raw, "raw", "", "also write the answers (the paths: private) in the runner's shape to this file, 0600")
 	return cmd

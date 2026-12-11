@@ -282,39 +282,20 @@ What a token sees in `tools/list` is the groups the configuration enables met wi
 
 ## Quality and cost
 
-The public sets come first; [the benchmark](docs/benchmark.md#what-these-figures-are) holds each figure with its day and its conditions.
+[The benchmark](docs/benchmark.md#what-these-figures-are) holds each figure with its day and its conditions.
 
-| Public set | The figure |
-| --- | --- |
-| NFCorpus (BEIR) | nDCG@10 0.379 by vectors, `pplx-embed-v2` (2026-12-06) |
-| SciFact (BEIR) | nDCG@10 0.755, the same model (2026-12-06) |
-| RuBQ 2.0 | R@5 57.3 % by vectors, `intfloat/multilingual-e5-small` (2026-12-05) |
+One private corpus, measured on PostgreSQL through the product — one `memory_search` a question with `limit: 50`, no embeddings endpoint, no reranker — on 2026-12-11: 75 questions over an OKF bundle of 898 concepts and 5,758 chunks. There are 70 answerable questions, each with one gold file, and 5 unanswerable. The corpus and the question set are not published: they reference private documents. The figures are the authors' own, and nobody outside has reproduced them. The method and every figure: [the benchmark](docs/benchmark.md). R@k: the gold file among the first k hits; MRR@10: the mean of the reciprocal ranks, to ten.
 
-One private corpus, measured through `memory_search` on the previous store on 2026-12-05: 75 questions over an OKF bundle of 898 concepts and 5,758 chunks. There are 70 answerable questions, each with one gold file, and 5 unanswerable. The corpus and the question set are not published: they reference private documents. The figures are the authors' own, and nobody outside has reproduced them. The method and every figure: [the benchmark](docs/benchmark.md). R@k: the gold file among the first k hits; MRR@10: the mean of the reciprocal ranks, to ten. The same questions measured on PostgreSQL stand in the benchmark's «The two stores on one corpus» (2026-12-10); the word search through the product finds 52.9 % there, and the figures of the vectors and the hybrid are being made — the table here keeps the store's own.
+| Search | R@1 | R@3 | R@5 | R@10 | MRR@10 |
+| --- | --- | --- | --- | --- | --- |
+| By words: BM25 over a chunk's text, no embeddings endpoint | 25.7 % | 42.9 % | 52.9 % | 62.9 % | 0.375 |
+| The same with `CAPSA_FTS_NORM=1` (opt-in) | 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 |
 
-| Search | R@1 | R@3 | R@5 | R@10 | MRR@10 | A call at the store, p50 |
-| --- | --- | --- | --- | --- | --- | --- |
-| By words: BM25 on the engine's own index, no embeddings endpoint | 30 % | 50 % | 59 % | 67 % | 0.419 | 55 ms |
-| By vectors: `qwen3-embedding-8b` at 1024 wide, recipe `v1` — not the shipped values (`cheap`, below) — no reranker | 51 % | 74 % | 80 % | 86 % | 0.641 | 293 ms |
-| The same with the cross-encoder `rerank-3-lite` (opt-in) | 64 % | 89 % | 90 % | 90 % | 0.761 | 293 ms, plus the reranker's call |
+No figure of the vector search or of the hybrid, the default, stands in the benchmark on this store yet: each is added when it is measured through the product.
 
-Also at the store, with its data held in memory ([the benchmark](docs/benchmark.md#the-cost-of-one-call-at-the-store)). There a page of 20 concepts takes 3.0 ms at p50; a write takes 101 ms awaited and 1.1 ms unawaited. Through the product, with the providers' calls, a search by vectors answers in 829 ms at p50. The slowest call of that day took 46 s. Reranked, it is 1 434 ms; by words, 116 ms.
+capsa ships with one model, `pplx-embed-v2` at 1024 wide under recipe `v2`, and no reranker. An installation keeps the model, width and recipe it was built with (`CAPSA_EMBEDDINGS_MODEL`, `CAPSA_EMBEDDINGS_DIM`, `CAPSA_EMBEDDINGS_RECIPE`); to switch, change the setting and run `capsa index`.
 
-The presets are a named choice of a recipe, a model and its width, and a reranker or none. On the same 75 questions, on the previous store ([the benchmark](docs/benchmark.md), 2026-12-05):
-
-| Preset | What it is | R@5 / MRR@10 on the previous store | USD per 1,000 searches | p50 / p95 |
-| --- | --- | --- | --- | --- |
-| `local` | a local model; nothing leaves the host, nothing is billed | not measured through the product | 0 | not measured |
-| `cheap` | recipe `v2`, the default model (`pplx-embed-v2`) at 1024 wide — the default — no reranker | 84.3 % / 0.701 | 0.04 | 0.68 s / 0.91 s |
-| `best` | recipe `v1` of `qwen3-embedding-8b` with `rerank-3-lite`; the reranker is not measured over the default model | 90.0 % / 0.761 | 0.14, plus the query's embedding | 1 434 ms / 9.5 s |
-
-capsa ships with `cheap`'s values. Among the first eight distinct files of an answer — the page `memory_search` gives by default — `cheap` finds within one question of `best` ([the benchmark](docs/benchmark.md#the-first-eight-distinct-files)). An installation keeps the model, width and recipe it was built with (`CAPSA_EMBEDDINGS_MODEL`, `CAPSA_EMBEDDINGS_DIM`, `CAPSA_EMBEDDINGS_RECIPE`); to switch, change the setting and run `capsa index`.
-
-The default model's vector is 1024 wide. At 512 the first place is lost on seven questions of 70 and won on none. In public the default model reaches 0.379 and 0.755 nDCG@10 at 1024 (2026-12-06). On NFCorpus that is 0.379 against 0.369, on SciFact 0.755 against 0.756: the two widths do not differ. At 512, measured on `qwen3-embedding-8b`, a vector is half the bytes: 11.8 MB for the benchmark's 5,758 chunks against 23.6 MB. The store's search answers 28 % faster at p50.
-
-The word search also ran two public test sets of BEIR, through the product on 2026-12-05 ([the benchmark](docs/benchmark.md)). On NFCorpus it reaches nDCG@10 0.297 against the published BM25's 0.325, and on SciFact 0.642 against 0.665; `all-minilm:22m`, a small local model 384 wide, reaches 0.325 and 0.671. By R@5: 61.6 % and 72.7 % by words, 64.4 % and 75.3 % by vectors. They are English retrieval sets, not memory: they say where the search stands among retrieval systems, not how well it answers an agent.
-
-With a local embeddings endpoint nothing is billed; with a hosted one, the query's embedding is — a repeated query reuses a cached vector.
+By words a search asks no provider. By meaning it pays the query's embedding: with a local embeddings endpoint nothing is billed, with a hosted one the query's embedding is — and a repeated query reuses a cached vector.
 
 What the two providers are asked is counted: every call to the embeddings endpoint and to the reranker leaves its calls, errors, texts and the tokens the provider's answer reported on a row a day, and `GET /api/admin/usage` answers them ([the admin API](#admin-page-and-admin-api)). capsa estimates no token and knows no price: the dollars are an estimate at the price the operator names (`CAPSA_EMBEDDINGS_USD_PER_MTOK`, `CAPSA_RERANK_USD_PER_MTOK`); unset, the tokens stand alone.
 
