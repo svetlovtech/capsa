@@ -282,9 +282,9 @@ func (b *bridge) run(ctx context.Context, in io.Reader, out io.Writer) error {
 					}
 				} else {
 					// Admitted in the order the lines came: a cancellation finds the call it names.
-					f := b.admit(ctx, msg)
+					callCtx, f := b.admit(ctx, msg)
 					carried(func() {
-						if cerr := b.carry(ctx, f, msg, outbound); cerr != nil {
+						if cerr := b.carry(ctx, callCtx, f, msg, outbound); cerr != nil {
 							stop(cerr)
 						}
 					})
@@ -312,53 +312,55 @@ func (b *bridge) run(ctx context.Context, in io.Reader, out io.Writer) error {
 	return failure
 }
 
-// flight is a message as the stdin reader admits it: a call's own context, and what the server
-// answered it.
+// flight is what the carrying of a message needs: what the server answered it and, for a call, the
+// key it is in flight under. The context a call is posted under is admit's other answer.
 type flight struct {
-	ctx context.Context
 	rep *reply
 	key string // a call's; "" for the rest
 }
 
 // admit is the stdin reader's look at a message, in the order the lines came: the version a request
 // names, the cancellation of a call in flight, and a call's own context. A call is in flight from
-// here to its answer.
-func (b *bridge) admit(ctx context.Context, msg jsonrpc.Message) *flight {
-	f := &flight{ctx: ctx, rep: &reply{}}
+// here to its answer. The context is the bridge's for everything that is not a call.
+func (b *bridge) admit(ctx context.Context, msg jsonrpc.Message) (context.Context, *flight) {
+	f := &flight{rep: &reply{}}
 	req, isRequest := msg.(*jsonrpc.Request)
 	if !isRequest {
-		return f
+		return ctx, f
 	}
 	b.rememberVersion(req.Params)
 	if !req.IsCall() {
 		if req.Method == methodCancelled {
 			b.cancelCall(req.Params)
 		}
-		return f
+		return ctx, f
 	}
 	callCtx, cancel := context.WithCancel(context.WithValue(ctx, replyKey{}, f.rep))
-	f.ctx, f.key = callCtx, idKey(req.ID)
+	f.key = idKey(req.ID)
 	b.mu.Lock()
 	b.inFlight[f.key] = &pending{cancel: cancel, rep: f.rep}
 	b.mu.Unlock()
-	return f
+	return callCtx, f
 }
 
-// carry posts one message of the client as it came, beside the others.
-func (b *bridge) carry(ctx context.Context, f *flight, msg jsonrpc.Message, outbound chan<- []byte) error {
-	if err := b.conn.Write(f.ctx, msg); err != nil {
-		// The context of a cancelled call is not the bridge's to blame: closing the posting is
-		// what the cancellation asked.
-		cancelled := f.ctx.Err() != nil
-		if f.key != "" {
-			b.forget(f.key)
-		}
-		if cancelled {
-			return nil
-		}
+// carry posts one message of the client as it came, beside the others; a call is posted under the
+// context admit made for it.
+func (b *bridge) carry(ctx, callCtx context.Context, f *flight, msg jsonrpc.Message, outbound chan<- []byte) error {
+	err := b.conn.Write(callCtx, msg)
+	// The context of a cancelled call is not the bridge's to blame: closing the posting is
+	// what the cancellation asked.
+	cancelled := callCtx.Err() != nil
+	if f.key != "" {
+		b.forget(f.key)
+	}
+	switch {
+	case err == nil:
+		return nil
+	case cancelled:
+		return nil //nolint:nilerr // the client cancelled this call: a posting closed by that is not a failure
+	default:
 		return b.notCarried(ctx, err, *f.rep, outbound)
 	}
-	return nil
 }
 
 // rememberVersion keeps what a request's _meta names as the protocol version.

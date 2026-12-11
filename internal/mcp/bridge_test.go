@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -176,15 +177,27 @@ type session struct {
 	in   *io.PipeWriter
 	out  *sink
 	done chan error
+	// endOnce: end is the test's and the cleanup's; the first call keeps the answer.
+	endOnce sync.Once
+	err     error
 }
 
 func start(t *testing.T, st *stand) *session {
 	t.Helper()
+	return startWith(t, st.URL, testBearer)
+}
+
+// startWith is the bridge over a pipe against a server's base address, as the token.
+func startWith(t *testing.T, address, token string) *session {
+	t.Helper()
 	pr, pw := io.Pipe()
 	s := &session{t: t, in: pw, out: &sink{}, done: make(chan error, 1)}
 	go func() {
-		s.done <- Bridge(context.Background(), pr, s.out, BridgeOptions{ServerURL: st.URL, Token: testBearer})
+		s.done <- Bridge(context.Background(), pr, s.out, BridgeOptions{ServerURL: address, Token: token})
 	}()
+	// A test that fails before it ends the bridge leaves it holding a connection of the stand's, and
+	// the stand's own Close would wait on it for good: the bridge ends first.
+	t.Cleanup(func() { _ = s.end() })
 	return s
 }
 
@@ -200,14 +213,15 @@ func (s *session) say(lines ...string) {
 // end closes stdin and waits for the bridge.
 func (s *session) end() error {
 	s.t.Helper()
-	_ = s.in.Close()
-	select {
-	case err := <-s.done:
-		return err
-	case <-time.After(15 * time.Second):
-		s.t.Fatal("the bridge did not end at the end of stdin")
-		return nil
-	}
+	s.endOnce.Do(func() {
+		_ = s.in.Close()
+		select {
+		case s.err = <-s.done:
+		case <-time.After(15 * time.Second):
+			s.t.Fatal("the bridge did not end at the end of stdin")
+		}
+	})
+	return s.err
 }
 
 // A JSON answer is carried as it came — the content, the structured content, isError — and the
@@ -248,9 +262,9 @@ func TestBridgeHeadersAndNotification(t *testing.T) {
 	s := start(t, st)
 	s.say(modernCall)
 	s.out.await(t, 1)
-	asked := st.await(t, 2)
+	st.await(t, 2)
 	s.say(initialised)
-	asked = st.await(t, 3)
+	asked := st.await(t, 3)
 	require.Len(t, asked, 3)
 	for _, a := range asked {
 		assert.Equal(t, "Bearer "+testBearer, a.bearer)
@@ -319,6 +333,10 @@ func TestBridgeCancellationClosesRequest(t *testing.T) {
 // A cancellation of a call whose answer the bridge is already reading whole: that answer is dropped.
 func TestBridgeCancellationDropsAnswer(t *testing.T) {
 	release := make(chan struct{})
+	var released sync.Once
+	letGo := func() { released.Do(func() { close(release) }) }
+	// A failure before the release must not keep the stand's handler waiting for it.
+	t.Cleanup(letGo)
 	var st *stand
 	st = newStand(t, func(w http.ResponseWriter, _ *http.Request, a asked) {
 		if a.method != "tools/call" {
@@ -338,7 +356,7 @@ func TestBridgeCancellationDropsAnswer(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	s.say(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`)
 	st.await(t, 3)
-	close(release)
+	letGo()
 	s.say(`{"jsonrpc":"2.0","id":8,"method":"tools/list"}`)
 	got := s.out.await(t, 1)
 	require.Len(t, got, 1, "the answer to the cancelled id is not written")
@@ -388,7 +406,7 @@ func TestBridgeProbe(t *testing.T) {
 		assert.NotContains(t, err.Error(), testBearer)
 	})
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
-		t.Run(fmt.Sprint(status), func(t *testing.T) {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			st := newStand(t, nil, status)
 			err := Bridge(context.Background(), &unread{t}, io.Discard, BridgeOptions{ServerURL: st.URL, Token: testBearer})
 			require.ErrorIs(t, err, ErrTokenRefused)
