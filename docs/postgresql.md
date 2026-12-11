@@ -478,6 +478,20 @@ suite's data — a few dozen chunks of 1024 dimensions, read with
   their concepts and sorts by the concept's key and the chunk's place. That
   scan is its cost, and nothing narrows it before.
 
+**When the statistics are made fresh.** A big import or an indexing pass
+leaves the planner on the statistics of before, where the word search is
+scored whole and sorted instead of walking its index. So `capsa import` that
+created or updated a concept, and `capsa index` that embedded or normalised
+a chunk, end with `ANALYZE` of the tables the plans read — `chunks`,
+`concepts`, `bundles`, `tags` and `concept_tags` — one statement a table,
+awaited, through the store. A run that changed nothing calls none, and the
+server's worker runs none: autovacuum does the rest there. A role that owns
+no table and is no member of `pg_maintain` is not refused its statement: the
+server skips it with a warning, the store sees the statistics did not move,
+and the command says once on stderr what to run as the owner — the document
+says `analyzed: false`, and the command still exits 0, for what it wrote
+stands.
+
 ## 6. The links
 
 A link is one row of `links`. The primary key on `src_id`, `kind` and `dst_id`

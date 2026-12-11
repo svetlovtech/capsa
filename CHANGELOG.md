@@ -4,6 +4,7 @@
 
 - **ci** — the packages that need no server (`cmd/capsa`, the root package, `internal/adminui`, `okf`, `internal/embed`, `internal/rerank`, `internal/httpx`) are tested on Windows, macOS and Linux by the `cli-platforms` job, built as the release builds them (`CGO_ENABLED=0`). The tests that need a server skip there and are counted and named, never passed; the job is red on a failed test and on a package that ran none of its own.
 - **store** — a concept's reads are kept: how many times a search's answer showed it, by the leg that placed the hit and with the place it had, how many times it was opened directly, and the time of the last of each — one row a concept, counts and stamps alone. They rank nothing: no search reads them. `memory_get` answers them, `memory_list` sorts and filters by them (`sort`, `order`, `unopened`, `unshown`), the `GET` of one concept on either HTTP door counts an opening, and the admin API's listing orders by them.
+- **index** — `capsa import` that created or updated a concept, and `capsa index` that embedded or normalised a chunk, end with `ANALYZE` of the tables the searches' plans read (`chunks`, `concepts`, `bundles`, `tags`, `concept_tags`), so a big import is not planned on statistics of before; the document says `analyzed`, a role that may not run it is one line on stderr and `analyzed: false`, exit 0. The server runs none — autovacuum is its own.
 
 ## [0.5.2] - 2026-12-11
 
