@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -92,4 +94,57 @@ func TestTheVectorSearchWalksItsIndexUnderItsSettings(t *testing.T) {
 	var after string
 	require.NoError(t, conn.QueryRowContext(ctx, `SHOW hnsw.ef_search`).Scan(&after))
 	require.NotEqual(t, "100", after, "the settings hold for the transaction's statements alone")
+}
+
+// explainJSON is the plan the database gives the statement, as one JSON text.
+func explainJSON(ctx context.Context, q querier, statement *stmt) (string, error) {
+	var plan string
+	return plan, q.QueryRowContext(ctx, `EXPLAIN (FORMAT JSON) `+statement.sql, statement.args...).Scan(&plan)
+}
+
+// With a sequential scan refused, the plans of the two searches carry the prefilter's newer conditions
+// — the updated range, the frontmatter's and the tags' — and walk no table whole: the conditions ride
+// on the indexes of the rows they compare — the chunks', the concepts' key, the tags' — and none of them
+// is served by an index of its own. The plan of the ranking itself is the planner's on a small
+// installation, and the document says so; the pin here is the conditions' cost, which the document
+// bounds by the candidates visited, not by the table.
+func TestThePrefiltersConditionsKeepTheSearchesOnTheirIndexes(t *testing.T) {
+	s, db := opened(t)
+	ctx := t.Context()
+	unit := chunksWithVectors(t, s, 200)
+
+	var bundle string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT id FROM bundles WHERE slug = 'kb'`).Scan(&bundle))
+	_, err := db.ExecContext(ctx, `INSERT INTO tags (name) VALUES ('t1'), ('t2') ON CONFLICT (name) DO NOTHING`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO concept_tags (concept_id, tag_id, position)
+		SELECT c.id, t.id, 0 FROM concepts c CROSS JOIN tags t
+		WHERE c.bundle_id = $1 AND (t.name = 't1' OR (t.name = 't2' AND c.id % 10 = 0))`, bundle)
+	require.NoError(t, err)
+
+	f := &store.Filter{
+		EmbeddingModel: "m",
+		UpdatedAfter:   time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC),
+		UpdatedBefore:  time.Date(2999, 1, 1, 0, 0, 0, 0, time.UTC),
+		Where:          map[string]string{"type": "Note"},
+		Tags:           []string{"t1"}, TagsAll: true,
+	}
+
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	require.NoError(t, err)
+	require.NoError(t, setVectorSettings(ctx, tx))
+	_, err = tx.ExecContext(ctx, `SET LOCAL enable_seqscan = off`)
+	require.NoError(t, err)
+
+	vector, err := explainJSON(ctx, tx, s.vectorStatement(unit, f, nil, 10))
+	require.NoError(t, err)
+	assert.NotContains(t, vector, `"Node Type": "Seq Scan"`, "no table is walked whole for the vector search")
+
+	words, err := explainJSON(ctx, tx, s.wordsStatement("k.text", wordsIndex, "one", f, nil, 10))
+	require.NoError(t, err)
+	assert.NotContains(t, words, `"Node Type": "Seq Scan"`, "no table is walked whole for the word search")
+	require.NoError(t, tx.Rollback())
 }

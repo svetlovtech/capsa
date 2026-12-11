@@ -247,12 +247,13 @@ bound with a fraction of a millisecond goes up to the next one. A filter that
 names a bundle outside the token's restriction answers no hits and sends no
 statement.
 
-The time filters carry no index of their own: they are conditions of the one
-prefilter, compared on the candidates the searches' indexes reach. That cost
-is bounded by the candidates visited, not by the table — and in the vector
-search the scan ends at its bound of 20,000 tuples, so a filter that keeps a
-sliver of a corpus larger than that bound can leave the leg short. An index
-for a time condition is not built until a bundle's real size asks for it.
+The time filters, the frontmatter's conditions and the tags carry no index
+of their own: they are conditions of the one prefilter, compared on the
+candidates the searches' indexes reach. That cost is bounded by the
+candidates visited, not by the table — and in the vector search the scan
+ends at its bound of 20,000 tuples, so a filter that keeps a sliver of a
+corpus larger than that bound can leave the leg short. An index for one of
+these conditions is not built until a bundle's real size asks for it.
 
 ### The vector search
 
