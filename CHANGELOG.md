@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-11
+
+A patch release on 0.5.1: a server that already preloads another library starts again after `capsa init --database`, four more defects are fixed, the database's server preloads two of PostgreSQL's own libraries that show where the time goes, and the documents say what capsa is and how the data is protected.
+
 ### Added
 
 - **capsa-db** — the database's server preloads `pg_stat_statements` and `auto_explain` beside `pg_textsearch`, wherever the repository starts the image: `pg_stat_statements` is on and shows where the time goes without a load test, and `auto_explain` is loaded and off (`auto_explain.log_min_duration = -1`); under the shipped settings no parameter of capsa's statements reaches the server's log. A plan that auto_explain logs carries the values of a custom plan, so it is turned on for a time, by an administrator, and off again; its guard (`auto_explain.log_parameter_max_length = 0`) stays beside the preload, because the module's default writes every parameter of a statement into the server's log. The binary reads neither. `pg_stat_statements` tracks no utility statement (`track_utility = off`): its text is kept as it was written, and `capsa init` names a role's password in one.
@@ -373,6 +377,7 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/commits/main
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.2
 [0.5.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.1
 [0.5.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.0
