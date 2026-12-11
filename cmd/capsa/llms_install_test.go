@@ -23,8 +23,10 @@ import (
 // short. Files and the catalog over an in-memory transport: no server.
 const (
 	installPage = "../../llms-install.md"
-	// installWords is the page's bound.
-	installWords = 810
+	// installWords is the page's bound: 850 words, and 810 until 2026-12-11 — the day the page took
+	// the bridge, the home's env file and the wizard's questions, each already within the old bound on
+	// its own. A step that adds to the page gives its words back.
+	installWords = 850
 	// installRevision is the protocol revision the catalog is asked under.
 	installRevision = "2026-07-28"
 	installMissing  = "llms-install.md names %s, which is not there"

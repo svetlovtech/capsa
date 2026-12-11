@@ -22,10 +22,11 @@ Search by meaning needs an embeddings endpoint. Set `CAPSA_EMBEDDINGS_BASE_URL` 
 ## Check
 
 ```bash
-export ENV_FILE=<env_file of the document>
 capsa doctor
 capsa ready
 ```
+
+Commands read the default home's env file (`~/.config/capsa/.env`) with no `ENV_FILE`; with `--home` elsewhere, begin each with `ENV_FILE=<env_file of the document>`.
 
 `capsa doctor` answers `ready: true`; a `warn` row leaves it true and names what to run. A command that fails: [docs/troubleshooting.md](docs/troubleshooting.md).
 
@@ -43,7 +44,7 @@ The answer carries the entry with the token in it, for `opencode`, `claude-code`
     "capsa": {
       "type": "http",
       "url": "http://127.0.0.1:8116/mcp",
-      "headers": { "Authorization": "Bearer mem_…" }
+      "headers": { "Authorization": "Bearer sk-capsa-…" }
     }
   }
 }
