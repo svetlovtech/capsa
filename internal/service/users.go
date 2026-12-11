@@ -121,10 +121,13 @@ func ParseGrants(list []string) ([]Grant, error) {
 	return out, nil
 }
 
-// grantNames is a list of grants in the form a command prints them.
+// grantNames is a list of grants in the form a command prints them, in slug order: the same bases given in
+// another order read the same in an audit row.
 func grantNames(grants []Grant) []string {
-	out := make([]string, 0, len(grants))
-	for _, g := range grants {
+	sorted := slices.Clone(grants)
+	slices.SortFunc(sorted, func(a, b Grant) int { return strings.Compare(a.Slug, b.Slug) })
+	out := make([]string, 0, len(sorted))
+	for _, g := range sorted {
 		out = append(out, g.String())
 	}
 	return out
