@@ -114,7 +114,10 @@ func (s *Server) assertEnvAdmin(ctx context.Context) error {
 	if s.cfg.AdminPassword == "" {
 		return nil
 	}
-	return s.svc.AssertEnvAdmin(ctx, s.cfg.EnvAdminLogin(), s.cfg.AdminPassword)
+	if err := s.svc.AssertEnvAdmin(ctx, s.cfg.EnvAdminLogin(), s.cfg.AdminPassword); err != nil {
+		return fmt.Errorf("capsa: assert the administrator of the environment: %w", err)
+	}
+	return nil
 }
 
 // DatabaseFrom tells the server what the door read of the store's database at the start, and how its ledger is
