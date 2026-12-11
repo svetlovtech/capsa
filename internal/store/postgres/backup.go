@@ -1,0 +1,657 @@
+package postgres
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+)
+
+// The archive of `capsa backup`: every table of every database the configuration names, each database read in one
+// snapshot through the driver's own COPY in its binary form. restore.go loads it back.
+//
+// An archive, in order: the signature; the manifest's length in eight bytes; the manifest, a JSON document; then
+// the data, a database after the other as the manifest names them — a table's bytes under their length in eight
+// bytes, a sequence's state in nine. The manifest carries the digest of all that follows it, so it is written with
+// the digest's place held by zeros and patched when the data stands.
+
+const (
+	// archiveMagic opens an archive: a file that does not start with it is not a backup of capsa.
+	archiveMagic = "capsa-backup\x00\x01"
+	// archiveFormat is the manifest's `format`: the layout's number.
+	archiveFormat = 1
+	// HomeName is what the database CAPSA_DATABASE_URL names in an archive: CAPSA_DATABASES gives every other one
+	// its own name.
+	HomeName = "home"
+	// digestZero fills the manifest's digest while the data is written; the digest takes its place at the end.
+	digestZero = "0000000000000000000000000000000000000000000000000000000000000000"
+	// lenBytes is the width of a length before a table's bytes.
+	lenBytes = 8
+	// seqBytes is the width of a sequence's state: its last value and whether it was called.
+	seqBytes = 9
+	// ledgerTable is the table the ledger is read from: the one a start makes first.
+	ledgerTable = "schema_migrations"
+)
+
+var (
+	// ErrNotArchive: the file does not start with an archive's signature, so it is not a backup of capsa.
+	ErrNotArchive = errors.New("is not a backup of capsa: the file does not start with an archive's signature")
+	// ErrDamaged: an archive whose bytes are not what its manifest says — a byte changed in the field, or a file cut
+	// short before its last table's end.
+	ErrDamaged = errors.New("the archive is damaged")
+	// createTable and dropTable read a migration's file for the tables it makes and takes: never from a comment.
+	createTable = regexp.MustCompile(`(?i)\bcreate\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?([a-z_][a-z0-9_$]*|"[^"\n]+")`)
+	dropTable   = regexp.MustCompile(`(?i)\bdrop\s+table\s+(?:if\s+exists\s+)?([a-z_][a-z0-9_$]*|"[^"\n]+")`)
+	sqlComment  = regexp.MustCompile(`--[^\n]*`)
+	// systemSchemas hold what the server and its extensions make: none of them is the store's.
+	systemSchemas = []string{"pg_catalog", "information_schema", "pg_toast"}
+)
+
+// Build is the capsa that made a backup.
+type Build struct {
+	Version string `json:"version"`
+	Commit  string `json:"commit,omitempty"`
+}
+
+// About is what the configuration says of the installation a backup is made of: the binary, and the embeddings
+// model its vectors are made for, with their width.
+type About struct {
+	Build
+	// Model is CAPSA_EMBEDDINGS_MODEL; Width is the width of its vectors (CAPSA_EMBEDDINGS_DIM).
+	Model string
+	Width int
+}
+
+// Source is one database of the configuration, under the name an archive gives it.
+type Source struct {
+	Name string
+	// URL is its connection string, in the URL form.
+	URL string
+}
+
+// LedgerRow is one row of the ledger, schema_migrations, as a backup read it.
+type LedgerRow struct {
+	Version  int    `json:"version"`
+	Name     string `json:"name"`
+	Checksum string `json:"checksum"`
+}
+
+// TableCount is a table of a database and its rows at the snapshot.
+type TableCount struct {
+	Name string `json:"name"`
+	Rows int64  `json:"rows"`
+}
+
+// DatabaseBackup is one database of an archive: what its manifest says of it.
+type DatabaseBackup struct {
+	Name string `json:"name"`
+	// PostgreSQL is the server's version; Extensions are the two the schema needs, with theirs.
+	PostgreSQL string            `json:"postgresql"`
+	Extensions map[string]string `json:"extensions"`
+	// Ledger is the ledger as it stood: what made the schema, and what a restore makes it from.
+	Ledger []LedgerRow `json:"ledger"`
+	// Tables are in name order, with their rows; Sequences are their names, in name order.
+	Tables    []TableCount `json:"tables"`
+	Sequences []string     `json:"sequences,omitempty"`
+}
+
+// Manifest is at the head of an archive: the capsa that made it, what it read of each database — the server's
+// version, the two extensions, the ledger, the count of every table — and the digest of the data. It names no
+// address and no text of the store.
+type Manifest struct {
+	Format          int              `json:"format"`
+	Capsa           Build            `json:"capsa"`
+	EmbeddingsModel string           `json:"embeddings_model,omitempty"`
+	EmbeddingsWidth int              `json:"embeddings_width,omitempty"`
+	Databases       []DatabaseBackup `json:"databases"`
+	// Rows is the sum of every table's.
+	Rows int64 `json:"rows"`
+	// SHA256 is over the manifest with this place held by zeros, and all the data after it.
+	SHA256 string `json:"sha256"`
+}
+
+// sequence is the state of one sequence of the schema: what the next value will be.
+type sequence struct {
+	Name   string
+	Last   int64
+	Called bool
+}
+
+// tableBytes is where a table's bytes stand in an archive.
+type tableBytes struct {
+	Off int64
+	Len int64
+}
+
+// Archive is an archive read and found whole.
+type Archive struct {
+	Manifest Manifest
+	// Bytes is where each database's tables stand, in the manifest's order; Sequences is each one's, as read.
+	Bytes     [][]tableBytes
+	Sequences [][]sequence
+}
+
+// relation is what the catalog says of one table-like thing the database holds.
+type relation struct {
+	schema    string
+	name      string
+	kind      string
+	partition bool
+	extension bool
+}
+
+// snapshot is one database held for a backup: its transaction keeps one snapshot from the catalog's reading to the
+// last byte copied.
+type snapshot struct {
+	src  Source
+	db   *sql.DB
+	conn *sql.Conn
+	tx   *sql.Tx
+	info DatabaseBackup
+	// copies is the statement that reads a table, in the manifest's order; seqs the sequences' states.
+	copies []string
+	seqs   []sequence
+}
+
+// archiveOut writes an archive in order: the head, the data under one hash, the digest patched into the head.
+type archiveOut struct {
+	file *os.File
+	h    hash.Hash
+	// n is how many bytes were written.
+	n int64
+}
+
+func (o *archiveOut) Write(p []byte) (int, error) {
+	o.h.Write(p)
+	n, err := o.file.Write(p)
+	o.n += int64(n)
+	return n, err
+}
+
+// Backup writes the archive of every source to file — made by the caller: new, or opened over an earlier archive by
+// --yes — and answers its manifest. Each database is read in one transaction, REPEATABLE READ READ ONLY: one
+// snapshot, and nothing blocked for the reader. The tables are the schema's, read from the catalog and held against
+// the ledger: a table the archive does not carry ends the backup with an error naming it. Nothing is written before
+// every database is read; on an error what stands is the caller's to remove.
+func Backup(ctx context.Context, file *os.File, about About, sources []Source) (Manifest, error) {
+	m := Manifest{Format: archiveFormat, Capsa: about.Build, EmbeddingsModel: about.Model, EmbeddingsWidth: about.Width}
+	if len(sources) == 0 {
+		return Manifest{}, errors.New("no database is named to back up")
+	}
+	var snaps []*snapshot
+	defer func() {
+		for _, s := range snaps {
+			s.close()
+		}
+	}()
+	for _, src := range sources {
+		s, err := openSnapshot(ctx, src)
+		if err != nil {
+			return Manifest{}, err
+		}
+		snaps = append(snaps, s)
+		m.Databases = append(m.Databases, s.info)
+		for _, t := range s.info.Tables {
+			m.Rows += t.Rows
+		}
+	}
+	out := &archiveOut{file: file, h: sha256.New()}
+	place, err := out.head(m)
+	if err != nil {
+		return Manifest{}, err
+	}
+	for _, s := range snaps {
+		if err := s.copyTo(ctx, out); err != nil {
+			return Manifest{}, fmt.Errorf("%s: %w", s.src.Name, err)
+		}
+	}
+	m.SHA256 = hex.EncodeToString(out.h.Sum(nil))
+	if _, err := file.WriteAt([]byte(m.SHA256), place); err != nil {
+		return Manifest{}, fmt.Errorf("writing the archive's digest: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		return Manifest{}, fmt.Errorf("writing the archive: %w", err)
+	}
+	return m, nil
+}
+
+// openSnapshot opens a database and begins its transaction: everything read after stands at one instant.
+func openSnapshot(ctx context.Context, src Source) (s *snapshot, err error) {
+	db, err := Open(src.URL)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", src.Name, err)
+	}
+	s = &snapshot{src: src, db: db}
+	defer func() {
+		if err != nil {
+			s.close()
+		}
+	}()
+	facts, err := Inspect(ctx, db)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", src.Name, mapErr(err))
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", src.Name, mapErr(err))
+	}
+	s.conn = conn
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("%s: the snapshot's transaction: %w", src.Name, mapErr(err))
+	}
+	s.tx = tx
+	s.info = DatabaseBackup{Name: src.Name, PostgreSQL: facts.Version, Extensions: facts.Extensions}
+	if err = s.readCatalog(ctx); err != nil {
+		return nil, fmt.Errorf("%s: %w", src.Name, err)
+	}
+	return s, nil
+}
+
+// close ends the transaction and the connections of a database read for a backup.
+func (s *snapshot) close() {
+	if s.tx != nil {
+		_ = s.tx.Rollback()
+		s.tx = nil
+	}
+	if s.conn != nil {
+		_ = s.conn.Close()
+		s.conn = nil
+	}
+	_ = s.db.Close()
+}
+
+// readCatalog reads, at the snapshot, the ledger, the tables with their rows and the sequences: the manifest's
+// entry for the database, and what is copied after.
+func (s *snapshot) readCatalog(ctx context.Context) error {
+	applied, err := appliedRows(ctx, s.conn)
+	if err != nil {
+		return err
+	}
+	for _, row := range applied {
+		s.info.Ledger = append(s.info.Ledger, LedgerRow{Version: row.version, Name: row.name, Checksum: row.checksum})
+	}
+	schema, err := schemaOf(ctx, s.tx)
+	if err != nil {
+		return err
+	}
+	rels, err := relations(ctx, s.tx)
+	if err != nil {
+		return err
+	}
+	carried, err := carriedTables(rels, schema)
+	if err != nil {
+		return err
+	}
+	fsys, err := Schema()
+	if err != nil {
+		return err
+	}
+	known, err := Load(fsys)
+	if err != nil {
+		return err
+	}
+	if err := ledgerHolds(applied, known, carried); err != nil {
+		return err
+	}
+	s.copies = make([]string, 0, len(carried))
+	for _, name := range carried {
+		q := pgx.Identifier{schema, name}.Sanitize()
+		var rows int64
+		if err := s.tx.QueryRowContext(ctx, `SELECT count(*) FROM `+q).Scan(&rows); err != nil {
+			return fmt.Errorf("counting %s: %w", name, mapErr(err))
+		}
+		s.info.Tables = append(s.info.Tables, TableCount{Name: name, Rows: rows})
+		s.copies = append(s.copies, `COPY `+q+` TO STDOUT (FORMAT BINARY)`)
+	}
+	return s.readSequences(ctx, schema)
+}
+
+// readSequences reads the state of every sequence of the schema: the identity columns' counters, which a copy of a
+// table does not carry and a restore sets again.
+func (s *snapshot) readSequences(ctx context.Context, schema string) error {
+	rows, err := s.tx.QueryContext(ctx, `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = $1 AND c.relkind = 'S' ORDER BY c.relname`, schema)
+	if err != nil {
+		return fmt.Errorf("the sequences: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return fmt.Errorf("the sequences: %w", mapErr(err))
+		}
+		names = append(names, name)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("the sequences: %w", mapErr(err))
+	}
+	for _, name := range names {
+		q := pgx.Identifier{schema, name}.Sanitize()
+		seq := sequence{Name: name}
+		if err := s.tx.QueryRowContext(ctx, `SELECT last_value, is_called FROM `+q).Scan(&seq.Last, &seq.Called); err != nil {
+			return fmt.Errorf("the sequence %s: %w", name, mapErr(err))
+		}
+		s.seqs = append(s.seqs, seq)
+		s.info.Sequences = append(s.info.Sequences, name)
+	}
+	return nil
+}
+
+// copyTo writes the database's data to the archive: a table's bytes under their length, then the sequences.
+func (s *snapshot) copyTo(ctx context.Context, out *archiveOut) error {
+	for i, stmt := range s.copies {
+		rows, err := s.copy(ctx, out, stmt)
+		if err != nil {
+			return fmt.Errorf("the table %s: %w", s.info.Tables[i].Name, err)
+		}
+		if rows != s.info.Tables[i].Rows {
+			return fmt.Errorf("the table %s: the snapshot counted %d rows and the copy read %d", s.info.Tables[i].Name,
+				s.info.Tables[i].Rows, rows)
+		}
+	}
+	for _, seq := range s.seqs {
+		var b [seqBytes]byte
+		binary.BigEndian.PutUint64(b[:lenBytes], uint64(seq.Last))
+		if seq.Called {
+			b[lenBytes] = 1
+		}
+		if _, err := out.Write(b[:]); err != nil {
+			return fmt.Errorf("writing the archive: %w", err)
+		}
+	}
+	return nil
+}
+
+// schemaOf is the schema the ledger's table stands in: the one the migrations made the store's tables in.
+func schemaOf(ctx context.Context, tx *sql.Tx) (string, error) {
+	var schema string
+	err := tx.QueryRowContext(ctx, `SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.oid = to_regclass('`+ledgerTable+`')`).Scan(&schema)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("no table %s: capsa never opened this database", ledgerTable)
+	}
+	if err != nil {
+		return "", fmt.Errorf("the schema of %s: %w", ledgerTable, mapErr(err))
+	}
+	return schema, nil
+}
+
+// relations is what the catalog says the database holds as a table: every kind, in every schema.
+func relations(ctx context.Context, tx *sql.Tx) ([]relation, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT n.nspname, c.relname, c.relkind::text, c.relispartition,
+		EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relkind IN ('r', 'p', 'f')
+		ORDER BY n.nspname, c.relname`)
+	if err != nil {
+		return nil, fmt.Errorf("the catalog: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]relation, 0, 32)
+	for rows.Next() {
+		var r relation
+		if err := rows.Scan(&r.schema, &r.name, &r.kind, &r.partition, &r.extension); err != nil {
+			return nil, fmt.Errorf("the catalog: %w", mapErr(err))
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("the catalog: %w", mapErr(err))
+	}
+	return out, nil
+}
+
+// carriedTables names the tables the archive carries: the ordinary tables of the schema, in name order. Anything
+// else the database holds as a table is refused by name: the archive would be silent about it.
+func carriedTables(rels []relation, schema string) ([]string, error) {
+	out := make([]string, 0, len(rels))
+	for _, r := range rels {
+		switch {
+		case r.schema == schema && r.kind == "r" && !r.partition:
+			out = append(out, r.name)
+		case r.extension || slices.Contains(systemSchemas, r.schema):
+			// The server's or an extension's own.
+		case r.kind == "p" || r.partition:
+			return nil, fmt.Errorf("the backup does not carry %s.%s: a partitioned table", r.schema, r.name)
+		case r.kind == "f":
+			return nil, fmt.Errorf("the backup does not carry %s.%s: a foreign table", r.schema, r.name)
+		default:
+			return nil, fmt.Errorf("the backup does not carry %s.%s: a table outside the schema %s", r.schema, r.name, schema)
+		}
+	}
+	return out, nil
+}
+
+// ledgerHolds sets the ledger against the catalog: every table a migration the ledger holds as applied makes — a
+// file this capsa carries — is in the database, or the backup ends naming it.
+func ledgerHolds(applied []appliedRow, known []Migration, carried []string) error {
+	by := make(map[int]Migration, len(known))
+	for _, m := range known {
+		by[m.Version] = m
+	}
+	created := make([]string, 0, len(applied))
+	dropped := make([]string, 0, len(applied))
+	for _, row := range applied {
+		m, ok := by[row.version]
+		if !ok {
+			continue // another family's migration: its tables are the catalog's to say
+		}
+		created = append(created, tableNames(createTable, m.sql)...)
+		dropped = append(dropped, tableNames(dropTable, m.sql)...)
+	}
+	for _, name := range created {
+		if !slices.Contains(dropped, name) && !slices.Contains(carried, name) {
+			return fmt.Errorf("the schema's table %s is not in the database", name)
+		}
+	}
+	return nil
+}
+
+// tableNames reads a migration's text for the tables a statement names, without its comments: a name is unquoted
+// and taken without its schema.
+func tableNames(re *regexp.Regexp, text string) []string {
+	found := re.FindAllStringSubmatch(sqlComment.ReplaceAllString(text, ""), -1)
+	out := make([]string, 0, len(found))
+	for _, m := range found {
+		name := m[1]
+		if quoted, ok := strings.CutPrefix(name, `"`); ok {
+			name = strings.TrimSuffix(quoted, `"`)
+		} else {
+			name, _, _ = strings.Cut(name, ".")
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+// head writes the signature, the manifest's length and the manifest with the digest's place held by zeros, and
+// answers where the place stands in the file.
+func (o *archiveOut) head(m Manifest) (int64, error) {
+	m.SHA256 = digestZero
+	body, err := json.Marshal(m)
+	if err != nil {
+		return 0, fmt.Errorf("the manifest: %w", err)
+	}
+	at := bytes.LastIndex(body, []byte(digestZero))
+	if at < 0 {
+		return 0, errors.New("the manifest: no place for the digest")
+	}
+	var length [lenBytes]byte
+	binary.BigEndian.PutUint64(length[:], uint64(len(body)))
+	for _, part := range [][]byte{[]byte(archiveMagic), length[:]} {
+		if _, err := o.Write(part); err != nil {
+			return 0, fmt.Errorf("writing the archive: %w", err)
+		}
+	}
+	start := o.n
+	if _, err := o.Write(body); err != nil {
+		return 0, fmt.Errorf("writing the archive: %w", err)
+	}
+	return start + int64(at), nil
+}
+
+// copy streams one table from the transaction into the archive, under a length patched in when the copy is done,
+// and answers how many rows it read.
+func (s *snapshot) copy(ctx context.Context, out *archiveOut, stmt string) (int64, error) {
+	var zero [lenBytes]byte
+	if _, err := out.Write(zero[:]); err != nil {
+		return 0, fmt.Errorf("writing the archive: %w", err)
+	}
+	place := out.n - lenBytes
+	before := out.n
+	var rows int64
+	// The copy runs on the connection the transaction is open on: its bytes are the snapshot's.
+	err := s.conn.Raw(func(dc any) error {
+		conn, ok := dc.(*stdlib.Conn)
+		if !ok {
+			return errors.New("the driver's connection is not pgx's")
+		}
+		tag, err := conn.Conn().PgConn().CopyTo(ctx, out, stmt)
+		if err != nil {
+			return mapErr(err)
+		}
+		rows = tag.RowsAffected()
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("the copy: %w", err)
+	}
+	var length [lenBytes]byte
+	binary.BigEndian.PutUint64(length[:], uint64(out.n-before))
+	if _, err := out.file.WriteAt(length[:], place); err != nil {
+		return 0, fmt.Errorf("writing the archive: %w", err)
+	}
+	return rows, nil
+}
+
+// ReadArchive reads the manifest of the archive in file and checks the file against it: the length of every table
+// inside the file's own, and the digest over it all. A file that is not an archive is ErrNotArchive; one a byte of
+// which was changed, or which was cut short, is ErrDamaged. Nothing is written.
+func ReadArchive(file *os.File) (*Archive, error) {
+	size, err := file.Seek(0, io.SeekEnd)
+	if err != nil {
+		return nil, fmt.Errorf("reading the archive: %w", err)
+	}
+	const headLen = int64(len(archiveMagic) + lenBytes)
+	if size < int64(len(archiveMagic)) {
+		return nil, ErrNotArchive
+	}
+	head := make([]byte, min(headLen, size))
+	if _, err := file.ReadAt(head, 0); err != nil {
+		return nil, fmt.Errorf("reading the archive: %w", err)
+	}
+	if string(head[:len(archiveMagic)]) != archiveMagic {
+		return nil, ErrNotArchive
+	}
+	if size < headLen {
+		return nil, fmt.Errorf("%w: cut short in its head", ErrDamaged)
+	}
+	n := int64(binary.BigEndian.Uint64(head[len(archiveMagic):]))
+	const start = headLen
+	if n <= 0 || start+n > size {
+		return nil, fmt.Errorf("%w: cut short in its manifest", ErrDamaged)
+	}
+	body := make([]byte, n)
+	if _, err := file.ReadAt(body, start); err != nil {
+		return nil, fmt.Errorf("%w: cut short in its manifest", ErrDamaged)
+	}
+	var m Manifest
+	if err := json.Unmarshal(body, &m); err != nil {
+		return nil, fmt.Errorf("%w: its manifest is not read", ErrDamaged)
+	}
+	if m.Format != archiveFormat {
+		return nil, fmt.Errorf("the archive is of format %d, and this capsa reads %d", m.Format, archiveFormat)
+	}
+	digest, err := hex.DecodeString(m.SHA256)
+	if err != nil {
+		return nil, fmt.Errorf("%w: its manifest names no digest", ErrDamaged)
+	}
+	a := &Archive{Manifest: m}
+	if err := a.walk(file, size, start+n); err != nil {
+		return nil, err
+	}
+	if err := a.digest(file, body, start+n, size, digest); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// walk goes through the data by the manifest's word: every table's length is inside the file, every sequence's
+// state is there, and nothing stands after the last. It reads lengths alone, not the bytes.
+func (a *Archive) walk(file *os.File, size, off int64) error {
+	var b [seqBytes]byte
+	a.Bytes = make([][]tableBytes, 0, len(a.Manifest.Databases))
+	a.Sequences = make([][]sequence, 0, len(a.Manifest.Databases))
+	for _, d := range a.Manifest.Databases {
+		tables := make([]tableBytes, 0, len(d.Tables))
+		for _, t := range d.Tables {
+			if off+lenBytes > size {
+				return fmt.Errorf("%w: cut short before the table %s", ErrDamaged, t.Name)
+			}
+			if _, err := file.ReadAt(b[:lenBytes], off); err != nil {
+				return fmt.Errorf("reading the archive: %w", err)
+			}
+			length := binary.BigEndian.Uint64(b[:lenBytes])
+			off += lenBytes
+			if length > uint64(size-off) {
+				return fmt.Errorf("%w: cut short inside the table %s", ErrDamaged, t.Name)
+			}
+			tables = append(tables, tableBytes{Off: off, Len: int64(length)})
+			off += int64(length)
+		}
+		seqs := make([]sequence, 0, len(d.Sequences))
+		for _, name := range d.Sequences {
+			if off+seqBytes > size {
+				return fmt.Errorf("%w: cut short before the sequence %s", ErrDamaged, name)
+			}
+			if _, err := file.ReadAt(b[:seqBytes], off); err != nil {
+				return fmt.Errorf("reading the archive: %w", err)
+			}
+			seqs = append(seqs, sequence{Name: name, Last: int64(binary.BigEndian.Uint64(b[:lenBytes])), Called: b[lenBytes] == 1})
+			off += seqBytes
+		}
+		a.Bytes = append(a.Bytes, tables)
+		a.Sequences = append(a.Sequences, seqs)
+	}
+	if off < size {
+		return fmt.Errorf("%w: %d bytes stand after its last table", ErrDamaged, size-off)
+	}
+	return nil
+}
+
+// digest sums the manifest with the digest's place held by zeros and all the data after it, and sets it against
+// the manifest's.
+func (a *Archive) digest(file *os.File, body []byte, from, size int64, want []byte) error {
+	if !bytes.HasSuffix(body, []byte(a.Manifest.SHA256)) {
+		return fmt.Errorf("%w: its manifest names no digest", ErrDamaged)
+	}
+	h := sha256.New()
+	patched := bytes.Clone(body)
+	copy(patched[len(patched)-hex.EncodedLen(sha256.Size):], digestZero)
+	if _, err := h.Write(patched); err != nil {
+		return fmt.Errorf("reading the archive: %w", err)
+	}
+	if _, err := io.Copy(h, io.NewSectionReader(file, from, size-from)); err != nil {
+		return fmt.Errorf("reading the archive: %w", err)
+	}
+	if !bytes.Equal(h.Sum(nil), want) {
+		return fmt.Errorf("%w: its bytes differ from the digest of its manifest", ErrDamaged)
+	}
+	return nil
+}
