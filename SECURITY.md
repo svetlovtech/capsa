@@ -84,7 +84,7 @@ Structural columns (the filters, the listings and the pages need them):
 | `concept_reads` | `concept_id`, `shown_vector`, `shown_word`, `shown_w`, `opened`, `last_shown_at`, `last_opened_at` | a concept's reads: how many times a search's answer showed it by each leg and at what places, how many times it was opened directly, and when each last happened — counts and stamps, no text; no search reads them |
 | `users` | `login`, `password_hash`, `created_at`, `disabled_at`, `role` | the console's accounts; `password_hash` is PBKDF2-HMAC-SHA-256 of the password — a stored verifier, which lets whoever holds the database guess the password offline; `login` is unique by index; `role` is `admin` or `user` |
 | `sessions` | `hash`, `created_at`, `expires_at`, `last_seen_at` | a sign-in; `hash` is the SHA-256 of a 32-byte random token its holder alone carries, so nothing stored opens a session |
-| `user_bundles` | `user_id`, `bundle_id` | the bundles a console user is given: ids alone, no text; a row goes with its user or its bundle |
+| `user_bundles` | `user_id`, `bundle_id`, `level` | the bases a console user is given and the level of each grant (`read`, `write` or `owner`): ids alone, no text; a row goes with its user or its bundle |
 | `tags`, `concept_tags`, `meta`, `counters` | a tag's `name`; `meta`'s `embedding-model` (the model the chunks were last indexed with); the query log's counters | the search by tag; the identity of the vectors; the order of the change feed |
 
 A concept of `type: Skill` is an ordinary concept, served by nothing.
@@ -232,15 +232,19 @@ the name. Every sentence of this section is held by a test, in
   console's own origin (`Sec-Fetch-Site: same-origin` or `none`, or an `Origin`
   whose host is `Host`) from a loopback peer — and there it acts as a token with
   the user's role: an admin's with the `admin` scope and no bundle restriction; a
-  user's with `read` and `write` over the bundles they are given and no `admin`.
-  `/mcp` reads no cookie, and `/api/v1` reads none: it takes a bearer alone.
-- **A user has a role, `admin` or `user`** (`capsa user add --role`,
-  `capsa user role`). A user works in the bundles they are given
-  (`capsa user bundles`): reads and writes there, and a bundle they are not
-  given is 404, as an unknown one; every route of the whole installation —
-  tokens, users, status, logs, the making and the deleting of a bundle — is 403.
-  The grants are read at each request, so one given or taken is seen at the
-  next request. A user is given at least one bundle, and the last admin is never
+  user's with the scopes of their level on the base a route names — `read`, or
+  `read` and `write` — or the union of their grants where it names none, and
+  never `admin`. `/mcp` reads no cookie, and `/api/v1` reads none: it takes a
+  bearer alone.
+- **A user has a role, `admin` or `user`, and a grant on a base carries a
+  level, `read`, `write` or `owner`** (`capsa user add --role`,
+  `capsa user role`, `capsa user bundles`). A user works in the bases they are
+  given, each at their level: a bundle they are not given is 404, as an unknown
+  one; every route of the whole installation — tokens, users, status, logs, the
+  making and the deleting of a bundle — is 403. The matrix — who may do what,
+  and what is not built — is [docs/roles.md](docs/roles.md).
+  The grants are read at each request, so one given, taken or moved is seen at
+  the next request. A user is given at least one bundle, and the last admin is never
   demoted: one statement guards it, so two admins demoting themselves at once
   leave one. A user made before the role was recorded is an admin. A user whose
   last bundle is deleted is closed out: the next request of a live session of
