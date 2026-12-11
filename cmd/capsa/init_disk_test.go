@@ -138,7 +138,7 @@ func TestDataDirIsTheOperators(t *testing.T) {
 // under a link (the temporary directory of macOS is one), and the env file holds the target.
 func resolved(t *testing.T, path string) string {
 	t.Helper()
-	real, err := filepath.EvalSymlinks(path)
+	target, err := filepath.EvalSymlinks(path)
 	require.NoError(t, err)
-	return real
+	return target
 }
