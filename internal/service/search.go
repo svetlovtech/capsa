@@ -259,16 +259,30 @@ func (s *Service) vectorLeg(ctx context.Context, text string, filter *store.Filt
 	if err == nil {
 		return searchState{mode: ModeVector, hits: hits}, nil
 	}
+	if _, ok := errors.AsType[providerError](err); !ok {
+		// The store's vector search failed: its error is answered, as it always did. Only the
+		// provider's failure is the word search's to stand in for.
+		return searchState{}, err
+	}
 	reason := "embedding provider failed: " + shortErr(err)
 	s.logger.Warn("capsa: embedding provider failed, searching by words", "error", err)
 	return s.wordLeg(ctx, text, filter, q, limit, reason)
 }
 
+// providerError is the embeddings provider's failure to make the query's vector: the one failure of the
+// vector leg the word search stands in for when the vector search is asked by name. Its text is the
+// provider's error's own: the answer's fallback_reason was always the provider's failure in capsa's words.
+type providerError struct{ err error }
+
+func (e providerError) Error() string { return e.err.Error() }
+
+func (e providerError) Unwrap() error { return e.err }
+
 // vectorHits embeds the query and reads the vector leg.
 func (s *Service) vectorHits(ctx context.Context, text string, filter *store.Filter, q *Query, limit int) ([]store.Hit, error) {
 	vecs, err := s.embed.Embed(ctx, []string{text}, embed.Query)
 	if err != nil {
-		return nil, wrap("embedding the query", err)
+		return nil, providerError{err}
 	}
 	f := *filter
 	f.EmbeddingModel = s.chunkIdentity()
@@ -278,7 +292,8 @@ func (s *Service) vectorHits(ctx context.Context, text string, filter *store.Fil
 
 // hybridLeg asks both legs at once, with the one filter, and fuses their answers by reciprocal
 // rank (FuseRRF). One leg failing leaves the other to answer and the reason says which: the
-// provider's failure is the word search's answer, the word search's failure is the vectors'
+// vector leg's failure — the provider's or the store's, each named as itself — is the word search's
+// answer, the word search's failure is the vectors'
 // order with the lexical pass on it. Both failing is the error. No provider is the words
 // alone: nothing new fails.
 func (s *Service) hybridLeg(ctx context.Context, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
@@ -306,9 +321,13 @@ func (s *Service) hybridLeg(ctx context.Context, text string, filter *store.Filt
 	case vecErr != nil && woErr != nil:
 		return searchState{}, errors.Join(vecErr, woErr)
 	case vecErr != nil:
-		st := searchState{mode: modeFTS, hits: wh, fallback: "embedding provider failed: " + shortErr(vecErr)}
-		s.logger.Warn("capsa: embedding provider failed, searching by words", "error", vecErr)
-		return st, nil //nolint:nilerr // one leg failing leaves the other to answer
+		reason := "vector search failed: " + shortErr(vecErr)
+		if _, ok := errors.AsType[providerError](vecErr); ok {
+			// The provider failed, not the store: the reason names the provider, as it always did.
+			reason = "embedding provider failed: " + shortErr(vecErr)
+			s.logger.Warn("capsa: embedding provider failed, searching by words", "error", vecErr)
+		}
+		return searchState{mode: modeFTS, hits: wh, fallback: reason}, nil
 	case woErr != nil:
 		// The words failed alone: the vectors' order answers as the vector mode's does, and
 		// the reason says which leg did not.

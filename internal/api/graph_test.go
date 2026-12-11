@@ -15,7 +15,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // graphToday is the map's answer as it stands without near=1: the keys the
@@ -84,7 +84,7 @@ func TestAdminBundleGraph(t *testing.T) {
 // answers the mux, an admin token and the notes' paths.
 func nearAPI(t *testing.T) (mux *http.ServeMux, admin string, paths []string) {
 	t.Helper()
-	svc := service.New(store.New(testdb.New(t)), embed.NewFake(store.VectorDim),
+	svc := service.New(teststore.Store(t), embed.NewFake(store.VectorDim),
 		slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	h := NewHandler(svc)
 	mux = http.NewServeMux()

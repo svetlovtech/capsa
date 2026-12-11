@@ -5,7 +5,7 @@ The ten rows an installer meets first are in the setup skill
 every symptom the documents of capsa name, with its cause and its fix. Read
 the row of the message as it prints. What a document holds in full:
 [lint.md](lint.md) for the linter, [tasks.md](tasks.md) for a lease,
-[mcp.md](mcp.md) for the MCP server, [helixdb.md](helixdb.md) for the server,
+[mcp.md](mcp.md) for the MCP server, [postgresql.md](postgresql.md) for the store,
 the [README](../README.md) for every setting.
 
 | symptom | cause | fix |

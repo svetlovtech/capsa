@@ -22,13 +22,13 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
 func newService(t *testing.T, provider embed.Provider) (*Service, store.Store) {
 	t.Helper()
-	repo := store.New(testdb.New(t))
+	repo := teststore.Store(t)
 	svc := New(repo, provider, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	return svc, repo
 }
@@ -204,11 +204,10 @@ func TestImportExportRoundTrip(t *testing.T) {
 // §3). A claim rewrites the status, so the directory the task came from differs
 // from it already: the file is left as its holder has it. A lease that ran out is free.
 func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
-	client := testdb.New(t)
-	repo := store.New(client)
+	repo := teststore.Store(t)
 	var logs bytes.Buffer
 	svc := New(repo, nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
-	f := serviceFixture{svc: svc, repo: repo, client: client, slug: "kb"}
+	f := serviceFixture{svc: svc, repo: repo, slug: "kb"}
 	holder := token(t, svc, store.ScopeWrite)
 	const (
 		factFile = "---\ntype: Note\ntitle: Fact\ndescription: A fact.\n---\n# Fact\n\nA fact that [held](../tasks/held.md) relies on.\n"
@@ -1026,10 +1025,10 @@ func (f *fakeReranker) Rerank(_ context.Context, _ string, texts []string) ([]re
 // The reranker orders the candidates and its scores are the answer's; when it fails
 // the search order stands and the answer says why; a floor drops the weak ones.
 func TestSearchWithReranker(t *testing.T) {
-	client := testdb.New(t)
+	client := teststore.Store(t)
 	fake := embed.NewFake(store.VectorDim)
 	rr := &fakeReranker{order: []int{2, 0, 1}}
-	svc := New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
 	writer := token(t, svc, store.ScopeWrite)
 	for path, text := range map[string]string{"a": fixtureAlpha, "b": fixtureBeta, "c": "gamma"} {
@@ -1051,7 +1050,7 @@ func TestSearchWithReranker(t *testing.T) {
 	// A failing reranker is a fallback, not a failure: the vector order with
 	// the lexical pass, and the reason in the answer.
 	down := &fakeReranker{err: errors.New("provider down")}
-	svc = New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: down, RerankWords: true, RerankVector: true})
+	svc = New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: down, RerankWords: true, RerankVector: true})
 	res, err = svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: ModeVector})
 	require.NoError(t, err)
 	assert.Equal(t, ModeVector, res.Mode)
@@ -1060,7 +1059,7 @@ func TestSearchWithReranker(t *testing.T) {
 	require.Len(t, res.Hits, 3)
 
 	// A floor drops what the reranker deems barely relevant.
-	floored := New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	floored := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Config{Reranker: &fakeReranker{order: []int{0, 1, 2}}, RerankMinScore: 0.85, RerankWords: true, RerankVector: true})
 	res, err = floored.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
 	require.NoError(t, err)
@@ -1068,7 +1067,7 @@ func TestSearchWithReranker(t *testing.T) {
 
 	// Full-text mode gets reranked too.
 	fake.Err = errors.New("embeddings down")
-	svc = New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: &fakeReranker{order: []int{1, 0, 2}}, RerankWords: true, RerankVector: true})
+	svc = New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: &fakeReranker{order: []int{1, 0, 2}}, RerankWords: true, RerankVector: true})
 	res, err = svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
 	require.NoError(t, err)
 	require.Len(t, res.Hits, 3, "full-text finds all three, then the reranker orders them")

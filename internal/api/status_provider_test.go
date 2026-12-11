@@ -13,7 +13,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // renamedProvider answers to another model's name with the same vectors:
@@ -26,7 +26,7 @@ func (p renamedProvider) Name() string { return "other-model" }
 // makes every stored vector another model's — none ranked, every one counted stale, the bundle's row
 // all pending, the totals unchanged.
 func TestAdminStatusWithAProvider(t *testing.T) {
-	repo := store.New(testdb.New(t))
+	repo := teststore.Store(t)
 	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	handler := NewHandler(svc)
 	h := http.NewServeMux()
@@ -113,7 +113,7 @@ func TestAdminStatusWithAProvider(t *testing.T) {
 // embedded everything it tried — while `embeddings` stays true, since a provider is configured.
 func TestAdminStatusNamesTheProviderFailureByClassAlone(t *testing.T) {
 	fake := embed.NewFake(store.VectorDim)
-	svc := service.New(store.New(testdb.New(t)), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(teststore.Store(t), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	handler := NewHandler(svc)
 	h := http.NewServeMux()
 	handler.Register(h)
@@ -167,7 +167,7 @@ func TestAdminStatusCarriesNoWordOfTheProviderSError(t *testing.T) {
 	t.Cleanup(srv.Close)
 	provider, err := embed.NewOpenAI(&embed.OpenAIConfig{BaseURL: srv.URL, APIKey: sent, Model: "m", Dim: store.VectorDim, Attempts: 1})
 	require.NoError(t, err)
-	svc := service.New(store.New(testdb.New(t)), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(teststore.Store(t), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	handler := NewHandler(svc)
 	h := http.NewServeMux()
 	handler.Register(h)

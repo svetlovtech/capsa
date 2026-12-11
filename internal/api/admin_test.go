@@ -22,21 +22,21 @@ import (
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // adminAPI mounts the admin routes the way the server does, on a plain mux,
 // and returns the service, the mux and an admin token's plaintext.
 func adminAPI(t *testing.T) (*service.Service, http.Handler, string) {
 	t.Helper()
-	return adminOver(t, store.New(testdb.New(t)))
+	return adminOver(t, teststore.Store(t))
 }
 
-// adminOver mounts the admin routes over repo, without an embeddings provider
+// adminOver mounts the admin routes over st, without an embeddings provider
 // (search answers through the full-text index), and mints an admin token.
-func adminOver(t *testing.T, repo *store.Repo) (*service.Service, http.Handler, string) {
+func adminOver(t *testing.T, st store.Store) (*service.Service, http.Handler, string) {
 	t.Helper()
-	svc := service.New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)
@@ -286,7 +286,7 @@ func (s *stubReranker) Rerank(_ context.Context, _ string, texts []string) ([]re
 func TestAdminSearchPlayground(t *testing.T) {
 	var logs bytes.Buffer
 	rr := &stubReranker{}
-	svc := service.New(store.New(testdb.New(t)), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(&logs, nil)), service.Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
+	svc := service.New(teststore.Store(t), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(&logs, nil)), service.Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
 	handler := NewHandler(svc)
 	h := http.NewServeMux()
 	handler.Register(h)
@@ -401,9 +401,9 @@ func TestAdminSearchPlayground(t *testing.T) {
 // /status says a reranker's switch per mode beside its name, and neither when no reranker is
 // configured; the route's rerank chooses for one search over the switch of the mode that answers.
 func TestAdminSearchRerankSwitches(t *testing.T) {
-	client := testdb.New(t)
+	st := teststore.Store(t)
 	fake := embed.NewFake(store.VectorDim)
-	off := service.New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}})
+	off := service.New(st, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}})
 	admin, _, err := off.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	tok, err := off.Authenticate(t.Context(), admin)
@@ -413,8 +413,8 @@ func TestAdminSearchRerankSwitches(t *testing.T) {
 	// Two concepts, both found: the reranker is asked only when a leg answers more than one hit.
 	_, _, err = off.PutConcept(t.Context(), tok, slugOps, pathRollback, "---\ntype: How-to\n---\nCanary rollback second\n")
 	require.NoError(t, err)
-	words := service.New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}, RerankWords: true})
-	plain := service.New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	words := service.New(st, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}, RerankWords: true})
+	plain := service.New(st, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 
 	status := func(svc *service.Service) map[string]any {
 		h := http.NewServeMux()
@@ -448,8 +448,8 @@ func TestAdminSearchRerankSwitches(t *testing.T) {
 // /status names the installation's tool groups as CAPSA_TOOLS leaves them — the three on by default, the
 // list's own, core alone — in the order the README documents them, which is not the parsed list's.
 func TestAdminStatusNamesTheToolGroups(t *testing.T) {
-	client := testdb.New(t)
-	plain := service.New(store.New(client), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	st := teststore.Store(t)
+	plain := service.New(st, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	admin, _, err := plain.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	for _, c := range []struct{ variable, want string }{
@@ -460,7 +460,7 @@ func TestAdminStatusNamesTheToolGroups(t *testing.T) {
 	} {
 		groups, err := mcp.ParseGroups(c.variable)
 		require.NoError(t, err)
-		svc := service.New(store.New(client), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Tools: groups})
+		svc := service.New(st, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Tools: groups})
 		h := http.NewServeMux()
 		NewHandler(svc).Register(h)
 		r := call(t, h, methodGET, "/api/admin/status", admin, "")

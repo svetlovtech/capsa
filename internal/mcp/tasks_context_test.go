@@ -13,7 +13,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -246,7 +246,7 @@ func TestFitContextCutsTheOnesNotDoneFirst(t *testing.T) {
 // Without an embeddings provider the word search answers: mode fts, and
 // the reason.
 func TestTaskClaimContextWithoutProvider(t *testing.T) {
-	svc := service.New(store.New(testdb.New(t)), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	f := &fixture{srv: New(svc, Options{Version: testVersion}), svc: svc, plain: map[string]string{}}
 	plain, _, err := svc.CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)

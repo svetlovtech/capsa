@@ -12,7 +12,6 @@ import (
 	gotoken "go/token" // the package has its `token`: a credential of the tests
 	"io"
 	"log/slog"
-	"net"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,9 +20,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -750,7 +748,7 @@ func TestASessionIsAbsoluteAndItsHashIsSHA256(t *testing.T) {
 // not exist is a key of its own: its failures refuse it from every peer, as a real one's do.
 func TestTheThrottleIsOneProcessesState(t *testing.T) {
 	ctx := context.Background()
-	repo := store.New(testdb.New(t))
+	repo := teststore.Store(t)
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	a, b := New(repo, nil, quiet, Config{}), New(repo, nil, quiet, Config{})
 	addUser(t, a, fixtureAlice)
@@ -772,16 +770,12 @@ func TestTheThrottleIsOneProcessesState(t *testing.T) {
 	require.NoError(t, err, "the other process counts from zero")
 }
 
-// closedStore is a client of a port nobody listens on: every request fails.
-func closedStore(t *testing.T) *helixdb.Client {
+// closedStore is the store of a database that is closed: every question fails.
+func closedStore(t *testing.T) store.Store {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	c, err := helixdb.New("http://" + l.Addr().String())
-	require.NoError(t, err)
-	require.NoError(t, l.Close())
-	t.Cleanup(func() { _ = c.Close() })
-	return c
+	st, db, _ := teststore.StoreOnDB(t)
+	require.NoError(t, db.Close())
+	return st
 }
 
 // No log line and no error of the service carries the password, the password typed into the
@@ -789,17 +783,18 @@ func closedStore(t *testing.T) *helixdb.Client {
 // The capture is proven to see the lines: it must hold the one the audit row's failure writes.
 func TestNoLogLineOfTheServiceCarriesASecret(t *testing.T) {
 	var logs bytes.Buffer
-	svc, _, gun := faultService(t)
+	svc, _, db := faultService(t)
 	svc.logger = slog.New(slog.NewTextHandler(&logs, nil))
 	ctx := context.Background()
 	addUser(t, svc, fixtureAlice)
-	gun.refuse([]string{auditSessionLogin})
+	// The audit row of a refused login cannot be written: the failure is logged.
+	refuseAuditWhen(t, db, `NEW.action = 'session.login' AND NEW.detail->>'reason' IS NOT NULL`)
 	_, _, err := svc.Login(ctx, fixtureAlice, testPassword+"-typed-wrong", "10.0.0.1")
 	require.ErrorIs(t, err, ErrBadLogin)
 	_, _, err = svc.Login(ctx, "a-password-typed-as-login", "wrong password", "10.0.0.1")
 	require.ErrorIs(t, err, ErrBadLogin)
 	require.Contains(t, logs.String(), "the audit row of a refused login", "the capture sees the lines")
-	gun.allow()
+	allowAudit(t, db)
 	for range LoginFailures - 2 {
 		_, _, err = svc.Login(ctx, fixtureAlice, "wrong password", "10.0.0.1")
 		require.ErrorIs(t, err, ErrBadLogin)
@@ -808,7 +803,7 @@ func TestNoLogLineOfTheServiceCarriesASecret(t *testing.T) {
 	require.ErrorIs(t, err, ErrLoginThrottled)
 
 	// A store that fails: the errors answer, and none of them names a secret.
-	dead := New(store.New(closedStore(t)), nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
+	dead := New(closedStore(t), nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
 	token, _, err := svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.9")
 	require.NoError(t, err)
 	_, _, loginErr := dead.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")

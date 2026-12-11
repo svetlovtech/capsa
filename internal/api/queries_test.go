@@ -16,27 +16,27 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // logsAPI mounts the admin routes over an empty graph the test writes to
 // itself and keeps the service's log lines.
-func logsAPI(t *testing.T) (*store.Repo, *service.Service, http.Handler, string, *bytes.Buffer) {
+func logsAPI(t *testing.T) (store.Store, *service.Service, http.Handler, string, *bytes.Buffer) {
 	t.Helper()
 	logs := &bytes.Buffer{}
-	repo := store.New(testdb.New(t))
-	svc := service.New(repo, nil, slog.New(slog.NewTextHandler(logs, nil)), service.Config{})
+	st := teststore.Store(t)
+	svc := service.New(st, nil, slog.New(slog.NewTextHandler(logs, nil)), service.Config{})
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)
 	plaintext, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
-	return repo, svc, mux, plaintext, logs
+	return st, svc, mux, plaintext, logs
 }
 
-func logQuery(t *testing.T, repo *store.Repo, tool, mode, query string) {
+func logQuery(t *testing.T, st store.Store, tool, mode, query string) {
 	t.Helper()
-	require.NoError(t, repo.QueryLog(t.Context(), "", tool, query, "", mode, 7*time.Millisecond, 3, nil, nil))
+	require.NoError(t, st.QueryLog(t.Context(), "", tool, query, "", mode, 7*time.Millisecond, 3, nil, nil))
 }
 
 func queriesOf(t *testing.T, v any) []string {
@@ -53,10 +53,10 @@ func queriesOf(t *testing.T, v any) []string {
 // and by mode; one row is read by its id. It carries no bundle, so nothing
 // filters by one, and it stays the whole installation's.
 func TestAdminQueriesFiltered(t *testing.T) {
-	repo, svc, h, admin, _ := logsAPI(t)
-	logQuery(t, repo, "memory_search", "vector", "first")
-	logQuery(t, repo, "memory_get", "id", "second")
-	logQuery(t, repo, "memory_search", "vector+rerank", "third")
+	st, svc, h, admin, _ := logsAPI(t)
+	logQuery(t, st, "memory_search", "vector", "first")
+	logQuery(t, st, "memory_get", "id", "second")
+	logQuery(t, st, "memory_search", "vector+rerank", "third")
 
 	r := call(t, h, methodGET, "/api/admin/queries?limit=2", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
@@ -132,8 +132,8 @@ func TestAdminQueriesFiltered(t *testing.T) {
 // The import's own line proves the capture works.
 func TestAdminQueriesLogsNoQuery(t *testing.T) {
 	const secret = "the-log-keeps-this-to-the-screen-9c4d1a"
-	repo, svc, h, admin, logs := logsAPI(t)
-	logQuery(t, repo, "memory_search", "vector", secret)
+	st, svc, h, admin, logs := logsAPI(t)
+	logQuery(t, st, "memory_search", "vector", secret)
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "notes.md"), []byte(fmt.Sprintf(feedNote, "a note")), 0o644))
 	_, err := svc.ImportBundle(t.Context(), "import", root, slugOps, false, false)

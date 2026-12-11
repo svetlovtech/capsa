@@ -16,7 +16,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/api"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/internal/usage"
 )
 
@@ -44,16 +44,14 @@ func TestAProvidersCallsReachTheUsageRoute(t *testing.T) {
 	}))
 	t.Cleanup(embeddings.Close)
 
-	client := testdb.NewDim(t, dim)
+	st := teststore.StoreDim(t, dim)
 	m := usage.NewMeter(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(func() { _ = m.Close(context.Background()) })
 	cfg := &Config{EmbeddingsBaseURL: embeddings.URL, EmbeddingsModel: "m", EmbeddingsDim: dim, Meter: m}
-	repo, err := cfg.NewRepo(t.Context(), client)
-	require.NoError(t, err)
-	m.Bind(repo)
+	m.Bind(st)
 	provider, err := cfg.NewProvider()
 	require.NoError(t, err)
-	svc, err := cfg.NewService(repo, provider, cfg.NewLogger())
+	svc, err := cfg.NewService(st, provider, cfg.NewLogger())
 	require.NoError(t, err)
 
 	// The documents: an import leaves its chunks pending and one pass embeds them — one batch, one exchange.

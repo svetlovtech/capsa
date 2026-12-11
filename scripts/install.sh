@@ -196,4 +196,4 @@ if "$DEST" version >/dev/null 2>&1; then
 else
   fail "the installed binary does not run on this machine"
 fi
-log "next: capsa doctor --fix   (CAPSA_HELIX_URL names a HelixDB server; settings are CAPSA_* variables)"
+log "next: capsa doctor --fix   (CAPSA_DATABASE_URL names the database; settings are CAPSA_* variables)"

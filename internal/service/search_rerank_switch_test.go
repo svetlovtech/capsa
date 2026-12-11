@@ -16,10 +16,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
-	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // gammaFirst is a reranker that puts the text with "gamma" first, whatever order the leg gave it:
@@ -42,8 +41,8 @@ func (g *gammaFirst) Rerank(_ context.Context, _ string, texts []string) ([]rera
 }
 
 // searchOver builds a service over the test's server, its graph left as it is.
-func searchOver(client *helixdb.Client, provider embed.Provider, cfg Config) *Service {
-	return New(store.New(client), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg)
+func searchOver(st store.Store, provider embed.Provider, cfg Config) *Service {
+	return New(st, provider, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg)
 }
 
 // The switch of the mode that answers decides whether a configured reranker runs, and a request's own
@@ -51,15 +50,15 @@ func searchOver(client *helixdb.Client, provider embed.Provider, cfg Config) *Se
 // with a reranker that counts its calls. A leg the reranker does not order answers as a server without
 // one does: the same hits, in the same order, with the same scores, and no reranker named.
 func TestSearchRerankSwitchPerMode(t *testing.T) {
-	client := testdb.New(t)
+	client := teststore.Store(t)
 	fake := embed.NewFake(store.VectorDim)
-	seed := New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	seed := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, seed, store.ScopeWrite)
 	for path, text := range map[string]string{"a": fixtureAlpha, "b": fixtureBeta, "c": "gamma"} {
 		_, _, err := seed.PutConcept(t.Context(), writer, "kb", path, "---\ntype: Note\n---\n"+text+"\n")
 		require.NoError(t, err)
 	}
-	plain := New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	plain := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	for _, mode := range []string{ModeHybrid, ModeVector, ModeWord} {
 		base, err := plain.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: mode})
 		require.NoError(t, err)
@@ -103,9 +102,9 @@ func TestSearchRerankSwitchPerMode(t *testing.T) {
 // A failing reranker is a fallback in either mode, never an error: the leg's own order stands, the
 // answer says why and names no reranker.
 func TestSearchRerankerFailsInEachMode(t *testing.T) {
-	client := testdb.New(t)
+	client := teststore.Store(t)
 	fake := embed.NewFake(store.VectorDim)
-	seed := New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	seed := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, seed, store.ScopeWrite)
 	for path, text := range map[string]string{"a": fixtureAlpha, "b": fixtureBeta, "c": "gamma"} {
 		_, _, err := seed.PutConcept(t.Context(), writer, "kb", path, "---\ntype: Note\n---\n"+text+"\n")
@@ -139,7 +138,7 @@ func TestSearchRerankerOverItsBound(t *testing.T) {
 	t.Cleanup(slow.Close)
 	bounded, err := rerank.New(&rerank.Config{BaseURL: slow.URL + "/v1", Timeout: time.Second})
 	require.NoError(t, err)
-	client := testdb.New(t)
+	client := teststore.Store(t)
 	fake := embed.NewFake(store.VectorDim)
 	svc := searchOver(client, fake, Config{Reranker: bounded, RerankWords: true, RerankVector: true})
 	writer := token(t, svc, store.ScopeWrite)

@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -22,7 +22,7 @@ import (
 // stands, and the run says so (import_tx_test.go).
 func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	var logs bytes.Buffer
-	svc, repo, gun := faultService(t)
+	svc, repo, db := faultService(t)
 	svc.logger = slog.New(slog.NewTextHandler(&logs, nil))
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite) // minted while the door is open
 	_, err := svc.TaskCreate(t.Context(), writer, "tasks", TaskInput{Path: taskPathA, Title: "a"})
@@ -35,10 +35,8 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	require.NoError(t, err)
 	const marker = "AUDIT-6f0c2b1e-content-never-in-a-log-line"
 
-	gun.refuse([]string{auditConceptPut}, []string{auditConceptEdit}, []string{"concept.deprecate"},
-		[]string{"bundle.create"}, []string{auditBundleDelete}, []string{auditBundleImport},
-		[]string{"token.create"}, []string{"token.revoke"},
-		[]string{auditTaskCreate}, []string{auditTaskClaim}, []string{auditTaskComplete}, []string{auditTaskFail}, []string{auditTaskRelease})
+	// Every row refused: no write that carries one goes through.
+	refuseAudit(t, db)
 
 	// Concepts, edits.
 	_, created, err := svc.PutConcept(t.Context(), writer, "kb", "notes/x", "---\ntype: Note\n---\n"+marker+"\n")
@@ -97,13 +95,14 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 // every fixed concept has its own row — is best-effort: the run stands, and the failure is logged with identifiers only.
 func TestAuditFailureOfALintRunSummaryIsLogged(t *testing.T) {
 	var logs bytes.Buffer
-	svc, repo, gun := faultService(t)
+	svc, repo, db := faultService(t)
 	svc.logger = slog.New(slog.NewTextHandler(&logs, nil))
 	const marker = "AUDIT-6f0c2b1e-content-never-in-a-log-line"
 	writer := token(t, svc, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), writer, "kb", "notes/bare", "---\ntype: Note\n---\n# Bare\n\n"+marker+"\n")
 	require.NoError(t, err)
-	gun.refuse([]string{"bundle.lint_fix"})
+	// Only the run's summary is refused: each concept's own write goes through.
+	refuseAuditWhen(t, db, `NEW.action = 'bundle.lint_fix'`)
 
 	_, fixed, err := svc.FixBundle(t.Context(), writer, "kb", true)
 	require.NoError(t, err, "the run stands: each concept has its row in its own write")
@@ -119,8 +118,7 @@ func TestAuditFailureOfALintRunSummaryIsLogged(t *testing.T) {
 // for what the write is — and nothing is logged.
 func TestAuditRowsAreWritten(t *testing.T) {
 	var logs bytes.Buffer
-	client := testdb.New(t)
-	svc := New(store.New(client), nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
+	svc := New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), writer, "kb", "notes/x", "---\ntype: Note\n---\ntext\n")
 	require.NoError(t, err)

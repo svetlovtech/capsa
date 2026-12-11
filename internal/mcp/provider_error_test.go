@@ -16,7 +16,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // sentMarker stands for what must never leave a provider: a text that was sent, a key.
@@ -43,7 +43,7 @@ func TestSearchAnswerNamesTheClassOfAProvidersFailure(t *testing.T) {
 	rr, err := rerank.New(&rerank.Config{BaseURL: stub.URL, APIKey: sentMarker + "-key", Model: "m"})
 	require.NoError(t, err)
 	var logs bytes.Buffer
-	svc := service.New(store.New(testdb.New(t)), emb, slog.New(slog.NewTextHandler(&logs, nil)), service.Config{Reranker: rr, RerankCandidates: 20, RerankWords: true})
+	svc := service.New(teststore.Store(t), emb, slog.New(slog.NewTextHandler(&logs, nil)), service.Config{Reranker: rr, RerankCandidates: 20, RerankWords: true})
 	f := &fixture{srv: New(svc, Options{Version: testVersion}), svc: svc, plain: map[string]string{}}
 	plain, _, err := svc.CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
@@ -66,7 +66,7 @@ func TestStoreAnswerNamesTheClassOfAProvidersFailureInNear(t *testing.T) {
 	emb, err := embed.NewOpenAI(&embed.OpenAIConfig{BaseURL: stub.URL, APIKey: sentMarker + "-key", Model: "m", Dim: store.VectorDim, Attempts: 1})
 	require.NoError(t, err)
 	var logs bytes.Buffer
-	svc := service.New(store.New(testdb.New(t)), emb, slog.New(slog.NewTextHandler(&logs, nil)), service.Config{})
+	svc := service.New(teststore.Store(t), emb, slog.New(slog.NewTextHandler(&logs, nil)), service.Config{})
 	f := &fixture{srv: New(svc, Options{Version: testVersion}), svc: svc, plain: map[string]string{}}
 	plain, _, err := svc.CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
@@ -78,7 +78,7 @@ func TestStoreAnswerNamesTheClassOfAProvidersFailureInNear(t *testing.T) {
 	put := e.must(toolMemoryStore, args)
 	near, ok := put["near"].(map[string]any)
 	require.True(t, ok, "a create answers near")
-	assert.Equal(t, "embedding provider failed: embedding the query: embed 0..1 of 1 with m: embeddings API status 400", near["fallback_reason"])
+	assert.Equal(t, "embedding provider failed: embed 0..1 of 1 with m: embeddings API status 400", near["fallback_reason"])
 	raw, err := json.Marshal(put)
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), sentMarker, "no tool answer")

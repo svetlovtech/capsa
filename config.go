@@ -1,6 +1,6 @@
 // Package capsa wires the server together: its configuration, the HTTP routes
 // and the worker of a memory and knowledge base for AI agents, OKF bundles in
-// HelixDB reached over MCP. Nothing is hosted but the database; the data's
+// PostgreSQL reached over MCP. Nothing is hosted but the database; the data's
 // protection is the host's (docs/hardening.md). Settings are CAPSA_* variables.
 package capsa
 
@@ -21,7 +21,6 @@ import (
 	"github.com/joho/godotenv"
 
 	"github.com/svetlovtech/capsa/internal/embed"
-	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
@@ -97,12 +96,8 @@ func queryInstructionOf(model string) string {
 
 // Config is every setting of the server.
 type Config struct {
-	// HelixURL is the HelixDB server capsa talks to (CAPSA_HELIX_URL): http(s)://host[:port].
-	// HelixAPIKey is the bearer key of an authenticating proxy in front of it; empty for a server reached directly.
-	HelixURL    string
-	HelixAPIKey string
 	// DatabaseURL is the PostgreSQL database capsa opens (CAPSA_DATABASE_URL): a connection string in the URL
-	// form, which may carry a password. One of it and HelixURL is named: a process passes one door.
+	// form, which may carry a password.
 	DatabaseURL string
 	// Databases are the other PostgreSQL databases of the installation (CAPSA_DATABASES), in the order named: each
 	// meant for content — nothing is stored in or read from one yet — at the connection string that is its own
@@ -238,8 +233,6 @@ func LoadConfig(envFile string) (Config, error) {
 func defaultConfig() Config {
 	model := envOr("CAPSA_EMBEDDINGS_MODEL", defaultEmbeddingsModel)
 	return Config{
-		HelixURL:                   strings.TrimSpace(os.Getenv("CAPSA_HELIX_URL")),
-		HelixAPIKey:                strings.TrimSpace(os.Getenv("CAPSA_HELIX_API_KEY")),
 		DatabaseURL:                strings.TrimSpace(os.Getenv(envDatabaseURL)),
 		HTTPAddr:                   envOr("CAPSA_HTTP_ADDR", defaultHTTPAddr),
 		LogLevel:                   envOr("CAPSA_LOG_LEVEL", "info"),
@@ -564,14 +557,16 @@ func (c *Config) validatePrices() error {
 	return nil
 }
 
-// validateDoor: a database is named by one of the two settings, never by both, and a connection string is in the
-// form the door opens. Its value is not echoed: one carries a password.
+// validateDoor: the database's connection string is in the form the door opens, and no setting of the store
+// that went is named. Its value is not echoed: it may carry a password.
 func (c *Config) validateDoor() error {
-	if c.DatabaseURL == "" {
-		return nil
+	for _, name := range removedSettings() {
+		if os.Getenv(name) != "" {
+			return fmt.Errorf("%s was removed: capsa stores on PostgreSQL; name %s (a postgres:// address)", name, envDatabaseURL)
+		}
 	}
-	if c.HelixURL != "" {
-		return errors.New("CAPSA_DATABASE_URL and CAPSA_HELIX_URL are both set: capsa opens one database, so name the one it is to open")
+	if c.DatabaseURL == "" {
+		return errors.New("CAPSA_DATABASE_URL is required (postgres://user:password@host:5432/database)")
 	}
 	if err := postgres.CheckURL(c.DatabaseURL); err != nil {
 		return fmt.Errorf("CAPSA_DATABASE_URL %w", err)
@@ -579,16 +574,22 @@ func (c *Config) validateDoor() error {
 	return nil
 }
 
-// validateDatabase: the graph's address is required and an http(s) URL with a host; the width is in the range a provider takes.
-func (c *Config) validateDatabase() error {
-	if c.HelixURL == "" && c.DatabaseURL == "" {
-		return errors.New("CAPSA_HELIX_URL is required (http://host:6969, the HelixDB server)")
-	}
-	if c.HelixURL != "" {
-		if err := httpURL(c.HelixURL); err != nil {
-			return fmt.Errorf("CAPSA_HELIX_URL must be an http(s) URL with a host, got %q", maskURL(c.HelixURL))
+// removedSettings names what the environment still holds of the store that went: the graph's address, its key
+// and its table of named databases, and the key of a name in the table. Each is refused by its name, never
+// silently.
+func removedSettings() []string {
+	names := []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HELIX_DATABASES"}
+	for _, kv := range os.Environ() {
+		name, _, ok := strings.Cut(kv, "=")
+		if ok && strings.HasPrefix(name, "CAPSA_HELIX_API_KEY_") {
+			names = append(names, name)
 		}
 	}
+	return names
+}
+
+// validateDatabase: the width is in the range a provider takes.
+func (c *Config) validateDatabase() error {
 	if c.EmbeddingsDim != 0 && (c.EmbeddingsDim < minEmbeddingsDim || c.EmbeddingsDim > maxEmbeddingsDim) {
 		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be from %d to %d, got %d", minEmbeddingsDim, maxEmbeddingsDim, c.EmbeddingsDim)
 	}
@@ -737,45 +738,6 @@ func (c *Config) NewReranker() (rerank.Provider, error) {
 		return nil, fmt.Errorf("CAPSA_RERANK_BASE_URL: %w", err)
 	}
 	return p, nil
-}
-
-// NewClient opens the connection to the configured HelixDB server; nothing is sent until Reach or Ensure.
-func (c *Config) NewClient() (*helixdb.Client, error) {
-	var opts []helixdb.Option
-	if c.HelixAPIKey != "" {
-		opts = append(opts, helixdb.WithAPIKey(c.HelixAPIKey))
-	}
-	client, err := helixdb.New(c.HelixURL, opts...)
-	if err != nil {
-		// The client's error quotes the address as it was given; capsa's word is the masked one.
-		return nil, fmt.Errorf("CAPSA_HELIX_URL: %w (%s)", helixdb.ErrInvalidURL, maskURL(c.HelixURL))
-	}
-	return client, nil
-}
-
-// NewRepo returns the repository over the client once the graph has its indexes,
-// the check every process makes at its start. A missing index is built here;
-// one that exists with another definition is refused with the doctor's own words.
-func (c *Config) NewRepo(ctx context.Context, client *helixdb.Client) (*store.Repo, error) {
-	return c.NewRepoAt(ctx, client, c.VectorWidth())
-}
-
-// NewRepoAt is NewRepo at a width of the caller's, where a caller has resolved a
-// provider. The repository stores, searches and ranks vectors of that width alone.
-func (c *Config) NewRepoAt(ctx context.Context, client *helixdb.Client, width uint) (*store.Repo, error) {
-	repo := store.NewDim(client, width)
-	if client != nil {
-		var optIn []helixdb.Index
-		if c.FTSNorm {
-			optIn = append(optIn, helixdb.NormalisedIndex())
-		}
-		if _, err := client.EnsureWith(ctx, width, optIn...); err != nil {
-			return nil, err //nolint:wrapcheck // the error is the doctor's own ("index …: …": what is missing and the fix); a prefix here hid it
-		}
-	}
-	// The normalisation is read by a write and by a search alike: set here, before the first request.
-	repo.SetNormalisedWords(c.FTSNorm)
-	return repo, nil
 }
 
 // reachTimeout is how long the door waits for the database to answer at a start.

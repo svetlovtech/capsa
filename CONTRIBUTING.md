@@ -82,9 +82,10 @@ Who owns which file, how the merges are done and when a worktree is removed:
   thin: parse flags, call `internal/service`, print JSON with `printJSON`;
   return errors rather than calling `os.Exit`, so exit codes (0 / 1 / 2 for a
   usage error) come from one place.
-- **The store's requests** are built with the official HelixDB SDK and never
-  written as wire forms by hand: `internal/helixdb` is the client of the server,
-  and every request's shape lives in `internal/store` ([docs/helixdb.md](docs/helixdb.md)).
+- **The store's requests** are SQL sent with their parameters bound through
+  `database/sql` over pgx: `internal/store/postgres` is the one package that
+  speaks to the database, and its contract is
+  [docs/postgresql.md](docs/postgresql.md).
 
 ### Rules that are specific to this repo
 

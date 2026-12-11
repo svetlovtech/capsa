@@ -81,3 +81,10 @@ func TestScopesAreWhatTheBearerGateChecks(t *testing.T) {
 	assert.NotContains(t, string(raw), "secret-hash", "what an attacker would need is never shown")
 	assert.Contains(t, string(raw), `"all_bundles":false`)
 }
+
+// unitAt is a unit vector of the width dim: 1 at i, 0 elsewhere.
+func unitAt(dim, i int) []float32 {
+	v := make([]float32, dim)
+	v[i] = 1
+	return v
+}

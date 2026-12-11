@@ -15,7 +15,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // marker stands for what must never leave a provider: a text that was sent, a key.
@@ -42,7 +42,7 @@ func TestAdminSearchNamesTheClassOfAProvidersFailure(t *testing.T) {
 	rr, err := rerank.New(&rerank.Config{BaseURL: stub.URL, APIKey: marker + "-key", Model: "m"})
 	require.NoError(t, err)
 	var logs bytes.Buffer
-	svc := service.New(store.New(testdb.New(t)), emb, slog.New(slog.NewTextHandler(&logs, nil)), service.Config{Reranker: rr, RerankCandidates: 20, RerankWords: true})
+	svc := service.New(teststore.Store(t), emb, slog.New(slog.NewTextHandler(&logs, nil)), service.Config{Reranker: rr, RerankCandidates: 20, RerankWords: true})
 	handler := NewHandler(svc)
 	h := http.NewServeMux()
 	handler.Register(h)

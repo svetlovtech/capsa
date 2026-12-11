@@ -55,10 +55,10 @@ func TestRunExitCodes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			clearSettings(t)
 			if tt.noURL {
-				t.Setenv(envHelixURL, "")
+				t.Setenv(envDatabaseURL, "")
 			} else {
 				// The cases that reach the server must fail on it: a closed port fails at once.
-				t.Setenv(envHelixURL, refusingURL(t))
+				t.Setenv(envDatabaseURL, "postgres://nobody@127.0.0.1:1/capsa")
 			}
 			code, out := runArgs(t, tt.args...)
 			assert.Equal(t, tt.wantCode, code)

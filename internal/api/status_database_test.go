@@ -12,14 +12,14 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // adminAPIHandler builds the admin handler unmounted, for the tests that tell
 // it what the start read of the database: set before Register, as the wiring does.
 func adminAPIHandler(t *testing.T) (*service.Service, *Handler, string) {
 	t.Helper()
-	svc := service.New(store.New(testdb.New(t)), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	h := NewHandler(svc)
 	plaintext, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)

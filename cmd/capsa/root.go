@@ -11,7 +11,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/svetlovtech/capsa"
-	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/usage"
@@ -25,20 +24,18 @@ type cli struct {
 	svc    *service.Service
 	// st is the store of the door CAPSA_DATABASE_URL names, kept so close can release it.
 	st store.Store
-	// client is the graph's client, kept so close can release it while the graph's door stands.
-	client *helixdb.Client
 }
 
 func newRootCmd() *cobra.Command {
 	c := &cli{}
 	root := &cobra.Command{
 		Use:   serverName,
-		Short: "A memory and knowledge base for AI agents over HelixDB",
-		Long: "capsa keeps OKF knowledge bundles in HelixDB, and serves\n" +
+		Short: "A memory and knowledge base for AI agents over PostgreSQL",
+		Long: "capsa keeps OKF knowledge bundles in PostgreSQL, and serves\n" +
 			"them to agents over MCP, searched by meaning and by words. An agent\n" +
 			"stores while the session lives — a concept, a task or a task's note —\n" +
 			"and capsa consolidates nothing.\n" +
-			"Nothing is hosted but the database: the binary builds the indexes of its graph at every start.\n",
+			"Nothing is hosted but the database: the binary brings it to its schema at every start.\n",
 		Version:       buildVersion(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -78,42 +75,21 @@ func (c *cli) load(_ string) error {
 }
 
 // service opens the service once per process: the database is brought to the
-// schema here, so an import works before the server has ever started. The door
-// a setting names decides how it opens, while both stand.
+// schema here, so an import works before the server has ever started.
 func (c *cli) service() (*service.Service, error) {
 	if c.svc != nil {
 		return c.svc, nil
 	}
-	ctx := context.Background()
-	if c.cfg.DatabaseURL != "" {
-		st, _, _, err := c.cfg.NewStore(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("open the database: %w", err)
-		}
-		svc, err := c.wire(st)
-		if err != nil {
-			_ = st.Close()
-			return nil, err
-		}
-		c.st, c.svc = st, svc
-		return svc, nil
-	}
-	client, err := c.cfg.NewClient()
+	st, _, _, err := c.cfg.NewStore(context.Background())
 	if err != nil {
 		return nil, fmt.Errorf("open the database: %w", err)
 	}
-	repo, err := c.cfg.NewRepo(ctx, client)
+	svc, err := c.wire(st)
 	if err != nil {
-		_ = client.Close()
-		// What NewRepo refuses is the server's own refusal; capsa doctor names the remedy.
-		return nil, fmt.Errorf("configuration: %w", err)
-	}
-	svc, err := c.wire(repo)
-	if err != nil {
-		_ = client.Close()
+		_ = st.Close()
 		return nil, err
 	}
-	c.client, c.svc = client, svc
+	c.st, c.svc = st, svc
 	return svc, nil
 }
 
@@ -133,9 +109,6 @@ func (c *cli) close() {
 	_ = c.cfg.Meter.Close(context.Background())
 	if c.st != nil {
 		_ = c.st.Close()
-	}
-	if c.client != nil {
-		_ = c.client.Close()
 	}
 }
 

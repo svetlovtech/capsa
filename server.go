@@ -16,7 +16,6 @@ import (
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/feedsignal"
-	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/service"
@@ -60,9 +59,7 @@ type Server struct {
 	embed            embed.Provider
 	svc              *service.Service
 	// store is the store of the door CAPSA_DATABASE_URL names, set by StartStore.
-	store store.Store
-	// client is the graph's client, set by Start while the graph's door stands.
-	client *helixdb.Client
+	store  store.Store
 	logger *slog.Logger
 	mux    *http.ServeMux
 	// database is what the door read of the store's database at the start, for the status view to name;
@@ -88,34 +85,10 @@ func NewServer(cfg *Config, provider embed.Provider) *Server {
 	return &Server{cfg: cfg, providerOverride: provider, feed: feedsignal.New()}
 }
 
-// Start wires the server over the client of the HelixDB server: the provider,
-// the repository with its startup check, the service and the routes. It is the graph door's start, while it
-// stands; StartStore is the store door's.
-func (s *Server) Start(ctx context.Context, client *helixdb.Client, logger *slog.Logger) error {
-	if logger == nil {
-		logger = slog.Default()
-	}
-	s.client, s.logger = client, logger
-	// Always validated: a hand-built Config is refused like a loaded one.
-	if err := s.cfg.Validate(); err != nil {
-		return fmt.Errorf("capsa: configuration: %w", err)
-	}
-	provider, width, err := s.embeddings(logger)
-	if err != nil {
-		return err
-	}
-	repo, err := s.cfg.NewRepoAt(ctx, client, width)
-	if err != nil {
-		// The error is the doctor's own message, as the CLI's is.
-		return fmt.Errorf("capsa: configuration: %w", err)
-	}
-	return s.wire(repo, provider, logger)
-}
-
-// StartStore wires the server over the store the door opened: the provider, the service and the routes. The
-// database was asked what a start needs and brought to the schema before StartStore ran (Config.NewStore); the
-// store is closed by the caller that opened it. It takes Start's name when the graph's door goes.
-func (s *Server) StartStore(_ context.Context, st store.Store, logger *slog.Logger) error {
+// Start wires the server over the store the door opened: the provider, the service and the routes. The
+// database was asked what a start needs and brought to the schema before it ran (Config.NewStore); the
+// store is closed by the caller that opened it.
+func (s *Server) Start(_ context.Context, st store.Store, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -215,15 +188,9 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "capsa", "version": BuildVersion()})
 	})
-	// Ready is the database's own readiness: the store's probe answers it on the store door; the graph's
-	// client answers reach on its own.
+	// Ready is the database's own readiness: the store's probe answers it.
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		var err error
-		if s.store != nil {
-			err = s.store.Ping(r.Context())
-		} else {
-			_, err = s.client.Reach(r.Context())
-		}
+		err := s.store.Ping(r.Context())
 		if err != nil {
 			httpx.WriteError(w, http.StatusServiceUnavailable, "database is not answering")
 			return
@@ -293,7 +260,7 @@ func (s *Server) RunWorker(ctx context.Context) error {
 
 // queryLogPruneInterval is how often the worker runs the query log's retention:
 // on the first pass, then not more than once an hour. A delete's page costs
-// more than a read's (docs/helixdb.md §6), and once the log is kept there is little to delete.
+// more than a read's, and once the log is kept there is little to delete.
 const queryLogPruneInterval = time.Hour
 
 // foldQueryLog is one pass of the query log's fold: a page of rows goes into
@@ -424,7 +391,7 @@ func (s *Server) indexOnce(ctx context.Context) {
 
 // nearOnce makes the near edges of one page of the concepts that wait for
 // them, behind a cursor. A full page takes about forty seconds on the measured
-// server (docs/helixdb.md §5), so one page a tick. A page that failed makes
+// server, so one page a tick. A page that failed makes
 // the next start from the beginning: what it skipped waits still.
 func (s *Server) nearOnce(ctx context.Context) {
 	made, next, err := s.svc.NearPass(ctx, s.nearAfter, store.NearPage)

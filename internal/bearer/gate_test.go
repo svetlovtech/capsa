@@ -3,6 +3,7 @@ package bearer
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -16,14 +17,18 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // The console's session cookie: admitted by the admin API alone, from the console's own origin, from loopback.
 // /mcp keeps Wrap, which reads no cookie.
 
 const (
-	testPassword   = "a password long enough"
+	testPassword = "a password long enough"
+
+	detailMissingAuth  = "Missing or invalid Authorization header"
+	detailInvalidToken = "Invalid or inactive bearer token"
+
 	sameSite       = "Sec-Fetch-Site"
 	sameSiteOrigin = "same-origin"
 	headerCookie   = "Cookie"
@@ -39,6 +44,44 @@ func openSession(t *testing.T, svc *service.Service, login string) string {
 	token, _, err := svc.Login(t.Context(), login, testPassword, "127.0.0.1")
 	require.NoError(t, err)
 	return token
+}
+
+// detail decodes the {"detail": ...} body of an error answer.
+func detail(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct {
+		Detail string `json:"detail"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), rec.Body.String())
+	return body.Detail
+}
+
+// assertRefusal checks the answer of the gate: the status, JSON, and its detail.
+func assertRefusal(t *testing.T, rec *httptest.ResponseRecorder, status int, want string) {
+	t.Helper()
+	assert.Equal(t, status, rec.Code)
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	assert.Equal(t, want, detail(t, rec))
+}
+
+// credential is a token and its plaintext, as CreateToken hands them out: the plaintext exists only there.
+type credential struct {
+	plaintext string
+	token     *store.Token
+}
+
+// mint issues a token of the scopes on the service.
+func mint(t *testing.T, svc *service.Service, name string, scopes ...string) credential {
+	t.Helper()
+	plaintext, token, err := svc.CreateToken(t.Context(), "admin", name, scopes, nil)
+	require.NoError(t, err)
+	return credential{plaintext: plaintext, token: token}
+}
+
+// newService is the service over the binary's store on PostgreSQL, with a fake embeddings provider.
+func newService(t *testing.T) *service.Service {
+	t.Helper()
+	return service.New(teststore.Store(t), embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 }
 
 // send makes one GET to h for the Host given, from peer, with the headers.
@@ -164,7 +207,7 @@ func TestWrapAdminRefusesAPeerThatIsNotLoopback(t *testing.T) {
 }
 
 func TestWrapAdminEndsADeadSession(t *testing.T) {
-	repo := store.New(testdb.New(t))
+	repo := teststore.Store(t)
 	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	alice := openSession(t, svc, "alice")
 	bob := openSession(t, svc, "bob")
@@ -247,7 +290,10 @@ func TestWrapAdminKeepsTheBearer(t *testing.T) {
 
 func TestWrapAdminStoreUnavailable(t *testing.T) {
 	token := openSession(t, newService(t), "alice")
-	dead := service.New(store.New(closedClient(t)), embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
+	// The store of a database that is closed: every question of it fails.
+	st, db, _ := teststore.StoreOnDB(t)
+	require.NoError(t, db.Close())
+	dead := service.New(st, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	h := WrapAdmin(dead, store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("an unavailable store admits nothing")
 	}))

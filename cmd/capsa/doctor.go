@@ -26,19 +26,7 @@ func newDoctorCmd(c *cli) *cobra.Command {
 					opts = append(opts, capsa.WithVectorIdentity(identity))
 				}
 			}
-			// The door named decides which doctor examines: a PostgreSQL connection string, else the graph's.
-			examine := func() (*capsa.Report, error) {
-				if c.cfg.DatabaseURL != "" {
-					return capsa.DoctorDatabase(cmd.Context(), c.cfg.DatabaseURL, fix, c.logger, opts...)
-				}
-				client, err := c.cfg.NewClient()
-				if err != nil {
-					return nil, fmt.Errorf("doctor: %w", err)
-				}
-				defer func() { _ = client.Close() }()
-				return capsa.Doctor(cmd.Context(), client, c.cfg.VectorWidth(), fix, c.logger, opts...)
-			}
-			report, err := examine()
+			report, err := capsa.DoctorDatabase(cmd.Context(), c.cfg.DatabaseURL, fix, c.logger, opts...)
 			if err != nil {
 				return fmt.Errorf("doctor: %w", err)
 			}

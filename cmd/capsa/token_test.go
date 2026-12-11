@@ -347,7 +347,7 @@ func TestTokenCreateClientStdio(t *testing.T) {
 	assert.Contains(t, out.stderr, "sets CAPSA_TOKEN")
 	assert.Empty(t, out.stdout)
 	clearSettings(t) // the refused run loaded that file into the environment
-	t.Setenv(envHelixURL, url)
+	t.Setenv(envDatabaseURL, url)
 	code, out = runArgs(t, "stats")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.EqualValues(t, len(clients), mustJSON(t, out)["tokens"], "nothing was minted for the refused entry")

@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -29,7 +29,7 @@ func noteAbout(title, about string) string {
 // c about a concept nobody wrote. The import is done.
 func mappedSvc(t *testing.T) (svc *Service, root string) {
 	t.Helper()
-	repo := store.New(testdb.New(t))
+	repo := teststore.Store(t)
 	svc = New(repo, nil, slog.New(slog.NewTextHandler(&strings.Builder{}, nil)), Config{})
 	root = writeFiles(t, map[string]string{
 		"notes/a.md": noteAbout("A", "about: ./b.md\n"),

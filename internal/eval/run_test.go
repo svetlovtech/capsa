@@ -24,6 +24,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 const (
@@ -72,7 +73,7 @@ func serviceOf(t *testing.T, withVectors bool) *service.Service {
 	if withVectors {
 		provider = embed.NewFake(store.VectorDim)
 	}
-	return service.New(store.New(testdb.New(t)), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	return service.New(teststore.Store(t), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 }
 
 // stored seeds the bundle through the service, as an agent's writes would.
@@ -258,7 +259,7 @@ var answerable = []Question{set[0], set[1]}
 // reranker behind the two switches of the modes.
 func reranked(t *testing.T, rr rerank.Provider, words, vector bool) *service.Service {
 	t.Helper()
-	return service.New(store.New(testdb.New(t)), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)),
+	return service.New(teststore.Store(t), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)),
 		service.Config{Reranker: rr, RerankWords: words, RerankVector: vector})
 }
 

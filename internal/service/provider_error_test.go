@@ -14,7 +14,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // marker stands for what must never leave a provider: a text that was sent, a key.
@@ -43,7 +43,7 @@ func TestAProvidersFailureCarriesItsClassOnEveryPath(t *testing.T) {
 	require.NoError(t, err)
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	repo := store.New(testdb.New(t))
+	repo := teststore.Store(t)
 	plain := New(repo, emb, logger, Config{})
 	writer := token(t, plain, store.ScopeWrite)
 	for path, body := range map[string]string{"a": "canary one", "b": "canary two"} {
