@@ -64,6 +64,8 @@ var configSettings = []setting{
 		note: "the PostgreSQL database capsa opens: a connection string in the URL form"},
 	{name: "CAPSA_DATABASES", value: databasesOf, dsnList: true, scope: shared,
 		note: "the other databases of the installation, name=address apart by commas, each address a PostgreSQL connection string in the URL form; the database CAPSA_DATABASE_URL names is the home"},
+	{name: "CAPSA_SERVER_URL", value: func(c *capsa.Config) string { return c.ServerURL }, scope: shared,
+		note: "the capsa server this binary is the client of: set alone, `capsa mcp` carries stdio to its /mcp and no database is opened"},
 	{name: "CAPSA_HTTP_ADDR", value: func(c *capsa.Config) string { return c.HTTPAddr }, scope: local},
 	{name: "CAPSA_LOG_LEVEL", value: func(c *capsa.Config) string { return c.LogLevel }, scope: local},
 	{name: "CAPSA_LOG_FORMAT", value: func(c *capsa.Config) string { return c.LogFormat }, scope: local},
