@@ -43,8 +43,7 @@ A person at a terminal: `capsa init` alone asks the way (the database, the port,
 - `--database URL` — an existing PostgreSQL instance, as the superuser's connection string, given once: nothing is started, and a systemd user unit is written (not enabled).
 - `--home DIR`, `--http-port N` — the home (default `~/.config/capsa`), and capsa's port, 8116 on `127.0.0.1`.
 - `--local-embeddings` — also start the local embeddings model (a 5 GB image is pulled).
-- `--login NAME` — the console's login, the OS user's name by default; `--password-stdin` reads the
-  password from the first line of the input, without it a terminal asks twice.
+- `--login NAME` — the console's login, the OS user's name by default; `--password-stdin` reads the password from the first line of the input, without it a terminal asks twice.
 - `--bundle DIR --slug SLUG` — import this OKF bundle too (`--exclude` and the gate: step 4).
 - `--client NAME [--transport stdio] --apply` — the agent token's entry for a client, added by the
   client's own command (step 5).
