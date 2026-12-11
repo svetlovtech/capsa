@@ -21,6 +21,9 @@ const journalMarked = "JRN1-MARK-7f3a9c-e5b2"
 // the route is the administrator's alone.
 func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	svc, h, admin := adminAPI(t)
+	// /api/v1 takes each route's least scope: a token of the three scopes walks both doors.
+	admin, _, err := svc.CreateToken(t.Context(), nameTest, "journal-writer", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
+	require.NoError(t, err)
 	concept := "/concepts/" + journalMarked + ".md"
 	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPost, "/api/admin/bundles", admin, `{"slug":"ops","title":"Ops"}`).status)
 	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPut, "/api/v1/bundles/ops"+concept, admin, fmt.Sprintf(`{"content":%q}`, journalMarked)).status)

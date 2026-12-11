@@ -15,7 +15,7 @@ import (
 
 // journalColumns is what a page selects of a row, in scanJournal's order. A row that names no bundle answers
 // an empty string for it.
-const journalColumns = `seq, at, token_id, actor, kind, name, COALESCE(bundle, ''), status, ms`
+const journalColumns = `seq, at, token_id, actor, kind, name, COALESCE(bundle, '') AS bundle, status, ms`
 
 // journalPageSQL reads one page of the journal and the head — the newest number a row took — in one statement,
 // so the two are one snapshot. cond is made of this file's constants; every value is a parameter. An empty page

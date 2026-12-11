@@ -34,6 +34,7 @@ const (
 	envEmbeddingsRecipe         = "CAPSA_EMBEDDINGS_RECIPE"
 	envTaskLeaseSeconds         = "CAPSA_TASK_LEASE_SECONDS"
 	envQueryLogRetentionDays    = "CAPSA_QUERYLOG_RETENTION_DAYS"
+	envJournalRetentionDays     = "CAPSA_JOURNAL_RETENTION_DAYS"
 	envRerankBaseURL            = "CAPSA_RERANK_BASE_URL"
 	envRerankAPI                = "CAPSA_RERANK_API"
 	envMCPMaxResultBytes        = "CAPSA_MCP_MAX_RESULT_BYTES"
@@ -80,7 +81,7 @@ var settings = []string{envDatabaseURL, envDatabases, envServerURL, "CAPSA_HTTP_
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
 	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM",
-	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays,
+	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays, envJournalRetentionDays,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI, envRerankWords, envRerankVector, envRerankTimeoutSeconds,
 	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, "CAPSA_UPDATE_CHECK"}
 
@@ -313,6 +314,9 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		{"a lease of zero", map[string]string{envTaskLeaseSeconds: "0"}, "greater than 0"},
 		{"a lease that is negative", map[string]string{envTaskLeaseSeconds: "-60"}, "greater than 0"},
 		{"a retention that is not a number", map[string]string{envQueryLogRetentionDays: "x"}, msgNotAnInteger},
+		{"a journal retention that is not a number", map[string]string{envJournalRetentionDays: "x"}, msgNotAnInteger},
+		{"a journal retention that is negative", map[string]string{envJournalRetentionDays: "-1"}, "CAPSA_JOURNAL_RETENTION_DAYS must be from 0 to 3650"},
+		{"a journal retention over ten years", map[string]string{envJournalRetentionDays: "3651"}, "CAPSA_JOURNAL_RETENTION_DAYS must be from 0 to 3650"},
 		{"a retention that is negative", map[string]string{envQueryLogRetentionDays: "-1"}, "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650"},
 		{"a retention over ten years", map[string]string{envQueryLogRetentionDays: "3651"}, "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650"},
 		{"a recipe that is neither v1 nor v2", map[string]string{envEmbeddingsRecipe: "v3"}, `CAPSA_EMBEDDINGS_RECIPE must be "v1" or "v2"`},
@@ -356,6 +360,7 @@ func TestQueryLogRetentionConfig(t *testing.T) {
 	cfg, err := LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, defaultQueryLogRetentionDays, cfg.QueryLogRetentionDays, "the default")
+	assert.Equal(t, defaultJournalRetentionDays, cfg.JournalRetentionDays, "the journal's default: ninety days")
 
 	for _, tt := range []struct {
 		env  string
@@ -368,6 +373,19 @@ func TestQueryLogRetentionConfig(t *testing.T) {
 	}
 	for _, days := range []string{"-1", "3651"} {
 		assert.Contains(t, refusal(t, map[string]string{envQueryLogRetentionDays: days}), "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650")
+	}
+	// The journal's retention has the query log's bound and the same reads.
+	for _, tt := range []struct {
+		env  string
+		want int
+	}{{"0", 0}, {"45", 45}, {"3650", maxQueryLogRetentionDays}} {
+		t.Setenv(envJournalRetentionDays, tt.env)
+		cfg, err = LoadConfig("")
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, cfg.JournalRetentionDays, "CAPSA_JOURNAL_RETENTION_DAYS=%s", tt.env)
+	}
+	for _, days := range []string{"-1", "3651"} {
+		assert.Contains(t, refusal(t, map[string]string{envJournalRetentionDays: days}), "CAPSA_JOURNAL_RETENTION_DAYS must be from 0 to 3650")
 	}
 
 	// A Config built by hand: zero keeps every row, and outside is refused.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -34,11 +35,11 @@ func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 	f := newFixture(t)
 	writer := f.endpoint(t, f.plain[tokenWriter])
 	reader := f.endpoint(t, f.plain[tokenReader])
-	writer.must(toolMemoryPut, fmt.Sprintf(`{"bundle":"notes","path":%q,"content":%q}`, journalMarked+".md", journalMarked))
+	writer.must(putTool.Name, fmt.Sprintf(`{"bundle":"notes","path":%q,"content":%q}`, journalMarked+".md", journalMarked))
 	writer.must(toolMemorySearch, fmt.Sprintf(`{"bundle":"notes","query":%q}`, journalMarked))
 	reader.must(toolMemoryGet, fmt.Sprintf(`{"bundle":"notes","path":%q}`, journalMarked))
 	reader.fails(toolMemoryGet, `{"bundle":"notes","path":"gone"}`)
-	reader.fails(toolMemoryPut, `{"bundle":"notes","path":"other","content":"x"}`)
+	reader.fails(putTool.Name, `{"bundle":"notes","path":"other","content":"x"}`)
 	unknown, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 		"params": map[string]any{"name": journalMarked, "arguments": map[string]any{"query": journalMarked}}})
 	require.NoError(t, err)
@@ -55,11 +56,11 @@ func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 	want := []struct {
 		name, bundle, status, token, actor string
 	}{
-		{toolMemoryPut, journalBundle, store.JournalAnswered, writerID, f.token(t, tokenWriter).Name},
+		{putTool.Name, journalBundle, store.JournalAnswered, writerID, f.token(t, tokenWriter).Name},
 		{toolMemorySearch, journalBundle, store.JournalAnswered, writerID, f.token(t, tokenWriter).Name},
 		{toolMemoryGet, journalBundle, store.JournalAnswered, readerID, f.token(t, tokenReader).Name},
 		{toolMemoryGet, journalBundle, store.JournalIsError, readerID, f.token(t, tokenReader).Name},
-		{toolMemoryPut, journalBundle, store.JournalRefused, readerID, f.token(t, tokenReader).Name},
+		{putTool.Name, journalBundle, store.JournalRefused, readerID, f.token(t, tokenReader).Name},
 		{unknownTool, "", store.JournalRefused, readerID, f.token(t, tokenReader).Name},
 		{toolMemoryWhoami, "", store.JournalAnswered, readerID, f.token(t, tokenReader).Name},
 	}
@@ -127,7 +128,7 @@ func TestJournalUnitReadsTheCall(t *testing.T) {
 	for raw, want := range args {
 		assert.Equal(t, want, bundleArg([]byte(raw)), "%s", raw)
 	}
-	skipped := map[string]string{toolMemoryPut: store.ScopeWrite}
+	skipped := map[string]string{putTool.Name: store.ScopeWrite}
 	bounds := argumentBounds{toolMemorySearch: {"query": 2}}
 	call := func(name, rawArgs string) *gomcp.CallToolRequest {
 		return &gomcp.CallToolRequest{Params: &gomcp.CallToolParamsRaw{Name: name, Arguments: []byte(rawArgs)}}
@@ -145,7 +146,7 @@ func TestJournalUnitReadsTheCall(t *testing.T) {
 		{"a tool's own error", store.JournalIsError, call(toolMemoryGet, `{}`), failed, nil},
 		{"the protocol failed the call", store.JournalRefused, call(toolMemoryGet, `{}`), nil, assert.AnError},
 		{"an argument over its bound", store.JournalRefused, call(toolMemorySearch, `{"query":"long"}`), failed, nil},
-		{"a tool the scopes leave out", store.JournalRefused, call(toolMemoryPut, `{}`), failed, nil},
+		{"a tool the scopes leave out", store.JournalRefused, call(putTool.Name, `{}`), failed, nil},
 	}
 	for _, c := range cases {
 		assert.Equal(t, c.outcome, journalOutcome(c.call, c.res, c.err, skipped, bounds), c.name)
