@@ -31,8 +31,9 @@ func (h *Handler) registerLogin(mux *http.ServeMux) {
 	// so from outside every method answers as an unknown path does — and
 	// each refusal is the server's to log.
 	bearer.MountLoopbackOnly(mux, bearer.RouteLogin, fromConsoleOrigin(h.login), h.onRefusal)
-	bearer.MountLoopbackOnly(mux, bearer.RouteLogout, bearer.WrapAdmin(h.svc, store.ScopeAdmin, http.HandlerFunc(h.logout)), h.onRefusal)
-	bearer.MountLoopbackOnly(mux, bearer.RouteMe, bearer.WrapAdmin(h.svc, store.ScopeAdmin, http.HandlerFunc(h.me)), h.onRefusal)
+	// The console's own two routes are behind no scope for a session: any live one, whatever the user's role.
+	bearer.MountLoopbackOnly(mux, bearer.RouteLogout, bearer.WrapAdminAs(h.svc, store.ScopeAdmin, "", http.HandlerFunc(h.logout)), h.onRefusal)
+	bearer.MountLoopbackOnly(mux, bearer.RouteMe, bearer.WrapAdminAs(h.svc, store.ScopeAdmin, "", http.HandlerFunc(h.me)), h.onRefusal)
 }
 
 // fromConsoleOrigin refuses a request that is not from the console's own
@@ -51,7 +52,9 @@ func fromConsoleOrigin(next http.HandlerFunc) http.Handler {
 // not open is 401 — the login unknown, the password wrong and the user
 // disabled are one answer — and one that has spent its failures is 429: the
 // user who mistyped four times is told to wait, not told the password is
-// wrong. The peer of RemoteAddr is what the throttle counts by.
+// wrong. A user of role user given no bundle is 403, and the answer says so:
+// the password was right, and the throttle counts nothing. The peer of
+// RemoteAddr is what the throttle counts by.
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	var req loginRequest
 	if err := httpx.ReadJSON(r, &req); err != nil {
@@ -68,6 +71,9 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusTooManyRequests, "too many failed logins; try again in a minute")
 	case errors.Is(err, service.ErrBadLogin):
 		httpx.WriteError(w, http.StatusUnauthorized, "the login or the password is wrong")
+	case errors.Is(err, store.ErrUserNoBundle):
+		// The password was right: the user is given no bundle, and the refusal names the cause and the way out.
+		httpx.WriteError(w, http.StatusForbidden, err.Error())
 	default:
 		respond(w, nil, err)
 	}
@@ -93,13 +99,15 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// meView is who the session belongs to: the console asks it first.
+// meView is who the session belongs to: the console asks it first. The bundles the session may see are
+// GET /api/admin/bundles, which answers a restricted session its bundles alone.
 type meView struct {
 	Login string `json:"login"`
+	Role  string `json:"role"`
 }
 
-// me answers the login of the session the cookie carries. A bearer is not a
-// login: 401 — the console's gate asks this route with the cookie alone.
+// me answers the login and the role of the session the cookie carries, a user's as an admin's. A bearer
+// is not a login: 401 — the console's gate asks this route with the cookie alone.
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	cookie, err := r.Cookie(bearer.SessionCookie)
 	if err != nil || cookie.Value == "" {
@@ -120,5 +128,5 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, meView{Login: u.Login})
+	httpx.WriteJSON(w, http.StatusOK, meView{Login: u.Login, Role: u.Role})
 }

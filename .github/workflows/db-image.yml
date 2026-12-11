@@ -1,9 +1,18 @@
 # The database image, ghcr.io/svetlovtech/capsa-db (Dockerfile.db): PostgreSQL
 # with pgvector and pg_textsearch, for the tests' server and for a compose
-# file. It is built and pushed when Dockerfile.db or its NOTICE changes on
-# main, and by hand (workflow_dispatch); on a pull request that changes them it
-# is built and never pushed. The tests of CI build it from their own tree and
-# name it in PG_IMAGE (ci.yml): they never depend on a published one.
+# file. It is built and pushed when Dockerfile.db, its ignore file, its NOTICE
+# or this file changes on main, and by hand (workflow_dispatch); on a pull
+# request that changes them, and by hand on a branch, it is built and never
+# pushed. The tests of CI build it from their own tree and name it in
+# PG_IMAGE (ci.yml): they never depend on a published one.
+#
+# The image is for linux/amd64 and linux/arm64, each built on the processor it
+# runs on — two jobs of one matrix, no emulation: the build runs apt-get in the
+# target's root filesystem, which under an emulator is slow and fails at
+# random. On main a leg pushes its platform's image by digest, under no tag;
+# the job that needs both legs joins the two under the two tags in one command,
+# so a tag moves only when both stand. Elsewhere a leg loads its image into the
+# runner's docker and pushes nothing.
 #
 # Every action is pinned to its commit with its release beside it, and every
 # checkout keeps no credential on the runner (AGENTS.md, §0).
@@ -16,11 +25,13 @@ on:
       - "Dockerfile.db"
       - "Dockerfile.db.dockerignore"
       - "docs/licenses/CAPSA-DB-NOTICE.txt"
+      - ".github/workflows/db-image.yml"
   pull_request:
     paths:
       - "Dockerfile.db"
       - "Dockerfile.db.dockerignore"
       - "docs/licenses/CAPSA-DB-NOTICE.txt"
+      - ".github/workflows/db-image.yml"
   workflow_dispatch:
 
 # Nothing is granted by default: every job declares what it needs.
@@ -31,16 +42,36 @@ concurrency:
   group: db-image-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  IMAGE: ghcr.io/svetlovtech/capsa-db
+
 jobs:
-  # The pins are release.yml's, looked up on 2026-12-05; Dependabot moves both.
-  # The image is for linux/amd64: it runs elsewhere through emulation.
+  # The pins are release.yml's, looked up on 2026-12-05; Dependabot moves them.
+  # A leg's runner is GitHub's own for its processor (GitHub-hosted runners
+  # reference, read on 2026-12-11: Linux arm64, 4 CPU, 16 GB, ubuntu-24.04-arm).
   image:
-    name: Image (ghcr.io/svetlovtech/capsa-db)
-    runs-on: ubuntu-latest
+    name: Image (linux/${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
       packages: write
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            machine: x86_64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: aarch64
+    # One name a leg. The outputs of a matrix are combined, and a leg's empty
+    # value does not override another leg's (workflow syntax for GitHub
+    # Actions, read on 2026-12-11).
+    outputs:
+      amd64: ${{ steps.digest.outputs.amd64 }}
+      arm64: ${{ steps.digest.outputs.arm64 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,35 +81,145 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Two tags move together at every build: the commit's, and 17, the
-      # PostgreSQL major of the base. The second is what internal/testdb runs
-      # when PG_IMAGE names none; it moves with the FROM line of Dockerfile.db.
-      - name: Docker metadata
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ghcr.io/svetlovtech/capsa-db
-          flavor: |
-            latest=false
-          tags: |
-            type=sha,format=long
-            type=raw,value=17
-
-      # A pull request reads the cache and writes none (zizmor's cache
-      # poisoning): a build that ships reads nothing a stranger may have put.
-      - name: Build and push
+      # On main: this platform's image, pushed by digest and under no tag —
+      # one build on its own runner, the way a multi-platform image is built
+      # on native runners (docs.docker.com, the reference of docker buildx
+      # build: the output type image with push-by-digest). The tags are the
+      # next job's. The cache is written from main alone: a build that ships
+      # reads nothing a pull request may have written (zizmor's cache
+      # poisoning).
+      - name: Build and push by digest
+        id: push
+        if: github.ref == 'refs/heads/main'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Dockerfile.db
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          cache-from: type=gha,scope=capsa-db
-          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=capsa-db' || '' }}
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=capsa-db-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=capsa-db-${{ matrix.arch }}
+
+      # Elsewhere — a pull request, a dispatch on a branch: loaded into the
+      # runner's docker and never pushed. A pull request reads the cache and
+      # writes none.
+      - name: Build and load (never pushed)
+        id: load
+        if: github.ref != 'refs/heads/main'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile.db
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: capsa-db:leg
+          cache-from: type=gha,scope=capsa-db-${{ matrix.arch }}
+
+      # What the registry named the pushed image; a loaded image has no digest
+      # in a registry, and its ID stands in — the next job only checks that
+      # both legs answered.
+      - name: The image's digest
+        id: digest
+        env:
+          ARCH: ${{ matrix.arch }}
+          VALUE: ${{ steps.push.outputs.digest || steps.load.outputs.imageid }}
+        run: echo "$ARCH=$VALUE" >> "$GITHUB_OUTPUT"
+
+      # The proof, on the leg's own processor: the image starts with
+      # pg_textsearch preloaded, both extensions stand in it, and the server
+      # names the leg's processor. On main it is what was pushed, pulled back
+      # by its digest; elsewhere the loaded image. The command line is the one
+      # the documents show (docs/postgresql.md, §1). It waits on TCP: the
+      # image's entrypoint starts a first server on the socket alone. Nothing
+      # else is proved here — the suite with a server stays in ci.yml.
+      - name: The proof
+        env:
+          REF: ${{ github.ref == 'refs/heads/main' && format('{0}@{1}', env.IMAGE, steps.push.outputs.digest) || 'capsa-db:leg' }}
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            docker pull --quiet "$REF" > /dev/null
+          fi
+          docker run -d --rm --name capsa-db-proof -e POSTGRES_HOST_AUTH_METHOD=trust "$REF" \
+            postgres -c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain \
+            -c pg_stat_statements.track_utility=off -c auto_explain.log_parameter_max_length=0 \
+            -c auto_explain.log_min_duration=-1 > /dev/null
+          trap 'docker stop capsa-db-proof > /dev/null 2>&1 || true' EXIT
+          ready=""
+          for _ in $(seq 60); do
+            if docker exec capsa-db-proof pg_isready -U postgres -h 127.0.0.1 > /dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test -n "$ready" || { echo "::error::the server did not answer in 60 seconds"; exit 1; }
+          sql() { docker exec capsa-db-proof psql -U postgres -h 127.0.0.1 -v ON_ERROR_STOP=1 -At "$@"; }
+          sql -c "CREATE EXTENSION vector"
+          sql -c "CREATE EXTENSION pg_textsearch"
+          sql -c "SELECT extname || ' ' || extversion FROM pg_extension WHERE extname IN ('vector', 'pg_textsearch') ORDER BY extname"
+          version="$(sql -c 'SELECT version()')"
+          echo "$version"
+          case "$version" in
+            *"$MACHINE"*) echo "the server names the leg's processor: $MACHINE" ;;
+            *) echo "::error::the server does not name the leg's processor ($MACHINE)"; exit 1 ;;
+          esac
+
+  # The two tags move together, from one command, when both legs stand: the
+  # commit's, and 17, the PostgreSQL major of the base. The second is what
+  # internal/testdb runs when PG_IMAGE names none; it moves with the FROM line
+  # of Dockerfile.db. Elsewhere there is nothing to join — the two images were
+  # never pushed — so the job checks that both legs answered, and pushes nothing.
+  tags:
+    name: Tags (sha-<commit>, 17)
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+      contents: read
+    steps:
+      - name: Both legs answered
+        env:
+          AMD64: ${{ needs.image.outputs.amd64 }}
+          ARM64: ${{ needs.image.outputs.arm64 }}
+        run: |
+          set -euo pipefail
+          test -n "$AMD64" || { echo "::error::the linux/amd64 leg answered no image"; exit 1; }
+          test -n "$ARM64" || { echo "::error::the linux/arm64 leg answered no image"; exit 1; }
+          test "$AMD64" != "$ARM64" || { echo "::error::both legs answered the same image"; exit 1; }
+          echo "linux/amd64: $AMD64"
+          echo "linux/arm64: $ARM64"
+
+      - name: Set up Docker Buildx
+        if: github.ref == 'refs/heads/main'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # One command makes the list of the two images and puts both tags on it.
+      - name: Join the two under the two tags
+        if: github.ref == 'refs/heads/main'
+        env:
+          AMD64: ${{ needs.image.outputs.amd64 }}
+          ARM64: ${{ needs.image.outputs.arm64 }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create \
+            -t "$IMAGE:sha-$GITHUB_SHA" -t "$IMAGE:17" \
+            "$IMAGE@$AMD64" "$IMAGE@$ARM64"
+          docker buildx imagetools inspect "$IMAGE:17"

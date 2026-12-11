@@ -82,8 +82,9 @@ Structural columns (the filters, the listings and the pages need them):
 | `query_log` | `mode`, `latency_ms`, `results`, `top_score`, `at`; `data`: the hit keys (at most eight `slug/path` — the concepts a search answered; identifiers, never a text) | "do the agents use it?" |
 | `usage` | `day`, `role`, `kind`, `model`, `host`, `calls`, `errors`, `texts`, `tokens`, `no_usage` | what the providers were asked, counted a day: a day, names and counts — `host` is hostname and port alone, never the user info of an address |
 | `concept_reads` | `concept_id`, `shown_vector`, `shown_word`, `shown_w`, `opened`, `last_shown_at`, `last_opened_at` | a concept's reads: how many times a search's answer showed it by each leg and at what places, how many times it was opened directly, and when each last happened — counts and stamps, no text; no search reads them |
-| `users` | `login`, `password_hash`, `created_at`, `disabled_at` | the console's accounts; `password_hash` is PBKDF2-HMAC-SHA-256 of the password — a stored verifier, which lets whoever holds the database guess the password offline; `login` is unique by index |
+| `users` | `login`, `password_hash`, `created_at`, `disabled_at`, `role` | the console's accounts; `password_hash` is PBKDF2-HMAC-SHA-256 of the password — a stored verifier, which lets whoever holds the database guess the password offline; `login` is unique by index; `role` is `admin` or `user` |
 | `sessions` | `hash`, `created_at`, `expires_at`, `last_seen_at` | a sign-in; `hash` is the SHA-256 of a 32-byte random token its holder alone carries, so nothing stored opens a session |
+| `user_bundles` | `user_id`, `bundle_id` | the bundles a console user is given: ids alone, no text; a row goes with its user or its bundle |
 | `tags`, `concept_tags`, `meta`, `counters` | a tag's `name`; `meta`'s `embedding-model` (the model the chunks were last indexed with); the query log's counters | the search by tag; the identity of the vectors; the order of the change feed |
 
 A concept of `type: Skill` is an ordinary concept, served by nothing.
@@ -230,7 +231,21 @@ the name. Every sentence of this section is held by a test, in
 - **The cookie is read by the admin API alone**, only on a request from the
   console's own origin (`Sec-Fetch-Site: same-origin` or `none`, or an `Origin`
   whose host is `Host`) from a loopback peer — and there it acts as a token with
-  the `admin` scope and no bundle restriction. `/mcp` reads no cookie.
+  the user's role: an admin's with the `admin` scope and no bundle restriction; a
+  user's with `read` and `write` over the bundles they are given and no `admin`.
+  `/mcp` reads no cookie, and `/api/v1` reads none: it takes a bearer alone.
+- **A user has a role, `admin` or `user`** (`capsa user add --role`,
+  `capsa user role`). A user works in the bundles they are given
+  (`capsa user bundles`): reads and writes there, and a bundle they are not
+  given is 404, as an unknown one; every route of the whole installation —
+  tokens, users, status, logs, the making and the deleting of a bundle — is 403.
+  The grants are read at each request, so one given or taken is seen at the
+  next request. A user is given at least one bundle, and the last admin is never
+  demoted: one statement guards it, so two admins demoting themselves at once
+  leave one. A user made before the role was recorded is an admin. A user whose
+  last bundle is deleted is closed out: the next request of a live session of
+  theirs is 401, and the login is 403 naming the cause — the password was
+  right, so the throttle counts nothing.
 - **A page of another site can spend neither a password nor a session.** The
   login from another origin is 403 with nothing read, hashed or written; with
   the cookie, a write on the admin API from another origin is 403 before the
@@ -252,8 +267,10 @@ the name. Every sentence of this section is held by a test, in
   user as `user:<login>` when it opens, and a write made from the console is
   audited as `admin:user:<login>`: the session carries the login of its user.
   A refusal carries `reason: password`,
-  `disabled` or `throttled` and the peer, and names the user only when the login
-  exists — a password typed into the login's field reaches no row.
+  `disabled`, `throttled` or `no_bundle` and the peer, and names the user only
+  when the login exists — a password typed into the login's field reaches no row.
+  `user.add`, `user.role` and `user.bundles` carry the login, the role and the
+  slugs of the grant.
 - **The first user comes from `capsa user add` alone.** No route makes one, and
   while none exists every login answers 401 and nothing of the admin API is open.
 
