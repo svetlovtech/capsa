@@ -116,7 +116,15 @@ func TestV1Routes(t *testing.T) {
 			path += v1Query(rt.pattern)
 		}
 		r := call(t, f.h, rt.method, path, f.full, v1Body(rt))
+		if rt.doc.archive {
+			r = archiveCall(t, f, rt, path)
+		}
 		require.Equal(t, status, r.status, "%s %s: %s", rt.method, rt.pattern, r.raw)
+		if rt.doc.archive && rt.method == http.MethodGet {
+			// An export's archive was read as one; it has no schema to check against.
+			assert.Equal(t, http.StatusForbidden, call(t, f.h, rt.method, path, f.writer, "").status, "GET %s without the scope", rt.pattern)
+			continue
+		}
 		derived, err := schemaType(rt.doc.answer)
 		require.NoError(t, err)
 		validator, err := derived.Resolve(nil)
@@ -149,6 +157,27 @@ func TestV1Routes(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, call(t, f.h, rt.method, path, without, v1Body(rt)).status, "%s %s without the scope", rt.method, rt.pattern)
 	}
 }
+
+// archiveCall is the call of a line that carries an archive, for TestV1Routes: an import takes one in
+// its body under application/gzip — the seeded concept's file, stored over itself: nothing changes — and
+// answers its stats, which the walk checks as any JSON; an export answers an archive, read as one.
+func archiveCall(t *testing.T, f v1Fix, rt route, path string) resp {
+	t.Helper()
+	if rt.method == http.MethodGet {
+		out := callBytes(t, f.h, rt.method, path, f.full, "", nil)
+		require.Equal(t, mimeGzip, out.contentType, string(out.body))
+		_, entries := exportHead(t, out.body)
+		require.Contains(t, archiveNames(entries), "index.md")
+		return resp{status: out.status, raw: "<an archive>"}
+	}
+	in := callBytes(t, f.h, rt.method, path, f.full, mimeGzip, archiveOf(t, file("howto/x.md", seededX)))
+	var body any
+	_ = json.Unmarshal(in.body, &body)
+	return resp{status: in.status, raw: string(in.body), body: body}
+}
+
+// seededX is the concept newV1Fix stores in each bundle.
+const seededX = "---\ntype: How-to\n---\nДеплой\nШаг один.\n"
 
 // v1Query is what a read of the seeded flow asks beside its path.
 func v1Query(pattern string) string {

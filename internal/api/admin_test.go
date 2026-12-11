@@ -234,7 +234,7 @@ func TestAdminForeignBundleIsUnknown(t *testing.T) {
 			"%s: a read-only token gets the scope's 403", name)
 	}
 	for _, name := range []string{
-		"PUT /bundles/{slug}/concepts/{path...}", "DELETE /bundles/{slug}", "POST /bundles/{slug}/lint/fix",
+		"PUT /bundles/{slug}/concepts/{path...}", "DELETE /bundles/{slug}", "POST /bundles/{slug}/lint/fix", "POST /bundles/{slug}/import",
 		"POST /bundles/{slug}/tasks", "POST /bundles/{slug}/tasks/claim", "POST /bundles/{slug}/tasks/claim-next",
 		"POST /bundles/{slug}/tasks/renew", "POST /bundles/{slug}/tasks/complete", "POST /bundles/{slug}/tasks/fail",
 		"POST /bundles/{slug}/tasks/release", "POST /bundles/{slug}/tasks/cancel", "POST /bundles/{slug}/tasks/reopen",
