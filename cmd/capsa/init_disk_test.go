@@ -19,13 +19,24 @@ func fedDisk(t *testing.T, table string, files map[string]string) (mountTable, b
 	require.NoError(t, os.WriteFile(mountTable, []byte(table), 0o600))
 	for name, text := range files {
 		path := filepath.Join(blockDir, name)
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		makeBlockDir(t, filepath.Dir(path))
 		require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
 	}
 	prevTable, prevBlock := initMountTable, initBlockDir
 	initMountTable, initBlockDir = mountTable, blockDir
 	t.Cleanup(func() { initMountTable, initBlockDir = prevTable, prevBlock })
 	return mountTable, blockDir
+}
+
+// makeBlockDir makes a directory of the block directory's tree. /sys/block names a
+// device's directory major:minor, a name NTFS refuses: where it cannot stand, the
+// test skips and says why — the mount table is Linux's, and nothing is red there.
+func makeBlockDir(t *testing.T, path string) {
+	t.Helper()
+	err := os.MkdirAll(path, 0o700)
+	if err != nil {
+		t.Skipf("the block directory's %s cannot be made on this filesystem: %v", filepath.Base(path), err)
+	}
 }
 
 // fedRootEncrypted: the root as a mount of gocryptfs, so every directory under it says yes.
@@ -84,7 +95,7 @@ func TestDiskEncryptionIsReadFromTheMountTable(t *testing.T) {
 // The mount that holds the directory is the longest one, and a mount point with a space is read as written.
 func TestDiskEncryptionTakesTheMountThatHoldsTheDirectory(t *testing.T) {
 	_, block := fedDisk(t, "", nil)
-	require.NoError(t, os.MkdirAll(filepath.Join(block, "8:1"), 0o700))
+	makeBlockDir(t, filepath.Join(block, "8:1"))
 	root := "30 2 8:1 / / rw - ext4 /dev/sda1 rw\n"
 	enc := "40 30 0:53 / /srv/my\\040data rw - fuse.gocryptfs gocryptfs /enc rw\n"
 	table := root + enc
