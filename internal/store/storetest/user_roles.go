@@ -132,7 +132,9 @@ func UserRoles(t *testing.T, newStore Factory) {
 		live := mustSession(t, r, ada, 44, sessionTTL)
 		sess, err := r.GetSession(ctx, live.Hash)
 		require.NoError(t, err)
-		assert.Equal(t, ada.Bundles, sess.Grants, "the session answers the grants as the user's row does")
+		// The session reads the grants under the primary key of the bases, the user's row in slug order: the
+		// grants and their levels are the same, and the order is each read's own.
+		assert.ElementsMatch(t, ada.Bundles, sess.Grants, "the session answers the grants of the user's row")
 
 		rows := func() int {
 			all, err := r.RecentAudit(ctx, 100)
@@ -152,7 +154,7 @@ func UserRoles(t *testing.T, newStore Factory) {
 		assert.Equal(t, before+1, rows(), "one row for the level that moved")
 		sess, err = r.GetSession(ctx, live.Hash)
 		require.NoError(t, err)
-		assert.Equal(t, []store.Grant{{ID: docs.ID, Slug: "docs", Level: store.LevelWrite}, {ID: ops.ID, Slug: "ops", Level: store.LevelRead}}, sess.Grants)
+		assert.ElementsMatch(t, []store.Grant{{ID: docs.ID, Slug: "docs", Level: store.LevelWrite}, {ID: ops.ID, Slug: "ops", Level: store.LevelRead}}, sess.Grants)
 
 		// A grant with no level is written at write, the column's default.
 		require.NoError(t, r.SetUserBundles(ctx, ada.ID, grantsOf(ops.ID), audit))
