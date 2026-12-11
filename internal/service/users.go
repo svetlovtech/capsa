@@ -417,6 +417,9 @@ func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role st
 	if !ValidPassword(password) {
 		return nil, ErrBadPassword
 	}
+	if !ValidRole(role) {
+		return nil, ErrBadRole
+	}
 	ids, err := s.bundlesBySlug(ctx, role, slugs)
 	if err != nil {
 		return nil, err
