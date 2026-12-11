@@ -329,10 +329,11 @@ func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, ch
 	if err != nil {
 		return fmt.Errorf("upsert concept: %w", err)
 	}
-	// A task whose file names no rank keeps the stored one, and takes its created_at when it has none.
+	// A task whose file names no rank keeps the stored one, and takes its created_at when it has none. A concept of
+	// another type carries no rank, whatever it carried as a task.
 	args := []any{c.Type, c.Status, c.ContentHash, stored.Version + 1, key, raw, isTask, rank, stored.CreatedAt.UnixMilli(), stored.ID, stored.Version}
 	query := `UPDATE concepts SET type = $1, status = $2, content_hash = $3, version = $4, near_queued = $5, updated_at = now(), data = $6::jsonb,
-		rank = CASE WHEN NOT $7 THEN rank WHEN $8::bigint IS NOT NULL THEN $8::bigint ELSE COALESCE(rank, $9::bigint) END
+		rank = CASE WHEN NOT $7 THEN NULL WHEN $8::bigint IS NOT NULL THEN $8::bigint ELSE COALESCE(rank, $9::bigint) END
 		WHERE id = $10 AND version = $11`
 	rule, token, guarded := leaseRule(o, len(args)+1)
 	why := []any{stored.ID}
