@@ -332,7 +332,9 @@ The vector column has no width, so its index is over the expression that casts
 to the provider's width, under a predicate that keeps out every vector of
 another width. The search names the same expression and the same predicate, as
 pgvector's README asks. A vector of another width is never ranked: it stays
-pending until it is made again.
+pending until it is made again. The width `n` is at most 2,000 — pgvector's
+index over `vector` takes no more; wider is not built (its README at v0.8.7,
+read 2026-12-11), and the configuration refuses it.
 
 pg_textsearch is the administrator's or the image's (§1). A database without
 it is brought no further than the tables, and the start answers `the
