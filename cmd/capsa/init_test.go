@@ -306,6 +306,24 @@ func TestInitAgainKeepsTheEnvFile(t *testing.T) {
 	require.Len(t, docker.ups, 1, "`up -d` runs again: nothing moves in a running installation")
 }
 
+// An address whose host cannot be read — not-a-url — leaves the provider view out of the document: the
+// stopped diagnostic says the address stands and its host cannot be named, instead of stopping for a nil view.
+// An address whose host cannot be read — not-a-url — leaves the provider view out of the document: the
+// stopped diagnostic says the address stands and its host cannot be named, instead of stopping for a nil view.
+func TestInitStoppedDocSurvivesAnAddressWithoutAHost(t *testing.T) {
+	clearSettings(t)
+	home := t.TempDir()
+	docker := &fakeDocker{}
+	useDocker(t, docker)
+	useProbe(t, refused)
+	require.NoError(t, os.WriteFile(filepath.Join(home, initEnvName), []byte("CAPSA_EMBEDDINGS_BASE_URL=not-a-url\n"), 0o600))
+
+	code, out := runArgs(t, "init", "--home", home, "--docker", "--yes")
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Contains(t, out.stderr, "init stopped at configuration", "the configuration refuses the address, and the stopped document stands")
+	assert.Contains(t, out.stderr, "embeddings: a base URL is set — its host cannot be named; check its address in the env file")
+}
+
 // A compose file that is not the binary's is kept until --yes, the other one untouched.
 func TestInitKeepsAComposeFileThatIsNotTheBinarys(t *testing.T) {
 	clearSettings(t)

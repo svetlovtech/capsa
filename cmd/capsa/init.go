@@ -76,8 +76,8 @@ const (
 	initKeyDataGID          = "CAPSA_DATA_GID"
 	// initFromEnv is the prefix of the settings written from init's environment as they are; initRerankFromEnv,
 	// the reranker's — a rerun carries them as it carries the embeddings'.
-	initFromEnv        = "CAPSA_EMBEDDINGS_"
-	initRerankFromEnv  = "CAPSA_RERANK_"
+	initFromEnv       = "CAPSA_EMBEDDINGS_"
+	initRerankFromEnv = "CAPSA_RERANK_"
 
 	initLocalProfile = "local-embeddings"
 )
@@ -1073,6 +1073,10 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 		_, _ = fmt.Fprintf(w, "embeddings: the local model of the %s profile, for the server in the container — a CLI on this host embeds with it "+
 			"once CAPSA_EMBEDDINGS_BASE_URL=http://%s:8081/v1 is in the env file\n", initLocalProfile, loopbackHost)
 	case "set":
+		if doc.EmbeddingsProvider == nil {
+			_, _ = fmt.Fprintln(w, "embeddings: a base URL is set — its host cannot be named; check its address in the env file")
+			break
+		}
 		_, _ = fmt.Fprintf(w, "embeddings: %s — every text of a bundle reaches it; a key is in the env file: %s\n",
 			doc.EmbeddingsProvider.Host, initYesNo(doc.EmbeddingsProvider.Key))
 	}
