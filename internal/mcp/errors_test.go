@@ -57,6 +57,54 @@ func TestErrorsSayWhatToDoNext(t *testing.T) {
 	}
 }
 
+// TestForeignBundleIsUnknownOnWrites: a write of a token restricted to one bundle names a foreign
+// bundle as an unknown one. Every write tool is asked twice, with a bundle the token may not touch
+// and with a slug that does not exist, and the two answers are alike, byte for byte. Its own bundle
+// reaches every tool, and a token without the write scope gets the scope's refusal.
+func TestForeignBundleIsUnknownOnWrites(t *testing.T) {
+	f := newFixture(t)
+	for _, slug := range []string{opsBundle, "beta"} {
+		f.put(t, slug, "notes/a", "---\ntype: Note\n---\n## One\n\ntext\n")
+		f.put(t, slug, "tasks/t", "---\ntype: Task\ntitle: T\n---\nBody.\n")
+	}
+	const bearer = `"B"` // the bundle of a call: beta is foreign to the token, ops is its own
+	calls := []struct{ name, tool, args string }{
+		{"a put", toolMemoryStore, `{"bundle":` + bearer + `,"path":"notes/x","content":"---\ntype: Note\n---\nX.\n"}`},
+		{"an edit", toolMemoryEdit, `{"bundle":` + bearer + `,"path":"notes/a","section":"One","content":"x","append":true}`},
+		{"a deprecate", toolMemoryDeprecate, `{"bundle":` + bearer + `,"path":"notes/a"}`},
+		{"a lint fix", toolOKFLint, `{"bundle":` + bearer + `,"fix":"apply"}`},
+		{"a task's creation", toolTaskCreate, `{"bundle":` + bearer + `,"path":"tasks/new","title":"New"}`},
+		{"a claim", toolTaskClaim, `{"bundle":` + bearer + `,"path":"tasks/t"}`},
+		{"the next task of a bundle", toolTaskClaim, `{"bundle":` + bearer + `,"next":true}`},
+		{"a completion", toolTaskUpdate, `{"bundle":` + bearer + `,"path":"tasks/t","action":"complete"}`},
+		{"a failure", toolTaskUpdate, `{"bundle":` + bearer + `,"path":"tasks/t","action":"fail","reason":"x"}`},
+		{"a cancel", toolTaskUpdate, `{"bundle":` + bearer + `,"path":"tasks/t","action":"cancel"}`},
+		{"a release", toolTaskUpdate, `{"bundle":` + bearer + `,"path":"tasks/t","action":"release"}`},
+		{"a release with a handoff", toolTaskUpdate, `{"bundle":` + bearer + `,"path":"tasks/t","action":"release","handoff":"where it stopped"}`},
+		{"a reopen", toolTaskUpdate, `{"bundle":` + bearer + `,"path":"tasks/t","action":"reopen"}`},
+		{"a note", toolTaskNote, `{"bundle":` + bearer + `,"path":"tasks/t","text":"x"}`},
+	}
+	asks := func(c struct{ name, tool, args string }, slug string) string {
+		return strings.ReplaceAll(c.args, bearer, `"`+slug+`"`)
+	}
+	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-writer", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
+	require.NoError(t, err)
+	e := f.endpoint(t, restricted)
+	reader := f.endpoint(t, f.plain[tokenReader])
+	for _, c := range calls {
+		t.Run(c.name, func(t *testing.T) {
+			foreign := e.fails(c.tool, asks(c, "beta"))
+			unknown := e.fails(c.tool, asks(c, "ghost"))
+			assert.Equal(t, strings.ReplaceAll(unknown, "ghost", "beta"), foreign, "a foreign bundle answers as an unknown one")
+			assert.Contains(t, foreign, "Error: "+c.tool+": capsa: bundle not found: beta; memory_whoami lists the bundles this token may read")
+			assert.NotContains(t, foreign, "may not access")
+			_, own := e.call(c.tool, asks(c, opsBundle))
+			assert.NotContains(t, own, "bundle not found", "its own bundle reaches the tool: %s", own)
+			assert.Contains(t, reader.fails(c.tool, asks(c, "beta")), `has no "write" scope`, "the scope's refusal comes first")
+		})
+	}
+}
+
 // TestBoundLimitSaysDefaultAndRange: the schema's refusal is the SDK's own —
 // the one answer a wrong limit gets, with no tool name and in the SDK's
 // words — so the description of every bounded limit says the default and the

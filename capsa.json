@@ -1,22 +1,22 @@
 {
-    "version": "0.4.0",
+    "version": "0.5.1",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/svetlovtech/capsa/releases/download/v0.4.0/capsa_0.4.0_windows_amd64.zip",
+            "url": "https://github.com/svetlovtech/capsa/releases/download/v0.5.1/capsa_0.5.1_windows_amd64.zip",
             "bin": [
                 "capsa.exe"
             ],
-            "hash": "410736d03c3b3dd895b5d245e1229322c269515bd7860dc2fca76e75fe949ce0"
+            "hash": "92b64544e1db25f37c05a7acf2dfa6833ae252c729a2d768b350b9d9fdd5f761"
         },
         "arm64": {
-            "url": "https://github.com/svetlovtech/capsa/releases/download/v0.4.0/capsa_0.4.0_windows_arm64.zip",
+            "url": "https://github.com/svetlovtech/capsa/releases/download/v0.5.1/capsa_0.5.1_windows_arm64.zip",
             "bin": [
                 "capsa.exe"
             ],
-            "hash": "dd01e64e7bd1a9d497cefd88aa970372e8027b432586da686e1c42e6c8bbb166"
+            "hash": "09426e5ffa3f109dd2bbafb0e20f7e0677e4ea0d9bbdadd7f9bca9194bba3805"
         }
     },
     "homepage": "https://svetlovtech.github.io/capsa/",
     "license": "Apache-2.0",
-    "description": "A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP."
+    "description": "A memory and knowledge base for AI agents: OKF markdown in PostgreSQL, searched by meaning and by words, served over MCP."
 }

@@ -2,27 +2,28 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/bearer"
-	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // The console's login over HTTP: the cookie, the origin check, the
@@ -34,13 +35,14 @@ const (
 	aliceBad      = `{"login":"alice","password":"wrong password"}`
 )
 
-// from is a request to h from a loopback peer, as the browser sends it: the
-// console's site named. The headers given replace the site. httptest's own
-// peer is not loopback and its request names no site: both are refused.
+// from is a request to h from a loopback peer, as the browser sends it: under
+// a loopback host and the console's site named. The headers given replace the
+// site. httptest's own peer is not loopback, its request names another host and
+// names no site: all three are refused.
 func from(t *testing.T, method, path, body string, headers ...string) *http.Request {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
-	req.RemoteAddr = "127.0.0.1:4000"
+	req.RemoteAddr, req.Host = "127.0.0.1:4000", "127.0.0.1:8116"
 	req.Header.Set(headerSecFetchSite, "same-origin")
 	for i := 0; i+1 < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
@@ -236,6 +238,17 @@ func TestLoginRoutesAnswerLoopbackAlone(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, outside(http.MethodGet, "/api/admin/bundles", "").Code)
 	assert.Equal(t, http.StatusOK, outside(http.MethodGet, "/api/admin/bundles", credentialBearer).Code)
 
+	// From loopback under another host: the same 404, and nothing of the login
+	// runs — four wrong passwords under that name spend none of the failures.
+	for _, host := range []string{"console.example.test:8116", "192.0.2.1:8116"} {
+		for range 4 {
+			req := from(t, http.MethodPost, "/api/admin/login", aliceBad)
+			req.Host = host
+			assert.Equal(t, http.StatusNotFound, write(h, req).Code, host)
+		}
+	}
+	assert.Equal(t, http.StatusNoContent, write(h, from(t, http.MethodPost, "/api/admin/login", aliceGood)).Code, "the good login is not throttled")
+
 	// Every other method too: from outside each method reads as an unknown path — the status, the
 	// headers, the body — and from loopback a wrong one keeps the mux's 405 with Allow.
 	assert.Equal(t, Prefix+"/login", bearer.RouteLogin.Pattern)
@@ -377,55 +390,82 @@ func TestASessionIsNotSpentByAnotherSite(t *testing.T) {
 	assert.Equal(t, map[string]any{fieldLogin: userAlice}, me.obj())
 }
 
-// deadStore is a store whose server is a port nobody listens on: every
-// request to the graph fails.
-func deadStore(t *testing.T) *store.Repo {
+// deadStore is the store of a database whose pool is closed: every question
+// of it fails at once, and nothing reopens.
+func deadStore(t *testing.T) store.Store {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	c, err := helixdb.New("http://" + l.Addr().String())
-	require.NoError(t, err)
-	require.NoError(t, l.Close())
-	t.Cleanup(func() { _ = c.Close() })
-	return store.New(c)
+	st, db, _ := teststore.StoreOnDB(t)
+	require.NoError(t, db.Close())
+	return st
 }
 
-// markerTransport refuses, before they leave, the requests whose body
-// carries the marker — and passes everything else unread.
-type markerTransport struct {
-	base   http.RoundTripper
-	mu     sync.Mutex
-	marker string
+// secretStore is a store that records every string its user and session
+// questions carry — a login's name, a session's hash, a user's id — and
+// whose one read or one delete fails when armed: the gate's read goes
+// through, the handler's question after it fails. What reaches the store is
+// the statement's arguments.
+type secretStore struct {
+	store.Store
+
+	mu         sync.Mutex
+	saw        []string
+	failUser   atomic.Bool
+	failLogout atomic.Bool
 }
 
-func (m *markerTransport) mark(marker string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.marker = marker
+func (r *secretStore) note(vs ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.saw = append(r.saw, vs...)
 }
 
-func (m *markerTransport) allow() { m.mark("") }
+func (r *secretStore) strings() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.saw...)
+}
 
-func (m *markerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	m.mu.Lock()
-	mark := m.marker
-	m.mu.Unlock()
-	if mark != "" && req.Body != nil {
-		body, err := io.ReadAll(req.Body)
-		if err == nil {
-			req.Body = io.NopCloser(bytes.NewReader(body))
-			if bytes.Contains(body, []byte(mark)) {
-				return nil, errors.New("refused at the door")
-			}
-		}
+func (r *secretStore) CreateUser(ctx context.Context, login, passwordHash string, audit *store.AuditRow) (*store.User, error) {
+	r.note(login, passwordHash)
+	return r.Store.CreateUser(ctx, login, passwordHash, audit)
+}
+
+func (r *secretStore) GetUser(ctx context.Context, id string) (*store.User, error) {
+	r.note(id)
+	if r.failUser.Load() {
+		return nil, errors.New("refused: the user")
 	}
-	return m.base.RoundTrip(req)
+	return r.Store.GetUser(ctx, id)
+}
+
+func (r *secretStore) GetUserByLogin(ctx context.Context, login string) (*store.User, error) {
+	r.note(login)
+	return r.Store.GetUserByLogin(ctx, login)
+}
+
+func (r *secretStore) CreateSession(ctx context.Context, userID, hash string, ttl time.Duration, audit *store.AuditRow) (*store.Session, error) {
+	r.note(userID, hash)
+	return r.Store.CreateSession(ctx, userID, hash, ttl, audit)
+}
+
+func (r *secretStore) GetSession(ctx context.Context, hash string) (*store.Session, error) {
+	r.note(hash)
+	return r.Store.GetSession(ctx, hash)
+}
+
+func (r *secretStore) DeleteSession(ctx context.Context, hash string, audit *store.AuditRow) error {
+	r.note(hash)
+	if r.failLogout.Load() {
+		return errors.New("refused: the session")
+	}
+	return r.Store.DeleteSession(ctx, hash, audit)
 }
 
 // No answer and no log line of the login's routes carries a password or a session's token — on the
 // paths that say an error: a store that fails under the login and under the gate, a logout whose
 // delete fails, a /me whose read of the user fails, and a body that is not JSON, cut inside the
-// password.
+// password. No password and no token's plaintext reaches the store either: the store's questions
+// carry the login's name and the hashes alone.
 func TestAFailingStoreCarriesNoSecretToTheLogOrTheAnswer(t *testing.T) {
 	var logs bytes.Buffer
 	previous := slog.Default()
@@ -457,14 +497,10 @@ func TestAFailingStoreCarriesNoSecretToTheLogOrTheAnswer(t *testing.T) {
 
 	// The two lines of the handlers — a logout whose delete fails, a /me
 	// whose read of the user fails — need a store that fails after the gate's
-	// read: a transport that refuses the requests whose body carries a marker.
-	base := testdb.New(t)
-	tr := &markerTransport{base: http.DefaultTransport}
-	client, err := helixdb.New(base.URL(), helixdb.WithHTTPClient(&http.Client{Transport: tr}))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = client.Close() })
-	live := service.New(store.New(client), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	_, err = live.AddUser(t.Context(), "cli", userAlice, alicePassword)
+	// read: a store of the test's own whose one question fails when armed.
+	watched := &secretStore{Store: teststore.Store(t)}
+	live := service.New(watched, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	_, err := live.AddUser(t.Context(), "cli", userAlice, alicePassword)
 	require.NoError(t, err)
 	issued, _, err := live.Login(t.Context(), userAlice, alicePassword, "127.0.0.1")
 	require.NoError(t, err)
@@ -474,20 +510,32 @@ func TestAFailingStoreCarriesNoSecretToTheLogOrTheAnswer(t *testing.T) {
 	h = NewHandler(live)
 	mux = http.NewServeMux()
 	h.Register(mux)
-	users, err := live.ListUsers(t.Context())
-	require.NoError(t, err)
-	tr.mark("session.logout")
+
+	watched.failLogout.Store(true)
 	rec := write(mux, carrying(from(t, http.MethodPost, "/api/admin/logout", ""), issued))
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
 	assert.Empty(t, rec.Header().Values("Set-Cookie"), "the cookie stays: the session may live on")
 	answers = append(answers, rec.Body.String())
-	tr.mark(users[0].ID)
+
+	watched.failUser.Store(true)
 	rec = write(mux, carrying(from(t, http.MethodGet, "/api/admin/me", ""), issued))
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
 	answers = append(answers, rec.Body.String())
-	tr.allow()
+
+	watched.failLogout.Store(false)
+	watched.failUser.Store(false)
 	for _, line := range []string{"capsa: ending a session", "capsa: reading a session"} {
 		assert.Contains(t, logs.String(), line, "the capture holds the lines")
+	}
+	// The store never heard a password or a token's plaintext: its questions
+	// carry the login's name and the hashes alone.
+	saw := watched.strings()
+	assert.NotEmpty(t, saw, "the capture holds the store's questions")
+	for _, plain := range []string{alicePassword, token, issued} {
+		assert.NotContains(t, saw, plain, "a secret reached the store")
+		for _, line := range logs.String() {
+			assert.NotContains(t, string(line), plain)
+		}
 	}
 	for _, secret := range secrets {
 		assert.NotContains(t, logs.String(), secret)

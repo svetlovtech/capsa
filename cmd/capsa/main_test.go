@@ -12,7 +12,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// Without this TestMain the harness's server dies with the binary, but its directory stays.
+// Without this TestMain nothing stops the binary's server when its tests end: a container is left running after every run.
 func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }
 
 // Command names, the help header, and the `--name` flag of the usage tests.
@@ -47,18 +47,18 @@ func TestRunExitCodes(t *testing.T) {
 		{name: "a stray argument on a subcommand", args: []string{cmdToken, "revoke", flagName, "x", argExtra}, wantCode: exitUsage, wantErr: msgUnknownCommand},
 		{name: "import without its flags", args: []string{cmdImport}, wantCode: exitUsage, wantErr: "import needs --dir and --slug"},
 		{name: "export without its flags", args: []string{cmdExport}, wantCode: exitUsage, wantErr: "export needs --dir and --slug"},
-		{name: "a command without a server configured", args: []string{"stats"}, noURL: true, wantCode: exitFail, wantErr: "configuration: CAPSA_HELIX_URL is required"},
+		{name: "a command without a server configured", args: []string{"stats"}, noURL: true, wantCode: exitFail, wantErr: "configuration: CAPSA_DATABASE_URL is required"},
 		{name: "a subcommand without a server configured", args: []string{cmdToken, "revoke", flagName, "x"}, noURL: true, wantCode: exitFail, wantErr: "configuration:"},
-		{name: "a server that does not answer", args: []string{"stats"}, wantCode: exitFail, wantErr: "error: configuration:"},
+		{name: "a server that does not answer", args: []string{"stats"}, wantCode: exitFail, wantErr: "error: open the database: CAPSA_DATABASE_URL:"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			clearSettings(t)
 			if tt.noURL {
-				t.Setenv(envHelixURL, "")
+				t.Setenv(envDatabaseURL, "")
 			} else {
 				// The cases that reach the server must fail on it: a closed port fails at once.
-				t.Setenv(envHelixURL, refusingURL(t))
+				t.Setenv(envDatabaseURL, "postgres://nobody@127.0.0.1:1/capsa")
 			}
 			code, out := runArgs(t, tt.args...)
 			assert.Equal(t, tt.wantCode, code)

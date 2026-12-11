@@ -37,6 +37,8 @@ var neverJSON = map[string]string{
 	"store.ConceptContent":   "the files of a bundle, for the exporter and the edge rebuild",
 	"store.Hit":              "a search hit before the service scores it; service.Hit is the answer",
 	"store.HeldTask":         "a claimed task's stored file, for an import to leave it alone and name it; never a caller's",
+	"store.ImportBase":       "what the versions of a concept say of the imports, for an import to decide by; never a caller's",
+	"store.StoredConcept":    "a stored concept's id and content hash, for an import to find the files that differ; never a caller's",
 	"store.TaskLease":        "a lease row; LeaseView and ClaimedTask are what a caller sees",
 	"store.ClaimedTaskRow":   "the queue's lease and path, for the service to finish the claim",
 	"store.StaleTask":        "what the janitor writes back",
@@ -69,6 +71,7 @@ var neverJSON = map[string]string{
 	"store.ConceptChunks":    "a concept with its chunks and vectors, read for the sidecar; the service builds the file's lines from it",
 	"store.ChunkVector":      "a chunk of a ConceptChunks: its text goes to no caller",
 	"store.ConceptVectorsIn": "a concept's vectors to store, built by the service from the sidecar; nothing marshals it",
+	"store.LiteralConcept":   "a concept the literal search's walk reads, with its stored file, to cut its lines; the page's lines are the answer",
 }
 
 // pkgSource is a package as this test reads it: its structs by type name, and the types named in the

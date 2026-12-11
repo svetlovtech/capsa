@@ -24,7 +24,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -320,9 +320,9 @@ func TestImportEmbedsIntoOneDocument(t *testing.T) {
 }
 
 func TestEmbedPending(t *testing.T) {
-	client := testdb.New(t)
+	client := teststore.Store(t)
 	logger := slog.New(slog.DiscardHandler)
-	plain := service.New(store.New(client), nil, logger, service.Config{})
+	plain := service.New(teststore.Store(t), nil, logger, service.Config{})
 
 	// Without an endpoint an import reports and goes on; the index command fails.
 	read := capsys(t)
@@ -339,7 +339,7 @@ func TestEmbedPending(t *testing.T) {
 	// A provider that was down at import time leaves the chunks pending; embedPending embeds them,
 	// batch by batch, and says so on stderr as it goes.
 	fake := embed.NewFake(store.VectorDim)
-	svc := service.New(store.New(client), fake, slog.New(slog.NewTextHandler(stderr{}, nil)), service.Config{})
+	svc := service.New(client, fake, slog.New(slog.NewTextHandler(stderr{}, nil)), service.Config{})
 	dir := longBundle(t)
 	st, err := svc.ImportBundle(t.Context(), "test", dir, "kb", false, false)
 	require.NoError(t, err)
@@ -362,7 +362,7 @@ func TestEmbedPending(t *testing.T) {
 	// embedded are reported, the error stands, and no near edge is made on vectors half made.
 	_, err = svc.ImportBundle(t.Context(), "test", dir, "again", false, false)
 	require.NoError(t, err)
-	down := service.New(store.New(client), &flaky{Provider: fake, failAt: 2}, logger, service.Config{})
+	down := service.New(client, &flaky{Provider: fake, failAt: 2}, logger, service.Config{})
 	step, err = embedPending(t.Context(), down, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "index pending chunks: ")
@@ -380,7 +380,7 @@ func TestEmbedPending(t *testing.T) {
 	assert.EqualValues(t, 0, oneJSONDocument(t, out)["embedded"], "the document is printed before the exit")
 
 	// A server that is gone: nothing to count.
-	gone := service.New(store.New(closedServer(t)), nil, logger, service.Config{})
+	gone := service.New(closedServer(t), nil, logger, service.Config{})
 	assert.Equal(t, -1, pendingOf(t.Context(), gone, "kb"))
 }
 
@@ -466,12 +466,12 @@ func TestImportAnswersOneDocumentWhenItsIndexingStepFails(t *testing.T) {
 	assert.NotEmpty(t, got["error"], "the document says the run stopped, and why")
 }
 
-// `capsa import` leaves a claimed task alone: the document counts it (`claimed_left`), stderr
-// names it, and the import exits 0.
+// `capsa import` keeps a claimed task as capsa holds it: the document counts it `kept` and nothing
+// waits for a lease; a prune that loses the directory's file counts it `kept_native`. Exit 0 all along.
 func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	clearSettings(t)
-	client := testdb.New(t)
-	t.Setenv(envHelixURL, client.URL())
+	st, _, dsn := teststore.StoreOnDB(t)
+	t.Setenv(envDatabaseURL, dsn)
 	root := t.TempDir()
 	task := "---\ntype: Task\ntitle: Held\nstatus: open\n---\n# Held\n\nDo it.\n"
 	write := func(rel, content string) {
@@ -485,7 +485,7 @@ func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	assert.EqualValues(t, 0, oneJSONDocument(t, out)["claimed_left"], "nothing is claimed yet")
 
 	// A worker claims the task through the service the CLI runs on.
-	svc := service.New(store.New(client), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	plain, _, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	worker, err := svc.Authenticate(t.Context(), plain)
@@ -496,10 +496,10 @@ func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--index=false")
 	assert.Equal(t, exitOK, code, "the import did what it could, and said what it left")
 	got := oneJSONDocument(t, out)
-	assert.EqualValues(t, 1, got["claimed_left"])
+	assert.EqualValues(t, 0, got["claimed_left"])
+	assert.EqualValues(t, 1, got["kept"], "the claim changed the task in capsa and the file did not change: what capsa holds stands")
 	assert.EqualValues(t, 1, got["unchanged"], "the note")
-	assert.Contains(t, out.stderr, "import left claimed tasks alone")
-	assert.Contains(t, out.stderr, "paths=[tasks/held]")
+	assert.NotContains(t, out.stderr, "left claimed tasks", "no lease is waited for: the file is kept until it changes")
 	assert.NotContains(t, out.stdout, "tasks/held", "the paths are a diagnostic: stderr, never the document")
 	assert.NotContains(t, out.stderr, "Do it.", "identifiers only: not a byte of the file")
 
@@ -508,9 +508,11 @@ func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--prune", "--index=false")
 	assert.Equal(t, exitOK, code, out.stderr)
 	got = oneJSONDocument(t, out)
-	assert.EqualValues(t, 1, got["claimed_left"], "kept though the directory lost it")
+	assert.EqualValues(t, 0, got["claimed_left"], "no lease is asked: the task is not the import's to take back")
 	assert.EqualValues(t, 0, got["removed"], "and nothing else was there to remove")
-	assert.Equal(t, map[string]any{"of": float64(1), "deleted": float64(0)}, got["prune"], "a held task is left out of the count")
+	assert.Equal(t, map[string]any{"of": float64(1), "deleted": float64(0), "kept_native": float64(1)}, got["prune"], "a held task is left out of the count and named")
+	assert.NotContains(t, out.stderr, "left claimed tasks")
+	assert.Contains(t, out.stderr, "kept concepts the prune may not take")
 	code, out = runArgs(t, "stats")
 	require.Equal(t, exitOK, code, out.stderr)
 	bundles, _ := mustJSON(t, out)["bundles"].([]any)
@@ -629,7 +631,7 @@ func TestImportExclude(t *testing.T) {
 
 	// --exclude with --prune is a usage error without --yes, before any configuration is read.
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
-	t.Setenv(envHelixURL, "http://"+closedPort(t))
+	t.Setenv(envDatabaseURL, "postgres://nobody@127.0.0.1:1/capsa")
 	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--index=false", "--prune", "--exclude", "joy.md")
 	assert.Equal(t, exitUsage, code)
 	assert.Empty(t, out.stdout)
@@ -638,7 +640,7 @@ func TestImportExclude(t *testing.T) {
 
 	// With --yes the concepts of the excluded paths are pruned.
 	t.Setenv("ENV_FILE", "")
-	t.Setenv(envHelixURL, server)
+	t.Setenv(envDatabaseURL, server)
 	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--index=false", "--prune", "--exclude", "joy.md", "--yes")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)

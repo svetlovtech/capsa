@@ -219,7 +219,7 @@ func TestFixBundleAsLeavesAClaimedTaskAlone(t *testing.T) {
 }
 
 // assertActor checks who stored one version of a concept.
-func assertActor(t *testing.T, repo *store.Repo, slug, p string, version int, actor, msg string) {
+func assertActor(t *testing.T, repo store.Store, slug, p string, version int, actor, msg string) {
 	t.Helper()
 	b, err := repo.GetBundle(t.Context(), slug)
 	require.NoError(t, err)
@@ -288,7 +288,7 @@ func TestServiceLintContent(t *testing.T) {
 		rules = append(rules, f.Rule)
 	}
 	assert.Contains(t, rules, "OKF-W006")
-	assert.Equal(t, "concepts/deploy.md", findings[0].Path, "the .md is taken off the way memory_put does")
+	assert.Equal(t, "concepts/deploy.md", findings[0].Path, "the .md is taken off the way memory_store does")
 	assert.NotContains(t, rules, "OKF-I007")
 }
 
@@ -377,9 +377,9 @@ func TestFixBundleStopsWhereAWriteFails(t *testing.T) {
 		_, _, err := svc.PutConcept(t.Context(), owner, f.slug, path, content)
 		require.NoError(t, err)
 	}
-	// The fault: the fix of notes/b writes its content back with the marker word in it and its own
-	// row under it. The dry run is a read and passes; only the applying write of b is taken.
-	f.gun.refuse([]string{auditConceptPut, stop})
+	// The fault: the applying write of notes/b fails — its audit row is refused. The dry run
+	// is a read and passes; the fix of notes/a went through before the refusal.
+	refuseAuditWhen(t, f.db, `NEW.path = 'notes/b'`)
 
 	_, fixed, err := svc.FixBundle(t.Context(), owner, f.slug, true)
 	require.Error(t, err)

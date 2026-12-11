@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -60,6 +61,35 @@ func TestReadinessCheck(t *testing.T) {
 	}
 }
 
+// The probe's own failure is a class, and the address is in none of it: READINESS_ADDR may hold a path, a query
+// or a user name.
+func TestReadinessProbeNamesAClassAndNoAddress(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("READINESS_ADDR", "http://"+closedPort(t)+"/MARKER-what-was-sent?q=MARKER-what-was-sent")
+
+	err := readinessCheck(addrLoopback8116)
+
+	assert.Equal(t, "readiness probe: transport error", err.Error())
+}
+
+// The class keeps the cause: a caller that asks errors.Is or errors.As of a failed probe is answered as before the
+// class was named, and the text stays the class alone.
+func TestReadinessProbeClassKeepsItsCause(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("READINESS_ADDR", "http://"+closedPort(t)+"/readyz")
+
+	err := readinessCheck(addrLoopback8116)
+
+	assert.Equal(t, "readiness probe: transport error", err.Error())
+	var opErr *net.OpError
+	assert.ErrorAs(t, err, &opErr, "the exchange's own error stays in the chain")
+
+	// A deadline is asked of probeClass alone: no test waits a timeout out.
+	slow := probeClass(context.DeadlineExceeded)
+	assert.Equal(t, "timeout", slow.Error())
+	assert.ErrorIs(t, slow, context.DeadlineExceeded)
+}
+
 // The healthcheck follows the server's answer: 200 is ready, anything else is not.
 func TestReadyCommand(t *testing.T) {
 	clearSettings(t)
@@ -70,7 +100,7 @@ func TestReadyCommand(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	t.Setenv("READINESS_ADDR", srv.URL+"/readyz")
-	t.Setenv(envHelixURL, "http://127.0.0.1:6969") // the configuration is validated before any command
+	t.Setenv(envDatabaseURL, "postgres://capsa@127.0.0.1:5432/capsa") // the configuration is validated before any command
 
 	code, out := runArgs(t, "ready")
 	require.Equal(t, exitOK, code, out.stderr)
@@ -90,16 +120,16 @@ func TestReadyCommand(t *testing.T) {
 // `capsa serve` with exit 1, after the line about the console's loopback is written.
 func TestServeCommandFailsOnItsAddress(t *testing.T) {
 	clearSettings(t)
-	scratch(t) // the graph's indexes are ensured first
+	scratch(t) // the database is ready first: the failure below is the address's
 	t.Setenv(envHTTPAddr, "bogus")
 	code, out := runArgs(t, "serve")
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "error: serve:")
 	assert.Empty(t, out.stdout)
-	line := "capsa: the console and the login answer a loopback peer alone"
+	line := "capsa: the console and the login answer a loopback peer under a loopback name alone"
 	if i, j := strings.Index(out.stderr, line), strings.Index(out.stderr, "error: serve:"); assert.NotEqual(t, -1, i, out.stderr) {
 		assert.Less(t, i, j, "read before the failure to listen")
 	}
 	assert.Contains(t, out.stderr, " addr=bogus")
-	assert.Contains(t, out.stderr, "the console and the login answer a loopback peer alone")
+	assert.Contains(t, out.stderr, "the console and the login answer a loopback peer under a loopback name alone")
 }

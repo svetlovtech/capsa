@@ -1,6 +1,7 @@
 package service
 
 import (
+	"database/sql"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -14,20 +15,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// serviceFixture is a service over a graph the tests can reach, bound to one
-// bundle slug; the task tests move a lease into the past through the graph, and
-// any test may arm its fault (fault_test.go): a refusal of requests so marked.
+// serviceFixture is a service over the binary's store on PostgreSQL, bound to
+// one bundle slug; the task tests move a lease into the past and a task into a
+// status through the database the store serves.
 type serviceFixture struct {
-	svc    *Service
-	repo   *store.Repo
-	client *helixdb.Client
-	gun    *faultGun
-	slug   string
+	svc  *Service
+	repo store.Store
+	db   *sql.DB
+	slug string
 }
 
 func newServiceFixture(t *testing.T) serviceFixture {
@@ -37,9 +37,8 @@ func newServiceFixture(t *testing.T) serviceFixture {
 
 func newServiceFixtureIn(t *testing.T, slug string, cfg Config) serviceFixture {
 	t.Helper()
-	client, gun := newFaultClient(t)
-	repo := store.New(client)
-	return serviceFixture{svc: New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg), repo: repo, client: client, gun: gun, slug: slug}
+	st, db, _ := teststore.StoreOnDB(t)
+	return serviceFixture{svc: New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg), repo: st, db: db, slug: slug}
 }
 
 func (f serviceFixture) id(t *testing.T, conceptPath string) int64 {
@@ -74,17 +73,16 @@ func (f serviceFixture) versions(t *testing.T, conceptPath string) []store.Versi
 }
 
 // expire moves a task's lease into the past: the server's clock decides a
-// lease's end, so a test writes an instant an hour back, as epoch milliseconds —
-// the type a claim writes; a datetime there would never compare Lte a number.
+// lease's end, so a test writes an end an hour back on the server's own clock.
 func (f serviceFixture) expire(t *testing.T, conceptPath string) {
 	t.Helper()
-	_, err := f.client.Cypher(t.Context(), "expire_lease",
-		"MATCH (c:Concept {key: $key}) SET c.lease_until = timestamp() - 3600000",
-		map[string]any{fixtureKey: f.slug + "/" + conceptPath})
+	_, err := f.db.ExecContext(t.Context(),
+		`UPDATE concepts SET lease_until = now() - interval '1 hour' WHERE key = $1`,
+		f.slug+"/"+conceptPath)
 	require.NoError(t, err)
 }
 
-func auditEntries(t *testing.T, repo *store.Repo) []store.AuditEntry {
+func auditEntries(t *testing.T, repo store.Store) []store.AuditEntry {
 	t.Helper()
 	audit, err := repo.RecentAudit(t.Context(), 1000)
 	require.NoError(t, err)
@@ -101,7 +99,7 @@ func auditOf(audit []store.AuditEntry, action, conceptPath string) *store.AuditE
 	return nil
 }
 
-func mustAudit(t *testing.T, repo *store.Repo, action, conceptPath string) store.AuditEntry {
+func mustAudit(t *testing.T, repo store.Store, action, conceptPath string) store.AuditEntry {
 	t.Helper()
 	e := auditOf(auditEntries(t, repo), action, conceptPath)
 	require.NotNil(t, e, "no audit row %s for %s", action, conceptPath)
@@ -536,8 +534,8 @@ func TestTaskJanitor(t *testing.T) {
 	assert.Equal(t, okf.TaskDone, done.Status)
 }
 
-// Bundle restriction on every task path: a foreign bundle reads as not
-// found, and a write into it is forbidden.
+// Bundle restriction on every task path: a foreign bundle answers as not
+// found, a read and a write alike.
 func TestTaskBundleRestriction(t *testing.T) {
 	f := newServiceFixtureIn(t, fixtureAlpha, Config{})
 	svc := f.svc
@@ -564,31 +562,31 @@ func TestTaskBundleRestriction(t *testing.T) {
 		"create": {func(tok *store.Token) error {
 			_, err := svc.TaskCreate(t.Context(), tok, fixtureBeta, TaskInput{Title: "x"})
 			return err
-		}, ErrForbidden},
+		}, ErrNoBundle},
 		fixtureClaim: {func(tok *store.Token) error {
 			_, err := svc.ClaimTask(t.Context(), tok, fixtureBeta, "tasks/one", "")
 			return err
-		}, ErrForbidden},
+		}, ErrNoBundle},
 		"next": {func(tok *store.Token) error {
 			_, err := svc.ClaimNextTask(t.Context(), tok, fixtureBeta, "", "")
 			return err
-		}, ErrForbidden},
+		}, ErrNoBundle},
 		fixtureRenew: {func(tok *store.Token) error {
 			_, err := svc.RenewTask(t.Context(), tok, fixtureBeta, "tasks/one", "")
 			return err
-		}, ErrForbidden},
+		}, ErrNoBundle},
 		fixtureComplete: {func(tok *store.Token) error {
 			_, err := svc.CompleteTask(t.Context(), tok, fixtureBeta, "tasks/one", "")
 			return err
-		}, ErrForbidden},
+		}, ErrNoBundle},
 		fixtureRelease: {func(tok *store.Token) error {
 			_, err := svc.ReleaseTask(t.Context(), tok, fixtureBeta, "tasks/one", "")
 			return err
-		}, ErrForbidden},
+		}, ErrNoBundle},
 		fixturePut: {func(tok *store.Token) error {
 			_, _, err := svc.PutConcept(t.Context(), tok, fixtureBeta, "tasks/one", "---\ntype: Task\n---\n")
 			return err
-		}, ErrForbidden},
+		}, ErrNoBundle},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.ErrorIs(t, tc.call(restricted), tc.want)
@@ -880,9 +878,9 @@ func TestTaskListDefaultsToTheOpenWork(t *testing.T) {
 // crash between a status write and its lease's release would leave it.
 func (f serviceFixture) setStatusNative(t *testing.T, conceptPath, status string) {
 	t.Helper()
-	_, err := f.client.Cypher(t.Context(), "set_status",
-		"MATCH (c:Concept {key: $key}) SET c.status = $status",
-		map[string]any{fixtureKey: f.slug + "/" + conceptPath, fixtureStatus: status})
+	_, err := f.db.ExecContext(t.Context(),
+		`UPDATE concepts SET status = $2 WHERE key = $1`,
+		f.slug+"/"+conceptPath, status)
 	require.NoError(t, err)
 }
 

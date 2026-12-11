@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // A token under a name another token has is not minted: ErrExists — what the admin API answers 409 —
@@ -90,13 +90,13 @@ func TestANameIsFreeAgainOnceItsTokenIsRevoked(t *testing.T) {
 // A token revoked before the revoke freed names holds its plain name: the
 // create under that name renames it and stands, once.
 func TestANameHeldByAnOldRevokedTokenIsFreedByTheCreate(t *testing.T) {
-	client := testdb.New(t)
-	svc := New(store.New(client), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	client, db, _ := teststore.StoreOnDB(t)
+	svc := New(client, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	ctx := t.Context()
 	_, old, err := svc.CreateToken(ctx, "admin", "agent", nil, nil)
 	require.NoError(t, err)
 	// Revoked as a build before the rename did: the time alone, no `called`.
-	_, err = client.Cypher(ctx, "old_revoke", "MATCH (n:Token {id: $id}) SET n.revoked_at = 1700000000000", map[string]any{"id": old.ID})
+	_, err = db.ExecContext(ctx, `UPDATE tokens SET revoked_at = to_timestamp(1700000000000/1000.0) WHERE id = $1`, old.ID)
 	require.NoError(t, err)
 	require.NoError(t, svc.RevokeTokenByName(ctx, "admin", "agent"), "revoked under that name: a success that writes nothing")
 

@@ -10,7 +10,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // The identity of a vector carries its width beside the model and the recipe, and one function
@@ -33,8 +33,8 @@ func TestVectorIdentityCarriesTheWidth(t *testing.T) {
 // vector with the identity of that width, on the store's and the server's width. A change of model
 // at the same width is refused, counted, made again.
 func TestACorpusIsSearchedAtTheConfiguredWidth(t *testing.T) {
-	client := testdb.NewDim(t, 768)
-	svc := New(store.NewDim(client, 768), embed.NewFake(768), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	client := teststore.StoreDim(t, 768)
+	svc := New(client, embed.NewFake(768), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()
 	for _, p := range []string{fixtureDeploy, "restore"} {
@@ -42,7 +42,7 @@ func TestACorpusIsSearchedAtTheConfiguredWidth(t *testing.T) {
 		require.NoError(t, err)
 	}
 	assert.Equal(t, "fake@768", svc.chunkIdentity())
-	res, err := svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb"})
+	res, err := svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb", Mode: ModeVector})
 	require.NoError(t, err)
 	require.Equal(t, "vector", res.Mode)
 	require.NotEmpty(t, res.Hits)
@@ -53,7 +53,7 @@ func TestACorpusIsSearchedAtTheConfiguredWidth(t *testing.T) {
 
 	svc.embed = &renamedProvider{Provider: embed.NewFake(768), name: fixtureOtherModel}
 	assert.Equal(t, "other-model@768", svc.chunkIdentity())
-	res, err = svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb"})
+	res, err = svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb", Mode: ModeVector})
 	require.NoError(t, err)
 	assert.Equal(t, "vector", res.Mode)
 	assert.Empty(t, res.Hits, "refused rather than mixed: no vector of another model is ranked")

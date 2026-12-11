@@ -59,6 +59,10 @@ type Config struct {
 	// makes the `text_norm` of the chunks a write left without it (NormalisedWordsPass). Off, nothing of
 	// it is on any path.
 	NormalisedWords bool
+	// EmbeddingsUSDPerMTok and RerankUSDPerMTok are the prices the usage's tokens are estimated at, in USD per
+	// million (CAPSA_EMBEDDINGS_USD_PER_MTOK, CAPSA_RERANK_USD_PER_MTOK): nil names none, and the tokens stand alone.
+	EmbeddingsUSDPerMTok *float64
+	RerankUSDPerMTok     *float64
 }
 
 // The embedding recipes — what text a chunk is embedded as. RecipeV1 is the chunk's breadcrumb and
@@ -80,9 +84,9 @@ func (c Config) RerankerName() string {
 	return c.Reranker.Name()
 }
 
-// Service wires the repository, the embedding provider and the audit log.
+// Service wires a store, the embedding provider and the audit log.
 type Service struct {
-	repo   *store.Repo
+	repo   store.Store
 	embed  embed.Provider // nil: full-text search only
 	logger *slog.Logger
 	cfg    Config
@@ -93,8 +97,9 @@ type Service struct {
 	providerFailure atomic.Value
 }
 
-// New creates the service. provider may be nil: the service then searches through the word index only.
-func New(repo *store.Repo, provider embed.Provider, logger *slog.Logger, cfg Config) *Service {
+// New creates the service over a store. provider may be nil: the service then searches through the word index
+// only.
+func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Config) *Service { //nolint:gocritic // the shape every caller writes; a pointer here would change them all
 	if cfg.MaxLimit <= 0 {
 		cfg.MaxLimit = 50
 	}

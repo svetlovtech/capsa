@@ -46,20 +46,20 @@ First.
 Keep this.
 `
 
-func newEditor(t *testing.T) (*Service, *store.Token, *store.Repo, *serviceFixture) {
+func newEditor(t *testing.T) (*Service, *store.Token, store.Store, *serviceFixture) {
 	t.Helper()
 	f := newServiceFixture(t)
 	return f.svc, token(t, f.svc, store.ScopeRead, store.ScopeWrite), f.repo, &f
 }
 
 // editInfoOf reads what the newest concept.edit row of a concept says.
-func editInfoOf(t *testing.T, repo *store.Repo) (op string, heading any) {
+func editInfoOf(t *testing.T, repo store.Store) (op string, heading any) {
 	t.Helper()
 	return editInfoOfPath(t, repo, "guide")
 }
 
 // editInfoOfPath reads what the newest concept.edit row of a concept says.
-func editInfoOfPath(t *testing.T, repo *store.Repo, conceptPath string) (op string, heading any) {
+func editInfoOfPath(t *testing.T, repo store.Store, conceptPath string) (op string, heading any) {
 	t.Helper()
 	e := mustAudit(t, repo, "concept.edit", conceptPath)
 	opv, _ := mustKey(t, e.Detail, "op").(string)
@@ -590,8 +590,8 @@ func TestEditConceptUnchanged(t *testing.T) {
 }
 
 // The scope and the bundle rule hold on an edit: a read token edits nothing,
-// a foreign bundle reads as not found, a write into it is forbidden. A
-// stored Skill is a concept like any other: `write` stores it and edits it.
+// and a foreign bundle answers an edit as an unknown one does. A stored
+// Skill is a concept like any other: `write` stores it and edits it.
 func TestEditConceptScopeAndBundle(t *testing.T) {
 	svc, writer, _, f := newEditor(t)
 	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "notes/a", "---\ntype: Note\n---\n## One\n\ntext\n")
@@ -609,7 +609,9 @@ func TestEditConceptScopeAndBundle(t *testing.T) {
 	require.ErrorIs(t, editor(writer, "no-bundle", "notes/a"), ErrNoBundle)
 	_, _, err = svc.PutConcept(t.Context(), writer, "other", notePathB, "---\ntype: Note\n---\n## One\n\ntext\n")
 	require.NoError(t, err)
-	require.ErrorIs(t, editor(restricted, "other", notePathB), ErrForbidden, "a foreign bundle is refused on a write")
+	err = editor(restricted, "other", notePathB)
+	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle answers a write as an unknown one")
+	assert.EqualError(t, editor(restricted, "no-bundle", notePathB), strings.Replace(err.Error(), "other", "no-bundle", 1))
 	v, _, err := svc.EditConcept(t.Context(), writer, f.slug, "skills/deploy", &Edit{Section: fixtureSteps, Content: "x"})
 	require.NoError(t, err)
 	assert.Contains(t, v.Content, "## Steps\n\nx\n")
@@ -765,7 +767,7 @@ func TestListConceptsPage(t *testing.T) {
 	_, err = svc.CreateBundle(t.Context(), "admin", "elsewhere", "", "")
 	require.NoError(t, err)
 
-	page, err := svc.ListConceptsPage(t.Context(), writer, "kb", "", "", 0, false)
+	page, err := svc.ListConceptsPage(t.Context(), writer, "kb", "", "", nil, 0, false)
 	require.NoError(t, err)
 	assert.Len(t, page.Concepts, DefaultListLimit)
 	assert.Equal(t, "notes/199", page.NextCursor)
@@ -775,42 +777,42 @@ func TestListConceptsPage(t *testing.T) {
 	assert.Contains(t, string(raw), `"next_cursor":"notes/199"`, "the page is JSON in snake_case")
 	assert.Contains(t, string(raw), `"concepts":[{"bundle_id":"`+b.ID+`","path":"notes/000"`)
 
-	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "", "notes/199", 0, false)
+	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "", "notes/199", nil, 0, false)
 	require.NoError(t, err)
 	assert.Len(t, page.Concepts, 50, "the last page")
 	assert.Empty(t, page.NextCursor, "and no cursor after it")
-	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "", "", 1, false)
+	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "", "", nil, 1, false)
 	require.NoError(t, err)
 	require.Len(t, page.Concepts, 1, "a limit of one is one")
 	assert.Equal(t, "notes/000", page.NextCursor)
-	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "", "", -7, false)
+	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "", "", nil, -7, false)
 	require.NoError(t, err)
 	assert.Len(t, page.Concepts, 1, "a negative limit is clamped to one")
-	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "", "", 5000, false)
+	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "", "", nil, 5000, false)
 	require.NoError(t, err)
 	assert.Len(t, page.Concepts, 250, "above the maximum is the whole bundle here")
 	assert.Empty(t, page.NextCursor)
-	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "", "notes/999", 10, false)
+	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "", "notes/999", nil, 10, false)
 	require.NoError(t, err)
 	assert.Empty(t, page.Concepts, "a cursor past the end is an empty page")
 	assert.Empty(t, page.NextCursor)
 
 	// The prefix, the not-current switch and the restriction.
-	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "notes/1", "", 1000, false)
+	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "notes/1", "", nil, 1000, false)
 	require.NoError(t, err)
 	assert.Len(t, page.Concepts, 100)
 	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "notes/deprecated", "---\ntype: Note\nstatus: deprecated\n---\nold\n")
 	require.NoError(t, err)
-	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "notes/dep", "", 10, false)
+	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "notes/dep", "", nil, 10, false)
 	require.NoError(t, err)
 	assert.Empty(t, page.Concepts, "a deprecated concept is not current knowledge")
-	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "notes/dep", "", 10, true)
+	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "notes/dep", "", nil, 10, true)
 	require.NoError(t, err)
 	assert.Len(t, page.Concepts, 1)
 	_, restricted, err := svc.CreateToken(t.Context(), "admin", "elsewhere-only", []string{store.ScopeRead}, []string{"elsewhere"})
 	require.NoError(t, err)
-	_, err = svc.ListConceptsPage(t.Context(), restricted, "kb", "", "", 10, false)
+	_, err = svc.ListConceptsPage(t.Context(), restricted, "kb", "", "", nil, 10, false)
 	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle reads as not found")
-	_, err = svc.ListConceptsPage(t.Context(), writer, "ghost", "", "", 10, false)
+	_, err = svc.ListConceptsPage(t.Context(), writer, "ghost", "", "", nil, 10, false)
 	assert.ErrorIs(t, err, ErrNoBundle)
 }

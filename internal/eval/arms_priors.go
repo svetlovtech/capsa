@@ -168,7 +168,7 @@ func (p *Prior) prepare(ctx context.Context, svc *service.Service, tok *store.To
 		if !slices.Contains(o.Split.Dev, q.ID) {
 			continue
 		}
-		if err := p.feed(ctx, svc, tok, q, limit); err != nil {
+		if err := p.feed(ctx, svc, tok, q, limit, serviceMode(o.Mode)); err != nil {
 			return err
 		}
 	}
@@ -177,9 +177,13 @@ func (p *Prior) prepare(ctx context.Context, svc *service.Service, tok *store.To
 
 // feed asks one question of the dev half and feeds the prior with its answer:
 // use counts what its first hits gave, age reads each hit's concept for its
-// date. An error names the count of questions fed before it, never a question.
-func (p *Prior) feed(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int) error {
-	res, err := svc.Search(ctx, tok, &service.Query{Text: q.Question, Limit: limit})
+// date. The ask names the run's own mode: the prior rides on the answer that
+// mode gave, and the counter of `use` and the clock of `age` must read the
+// same search — unnamed, the ask would follow the product's default, and the
+// arm's meaning would move when the default moves. An error names the count
+// of questions fed before it, never a question.
+func (p *Prior) feed(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, mode string) error {
+	res, err := svc.Search(ctx, tok, &service.Query{Text: q.Question, Limit: limit, Mode: mode})
 	if err != nil {
 		// A question is private material: an error quoting it is not
 		// shown, as in Run.

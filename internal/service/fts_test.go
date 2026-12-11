@@ -1,25 +1,22 @@
 package service
 
 import (
-	"crypto/rand"
+	"database/sql"
 	"fmt"
-	"io"
-	"log/slog"
 	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 // fourScripts puts four concepts in a bundle, each holding one distinctive word — in a
 // Latin-script language, in a Cyrillic-script one, in a run written without spaces, and in a
-// right-to-left script — and returns the word or run each is to be found by. The engine's rule
-// for the unspaced one (docs/helixdb.md §5): a run of Han characters is one term, so only the whole run is found.
+// right-to-left script — and returns the word or run each is to be found by. The word search's
+// rule for the unspaced one (docs/postgresql.md): a run of Han characters is one term under the
+// simple configuration, so only the whole run is found.
 func fourScripts(t *testing.T, svc *Service, slug string) map[string]string {
 	t.Helper()
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
@@ -44,14 +41,15 @@ func fourScripts(t *testing.T, svc *Service, slug string) map[string]string {
 
 // The word search names no language: with no provider at all, a word in three scripts is found
 // the same way — in fts mode, one hit, its own concept — an absent word finds nothing, and the
-// engine's tokeniser decides what a word is: a run of Han characters is one term, and no part of it finds the note.
+// database's parser decides what a word is: a run of Han characters is one term, and no part of
+// it finds the note.
 func TestFullTextFallbackMatchesEveryScriptTheSameWay(t *testing.T) {
 	plain, _ := newService(t, nil)
 	writer := token(t, plain, store.ScopeRead, store.ScopeWrite)
 	for query, path := range fourScripts(t, plain, "kb") {
 		res, err := plain.Search(t.Context(), writer, &Query{Text: query, Bundle: "kb"})
 		require.NoError(t, err, query)
-		assert.Equal(t, "fts", res.Mode, query)
+		assert.Equal(t, ftsMode, res.Mode, query)
 		assert.Equal(t, "no embedding provider configured", res.Fallback, query)
 		if path == "" {
 			assert.Empty(t, res.Hits, "%q is no term of the index: a run of Han is found whole, not in parts", query)
@@ -76,64 +74,65 @@ func TestTermsKeepMarksInsideWords(t *testing.T) {
 	assert.Empty(t, Terms("a 1 ——"))
 }
 
-// seedUUID is a bundle id of the shape the writes mint (internal/store's newUUID).
-func seedUUID(t *testing.T) string {
-	t.Helper()
-	var b [16]byte
-	_, err := rand.Read(b[:])
-	require.NoError(t, err)
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
-}
-
-// seedBatch is how many concepts one seedChunks statement makes: the text index's queued
-// work is a batch's to hold (docs/helixdb.md §4).
+// seedBatch is how many concepts one seedRows statement makes: one statement a batch keeps the
+// fixture quick over three thousand rows.
 const seedBatch = 500
 
-// seedChunks puts single-chunk concepts in a bundle of that slug, numbered first to first+n-1
-// under "notes/", each carrying text with its number in it (text is a format string, %s the number) —
-// straight onto the graph, one UNWIND statement per batch of seedBatch. No bundle edge, no
-// version, no audit row: a fixture, not a write.
-func seedChunks(t *testing.T, client *helixdb.Client, slug, title string, first, n int, text string) {
+// seedConcepts stores one batch of the fixture: the concepts and their one chunk each, keyed as
+// the store keys them — the slug of the bundle, a slash, the path. The chunk is written pending,
+// as a write without a provider leaves one, and the word index takes it from the insert. Every
+// parameter stands once, as the server asks (SQLSTATE 42P18): the paths and the texts are bound
+// twice for it.
+const seedConcepts = `WITH ins AS (
+	INSERT INTO concepts (bundle_id, path, key, type, status, version, content_hash, data, created_at, updated_at)
+	SELECT $1, p.path, $1 || '/' || p.path, 'Note', 'stable', 1, md5(p.path || p.body),
+	       jsonb_build_object('title', p.title), now(), now()
+	FROM unnest($2::text[], $3::text[], $4::text[]) AS p(path, title, body)
+	RETURNING id, path
+)
+INSERT INTO chunks (concept_id, ord, text, data, pending)
+SELECT ins.id, 0, q.body, '{}'::jsonb, true
+FROM ins JOIN unnest($5::text[], $6::text[]) AS q(path, body) ON ins.path = q.path`
+
+// seedRows puts single-chunk concepts in a bundle of that slug, numbered first to first+n-1
+// under "notes/", each carrying text with its number in it (text is a format string, %s the
+// number) — straight onto the database over the store's own connection. No version, no audit
+// row: a fixture, not a write.
+func seedRows(t *testing.T, db *sql.DB, slug, title string, first, n int, text string) {
 	t.Helper()
-	ctx := t.Context()
 	// The bundle is looked up, and made when it is not there: the helper is
-	// called again for a bundle it made before, and there is no MERGE.
-	var bundleID string
-	res, err := client.Cypher(ctx, "seed_bundle", "MATCH (b:Bundle {slug: $slug}) RETURN b.id AS id", map[string]any{fixtureSlug: slug})
+	// called again for a bundle it made before, and there is no upsert.
+	var made int
+	err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM bundles WHERE slug = $1`, slug).Scan(&made)
 	require.NoError(t, err)
-	if len(res.Rows) == 0 {
-		bundleID = seedUUID(t)
-		_, err = client.Cypher(ctx, "seed_bundle_made",
-			"CREATE (b:Bundle {id: $id, slug: $slug, title: $title, okf_version: '0.3', created_at: timestamp(), updated_at: timestamp()})",
-			map[string]any{"id": bundleID, fixtureSlug: slug, "title": title})
+	if made == 0 {
+		_, err = db.ExecContext(t.Context(),
+			`INSERT INTO bundles (id, slug, data, created_at, updated_at)
+			 VALUES ($1, $1, jsonb_build_object('title', $2::text), now(), now())`, slug, title)
 		require.NoError(t, err)
-	} else {
-		id, ok := res.Rows[0][0].(string)
-		require.True(t, ok, "the bundle's id came back as %T", res.Rows[0][0])
-		require.NotEmpty(t, id)
-		bundleID = id
 	}
 	for lo := 0; lo < n; lo += seedBatch {
 		hi := min(lo+seedBatch, n)
-		rows := make([]map[string]any, 0, hi-lo)
+		paths := make([]string, 0, hi-lo)
+		titles := make([]string, 0, hi-lo)
+		texts := make([]string, 0, hi-lo)
 		for i := first + lo; i < first+hi; i++ {
-			path := "notes/" + strconv.Itoa(i)
-			body := fmt.Sprintf(text, i)
-			rows = append(rows, map[string]any{
-				fixtureKey: slug + "/" + path, "bundle": slug, "path": path,
-				"title": "note " + strconv.Itoa(i), "text": body,
-			})
+			paths = append(paths, "notes/"+strconv.Itoa(i))
+			titles = append(titles, "note "+strconv.Itoa(i))
+			texts = append(texts, fmt.Sprintf(text, i))
 		}
-		_, err = client.Cypher(ctx, "seed_chunks",
-			"UNWIND $rows AS r "+
-				"CREATE (c:Concept {key: r.key, bundle: r.bundle, bundle_id: $bid, path: r.path, type: 'Note', status: 'stable', title: r.title, version: 1, created_at: timestamp(), updated_at: timestamp()}) "+
-				"CREATE (k:Chunk {ord: 0, heading: '', text: r.text, pending: true}) "+
-				"CREATE (c)-[:HAS_CHUNK]->(k)",
-			map[string]any{"rows": rows, "bid": bundleID})
+		_, err = db.ExecContext(t.Context(), seedConcepts, slug, paths, titles, texts, paths, texts)
 		require.NoError(t, err)
 	}
+}
+
+// restrictedToken mints a read token restricted to the bundles of slugs.
+func restrictedToken(t *testing.T, svc *Service, name string, slugs []string) *store.Token {
+	t.Helper()
+	tokenSeq++
+	_, tok, err := svc.CreateToken(t.Context(), "test", name+"-"+strconv.Itoa(tokenSeq), []string{store.ScopeRead}, slugs)
+	require.NoError(t, err)
+	return tok
 }
 
 // The word search is BM25 over one index — the installation's, not a bundle's — so the bundle
@@ -142,12 +141,11 @@ func seedChunks(t *testing.T, client *helixdb.Client, slug, title string, first,
 // first bundle sees only its rows, and neither needs the request to name a bundle. What the decoys
 // do change is the score — the words grew common in the installation, and BM25 weighs them less.
 func TestWordSearchHoldsTheBundleRestrictionAgainstDecoys(t *testing.T) {
-	client := testdb.New(t)
-	plain := New(store.New(client), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	plain, _, db := faultService(t)
 	ctx := t.Context()
 	// The knowledge base: twenty concepts, one of which carries the words.
-	seedChunks(t, client, "kb", "the knowledge base", 1, 1, "Деплой идёт через ansible, заметка %s.")
-	seedChunks(t, client, "kb", "the knowledge base", 2, 19, "Заметка %s о резервном копировании и восстановлении.")
+	seedRows(t, db, "kb", "the knowledge base", 1, 1, "Деплой идёт через ansible, заметка %s.")
+	seedRows(t, db, "kb", "the knowledge base", 2, 19, "Заметка %s о резервном копировании и восстановлении.")
 	kbToken := restrictedToken(t, plain, "kb", []string{"kb"})
 	res, err := plain.Search(ctx, kbToken, &Query{Text: fixtureDeployAnsibleRu})
 	require.NoError(t, err)
@@ -157,7 +155,7 @@ func TestWordSearchHoldsTheBundleRestrictionAgainstDecoys(t *testing.T) {
 	require.Greater(t, before, float32(0), "a rare word in a small installation weighs a lot")
 
 	// Three thousand decoys in another bundle, every one carrying the words.
-	seedChunks(t, client, "decoys", "the decoys", 1, 3000, "деплой ansible decoy %s")
+	seedRows(t, db, "decoys", "the decoys", 1, 3000, "деплой ansible decoy %s")
 
 	res, err = plain.Search(ctx, kbToken, &Query{Text: fixtureDeployAnsibleRu, Limit: 50})
 	require.NoError(t, err)
@@ -178,7 +176,7 @@ func TestWordSearchHoldsTheBundleRestrictionAgainstDecoys(t *testing.T) {
 	decoyToken := restrictedToken(t, plain, "decoys", []string{"decoys"})
 	res, err = plain.Search(ctx, decoyToken, &Query{Text: fixtureDeployAnsibleRu})
 	require.NoError(t, err)
-	assert.Equal(t, "fts", res.Mode)
+	assert.Equal(t, ftsMode, res.Mode)
 	require.Len(t, res.Hits, 8, "the default limit")
 	for _, h := range res.Hits {
 		assert.Equal(t, "decoys", h.Bundle, "and nothing of the knowledge base")
@@ -190,13 +188,4 @@ func TestWordSearchHoldsTheBundleRestrictionAgainstDecoys(t *testing.T) {
 	// Naming the other bundle is refused, as on any read: a foreign bundle reads like an unknown one.
 	_, err = plain.Search(ctx, decoyToken, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb"})
 	require.Error(t, err)
-}
-
-// restrictedToken mints a read token restricted to the bundles of slugs.
-func restrictedToken(t *testing.T, svc *Service, name string, slugs []string) *store.Token {
-	t.Helper()
-	tokenSeq++
-	_, tok, err := svc.CreateToken(t.Context(), "test", name+"-"+strconv.Itoa(tokenSeq), []string{store.ScopeRead}, slugs)
-	require.NoError(t, err)
-	return tok
 }

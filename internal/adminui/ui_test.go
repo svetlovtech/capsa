@@ -353,6 +353,43 @@ func TestStateDrawsItsLinesFromTheStatus(t *testing.T) {
 	assert.NotContains(t, search, "rerank: withRerank", "Default sends no rerank")
 }
 
+// TestTheReplaySetsTheRerankerControl: a search run again from the query log
+// sets the Search screen's reranker control to the reranker the row ran
+// with, before the search runs — the control says what ran. The select's own
+// change and the replay are the only writers of the choice: a hit's «more
+// like this» runs with the control's and sets none.
+func TestTheReplaySetsTheRerankerControl(t *testing.T) {
+	search := sources(t, ".jsx")["ui/src/search.jsx"]
+	assert.Contains(t, search, "String(row.mode).includes('rerank') ? 'on' : 'off'", "a row the reranker ordered is On, any other is Off")
+	set := strings.Index(search, "setRerank(withRerank)")
+	run := strings.Index(search, "again(row.query, chosen, withRerank)")
+	assert.True(t, 0 <= set && set < run, "the control is set before the replayed search runs")
+	assert.Equal(t, 2, strings.Count(search, "setRerank("), "the select's change and the replay alone set the choice")
+	assert.Contains(t, search, "onMore(hit.text)", "«more like this» hands again the text alone")
+	assert.Contains(t, search, "onMore={again}", "the leg's hits run again through again")
+}
+
+// TestStateDrawsTheUseOfTheModelsFromTheRoute: the block's rows and figures
+// are the functions of usage-rows.js over the answer of /api/admin/usage —
+// never a number a page writes itself, and no setting written from here.
+func TestStateDrawsTheUseOfTheModelsFromTheRoute(t *testing.T) {
+	jsx := sources(t, ".jsx")
+	state := jsx["ui/src/state.jsx"]
+	assert.Contains(t, state, "/api/admin/usage?days=", "the route the block asks, with its window")
+	assert.Contains(t, state, "<UseOfModels", "the block is its component's")
+	assert.NotContains(t, state, "api.put('/api/admin/usage", "the console writes no setting")
+	assert.NotContains(t, state, "api.post('/api/admin/usage", "the console writes no setting")
+	usage := jsx["ui/src/usage.jsx"]
+	assert.Contains(t, usage, "table(view, status)", "the rows are the module's")
+	for _, name := range []string{"calls(", "texts(", "tokens(", "usd("} {
+		assert.Contains(t, usage, name, "a figure is the module's")
+	}
+	assert.Contains(t, usage, `scope="colgroup"`, "the two windows name their columns to a screen reader")
+	assert.Contains(t, usage, `scope="row"`, "a row is named to a screen reader")
+	assert.NotContains(t, usage, "toFixed", "no number is made in the page")
+	assert.Contains(t, usage, "the console writes no setting", "the note says the way is the configuration")
+}
+
 var (
 	// A colour written as a value: a colour function with a number in it,
 	// or a hex triplet. A function whose every part is a var() is not one.
@@ -400,8 +437,8 @@ func TestReactSourcesTalkToTheAdminRoutes(t *testing.T) {
 
 // TestNoSourceShadowsAGlobal: a top-level function is its module's own name,
 // so under a `function Map` every `new Map(…)` of the file builds the screen,
-// not the collection — the map crashed on its first render (2026-12-06, the
-// first drive in a browser) until its screen took another name.
+// not the collection — the map crashed on its first render until its screen
+// took another name.
 func TestNoSourceShadowsAGlobal(t *testing.T) {
 	globals := map[string]bool{
 		"Map": true, "Set": true, "WeakMap": true, "WeakSet": true, "Array": true, "Object": true,
@@ -441,8 +478,8 @@ func TestEveryIconIsDefined(t *testing.T) {
 // TestEveryJsxComponentIsBound: a component a page uses is imported or
 // declared in its file. The build refuses nothing here — an undeclared name
 // stays a global in the bundle, and the render that reaches it throws: a hit
-// of the playground named `Link` without importing it (2026-12-06), and no
-// test saw it until a screen linked to one.
+// of the playground named `Link` without importing it, and no test saw it
+// until a screen linked to one.
 func TestEveryJsxComponentIsBound(t *testing.T) {
 	tag := regexp.MustCompile(`<([A-Z][A-Za-z0-9_]*)`)
 	clause := regexp.MustCompile(`(?s)\bimport\s+(.+?)\s+from\s+['"]`)

@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 
 	"github.com/svetlovtech/capsa/internal/store"
-
-	"github.com/svetlovtech/capsa/internal/helixdb"
 )
 
 // The audit policy of the service, decided with the change feed in mind (the
@@ -37,9 +35,9 @@ func (s *Service) audit(ctx context.Context, tokenID, actor, action, bundleID, c
 // server's error is named by its code, because its message may quote what it
 // refused.
 func auditFailure(err error) string {
-	if code := helixdb.CodeOf(err); code != "" {
-		return "code=" + code
-	}
+	// The store's errors carry the server's code alone and name their case;
+	// shortErr keeps identifiers and drops the words, so no refused value of
+	// a statement reaches the audit row.
 	return shortErr(err)
 }
 

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,7 +22,7 @@ func storedConcept(t *testing.T, f serviceFixture, slug, conceptPath string) *st
 	return c
 }
 
-// A task made on each path — task_create, memory_put and an import — has its rank from the
+// A task made on each path — task_create, memory_store and an import — has its rank from the
 // same write: the creation's instant. Two readings of one clock in one request: within a
 // millisecond of each other, not always the same one.
 func TestTaskRankGivenOnEveryPath(t *testing.T) {
@@ -119,8 +120,15 @@ func TestReorderTask(t *testing.T) {
 	assert.Equal(t, 3, res.Renumbered, "the column was renumbered: Alpha, Charlie, Bravo")
 	assert.Equal(t, []int64{10_000, 15_000, 20_000}, []int64{rank(p[0]), rank(p[1]), rank(p[2])})
 	row := mustAudit(t, f.repo, store.ActionTaskReorder, p[1])
-	assert.Contains(t, string(row.Detail), `"renumbered":3`)
-	assert.Contains(t, string(row.Detail), `"rank":15000`)
+	// The detail is jsonb: its text form is the server's, so the values are
+	// asked of the decoded row, not of the spacing.
+	var detail struct {
+		Rank       int64 `json:"rank"`
+		Renumbered int   `json:"renumbered"`
+	}
+	require.NoError(t, json.Unmarshal(row.Detail, &detail))
+	assert.EqualValues(t, 3, detail.Renumbered)
+	assert.EqualValues(t, 15_000, detail.Rank)
 	assert.NotContains(t, string(row.Detail), "Bravo", "identifiers only")
 
 	// The listing carries the rank.

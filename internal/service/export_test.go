@@ -315,11 +315,12 @@ func TestExportBundleSince(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ExportDelta{Since: next, Cursor: next}, *d, "an empty window")
 
-	// A delete: an import with --prune of the bundle without one concept. Its own row names the whole
-	// bundle, so every concept is compared then; the deleted one has its file removed.
+	// A delete: an import with --prune of the bundle without one concept an import gave; one changed
+	// in capsa since, as deploys was, stays. The import's own row names the whole bundle, so every
+	// concept is compared then; the deleted one has its file removed.
 	pruned := writeFiles(t, nil)
 	for rel, data := range treeOf(t, whole) {
-		if data == nil || rel == filepath.Join("concepts", "deploys.md") {
+		if data == nil || rel == filepath.Join("concepts", "telemetry-pipeline.md") {
 			continue
 		}
 		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(pruned, rel)), 0o750))
@@ -333,11 +334,13 @@ func TestExportBundleSince(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, next, d.Since)
 	assert.Equal(t, 1, d.Changed, "the delete's row is the one change: the import's names no concept")
-	assert.Equal(t, 1, d.Written, "index.md: one link fewer")
+	assert.Equal(t, 1, d.Written, "index.md: two links fewer")
 	assert.Equal(t, 1, d.Removed)
 	assert.True(t, d.Whole, "the import's row names the whole bundle")
-	_, err = os.Stat(filepath.Join(mirror, "concepts", "deploys.md"))
+	_, err = os.Stat(filepath.Join(mirror, "concepts", "telemetry-pipeline.md"))
 	require.ErrorIs(t, err, fs.ErrNotExist, "a deleted concept's file is removed")
+	_, err = svc.GetConcept(t.Context(), writer, "smoke", "concepts/deploys")
+	require.NoError(t, err, "a concept changed in capsa since its import stays under a prune")
 	kept, err := os.ReadFile(filepath.Join(mirror, "concepts", "only-here", "other.md"))
 	require.NoError(t, err)
 	assert.Equal(t, "not capsa's\n", string(kept), "nothing else in the directory is touched")
@@ -363,7 +366,7 @@ func TestExportBundleSince(t *testing.T) {
 	}
 	d, err = svc.ExportBundleSince(t.Context(), "smoke", mirror, 0, true)
 	require.NoError(t, err)
-	assert.Equal(t, 4, d.Changed, "the three writes through the tools, the prune's delete of one of them and the one written thrice: the same path is one concept, and an import's writes have no row of their own")
+	assert.Equal(t, 5, d.Changed, "the three writes through the tools, the concept the prune deleted and the one written thrice: the same path is one concept, and an import's writes have no row of their own")
 	assert.Equal(t, 2, d.Written, "the new concept and index.md")
 	assert.Zero(t, d.Removed)
 	assert.True(t, d.Whole)

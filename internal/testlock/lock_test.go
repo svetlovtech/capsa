@@ -18,7 +18,7 @@ import (
 
 // The lock of a server is held across processes: a helper process takes it and holds it until told, and the test's
 // own lock waits for exactly that. It is what keeps the test binaries of a `go test ./...` run from emptying one
-// HELIX_URL server under each other. No server is needed: the lock stands on the server's name.
+// database under each other. No server is needed: the lock stands on the server's name.
 func TestTheLockOfAServerIsHeldAcrossProcesses(t *testing.T) {
 	const url = "http://lock-test.invalid:1"
 	if os.Getenv("CAPSA_TESTLOCK_HELPER") == "1" {

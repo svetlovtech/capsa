@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,9 +16,9 @@ import (
 // The HTTP API for automations: /api/v1. The admin API's handlers, mounted a second time where their
 // shape is fit for a contract — each behind the least scope that fits it — and never behind the
 // console's session cookie: a bearer token has no place in a browser. The token's bundle restriction
-// holds on every route: a foreign bundle answers 404 on a read and 403 on a write. What the API has is
-// the table below (routes), the document built from it (docs/api/openapi.yaml, openapi.go) and the
-// index a token reads first.
+// holds on every route: a foreign bundle answers 404 on a read and on a write, like an unknown one.
+// What the API has is the table below (routes), the document built from it (docs/api/openapi.yaml,
+// openapi.go) and the index a token reads first.
 
 // V1Prefix is where the HTTP API for automations is mounted.
 const V1Prefix = "/api/v1"
@@ -33,6 +34,21 @@ const (
 
 // defaultPageDoc is what the document says of a limit left at 0.
 const defaultPageDoc = "0: the default page"
+
+// queryDescription is what the document says of q: the service's bound, read
+// from it, so the two cannot drift apart.
+func queryDescription() string {
+	return "what to find: 1 to " + withComma(service.MaxQueryRunes) + " characters"
+}
+
+// withComma writes a count as a document does, a comma every three digits.
+func withComma(n int) string {
+	digits := strconv.Itoa(n)
+	for i := len(digits) - 3; i > 0; i -= 3 {
+		digits = digits[:i] + "," + digits[i:]
+	}
+	return digits
+}
 
 // paramLimit is the query parameter every page has: its size.
 const paramLimit = "limit"
@@ -90,8 +106,13 @@ func (h *Handler) routes() []route {
 		adminOnly("GET", "/pulse", h.pulse),
 		adminOnly("GET", "/search", h.search),
 		v1Only("GET", "/search", store.ScopeRead, h.searchV1, &opDoc{summary: "A search, the answer memory_search gives", kind: "search", answer: reflect.TypeFor[*service.Result](),
-			query: []queryDoc{{"q", typeString, "what to find"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, "0: the default"}, {"mode", typeString, "vector or word; empty is the server's choice"}, {"rerank", typeString, "on asks a configured reranker, off leaves it out; empty is the mode's default"}}}),
+			refuses: "a query over " + withComma(service.MaxQueryRunes) + " characters",
+			query: []queryDoc{{"q", typeString, queryDescription()}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, "0: the default"}, {"mode", typeString, "hybrid (the default: both searches, fused by reciprocal rank), vector or word; empty is the default"}, {"rerank", typeString, "on asks a configured reranker, off leaves it out; empty is the mode's default"},
+				{paramPathPrefix, typeString, "only the concepts whose path starts with it; empty is any"}, {paramStale, typeString, "only, exclude, or empty: either"},
+				{paramCreatedAfter, typeString, "a stamp with its offset, or a full date read as midnight UTC: first written at or after it; any other value is refused"}, {paramCreatedBefore, typeString, "a stamp with its offset, or a full date read as midnight UTC: first written at or before it; any other value is refused"},
+				{paramUpdatedAfter, typeString, "the same two shapes: last changed in the store at or after it; any other value is refused"}, {paramUpdatedBefore, typeString, "the same two shapes: last changed in the store at or before it; any other value is refused"}}}),
 		adminOnly("GET", "/status", h.status),
+		adminOnly("GET", "/usage", h.usage),
 		// The release check: what the last check read, and one asked now.
 		adminOnly("GET", "/update", h.update),
 		adminOnly("POST", "/update/check", h.checkUpdate),
@@ -187,7 +208,7 @@ func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 	tok := bearer.From(r.Context())
 	view := v1IndexView{Version: APIVersion, Routes: []v1RouteView{},
 		NotInV1: []string{"CORS", "rate limits beyond the login's", "webhooks", "the console's session cookie",
-			"the installation's routes of /api/admin: tokens, status, the release check, stats, queries, audit, the pulse, the graph, the board, the reorder, creating and deleting a bundle"}}
+			"the installation's routes of /api/admin: tokens, status, the release check, stats, usage, queries, audit, the pulse, the graph, the board, the reorder, creating and deleting a bundle"}}
 	for _, rt := range h.routes() {
 		if !rt.v1 && !rt.planned {
 			continue

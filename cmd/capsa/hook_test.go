@@ -38,7 +38,7 @@ func TestHookSessionStartFailsOpen(t *testing.T) {
 	assert.Equal(t, hookResumeLine+"\n", out.stdout)
 	assert.Equal(t, "capsa hook session-start: the configuration could not be read\n", out.stderr)
 
-	t.Setenv(envHelixURL, refusingURL(t))
+	t.Setenv(envDatabaseURL, "postgres://nobody@127.0.0.1:1/capsa")
 	code, out = runArgs(t, cmdHook, cmdHookSession)
 	assert.Equal(t, exitOK, code, out.stderr)
 	assert.Equal(t, hookResumeLine+"\n", out.stdout)

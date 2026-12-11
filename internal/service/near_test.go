@@ -46,7 +46,7 @@ func TestNearOfAnswersTheNearestConcepts(t *testing.T) {
 	require.NoError(t, err)
 
 	got := storeNear(t, svc, reader)
-	assert.Equal(t, ModeVector, got.Mode, "no reranker on this path")
+	assert.Equal(t, ModeHybrid, got.Mode, "no reranker on this path")
 	assert.Empty(t, got.Fallback)
 	assert.LessOrEqual(t, len(got.Related), nearHits, "the nearest three, and no more")
 	nearestFirst(t, got.Related)
@@ -73,8 +73,8 @@ func TestNearOfWithoutProviderTitleOrBundle(t *testing.T) {
 
 	// A file with a title and no description is stored as the write takes it; the title is blanked by
 	// a statement of the fixture's — the kind the store has no way of its own to make — as near must answer a concept written with neither.
-	_, err := f.client.Cypher(t.Context(), "blank_title", "MATCH (c:Concept {key: $key}) SET c.title = '', c.description = ''",
-		map[string]any{fixtureKey: contextSlug + "/" + nearPath})
+	_, err := f.db.ExecContext(t.Context(),
+		`UPDATE concepts SET data = data || '{"title":"","description":""}' WHERE key = $1`, contextSlug+"/"+nearPath)
 	require.NoError(t, err)
 	got, err = f.svc.NearOf(t.Context(), reader, contextSlug, nearPath)
 	require.NoError(t, err)
@@ -93,8 +93,9 @@ func TestNearOfWithoutProviderTitleOrBundle(t *testing.T) {
 	_, err = f.svc.NearOf(t.Context(), reader, contextSlug, "notes/nobody")
 	require.ErrorIs(t, err, store.ErrNotFound)
 
-	f.gun.refuse([]string{"query_text"}) // the word search's request alone carries it
+	// A store that fails: the near is an error, never an empty answer. The last read of the test.
+	require.NoError(t, f.db.Close())
 	_, err = f.svc.NearOf(t.Context(), reader, contextSlug, "notes/deploy")
 	require.Error(t, err, "a search that fails is an error, not an empty near")
-	assert.ErrorContains(t, err, "the near search")
+	assert.ErrorContains(t, err, "get bundle kb", "the read that failed is named by the chain")
 }

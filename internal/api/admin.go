@@ -3,11 +3,12 @@
 // and the audit log. Every route needs a bearer token with the admin scope. A
 // token restricted to some bundles sees only those bundles and their
 // concepts; the routes that show the whole installation (status,
-// statistics, queries, audit, tokens, creating bundles) need an unrestricted
+// statistics, usage, queries, audit, tokens, creating bundles) need an unrestricted
 // admin token.
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -32,6 +33,12 @@ type Handler struct {
 	// checker says whether a newer release is out; the two update routes
 	// answer it. Nil until ChecksFrom names one: they answer `off`.
 	checker *updatecheck.Checker
+	// database is what the door read of the store's database at the start.
+	// Nil on a handler told nothing: /status answers no database then.
+	database *DatabaseFacts
+	// readLedger reads the schema ledger live, for /status to say what the
+	// next start would apply. Nil beside a nil database.
+	readLedger func(ctx context.Context) (applied, pending []int, err error)
 }
 
 // NewHandler creates the handler.
@@ -49,6 +56,15 @@ func (h *Handler) RefusalsTo(onRefusal bearer.Observer) *Handler {
 // asks. It is set before Register.
 func (h *Handler) ChecksFrom(checker *updatecheck.Checker) *Handler {
 	h.checker = checker
+	return h
+}
+
+// DatabaseFrom tells the handler what the store's database answered at the
+// start, and how its ledger is read live, for GET /status to name both. It is
+// set before Register; a handler told nothing answers no database.
+func (h *Handler) DatabaseFrom(facts DatabaseFacts, readLedger func(ctx context.Context) (applied, pending []int, err error)) *Handler {
+	h.database = &facts
+	h.readLedger = readLedger
 	return h
 }
 
@@ -106,8 +122,9 @@ func wholeInstallation(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// allowed checks the token's bundle restriction against a bundle named by
-// its slug (ErrNoBundle when there is no such bundle).
+// allowed checks the token's bundle restriction against a bundle named by its slug for a write: a bundle
+// outside a restricted token's list answers ErrNoBundle, like an unknown one, so the token learns no slug
+// it was not given.
 func (h *Handler) allowed(r *http.Request, slug string) error {
 	tok := adminToken(r)
 	if tok == nil || len(tok.BundleIDs) == 0 {
@@ -118,12 +135,8 @@ func (h *Handler) allowed(r *http.Request, slug string) error {
 		return fmt.Errorf("check the bundle restriction: %w", err)
 	}
 	for i := range bundles {
-		b := &bundles[i]
-		if b.Slug == slug {
-			if tok.AllowsBundle(b.ID) {
-				return nil
-			}
-			return fmt.Errorf("%w: %s", service.ErrForbidden, slug)
+		if bundles[i].Slug == slug && tok.AllowsBundle(bundles[i].ID) {
+			return nil
 		}
 	}
 	return fmt.Errorf("%w: %s", service.ErrNoBundle, slug)
@@ -131,7 +144,7 @@ func (h *Handler) allowed(r *http.Request, slug string) error {
 
 // existingBundle checks the token's bundle restriction against a bundle named by its slug for a write
 // through the admin API, which does not create a bundle on first use: ErrNoBundle when there is no
-// such bundle, ErrForbidden for one outside a restricted token's list.
+// such bundle, and the same for one outside a restricted token's list.
 func (h *Handler) existingBundle(r *http.Request, slug string) error {
 	if err := h.allowed(r, slug); err != nil {
 		return err
@@ -185,8 +198,9 @@ func respond(w http.ResponseWriter, v any, err error) {
 // and 500 for one this package does not know, so add it here with the
 // method: ErrInvalidVersion is an expected_version that makes no sense
 // where it was given, ErrInvalidSection an edit that cannot be made,
-// ErrTaskBody a section edit of a task; ErrSectionNotFound — a heading the
-// body does not have — is 404, like a version that is no version.
+// ErrTaskBody a section edit of a task, ErrInvalidUsageDays a number of days the
+// usage route does not answer; ErrSectionNotFound — a heading the body
+// does not have — is 404, like a version that is no version.
 func errorStatus(err error) int {
 	status := http.StatusInternalServerError
 	if code, ok := httpx.StatusCodeOf(err); ok {
@@ -198,12 +212,12 @@ func errorStatus(err error) int {
 	case errors.Is(err, service.ErrForbidden):
 		status = http.StatusForbidden
 	case errors.Is(err, service.ErrInvalidConcept), errors.Is(err, service.ErrInvalidPath),
-		errors.Is(err, service.ErrInvalidScope), errors.Is(err, service.ErrInvalidQuery),
+		errors.Is(err, service.ErrInvalidScope), errors.Is(err, service.ErrInvalidQuery), errors.Is(err, service.ErrQueryTooLong),
 		errors.Is(err, service.ErrInvalidTask), errors.Is(err, service.ErrNotATask),
 		errors.Is(err, service.ErrTaskNotReady),
 		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup), errors.Is(err, service.ErrInvalidTokenName),
 		errors.Is(err, service.ErrInvalidVersion), errors.Is(err, service.ErrTaskBody),
-		errors.Is(err, service.ErrInvalidSection):
+		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidStale), errors.Is(err, service.ErrInvalidTime), errors.Is(err, service.ErrInvalidUsageDays):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),

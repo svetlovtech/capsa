@@ -19,7 +19,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // TestSearchAnswerBytes measures what one search costs an agent and what the
@@ -33,7 +33,7 @@ import (
 // becomes a second one, and no vector travels. The smoke bundle is three
 // fictional concepts.
 func TestSearchAnswerBytes(t *testing.T) {
-	repo := store.New(testdb.New(t))
+	repo := teststore.Store(t)
 	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}, RerankCandidates: 20, RerankWords: true, RerankVector: true})
 	admin, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeRead, store.ScopeAdmin}, nil)
 	require.NoError(t, err)
@@ -140,8 +140,9 @@ func TestSearchAnswerBytes(t *testing.T) {
 	// tool's — this answer is under it.
 	assert.JSONEq(t, toolText, agentCopy, "agent_answer is memory_search's answer")
 	assert.Len(t, agentCopy, len(toolText), "and the same count of bytes")
-	_, wide, vectorCopy := screen("/search mode=vector", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=vector")
-	assert.JSONEq(t, toolText, vectorCopy, "a vector leg with the reranker on is the server's choice")
+	// The vector leg, named: a leg's answer under its own score, not the server's
+	// fused choice any more.
+	_, wide, _ := screen("/search mode=vector", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=vector")
 	screen("/search mode=vector rerank=off", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=vector&rerank=off")
 	_, _, wordCopy := screen("/search mode=word", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=word")
 	screen("/search mode=word rerank=off", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=word&rerank=off")

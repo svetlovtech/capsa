@@ -1,248 +1,147 @@
 package service
 
 import (
-	"bytes"
-	"encoding/json"
-	"fmt"
-	"io"
-	"log/slog"
-	"net/http"
+	"context"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// Requests a call. One tool call is several HelixDB requests, and every awaited write among them
-// costs one flush interval of the write-ahead log — 100 ms at the server's default. Counted by the
-// engine's own counter on 2026-12-05: `task_claim` 15, `task_create` 12, `memory_put` of a new concept
-// 9, one of them the token's lookup, which is the bearer gate's and not the service's. These tests name
-// what the service sends, one line a request, and hold the list: a request more fails here. A name is
-// the request's own or, for a page, the label, the filtered property and the projected ones — never a
-// parameter's value, which can be content.
+// Requests a call. One tool call is several requests of the store, and every awaited write among
+// them costs one flush interval of the write-ahead log — 100 ms at the server's default. On
+// PostgreSQL the requests are the store's methods, and the pin here is the sequence of the method
+// calls one call of the service makes: a recording store names each, one line a call, and holds
+// the list — a call more fails here.
 
-// nameTransport notes every request that leaves: its name, and whether it
-// was awaited (the write sender sets X-Helix-Await-Durable on each write).
-type nameTransport struct {
-	base http.RoundTripper
+// callRecorder is a store that records the reads and writes a call makes, in order. Every method
+// the recorder does not name goes through to the store it wraps unrecorded.
+type callRecorder struct {
+	store.Store
 
 	mu    sync.Mutex
-	names []string
+	calls []string
 }
 
-func (n *nameTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	name := ""
-	if req.Body != nil {
-		body, err := io.ReadAll(req.Body)
-		if err != nil {
-			return nil, err
-		}
-		req.Body = io.NopCloser(bytes.NewReader(body))
-		name = requestName(body)
-		// A write is awaited unless its sender says otherwise (store.Unawaited).
-		if req.Header.Get("X-Helix-Await-Durable") == "false" {
-			name += " (unawaited)"
-		}
-	}
-	n.mu.Lock()
-	n.names = append(n.names, name)
-	n.mu.Unlock()
-	return n.base.RoundTrip(req)
+func (r *callRecorder) record(name string) {
+	r.mu.Lock()
+	r.calls = append(r.calls, name)
+	r.mu.Unlock()
 }
 
-// take answers the names so far, one a request, and forgets them.
-func (n *nameTransport) take() []string {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	out := n.names
-	n.names = nil
+func (r *callRecorder) take() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := r.calls
+	r.calls = nil
 	return out
 }
 
-// requestName names a request by its body alone: the SDK's envelope carries the query's name, and
-// for a page — they are all named "page" — the root says its shape: the label, the properties it
-// filters on and how many it projects. `go test -run TestRequestsPerCall -v` prints the three lists.
-func requestName(body []byte) string {
-	var top struct {
-		Type  string `json:"request_type"`
-		Name  string `json:"query_name"`
-		Query struct {
-			Read  json.RawMessage `json:"read"`
-			Write json.RawMessage `json:"write"`
-		} `json:"query"`
-	}
-	if err := json.Unmarshal(body, &top); err != nil || top.Name == "" {
-		return "?"
-	}
-	name := top.Name
-	if top.Type == fixtureWrite {
-		name = "write " + name
-	}
-	if top.Name != "page" {
-		return name
-	}
-	var payload struct {
-		Entries []struct {
-			Query struct {
-				Root json.RawMessage `json:"root"`
-			} `json:"query"`
-		} `json:"entries"`
-	}
-	if err := json.Unmarshal(top.Query.Read, &payload); err != nil || len(payload.Entries) == 0 {
-		return name
-	}
-	label, by, props := pageShape(payload.Entries[0].Query.Root)
-	name += " " + label
-	if len(by) > 0 {
-		name += " by " + strings.Join(by, "+")
-	}
-	return fmt.Sprintf("%s (%d props)", name, props)
+func (r *callRecorder) GetBundle(ctx context.Context, slug string) (*store.Bundle, error) {
+	r.record("GetBundle")
+	return r.Store.GetBundle(ctx, slug)
 }
 
-// pageShape walks a page's root with the decoder's tokens — a map would lose the body's order — and
-// answers the label, the filtered properties in the body's order, and how many properties it projects.
-// Only names are read: a page's values — a key, an id — sit under other keys and are never taken.
-func pageShape(root []byte) (label string, by []string, props int) {
-	dec := json.NewDecoder(bytes.NewReader(root))
-	var (
-		kinds   []json.Delim // the open containers
-		keys    []string     // each container's pending key
-		arrProp int          // inside an array that is the value of "properties"
-		atLabel bool         // the next string is the label's value
-	)
-	key := ""
-	for {
-		tok, err := dec.Token()
-		if err == io.EOF {
-			return label, by, props
-		}
-		if err != nil {
-			return "?", nil, 0
-		}
-		switch v := tok.(type) {
-		case json.Delim:
-			switch v {
-			case '{', '[':
-				if v == '[' && key == "properties" {
-					arrProp++
-				}
-				kinds, keys = append(kinds, v), append(keys, key)
-				key = ""
-			case '}', ']':
-				last := len(kinds) - 1
-				if v == ']' && keys[last] == "properties" {
-					arrProp--
-				}
-				kinds, keys, key = kinds[:last], keys[:last], ""
-			}
-		case string:
-			if len(kinds) == 0 {
-				continue
-			}
-			if kinds[len(kinds)-1] == '{' && key == "" {
-				key = v // a key, not a value
-				continue
-			}
-			switch {
-			case atLabel:
-				label, atLabel = v, false // the value of the node's own $label
-			case key == "property":
-				if v == "$label" {
-					atLabel = true
-				} else {
-					by = append(by, v)
-				}
-			case arrProp > 0:
-				props++
-			}
-			if kinds[len(kinds)-1] == '{' {
-				key = ""
-			}
-		}
-	}
+func (r *callRecorder) GetConcept(ctx context.Context, bundleID, path string) (*store.Concept, error) {
+	r.record("GetConcept")
+	return r.Store.GetConcept(ctx, bundleID, path)
 }
 
-func newNameService(t *testing.T) (*Service, *nameTransport) {
-	t.Helper()
-	base := testdb.New(t)
-	tr := &nameTransport{base: http.DefaultTransport}
-	client, err := helixdb.New(base.URL(), helixdb.WithHTTPClient(&http.Client{Transport: tr}))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = client.Close() })
-	svc := New(store.New(client), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
-	return svc, tr
+func (r *callRecorder) GetConceptOf(ctx context.Context, b *store.Bundle, path string) (*store.Concept, error) {
+	r.record("GetConceptOf")
+	return r.Store.GetConceptOf(ctx, b, path)
 }
 
-// lines is the list as the test words a mismatch: one a request.
+func (r *callRecorder) UpsertConceptIn(ctx context.Context, c *store.Concept, b *store.Bundle, actor string, o store.WriteOptions) (store.UpsertConceptResult, error) { //nolint:gocritic // the store's signature
+	r.record("UpsertConceptIn")
+	return r.Store.UpsertConceptIn(ctx, c, b, actor, o)
+}
+
+func (r *callRecorder) RelinkBundle(ctx context.Context, slug, path string, linksOf func(store.RelinkSource) ([]store.LinkInput, error), opts ...store.SendOption) (int, error) {
+	r.record("RelinkBundle")
+	return r.Store.RelinkBundle(ctx, slug, path, linksOf, opts...)
+}
+
+func (r *callRecorder) ListNeighbors(ctx context.Context, conceptID int64) ([]store.Neighbor, error) {
+	r.record("ListNeighbors")
+	return r.Store.ListNeighbors(ctx, conceptID)
+}
+
+func (r *callRecorder) ListDependsOn(ctx context.Context, conceptIDs []int64) ([]store.DependencyEdge, error) {
+	r.record("ListDependsOn")
+	return r.Store.ListDependsOn(ctx, conceptIDs)
+}
+
+func (r *callRecorder) ClaimNextReadyTaskIn(ctx context.Context, b *store.Bundle, prefix, tokenID string, who store.Claimant, lease time.Duration, opts ...store.SendOption) (store.ClaimedTaskRow, bool, error) {
+	r.record("ClaimNextReadyTaskIn")
+	return r.Store.ClaimNextReadyTaskIn(ctx, b, prefix, tokenID, who, lease, opts...)
+}
+
+// lines is the list as the test words a mismatch: one a call.
 func lines(names []string) string {
 	var b strings.Builder
 	for _, n := range names {
-		fmt.Fprintf(&b, "\n\t\t%s,", n)
+		b.WriteString("\n\t\t" + n + ",")
 	}
 	return b.String()
 }
 
-// The three heaviest calls, as the service sends them (the bearer gate's lookup of the token is
-// one request more, and not the service's). What each one decides is in its line's comment.
+// The three heaviest calls, as the service makes them on the store.
 func TestRequestsPerCall(t *testing.T) {
-	svc, tr := newNameService(t)
+	svc, repo, _ := faultService(t)
+	rec := &callRecorder{Store: repo}
+	svc = New(rec, nil, svc.logger, svc.cfg)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	_, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Path: "tasks/one", Title: "one"})
 	require.NoError(t, err)
 
 	t.Run("task_create", func(t *testing.T) {
-		tr.take()
+		rec.take()
 		_, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "two"})
 		require.NoError(t, err)
-		got := tr.take()
-		t.Logf("task_create: %d requests%s", len(got), lines(got))
+		got := rec.take()
+		t.Logf("task_create: %d calls%s", len(got), lines(got))
 		require.Equal(t, []string{
-			fixturePageBundleBySlug, // the service resolves the bundle
-			fixturePageConceptByKey, // the exists check, by its key; the page asks rank too
-			fixtureConceptRead,      // the plan's read
-			fixtureWriteUpsertConcept,
-			"page Concept by key+key (5 props)", // the relink of a created path
-			fixtureNeighbors,                    // the view
+			"GetBundle",       // bundleForNewTask resolves the bundle
+			"GetConceptOf",    // pathIsFree: the path is free
+			"UpsertConceptIn", // the task stored, its task.create row the write's last entry
+			"RelinkBundle",    // a created path is linked into: nothing links to a fresh task here
+			"ListNeighbors",   // the view
 		}, got)
 	})
 
-	t.Run("memory_put of a new concept", func(t *testing.T) {
-		tr.take()
+	t.Run("memory_store of a new concept", func(t *testing.T) {
+		rec.take()
 		_, _, err := svc.PutConcept(t.Context(), writer, "kb", "notes/n1", "---\ntype: Note\n---\nA note.")
 		require.NoError(t, err)
-		got := tr.take()
-		t.Logf("memory_put: %d requests%s", len(got), lines(got))
+		got := rec.take()
+		t.Logf("memory_store: %d calls%s", len(got), lines(got))
 		require.Equal(t, []string{
-			fixturePageBundleBySlug, // bundleForWrite: exists, the token may write
-			fixturePageConceptByKey, // the pre-read
-			fixtureConceptRead,
-			fixtureWriteUpsertConcept,
-			"page Concept by key+key (5 props)",
-			fixtureNeighbors,
+			"GetBundle",       // bundleForWrite: the bundle exists, the token may write it
+			"GetConceptOf",    // the pre-read: the path is missing
+			"UpsertConceptIn", // the concept, its chunks and its concept.put row, one write
+			"RelinkBundle",    // the created path is linked into
+			"ListNeighbors",   // the view
 		}, got)
 	})
 
 	t.Run("task_claim next", func(t *testing.T) {
-		tr.take()
+		rec.take()
 		claimed, err := svc.ClaimNextTask(t.Context(), writer, "kb", "", "")
 		require.NoError(t, err)
 		require.NotNil(t, claimed)
-		got := tr.take()
-		t.Logf("task_claim: %d requests%s", len(got), lines(got))
+		got := rec.take()
+		t.Logf("task_claim: %d calls%s", len(got), lines(got))
 		require.Equal(t, []string{
-			fixturePageBundleBySlug, // the service resolves the bundle
-			"page Concept by bundle_id+type+status+key+rank (3 props)", // the candidates: the board's page, in the rank's order
-			"depends_on",                   // ready or blocked
-			"write claim_task (unawaited)", // the lease: durable with the status write below
-			fixturePageConceptByKey,        // claimed reads the task: still claimable
-			fixtureConceptRead,             // the plan's read
-			fixtureWriteUpsertConcept,      // the status in_progress: the claim's one awaited write
-			fixtureNeighbors,
+			"GetBundle",            // bundleForTaskWrite resolves the bundle
+			"ClaimNextReadyTaskIn", // the guarded claim, ready filtered in its own statement
+			"GetConceptOf",         // claimed reads the task: still claimable
+			"UpsertConceptIn",      // status in_progress as a version, its task.claim row
+			"ListNeighbors",        // the view
 		}, got)
 	})
 }

@@ -1,5 +1,5 @@
 // Command capsa is a memory and knowledge base for AI agents: OKF bundles
-// in HelixDB, served over MCP and an admin API. Every setting is a CAPSA_*
+// in PostgreSQL, served over MCP and an admin API. Every setting is a CAPSA_*
 // variable; .env.example lists them.
 package main
 

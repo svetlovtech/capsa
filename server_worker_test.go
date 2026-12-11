@@ -3,8 +3,8 @@ package capsa
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -14,10 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -62,18 +61,17 @@ func (h logSignal) waitLog(t *testing.T, s string) {
 
 // The worker runs the lease janitor with no provider: at start, and then at every interval.
 func TestWorkerRunsTheJanitorWithoutAProvider(t *testing.T) {
-	client := testdb.New(t)
-	srv := NewServer(&Config{HelixURL: urlLocalHelix, IndexInterval: 40 * time.Millisecond}, nil)
+	st, db, _ := teststore.StoreOnDB(t)
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: 40 * time.Millisecond}, nil)
 	logs := logSignal(make(chan string, 16))
-	require.NoError(t, srv.Start(context.Background(), client, slog.New(logs)))
+	require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
 	assert.False(t, srv.svc.HasEmbeddings(), "word-search only: the worker used to return at once here")
 	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	// A claim stores `lease_until` as epoch millis; the fixture moves it into the past with the engine's own clock.
+	// A claim stores `lease_until`; the fixture moves it into the past with the server's own clock.
 	expire := func(conceptPath string) {
-		_, err := client.Cypher(t.Context(), "test_expire_lease",
-			"MATCH (c:Concept {key: $key}) SET c.lease_until = timestamp() - 3600000",
-			map[string]any{"key": "kb/" + conceptPath})
+		_, err := db.ExecContext(t.Context(), `UPDATE concepts SET lease_until = now() - interval '1 hour' WHERE key = $1`,
+			"kb/"+conceptPath)
 		require.NoError(t, err)
 	}
 
@@ -109,11 +107,10 @@ func TestWorkerRunsTheJanitorWithoutAProvider(t *testing.T) {
 
 // The session janitor runs beside the lease one: a session that ran out is removed at start or at the next pass; a live one stands.
 func TestWorkerExpiresSessions(t *testing.T) {
-	client := testdb.New(t)
-	srv := NewServer(&Config{HelixURL: urlLocalHelix, IndexInterval: 40 * time.Millisecond}, nil)
+	st := teststore.Store(t)
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: 40 * time.Millisecond}, nil)
 	logs := logSignal(make(chan string, 16))
-	require.NoError(t, srv.Start(context.Background(), client, slog.New(logs)))
-	repo := store.New(client)
+	require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
 	const password = "a password long enough"
 	u, err := srv.svc.AddUser(t.Context(), "cli:user", "alice", password)
 	require.NoError(t, err)
@@ -122,7 +119,7 @@ func TestWorkerExpiresSessions(t *testing.T) {
 	// A session that ended before it was made, behind the service: the server's clock has it ran out.
 	sum := sha256.Sum256([]byte("ran-out"))
 	dead := hex.EncodeToString(sum[:])
-	_, err = repo.CreateSession(t.Context(), u.ID, dead, -time.Second, nil)
+	_, err = st.CreateSession(t.Context(), u.ID, dead, -time.Second, nil)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -135,7 +132,7 @@ func TestWorkerExpiresSessions(t *testing.T) {
 	assert.Zero(t, n, "the worker's pass took it at start")
 
 	// One that runs out while the server is up: the next pass takes it.
-	_, err = repo.CreateSession(t.Context(), u.ID, dead, -time.Second, nil)
+	_, err = st.CreateSession(t.Context(), u.ID, dead, -time.Second, nil)
 	require.NoError(t, err)
 	logs.waitLog(t, line)
 	n, err = srv.svc.ExpireSessions(t.Context())
@@ -152,10 +149,10 @@ func TestWorkerExpiresSessions(t *testing.T) {
 
 // With no user the start says once how the first is made; the line names a command, never a secret.
 func TestWorkerSaysWhenNobodyCanSignIn(t *testing.T) {
-	client := testdb.New(t)
-	srv := NewServer(&Config{HelixURL: urlLocalHelix, IndexInterval: time.Hour}, nil)
+	st := teststore.Store(t)
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: time.Hour}, nil)
 	logs := logSignal(make(chan string, 16))
-	require.NoError(t, srv.Start(context.Background(), client, slog.New(logs)))
+	require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -165,65 +162,65 @@ func TestWorkerSaysWhenNobodyCanSignIn(t *testing.T) {
 	<-done
 
 	// A user made behind the service: the same call at the start is silent.
-	_, err := store.New(client).CreateUser(t.Context(), "alice", "not-a-hash", nil)
+	_, err := st.CreateUser(t.Context(), "alice", "not-a-hash", nil)
 	require.NoError(t, err)
 	srv.noteNoUser(t.Context())
 	assert.Empty(t, logs, "a user exists: nothing is said")
 }
 
-// seedQueryLog puts n rows of the query log straight onto the graph, a
-// millisecond apart, one statement a batch. The stamps are the fixture's: a
+// seedQueryLog puts n rows of the query log straight into its table, a
+// millisecond apart, 500 rows a statement. The stamps are the fixture's: a
 // millisecond is never shared, which the fold's page cut reads.
-func seedQueryLog(t *testing.T, client *helixdb.Client, n int, ago time.Duration) {
+func seedQueryLog(t *testing.T, db *sql.DB, n int, ago time.Duration) {
 	t.Helper()
-	base := time.Now().Add(-ago).UnixMilli()
-	for lo := range n {
-		if lo%500 != 0 {
-			continue
+	base := time.Now().Add(-ago)
+	for lo := 0; lo < n; {
+		hi := min(lo+500, n)
+		var values strings.Builder
+		args := make([]any, 0, 4*(hi-lo))
+		for i := lo; i < hi; i++ {
+			if i > lo {
+				values.WriteByte(',')
+			}
+			fmt.Fprintf(&values, "($%d, $%d, $%d, $%d)", len(args)+1, len(args)+2, len(args)+3, len(args)+4)
+			args = append(args, base.Add(-time.Duration(i)*time.Millisecond), "memory_search", "fts",
+				`{"query": "fixture", "latency_ms": 1, "results": 0}`)
 		}
-		rows := make([]map[string]any, 0, min(500, n-lo))
-		for i := lo; i < min(lo+500, n); i++ {
-			rows = append(rows, map[string]any{"i": i})
-		}
-		_, err := client.Cypher(t.Context(), "seed_query_log",
-			"UNWIND $rows AS r CREATE (:QueryLog {tool: $tool, mode: $mode, query: $query, latency_ms: 1, results: 0, at: $base - r.i})",
-			map[string]any{"rows": rows, "base": base, "tool": "memory_search", "mode": "fts", "query": "fixture"})
+		_, err := db.ExecContext(t.Context(), "INSERT INTO query_log (at, tool, mode, data) VALUES "+values.String(), args...)
 		require.NoError(t, err)
+		lo = hi
 	}
 }
 
-// queryLogShape: how many rows, and the oldest and the youngest, as ages on the engine's clock.
+// queryLogShape: how many rows, and the oldest and the youngest, as ages on the server's clock.
 type queryLogShape struct {
 	rows             int
 	oldest, youngest time.Duration
 }
 
 // shapeOfQueryLog reads the log's shape in one statement.
-func shapeOfQueryLog(t *testing.T, client *helixdb.Client) queryLogShape {
+func shapeOfQueryLog(t *testing.T, db *sql.DB) queryLogShape {
 	t.Helper()
-	res, err := client.Cypher(t.Context(), "query_log_ages", "MATCH (n:QueryLog) RETURN n.at AS at, timestamp() AS now", nil)
+	rows, err := db.QueryContext(t.Context(),
+		`SELECT (extract(epoch FROM at) * 1000)::bigint AS at_ms,
+			(extract(epoch FROM now()) * 1000)::bigint AS now_ms FROM query_log`)
 	require.NoError(t, err)
-	shape := queryLogShape{rows: len(res.Rows)}
-	for i, row := range res.Rows {
-		age := time.Duration(queryLogNumber(t, row[1])-queryLogNumber(t, row[0])) * time.Millisecond
-		if i == 0 || age > shape.oldest {
+	defer rows.Close()
+	shape := queryLogShape{}
+	for rows.Next() {
+		var atMs, nowMs int64
+		require.NoError(t, rows.Scan(&atMs, &nowMs))
+		shape.rows++
+		age := time.Duration(nowMs-atMs) * time.Millisecond
+		if shape.rows == 1 || age > shape.oldest {
 			shape.oldest = age
 		}
-		if i == 0 || age < shape.youngest {
+		if shape.rows == 1 || age < shape.youngest {
 			shape.youngest = age
 		}
 	}
+	require.NoError(t, rows.Err())
 	return shape
-}
-
-// queryLogNumber reads a number the engine answered.
-func queryLogNumber(t *testing.T, v any) int64 {
-	t.Helper()
-	n, ok := v.(json.Number)
-	require.True(t, ok, "a number came back as %T", v)
-	i, err := n.Int64()
-	require.NoError(t, err)
-	return i
 }
 
 // The worker keeps the query log: each pass folds a page of it, and the
@@ -266,19 +263,20 @@ func TestWorkerFoldsAndPrunesTheQueryLog(t *testing.T) {
 			name:      "a page a pass: a row the page left is never deleted before a fold counts it",
 			retention: 30,
 			seeded:    []seed{{1001, 31 * day}},
-			// A full page folds a thousand less one, and the prune takes what it folded:
-			// two stay, the next pass folds them, and no prune runs again that hour.
+			// A full page folds a thousand, and the prune deletes what the
+			// watermark says was folded: one stays, the next pass folds it,
+			// and no prune runs again that hour.
 			lines: []string{"capsa: query log rows pruned", "capsa: query log rows folded"},
-			want:  queryLogShape{rows: 1_001 - (store.QueryLogFoldPage - 1), oldest: 31 * day, youngest: 31 * day},
+			want:  queryLogShape{rows: 1, oldest: 31 * day, youngest: 31 * day},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			client := testdb.New(t)
-			srv := NewServer(&Config{HelixURL: urlLocalHelix, IndexInterval: 40 * time.Millisecond, QueryLogRetentionDays: tt.retention}, nil)
+			st, db, _ := teststore.StoreOnDB(t)
+			srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: 40 * time.Millisecond, QueryLogRetentionDays: tt.retention}, nil)
 			logs := logSignal(make(chan string, 64))
-			require.NoError(t, srv.Start(context.Background(), client, slog.New(logs)))
+			require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
 			for _, s := range tt.seeded {
-				seedQueryLog(t, client, s.n, s.ago)
+				seedQueryLog(t, db, s.n, s.ago)
 			}
 
 			ctx, cancel := context.WithCancel(context.Background())
@@ -301,7 +299,7 @@ func TestWorkerFoldsAndPrunesTheQueryLog(t *testing.T) {
 				}
 			}
 		drained:
-			got := shapeOfQueryLog(t, client)
+			got := shapeOfQueryLog(t, db)
 			assert.Equal(t, tt.want.rows, got.rows, "rows left")
 			assert.WithinDuration(t, time.Time{}.Add(tt.want.oldest), time.Time{}.Add(got.oldest), tolerance, "the oldest row's age")
 			assert.WithinDuration(t, time.Time{}.Add(tt.want.youngest), time.Time{}.Add(got.youngest), tolerance, "the youngest row's age")

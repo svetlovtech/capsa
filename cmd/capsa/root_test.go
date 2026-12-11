@@ -15,7 +15,6 @@ import (
 	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
-	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 func TestCLILoad(t *testing.T) {
@@ -23,23 +22,23 @@ func TestCLILoad(t *testing.T) {
 	c := &cli{}
 	err := c.load("stats")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "configuration: CAPSA_HELIX_URL")
+	assert.Contains(t, err.Error(), "configuration: CAPSA_DATABASE_URL")
 
-	t.Setenv(envHelixURL, "http://u:p@db:6969")
+	t.Setenv(envDatabaseURL, "postgres://u:p@db:5432/capsa")
 	t.Setenv(envLogLevel, "debug")
 	require.NoError(t, c.load("stats"))
 	assert.Equal(t, "debug", c.cfg.LogLevel)
 	assert.Equal(t, addrLoopback8116, c.cfg.HTTPAddr, "the defaults are the configuration's")
-	assert.Equal(t, "http://u:p@db:6969", c.cfg.HelixURL)
+	assert.Equal(t, "postgres://u:p@db:5432/capsa", c.cfg.DatabaseURL)
 
 	// ENV_FILE names the file, and the file wins over the environment.
 	env := filepath.Join(t.TempDir(), "capsa.env")
-	require.NoError(t, os.WriteFile(env, []byte("CAPSA_LOG_LEVEL=warn\nCAPSA_HELIX_URL=http://from-file@db:6969\n"), 0o600))
+	require.NoError(t, os.WriteFile(env, []byte("CAPSA_LOG_LEVEL=warn\nCAPSA_DATABASE_URL=postgres://from-file@db:5432/capsa\n"), 0o600))
 	t.Setenv("ENV_FILE", env)
 	t.Setenv(envLogLevel, "debug")
 	require.NoError(t, c.load("stats"))
 	assert.Equal(t, "warn", c.cfg.LogLevel, "the file wins")
-	assert.Equal(t, "http://from-file@db:6969", c.cfg.HelixURL)
+	assert.Equal(t, "postgres://from-file@db:5432/capsa", c.cfg.DatabaseURL)
 
 	require.NoError(t, os.WriteFile(env, []byte("CAPSA_LOG_LEVEL\n"), 0o600))
 	err = c.load("stats")
@@ -52,7 +51,7 @@ func TestCLIService(t *testing.T) {
 	loaded := loadedCLI(t)
 	svc, err := loaded.service()
 	require.NoError(t, err)
-	require.NotNil(t, loaded.client)
+	require.NotNil(t, svc)
 	st, err := svc.Stats(t.Context())
 	require.NoError(t, err, "the service runs against the schema's indexes")
 	assert.Empty(t, st.Bundles)
@@ -68,15 +67,15 @@ func TestCLIService(t *testing.T) {
 
 	quiet := slog.New(slog.DiscardHandler)
 	t.Run("the server does not answer", func(t *testing.T) {
-		c := &cli{cfg: capsa.Config{HelixURL: refusingURL(t)}, logger: quiet}
+		c := &cli{cfg: capsa.Config{DatabaseURL: "postgres://nobody@127.0.0.1:1/capsa"}, logger: quiet}
 		_, err := c.service()
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "configuration:", "the indexes are the first question, and the refusal is the doctor's own words")
-		assert.Contains(t, err.Error(), "connection refused")
-		assert.Nil(t, c.client)
+		assert.Contains(t, err.Error(), "open the database: CAPSA_DATABASE_URL:", "the door names the setting")
+		assert.Contains(t, err.Error(), "does not answer", "the refusal is the door's own words, the server's message none")
+		assert.Nil(t, c.svc)
 	})
 	t.Run("the embeddings configuration", func(t *testing.T) {
-		c := &cli{cfg: capsa.Config{HelixURL: loaded.cfg.HelixURL, EmbeddingsBaseURL: "http://127.0.0.1:11434/v1"}, logger: quiet}
+		c := &cli{cfg: capsa.Config{DatabaseURL: loaded.cfg.DatabaseURL, EmbeddingsBaseURL: "http://127.0.0.1:11434/v1"}, logger: quiet}
 		_, err := c.service()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "embeddings configuration: embeddings provider:")
@@ -148,8 +147,9 @@ func TestPrintJSON(t *testing.T) {
 // is: `capsa mcp` searches with the configured reranker and claims with the configured lease.
 func TestCLIWireCarriesTheServiceSettings(t *testing.T) {
 	clearSettings(t)
+	// A database of the test's own: the wire's questions go to a store that answers.
 	cfg := capsa.Config{
-		HelixURL:         testdb.New(t).URL(),
+		DatabaseURL:      scratch(t),
 		RerankBaseURL:    "http://127.0.0.1:8099/v1",
 		RerankModel:      "reranker-x",
 		RerankCandidates: 17,

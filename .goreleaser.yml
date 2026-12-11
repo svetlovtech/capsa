@@ -71,7 +71,7 @@ nfpms:
     homepage: https://svetlovtech.github.io/capsa/
     maintainer: Aleksei Svetlov <svetlovtech@users.noreply.github.com>
     description: >-
-      A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP.
+      A memory and knowledge base for AI agents: OKF markdown in PostgreSQL, searched by meaning and by words, served over MCP.
     license: Apache-2.0
     formats:
       - deb
@@ -106,7 +106,7 @@ scoops:
       name: svetlovtech
       email: svetlovtech@users.noreply.github.com
     homepage: https://svetlovtech.github.io/capsa/
-    description: "A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP."
+    description: "A memory and knowledge base for AI agents: OKF markdown in PostgreSQL, searched by meaning and by words, served over MCP."
     license: Apache-2.0
     # A pre-release tag (v1.2.3-rc1) does not move the stable channels.
     skip_upload: auto
@@ -134,7 +134,7 @@ homebrew_casks:
       name: svetlovtech
       email: svetlovtech@users.noreply.github.com
     homepage: https://svetlovtech.github.io/capsa/
-    description: "A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP."
+    description: "A memory and knowledge base for AI agents: OKF markdown in PostgreSQL, searched by meaning and by words, served over MCP."
     caveats: |
       capsa is not signed with an Apple Developer ID. The cask clears the
       quarantine flag at install time; if macOS still refuses to run it:
@@ -170,22 +170,20 @@ release:
   header: |
     ## capsa {{ .Tag }}
 
-    A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP.
+    A memory and knowledge base for AI agents: OKF markdown in PostgreSQL, searched by meaning and by words, served over MCP.
 
-    The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.3.8:**
+    A patch release on 0.5.0: the search narrows further, and three defects of the store are fixed. The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.5.0:**
 
-    - **The episode log is gone.** `memory_remember`, `memory_inbox` and `memory_consolidate` leave the catalog with the `consolidate` group. The routes of a bundle's episodes leave the HTTP API. An agent stores while the session lives: `memory_store`, a draft when its place is unsure, or a task through `task_create`. Fifteen tools are on by default; [docs/mcp.md](https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md) §6b says how a draft is stored.
-    - **capsa is the store.** An agent writes a concept, a task and a task's note into it with its tools. Nothing is left to a file to import later: `capsa import` is a way in once, and `capsa export` a way out.
-    - **Events over MCP.** The change feed as the `io.modelcontextprotocol/events` extension: `events/list`, `events/poll` and, on `/mcp`, `events/stream` — each change a frame of identifiers under the token's restriction ([docs/mcp.md](https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md) §6a).
-    - **A bundle's manifest.** `x-capsa-links` and `x-capsa-write`, in the frontmatter of the root `index.md`, travel with the bundle. A field that `x-capsa-links` maps is an edge of that kind: made at an import, at a write and by the relink pass.
-    - **A search is narrowed.** `memory_search` and `memory_grep` take `path_prefix` and `stale`, in the vector and in the word mode. The answer's `filtered` says how many candidates staleness took out.
-    - **Reading by the part.** `memory_get` takes `section` and `version`; `memory_changes` takes `path` with `bundle`.
-    - **The console.** The Map's «Links · Near» shows a bundle's near edges; a write made from the console is audited under the user's login.
+    - **The search narrows further.** `memory_search` takes `updated_after` and `updated_before` (a concept's last change in the store), `where` (a frontmatter key with its value as text) and `tags_match` (`all`: every tag of the list); `memory_list` takes `where`, and the HTTP API's search the two times. [docs/mcp.md](https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md) §6 names the parameters.
+    - **Three defects of the store, fixed.** An answer of an embeddings model that arrived after another model was adopted stored its vector and took the chunk out of the queue, ranked by no search and made again by no pass: such an answer stores nothing now, and the chunk waits for the adopted model. A write that was the victim of a cycle of locks — with an adoption, with a bundle's deletion — is sent again instead of answering the deadlock. An adoption takes a concept's row before its chunks, as a write does, so the two no longer stand in that cycle.
+    - **What else it holds.** The coverage gate of CI reads 65 % (it was 70 %).
 
     **Read this before you run it.**
 
-    - **Upgrading from 0.3.8:** the binary or the image replaced. A client that calls a tool that left gets an unknown tool: `memory_remember`, `memory_inbox`, `memory_consolidate`, and the former name `memory_put`. `CAPSA_TOOLS` naming `consolidate` is refused at start as removed. A graph that holds episodes keeps them: nothing reads them, and a start builds nothing and drops nothing.
-    - The HelixDB server answers to no password of its own: the compose file keeps it on loopback, with its data on a volume. `docs/hardening.md` says how to put the data on an encrypted disk, a proxy in front of it and a backup under a key.
+    - **Upgrading from 0.5.0:** the binary, the package or the image replaced. No setting changes, and the schema of the database is the same.
+    - **The sidecar of an import** (`.capsa/vectors.jsonl.gz`, written by `capsa export -v`) is taken while no adoption replaced the configured model: between a switch of `CAPSA_EMBEDDINGS_MODEL` and the first page read after it, its vectors stay pending, and the indexing step makes them again.
+    - **The search's figures were not measured again for this release.** 0.5.0's notes and [the benchmark](https://github.com/svetlovtech/capsa/blob/main/docs/benchmark.md) hold them with their day; the filters of this release narrow a search before it is ranked.
+    - capsa stores plaintext: there is no key and no setting that takes one. The backup is `pg_dump` of the database, as sensitive as the database itself.
   footer: |
     **Install.** Archives for linux, darwin and windows (amd64, arm64), Linux
     packages (`.deb`, `.rpm`, `.apk`), the Docker image
@@ -204,6 +202,6 @@ release:
     | macOS (Homebrew) | `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` |
     | From source (Go 1.27) | `go install github.com/svetlovtech/capsa/cmd/capsa@{{ .Version }}` |
 
-    Then `capsa doctor --fix` against a HelixDB server, named in
-    `CAPSA_HELIX_URL` (the compose file runs one). Settings are
+    Then `capsa doctor --fix` against the database named in
+    `CAPSA_DATABASE_URL` (the compose file runs one). Settings are
     `CAPSA_*` environment variables — see the README and `.env.example`.

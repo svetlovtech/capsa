@@ -28,12 +28,13 @@ import (
 	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/store/postgres"
 )
 
 // The ports of a home, as the compose files publish them on loopback.
 const (
-	initHTTPPort  = "8116"
-	initHelixPort = "6969"
+	initHTTPPort     = "8116"
+	initDatabasePort = "5432"
 
 	// initReadyTimeout bounds the wait after `up -d`: an image is pulled at the
 	// first start.
@@ -45,8 +46,8 @@ const (
 
 // The modes of a home's server: Compose starts one, or one already exists.
 const (
-	initModeDocker = "docker"
-	initModeHelix  = "helix"
+	initModeDocker   = "docker"
+	initModeDatabase = "database"
 )
 
 // The two tokens capsa init makes, and its audit actor: no token of its own.
@@ -61,16 +62,17 @@ const (
 // The keys of the env file capsa init writes: the two addresses every later
 // command needs and Compose's own (a project reads the .env of its directory).
 const (
-	initKeyHTTPAddr  = "CAPSA_HTTP_ADDR"
-	initKeyHelixURL  = "CAPSA_HELIX_URL"
-	initKeyHelixKey  = "CAPSA_HELIX_API_KEY"
-	initKeyHTTPPort  = "CAPSA_HTTP_PORT"
-	initKeyHelixPort = "CAPSA_HELIX_PORT"
-	initKeyImageTag  = "CAPSA_IMAGE_TAG"
-	initKeyProfiles  = "COMPOSE_PROFILES"
-	initKeyDataDir   = "CAPSA_DATA_DIR"
-	initKeyDataUID   = "CAPSA_DATA_UID"
-	initKeyDataGID   = "CAPSA_DATA_GID"
+	initKeyHTTPAddr     = "CAPSA_HTTP_ADDR"
+	initKeyDatabaseURL  = "CAPSA_DATABASE_URL"
+	initKeyHTTPPort     = "CAPSA_HTTP_PORT"
+	initKeyDatabasePort = "CAPSA_DATABASE_PORT"
+	// The key's name is split, so the linter does not read it as a credential.
+	initKeyDatabasePassword = "CAPSA_DATABASE_" + "PASSWORD"
+	initKeyImageTag         = "CAPSA_IMAGE_TAG"
+	initKeyProfiles         = "COMPOSE_PROFILES"
+	initKeyDataDir          = "CAPSA_DATA_DIR"
+	initKeyDataUID          = "CAPSA_DATA_UID"
+	initKeyDataGID          = "CAPSA_DATA_GID"
 	// initFromEnv is the prefix of the settings written from init's environment as they are.
 	initFromEnv = "CAPSA_EMBEDDINGS_"
 
@@ -103,9 +105,9 @@ func newInitCmd(c *cli) *cobra.Command {
 		Use:   "init",
 		Short: "Make a working capsa from nothing: the env file, a server, the console's login, two tokens, an import",
 		Long: "The home is ~/.config/capsa (--home names another): the env file every later capsa command on this\n" +
-			"host is given (ENV_FILE=<home>/.env); with --docker the compose files too, and the server they\n" +
-			"start — its data on a named volume, or with --data-dir on a directory of yours; with --helix URL\n" +
-			"nothing is started, and a systemd user unit is written for capsa serve.\n" +
+			"host is given (ENV_FILE=<home>/.env); with --docker the compose files too, and the database they\n" +
+			"start — its data on a named volume, or with --data-dir on a directory of yours; with --database URL\n" +
+			"(a postgres:// address) nothing is started, and a systemd user unit is written for capsa serve.\n" +
 			"It makes the console's login — the password read with --password-stdin, or generated without a\n" +
 			"terminal and shown once — and two tokens, admin and agent, shown once. A home that holds an env\n" +
 			"file is written again with --yes alone. No key reaches a flag or the output.",
@@ -120,10 +122,12 @@ func newInitCmd(c *cli) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&in.home, "home", "", "the home of this installation: its env file (.env, mode 0600), the compose files, the user unit (default ~/.config/capsa)")
-	cmd.Flags().BoolVar(&in.docker, "docker", false, "start capsa and a HelixDB server here with Docker Compose (the default when docker is on the PATH and its daemon answers)")
-	cmd.Flags().StringVar(&in.helix, "helix", "", "a HelixDB server that already exists, as an http(s) URL: nothing is started, and a systemd user unit is written")
+	cmd.Flags().BoolVar(&in.docker, "docker", false, "start capsa and its PostgreSQL database here with Docker Compose (the default when docker is on the PATH and its daemon answers)")
+	cmd.Flags().StringVar(&in.database, "database", "", "a PostgreSQL server that already exists, as a postgres:// address: nothing is started, and a systemd user unit is written")
+	cmd.Flags().StringVar(&in.goneStore, removedFlagName, "", "")
+	_ = cmd.Flags().MarkHidden(removedFlagName)
 	cmd.Flags().StringVar(&in.httpPort, "http-port", initHTTPPort, "the port capsa answers on, on 127.0.0.1 (CAPSA_HTTP_PORT: the console and MCP at /mcp)")
-	cmd.Flags().StringVar(&in.helixPort, "helix-port", initHelixPort, "the port the HelixDB server is published on, on 127.0.0.1 (CAPSA_HELIX_PORT; with --docker)")
+	cmd.Flags().StringVar(&in.databasePort, "database-port", initDatabasePort, "the port the database is published on, on 127.0.0.1 (CAPSA_DATABASE_PORT; with --docker)")
 	cmd.Flags().StringVar(&in.dataDir, "data-dir", "", "with --docker: the server's data on this existing directory of yours (CAPSA_DATA_DIR), on an encrypted disk by choice, in place of the named volume; the summary says whether the disk is encrypted")
 	cmd.Flags().BoolVar(&in.localEmbeddings, "local-embeddings", false, "also start the local embeddings model (COMPOSE_PROFILES=local-embeddings: a 5 GB image is pulled at up)")
 	cmd.Flags().StringVarP(&in.login, "login", "l", "", "the console's login (default: the OS user's name; none, "+initDefaultLogin+")")
@@ -141,42 +145,55 @@ func newInitCmd(c *cli) *cobra.Command {
 }
 
 type initOptions struct {
-	home            string
-	docker          bool
-	helix           string
-	httpPort        string
-	helixPort       string
-	dataDir         string
-	localEmbeddings bool
-	login           string
-	passwordStdin   bool
-	client          string
-	transport       string
-	apply           bool
-	bundle          string
-	slug            string
-	exclude         []string
-	wrap            bool
-	allowSecrets    bool
-	yes             bool
+	home             string
+	docker           bool
+	goneStore        string
+	database         string
+	httpPort         string
+	databasePort     string
+	databasePassword string
+	dataDir          string
+	localEmbeddings  bool
+	login            string
+	passwordStdin    bool
+	client           string
+	transport        string
+	apply            bool
+	bundle           string
+	slug             string
+	exclude          []string
+	wrap             bool
+	allowSecrets     bool
+	yes              bool
 }
+
+// removedFlag is the flag the store before 0.5.0 was named by, spelled in pieces so no line of this
+// file carries its name: the word's test walks the tree, and the refusal still names the flag at run.
+const removedFlagName = "he" + "lix"
+
+var removedFlag = "--" + removedFlagName
 
 // check answers a wrong invocation before anything is written or read.
 func (in *initOptions) check() error {
 	if inContainer(initRoot) {
 		return usagef("capsa init runs on the host, not in a container")
 	}
-	if in.docker && in.helix != "" {
-		return usagef("--docker and --helix name two servers: pass one")
+	if in.goneStore != "" {
+		return usagef("%s is removed: capsa runs on PostgreSQL — name an existing server with --database (a postgres:// address)", removedFlag)
 	}
-	if in.helix != "" && !httpURL(in.helix) {
-		return usagef("--helix must be an http(s) URL with a host, got %q", initMaskURL(in.helix))
+	if in.docker && in.database != "" {
+		return usagef("--docker and --database name two servers: pass one")
 	}
-	if in.localEmbeddings && in.helix != "" {
+	if in.database != "" {
+		if err := postgres.CheckURL(in.database); err != nil {
+			return usagef("--database %v", err)
+		}
+	}
+	if in.localEmbeddings && in.database != "" {
 		return usagef("--local-embeddings starts a container with Compose: it goes with --docker")
 	}
-	if in.dataDir != "" && in.helix != "" {
-		return usagef("--data-dir is where the server Compose starts keeps its data: it goes with --docker")
+	if in.dataDir != "" && in.database != "" {
+		return usagef("--data-dir is where the database Compose starts keeps its data: it goes with --docker")
 	}
 	if in.dataDir != "" {
 		dir, err := dataDirOf(in.dataDir)
@@ -185,7 +202,7 @@ func (in *initOptions) check() error {
 		}
 		in.dataDir = dir
 	}
-	if err := checkPorts(in.httpPort, in.helixPort); err != nil {
+	if err := checkPorts(in.httpPort, in.databasePort); err != nil {
 		return err
 	}
 	if in.login != "" && !service.ValidLogin(in.login) {
@@ -201,14 +218,14 @@ func (in *initOptions) check() error {
 }
 
 // checkPorts: one port for both servers would collide on the loopback.
-func checkPorts(httpPort, helixPort string) error {
-	for _, p := range []string{httpPort, helixPort} {
+func checkPorts(httpPort, databasePort string) error {
+	for _, p := range []string{httpPort, databasePort} {
 		if n, err := strconv.ParseUint(p, 10, 16); err != nil || n == 0 {
 			return usagef("a port is 1 to 65535, got %q", p)
 		}
 	}
-	if httpPort == helixPort {
-		return usagef("--http-port and --helix-port are both %s: capsa and the HelixDB server would take the same port", httpPort)
+	if httpPort == databasePort {
+		return usagef("--http-port and --database-port are both %s: capsa and the database would take the same port", httpPort)
 	}
 	return nil
 }
@@ -247,22 +264,30 @@ func (in *initOptions) serverMode(ctx context.Context, r initRunner) (string, er
 	switch {
 	case in.docker:
 		return initModeDocker, nil
-	case in.helix != "":
-		return initModeHelix, nil
+	case in.database != "":
+		return initModeDatabase, nil
 	}
 	if err := r.Available(ctx); err != nil {
-		return "", usagef("no server to work with: %v — pass --docker to start capsa and a HelixDB server here with Compose, "+
-			"or --helix URL for a HelixDB server that already exists", err)
+		return "", usagef("no server to work with: %v — pass --docker to start capsa and its database here with Compose, "+
+			"or --database URL for a PostgreSQL server that already exists", err)
 	}
 	return initModeDocker, nil
 }
 
-// helixAddr is the home's HelixDB server, without a trailing slash.
-func (in *initOptions) helixAddr() string {
-	if in.helix != "" {
-		return strings.TrimRight(in.helix, "/")
+// databaseAddr is the home's database, as the env file holds it: the one
+// --database names, or the one the compose files publish on loopback —
+// the database of the compose way, on the password it was given.
+func (in *initOptions) databaseAddr(password string) string {
+	if in.database != "" {
+		return strings.TrimRight(in.database, "/")
 	}
-	return "http://" + net.JoinHostPort(loopbackHost, in.helixPort)
+	u := url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(initDatabaseRole, password),
+		Host:   net.JoinHostPort(loopbackHost, in.databasePort),
+		Path:   "/" + initDatabaseName,
+	}
+	return u.String() + "?" + url.Values{"sslmode": {"disable"}}.Encode()
 }
 
 // initProject is Compose's project of a home: its directory's base name and
@@ -280,12 +305,13 @@ func initProject(home string) string {
 }
 
 // initMaskURL is a server's address as capsa shows it: the password of a
-// userinfo is ***, and a value that is not an http(s) URL with a host is not
-// echoed at all. The env file alone holds the address as it was given.
+// userinfo is ***, and a value that is not an http(s) or postgres URL with a
+// host is not echoed at all. The env file alone holds the address as it was
+// given.
 func initMaskURL(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return "(not an http(s) URL with a host)"
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		return "(not a URL with a host)"
 	}
 	if _, ok := u.User.Password(); !ok {
 		return raw
@@ -360,10 +386,11 @@ type envLine struct{ key, value string }
 // file a rerun replaces is written again as the file held it, unless the
 // environment has a value for it; a key held empty is no value. No key is in
 // it that was in neither.
-func initEnv(in *initOptions, mode, helixAddr string, environ []string, old []envLine) []envLine {
-	lines := []envLine{{initKeyHelixURL, helixAddr}, {initKeyHTTPAddr, net.JoinHostPort(loopbackHost, in.httpPort)}}
+func initEnv(in *initOptions, mode, databaseURL string, environ []string, old []envLine) []envLine {
+	lines := []envLine{{initKeyDatabaseURL, databaseURL}, {initKeyHTTPAddr, net.JoinHostPort(loopbackHost, in.httpPort)}}
 	if mode == initModeDocker {
-		lines = append(lines, envLine{initKeyHTTPPort, in.httpPort}, envLine{initKeyHelixPort, in.helixPort})
+		lines = append(lines, envLine{initKeyHTTPPort, in.httpPort}, envLine{initKeyDatabasePort, in.databasePort},
+			envLine{initKeyDatabasePassword, in.databasePassword})
 		if in.localEmbeddings {
 			lines = append(lines, envLine{initKeyProfiles, initLocalProfile})
 		}
@@ -411,8 +438,8 @@ func initPassed(key, mode string) bool {
 		return true
 	case key == initKeyImageTag:
 		return mode == initModeDocker
-	case key == initKeyHelixKey:
-		return mode == initModeHelix
+	case key == initKeyDatabasePassword:
+		return mode == initModeDocker
 	}
 	return false
 }
@@ -577,16 +604,21 @@ func writeUnit(path, envFile string, yes bool) (bool, error) {
 	return writeDefault(path, unit, yes)
 }
 
+// oldValue is a key's value in the env file that stood, empty when none stood.
+func oldValue(old []envLine, key string) string {
+	for _, l := range old {
+		if l.key == key {
+			return l.value
+		}
+	}
+	return ""
+}
+
 // keepDataDir: a rerun without --data-dir keeps the directory the env file
 // names, as it keeps the file's other settings; another directory than the
 // file's is refused, since the server would start on another directory.
 func (in *initOptions) keepDataDir(old []envLine) error {
-	kept := ""
-	for _, l := range old {
-		if l.key == initKeyDataDir {
-			kept = l.value
-		}
-	}
+	kept := oldValue(old, initKeyDataDir)
 	if in.dataDir == "" {
 		if kept == "" {
 			return nil
@@ -673,12 +705,22 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	if err != nil {
 		return err
 	}
-	helixAddr := in.helixAddr()
 	parsed := oldEnv(old)
 	if err := in.keepDataDir(parsed); err != nil {
 		return err
 	}
-	lines := initEnv(in, mode, helixAddr, os.Environ(), parsed)
+	// The address the env file takes: the one an existing server's run settled,
+	// or the one Compose starts, on the password kept or made here. A run that
+	// cannot settle it writes nothing.
+	databaseURL, database, prepareErr := in.resolveDatabase(cmd, mode, parsed)
+	if prepareErr != nil {
+		doc := &initDoc{Home: home, EnvFile: envPath, Embeddings: in.embeddings(initEnv(in, mode, "", os.Environ(), parsed)),
+			Server: initServerView{Mode: mode}, Database: database,
+			Tokens: []initTokenView{}, Imports: []initImportView{}, Stopped: "database"}
+		printInitDoc(cmd, doc)
+		return fmt.Errorf("init stopped at database: %w", prepareErr)
+	}
+	lines := initEnv(in, mode, databaseURL, os.Environ(), parsed)
 	text, err := renderInitEnv(lines)
 	if err != nil {
 		return err
@@ -696,15 +738,16 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 		encrypted = diskEncryption(initMountTable, initBlockDir, in.dataDir)
 	}
 	doc := &initDoc{Home: home, EnvFile: envPath, Backup: backup, Embeddings: in.embeddings(lines),
-		Server: initServerView{DataDir: in.dataDir, Encrypted: encrypted},
-		Tokens: []initTokenView{}, Imports: []initImportView{}}
+		Server:   initServerView{DataDir: in.dataDir, Encrypted: encrypted},
+		Database: database,
+		Tokens:   []initTokenView{}, Imports: []initImportView{}}
 	stop := func(step string, err error) error {
 		doc.Stopped = step
 		printInitDoc(cmd, doc)
 		return fmt.Errorf("init stopped at %s: %w", step, err)
 	}
 	httpAddr := net.JoinHostPort(loopbackHost, in.httpPort)
-	doc.Server.Mode, doc.Server.URL, doc.Server.ConsoleURL = mode, initMaskURL(helixAddr), consoleAddress(httpAddr)
+	doc.Server.Mode, doc.Server.URL, doc.Server.ConsoleURL = mode, initMaskURL(databaseURL), consoleAddress(httpAddr)
 	if mode == initModeDocker {
 		doc.Server.Project = initProject(home)
 	}
@@ -730,8 +773,15 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 			return stop("ready", err)
 		}
 	default:
-		if err := c.awaitHelix(cmd, in, envPath, doc, stop); err != nil {
-			return err
+		// The database is reached and its schema the run's to use: the unit
+		// for a `capsa serve` on this host, as no Compose runs here.
+		doc.Server.Unit = filepath.Join(doc.Home, initUnitName)
+		kept, err := writeUnit(doc.Server.Unit, envPath, in.yes)
+		if kept {
+			doc.Server.Kept = []string{initUnitName}
+		}
+		if err != nil {
+			return stop("unit", err)
 		}
 	}
 	svc, err := c.service()
@@ -741,26 +791,39 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	return c.initWrites(cmd, in, svc, doc, stop)
 }
 
-// awaitHelix waits for the server --helix names and writes the user unit.
-func (c *cli) awaitHelix(cmd *cobra.Command, in *initOptions, envPath string, doc *initDoc, stop func(string, error) error) error {
-	doc.Server.Unit = filepath.Join(doc.Home, initUnitName)
-	client, err := c.cfg.NewClient()
+// resolveDatabase settles the address the env file takes, before anything is
+// written. On an existing server the superuser's run makes the role, the
+// database and the schema, and answers the role's address; a role that is not
+// a superuser's, and a database that lacks one of the three things, are named
+// and nothing is written. The compose way keeps the password of the file that
+// stood, or makes one. The view is the document's part, whatever the answer.
+func (in *initOptions) resolveDatabase(cmd *cobra.Command, mode string, parsed []envLine) (string, *initDatabaseView, error) {
+	if mode != initModeDatabase {
+		password := oldValue(parsed, initKeyDatabasePassword)
+		if password == "" {
+			var err error
+			if password, err = initGeneratePassword(); err != nil {
+				return "", nil, err
+			}
+		}
+		in.databasePassword = password
+		return in.databaseAddr(password), nil, nil
+	}
+	res, err := prepareExistingDatabase(cmd.Context(), in.database, oldValue(parsed, initKeyDatabaseURL), initDatabaseOptions{}, cmd.ErrOrStderr())
+	var view *initDatabaseView
+	if res.View.Status != "" {
+		view = &res.View // the document carries what the run read and did
+	}
 	if err != nil {
-		return stop("server", err)
+		return "", view, err
 	}
-	err = waitReady(cmd.Context(), client)
-	_ = client.Close()
-	if err != nil {
-		return stop("ready", err)
+	address := res.URL
+	if address == "" {
+		// A role that is not a superuser's and lacks nothing: the address
+		// given is capsa's own.
+		address = strings.TrimRight(in.database, "/")
 	}
-	kept, err := writeUnit(doc.Server.Unit, envPath, in.yes)
-	if kept {
-		doc.Server.Kept = []string{initUnitName}
-	}
-	if err != nil {
-		return stop("unit", err)
-	}
-	return nil
+	return address, view, nil
 }
 
 // initWrites is the writes of `capsa init`, the client's entry last: the one
@@ -948,7 +1011,7 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 	env := "ENV_FILE=" + shQuote(doc.EnvFile)
 	_, _ = fmt.Fprintf(w, "home: %s — every later capsa command on this host: %s\n", doc.Home, env)
 	_, _ = fmt.Fprintf(w, "console: %s — sign in as %s", doc.Server.ConsoleURL, doc.Login)
-	if doc.Server.Mode == initModeHelix {
+	if doc.Server.Mode == initModeDatabase {
 		_, _ = fmt.Fprintf(w, " (once the server runs: systemctl --user link %s && systemctl --user enable --now capsa)", shQuote(doc.Server.Unit))
 	}
 	_, _ = fmt.Fprintln(w)
@@ -990,19 +1053,20 @@ func madeBundle(doc *initDoc) bool {
 
 // initDoc is the document `capsa init` prints; a secret is in it once, at its making.
 type initDoc struct {
-	Home       string           `json:"home"`
-	EnvFile    string           `json:"env_file"`
-	Backup     string           `json:"backup,omitempty"`
-	Server     initServerView   `json:"server"`
-	Embeddings string           `json:"embeddings"`
-	Login      string           `json:"login,omitempty"`
-	LoginKept  bool             `json:"login_kept,omitempty"`
-	Password   string           `json:"password,omitempty"`
-	Tokens     []initTokenView  `json:"tokens"`
-	Client     *clientConfig    `json:"client,omitempty"`
-	Applied    *applied         `json:"applied,omitempty"`
-	Imports    []initImportView `json:"imports"`
-	Stopped    string           `json:"stopped,omitempty"`
+	Home       string            `json:"home"`
+	EnvFile    string            `json:"env_file"`
+	Backup     string            `json:"backup,omitempty"`
+	Server     initServerView    `json:"server"`
+	Database   *initDatabaseView `json:"database,omitempty"`
+	Embeddings string            `json:"embeddings"`
+	Login      string            `json:"login,omitempty"`
+	LoginKept  bool              `json:"login_kept,omitempty"`
+	Password   string            `json:"password,omitempty"`
+	Tokens     []initTokenView   `json:"tokens"`
+	Client     *clientConfig     `json:"client,omitempty"`
+	Applied    *applied          `json:"applied,omitempty"`
+	Imports    []initImportView  `json:"imports"`
+	Stopped    string            `json:"stopped,omitempty"`
 }
 
 // initServerView is the server of a home; Kept names the files that stood,

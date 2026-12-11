@@ -8,13 +8,12 @@
 # - One label, `dependencies`: a label not defined in the repository is
 #   ignored by Dependabot.
 #
-# The HelixDB image (`ghcr.io/helixdb/helixdb`) is watched here too: the
-# `docker` ecosystem reads `docker-compose.yml`. A pull request that moves its
-# tag is finished by hand: the pin is written in five places, and
-# `TestOneHelixImageEverywhere` fails until they agree. The tag is the
-# container's line (v0.0.N), not the engine's version; when it moves, the
-# engine's version moves in the person-facing texts in the same pull request
-# (AGENTS.md, "Add a dependency").
+# The compose file's database image (`ghcr.io/svetlovtech/capsa-db`) is built
+# from this tree (Dockerfile.db, published by the db-image workflow) and pinned
+# by its digest. A pull request that moves the digest is finished by hand, and
+# `TestComposeDatabaseImagePinnedByDigest` pins the shape of the pin. When the
+# image's PostgreSQL line moves, that version moves in the person-facing texts
+# in the same pull request (AGENTS.md, "Add a dependency").
 #
 # Dependabot's pull requests skip the PR hygiene job: their titles are
 # Dependabot's, and a dependency bump is not a line of the CHANGELOG.

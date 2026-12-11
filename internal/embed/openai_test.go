@@ -161,7 +161,7 @@ func TestOpenAIRetriesAndFails(t *testing.T) {
 	_, err = p.Embed(context.Background(), []string{"x"}, Query)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "status 401")
-	assert.Contains(t, err.Error(), "boom")
+	assert.NotContains(t, err.Error(), "boom", "the endpoint's words are not capsa's")
 	assert.NotContains(t, err.Error(), "Bearer k")
 	assert.Equal(t, int32(1), calls.Load())
 
@@ -229,7 +229,8 @@ func TestOpenAIRejectsBadAnswers(t *testing.T) {
 	require.NoError(t, err)
 	_, err = p.Embed(context.Background(), []string{"x"}, Query)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no credits")
+	assert.Contains(t, err.Error(), "the answer carries an error", "capsa's sentence, and not the endpoint's")
+	assert.NotContains(t, err.Error(), "no credits")
 }
 
 // stub is an endpoint with one fixed answer, counting its calls.
@@ -264,7 +265,7 @@ func TestOpenAIFinalAnswersAreNotRetried(t *testing.T) {
 		msgDoesNotParse:     {answer: `{"data":[{"index":0,"embedding":"nope"}]}`, want: msgDoesNotParse},
 		"not JSON at all":   {answer: `<html>gateway</html>`, want: msgDoesNotParse},
 		"client error":      {answer: `{"error":{"message":"bad key"}}`, status: 401, want: "status 401"},
-		"error in a 200":    {answer: `{"error":{"message":"no credits"}}`, want: "no credits"},
+		"error in a 200":    {answer: `{"error":{"message":"no credits"}}`, want: "the answer carries an error"},
 		"forbidden":         {answer: `no`, status: 403, want: "status 403"},
 		"payload too large": {answer: `no`, status: 413, want: "status 413"},
 	}
@@ -586,7 +587,7 @@ func TestOpenAIHonoursRetryAfter(t *testing.T) {
 
 // What the client refuses in an answer, and what it says of a failure that is not an answer at all.
 func TestOpenAIFailureShapes(t *testing.T) {
-	// A 429 whose body is not JSON: the body is the message, cut short.
+	// A 429 whose body is not JSON: the status is the message, and no byte of the body.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = w.Write([]byte(strings.Repeat("rate limited; ", 40)))
@@ -598,8 +599,7 @@ func TestOpenAIFailureShapes(t *testing.T) {
 	_, err = p.Embed(t.Context(), []string{"x"}, Query)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "status 429")
-	assert.Contains(t, err.Error(), "rate limited")
-	assert.Contains(t, err.Error(), "…", "a long body is cut")
+	assert.NotContains(t, err.Error(), "rate limited", "the endpoint's words are not capsa's")
 
 	// The same index twice.
 	twice := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -639,14 +639,11 @@ func TestOpenAIFailureShapes(t *testing.T) {
 	assert.NotContains(t, err.Error(), "Bearer", "the key is never in an error")
 }
 
-func TestTruncate(t *testing.T) {
-	assert.Equal(t, "short", truncate("short", 10))
-	assert.Equal(t, strings.Repeat("y", 10)+"…", truncate(strings.Repeat("y", 11), 10))
-}
-
-func TestStatusErrorMessage(t *testing.T) {
-	assert.Equal(t, "embeddings API: no credits", (&statusError{status: http.StatusOK, message: "no credits"}).Error())
-	assert.Equal(t, "embeddings API status 503: boom", (&statusError{status: http.StatusServiceUnavailable, message: "boom"}).Error())
+// A status that is not 200 names the status alone, whatever message stands beside it: the answer's words are the provider's.
+func TestStatusErrorNamesTheStatusAlone(t *testing.T) {
+	assert.Equal(t, "embeddings API: the answer carries an error", (&statusError{status: http.StatusOK, message: "the answer carries an error"}).Error())
+	assert.Equal(t, "embeddings API status 503", (&statusError{status: http.StatusServiceUnavailable, message: "boom"}).Error())
+	assert.Equal(t, "embeddings API status 400", (&statusError{status: http.StatusBadRequest}).Error())
 }
 
 func TestKindIsAnEnum(t *testing.T) {

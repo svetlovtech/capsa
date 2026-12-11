@@ -1,25 +1,85 @@
 ## [Unreleased]
 
+### Fixed
+
+- **store** — a concept that stops being a Task carries no rank: written again as a concept of another type, it kept the rank it had as a task, and `capsa export` wrote it into the file's frontmatter. The update of a concept makes its rank NULL, as the insert always did.
+- **store** — the schema's lock is not left to a connection pool: when the release of the ledger's advisory lock failed under a pool of one connection, the connection went back to the pool with the lock, and every later start of the schema waited on it. The connection is discarded first — the end of its session releases the lock — and the holder's process is ended after, from a connection the pool can give.
+- **api** — the status names every group that is on for a configuration built by hand.
+
+## [0.5.1] - 2026-12-11
+
+The search narrows further — by a concept's last change in the store, by its frontmatter and by every tag of a list — and three defects of the store are fixed: a vector stored late by a model that was replaced, and two ways a write could stand in a cycle of locks.
+
 ### Added
 
-- **adminui** — the Bundles block of System — Tokens shows a bundle's manifest: a read-only bundle says «read-only», a bundle whose fields make edges says «N fields mapped» and opens the pairs with the write policy; nothing of it is changed there, the bundle's `index.md` is the way.
-- **server** — `capsa serve` says whether a newer release is out: it asks GitHub for the latest release once a day and `GET /api/admin/update` answers the running version, that release and whether it is greater (`POST /api/admin/update/check` asks again, at most once a minute); `CAPSA_UPDATE_CHECK=off` turns it off.
-- **adminui** — System — State has a Release figure and the shell's foot names the running version: a newer release is said once, in the accent ink, with a link to its page; «Check now» asks the check again, and a failure is a quiet clause.
-- **adminui** — System — State names a configured reranker's two switches and the installation's tool groups as the server has them; `GET /api/admin/status` answers `tools`, the groups that are on.
+- **search** — `memory_search` takes `tags_match` (`any`, the default, or `all`): `all` keeps only the concepts that carry every tag of `tags`, `any` one that carries any of them.
+- **search** — `memory_search` and the HTTP API's search take `updated_after` and `updated_before` (the two shapes of time `created_after` takes): only the concepts last changed in the store between the two times — a first write is `created_*`, a last change is `updated_*`, and a later write moves it alone.
+- **search** — `memory_search` and `memory_list` take `where`, an object of strings: only the concepts whose frontmatter carries every key with the value as its scalar text; a key whose stored value is not a scalar never matches, and an empty object is no filter.
 
 ### Changed
 
+- **ci** — the coverage gate of CI and `make coverage-gate` reads 65 % (it was 70 %): the statements of the store's suite (`internal/store/storetest`) run from another package's tests, where the profile does not count them as covered, and the tree read 70.0 % by a hair.
+
+### Fixed
+
+- **store** — a late answer of a model that was just replaced stores nothing: a vector's write (`SetChunkEmbeddings`, and the sidecar's `StoreChunkVectors`) takes the adoption's lock in a transaction of its own and stands only while no adoption names another model; the chunk stays in the page of the adopted model, where before it left the page with a vector no search ranked and no pass made again.
+- **store** — a write that was the victim of a cycle of locks takes the round again: the server's 40P01 is what `race` answers for as it does for 23503 and 23505 — in the driver's error and in the store's own — and `writeConcept` sends the write again, `writeRounds` times at most; where before the write answered the deadlock. `adoptModel` and `DeleteBundle` take their round again under the same bound.
+- **store** — an adoption no longer holds a concept's chunks while it waits for its row: `adoptModel` takes every concept's row (`queueAllForNear`) and then the chunk rows (`flagStaleVectors`), the order of a write, so the two never stand in that cycle.
+
+## [0.5.0] - 2026-12-11
+
+### Added
+
+- **init** — one command, two ways: with `--docker` the compose file's two services are started and waited for — capsa and its PostgreSQL 17 database, the database the repository's image pinned by its digest, the data on a named volume; with `--database`, the address of an existing PostgreSQL server, `capsa init` prepares it as a superuser's connection can: the `shared_preload_libraries` line for the server's next start, a marked role with a generated password, its database, the two extensions, and the ledger as at every start; what no SQL can do — the extensions' packages and the restart — is named for the administrator, and a second run finishes.
+- **adminui** — the Bundles block of System — Tokens shows a bundle's manifest: a read-only bundle says «read-only», a bundle whose fields make edges says «N fields mapped» and opens the pairs with the write policy; nothing of it is changed there, the bundle's `index.md` is the way.
+- **bundle** — `x-capsa-write: read_only` in a bundle's manifest makes the bundle read-only for every token: a write through MCP, the console's editor or `capsa lint --fix` is refused with the reason and the way, and only `capsa import` writes it.
+- **import** — a file is not stored over a change made in capsa since the last import: the document counts it `kept` when the file did not change and a conflict when it did, and `--yes` takes the files of a conflict. Under `--prune` a concept written in capsa since stays, counted `kept_native`.
+- **server** — `capsa serve` says whether a newer release is out: it asks GitHub for the latest release once a day and `GET /api/admin/update` answers the running version, that release and whether it is greater (`POST /api/admin/update/check` asks again, at most once a minute); `CAPSA_UPDATE_CHECK=off` turns it off.
+- **adminui** — System — State has a Release figure and the shell's foot names the running version: a newer release is said once, in the accent ink, with a link to its page; «Check now» asks the check again, and a failure is a quiet clause.
+- **adminui** — System — State names a configured reranker's two switches and the installation's tool groups as the server has them; `GET /api/admin/status` answers `tools`, the groups that are on.
+- **admin** — every call to the embeddings endpoint and to the reranker is counted per day in the database — the calls, the errors, the texts and the tokens the provider's answer reported — and `GET /api/admin/usage?days=N` answers the rows with their sums, in dollars at the operator's price where `CAPSA_EMBEDDINGS_USD_PER_MTOK` or `CAPSA_RERANK_USD_PER_MTOK` names one.
+- **search** — `memory_search` and `memory_grep` take `created_after` and `created_before` (a stamp with its offset, or a full date): only the concepts first written between the two times, in the vector and in the word mode.
+- **api** — `GET /api/v1/search` takes what `memory_search` takes: `path_prefix`, `stale`, `created_after` and `created_before`.
+- **adminui** — System — State has «Use of the models»: what the embeddings endpoint and the reranker were asked, today and over 7, 30 or 90 days — the calls, the texts and the tokens the provider's answer reported, and an estimate in USD at the operator's price; with no price the tokens stand alone, and the console writes no setting.
+- **config** — `CAPSA_DATABASES` names the other databases of the installation: `name=address`, apart by commas, each address a PostgreSQL connection string in the URL form that carries the database's own credentials; `capsa config check` asks each of them after the home — reached, the two extensions, the library and the ledger at the binary's head — and `config show` and `config export` carry the table. Nothing is stored in or read from one yet.
+- **doctor** — `capsa doctor` and the home of `capsa config check` examine a PostgreSQL database when `CAPSA_DATABASE_URL` names the door: the server's version, the two extensions and the preload library — a missing one is a failed check with what an administrator runs once —, the ledger brought to this binary's head as at every start, the role's right in its schema, the server's `fsync`, the transport and the stored vectors. The flags, the statuses, the exit codes and the shape of the report are as they were; no detail carries the address, and the report's is masked.
+
+### Changed
+
+- **backup** — a copy of the data is `pg_dump`: of the home database and of each `CAPSA_DATABASES` names.
+- **tests** — the suite runs against PostgreSQL alone: a container of the repository's database image (`PG_IMAGE`), a server of the host's own (`PG_BIN`) or an adopted one (`DATABASE_URL`); without one of the three the tests say so and skip.
+- **adminui** — System — State names the database: the server's version, the two extensions with theirs, and the ledger (applied, pending). Identifiers and versions, never an address.
+- **search** — the hybrid of the vector search and the word search is the search's default: both legs are asked at once under one filter and their orders are fused by reciprocal rank at k = 60; a hit's `score` is its rank's share. `memory_search` takes `mode` (`hybrid`, the default; `vector`; `word`), the HTTP API's search the same, and `capsa eval run --mode hybrid` asks it. One leg failing leaves the other to answer, and `fallback_reason` names which.
+- **smoke** — `scripts/smoke.sh` walks PostgreSQL: it starts the repository's database image (pinned by its digest, the preload line on the server's command, the two extensions made by the first start's init script), or takes `SMOKE_DATABASE_URL`; `SMOKE_HELIX_URL` and `SMOKE_HELIX_IMAGE` are gone, and the Makefile passes the new names through.
+- **build** — the toolchain `go.mod` names is go1.27.5 (released 2026-12-08): `net/http`'s GO-2026-7052, CVE-2026-97047, is fixed there.
 - **mcp** — the server's instructions are a working agreement: five rules — search before you decide, a task is a capsa task, store while the context lives, capsa is the store, no secrets — a rule that names a tool sent only to a token that has it (the task's needs `task_create`, the store's `memory_store`), the text of `CAPSA_INSTRUCTIONS_FILE` standing after the agreement instead of replacing it, and every tool's description saying when to reach for it.
 - **adminui** — the Board is three columns by what a task needs — Ready, In progress, Needs a look — with a narrow Closed rail and Waiting folded under Ready; `/board` is every bundle's tasks in one Board, a card is read in one second and its menu names the transitions its state allows.
 - **search** — a configured reranker has a switch per mode: `CAPSA_RERANK_WORDS` (on) and `CAPSA_RERANK_VECTOR` (off) decide whether it orders the answer of the word search and of the vector search, the admin route's `rerank=on|off` chooses for one search, and `CAPSA_RERANK_TIMEOUT_SECONDS` bounds one call (30 s by default).
 - **compose** — the capsa container takes `CAPSA_RERANK_WORDS`, `CAPSA_RERANK_VECTOR` and `CAPSA_RERANK_TIMEOUT_SECONDS`.
 - **adminui** — the Search screen's reranker control chooses Default, On or Off for one search, and Default sends no `rerank`, leaving each leg to the server's switch.
+- **import** — a run that changed nothing writes no row in the change feed: the row is written when a file was stored, the bundle's own record changed or a link became an edge, so `memory_changes` no longer shows an import of an unchanged directory.
+- **docs** — `docs/hardening.md` is the guide to protecting an installation, for an agent that installs: what the compose file protects as it comes, what it does not, three ways to reach `/mcp` from another machine and five lines at the install, which the install page and the setup skill repeat.
+- **docs** — the benchmark says what each figure is: a public set anyone can rerun from a clone (NFCorpus, SciFact, RuBQ 2.0), the authors' private corpus or the answer's quality; the README and the landing say the corpus is private beside 80 %, and a section says how to measure on a corpus of your own and to share the result in an issue with the label `benchmark`.
 
 ### Fixed
 
+- **import** — a run whose own row the store refuses answers `complete: false`: the row is the one awaited write of the run, and nothing durable says the run is complete while it did not land.
+- **adminui** — a search run again from the query log sets the Search screen's reranker control to the reranker it ran with, On or Off, and the next search sends the same.
 - **tasks** — a task held by another token is refused by its own words, the task and the holder; a refusal never says that a token may not access the bundle it is reading.
 - **eval** — `capsa eval run --rerank MODEL` asks the reranker on every question of its arm, whatever the switch of the mode says; the report names the model only when it ordered an answer, and a run where it ordered none exits 1.
-- **api** — the status names every group that is on for a configuration built by hand.
+- **adminui** — the console's texts name `memory_store` as the catalog does: the empty states of Browse, Hygiene, Map and Replay, and the help of the `write` scope on Tokens, which names the writers a token gets.
+- **lint** — `OKF-I014`'s message names `memory_store`, the tool that refuses a file without frontmatter.
+- **bearer** — the console, its files, the root and the routes of the login answer 404 from a name in `Host` that is not loopback, from a loopback peer too: `/api/admin/logout` and `/api/admin/me` as a browser under another name asks them, and the rest of `/api/admin` is not touched; `localhost` or a loopback address is answered, and a proxy on the loopback sends a loopback `Host`.
+- **api** — a bundle outside a restricted token's list answers as an unknown one on every write, 404 on every route of `/api/admin` and `/api/v1` and `not found` from every write tool of MCP, as its reads do: a token learns no slug it was not given, and 403 stays for a scope it lacks, a read-only bundle and a task another token's lease holds.
+- **search** — a query is at most 8,192 characters on `memory_search`, `GET /api/v1/search` and `GET /api/admin/search`: a longer one is refused with its length and the bound, never its text (400 over HTTP), and nothing reaches the embeddings endpoint.
+- **compose** — the engine's network holds capsa alone: the `embeddings` service, of the `local-embeddings` profile, stands on a network of its own, `tools`, which it shares with capsa. A service of your own that reached capsa over the file's one network reaches neither capsa nor `embeddings` until it is given `tools`; and the earlier `docker-compose.host.yml` beside the first file is refused (`service capsa declares mutually exclusive network_mode and networks`): fetch it again with the first file.
+- **clients** — capsa follows no redirect from the embeddings endpoint, the reranker, the release check or the probe of `capsa ready`. The error of each is a class — a status with its code, a transport error, a timeout — and never the provider's own text or address, which its own log keeps. An endpoint reached through a redirect, http to https or a proxy, now fails with its status: name the address it ends at.
+
+### Removed
+
+- **benchmark** — the harnesses of the public sets (BEIR, RuBQ 2.0, LoCoMo and the resource tables) leave with the store before 0.5.0: they spoke to it. Their figures stay in `docs/benchmark.md` with their day and their commands as they were run; the harnesses are made again on PostgreSQL. The workflows «Eval RuBQ» and the provider's count go with them.
+- **store** — HelixDB leaves the repository: the graph's store, `internal/helixdb` and `docs/helixdb.md` are gone, and the tests stand on PostgreSQL; the pins that stood on its wire alone — the console's login, the bearer's gate, the change feed's rows of an import — are made again in #524.
+- **config** — `CAPSA_HELIX_URL`, `CAPSA_HELIX_API_KEY`, `CAPSA_HELIX_DATABASES` and a name's `CAPSA_HELIX_API_KEY_*` are read no more: an environment that holds one is refused by its name (`... was removed: capsa stores on PostgreSQL; name CAPSA_DATABASE_URL (a postgres:// address)`).
 
 ## [0.4.0] - 2026-12-09
 
@@ -335,8 +395,10 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.4.0...HEAD
-[0.4.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.4.0]
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.1
+[0.5.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.0
+[0.4.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.4.0
 [0.3.8]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.8]
 [0.3.7]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.7
 [0.3.6]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.6

@@ -247,7 +247,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.StringVar(&in.corpus, "corpus", "", "the bundle's directory, imported under --slug (optional with --no-import: --slug names what is stored)")
 	f.StringVar(&in.questions, "questions", "", "the question set: a JSON list of {id, question, category, gold}")
 	f.StringVar(&in.slug, "slug", "", "the bundle the corpus is imported under (default eval-<the directory's name>; required with --no-import and no --corpus)")
-	f.StringVarP(&in.mode, "mode", "m", eval.ModeVector, "the search asked: "+eval.ModeVector+" (the configured embeddings model) or "+eval.ModeFTS+" (the words, no endpoint)")
+	f.StringVarP(&in.mode, "mode", "m", eval.ModeVector, "the search asked: "+eval.ModeVector+" (the configured embeddings model), "+eval.ModeHybrid+" (both, fused by reciprocal rank — the server's default) or "+eval.ModeFTS+" (the words, no endpoint)")
 	f.StringVar(&in.rerank, "rerank", "", "the reranker's model, on CAPSA_RERANK_BASE_URL, asked for on every question whatever CAPSA_RERANK_VECTOR says; "+noRerank+" for none (default: as configured)")
 	f.IntVarP(&in.limit, "limit", "l", eval.DefaultLimit, "hits a question asks for, 1 to 50")
 	f.StringVarP(&in.out, "out", "o", "", "write <UTC time>-<mode>.json and last.json under this directory")
@@ -374,8 +374,8 @@ func (in *evalRunFlags) checkInputs(base string) error {
 
 func (in *evalRunFlags) checkSearch() error {
 	switch {
-	case in.mode != eval.ModeVector && in.mode != eval.ModeFTS:
-		return usagef("--mode is %s or %s", eval.ModeVector, eval.ModeFTS)
+	case in.mode != eval.ModeVector && in.mode != eval.ModeFTS && in.mode != eval.ModeHybrid:
+		return usagef("--mode is %s, %s or %s", eval.ModeVector, eval.ModeHybrid, eval.ModeFTS)
 	case in.limit < 1 || in.limit > 50:
 		return usagef("--limit is 1 to 50")
 	}
@@ -499,30 +499,25 @@ func (r *evalRun) openService(c *cli) error {
 	return nil
 }
 
-// substringLiteral opens the repository the substring arm reads through; the
-// index is built here, never by a start. The answered function closes the client.
+// substringLiteral opens the store the substring arm reads through; the index
+// is built here, never by a start. The answered function closes the store.
 func (c *cli) substringLiteral(cmd *cobra.Command, fused []eval.Fusion, limit int) (eval.Literal, func(), error) {
 	if !slices.ContainsFunc(fused, func(a eval.Fusion) bool { return eval.IsSubstring(a.Fusion) }) {
 		return nil, nil, nil
 	}
-	client, err := c.cfg.NewClient()
+	st, _, _, err := c.cfg.NewStore(cmd.Context())
 	if err != nil {
 		return nil, nil, fmt.Errorf("open the database: %w", err)
 	}
-	repo, err := c.cfg.NewRepo(cmd.Context(), client)
-	if err != nil {
-		_ = client.Close()
-		return nil, nil, fmt.Errorf("configuration: %w", err)
-	}
-	if err := repo.EnsureSubstring(cmd.Context()); err != nil {
-		_ = client.Close()
+	if err := st.EnsureSubstring(cmd.Context()); err != nil {
+		_ = st.Close()
 		return nil, nil, fmt.Errorf("the substring index: %w", err)
 	}
 	literal := func(ctx context.Context, needle string) ([]store.Hit, error) {
 		// One more than the rare arm's bound, so it can tell a full answer.
-		return repo.SearchGrep(ctx, needle, &store.Filter{}, max(limit, eval.SubstrRare+1))
+		return st.SearchGrep(ctx, needle, &store.Filter{}, max(limit, eval.SubstrRare+1))
 	}
-	return literal, func() { _ = client.Close() }, nil
+	return literal, func() { _ = st.Close() }, nil
 }
 
 // write asks every arm in this one process; a list prints as a list.
@@ -718,26 +713,21 @@ func (c *cli) evalArmService(mode, rerank string) (*service.Service, error) {
 		cfg.RerankModel = rerank
 	}
 	ctx := context.Background()
-	client, err := cfg.NewClient()
+	st, _, _, err := cfg.NewStore(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("open the database: %w", err)
 	}
 	provider, err := cfg.NewProvider()
 	if err != nil {
-		_ = client.Close()
+		_ = st.Close()
 		return nil, fmt.Errorf("embeddings configuration: %w", err)
 	}
-	repo, err := cfg.NewRepo(ctx, client)
+	svc, err := cfg.NewService(st, provider, c.logger)
 	if err != nil {
-		_ = client.Close()
+		_ = st.Close()
 		return nil, fmt.Errorf("configuration: %w", err)
 	}
-	svc, err := cfg.NewService(repo, provider, c.logger)
-	if err != nil {
-		_ = client.Close()
-		return nil, fmt.Errorf("configuration: %w", err)
-	}
-	c.client, c.svc = client, svc
+	c.st, c.svc = st, svc
 	return svc, nil
 }
 

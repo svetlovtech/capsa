@@ -2,10 +2,26 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/url"
+	"time"
 
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The search route's parameters that memory_search takes too: a path, the
+// stale filter and the bounds of the created and the updated range. One
+// search, and what narrows the tool narrows the route.
+const (
+	paramPathPrefix    = "path_prefix"
+	paramStale         = "stale"
+	paramCreatedAfter  = "created_after"
+	paramCreatedBefore = "created_before"
+	paramUpdatedAfter  = "updated_after"
+	paramUpdatedBefore = "updated_before"
 )
 
 // The search route as the playground reads it, and the /api/v1 shape of
@@ -86,18 +102,50 @@ func (h *Handler) searchRun(w http.ResponseWriter, r *http.Request) (*service.Re
 		httpx.WriteError(w, http.StatusBadRequest, "rerank: on or off")
 		return nil, false
 	}
+	// A bound that is given and is neither a stamp with its offset nor a full date is refused before
+	// anything is searched.
+	after, before, updatedAfter, updatedBefore, err := createdRange(q)
+	if err != nil {
+		respond(w, nil, err)
+		return nil, false
+	}
 	// mode names the leg — vector or word; empty is the server's choice.
 	out, err := h.svc.Search(r.Context(), adminToken(r), &service.Query{
-		Text:       q.Get("q"),
-		Bundle:     q.Get("bundle"),
-		Limit:      httpx.QueryInt(r, "limit", 0),
-		Mode:       q.Get("mode"),
-		SkipRerank: rerank == "off",
-		RerankOn:   rerank == "on",
+		Text:          q.Get("q"),
+		Bundle:        q.Get(keyBundle),
+		Limit:         httpx.QueryInt(r, paramLimit, 0),
+		Mode:          q.Get("mode"),
+		SkipRerank:    rerank == "off",
+		RerankOn:      rerank == "on",
+		PathPrefix:    q.Get(paramPathPrefix),
+		Stale:         store.StaleFilter(q.Get(paramStale)),
+		CreatedAfter:  after,
+		CreatedBefore: before,
+		UpdatedAfter:  updatedAfter,
+		UpdatedBefore: updatedBefore,
 	})
 	if err != nil {
 		respond(w, nil, err)
 		return nil, false
 	}
 	return out, true
+}
+
+// createdRange reads the bounds of the created and the updated range from the query: absent is the
+// zero — that side is open — and a value given, empty or not, is read as memory_search reads it. The
+// error names the parameter, never its value.
+func createdRange(q url.Values) (after, before, updatedAfter, updatedBefore time.Time, err error) {
+	for _, b := range []struct {
+		name string
+		at   *time.Time
+	}{{paramCreatedAfter, &after}, {paramCreatedBefore, &before},
+		{paramUpdatedAfter, &updatedAfter}, {paramUpdatedBefore, &updatedBefore}} {
+		if !q.Has(b.name) {
+			continue
+		}
+		if *b.at, err = service.ParseTimeBound(q.Get(b.name)); err != nil {
+			return time.Time{}, time.Time{}, time.Time{}, time.Time{}, fmt.Errorf("%s: %w", b.name, service.ErrInvalidTime)
+		}
+	}
+	return after, before, updatedAfter, updatedBefore, nil
 }

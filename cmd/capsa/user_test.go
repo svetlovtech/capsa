@@ -11,9 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/service"
-	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // runArgsStdin is runArgs with the standard input replaced by in.
@@ -32,20 +31,17 @@ func runArgsStdin(t *testing.T, in string, args ...string) (int, captured) {
 	return code, out
 }
 
-// serviceOn is the service on the harness's server, for what the CLI has no command for.
+// serviceOn is the service on the database the CLI was pointed at, for what the CLI has no command for.
 func serviceOn(t *testing.T, url string) *service.Service {
 	t.Helper()
-	client, err := helixdb.New(url)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = client.Close() })
-	return service.New(store.New(client), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	return service.New(teststore.StoreOnDSN(t, url), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 }
 
 // The console's logins from the command line: a password on no flag and in no output.
 func TestUserCommands(t *testing.T) {
 	clearSettings(t)
 	url := scratch(t)
-	t.Setenv(envHelixURL, url)
+	t.Setenv(envDatabaseURL, url)
 	t.Setenv(envHTTPAddr, addrLoopback8116)
 	const password = "correct horse battery"
 	const other = "a second password"

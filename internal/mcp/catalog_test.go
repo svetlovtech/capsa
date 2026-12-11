@@ -261,11 +261,11 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:        {24880, 3730, 8700, 9820, 1180}, // 24 855 B, 5 904 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, and memory_search's reranker sentence; descriptions 3 728, input 8 694, output 9 811, annotations 1 180
-	GroupMemory:      {12390, 1970, 4970, 3950, 600},  // 12 338 B, 2 931 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, and memory_search's reranker sentence; descriptions 1 969, input 4 966, output 3 948, annotations 595
-	groupsMemoryLint: {17010, 2490, 5710, 7000, 760},  // 16 966 B, 4 030 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, and memory_search's reranker sentence; descriptions 2 487, input 5 706, output 6 995, annotations 751
-	"memory+tasks":   {20270, 3210, 7960, 6770, 1030}, // 20 227 B, 4 805 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, and memory_search's reranker sentence; descriptions 3 210, input 7 954, output 6 764, annotations 1 024
-	GroupCore:        {8450, 1250, 3220, 2970, 380},   // 8 406 B, 1 997 tokens at 4.21 B/t, 2026-12-09: the agreement's descriptions, each with its when, and memory_search's reranker sentence; descriptions 1 242, input 3 220, output 2 968, annotations 376
+	groupsAll:        {26552, 3730, 10390, 9820, 1180}, // 26 543 B, ~6 305 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema, 630 bytes; where's bounds in two schemas, 142 bytes; descriptions 3 728, input 10 382, output 9 811, annotations 1 180
+	GroupMemory:      {14035, 1970, 6662, 3950, 600},   // 14 026 B, ~3 332 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema; where's bounds in two schemas, 142 bytes; descriptions 1 969, input 6 654, output 3 948, annotations 595
+	groupsMemoryLint: {18663, 2490, 7402, 7000, 760},   // 18 654 B, ~4 431 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema; where's bounds in two schemas, 142 bytes; descriptions 2 487, input 7 394, output 6 995, annotations 751
+	"memory+tasks":   {21924, 3210, 9650, 6770, 1030},  // 21 915 B, ~5 205 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema; where's bounds in two schemas, 142 bytes; descriptions 3 210, input 9 642, output 6 764, annotations 1 024
+	GroupCore:        {9809, 1250, 4622, 2970, 380},    // 9 800 B, ~2 328 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema; where's bounds in two schemas, 71 bytes; descriptions 1 242, input 4 614, output 2 968, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap

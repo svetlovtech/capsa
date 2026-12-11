@@ -25,7 +25,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -44,7 +44,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	repo := store.New(testdb.New(t))
+	repo := teststore.Store(t)
 	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	f := &fixture{svc: svc, plain: map[string]string{}, wake: feedsignal.New()}
 	repo.SetWake(f.wake)
@@ -405,7 +405,7 @@ func TestMemoryTools(t *testing.T) {
 	assert.Equal(t, put[keyVersion], again[keyVersion])
 
 	search := e.must(toolMemorySearch, `{"query":"какой порт у runet-ip","bundle":"ops","limit":3}`)
-	assert.Equal(t, modeVector, search["mode"])
+	assert.Equal(t, "hybrid", search["mode"])
 	assert.NotContains(t, search, "truncated", "a small answer is not cut")
 	hits := search["hits"].([]any)
 	require.Len(t, hits, 1)
@@ -421,7 +421,7 @@ func TestMemoryTools(t *testing.T) {
 	require.NoError(t, json.Unmarshal(env.Result.StructuredContent, &structured))
 	assert.Equal(t, structured, mustJSON(t, text))
 	assert.NotContains(t, text, "\n", "compact: the text parses as the structured object")
-	assert.Contains(t, text, `"mode":"vector"`)
+	assert.Contains(t, text, `"mode":"hybrid"`)
 
 	get := e.must(toolMemoryGet, `{"bundle":"ops","path":"hosts/contabo-main"}`)
 	assert.Equal(t, conceptFile, get["content"])
@@ -2235,4 +2235,40 @@ func TestSearchIsNarrowedToAPathPrefixAndToStale(t *testing.T) {
 	stale := search(`,"stale":"only"`)
 	assert.Equal(t, []string{"facts/old"}, paths(stale))
 	assert.EqualValues(t, 2, stale["filtered"])
+}
+
+// A search is narrowed to a created range: the concepts first written in the store between two times —
+// a stamp with its offset or a full date. A bound that is neither is refused before anything is read.
+func TestSearchIsNarrowedToACreatedRange(t *testing.T) {
+	f := newFixture(t)
+	f.put(t, opsBundle, "facts/one", "---\ntype: Note\n---\nреестр порта один\n")
+	f.put(t, opsBundle, "glossary/two", "---\ntype: Note\n---\nреестр порта два\n")
+	_, err := f.svc.IndexPending(t.Context(), 10)
+	require.NoError(t, err)
+	e := f.endpoint(t, f.plain[tokenReader])
+	search := func(extra string) map[string]any {
+		return e.must(toolMemorySearch, `{"query":"реестр порта","bundle":"ops"`+extra+`}`)
+	}
+	paths := func(page map[string]any) []string {
+		hits := page["hits"].([]any)
+		out := make([]string, 0, len(hits))
+		for _, hit := range hits {
+			out = append(out, hit.(map[string]any)["path"].(string))
+		}
+		return out
+	}
+	after := time.Now().Add(-time.Hour).Format(time.RFC3339)
+	before := time.Now().Add(time.Hour).Format(time.RFC3339)
+	every := []string{"facts/one", "glossary/two"}
+	assert.ElementsMatch(t, every, paths(search(`,"created_after":"`+after+`","created_before":"`+before+`"`)), "a range that keeps every concept")
+	assert.ElementsMatch(t, every, paths(search(`,"created_before":"`+before+`"`)), "the upper bound alone")
+	assert.Empty(t, paths(search(`,"created_after":"`+before+`"`)), "a range nothing was written in: an empty answer, not an error")
+	assert.Empty(t, paths(search(`,"created_before":"2000-01-01"`)), "a full date is its midnight UTC")
+	for name, arg := range map[string]string{
+		"a stamp without an offset": `,"created_after":"2026-01-02T15:04:05"`,
+		"an empty bound":            `,"created_before":""`,
+		"a word":                    `,"created_after":"yesterday"`,
+	} {
+		assert.Contains(t, e.fails(toolMemorySearch, `{"query":"реестр порта","bundle":"ops"`+arg+`}`), "Error: memory_search: created_", name)
+	}
 }

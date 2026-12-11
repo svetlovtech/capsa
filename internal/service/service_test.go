@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,13 +22,13 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
-func newService(t *testing.T, provider embed.Provider) (*Service, *store.Repo) {
+func newService(t *testing.T, provider embed.Provider) (*Service, store.Store) {
 	t.Helper()
-	repo := store.New(testdb.New(t))
+	repo := teststore.Store(t)
 	svc := New(repo, provider, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	return svc, repo
 }
@@ -203,11 +204,10 @@ func TestImportExportRoundTrip(t *testing.T) {
 // §3). A claim rewrites the status, so the directory the task came from differs
 // from it already: the file is left as its holder has it. A lease that ran out is free.
 func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
-	client := testdb.New(t)
-	repo := store.New(client)
+	repo, db, _ := teststore.StoreOnDB(t)
 	var logs bytes.Buffer
 	svc := New(repo, nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
-	f := serviceFixture{svc: svc, repo: repo, client: client, slug: "kb"}
+	f := serviceFixture{svc: svc, repo: repo, db: db, slug: "kb"}
 	holder := token(t, svc, store.ScopeWrite)
 	const (
 		factFile = "---\ntype: Note\ntitle: Fact\ndescription: A fact.\n---\n# Fact\n\nA fact that [held](../tasks/held.md) relies on.\n"
@@ -247,11 +247,10 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	changed := strings.Replace(heldFile, "status: open\n", "status: open\nx-capsa-depends-on: [tasks/free]\n", 1)
 	changed = strings.Replace(changed, "Do it, and see [fact](../notes/fact.md).", "Changed by the operator: do it differently.", 1)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "tasks", "held.md"), []byte(changed), 0o600))
-	logs.Reset()
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err, "the import did what it could: it succeeds")
-	assert.Equal(t, ImportStats{Concepts: 5, Unchanged: 3, Updated: 1, ClaimedLeft: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true}, *st,
-		"fact, gone and same unchanged, free written, held left alone; the graph is the stored file's")
+	assert.Equal(t, ImportStats{Concepts: 5, Unchanged: 3, Kept: 1, Conflicts: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true}, *st,
+		"fact, gone and same unchanged, free kept, held a conflict; the graph is the stored file's")
 	got := f.get(t, "tasks/held")
 	assert.Equal(t, held.Version, got.Version, "no version over the claimed task")
 	assert.Equal(t, held.Content, got.Content, "and not a byte of the directory's file")
@@ -260,8 +259,8 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	assert.True(t, lease.Live, "the holder's lease is intact")
 	assert.Equal(t, "worker-a", lease.Holder)
 	free := f.get(t, "tasks/free")
-	assert.Equal(t, 3, free.Version, "a lease that ran out is free: written, as the directory has it")
-	assert.Equal(t, okf.TaskOpen, free.Status)
+	assert.Equal(t, 2, free.Version, "its claim moved it and the file did not change: what capsa holds stands")
+	assert.Equal(t, okf.TaskInProgress, free.Status)
 	same := f.get(t, "tasks/same")
 	assert.Equal(t, 1, same.Version, "a file that does not change the claimed task is the no-op it always was")
 	_, has = f.lease(t, "tasks/same")
@@ -276,13 +275,19 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	assert.ElementsMatch(t, []store.Neighbor{{Path: "notes/fact", Kind: okf.EdgeLink, Out: true}, {Path: "notes/fact", Kind: okf.EdgeLink, Out: false}}, nb,
 		"the stored file's links, both ways")
 
-	// The rows: the import's own, carrying the count; none for the task.
-	audit := mustAudit(t, repo, auditBundleImport, root)
-	assert.EqualValues(t, 1, mustKey(t, audit.Detail, "claimed_left"))
+	// The rows: the import stored nothing, so it is no change and writes no row of its own, as the
+	// task writes none; the log still says what was left alone.
+	rows := 0
+	for _, a := range auditEntries(t, repo) {
+		if a.Action == auditBundleImport && a.Path == root {
+			rows++
+		}
+	}
+	assert.Equal(t, 1, rows, "the first import's row alone: the second changed nothing")
 	page, err := svc.Changes(t.Context(), holder, new(since.Next), "", 0)
 	require.NoError(t, err)
-	assert.Equal(t, []string{auditBundleImport}, kinds(page), "a left task is no change: no row, in the feed or the log")
-	assert.Contains(t, logs.String(), "import left claimed tasks alone")
+	assert.Empty(t, kinds(page), "a kept or a conflicting task is no change: no row, in the feed or the log, and neither is the import")
+	assert.Contains(t, logs.String(), "import left files alone")
 	assert.Contains(t, logs.String(), "count=1")
 	assert.Contains(t, logs.String(), "paths=[tasks/held]")
 	assert.NotContains(t, logs.String(), "Changed by the operator", "identifiers only: not a byte of the file")
@@ -291,11 +296,11 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	// note goes, the task stays — with its row, its lease and its edges.
 	require.NoError(t, os.Remove(filepath.Join(root, "tasks", "held.md")))
 	require.NoError(t, os.Remove(filepath.Join(root, "notes", "gone.md")))
-	logs.Reset()
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", true, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, st.Removed, "the note")
-	assert.Equal(t, 1, st.ClaimedLeft, "the held task, kept though the directory lost it")
+	assert.Equal(t, &PruneOutcome{Of: 3, Deleted: 1, KeptNative: 1}, st.Prune, "the held task is not the import's to take back")
+	assert.Zero(t, st.ClaimedLeft, "its claim wrote it: the prune never asks its lease")
 	assert.Equal(t, 2, st.Edges, "its edges stay, as its row does")
 	_, err = svc.GetConcept(t.Context(), holder, "kb", "notes/gone")
 	require.ErrorIs(t, err, store.ErrNotFound)
@@ -305,28 +310,31 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	nb, err = repo.ListNeighbors(t.Context(), held.ID)
 	require.NoError(t, err)
 	assert.Len(t, nb, 2, "fact ↔ held still")
-	audit = mustAudit(t, repo, auditBundleImport, root)
-	assert.EqualValues(t, 1, mustKey(t, audit.Detail, "claimed_left"))
+	audit := mustAudit(t, repo, auditBundleImport, root)
+	pruned, ok := mustKey(t, audit.Detail, "prune").(map[string]any)
+	require.True(t, ok)
+	assert.EqualValues(t, 1, pruned["kept_native"])
 	assert.NotNil(t, auditOf(auditEntries(t, repo), "concept.delete", "notes/gone"))
 	assert.Nil(t, auditOf(auditEntries(t, repo), "concept.delete", "tasks/held"), "no delete row for a task that was not deleted")
 	assert.Contains(t, logs.String(), "paths=[tasks/held]")
 
-	// Once the task is free, the directory's file lands: the body and the dependency.
+	// Once the task is free, its release wrote what the file says of the status: the file alone
+	// changed since the last import, and it lands — the body and the dependency.
 	_, err = svc.ReleaseTask(t.Context(), holder, "kb", "tasks/held", "")
 	require.NoError(t, err)
 	released := f.get(t, "tasks/held")
 	require.NoError(t, os.WriteFile(filepath.Join(root, "tasks", "held.md"), []byte(changed), 0o600))
-	logs.Reset()
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", true, false)
 	require.NoError(t, err)
-	assert.Equal(t, ImportStats{Concepts: 4, Unchanged: 3, Updated: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true,
-		Prune: &PruneOutcome{Of: 3}}, *st, "nothing left: fact → held, held → free; nothing to prune")
+	assert.Equal(t, ImportStats{Concepts: 4, Unchanged: 2, Kept: 1, Updated: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true,
+		Prune: &PruneOutcome{Of: 2}}, *st, "nothing to prune")
 	got = f.get(t, "tasks/held")
 	assert.Equal(t, released.Version+1, got.Version)
 	assert.Contains(t, got.Content, "Changed by the operator: do it differently.")
 	deps, err = repo.ListDependsOn(t.Context(), []int64{held.ID})
 	require.NoError(t, err)
-	assert.Equal(t, []store.DependencyEdge{{SrcPath: "tasks/held", DstPath: "tasks/free", DstStatus: okf.TaskOpen}}, deps)
+	assert.Equal(t, []store.DependencyEdge{{SrcPath: "tasks/held", DstPath: "tasks/free", DstStatus: okf.TaskInProgress}}, deps,
+		"free is as its claim left it: the janitor opens it, not the import")
 	assert.NotContains(t, logs.String(), "left claimed tasks")
 }
 
@@ -347,8 +355,8 @@ func TestImportLeavesATaskTheDirectoryStillCallsOpen(t *testing.T) {
 
 	st, err := f.svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err)
-	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 1, ClaimedLeft: 1, Edges: st.Edges, Pending: st.Pending, Lint: st.Lint, Complete: true}, *st,
-		"the note unchanged; the task, whose stored status the claim moved, left alone")
+	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 1, Kept: 1, Edges: st.Edges, Pending: st.Pending, Lint: st.Lint, Complete: true}, *st,
+		"the note unchanged; the task, whose stored status the claim moved, kept")
 	got := f.get(t, "tasks/held")
 	assert.Equal(t, 2, got.Version, "not written back to open under the holder")
 	assert.Equal(t, okf.TaskInProgress, got.Status)
@@ -401,7 +409,7 @@ title: runet-ip
 	assert.Equal(t, 2, v.Version)
 
 	// Vector search through the fake embedder finds the concept by its words.
-	res, err := svc.Search(t.Context(), tok, &Query{Text: "какой порт у контейнера runet-ip", Bundle: "kb"})
+	res, err := svc.Search(t.Context(), tok, &Query{Text: "какой порт у контейнера runet-ip", Bundle: "kb", Mode: ModeVector})
 	require.NoError(t, err)
 	assert.Equal(t, ModeVector, res.Mode)
 	require.Len(t, res.Hits, 1)
@@ -566,7 +574,7 @@ func TestTokenScopesAndBundles(t *testing.T) {
 	_, err = svc.CreateBundle(t.Context(), "admin", "kb", "", "")
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), tok, "kb", "a", "---\ntype: x\n---\n")
-	require.ErrorIs(t, err, ErrForbidden)
+	require.ErrorIs(t, err, ErrNoBundle, "another bundle answers as an unknown one")
 	require.NoError(t, svc.RevokeToken(t.Context(), "admin", tok.ID))
 	_, err = svc.Authenticate(t.Context(), plaintext)
 	require.ErrorIs(t, err, ErrForbidden)
@@ -676,9 +684,9 @@ func TestSearchAcrossBundlesAndFilters(t *testing.T) {
 	assert.Equal(t, []int64{1, 2}, []int64{hits[0].ConceptID, hits[1].ConceptID})
 
 	assert.True(t, lowConfidence(nil))
-	assert.True(t, lowConfidence([]store.Hit{{Score: 0.2}}))
-	assert.True(t, lowConfidence([]store.Hit{{Score: 0.6}, {Score: 0.595}}))
-	assert.False(t, lowConfidence([]store.Hit{{Score: 0.6}, {Score: 0.5}}))
+	assert.True(t, lowConfidence([]float32{0.2}))
+	assert.True(t, lowConfidence([]float32{0.6, 0.595}))
+	assert.False(t, lowConfidence([]float32{0.6, 0.5}))
 }
 
 // Grep is narrowed to a path prefix and to what is not stale, as Search is:
@@ -770,17 +778,25 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		}
 		return bundles
 	}
-	for name, tc := range map[string]struct {
+	// The hybrid is the default, so its case is first: the fusion reads both legs, and the
+	// restriction is the start of each. The word case asks the leg by name; the fallback case
+	// is the hybrid's when the provider fails.
+	for _, tc := range []struct {
+		name string
+		mode string
 		down bool
 	}{
-		ModeVector: {down: false},
-		ftsMode:    {down: true},
+		{ModeHybrid, "", false},
+		{modeFTS, "", true},
+		{ModeVector, ModeVector, false},
+		{modeFTS, ModeWord, false},
 	} {
+		name := tc.name
 		fake.Err = nil
 		if tc.down {
 			fake.Err = errors.New("provider down")
 		}
-		res, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu})
+		res, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Mode: tc.mode})
 		require.NoError(t, err, name)
 		require.NotEmpty(t, res.Hits, name)
 		assert.Equal(t, name, res.Mode, "the mode the case is named after")
@@ -792,12 +808,27 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Bundle: fixtureAlpha})
 		require.NoError(t, err, name)
 		require.Len(t, res.Hits, 1, name)
+
+		// A created range is a filter beside the restriction: inside a range that keeps every concept the
+		// token's bundle alone answers, and a range nothing was written in answers nothing.
+		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, CreatedBefore: time.Now().Add(time.Hour)})
+		require.NoError(t, err, name)
+		require.NotEmpty(t, res.Hits, "%s: a range that keeps every concept", name)
+		assert.NotContains(t, only(res), fixtureBeta, "%s: the restriction holds inside a created range", name)
+		res, err = svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, CreatedAfter: time.Now().Add(time.Hour)})
+		require.NoError(t, err, name)
+		assert.Empty(t, res.Hits, "%s: a range nothing was written in answers nothing", name)
 	}
 
-	_, _, err = svc.PutConcept(t.Context(), reader, fixtureBeta, "x", "---\ntype: x\n---\nзапись\n")
-	require.ErrorIs(t, err, ErrForbidden, "a write into a foreign bundle is forbidden: the restriction holds on writes too")
-	_, _, err = svc.PutConcept(t.Context(), reader, fixtureAlpha, "x", "---\ntype: x\n---\nзапись\n")
-	require.NoError(t, err, "and the token's own bundle is open to its writes")
+	// The same on a write: a foreign bundle answers as a slug that does not exist, text for text.
+	put := func(slug string) error {
+		_, _, err := svc.PutConcept(t.Context(), reader, slug, "x", "---\ntype: x\n---\nзапись\n")
+		return err
+	}
+	err = put(fixtureBeta)
+	require.ErrorIs(t, err, ErrNoBundle, "a write into a foreign bundle is not found: the restriction holds on writes too")
+	assert.EqualError(t, put("no-such-bundle"), strings.Replace(err.Error(), fixtureBeta, "no-such-bundle", 1), "an unknown slug answers the same")
+	require.NoError(t, put(fixtureAlpha), "and the token's own bundle is open to its writes")
 
 	// The literal search (memory_grep) holds the same restriction: a line of the other bundle
 	// never shows, and a foreign bundle reads as not found. Its needle's bounds are
@@ -810,6 +841,15 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	}
 	_, err = svc.Grep(t.Context(), reader, fixtureBeta, &GrepQuery{Needle: fixtureDeployRu})
 	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle reads as not found, like an unknown one")
+	kept, err := svc.Grep(t.Context(), reader, fixtureAlpha, &GrepQuery{Needle: fixtureDeployRu, CreatedBefore: time.Now().Add(time.Hour)})
+	require.NoError(t, err)
+	require.NotEmpty(t, kept.Matches, "a range that keeps every concept")
+	for _, m := range kept.Matches {
+		assert.Equal(t, fixtureDeploy, m.Path, "the restriction holds inside a created range")
+	}
+	none, err := svc.Grep(t.Context(), reader, fixtureAlpha, &GrepQuery{Needle: fixtureDeployRu, CreatedAfter: time.Now().Add(time.Hour)})
+	require.NoError(t, err)
+	assert.Empty(t, none.Matches, "a range nothing was written in answers nothing")
 	for _, needle := range []string{"", "ab\ncd", strings.Repeat("x", MaxNeedle+1)} {
 		_, err = svc.Grep(t.Context(), reader, fixtureAlpha, &GrepQuery{Needle: needle})
 		require.ErrorIs(t, err, ErrInvalidNeedle, "a needle of %d characters with a control character among them is refused", len(needle))
@@ -831,13 +871,18 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	_, err = svc.IndexPending(t.Context(), 10)
 	require.NoError(t, err)
 	withRerank := New(svc.repo, fake, svc.logger, Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
-	for name, down := range map[string]bool{modeVectorRerank: false, "fts+rerank": true} {
+	for _, tc := range []struct {
+		name string
+		mode string
+	}{
+		{ModeHybrid + rerankSuffix, ""},
+		{ModeVector + rerankSuffix, ModeVector},
+		{modeFTS + rerankSuffix, ModeWord},
+	} {
+		name := tc.name
 		fake.Err = nil
-		if down {
-			fake.Err = errors.New("provider down")
-		}
 		base, _, _ := strings.Cut(name, "+")
-		res, err := withRerank.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Limit: 50, IncludeNotCurrent: true, Type: "Playbook", Tags: []string{"prod"}})
+		res, err := withRerank.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Limit: 50, IncludeNotCurrent: true, Type: "Playbook", Tags: []string{"prod"}, Mode: tc.mode})
 		require.NoError(t, err, name)
 		assert.True(t, strings.HasPrefix(res.Mode, base), "%s: got %s", name, res.Mode)
 		assert.NotEmpty(t, only(res), "%s: the token's own deprecated, tagged Playbook is there", name)
@@ -846,7 +891,7 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		require.ErrorIs(t, err, ErrNoBundle, "%s: a foreign bundle named is not found", name)
 		// The unrestricted writer sees both bundles' Playbooks, deprecated or not — and with
 		// four candidates the reranker does run, on a pool that was filtered before it.
-		res, err = withRerank.Search(t.Context(), writer, &Query{Text: fixtureDeployRu, Limit: 50, IncludeNotCurrent: true, Type: "Playbook"})
+		res, err = withRerank.Search(t.Context(), writer, &Query{Text: fixtureDeployRu, Limit: 50, IncludeNotCurrent: true, Type: "Playbook", Mode: tc.mode})
 		require.NoError(t, err, name)
 		assert.Equal(t, name, res.Mode, "the reranker ran")
 		assert.Len(t, res.Hits, 4, name)
@@ -977,17 +1022,17 @@ func (f *fakeReranker) Rerank(_ context.Context, _ string, texts []string) ([]re
 // The reranker orders the candidates and its scores are the answer's; when it fails
 // the search order stands and the answer says why; a floor drops the weak ones.
 func TestSearchWithReranker(t *testing.T) {
-	client := testdb.New(t)
+	client := teststore.Store(t)
 	fake := embed.NewFake(store.VectorDim)
 	rr := &fakeReranker{order: []int{2, 0, 1}}
-	svc := New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
 	writer := token(t, svc, store.ScopeWrite)
 	for path, text := range map[string]string{"a": fixtureAlpha, "b": fixtureBeta, "c": "gamma"} {
 		_, _, err := svc.PutConcept(t.Context(), writer, "kb", path, "---\ntype: Note\n---\n"+text+"\n")
 		require.NoError(t, err)
 	}
-	res, err := svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
+	res, err := svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: ModeVector})
 	require.NoError(t, err)
 	assert.Equal(t, modeVectorRerank, res.Mode)
 	assert.Equal(t, "fake-reranker", res.Reranker)
@@ -1002,8 +1047,8 @@ func TestSearchWithReranker(t *testing.T) {
 	// A failing reranker is a fallback, not a failure: the vector order with
 	// the lexical pass, and the reason in the answer.
 	down := &fakeReranker{err: errors.New("provider down")}
-	svc = New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: down, RerankWords: true, RerankVector: true})
-	res, err = svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
+	svc = New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: down, RerankWords: true, RerankVector: true})
+	res, err = svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: ModeVector})
 	require.NoError(t, err)
 	assert.Equal(t, ModeVector, res.Mode)
 	assert.Contains(t, res.Fallback, "reranker failed")
@@ -1011,7 +1056,7 @@ func TestSearchWithReranker(t *testing.T) {
 	require.Len(t, res.Hits, 3)
 
 	// A floor drops what the reranker deems barely relevant.
-	floored := New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	floored := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Config{Reranker: &fakeReranker{order: []int{0, 1, 2}}, RerankMinScore: 0.85, RerankWords: true, RerankVector: true})
 	res, err = floored.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
 	require.NoError(t, err)
@@ -1019,7 +1064,7 @@ func TestSearchWithReranker(t *testing.T) {
 
 	// Full-text mode gets reranked too.
 	fake.Err = errors.New("embeddings down")
-	svc = New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: &fakeReranker{order: []int{1, 0, 2}}, RerankWords: true, RerankVector: true})
+	svc = New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: &fakeReranker{order: []int{1, 0, 2}}, RerankWords: true, RerankVector: true})
 	res, err = svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
 	require.NoError(t, err)
 	require.Len(t, res.Hits, 3, "full-text finds all three, then the reranker orders them")

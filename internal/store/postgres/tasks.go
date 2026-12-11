@@ -1,0 +1,191 @@
+package postgres
+
+// The claim of a task, its renewal and its release: the seven lease columns of the task's row, written by one
+// statement and judged on the server's clock, never the caller's. No audit row and no version is written here: a
+// task's content is the concept write's. A second caller's statement waits on the row and judges the rule again on
+// the row as the first caller left it, so exactly one of them claims.
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// claimNotes is how many of the newest notes a claim reads back: what a tool shows is cut by its byte budget.
+const claimNotes = 10
+
+// leaseColumns are the seven columns of a lease, in the order every read of one scans them. The four are empty
+// while nobody holds the task; the holder's three are empty when the claim's source named none.
+const leaseColumns = `lease_token, lease_holder, lease_claimed_at, lease_until, lease_session, lease_harness, lease_machine`
+
+// claimable lets a claim through: a Task in a status a claim makes sense for (open, stable: a task whose file
+// names no status, or in_progress) and free now: no lease, or one that ran out.
+const claimable = `type = 'Task' AND status IN ('open', 'stable', 'in_progress') AND (lease_token IS NULL OR lease_until <= now())`
+
+// claimSets is what a claim sets, its parameters from $2: the token, the holder, the lease in milliseconds and the
+// holder's three, an empty one absent. The start and the end are one reading of the server's clock, so their
+// difference is the lease exactly.
+const claimSets = `lease_token = $2, lease_holder = $3, lease_claimed_at = now(),
+	lease_until = now() + $4::double precision * interval '1 millisecond',
+	lease_session = NULLIF($5, ''), lease_harness = NULLIF($6, ''), lease_machine = NULLIF($7, '')`
+
+// claimReturning is what a claim's statement reads back: the task, its version at the claim and the lease as it stands.
+const claimReturning = `RETURNING id, path, version, ` + leaseColumns
+
+// claimOne is the claim of a task by its id.
+const claimOne = `UPDATE concepts SET ` + claimSets + ` WHERE id = $1 AND ` + claimable + ` ` + claimReturning
+
+// leaseClear empties the seven columns: a release and the janitor's clear.
+const leaseClear = `lease_token = NULL, lease_holder = NULL, lease_claimed_at = NULL, lease_until = NULL,
+	lease_session = NULL, lease_harness = NULL, lease_machine = NULL`
+
+// renewOne extends the lease of the holder while it is live. A ran-out one is not extended, and another token's is
+// never touched: who claims again, claims like anybody else.
+const renewOne = `UPDATE concepts SET lease_until = now() + $3::double precision * interval '1 millisecond'
+	WHERE id = $1 AND lease_token = $2 AND lease_until > now() RETURNING id, ` + leaseColumns
+
+// releaseOne is the release by the holder, of a ran-out lease too: it still names its holder.
+const releaseOne = `UPDATE concepts SET ` + leaseClear + ` WHERE id = $1 AND lease_token = $2`
+
+// leaseRow is the seven lease columns as a statement returned them; an absent one is not valid.
+type leaseRow struct {
+	token, holder, session, harness, machine sql.NullString
+	claimed, until                           sql.NullTime
+}
+
+// lease is the lease the row carries. live is the caller's to say: it read the row under a condition that decided it.
+func (l *leaseRow) lease(id int64, live bool) store.TaskLease {
+	got := store.TaskLease{
+		ConceptID: id,
+		TokenID:   l.token.String,
+		Holder:    l.holder.String,
+		Session:   l.session.String,
+		Harness:   l.harness.String,
+		Machine:   l.machine.String,
+		Live:      live,
+	}
+	if l.claimed.Valid {
+		got.ClaimedAt = utc(l.claimed.Time)
+	}
+	if l.until.Valid {
+		got.LeaseUntil = utc(l.until.Time)
+	}
+	return got
+}
+
+// readLease scans one row of leaseOfTask: the task's id, the seven columns and whether the lease is live.
+func readLease(scan func(dest ...any) error) (store.TaskLease, error) {
+	var (
+		id   int64
+		l    leaseRow
+		live bool
+	)
+	if err := scan(&id, &l.token, &l.holder, &l.claimed, &l.until, &l.session, &l.harness, &l.machine, &live); err != nil {
+		return store.TaskLease{}, err
+	}
+	return l.lease(id, live), nil
+}
+
+// validClaimant refuses an identifier of a claim outside its grammar before anything is sent. An empty one is
+// absent, not wrong.
+func validClaimant(who store.Claimant) error {
+	for _, id := range []struct{ name, value string }{{"session", who.Session}, {"harness", who.Harness}, {"machine", who.Machine}} {
+		if !store.ValidLeaseIdent(id.value) {
+			return fmt.Errorf("%w: %s", store.ErrBadClaimant, id.name)
+		}
+	}
+	return nil
+}
+
+// claimArgs are the parameters of every claim's statement, numbered as claimSets numbers them: the first names the
+// task (its id, or the bundle for the queue), then the token, the holder, the lease and the holder's three. extra
+// follows ($8 on).
+func claimArgs(first any, tokenID string, who store.Claimant, lease time.Duration, extra ...any) []any {
+	return append([]any{first, tokenID, who.Holder, lease.Milliseconds(), who.Session, who.Harness, who.Machine}, extra...)
+}
+
+// claim runs a claim's statement and reads the journal's head behind the task it took, in one transaction. No row
+// came back: unknown, not a task or taken, and nothing was written.
+func (s *Store) claim(ctx context.Context, op, statement string, args []any) (store.ClaimedTaskRow, bool, error) {
+	var (
+		got     store.ClaimedTaskRow
+		l       leaseRow
+		version int64
+		claimed bool
+	)
+	err := s.transact(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, statement, args...).Scan(&got.ConceptID, &got.Path, &version,
+			&l.token, &l.holder, &l.claimed, &l.until, &l.session, &l.harness, &l.machine)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return nil
+		case err != nil:
+			return fmt.Errorf("%s: %w", op, mapErr(err))
+		}
+		claimed = true
+		got.TaskLease = l.lease(got.ConceptID, true)
+		got.Version = int(version)
+		notes, err := journalHead(ctx, tx, got.ConceptID, claimNotes)
+		if err != nil {
+			return fmt.Errorf("%s: the journal's head: %w", op, err)
+		}
+		got.Notes = notes
+		return nil
+	})
+	if err != nil || !claimed {
+		return store.ClaimedTaskRow{}, false, err
+	}
+	return got, true, nil
+}
+
+// ClaimTaskRowBy gives the lease of the task to the token for lease when nobody holds it, with the claimant whole:
+// the holder and the session, the harness and the machine. The task's path, its version at the claim and the head of
+// its journal come back from the same transaction. An identifier outside its grammar is refused before anything is
+// sent. On PostgreSQL a claim is one awaited transaction, whatever options it carries.
+func (s *Store) ClaimTaskRowBy(ctx context.Context, conceptID int64, tokenID string, who store.Claimant, lease time.Duration, _ ...store.SendOption) (store.ClaimedTaskRow, bool, error) {
+	if err := validClaimant(who); err != nil {
+		return store.ClaimedTaskRow{}, false, fmt.Errorf("claim task: %w", err)
+	}
+	return s.claim(ctx, "claim task", claimOne, claimArgs(conceptID, tokenID, who, lease))
+}
+
+// ClaimTask is ClaimTaskRowBy with the holder alone.
+func (s *Store) ClaimTask(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration, opts ...store.SendOption) (store.TaskLease, bool, error) {
+	got, ok, err := s.ClaimTaskRowBy(ctx, conceptID, tokenID, store.Claimant{Holder: holder}, lease, opts...)
+	return got.TaskLease, ok, err
+}
+
+// RenewTaskLease extends a live lease held by the token to now + lease. Nothing renewed answers false.
+func (s *Store) RenewTaskLease(ctx context.Context, conceptID int64, tokenID string, lease time.Duration) (store.TaskLease, bool, error) {
+	var (
+		id int64
+		l  leaseRow
+	)
+	err := s.db.QueryRowContext(ctx, renewOne, conceptID, tokenID, lease.Milliseconds()).Scan(&id,
+		&l.token, &l.holder, &l.claimed, &l.until, &l.session, &l.harness, &l.machine)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return store.TaskLease{}, false, nil
+	case err != nil:
+		return store.TaskLease{}, false, fmt.Errorf("renew task lease: %w", mapErr(err))
+	}
+	return l.lease(id, true), true, nil
+}
+
+// ReleaseTaskLease removes the lease of the task when it is the token's, a ran-out one too. No lease of that token
+// answers false.
+func (s *Store) ReleaseTaskLease(ctx context.Context, conceptID int64, tokenID string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, releaseOne, conceptID, tokenID)
+	if err != nil {
+		return false, fmt.Errorf("release task lease: %w", mapErr(err))
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("release task lease: %w", mapErr(err))
+	}
+	return n > 0, nil
+}

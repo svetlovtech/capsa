@@ -164,6 +164,12 @@ type WriteOptions struct {
 	// it: the task is free, as it is to a claim. The two rules are journal
 	// 021's pair (lease.go).
 	AnyLeaseRefuses bool
+	// Imported marks the version the write makes as an import's. The content
+	// of the newest marked version is the base the next import decides by
+	// (ImportBases): the file alone changed, the store alone changed, or
+	// both. Only the import sets it; a version written without it has no
+	// such property, and absent reads as false.
+	Imported bool
 
 	// Chunks are the concept's new chunks, written in the same request as
 	// the concept (nil: only the concept).
@@ -280,6 +286,10 @@ type Filter struct {
 	Type string
 	// Tags limits to concepts carrying at least one of the tags.
 	Tags []string
+	// TagsAll makes Tags keep only the concepts that carry every tag of the
+	// list; false (the zero) keeps those that carry any one of them. With no
+	// tag named, neither way filters.
+	TagsAll bool
 	// IncludeNotCurrent also returns deprecated concepts and concepts of an
 	// unknown status; current knowledge is draft and stable (OKF §5.4).
 	IncludeNotCurrent bool
@@ -303,6 +313,24 @@ type Filter struct {
 	// both (StaleAny, the zero). Staleness is under no index: a read applies
 	// it to the candidates it has, by Hit.StaleAt.
 	Stale StaleFilter
+	// CreatedAfter and CreatedBefore keep the concepts whose first write in
+	// the store (`created_at`) is at or after the one and at or before the
+	// other; the zero leaves that side open. A concept outside is never a
+	// candidate: both searches compare the time before the ranking.
+	CreatedAfter  time.Time
+	CreatedBefore time.Time
+	// UpdatedAfter and UpdatedBefore keep the concepts whose last write in
+	// the store (`updated_at`) is at or after the one and at or before the
+	// other; the zero leaves that side open. The same two shapes of time and
+	// the same bounds as the created range: a last change is not a document's
+	// own date, and a concept outside is never a candidate.
+	UpdatedAfter  time.Time
+	UpdatedBefore time.Time
+	// Where keeps the concepts whose frontmatter carries every named key with
+	// the value as its scalar text — a string, a number or a boolean: a key
+	// that is absent, or whose stored value is an array, an object or a null,
+	// never equals. An empty map is no filter.
+	Where map[string]string
 }
 
 // StaleFilter is what a read keeps of the stale concepts.
@@ -592,3 +620,7 @@ type DependencyEdge struct {
 	DstPath   string
 	DstStatus string
 }
+
+// Millis is an instant in milliseconds since the epoch, UTC at millisecond
+// precision: the form a rank's instant keeps.
+func Millis(t time.Time) int64 { return t.UnixMilli() }

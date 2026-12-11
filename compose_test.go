@@ -31,7 +31,7 @@ func TestComposePassesWhatTheServerReads(t *testing.T) {
 		} `yaml:"services"`
 	}
 	require.NoError(t, yaml.Unmarshal(raw, &doc))
-	for _, name := range []string{"helix", "capsa"} {
+	for _, name := range []string{"capsa-db", "capsa"} {
 		assert.Contains(t, doc.Services[name].CapDrop, "ALL", name)
 		assert.Contains(t, doc.Services[name].SecurityOpt, "no-new-privileges:true", name)
 	}
@@ -92,6 +92,35 @@ func profileDefault(name, entry string) (value string, found bool) {
 	return value, true
 }
 
+// The engine has no authentication of its own, so its network holds capsa
+// alone: the embeddings service shares `tools` with capsa and reaches the
+// engine through nothing but it.
+func TestComposeNetworks(t *testing.T) {
+	raw, err := os.ReadFile("docker-compose.yml")
+	require.NoError(t, err)
+	var doc struct {
+		Services map[string]struct {
+			Networks []string `yaml:"networks"`
+		} `yaml:"services"`
+		Networks map[string]struct{} `yaml:"networks"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &doc))
+	assert.Len(t, doc.Networks, 2)
+	assert.Equal(t, []string{"db"}, doc.Services["capsa-db"].Networks, "the database's network holds capsa alone")
+	assert.Equal(t, []string{"db", "tools"}, doc.Services["capsa"].Networks, "capsa alone is on both")
+	assert.Equal(t, []string{"tools"}, doc.Services["embeddings"].Networks, "never on the database's network")
+
+	// Every service of the file, not three: one added and given `db` fails here.
+	var onDB []string
+	for name, svc := range doc.Services {
+		if slices.Contains(svc.Networks, "db") {
+			onDB = append(onDB, name)
+		}
+	}
+	slices.Sort(onDB)
+	assert.Equal(t, []string{"capsa", "capsa-db"}, onDB, "the database and capsa alone name the database's network")
+}
+
 // The `local-embeddings` profile is opt-in: one service more, and capsa pointed
 // at it by the interpolation, which sees COMPOSE_PROFILES and not `--profile`.
 // The profile's model is written once for both services.
@@ -100,20 +129,20 @@ func TestComposeLocalEmbeddingsProfile(t *testing.T) {
 	require.NoError(t, err)
 	var doc struct {
 		Services map[string]struct {
-			Image       string   `yaml:"image"`
-			Profiles    []string `yaml:"profiles"`
-			Command     string   `yaml:"command"`
-			Environment []string `yaml:"environment"`
-			CapDrop     []string `yaml:"cap_drop"`
-			SecurityOpt []string `yaml:"security_opt"`
-			Ports       []string `yaml:"ports"`
+			Image       string    `yaml:"image"`
+			Profiles    []string  `yaml:"profiles"`
+			Command     yaml.Node `yaml:"command"`
+			Environment []string  `yaml:"environment"`
+			CapDrop     []string  `yaml:"cap_drop"`
+			SecurityOpt []string  `yaml:"security_opt"`
+			Ports       []string  `yaml:"ports"`
 		} `yaml:"services"`
 	}
 	require.NoError(t, yaml.Unmarshal(raw, &doc))
 	embeddings, capsa := doc.Services["embeddings"], doc.Services["capsa"]
 	require.Contains(t, doc.Services, "embeddings")
 	assert.Equal(t, []string{"local-embeddings"}, embeddings.Profiles, "under the profile alone")
-	assert.Empty(t, doc.Services["helix"].Profiles)
+	assert.Empty(t, doc.Services["capsa-db"].Profiles)
 	assert.Empty(t, capsa.Profiles)
 
 	// What runs without a profile asks for nothing it did not ask for.
@@ -137,8 +166,10 @@ func TestComposeLocalEmbeddingsProfile(t *testing.T) {
 	assert.Equal(t, "${CAPSA_EMBEDDINGS_MODEL:-${COMPOSE_PROFILES:+${CAPSA_LOCAL_EMBEDDINGS_MODEL:-BAAI/bge-m3}}}", env["CAPSA_EMBEDDINGS_MODEL"])
 
 	// One model for the server and for capsa: a name written twice must not drift apart.
-	assert.Contains(t, embeddings.Command, "--model-id ${CAPSA_LOCAL_EMBEDDINGS_MODEL:-")
-	served, okServed := profileDefault("CAPSA_LOCAL_EMBEDDINGS_MODEL", embeddings.Command)
+	var servedCommand string
+	require.NoError(t, embeddings.Command.Decode(&servedCommand), "the profile's command is one string")
+	assert.Contains(t, servedCommand, "--model-id ${CAPSA_LOCAL_EMBEDDINGS_MODEL:-")
+	served, okServed := profileDefault("CAPSA_LOCAL_EMBEDDINGS_MODEL", servedCommand)
 	asked, okAsked := profileDefault("CAPSA_LOCAL_EMBEDDINGS_MODEL", env["CAPSA_EMBEDDINGS_MODEL"])
 	require.True(t, okServed && okAsked)
 	assert.Equal(t, served, asked, "the service serves the model capsa asks for")
@@ -149,10 +180,10 @@ func TestComposeLocalEmbeddingsProfile(t *testing.T) {
 	require.Len(t, embeddings.Ports, 1)
 	require.True(t, strings.HasPrefix(embeddings.Ports[0], published), "published on loopback: %s", embeddings.Ports[0])
 	servedPort := strings.TrimPrefix(embeddings.Ports[0], published)
-	assert.Contains(t, embeddings.Command, "--port "+servedPort, "the server listens where the port publishes it")
+	assert.Contains(t, servedCommand, "--port "+servedPort, "the server listens where the port publishes it")
 	assert.Contains(t, env[envEmbeddingsBaseURL], "http://embeddings:"+servedPort+"/v1", "and where capsa asks")
-	assert.Contains(t, embeddings.Command, "--max-client-batch-size 64")
-	assert.Regexp(t, `--max-batch-tokens [1-9][0-9]*\b`, embeddings.Command)
+	assert.Contains(t, servedCommand, "--max-client-batch-size 64")
+	assert.Regexp(t, `--max-batch-tokens [1-9][0-9]*\b`, servedCommand)
 	// The profile's model needs no query instruction of its own: a model outside the Qwen family expects none.
 	assert.Empty(t, queryInstructionOf(served), "the profile's model needs no query instruction of its own")
 }
@@ -219,7 +250,10 @@ func composeResolvedService(t *testing.T, service string, files []string, vars .
 	}
 	args = append([]string{"compose", "--project-directory", t.TempDir()}, args...)
 	cmd := exec.Command("docker", append(args, "config")...)
-	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, vars...)
+	// The database's service refuses to start, and a file that names it refuses
+	// to render, without a password: every resolved render carries one, and a
+	// test that names its own passes it in vars.
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "CAPSA_DATABASE_PASSWORD=compose-test-password"}, vars...)
 	out, err := cmd.Output()
 	require.NoError(t, err)
 	var doc struct {
@@ -262,10 +296,8 @@ func TestComposeConfigResolvesTheEntries(t *testing.T) {
 	assert.Equal(t, "512", *env[envEmbeddingsDim])
 }
 
-// One HelixDB image everywhere it exists: the compose file's server, the CI test
-// job's and the smoke script's default are the same pinned tag.
-func TestOneHelixImageEverywhere(t *testing.T) {
-	const image = "ghcr.io/helixdb/helixdb:v0.0.21"
+// The database's image is capsa-db, pinned by its digest — never a moving tag.
+func TestComposeDatabaseImagePinnedByDigest(t *testing.T) {
 	raw, err := os.ReadFile("docker-compose.yml")
 	require.NoError(t, err)
 	var compose struct {
@@ -274,45 +306,76 @@ func TestOneHelixImageEverywhere(t *testing.T) {
 		} `yaml:"services"`
 	}
 	require.NoError(t, yaml.Unmarshal(raw, &compose))
-	assert.Equal(t, image, compose.Services["helix"].Image, "docker-compose.yml")
-	// The needles are written in two parts: a test that pins their absence may not be a hit.
-	assert.NotContains(t, compose.Services, "post"+"gres", "the old database service has gone")
-	assert.NotContains(t, string(raw), "parade"+"db/"+"parade"+"db", "no old database image anywhere in the compose file")
-
-	ci, err := os.ReadFile(".github/workflows/ci.yml")
-	require.NoError(t, err)
-	assert.Contains(t, string(ci), "docker create --name helix-extract "+image,
-		"the test job copies the server out of the pinned image")
-	assert.NotContains(t, string(ci), "parade"+"db/"+"parade"+"db", "no old database image anywhere in ci.yml")
+	assert.Regexp(t, `^ghcr\.io/svetlovtech/capsa-db@sha256:[0-9a-f]{64}$`, compose.Services["capsa-db"].Image,
+		"docker-compose.yml runs the repository's database image, pinned by its digest")
 
 	smoke, err := os.ReadFile("scripts/smoke.sh")
 	require.NoError(t, err)
-	assert.Contains(t, string(smoke), "SMOKE_HELIX_IMAGE:-"+image,
-		"the smoke script's default server image is the pinned one")
-	assert.NotContains(t, string(smoke), "parade"+"db/"+"parade"+"db", "no old database image anywhere in scripts/smoke.sh")
+	assert.Regexp(t, `SMOKE_DATABASE_IMAGE:-ghcr\.io/svetlovtech/capsa-db@sha256:[0-9a-f]{64}`, string(smoke),
+		"the smoke script's default database is the repository's image, pinned by its digest")
 }
 
-// A fresh named volume is root's and the image runs as its own user (65532), so
-// mounted at /data the server could not create db/manifest and never became
-// ready (image v0.0.21, 2026-12-05). The volume is mounted where the image holds its own directory.
-func TestComposeMountsTheVolumeWhereTheImageOwnsIt(t *testing.T) {
+// The database's service: the preload line on the server's command, both
+// extensions made by the init script of the first start, a password with no
+// default, and capsa pointed at it. pg_textsearch cannot be created before the
+// server preloads it, and CREATE EXTENSION is a superuser's — the container
+// does both, so a hand is wanted for nothing on this way.
+func TestComposeDatabaseService(t *testing.T) {
 	raw, err := os.ReadFile("docker-compose.yml")
 	require.NoError(t, err)
 	var doc struct {
 		Services map[string]struct {
-			Environment []string `yaml:"environment"`
-			Volumes     []string `yaml:"volumes"`
+			Image       string    `yaml:"image"`
+			Command     yaml.Node `yaml:"command"`
+			Environment []string  `yaml:"environment"`
+			Volumes     []string  `yaml:"volumes"`
+			Ports       []string  `yaml:"ports"`
+			Networks    []string  `yaml:"networks"`
+			SecurityOpt []string  `yaml:"security_opt"`
+			CapDrop     []string  `yaml:"cap_drop"`
+			CapAdd      []string  `yaml:"cap_add"`
+			Restart     string    `yaml:"restart"`
 		} `yaml:"services"`
 	}
 	require.NoError(t, yaml.Unmarshal(raw, &doc))
-	helix := doc.Services["helix"]
-	require.Contains(t, helix.Environment, "HELIX_DATA_DIR=/var/lib/helix")
-	require.NotEmpty(t, helix.Volumes)
-	for _, mount := range helix.Volumes {
-		_, target, found := strings.Cut(mount, ":")
-		require.True(t, found, "a mount is source:target")
-		assert.Equal(t, "/var/lib/helix", target, "the directory the image owns")
+	db, capsa := doc.Services["capsa-db"], doc.Services["capsa"]
+	require.Contains(t, doc.Services, "capsa-db")
+	assert.Equal(t, []string{"dbdata:/var/lib/postgresql/data"}, db.Volumes,
+		"the named volume, where the image has its own directory")
+	assert.Equal(t, []string{"127.0.0.1:${CAPSA_DATABASE_PORT:-5432}:5432"}, db.Ports,
+		"published on loopback only, on the operator's port")
+	assert.Equal(t, []string{"db"}, db.Networks)
+	assert.Contains(t, db.SecurityOpt, "no-new-privileges:true")
+	assert.Contains(t, db.CapDrop, "ALL")
+	assert.Equal(t, "unless-stopped", db.Restart)
+
+	var commandLines []string
+	require.NoError(t, db.Command.Decode(&commandLines), "the database's command is a list of lines")
+	command := strings.Join(commandLines, " ")
+	assert.Contains(t, command, "docker-entrypoint.sh postgres -c shared_preload_libraries=pg_textsearch",
+		"the preload line goes on the server's command")
+	assert.Contains(t, command, "docker-entrypoint-initdb.d", "the init script goes where the first start runs it")
+	assert.Contains(t, command, "CREATE EXTENSION IF NOT EXISTS vector;")
+	assert.Contains(t, command, "CREATE EXTENSION IF NOT EXISTS pg_textsearch;")
+
+	// The password has no default here: `${VAR:?}` makes the service refuse to
+	// start until the operator names one, so an empty password can never stand.
+	assert.Contains(t, db.Environment,
+		"POSTGRES_PASSWORD=${CAPSA_DATABASE_PASSWORD:?set CAPSA_DATABASE_PASSWORD to the database's password}")
+	assert.Contains(t, db.Environment, "POSTGRES_USER=${CAPSA_DATABASE_USER:-capsa}")
+	assert.Contains(t, db.Environment, "POSTGRES_DB=${CAPSA_DATABASE_DB:-capsa}")
+
+	// capsa points at the service by its name on the compose network, and the
+	// operator's own CAPSA_DATABASE_URL (an existing instance) wins over it.
+	env := map[string]string{}
+	for _, entry := range capsa.Environment {
+		name, value, _ := strings.Cut(entry, "=")
+		env[name] = value
 	}
+	assert.Equal(t,
+		"${CAPSA_DATABASE_URL:-postgres://${CAPSA_DATABASE_USER:-capsa}:${CAPSA_DATABASE_PASSWORD:?set CAPSA_DATABASE_PASSWORD to the database's password}@capsa-db:5432/${CAPSA_DATABASE_DB:-capsa}?sslmode=disable}",
+		env[envDatabaseURL])
+	assert.NotContains(t, env, "CAPSA_HE"+"LIX_URL")
 }
 
 // The capsa service runs the image the release publishes, never a build. The
@@ -396,18 +459,21 @@ func TestComposeHostFile(t *testing.T) {
 		keys = append(keys, capsa.Content[i].Value)
 	}
 	slices.Sort(keys)
-	assert.Equal(t, []string{"environment", "network_mode", "ports"}, keys,
+	assert.Equal(t, []string{"environment", "network_mode", "networks", "ports"}, keys,
 		"only what host networking changes is written here")
 	var svc struct {
 		NetworkMode string    `yaml:"network_mode"`
 		Ports       yaml.Node `yaml:"ports"`
+		Networks    yaml.Node `yaml:"networks"`
 		Environment []string  `yaml:"environment"`
 	}
 	require.NoError(t, capsa.Decode(&svc))
 	assert.Equal(t, "host", svc.NetworkMode)
 	assert.Equal(t, "!reset", svc.Ports.Tag, "the first file's 8116 is taken back: a service on the host's network publishes nothing")
+	// A service on the host's network is on none of the first file's: Compose refuses the two together.
+	assert.Equal(t, "!reset", svc.Networks.Tag, "the first file's networks are taken back: a service on the host's network stands on no other")
 	assert.Equal(t, []string{
-		"CAPSA_HELIX_URL=http://127.0.0.1:${CAPSA_HELIX_PORT:-6969}",
+		"CAPSA_DATABASE_URL=${CAPSA_DATABASE_URL:-postgres://${CAPSA_DATABASE_USER:-capsa}:${CAPSA_DATABASE_PASSWORD:?set CAPSA_DATABASE_PASSWORD to the database's password}@127.0.0.1:${CAPSA_DATABASE_PORT:-5432}/${CAPSA_DATABASE_DB:-capsa}?sslmode=disable}",
 		// Bound to loopback on the host, on the port the first file publishes.
 		"CAPSA_HTTP_ADDR=127.0.0.1:${CAPSA_HTTP_PORT:-8116}",
 		// The profile's entry as the first file writes its own: the operator's variable first, the profile's when COMPOSE_PROFILES names one.
@@ -436,8 +502,9 @@ func TestComposeHostFileResolved(t *testing.T) {
 	assert.Equal(t, "/tmp", svc.Volumes[0].Target, "the staging volume")
 	// Under the profile: the profile's server where the first file publishes it, and its model.
 	env := svc.Environment
-	require.NotNil(t, env["CAPSA_HELIX_URL"])
-	assert.Equal(t, "http://127.0.0.1:6969", *env["CAPSA_HELIX_URL"], "the HelixDB container where the first file publishes it")
+	require.NotNil(t, env[envDatabaseURL])
+	assert.Equal(t, "postgres://capsa:compose-test-password@127.0.0.1:5432/capsa?sslmode=disable",
+		*env[envDatabaseURL], "the database container where the first file publishes it")
 	require.NotNil(t, env["CAPSA_HTTP_ADDR"])
 	assert.Equal(t, "127.0.0.1:8116", *env["CAPSA_HTTP_ADDR"], "bound to loopback on the host")
 	require.NotNil(t, env[envEmbeddingsBaseURL])
@@ -461,11 +528,11 @@ func TestComposeHostFileResolved(t *testing.T) {
 
 	// The ports are the operator's, and nothing is published for capsa either way.
 	svc = composeResolved(t, files,
-		"COMPOSE_PROFILES=local-embeddings", "CAPSA_HELIX_PORT=7969", "CAPSA_EMBEDDINGS_PORT=9081", "CAPSA_HTTP_PORT=18116")
+		"COMPOSE_PROFILES=local-embeddings", "CAPSA_DATABASE_PORT=7969", "CAPSA_EMBEDDINGS_PORT=9081", "CAPSA_HTTP_PORT=18116")
 	assert.Empty(t, svc.Ports, "nothing is published, on the operator's port either")
 	env = svc.Environment
-	require.NotNil(t, env["CAPSA_HELIX_URL"])
-	assert.Equal(t, "http://127.0.0.1:7969", *env["CAPSA_HELIX_URL"])
+	require.NotNil(t, env[envDatabaseURL])
+	assert.Equal(t, "postgres://capsa:compose-test-password@127.0.0.1:7969/capsa?sslmode=disable", *env[envDatabaseURL])
 	require.NotNil(t, env[envEmbeddingsBaseURL])
 	assert.Equal(t, "http://127.0.0.1:9081/v1", *env[envEmbeddingsBaseURL])
 	require.NotNil(t, env["CAPSA_HTTP_ADDR"])
@@ -485,14 +552,12 @@ func TestComposeHostFileResolved(t *testing.T) {
 // runs as the operator's user.
 func TestComposeDataFileResolved(t *testing.T) {
 	files := []string{"docker-compose.yml", "docker-compose.host.yml", "docker-compose.data.yml"}
-	helix := composeResolvedService(t, "helix", files, "CAPSA_DATA_DIR=/srv/capsa-data", "CAPSA_DATA_UID=1000", "CAPSA_DATA_GID=1001")
-	assert.Equal(t, "1000:1001", helix.User, "the operator's own uid and gid")
-	require.Len(t, helix.Volumes, 1, "the named volume is replaced, not doubled")
-	assert.Equal(t, "bind", helix.Volumes[0].Type)
-	assert.Equal(t, "/srv/capsa-data", helix.Volumes[0].Source)
-	assert.Equal(t, "/var/lib/helix", helix.Volumes[0].Target, "where the image has its directory")
-	require.NotNil(t, helix.Environment["HELIX_DATA_DIR"])
-	assert.Equal(t, "/var/lib/helix", *helix.Environment["HELIX_DATA_DIR"], "the first file's setting stands")
+	db := composeResolvedService(t, "capsa-db", files, "CAPSA_DATA_DIR=/srv/capsa-data", "CAPSA_DATA_UID=1000", "CAPSA_DATA_GID=1001")
+	assert.Equal(t, "1000:1001", db.User, "the operator's own uid and gid")
+	require.Len(t, db.Volumes, 1, "the named volume is replaced, not doubled")
+	assert.Equal(t, "bind", db.Volumes[0].Type)
+	assert.Equal(t, "/srv/capsa-data", db.Volumes[0].Source)
+	assert.Equal(t, "/var/lib/postgresql/data", db.Volumes[0].Target, "where the image has its directory")
 
 	// Without the directory the data file is refused: it is never used alone.
 	if err := composePlugin(); err != nil {

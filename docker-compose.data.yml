@@ -1,15 +1,16 @@
-# capsa's HelixDB server on a directory of the operator's — the data file, used
+# capsa's database on a directory of the operator's — the data file, used
 # beside docker-compose.yml and never alone.
 #
 #   docker compose -f docker-compose.yml -f docker-compose.host.yml -f docker-compose.data.yml up -d
 #
-# The first file keeps the graph on a named volume; this one puts it on the
+# The first file keeps the data on a named volume; this one puts it on the
 # directory CAPSA_DATA_DIR names — choose one on an encrypted disk. The
 # service runs as the operator's own uid and gid (CAPSA_DATA_UID and
-# CAPSA_DATA_GID): the image's user (65532) cannot write in a directory of
-# another's. The three values are written into the .env beside this file by
-# `capsa init --data-dir`; by hand they are set where CAPSA_HELIX_PORT is (the
-# first file's header).
+# CAPSA_DATA_GID): the image's entrypoint runs as the uid it is given and
+# changes no owner, so the directory must be that uid's before the first
+# start. The three values are written into the .env beside this file by
+# `capsa init --data-dir`; by hand they are set where CAPSA_DATABASE_PASSWORD
+# is (the first file's header).
 #
 # `volumes` is merged by the directory inside the container, so this mount
 # takes the named volume's place; `user` is one value, and the last file's
@@ -17,11 +18,11 @@
 # on Compose v2.40.3).
 
 services:
-  helix:
+  capsa-db:
     user: "${CAPSA_DATA_UID:?}:${CAPSA_DATA_GID:?}"
     volumes:
       - type: bind
-        source: ${CAPSA_DATA_DIR:?CAPSA_DATA_DIR names the directory of the server's data}
-        target: /var/lib/helix
+        source: ${CAPSA_DATA_DIR:?CAPSA_DATA_DIR names the directory of the database's data}
+        target: /var/lib/postgresql/data
         bind:
           create_host_path: false

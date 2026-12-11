@@ -87,10 +87,7 @@ func (s *Service) bundleForNewTask(ctx context.Context, tok *store.Token, slug s
 	if err != nil {
 		return nil, err
 	}
-	if err := allowed(tok, b); err != nil {
-		return nil, err
-	}
-	return b, nil
+	return b, bundlePolicy(tok, b)
 }
 
 // pathIsFree refuses the path of a concept that exists already (ErrExists);

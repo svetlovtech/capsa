@@ -17,7 +17,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -44,7 +44,7 @@ func (otherIdentity) Name() string { return "other" }
 // the shipped width (store.VectorDim), so the fake makes vectors of it.
 func vectorService(t *testing.T, provider embed.Provider) *Service {
 	t.Helper()
-	return New(store.New(testdb.Another(t)), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	return New(teststore.Store(t), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 }
 
 // vectorFiles is a bundle of three concepts.
@@ -158,7 +158,7 @@ func TestVectorsTaskRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 
 	// The task's file carries its rank; the sidecar's hash is of those
-	// bytes, not of the content the graph stores.
+	// bytes, not of the content the store keeps.
 	file, err := os.ReadFile(filepath.Join(out, "tasks", "ship.md"))
 	require.NoError(t, err)
 	require.Contains(t, string(file), "x-capsa-rank: ")

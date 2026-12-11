@@ -30,7 +30,7 @@ type IndexingRow struct {
 }
 
 // IndexingRows is the indexing of each bundle, a row a bundle, by slug: one request. Its groupCounts
-// walk every chunk of the graph, so a screen asks it on a refresh, never on a poll.
+// walk every chunk, so a screen asks it on a refresh, never on a poll.
 func (s *Service) IndexingRows(ctx context.Context) ([]IndexingRow, error) {
 	bundles, err := s.ListBundles(ctx)
 	if err != nil {

@@ -7,32 +7,33 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/helixdb"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // settings: a test that does not set one wants it unset, so the shell's own value must not leak in.
 var settings = []string{
 	"ENV_FILE", "READINESS_ADDR",
-	envHelixURL, envHelixAPIKey, envHTTPAddr, envLogLevel, envLogFormat,
+	envDatabaseURL, envDatabases, envHTTPAddr, envLogLevel, envLogFormat,
 	"CAPSA_EMBEDDINGS_BASE_URL", envEmbeddingsAPIKey, envEmbeddingsModel, "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION", "CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY",
-	"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS",
+	"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS", "CAPSA_EMBEDDINGS_USD_PER_MTOK",
 	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_QUERYLOG_RETENTION_DAYS",
 	"CAPSA_RERANK_BASE_URL", envRerankAPIKey, "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
-	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE",
+	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE", "CAPSA_RERANK_USD_PER_MTOK",
 	envInstructionsFile, "CAPSA_MCP_MAX_RESULT_BYTES", envTools, tokenEnv,
 }
 
 // clearSettings unsets every setting for the test and restores the environment afterwards.
 func clearSettings(t *testing.T) {
 	t.Helper()
-	for _, k := range settings {
+	for _, k := range slices.Clone(settings) {
 		t.Setenv(k, "") // registers the restore to whatever the variable was
 		require.NoError(t, os.Unsetenv(k))
 	}
@@ -82,12 +83,13 @@ func runArgs(t *testing.T, args ...string) (int, captured) {
 	return code, read()
 }
 
-// scratch points the CLI at the test binary's HelixDB server: an empty graph, the indexes built.
+// scratch points the CLI at a database of the test's own: the store's schema applied.
 func scratch(t *testing.T) string {
 	t.Helper()
-	client := testdb.New(t)
-	t.Setenv(envHelixURL, client.URL())
-	return client.URL()
+	st, _, dsn := teststore.StoreOnDB(t)
+	_ = st
+	t.Setenv(envDatabaseURL, dsn)
+	return dsn
 }
 
 // loadedCLI is a cli of the harness's server with its configuration loaded, for the tests that call the helpers directly.
@@ -110,27 +112,18 @@ func closedPort(t *testing.T) string {
 	return addr
 }
 
-// refusingURL is a server address on a closed local port; it may carry a password, to be masked.
-func refusingURL(t *testing.T) string {
+// closedServer is the store of a database that is closed: every question fails.
+func closedServer(t *testing.T) store.Store {
 	t.Helper()
-	return "http://nobody:nothing@" + closedPort(t)
+	st, db, _ := teststore.StoreOnDB(t)
+	require.NoError(t, db.Close())
+	return st
 }
 
-// closedServer is a client of a server nothing runs: a request to it is refused at once.
-func closedServer(t *testing.T) *helixdb.Client {
-	t.Helper()
-	c, err := helixdb.New("http://" + closedPort(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = c.Close() })
-	return c
-}
-
-// anotherServer is a second server of the test's own, with an empty graph.
+// anotherServer is a second database of the test's own, with nothing in it.
 func anotherServer(t *testing.T) string {
 	t.Helper()
-	client := testdb.Another(t)
-	t.Setenv(envHelixURL, client.URL())
-	return client.URL()
+	return scratch(t)
 }
 
 // mustJSON decodes the JSON object a command printed on stdout.

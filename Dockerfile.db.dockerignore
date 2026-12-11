@@ -1,0 +1,4 @@
+# The build context of Dockerfile.db: the database image takes one file from
+# the tree, the NOTICE it carries.
+*
+!docs/licenses/CAPSA-DB-NOTICE.txt

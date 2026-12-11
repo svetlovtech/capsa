@@ -78,7 +78,7 @@ export function useRelease() {
 // CheckNow asks a check now. Held after a 429 it says «asked a minute ago»
 // and does nothing until Retry-After has passed — the moment of the ask is in
 // its title. It is never disabled: the focus on it stays.
-export function CheckNow({ release }) {
+function CheckNow({ release }) {
   const hold = release.held && Date.now() < release.held.until ? release.held : null
   const off = Boolean(hold || release.busy)
   return (
