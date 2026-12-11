@@ -126,3 +126,13 @@ is on `main`: the registry job alone runs, from `main`, and refuses unless
 ~~~bash
 gh workflow run release.yml --ref main -f tag=v0.2.0
 ~~~
+
+Before anything is stamped, the registry job reads the image of that version
+under the name, as a client logged in to nothing. When the registry has none
+— a release whose image was pushed under the alias alone — the job stops with
+the copy to make, a command a tag; a package that is not public stops it the
+same way. The copy leaves the alias in place:
+
+~~~bash
+docker buildx imagetools create -t ghcr.io/svetlovtech/capsa-server:<tag> ghcr.io/svetlovtech/capsa:<tag>
+~~~
