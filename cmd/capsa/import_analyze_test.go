@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // the "pgx" driver, for the role's probe
+	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
@@ -29,6 +30,17 @@ func analyzeStat(t *testing.T, db *sql.DB, table string) sql.NullTime {
 		`SELECT last_analyze FROM pg_stat_user_tables WHERE relname = $1`, table).Scan(&last)
 	require.NoError(t, err, table)
 	return last
+}
+
+// dropRole takes a role the test made away: what it was granted in the test database first — a
+// grant names the role, and the server refuses to drop it while one stands — then the role itself.
+// A cleanup reports each refusal and goes on to its next statement.
+func dropRole(t *testing.T, db *sql.DB, role string) {
+	t.Helper()
+	_, err := db.ExecContext(context.Background(), `DROP OWNED BY `+role)
+	assert.NoError(t, err, "drop what the role was granted in the test database: %s", role)
+	_, err = db.ExecContext(context.Background(), `DROP ROLE `+role)
+	assert.NoError(t, err, "drop the role %s", role)
 }
 
 // `capsa import` that created a concept ends with the statistics the searches' plans read made
@@ -130,9 +142,7 @@ func TestImportAnswersDeniedStatisticsAndExitsZero(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `CREATE ROLE `+role+` LOGIN`)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = db.ExecContext(context.Background(), `DROP ROLE `+role)
-	})
+	t.Cleanup(func() { dropRole(t, db, role) })
 	for _, grant := range []string{
 		`GRANT USAGE ON SCHEMA public TO ` + role,
 		`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ` + role,
@@ -163,4 +173,80 @@ func TestImportAnswersDeniedStatisticsAndExitsZero(t *testing.T) {
 	assert.Contains(t, out.stderr, "run it as the owner of the store's tables")
 	assert.NotContains(t, out.stderr, role, "never a name in the note")
 	assert.NotContains(t, out.stdout, "statistics", "the note is stderr's, never the document's")
+}
+
+// A step after the import's writes fails — the sidecar cannot be opened: what the import committed
+// has its statistics made fresh all the same, for a retry that finds nothing changed runs none. The
+// step's error is the command's, and the document says it beside `analyzed`.
+func TestImportRefreshesTheStatisticsWhenAVectorsStepFails(t *testing.T) {
+	clearSettings(t)
+	_, db, dsn := teststore.StoreOnDB(t, store.VectorDim)
+	t.Setenv(envDatabaseURL, dsn)
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "note.md"), []byte("---\ntype: Note\n---\n\nA body of a few words.\n"), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, ".capsa"), 0o700))
+	// A link to itself: no open resolves it.
+	if err := os.Symlink(filepath.Base(service.VectorsFile), filepath.Join(dir, service.VectorsFile)); err != nil {
+		t.Skipf("a symbolic link is not made here: %v", err)
+	}
+
+	code, out := runArgs(t, cmdImport, flagDir, dir, flagSlug, "loop", "--index=false")
+	require.Equal(t, exitFail, code, out.stderr)
+	got := oneJSONDocument(t, out)
+	assert.EqualValues(t, 1, got["created"])
+	assert.Equal(t, true, got["analyzed"], "the import's writes are made fresh whatever the later step did")
+	assert.NotEmpty(t, got["error"], "the step's error is in the document")
+	for _, table := range analyzeTables {
+		assert.True(t, analyzeStat(t, db, table).Valid, "last_analyze is set for %s", table)
+	}
+
+	// The same file again, the sidecar gone: nothing changed, no statistics are made — those of the
+	// first run stand.
+	require.NoError(t, os.Remove(filepath.Join(dir, service.VectorsFile)))
+	before := make([]sql.NullTime, len(analyzeTables))
+	for i, table := range analyzeTables {
+		before[i] = analyzeStat(t, db, table)
+	}
+	code, out = runArgs(t, cmdImport, flagDir, dir, flagSlug, "loop", "--index=false")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = oneJSONDocument(t, out)
+	assert.EqualValues(t, 1, got["unchanged"])
+	assert.Equal(t, false, got["analyzed"], "nothing changed: no statistics were made")
+	for i, table := range analyzeTables {
+		assert.Equal(t, before[i], analyzeStat(t, db, table), "last_analyze of %s is where it was", table)
+	}
+}
+
+// `capsa index` that normalised chunks and then ended in an error — no embeddings endpoint — has
+// its writes made fresh all the same, for a retry finds nothing pending and would run none. The
+// pass's error is the command's.
+func TestIndexRefreshesTheStatisticsWhenThePassEndsInAnError(t *testing.T) {
+	clearSettings(t)
+	_, db, dsn := teststore.StoreOnDB(t, store.VectorDim)
+	t.Setenv(envDatabaseURL, dsn)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "note.md"), []byte("---\ntype: Note\n---\n\nA body of a few words.\n"), 0o600))
+
+	// The normalisation off: the import leaves its chunks waiting for it. On again, the pass makes
+	// them before it ends in the error.
+	t.Setenv("CAPSA_FTS_NORM", "0")
+	code, out := runArgs(t, cmdImport, flagDir, dir, flagSlug, "norm", "--index=false")
+	require.Equal(t, exitOK, code, out.stderr)
+	require.NoError(t, os.Unsetenv("CAPSA_FTS_NORM"))
+	before := make([]sql.NullTime, len(analyzeTables))
+	for i, table := range analyzeTables {
+		before[i] = analyzeStat(t, db, table)
+	}
+
+	code, out = runArgs(t, keyIndex)
+	require.Equal(t, exitFail, code, out.stderr)
+	got := oneJSONDocument(t, out)
+	assert.Greater(t, got["normalised_words"], float64(0))
+	assert.Equal(t, true, got["analyzed"], "the pass's writes are made fresh whatever its end was")
+	for i, table := range analyzeTables {
+		after := analyzeStat(t, db, table)
+		require.True(t, before[i].Valid && after.Valid, "last_analyze of %s is set before and after", table)
+		assert.True(t, after.Time.After(before[i].Time), "last_analyze of %s is later than the import's", table)
+	}
 }

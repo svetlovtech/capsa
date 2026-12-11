@@ -54,18 +54,27 @@ the file did not change, a conflict when it did. --yes takes the files of a conf
 			// A prune above a tenth of what an import gave is no failed import: the files are stored, the
 			// document is answered whole, and the refusal is the command's error.
 			refused, aboveLine := errors.AsType[*service.PruneNeedsYesError](err)
+			// What the import committed is made fresh on every way out from here, whatever a later
+			// step does: a retry that finds nothing changed runs none, so a run failing after its
+			// writes would leave the statistics of before. A refused refresh is a line on stderr,
+			// never the error.
+			refresh := func() bool {
+				return refreshStatistics(cmd.Context(), cmd.ErrOrStderr(), svc,
+					st != nil && st.Created+st.Updated > 0, "what the import wrote stands")
+			}
 			if err != nil && !aboveLine {
 				if gate, refused := errors.AsType[*service.SecretsError](err); refused {
 					noteSecrets(cmd.ErrOrStderr(), gate)
 				}
 				if st != nil {
-					printJSON(importReport{ImportStats: *st, Error: err.Error()})
+					printJSON(importReport{ImportStats: *st, Analyzed: refresh(), Error: err.Error()})
 				}
 				return fmt.Errorf("import: %w", err)
 			}
 			report := importReport{ImportStats: *st}
 			// The sidecar's vectors go in before the indexing step, so only what is left is embedded.
 			if report.Vectors, err = svc.ImportVectors(cmd.Context(), slug, dir); err != nil {
+				report.Analyzed = refresh()
 				report.Error = err.Error()
 				printJSON(report)
 				return fmt.Errorf("import: %w", err)
@@ -77,6 +86,7 @@ the file did not change, a conflict when it did. --yes takes the files of a conf
 				if report.IndexResult, report.Pending, err = embedAfterImport(cmd, svc, slug); err != nil {
 					// The files are stored, and the chunks embedded that were: the document says how many wait still.
 					report.Pending = pendingOf(cmd.Context(), svc, slug)
+					report.Analyzed = refresh()
 					report.Error = err.Error()
 					printJSON(report)
 					return fmt.Errorf("import: %w", err)
@@ -85,9 +95,8 @@ the file did not change, a conflict when it did. --yes takes the files of a conf
 				// Pending is counted again: the import's count is from before the sidecar's vectors went in.
 				report.Pending = pendingOf(cmd.Context(), svc, slug)
 			}
-			// The last write succeeded: the statistics the searches' plans read are made fresh before
-			// the document goes out, so the next search is planned on what is stored now.
-			report.Analyzed = refreshStatistics(cmd.Context(), cmd.ErrOrStderr(), svc, st.Created+st.Updated > 0, "the import is done")
+			// Before the document goes out, so the next search is planned on what is stored now.
+			report.Analyzed = refresh()
 			printJSON(report)
 			noteLint(cmd.ErrOrStderr(), st.Lint)
 			if aboveLine {
@@ -191,7 +200,8 @@ func noteRefused(w io.Writer, r service.IndexResult) {
 // content — a created or updated concept, a chunk embedded or normalised: the planner plans the next
 // search on what is stored now (docs/postgresql.md §5). Best-effort: a role that may not run ANALYZE
 // is one line on stderr — the class of the refusal, and what to run as the owner — and the command
-// still succeeds, its document saying `analyzed: false`.
+// still succeeds, its document saying `analyzed: false`. The exit status is the command's own: a
+// refused refresh changes nothing in it.
 func refreshStatistics(ctx context.Context, w io.Writer, svc *service.Service, changed bool, tail string) bool {
 	if !changed {
 		return false
@@ -341,12 +351,11 @@ func newIndexCmd(c *cli) *cobra.Command {
 			}
 			step, err := embedPending(cmd.Context(), svc, true)
 			noteRefused(os.Stderr, step.IndexResult)
-			// The pass made its writes: the statistics the searches' plans read follow them, before
-			// the document goes out.
-			analyzed := false
-			if err == nil {
-				analyzed = refreshStatistics(cmd.Context(), os.Stderr, svc, step.Embedded > 0 || step.Normalised > 0, "the index pass is done")
-			}
+			// The pass's writes stand whatever its end: the statistics the searches' plans read follow
+			// them before the document goes out, by the counts of what it completed — a pass that
+			// makes some and then fails is refreshed too, for a retry finds nothing pending.
+			analyzed := refreshStatistics(cmd.Context(), os.Stderr, svc,
+				step.Embedded > 0 || step.Normalised > 0, "what the pass wrote stands")
 			// What was done stands, even when the embedding step failed; why is the error, on stderr.
 			printJSON(struct {
 				service.IndexResult
