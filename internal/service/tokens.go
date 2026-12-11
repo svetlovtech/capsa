@@ -36,22 +36,48 @@ func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, b
 	return s.CreateTokenWithGroups(ctx, actor, name, scopes, bundles, nil)
 }
 
+// The two names the server's rule reads in a tool group list: core is within memory, and memory
+// cannot be turned off — only narrowed to core.
+const (
+	groupMemory = "memory"
+	groupCore   = "core"
+)
+
 // TokenGroups is every name a token's own tool groups may hold: the groups of CAPSA_TOOLS — the three that
 // are on by default and `literal`, which is not — and `core`, the tools every agent needs (docs/mcp.md
 // §3). The MCP package cannot be imported here — it imports this one — so a test there holds the lists equal.
-var TokenGroups = []string{"memory", "tasks", "lint", "core", "literal"}
+var TokenGroups = []string{groupMemory, "tasks", "lint", groupCore, "literal"}
 
-// ToolGroups is the installation's tool groups as CAPSA_TOOLS leaves them in Config.Tools (mcp.ParseGroups):
-// every group that is on — the three on by default when the list is empty — in the order the README documents
-// them. A token's own groups narrow its catalog and are never among them.
+// ToolGroups is the installation's tool groups: every group that is on, as the MCP server has them, in the
+// order the README documents them — which is not a parsed list's. Config.Tools is what CAPSA_TOOLS left
+// there (mcp.ParseGroups) or a list built by hand that nothing normalized, so the server's rule is applied
+// here again: an empty list is the three on by default, and a list that names neither core nor memory has
+// memory on. A name that is no group's is not added, and Config.Tools itself is never rewritten. The MCP
+// package cannot be imported here — a test there holds the two equal. A token's own groups narrow its
+// catalog and are never among them.
 func (s *Service) ToolGroups() []string {
-	on := s.cfg.Tools
+	on := toolGroupsOn(s.cfg.Tools)
 	if len(on) == 0 {
 		on = TokenGroups[:3]
+	}
+	if !slices.Contains(on, groupCore) && !slices.Contains(on, groupMemory) {
+		on = append(on, groupMemory) // memory is always on, unless the list narrows it to core
 	}
 	var out []string
 	for _, name := range TokenGroups {
 		if slices.Contains(on, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// toolGroupsOn reads a tool group list as the server does: a name is trimmed and an empty one is
+// dropped. The copy is the caller's own — Config.Tools is never written.
+func toolGroupsOn(list []string) []string {
+	var out []string
+	for _, name := range list {
+		if name = strings.TrimSpace(name); name != "" {
 			out = append(out, name)
 		}
 	}
