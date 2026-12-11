@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -87,7 +86,7 @@ func TestPGAnInterruptStopsTheServer(t *testing.T) {
 	})
 	code := state.ExitCode()
 	if code == 4 {
-		t.Skipf("testdb: the server of this binary is not a container:\n%s", out)
+		t.Skipf("testdb: the server of this binary is not a container, or the interrupt was not sent:\n%s", out)
 	}
 	// An ended child answers an *exec.ExitError: its code is what is asserted.
 	require.Equal(t, 130, code, "the child's output:\n%s", out)
@@ -102,7 +101,8 @@ func TestPGAnInterruptStopsTheServer(t *testing.T) {
 }
 
 // beInterrupted is the child's part: the binary's server is started, named, and the binary sends itself the
-// interrupt. The handler in Main stops the server and ends the binary; one that does not lets this wait end.
+// interrupt, in the words of os: they build on every system, and a system that cannot send it answers an error.
+// The handler in Main stops the server and ends the binary; one that does not lets this wait end.
 func beInterrupted() {
 	srv, err := sharedPG()
 	if err != nil {
@@ -118,6 +118,14 @@ func beInterrupted() {
 	}
 	mounts, _ := dockerCmd(context.Background(), docker, "inspect", srv.container, "--format", mountNames)
 	fmt.Printf("container %s volumes %s", srv.container, mounts)
-	_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+	self, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(4) //nolint:revive // deep-exit: the parent skips on this code
+	}
+	if err := self.Signal(os.Interrupt); err != nil {
+		fmt.Println(err)
+		os.Exit(4) //nolint:revive // deep-exit: the parent skips on this code
+	}
 	<-time.After(5 * time.Minute)
 }
