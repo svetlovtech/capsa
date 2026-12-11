@@ -445,17 +445,22 @@ func TestTheStartAssertsTheAdministratorTheEnvironmentNames(t *testing.T) {
 	require.NoError(t, svc.AssertEnvAdmin(ctx, "root", testPassword))
 	require.Len(t, recentRows(t, repo, 10), n, "an unchanged account writes no row")
 
-	// A user of role user, disabled, with a password of its own: three rows, in the order the
-	// contract names them — the role, the enabling, the password.
+	// The start also fixes a demoted, disabled account with a password of its own: three rows, in the
+	// order the contract names them — the role, the enabling, the password. A second admin first, so
+	// the last-admin rule keeps its hands off the demotion, and the demoted user holds a bundle.
 	_, err = svc.CreateBundle(ctx, "cli:user", "ops", "", "")
 	require.NoError(t, err)
 	_, err = svc.AddUserAs(ctx, "cli:user", "carol", "carol's own password", RoleUser, []string{"ops"})
 	require.NoError(t, err)
-	_, err = svc.SetUserDisabled(ctx, "cli:user", "carol", true)
+	require.NoError(t, svc.SetUserRole(ctx, "cli:user", "carol", RoleAdmin))
+	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "root", []string{"ops"}))
+	require.NoError(t, svc.SetUserRole(ctx, "cli:user", "root", RoleUser))
+	_, err = svc.SetUserDisabled(ctx, "cli:user", "root", true)
 	require.NoError(t, err)
-	n = len(recentRows(t, repo, 10))
+	require.NoError(t, svc.SetUserPassword(ctx, "cli:user", "root", "carol's own password"))
+	n = len(recentRows(t, repo, 30))
 	require.NoError(t, svc.AssertEnvAdmin(ctx, "root", testPassword))
-	rows = recentRows(t, repo, 10)
+	rows = recentRows(t, repo, 30)
 	require.Len(t, rows, n+3)
 	actions := make([]string, 0, 3)
 	for _, row := range rows[:3] {
@@ -465,16 +470,20 @@ func TestTheStartAssertsTheAdministratorTheEnvironmentNames(t *testing.T) {
 	require.Equal(t, []string{"user.passwd", "user.enable", "user.role"}, actions, "newest first")
 	assertNoPassword(t, rows, testPassword, "carol's own password")
 
-	// The account is an enabled admin whose password is the setting's.
-	_, _, err = svc.Login(ctx, "carol", "carol's own password", "10.0.0.1")
+	// The account is an enabled admin whose password is the setting's; carol stands beside it.
+	_, _, err = svc.Login(ctx, "root", "carol's own password", "10.0.0.1")
 	require.ErrorIs(t, err, ErrBadLogin)
-	_, _, err = svc.Login(ctx, "carol", testPassword, "10.0.0.1")
+	_, _, err = svc.Login(ctx, "root", testPassword, "10.0.0.1")
 	require.NoError(t, err)
 	users, err = svc.ListUsers(ctx)
 	require.NoError(t, err)
 	require.Len(t, users, 2)
-	require.Equal(t, RoleAdmin, users[0].Role)
-	require.Nil(t, users[0].DisabledAt)
+	for _, u := range users {
+		if u.Login == "root" {
+			require.Equal(t, RoleAdmin, u.Role)
+			require.Nil(t, u.DisabledAt)
+		}
+	}
 }
 
 // While the settings name the account, every hand's change is refused with ErrEnvAdmin and no row;
@@ -506,10 +515,16 @@ func TestTheAdministratorTheEnvironmentNamesIsProtected(t *testing.T) {
 	require.Len(t, rows, 2, "a refusal writes no row: the account's and the second admin's")
 	assertNoPassword(t, rows, testPassword)
 
-	// The same calls on an ordinary account stand beside the protected one.
+	// The same calls on an ordinary account stand beside the protected one: the refusal is the
+	// login's, not the service's — alice is made and changed while the settings name root.
+	addUser(t, protected, "alice")
 	require.NoError(t, protected.SetUserPassword(ctx, "cli:user", "alice", "another long password"))
 
-	// With the password unset again, the account is an ordinary administrator.
+	// With the password unset again, the account is an ordinary administrator: the password and the
+	// role are the hand's again. A user of role user holds a bundle, so root is given one first.
+	_, err = svc.CreateBundle(ctx, "cli:user", "ops", "", "")
+	require.NoError(t, err)
+	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "root", []string{"ops"}))
 	require.NoError(t, svc.SetUserPassword(ctx, "cli:user", "root", "another long password"))
 	require.NoError(t, svc.SetUserRole(ctx, "cli:user", "root", RoleUser))
 }
