@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joho/godotenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -175,6 +176,91 @@ func TestInitSetupAsksTheProviders(t *testing.T) {
 	require.NoError(t, in.setup(context.Background(), docker, filepath.Join(home, initEnvName), func(string) bool { return false }))
 	assert.NotContains(t, out.String(), "How does this home embed")
 	assert.NotContains(t, out.String(), "A reranker")
+}
+
+// At the command, against two servers of the test's own — an embeddings one and a reranker's: the keys
+// typed reach the env file alone, in the mode 0600; the document on stdout names each provider by its host
+// and says that its key is set; the questions, the error and every other line on stderr carry neither key;
+// and a quit after a key leaves nothing behind.
+func TestInitSetupAtTheCommandKeepsTheKeys(t *testing.T) {
+	clearSettings(t)
+	useDocker(t, &fakeDocker{})
+	useDockerPath(t, true)
+	useProbe(t, refused)
+	useTerminal(t, true)
+	embedKey := strings.Join([]string{"ask-", "e#mbed ", "/% ", "key"}, "")
+	rerankKey := strings.Join([]string{"ask-", "r#erank ", "/% ", "key"}, "")
+	embeddings := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/embeddings" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"embedding":[` + strings.Repeat("0.1,", capsa.VectorDim-1) + `0.1],"index":0}],"usage":{"prompt_tokens":1,"total_tokens":1}}`))
+	}))
+	t.Cleanup(embeddings.Close)
+	reranker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/rerank" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"results":[{"index":0,"relevance_score":0.9},{"index":1,"relevance_score":0.1}]}`))
+	}))
+	t.Cleanup(reranker.Close)
+
+	home := filepath.Join(t.TempDir(), "home")
+	useAsk(t, strings.Join([]string{"1", "1", embeddings.URL + "/v1", embedKey, "", "2", reranker.URL + "/v1", rerankKey, "rerank-model", ""}, "\n"))
+	code, out, doc := initRun(t, "init", "--home", home, "--http-port", freePort(t))
+	assert.Equal(t, exitFail, code, out.stderr) // the server never answers: the wait ends the run
+	assert.Equal(t, initModeDocker, doc.Server.Mode)
+	require.NotNil(t, doc.EmbeddingsProvider)
+	// A provider is named by the host of its address — with its port, without the scheme and never a user info.
+	assert.Equal(t, strings.TrimPrefix(embeddings.URL, "http://"), doc.EmbeddingsProvider.Host, "a provider is named by its host")
+	assert.True(t, doc.EmbeddingsProvider.Key, "and said to hold a key")
+	require.NotNil(t, doc.Reranker)
+	assert.Equal(t, strings.TrimPrefix(reranker.URL, "http://"), doc.Reranker.Host)
+	assert.True(t, doc.Reranker.Key)
+	assert.Contains(t, out.stderr, "init stopped at", "the error is on stderr")
+	assert.NotContains(t, out.stdout+out.stderr, embedKey, "the key is on no output: not the document, not the error")
+	assert.NotContains(t, out.stdout+out.stderr, rerankKey)
+
+	// The env file alone: both keys and both addresses, as they were typed, and its mode 0600 where the filesystem keeps one.
+	envFile := filepath.Join(home, initEnvName)
+	got, err := godotenv.Read(envFile)
+	require.NoError(t, err)
+	of := func(keys ...string) map[string]string {
+		m := map[string]string{}
+		for _, k := range keys {
+			m[k] = got[k]
+		}
+		return m
+	}
+	providerKeys := []string{initKeyEmbedURL, initKeyEmbedModel, initKeyEmbedKey, initKeyRerankURL, initKeyRerankModel, initKeyRerankKey}
+	assert.Equal(t, map[string]string{initKeyEmbedURL: embeddings.URL + "/v1", initKeyEmbedModel: initEmbedModel, initKeyEmbedKey: embedKey,
+		initKeyRerankURL: reranker.URL + "/v1", initKeyRerankModel: "rerank-model", initKeyRerankKey: rerankKey}, of(providerKeys...))
+	stat, err := os.Stat(envFile)
+	require.NoError(t, err)
+	privateMode(t, "the env file", stat)
+
+	// A quit after a key — the embeddings one's, the reranker's one's: nothing is written, and the key
+	// typed is on no output. The run before left its env file as ENV_FILE, and capsa loads it: the settings
+	// are cleared again, or the environment answers the questions and no key is asked.
+	for name, script := range map[string]string{
+		"the embeddings": strings.Join([]string{"1", "1", embeddings.URL + "/v1", embedKey, "q"}, "\n"),
+		"the reranker":   strings.Join([]string{"1", "1", embeddings.URL + "/v1", embedKey, "", "2", reranker.URL + "/v1", rerankKey, "q"}, "\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			clearSettings(t)
+			home := filepath.Join(t.TempDir(), "home")
+			useAsk(t, script)
+			code, out := runArgs(t, "init", "--home", home, "--http-port", freePort(t))
+			assert.Equal(t, exitFail, code, out.stderr)
+			assert.Contains(t, out.stderr, "nothing was written")
+			assert.Empty(t, out.stdout)
+			assert.NoDirExists(t, home)
+			assert.NotContains(t, out.stdout+out.stderr, embedKey)
+			assert.NotContains(t, out.stdout+out.stderr, rerankKey)
+		})
+	}
 }
 
 // The env file holds what the answers made of their keys: what the file held and the environment holds of
