@@ -419,8 +419,13 @@ ORDER BY k.text <@> to_bm25query($1, $2) LIMIT $3
 operator is a score and not a condition: the ordered scan of the index answers
 the matches alone. A plan that scores every row — the planner may prefer it on
 a small table — answers the rest at a score of zero, and the store drops them.
-The statistics are the whole index's: another bundle carrying the same words
-weighs a bundle's hits down. The order among
+The statistics are the whole index's: a bundle's hits are
+ranked beside the chunks of every bundle stored with it. Measured on
+2026-12-11, no bundle lost by it — beside a second copy of the corpus the
+restricted search moved by one question at most, and beside a corpus of
+another text its figures rose; the same words in another distribution were
+not measured ([the benchmark](benchmark.md), "The words beside another
+bundle"). The order among
 equal scores is set in Go: the path, the concept, the chunk's place.
 
 The column is `text` under `CAPSA_FTS_NORM=0`, and under the default while a
@@ -511,6 +516,27 @@ suite's data — a few dozen chunks of 1024 dimensions, read with
 - **The grep** reads every chunk's text, joins those carrying the needle to
   their concepts and sorts by the concept's key and the chunk's place. That
   scan is its cost, and nothing narrows it before.
+
+**When the statistics are made fresh.** A big import or an indexing pass
+leaves the planner on the statistics of before, where the word search is
+scored whole and sorted instead of walking its index. So `capsa import` that
+created or updated a concept, and `capsa index` that embedded or normalised
+a chunk, end with `ANALYZE` of the tables the plans read — `chunks`,
+`concepts`, `bundles`, `tags` and `concept_tags` — one statement a table,
+awaited, through the store. The refresh runs on what the command committed,
+whatever a later step of it does; a run that changed nothing calls none, and
+the server's worker runs none: autovacuum does the rest there. A role that
+owns no table and is no member of `pg_maintain` is not refused its statement:
+the server skips it with a warning. Whether the role may take each table is
+read from the catalog before the statement — PostgreSQL 17's `MAINTAIN`
+privilege — never from the statistics' stamps, which a server with
+`track_counts` off keeps unmoved by a successful `ANALYZE`; the five
+statements run whatever the statistics say, and the store answers
+`ErrAnalyzeDenied` when the role may not. The command says once on stderr what
+to run as the owner — the document says `analyzed: false`, and the command's
+exit status is its own: a refused refresh changes nothing in it, so an import
+whose prune is refused above the line exits 1 with `analyzed: false` in its
+document, for what it wrote stands.
 
 ## 6. The links
 
