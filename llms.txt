@@ -1,6 +1,6 @@
 # capsa
 
-> A personal memory and knowledge base for AI agents, over one PostgreSQL database you run yourself — nothing is hosted but the database. It is for one person or a small team and their agents: plaintext OKF Markdown in, plaintext out, and no setting takes a key.
+> A personal memory and knowledge base for AI agents, over one PostgreSQL database you run yourself — nothing is hosted but the database. It is for one person or a small team and their agents: OKF Markdown in, Markdown out, and no setting takes a key.
 
 ## Get capsa
 
