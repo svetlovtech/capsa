@@ -76,3 +76,36 @@ func TestMCPCmdOverStdio(t *testing.T) {
 	_ = inR.Close()
 	_ = outW.Close()
 }
+
+// With a server named, `capsa mcp` is the bridge and opens no database. A database named too is
+// one door too many: a usage error that names the two settings, and nothing on stdout.
+func TestMCPCmdOneDoorAtATime(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("ENV_FILE", t.TempDir()+"/none.env")
+	t.Setenv(tokenEnv, "mem_not_a_token")
+	t.Setenv(serverEnv, "https://capsa.example.com")
+	t.Setenv(envDatabaseURL, "postgres://nobody@127.0.0.1:1/capsa") // never opened: the door is refused first
+	code, out := runArgs(t, cmdMCP)
+	assert.Equal(t, exitUsage, code, out.stderr)
+	assert.Contains(t, out.stderr, "CAPSA_DATABASE_URL and CAPSA_SERVER_URL are both set")
+	assert.Empty(t, out.stdout, "nothing reaches stdout but the protocol")
+}
+
+// A server alone: `capsa mcp` is the bridge — a server not reached is a failure that names the
+// setting, never the token — and a command that opens the database names the remedy.
+func TestMCPCmdServerAlone(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("ENV_FILE", t.TempDir()+"/none.env")
+	t.Setenv(serverEnv, "http://"+closedPort(t))
+	t.Setenv(tokenEnv, "mem_not_a_token")
+	code, out := runArgs(t, cmdMCP)
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Contains(t, out.stderr, "CAPSA_SERVER_URL")
+	assert.NotContains(t, out.stderr, "mem_not_a_token")
+	assert.Empty(t, out.stdout, "nothing reaches stdout but the protocol")
+
+	code, out = runArgs(t, "stats")
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Contains(t, out.stderr, "this command opens the database")
+	assert.Contains(t, out.stderr, "capsa mcp alone is the server's client")
+}
