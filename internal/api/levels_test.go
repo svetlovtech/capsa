@@ -114,14 +114,14 @@ func TestAMembersGrantsAnswerTheirGroups(t *testing.T) {
 		_, err := svc.CreateBundle(t.Context(), "cli:test", slug, "", "")
 		require.NoError(t, err)
 	}
-	_, err := svc.AddUserAs(t.Context(), "cli", "gated", alicePassword, service.RoleUser, []string{"gate:write:tasks,lint", "plain:read"})
+	_, err := svc.AddUserAs(t.Context(), "cli", "gated", alicePassword, service.RoleUser, []string{"gate:write:lint", "plain:read"})
 	require.NoError(t, err)
 	cookie := signIn(t, h, "gated", "127.0.0.2:4000")
 	as := func(method, path, body string) resp { return get(t, h, carrying(from(t, method, path, body), cookie)) }
 
 	me := as(http.MethodGet, "/api/admin/me", "")
 	require.Equal(t, http.StatusOK, me.status, me.raw)
-	assert.JSONEq(t, `{"login":"gated","role":"user","bases":[{"slug":"gate","level":"write","groups":["tasks","lint"]},{"slug":"plain","level":"read"}]}`, me.raw)
+	assert.JSONEq(t, `{"login":"gated","role":"user","bases":[{"slug":"gate","level":"write","groups":["lint"]},{"slug":"plain","level":"read"}]}`, me.raw)
 	listed := as(http.MethodGet, "/api/admin/bundles", "")
 	require.Equal(t, http.StatusOK, listed.status, listed.raw)
 	bySlug := map[string]map[string]any{}
@@ -129,11 +129,12 @@ func TestAMembersGrantsAnswerTheirGroups(t *testing.T) {
 		row := one.(map[string]any)
 		bySlug[row["slug"].(string)] = row
 	}
-	assert.Equal(t, []any{"tasks", "lint"}, bySlug["gate"]["groups"], listed.raw)
+	assert.Equal(t, []any{"lint"}, bySlug["gate"]["groups"], listed.raw)
 	_, named := bySlug["plain"]["groups"]
 	assert.False(t, named, "a grant that names every group answers no groups")
 
-	// The door: a route of a group the grant leaves out is 403 naming the group, and the base is read still.
+	// The door: the grant on gate names lint alone, so a route of tasks is 403 naming the group, and the base is
+	// read still.
 	refused := as(http.MethodGet, "/api/admin/bundles/gate/tasks", "")
 	assert.Equal(t, http.StatusForbidden, refused.status, refused.raw)
 	assert.Contains(t, refused.obj()["detail"], `"tasks"`)

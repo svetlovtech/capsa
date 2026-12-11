@@ -256,8 +256,10 @@ func grantsArg(_ *cobra.Command, args []string) error {
 		return nil // the list is absent: nothing to judge
 	}
 	for _, item := range slugList(args[1]) {
-		if slug, level, _ := strings.Cut(item, ":"); level != "" && !service.ValidLevel(level) {
-			return usagef("user bundles takes a level read, write or owner, not %q", slug+":"+level)
+		if slug, rest, _ := strings.Cut(item, ":"); rest != "" {
+			if level, _, _ := strings.Cut(rest, ":"); !service.ValidLevel(level) { // the groups follow the level
+				return usagef("user bundles takes a level read, write or owner, not %q", slug+":"+level)
+			}
 		}
 	}
 	if name, bad := refusedGroup(args[1]); bad {
