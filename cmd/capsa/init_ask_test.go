@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/url"
@@ -12,10 +14,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joho/godotenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store/postgres"
+	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 // askSecret is the password the tests type: built in pieces, so no line reads as a credential.
@@ -305,4 +309,106 @@ func TestInitSetupAsksOverAnEnvFile(t *testing.T) {
 	err = in.setup(context.Background(), docker, home, envPath, unchanged)
 	require.ErrorIs(t, err, errInitQuit, "not now")
 	assert.NotContains(t, out.String(), "write it again", "--yes answered it")
+}
+
+// At the command: with no flag naming the database the setup runs at a terminal, and a quit leaves nothing
+// behind (exit 1, the two flags named, nothing on stdout); a run that goes on keeps the document alone on
+// stdout. With a flag, or without a terminal, no question is asked.
+func TestInitSetupAtTheCommand(t *testing.T) {
+	clearSettings(t)
+	home := filepath.Join(t.TempDir(), "home")
+	docker := &fakeDocker{}
+	useDocker(t, docker)
+	useDockerPath(t, true)
+	useProbe(t, refused)
+	port := freePort(t)
+	useTerminal(t, true)
+
+	useAsk(t, "q\n")
+	code, out := runArgs(t, "init", "--home", home, "--http-port", port)
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Empty(t, out.stdout)
+	assert.Contains(t, out.stderr, "error: q: nothing was written")
+	assert.Contains(t, out.stderr, "pass --docker")
+	assert.Contains(t, out.stderr, "--database URL")
+	assert.NoDirExists(t, home, "a quit writes nothing")
+
+	useAsk(t, "1\n")
+	code, out, doc := initRun(t, "init", "--home", home, "--http-port", port)
+	assert.Equal(t, exitFail, code, out.stderr) // the server never answers: the wait ends the run
+	assert.Equal(t, initModeDocker, doc.Server.Mode)
+	assert.Contains(t, out.stderr, "Choose 1-3 [1]: ")
+	assert.NotContains(t, out.stderr, "Choose 1-2", "the daemon answers: Compose is offered")
+	assert.True(t, strings.HasPrefix(out.stdout, "{\n  \"home\":"), "stdout is the document alone:\n%s", out.stdout)
+	assert.True(t, strings.HasSuffix(out.stdout, "}\n"))
+	assert.NotContains(t, out.stdout, "Choose")
+
+	// With a flag naming the way: no question, though the input would end at one.
+	useAsk(t, "")
+	code, out, doc = initRun(t, "init", "--home", home, "--http-port", port, "--docker", "--yes")
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Equal(t, initModeDocker, doc.Server.Mode)
+	assert.NotContains(t, out.stderr, "capsa init: the setup", "the flag named the way")
+
+	// Without a terminal: as before, and no question.
+	useTerminal(t, false)
+	docker.available = errors.New("`docker` is not on the PATH")
+	useAsk(t, "")
+	other := filepath.Join(t.TempDir(), "other")
+	code, out = runArgs(t, "init", "--home", other, "--http-port", port)
+	assert.Equal(t, exitUsage, code, out.stderr)
+	assert.Contains(t, out.stderr, "pass --docker")
+	assert.Empty(t, out.stdout)
+	assert.NotContains(t, out.stderr, "capsa init: the setup")
+	assert.NoDirExists(t, other)
+}
+
+// An existing server chosen through the setup ends as the flag's run ends: the role, the database and the
+// ledger are capsa's, the env file holds the role's address, and the password typed reaches no output.
+func TestInitSetupOnAnExistingServer(t *testing.T) {
+	clearSettings(t)
+	p := testdb.NewPG(t)
+	admin := p.DB(t)
+	_, err := admin.ExecContext(t.Context(), `DROP DATABASE IF EXISTS capsa WITH (FORCE)`)
+	require.NoError(t, err)
+	_, err = admin.ExecContext(t.Context(), `DROP ROLE IF EXISTS capsa`)
+	require.NoError(t, err)
+	parsed, err := url.Parse(p.URL)
+	require.NoError(t, err)
+	_, port, err := net.SplitHostPort(parsed.Host)
+	require.NoError(t, err)
+	home := filepath.Join(t.TempDir(), "home")
+	typed := strings.Join([]string{"typed-", "by-", "a-", "person"}, "")
+	useTerminal(t, true)
+	useDockerPath(t, false)
+	useAsk(t, "1\n\n"+port+"\n\npostgres\n"+typed+"\n")
+
+	code, out, doc := initRun(t, "init", "--home", home, "--login", "owner")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, initModeDatabase, doc.Server.Mode)
+	require.NotNil(t, doc.Database)
+	assert.Equal(t, initDatabaseMade, doc.Database.Status)
+	assert.Equal(t, "owner", doc.Login)
+	assert.Len(t, doc.Tokens, 2)
+	assert.Contains(t, out.stderr, "found: "+runtime.GOOS+"/"+runtime.GOARCH+"; docker: not on the PATH; the home holds an env file: no; port 8116: ")
+	assert.Contains(t, out.stderr, "The superuser's password: \n")
+	assert.NotContains(t, out.stdout+out.stderr, typed, "the password typed is on no output")
+	var again initDoc
+	require.NoError(t, json.Unmarshal([]byte(out.stdout), &again), "stdout is the document alone")
+
+	// The env file holds the role's address, never the superuser's password.
+	got, err := godotenv.Read(filepath.Join(home, initEnvName))
+	require.NoError(t, err)
+	assert.NotContains(t, got[initKeyDatabaseURL], typed)
+	assert.NotContains(t, got[initKeyDatabaseURL], "postgres://postgres")
+	u, err := url.Parse(got[initKeyDatabaseURL])
+	require.NoError(t, err)
+	assert.Equal(t, "capsa", u.User.Username())
+	filePassword, set := u.User.Password()
+	require.True(t, set)
+	assert.NotEqual(t, typed, filePassword)
+	assert.Equal(t, port, u.Port(), "the port that was typed")
+	var super bool
+	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT rolsuper FROM pg_roles WHERE rolname = 'capsa'`).Scan(&super))
+	assert.False(t, super, "the role is not a superuser's")
 }
