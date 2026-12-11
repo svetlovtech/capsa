@@ -1,7 +1,7 @@
 package mcp
 
-// The bridge against a stand that answers as the Streamable HTTP binding says. No server: these run
-// where cli-platforms runs them, on the three systems.
+// The bridge against a stand that answers as the Streamable HTTP binding says. No server is needed:
+// the stand is an httptest.Server and the pipes are the test's own.
 
 import (
 	"bytes"
