@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - "site/**"
+      - "llms.txt"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -39,6 +40,11 @@ jobs:
             echo "::error::site/index.html is missing: nothing to publish"
             exit 1
           fi
+
+      # The site publishes the repository's llms.txt beside its pages: the
+      # root's file is the one copy, copied here so the tree never holds two.
+      - name: Copy the root's llms.txt into site/
+        run: cp llms.txt site/llms.txt
 
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
