@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -22,6 +23,10 @@ type Stats struct {
 	// NearWaiting counts the concepts that wait for their near edges: made by
 	// the worker's pass or by `capsa index`, from the vectors already stored.
 	NearWaiting int64 `json:"near_waiting"`
+	// WordsWaiting counts the chunks that wait for their normalised words — written while the word search's
+	// normalisation (CAPSA_FTS_NORM) was off and not reached by the worker's pass or `capsa index` yet; found
+	// through their text meanwhile. Zero with the setting off, when no pass runs.
+	WordsWaiting int64 `json:"words_waiting"`
 	// Resends is what this process's write sender counted: the requests it
 	// took, the sends that followed a transaction conflict, and the writes that
 	// ended in ErrConflict. A counter of the process, never of what is stored.
@@ -52,6 +57,23 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	if err != nil {
 		return nil, err
 	}
+	words, err := s.waitingNormalisedWords(ctx)
+	if err != nil {
+		return nil, err
+	}
 	return &Stats{Bundles: bundles, Queries: queries, Tokens: len(tokens), StaleEmbeddings: stale, NearWaiting: waiting,
-		Resends: s.repo.Resends()}, nil
+		WordsWaiting: words, Resends: s.repo.Resends()}, nil
+}
+
+// waitingNormalisedWords is how many chunks wait for their normalised words; with the setting off none does —
+// no search reads the column — and nothing is asked of the database.
+func (s *Service) waitingNormalisedWords(ctx context.Context) (int64, error) {
+	if !s.cfg.NormalisedWords {
+		return 0, nil
+	}
+	n, err := s.repo.CountChunksWithoutNorm(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("count the chunks without normalised words: %w", err)
+	}
+	return int64(n), nil
 }

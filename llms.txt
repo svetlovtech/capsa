@@ -49,4 +49,4 @@ Each of these is left out by choice, and the document named says why:
 - Not a home for files: a PDF, an image or a binary is read by the agent with its own tools, and the agent stores what it learned ([README.md](README.md)).
 - No TLS of its own, and no rate limiting of the routes but the console's login: the reverse proxy in front of capsa does both ([docs/hardening.md](docs/hardening.md)).
 - No restored versions: `memory_get` reads a version and a write stores what was read — the agent's act, not a tool's ([docs/mcp.md](docs/mcp.md)).
-- No encryption of its own: the database's volume, its backups and the TLS of its connection are the host's ([docs/hardening.md](docs/hardening.md)).
+- The database's volume and its backups are the host's to protect, with the recipes in [docs/hardening.md](docs/hardening.md).

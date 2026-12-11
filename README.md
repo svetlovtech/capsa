@@ -79,7 +79,7 @@ The console answers a loopback peer under a loopback name in `Host` alone, so be
 
 The database is PostgreSQL 17 with pgvector and pg_textsearch; [docs/postgresql.md](docs/postgresql.md) is the store's contract. The compose file starts one from the repository's image, and an existing instance is prepared by `capsa init`. Its server preloads `pg_stat_statements` and `auto_explain` too — where the time goes: `pg_stat_statements` is on, and `auto_explain` is loaded and off ([docs/postgresql.md](docs/postgresql.md) §1); `capsa init` adds neither to an existing instance: an administrator sets them there by hand. The connection string goes in `CAPSA_DATABASE_URL`, and the database's port is on loopback alone: whoever holds the role's connection string reads the store, and [docs/hardening.md](docs/hardening.md) says what to add. capsa links its database driver pgx (MIT, [docs/licenses/README.md](docs/licenses/README.md)) and neither links nor ships the server.
 
-From a binary, `capsa init` does the setup in one command ([the CLI reference](#cli-reference)):
+From a binary, `capsa init` does the setup in one command ([the CLI reference](#cli-reference)). A person at a terminal runs `capsa init` alone and is asked the way: the database, the port when the one named is taken, and a home that already holds an env file. An agent passes the flags; the block below is for it:
 
 ```bash
 # the env file, a server on 127.0.0.1:8116, the console's login, two tokens (shown once), an import, the client's entry
@@ -178,7 +178,7 @@ Both fail open: without a token or a server they exit 0 and the session goes on.
 
 One `memory_search`, and no model on the path. Absent `mode`, the search is the hybrid: both legs below run at once under the same filter, and a chunk's score is its reciprocal-rank share — `1 / (60 + rank)` summed over the legs that found it. `mode: "vector"` and `mode: "word"` ask one leg.
 
-- **By words** (`mode: "word"`; the answer names it `fts`) is always on. The query's words are matched whole on the BM25 index pg_textsearch keeps over every chunk: no stemming, no prefix. A question in one language does not find an answer written in another.
+- **By words** (`mode: "word"`; the answer names it `fts`) is always on. The query is asked of a chunk's normalised words — lower case, `ё` → `е`, a Russian word reduced to its stem, a word of another language left as it is — on the BM25 index pg_textsearch keeps over every chunk: no prefix, and a word in another case or form is found. The setting is the database's: alike on every process that writes into it. A chunk written with the setting off is found by the word search of a process with it on after that process asks again — within thirty seconds, at its next search — and then through its text as it was written until the worker of `capsa serve` has made its normalised words; every process finds what it writes itself from the write. A question in one language does not find an answer written in another.
 - **By meaning** (`mode: "vector"`) needs an embeddings endpoint. The query is embedded and searched over the chunks' vectors, and only a chunk whose vector the configured model made is ranked. Without an endpoint, or when it fails, the word search answers and the answer says why in `fallback_reason`.
 
 A query longer than 8,192 characters is cut to its first 8,192, on `memory_search` and on both HTTP routes, and the answer names `query_runes` when it happened. Nothing longer than the bound reaches the embeddings endpoint; a query of nothing but space is refused (400 over HTTP).
@@ -291,8 +291,8 @@ One private corpus, measured on PostgreSQL through the product — one `memory_s
 
 | Search | R@1 | R@3 | R@5 | R@10 | MRR@10 |
 | --- | --- | --- | --- | --- | --- |
-| By words: BM25 over a chunk's text, no embeddings endpoint | 25.7 % | 42.9 % | 52.9 % | 62.9 % | 0.375 |
-| The same with `CAPSA_FTS_NORM=1` (opt-in) | 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 |
+| By words with `CAPSA_FTS_NORM=0`: BM25 over a chunk's text as it was written | 25.7 % | 42.9 % | 52.9 % | 62.9 % | 0.375 |
+| By words, the default: BM25 over the normalised words | 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 |
 
 No figure of the vector search or of the hybrid, the default, stands in the benchmark on this store yet: each is added when it is measured through the product.
 
@@ -359,7 +359,7 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_EMBEDDINGS_DATA_COLLECTION` | *(empty)* | `deny` sends `provider.data_collection: deny` with every embeddings call — OpenRouter only, which then routes the text only to providers that do not collect user data. A request to the providers, not a guarantee. The field goes to a fallback endpoint too: it must accept it. |
 | `CAPSA_EMBEDDINGS_RECIPE` | `v2` | What text a chunk is embedded as: `v2`, the default, is the concept's title before the chunk's text; `v1` is the section's breadcrumb and the chunk's text. A switch makes every vector again at the next index pass ([the benchmark](docs/benchmark.md) has both measured). |
 | `CAPSA_EMBEDDINGS_USD_PER_MTOK` | *(empty)* | The price the embeddings' tokens are counted at, in USD per million. Unset, `/api/admin/usage` answers the tokens alone. An operator's figure — capsa knows no provider's price — and the dollars the route shows are an estimate at it; the tokens are the provider's own count. |
-| `CAPSA_FTS_NORM` | `0` | The word search's opt-in normalisation. `1`: a chunk's heading and text are stored normalised — lower case, `ё` → `е`, a Russian word reduced to its stem — under a BM25 index of its own. `0`: the BM25 index pg_textsearch keeps over the text, its tokeniser under `simple`. |
+| `CAPSA_FTS_NORM` | `on` | The word search's normalisation. `1`, the default: a chunk's heading and text are stored normalised — lower case, `ё` → `е`, a Russian word reduced to its stem, a word of another language left as it is — under a BM25 index of its own, and the word search asks of it. `0`: the BM25 index pg_textsearch keeps over the text, its tokeniser under `simple`; a word is matched whole, in the form it was written. After an upgrade the worker of `capsa serve` gives a stored base its normalised words, page by page, and until the last chunk has them the search reads the text: nothing is found less than before, the setting alike on every process that writes into the database. A process with it on finds a chunk written with it off within thirty seconds, at its next search, and then through its text until the pass has made its normalised words. |
 | `CAPSA_INDEX_INTERVAL_SECONDS` | `120` | How often the worker embeds the chunks left pending, makes a page of near edges, and returns `in_progress` tasks whose lease ran out to `open`. |
 | `CAPSA_TASK_LEASE_SECONDS` | `900` | How long a claim holds a task; must be greater than 0. The server's clock decides when a lease has run out. |
 | `CAPSA_QUERYLOG_RETENTION_DAYS` | `30` | How long the query log keeps a logged search; `0` keeps every row, at most 3650. A row no fold of the statistics counted is never deleted. |
