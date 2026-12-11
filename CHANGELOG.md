@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **init** — `capsa init` at a terminal, with neither `--docker` nor `--database`, asks the way before anything is read of the home or written: what it found of the machine, the port when the one named is taken, a home that holds an env file, and the database — Compose here, or a PostgreSQL server that already exists, whose superuser's address is built in memory from the host, the port, the database, the login and a password read hidden, and reaches no flag, no output and no log. The answers set what the flags set; with a flag, or without a terminal, no question is asked. `q`, the end of the input or an interrupt leave nothing behind (exit 1, the two flags named).
+
 ## [0.5.2] - 2026-12-11
 
 A patch release on 0.5.1: a server that already preloads another library starts again after `capsa init --database`, four more defects are fixed, the database's server preloads two of PostgreSQL's own libraries that show where the time goes, and the documents say what capsa is and how the data is protected.

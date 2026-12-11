@@ -110,7 +110,9 @@ func newInitCmd(c *cli) *cobra.Command {
 			"(a postgres:// address) nothing is started, and a systemd user unit is written for capsa serve.\n" +
 			"It makes the console's login — the password read with --password-stdin, or generated without a\n" +
 			"terminal and shown once — and two tokens, admin and agent, shown once. A home that holds an env\n" +
-			"file is written again with --yes alone. No key reaches a flag or the output.",
+			"file is written again with --yes alone. At a terminal, with neither --docker nor --database, the setup asks\n" +
+			"the way first (on stderr; q ends it) and sets what those flags set; with a flag, or without a terminal, no\n" +
+			"question is asked. No key reaches a flag or the output.",
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
 			// The flags are parsed by now: a wrong invocation is answered before anything
@@ -703,7 +705,7 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	if in.asking() {
 		// At a terminal with no flag naming the database: the way is asked first, and a quit leaves
 		// nothing behind — nothing of the home is read and nothing is written before the answers.
-		if err := in.setup(cmd.Context(), initDocker, home, envPath, cmd.Flags().Changed); err != nil {
+		if err := in.setup(cmd.Context(), initDocker, envPath, cmd.Flags().Changed); err != nil {
 			return err
 		}
 		in.asked = true

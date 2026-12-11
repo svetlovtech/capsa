@@ -182,13 +182,13 @@ func TestInitSetupPrintsASCIIAndAsksInOrder(t *testing.T) {
 	t.Cleanup(func() { initAsk = prev })
 	unchanged := func(string) bool { return false }
 
-	require.NoError(t, in.setup(context.Background(), docker, home, filepath.Join(home, initEnvName), unchanged))
-	for _, b := range []byte(out.String()) {
+	require.NoError(t, in.setup(context.Background(), docker, filepath.Join(home, initEnvName), unchanged))
+	for _, b := range out.Bytes() {
 		require.Less(t, b, byte(0x80), "no byte beyond ASCII in what the setup prints: %q", out.String())
 	}
 	for _, want := range []string{
 		"found: " + runtime.GOOS + "/" + runtime.GOARCH + "; docker: on the PATH, its daemon answers; the home holds an env file: no; port 8116: taken\n",
-		"port 8116 is taken: the port capsa answers on, on 127.0.0.1 [" + initFreePort(initHTTPPort) + "]: ",
+		"port 8116 is taken: the port capsa answers on, on 127.0.0.1 [" + initFreePort(t.Context(), initHTTPPort) + "]: ",
 		"How does this home get its database?\n  1) Docker Compose here",
 		"  2) A PostgreSQL server that already exists\n  3) Not now\nChoose 1-3 [1]: ",
 		"The credentials are used once and kept nowhere",
@@ -208,14 +208,14 @@ func TestInitSetupPrintsASCIIAndAsksInOrder(t *testing.T) {
 	require.True(t, set)
 	assert.Equal(t, askSecret, password, "as it was typed: escaped in the address and read back whole")
 	assert.Equal(t, "postgres://postgres:***@127.0.0.1:5432/postgres?sslmode=disable", initMaskURL(in.database))
-	assert.Equal(t, initFreePort(initHTTPPort), in.httpPort, "a new home takes the first free port after the one that is taken")
+	assert.Equal(t, initFreePort(t.Context(), initHTTPPort), in.httpPort, "a new home takes the first free port after the one that is taken")
 	assert.False(t, in.yes)
 
 	// A port that is not one is refused, and asked again.
 	in = &initOptions{httpPort: initHTTPPort, databasePort: initDatabasePort}
 	out.Reset()
 	ask = scripted("y\n8116\nq\n", &out)
-	err = in.setup(context.Background(), docker, home, filepath.Join(home, initEnvName), unchanged)
+	err = in.setup(context.Background(), docker, filepath.Join(home, initEnvName), unchanged)
 	require.ErrorIs(t, err, errInitQuit)
 	assert.Equal(t, "8116", in.httpPort, "a rerun may keep the port capsa itself answers on")
 	assert.Contains(t, out.String(), "a port is 1 to 65535, and not the one the database answers on\n")
@@ -225,7 +225,7 @@ func TestInitSetupPrintsASCIIAndAsksInOrder(t *testing.T) {
 		in = &initOptions{httpPort: initHTTPPort, databasePort: initDatabasePort}
 		out.Reset()
 		ask = scripted(script, &out)
-		err := in.setup(context.Background(), docker, home, filepath.Join(home, initEnvName), unchanged)
+		err := in.setup(context.Background(), docker, filepath.Join(home, initEnvName), unchanged)
 		require.ErrorIs(t, err, errInitQuit, "script %q", script)
 		assert.Empty(t, in.database)
 		assert.False(t, in.docker)
@@ -285,14 +285,14 @@ func TestInitSetupAsksOverAnEnvFile(t *testing.T) {
 	t.Cleanup(func() { initAsk = prev })
 
 	initAsk = func(<-chan os.Signal) initAsker { return scripted("n\n", &out) }
-	err := in.setup(context.Background(), docker, home, envPath, unchanged)
+	err := in.setup(context.Background(), docker, envPath, unchanged)
 	require.ErrorIs(t, err, errInitQuit)
 	assert.Contains(t, err.Error(), "--yes", "a run without questions needs the flag over a home that holds an env file")
 	assert.False(t, in.yes)
 
 	out.Reset()
 	initAsk = func(<-chan os.Signal) initAsker { return scripted("\n1\n\n\n\n\n"+askSecret+"\n", &out) }
-	err = in.setup(context.Background(), docker, home, envPath, unchanged)
+	err = in.setup(context.Background(), docker, envPath, unchanged)
 	require.NoError(t, err, "Enter takes the default; with no daemon the server that exists is the first way")
 	assert.True(t, in.yes)
 	assert.Contains(t, out.String(), "the home holds an env file ("+envPath+"): write it again? the old one is kept as a backup, and the login and the tokens that exist are kept; "+
@@ -306,7 +306,7 @@ func TestInitSetupAsksOverAnEnvFile(t *testing.T) {
 	out.Reset()
 	initAsk = func(<-chan os.Signal) initAsker { return scripted("2\n", &out) }
 	in = &initOptions{httpPort: port, databasePort: initDatabasePort, yes: true}
-	err = in.setup(context.Background(), docker, home, envPath, unchanged)
+	err = in.setup(context.Background(), docker, envPath, unchanged)
 	require.ErrorIs(t, err, errInitQuit, "not now")
 	assert.NotContains(t, out.String(), "write it again", "--yes answered it")
 }

@@ -91,14 +91,14 @@ func (in *initOptions) asking() bool {
 // setup asks the way of this home and sets what the flags would have set: --yes over a home that
 // holds an env file, the port, and --docker or --database. It runs before anything is read of the
 // home and written: a quit leaves nothing behind, and an address built here is in memory alone.
-func (in *initOptions) setup(ctx context.Context, r initRunner, home, envPath string, changed func(string) bool) error {
+func (in *initOptions) setup(ctx context.Context, r initRunner, envPath string, changed func(string) bool) error {
 	feed, stop := initInterrupt()
 	defer stop()
 	ask := initAsk(feed)
 	docker, offered := initDockerState(ctx, r)
 	_, statErr := os.Stat(envPath)
 	held := statErr == nil
-	free := initPortFree(in.httpPort)
+	free := initPortFree(ctx, in.httpPort)
 	ask.say("capsa init: the setup. Answer with a number or a line; Enter takes the default in brackets; q ends it.")
 	ask.say("found: " + runtime.GOOS + "/" + runtime.GOARCH + "; docker: " + docker + "; the home holds an env file: " +
 		initYesNo(held) + "; port " + in.httpPort + ": " + initFreeWord(free))
@@ -106,7 +106,7 @@ func (in *initOptions) setup(ctx context.Context, r initRunner, home, envPath st
 		return err
 	}
 	if !free && !changed("http-port") {
-		if err := in.askPort(ask, held); err != nil {
+		if err := in.askPort(ctx, ask, held); err != nil {
 			return err
 		}
 	}
@@ -132,10 +132,10 @@ func (in *initOptions) askAgain(ask initAsker, held bool, envPath string) error 
 
 // askPort asks the port capsa answers on when the one named is taken. A rerun most often meets capsa's
 // own server there, so its port stays the default; a new home takes the first free one.
-func (in *initOptions) askPort(ask initAsker, held bool) error {
+func (in *initOptions) askPort(ctx context.Context, ask initAsker, held bool) error {
 	def := in.httpPort
 	if !held {
-		def = initFreePort(in.httpPort)
+		def = initFreePort(ctx, in.httpPort)
 	}
 	for {
 		port, err := ask.ask("port "+in.httpPort+" is taken: the port capsa answers on, on "+loopbackHost, def)
@@ -239,8 +239,9 @@ func initDockerState(ctx context.Context, r initRunner) (state string, offered b
 }
 
 // initPortFree says whether a port is free on the loopback: something listens on it, and stops.
-func initPortFree(port string) bool {
-	l, err := net.Listen("tcp", net.JoinHostPort(loopbackHost, port))
+func initPortFree(ctx context.Context, port string) bool {
+	var lc net.ListenConfig
+	l, err := lc.Listen(ctx, "tcp", net.JoinHostPort(loopbackHost, port))
 	if err != nil {
 		return false
 	}
@@ -250,13 +251,13 @@ func initPortFree(port string) bool {
 
 // initFreePort is the first free port from the one named, among the next initFreePorts; the one
 // named when none is.
-func initFreePort(port string) string {
+func initFreePort(ctx context.Context, port string) string {
 	n, err := strconv.Atoi(port)
 	if err != nil {
 		return port
 	}
 	for i := 1; i <= initFreePorts; i++ {
-		if p := strconv.Itoa(n + i); initPortFree(p) {
+		if p := strconv.Itoa(n + i); initPortFree(ctx, p) {
 			return p
 		}
 	}
@@ -301,7 +302,7 @@ func initAskAddress(host, port, database, login, password string) (string, error
 		RawQuery: url.Values{"sslmode": {mode}}.Encode(),
 	}
 	if err := postgres.CheckURL(u.String()); err != nil {
-		return "", err
+		return "", fmt.Errorf("the address built from the answers %w", err)
 	}
 	return u.String(), nil
 }
@@ -457,7 +458,7 @@ func (a *lineAsker) line() (string, error) {
 			if len(b) > 0 && errors.Is(err, io.EOF) {
 				return string(b), nil
 			}
-			return "", err
+			return "", fmt.Errorf("read a line: %w", err)
 		}
 	}
 }
