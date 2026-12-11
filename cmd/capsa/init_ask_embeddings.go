@@ -29,6 +29,7 @@ const (
 	initKeyRerankURL   = initRerankFromEnv + "BASE_URL"
 	initKeyRerankModel = initRerankFromEnv + "MODEL"
 	initKeyRerankKey   = initRerankFromEnv + "API_" + "KEY"
+	initKeyRerankAPI   = initRerankFromEnv + "API"
 
 	// initEmbedModel is the model capsa names when none is: a hosted provider is asked with it.
 	initEmbedModel = "perplexity/pplx-embed-v2-context-0.6b"
@@ -268,7 +269,10 @@ func (in *initOptions) askRerankerEndpoint(ctx context.Context, ask initAsker) (
 		return false, err
 	}
 	lines := []envLine{{initKeyRerankURL, base}, {initKeyRerankModel, model}, {initKeyRerankKey, key}}
-	err = initTryRerank(ctx, &rerank.Config{BaseURL: base, APIKey: key, Model: model, Timeout: initTryTimeout})
+	// The shape the saved configuration names: an explicit CAPSA_RERANK_API wins over the host's guess,
+	// which stands when none is named.
+	err = initTryRerank(ctx, &rerank.Config{BaseURL: base, APIKey: key, Model: model, API: rerank.API(in.saved(initKeyRerankAPI)),
+		Timeout: initTryTimeout})
 	if err == nil {
 		ask.say("reranker: " + usage.HostOf(base) + " answered: two texts reranked.")
 		in.decide(lines, initRerankKeys)

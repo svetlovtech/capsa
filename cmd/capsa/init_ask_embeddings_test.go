@@ -224,6 +224,34 @@ func TestInitProbeAsksAsTheSavedConfigurationWill(t *testing.T) {
 			assert.Equal(t, tc.input, tries.embed.InputType, "the probe sends the input type the service will send")
 		})
 	}
+
+	// The reranker's probe takes the shape the saved configuration names: an explicit CAPSA_RERANK_API
+	// wins over the host's guess, which stands when none is named. The env file stands in every case,
+	// so the script answers the confirm first.
+	rerankerScript := "\n1\n4\n2\nhttps://api.example.com/v1\n" + askKey + "\nr-model\n"
+	for name, tc := range map[string]struct {
+		line   string // the case's line of the env file written before the run
+		envKey string // the case's setting of the environment, and its value
+		envVal string
+		want   rerank.API
+	}{
+		"the host's guess":        {},
+		"the environment's shape": {envKey: initKeyRerankAPI, envVal: "cohere", want: rerank.APICohere},
+		"the file's shape":        {line: "CAPSA_RERANK_API=voyage\n", want: rerank.APIVoyage},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.envKey != "" {
+				t.Setenv(tc.envKey, tc.envVal)
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(home, initEnvName), []byte("CAPSA_LOG_LEVEL=info\n"+tc.line), 0o600))
+			tries := useTries(t, true)
+			in := &initOptions{httpPort: port, databasePort: initDatabasePort, home: home}
+			initAsk = func(<-chan os.Signal) initAsker { return scripted(rerankerScript, &out) }
+			require.NoError(t, in.setup(context.Background(), docker, filepath.Join(home, initEnvName), func(string) bool { return false }))
+			require.NotNil(t, tries.rerank)
+			assert.Equal(t, tc.want, tries.rerank.API, "the probe sends the shape the saved configuration names, the host's guess when none")
+		})
+	}
 }
 
 // At the command, against two servers of the test's own — an embeddings one and a reranker's: the keys
