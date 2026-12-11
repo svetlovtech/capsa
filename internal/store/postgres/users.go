@@ -39,9 +39,9 @@ const userColumns = `id, login, password_hash, created_at, disabled_at, role, (S
 // insert, grantsOfJoined for the read beside its user.
 const (
 	grantsOfInserted = `(SELECT usr.role FROM users usr WHERE usr.id = sessions.user_id),
-		(SELECT COALESCE(json_agg(json_build_object('id', b.id, 'slug', b.slug, 'level', ub.level) ORDER BY b.id), '[]'::json)
+		(SELECT COALESCE(json_agg(json_build_object('id', b.id, 'slug', b.slug, 'level', ub.level) ORDER BY b.slug), '[]'::json)
 			FROM user_bundles ub JOIN bundles b ON b.id = ub.bundle_id WHERE ub.user_id = sessions.user_id)`
-	grantsOfJoined = `u.role, (SELECT COALESCE(json_agg(json_build_object('id', b.id, 'slug', b.slug, 'level', ub.level) ORDER BY b.id), '[]'::json)
+	grantsOfJoined = `u.role, (SELECT COALESCE(json_agg(json_build_object('id', b.id, 'slug', b.slug, 'level', ub.level) ORDER BY b.slug), '[]'::json)
 		FROM user_bundles ub JOIN bundles b ON b.id = ub.bundle_id WHERE ub.user_id = u.id)`
 
 	sessionColumns = `id, user_id, data->>'user_login', hash, created_at, expires_at, last_seen_at, ` + grantsOfInserted
