@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"unicode"
 
@@ -238,8 +239,8 @@ func hasTerm(text string) bool {
 
 // insufficientPrivilege is the SQLSTATE class of a statement the role may not run (PostgreSQL 17,
 // read 2026-12-11). ANALYZE of a named table the role may not take is not one: the server skips it
-// with a warning and the statement answers whole — the skip is detected by the statistics themselves,
-// not by an error.
+// with a warning and the statement answers whole — whether the server skipped it is read from the
+// catalog before the statement, never from the statistics.
 const insufficientPrivilege = "42501"
 
 // searchTables are the tables whose statistics the plans of the two searches read. chunks and concepts
@@ -255,12 +256,14 @@ var searchTables = [...]string{"chunks", "concepts", "bundles", "tags", "concept
 // commands that change content end with this, and autovacuum does the rest.
 //
 // A role that owns no table and is no member of pg_maintain is not refused: the server skips its
-// ANALYZE with a warning and the statement answers. So the store reads last_analyze before and after
-// every statement, and a table it did not move is ErrAnalyzeDenied — the caller says so once, and
-// what it wrote stands.
+// ANALYZE with a warning and the statement answers. So the role's right on each table is read first,
+// and a table it may not take is ErrAnalyzeDenied at the end. The five statements run whatever the
+// statistics say: with track_counts off a successful ANALYZE moves nothing in them. The caller says
+// so once, and what it wrote stands.
 func (s *Store) RefreshSearchStatistics(ctx context.Context) error {
+	var denied []string
 	for _, table := range searchTables {
-		before, err := s.lastAnalyze(ctx, table)
+		may, err := s.mayAnalyze(ctx, table)
 		if err != nil {
 			return fmt.Errorf("analyze %s: %w", table, err)
 		}
@@ -271,23 +274,27 @@ func (s *Store) RefreshSearchStatistics(ctx context.Context) error {
 			}
 			return fmt.Errorf("analyze %s: %w", table, err)
 		}
-		after, err := s.lastAnalyze(ctx, table)
-		if err != nil {
-			return fmt.Errorf("analyze %s: %w", table, err)
+		if !may {
+			// The statement answered: the server skipped it with a warning.
+			denied = append(denied, table)
 		}
-		if after.Valid == before.Valid && after.Time.Equal(before.Time) {
-			return fmt.Errorf("%w: the server skipped %s", store.ErrAnalyzeDenied, table)
-		}
+	}
+	if len(denied) > 0 {
+		return fmt.Errorf("%w: the server skipped %s — the role needs MAINTAIN on them or a membership of pg_maintain",
+			store.ErrAnalyzeDenied, strings.Join(denied, ", "))
 	}
 	return nil
 }
 
-// lastAnalyze is what pg_stat_user_tables holds for a table: when the statistics were made last,
-// never set when they were not. The answer is a stamp of the store's own tables — identifiers
-// alone, never a content of them.
-func (s *Store) lastAnalyze(ctx context.Context, table string) (sql.NullTime, error) {
-	var at sql.NullTime
+// mayAnalyze is whether the role may ANALYZE the table: PostgreSQL 17's MAINTAIN privilege, which
+// has_table_privilege answers true for the table's owner, a superuser and a member of pg_maintain,
+// directly or through a role (read 2026-12-11 on 17.12). The relation is the one ANALYZE takes —
+// to_regclass resolves the name as the statement does — and never a row of pg_stat_user_tables
+// picked by its name: a table of the same name in another schema is not the store's. A name that
+// resolves to nothing may not be analyzed, and its statement refuses it by its own error.
+func (s *Store) mayAnalyze(ctx context.Context, table string) (bool, error) {
+	var may bool
 	err := s.db.QueryRowContext(ctx,
-		`SELECT last_analyze FROM pg_stat_user_tables WHERE relname = $1`, table).Scan(&at)
-	return at, mapErr(err)
+		`SELECT COALESCE(has_table_privilege(to_regclass($1)::oid, 'MAINTAIN'), false)`, table).Scan(&may)
+	return may, mapErr(err)
 }
