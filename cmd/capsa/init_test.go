@@ -177,7 +177,8 @@ func TestInitAgainKeepsTheDataDir(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "home")
 	data, err := dataDirFor(t.TempDir(), os.Getuid())
 	require.NoError(t, err)
-	other := t.TempDir()
+	other, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	fedDisk(t, fedRootEncrypted, nil)
 	docker := &fakeDocker{}
 	useDocker(t, docker)

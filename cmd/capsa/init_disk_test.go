@@ -113,12 +113,12 @@ func TestDataDirIsTheOperators(t *testing.T) {
 
 	got, err := dataDirFor(data, uid)
 	require.NoError(t, err)
-	assert.Equal(t, data, got)
+	assert.Equal(t, resolved(t, data), got)
 	link := filepath.Join(dir, "link")
 	require.NoError(t, os.Symlink(data, link))
 	got, err = dataDirFor(link, uid)
 	require.NoError(t, err)
-	assert.Equal(t, data, got, "the link's target is what the env file holds")
+	assert.Equal(t, resolved(t, data), got, "the link's target is what the env file holds")
 
 	_, err = dataDirFor(filepath.Join(dir, "nowhere"), uid)
 	assert.ErrorContains(t, err, "--data-dir must be a directory that exists")
@@ -132,4 +132,13 @@ func TestDataDirIsTheOperators(t *testing.T) {
 		assert.ErrorContains(t, err, "--data-dir must be the operator's directory: ")
 		assert.ErrorContains(t, err, "uid "+strconv.Itoa(uid+1))
 	}
+}
+
+// resolved is a path as the OS names it once every link is followed: the directory a test is given may stand
+// under a link (the temporary directory of macOS is one), and the env file holds the target.
+func resolved(t *testing.T, path string) string {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(path)
+	require.NoError(t, err)
+	return real
 }
