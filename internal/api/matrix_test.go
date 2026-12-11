@@ -1,7 +1,10 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -25,21 +28,24 @@ import (
 var matrixCallers = []string{"admin", "owner", "writer", "reader", "outside", "nogrant"}
 
 // A class of route is what the six sessions are answered on the admin API, in the order of matrixCallers:
-// `ok` is allowed, a number is the refusal's status. The tokens are not written in a line: the gate holds a
-// bearer to the admin scope on the admin API, and on /api/v1 — which reads no cookie — to the route's own
-// scope, read or write, which an admin scope alone does not stand for; the test holds every line to that.
+// 200 is allowed — the stub's answer; the test asks only that it is not 401, 403 or 404 — and a number is
+// the refusal's status. The tokens are not written in a line: the gate holds a bearer to the admin scope on
+// the admin API, and on /api/v1 — which reads no cookie — to the route's own scope, read or write, which an
+// admin scope alone does not stand for; the test holds every line to that.
 const (
+	// allowed in a line: the stub's answer.
+	allowed = "200"
 	// theInstallation: a route of the installation — an admin's alone, a session's and a token's.
-	theInstallation = "ok 403 403 403 403 401"
+	theInstallation = "200 403 403 403 403 401"
 	// theInstallationOnABase: a route of a base that is an admin's today. A member's session is refused
 	// whatever their level: the management of a base is not built. A base not given is as an unknown one.
-	theInstallationOnABase = "ok 403 403 403 404 401"
+	theInstallationOnABase = "200 403 403 403 404 401"
 	// aBaseAtRead: read by every member given the base; one given another base reads an unknown one.
-	aBaseAtRead = "ok ok ok ok 404 401"
+	aBaseAtRead = "200 200 200 200 404 401"
 	// aBaseAtWrite: written by a member at write or owner; a reader is refused naming the scope.
-	aBaseAtWrite = "ok ok ok 403 404 401"
+	aBaseAtWrite = "200 200 200 403 404 401"
 	// theUnion: a route naming no base — the bases the member is given, at the union of their levels.
-	theUnion = "ok ok ok ok ok 401"
+	theUnion = "200 200 200 200 200 401"
 )
 
 // matrixOf is the matrix as the test reads it: a route as the table has it — the method and the pattern — and
@@ -122,8 +128,9 @@ func newMatrixCallers(t *testing.T, svc *service.Service, h http.Handler) []matr
 	require.NoError(t, svc.DeleteBundle(t.Context(), actor, "gon"))
 	add(t, svc, userAlice)
 
+	// A live token's name is its own, and the fixture's admin token is named admin.
 	token := func(name string, scopes ...string) string {
-		plaintext, _, err := svc.CreateToken(t.Context(), "test", name, scopes, nil)
+		plaintext, _, err := svc.CreateToken(t.Context(), "test", "matrix-"+name, scopes, nil)
 		require.NoError(t, err)
 		return plaintext
 	}
@@ -147,6 +154,18 @@ func matrixPath(pattern, slug string) string {
 		pattern = strings.ReplaceAll(pattern, fill[0], fill[1])
 	}
 	return pattern
+}
+
+// refusalDetail is the detail of a refusal, decoded — a scope it names stands in quotes of its own — and the
+// body as it is when it is no JSON.
+func refusalDetail(rec *httptest.ResponseRecorder) string {
+	var body struct {
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		return rec.Body.String()
+	}
+	return body.Detail
 }
 
 func TestTheMatrixOfRights(t *testing.T) {
@@ -192,27 +211,27 @@ func TestTheMatrixOfRights(t *testing.T) {
 					req.Header.Set("Authorization", "Bearer "+c.bearer)
 				}
 				rec := write(mux, req)
-				status, detail := rec.Code, rec.Body.String()
+				status, detail := rec.Code, refusalDetail(rec)
 				switch {
 				case i < len(matrixCallers): // a session
-					if want[i] == "ok" {
+					if want[i] == allowed {
 						assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound}, status,
-							"the %s's session on %s %s", c.name, rt.method, key)
+							"the %s's session on %s", c.name, key)
 					} else {
-						assert.Equal(t, want[i], status, "the %s's session on %s %s: %s", c.name, rt.method, key, detail)
+						assert.Equal(t, want[i], strconv.Itoa(status), "the %s's session on %s: %s", c.name, key, detail)
 					}
 					if status == http.StatusForbidden {
 						// A refusal names the scope the route needs, as a token's does.
-						assert.Contains(t, detail, `"`+sessionScope+`"`, "the %s's session on %s %s", c.name, rt.method, key)
+						assert.Contains(t, detail, `"`+sessionScope+`"`, "the %s's session on %s", c.name, key)
 					}
 				case c.name == "none":
-					assert.Equal(t, http.StatusUnauthorized, status, "no credential on %s %s", rt.method, key)
+					assert.Equal(t, http.StatusUnauthorized, status, "no credential on %s", key)
 				default: // a bearer on the admin API: the admin scope alone
 					expected := http.StatusForbidden
 					if c.name == "admintoken" {
 						expected = http.StatusOK
 					}
-					assert.Equal(t, expected, status, "the %s token on %s %s", c.name, rt.method, key)
+					assert.Equal(t, expected, status, "the %s token on %s", c.name, key)
 				}
 			}
 			if !rt.v1 {
@@ -235,7 +254,7 @@ func TestTheMatrixOfRights(t *testing.T) {
 					expected = http.StatusOK
 				}
 			}
-			assert.Equal(t, expected, status, "the %s on /api/v1 %s %s", c.name, rt.method, key)
+			assert.Equal(t, expected, status, "the %s on /api/v1 %s", c.name, key)
 		}
 	}
 	for key := range matrixOf {
