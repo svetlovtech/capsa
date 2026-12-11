@@ -113,7 +113,7 @@ func TestInitDockerWritesTheHomeAndWaitsForTheServer(t *testing.T) {
 	require.NoError(t, err)
 	info, err := os.Stat(filepath.Join(home, initEnvName))
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	privateMode(t, "the env file is private", info)
 	for _, line := range []string{
 		"CAPSA_DATABASE_URL=postgres://capsa:", "CAPSA_HTTP_ADDR=127.0.0.1:8116",
 		initKeyHTTPPort + "=8116", initKeyDatabasePort + "=5432", initKeyDatabasePassword + "=",
