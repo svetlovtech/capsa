@@ -43,11 +43,12 @@ func dockerOut(tb testing.TB, docker string, args ...string) string {
 }
 
 // dockerLists says whether docker, asked and answering, lists a container or a volume by this name. Its error is a
-// docker that did not answer — a daemon down, a permission, a timeout — which is no proof of absence.
+// docker that did not answer — a daemon down, a permission, a timeout — which is no proof of absence. Every
+// container is asked for, a stopped one too: gone means taken away, not stopped.
 func dockerLists(ctx context.Context, docker, kind, name string) (bool, error) {
 	args := []string{"volume", "ls", "--filter", "name=" + name, "--format", "{{.Name}}"}
 	if kind == "container" {
-		args = []string{"container", "ls", "--no-trunc", "--filter", "id=" + name, "--format", "{{.ID}}"}
+		args = []string{"container", "ls", "--all", "--no-trunc", "--filter", "id=" + name, "--format", "{{.ID}}"}
 	}
 	out, err := dockerCmd(ctx, docker, args...)
 	if err != nil {
