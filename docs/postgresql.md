@@ -28,10 +28,37 @@ it and it holds no key.
   `org.opencontainers.image.base.digest`, `io.github.svetlovtech.capsa-db.postgresql`,
   `.pgvector` and `.pg-textsearch`.
 - pg_textsearch must be preloaded before a server can create it, and the line
-  is not in the image. It goes on the server's command line,
-  `postgres -c shared_preload_libraries=pg_textsearch`; an administrator of an
-  existing instance writes it once in `postgresql.conf`.
+  is not in the image. It goes on the server's command line — with two more
+  of PostgreSQL's own in the image's package, and two settings beside them:
+  `postgres -c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain
+  -c pg_stat_statements.track_utility=off -c auto_explain.log_parameter_max_length=0
+  -c auto_explain.log_min_duration=-1`;
+  an administrator of an existing instance sets the same where the server
+  reads it — on a self-managed one `ALTER SYSTEM SET`, the way `capsa init`
+  wrote `pg_textsearch`'s line, and a value it wrote stands over
+  `postgresql.conf` — and restarts the server: the list is read at a start
+  alone. The list goes to `ALTER SYSTEM SET` unquoted:
+  `shared_preload_libraries = pg_textsearch, pg_stat_statements, auto_explain`
+  — a quoted list is kept as one name, and the server then refuses to start
+  (measured on the image on 2026-12-11: `FATAL: could not access file
+  "pg_textsearch,pg_stat_statements,auto_explain"`). `pg_stat_statements` is on. `auto_explain` is loaded and off:
+  `auto_explain.log_min_duration = -1` is PostgreSQL's own default, written
+  out so a reader sees it is a choice. Its guard
+  (`auto_explain.log_parameter_max_length = 0`) stays beside the preload, for
+  the day the module is turned on: by default (`-1`) auto_explain writes
+  every parameter of a statement into the server's log — PostgreSQL 17's
+  documentation, read on 2026-12-11: «A value of -1 (the default) logs the
+  parameter values in full. 0 disables logging of parameter values» — and a
+  parameter of capsa's statements is content: a concept's body, a search's
+  text. Under the shipped settings no parameter of capsa's statements reaches
+  the server's log; a plan that auto_explain logs is another matter
+  ([Where the time goes](#where-the-time-goes)).
 - Neither extension is a trusted one: `CREATE EXTENSION` is a superuser's.
+  `pg_stat_statements` is not either: `CREATE EXTENSION pg_stat_statements;`
+  is a superuser's, once in capsa's database. The compose file's first start
+  runs it; on a data directory made before the line, an administrator runs it
+  by hand. The binary reads neither of the two and needs neither: `capsa
+  doctor` does not ask for them.
 - The NOTICE of the three (their copyright lines and the PostgreSQL Licence)
   is copied into the image at `/usr/share/doc/capsa-db/NOTICE` from
   [licenses/CAPSA-DB-NOTICE.txt](licenses/CAPSA-DB-NOTICE.txt).
@@ -40,7 +67,10 @@ To build it from the tree and run it:
 
 ```bash
 docker build -f Dockerfile.db -t capsa-db:local .
-docker run --rm -e POSTGRES_HOST_AUTH_METHOD=trust capsa-db:local postgres -c shared_preload_libraries=pg_textsearch
+docker run --rm -e POSTGRES_HOST_AUTH_METHOD=trust capsa-db:local \
+  postgres -c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain \
+  -c pg_stat_statements.track_utility=off -c auto_explain.log_parameter_max_length=0 \
+  -c auto_explain.log_min_duration=-1
 ```
 
 `.github/workflows/db-image.yml` builds the image and pushes it to GHCR with
@@ -48,6 +78,73 @@ two tags, `sha-<commit>` and `17`, when `Dockerfile.db`, its ignore file or
 the NOTICE changes on `main`, and by hand. On a pull request it builds and
 pushes nothing. The image is for linux/amd64 and runs on another processor
 architecture through emulation.
+
+### Where the time goes
+
+Two of PostgreSQL's own, in the image's package and on the command line
+show where the time goes without a load test: `pg_stat_statements`, which is on,
+and `auto_explain`, which is loaded and off. Nothing here is measured, and no figure of an
+installation is claimed.
+
+`pg_stat_statements` counts the store's statements the server ran — `SELECT`,
+`INSERT`, `UPDATE`, `DELETE` — with their text: a constant is a parameter
+symbol there (`$1`), never a value. A utility statement is not tracked
+(`pg_stat_statements.track_utility = off` on every command line above): its
+text is kept as it was written, and `capsa init` names a role's password in
+one. In capsa's database, as a superuser, the statements the time went to:
+
+```sql
+SELECT query, calls, round(mean_exec_time::numeric, 2) AS mean_ms, rows
+  FROM pg_stat_statements
+  WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+  ORDER BY total_exec_time DESC LIMIT 20;
+```
+
+A row high on the list is where the time went. The view holds every
+database's statements, so the filter keeps another database's out; the
+counts run since the extension's creation or the last reset, of capsa's
+database alone:
+
+```sql
+SELECT pg_stat_statements_reset(0, (SELECT oid FROM pg_database WHERE datname = current_database()), 0);
+```
+
+`auto_explain` is loaded and off: under the shipped settings
+(`auto_explain.log_min_duration = -1`) it writes no plan, and no parameter of
+capsa's statements reaches the server's log — a test reads the log and the
+view for a value on the server of the image. An administrator turns the module
+on for a time and off again ([troubleshooting.md](troubleshooting.md)); with
+it on, the line to look for is `LOG:  duration: … ms  plan:`: under it come
+the query's text and its estimated plan. The text carries no value — a
+parameter shows as `$1` — and `Query Parameters` prints nothing while
+`auto_explain.log_parameter_max_length` is `0`, which is why the guard stays
+beside the preload. A plan is not that line: a custom plan — a statement's
+first runs on a connection — holds a parameter's value as a constant, and
+`to_bm25query($1, $2)` folds into one, so the word search's text is in its
+plan (measured on the image on 2026-12-11, PostgreSQL 17.12; on another
+statement, `Filter: (txt >= '…'::text)`).
+
+To read a plan without its values, two settings stand before the module is
+turned on, in capsa's database: `auto_explain.log_parameter_max_length = 0`
+and `plan_cache_mode = force_generic_plan`. A generic plan prints a parameter
+as written — the word search's, `to_bm25query($1, $2)` — and no value is
+under it: measured on 2026-12-11 on the image's PostgreSQL 17.12, through the
+store's write and its search, with every statement's plan asked for. Any
+other statement and any other server are not measured. `force_generic_plan`
+takes the planner's choice from every statement of the database, so it stands
+for the time of the reading; a session reads the settings when it starts:
+
+```sql
+ALTER DATABASE capsa SET plan_cache_mode = force_generic_plan;
+ALTER DATABASE capsa SET auto_explain.log_min_duration = '1s';
+-- and back, with the reading done:
+ALTER DATABASE capsa SET plan_cache_mode = auto;
+ALTER DATABASE capsa SET auto_explain.log_min_duration = -1;
+```
+
+What is checked: a test reads the command line wherever the repository starts
+the server, and `internal/service` reads the log and the view for a value —
+under the shipped settings, and with the module on under either plan.
 
 ## 2. The tests' server
 
@@ -61,14 +158,15 @@ and stopped by `testdb.Main`, so a package keeps one `TestMain`. Never
 | Variable | The server it gives | What it needs |
 | --- | --- | --- |
 | `DATABASE_URL` | One adopted, in the URL form `postgres://host:port/database`. Every test makes a database on it and drops it, under `internal/testlock`. | A superuser's role; pgvector and pg_textsearch installed; pg_textsearch in `shared_preload_libraries`. |
-| `PG_BIN` | A server of one's own as a child process: `initdb`, then `postgres`. | `initdb` beside the binary, and the two extensions installed where the server finds them. |
+| `PG_BIN` | A server of one's own as a child process: `initdb`, then `postgres`. | `initdb` beside the binary, and the two extensions and the modules `pg_stat_statements` and `auto_explain` installed where the server finds them. |
 | `PG_IMAGE` | One container per test binary, of the image it names; unset, `ghcr.io/svetlovtech/capsa-db:17`. | Docker. |
 
 The variables are read in that order: the first that is set decides. A server
-the package starts asks no password, listens on loopback and carries the
-preload line on its command line, so a test creates both extensions in its
-database. Without one of the three the test is skipped, and a skip is not a
-pass: the `test` job of CI builds the image from the tree and names it in
+the package starts asks no password, listens on loopback and carries the three libraries and the guard on its
+command line, as the compose file does, so a test creates both extensions in its
+database. `PG.ServerLog` gives a test the server's log — a container's through `docker logs`, a child's from a file
+beside its cluster; an adopted server's is not read. Without one of the three the test is skipped, and a skip is not
+a pass: the `test` job of CI builds the image from the tree and names it in
 `PG_IMAGE`.
 
 ## 3. The ledger
