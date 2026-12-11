@@ -321,7 +321,14 @@ jobs:
         run: |
           packages=(./cmd/capsa/ . ./internal/adminui/ ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/)
           status=0
-          go test -json -count=1 "${packages[@]}" > tests.json || status=$?
+          # No server is configured. Where Docker is (the Linux control) a test that needs one would start a
+          # container of the default image instead of skipping: for the tests alone Docker is out of the PATH,
+          # and they skip as on the other two runners.
+          test_path="$PATH"
+          if docker="$(command -v docker)"; then
+            test_path="$(printf '%s\n' "$PATH" | tr ':' '\n' | grep -v -x -F "$(dirname "$docker")" | paste -sd:)"
+          fi
+          PATH="$test_path" go test -json -count=1 "${packages[@]}" > tests.json || status=$?
           go list -f '{{.ImportPath}} {{.Dir}}' "${packages[@]}" > packages.txt
           py=""
           for candidate in python3 python; do
