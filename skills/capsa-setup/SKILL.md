@@ -72,8 +72,8 @@ A person at a terminal: `capsa init` alone asks the way (the database, the port,
 
 ## 3. Verify
 
-- [ ] `export ENV_FILE=<env_file of the document>` (the default home's is `~/.config/capsa/.env`) — every later
-  capsa command on this host reads it; the steps below leave it out.
+- [ ] The default home (`~/.config/capsa`) needs no `ENV_FILE`: a `CAPSA_` setting exported for one command wins
+  over its env file. With `--home` elsewhere: `export ENV_FILE=<env_file of the document>`; the steps below leave it out.
 - [ ] With `--database` capsa itself is not started: Linux with systemd, `systemctl --user link <server.unit> &&
   systemctl --user enable --now capsa`; elsewhere run it in the foreground, `capsa serve`, or ask before a service.
 - [ ] `capsa doctor` — `"ready": true` (a `"status": "warn"` row leaves it true: read its `fix`); `capsa ready` — `ok`.
@@ -115,7 +115,7 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
 |---|---|---|
 | `docker compose ps`, then `ss -ltn \| grep -E ':(8116\|5432) '` | `127.0.0.1:8116->8116/tcp` and `127.0.0.1:5432->5432/tcp`; on `ss`, `127.0.0.1` as the local address of each | A local address of `[::]`, a star, or any but `127.0.0.1` is a port other machines reach: capsa binds loopback (`CAPSA_HTTP_ADDR=127.0.0.1:8116`) and the compose file publishes the database's port on loopback alone; capsa goes behind TLS — [docs/hardening.md](../../docs/hardening.md). |
 | `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply` | A `read,write` token for the client, `--bundles <slug>` for one knowledge base, the `admin` token for administration alone | A token with more than it needs: `capsa token revoke --name <name>`, then create it again with the least scopes. |
-| `capsa user list` | The console's login is there, with its role | `capsa user add --login NAME`. A second person who works in one knowledge base alone: `capsa user add --login NAME --role user --bundles <slug>` (`capsa user role`, `capsa user bundles` change it later). |
+| `capsa user list` | The console's login is there, with its role | `capsa user add --login NAME`. A second person who works in one knowledge base alone: `capsa user add --login NAME --role user --bundles <slug>` (`capsa user role`, `capsa user bundles` change it later). A grant carries a level — read, write or owner: write `slug:read` instead of a bare slug, which is at write. |
 | `capsa doctor`: its `storage` row | No `warn`: the database's storage has fsync on | Acknowledged writes may be lost at a crash or a power cut: move the database's storage to durable storage, and back it up: `capsa backup` writes one file with the whole store, mode `0600` — keep it as the database's own disk is kept; `capsa restore FILE` loads it into empty databases ([the guide](../../docs/hardening.md)). |
 | `capsa doctor`, then `capsa ready` | `"ready": true`, no `warn` row; `ok` | Read the row's `fix`; [docs/troubleshooting.md](../../docs/troubleshooting.md) has the rest. |
 
@@ -137,7 +137,7 @@ Each in one line; the cause and the rest of the fix are in [docs/troubleshooting
 | `"claimed_left": N`, `"conflicts": N` or `"kept_native": N` in the import's document | A claimed task is its holder's to write, and an import stores nothing over what capsa changed since its last import; `--prune` takes back only what an import gave. Bring a file to what capsa holds, or import with `--yes`. |
 | `address already in use` | 8116 is taken: `capsa init --http-port <port>`, or `CAPSA_HTTP_PORT` in the env file. |
 | `capsa ready` is not `ok`, doctor's database check says `failed` | The database is down, still starting, or the address is wrong: read the reason after the colon, then `capsa doctor` again. |
-| `capsa token create --transport stdio` exits 2: no env file in use | `capsa config export --out FILE`, then the command again with `ENV_FILE=FILE`. |
+| `capsa token create --transport stdio` exits 2: no env file in use | Only when no env file is in use — not the default home's either. `capsa config export --out FILE`, then the command again with `ENV_FILE=FILE`. |
 | `429` from the login | Four failures inside a minute: wait a minute (`Retry-After: 60`) and sign in again. |
 | `unknown tool` from a client | The client's list of tools is out of date — the server was upgraded or `CAPSA_TOOLS` edited: `tools/list` again. |
 

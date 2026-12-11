@@ -19,9 +19,11 @@ import (
 // cli carries the configuration and the logger, loaded once, and the service,
 // opened lazily by the commands that touch the database.
 type cli struct {
-	cfg    capsa.Config
-	logger *slog.Logger
-	svc    *service.Service
+	cfg capsa.Config
+	// envFile is the env file the configuration was read from, and the rule that chose it: `capsa config show` names it.
+	envFile capsa.EnvFile
+	logger  *slog.Logger
+	svc     *service.Service
 	// st is the store of the door CAPSA_DATABASE_URL names, kept so close can release it.
 	st store.Store
 }
@@ -62,12 +64,14 @@ func newRootCmd() *cobra.Command {
 	return root
 }
 
-// load reads the configuration; LoadConfig finds the env file (ENV_FILE, else .env).
+// load reads the configuration. LoadConfigFrom finds the env file: the one ENV_FILE names, else .env of the
+// working directory, else the default home's — each when it stands.
 func (c *cli) load(_ string) error {
-	cfg, err := capsa.LoadConfig(os.Getenv("ENV_FILE"))
+	cfg, envFile, err := capsa.LoadConfigFrom(os.Getenv("ENV_FILE"))
 	if err != nil {
 		return fmt.Errorf("configuration: %w", err)
 	}
+	c.envFile = envFile
 	c.logger = cfg.NewLogger()
 	// The meter is made once per process; the repository is bound to it by wire.
 	cfg.Meter = usage.NewMeter(nil, c.logger)
