@@ -114,7 +114,8 @@ an issue with a closing keyword (`closes #12`) so it closes on merge.
    the coverage gate, govulncheck, the GoReleaser config, a build of every
    release target, the packages that need no server on Windows, macOS and
    Linux (`cli-platforms`, built as the release builds them; what needs a
-   server skips there and is counted, never passed), the smoke test. The title
+   server, or what cannot stand on that system's filesystem, skips there and
+   is counted, never passed), the smoke test. The title
    is a Conventional Commit, and a
    change under `.github/` passes actionlint and zizmor too (the `Workflows`
    workflow). A red test step is the failing test itself; read its output.
