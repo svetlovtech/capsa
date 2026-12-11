@@ -124,7 +124,7 @@ func TestSessionGrantsAreInSlugOrder(t *testing.T) {
 	_, err = db.ExecContext(ctx, `INSERT INTO bundles (id, slug, data, created_at, updated_at)
 		VALUES ('b1', 'ops', '{}'::jsonb, now(), now()), ('b2', 'docs', '{}'::jsonb, now(), now())`)
 	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, `INSERT INTO user_bundles (user_id, bundle_id, level) VALUES ('u1', 'b1', 'owner'), ('u1', 'b2', 'read')")
+	_, err = db.ExecContext(ctx, `INSERT INTO user_bundles (user_id, bundle_id, level) VALUES ('u1', 'b1', 'owner'), ('u1', 'b2', 'read')`)")
 	require.NoError(t, err)
 
 	want := []store.Grant{{ID: "b2", Slug: "docs", Level: store.LevelRead}, {ID: "b1", Slug: "ops", Level: store.LevelOwner}}
