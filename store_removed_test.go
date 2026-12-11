@@ -9,10 +9,13 @@ import (
 	"testing"
 )
 
-// No file of the tree names the store that left. The CHANGELOG's released
-// sections are the one exception: they stay as they were written. The test
-// walks the files CI checks them out as — no working directory, no build —
-// and names every file and line it finds, so the next one needs no search.
+// No file of the tree names the store that left. The CHANGELOG is the one
+// exception, whole: its released sections stay as they were written, and the
+// lines of the coming release name what was left — a removal is recorded by
+// its name, and a removal a reader cannot see named is no migration note.
+// The test walks the files CI checks them out as — no working directory,
+// no build — and names every file and line it finds, so the next one needs
+// no search.
 func TestNoFileNamesTheRemovedStore(t *testing.T) {
 	needle := []byte{0x68, 0x65, 0x6c, 0x69, 0x78} // the name, spelled so this file does not carry it
 	var hits []string
@@ -38,8 +41,8 @@ func TestNoFileNamesTheRemovedStore(t *testing.T) {
 		if !bytes.Contains(bytes.ToLower(data), needle) {
 			return nil
 		}
-		if path == "CHANGELOG.md" {
-			return changelogHits(t, path, data, needle, &hits)
+		if path == "CHANGELOG.md" { // the exception, whole: see the comment above
+			return nil
 		}
 		for i, line := range strings.Split(string(data), "\n") {
 			if strings.Contains(strings.ToLower(line), string(needle)) {
@@ -54,25 +57,4 @@ func TestNoFileNamesTheRemovedStore(t *testing.T) {
 	if len(hits) > 0 {
 		t.Errorf("the tree names the removed store in %d lines:\n%s", len(hits), strings.Join(hits, "\n"))
 	}
-}
-
-// changelogHits names the matches outside the released sections: a heading
-// `## [X.Y.Z] - date` opens one, and `[Unreleased]` is not one.
-func changelogHits(t *testing.T, path string, data, needle []byte, hits *[]string) error {
-	t.Helper()
-	released := false
-	for i, line := range strings.Split(string(data), "\n") {
-		if strings.HasPrefix(line, "## [") {
-			version := line
-			version = strings.TrimPrefix(version, "## [")
-			version, _, _ = strings.Cut(version, "]")
-			released = version != "Unreleased"
-			continue
-		}
-		if released || !strings.Contains(strings.ToLower(line), string(needle)) {
-			continue
-		}
-		*hits = append(*hits, path+":"+strconv.Itoa(i+1)+" (outside the released sections)")
-	}
-	return nil
 }
