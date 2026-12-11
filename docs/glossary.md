@@ -148,7 +148,7 @@ Links: [docs/tasks.md](tasks.md), [the README](../README.md#tasks-and-where-memo
 
 ### token
 
-A bearer token (`mem_…`) an agent connects with: it carries the scopes and an optional bundle restriction, and its secret is shown once. A token has no export.
+A bearer token (`sk-capsa-…`) an agent connects with: it carries the scopes and an optional bundle restriction, and its secret is shown once. A token has no export.
 
 Links: [the README](../README.md#get-it), [SECURITY.md](../SECURITY.md)
 

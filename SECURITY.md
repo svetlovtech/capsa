@@ -99,10 +99,12 @@ itself, so a chunk is findable by its words from the moment it is written.
 
 ## Tokens
 
-- A token is `mem_` followed by 32 base64url characters of `crypto/rand`. It is
-  shown once, at creation (`capsa token create` or `POST /api/admin/tokens`), and
-  never again: the database stores its SHA-256 and its first 12 characters
-  (`prefix`, to recognise a token in a listing).
+- A token is `sk-capsa-` followed by 32 base64url characters of `crypto/rand` (41 characters in
+  all). It is shown once, at creation (`capsa token create` or `POST /api/admin/tokens`), and
+  never again: the database stores its SHA-256 and its first 16 characters
+  (`prefix`, to recognise a token in a listing). A token minted before the
+  `mem_` shape authenticates as before: a token is read by the hash of its
+  whole value, never by its prefix.
 - Scopes: `read`, `write`, `admin`. `read` is the readers (`memory_search`,
   `memory_get`, `memory_list`, `memory_changes`, `task_list`, and
   the report of `okf_lint`); `write` is the writers (`memory_store`, `memory_edit`,
