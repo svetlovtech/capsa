@@ -71,7 +71,7 @@ type Build struct {
 // About is what the configuration says of the installation a backup is made of: the binary, and the embeddings
 // model its vectors are made for, with their width.
 type About struct {
-	Build
+	Build Build
 	// Model is CAPSA_EMBEDDINGS_MODEL; Width is the width of its vectors (CAPSA_EMBEDDINGS_DIM).
 	Model string
 	Width int
@@ -186,12 +186,15 @@ func (o *archiveOut) Write(p []byte) (int, error) {
 func (o *archiveOut) raw(p []byte) (int, error) {
 	n, err := o.file.Write(p)
 	o.n += int64(n)
-	return n, err
+	if err != nil {
+		return n, fmt.Errorf("writing the archive: %w", err)
+	}
+	return n, nil
 }
 
 // Backup writes the archive of every source to file — made by the caller: new, or opened over an earlier archive by
-// --yes — and answers its manifest. Each database is read in one transaction, REPEATABLE READ READ ONLY: one
-// snapshot, and nothing blocked for the reader. The tables are the schema's, read from the catalog and held against
+// --yes — and answers its manifest. Each database is read in one transaction at the REPEATABLE READ
+// level, read only: one snapshot, and nothing blocked for the reader. The tables are the schema's, read from the catalog and held against
 // the ledger: a table the archive does not carry ends the backup with an error naming it. Nothing is written before
 // every database is read; on an error what stands is the caller's to remove.
 func Backup(ctx context.Context, file *os.File, about About, sources []Source) (Manifest, error) {
@@ -217,7 +220,7 @@ func Backup(ctx context.Context, file *os.File, about About, sources []Source) (
 		}
 	}
 	out := &archiveOut{file: file, h: sha256.New()}
-	place, err := out.head(m)
+	place, err := out.head(&m)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -237,36 +240,42 @@ func Backup(ctx context.Context, file *os.File, about About, sources []Source) (
 }
 
 // openSnapshot opens a database and begins its transaction: everything read after stands at one instant.
-func openSnapshot(ctx context.Context, src Source) (s *snapshot, err error) {
+func openSnapshot(ctx context.Context, src Source) (*snapshot, error) {
 	db, err := Open(src.URL)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", src.Name, err)
 	}
-	s = &snapshot{src: src, db: db}
-	defer func() {
-		if err != nil {
-			s.close()
-		}
-	}()
-	facts, err := Inspect(ctx, db)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", src.Name, mapErr(err))
+	s := &snapshot{src: src, db: db}
+	if err := s.begin(ctx); err != nil {
+		s.close()
+		return nil, err
 	}
-	conn, err := db.Conn(ctx)
+	return s, nil
+}
+
+// begin takes the connection and the transaction the snapshot reads through, and reads the catalog into the
+// manifest's entry for the database. What it opened is closed by the caller when it answers an error.
+func (s *snapshot) begin(ctx context.Context) error {
+	name := s.src.Name
+	facts, err := Inspect(ctx, s.db)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", src.Name, mapErr(err))
+		return fmt.Errorf("%s: %w", name, mapErr(err))
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, mapErr(err))
 	}
 	s.conn = conn
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
-		return nil, fmt.Errorf("%s: the snapshot's transaction: %w", src.Name, mapErr(err))
+		return fmt.Errorf("%s: the snapshot's transaction: %w", name, mapErr(err))
 	}
 	s.tx = tx
-	s.info = DatabaseBackup{Name: src.Name, PostgreSQL: facts.Version, Extensions: facts.Extensions}
-	if err = s.readCatalog(ctx); err != nil {
-		return nil, fmt.Errorf("%s: %w", src.Name, err)
+	s.info = DatabaseBackup{Name: name, PostgreSQL: facts.Version, Extensions: facts.Extensions}
+	if err := s.readCatalog(ctx); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
 	}
-	return s, nil
+	return nil
 }
 
 // close ends the transaction and the connections of a database read for a backup.
@@ -361,7 +370,7 @@ func (s *snapshot) copyTo(ctx context.Context, out *archiveOut) error {
 	}
 	for _, seq := range s.seqs {
 		var b [seqBytes]byte
-		binary.BigEndian.PutUint64(b[:lenBytes], uint64(seq.Last))
+		binary.BigEndian.PutUint64(b[:lenBytes], uint64(seq.Last)) //nolint:gosec // G115: the eight bytes of a value as they stand, negative too; read back as int64
 		if seq.Called {
 			b[lenBytes] = 1
 		}
@@ -476,7 +485,7 @@ func tableNames(re *regexp.Regexp, text string) []string {
 
 // head writes the signature, the manifest's length and the manifest with the digest's place held by zeros, and
 // answers where the place stands in the file.
-func (o *archiveOut) head(m Manifest) (int64, error) {
+func (o *archiveOut) head(m *Manifest) (int64, error) {
 	m.SHA256 = digestZero
 	body, err := json.Marshal(m)
 	if err != nil {
@@ -527,7 +536,7 @@ func (s *snapshot) copy(ctx context.Context, out *archiveOut, stmt string) (int6
 		return 0, fmt.Errorf("the copy: %w", err)
 	}
 	var length [lenBytes]byte
-	binary.BigEndian.PutUint64(length[:], uint64(out.n-before))
+	binary.BigEndian.PutUint64(length[:], uint64(out.n-before)) //nolint:gosec // G115: a length or an offset of the file, never negative
 	if _, err := out.file.WriteAt(length[:], place); err != nil {
 		return 0, fmt.Errorf("writing the archive: %w", err)
 	}
@@ -556,7 +565,7 @@ func ReadArchive(file *os.File) (*Archive, error) {
 	if size < headLen {
 		return nil, fmt.Errorf("%w: cut short in its head", ErrDamaged)
 	}
-	n := int64(binary.BigEndian.Uint64(head[len(archiveMagic):]))
+	n := int64(binary.BigEndian.Uint64(head[len(archiveMagic):])) //nolint:gosec // G115: a length or an offset of the file, never negative
 	const start = headLen
 	if n <= 0 || start+n > size {
 		return nil, fmt.Errorf("%w: cut short in its manifest", ErrDamaged)
@@ -606,11 +615,11 @@ func (a *Archive) walk(file *os.File, size, off int64) error {
 			}
 			length := binary.BigEndian.Uint64(b[:lenBytes])
 			off += lenBytes
-			if length > uint64(size-off) {
+			if length > uint64(size-off) { //nolint:gosec // G115: a length or an offset of the file, never negative
 				return fmt.Errorf("%w: cut short inside the table %s", ErrDamaged, t.Name)
 			}
-			tables = append(tables, tableBytes{Off: off, Len: int64(length)})
-			off += int64(length)
+			tables = append(tables, tableBytes{Off: off, Len: int64(length)}) //nolint:gosec // G115: a length or an offset of the file, never negative
+			off += int64(length)                                              //nolint:gosec // G115: set against the bytes that are left on the line before
 		}
 		seqs := make([]sequence, 0, len(d.Sequences))
 		for _, name := range d.Sequences {
@@ -620,7 +629,7 @@ func (a *Archive) walk(file *os.File, size, off int64) error {
 			if _, err := file.ReadAt(b[:seqBytes], off); err != nil {
 				return fmt.Errorf("reading the archive: %w", err)
 			}
-			seqs = append(seqs, sequence{Name: name, Last: int64(binary.BigEndian.Uint64(b[:lenBytes])), Called: b[lenBytes] == 1})
+			seqs = append(seqs, sequence{Name: name, Last: int64(binary.BigEndian.Uint64(b[:lenBytes])), Called: b[lenBytes] == 1}) //nolint:gosec // G115: the eight bytes of a value as they stand, negative too; read back as int64
 			off += seqBytes
 		}
 		a.Bytes = append(a.Bytes, tables)
@@ -651,7 +660,6 @@ func (a *Archive) digest(file *os.File, body []byte, from, size int64, want []by
 	off := from
 	for i := range a.Manifest.Databases {
 		for _, t := range a.Bytes[i] {
-			off += lenBytes
 			if _, err := io.Copy(h, io.NewSectionReader(file, t.Off, t.Len)); err != nil {
 				return fmt.Errorf("reading the archive: %w", err)
 			}

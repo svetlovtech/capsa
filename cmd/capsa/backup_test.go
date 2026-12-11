@@ -9,8 +9,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 // `capsa backup` and `capsa restore`: the manifest on stdout and nothing of the address in it, the file and its
@@ -96,10 +94,10 @@ func TestBackupAndRestoreCommands(t *testing.T) {
 	assert.Empty(t, out.stdout)
 
 	// A file that is not a backup, and a file that is not there.
-	code, out = runArgs(t, "restore", smoke)
+	code, _ = runArgs(t, "restore", smoke)
 	assert.Equal(t, exitFail, code)
 	assert.NotContains(t, out.stderr, dsnPassword)
-	code, out = runArgs(t, "restore", filepath.Join(dir, "missing.bak"))
+	code, _ = runArgs(t, "restore", filepath.Join(dir, "missing.bak"))
 	assert.Equal(t, exitFail, code)
 
 	// What it holds is what the source holds: an export of each is the same, byte for byte.

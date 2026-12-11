@@ -47,12 +47,12 @@ func (c *cli) backup(cmd *cobra.Command, path string, yes bool) error {
 	case statErr == nil && !yes:
 		return fmt.Errorf("%s stands: --yes replaces it, and without it nothing is written", path)
 	case statErr != nil && !errors.Is(statErr, fs.ErrNotExist):
-		return statErr
+		return fmt.Errorf("%s: %w", path, statErr)
 	}
 	about := postgres.About{Build: build(), Model: c.cfg.EmbeddingsModel, Width: int(c.cfg.VectorWidth())}
 	m, err := writeBackup(cmd, path, about, c.sources())
 	if err != nil {
-		return fmt.Errorf("the backup: %w", err)
+		return fmt.Errorf("the backup of %s: %w", path, err)
 	}
 	printJSON(m)
 	return nil
@@ -64,7 +64,7 @@ func writeBackup(cmd *cobra.Command, path string, about postgres.About, sources 
 	dir, base := filepath.Dir(path), filepath.Base(path)
 	tmp, err := os.CreateTemp(dir, "."+base+"-*.part")
 	if err != nil {
-		return postgres.Manifest{}, err
+		return postgres.Manifest{}, fmt.Errorf("%s: %w", path, err)
 	}
 	whole := false
 	defer func() {
@@ -75,16 +75,16 @@ func writeBackup(cmd *cobra.Command, path string, about postgres.About, sources 
 	}()
 	m, err := postgres.Backup(cmd.Context(), tmp, about, sources)
 	if err != nil {
-		return postgres.Manifest{}, err
+		return postgres.Manifest{}, fmt.Errorf("the archive: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return postgres.Manifest{}, err
+		return postgres.Manifest{}, fmt.Errorf("%s: %w", path, err)
 	}
 	if err := os.Chmod(tmp.Name(), 0o600); err != nil {
-		return postgres.Manifest{}, err
+		return postgres.Manifest{}, fmt.Errorf("%s: %w", path, err)
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
-		return postgres.Manifest{}, err
+		return postgres.Manifest{}, fmt.Errorf("%s: %w", path, err)
 	}
 	whole = true
 	return m, nil
@@ -112,7 +112,7 @@ loads as it stands, and the next start brings its schema to today's.`,
 func (c *cli) restore(cmd *cobra.Command, path string) error {
 	file, err := os.Open(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", path, err)
 	}
 	defer func() { _ = file.Close() }()
 	m, err := postgres.Restore(cmd.Context(), file, c.sources())

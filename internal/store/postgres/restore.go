@@ -80,7 +80,7 @@ func Restore(ctx context.Context, file *os.File, targets []Source) (Manifest, er
 		if !ok {
 			return Manifest{}, fmt.Errorf("the archive holds the database %s, and the configuration names none so", d.Name)
 		}
-		held, err := heldMigrations(d, known)
+		held, err := heldMigrations(&d, known)
 		if err != nil {
 			return Manifest{}, fmt.Errorf("%s: %w", d.Name, err)
 		}
@@ -95,7 +95,7 @@ func Restore(ctx context.Context, file *os.File, targets []Source) (Manifest, er
 		}
 	}
 	for i, d := range a.Manifest.Databases {
-		err := restoreDatabase(ctx, file, opened[i], d, a.Bytes[i], a.Sequences[i], migs[i], a.Manifest.SHA256)
+		err := restoreDatabase(ctx, file, opened[i], &d, a.Bytes[i], a.Sequences[i], migs[i], a.Manifest.SHA256)
 		switch {
 		case err == nil:
 		case i == 0:
@@ -121,7 +121,7 @@ func namesOf(databases []DatabaseBackup) []string {
 // of its ledger, ascending. The ledger is read as a start reads it — a newer capsa's or a changed file is refused
 // — and then a row whose file this capsa does not carry is refused too: a start leaves such a row as it is, but
 // here its tables would not be made.
-func heldMigrations(d DatabaseBackup, known []Migration) ([]Migration, error) {
+func heldMigrations(d *DatabaseBackup, known []Migration) ([]Migration, error) {
 	applied := make([]appliedRow, 0, len(d.Ledger))
 	for _, row := range d.Ledger {
 		applied = append(applied, appliedRow{version: row.Version, name: row.Name, checksum: row.Checksum})
@@ -206,7 +206,7 @@ func emptyTarget(ctx context.Context, q querier) error {
 }
 
 // restoreDatabase makes one database from its part of the archive, in one transaction.
-func restoreDatabase(ctx context.Context, file *os.File, db *sql.DB, d DatabaseBackup, tables []tableBytes, seqs []sequence,
+func restoreDatabase(ctx context.Context, file *os.File, db *sql.DB, d *DatabaseBackup, tables []tableBytes, seqs []sequence,
 	migs []Migration, digest string,
 ) error {
 	// The ledger's lock: a start that opens this database waits here, and finds the ledger as it stands.
@@ -387,5 +387,8 @@ func copyIn(ctx context.Context, conn *sql.Conn, file *os.File, qualified string
 		rows = tag.RowsAffected()
 		return nil
 	})
-	return rows, err
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", qualified, err)
+	}
+	return rows, nil
 }

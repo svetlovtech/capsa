@@ -26,7 +26,7 @@ var about = About{Build: Build{Version: "test", Commit: "0000000"}, Model: "mode
 func backupOf(t *testing.T, src Source) (string, Manifest) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "capsa.bak")
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // a test's own file
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	require.NoError(t, err)
 	defer func() { _ = file.Close() }()
 	m, err := Backup(t.Context(), file, about, []Source{src})
@@ -48,7 +48,7 @@ func restoreOf(t *testing.T, path string, targets ...Source) (Manifest, error) {
 }
 
 // countsOf is the rows of the tables the manifest names, by name.
-func countsOf(t *testing.T, db *sql.DB, d DatabaseBackup) map[string]int64 {
+func countsOf(t *testing.T, db *sql.DB, d *DatabaseBackup) map[string]int64 {
 	t.Helper()
 	out := make(map[string]int64, len(d.Tables))
 	for _, tb := range d.Tables {
@@ -60,7 +60,7 @@ func countsOf(t *testing.T, db *sql.DB, d DatabaseBackup) map[string]int64 {
 }
 
 // sequenceStates is `last_value/is_called` of every sequence the manifest names, by name.
-func sequenceStates(t *testing.T, db *sql.DB, d DatabaseBackup) map[string]string {
+func sequenceStates(t *testing.T, db *sql.DB, d *DatabaseBackup) map[string]string {
 	t.Helper()
 	out := make(map[string]string, len(d.Sequences))
 	for _, name := range d.Sequences {
@@ -183,14 +183,14 @@ func TestBackupRestoresIntoAnEmptyDatabase(t *testing.T) {
 	assert.Equal(t, m, got, "the manifest answers, as the archive's")
 
 	// Every table as many rows, save the audit log: the restore's own row is the one after.
-	for name, n := range countsOf(t, db, d) {
+	for name, n := range countsOf(t, db, &d) {
 		want := n
 		if name == "audit_log" {
 			want++
 		}
-		assert.Equal(t, want, countsOf(t, target, d)[name], name)
+		assert.Equal(t, want, countsOf(t, target, &d)[name], name)
 	}
-	assert.Equal(t, sequenceStates(t, db, d), sequenceStates(t, target, d), "the counters stand where they stood")
+	assert.Equal(t, sequenceStates(t, db, &d), sequenceStates(t, target, &d), "the counters stand where they stood")
 	assert.Equal(t, ledger(t, db), ledger(t, target), "the ledger is as it was")
 
 	// The words find the same, in the same order. The score is not compared: BM25's is made over the index's own
@@ -259,11 +259,11 @@ func TestRestoreRefuses(t *testing.T) {
 		defer func() { _ = db.Close() }()
 		_, err = New(t.Context(), db)
 		require.NoError(t, err)
-		was := countsOf(t, db, m.Databases[0])
+		was := countsOf(t, db, &m.Databases[0])
 		_, err = restoreOf(t, path, live)
 		require.ErrorIs(t, err, ErrNotEmpty)
 		assert.Contains(t, err.Error(), HomeName)
-		assert.Equal(t, was, countsOf(t, db, m.Databases[0]), "nothing changed")
+		assert.Equal(t, was, countsOf(t, db, &m.Databases[0]), "nothing changed")
 	})
 
 	t.Run("a byte changed", func(t *testing.T) {
@@ -345,22 +345,22 @@ func TestHeldMigrations(t *testing.T) {
 		return out
 	}
 
-	held, err := heldMigrations(DatabaseBackup{Ledger: rows(len(known))}, known)
+	held, err := heldMigrations(&DatabaseBackup{Ledger: rows(len(known))}, known)
 	require.NoError(t, err)
 	assert.Equal(t, known, held, "the whole ledger: every file, ascending")
 
-	held, err = heldMigrations(DatabaseBackup{Ledger: rows(len(known) - 2)}, known)
+	held, err = heldMigrations(&DatabaseBackup{Ledger: rows(len(known) - 2)}, known)
 	require.NoError(t, err)
 	assert.Equal(t, known[:len(known)-2], held, "an older ledger: its files alone, and the next start moves it forward")
 
 	ahead := &LedgerAheadError{}
-	_, err = heldMigrations(DatabaseBackup{Ledger: append(rows(len(known)), LedgerRow{Version: last + 1, Name: "new", Checksum: "c"})}, known)
+	_, err = heldMigrations(&DatabaseBackup{Ledger: append(rows(len(known)), LedgerRow{Version: last + 1, Name: "new", Checksum: "c"})}, known)
 	require.ErrorAs(t, err, &ahead)
 	assert.Equal(t, last+1, ahead.Applied)
 	assert.Equal(t, last, ahead.Known)
 
 	changed := &MigrationChangedError{}
-	_, err = heldMigrations(DatabaseBackup{Ledger: []LedgerRow{{Version: known[0].Version, Name: known[0].Name, Checksum: "another"}}}, known)
+	_, err = heldMigrations(&DatabaseBackup{Ledger: []LedgerRow{{Version: known[0].Version, Name: known[0].Name, Checksum: "another"}}}, known)
 	require.ErrorAs(t, err, &changed)
 	assert.Equal(t, known[0].Version, changed.Version)
 
@@ -374,7 +374,7 @@ func TestHeldMigrations(t *testing.T) {
 	}
 	foreign := append([]LedgerRow{}, rows(3)...)
 	foreign = append(foreign, LedgerRow{Version: gap, Name: "another_family", Checksum: "c"})
-	_, err = heldMigrations(DatabaseBackup{Ledger: foreign}, known)
+	_, err = heldMigrations(&DatabaseBackup{Ledger: foreign}, known)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), fmt.Sprintf("version %d (", gap), "named by its version")
 }
@@ -386,7 +386,7 @@ func TestRestoreOfAnOlderLedger(t *testing.T) {
 	all, err := Load(fsys)
 	require.NoError(t, err)
 	older := fstest.MapFS{}
-	var kept []Migration
+	kept := make([]Migration, 0, len(all)-2)
 	for _, m := range all[:len(all)-2] {
 		f, err := fsys.Open(fmt.Sprintf("%04d_%s.sql", m.Version, m.Name))
 		require.NoError(t, err)
@@ -422,12 +422,12 @@ func TestRestoreOfAnOlderLedger(t *testing.T) {
 	require.NoError(t, target.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE n.nspname = current_schema() AND c.relkind = 'r'`).Scan(&carried))
 	assert.Equal(t, len(d.Tables), carried, "the schema is as the older ledger made it: its tables, and no more")
-	for name, n := range countsOf(t, oldDB, d) {
+	for name, n := range countsOf(t, oldDB, &d) {
 		want := n
 		if name == "audit_log" {
 			want++
 		}
-		assert.Equal(t, want, countsOf(t, target, d)[name], name)
+		assert.Equal(t, want, countsOf(t, target, &d)[name], name)
 	}
 
 	// The next open moves the ledger forward, as it does for any database.
