@@ -1,0 +1,167 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"net/url"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	_ "github.com/jackc/pgx/v5/stdlib" // the "pgx" driver, for the role's probe
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
+)
+
+// analyzeTables are the tables the import's document and the store's call are pinned on, here by
+// their names as the searches' plans read them.
+var analyzeTables = []string{"chunks", "concepts", "bundles", "tags", "concept_tags"}
+
+// analyzeStat reads what pg_stat_user_tables holds for a table: when it was analyzed last and how
+// much changed since. The answer is read the moment the command answered, so autovacuum's timing is
+// not what is pinned.
+func analyzeStat(t *testing.T, db *sql.DB, table string) (last sql.NullTime, modified int) {
+	t.Helper()
+	err := db.QueryRowContext(t.Context(),
+		`SELECT last_analyze, n_mod_since_analyze FROM pg_stat_user_tables WHERE relname = $1`, table).
+		Scan(&last, &modified)
+	require.NoError(t, err, table)
+	return last, modified
+}
+
+// `capsa import` that created a concept ends with the statistics the searches' plans read made
+// fresh: the document says `analyzed`, and the tables are fresh the moment it answered. The round
+// trip stays byte for byte. The same files again change nothing: no statistics are made, and the
+// document says so.
+func TestImportMakesTheSearchStatisticsFresh(t *testing.T) {
+	clearSettings(t)
+	smoke := smokeBundle(t) // before the first runArgs: each call changes the working directory
+	_, db, dsn := teststore.StoreOnDB(t, store.VectorDim)
+	t.Setenv(envDatabaseURL, dsn)
+
+	code, out := runArgs(t, cmdImport, flagDir, smoke, flagSlug, slugSmoke, "--index=false")
+	require.Equal(t, exitOK, code, out.stderr)
+	got := oneJSONDocument(t, out)
+	assert.EqualValues(t, 3, got["created"])
+	assert.Equal(t, true, got["analyzed"], "the import changed concepts: the statistics follow it")
+	// last_analyze is pinned here; n_mod_since_analyze is pinned at the store's own test — the
+	// counters of a process's other backends reach the collector in no order of the command's,
+	// and a lagging delta is the collector's timing, not the import's.
+	for _, table := range analyzeTables {
+		last, _ := analyzeStat(t, db, table)
+		assert.True(t, last.Valid, "last_analyze is set for %s", table)
+	}
+
+	// The round trip is byte for byte, as without the statistics: export gives the files back unchanged.
+	mirror := filepath.Join(t.TempDir(), "mirror")
+	code, out = runArgs(t, cmdExport, flagSlug, slugSmoke, flagDir, mirror)
+	require.Equal(t, exitOK, code, out.stderr)
+	for _, rel := range []string{"concepts/deploys.md", "concepts/harbor-lighthouse.md", "concepts/telemetry-pipeline.md"} {
+		want, err := os.ReadFile(filepath.Join(smoke, filepath.FromSlash(rel)))
+		require.NoError(t, err, rel)
+		back, err := os.ReadFile(filepath.Join(mirror, filepath.FromSlash(rel)))
+		require.NoError(t, err, rel)
+		assert.Equal(t, string(want), string(back), rel)
+	}
+
+	// The same files again: nothing changed, no ANALYZE runs, and last_analyze stays where it was.
+	before := make([]sql.NullTime, len(analyzeTables))
+	for i, table := range analyzeTables {
+		before[i], _ = analyzeStat(t, db, table)
+	}
+	code, out = runArgs(t, cmdImport, flagDir, smoke, flagSlug, slugSmoke, "--index=false")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = oneJSONDocument(t, out)
+	assert.EqualValues(t, 3, got["unchanged"])
+	assert.Equal(t, false, got["analyzed"], "nothing changed: no statistics were made")
+	for i, table := range analyzeTables {
+		after, _ := analyzeStat(t, db, table)
+		assert.Equal(t, before[i], after, "last_analyze of %s is where it was", table)
+	}
+}
+
+// `capsa index` that embedded a chunk ends with the statistics made fresh; a pass that embedded
+// nothing runs none. Both documents say which.
+func TestIndexMakesTheSearchStatisticsFresh(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	dir := longBundle(t) // before the first runArgs: each call changes the working directory
+	endpoint := embeddingsServer(t)
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", endpoint.URL+"/v1")
+	t.Setenv(envEmbeddingsModel, "bge-m3")
+	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "")
+
+	code, out := runArgs(t, cmdImport, flagDir, dir, flagSlug, "long", "--index=false")
+	require.Equal(t, exitOK, code, out.stderr)
+	got := oneJSONDocument(t, out)
+	assert.EqualValues(t, 1, got["created"])
+	assert.Equal(t, true, got["analyzed"])
+
+	// The pass embeds what the import left: it ends with the statistics made fresh, after the
+	// embeddings' own writes.
+	code, out = runArgs(t, keyIndex)
+	require.Equal(t, exitOK, code, out.stderr)
+	got = oneJSONDocument(t, out)
+	assert.Greater(t, got["embedded"], float64(0))
+	assert.Equal(t, true, got["analyzed"], "the pass embedded chunks: the statistics follow it")
+
+	// Nothing pending any more: the pass runs none, and says so.
+	code, out = runArgs(t, keyIndex)
+	require.Equal(t, exitOK, code, out.stderr)
+	got = oneJSONDocument(t, out)
+	assert.EqualValues(t, 0, got["embedded"])
+	assert.Equal(t, false, got["analyzed"], "nothing changed: no statistics were made")
+}
+
+// A role that owns no table and is no member of pg_maintain: the import answers its document with
+// `analyzed: false`, says once on stderr what to run as the owner — the server's class of the
+// refusal, never a name — and exits 0: the import is done.
+func TestImportAnswersDeniedStatisticsAndExitsZero(t *testing.T) {
+	clearSettings(t)
+	smoke := smokeBundle(t) // before the first runArgs: each call changes the working directory
+	// The store is opened at the shipped width first, so the vector index stands: the role's start
+	// finds it and builds nothing — the refusal is the ANALYZE's alone.
+	_, db, dsn := teststore.StoreOnDB(t, store.VectorDim)
+	ctx := t.Context()
+	const role = "capsa_no_analyze"
+	_, err := db.ExecContext(ctx, `DROP ROLE IF EXISTS `+role)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `CREATE ROLE `+role+` LOGIN`)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `DROP ROLE `+role)
+	})
+	for _, grant := range []string{
+		`GRANT USAGE ON SCHEMA public TO ` + role,
+		`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ` + role,
+		`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ` + role,
+	} {
+		_, err = db.ExecContext(ctx, grant)
+		require.NoError(t, err)
+	}
+	u, err := url.Parse(dsn)
+	require.NoError(t, err)
+	u.User = url.User(role)
+	t.Setenv(envDatabaseURL, u.String())
+	// A server adopted by its address may authenticate by a password the role was not given; the
+	// spawned and container ones trust. A skip is counted, never a pass.
+	probe, err := sql.Open("pgx", u.String())
+	require.NoError(t, err)
+	if err := probe.PingContext(ctx); err != nil {
+		t.Skipf("the server does not admit the role the test made, an adopted server's auth: %v", err)
+	}
+	require.NoError(t, probe.Close())
+
+	code, out := runArgs(t, cmdImport, flagDir, smoke, flagSlug, slugSmoke, "--index=false")
+	require.Equal(t, exitOK, code, "the import is done whatever the statistics' answer")
+	got := oneJSONDocument(t, out)
+	assert.EqualValues(t, 3, got["created"], "the import stored the bundle")
+	assert.Equal(t, false, got["analyzed"])
+	assert.Contains(t, out.stderr, "the search statistics were not refreshed")
+	assert.Contains(t, out.stderr, "run it as the owner of the store's tables")
+	assert.NotContains(t, out.stderr, role, "never a name in the note")
+	assert.NotContains(t, out.stdout, "statistics", "the note is stderr's, never the document's")
+}

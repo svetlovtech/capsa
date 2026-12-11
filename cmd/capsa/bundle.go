@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // newImportCmd is `capsa import`: store an OKF bundle directory as a bundle.
@@ -84,6 +85,9 @@ the file did not change, a conflict when it did. --yes takes the files of a conf
 				// Pending is counted again: the import's count is from before the sidecar's vectors went in.
 				report.Pending = pendingOf(cmd.Context(), svc, slug)
 			}
+			// The last write succeeded: the statistics the searches' plans read are made fresh before
+			// the document goes out, so the next search is planned on what is stored now.
+			report.Analyzed = refreshStatistics(cmd.Context(), cmd.ErrOrStderr(), svc, st.Created+st.Updated > 0, "the import is done")
 			printJSON(report)
 			noteLint(cmd.ErrOrStderr(), st.Lint)
 			if aboveLine {
@@ -155,6 +159,9 @@ type importReport struct {
 	// Vectors is what the import did with the directory's sidecar (.capsa/vectors.jsonl.gz):
 	// the chunks whose vectors it took, kept, found stale or refused, or why it took none.
 	Vectors service.VectorsOutcome `json:"vectors"`
+	// Analyzed says the statistics the searches' plans read were made fresh: true when the import
+	// changed a concept and the store's ANALYZE ran, false when nothing changed or the role may not.
+	Analyzed bool `json:"analyzed"`
 	// Error is set when the run stopped: what was stored stands.
 	Error string `json:"error,omitempty"`
 }
@@ -178,6 +185,32 @@ func noteRefused(w io.Writer, r service.IndexResult) {
 	if r.Failed > 0 {
 		_, _ = fmt.Fprintf(w, "%d chunk(s) the provider refused, each tried alone, stay pending, in %s\n", r.Failed, strings.Join(r.FailedPaths, ", "))
 	}
+}
+
+// refreshStatistics makes the statistics the searches' plans read fresh after a run that changed
+// content — a created or updated concept, a chunk embedded or normalised: the planner plans the next
+// search on what is stored now (docs/postgresql.md §5). Best-effort: a role that may not run ANALYZE
+// is one line on stderr — the class of the refusal, and what to run as the owner — and the command
+// still succeeds, its document saying `analyzed: false`.
+func refreshStatistics(ctx context.Context, w io.Writer, svc *service.Service, changed bool, tail string) bool {
+	if !changed {
+		return false
+	}
+	if err := svc.RefreshSearchStatistics(ctx); err != nil {
+		noteStatistics(w, err, tail)
+		return false
+	}
+	return true
+}
+
+// noteStatistics says once on stderr why the statistics were not refreshed: the way out, never a
+// name and never the server's own message.
+func noteStatistics(w io.Writer, err error, tail string) {
+	if errors.Is(err, store.ErrAnalyzeDenied) {
+		_, _ = fmt.Fprintf(w, "the search statistics were not refreshed: this role may not run ANALYZE — run it as the owner of the store's tables; %s\n", tail)
+		return
+	}
+	_, _ = fmt.Fprintf(w, "the search statistics were not refreshed: %v; %s\n", err, tail)
 }
 
 // cursorKey is the field of an export's document with the cursor the next --since starts from.
@@ -308,12 +341,19 @@ func newIndexCmd(c *cli) *cobra.Command {
 			}
 			step, err := embedPending(cmd.Context(), svc, true)
 			noteRefused(os.Stderr, step.IndexResult)
+			// The pass made its writes: the statistics the searches' plans read follow them, before
+			// the document goes out.
+			analyzed := false
+			if err == nil {
+				analyzed = refreshStatistics(cmd.Context(), os.Stderr, svc, step.Embedded > 0 || step.Normalised > 0, "the index pass is done")
+			}
 			// What was done stands, even when the embedding step failed; why is the error, on stderr.
 			printJSON(struct {
 				service.IndexResult
-				Normalised int `json:"normalised_words,omitempty"`
-				Near       int `json:"near_edges,omitempty"`
-			}{step.IndexResult, step.Normalised, step.Near})
+				Normalised int  `json:"normalised_words,omitempty"`
+				Near       int  `json:"near_edges,omitempty"`
+				Analyzed   bool `json:"analyzed"`
+			}{step.IndexResult, step.Normalised, step.Near, analyzed})
 			if err != nil {
 				return err
 			}

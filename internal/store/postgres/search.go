@@ -231,3 +231,59 @@ func hasTerm(text string) bool {
 	}
 	return false
 }
+
+// insufficientPrivilege is the SQLSTATE class of a statement the role may not run (PostgreSQL 17,
+// read 2026-12-11). ANALYZE of a named table the role may not take is not one: the server skips it
+// with a warning and the statement answers whole — the skip is detected by the statistics themselves,
+// not by an error.
+const insufficientPrivilege = "42501"
+
+// searchTables are the tables whose statistics the plans of the two searches read. chunks and concepts
+// are the ranking's join and order (hitFrom above); bundles carries the prefilter's restriction, tags
+// and concept_tags its frontmatter and tag conditions — the tables the plan tests name
+// (TestThePrefiltersConditionsKeepTheSearchesOnTheirIndexes). Nothing outside the searches reads them
+// by their statistics: the audit's, the tokens' and the sessions' plans are none of a search's.
+var searchTables = [...]string{"chunks", "concepts", "bundles", "tags", "concept_tags"}
+
+// RefreshSearchStatistics makes the searches' statistics fresh: one ANALYZE a table, awaited. A big
+// import or an indexing pass leaves the planner on statistics of before, where the word search is
+// scored whole and sorted instead of walking its index (docs/postgresql.md §5, The plans); the
+// commands that change content end with this, and autovacuum does the rest.
+//
+// A role that owns no table and is no member of pg_maintain is not refused: the server skips its
+// ANALYZE with a warning and the statement answers. So the store reads last_analyze before and after
+// every statement, and a table it did not move is ErrAnalyzeDenied — the caller says so once, and
+// what it wrote stands.
+func (s *Store) RefreshSearchStatistics(ctx context.Context) error {
+	for _, table := range searchTables {
+		before, err := s.lastAnalyze(ctx, table)
+		if err != nil {
+			return fmt.Errorf("analyze %s: %w", table, err)
+		}
+		if _, err := s.db.ExecContext(ctx, `ANALYZE `+table); err != nil {
+			err = mapErr(err)
+			if e, ok := errors.AsType[*Error](err); ok && e.SQLState == insufficientPrivilege {
+				return fmt.Errorf("%w: %w", store.ErrAnalyzeDenied, err)
+			}
+			return fmt.Errorf("analyze %s: %w", table, err)
+		}
+		after, err := s.lastAnalyze(ctx, table)
+		if err != nil {
+			return fmt.Errorf("analyze %s: %w", table, err)
+		}
+		if after.Valid == before.Valid && after.Time.Equal(before.Time) {
+			return fmt.Errorf("%w: the server skipped %s", store.ErrAnalyzeDenied, table)
+		}
+	}
+	return nil
+}
+
+// lastAnalyze is what pg_stat_user_tables holds for a table: when the statistics were made last,
+// never set when they were not. The answer is a stamp of the store's own tables — identifiers
+// alone, never a content of them.
+func (s *Store) lastAnalyze(ctx context.Context, table string) (sql.NullTime, error) {
+	var at sql.NullTime
+	err := s.db.QueryRowContext(ctx,
+		`SELECT last_analyze FROM pg_stat_user_tables WHERE relname = $1`, table).Scan(&at)
+	return at, mapErr(err)
+}

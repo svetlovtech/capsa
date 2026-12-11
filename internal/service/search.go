@@ -715,3 +715,10 @@ func wrap(op string, err error) error {
 	}
 	return fmt.Errorf("%s: %w", op, err)
 }
+
+// RefreshSearchStatistics makes the searches' statistics fresh through the store: the two commands that
+// change content — `capsa import` and `capsa index` — end with it, and nothing on the server calls it
+// (autovacuum is the database's own there). A role that may not run it is store.ErrAnalyzeDenied.
+func (s *Service) RefreshSearchStatistics(ctx context.Context) error {
+	return s.repo.RefreshSearchStatistics(ctx)
+}
