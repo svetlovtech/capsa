@@ -9,15 +9,15 @@ import "time"
 
 // Reads is one concept's reads as the store keeps them: the zero value when it was never read.
 type Reads struct {
-	ShownVector int64
-	ShownWord   int64
+	ShownVector int64 `json:"shown_vector"`
+	ShownWord   int64 `json:"shown_word"`
 	// ShownW sums the shows with the discount of DCG: 1000 / log2(rank + 1) a show, the rank its place in the
 	// answer from 1.
-	ShownW int64
-	Opened int64
+	ShownW int64 `json:"shown_w"`
+	Opened int64 `json:"opened"`
 	// LastShownAt and LastOpenedAt are absent until the first show and the first opening.
-	LastShownAt  *time.Time
-	LastOpenedAt *time.Time
+	LastShownAt  *time.Time `json:"last_shown_at,omitempty"`
+	LastOpenedAt *time.Time `json:"last_opened_at,omitempty"`
 }
 
 // ReadDelta is what one answer, or one opening, grows a concept's row by. A shown figure stamps last_shown_at and an
@@ -63,9 +63,9 @@ type ReadQuery struct {
 // ReadCursor is where a listing by reads stopped: the path of its last row and the figure it was ordered by there —
 // N for the three counts, At for the stamp (the zero time: a concept never read). By the path neither is read.
 type ReadCursor struct {
-	Path string
-	N    int64
-	At   time.Time
+	Path string    `json:"path"`
+	N    int64     `json:"n"`
+	At   time.Time `json:"at"`
 }
 
 // ReadCursorOf is the cursor that continues a listing ordered by sort after the row.

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"math"
 	"time"
 
@@ -52,6 +53,41 @@ func shownWeight(rank int) int64 {
 		return 0
 	}
 	return int64(math.Round(readWeight / math.Log2(float64(rank+1))))
+}
+
+// shownDeltas is what one answer grows its concepts by: a concept once, however many of its chunks are
+// in the answer, at its first place, by the leg that placed that hit. st is the answer's hits and res the
+// answer as the service makes it, one hit for one.
+func shownDeltas(st *searchState, res *Result) []store.ReadDelta {
+	out := make([]store.ReadDelta, 0, len(res.Hits))
+	seen := make(map[int64]struct{}, len(res.Hits))
+	for i := range res.Hits {
+		id := st.hits[i].ConceptID
+		if _, twice := seen[id]; twice {
+			continue
+		}
+		seen[id] = struct{}{}
+		d := store.ReadDelta{ConceptID: id, ShownW: shownWeight(i + 1)}
+		if res.Hits[i].Source == ModeVector {
+			d.ShownVector = 1
+		} else {
+			d.ShownWord = 1
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// countReads grows the reads by the deltas, in the lane the query log's row takes: unawaited, its error
+// dropped. A failure is one log line of how many deltas were lost — a count, never a text — and never an
+// error to the caller: an answer is not lost for a count.
+func (s *Service) countReads(ctx context.Context, deltas []store.ReadDelta) {
+	if len(deltas) == 0 {
+		return
+	}
+	if err := s.repo.GrowReads(ctx, deltas, store.Unawaited()); err != nil {
+		s.logger.Warn("capsa: concept reads not counted", "lost", len(deltas), "error", err)
+	}
 }
 
 // rounded is a figure to readDecimals: the store keeps integers, and a figure answered with more digits would claim

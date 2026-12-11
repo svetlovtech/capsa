@@ -284,6 +284,9 @@ type conceptOutput struct {
 	Version      int            `json:"version"`
 	Content      string         `json:"content"`
 	Neighbors    []neighborView `json:"neighbors,omitempty"`
+	// Reads is the concept's counts of use — shown by each leg, opened directly, and when each last
+	// happened. They rank nothing: a key to curate by, never a verdict.
+	Reads *service.Reads `json:"reads,omitempty"`
 	// Near is the concept's nearest by their vectors, the nearest first: what
 	// near: true asks for, from the edges the worker's pass made.
 	Near []nearEdgeView `json:"near,omitempty"`
@@ -343,7 +346,7 @@ func viewOf(v *service.ConceptView) conceptOutput {
 	}
 	return conceptOutput{Bundle: v.Bundle, Path: v.Path, Type: v.Type, Title: v.Title, Description: v.Description, Tags: v.Tags,
 		Status: v.Status, TrustTier: v.TrustTier, Stale: v.Stale, StaleAfter: v.StaleAfter, SupersededBy: v.SupersededBy,
-		Version: v.Version, Content: v.Content, Neighbors: neighbors}
+		Version: v.Version, Content: v.Content, Neighbors: neighbors, Reads: v.Reads}
 }
 
 type listInput struct {
@@ -651,17 +654,26 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 // readFile is the read a call asks for — the file, the file of one version, or a section of either
 // — and the answer when it gives none: nil then. A call that names a section is read whole first,
 // at the version it names, and the section is taken from that file. Without a section the file is
-// read once: at a version through ConceptAtVersion, as it stands through GetConcept.
+// read once: at a version through ConceptAtVersion, as it stands through OpenConcept. Each is a
+// direct read: the opening is counted, and the view carries the concept's reads.
 func (s *Server) readFile(ctx context.Context, tok *store.Token, in *getInput) (*service.ConceptView, *service.SectionView, *gomcp.CallToolResult) {
 	if notBlank(in.Section) {
 		v, sec, err := s.svc.ConceptSection(ctx, tok, in.Bundle, in.Path, in.Section, in.Version)
-		return v, sec, s.readFailure(in, sec, err)
+		if res := s.readFailure(in, sec, err); res != nil {
+			return nil, nil, res
+		}
+		s.svc.Opened(ctx, v)
+		return v, sec, nil
 	}
 	if in.Version > 0 {
 		v, err := s.svc.ConceptAtVersion(ctx, tok, in.Bundle, in.Path, in.Version)
-		return v, nil, s.readFailure(in, nil, err)
+		if res := s.readFailure(in, nil, err); res != nil {
+			return nil, nil, res
+		}
+		s.svc.Opened(ctx, v)
+		return v, nil, nil
 	}
-	v, err := s.svc.GetConcept(ctx, tok, in.Bundle, in.Path)
+	v, err := s.svc.OpenConcept(ctx, tok, in.Bundle, in.Path)
 	return v, nil, s.readFailure(in, nil, err)
 }
 

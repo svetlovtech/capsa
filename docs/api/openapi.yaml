@@ -219,6 +219,31 @@ paths:
                           type: string
                         out:
                           type: boolean
+                  reads:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      shown_vector:
+                        type: integer
+                      shown_word:
+                        type: integer
+                      shown_w:
+                        type: integer
+                      opened:
+                        type: integer
+                      last_shown_at:
+                        type:
+                          - "null"
+                          - string
+                      last_opened_at:
+                        type:
+                          - "null"
+                          - string
+                      rank_weight:
+                        type: number
+                      use:
+                        type: number
                   changed:
                     type: boolean
         default:
@@ -468,6 +493,31 @@ paths:
                           type: string
                         out:
                           type: boolean
+                  reads:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      shown_vector:
+                        type: integer
+                      shown_word:
+                        type: integer
+                      shown_w:
+                        type: integer
+                      opened:
+                        type: integer
+                      last_shown_at:
+                        type:
+                          - "null"
+                          - string
+                      last_opened_at:
+                        type:
+                          - "null"
+                          - string
+                      rank_weight:
+                        type: number
+                      use:
+                        type: number
                   changed:
                     type: boolean
         default:
@@ -1446,6 +1496,31 @@ paths:
                               type: string
                             out:
                               type: boolean
+                      reads:
+                        type:
+                          - "null"
+                          - object
+                        properties:
+                          shown_vector:
+                            type: integer
+                          shown_word:
+                            type: integer
+                          shown_w:
+                            type: integer
+                          opened:
+                            type: integer
+                          last_shown_at:
+                            type:
+                              - "null"
+                              - string
+                          last_opened_at:
+                            type:
+                              - "null"
+                              - string
+                          rank_weight:
+                            type: number
+                          use:
+                            type: number
                       changed:
                         type: boolean
                       holder:
@@ -1571,6 +1646,31 @@ paths:
                               type: string
                             out:
                               type: boolean
+                      reads:
+                        type:
+                          - "null"
+                          - object
+                        properties:
+                          shown_vector:
+                            type: integer
+                          shown_word:
+                            type: integer
+                          shown_w:
+                            type: integer
+                          opened:
+                            type: integer
+                          last_shown_at:
+                            type:
+                              - "null"
+                              - string
+                          last_opened_at:
+                            type:
+                              - "null"
+                              - string
+                          rank_weight:
+                            type: number
+                          use:
+                            type: number
                       changed:
                         type: boolean
                       holder:
@@ -1700,6 +1800,31 @@ paths:
                               type: string
                             out:
                               type: boolean
+                      reads:
+                        type:
+                          - "null"
+                          - object
+                        properties:
+                          shown_vector:
+                            type: integer
+                          shown_word:
+                            type: integer
+                          shown_w:
+                            type: integer
+                          opened:
+                            type: integer
+                          last_shown_at:
+                            type:
+                              - "null"
+                              - string
+                          last_opened_at:
+                            type:
+                              - "null"
+                              - string
+                          rank_weight:
+                            type: number
+                          use:
+                            type: number
                       changed:
                         type: boolean
                       holder:

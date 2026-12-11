@@ -261,11 +261,11 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:        {26552, 3730, 10390, 9820, 1180}, // 26 543 B, ~6 305 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema, 630 bytes; where's bounds in two schemas, 142 bytes; descriptions 3 728, input 10 382, output 9 811, annotations 1 180
-	GroupMemory:      {14035, 1970, 6662, 3950, 600},   // 14 026 B, ~3 332 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema; where's bounds in two schemas, 142 bytes; descriptions 1 969, input 6 654, output 3 948, annotations 595
-	groupsMemoryLint: {18663, 2490, 7402, 7000, 760},   // 18 654 B, ~4 431 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema; where's bounds in two schemas, 142 bytes; descriptions 2 487, input 7 394, output 6 995, annotations 751
-	"memory+tasks":   {21924, 3210, 9650, 6770, 1030},  // 21 915 B, ~5 205 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema; where's bounds in two schemas, 142 bytes; descriptions 3 210, input 9 642, output 6 764, annotations 1 024
-	GroupCore:        {9809, 1250, 4622, 2970, 380},    // 9 800 B, ~2 328 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema; where's bounds in two schemas, 71 bytes; descriptions 1 242, input 4 614, output 2 968, annotations 376
+	groupsAll:        {26868, 3737, 10391, 10136, 1189}, // 26 859 B, ~6 380 tokens at 4.21 B/t, 2026-12-11: reads on memory_get's answer, 316 bytes a listing with it; descriptions 3 728, input 10 382, output 10 127, annotations 1 180
+	GroupMemory:      {14351, 1978, 6663, 4273, 604},    // 14 342 B, ~3 407 tokens at 4.21 B/t, 2026-12-11: reads on memory_get's answer; descriptions 1 969, input 6 654, output 4 264, annotations 595
+	groupsMemoryLint: {18979, 2496, 7403, 7320, 760},    // 18 970 B, ~4 506 tokens at 4.21 B/t, 2026-12-11: reads on memory_get's answer; descriptions 2 487, input 7 394, output 7 311, annotations 751
+	"memory+tasks":   {22240, 3219, 9651, 7089, 1033},   // 22 231 B, ~5 281 tokens at 4.21 B/t, 2026-12-11: reads on memory_get's answer; descriptions 3 210, input 9 642, output 7 080, annotations 1 024
+	GroupCore:        {10125, 1251, 4623, 3293, 385},    // 10 116 B, ~2 403 tokens at 4.21 B/t, 2026-12-11: reads on memory_get's answer; descriptions 1 242, input 4 614, output 3 284, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap

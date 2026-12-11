@@ -26,8 +26,10 @@ func (h *Handler) listConcepts(w http.ResponseWriter, r *http.Request) {
 	respond(w, conceptListView{Concepts: out}, err)
 }
 
+// getConcept answers one concept with its reads: the GET of one concept on either door is a direct
+// read, and its opening is counted.
 func (h *Handler) getConcept(w http.ResponseWriter, r *http.Request) {
-	out, err := h.svc.GetConcept(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"))
+	out, err := h.svc.OpenConcept(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"))
 	respond(w, out, err)
 }
 
