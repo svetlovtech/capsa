@@ -250,7 +250,7 @@ step 4 "token create (admin, agent)"
 ADMIN_TOKEN="$("$CAPSA_BIN" token create --name admin --scopes admin | jq -r .token)"
 AGENT_TOKEN="$("$CAPSA_BIN" token create --name agent --scopes read,write | jq -r .token)"
 case "$ADMIN_TOKEN$AGENT_TOKEN" in
-  mem_*mem_*) ;;
+  sk-capsa-*sk-capsa-*) ;;
   *) die "token create did not return two tokens" ;;
 esac
 log "tokens: admin (admin), agent (read,write)"

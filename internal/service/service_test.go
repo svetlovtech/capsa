@@ -543,9 +543,9 @@ func TestTokenScopesAndBundles(t *testing.T) {
 	// Bundle restriction: the token may touch ops, not another bundle.
 	plaintext, tok, err := svc.CreateToken(t.Context(), "admin", "reader", []string{store.ScopeRead, store.ScopeWrite}, []string{fixtureOps})
 	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(plaintext, "mem_"))
-	assert.Len(t, plaintext, 36)
-	assert.Equal(t, plaintext[:12], tok.Prefix)
+	assert.True(t, strings.HasPrefix(plaintext, "sk-capsa-"))
+	assert.Len(t, plaintext, 41)
+	assert.Equal(t, plaintext[:16], tok.Prefix)
 	assert.NotContains(t, tok.TokenHash, plaintext, "only the hash is stored")
 
 	got, err := svc.Authenticate(t.Context(), plaintext)
@@ -587,6 +587,25 @@ func TestTokenScopesAndBundles(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, st.Bundles, 2)
 	assert.Equal(t, 2, st.Tokens)
+}
+
+// The audit row of a mint names the token by its prefix — the 16 characters a listing shows — and
+// carries never the value: the secret exists on the minting command's answer alone.
+func TestATokenMintNamesItsPrefixInTheAudit(t *testing.T) {
+	svc, _ := newService(t, nil)
+	plaintext, _, err := svc.CreateToken(t.Context(), "admin", "audit", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+	entries, err := svc.repo.RecentAudit(t.Context(), 10)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "token.create", entries[0].Action)
+	assert.Equal(t, "admin", entries[0].Actor)
+	assert.Equal(t, "audit", entries[0].Path)
+	var detail map[string]any
+	require.NoError(t, json.Unmarshal(entries[0].Detail, &detail))
+	assert.Equal(t, plaintext[:16], detail["prefix"], "the row names the mint by its 16-character prefix")
+	assert.NotContains(t, string(entries[0].Detail), plaintext, "never the whole value")
+	assert.NotContains(t, string(entries[0].Detail), hashToken(plaintext), "never the hash")
 }
 
 func TestIndexPendingAndStats(t *testing.T) {

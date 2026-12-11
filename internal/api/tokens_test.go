@@ -47,7 +47,7 @@ func TestAdminTokenRoutesLogNoSecret(t *testing.T) {
 	require.Equal(t, http.StatusCreated, r.status, r.raw)
 	body := r.obj()
 	plaintext, _ := body["token"].(string)
-	require.True(t, strings.HasPrefix(plaintext, "mem_"), "minted once")
+	require.True(t, strings.HasPrefix(plaintext, "sk-capsa-"), "minted once")
 	sum := sha256.Sum256([]byte(plaintext))
 	hash := hex.EncodeToString(sum[:])
 	id, _ := body["id"].(string)
