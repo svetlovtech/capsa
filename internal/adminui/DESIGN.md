@@ -47,9 +47,9 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 |---|---|---|---|
 | Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board |
 | Search | `/search` — Search | is the search any good for Y; what the agent gets | `/search?mode=…`, `/status`, `/bundles`, `/queries` |
-| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's graph; the hygiene and the lint report |
+| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; the hygiene and the lint report |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
-| Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay | who changed what, when; what the agents asked; is the memory alive; how does the memory work | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's graph, its change feed and the query log |
+| Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay | who changed what, when; what the agents asked; is the memory alive; how does the memory work | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed and the query log |
 | System | `/state` — State; `/tokens` — Tokens | is it healthy; a token; a bundle | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles` |
 
 The rail, 220px wide at 960px and more:
@@ -653,7 +653,7 @@ memory work» by playing a bundle's logs as events over the map's stars.
 
 | what | where it comes from | what is drawn |
 |---|---|---|
-| a star, its lines | the bundle's graph, as the map draws it | the field at rest before the first event |
+| a star, its lines | the bundle's link graph, as the map draws it | the field at rest before the first event |
 | a write | the change feed: `concept.put`, `concept.edit`, `concept.deprecate` | an orb from the actor's mark to the star; the star is born at its first write |
 | a delete | the change feed: `concept.delete` | the star fades to a hollow ring that stays |
 | a search | the query log: `created_at`, `hits`, `results` | an orb from the asking token's mark to the centre; there the concepts its row kept light up in their order, the first brightest and the longest |
@@ -677,7 +677,7 @@ memory work» by playing a bundle's logs as events over the map's stars.
 
 Its empty states: a log with no event says «No event in the window»; a bundle with
 no current or deprecated concept says there is nothing to draw and where its tasks
-are; a log that is cut, or a graph that is truncated, is said in one line above
+are; a log that is cut, or a link graph that is truncated, is said in one line above
 the canvas.
 
 ## Rules for changes
