@@ -6,13 +6,13 @@ Every figure the README's «Quality and cost» quotes is held here with its day 
 
 Three kinds of figures stand here. Each says who measured it and what a reader can check.
 
-**The public sets.** Their harnesses stood on the store before 0.5.0 and left with it; they are made again on PostgreSQL. Each figure below is the document's own row, with its day, and its commands as they were run.
+**The public sets.** Each figure below is the document's own row, with its day. The scripts and the workflows that measured them ran on the store before 0.5.0 and are not in the tree any more.
 
-| Set | The figure | Its day | The commands | What it needs |
-|---|---|---|---|---|
-| NFCorpus (BEIR) | nDCG@10 0.379 by vectors, `pplx-embed-v2`, recipe `v1`, 1024 wide; 0.29745 by words | 2026-12-06; the words 2026-12-05 | `python3 scripts/public_benchmark.py prepare --out DIR`, then `bash scripts/public-benchmark.sh nfcorpus vector DIR OUT` (`fts` for the words) | vectors: an embeddings endpoint (a local model, or a hosted one and its key), the model's name and its width; words: no model |
-| SciFact (BEIR) | nDCG@10 0.755 by vectors, the same model and recipe; 0.64156 by words | the same two days | the same two commands with `scifact` | the same |
-| RuBQ 2.0 | R@5 57.3 % by vectors, `intfloat/multilingual-e5-small`, recipe `v1`; 40.1 % by words | 2026-12-05 | the workflow «Eval RuBQ» (`gh workflow run eval-rubq.yml`), or `python3 scripts/rubq.py prepare --out DIR` and `python3 scripts/rubq.py run --arm vector --prepared DIR --out OUT` | a local model in a container, on a CPU; no key |
+| Set | The figure | Its day | What it needs |
+|---|---|---|---|
+| NFCorpus (BEIR) | nDCG@10 0.379 by vectors, `pplx-embed-v2`, recipe `v1`, 1024 wide; 0.29745 by words | 2026-12-06; the words 2026-12-05 | vectors: an embeddings endpoint (a local model, or a hosted one and its key), the model's name and its width; words: no model |
+| SciFact (BEIR) | nDCG@10 0.755 by vectors, the same model and recipe; 0.64156 by words | the same two days | the same |
+| RuBQ 2.0 | R@5 57.3 % by vectors, `intfloat/multilingual-e5-small`, recipe `v1`; 40.1 % by words | 2026-12-05 | a local model in a container, on a CPU; no key |
 
 The rows are in [The public sets](#the-public-sets) and in [RuBQ 2.0](#rubq-20).
 
@@ -242,7 +242,7 @@ R@5 by category:
 
 ## The public sets
 
-**BEIR, hosted models** — recipe `v1`, 1024 wide, no reranker, `limit: 50`; one run on 2026-12-06 (08:06–09:27 UTC) for `qwen3-embedding-8b` and `bge-m3`, the default model's two rows from the width's arms of the same day. The harness of the BEIR tables was `scripts/public-benchmark.sh`, which left with the store before 0.5.0. The BM25 is the BEIR paper's own (documents, not chunks); "the board" is the MTEB leaderboard's nDCG@10 for the model on that set, read on 2026-12-05.
+**BEIR, hosted models** — recipe `v1`, 1024 wide, no reranker, `limit: 50`; one run on 2026-12-06 (08:06–09:27 UTC) for `qwen3-embedding-8b` and `bge-m3`, the default model's two rows from the width's arms of the same day. The BM25 is the BEIR paper's own (documents, not chunks); "the board" is the MTEB leaderboard's nDCG@10 for the model on that set, read on 2026-12-05.
 
 | Set | Model | nDCG@10 | R@5 | R@10 | MRR@10 | BM25, published | The board's own |
 |---|---|---|---|---|---|---|---|
@@ -268,7 +268,7 @@ A small local model reaches nDCG@10 0.325 and 0.671; the word search 0.297 and 0
 
 ## LoCoMo: session retrieval and the answer quality
 
-**The retrieval** — the harness was `scripts/locomo-run.sh`, which left with the store before 0.5.0, with [scripts/locomo_ranker.py](../scripts/locomo_ranker.py); 2026-12-05, `all-minilm:22m` at 384 wide on a CPU, recipe `v1`, 50 chunk hits; the reranked arm is a local 8-bit TinyBERT cross-encoder over the best chunk of each of up to 20 candidate documents; 1,535 answerable questions:
+**The retrieval** — the harness ran on the store before 0.5.0 and is not in the tree; its ranker is [scripts/locomo_ranker.py](../scripts/locomo_ranker.py); 2026-12-05, `all-minilm:22m` at 384 wide on a CPU, recipe `v1`, 50 chunk hits; the reranked arm is a local 8-bit TinyBERT cross-encoder over the best chunk of each of up to 20 candidate documents; 1,535 answerable questions:
 
 | Pool | Arm | R@5 | R@10 | MRR@10 |
 |---|---|---|---|---|
@@ -295,7 +295,7 @@ Given the evidence, both answer — capsa 114 of 128, the window 83 of 101 — a
 
 ## RuBQ 2.0
 
-56,952 paragraphs of Russian Wikipedia as 67,357 chunks in one bundle; 2,138 questions of 2,910 scored (444 of the development split, 1,694 of the test), asked in Russian verbatim; the store before 0.5.0 (image `v0.0.21`) with the compose file's 5 ms flush interval; the vector arm `intfloat/multilingual-e5-small` at 384 wide, recipe `v1`, with the model's own prefixes; the reranker a local multilingual cross-encoder; 2026-12-05. The harness was `scripts/rubq.py`, which left with the store before 0.5.0:
+56,952 paragraphs of Russian Wikipedia as 67,357 chunks in one bundle; 2,138 questions of 2,910 scored (444 of the development split, 1,694 of the test), asked in Russian verbatim; the store before 0.5.0 (image `v0.0.21`) with the compose file's 5 ms flush interval; the vector arm `intfloat/multilingual-e5-small` at 384 wide, recipe `v1`, with the model's own prefixes; the reranker a local multilingual cross-encoder; 2026-12-05:
 
 | Arm | R@5 | R@10 | MRR@10 |
 |---|---|---|---|
@@ -309,7 +309,7 @@ The normalisation is worth 12.1 points of R@5 here and stays opt-in: on the priv
 
 ## The resources
 
-One GitHub Actions runner of four vCPUs, 15.61 GiB, synthetic bundles of 1,000 and 10,000 concepts, a fresh pair of servers and an empty data directory for each run, 1, 8 and 32 clients admitted for five minutes a level, every client on one connection to `/mcp`; the vector arms `all-minilm:22m` at 384 wide on a CPU; 2026-12-05. The harness was `scripts/resources.sh`, which left with the store before 0.5.0. The table is the 32-client stage:
+One GitHub Actions runner of four vCPUs, 15.61 GiB, synthetic bundles of 1,000 and 10,000 concepts, a fresh pair of servers and an empty data directory for each run, 1, 8 and 32 clients admitted for five minutes a level, every client on one connection to `/mcp`; the vector arms `all-minilm:22m` at 384 wide on a CPU; 2026-12-05. The table is the 32-client stage:
 
 | Corpus | Search | capsa peak MiB | store peak MiB | Search p95 ms | Errors / calls |
 |---|---|---|---|---|---|

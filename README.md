@@ -282,13 +282,13 @@ What a token sees in `tools/list` is the groups the configuration enables met wi
 
 ## Quality and cost
 
-The public sets come first, as the authors measured them on the store before 0.5.0 with harnesses that left with that store; [the benchmark](docs/benchmark.md#what-these-figures-are) says what each needs and keeps the commands as they were run.
+The public sets come first; [the benchmark](docs/benchmark.md#what-these-figures-are) holds each figure with its day and its conditions.
 
-| Public set | The figure | To rerun it |
-| --- | --- | --- |
-| NFCorpus (BEIR) | nDCG@10 0.379 by vectors, `pplx-embed-v2` (2026-12-06) | not in 0.5.0: the harness stood on the store before 0.5.0 and is made again on PostgreSQL |
-| SciFact (BEIR) | nDCG@10 0.755, the same model (2026-12-06) | not in 0.5.0: the harness stood on the store before 0.5.0 and is made again on PostgreSQL |
-| RuBQ 2.0 | R@5 57.3 % by vectors, `intfloat/multilingual-e5-small` (2026-12-05) | not in 0.5.0: the harness stood on the store before 0.5.0 and is made again on PostgreSQL |
+| Public set | The figure |
+| --- | --- |
+| NFCorpus (BEIR) | nDCG@10 0.379 by vectors, `pplx-embed-v2` (2026-12-06) |
+| SciFact (BEIR) | nDCG@10 0.755, the same model (2026-12-06) |
+| RuBQ 2.0 | R@5 57.3 % by vectors, `intfloat/multilingual-e5-small` (2026-12-05) |
 
 One private corpus, measured through `memory_search` on the previous store on 2026-12-05: 75 questions over an OKF bundle of 898 concepts and 5,758 chunks. There are 70 answerable questions, each with one gold file, and 5 unanswerable. The corpus and the question set are not published: they reference private documents. The figures are the authors' own, and nobody outside has reproduced them. The method and every figure: [the benchmark](docs/benchmark.md). R@k: the gold file among the first k hits; MRR@10: the mean of the reciprocal ranks, to ten. The same questions measured on PostgreSQL stand in the benchmark's «The two stores on one corpus» (2026-12-10); the word search through the product finds 52.9 % there, and the figures of the vectors and the hybrid are being made — the table here keeps the store's own.
 
