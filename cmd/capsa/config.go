@@ -85,7 +85,7 @@ var configSettings = []setting{
 	{name: "CAPSA_EMBEDDINGS_USD_PER_MTOK", value: func(c *capsa.Config) string { return price(c.EmbeddingsUSDPerMTok) }, scope: shared,
 		note: "the price the embeddings' tokens are estimated at, in USD per million: the operator's figure, since capsa knows no provider's price"},
 	{name: "CAPSA_FTS_NORM", value: func(c *capsa.Config) string { return strconv.FormatBool(c.FTSNorm) }, scope: shared,
-		note: "the word search's opt-in normalisation: a chunk's normalised words under an index of their own"},
+		note: "the word search's normalisation, on by default: a chunk's normalised words under an index of their own"},
 	{name: "CAPSA_INDEX_INTERVAL_SECONDS", value: func(c *capsa.Config) string { return seconds(c.IndexInterval) }, scope: shared},
 	{name: "CAPSA_TASK_LEASE_SECONDS", value: func(c *capsa.Config) string { return seconds(c.TaskLease) }, scope: shared,
 		note: "how long a claim holds a task"},

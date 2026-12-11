@@ -121,11 +121,18 @@ filter and fuses their answers; `vector` and `word` ask one leg. In order:
   `stale_embeddings`) until `capsa index` makes it again.
 4. The word leg, which is always read in the hybrid and answers alone when no
   provider is configured or the provider fails. It is BM25 by pg_textsearch
-  over a chunk's text column, under the tokeniser `simple`; the tokeniser
-  splits the query. A word is matched whole: no prefix, no stemming, no
-  crossing of a language. Measured through the product on PostgreSQL, 75
-  questions (2026-12-11): 52.9 % R@5 and MRR@10 0.375 under the default, 58.6 %
-  and 0.410 with `CAPSA_FTS_NORM=1`.
+  under the tokeniser `simple`. By default the words are normalised
+  (`CAPSA_FTS_NORM`): a chunk's heading and text are stored lower-cased, `ё`
+  made `е`, a Russian word reduced to its stem by the product's own stemmer —
+  it stems Russian alone — and the query is made the same way; a word is found
+  in another case or form, the heading's words among them, and there is no
+  prefix. While a chunk of the database has no normalised words, written with
+  the setting off, the search reads a chunk's text as written and finds no less
+  than before; the worker of `capsa serve` gives the waiting chunks their words.
+  With `0` a word is matched whole: no stemming, no crossing of a language.
+  Measured through the product on PostgreSQL, 75 questions (2026-12-11): 58.6 %
+  R@5 and MRR@10 0.410 under the default, 52.9 % and 0.375 with
+  `CAPSA_FTS_NORM=0`.
 5. The order. The hybrid's answer is reciprocal-rank fusion at k = 60, one
   copy in the service: a chunk's score is `1 / (60 + rank)` summed over the
   legs that found it, each rank one-based in its leg; a tie keeps the vector
@@ -261,13 +268,13 @@ A day is given where the decision has one. The tables behind the comparisons are
 |---|---|---|---|
 | — | OKF Markdown is the format | Agents and people read it, it diffs, and it survives the tool | A schema of capsa's own |
 | — | One database holds the concepts, their vectors and their words | One thing to operate, and a backup is `pg_dump`; nothing to keep in step between a document store and a vector index | A second vector store: two to operate, and a consistency problem |
-| — | The store is PostgreSQL 17 with pgvector and pg_textsearch | Both extensions are under the PostgreSQL Licence, the database's own. The install is one container, or the home database on an existing instance after an administrator has put the two packages on the server, set `shared_preload_libraries` and run `CREATE EXTENSION`; each content database the installation names holds content beside the home. The backup is `pg_dump` of the home database and of each content database it names. The word search names no language | ParadeDB's image and `pg_search` (AGPL-3.0); `VectorChord-bm25` (AGPL-3.0 or Elastic License v2); `pgx-bm25` and `pg_fts` (under the PostgreSQL Licence, but too young: `pgx-bm25` has two commits and was first released 2026-10-07); a plugin that answers queries walking links by a pattern (Apache AGE under Apache-2.0 is the proven one; the links make a tree two hops deep and four kinds of one-hop links, and no request of the store walks further, so tables and a recursive CTE hold them; PostgreSQL 19.0, released 2026-11-19, came out without queries of that kind of its own; both looked up on 2026-12-10) |
+| — | The store is PostgreSQL 17 with pgvector and pg_textsearch | Both extensions are under the PostgreSQL Licence, the database's own. The install is one container, or the home database on an existing instance after an administrator has put the two packages on the server, set `shared_preload_libraries` and run `CREATE EXTENSION`; each content database the installation names holds content beside the home. The backup is `pg_dump` of the home database and of each content database it names. The word search's tokeniser names no language; the product's own stemmer, which stems Russian alone, is on the path by default (§3, item 4) | ParadeDB's image and `pg_search` (AGPL-3.0); `VectorChord-bm25` (AGPL-3.0 or Elastic License v2); `pgx-bm25` and `pg_fts` (under the PostgreSQL Licence, but too young: `pgx-bm25` has two commits and was first released 2026-10-07); a plugin that answers queries walking links by a pattern (Apache AGE under Apache-2.0 is the proven one; the links make a tree two hops deep and four kinds of one-hop links, and no request of the store walks further, so tables and a recursive CTE hold them; PostgreSQL 19.0, released 2026-11-19, came out without queries of that kind of its own; both looked up on 2026-12-10) |
 | — | No transaction across requests, no lock | A conflicting write commits nothing and is sent again whole; a link is resolved inside the request that writes its source | A lock |
 | — | A write carries its audit row or not at all | The row is the request's last entry, its number from a counter grown inside it: the change feed cannot skip a change ([postgresql.md](postgresql.md)) | An audit written after the write |
 | — | An import is not atomic | A failed run leaves what it wrote, its row says `complete: false` | One request an import |
 | — | A page is one indexed query with a keyset cursor | One query, the cursor opaque, the walk along the index from the cursor ([postgresql.md](postgresql.md)) | An offset page |
 | — | A bundle's vectors are written beside its files, not into them | The files stay byte for byte what an export wrote. The sidecar names the identity of its vectors (the model, the recipe, the width) and carries the hash of the text each was made from. An import takes it under the same identity, and a vector only where the hashes equal | Vectors written into the files; an import that embeds the bundle again |
-| 2026-12-04 | Word search is BM25 on the store's own index, the tokeniser `simple` | The ranking lives in the store, and its statistics are the installation's. Through the product on PostgreSQL it finds 52.9 % R@5 and MRR@10 0.375 under the default, 58.6 % and 0.410 with `CAPSA_FTS_NORM=1` (2026-12-11; [the benchmark](benchmark.md)) | A term-statistics table and a re-ranking pass |
+| 2026-12-04 | Word search is BM25 on the store's own index, the tokeniser `simple` | The ranking lives in the store, and its statistics are the installation's. Through the product on PostgreSQL it finds 58.6 % R@5 and MRR@10 0.410 under the default — the normalised words, on by default since 2026-12-11 — and 52.9 % and 0.375 with `CAPSA_FTS_NORM=0` (2026-12-11; [the benchmark](benchmark.md)) | A term-statistics table and a re-ranking pass |
 | — | The vector index is pgvector's HNSW, built at every start at the provider's width; an index of another width is replaced | No threshold, no knob; the service sets the order among equal distances | A vector index of capsa's own |
 | — | A vector with no recorded model keeps being ranked, and is pending | Refusing it would turn search by meaning off for a whole corpus; a vector of another known model is never ranked | Refusing every vector without a model |
 | — | A retried write is a no-op success | The version is compared after the content hash: a client re-issues a request whose answer was lost | A conflict on any mismatch |

@@ -7,6 +7,10 @@
 - **docs** — `docs/glossary.md`: one page names every term the documents use in passing, each in one to three sentences from those documents with a link to the page that says more; the README links it where «What capsa is» ends, and a test pins that the page holds the fixed list of terms, that each section carries a link, and that the README links it once.
 - **test** — every exported entry of `okf` that takes a person's text has a fuzz target, each with its seeds: the chunker, the link text, one file's lint, `ApplyFixes`, and, in `internal/service`, the parser of a created range's bound. `make fuzz` runs every `okf` target for 20 seconds under the race detector, the list CI's fuzz job runs. With bounds of the caller's choosing the chunker had a defect: `okf.ChunkBody` did not return for a line whose first rune was wider than `Max` — the cut consumed nothing and kept allocating. Such a rune is now a piece of its own, never cut: a chunk may be wider than `Max` by less than one rune, and a unit test pins it.
 
+### Changed
+
+- **search** — the normalised words of the word search are on by default: a Russian word is found by its stem, in any case or form. `CAPSA_FTS_NORM=0` is the word search over a chunk's text as written. After an upgrade the worker of `capsa serve` gives a stored base its normalised words, and until the last chunk has them the search reads the text: nothing is found less than before. The setting is the database's, alike on every process that writes into it: a process with it on finds a chunk written with it off by the word search within thirty seconds, and then through its text until the pass has made its normalised words. `capsa stats` counts the chunks that wait (`words_waiting`).
+
 ## [0.5.2] - 2026-12-11
 
 A patch release on 0.5.1: a server that already preloads another library starts again after `capsa init --database`, four more defects are fixed, the database's server preloads two of PostgreSQL's own libraries that show where the time goes, and the documents say what capsa is and how the data is protected.
