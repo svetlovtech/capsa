@@ -88,7 +88,7 @@ jobs:
       # PostgreSQL server (internal/testdb). It is built below from the tree:
       # never a published one, so the tests depend on nothing a pull request
       # has not merged.
-      PG_IMAGE: capsa-db:ci
+      PG_IMAGE: capsa-pg:ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

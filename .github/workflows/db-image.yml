@@ -1,4 +1,4 @@
-# The database image, ghcr.io/svetlovtech/capsa-db (Dockerfile.db): PostgreSQL
+# The database image, ghcr.io/svetlovtech/capsa-pg (Dockerfile.db): PostgreSQL
 # with pgvector and pg_textsearch, for the tests' server and for a compose
 # file. It is built and pushed when Dockerfile.db, its ignore file, its NOTICE
 # or this file changes on main, and by hand (workflow_dispatch); on a pull
@@ -6,13 +6,19 @@
 # pushed. The tests of CI build it from their own tree and name it in
 # PG_IMAGE (ci.yml): they never depend on a published one.
 #
+# The image's name before was ghcr.io/svetlovtech/capsa-db. It stays the
+# image's alias: the same two digests, joined under the same two tags by the
+# same job and in the same command, until a release says it is gone. Nothing
+# is built for the alias, and no tag of either name stands before both
+# platforms stand.
+#
 # The image is for linux/amd64 and linux/arm64, each built on the processor it
 # runs on — two jobs of one matrix, no emulation: the build runs apt-get in the
 # target's root filesystem, which under an emulator is slow and fails at
 # random. On main a leg pushes its platform's image by digest, under no tag;
-# the job that needs both legs joins the two under the two tags in one command,
-# so a tag moves only when both stand. Elsewhere a leg loads its image into the
-# runner's docker and pushes nothing.
+# the job that needs both legs joins the two under the two tags of each name in
+# one command, so a tag moves only when both stand. Elsewhere a leg loads its
+# image into the runner's docker and pushes nothing.
 #
 # Every action is pinned to its commit with its release beside it, and every
 # checkout keeps no credential on the runner (AGENTS.md, §0).
@@ -43,7 +49,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: ghcr.io/svetlovtech/capsa-db
+  IMAGE: ghcr.io/svetlovtech/capsa-pg
+  # The name the image had first: its alias, moved by the tags job alone.
+  ALIAS: ghcr.io/svetlovtech/capsa-db
 
 jobs:
   # The pins are release.yml's, looked up on 2026-12-05; Dependabot moves them.
@@ -104,8 +112,8 @@ jobs:
           file: Dockerfile.db
           platforms: linux/${{ matrix.arch }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=capsa-db-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=capsa-db-${{ matrix.arch }}
+          cache-from: type=gha,scope=capsa-pg-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=capsa-pg-${{ matrix.arch }}
 
       # Elsewhere — a pull request, a dispatch on a branch: loaded into the
       # runner's docker and never pushed. A pull request reads the cache and
@@ -119,8 +127,8 @@ jobs:
           file: Dockerfile.db
           platforms: linux/${{ matrix.arch }}
           load: true
-          tags: capsa-db:leg
-          cache-from: type=gha,scope=capsa-db-${{ matrix.arch }}
+          tags: capsa-pg:leg
+          cache-from: type=gha,scope=capsa-pg-${{ matrix.arch }}
 
       # What the registry named the pushed image; a loaded image has no digest
       # in a registry, and its ID stands in — the next job only checks that
@@ -141,28 +149,28 @@ jobs:
       # else is proved here — the suite with a server stays in ci.yml.
       - name: The proof
         env:
-          REF: ${{ github.ref == 'refs/heads/main' && format('{0}@{1}', env.IMAGE, steps.push.outputs.digest) || 'capsa-db:leg' }}
+          REF: ${{ github.ref == 'refs/heads/main' && format('{0}@{1}', env.IMAGE, steps.push.outputs.digest) || 'capsa-pg:leg' }}
           MACHINE: ${{ matrix.machine }}
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF" = "refs/heads/main" ]; then
             docker pull --quiet "$REF" > /dev/null
           fi
-          docker run -d --rm --name capsa-db-proof -e POSTGRES_HOST_AUTH_METHOD=trust "$REF" \
+          docker run -d --rm --name capsa-pg-proof -e POSTGRES_HOST_AUTH_METHOD=trust "$REF" \
             postgres -c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain \
             -c pg_stat_statements.track_utility=off -c auto_explain.log_parameter_max_length=0 \
             -c auto_explain.log_min_duration=-1 > /dev/null
-          trap 'docker stop capsa-db-proof > /dev/null 2>&1 || true' EXIT
+          trap 'docker stop capsa-pg-proof > /dev/null 2>&1 || true' EXIT
           ready=""
           for _ in $(seq 60); do
-            if docker exec capsa-db-proof pg_isready -U postgres -h 127.0.0.1 > /dev/null 2>&1; then
+            if docker exec capsa-pg-proof pg_isready -U postgres -h 127.0.0.1 > /dev/null 2>&1; then
               ready=1
               break
             fi
             sleep 1
           done
           test -n "$ready" || { echo "::error::the server did not answer in 60 seconds"; exit 1; }
-          sql() { docker exec capsa-db-proof psql -U postgres -h 127.0.0.1 -v ON_ERROR_STOP=1 -At "$@"; }
+          sql() { docker exec capsa-pg-proof psql -U postgres -h 127.0.0.1 -v ON_ERROR_STOP=1 -At "$@"; }
           sql -c "CREATE EXTENSION vector"
           sql -c "CREATE EXTENSION pg_textsearch"
           sql -c "SELECT extname || ' ' || extversion FROM pg_extension WHERE extname IN ('vector', 'pg_textsearch') ORDER BY extname"
@@ -174,7 +182,8 @@ jobs:
           esac
 
   # The two tags move together, from one command, when both legs stand: the
-  # commit's, and 17, the PostgreSQL major of the base. The second is what
+  # commit's, and 17, the PostgreSQL major of the base — under the name and
+  # under its alias, the same list. The second tag is what
   # internal/testdb runs when PG_IMAGE names none; it moves with the FROM line
   # of Dockerfile.db. Elsewhere there is nothing to join — the two images were
   # never pushed — so the job checks that both legs answered, and pushes nothing.
@@ -211,8 +220,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # One command makes the list of the two images and puts both tags on it.
-      - name: Join the two under the two tags
+      # One command makes the list of the two images and puts both tags on it,
+      # under the name and under its alias: the alias is the same list, not a
+      # build of its own. What the registry answers for the two names is the
+      # job's proof of it: one digest.
+      - name: Join the two under the two tags, the name and its alias
         if: github.ref == 'refs/heads/main'
         env:
           AMD64: ${{ needs.image.outputs.amd64 }}
@@ -221,5 +233,11 @@ jobs:
           set -euo pipefail
           docker buildx imagetools create \
             -t "$IMAGE:sha-$GITHUB_SHA" -t "$IMAGE:17" \
+            -t "$ALIAS:sha-$GITHUB_SHA" -t "$ALIAS:17" \
             "$IMAGE@$AMD64" "$IMAGE@$ARM64"
           docker buildx imagetools inspect "$IMAGE:17"
+          docker buildx imagetools inspect "$ALIAS:17"
+          named="$(docker buildx imagetools inspect "$IMAGE:17" --format '{{json .Manifest.Digest}}')"
+          aliased="$(docker buildx imagetools inspect "$ALIAS:17" --format '{{json .Manifest.Digest}}')"
+          test "$named" = "$aliased" || { echo "::error::$ALIAS:17 is not the list of $IMAGE:17"; exit 1; }
+          echo "$IMAGE:17 and $ALIAS:17 are one list: $named"
