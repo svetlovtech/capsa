@@ -79,7 +79,7 @@ The console answers a loopback peer under a loopback name in `Host` alone, so be
 
 The database is PostgreSQL 17 with pgvector and pg_textsearch; [docs/postgresql.md](docs/postgresql.md) is the store's contract. The compose file starts one from the repository's image, and an existing instance is prepared by `capsa init`. Its server preloads `pg_stat_statements` and `auto_explain` too — where the time goes: `pg_stat_statements` is on, and `auto_explain` is loaded and off ([docs/postgresql.md](docs/postgresql.md) §1); `capsa init` adds neither to an existing instance: an administrator sets them there by hand. The connection string goes in `CAPSA_DATABASE_URL`, and the database's port is on loopback alone: whoever holds the role's connection string reads the store, and [docs/hardening.md](docs/hardening.md) says what to add. capsa links its database driver pgx (MIT, [docs/licenses/README.md](docs/licenses/README.md)) and neither links nor ships the server.
 
-From a binary, `capsa init` does the setup in one command ([the CLI reference](#cli-reference)):
+From a binary, `capsa init` does the setup in one command ([the CLI reference](#cli-reference)). A person at a terminal runs `capsa init` alone and is asked the way: the database, the port when the one named is taken, and a home that already holds an env file. An agent passes the flags; the block below is for it:
 
 ```bash
 # the env file, a server on 127.0.0.1:8116, the console's login, two tokens (shown once), an import, the client's entry
