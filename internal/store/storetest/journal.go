@@ -13,6 +13,7 @@ import (
 // Journal is the suite of the journal, through the store: what a row keeps, how a page and its filters read,
 // what the retention deletes, and that the database refuses a kind that is not one of the two.
 func Journal(t *testing.T, newStore Factory) {
+	t.Helper()
 	ctx := t.Context()
 	r := newStore(t)
 	at := time.Date(2026, 12, 11, 19, 0, 0, 0, time.UTC)
@@ -20,8 +21,8 @@ func Journal(t *testing.T, newStore Factory) {
 	tool := store.JournalEntry{At: at, TokenID: "tok-1", Actor: "agent", Kind: store.JournalTool, Name: "memory_search", Bundle: "notes", Status: store.JournalAnswered, Ms: 12}
 	route := store.JournalEntry{At: at.Add(time.Second), TokenID: "tok-2", Actor: "admin:ops", Kind: store.JournalAPI, Name: "GET /api/admin/bundles/{slug}/concepts", Status: "404", Ms: 3}
 	old := store.JournalEntry{At: older, TokenID: "tok-1", Actor: "agent", Kind: store.JournalTool, Name: "memory_whoami", Status: store.JournalRefused, Ms: 0}
-	for _, e := range []store.JournalEntry{old, tool, route} {
-		require.NoError(t, r.Journal(ctx, e))
+	for _, e := range []*store.JournalEntry{&old, &tool, &route} {
+		require.NoError(t, r.Journal(ctx, *e))
 	}
 
 	t.Run("a page is the rows after the cursor, oldest first, and the head", func(t *testing.T) {

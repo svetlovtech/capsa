@@ -19,8 +19,9 @@ const journalColumns = `seq, at, token_id, actor, kind, name, COALESCE(bundle, '
 
 // journalPageSQL reads one page of the journal and the head — the newest number a row took — in one statement,
 // so the two are one snapshot. cond is made of this file's constants; every value is a parameter. An empty page
-// answers one row of NULLs beside the head, so the outer select reads the page through COALESCE.
-const journalPageSQL = `SELECT COALESCE(p.seq, 0), p.at, COALESCE(p.token_id, ''), COALESCE(p.actor, ''), COALESCE(p.kind, ''),
+// answers one row of NULLs beside the head: the page's columns come back empty, and seq comes back NULL,
+// which is how journalRows tells that row from a call's.
+const journalPageSQL = `SELECT p.seq, p.at, COALESCE(p.token_id, ''), COALESCE(p.actor, ''), COALESCE(p.kind, ''),
 	COALESCE(p.name, ''), COALESCE(p.bundle, ''), COALESCE(p.status, ''), COALESCE(p.ms, 0), h.value
 FROM (SELECT COALESCE((SELECT seq FROM journal ORDER BY seq DESC LIMIT 1), 0) AS value) AS h
 LEFT JOIN (
@@ -28,7 +29,7 @@ LEFT JOIN (
 
 // Journal writes one call: the row alone, in a statement of its own, with no counter and no audit row. The
 // send options change nothing: the statement is always awaited by a caller that bounded its wait.
-func (s *Store) Journal(ctx context.Context, e store.JournalEntry, _ ...store.SendOption) error {
+func (s *Store) Journal(ctx context.Context, e store.JournalEntry, _ ...store.SendOption) error { //nolint:gocritic // the interface takes a row by value, as the usage's deltas are
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO journal (at, token_id, actor, kind, name, bundle, status, ms)
 		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8)`,
 		e.At.UTC(), e.TokenID, e.Actor, e.Kind, e.Name, e.Bundle, e.Status, e.Ms); err != nil {
@@ -65,7 +66,7 @@ func (s *Store) JournalPage(ctx context.Context, since int64, limit int, kind, t
 
 // journalRows reads the statement's page and the head. An empty page is an empty list.
 func (s *Store) journalRows(ctx context.Context, statement string, args ...any) (rows []store.JournalEntry, head int64, err error) {
-	r, err := s.db.QueryContext(ctx, statement, args...) //nolint:gosec // the statement is made of this file's constants; every value is a parameter
+	r, err := s.db.QueryContext(ctx, statement, args...) // the statement is made of this file's constants; every value is a parameter
 	if err != nil {
 		return nil, 0, fmt.Errorf("journal: %w", mapErr(err))
 	}

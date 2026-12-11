@@ -15,7 +15,9 @@ import (
 // The journal on the API: one recorder around every route of /api/v1 and /api/admin, inside the bearer gate —
 // the token is known there, and a call the gate refuses (no credentials, a scope the token lacks) is no row.
 // After the answer a row carries the method and the route's pattern, never the raw path: a path holds a slug
-// or a concept's path, and the slug alone is kept, from the route's own {slug}.
+// or a concept's path, and the slug alone is kept — the route's own {slug}, and where the route has none, the
+// bundle its query names (the search, the change feed). The actor is the token's name as the audit log carries
+// it on this door.
 
 // maxSlugArg is the longest slug a row keeps, in characters: a slug is short, and the rest of a path is
 // never read.
@@ -49,11 +51,14 @@ func journaled(svc *service.Service, name string, h http.HandlerFunc) http.Handl
 			return
 		}
 		slug := r.PathValue("slug")
+		if slug == "" {
+			slug = r.URL.Query().Get("bundle")
+		}
 		if utf8.RuneCountInString(slug) > maxSlugArg {
 			slug = ""
 		}
 		svc.Journal(r.Context(), store.JournalEntry{
-			At: start, TokenID: tok.ID, Actor: tok.Name, Kind: store.JournalAPI, Name: name, Bundle: slug,
+			At: start, TokenID: tok.ID, Actor: adminActor(r), Kind: store.JournalAPI, Name: name, Bundle: slug,
 			Status: strconv.Itoa(sw.status), Ms: int(time.Since(start).Milliseconds()),
 		})
 	}

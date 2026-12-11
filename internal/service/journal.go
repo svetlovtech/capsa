@@ -37,7 +37,7 @@ type JournalPage struct {
 // Journal writes one call's row. A row with no token is not written: a call refused before a token is known
 // writes nothing. The service returns no error: the call was answered, and a row the store could not take is
 // counted and one line at debug.
-func (s *Service) Journal(ctx context.Context, e store.JournalEntry) {
+func (s *Service) Journal(ctx context.Context, e store.JournalEntry) { //nolint:gocritic // a row is passed on to the store as it was made
 	if e.TokenID == "" {
 		return
 	}

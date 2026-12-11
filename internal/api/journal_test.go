@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,7 +21,7 @@ const journalMarked = "JRN1-MARK-7f3a9c-e5b2"
 // pattern — never the raw path — the slug, the status and a wall time; the journal's own read is no row; and
 // the route is the administrator's alone.
 func TestJournalKeepsACallOfTheAPI(t *testing.T) {
-	svc, h, admin := adminAPI(t)
+	svc, h, _ := adminAPI(t)
 	// /api/v1 takes each route's least scope: a token of the three scopes walks both doors.
 	admin, _, err := svc.CreateToken(t.Context(), nameTest, "journal-writer", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
 	require.NoError(t, err)
@@ -52,7 +53,7 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 		assert.Equal(t, w.status, row.Status, "row %d", i)
 		assert.Equal(t, store.JournalAPI, row.Kind, "row %d", i)
 		assert.NotEmpty(t, row.TokenID, "row %d: the token of the call", i)
-		assert.NotEmpty(t, row.Actor, "row %d: the token's name", i)
+		assert.True(t, strings.HasPrefix(row.Actor, "admin:"), "row %d: the name the audit log gives the token, %q", i, row.Actor)
 		assert.GreaterOrEqual(t, row.Ms, 0, "row %d: a wall time", i)
 	}
 	assert.NotContains(t, second.raw, journalMarked, "a concept's path and a query are in no column")

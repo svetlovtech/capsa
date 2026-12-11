@@ -221,8 +221,9 @@ func respond(w http.ResponseWriter, v any, err error) {
 // where it was given, ErrInvalidSection an edit that cannot be made,
 // ErrTaskBody a section edit of a task, ErrInvalidUsageDays a number of days the
 // usage route does not answer, ErrInvalidSort a listing by reads asked to be
-// ordered by what is not one of its orders, or sent a cursor of another listing;
-// ErrSectionNotFound — a heading the body
+// ordered by what is not one of its orders, or sent a cursor of another listing,
+// ErrInvalidJournalKind a page of the journal asked for a kind that is neither a
+// tool's nor a route's; ErrSectionNotFound — a heading the body
 // does not have — is 404, like a version that is no version.
 func errorStatus(err error) int {
 	status := http.StatusInternalServerError
@@ -241,7 +242,7 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup), errors.Is(err, service.ErrInvalidTokenName),
 		errors.Is(err, service.ErrInvalidVersion), errors.Is(err, service.ErrTaskBody),
 		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidStale), errors.Is(err, service.ErrInvalidTime), errors.Is(err, service.ErrInvalidUsageDays),
-		errors.Is(err, service.ErrInvalidSort):
+		errors.Is(err, service.ErrInvalidSort), errors.Is(err, service.ErrInvalidJournalKind):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
