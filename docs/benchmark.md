@@ -16,10 +16,10 @@ One kind of figure stands here, and it says who measured it and what a reader ca
 
 | Search | R@1 | R@3 | R@5 | R@10 | MRR@10 |
 |---|---|---|---|---|---|
-| The word search, the default under `simple` | 25.7 % | 42.9 % | **52.9 %** | 62.9 % | 0.375 |
-| The same with `CAPSA_FTS_NORM=1` (opt-in) | 27.1 % | 52.9 % | **58.6 %** | 65.7 % | 0.410 |
+| `CAPSA_FTS_NORM=0`: the word search over a chunk's text under `simple` | 25.7 % | 42.9 % | **52.9 %** | 62.9 % | 0.375 |
+| The word search, the default: the normalised words | 27.1 % | 52.9 % | **58.6 %** | 65.7 % | 0.410 |
 
-R@5 by category (hits, of 15 · 15 · 15 · 10 · 10 · 5): the default 6 · 8 · 11 · 2 · 8 · 2; with the normalisation 7 · 10 · 11 · 2 · 7 · 4.
+R@5 by category (hits, of 15 · 15 · 15 · 10 · 10 · 5): with `CAPSA_FTS_NORM=0`, 6 · 8 · 11 · 2 · 8 · 2; with the normalisation, the default, 7 · 10 · 11 · 2 · 7 · 4.
 
 **The conditions.** The private corpus of [the method](#the-method), and nothing asked of a provider. The word search runs under `simple`, on the extensions the database image pins ([Dockerfile.db](../Dockerfile.db): PostgreSQL 17, pgvector 0.8.7, pg_textsearch 1.6.1).
 

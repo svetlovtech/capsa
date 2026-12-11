@@ -288,8 +288,8 @@ One private corpus, measured on PostgreSQL through the product — one `memory_s
 
 | Search | R@1 | R@3 | R@5 | R@10 | MRR@10 |
 | --- | --- | --- | --- | --- | --- |
-| By words: BM25 over a chunk's text, no embeddings endpoint | 25.7 % | 42.9 % | 52.9 % | 62.9 % | 0.375 |
-| The same with `CAPSA_FTS_NORM=1` (opt-in) | 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 |
+| By words with `CAPSA_FTS_NORM=0`: BM25 over a chunk's text as it was written | 25.7 % | 42.9 % | 52.9 % | 62.9 % | 0.375 |
+| By words, the default: BM25 over the normalised words | 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 |
 
 No figure of the vector search or of the hybrid, the default, stands in the benchmark on this store yet: each is added when it is measured through the product.
 
