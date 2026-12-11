@@ -479,13 +479,13 @@ scripts/thirdparty.sh              # the licences of what the binary bundles; no
 # PG_BIN starts a child process, PG_IMAGE a container (the pinned image, pulled once); without one of the three
 # they skip, and say so — a skip is not a pass
 go test -race -shuffle=on -count=1 ./...
-go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/adminui/   # the unit packages alone
+go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/adminui/ ./internal/mcp/   # the unit packages alone
 PG_IMAGE=ghcr.io/svetlovtech/capsa-db:17 go test -race -count=1 -p 1 ./internal/store/postgres/   # the store's tests on PostgreSQL
 make cover                         # the same with a profile: the coverage of every package and the total
 make smoke                         # end-to-end: build, doctor, serve, import, MCP search, export
 ```
 
-The fourth kind runs over private material and skips without it, on purpose. The packages that need no server — `cmd/capsa`, the root package, `internal/adminui`, `okf`, `internal/embed`, `internal/rerank` and `internal/httpx` — are tested in CI on Windows, macOS and Linux too, built as the release builds them (`cli-platforms` in `ci.yml`; what needs a server, or what cannot stand on that system's filesystem, skips there and is counted, never passed: `scripts/test-counts.py`). Before a change is reported: `golangci-lint fmt`, `golangci-lint run` (0 issues), `go vet`, `go build`. Then the suite with a server configured, the skips counted. These are the gates of AGENTS.md §7, which CI runs too. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions; [AGENTS.md](AGENTS.md) says the same for coding agents. [docs/design.md](docs/design.md) has the architecture and every decision: one process over one database, `internal/store/postgres` the only package that speaks to it. [docs/releases.md](docs/releases.md) is how a release is cut.
+The fourth kind runs over private material and skips without it, on purpose. The packages that need no server — `cmd/capsa`, the root package, `internal/adminui`, `okf`, `internal/embed`, `internal/rerank`, `internal/httpx` and `internal/mcp` — are tested in CI on Windows, macOS and Linux too, built as the release builds them (`cli-platforms` in `ci.yml`; what needs a server, or what cannot stand on that system's filesystem, skips there and is counted, never passed: `scripts/test-counts.py`). Before a change is reported: `golangci-lint fmt`, `golangci-lint run` (0 issues), `go vet`, `go build`. Then the suite with a server configured, the skips counted. These are the gates of AGENTS.md §7, which CI runs too. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions; [AGENTS.md](AGENTS.md) says the same for coding agents. [docs/design.md](docs/design.md) has the architecture and every decision: one process over one database, `internal/store/postgres` the only package that speaks to it. [docs/releases.md](docs/releases.md) is how a release is cut.
 
 ## Roadmap
 
