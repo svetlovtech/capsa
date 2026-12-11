@@ -192,6 +192,7 @@ func TestLintFormats(t *testing.T) {
 
 // A bundle-level finding has no line and the bundle itself is `-`.
 func TestLintTextOfBundleLevel(t *testing.T) {
+	requireCaseSensitive(t)
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "concepts", "a"), 0o755))
 	write := func(p, c string) {
@@ -629,4 +630,19 @@ func TestLintExclude(t *testing.T) {
 	_, err = cliRun(t, cmdLint, flagSlug, "kb", "--exclude", "joy.md")
 	assert.Equal(t, 2, exitCode(err))
 	assert.ErrorContains(t, err, "--exclude is read against --dir")
+}
+
+// requireCaseSensitive skips the test where two files cannot differ by case alone — the filesystem of Windows, and
+// of macOS as it comes, keeps one of the two. The same probe as the okf package's own tests.
+func requireCaseSensitive(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	lower, upper := filepath.Join(dir, "probe"), filepath.Join(dir, "PROBE")
+	require.NoError(t, os.WriteFile(lower, []byte("lower"), 0o600))
+	require.NoError(t, os.WriteFile(upper, []byte("upper"), 0o600))
+	text, err := os.ReadFile(lower)
+	require.NoError(t, err)
+	if string(text) == "upper" {
+		t.Skip("two files cannot differ by case alone on this filesystem: the second replaced the first")
+	}
 }
