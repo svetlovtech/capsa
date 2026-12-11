@@ -276,8 +276,9 @@ func restoreDatabase(ctx context.Context, file *os.File, db *sql.DB, d DatabaseB
 		return fmt.Errorf("the archive's manifest does not name the sequences of the schema: %s", strings.Join(names, ", "))
 	}
 	for _, seq := range seqs {
+		// A sequence is named to setval as text — its qualified, quoted name — for an identifier there is read as a column.
 		q := pgx.Identifier{schema, seq.Name}.Sanitize()
-		if _, err := tx.ExecContext(ctx, `SELECT setval(`+q+`, $1, $2)`, seq.Last, seq.Called); err != nil {
+		if _, err := tx.ExecContext(ctx, `SELECT setval($1::regclass, $2, $3)`, q, seq.Last, seq.Called); err != nil {
 			return fmt.Errorf("the sequence %s: %w", seq.Name, mapErr(err))
 		}
 	}

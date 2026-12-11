@@ -20,7 +20,7 @@ func TestBackupAndRestoreCommands(t *testing.T) {
 	clearSettings(t)
 	smoke, err := filepath.Abs("../../testdata/smoke")
 	require.NoError(t, err)
-	from := testdb.NewPG(t)
+	from := extendedDatabase(t)
 	t.Setenv(envDatabaseURL, from.URL)
 	code, out := runArgs(t, "import", "--dir", smoke, "--slug", "smoke")
 	require.Equal(t, exitOK, code, out.stderr)
@@ -83,7 +83,7 @@ func TestBackupAndRestoreCommands(t *testing.T) {
 	assert.Equal(t, []string{"capsa.bak"}, entryNames(t, dir))
 
 	// Restore: into an empty database, and the archive's manifest is the answer.
-	to := testdb.NewPG(t)
+	to := extendedDatabase(t)
 	t.Setenv(envDatabaseURL, to.URL)
 	code, out = runArgs(t, "restore", archive)
 	require.Equal(t, exitOK, code, out.stderr)

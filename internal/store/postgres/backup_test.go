@@ -102,12 +102,13 @@ func seeded(t *testing.T) (*testdb.PG, *sql.DB, *Store, *store.Bundle) {
 	t.Helper()
 	p := testdb.NewPG(t)
 	db := p.DB(t)
+	withExtensions(t, db)
 	s, err := NewDim(t.Context(), db, uint(about.Width))
 	require.NoError(t, err)
 	b, err := s.UpsertBundle(t.Context(), "notes", "Notes", "", "1", nil)
 	require.NoError(t, err)
 	for i := range 12 {
-		r := storedWithLinks(t, s, b, fmt.Sprintf("notes/server-%02d.md", i),
+		r := withChunk(t, s, b, fmt.Sprintf("notes/server-%02d.md", i),
 			fmt.Sprintf("## Сервер %d\n\nРезервное копирование сервера: ошибка %d.", i, i), fmt.Sprintf("hash-%02d", i))
 		if i%3 == 0 {
 			// A vector of three numbers, made by the model the manifest names.
@@ -120,6 +121,37 @@ func seeded(t *testing.T) (*testdb.PG, *sql.DB, *Store, *store.Bundle) {
 		&store.AuditRow{Actor: "cli:token", Action: "token.create"})
 	require.NoError(t, err)
 	return p, db, s, b
+}
+
+// withChunk stores a concept of one chunk — its heading and text are what the word search reads — and answers it.
+func withChunk(t *testing.T, s *Store, b *store.Bundle, path, content, hash string) store.UpsertConceptResult {
+	t.Helper()
+	c, err := s.UpsertConceptIn(t.Context(), &store.Concept{BundleID: b.ID, Path: path, Type: "Note", Status: "stable",
+		Content: content, ContentHash: hash}, b, "editor", store.WriteOptions{Chunks: []store.ChunkInput{{Ord: 0, Heading: "Сервер", Text: content}}})
+	require.NoError(t, err)
+	return c
+}
+
+// emptyWithExtensions is a database of the test's own with the two extensions made in it and nothing else: what a
+// restore is pointed at.
+func emptyWithExtensions(t *testing.T) *testdb.PG {
+	t.Helper()
+	p := testdb.NewPG(t)
+	withExtensions(t, p.DB(t))
+	return p
+}
+
+// home is the database as the configuration's home one.
+func home(p *testdb.PG) Source { return Source{Name: HomeName, URL: p.URL} }
+
+// withExtensions makes, in the test's database, the two the schema needs: a database of testdb carries neither.
+func withExtensions(t *testing.T, db *sql.DB) {
+	t.Helper()
+	for _, extension := range []string{VectorExt, TextSearchExt} {
+		if _, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension); err != nil {
+			t.Fatalf("the extension %s: %v", extension, err)
+		}
+	}
 }
 
 // The round trip. A backup holds every row of every table — vectors and words among them, as the bytes of a second
@@ -136,7 +168,7 @@ func TestBackupRestoresIntoAnEmptyDatabase(t *testing.T) {
 	assert.Contains(t, d.Extensions, VectorExt)
 	assert.Contains(t, d.Extensions, TextSearchExt)
 	assert.NotEmpty(t, d.Sequences, "the identity counters are carried")
-	assert.Equal(t, "capsa", d.Name)
+	assert.Equal(t, HomeName, d.Name)
 	var total int64
 	for _, tb := range d.Tables {
 		total += tb.Rows
@@ -144,9 +176,9 @@ func TestBackupRestoresIntoAnEmptyDatabase(t *testing.T) {
 	assert.Equal(t, total, m.Rows)
 	assert.Regexp(t, `^[0-9a-f]{64}$`, m.SHA256)
 
-	to := testdb.NewPG(t)
+	to := emptyWithExtensions(t)
 	target := to.DB(t)
-	got, err := restoreOf(t, path, Source{Name: HomeName, URL: to.URL})
+	got, err := restoreOf(t, path, home(to))
 	require.NoError(t, err)
 	assert.Equal(t, m, got, "the manifest answers, as the archive's")
 
@@ -161,7 +193,8 @@ func TestBackupRestoresIntoAnEmptyDatabase(t *testing.T) {
 	assert.Equal(t, sequenceStates(t, db, d), sequenceStates(t, target, d), "the counters stand where they stood")
 	assert.Equal(t, ledger(t, db), ledger(t, target), "the ledger is as it was")
 
-	// The words find the same, in the same order, at the same score.
+	// The words find the same, in the same order. The score is not compared: BM25's is made over the index's own
+	// statistics, which a rebuilt index — a restore's, a REINDEX's — makes anew.
 	restored, err := New(t.Context(), target)
 	require.NoError(t, err)
 	before, after := wordHits(t, s, b.ID, "сервер", 5), wordHits(t, restored, b.ID, "сервер", 5)
@@ -170,7 +203,7 @@ func TestBackupRestoresIntoAnEmptyDatabase(t *testing.T) {
 	for i := range before {
 		assert.Equal(t, before[i].Path, after[i].Path)
 		assert.Equal(t, before[i].Text, after[i].Text)
-		assert.InDelta(t, before[i].Score, after[i].Score, 1e-5)
+		assert.Positive(t, after[i].Score)
 	}
 
 	// The bytes of every table of the restored database are those of the first: vectors, hashes and logs with them.
@@ -214,34 +247,37 @@ func mustOpen(t *testing.T, path string) *os.File {
 }
 
 // A database that is not empty is refused with nothing written; so is a file that is not the archive it says it is.
+// Each case has a database of its own: the first fills its own with the schema.
 func TestRestoreRefuses(t *testing.T) {
 	from, _, _, _ := seeded(t)
 	path, m := backupOf(t, Source{Name: HomeName, URL: from.URL})
-	live := Source{Name: HomeName, URL: testdb.NewPG(t).URL}
 
 	t.Run("a database that holds a table", func(t *testing.T) {
+		live := home(emptyWithExtensions(t))
 		db, err := Open(live.URL)
 		require.NoError(t, err)
-		defer db.Close()
+		defer func() { _ = db.Close() }()
 		_, err = New(t.Context(), db)
 		require.NoError(t, err)
 		was := countsOf(t, db, m.Databases[0])
 		_, err = restoreOf(t, path, live)
 		require.ErrorIs(t, err, ErrNotEmpty)
-		assert.Contains(t, err.Error(), "home")
+		assert.Contains(t, err.Error(), HomeName)
 		assert.Equal(t, was, countsOf(t, db, m.Databases[0]), "nothing changed")
 	})
 
 	t.Run("a byte changed", func(t *testing.T) {
-		damaged := rewrite(t, path, func(b []byte) { b[len(b)-1] ^= 0xff })
-		untouched(t, live)
+		live := home(emptyWithExtensions(t))
+		damaged := rewrite(t, path, func(b []byte) []byte { b[len(b)-1] ^= 0xff; return b })
 		_, err := restoreOf(t, damaged, live)
 		require.ErrorIs(t, err, ErrDamaged)
+		assert.Contains(t, err.Error(), "digest")
 		untouched(t, live)
 	})
 
 	t.Run("cut short", func(t *testing.T) {
-		cut := rewrite(t, path, func(b []byte) { copy(b, b[:len(b)/3]) })
+		live := home(emptyWithExtensions(t))
+		cut := rewrite(t, path, func(b []byte) []byte { return b[:len(b)/3] })
 		_, err := restoreOf(t, cut, live)
 		require.ErrorIs(t, err, ErrDamaged)
 		assert.Contains(t, err.Error(), "cut short")
@@ -249,7 +285,8 @@ func TestRestoreRefuses(t *testing.T) {
 	})
 
 	t.Run("cut in the manifest", func(t *testing.T) {
-		cut := rewrite(t, path, func(b []byte) { copy(b, b[:40]) })
+		live := home(emptyWithExtensions(t))
+		cut := rewrite(t, path, func(b []byte) []byte { return b[:40] })
 		_, err := restoreOf(t, cut, live)
 		require.ErrorIs(t, err, ErrDamaged)
 		assert.Contains(t, err.Error(), "manifest")
@@ -259,14 +296,15 @@ func TestRestoreRefuses(t *testing.T) {
 	t.Run("another file", func(t *testing.T) {
 		other := filepath.Join(t.TempDir(), "notes.bak")
 		require.NoError(t, os.WriteFile(other, []byte("PGDMP, not a backup of capsa"), 0o600))
-		_, err := restoreOf(t, other, live)
+		_, err := restoreOf(t, other, home(emptyWithExtensions(t)))
 		require.ErrorIs(t, err, ErrNotArchive)
 	})
 
 	t.Run("a database the configuration does not name", func(t *testing.T) {
+		live := home(emptyWithExtensions(t))
 		_, err := restoreOf(t, path, Source{Name: "notes", URL: live.URL})
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "home")
+		assert.Contains(t, err.Error(), HomeName)
 		untouched(t, live)
 	})
 }
@@ -276,18 +314,17 @@ func untouched(t *testing.T, target Source) {
 	t.Helper()
 	db, err := Open(target.URL)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	assert.False(t, hasTable(t, db, ledgerTable))
 }
 
-// rewrite copies the archive to another file with its bytes changed by change.
-func rewrite(t *testing.T, path string, change func([]byte)) string {
+// rewrite copies the archive to another file with its bytes as change answers them: changed, or fewer.
+func rewrite(t *testing.T, path string, change func([]byte) []byte) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
 	require.NoError(t, err)
-	change(b)
 	out := filepath.Join(t.TempDir(), "capsa.bak")
-	require.NoError(t, os.WriteFile(out, b, 0o600))
+	require.NoError(t, os.WriteFile(out, change(b), 0o600))
 	return out
 }
 
@@ -361,24 +398,25 @@ func TestRestoreOfAnOlderLedger(t *testing.T) {
 	}
 	lastKept := kept[len(kept)-1]
 
-	// A database as that capsa left it, with a row of its own.
+	// A database as that capsa left it: its ledger alone — none of today's files — with a bundle and a concept. The
+	// store stands on it without New, which would bring the ledger to today's.
 	old := testdb.NewPG(t)
 	oldDB := old.DB(t)
+	withExtensions(t, oldDB)
 	require.NoError(t, Apply(t.Context(), oldDB, older))
-	oldStore, err := NewDim(t.Context(), oldDB, 0)
-	require.NoError(t, err)
+	oldStore := &Store{db: oldDB, normRefresh: normRefreshEvery}
 	b, err := oldStore.UpsertBundle(t.Context(), "notes", "Notes", "", "1", nil)
 	require.NoError(t, err)
-	storedWithLinks(t, oldStore, b, "notes/one.md", "## Один\n\nСервер.", "hash-one")
+	withChunk(t, oldStore, b, "notes/one.md", "## Один\n\nСервер.", "hash-one")
 
 	path, m := backupOf(t, Source{Name: HomeName, URL: old.URL})
 	d := m.Databases[0]
 	assert.Len(t, d.Ledger, len(kept))
 	assert.Equal(t, lastKept.Version, d.Ledger[len(d.Ledger)-1].Version)
 
-	to := testdb.NewPG(t)
+	to := emptyWithExtensions(t)
 	target := to.DB(t)
-	_, err = restoreOf(t, path, Source{Name: HomeName, URL: to.URL})
+	_, err = restoreOf(t, path, home(to))
 	require.NoError(t, err)
 	var carried int
 	require.NoError(t, target.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -405,7 +443,9 @@ func TestRestoreOfAnOlderLedger(t *testing.T) {
 		want = append(want, m.Version)
 	}
 	assert.Equal(t, want, versions)
-	assert.True(t, hasTable(t, target, all[len(all)-1].Name), "and the last file's table is there")
+	made := tableNames(createTable, all[len(all)-1].sql)
+	require.NotEmpty(t, made, "the last file makes a table, and the open made it")
+	assert.True(t, hasTable(t, target, made[0]))
 	var concepts int64
 	i := slices.IndexFunc(d.Tables, func(tb TableCount) bool { return tb.Name == "concepts" })
 	require.NoError(t, target.QueryRowContext(t.Context(), `SELECT count(*) FROM concepts`).Scan(&concepts))
