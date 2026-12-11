@@ -30,10 +30,6 @@ type ChangeTick struct {
 	Actor string
 }
 
-// ChangeKinds is the feed's kinds, in the feed's own order: the order the
-// console stacks them in.
-func ChangeKinds() []string { return slices.Clone(changeActions) }
-
 // ChangeTicks walks the change feed back from its head to since: the rows
 // the feed shows (its kinds; a write that changed something), of the given
 // bundles only — none given, every bundle; given, a row of another bundle,
