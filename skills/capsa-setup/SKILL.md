@@ -56,8 +56,9 @@ The flags, one a line:
   and its database, creates vector and pg_textsearch in it, and brings the schema. The superuser's address is
   kept nowhere; the env file takes the role's connection string.
 - [ ] On that instance PROPOSE `pg_stat_statements` and `auto_explain` — where the time goes, without a load test; `capsa init` installs neither.
-  On a yes, three commands: `shared_preload_libraries = 'pg_textsearch,pg_stat_statements,auto_explain'` (and any library the line already names) with
-  `auto_explain.log_parameter_max_length = 0` and `auto_explain.log_min_duration = 1s` beside it, in the server's configuration (a managed platform: the provider's console) — never the library
+  On a yes, three settings by `ALTER SYSTEM SET` — the way `capsa init` wrote the line, and a value it wrote stands over `postgresql.conf` (a managed platform: the provider's console) —
+  `shared_preload_libraries = 'pg_textsearch,pg_stat_statements,auto_explain'` (and any library the line already names) with `pg_stat_statements.track_utility = off`,
+  `auto_explain.log_parameter_max_length = 0` and `auto_explain.log_min_duration = 1s` beside it — never the library
   without the guard: the default writes a statement's parameters into the server's log, and they are content; then the server's restart; then
   `CREATE EXTENSION pg_stat_statements;` in capsa's database, as a superuser. A `no` is an answer: nothing waits for it ([docs/postgresql.md](../../docs/postgresql.md) §1).
 - [ ] If the run names packages: install `postgresql-17-pgvector` and `postgresql-17-pg-textsearch` —

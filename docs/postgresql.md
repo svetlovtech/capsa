@@ -31,9 +31,13 @@ it and it holds no key.
   is not in the image. It goes on the server's command line — with two more
   of PostgreSQL's own in the image's package, and the guard beside them:
   `postgres -c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain
-  -c auto_explain.log_parameter_max_length=0 -c auto_explain.log_min_duration=1s`;
-  an administrator of an existing instance writes the same once in
-  `postgresql.conf`. The guard is never left out: by default
+  -c pg_stat_statements.track_utility=off -c auto_explain.log_parameter_max_length=0
+  -c auto_explain.log_min_duration=1s`;
+  an administrator of an existing instance sets the same where the server
+  reads it — on a self-managed one `ALTER SYSTEM SET`, the way `capsa init`
+  wrote `pg_textsearch`'s line, and a value it wrote stands over
+  `postgresql.conf` — and restarts the server: the list is read at a start
+  alone. The guard is never left out: by default
   (`auto_explain.log_parameter_max_length = -1`) auto_explain writes every
   parameter of a slow statement into the server's log — PostgreSQL 17's
   documentation, read on 2026-12-11: «A value of -1 (the default) logs the
@@ -57,7 +61,8 @@ To build it from the tree and run it:
 docker build -f Dockerfile.db -t capsa-db:local .
 docker run --rm -e POSTGRES_HOST_AUTH_METHOD=trust capsa-db:local \
   postgres -c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain \
-  -c auto_explain.log_parameter_max_length=0 -c auto_explain.log_min_duration=1s
+  -c pg_stat_statements.track_utility=off -c auto_explain.log_parameter_max_length=0 \
+  -c auto_explain.log_min_duration=1s
 ```
 
 `.github/workflows/db-image.yml` builds the image and pushes it to GHCR with
@@ -73,20 +78,27 @@ above, show where the time goes without a load test: `pg_stat_statements`
 and `auto_explain`. Nothing here is measured, and no figure of an
 installation is claimed.
 
-`pg_stat_statements` counts every statement the server ran, with its text:
-a constant is a parameter symbol there (`$1`), never a value. In capsa's
-database, as a superuser, the statements the time went to:
+`pg_stat_statements` counts the store's statements the server ran — `SELECT`,
+`INSERT`, `UPDATE`, `DELETE` — with their text: a constant is a parameter
+symbol there (`$1`), never a value. A utility statement is not tracked
+(`pg_stat_statements.track_utility = off` on every command line above): its
+text is kept as it was written, and `capsa init` names a role's password in
+one. In capsa's database, as a superuser, the statements the time went to:
 
 ```sql
 SELECT query, calls, round(mean_exec_time::numeric, 2) AS mean_ms, rows
-  FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 20;
+  FROM pg_stat_statements
+  WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+  ORDER BY total_exec_time DESC LIMIT 20;
 ```
 
-A row high on the list is where the time went; the counts run since the
-extension's creation or the last reset:
+A row high on the list is where the time went. The view holds every
+database's statements, so the filter keeps another database's out; the
+counts run since the extension's creation or the last reset, of capsa's
+database alone:
 
 ```sql
-SELECT pg_stat_statements_reset();
+SELECT pg_stat_statements_reset(0, (SELECT oid FROM pg_database WHERE datname = current_database()), 0);
 ```
 
 `auto_explain` writes the plan of a statement that ran over a second into the
@@ -94,9 +106,12 @@ server's log. The line to look for is `LOG:  duration: … ms  plan:`; under
 it come the query's text and its estimated plan. The text carries no value —
 a parameter shows as `$1` — and `Query Parameters` prints nothing while
 `auto_explain.log_parameter_max_length` is `0`, as every start of the image's
-server in this repository has it and as it stays on any other: a test pins
-that a concept's body and a search's text reach neither the log nor
-`pg_stat_statements`.
+server in this repository has it and as it stays on any other. What is
+checked is the command line — a test reads it wherever the repository starts
+the server — and no test reads the log or the view for a value. A plan is
+not that line: a custom plan (a statement's first runs on a connection)
+prints a constant where the statement's text has a parameter — measured on
+the image on 2026-12-11, `Filter: (txt >= '…'::text)`.
 
 ## 2. The tests' server
 
