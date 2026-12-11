@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -261,4 +263,98 @@ func TestTheMatrixOfRights(t *testing.T) {
 		assert.True(t, asked[key], "a line of the matrix names a route the table has not: %s", key)
 	}
 	assert.Len(t, matrixOf, len(asked), "every route of the table has its line, and no line is spare")
+}
+
+// The door of the tool groups (docs/roles.md): a caller whose groups leave `tasks` out — the grant of a
+// session, the own groups of a token — is answered 403 on every route of that group, and what the matrix gives
+// on every other. The table is walked as the matrix's test walks it, with a stub in place of every handler, so
+// the status is the gate's and the door's alone.
+func TestTheDoorOfToolGroups(t *testing.T) {
+	svc, server, _ := adminAPI(t)
+	h := NewHandler(svc)
+	_ = newMatrixCallers(t, svc, server)
+	const actor, peer = "cli:test", "127.0.0.2:4000"
+	for _, slug := range []string{"door", "free"} {
+		_, err := svc.CreateBundle(t.Context(), actor, slug, "", "")
+		require.NoError(t, err)
+	}
+	// A member at write whose grant names the lint group alone on one base and every group on another.
+	_, err := svc.AddUserAs(t.Context(), actor, "notasks", alicePassword, service.RoleUser, []string{"door:write:lint", "free:write"})
+	require.NoError(t, err)
+	session := signIn(t, server, "notasks", peer)
+	// A token with every scope that names the lint group alone: the same door, for a bearer.
+	plaintext, _, err := svc.CreateTokenWithGroups(t.Context(), actor, "door-lint",
+		[]string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil, []string{"lint"})
+	require.NoError(t, err)
+
+	routes := h.routes()
+	stub := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	for i := range routes {
+		routes[i].h = stub
+	}
+	mux := http.NewServeMux()
+	mountTable(mux, routes, h.gates)
+	ask := func(method, path, cookie, token string) (int, string) {
+		req := from(t, method, path, "")
+		if cookie != "" {
+			carrying(req, cookie)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := write(mux, req)
+		return rec.Code, refusalDetail(rec)
+	}
+	// aWriter is what the matrix answers a member at write on a base they are given: allowed is the stub's.
+	aWriter := func(key string) string { return strings.Fields(matrixOf[key])[2] }
+	behind := func(status int, line string) bool {
+		return line == allowed && !slices.Contains([]int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound}, status)
+	}
+	for _, rt := range routes {
+		if rt.planned {
+			continue
+		}
+		key := rt.method + " " + rt.pattern
+		require.Contains(t, service.TokenGroups, rt.group, "%s names a tool group of the five", key)
+		onDoor, onFree := matrixPath(rt.pattern, "door"), matrixPath(rt.pattern, "free")
+		if rt.admin {
+			line := aWriter(key)
+			status, detail := ask(rt.method, Prefix+onDoor, session, "")
+			if rt.group == mcp.GroupTasks {
+				// A route of the group the grant leaves out: 403 — naming the group where the level lets them in.
+				assert.Equal(t, http.StatusForbidden, status, "the session on %s, a route of the group left out: %s", key, detail)
+				if line == allowed {
+					assert.Contains(t, detail, `"tasks"`, "the session on %s: the refusal names the group", key)
+				}
+			} else if line == allowed {
+				assert.True(t, behind(status, line), "the session on %s: %d %s", key, status, detail)
+			} else {
+				assert.Equal(t, line, strconv.Itoa(status), "the session on %s: %s", key, detail)
+			}
+			// The same session on the base whose grant names every group: as the matrix says.
+			status, detail = ask(rt.method, Prefix+onFree, session, "")
+			if line == allowed {
+				assert.True(t, behind(status, line), "the session on the base of every group, %s: %d %s", key, status, detail)
+			} else {
+				assert.Equal(t, line, strconv.Itoa(status), "the session on the base of every group, %s: %s", key, detail)
+			}
+			// The token: the admin scope stands, and the door answers for the group.
+			status, detail = ask(rt.method, Prefix+onDoor, "", plaintext)
+			if rt.group == mcp.GroupTasks {
+				assert.Equal(t, http.StatusForbidden, status, "the token on %s: %s", key, detail)
+				assert.Contains(t, detail, `"tasks"`, "the token on %s: the refusal names the group", key)
+			} else {
+				assert.Equal(t, http.StatusOK, status, "the token on %s: %s", key, detail)
+			}
+		}
+		if rt.v1 {
+			status, detail := ask(rt.method, V1Prefix+onDoor, "", plaintext)
+			if rt.group == mcp.GroupTasks {
+				assert.Equal(t, http.StatusForbidden, status, "the token on /api/v1 %s: %s", key, detail)
+				assert.Contains(t, detail, `"tasks"`, "the token on /api/v1 %s: the refusal names the group", key)
+			} else {
+				assert.Equal(t, http.StatusOK, status, "the token on /api/v1 %s: %s", key, detail)
+			}
+		}
+	}
 }

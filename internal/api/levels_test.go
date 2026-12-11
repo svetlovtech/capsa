@@ -104,3 +104,40 @@ func TestASessionIsTheMembersLevelOnTheBase(t *testing.T) {
 	me = get(t, h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), admin))
 	assert.Equal(t, map[string]any{fieldLogin: userAlice, fieldRole: roleAdmin}, me.obj())
 }
+
+// A grant's tool groups are answered where its level is: /me and GET /bundles carry them, absent where the
+// grant names none. The door holds the session to them on the base the grant names (docs/roles.md).
+func TestAMembersGrantsAnswerTheirGroups(t *testing.T) {
+	svc, h, _ := adminAPI(t)
+	add(t, svc, userAlice)
+	for _, slug := range []string{"gate", "plain"} {
+		_, err := svc.CreateBundle(t.Context(), "cli:test", slug, "", "")
+		require.NoError(t, err)
+	}
+	_, err := svc.AddUserAs(t.Context(), "cli", "gated", alicePassword, service.RoleUser, []string{"gate:write:tasks,lint", "plain:read"})
+	require.NoError(t, err)
+	cookie := signIn(t, h, "gated", "127.0.0.2:4000")
+	as := func(method, path string) resp { return get(t, h, carrying(from(t, method, path, ""), cookie)) }
+
+	me := as(http.MethodGet, "/api/admin/me", "")
+	require.Equal(t, http.StatusOK, me.status, me.raw)
+	assert.JSONEq(t, `{"login":"gated","role":"user","bases":[{"slug":"gate","level":"write","groups":["tasks","lint"]},{"slug":"plain","level":"read"}]}`, me.raw)
+	listed := as(http.MethodGet, "/api/admin/bundles", "")
+	require.Equal(t, http.StatusOK, listed.status, listed.raw)
+	bySlug := map[string]map[string]any{}
+	for _, one := range listed.body.([]any) {
+		row := one.(map[string]any)
+		bySlug[row["slug"].(string)] = row
+	}
+	assert.Equal(t, []any{"tasks", "lint"}, bySlug["gate"]["groups"], listed.raw)
+	_, named := bySlug["plain"]["groups"]
+	assert.False(t, named, "a grant that names every group answers no groups")
+
+	// The door: a route of a group the grant leaves out is 403 naming the group, and the base is read still.
+	refused := as(http.MethodGet, "/api/admin/bundles/gate/tasks", "")
+	assert.Equal(t, http.StatusForbidden, refused.status, refused.raw)
+	assert.Contains(t, refused.obj()["detail"], `"tasks"`)
+	assert.Equal(t, http.StatusOK, as(http.MethodGet, "/api/admin/bundles/gate/concepts", "").status)
+	assert.NotEqual(t, http.StatusForbidden, as(http.MethodGet, "/api/admin/bundles/plain/tasks", "").status,
+		"a grant that names every group is held by no door")
+}
