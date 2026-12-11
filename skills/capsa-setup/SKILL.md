@@ -50,11 +50,16 @@ The flags, one a line:
 - `--yes` — a rerun over a home that holds an env file: the old one is a backup, and the login and
   the tokens that exist are kept.
 
-- [ ] With Docker: `capsa init --docker`
+- [ ] With Docker: `capsa init --docker` — then say, in one sentence, that the database's server preloads `pg_stat_statements` and `auto_explain` beside `pg_textsearch`: they show where the time goes, and no parameter of a statement reaches the server's log.
 - [ ] An existing instance: `capsa init --database <the superuser's address, given once>` — capsa writes the
   `shared_preload_libraries` line for the server's next start, makes the role `capsa` with a generated password
   and its database, creates vector and pg_textsearch in it, and brings the schema. The superuser's address is
   kept nowhere; the env file takes the role's connection string.
+- [ ] On that instance PROPOSE `pg_stat_statements` and `auto_explain` — where the time goes, without a load test; `capsa init` installs neither.
+  On a yes, three commands: `shared_preload_libraries = 'pg_textsearch,pg_stat_statements,auto_explain'` (and any library the line already names) with
+  `auto_explain.log_parameter_max_length = 0` and `auto_explain.log_min_duration = 1s` beside it, in the server's configuration (a managed platform: the provider's console) — never the library
+  without the guard: the default writes a statement's parameters into the server's log, and they are content; then the server's restart; then
+  `CREATE EXTENSION pg_stat_statements;` in capsa's database, as a superuser. A `no` is an answer: nothing waits for it ([docs/postgresql.md](../../docs/postgresql.md) §1).
 - [ ] If the run names packages: install `postgresql-17-pgvector` and `postgresql-17-pg-textsearch` —
   PostgreSQL's own repository, or a build; a managed instance: the provider's way. If it names a restart:
   restart PostgreSQL and run the same command again — it finishes. When it answers ready, `capsa doctor`

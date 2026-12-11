@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **capsa-db** — the database's server preloads `pg_stat_statements` and `auto_explain` beside `pg_textsearch`, wherever the repository starts the image: they show where the time goes without a load test, and the binary reads neither. `auto_explain` never comes without `auto_explain.log_parameter_max_length = 0`: its default writes every parameter of a slow statement into the server's log, and a parameter of capsa's is content — a test pins that neither the log nor `pg_stat_statements` carries one.
+
 ### Changed
 
 - **docs** — the landing says what capsa is, and its quick start names the password the compose file requires.

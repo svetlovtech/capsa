@@ -162,6 +162,13 @@ superuser's address, given once>` does what SQL can and names the rest:
 The superuser's address is kept nowhere: no file, no log, no error and no summary carries it.
 The env file takes the role's connection string.
 
+The image's server preloads two more of PostgreSQL's own, `pg_stat_statements` and
+`auto_explain`, which show where the time goes; `capsa init` writes neither. An
+administrator who adds `auto_explain` to a server of their own adds
+`auto_explain.log_parameter_max_length = 0` with it, always: the module's default writes
+every parameter of a statement over a second into the server's log, and a parameter of
+capsa's statements is content ([docs/postgresql.md](postgresql.md) §1).
+
 ## The checklist at the install
 
 Five lines, run once at the end of an install. [The setup skill](../skills/capsa-setup/SKILL.md)

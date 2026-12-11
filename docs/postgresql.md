@@ -28,10 +28,25 @@ it and it holds no key.
   `org.opencontainers.image.base.digest`, `io.github.svetlovtech.capsa-db.postgresql`,
   `.pgvector` and `.pg-textsearch`.
 - pg_textsearch must be preloaded before a server can create it, and the line
-  is not in the image. It goes on the server's command line,
-  `postgres -c shared_preload_libraries=pg_textsearch`; an administrator of an
-  existing instance writes it once in `postgresql.conf`.
+  is not in the image. It goes on the server's command line — with two more
+  of PostgreSQL's own in the image's package, and the guard beside them:
+  `postgres -c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain
+  -c auto_explain.log_parameter_max_length=0 -c auto_explain.log_min_duration=1s`;
+  an administrator of an existing instance writes the same once in
+  `postgresql.conf`. The guard is never left out: by default
+  (`auto_explain.log_parameter_max_length = -1`) auto_explain writes every
+  parameter of a slow statement into the server's log — PostgreSQL 17's
+  documentation, read on 2026-12-11: «A value of -1 (the default) logs the
+  parameter values in full. 0 disables logging of parameter values» — and a
+  parameter of capsa's statements is content: a concept's body, a search's
+  text. The second is a choice, not a measure: a statement over a second
+  gets its estimated plan in the log (`log_analyze` stays off).
 - Neither extension is a trusted one: `CREATE EXTENSION` is a superuser's.
+  `pg_stat_statements` is not either: `CREATE EXTENSION pg_stat_statements;`
+  is a superuser's, once in capsa's database. The compose file's first start
+  runs it; on a data directory made before the line, an administrator runs it
+  by hand. The binary reads neither of the two and needs neither: `capsa
+  doctor` does not ask for them.
 - The NOTICE of the three (their copyright lines and the PostgreSQL Licence)
   is copied into the image at `/usr/share/doc/capsa-db/NOTICE` from
   [licenses/CAPSA-DB-NOTICE.txt](licenses/CAPSA-DB-NOTICE.txt).
@@ -40,7 +55,9 @@ To build it from the tree and run it:
 
 ```bash
 docker build -f Dockerfile.db -t capsa-db:local .
-docker run --rm -e POSTGRES_HOST_AUTH_METHOD=trust capsa-db:local postgres -c shared_preload_libraries=pg_textsearch
+docker run --rm -e POSTGRES_HOST_AUTH_METHOD=trust capsa-db:local \
+  postgres -c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain \
+  -c auto_explain.log_parameter_max_length=0 -c auto_explain.log_min_duration=1s
 ```
 
 `.github/workflows/db-image.yml` builds the image and pushes it to GHCR with
@@ -48,6 +65,38 @@ two tags, `sha-<commit>` and `17`, when `Dockerfile.db`, its ignore file or
 the NOTICE changes on `main`, and by hand. On a pull request it builds and
 pushes nothing. The image is for linux/amd64 and runs on another processor
 architecture through emulation.
+
+### Where the time goes
+
+Two of PostgreSQL's own, in the image's package and on the command line
+above, show where the time goes without a load test: `pg_stat_statements`
+and `auto_explain`. Nothing here is measured, and no figure of an
+installation is claimed.
+
+`pg_stat_statements` counts every statement the server ran, with its text:
+a constant is a parameter symbol there (`$1`), never a value. In capsa's
+database, as a superuser, the statements the time went to:
+
+```sql
+SELECT query, calls, round(mean_exec_time::numeric, 2) AS mean_ms, rows
+  FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 20;
+```
+
+A row high on the list is where the time went; the counts run since the
+extension's creation or the last reset:
+
+```sql
+SELECT pg_stat_statements_reset();
+```
+
+`auto_explain` writes the plan of a statement that ran over a second into the
+server's log. The line to look for is `LOG:  duration: … ms  plan:`; under
+it come the query's text and its estimated plan. The text carries no value —
+a parameter shows as `$1` — and `Query Parameters` prints nothing while
+`auto_explain.log_parameter_max_length` is `0`, as every start of the image's
+server in this repository has it and as it stays on any other: a test pins
+that a concept's body and a search's text reach neither the log nor
+`pg_stat_statements`.
 
 ## 2. The tests' server
 

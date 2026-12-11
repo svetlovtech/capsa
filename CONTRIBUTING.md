@@ -14,9 +14,12 @@ From a clone to a passing pull request. How the pieces fit and why:
   empty database of its own. Three ways to name the server:
   `DATABASE_URL` adopts one that already runs (a superuser's role, with pgvector
   and pg_textsearch installed and pg_textsearch in `shared_preload_libraries`),
-  `PG_BIN` starts one as a child process from a binary of your own, and
-  `PG_IMAGE` runs a container — `ghcr.io/svetlovtech/capsa-db:17`, the
-  repository's database image, when none is named. The ways and what each
+  `PG_BIN` starts one as a child process from a binary of your own (the two
+  extensions and the modules `pg_stat_statements` and `auto_explain` installed
+  where the server finds them), and `PG_IMAGE` runs a container —
+  `ghcr.io/svetlovtech/capsa-db:17`, the repository's database image, when none
+  is named. A server the harness starts carries the three libraries and
+  auto_explain's guard, as the compose file does. The ways and what each
   needs: [docs/postgresql.md](docs/postgresql.md) §2. How the
   data is protected: [docs/hardening.md](docs/hardening.md).
 
