@@ -17,7 +17,7 @@ From a clone to a passing pull request. How the pieces fit and why:
   `PG_BIN` starts one as a child process from a binary of your own (the two
   extensions and the modules `pg_stat_statements` and `auto_explain` installed
   where the server finds them), and `PG_IMAGE` runs a container —
-  `ghcr.io/svetlovtech/capsa-db:17`, the repository's database image, when none
+  `ghcr.io/svetlovtech/capsa-pg:17`, the repository's database image, when none
   is named. A server the harness starts carries the three libraries, auto_explain
   loaded and off, and its guard, as the compose file does. The ways and what each
   needs: [docs/postgresql.md](docs/postgresql.md) §2. How the
