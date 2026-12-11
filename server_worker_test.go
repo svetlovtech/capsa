@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -305,4 +306,45 @@ func TestWorkerFoldsAndPrunesTheQueryLog(t *testing.T) {
 			assert.WithinDuration(t, time.Time{}.Add(tt.want.youngest), time.Time{}.Add(got.youngest), tolerance, "the youngest row's age")
 		})
 	}
+}
+
+// The worker makes the normalised words of the chunks that wait for them — written while CAPSA_FTS_NORM was off —
+// at its start: the pass ends with no chunk waiting, and the statistics say so before and after. With the setting
+// off the pass is the service's first line and sends nothing (the service's own test holds it): the store is then
+// the same, and the chunks wait as they were written.
+func TestWorkerMakesTheNormalisedWordsOfTheChunksThatWait(t *testing.T) {
+	st, _, _ := teststore.StoreOnDB(t)
+	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
+	off := NewServer(&Config{DatabaseURL: urlLocalDatabase}, nil)
+	require.NoError(t, off.Start(context.Background(), st, discard))
+	_, tok, err := off.svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	const content = "---\ntype: Note\n---\nРезервная копия настраивается файлом.\n"
+	for _, path := range []string{"off/one", "off/two", "off/three"} {
+		_, _, err = off.svc.PutConcept(t.Context(), tok, "kb", path, content)
+		require.NoError(t, err)
+	}
+	waiting, err := st.CountChunksWithoutNorm(t.Context())
+	require.NoError(t, err)
+	require.Positive(t, waiting, "written with the setting off: every chunk waits")
+
+	// On: the pass runs at start and ends with no chunk waiting.
+	logs := logSignal(make(chan string, 16))
+	on := NewServer(&Config{DatabaseURL: urlLocalDatabase, FTSNorm: true}, nil)
+	require.NoError(t, on.Start(context.Background(), st, slog.New(logs)))
+	stats, err := on.svc.Stats(t.Context())
+	require.NoError(t, err)
+	assert.EqualValues(t, waiting, stats.WordsWaiting, "before the pass")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = on.RunWorker(ctx) }()
+	logs.waitLog(t, "normalised words made")
+	now, err := st.CountChunksWithoutNorm(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, now, "the worker's pass ends with no chunk waiting")
+	cancel()
+	<-done
+	stats, err = on.svc.Stats(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, stats.WordsWaiting, "after the pass")
 }

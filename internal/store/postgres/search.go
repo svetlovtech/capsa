@@ -117,7 +117,9 @@ func (s *Store) vectorStatement(query []float32, f *store.Filter, allowed []stri
 // embedding provider answers. The word search names no language: the index is under PostgreSQL's own parser and the
 // configuration that lower-cases alone, the terms of the query are ORed, and the heading is not matched. The text
 // is a parameter: no syntax reaches a parser, and the index is named, as a prepared statement must name it. With
-// the normalisation on, the column read is text_norm and the query is made by the same normaliser (fts_norm.go).
+// the normalisation on, the column read is text_norm and the query is made by the same normaliser (fts_norm.go) —
+// from the moment no chunk of the database waits for its column; until then the text is read, as with the setting
+// off, and a chunk the pass has not reached is found as it was.
 func (s *Store) SearchFTS(ctx context.Context, text string, f *store.Filter, limit int) ([]store.Hit, error) {
 	if !hasTerm(text) {
 		return nil, nil
@@ -131,7 +133,9 @@ func (s *Store) SearchFTS(ctx context.Context, text string, f *store.Filter, lim
 		if s.normErr != nil {
 			return nil, s.normErr
 		}
-		column, indexName, asked = `k.text_norm`, normWordsIndex, normWords(text)
+		if !s.wordsReadText(ctx) {
+			column, indexName, asked = `k.text_norm`, normWordsIndex, normWords(text)
+		}
 	}
 	hits, err := s.wordsStatement(column, indexName, asked, f, allowed, limit).hits(ctx, s.db, "word search")
 	if err != nil {

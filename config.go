@@ -141,8 +141,9 @@ type Config struct {
 	// default) the concept's title before the text, service.RecipeV1 the breadcrumb
 	// and the text. A switch makes every vector again.
 	EmbeddingsRecipe string
-	// FTSNorm is the word search's opt-in normalisation (CAPSA_FTS_NORM=1): a chunk's
-	// words are normalised at the write into `text_norm`, under an index of their own.
+	// FTSNorm is the word search's normalisation (CAPSA_FTS_NORM), on by default: a
+	// chunk's words are normalised at the write into `text_norm`, under an index of their
+	// own. Off is the word search over a chunk's text as it was written.
 	FTSNorm bool
 	// UpdateCheck is whether `capsa serve` asks GitHub whether a newer release is
 	// out (CAPSA_UPDATE_CHECK=off turns it off): the one call capsa makes on its
@@ -310,8 +311,9 @@ func (c *Config) readEmbeddings() error {
 	return nil
 }
 
-// readSearch reads the word search's opt-in normalisation.
+// readSearch reads the word search's normalisation: on until CAPSA_FTS_NORM turns it off.
 func (c *Config) readSearch() error {
+	c.FTSNorm = true
 	if v := os.Getenv("CAPSA_FTS_NORM"); v != "" {
 		b, err := strconv.ParseBool(v)
 		if err != nil {

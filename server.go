@@ -145,6 +145,9 @@ func (s *Server) wire(st store.Store, provider embed.Provider, logger *slog.Logg
 		return err
 	}
 	s.svc = svc
+	// The store's switch is the service's: a write carries a chunk's normalised words and a search reads them
+	// under one setting. A store the configuration opened has it already; one given by hand takes it here.
+	st.SetNormalisedWords(s.cfg.FTSNorm)
 	// The writes of this process wake the change feed's reader as they commit.
 	st.SetWake(s.feed)
 	if name := svc.RerankerName(); name != "" {
@@ -223,9 +226,10 @@ func (s *Server) Handler() http.Handler {
 }
 
 // RunWorker does the server's periodic work every IndexInterval until ctx is
-// done: the janitors always, the pending chunks and the near edges when there
-// is a provider, and the query log's fold and retention. The first pass runs at
-// start, so a restart releases what ran out while the server was down. The
+// done: the janitors always, the normalised words of the chunks that wait for
+// them, the pending chunks and the near edges when there is a provider, and
+// the query log's fold and retention. The first pass runs at start, so a
+// restart releases what ran out while the server was down. The
 // release check runs beside it on a schedule of its own — a minute after the
 // start, then once a day — in a goroutine that ends with the same ctx.
 func (s *Server) RunWorker(ctx context.Context) error {
@@ -247,6 +251,7 @@ func (s *Server) RunWorker(ctx context.Context) error {
 			s.fillRanksOnce(ctx)
 			s.noteNoUser(ctx)
 		}
+		s.normOnce(ctx)
 		if s.embed != nil {
 			s.indexOnce(ctx)
 		}
@@ -363,6 +368,20 @@ func (s *Server) expireSessions(ctx context.Context) {
 	}
 	if n > 0 {
 		s.logger.Info("capsa: sessions removed whose end passed", "count", n)
+	}
+}
+
+// normOnce makes the normalised words of the chunks that wait for them — written while CAPSA_FTS_NORM was off —
+// page by awaited page. With the setting off nothing is sent. A failure is one line and is left to the next tick:
+// meanwhile the word search finds those chunks through their text.
+func (s *Server) normOnce(ctx context.Context) {
+	n, err := s.svc.NormalisedWordsPass(ctx, 256)
+	switch {
+	case errors.Is(err, context.Canceled):
+	case err != nil:
+		s.logger.Warn("capsa: making the chunks' normalised words", "error", err)
+	case n > 0:
+		s.logger.Info("capsa: normalised words made", "count", n)
 	}
 }
 

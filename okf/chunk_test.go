@@ -3,6 +3,7 @@ package okf
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -127,6 +128,39 @@ func TestChunkBodyOversizedParagraph(t *testing.T) {
 	}
 	assert.Equal(t, wide, chunks[0].Text+chunks[1].Text+chunks[2].Text)
 	assert.Len(t, []rune(chunks[0].Text), 466, "1398 bytes: the last whole rune before the limit")
+}
+
+// A first rune wider than Max is a piece of its own, never cut: the call returns, every chunk ends
+// with a whole rune (an invalid byte is one), and only a single rune stands wider than Max. A line
+// with a space still cuts at the space.
+func TestChunkBodyRuneWiderThanMax(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		body     string
+		min, max int
+		want     []string
+	}{
+		{"a three-byte rune under Max 2", "あ", 1, 2, []string{"あ"}},
+		{"a four-byte rune under Max 3", "\U0001F600", 1, 3, []string{"\U0001F600"}},
+		{"a wide rune, then ASCII", "あx", 1, 2, []string{"あ", "x"}},
+		{"an invalid byte under Max 2", "\x80\x80\x80", 1, 2, []string{"\x80", "\x80\x80"}},
+		{"a line with a space cuts at the space", "ab cd", 1, 4, []string{"ab", "cd"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chunks := ChunkBody(tc.body, ChunkOptions{Min: tc.min, Max: tc.max})
+			texts := make([]string, 0, len(chunks))
+			for i, c := range chunks {
+				assert.Equal(t, i, c.Ord)
+				texts = append(texts, c.Text)
+				assert.Equal(t, utf8.ValidString(tc.body), utf8.ValidString(c.Text),
+					"chunk %d: %d bytes, and the cut fell inside a rune", i, len(c.Text))
+				if len(c.Text) > tc.max {
+					assert.Equal(t, 1, utf8.RuneCountInString(c.Text), "chunk %d is wider than Max by more than one rune", i)
+				}
+			}
+			assert.Equal(t, tc.want, texts, "the line is cut one whole rune at a time")
+		})
+	}
 }
 
 // Options that make no sense fall back to the measured ones.

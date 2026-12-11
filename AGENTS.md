@@ -47,15 +47,28 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      `CAPSA_RERANK_VECTOR`) — and judges the best chunk of each of the first
      twenty concepts, never the first twenty chunks
      ([the benchmark](docs/benchmark.md)). **No LLM call is
-     in the retrieval path.** The word search is **a BM25 over a chunk's text
-     by pg_textsearch, under `simple`**: every chunk is in its index from its
-     write (no vector, no backfill), and `store.SearchFTS` matches the query's
-     terms with that tokeniser —
-     no language named, no stemming, no prefix, the terms ORed, the heading not
-     matched. **Its recall through the product
-     on PostgreSQL is 52.9 % R@5 and MRR@10 0.375 under the default, and
-     58.6 % and 0.410 with `CAPSA_FTS_NORM=1`** — 75 questions, 2026-12-11
-     ([the benchmark](docs/benchmark.md)).
+     in the retrieval path.** The word search is **a BM25 by pg_textsearch,
+     under `simple`**: every chunk is in its index from its write (no vector, no
+     backfill), the terms ORed. **The normalised words are on by default**
+     (`CAPSA_FTS_NORM`): a chunk's heading and text are stored normalised — lower
+     case, `ё` → `е`, a Russian word reduced to its stem by the product's own
+     stemmer, which stems Russian alone — under an index of their own, and
+     `store.SearchFTS` asks of it with a query made the same way. **While a chunk
+     of the database waits for its column — written with the setting off — the
+     search reads a chunk's text as written, so it never finds less than before
+     the default moved**; the worker of `capsa serve` makes the waiting chunks'
+     words, and nobody runs a command for it. The setting is the database's,
+     alike on every process that writes into it: the store asks again at a
+     search only while its last answer is that no chunk waits, so for up to
+     thirty seconds a process with it on does not find, by the word search, a
+     chunk a process with it off has written — then through its text until a
+     pass has made its words; an answer that a chunk waits stands until this
+     process asks again, and a process with no worker (`capsa mcp`) reads the
+     text until it restarts, losing no hit. `0` is the word search over the
+     text: no stemming, no prefix, a word matched whole, the heading not matched.
+     **Its recall through the product on PostgreSQL is 58.6 % R@5 and MRR@10 0.410
+     under the default, and 52.9 % and 0.375 with `CAPSA_FTS_NORM=0`** — 75
+     questions, 2026-12-11 ([the benchmark](docs/benchmark.md)).
   3. `type: Task` carries a meaning in the domain layer (a lifecycle in the OKF
      `status` field, dependencies in `x-capsa-depends-on`, a lease on every
      claim). A task's status is outside `draft | stable | deprecated`, so it is
@@ -186,7 +199,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `config.go` | Every `CAPSA_*` setting: `Config`, `LoadConfig`, `Validate`, `Config.NewStore(ctx)` (the schema's ledger: applied at every start; a ledger ahead of the binary, or an applied file that changed, is refused by name). | `queryInstructionOf` gives an unset `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` what the named model needs. The word search sets nothing: the tokeniser and the ranking are the engine's. `UpdateCheck` is on unless `CAPSA_UPDATE_CHECK` is `off`: the one setting that makes capsa call a third party on its own. The two prices (`CAPSA_EMBEDDINGS_USD_PER_MTOK`, `CAPSA_RERANK_USD_PER_MTOK`) are the operator's, in USD per million tokens: unset they are nil and the tokens stand alone. `Config.Databases` is the table `CAPSA_DATABASES` names: `name=address`, an address a connection string in the URL form; the home — the database `CAPSA_DATABASE_URL` names — holds the installation, and each database the table names holds content; `capsa config check` asks each of them. |
 | `skills/` | `capsa-setup`, `capsa-resume`, `capsa-checkpoint`, `capsa-curate`. | Keep them in step with the CLI, the tools and the settings; every command in the setup skill must run, and every tool a skill names is in the catalog (`TestSkillsAreHeldToTheCatalog`). |
 | `testdata/smoke/` | Three fictional OKF concepts for the smoke test. | |
-| `docs/` | `benchmark.md` (every figure the README quotes, with its day), `design.md`, `postgresql.md` (the contract of the store on PostgreSQL, a section for every family), `mcp.md` and `api.md` (the two contracts), `lint.md`, `tasks.md`, `hooks.md` (the two hooks, and what each host does with what they print), `releases.md`, `hardening.md`, `licenses/`, `media/`. | A figure the README quotes is held by `benchmark.md` (`TestReadmeQuotesTheBenchmark`); no number is rounded anew. A number in a document is measured, and the document names its day. Nothing in the tree names a step, a lane or a run's report (rule 11). |
+| `docs/` | `benchmark.md` (every figure the README quotes, with its day), `design.md`, `postgresql.md` (the contract of the store on PostgreSQL, a section for every family), `mcp.md` and `api.md` (the two contracts), `lint.md`, `tasks.md`, `hooks.md` (the two hooks, and what each host does with what they print), `glossary.md` (one page names every term, each with a link to the page that says more), `releases.md`, `hardening.md`, `licenses/`, `media/`. | A figure the README quotes is held by `benchmark.md` (`TestReadmeQuotesTheBenchmark`); no number is rounded anew. A number in a document is measured, and the document names its day. Nothing in the tree names a step, a lane or a run's report (rule 11). |
 | `site/` | The landing page, published by `.github/workflows/pages.yml`. | No inline scripts or styles. The fonts are SIL OFL 1.1; their licence is in `docs/licenses/`. |
 | `.goreleaser.yml`, `.github/workflows/release.yml`, `server.json` | The release chain ([docs/releases.md](docs/releases.md)). | One product name, one pitch line, the same asset names everywhere. |
 
@@ -292,13 +305,15 @@ the token's restriction stands in the SQL of both searches from the first bound.
 `TestTokenBundleRestrictionHoldsInEverySearchMode` and the default exclusion of
 non-current concepts are not negotiable. The word search names no language:
 pg_textsearch runs under `simple`, and a language's rule never enters the code;
-`CAPSA_FTS_NORM`, opt-in, is the one exception. Each search is one query; its
+the normalisation of `CAPSA_FTS_NORM`, on by default — the product's own stemmer,
+which stems Russian alone — is the one exception. Each search is one query; its
 error carries the SQLSTATE class alone, never the server's message (rule 1).
 Measure before you claim, through the product (`memory_search`), never through a
 spike's own loader, and on one corpus: [docs/benchmark.md](docs/benchmark.md).
 The store on PostgreSQL is measured the same way, and its figures stand in the
-same document with their day: the word search 52.9 % R@5 and MRR@10 0.375 under
-the default (2026-12-11); no figure of the vector search stands there yet. A
+same document with their day: the word search 52.9 % R@5 and MRR@10 0.375 with
+`CAPSA_FTS_NORM=0`, and 58.6 % and 0.410 under the default (2026-12-11); no
+figure of the vector search stands there yet. A
 number is written only after it is measured, with its day and its conditions,
 and the README quotes it from there (`TestReadmeQuotesTheBenchmark`).
 `capsa eval run` writes the JSON that `capsa eval compare` sets against the last
@@ -363,7 +378,8 @@ agent's run has ended — a clean tree proves nothing about a running one.
 8. **Tests come in kinds, and a test says its kind by what it calls — never by
    its name alone**:
    - Unit — no server: the logic under an interface, `embed.NewFake`,
-     `httptest`. A unit test never imports `internal/testdb`.
+     `httptest`. A unit test never imports `internal/testdb`. A fuzz target
+     (`FuzzX`, its seeds by `f.Add`) is a unit test.
    - With the test server — `testdb.NewPG(t)` gives the store's tests an empty
      database; never `t.Parallel()`; the package carries
      `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`. Without a server
@@ -429,10 +445,12 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   that may not create in its schema (a ledger at the head runs without it), a
   database whose storage has fsync off. A server that does not answer, and an
   index that exists with another definition, are failures: `ready: false`.
-- A word is matched whole: no prefix, no stemming (`backend` finds
-  `backend_runet_ip`). A question in one language does not find an answer in
-  another. Another bundle carrying the same words weighs a bundle's hits down
-  (the restriction still holds). None of it is a bug to fix in the code.
+- With `CAPSA_FTS_NORM=0` a word is matched whole: no prefix, no stemming
+  (`backend` finds `backend_runet_ip`). Under the default a Russian word is
+  found by its stem, in any case or form; an identifier is left as it is. A
+  question in one language does not find an answer in another. Another bundle
+  carrying the same words weighs a bundle's hits down (the restriction still
+  holds). None of it is a bug to fix in the code.
 - The sidecar is taken by the identity that made it. `capsa export --vectors` writes
   `.capsa/vectors.jsonl.gz` beside the files, and `capsa import` takes a record only where
   the identity is its own and both hashes equal the bytes it stored. Another model, recipe

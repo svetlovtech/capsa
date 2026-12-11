@@ -208,10 +208,16 @@ func (s *Service) ProviderFailure() embed.FailureClass {
 
 // NormalisedWordsPass is one pass over the chunks that have no `text_norm` — written while the word
 // search's normalisation (CAPSA_FTS_NORM) was off — until the end of them; with the setting off it does
-// nothing. Every page's write is awaited: the command that runs the pass may exit right after it.
+// nothing. It asks first whether a chunk waits, so a pass with nothing to make is one statement, at every
+// tick of the worker and however large the database. Every page's write is awaited: the command that runs
+// the pass may exit right after it, and two processes may each run one — both write the same value.
 func (s *Service) NormalisedWordsPass(ctx context.Context, page int) (int, error) {
 	if !s.cfg.NormalisedWords {
 		return 0, nil
+	}
+	waiting, err := s.repo.CountChunksWithoutNorm(ctx)
+	if err != nil || waiting == 0 {
+		return 0, wrap("count the chunks without normalised words", err)
 	}
 	if page <= 0 {
 		page = 256
