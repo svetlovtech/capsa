@@ -127,7 +127,7 @@ func TestJournalUnitReadsTheCall(t *testing.T) {
 	skipped := map[string]string{toolMemoryPut: store.ScopeWrite}
 	bounds := argumentBounds{toolMemorySearch: {"query": 2}}
 	call := func(name, rawArgs string) *gomcp.CallToolRequest {
-		return &gomcp.CallToolRequest{Params: &gomcp.CallToolParams{Name: name, Arguments: []byte(rawArgs)}}
+		return &gomcp.CallToolRequest{Params: &gomcp.CallToolParamsRaw{Name: name, Arguments: []byte(rawArgs)}}
 	}
 	answered, failed := &gomcp.CallToolResult{}, (&gomcp.CallToolResult{})
 	failed.SetError(assert.AnError)
