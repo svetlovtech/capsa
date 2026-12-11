@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -22,6 +23,9 @@ const ledgerLock int64 = 52110377
 
 // unlockTimeout bounds the release of the lock, which runs with a context of its own: a call that was cancelled must not keep the lock.
 const unlockTimeout = 30 * time.Second
+
+// endWait bounds the wait for the server's process to be gone after it was told to end: the lock goes with it.
+const endWait = 5 * time.Second
 
 // migrationFile is the shape of a migration's name: four digits, an underscore, a name of small letters and digits joined by underscores, and .sql.
 var migrationFile = regexp.MustCompile(`^(\d{4})_([a-z0-9]+(?:_[a-z0-9]+)*)\.sql$`)
@@ -341,22 +345,30 @@ func lockLedger(ctx context.Context, db *sql.DB) (*sql.Conn, int64, error) {
 	}
 	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, ledgerLock); err != nil {
 		ended, cancel := context.WithTimeout(context.WithoutCancel(ctx), unlockTimeout)
-		_, _ = db.ExecContext(ended, `SELECT pg_terminate_backend($1)`, pid)
+		endHolder(ended, conn, pid, db)
 		cancel()
-		_ = conn.Close()
 		return nil, 0, fmt.Errorf("the ledger's lock: %w", mapErr(err))
 	}
 	return conn, pid, nil
 }
 
 // unlock releases the lock and the connection. It runs detached from the call's context, so a cancelled call does
-// not keep the lock. A release that fails ends the server's process that holds the lock: no connection goes back
-// to the pool with it.
+// not keep the lock. A release that fails ends the session that holds the lock: no connection goes back to the pool
+// with it.
 func unlock(ctx context.Context, conn *sql.Conn, pid int64, db *sql.DB) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), unlockTimeout)
 	defer cancel()
 	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, ledgerLock); err != nil {
-		_, _ = db.ExecContext(ctx, `SELECT pg_terminate_backend($1)`, pid)
+		endHolder(ctx, conn, pid, db)
+		return
 	}
 	_ = conn.Close()
+}
+
+// endHolder discards the connection that holds the lock: a session's end releases it. The server's process is
+// ended after that, from a connection of the pool: while the held one is out of a pool of one connection there is
+// none to take, and the call would wait to the end of its timeout.
+func endHolder(ctx context.Context, conn *sql.Conn, pid int64, db *sql.DB) {
+	_ = conn.Raw(func(any) error { return sqldriver.ErrBadConn })
+	_, _ = db.ExecContext(ctx, `SELECT pg_terminate_backend($1, $2)`, pid, endWait.Milliseconds())
 }

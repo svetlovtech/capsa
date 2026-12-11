@@ -2,8 +2,7 @@ package store
 
 // ConceptChunks is a concept as the sidecar reads it: its id, version, the
 // hash of its content as stored, its title (the recipe v2 puts it before a
-// chunk's text), the rank a Task carries on the graph, and its chunks in
-// ordinal order.
+// chunk's text), the rank a Task carries, and its chunks in ordinal order.
 type ConceptChunks struct {
 	ID      int64
 	Path    string

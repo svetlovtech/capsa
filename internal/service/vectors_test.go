@@ -158,7 +158,7 @@ func TestVectorsTaskRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 
 	// The task's file carries its rank; the sidecar's hash is of those
-	// bytes, not of the content the graph stores.
+	// bytes, not of the content the store keeps.
 	file, err := os.ReadFile(filepath.Join(out, "tasks", "ship.md"))
 	require.NoError(t, err)
 	require.Contains(t, string(file), "x-capsa-rank: ")

@@ -17,8 +17,8 @@ import (
 
 // claimDoor is a store whose one write of a concept runs a step before it
 // forwards: the step of the test's own lands a claim between the editor's
-// read and its write, every time, where a transport stood on the graph. A
-// write made before the step is set goes through as it is.
+// read and its write, every time. A write made before the step is set goes
+// through as it is.
 type claimDoor struct {
 	store.Store
 	once sync.Once

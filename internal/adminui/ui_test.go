@@ -437,8 +437,8 @@ func TestReactSourcesTalkToTheAdminRoutes(t *testing.T) {
 
 // TestNoSourceShadowsAGlobal: a top-level function is its module's own name,
 // so under a `function Map` every `new Map(…)` of the file builds the screen,
-// not the collection — the map crashed on its first render (2026-12-06, the
-// first drive in a browser) until its screen took another name.
+// not the collection — the map crashed on its first render until its screen
+// took another name.
 func TestNoSourceShadowsAGlobal(t *testing.T) {
 	globals := map[string]bool{
 		"Map": true, "Set": true, "WeakMap": true, "WeakSet": true, "Array": true, "Object": true,
@@ -478,8 +478,8 @@ func TestEveryIconIsDefined(t *testing.T) {
 // TestEveryJsxComponentIsBound: a component a page uses is imported or
 // declared in its file. The build refuses nothing here — an undeclared name
 // stays a global in the bundle, and the render that reaches it throws: a hit
-// of the playground named `Link` without importing it (2026-12-06), and no
-// test saw it until a screen linked to one.
+// of the playground named `Link` without importing it, and no test saw it
+// until a screen linked to one.
 func TestEveryJsxComponentIsBound(t *testing.T) {
 	tag := regexp.MustCompile(`<([A-Z][A-Za-z0-9_]*)`)
 	clause := regexp.MustCompile(`(?s)\bimport\s+(.+?)\s+from\s+['"]`)

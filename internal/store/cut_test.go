@@ -1,8 +1,7 @@
 package store
 
-// The unit tests of the cutting both stores read (CutLiteral, UnderPrefix): the cases of a line with its context,
-// the file's line break, the limit and where a page stopped. They need no server, and they stay beside the cutting
-// when the store on the graph goes.
+// The unit tests of the cutting (CutLiteral, UnderPrefix): the cases of a line with its context, the file's
+// line break, the limit and where a page stopped. They need no server.
 import (
 	"testing"
 

@@ -14,7 +14,3 @@ type ConceptSummary struct {
 	Version     int       `json:"version"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
-
-// currentStatuses are what a listing shows unless it is asked for the rest:
-// current knowledge is draft and stable (OKF §5.4).
-var currentStatuses = []string{"draft", "stable"}

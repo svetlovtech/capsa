@@ -31,8 +31,8 @@ func (s *Store) GetTaskLease(ctx context.Context, conceptID int64) (store.TaskLe
 	return lease, true, nil
 }
 
-// ListTaskLeases answers every lease of a bundle's tasks, live or not, in the order of the tasks' ids. It has no
-// bound, as on the graph: a board's read is bounded at the flip, and this is not changed here (docs/postgresql.md §9).
+// ListTaskLeases answers every lease of a bundle's tasks, live or not, in the order of the tasks' ids. The board's
+// read is bounded, and this listing is not (docs/postgresql.md §9).
 func (s *Store) ListTaskLeases(ctx context.Context, bundleID string) ([]store.TaskLease, error) {
 	rows, err := s.db.QueryContext(ctx, bundleLeases, bundleID)
 	if err != nil {

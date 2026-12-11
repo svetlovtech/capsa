@@ -415,6 +415,29 @@ func TestTaskRankOfZeroIsKeptByAMoveThatReadNoRank(t *testing.T) {
 	}
 }
 
+// A concept that stops being a Task carries no rank: the board's order is the tasks' alone.
+func TestAConceptThatStopsBeingATaskCarriesNoRank(t *testing.T) {
+	r := newEmptyStore(t)
+	ctx := t.Context()
+	b, err := r.UpsertBundle(ctx, "kb", "KB", "", "0.3", nil)
+	require.NoError(t, err)
+	task := seedTask(t, r, b, "a", "open")
+	require.NoError(t, r.SetTaskRank(ctx, task.ID, 500, "tok1", store.AuditRow{TokenID: "tok1"}, b, "a"))
+	require.Equal(t, int64(500), *rankOfTheTask(t, r))
+
+	_, err = r.UpsertConceptIn(ctx, &store.Concept{
+		BundleID: b.ID, Path: "a", Type: "Concept", Title: "a", Status: "stable",
+		Frontmatter: []byte("---\ntype: Concept\n---\n"), Body: "the answer", Content: "---\ntype: Concept\n---\nthe answer",
+		ContentHash: "a:concept",
+	}, b, "writer", store.WriteOptions{})
+	require.NoError(t, err)
+
+	got, err := r.GetConcept(ctx, b.ID, "a")
+	require.NoError(t, err)
+	assert.Equal(t, "Concept", got.Type)
+	assert.Nil(t, got.Rank, "a concept of another type carries no rank")
+}
+
 // releaseTask is a Task concept with status open, as a release stores it. Its content differs from the seed's.
 func releaseTask(b *store.Bundle, path string) *store.Concept {
 	return &store.Concept{BundleID: b.ID, Path: path, Type: "Task", Title: path, Status: "open", TrustTier: "unverified",

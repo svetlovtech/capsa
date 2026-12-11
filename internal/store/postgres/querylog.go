@@ -93,8 +93,8 @@ func (s *Store) queries(ctx context.Context, from string, args ...any) ([]store.
 }
 
 // QueryLog records one search in a transaction of its own: the row alone, with no counter and no audit row, so
-// a search never waits for the change feed's number. The send options are the graph's own: a transaction is
-// always awaited here.
+// a search never waits for the change feed's number. The send options change nothing: a transaction is always
+// awaited.
 func (s *Store) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, _ ...store.SendOption) error {
 	raw, err := json.Marshal(queryLogData{
 		TokenID: tokenID, Query: query, Bundle: bundleID, LatencyMs: latency.Milliseconds(),

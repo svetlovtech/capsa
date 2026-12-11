@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+### Fixed
+
+- **store** — a concept that stops being a Task carries no rank: written again as a concept of another type, it kept the rank it had as a task, and `capsa export` wrote it into the file's frontmatter. The update of a concept makes its rank NULL, as the insert always did.
+- **store** — the schema's lock is not left to a connection pool: when the release of the ledger's advisory lock failed under a pool of one connection, the connection went back to the pool with the lock, and every later start of the schema waited on it. The connection is discarded first — the end of its session releases the lock — and the holder's process is ended after, from a connection the pool can give.
+
 ## [0.5.1] - 2026-12-11
 
 The search narrows further — by a concept's last change in the store, by its frontmatter and by every tag of a list — and three defects of the store are fixed: a vector stored late by a model that was replaced, and two ways a write could stand in a cycle of locks.

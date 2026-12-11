@@ -30,6 +30,7 @@ func Main(m *testing.M) int {
 	signal.Notify(interrupt, os.Interrupt)
 	go func() {
 		<-interrupt
+		stopPG()
 		// 128 + SIGINT, what the shell reports for a ^C.
 		os.Exit(130) //nolint:revive // deep-exit: an interrupt ends the test binary here, after its server was stopped
 	}()

@@ -5,7 +5,7 @@ import "strings"
 // usageKeySep joins a row's five names into its key.
 const usageKeySep = "|"
 
-// UsageKey is the key of a row: its five names, in the order of the graph's contract.
+// UsageKey is the key of a row: its five names, joined by usageKeySep.
 func UsageKey(day, role, kind, model, host string) string {
 	return strings.Join([]string{day, role, kind, model, host}, usageKeySep)
 }

@@ -100,10 +100,3 @@ func TestImportStopsAndIsFinishedByTheNext(t *testing.T) {
 	assert.Equal(t, true, mustKey(t, row.Detail, "complete"))
 	assert.Equal(t, "import", row.Actor)
 }
-
-// A bundle this run was to create and stored nothing into is not there:
-// the graph's walk made the bundle and the concept ride one request with
-// its audit row, so refusing the rows refused the write; on PostgreSQL a
-// concept write carries no audit row and the run's own row is the one
-// awaited write, so no fault of this shape exists. PGS22 carries the
-// pin's name and the reason.

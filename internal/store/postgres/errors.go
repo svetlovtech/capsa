@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -25,14 +24,6 @@ func (e *Error) Error() string {
 		return "postgres: the server answered SQLSTATE " + e.SQLState + " at " + e.Constraint
 	}
 	return "postgres: the server answered SQLSTATE " + e.SQLState
-}
-
-// ErrNotBuilt: the store on PostgreSQL does not answer this method yet.
-var ErrNotBuilt = errors.New("the store on PostgreSQL does not answer this method yet")
-
-// notBuilt is every stub's answer: ErrNotBuilt, naming the method asked for.
-func notBuilt(method string) error {
-	return fmt.Errorf("%s: %w", method, ErrNotBuilt)
 }
 
 // uniqueViolation is the SQLSTATE of a unique index refusing a value (23505).

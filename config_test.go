@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -961,16 +960,6 @@ func TestNewServiceCarriesTheToolGroups(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, c.want, svc.ToolGroups(), "CAPSA_TOOLS=%q", c.variable)
 	}
-}
-
-// closedAddress is a loopback address nothing listens on: a request to it is refused at once.
-func closedAddress(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	address := "http://" + l.Addr().String()
-	require.NoError(t, l.Close())
-	return address
 }
 
 // dsnPassword is the password of an address a test builds at run: never a literal in one, which reads as a

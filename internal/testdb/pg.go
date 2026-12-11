@@ -33,6 +33,9 @@ const pgPreload = "shared_preload_libraries=pg_textsearch"
 // errNoPGServer: no way to get at a PostgreSQL server was found. The test that met it is skipped; anything else is fatal.
 var errNoPGServer = errors.New("no PostgreSQL server for the tests")
 
+// errPGStopped: the binary's servers were stopped, at the tests' end or on an interrupt; none is started after.
+var errPGStopped = errors.New("the tests' servers are stopped: none is started after the stop")
+
 // What an adopted server (DATABASE_URL) lacks for the tests, one refusal each.
 var (
 	errPGNotSuperuser = errors.New("the role is not a superuser, and CREATE EXTENSION is a superuser's")
@@ -83,9 +86,18 @@ type pgServer struct {
 }
 
 var (
-	pgOnce    sync.Once
-	pgShared  *pgServer
-	errPGOnce error
+	// pgMu guards the publication of the binary's two servers against their stop: a start holds it from its first
+	// line to its publication, so a stop on an interrupt waits for a server being started and then stops it. pgStopped
+	// is set by the stop under it and read by a start: no server is started after the stop took the two it found, so
+	// none is left behind while they are being stopped.
+	pgMu         sync.Mutex
+	pgStopped    bool
+	pgOnce       sync.Once
+	pgShared     *pgServer
+	errPGOnce    error
+	plainOnce    sync.Once
+	plainShared  *pgServer
+	errPlainOnce error
 )
 
 // NewPG gives the test an empty database of its own on the test binary's PostgreSQL server and returns a handle to
@@ -102,22 +114,35 @@ func NewPG(tb testing.TB) *PG {
 
 // sharedPG is the binary's PostgreSQL server, started at the first call; a failure is remembered, so every test answers the same way.
 func sharedPG() (*pgServer, error) {
-	pgOnce.Do(func() { pgShared, errPGOnce = startPG(context.Background()) })
+	pgOnce.Do(func() {
+		pgMu.Lock()
+		defer pgMu.Unlock()
+		if pgStopped {
+			errPGOnce = errPGStopped
+			return
+		}
+		pgShared, errPGOnce = startPG(context.Background())
+	})
+	pgMu.Lock()
+	defer pgMu.Unlock()
 	return pgShared, errPGOnce
 }
 
+// stopPG stops the binary's two servers and ends their starts. Main calls it when the tests end and on an
+// interrupt, from another goroutine than the one that started a server: a start that holds the lock ends first
+// and its server is stopped, and one that comes after is refused.
 func stopPG() {
-	if pgShared != nil {
-		pgShared.stop(context.Background())
+	pgMu.Lock()
+	pgStopped = true
+	srv, plain := pgShared, plainShared
+	pgMu.Unlock()
+	if srv != nil {
+		srv.stop(context.Background())
 	}
-	stopPlainPG()
+	if plain != nil {
+		plain.stop(context.Background())
+	}
 }
-
-var (
-	plainOnce    sync.Once
-	plainShared  *pgServer
-	errPlainOnce error
-)
 
 // PlainPG gives the test an empty database of its own on a server that lost pg_textsearch's line: one of the
 // binary's own, started with the line and given both extensions, then started again without it — what a restart
@@ -125,18 +150,28 @@ var (
 // the adopted server; without one the test is skipped.
 func PlainPG(tb testing.TB) *PG {
 	tb.Helper()
-	plainOnce.Do(func() { plainShared, errPlainOnce = startPlainPG(context.Background()) })
-	if errPlainOnce != nil {
-		answer(tb, errPlainOnce)
+	srv, err := plainServer()
+	if err != nil {
+		answer(tb, err)
 		return nil
 	}
-	return plainShared.fresh(tb)
+	return srv.fresh(tb)
 }
 
-func stopPlainPG() {
-	if plainShared != nil {
-		plainShared.stop(context.Background())
-	}
+// plainServer is the binary's plain server, started at the first call; a failure is remembered, as sharedPG's is.
+func plainServer() (*pgServer, error) {
+	plainOnce.Do(func() {
+		pgMu.Lock()
+		defer pgMu.Unlock()
+		if pgStopped {
+			errPlainOnce = errPGStopped
+			return
+		}
+		plainShared, errPlainOnce = startPlainPG(context.Background())
+	})
+	pgMu.Lock()
+	defer pgMu.Unlock()
+	return plainShared, errPlainOnce
 }
 
 // startPlainPG makes the server that lost the line from PG_BIN's binary, or from the image by Docker.
@@ -571,14 +606,16 @@ func waitPGReady(ctx context.Context, srv *pgServer, ch *child) error {
 	}
 }
 
-// stop ends the server, the child or the container; an adopted server (DATABASE_URL) is left running.
+// stop ends the server, the child or the container; an adopted server (DATABASE_URL) is left running. A container
+// and its anonymous volumes go in one command: nothing is left to docker run's --rm, which acts only when the
+// container exits by itself.
 func (s *pgServer) stop(ctx context.Context) {
 	if s.child != nil {
 		s.child.kill()
 	}
 	if s.container != "" {
 		if docker, err := exec.LookPath("docker"); err == nil {
-			_, _ = dockerCmd(ctx, docker, "stop", s.container)
+			_, _ = dockerCmd(ctx, docker, "rm", "--force", "--volumes", s.container)
 		}
 	}
 	if s.admin != nil {
