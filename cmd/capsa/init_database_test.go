@@ -54,10 +54,69 @@ func TestInitServerFactsPreloadedReadsTheList(t *testing.T) {
 		{"pg_textsearch", true},
 		{" pg_stat_statements , pg_textsearch", true},
 		{"$libdir/pg_textsearch", true},
+		{`"$libdir/pg_textsearch"`, true},
+		{`"$libdir/plugins/a,b"`, false},
 		{"$libdir/pg_stat_statements", false},
 	} {
 		f := initServerFacts{preload: initSplitPreload(c.list)}
 		require.Equal(t, c.want, f.preloaded(), "%q", c.list)
+	}
+}
+
+// The write is a list: every name an identifier of its own, the standing names first and pg_textsearch last. A
+// list in one string literal is one name to the server, and its next start fails on it.
+func TestInitPreloadStatementWritesEveryNameAsAnIdentifier(t *testing.T) {
+	for _, c := range []struct {
+		standing  []string
+		statement string
+		value     string
+	}{
+		{
+			statement: `ALTER SYSTEM SET shared_preload_libraries = "pg_textsearch"`,
+			value:     "pg_textsearch",
+		},
+		{
+			standing:  []string{"pg_stat_statements"},
+			statement: `ALTER SYSTEM SET shared_preload_libraries = "pg_stat_statements", "pg_textsearch"`,
+			value:     "pg_stat_statements, pg_textsearch",
+		},
+		{
+			standing:  []string{"pg_stat_statements", "auto_explain"},
+			statement: `ALTER SYSTEM SET shared_preload_libraries = "pg_stat_statements", "auto_explain", "pg_textsearch"`,
+			value:     "pg_stat_statements, auto_explain, pg_textsearch",
+		},
+		// A name the server answers in double quotes is one name: a quote of its own is doubled inside, and it
+		// stays one name in the value a configuration file reads.
+		{
+			standing:  []string{`$libdir/plugins/a,b`, `c"d`},
+			statement: `ALTER SYSTEM SET shared_preload_libraries = "$libdir/plugins/a,b", "c""d", "pg_textsearch"`,
+			value:     `"$libdir/plugins/a,b", "c""d", pg_textsearch`,
+		},
+	} {
+		list := initPreloadList(c.standing)
+		require.Equal(t, c.statement, initPreloadStatement(list))
+		require.Equal(t, c.value, initPreloadValue(list))
+	}
+	// The standing list is the server's answer and is not changed.
+	standing := []string{"pg_stat_statements"}
+	initPreloadList(standing)
+	require.Equal(t, []string{"pg_stat_statements"}, standing)
+}
+
+// A name the server answers in double quotes is one name: it holds a comma, whitespace or a quote of its own.
+func TestInitSplitPreloadReadsAQuotedNameAsOne(t *testing.T) {
+	for _, c := range []struct {
+		shown string
+		want  []string
+	}{
+		{"", nil},
+		{"pg_stat_statements", []string{"pg_stat_statements"}},
+		{" pg_stat_statements ,pg_textsearch", []string{"pg_stat_statements", "pg_textsearch"}},
+		{`"$libdir/plugins/a,b", pg_textsearch`, []string{"$libdir/plugins/a,b", "pg_textsearch"}},
+		{`"c""d",pg_textsearch`, []string{`c"d`, "pg_textsearch"}},
+		{`"$libdir/a b"`, []string{"$libdir/a b"}},
+	} {
+		require.Equal(t, c.want, initSplitPreload(c.shown), "%q", c.shown)
 	}
 }
 
