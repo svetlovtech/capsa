@@ -29,6 +29,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
+	"github.com/svetlovtech/capsa/internal/usage"
 )
 
 // The ports of a home, as the compose files publish them on loopback.
@@ -111,8 +112,9 @@ func newInitCmd(c *cli) *cobra.Command {
 			"It makes the console's login — the password read with --password-stdin, or generated without a\n" +
 			"terminal and shown once — and two tokens, admin and agent, shown once. A home that holds an env\n" +
 			"file is written again with --yes alone. At a terminal, with neither --docker nor --database, the setup asks\n" +
-			"the way first (on stderr; q ends it) and sets what those flags set; with a flag, or without a terminal, no\n" +
-			"question is asked. No key reaches a flag or the output.",
+			"the way first (the database, then the embeddings and a reranker; on stderr; q ends it) and sets what those\n" +
+			"flags and the settings would set; with a flag, or without a terminal, no question is asked.\n" +
+			"No key reaches a flag or the output.",
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
 			// The flags are parsed by now: a wrong invocation is answered before anything
@@ -169,6 +171,10 @@ type initOptions struct {
 	yes              bool
 	// asked says the setup of a terminal ran: the flags' values came from its answers.
 	asked bool
+	// decided are the keys the questions of a provider settled, and answers their values as the env file
+	// holds them: a key is among them, and reaches no flag, no output and no log.
+	decided map[string]bool
+	answers []envLine
 }
 
 // removedFlag is the flag of a store capsa no longer reads, spelled in pieces so no line of this
@@ -401,7 +407,8 @@ type envLine struct{ key, value string }
 // initEnv is the content of the env file. A setting that reached capsa by the
 // file a rerun replaces is written again as the file held it, unless the
 // environment has a value for it; a key held empty is no value. No key is in
-// it that was in neither.
+// it that was in neither — and a key the setup's questions decided is what
+// their answer made of it, whatever the file and the environment held.
 func initEnv(in *initOptions, mode, databaseURL string, environ []string, old []envLine) []envLine {
 	lines := []envLine{{initKeyDatabaseURL, databaseURL}, {initKeyHTTPAddr, net.JoinHostPort(loopbackHost, in.httpPort)}}
 	if mode == initModeDocker {
@@ -425,13 +432,13 @@ func initEnv(in *initOptions, mode, databaseURL string, environ []string, old []
 	}
 	kept := map[string]envLine{}
 	for _, l := range old {
-		if initPassed(l.key, mode) && l.value != "" && (!inEnv[l.key] || empty[l.key]) {
+		if initPassed(l.key, mode) && l.value != "" && (!inEnv[l.key] || empty[l.key]) && !in.decided[l.key] {
 			kept[l.key] = l
 		}
 	}
 	for _, kv := range environ {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || !initPassed(k, mode) {
+		if !ok || !initPassed(k, mode) || in.decided[k] {
 			continue
 		}
 		if l, kept := kept[k]; kept && v == "" {
@@ -445,7 +452,7 @@ func initEnv(in *initOptions, mode, databaseURL string, environ []string, old []
 		}
 	}
 	slices.SortFunc(passed, func(a, b envLine) int { return strings.Compare(a.key, b.key) })
-	return append(lines, passed...)
+	return slices.Concat(lines, passed, in.answers)
 }
 
 func initPassed(key, mode string) bool {
@@ -743,8 +750,11 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	// cannot settle it writes nothing.
 	databaseURL, database, prepareErr := in.resolveDatabase(cmd, mode, parsed)
 	if prepareErr != nil {
-		doc := &initDoc{Home: home, EnvFile: envPath, Embeddings: in.embeddings(initEnv(in, mode, "", os.Environ(), parsed)),
-			Server: initServerView{Mode: mode}, Database: database,
+		stopped := initEnv(in, mode, "", os.Environ(), parsed)
+		doc := &initDoc{Home: home, EnvFile: envPath, Embeddings: in.embeddings(stopped),
+			EmbeddingsProvider: providerView(stopped, initKeyEmbedURL, initKeyEmbedKey),
+			Reranker:           providerView(stopped, initKeyRerankURL, initKeyRerankKey),
+			Server:             initServerView{Mode: mode}, Database: database,
 			Tokens: []initTokenView{}, Imports: []initImportView{}, Stopped: "database"}
 		printInitDoc(cmd, doc)
 		if in.asked && errors.Is(prepareErr, errInitRestart) {
@@ -771,9 +781,11 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 		encrypted = diskEncryption(initMountTable, initBlockDir, in.dataDir)
 	}
 	doc := &initDoc{Home: home, EnvFile: envPath, Backup: backup, Embeddings: in.embeddings(lines),
-		Server:   initServerView{DataDir: in.dataDir, Encrypted: encrypted},
-		Database: database,
-		Tokens:   []initTokenView{}, Imports: []initImportView{}}
+		EmbeddingsProvider: providerView(lines, initKeyEmbedURL, initKeyEmbedKey),
+		Reranker:           providerView(lines, initKeyRerankURL, initKeyRerankKey),
+		Server:             initServerView{DataDir: in.dataDir, Encrypted: encrypted},
+		Database:           database,
+		Tokens:             []initTokenView{}, Imports: []initImportView{}}
 	stop := func(step string, err error) error {
 		doc.Stopped = step
 		printInitDoc(cmd, doc)
@@ -1058,6 +1070,13 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 	case "local":
 		_, _ = fmt.Fprintf(w, "embeddings: the local model of the %s profile, for the server in the container — a CLI on this host embeds with it "+
 			"once CAPSA_EMBEDDINGS_BASE_URL=http://%s:8081/v1 is in the env file\n", initLocalProfile, loopbackHost)
+	case "set":
+		_, _ = fmt.Fprintf(w, "embeddings: %s — every text of a bundle reaches it; a key is in the env file: %s\n",
+			doc.EmbeddingsProvider.Host, initYesNo(doc.EmbeddingsProvider.Key))
+	}
+	if doc.Reranker != nil {
+		_, _ = fmt.Fprintf(w, "reranker: %s — it orders the best hits of a search; a key is in the env file: %s\n",
+			doc.Reranker.Host, initYesNo(doc.Reranker.Key))
 	}
 	shown := "shown once, in the document"
 	if slices.ContainsFunc(doc.Tokens, func(t initTokenView) bool { return t.Kept }) {
@@ -1092,14 +1111,42 @@ type initDoc struct {
 	Server     initServerView    `json:"server"`
 	Database   *initDatabaseView `json:"database,omitempty"`
 	Embeddings string            `json:"embeddings"`
-	Login      string            `json:"login,omitempty"`
-	LoginKept  bool              `json:"login_kept,omitempty"`
-	Password   string            `json:"password,omitempty"`
-	Tokens     []initTokenView   `json:"tokens"`
-	Client     *clientConfig     `json:"client,omitempty"`
-	Applied    *applied          `json:"applied,omitempty"`
-	Imports    []initImportView  `json:"imports"`
-	Stopped    string            `json:"stopped,omitempty"`
+	// EmbeddingsProvider names the embeddings endpoint the env file names, by its host, when one is set;
+	// Reranker, the reranker. Key says a key is in the env file: the key itself is in no document.
+	EmbeddingsProvider *initProviderView `json:"embeddings_provider,omitempty"`
+	Reranker           *initProviderView `json:"reranker,omitempty"`
+	Login              string            `json:"login,omitempty"`
+	LoginKept          bool              `json:"login_kept,omitempty"`
+	Password           string            `json:"password,omitempty"`
+	Tokens             []initTokenView   `json:"tokens"`
+	Client             *clientConfig     `json:"client,omitempty"`
+	Applied            *applied          `json:"applied,omitempty"`
+	Imports            []initImportView  `json:"imports"`
+	Stopped            string            `json:"stopped,omitempty"`
+}
+
+// initProviderView is a provider the env file names: its host, and whether a key is set for it.
+type initProviderView struct {
+	Host string `json:"host"`
+	Key  bool   `json:"key,omitempty"`
+}
+
+// providerView says what the lines name of a provider: its host by its base URL (nil without one), and
+// whether its key is set. The user info of an address is never said.
+func providerView(lines []envLine, urlKey, keyKey string) *initProviderView {
+	view := &initProviderView{}
+	for _, l := range lines {
+		switch l.key {
+		case urlKey:
+			view.Host = usage.HostOf(l.value)
+		case keyKey:
+			view.Key = l.value != ""
+		}
+	}
+	if view.Host == "" {
+		return nil
+	}
+	return view
 }
 
 // initServerView is the server of a home; Kept names the files that stood,
