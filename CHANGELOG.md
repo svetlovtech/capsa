@@ -373,7 +373,7 @@ First public preview.
 [0.5.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.1
 [0.5.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.0
 [0.4.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.4.0
-[0.3.8]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.8]
+[0.3.8]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.8
 [0.3.7]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.7
 [0.3.6]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.6
 [0.3.5]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.5
