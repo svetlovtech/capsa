@@ -612,10 +612,15 @@ func stdioEnvFile() (string, error) {
 		return abs, nil
 	case capsa.EnvHome:
 		return "", nil
+	case capsa.EnvNone:
+		return "", errNoEnvFile
 	}
-	return "", errors.New("a stdio entry points the server at the env file in use, and there is none (ENV_FILE, or .env here): " +
-		"export the shared settings with `capsa config export --out FILE` and run again with ENV_FILE=FILE")
+	return "", errNoEnvFile
 }
+
+// errNoEnvFile: no env file is in use, and a stdio entry needs one to point the server at.
+var errNoEnvFile = errors.New("a stdio entry points the server at the env file in use, and there is none (ENV_FILE, or .env here): " +
+	"export the shared settings with `capsa config export --out FILE` and run again with ENV_FILE=FILE")
 
 // envFileSetsToken reports whether the env file sets CAPSA_TOKEN: the file wins over
 // the environment, so the server would run as that token, not the entry's own.
