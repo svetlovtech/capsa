@@ -28,7 +28,7 @@ func hitPathsOf(t *testing.T, out map[string]any) []string {
 }
 
 // The search's new filters are the tool's own: where keeps the concepts whose frontmatter carries a key with a
-// value — a list is a scalar's never —, tags_match all asks every tag, the updated range keeps what was last
+// value — a list, its JSON text too, is a scalar's never —, tags_match all asks every tag, the updated range keeps what was last
 // written since a cut. What cannot be read is refused with its parameter's name and never the text: an unknown
 // tags_match, an unreadable bound, a where past its bounds.
 func TestSearchTakesWhereTagsMatchAndTheUpdatedRange(t *testing.T) {
@@ -36,16 +36,23 @@ func TestSearchTakesWhereTagsMatchAndTheUpdatedRange(t *testing.T) {
 	f.put(t, "kb", "notes/one", "---\ntype: Note\ntitle: Port one\n---\nреестр порта один\n")
 	f.put(t, "kb", "notes/two", "---\ntype: Note\ntitle: Port two\ntags: [alpha, beta]\n---\nреестр порта два\n")
 	f.put(t, "kb", "notes/three", "---\ntype: Note\ntitle: Port three\ntags: [alpha]\n---\nреестр порта три\n")
+	f.put(t, "kb", "notes/four", "---\ntype: Note\ntitle: Port four\nowner: alice\n---\nреестр порта четыре\n")
+	f.put(t, "kb", "notes/five", "---\ntype: Note\ntitle: Port five\nowner: bob\n---\nреестр порта пять\n")
 	e := f.endpoint(t, f.plain[tokenWriter])
 	search := func(extra string) map[string]any {
 		return e.must(toolMemorySearch, `{"query":"реестр порта","bundle":"kb"`+extra+`}`)
 	}
 	paths := func(extra string) []string { return hitPathsOf(t, search(extra)) }
-	every := []string{"notes/one", "notes/two", "notes/three"}
+	every := []string{"notes/one", "notes/two", "notes/three", "notes/four", "notes/five"}
 
-	assert.ElementsMatch(t, every, paths(""), "no filter: the three")
+	assert.ElementsMatch(t, every, paths(""), "no filter: the five")
 	assert.Equal(t, []string{"notes/two"}, paths(`,"where":{"title":"Port two"}`), "where keeps the key's carriers")
 	assert.Empty(t, paths(`,"where":{"tags":"alpha"}`), "a list is not a scalar: it never equals")
+	// A free key is read in the frontmatter a write stored — never in the row's own data — and a list's JSON text
+	// is not a scalar either.
+	assert.Equal(t, []string{"notes/four"}, paths(`,"where":{"owner":"alice"}`), "a free key: its carrier alone")
+	assert.Equal(t, []string{"notes/four"}, paths(`,"where":{"owner":"alice","title":"Port four"}`), "every key named must match")
+	assert.Empty(t, paths(`,"where":{"tags":"[\"alpha\"]"}`), "a list's JSON text is not a scalar: it never equals")
 	assert.Empty(t, paths(`,"where":{"title":"port two"}`), "compared as text: the case is the text's")
 	assert.ElementsMatch(t, []string{"notes/two", "notes/three"}, paths(`,"tags":["alpha","beta"]`), "any: the default")
 	assert.Equal(t, []string{"notes/two"}, paths(`,"tags":["alpha","beta"],"tags_match":"all"`))

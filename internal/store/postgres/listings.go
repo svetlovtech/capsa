@@ -59,8 +59,10 @@ func listingQuery(columns, keyCond string, keys []any, typ string, statuses []st
 		query += fmt.Sprintf(` AND c.status = ANY($%d::text[])`, len(args))
 	}
 	for _, k := range slices.Sorted(maps.Keys(where)) {
-		args = append(args, k, where[k])
-		wheres = append(wheres, fmt.Sprintf(` AND c.data->>$%d = $%d`, len(args)-1, len(args)))
+		wheres = append(wheres, frontmatterIs(func(v any) string {
+			args = append(args, v)
+			return fmt.Sprintf("$%d", len(args))
+		}, k, where[k]))
 	}
 	return query + strings.Join(wheres, "") + ` ORDER BY c.key`, args
 }

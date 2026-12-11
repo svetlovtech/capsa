@@ -3,6 +3,7 @@ package storetest
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -22,6 +23,9 @@ type concept struct {
 	staleMalformed     bool
 	chunks             []store.ChunkInput
 	links              []store.LinkInput
+	// frontmatter is the concept's frontmatter as a write stores it — every key
+	// as parsed, serialized to the one JSON text a row keeps. Nil: none.
+	frontmatter map[string]any
 }
 
 // seedConcept stores a concept through the one write, as a first write: its
@@ -40,6 +44,11 @@ func seedConcept(t *testing.T, r store.Store, b *store.Bundle, c *concept) store
 	in := &store.Concept{BundleID: b.ID, Path: c.path, Type: c.typ, Title: c.title, Description: c.description,
 		Tags: c.tags, Status: status, StaleMalformed: c.staleMalformed, Content: c.content,
 		ContentHash: hex.EncodeToString(sum[:])}
+	if c.frontmatter != nil {
+		fm, err := json.Marshal(c.frontmatter) //nolint:errchkjson // the suite's values are strings and lists of them
+		require.NoError(t, err)
+		in.Frontmatter = fm
+	}
 	res, err := r.UpsertConceptIn(t.Context(), in, b, actorAnn, store.WriteOptions{Chunks: c.chunks, Links: c.links})
 	require.NoError(t, err)
 	return res

@@ -47,8 +47,9 @@ func allowedBundles(f *store.Filter) (ids []string, ok bool) {
 }
 
 // filter appends the condition of the filter on the concept's row: the allowed bundles, the type, the statuses —
-// draft and stable unless the rest is asked for — the path prefix, the created range, the updated range and the
-// tags. What the filter does not name is not written, so a search without it has no dead comparison to plan around.
+// draft and stable unless the rest is asked for — the path prefix, the created range, the updated range, the
+// tags and the frontmatter's keys. What the filter does not name is not written, so a search without it has no
+// dead comparison to plan around.
 func (b *stmt) filter(f *store.Filter, allowed []string) {
 	if len(allowed) > 0 {
 		b.sql += ` AND c.bundle_id = ANY(` + b.param(allowed) + `::text[])`
@@ -86,8 +87,23 @@ func (b *stmt) filter(f *store.Filter, allowed []string) {
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(f.Where)) {
-		b.sql += ` AND c.data->>` + b.param(k) + ` = ` + b.param(f.Where[k])
+		b.add(frontmatterIs(b.param, k, f.Where[k]))
 	}
+}
+
+// frontmatterIs is the condition of one where key on the concept's row, and the one place it is written: the
+// searches' prefilter and the listing ask it. A concept's frontmatter is kept in its data as one JSON text, so the
+// text is parsed and read at the key. The value is compared as text when it is a scalar — a string, a number or a
+// boolean: `->` would answer an array's or an object's JSON text, and jsonb_typeof stands before the comparison.
+// A key that is absent, or whose value is an array, an object or a null, never equals; nor does a row whose
+// frontmatter is no JSON — absent, or not an object — which pg_input_is_valid keeps from failing the cast. param
+// takes a value and answers its placeholder: the key, then the value.
+func frontmatterIs(param func(any) string, key, value string) string {
+	const fm = `(c.data->>'frontmatter')`
+	k, v := param(key), param(value)
+	return ` AND CASE WHEN pg_input_is_valid(` + fm + `, 'jsonb')
+		THEN jsonb_typeof(` + fm + `::jsonb -> ` + k + `) IN ('string', 'number', 'boolean') AND ` + fm + `::jsonb ->> ` + k + ` = ` + v + `
+		ELSE false END`
 }
 
 // lowerBound is where a created range's lower bound stands: the instant itself at a whole millisecond, the next
