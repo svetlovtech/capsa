@@ -13,7 +13,7 @@ VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo d
 LDFLAGS    := -ldflags "-s -w -X main.version=$(VERSION) -X github.com/svetlovtech/capsa.Version=$(VERSION)"
 GOLANGCI   := golangci-lint
 # Coverage floor of `make coverage-gate`, the same as CI.
-COVERAGE_MIN := 70
+COVERAGE_MIN := 65
 
 # Test and smoke settings pass through to the tools: `make test PG_BIN=…`.
 export DATABASE_URL PG_BIN PG_IMAGE
