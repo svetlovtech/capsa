@@ -2,6 +2,8 @@
 
 ### Added
 
+- **capsa-db** — the database's server preloads `pg_stat_statements` and `auto_explain` beside `pg_textsearch`, wherever the repository starts the image: `pg_stat_statements` is on and shows where the time goes without a load test, and `auto_explain` is loaded and off (`auto_explain.log_min_duration = -1`); under the shipped settings no parameter of capsa's statements reaches the server's log. A plan that auto_explain logs carries the values of a custom plan, so it is turned on for a time, by an administrator, and off again; its guard (`auto_explain.log_parameter_max_length = 0`) stays beside the preload, because the module's default writes every parameter of a statement into the server's log. The binary reads neither. `pg_stat_statements` tracks no utility statement (`track_utility = off`): its text is kept as it was written, and `capsa init` names a role's password in one.
+
 - **store** — a concept's reads are kept: how many times a search's answer showed it, by the leg that placed the hit and with the place it had, how many times it was opened directly, and the time of the last of each — one row a concept, counts and stamps alone. They rank nothing: no search reads them. `memory_get` answers them, `memory_list` sorts and filters by them (`sort`, `order`, `unopened`, `unshown`), the `GET` of one concept on either HTTP door counts an opening, and the admin API's listing orders by them.
 ### Changed
 
@@ -11,6 +13,7 @@
 
 ### Fixed
 
+- **config** — `CAPSA_EMBEDDINGS_DIM` over 2000 is refused when the configuration is read: pgvector's index over `vector` takes up to 2,000 dimensions, so a width of 2001 to 4096 passed the old range check and left the store unable to open (the start answered SQLSTATE 54000). The refusal names the reason and asks the model for fewer.
 - **store** — a concept that stops being a Task carries no rank: written again as a concept of another type, it kept the rank it had as a task, and `capsa export` wrote it into the file's frontmatter. The update of a concept makes its rank NULL, as the insert always did.
 - **store** — the schema's lock is not left to a connection pool: when the release of the ledger's advisory lock failed under a pool of one connection, the connection went back to the pool with the lock, and every later start of the schema waited on it. The connection is discarded first — the end of its session releases the lock — and the holder's process is ended after, from a connection the pool can give.
 - **api** — the status names every group that is on for a configuration built by hand.

@@ -309,6 +309,20 @@ three ways to reach `/mcp` from another machine, and a checklist at the install.
   and nothing more (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`) and owns its
   database. The superuser's address serves this one preparation and is kept nowhere:
   no file, no log, no error and no summary carries it.
+- **Under the shipped settings the server's log carries no parameter of capsa's
+  statements.** Where the repository starts the database, the compose file's server
+  preloads `pg_stat_statements` and `auto_explain` beside `pg_textsearch`:
+  `pg_stat_statements` is on, and `auto_explain` is loaded and off
+  (`auto_explain.log_min_duration = -1`). A plan that auto_explain logs carries the
+  values of a custom plan — a concept's body, a search's text among them — so it is
+  turned on for a time, by an administrator, and off again; its guard
+  (`auto_explain.log_parameter_max_length = 0`) stays beside the preload, because the
+  module's default writes every parameter of a statement into the server's log. A test
+  reads the command line wherever the repository starts the server, and one reads the
+  log and the view for a value ([docs/postgresql.md](docs/postgresql.md) §1).
+  `pg_stat_statements` tracks no utility statement there: one is kept as it was written,
+  and `capsa init` names a role's password in one.
+  On a server of the operator's own the guard is the operator's line to add.
 - **The database's storage is durable by default.** `capsa doctor` warns when
   its storage has fsync off (`storage`): acknowledged writes may be lost at a
   crash or a power cut.

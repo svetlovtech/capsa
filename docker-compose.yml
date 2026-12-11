@@ -92,17 +92,34 @@ services:
       - SETUID
     # pg_textsearch must be preloaded before a server can create it: the line
     # goes on the server's command line, and an administrator of an existing
-    # instance writes it once in postgresql.conf. The init script is written
-    # before the entrypoint starts, and the first start of an empty data
-    # directory runs it: both extensions are created there, a superuser's
-    # act the container does so that no hand is wanted for it.
+    # instance writes it once in postgresql.conf. Beside it, two more of
+    # PostgreSQL's own, in the image's package: pg_stat_statements, which is
+    # on and shows where the time goes, and auto_explain, which is loaded and
+    # off (log_min_duration = -1, PostgreSQL's own default, written out so a
+    # reader sees it is a choice). auto_explain's default writes every
+    # parameter of a statement into the server's log, and a parameter of
+    # capsa's statements is content: its guard (log_parameter_max_length = 0)
+    # goes with the preload and stays for the day an administrator turns the
+    # module on, and a plan it logs then carries the values of a custom plan.
+    # pg_stat_statements tracks no utility statement (track_utility = off):
+    # its text is kept as it was written, and capsa init names a role's
+    # password in one. The init script is
+    # written before the entrypoint starts, and the first start of an empty
+    # data directory runs it: the extensions are created there, a superuser's
+    # act the container does so that no hand is wanted for it. A data
+    # directory made before this line has pg_stat_statements nowhere: an
+    # administrator creates it once in capsa's database (docs/postgresql.md).
     command:
       - /bin/bash
       - -c
       - |
-        printf 'CREATE EXTENSION IF NOT EXISTS vector;\nCREATE EXTENSION IF NOT EXISTS pg_textsearch;\n' \
+        printf 'CREATE EXTENSION IF NOT EXISTS vector;\nCREATE EXTENSION IF NOT EXISTS pg_stat_statements;\nCREATE EXTENSION IF NOT EXISTS pg_textsearch;\n' \
           > /docker-entrypoint-initdb.d/capsa-extensions.sql
-        exec docker-entrypoint.sh postgres -c shared_preload_libraries=pg_textsearch
+        exec docker-entrypoint.sh postgres \
+          -c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain \
+          -c pg_stat_statements.track_utility=off \
+          -c auto_explain.log_parameter_max_length=0 \
+          -c auto_explain.log_min_duration=-1
     environment:
       # The name and the owner of the database capsa's store uses. The
       # password has no default here: `${VAR:?}` makes the service refuse to
