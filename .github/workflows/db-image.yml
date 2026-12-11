@@ -6,11 +6,10 @@
 # pushed. The tests of CI build it from their own tree and name it in
 # PG_IMAGE (ci.yml): they never depend on a published one.
 #
-# The image's name before was ghcr.io/svetlovtech/capsa-db. It stays the
-# image's alias: the same two digests, joined under the same two tags by the
-# same job and in the same command, until a release says it is gone. Nothing
-# is built for the alias, and no tag of either name stands before both
-# platforms stand.
+# ghcr.io/svetlovtech/capsa-db is the image's alias, published by the tags
+# job: the same two digests under the same two tags, in the command that tags
+# the name, until a release says it is gone. Nothing is built for the alias,
+# and no tag of either name stands before both platforms stand.
 #
 # The image is for linux/amd64 and linux/arm64, each built on the processor it
 # runs on — two jobs of one matrix, no emulation: the build runs apt-get in the
@@ -50,7 +49,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/svetlovtech/capsa-pg
-  # The name the image had first: its alias, moved by the tags job alone.
+  # The image's alias, published by the tags job alone.
   ALIAS: ghcr.io/svetlovtech/capsa-db
 
 jobs:
