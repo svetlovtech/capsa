@@ -972,7 +972,7 @@ func TestALevelIsGivenMovedAndAudited(t *testing.T) {
 	require.ErrorIs(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:READ"}), ErrBadLevel, "a level is lowercase")
 	_, err = svc.AddUserAs(ctx, "cli:user", "carol", testPassword, RoleUser, []string{"ops:root"})
 	require.ErrorIs(t, err, ErrBadLevel)
-	_, err = svc.ParseGrants([]string{"ops:root"})
+	_, err = ParseGrants([]string{"ops:root"})
 	require.ErrorIs(t, err, ErrBadLevel)
 	before := rows()
 
