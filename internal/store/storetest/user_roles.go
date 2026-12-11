@@ -132,7 +132,9 @@ func UserRoles(t *testing.T, newStore Factory) {
 		live := mustSession(t, r, ada, 44, sessionTTL)
 		sess, err := r.GetSession(ctx, live.Hash)
 		require.NoError(t, err)
-		assert.Equal(t, ada.Bundles, sess.Grants, "the session answers the grants as the user's row does")
+		// A session's grants are read in the order of the ids, which the database makes at random: a list of
+		// them is asked without an order.
+		assert.ElementsMatch(t, ada.Bundles, sess.Grants, "the session answers the grants as the user's row does")
 
 		rows := func() int {
 			all, err := r.RecentAudit(ctx, 100)
@@ -152,7 +154,7 @@ func UserRoles(t *testing.T, newStore Factory) {
 		assert.Equal(t, before+1, rows(), "one row for the level that moved")
 		sess, err = r.GetSession(ctx, live.Hash)
 		require.NoError(t, err)
-		assert.Equal(t, []store.Grant{{ID: docs.ID, Slug: "docs", Level: store.LevelWrite}, {ID: ops.ID, Slug: "ops", Level: store.LevelRead, Groups: []string{"tasks"}}}, sess.Grants)
+		assert.ElementsMatch(t, []store.Grant{{ID: docs.ID, Slug: "docs", Level: store.LevelWrite}, {ID: ops.ID, Slug: "ops", Level: store.LevelRead, Groups: []string{"tasks"}}}, sess.Grants)
 
 		// The groups moved, the levels as they were: one row, and the next read answers the new groups.
 		regrouped := []store.Grant{{ID: ops.ID, Level: store.LevelRead, Groups: []string{"lint"}}, {ID: docs.ID, Level: store.LevelWrite}}
@@ -160,7 +162,7 @@ func UserRoles(t *testing.T, newStore Factory) {
 		assert.Equal(t, before+2, rows(), "one row for the groups that moved")
 		sess, err = r.GetSession(ctx, live.Hash)
 		require.NoError(t, err)
-		assert.Equal(t, []store.Grant{{ID: docs.ID, Slug: "docs", Level: store.LevelWrite}, {ID: ops.ID, Slug: "ops", Level: store.LevelRead, Groups: []string{"lint"}}}, sess.Grants)
+		assert.ElementsMatch(t, []store.Grant{{ID: docs.ID, Slug: "docs", Level: store.LevelWrite}, {ID: ops.ID, Slug: "ops", Level: store.LevelRead, Groups: []string{"lint"}}}, sess.Grants)
 		require.NoError(t, r.SetUserBundles(ctx, ada.ID, regrouped, audit))
 		assert.Equal(t, before+2, rows(), "the same groups again write no row")
 
