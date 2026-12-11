@@ -53,7 +53,7 @@ which finds the thread again after the compaction. It names no tool and no host,
 
 - `capsa` on the `PATH` of the host's process.
 - `CAPSA_TOKEN`: a token with the `read` scope.
-- The configuration as every command reads it: a `.env` in the working directory, or the file `ENV_FILE` names ([the setup skill](../skills/capsa-setup/SKILL.md), step 3).
+- The configuration as every command reads it: the file `ENV_FILE` names, else a `.env` in the working directory, else the default home's (`~/.config/capsa/.env`, over which the environment wins) ([the setup skill](../skills/capsa-setup/SKILL.md), step 3).
 
 A hook has the environment of the host's process, not of a shell opened beside it. Without any of the
 three the first command prints its last line and exits 0: a session goes on.
