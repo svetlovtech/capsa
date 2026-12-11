@@ -1,0 +1,716 @@
+package service
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// ErrInvalidQuery marks an empty search.
+var ErrInvalidQuery = errors.New("capsa: query is empty")
+
+// MaxQueryRunes bounds a search's query, in characters as the tool's schema
+// counts them. Over it nothing is embedded: a query is not cut and searched
+// in part, it is refused.
+const MaxQueryRunes = 8192
+
+// ErrQueryTooLong marks a query over MaxQueryRunes characters.
+var ErrQueryTooLong = fmt.Errorf("capsa: the query must be 1 to %d characters", MaxQueryRunes)
+
+// ErrInvalidMode marks a mode that names no leg of the search.
+var ErrInvalidMode = errors.New("capsa: unknown search mode (hybrid, vector or word)")
+
+// ErrInvalidStale marks a stale filter that names none of its three values.
+var ErrInvalidStale = errors.New("capsa: unknown stale filter (any, only or exclude)")
+
+// ErrInvalidTime marks a created range's bound that is neither an RFC 3339
+// stamp with its offset nor a full date.
+var ErrInvalidTime = errors.New("capsa: a time must be RFC 3339 with its offset, as 2026-01-02T15:04:05+03:00, or a full date, as 2026-11-01")
+
+// ParseTimeBound reads a created range's bound as memory_changes reads
+// since_time: an RFC 3339 stamp with its offset; a full date is its midnight UTC.
+func ParseTimeBound(s string) (time.Time, error) {
+	for _, layout := range []string{time.RFC3339, time.DateOnly} {
+		if at, err := time.Parse(layout, s); err == nil {
+			// The zero time is a filter's "this side is open": a bound that names it is refused, never
+			// read as one that was not given.
+			if at.IsZero() {
+				return time.Time{}, ErrInvalidTime
+			}
+			return at, nil
+		}
+	}
+	return time.Time{}, ErrInvalidTime
+}
+
+const (
+	// ModeHybrid is the search's default: both legs asked at once, their answers fused by
+	// reciprocal rank (FuseRRF, k = RRFK).
+	ModeHybrid = "hybrid"
+	ModeVector = "vector"
+	ModeWord   = "word"
+	// modeFTS is what an answer calls the word search — Result.Mode and the query log's row.
+	modeFTS = "fts"
+	// rerankSuffix closes the mode of an answer a reranker ordered.
+	rerankSuffix = "+rerank"
+)
+
+// Query is one search.
+type Query struct {
+	Text string `json:"text"`
+	// Bundle is a slug; "" searches every bundle the token may read.
+	Bundle string   `json:"bundle"`
+	Type   string   `json:"type"`
+	Tags   []string `json:"tags"`
+	// TagsAll makes Tags keep only the concepts that carry every tag of the
+	// list; the default keeps those that carry any one of them.
+	TagsAll bool `json:"tags_all,omitempty"`
+	// IncludeNotCurrent also returns deprecated concepts — the tool's `include_deprecated`.
+	IncludeNotCurrent bool `json:"include_deprecated"`
+	// Limit is 0 for DefaultLimit.
+	Limit int `json:"limit"`
+	// Mode is the leg the caller asks for: "" and "hybrid" are the default — both legs at once,
+	// fused; "vector" and "word" ask one leg. A vector asked for without a provider is answered
+	// by the words; Fallback says so.
+	Mode string `json:"mode,omitempty"`
+	// SkipRerank leaves a configured reranker out of this one search, whatever the switch of the mode says.
+	SkipRerank bool `json:"skip_rerank,omitempty"`
+	// RerankOn asks a configured reranker for this one search, whatever the switch of the mode says.
+	RerankOn bool `json:"rerank_on,omitempty"`
+	// PathPrefix narrows the search to the concepts whose path starts with it ("" — any).
+	PathPrefix string `json:"path_prefix,omitempty"`
+	// Stale keeps the stale hits (only), leaves them out (exclude) or either ("" — any).
+	Stale store.StaleFilter `json:"stale,omitempty"`
+	// CreatedAfter and CreatedBefore narrow the search to the concepts first written at or after the one and at or
+	// before the other: the store's time of a first write, never a document's own date. The zero leaves that side open.
+	CreatedAfter  time.Time `json:"created_after,omitzero"`
+	CreatedBefore time.Time `json:"created_before,omitzero"`
+	// UpdatedAfter and UpdatedBefore narrow the search to the concepts last written at or after the one and at or
+	// before the other: the store's time of a concept's last change, never a document's own date. The zero leaves
+	// that side open.
+	UpdatedAfter  time.Time `json:"updated_after,omitzero"`
+	UpdatedBefore time.Time `json:"updated_before,omitzero"`
+	// Where keeps the concepts whose frontmatter carries every named key with the value as its scalar
+	// text; nil is no filter.
+	Where map[string]string `json:"where,omitempty"`
+	// Unlogged leaves the query log alone: a search the server made on its own is not one an agent asked
+	// for. No transport sets it.
+	Unlogged bool `json:"-"`
+}
+
+// Hit is one result.
+type Hit struct {
+	Bundle      string  `json:"bundle"`
+	Path        string  `json:"path"`
+	Type        string  `json:"type"`
+	Title       string  `json:"title"`
+	Description string  `json:"description,omitempty"`
+	Status      string  `json:"status"`
+	TrustTier   string  `json:"trust_tier"`
+	Stale       bool    `json:"stale"`
+	Heading     string  `json:"heading,omitempty"`
+	Text        string  `json:"text"`
+	Score       float32 `json:"score"`
+	Version     int     `json:"version"`
+	// Ord is the chunk's place in its concept, from 0; Source is the leg that placed the hit ("vector" or
+	// "word"); SearchScore is the source's score before a reranker ordered the hits. The admin route's alone.
+	Ord         int      `json:"-"`
+	Source      string   `json:"-"`
+	SearchScore *float32 `json:"-"`
+	// EmbeddingModel is the model recorded with the chunk's vector ("" for none recorded); Pending says
+	// it is not the configured identity's. The admin route's alone; the vector itself is read nowhere.
+	EmbeddingModel string `json:"-"`
+	Pending        bool   `json:"-"`
+}
+
+// Result is a search's answer. Mode is "vector", or "fts" when the word search answered instead,
+// with "+rerank" appended when a reranker ordered the candidates, and Reranker naming it then. The
+// scores of the modes are not comparable.
+type Result struct {
+	Mode          string `json:"mode"`
+	Hits          []Hit  `json:"hits"`
+	LowConfidence bool   `json:"low_confidence"`
+	// Fallback says why the word search answered or the reranker was skipped.
+	Fallback string `json:"fallback_reason,omitempty"`
+	Reranker string `json:"reranker,omitempty"`
+	// LatencyMs is how long the search took, the reranker included. The admin route's alone (`json:"-"`).
+	LatencyMs int `json:"-"`
+	// Filtered is how many candidates the stale filter (Query.Stale) took out of the pool before the
+	// answer was chosen. A short answer after many is the pool's end, not the bundle's.
+	Filtered int `json:"filtered,omitempty"`
+}
+
+type searchState struct {
+	hits     []store.Hit
+	mode     string
+	fallback string
+	before   map[[2]int64]float32
+	filtered int
+	// vecScore is the vector leg's cosine by the chunk, the hybrid's alone: low_confidence
+	// reads it, and the view names the leg that placed a hit by it.
+	vecScore map[[2]int64]float32
+}
+
+// Search ranks the chunks of the allowed bundles against the query. Every
+// call is logged but a search the server made on its own (Query.Unlogged).
+func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Result, error) {
+	start := time.Now()
+	text, err := q.textOf()
+	if err != nil {
+		return nil, err
+	}
+	limit := s.answerLimit(q.Limit)
+	filter, err := s.searchFilter(ctx, tok, q)
+	if err != nil {
+		return nil, err
+	}
+	st, err := s.searchLeg(ctx, text, &filter, q, limit)
+	if err != nil {
+		return nil, err
+	}
+	st.keepStale(filter.Stale, start)
+	s.rerankStage(ctx, text, &st, q, limit)
+	st.order(text, limit)
+	res := s.hitsView(st, start)
+	if !q.Unlogged {
+		s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
+	}
+	return res, nil
+}
+
+func (q *Query) textOf() (string, error) {
+	text := strings.TrimSpace(q.Text)
+	if text == "" {
+		return "", ErrInvalidQuery
+	}
+	// Counted before trimming, as the schema counts the argument it is given.
+	if n := utf8.RuneCountInString(q.Text); n > MaxQueryRunes {
+		return "", fmt.Errorf("%w, not %d", ErrQueryTooLong, n)
+	}
+	if q.Mode != "" && q.Mode != ModeHybrid && q.Mode != ModeVector && q.Mode != ModeWord {
+		return "", ErrInvalidMode
+	}
+	return text, nil
+}
+
+// searchFilter is the one filter both legs of a search read through. A token restricted to some
+// bundles searches only those, whether or not the request names a bundle: the restriction belongs to the
+// filter, never to a branch that resolves a bundle name.
+func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) (store.Filter, error) {
+	filter := store.Filter{
+		Type: q.Type, Tags: q.Tags, TagsAll: q.TagsAll, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs,
+		PathPrefix: q.PathPrefix, Stale: q.Stale, CreatedAfter: q.CreatedAfter, CreatedBefore: q.CreatedBefore,
+		UpdatedAfter: q.UpdatedAfter, UpdatedBefore: q.UpdatedBefore, Where: q.Where,
+	}
+	if !q.Stale.Valid() {
+		return filter, ErrInvalidStale
+	}
+	if q.Bundle == "" {
+		return filter, nil
+	}
+	b, err := s.bundle(ctx, q.Bundle)
+	if err != nil {
+		return filter, err
+	}
+	if err := visible(tok, b); err != nil {
+		return filter, err
+	}
+	filter.BundleID = b.ID
+	return filter, nil
+}
+
+// searchLeg is the leg that answers a search and how the answer will name it: the hybrid —
+// both legs at once, fused — unless the caller asked for one by name (ModeVector, ModeWord).
+// One leg of the hybrid failing leaves the other to answer; each fall is named in Fallback.
+// Only the vector leg names the identity whose chunks are ranked. Each leg reads as wide as
+// its own reranker decision needs (candidateWidth).
+func (s *Service) searchLeg(ctx context.Context, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
+	switch q.Mode {
+	case ModeWord:
+		// The caller asked for the words: not a fallback, so no reason is named.
+		return s.wordLeg(ctx, text, filter, q, limit, "")
+	case ModeVector:
+		return s.vectorLeg(ctx, text, filter, q, limit)
+	default:
+		return s.hybridLeg(ctx, text, filter, q, limit)
+	}
+}
+
+// wordLeg runs the word search and names its mode. The word search ranks no vector: a chunk
+// waiting for one is still found by its words. reason is the fall already known, "" when the
+// caller asked for the words.
+func (s *Service) wordLeg(ctx context.Context, text string, filter *store.Filter, q *Query, limit int, reason string) (searchState, error) {
+	var st searchState
+	st.mode, st.fallback = modeFTS, reason
+	filter.EmbeddingModel = ""
+	hits, err := s.repo.SearchFTS(ctx, text, filter, s.candidateWidth(modeFTS, q, limit))
+	st.hits = hits
+	return st, wrap("word search", err)
+}
+
+// vectorLeg runs the vector leg by name: chunks this identity made, and those of no recorded
+// model, are the candidates (Filter.EmbeddingModel). A provider that fails is the word
+// search's answer, named in Fallback.
+func (s *Service) vectorLeg(ctx context.Context, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
+	if s.embed == nil {
+		// No provider is configured: the word search index has every chunk (it is there from the chunk's write).
+		return s.wordLeg(ctx, text, filter, q, limit, "no embedding provider configured")
+	}
+	hits, err := s.vectorHits(ctx, text, filter, q, limit)
+	if err == nil {
+		return searchState{mode: ModeVector, hits: hits}, nil
+	}
+	if _, ok := errors.AsType[providerError](err); !ok {
+		// The store's vector search failed: its error is answered, as it always did. Only the
+		// provider's failure is the word search's to stand in for.
+		return searchState{}, err
+	}
+	reason := "embedding provider failed: " + shortErr(err)
+	s.logger.Warn("capsa: embedding provider failed, searching by words", "error", err)
+	return s.wordLeg(ctx, text, filter, q, limit, reason)
+}
+
+// providerError is the embeddings provider's failure to make the query's vector: the one failure of the
+// vector leg the word search stands in for when the vector search is asked by name. Its text is the
+// provider's error's own: the answer's fallback_reason was always the provider's failure in capsa's words.
+type providerError struct{ err error }
+
+func (e providerError) Error() string { return e.err.Error() }
+
+func (e providerError) Unwrap() error { return e.err }
+
+// vectorHits embeds the query and reads the vector leg.
+func (s *Service) vectorHits(ctx context.Context, text string, filter *store.Filter, q *Query, limit int) ([]store.Hit, error) {
+	vecs, err := s.embed.Embed(ctx, []string{text}, embed.Query)
+	if err != nil {
+		return nil, providerError{err}
+	}
+	f := *filter
+	f.EmbeddingModel = s.chunkIdentity()
+	hits, err := s.repo.SearchVector(ctx, vecs[0], &f, s.candidateWidth(ModeVector, q, limit))
+	return hits, wrap("vector search", err)
+}
+
+// hybridLeg asks both legs at once, with the one filter, and fuses their answers by reciprocal
+// rank (FuseRRF). One leg failing leaves the other to answer and the reason says which: the
+// vector leg's failure — the provider's or the store's, each named as itself — is the word search's
+// answer, the word search's failure is the vectors'
+// order with the lexical pass on it. Both failing is the error. No provider is the words
+// alone: nothing new fails.
+func (s *Service) hybridLeg(ctx context.Context, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
+	if s.embed == nil {
+		return s.wordLeg(ctx, text, filter, q, limit, "no embedding provider configured")
+	}
+	var (
+		vh, wh        []store.Hit
+		vecErr, woErr error
+	)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		vh, vecErr = s.vectorHits(ctx, text, filter, q, limit)
+	}()
+	go func() {
+		defer wg.Done()
+		f := *filter
+		f.EmbeddingModel = ""
+		wh, woErr = s.repo.SearchFTS(ctx, text, &f, s.candidateWidth(modeFTS, q, limit))
+	}()
+	wg.Wait()
+	switch {
+	case vecErr != nil && woErr != nil:
+		return searchState{}, errors.Join(vecErr, woErr)
+	case vecErr != nil:
+		reason := "vector search failed: " + shortErr(vecErr)
+		if _, ok := errors.AsType[providerError](vecErr); ok {
+			// The provider failed, not the store: the reason names the provider, as it always did.
+			reason = "embedding provider failed: " + shortErr(vecErr)
+			s.logger.Warn("capsa: embedding provider failed, searching by words", "error", vecErr)
+		}
+		return searchState{mode: modeFTS, hits: wh, fallback: reason}, nil
+	case woErr != nil:
+		// The words failed alone: the vectors' order answers as the vector mode's does, and
+		// the reason says which leg did not.
+		return searchState{mode: ModeVector, hits: vh, fallback: "word search failed: " + shortErr(woErr)}, nil //nolint:nilerr // one leg failing leaves the other to answer
+	}
+	fused, scores := FuseRRF(vh, wh, func(h *store.Hit) [2]int64 { return [2]int64{h.ConceptID, int64(h.Ord)} })
+	for i := range fused {
+		fused[i].Score = float32(scores[i])
+	}
+	vecScore := make(map[[2]int64]float32, len(vh))
+	for i := range vh {
+		vecScore[[2]int64{vh[i].ConceptID, int64(vh[i].Ord)}] = vh[i].Score
+	}
+	return searchState{mode: ModeHybrid, hits: fused, vecScore: vecScore}, nil
+}
+
+// rerankStage lets the reranker order the best candidates before anything is cut to the limit; its
+// scores replace the leg's, which are kept by the chunk they belong to. It runs when the request and
+// the switch of the mode that answered agree it does (rerankWanted). When the reranker fails, the
+// order stands and the answer says so.
+func (s *Service) rerankStage(ctx context.Context, text string, st *searchState, q *Query, limit int) {
+	if !s.rerankWanted(st.mode, q) || len(st.hits) <= 1 {
+		return
+	}
+	st.before = make(map[[2]int64]float32, len(st.hits))
+	for i := range st.hits {
+		st.before[[2]int64{st.hits[i].ConceptID, int64(st.hits[i].Ord)}] = st.hits[i].Score
+	}
+	reranked, err := s.rerank(ctx, text, st.hits, limit)
+	if err != nil {
+		st.fallback = "reranker failed: " + shortErr(err)
+		s.logger.Warn("capsa: reranker failed, keeping the search order", "error", err)
+		return
+	}
+	st.mode, st.hits = st.mode+rerankSuffix, reranked
+}
+
+// rerankWanted says whether the configured reranker runs over the answer of a mode: never when none
+// is configured or the request leaves it out (SkipRerank), always when the request asks for it
+// (RerankOn); otherwise the switch of the leg that answered decides — the words' when the word
+// search answered, the vectors' when the vector order or the fused hybrid did.
+func (s *Service) rerankWanted(mode string, q *Query) bool {
+	switch {
+	case s.cfg.Reranker == nil, q.SkipRerank:
+		return false
+	case q.RerankOn:
+		return true
+	case mode == ModeVector, mode == ModeHybrid:
+		return s.cfg.RerankVector
+	default:
+		return s.cfg.RerankWords
+	}
+}
+
+// order cuts a leg's answer to the limit the way of its mode: the provider's order with the lexical
+// tweaks on top of it, or the diversity rule alone under BM25. A reranked order is final.
+func (st *searchState) order(text string, limit int) {
+	switch {
+	case strings.HasSuffix(st.mode, rerankSuffix):
+		return
+	case st.mode == ModeVector:
+		st.hits = lexRerank(st.hits, Terms(text), limit)
+	default:
+		// BM25 is a ranking by the words themselves: the key-term boost is a vector-mode correction on a
+		// cosine's scale, and on a BM25 score it would reorder what the score already weighs.
+		st.hits = diversify(st.hits, limit)
+	}
+}
+
+func (s *Service) hitsView(st searchState, start time.Time) *Result {
+	res := &Result{Mode: st.mode, Hits: make([]Hit, 0, len(st.hits)), Fallback: st.fallback, Reranker: s.rerankerOf(st.mode), Filtered: st.filtered}
+	// placed is the leg that set a hit: one leg's answer names it whole; the hybrid's names
+	// each hit by the vector leg's cosines — a chunk of that map the vectors placed.
+	placed := func(h *store.Hit) string {
+		switch strings.TrimSuffix(st.mode, rerankSuffix) {
+		case ModeVector:
+			return ModeVector
+		case ModeHybrid:
+			if _, byVector := st.vecScore[[2]int64{h.ConceptID, int64(h.Ord)}]; byVector {
+				return ModeVector
+			}
+		}
+		return ModeWord
+	}
+	// identity is the configured model's: a chunk whose vector another identity
+	// made — or none — is pending. Without a provider nothing is pending.
+	identity := s.chunkIdentity()
+	for i := range st.hits {
+		h := &st.hits[i]
+		var search *float32
+		if sc, ok := st.before[[2]int64{h.ConceptID, int64(h.Ord)}]; ok {
+			search = &sc
+		}
+		res.Hits = append(res.Hits, Hit{Bundle: h.BundleSlug, Path: h.Path, Type: h.Type, Title: h.Title,
+			Description: h.Description, Status: h.Status, TrustTier: h.TrustTier,
+			Stale:          h.StaleAt(start),
+			Heading:        h.Heading,
+			Text:           h.Text,
+			Score:          h.Score,
+			Version:        h.Version,
+			Ord:            h.Ord,
+			Source:         placed(h),
+			SearchScore:    search,
+			EmbeddingModel: h.EmbeddingModel,
+			Pending:        identity != "" && h.EmbeddingModel != identity,
+		})
+	}
+	res.LowConfidence = lowConfidenceOf(&st)
+	res.LatencyMs = int(time.Since(start).Milliseconds())
+	return res
+}
+
+// logSearch writes what ends a search — a row of the query log and the token's `last_used_at` —
+// and neither is awaited: a flush of the write-ahead log on every search cost 78.5 ms p50 against
+// 12.9 (2026-12-05). Nothing reads either back to decide anything.
+func (s *Service) logSearch(ctx context.Context, tok *store.Token, text, bundleID string, st searchState, answered int, start time.Time) {
+	var top *float32
+	if len(st.hits) > 0 {
+		top = &st.hits[0].Score
+	}
+	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, bundleID, st.mode, time.Since(start), answered, top, hitKeys(st.hits), store.Unawaited())
+	_ = s.repo.TouchToken(ctx, tok.ID)
+}
+
+// hitKeys are the concepts a search answered — the keys (`slug/path`) of its first
+// store.QueryLogHits hits, a concept once, in the answer's order: identifiers alone.
+func hitKeys(hits []store.Hit) []string {
+	if len(hits) > store.QueryLogHits {
+		hits = hits[:store.QueryLogHits]
+	}
+	seen := make(map[int64]struct{}, len(hits))
+	out := make([]string, 0, len(hits))
+	for i := range hits {
+		if _, twice := seen[hits[i].ConceptID]; twice {
+			continue
+		}
+		seen[hits[i].ConceptID] = struct{}{}
+		out = append(out, hits[i].BundleSlug+"/"+hits[i].Path)
+	}
+	return out
+}
+
+// answerLimit is how many hits a search answers with: the limit asked for, 0 the default, nothing above MaxLimit.
+func (s *Service) answerLimit(n int) int {
+	if n == 0 {
+		return s.cfg.DefaultLimit
+	}
+	return min(max(n, 1), s.cfg.MaxLimit)
+}
+
+// rerankerOf is the reranker's name when it ordered an answer of this mode, "" when it did not run:
+// not configured, left out by the request or by the switch of the mode, or failed.
+func (s *Service) rerankerOf(mode string) string {
+	if strings.HasSuffix(mode, rerankSuffix) {
+		return s.cfg.RerankerName()
+	}
+	return ""
+}
+
+// candidateWidth is how many chunks a search fetches: the pool the reranker and the lexical pass work
+// on. Under a reranker that will order this leg's answer the pool is five candidates wide: the first
+// twenty concepts of a vector order sit within its first hundred chunks (the benchmark corpus,
+// 2026-12-04). Without one — none configured, or left out of this search — the pool is as wide as
+// RerankCandidates and never under four times the limit: the answer is then the one of a server
+// that has no reranker.
+func (s *Service) candidateWidth(mode string, q *Query, limit int) int {
+	if !s.rerankWanted(mode, q) {
+		return max(limit*4, s.cfg.RerankCandidates)
+	}
+	return max(limit*4, 5*s.cfg.RerankCandidates)
+}
+
+// keepStale applies the stale filter to the candidates a search read, before the reranker chooses
+// its documents and before the answer is cut: a hit the filter refuses never takes a place among
+// them. The pool is read four times the limit wide, so the answer keeps its length while every
+// fourth candidate or fewer is refused; past that it comes short, and filtered says how many went.
+func (st *searchState) keepStale(keep store.StaleFilter, now time.Time) {
+	if keep.None() {
+		return
+	}
+	kept := make([]store.Hit, 0, len(st.hits))
+	for i := range st.hits {
+		if st.hits[i].StaleAt(now) == (keep == store.StaleOnly) {
+			kept = append(kept, st.hits[i])
+		}
+	}
+	st.filtered, st.hits = len(st.hits)-len(kept), kept
+}
+
+// lowConfidence flags a vector answer that may have nothing behind it: no hit, a weak best score,
+// or two equally close candidates. It is an advisory signal: a threshold cannot replace reading the chunks.
+func lowConfidence(scores []float32) bool {
+	switch {
+	case len(scores) == 0, scores[0] < 0.3:
+		return true
+	case len(scores) > 1 && scores[0]-scores[1] < 0.01:
+		return true
+	default:
+		return false
+	}
+}
+
+// lowConfidenceOf reads the answer's advisory signal where the cosines are: the vector mode's
+// order is their order (a reranked answer carries the reranker's scores, and is not low); the
+// hybrid reads them from the vector leg of the hits kept, best first —
+// a hit the vectors did not return is not low by itself. A word answer has no cosine to read.
+func lowConfidenceOf(st *searchState) bool {
+	var cosines []float32
+	switch strings.TrimSuffix(st.mode, rerankSuffix) {
+	case ModeVector:
+		if strings.HasSuffix(st.mode, rerankSuffix) {
+			// The reranker's scores stand where the cosines were: nothing is read from them.
+			return false
+		}
+		cosines = make([]float32, len(st.hits))
+		for i := range st.hits {
+			cosines[i] = st.hits[i].Score
+		}
+	case ModeHybrid:
+		for i := range st.hits {
+			if sc, byVector := st.vecScore[[2]int64{st.hits[i].ConceptID, int64(st.hits[i].Ord)}]; byVector {
+				cosines = append(cosines, sc)
+			}
+		}
+		slices.SortFunc(cosines, func(a, b float32) int { return cmp.Compare(b, a) })
+	default:
+		return false
+	}
+	return lowConfidence(cosines)
+}
+
+const (
+	keyBoostPerTerm = 0.02
+	keyBoostMax     = 0.06
+	// maxPerConcept is how many chunks of one concept diversify lets among the first diversityWindow
+	// hits: one, so a default page of eight hits holds eight distinct files whenever the answer has them.
+	maxPerConcept   = 1
+	diversityWindow = 8
+)
+
+// lexRerank applies the cheap tweaks on top of the provider's order: a small boost for chunks that
+// literally contain query terms (identifiers and numbers stay findable whatever the model makes of them).
+func lexRerank(hits []store.Hit, terms []string, limit int) []store.Hit {
+	long := make([]string, 0, len(terms))
+	for _, t := range terms {
+		if utf8.RuneCountInString(t) >= 4 {
+			long = append(long, t)
+		}
+	}
+	if len(long) > 0 {
+		boosted := slices.Clone(hits)
+		for i := range boosted {
+			text := strings.ToLower(boosted[i].Heading + " " + boosted[i].Text)
+			boost := 0.0
+			for _, t := range long {
+				if strings.Contains(text, t) {
+					boost += keyBoostPerTerm
+				}
+			}
+			boosted[i].Score += float32(min(boost, keyBoostMax))
+		}
+		slices.SortStableFunc(boosted, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
+		hits = boosted
+	}
+	return diversify(hits, limit)
+}
+
+// rerank lets the configured reranker order the candidates: the best chunk of each of the first
+// RerankCandidates concepts goes to it with its heading; hits under RerankMinScore are dropped, and the
+// diversity rule still applies.
+func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit, limit int) ([]store.Hit, error) {
+	cand := onePerConcept(hits, s.cfg.RerankCandidates)
+	n := len(cand)
+	texts := make([]string, n)
+	for i := range n {
+		if cand[i].Heading != "" {
+			texts[i] = cand[i].Heading + "\n" + cand[i].Text
+		} else {
+			texts[i] = cand[i].Text
+		}
+	}
+	scores, err := s.cfg.Reranker.Rerank(ctx, query, texts)
+	if err != nil {
+		return nil, fmt.Errorf("rerank %s: %w", s.cfg.Reranker.Name(), err)
+	}
+	out := make([]store.Hit, 0, min(limit, len(scores)))
+	for _, sc := range scores {
+		if sc.Index < 0 || sc.Index >= n || sc.Value < s.cfg.RerankMinScore || math.IsNaN(float64(sc.Value)) {
+			continue
+		}
+		h := cand[sc.Index]
+		h.Score = sc.Value
+		out = append(out, h)
+	}
+	slices.SortStableFunc(out, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
+	return diversify(out, limit), nil
+}
+
+// onePerConcept keeps, of a search's chunks in their order, the best chunk of each of the first n
+// concepts: the reranker is shown documents, not chunks (2026-12-04).
+func onePerConcept(hits []store.Hit, n int) []store.Hit {
+	out := make([]store.Hit, 0, min(n, len(hits)))
+	seen := make(map[int64]struct{}, min(n, len(hits)))
+	for i := range hits {
+		if _, ok := seen[hits[i].ConceptID]; ok {
+			continue
+		}
+		seen[hits[i].ConceptID] = struct{}{}
+		out = append(out, hits[i])
+		if len(out) == n {
+			break
+		}
+	}
+	return out
+}
+
+// diversify keeps at most maxPerConcept chunks of one concept among the first diversityWindow
+// hits, so one long document cannot fill the whole answer. A hit that is the first of its concept is
+// never skipped.
+func diversify(hits []store.Hit, limit int) []store.Hit {
+	out := make([]store.Hit, 0, min(limit, len(hits)))
+	perConcept := map[int64]int{}
+	for i := range hits {
+		if len(out) >= limit {
+			break
+		}
+		h := &hits[i]
+		if len(out) < diversityWindow {
+			if perConcept[h.ConceptID] >= maxPerConcept {
+				continue
+			}
+			perConcept[h.ConceptID]++
+		}
+		out = append(out, *h)
+	}
+	return out
+}
+
+// Terms splits a text into the words the key boost of the vector search uses: lowercase runs of
+// letters, digits and combining marks of at least two characters, at most 32. It is not what the word
+// search matches (store.SearchFTS).
+func Terms(text string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r)
+	}) {
+		if utf8.RuneCountInString(w) >= 2 && !seen[w] {
+			seen[w] = true
+			out = append(out, w)
+		}
+		if len(out) == 32 {
+			break
+		}
+	}
+	return out
+}
+
+// shortErr keeps a provider error to one short line for logs and results.
+func shortErr(err error) string {
+	s := err.Error()
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return s[:min(len(s), 160)]
+}
+
+// wrap adds the operation to an error of the repository layer; the sentinel errors stay reachable through errors.Is.
+func wrap(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", op, err)
+}

@@ -1,0 +1,380 @@
+# The MCP server
+
+capsa speaks the Model Context Protocol at `/mcp` (Streamable HTTP) and over
+stdio (`capsa mcp`), with the same tools on both. This page is the contract:
+the revision, the shape of an answer, the catalog a token sees, the tools, and
+what is not built. The code is `internal/mcp/`.
+
+## 1. The revision
+
+**2026-07-28 is the revision in force** — looked up on 2026-12-03 at
+[modelcontextprotocol.io/specification/versioning](https://modelcontextprotocol.io/specification/versioning).
+
+| The revision | capsa |
+| --- | --- |
+| A stateless core | No sessions. Every request carries the version in `_meta` (`protocolVersion`, `clientInfo`, `clientCapabilities`) and in the `MCP-Protocol-Version` header; `Mcp-Method` and `Mcp-Name` name the method and the tool. Replicas serve one URL; the bearer is the one gate. |
+| `server/discover` | Mandatory: the supported versions, the capabilities, the identity and the instructions. |
+| `resultType` | Every result carries `complete`; `server/discover` and `tools/list` carry `ttlMs` and `cacheScope`. |
+| The headers | A method header that does not match the body is `HeaderMismatch` (-32020); a version the server does not speak is `UnsupportedProtocolVersionError` (-32022). |
+| `Origin` | A browser's cross-origin POST answers 403. An `Origin` that is not the `Host` is refused, browser or not: a web client on another origin needs a server in front of capsa. |
+| An older client | The SDK serves the legacy `initialize` handshake on the same URL. A client that sends neither the `_meta` triple nor the handshake is refused. |
+
+**The instructions** are what a client reads about capsa before its first
+call: `server/discover` answers them, and a host prints them into its system
+prompt. They are the agreement — `DefaultInstructions` in
+`internal/mcp/server.go`, five rules — and the text of
+`CAPSA_INSTRUCTIONS_FILE` stands after it (§8), never in its place.
+`TestCatalogRatchet` holds the agreement to 2 400 characters. A rule that
+names a tool goes only to a scope set whose catalog has it: without
+`task_create` the set receives the four rules without the task's, without
+`memory_store` (a read token) the three without the store's — each numbered as
+it stands, for the instructions name no tool the token does not have. As it is
+sent to a token with the task tools and the store:
+
+> capsa is the memory of this workspace. Work with it by five rules, whatever the task.
+>
+> 1. **Search before you decide.** At the start of any task — a problem, a change, a question — call `memory_search` with what it is about, and read what it finds (`memory_get`) before you plan: what was hard to win once is written here.
+> 2. **A task is a capsa task.** When the user speaks of a task, it lives in capsa: `task_create` with the context you gathered, `task_claim` to take it, `task_note` as you go, `task_update` to close it or hand it over. Never another tracker, never a file.
+> 3. **Store while you still have the context.** At the end of a session, before a compaction, at a handoff: what someone must find later goes through `memory_store` — a concept with a path and a type, a draft (`status: draft`) when its place is unsure. Nothing waits for a later pass.
+> 4. **capsa is the store.** Write into it with these tools; never a concept as a file to import later, never a sync.
+> 5. **No secrets.** A key, a token, a password never enters capsa: name the variable or the account, not its value.
+>
+> `memory_whoami` says which bundles this token reaches. Each tool's description says what it does not do.
+
+## 2. The shape of an answer
+
+**One object, two serializations.** Every tool answers its data in
+`structuredContent` and, as the text, the same object as compact JSON. A Code
+Mode client reads the text alone, so the text is never a summary.
+
+| Rule | |
+| --- | --- |
+| The schema | Derived by the SDK from the Go type of the output; an output that does not validate is refused. In the catalog it carries the properties and their types alone. |
+| Lists | Arrays, never `null`: `hits`, `concepts`, `tasks`, `findings`, `depends_on`. |
+| An error | `isError: true` with a text that names the tool and the cause, and the cause ends with what to do next (§6). Never a partial result. The two protocol errors are the SDK's: an unknown tool (-32602) and an unsupported version (-32022). |
+| The arguments | Validated against the input schema before the handler runs: a wrong argument is an `isError` answer (`validating "arguments": …`). |
+
+## 3. The catalog
+
+`tools/list` answers, for the token that asked, the tools the configured groups
+expose ∩ what the token's scopes allow, in a fixed order (`registerTools` in
+`internal/mcp/server.go`), so a host can cache the list.
+
+| Rule | |
+| --- | --- |
+| Scopes | A read token sees the read tools; `write` does not imply `read` on the listing. A tool the scopes leave out is refused when called by name, with the scope it needs. |
+| Groups (`CAPSA_TOOLS`) | `memory`, `tasks`, `lint`, `core` and `literal`. `memory` is always on; `literal` (`memory_grep`) is off by default; an unknown name is refused at load; a removed one (`consolidate`, `skills`) is refused as removed, and the message says so. A token's own groups (`token create --tools`) are met with the installation's. A tool of a disabled group is an unknown tool (-32602). |
+| `core` | A name a group list holds, and no default: `memory_whoami`, `memory_search`, `memory_get`, `memory_store` and `memory_edit`, within `memory`. |
+| `readOnlyHint` | On the reads and only those, so a host can auto-approve them. `okf_lint` is not marked read-only: `fix: apply` writes. |
+| `destructiveHint` | `true` on `memory_deprecate` alone. `false` means a write that loses nothing: every change is a new version. No tool restores a version, by choice: `memory_get` reads one and a write stores what was read. |
+| `idempotentHint` | `false` where a repeated call has an effect: `memory_edit`, the four task writes and `okf_lint`. `true` elsewhere. |
+| `openWorldHint` | `false` on every tool; the specification's default is `true`. |
+| Cache | `ttlMs: 60000`, `cacheScope: "private"` on `server/discover` and `tools/list`: the list depends on the token, never on the data. |
+| The default set | A group leaves it, or two tools merge, only by measurement: a wrong call in at least 2 of 6 runs, and at least 3 % of the profile's tokens saved. |
+
+## 3a. The exact bytes, kept
+
+[`internal/mcp/testdata/catalog_bytes.json`](../internal/mcp/testdata/catalog_bytes.json)
+keeps the instructions and, for every group set and scope profile,
+`tools/list` as a client receives it over HTTP, byte for byte;
+`TestCatalogKeptBytes` asks a server again and compares, and a deliberate
+change of the catalog makes the file again with `CAPSA_CATALOG_KEEP=1 go test
+-run TestCatalogKeptBytes ./internal/mcp/`. `TestCatalogBytesDocument` holds
+this table to the file:
+
+| Group set | Scope profile | Tools | Bytes | A token's groups |
+| --- | --- | --- | --- | --- |
+| `all` | `read` | 8 | 16 291 | 16 291 |
+| `all` | `write` | 15 | 26 523 | 26 523 |
+| `all` | `all` | 15 | 26 523 | 26 523 |
+| `memory` | `read` | 5 | 10 074 | 10 074 |
+| `memory` | `write` | 8 | 14 016 | 14 016 |
+| `memory` | `all` | 8 | 14 016 | 14 016 |
+| `memory+lint` | `read` | 7 | 14 702 | 14 702 |
+| `memory+lint` | `write` | 10 | 18 644 | 18 644 |
+| `memory+lint` | `all` | 10 | 18 644 | 18 644 |
+| `memory+tasks` | `read` | 6 | 11 663 | 11 663 |
+| `memory+tasks` | `write` | 13 | 21 895 | 21 895 |
+| `memory+tasks` | `all` | 13 | 21 895 | 21 895 |
+| `core` | `read` | 3 | 6 696 | 6 696 |
+| `core` | `write` | 5 | 9 790 | 9 790 |
+| `core` | `all` | 5 | 9 790 | 9 790 |
+| — | `instructions` | — | 1 208 |
+| — | `instructions, four rules` | — | 952 |
+| — | `instructions, three rules` | — | 666 |
+
+
+A group set is a value of `CAPSA_TOOLS` (`all` is every group, `+` adds a
+group); a scope profile is `read`, `write` (read and write) or `all`. The last
+column is the set as a token's own groups (`token create --tools`). Every cell
+carries the envelope for the version string `test`.
+
+## 4. The byte budget
+
+No tool answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (default 32 KiB; at
+least 1 024) once encoded as JSON. The largest answers over `testdata/smoke`
+with `bge-m3` on a local Ollama: `memory_search` 2 355 bytes, `memory_get`
+1 578, `memory_list` 909, `task_claim` 425; every other tool under 200.
+
+| Tool | What is cut, and how the rest is fetched |
+| --- | --- |
+| `memory_get`, `task_claim` | A content longer than the budget is a window from `offset` of at most `limit` bytes, with `truncated: true`, `next_offset` and `content_bytes`; the windows, end to end, are the file. A concept whose own fields are over the budget has its `neighbors` cut too, and says `neighbors_total`; its near edges go after them, the farthest first. With `section`, the windows, the offsets and `content_bytes` are the section's. The window of the content is made again after each cut. |
+| `memory_search` | Every chunk text is shortened first, to the same number of bytes, each ending with ` …(+N bytes)`. When the hits' metadata does not fit, hits go from the end and `hits_dropped` says how many. |
+| `memory_list`, `task_list` | A page is cut to the budget and the cursor follows the last row kept. |
+| `okf_lint` | A cut report says `truncated: true` and `findings_total`; when the `missing_targets` alone are over the budget, the least wanted go. |
+| `memory_health` | The rows are fitted to the budget and the figures never go: `truncated: true` and `rest_in`. |
+
+## 5. Pagination
+
+| Listing | Cursor | Page |
+| --- | --- | --- |
+| `memory_list` | Opaque and stable: it names the last path a page returned and carries the listing's filters; a cursor sent with another bundle or filter is refused. Not signed: the token's bundle restriction is applied on every call. | 100 by default, at most 500 |
+| `task_list` | The same | 50 by default, at most 200 |
+| `memory_changes` | Not opaque: `since` and `next_cursor` are the audit log's row id — `0` the beginning, absent a baseline at the head (§6a) | 100 by default, at most 500 |
+
+A default `memory_list` page of more than 50 rows (neither `limit` nor
+`fields`) is slim: `path`, `type`, `title`, `status` and `version` a row, and
+`slim: true`; the other keys are `fields` away, the whole row `limit` away.
+
+## 6. The tools
+
+Paths are concept ids: the bundle-relative file path without `.md`. Every
+description is within 50 words and says when to reach for the tool and
+what it does not do (`TestCatalogRatchet`). A parameter carries a description only for a call an
+agent got wrong; `bundle` stays required wherever the tool's job is within one
+bundle (`TestParameterRatchet`).
+
+### Memory
+
+`path_prefix` and `stale` narrow `memory_search` and `memory_grep` the same
+way: `{"query": "where the backups are kept", "path_prefix": "facts/", "stale": "exclude"}`
+looks only in `facts/` and only among the concepts that are not stale. A
+stale filter reads wider and cuts; `filtered` says how many it took out, and
+a short answer means the candidates ran out.
+
+`created_after` and `created_before` narrow both tools to the concepts first
+written at or after the one and at or before the other. The time is the
+store's: when a concept's first write landed, never a document's own date, and
+it does not move with a later write. Each is an RFC 3339 stamp with its offset,
+as `memory_changes` takes `since_time`, or a full date, which is its midnight
+UTC; a value that is neither is refused before anything is read, and absent
+leaves that side open. `{"query": "where the backups are kept", "created_after": "2026-11-01", "created_before": "2026-12-01"}`
+is what entered the memory in November and the first millisecond of December 1, since
+both bounds are inclusive. A range that ends with November's last instant takes
+`"created_before": "2026-11-30T23:59:59.999Z"`.
+
+`updated_after` and `updated_before` narrow `memory_search` the same way, by
+the concept's last change instead of its first write: the time of the concept's
+most recent write in the store, never a document's own date. A first write is
+`created_*`, a last change is `updated_*`, and a later write moves `updated_*`
+alone. The two shapes of time and the inclusive bounds are the created range's.
+
+`where` narrows `memory_search` and `memory_list` by the frontmatter: every key named must carry the
+value given, compared as text against the stored scalar — a key whose stored
+value is an object or an array never matches, and an empty `where` is no
+filter. `{"query": "runbooks", "where": {"status": "active"}}` keeps the
+runbooks whose frontmatter says so. At most 16 keys, a key and a value at most 256 characters:
+the schema names the bounds and the tool refuses what is past them.
+
+`tags_match` says how the `tags` list keeps a concept: `any`, the default,
+keeps a concept that carries one tag of the list; `all` keeps only one that
+carries every tag of it. `{"query": "runbooks", "tags": ["ops", "verified"],
+"tags_match": "all"}` keeps the runbooks that name both tags.
+
+A narrow filter can answer fewer hits than the limit asks for. In the vector
+leg the scan ends at its bound of tuples visited, and the concepts the filter
+keeps may not be among the nearest it reached. In the hybrid the word leg adds
+what matches by the words; it does not fill a shortfall, and the fused answer
+too can be shorter than the limit. In `vector` a short answer after a narrow
+filter is the scan's end.
+
+| Tool | Scope | Parameters | Result |
+| --- | --- | --- | --- |
+| `memory_search` | read | `query` (required: 1 to 8,192 characters), `bundle`, `type` (an exact, case-sensitive match), `tags[]` (a concept carrying any of them; `tags_match`: `all` makes it every tag of the list, `any`, the default, one of them), `limit` (1–50, default 8), `mode` (`hybrid`, the default: both searches at once, fused by reciprocal rank; `vector`: meaning only; `word`: BM25 over the words), `include_deprecated`, `path_prefix` (only the concepts whose path starts with it, e.g. `facts/`), `stale` (`any`, the default; `only`: `stale_after` has passed; `exclude`: none of those), `created_after`, `created_before` (a stamp with its offset, or a full date: the concepts first written at or after it and at or before it), `updated_after`, `updated_before` (the same two shapes: the concepts last changed at or after it and at or before it), `where` (an object of at most 16 strings of 256 characters: the concepts whose frontmatter carries every key with the value as its scalar text), `fields[]` (the hit's keys; at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?, filtered?}`. `filtered` is how many candidates `stale` took out of the pool before the answer was chosen; a short answer after many is the pool's end. `mode` is `hybrid` when both searches answered and were fused, `vector` for the vector leg alone, or `fts` when the word search answered — by name, or as the fallback when no embeddings provider is configured, when it failed, or when in the hybrid the store's vector search failed — `fallback_reason` names which — with `+rerank`, and `reranker` naming the model, when a configured reranker ordered the candidates — it runs by the switch of the mode that answered (`CAPSA_RERANK_WORDS`, on by default; `CAPSA_RERANK_VECTOR`, off, for `hybrid` too), which this tool takes as its default. `fallback_reason` is capsa's own sentence, never a byte of the provider's answer: the class of a failure of the embeddings endpoint or of the reranker — a status with its code, a transport error or a timeout — or capsa's verdict on an answer it cannot use, such as `no scores in the response`. `score` is the cosine similarity in `vector`, the BM25 score in `fts`, and in `hybrid` the fused reciprocal-rank share — `1 / (60 + rank)` summed over the legs that found the chunk; the scores of the modes are not comparable. `fields` projects each hit to the named keys. |
+
+| `memory_get` | read | `bundle`, `path` (required), `near`, `offset`, `limit`, `section` (a heading, as `memory_edit` names one: `Rollback`, or `Restore > Backup` when the text appears twice), `version` (minimum 1) | `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, near?, near_pending?, truncated, next_offset?, content_bytes?, section?, next_section?, latest_version?, current?, neighbors_total?}`; a neighbour is `{path, kind, out}` — `out` true when the link leaves the concept. `near: true` adds `near`, the concept's three nearest of its bundle by their vectors, the nearest first — `{path, title, score}` — or `near_pending: true` while the pass has not made them. With neither `section` nor `version`: the file as it stands. With `section` (`{"bundle": "ops", "path": "runbooks/restore", "section": "Rollback"}`): the section's text alone — `section` is the heading as the file writes it and `next_section` the heading that follows it, absent at the last. With `version` (`"version": 1`): the file as it was written then, under the concept's fields as they stand — `version` is the one read, `latest_version` the concept's, `current` false when they differ. Both given: that version's section. |
+| `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `where` (an object of strings, as `memory_search` takes it, with the same bounds), `fields[]` (the row's keys) | `{concepts[…], next_cursor?, slim?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}`. Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search`. |
+| `memory_store` | write | `bundle`, `path`, `content` (required), `expected_version` | `{bundle, path, version, created, status, trust_tier, changed, lint?, near?}`. `expected_version`: absent is no check; `0` creates only; `n` must be the stored version, else a conflict naming both. A retried write of the content already stored is a no-op success (`changed: false`). `lint` is what the linter found in the file as stored, `{errors, warnings}`; the write is never refused for it. `near`, on a create alone: `{mode, fallback_reason?, truncated?, related[{path, type, title, status, trust_tier, score}]}` — up to three nearest concepts of the bundle; a mirror, not a gate. What has no place yet is stored `status: draft` (§6b). |
+| `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version, changed}`. Nothing is deleted. Deprecating what is deprecated already changes nothing. |
+| `memory_whoami` | any | — | `{name, scopes, bundles, all_bundles, version, catalog_hash}` — `catalog_hash` covers the server's version and instructions, its tool groups and the token's own. |
+| `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; absent: a baseline at the head) or `since_time` (RFC 3339 with an offset: the feed opens at its first change at or after it; both given is refused), `limit` (1–500, default 100), `bundle`, `path` (with `bundle`: that concept's rows alone, oldest first — `memory_changes(bundle: "ops", path: "runbooks/restore", since: 0)`; a path the bundle does not hold is an empty page; an import's or a deletion's row names no path and is not among them) | `{changes[{cursor, at, kind, actor?, token_id?, bundle, path?, version?}], next_cursor, has_more}`, oldest first. The kinds: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `task.cancel`, `task.reopen`, `task.reorder`, `bundle.import`, `bundle.delete`. Identifiers and versions only, never content; never assume an order within one write. The row of an import is a change like any other: a run that changed nothing writes none. `actor` is the token's name and `token_id` its id, so two tokens of one name are told apart (a row written before carries none). |
+| `memory_grep` | read | `bundle`, `needle` (required: 1–256 characters on one line, a literal), `ignore_case` (default true), `context` (0–5 lines, default 2), `limit` (1–100 lines, default 20), `cursor`, `path_prefix`, `stale`, `created_after`, `created_before` (all as `memory_search` takes them) | `{bundle, needle, matches[{path, line, text, before[], after[]}], truncated?, next_cursor?, filtered?}`. Reads every concept's stored source, the frontmatter and the body alike, never the chunks' text. The `literal` group, off by default: `CAPSA_TOOLS=memory,literal`. |
+| `memory_edit` | write | `bundle`, `path`, `section` (required), `content`, `append`, `delete`, `rename`, `expected_version` (minimum 1) | `{bundle, path, version, changed, op, lint?}` — `op` is `replace`, `append`, `delete` or `rename`; `changed` is false when the edit lands the text already there. `section` is a heading's text (`Parent > Child` when the text appears twice). `append` adds a new section at the end of the body; `delete` takes the subsections with it; `rename` keeps the text. Refused: an operation without its `content` or with another, and a `type: Task`. |
+
+### Lint
+
+| Tool | Scope | Parameters | Result |
+| --- | --- | --- | --- |
+| `okf_lint` | read; write for `fix: apply` | `bundle` or `content` (required, never together; `content` needs `path`), `path`, `fix`: `none` \| `dry_run` \| `apply` | `{bundle?, okf_version?, source, errors, warnings, infos, files, findings[{rule, severity, path, line, message, fix?}], missing_targets?[{target, references}], fixes?[{path, applied[], version}], truncated?, findings_total?}`. A draft runs one file's rules and cannot be fixed here ([lint.md](lint.md)). |
+| `memory_health` | read | `bundle` | With one, `{hygiene{…}}`: the counts of the bundle's hygiene, the keys most used, `by_folder`, `by_type`, `by_writer` — what the console's Hygiene page reads ([lint.md](lint.md)). Without one, `{bundles[{bundle, concepts, current, errors, warnings, islands, giants, dangling_links, missing_targets, stale}]}`. Counts and identifiers only. |
+
+### Tasks
+
+The model, the lease and the journal are in [tasks.md](tasks.md).
+
+| Tool | Scope | Parameters | Result |
+| --- | --- | --- | --- |
+| `task_create` | write | `bundle`, `title` (required), `description` (the work goes to `body`), `path` (default `tasks/<slug of the title>`), `depends_on[]`, `body` | `{bundle, path, title, status, version}`. Does not claim: `task_claim` does. With no task tool in its catalog an agent asks the operator and writes nothing to files. |
+| `task_list` | read | `bundle` (required), `status` (default `open`; `in_progress` \| `done` \| `failed` \| `cancelled` \| `all`), `prefix`, `limit` (1–200), `cursor` | `{tasks[{path, title, status, version, rank, depends_on[], blocked_by[], ready, notes, lease?{holder, expires_at}}], next_cursor?}` — `rank` is the board's order, the lowest first; `notes` is the count of the journal. |
+| `task_claim` | write | `bundle` (required), `path` or `next: true` (the next ready task, the lowest `rank` first), `prefix`, `holder`, `session`, `harness`, `machine`, `context` (default `false`) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, session, harness, machine, claimed_at, lease_expires_at, notes?[]} \| null, renewed?, context?}`. `task: null` when nothing is ready — not an error. `notes` is the newest of the journal, within 1 500 bytes. `renewed: true` when `path` named a task this token already holds: a renewal is a second `task_claim`, with no version written. `context`, on a fresh claim that asked for it: `{mode, fallback_reason?, truncated?, related[{bundle, path, type, title, description?, status, trust_tier, score}], depends_on[…], blocked_by[…]}` — the five concepts nearest to the task's title. |
+| `task_update` | write | `bundle`, `path`, `action`: `complete` \| `fail` \| `cancel` \| `release` \| `reopen`, `reason` (with `fail`), `handoff` (with `release` alone; 1–2 000 characters after trimming) | `{bundle, path, status, version, note?{id, at}}`. A claimed task is closed, cancelled or released by its holder alone; an open task is cancelled, and a closed one reopened, by any writer. The handoff is a note of the journal, written in the release's request. |
+| `task_note` | write | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming) | `{bundle, path, note: {id, at}}` — a note in the task's journal, under its lease rule. The audit row is `task.note`, identifiers only. |
+
+### Errors over MCP
+
+Every service error is an `isError` answer, `Error: <tool>: <cause>`, whose
+cause ends with what to do next and carries a slug and a path, never content.
+
+| The call | The text |
+| --- | --- |
+| `memory_get`, `memory_edit`, `memory_deprecate` on a path the bundle does not hold | `Error: memory_get: not found: <bundle>/<path>; memory_search or memory_list shows the paths of <bundle>` |
+| `memory_get` on a heading the file does not have | `Error: memory_get: no heading "Ghost" in <path>; its headings: <each heading, as many as the byte budget holds, the rest counted>` |
+| `memory_get` on a heading that names two sections | `Error: memory_get: capsa: invalid section: "Notes" names 2 sections; name it as "Parent > Child"` |
+| `memory_get` on a version the concept never had | `Error: memory_get: <bundle>/<path> has no version 9; its latest is 3` |
+| `memory_changes` with a path and no bundle | `Error: memory_changes: capsa: a path narrows the feed to one bundle; name the bundle` |
+| `task_update` on a task this token does not hold | `Error: task_update: <bundle>/<path> is not claimed by this token; task_claim it first` |
+| `task_update` on a task that is not there | `Error: task_update: not found: <bundle>/<path>; task_list shows the tasks of <bundle>` |
+| any tool, an unknown bundle or one the token may not read | `Error: <tool>: capsa: bundle not found: <bundle>; memory_whoami lists the bundles this token may read` |
+| a version conflict | `Error: memory_store: <path> is at version 4, not 3; memory_get it, then write with expected_version 4` |
+| a token without the scope | `Error: this token (<name>) has no "<scope>" scope` |
+| any tool that writes, into a bundle whose manifest says `x-capsa-write: read_only` | `Error: <tool>: capsa: bundle <bundle> is read-only (x-capsa-write: read_only in its manifest): only capsa import writes it; change the bundle's files and import them`. Refused before any read: no row, no version, no lease. |
+
+An argument outside its schema (`limit: 0`) is refused by the SDK before any
+handler, in its own words (`validating "arguments": …`). A string argument
+over its schema's `maxLength` is refused first by capsa, with the argument's
+name, its length and the bound, never its text: `Error: memory_search: capsa:
+the query must be 1 to 8192 characters, not 8193`. A value of `where` — an
+object of strings, each bounded in the schema — is refused the same way,
+never by its key: `Error: memory_search: where: a value of 257 characters, at
+most 256`.
+
+## 6a. How a client learns about changes
+
+| Way | What it is |
+| --- | --- |
+| The feed | `memory_changes` since a cursor (§6): identifiers and versions, so a client fetches the changed concepts by path and compares the version. `0` is the beginning; an absent `since` is a baseline at the head. |
+| The Events extension | `events/poll` reads the same feed by page; `events/stream` has each change sent as a frame while the stream is open: below. |
+| An automation | In OpenCode, a Code Mode script on an interval, with no model: it keeps `state` between runs and `send.prompt` steers the session only when something changed. In its code a tool's answer is an object already parsed and its `isError` is thrown. |
+| Resources | Not built (§9): a resource would give less than `memory_get`. |
+
+### The Events extension
+
+capsa advertises `io.modelcontextprotocol/events` under `capabilities.extensions`,
+with `listChanged: false`. No tool is added and no setting governs the three
+methods: `events/poll` and `events/stream` ask the token's `read` scope. The
+one event type is `memory.changed`: an occurrence is a row of the change feed,
+in the shape `memory_changes` answers it — identifiers and versions, never
+content.
+
+| Method | Where | The call | The answer |
+| --- | --- | --- | --- |
+| `events/list` | `/mcp`, stdio | Nothing, or a page's `cursor` | `{resultType: "complete", events[{name, description, delivery: ["poll", "push"], inputSchema, payloadSchema}]}`, on one page. |
+| `events/poll` | `/mcp`, stdio | `name`; `arguments.bundle` (a slug: that bundle alone); `cursor` (null or absent: the head); `maxEvents` (1 to 1 000 rows; 100 without one) | `{resultType, events[{eventId, name, timestamp, data}], cursor, truncated, hasMore, nextPollMs}`, oldest first. The page is cut to the byte budget (§4) as any list is. `maxAgeMs` is accepted and not applied: the feed keeps every row, so `truncated` is false. |
+| `events/stream` | `/mcp` alone | As the poll's, and `heartbeatMs` | The stream, below. |
+
+An unknown event name is refused with `NotFound` (-32023), a token without the
+`read` scope with `Forbidden` (-32024) and a cursor that is not the feed's with
+`InvalidParams` (-32602). A bundle that is not there, or that the token may not
+read, is `Forbidden`. Over HTTP a POST names its method in `Mcp-Method` and its
+event in one `Mcp-Name` header; a header that does not match the body is HTTP
+400 with `HeaderMismatch` (-32020). A stream refused before it opens is answered as its
+`events/poll` call would be: the same error, the same HTTP status.
+
+**The stream.** A POST to `/mcp` for `events/stream` — a request with an
+`id` — is answered with `text/event-stream`. Every message is one frame,
+`event: message` and `data: <JSON>`, written and flushed at once. The client
+ends a stream by aborting the request; no final message follows.
+
+| Message | When |
+| --- | --- |
+| `notifications/events/active` | First: `{cursor, truncated, heartbeatMs, _meta}`. The request's `id` is the subscription id, under `_meta` in every message of the stream. |
+| `notifications/events/event` | One a row of the feed, in the feed's order: `{eventId, name, timestamp, data, cursor}` — `cursor` is the position after the event. |
+| `notifications/events/heartbeat` | When the granted interval passed with no other message: `{cursor}`. Thirty seconds; a `heartbeatMs` from 1 000 to 60 000 is granted as sent. |
+| `notifications/events/error` | The feed could not be read: `{error: {code: -32603, message: "InternalError"}}`. The stream stays. |
+| `notifications/events/terminated` | The token can no longer read — revoked, inactive or without the scope: `{error: {code: -32024, message: "Forbidden", data: {reason: "Access revoked"}}}`. |
+| The final message | After `terminated`, and it closes the stream: the answer to the request, `{result: {resultType: "complete", _meta}}`. |
+
+| Rule | |
+| --- | --- |
+| Where it starts | A null cursor is the head: nothing is replayed. A cursor sent is replayed from — one page, under the byte budget. When more follows that page, the stream begins at the head and `active` says `truncated: true`: the rows past the page are `events/poll`'s, from the cursor the client kept. `active`'s `cursor` is the cursor the client sent, until the first event moves it. |
+| After a break | A client that lost its stream — a restart, a closed connection — sends the cursor of the last message it took, and the rule above applies. Nothing is kept for it: the feed is the record. |
+| A frame that cannot be written | A frame has ten seconds. A stream that cannot take it is closed, and the client returns with its cursor. |
+| The token | Before every delivery and before every heartbeat the token is looked up again. A revoked one ends the stream with `terminated`; one whose bundles changed is answered under the new restriction. A frame carries nothing of a bundle the token may not read. |
+| Several streams | One reader of the feed serves every stream a process has open: the streams under one bundle restriction share a read, whatever their count. |
+| A second capsa process | A write on another process over the same database reaches the streams at their next heartbeat. |
+| In front of capsa | A proxy holds a stream open longer than the heartbeat and buffers nothing of it. |
+| OpenCode's watch | The client's: an automation made by a hook at each session's start, or a session kept for it. capsa takes neither as its own. |
+
+## 6b. A draft: what has no place yet
+
+An agent stores while the session lives: nothing waits for a later pass.
+capsa is the store — a concept, a task and a task's note go into it through
+its tools, never a file to import later. What has no place yet is a concept:
+`memory_store` with `status: draft`, `expected_version: 0`, a `path` of its
+own (the day and the subject) and a `type` the bundle already uses (`Note`
+when it has none). A draft is found from its write — by its words at once,
+by its vector after the worker's pass — and tidied later. What is work, and
+not knowledge, is a task (`task_create`, of the `tasks` group). The
+procedure is the skill `skills/capsa-checkpoint`; `skills/capsa-curate`
+tidies a draft.
+
+| Rule | |
+| --- | --- |
+| A `human-reviewed` concept | Never edited: a contradiction with a verified concept is a new draft linked to the old one and a review task — never an edit, never a deprecation. |
+| A new concept | `memory_store` with `status: draft` and `expected_version: 0`; a `type` the bundle already uses. One section a fact; never `memory_deprecate`. |
+| No task tool | An agent whose catalog has none asks the operator and writes nothing to files. |
+| `capsa import` | A way in once, for files that exist already; never where a session's memory goes. |
+
+## 7. stdio: `capsa mcp`
+
+`capsa mcp` runs the same tools over stdin and stdout (newline-delimited
+JSON-RPC), every call as one token from `CAPSA_TOKEN`: without it a usage
+error (exit 2); with a value that is not an active token, a failure (exit 1)
+that does not echo it.
+
+```json
+{"mcp": {"servers": {"capsa": {"type": "local",
+  "command": ["/usr/local/bin/capsa", "mcp"],
+  "environment": {"ENV_FILE": "/etc/capsa/capsa.env", "CAPSA_TOKEN": "{env:CAPSA_TOKEN}"}}}}}
+```
+
+| Rule | |
+| --- | --- |
+| The entry | What `capsa token create --client <name> --transport stdio` prints: the configuration by reference (`ENV_FILE` names the env file `capsa config export` writes), so no secret of it enters a client's file. Without an env file in use it is a usage error (exit 2). |
+| The streams | Only the protocol reaches stdout; diagnostics go to stderr. |
+| Who is calling | `CAPSA_SESSION`, `CAPSA_HARNESS` and `CAPSA_MACHINE` from the environment: identifiers of at most 100 characters, unset meaning unknown; not settings — `capsa serve` never reads them. |
+
+## 8. Settings
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `CAPSA_INSTRUCTIONS_FILE` | *(empty)* | A file with the house's own rules, sent after the agreement (§1), one blank line between. Empty, or an empty file: the agreement alone. At most 16 KiB. |
+| `CAPSA_MCP_MAX_RESULT_BYTES` | `32768` | The byte budget of an answer (§4). At least 1 024. |
+| `CAPSA_TOOLS` | *(empty: every group but `literal`)* | The tool groups exposed (§3). |
+| `CAPSA_TOKEN` | — | Only for `capsa mcp`: the token every call is made with (§7). |
+
+## 9. What is not built
+
+| Not built | Why |
+| --- | --- |
+| A notification outside a subscription | The SDK cannot send a server's own notification over a session; what a client asks for is the stream of the Events extension (§6a). |
+| A paged lint report | A large bundle is cut to the byte budget and the cut is said. |
+| `memory_restore` | Not built, by choice: `memory_get` reads a version (`version`), and a restore is a write of what was read — the agent's act. |
+| A queue of notes and its pass | Memory is stored while the session lives — a concept, a draft when its place is unsure, or a task (§6b); nothing waits for a later pass. |
+| The built-in worker behind `CAPSA_LLM_BASE_URL` | A generative model on the content: its paragraph goes into design.md §5, SECURITY.md and AGENTS.md §0 before any of its code. |
+| Resources | A second read path with less than `memory_get` gives. |
+
+## 10. OpenCode
+
+OpenCode V2 keeps its servers under `mcp.servers`; the remote form is:
+
+```json
+{"mcp": {"servers": {"capsa": {"type": "remote", "url": "http://127.0.0.1:8116/mcp",
+  "oauth": false, "headers": {"Authorization": "Bearer {env:CAPSA_TOKEN}"}}}}}
+```
+
+`oauth: false` because capsa takes a static bearer; `{env:CAPSA_TOKEN}` because
+OpenCode does not expand `$CAPSA_TOKEN`. With the default `protocol: auto` it
+probes `server/discover` and falls back to `initialize`. The tools reach the
+model in Code Mode as `tools.capsa.<tool>`, and a call returns the answer's
+text (§2); `readOnlyHint` lets a host skip the permission prompt for the reads.

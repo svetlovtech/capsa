@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit's configuration (schema V2, https://docs.coderabbit.ai/guides/configure-coderabbit, read 2026-12-05).
+# The repository's own rules are in AGENTS.md; a review that quotes them is worth more than one that
+# guesses. The tone is 250 characters at most (CodeRabbit's V2 schema): a longer one fails the whole
+# file, and the review runs on defaults, as every review did until 2026-12-05.
+language: en-US
+tone_instructions: "capsa is an MCP memory server in Go on PostgreSQL. Its rules are in AGENTS.md: no content, query or secret in a log or an error; Conventional Commits; a number is measured or not written. A finding names the file, the line, what breaks and why."
+early_access: false
+inheritance: false
+reviews:
+  profile: chill
+  path_instructions: []
+  # Draft pull requests are reviewed too (reviews.auto_review.drafts, V2 reference, read 2026-12-05): a draft was not.
+  auto_review:
+    drafts: true
+chat:
+  auto_reply: true
+knowledge_base: {}

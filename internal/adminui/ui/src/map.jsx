@@ -1,0 +1,832 @@
+// The map: a bundle's concepts as stars and its links as lines — what is in
+// the bundle, how it is connected and where the islands are, at a glance,
+// before any search. Routes: /map (the bundles) and /map/<slug>.
+//
+// One read of the admin API (GET …/graph) brings identifiers and counters —
+// never a text. The layout is computed once: a force layout by hand
+// (repulsion, the links' springs, a mild pull to the centre), in idle slices,
+// and nothing is drawn before it is at rest — nothing moves after it, under
+// reduced motion as without it. A control chooses what joins the stars: the
+// links, or the near edges — the same route asked with near=1, read when Near
+// is chosen the first time and kept while the page stands. One kind of line is
+// on the canvas at a time. A hover reads what the page already holds:
+// no request. Every mark reads as text: the list under the canvas is the
+// same data, and a star's reader names its nearest with their scores. Every
+// string of the API is a text node.
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { api } from './api.js'
+import { Link, NavContext } from './router.jsx'
+import { Frontmatter, Reader, browseTo, splitFile, statusWord } from './reader.jsx'
+import { Failure, Loading, View, When } from './ui.jsx'
+import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
+import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearKept, nearScore, nearSaid, nearestOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
+import * as walker from './walker.js'
+import './map.css'
+
+const enc = encodeURIComponent
+const apiBase = (slug) => `/api/admin/bundles/${enc(slug)}`
+const apiConcept = (slug, path) => `${apiBase(slug)}/concepts/${String(path).split('/').map(enc).join('/')}`
+const tokenOf = (canvas, name) => getComputedStyle(canvas).getPropertyValue(name).trim()
+// field reads a view's field under both key shapes the API answers with.
+const field = (obj, go, json) => (obj && typeof obj[go] !== 'undefined' ? obj[go] : obj ? obj[json] : undefined)
+
+// drawMap paints the map: the lines, the stubs that leave the view, the
+// stars with their rings, and — under the pointer — a star's
+// title and path. Everything is passed in; it asks nothing. The stars'
+// lightness and chroma are the canvas's tokens, so the dark mode is drawn,
+// not inverted. One kind of line is drawn: the links, or — near — the near
+// edges, in the muted ink, thinner than a link, and none leaves the canvas.
+function drawMap(canvas, m) {
+  const dpr = window.devicePixelRatio || 1
+  const w = canvas.width / dpr
+  const h = canvas.height / dpr
+  if (w < 1 || h < 1) return
+  const ctx = canvas.getContext('2d')
+  const paint = starPaint(ctx)
+  const fg = tokenOf(canvas, '--color-fg')
+  const muted = tokenOf(canvas, '--color-muted')
+  const border = tokenOf(canvas, '--color-border-strong')
+  const { surface, accent } = paint
+  const { nodes, ends, nearLines, pos, view, match, hovered, selected, near } = m
+  const sx = (i) => pos.x[i] * view.k + view.tx
+  const sy = (i) => pos.y[i] * view.k + view.ty
+  ctx.clearRect(0, 0, w, h)
+
+  // The lines: dimmed ones first, then those between two lit stars.
+  const pairs = near ? nearLines : ends
+  ctx.lineWidth = near ? 0.75 : 1
+  ctx.strokeStyle = near ? muted : fg
+  for (const lit of [false, true]) {
+    ctx.globalAlpha = near ? (lit ? 0.6 : 0.06) : lit ? 0.42 : 0.05
+    ctx.beginPath()
+    for (const [a, b] of pairs) {
+      if (Boolean(match[a] && match[b]) !== lit) continue
+      ctx.moveTo(sx(a), sy(a))
+      ctx.lineTo(sx(b), sy(b))
+    }
+    ctx.stroke()
+  }
+  // A link out of the view ends in a faint stub, away from the centre.
+  if (!near) {
+    ctx.globalAlpha = 0.4
+    ctx.strokeStyle = muted
+    ctx.setLineDash([3, 3])
+    ctx.beginPath()
+    for (let i = 0; i < nodes.length; i++) {
+      if (!nodes[i].stubs || !match[i]) continue
+      const len = Math.hypot(pos.x[i], pos.y[i]) || 1
+      const ux = pos.x[i] / len
+      const uy = pos.y[i] / len
+      const r = radiusOf(nodes[i])
+      ctx.moveTo(sx(i) + ux * (r + 3), sy(i) + uy * (r + 3))
+      ctx.lineTo(sx(i) + ux * (r + 16), sy(i) + uy * (r + 16))
+    }
+    ctx.stroke()
+    ctx.setLineDash([])
+  }
+
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i]
+    const r = radiusOf(n)
+    const X = sx(i)
+    const Y = sy(i)
+    ctx.globalAlpha = match[i] ? 1 : 0.12
+    drawStar(ctx, n, X, Y, r, paint)
+    if (RING.has(n.trust_tier)) {
+      ctx.lineWidth = 1.25
+      ctx.strokeStyle = accent
+      ctx.beginPath()
+      ctx.arc(X, Y, r + 2.5, 0, TAU)
+      ctx.stroke()
+    }
+    if (i === hovered || i === selected) {
+      ctx.lineWidth = i === selected ? 2 : 1.5
+      ctx.strokeStyle = fg
+      ctx.beginPath()
+      ctx.arc(X, Y, r + (RING.has(n.trust_tier) ? 4.5 : 2.5), 0, TAU)
+      ctx.stroke()
+    }
+  }
+
+  if (hovered >= 0) {
+    const n = nodes[hovered]
+    const title = n.title || n.path
+    const facts = `${statusWord(n.status, n.type)} · ${n.type} · ${n.chunks} chunks · ${n.degree} links`
+    const body = tokenOf(canvas, '--font-body')
+    const mono = tokenOf(canvas, '--font-mono')
+    // The box is as wide as its longest line and no wider than the canvas, and
+    // it stays inside it: a long title is cut with an ellipsis, never by the edge.
+    const room = w - 36
+    ctx.font = `600 13px ${body}`
+    const head = fit(ctx, title, room)
+    ctx.font = `12px ${mono}`
+    const where = fit(ctx, n.path, room)
+    const wherePx = ctx.measureText(where).width // in the face that draws it
+    ctx.font = `600 13px ${body}`
+    const bw = Math.ceil(Math.max(wherePx, ctx.measureText(head).width, 200)) + 20
+    const bh = 58
+    let bx = sx(hovered) + radiusOf(n) + 12
+    const by = clamp(sy(hovered) - bh / 2, 8, h - bh - 8)
+    if (bx + bw > w - 8) bx = sx(hovered) - radiusOf(n) - 12 - bw
+    bx = clamp(bx, 8, w - bw - 8)
+    ctx.globalAlpha = 1
+    ctx.fillStyle = surface
+    ctx.strokeStyle = border
+    ctx.lineWidth = 1
+    ctx.fillRect(bx, by, bw, bh)
+    ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1)
+    ctx.fillStyle = fg
+    ctx.fillText(head, bx + 10, by + 20)
+    ctx.fillStyle = muted
+    ctx.font = `12px ${mono}`
+    ctx.fillText(where, bx + 10, by + 37)
+    ctx.font = `12px ${body}`
+    ctx.fillText(fit(ctx, facts, bw - 20), bx + 10, by + 50)
+  }
+}
+
+// useGraph is the screen's one read of the map, and its retry.
+function useGraph(slug) {
+  const [st, setSt] = useState({ data: null, error: null, tick: 0 })
+  useEffect(() => {
+    let live = true
+    setSt((s) => ({ ...s, data: null, error: null }))
+    api.get(`${apiBase(slug)}/graph`).then(
+      (d) => live && setSt((s) => ({ ...s, data: d })),
+      (e) => live && setSt((s) => ({ ...s, error: e })),
+    )
+    return () => {
+      live = false
+    }
+  }, [slug, st.tick])
+  return { data: st.data, error: st.error, reload: () => setSt((s) => ({ ...s, tick: s.tick + 1 })) }
+}
+
+// useBundles is the switcher's bundles, and their retry.
+function useBundles() {
+  const [st, setSt] = useState({ data: null, error: null, tick: 0 })
+  useEffect(() => {
+    let live = true
+    setSt((s) => ({ ...s, data: null, error: null }))
+    api.get('/api/admin/bundles').then(
+      (d) => live && setSt((s) => ({ ...s, data: d })),
+      (e) => live && setSt((s) => ({ ...s, error: e })),
+    )
+    return () => {
+      live = false
+    }
+  }, [st.tick])
+  return { data: st.data, error: st.error, reload: () => setSt((s) => ({ ...s, tick: s.tick + 1 })) }
+}
+
+// Switcher chooses the bundle among the installation's — the map's route
+// follows. A bundle the list does not name is still drawn: it is the route's.
+function Switcher({ slug, bundles, error }) {
+  const navigate = useContext(NavContext)
+  if (error || !Array.isArray(bundles)) return null
+  if (!bundles.some((b) => b.slug === slug)) bundles = [...bundles, { slug, title: '' }]
+  return (
+    <p className="map-switch">
+      <label htmlFor="map-bundle">Bundle</label>
+      <select
+        id="map-bundle"
+        value={slug}
+        onChange={(e) => navigate(`/map/${enc(e.target.value)}`)}
+      >
+        {bundles.map((b) => (
+          <option key={b.slug} value={b.slug}>
+            {b.slug}
+          </option>
+        ))}
+      </select>
+    </p>
+  )
+}
+
+// Ends is a star's lines read as text: the path at the far end of each, with
+// its score where the line is a near edge, a button that opens that star —
+// the canvas is not the only way to the lines.
+function Ends({ items, onOpen }) {
+  return (
+    <ul className="map-ends">
+      {items.map((it) => (
+        <li key={it.path}>
+          <button type="button" className="btn btn-quiet mono" onClick={() => onOpen(it.path)}>
+            {it.path}
+            {it.score !== undefined && (
+              <>
+                {' · '}
+                <span className="num">{nearScore(it.score)}</span>
+              </>
+            )}
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+// StarReader is the concept a click opened, in the reader the content
+// browser uses: one read of the concept, the star's own facts beside it and
+// its lines as text — under Near, its three nearest with their scores, each a
+// way to that star. The whole of it — the chunks, the versions, the editor
+// — is Browse's. The Replay opens the same reader beside its field.
+export function StarReader({ slug, path, star, lines, nearest = null, onClose, onOpen, onBrowse }) {
+  const [st, setSt] = useState({ data: null, error: null, tick: 0 })
+  const heading = useRef(null)
+  useEffect(() => {
+    let live = true
+    setSt((s) => ({ ...s, data: null, error: null }))
+    api.get(apiConcept(slug, path)).then(
+      (d) => live && setSt((s) => ({ ...s, data: d })),
+      (e) => live && setSt((s) => ({ ...s, error: e })),
+    )
+    return () => {
+      live = false
+    }
+  }, [slug, path, st.tick])
+  useEffect(() => {
+    if (heading.current) heading.current.focus()
+  }, [])
+  const content = field(st.data, 'Content', 'content')
+  const file = splitFile(typeof content === 'string' ? content : '')
+  // The time is the star's: the concept's view carries a version and no
+  // updated_at. The version is the fetched file's — a writer may have saved a
+  // newer one between the map's read and this one.
+  const when = star.updated_at
+  const version = field(st.data, 'Version', 'version')
+  const newer = typeof version === 'number' && version !== star.version
+  return (
+    <aside className="map-reader" aria-labelledby="map-reader-title">
+      <div className="map-reader-head">
+        <h2 id="map-reader-title" tabIndex={-1} ref={heading}>
+          {star.title || star.path}
+        </h2>
+        <button type="button" className="btn btn-quiet" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      <p className="mono map-reader-path">{star.path}</p>
+      <dl className="map-facts">
+        <dt>Type</dt>
+        <dd>{star.type}</dd>
+        <dt>Status</dt>
+        <dd>{statusWord(star.status, star.type)}</dd>
+        <dt>Trust tier</dt>
+        <dd>{star.trust_tier || 'unverified'}</dd>
+        <dt>Chunks</dt>
+        <dd>{star.chunks}</dd>
+        <dt>Links</dt>
+        <dd>
+          {star.links_in} in · {star.links_out} out
+          {star.stubs > 0 ? ` · ${star.stubs} out of the view` : ''}
+        </dd>
+        {lines.to.length > 0 && (
+          <>
+            <dt>Links to</dt>
+            <dd>
+              <Ends items={lines.to.map((p) => ({ path: p }))} onOpen={onOpen} />
+            </dd>
+          </>
+        )}
+        {lines.from.length > 0 && (
+          <>
+            <dt>Linked from</dt>
+            <dd>
+              <Ends items={lines.from.map((p) => ({ path: p }))} onOpen={onOpen} />
+            </dd>
+          </>
+        )}
+        {nearest && (
+          <>
+            <dt>Nearest by meaning</dt>
+            <dd>{nearest.length > 0 ? <Ends items={nearest} onOpen={onOpen} /> : 'No near edge yet — the pass makes them after the vectors.'}</dd>
+          </>
+        )}
+        <dt>Version</dt>
+        <dd>{version === undefined ? star.version : version}</dd>
+        <dt>Updated</dt>
+        <dd>
+          <When at={when} />
+        </dd>
+      </dl>
+      {nearest && (
+        <p className="help">
+          A near edge goes from this concept to one of its three nearest by the vectors of their chunks; the figure is the cosine between them, 1 the
+          nearest.
+        </p>
+      )}
+      {newer && (
+        <p className="help">
+          The file is version <span className="num">{version}</span>; the map read version <span className="num">{star.version}</span>, and the
+          facts beside it are that one&apos;s.
+        </p>
+      )}
+      {st.error && <Failure error={st.error} onRetry={() => setSt((s) => ({ ...s, tick: s.tick + 1 }))} />}
+      {!st.data && !st.error && <Loading what="the concept" />}
+      {st.data && (
+        <>
+          <Frontmatter raw={file.frontmatter} />
+          <Reader body={file.body} slug={slug} path={path} />
+        </>
+      )}
+      <p onClick={onBrowse}>
+        <Link to={browseTo(slug, path)} className="btn btn-quiet">
+          Open in Browse
+        </Link>
+      </p>
+    </aside>
+  )
+}
+
+// MapHead is /map: the bundles, a map each.
+function MapHead() {
+  const bundles = useBundles()
+  return (
+    <View title="Map">
+      <p className="lede">A bundle as a sky: its concepts as stars, its links as lines — what is in it, how it is connected, and where the islands are, before any search.</p>
+      <ScreenSwitch screens={MEMORY_SCREENS} />
+      <p className="help">A star&apos;s size is its chunks, its hue its type, its lightness its status. The same data is a list under every canvas.</p>
+      {bundles.error && <Failure error={bundles.error} onRetry={bundles.reload} />}
+      {Array.isArray(bundles.data) && bundles.data.length === 0 && (
+        <p className="state">
+          No bundle yet. One is made behind a token that may — through memory_store, or the admin API&apos;s POST /bundles; its first concept is its
+          first star.
+        </p>
+      )}
+      {Array.isArray(bundles.data) && bundles.data.length > 0 && (
+        <ul className="map-bundles">
+          {bundles.data.map((b) => (
+            <li key={b.slug}>
+              <Link to={`/map/${enc(b.slug)}`} className="mono">
+                {b.slug}
+              </Link>
+              <span>{b.title || '—'} · {b.concepts} concepts</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!bundles.data && !bundles.error && <Loading what="the bundles" />}
+    </View>
+  )
+}
+
+// StarMap is /map/<slug>: the canvas, its bar (the question is the view's
+// lede), the legend, and the list.
+function StarMap({ slug }) {
+  const q = useGraph(slug)
+  const bundles = useBundles()
+  const g = q.data
+  const nodes = g && Array.isArray(g.nodes) ? g.nodes : []
+  const links = g && Array.isArray(g.links) ? g.links : []
+  const [query, setQuery] = useState('')
+  const [layout, setLayout] = useState(null) // {x, y}: the stars at rest
+  const [hovered, setHovered] = useState(-1)
+  const [selected, setSelected] = useState(null)
+  const [, setStamp] = useState(0)
+  // What joins the stars: the links until a choice says the near edges. One
+  // kind of line is on the canvas at a time.
+  const [kind, setKind] = useState('links')
+  // The near edges, once read: kept for the link graph they belong to, so a
+  // link graph read again reads them again — and for no other reason.
+  const [held, setHeld] = useState(null)
+  const canvasRef = useRef(null)
+  const progressRef = useRef(null)
+  const view = useRef({ k: 1, tx: 0, ty: 0 })
+  const drag = useRef(null)
+  const bump = () => setStamp((n) => n + 1)
+
+  // The line's ends, by index.
+  const ends = useMemo(() => {
+    const at = new Map(nodes.map((n, i) => [n.path, i]))
+    const out = []
+    for (const l of links) {
+      const a = at.get(l.from)
+      const b = at.get(l.to)
+      if (a !== undefined && b !== undefined && a !== b) out.push([a, b])
+    }
+    return out
+  }, [nodes, links])
+  // The near edges on the canvas: those of the answer that join two stars
+  // drawn. They are the lines while Near is chosen and the answer is in;
+  // until it is — or after a read that failed — the links stay on the canvas,
+  // and Links stays one choice away.
+  const near = held && held.for === g ? held : null
+  const nearLines = useMemo(() => nearEnds(near && near.status === 'ready' ? near.edges : null, nodes), [near, nodes])
+  const showNear = kind === 'near' && Boolean(near) && near.status === 'ready'
+  // A star's list under Near: its three nearest, the nearest first.
+  const nearest = useMemo(() => (showNear ? nearestOf(near.edges, selected) : null), [showNear, near, selected])
+  // A clause of the counts, in the body's ink: what is not made yet, how many
+  // stars wait. It stands above the canvas, where it is seen at the first
+  // fold — the canvas's foot is under it on a screen a thousand high.
+  const said = showNear ? nearSaid(nearLines.length, near.pending) : ''
+  // The near edges are read when Near is chosen the first time, or asked for
+  // again after a read that failed: never otherwise, and nothing is polled.
+  const readNear = () => {
+    if (!g) return
+    setHeld({ for: g, status: 'loading' })
+    api.get(`${apiBase(slug)}/graph?near=1`).then(
+      (d) => setHeld({ for: g, status: 'ready', edges: nearKept(Array.isArray(d && d.near) ? d.near : [], g.nodes), pending: Number(d && d.near_pending) || 0 }),
+      (error) => setHeld({ for: g, status: 'failed', error }),
+    )
+  }
+  const choose = (to) => {
+    setKind(to)
+    if (to === 'near' && !near) readNear()
+  }
+  // A star's lines as text, for its reader: where they go and where they come
+  // from — the self-link, which the canvas does not draw, is in neither; a
+  // path is named once, whatever kinds of line reach it.
+  const lines = useMemo(() => {
+    const to = new Set()
+    const from = new Set()
+    for (const l of links) {
+      if (l.to === l.from) continue
+      if (l.from === selected) to.add(l.to)
+      if (l.to === selected) from.add(l.from)
+    }
+    return { to: [...to].sort(), from: [...from].sort() }
+  }, [links, selected])
+  const match = useMemo(() => {
+    const s = query.trim().toLowerCase()
+    return nodes.map((n) => !s || String(n.title || '').toLowerCase().includes(s) || String(n.path || '').toLowerCase().includes(s))
+  }, [nodes, query])
+  const types = useMemo(() => {
+    const seen = new Map()
+    for (const n of nodes) seen.set(n.type, (seen.get(n.type) || 0) + 1)
+    return [...seen.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])))
+  }, [nodes])
+
+  const drawn = nodes.length > 0
+  // The size of the canvas follows its box; a change repaints, the centre of
+  // the map kept where it was. The canvas mounts with the data.
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return undefined
+    const size = () => {
+      const dpr = window.devicePixelRatio || 1
+      const before = canvas.width / dpr
+      const above = canvas.height / dpr
+      canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr))
+      canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr))
+      view.current.tx += (canvas.width / dpr - before) / 2
+      view.current.ty += (canvas.height / dpr - above) / 2
+      bump()
+    }
+    size()
+    const ro = new ResizeObserver(size)
+    ro.observe(canvas)
+    const dark = window.matchMedia('(prefers-color-scheme: dark)')
+    const changed = () => bump()
+    dark.addEventListener('change', changed)
+    return () => {
+      ro.disconnect()
+      dark.removeEventListener('change', changed)
+    }
+  }, [drawn])
+
+  // The layout: computed once, in idle slices; drawn when it is at rest.
+  useEffect(() => {
+    setLayout(null)
+    setHovered(-1)
+    setSelected(null)
+    if (nodes.length === 0) return undefined
+    const pairs = new Int32Array(ends.length * 2)
+    ends.forEach(([a, b], i) => {
+      pairs[i * 2] = a
+      pairs[i * 2 + 1] = b
+    })
+    const L = newLayout(nodes.length, pairs)
+    let live = true
+    let idle = 0
+    const hasIdle = 'requestIdleCallback' in window
+    const schedule = () => {
+      idle = hasIdle ? window.requestIdleCallback(run, { timeout: 400 }) : window.setTimeout(run, 16)
+    }
+    const run = () => {
+      if (!live) return
+      const until = performance.now() + 9
+      let rest = false
+      while (!rest && performance.now() < until) rest = tick(L)
+      if (progressRef.current) progressRef.current.textContent = `${Math.min(99, Math.round((100 * L.tick) / L.ticks))} %`
+      if (!rest) {
+        schedule()
+        return
+      }
+      const v = fitLayout(canvasRef.current, L.x, L.y)
+      if (v) view.current = v
+      setLayout({ x: L.x, y: L.y })
+    }
+    schedule()
+    return () => {
+      live = false
+      if (hasIdle) window.cancelIdleCallback(idle)
+      else window.clearTimeout(idle)
+    }
+  }, [nodes, ends])
+
+  // Paint after every render: the view, the hover and the search each
+  // change what the canvas shows.
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas || !layout) return
+    // (selectedIndex is read after it is set: the effect runs after the render)
+    drawMap(canvas, { nodes, ends, nearLines, near: showNear, pos: layout, view: view.current, match, hovered, selected: selectedIndex })
+  })
+
+  // The wheel zooms about the pointer; a passive listener cannot keep the
+  // page from scrolling, so this one is the canvas's own.
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return undefined
+    const zoom = (e) => {
+      e.preventDefault()
+      const rect = canvas.getBoundingClientRect()
+      const v = view.current
+      const k = clamp(v.k * Math.exp(-e.deltaY * 0.0015), 0.1, 8)
+      v.tx = e.clientX - rect.left - ((e.clientX - rect.left - v.tx) * k) / v.k
+      v.ty = e.clientY - rect.top - ((e.clientY - rect.top - v.ty) * k) / v.k
+      v.k = k
+      bump()
+    }
+    canvas.addEventListener('wheel', zoom, { passive: false })
+    return () => canvas.removeEventListener('wheel', zoom)
+  }, [drawn])
+
+  const zoomBy = (f) => {
+    const canvas = canvasRef.current
+    const v = view.current
+    const k = clamp(v.k * f, 0.1, 8)
+    const px = canvas.clientWidth / 2
+    const py = canvas.clientHeight / 2
+    v.tx = px - ((px - v.tx) * k) / v.k
+    v.ty = py - ((py - v.ty) * k) / v.k
+    v.k = k
+    bump()
+  }
+  const pointOf = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    return [e.clientX - rect.left, e.clientY - rect.top]
+  }
+  // A drag belongs to the pointer that started it: a second touch, pressed
+  // over a star and released, neither ends the first one's drag nor selects —
+  // every handler but the first's own leaves the record alone.
+  const down = (e) => {
+    if (e.button !== 0) return
+    if (drag.current) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, tx: view.current.tx, ty: view.current.ty, moved: false }
+  }
+  const move = (e) => {
+    const d = drag.current
+    if (d && d.id !== e.pointerId) return
+    if (!d) {
+      if (layout) {
+        const [px, py] = pointOf(e)
+        const i = starAt(nodes, layout, view.current, px, py, match)
+        if (i !== hovered) setHovered(i)
+      }
+      return
+    }
+    const dx = e.clientX - d.x
+    const dy = e.clientY - d.y
+    if (Math.hypot(dx, dy) > 3) d.moved = true
+    if (d.moved) {
+      view.current.tx = d.tx + dx
+      view.current.ty = d.ty + dy
+      bump()
+    }
+  }
+  const up = (e) => {
+    const d = drag.current
+    if (!d || d.id !== e.pointerId) return
+    drag.current = null
+    if (d.moved || !layout) return
+    const [px, py] = pointOf(e)
+    const i = starAt(nodes, layout, view.current, px, py, match)
+    // A click on empty space closes what a click opened.
+    if (i < 0) setSelected(null)
+    else {
+      setHovered(i)
+      setSelected(nodes[i].path)
+    }
+  }
+  // A pointer the browser cancels — or takes the capture from — ends its
+  // drag and selects nothing; a record left behind would refuse the next press.
+  const drop = (e) => {
+    if (drag.current && drag.current.id === e.pointerId) drag.current = null
+  }
+  const leave = () => {
+    if (!drag.current) setHovered(-1)
+  }
+  const key = (e) => {
+    const v = view.current
+    const step = 48
+    if (e.key === 'ArrowLeft') v.tx += step
+    else if (e.key === 'ArrowRight') v.tx -= step
+    else if (e.key === 'ArrowUp') v.ty += step
+    else if (e.key === 'ArrowDown') v.ty -= step
+    else if (e.key === '+' || e.key === '=') zoomBy(1.25)
+    else if (e.key === '-') zoomBy(0.8)
+    else return
+    e.preventDefault()
+    bump()
+  }
+  const close = () => {
+    setSelected(null)
+    if (canvasRef.current) canvasRef.current.focus()
+  }
+
+  const shown = nodes.filter((_, i) => match[i])
+  // The list under the canvas is the order a star opened from it is walked in.
+  const order = shown.map((n) => n.path).join('\n')
+  useEffect(() => {
+    walker.drawn({ kind: 'map', slug, items: shown.map((n) => ({ bundle: slug, path: n.path })) })
+  }, [slug, order])
+  const selectedIndex = selected ? nodes.findIndex((n) => n.path === selected) : -1
+  const star = selectedIndex >= 0 ? nodes[selectedIndex] : null
+  const under = hovered >= 0 ? nodes[hovered] : null
+  return (
+    <View title={`Map · ${slug}`}>
+      <p className="lede">What is in this bundle, how is it connected, and where are the islands — at a glance, before any search.</p>
+      <ScreenSwitch screens={MEMORY_SCREENS} />
+      {!bundles.error && <Switcher slug={slug} bundles={bundles.data} />}
+      {q.error && <Failure error={q.error} onRetry={q.reload} />}
+      {g && nodes.length === 0 && (
+        <p className="state">
+          Nothing to draw: this bundle has no current or deprecated concept
+          {g.tasks > 0 ? ` — its ${g.tasks} tasks are on the Board` : ''}. A concept written through memory_store or the admin API is a star.
+        </p>
+      )}
+      {nodes.length > 0 && (
+        <>
+          <div className="map-bar">
+            <p className="map-search">
+              <label htmlFor="map-query">Find</label>
+              <input id="map-query" type="search" value={query} placeholder="A title or a path" onChange={(e) => setQuery(e.target.value)} />
+            </p>
+            <div className="map-zoom" role="group" aria-label="Zoom and move the map">
+              <button type="button" className="btn btn-quiet" onClick={() => zoomBy(1.25)} aria-label="Zoom in">
+                +
+              </button>
+              <button type="button" className="btn btn-quiet" onClick={() => zoomBy(0.8)} aria-label="Zoom out">
+                −
+              </button>
+            </div>
+            <div className="seg" role="group" aria-label="What joins the stars">
+              <button type="button" className="seg-btn" aria-pressed={kind === 'links'} onClick={() => choose('links')}>
+                Links
+              </button>
+              <button type="button" className="seg-btn" aria-pressed={kind === 'near'} onClick={() => choose('near')}>
+                Near
+              </button>
+            </div>
+          </div>
+          <ul className="map-legend" aria-label="Legend">
+            <li>
+              <span className="map-key" aria-hidden="true" /> stable
+            </li>
+            <li>
+              <span className="map-key map-key-draft" aria-hidden="true" /> draft
+            </li>
+            <li>
+              <span className="map-key map-key-deprecated" aria-hidden="true" /> deprecated
+            </li>
+            <li>
+              <span className="map-key map-key-ring" aria-hidden="true" /> human-reviewed or verified
+            </li>
+            {showNear ? (
+              <li>
+                <span className="map-key map-key-near" aria-hidden="true" /> a concept nearest by meaning
+              </li>
+            ) : (
+              <li>
+                <span className="map-key map-key-stub" aria-hidden="true" /> a link out of the view
+              </li>
+            )}
+            {types.map(([type, count]) => (
+              <li key={type}>
+                <span className="map-key map-key-type" style={{ '--star-hue': hueOf(type) }} aria-hidden="true" /> {type}
+                {' · '}
+                <span className="num">{count}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="help">
+            <span className="num">{nodes.length}</span> stars · <span className="num">{showNear ? nearLines.length : ends.length}</span>{' '}
+            {showNear ? 'near edges' : 'lines'} · <span className="num">{g.islands}</span> islands
+            {said && (
+              <>
+                {' · '}
+                <span className="map-near">{said}</span>
+              </>
+            )}
+            {g.tasks > 0 ? ` · ${g.tasks} tasks are on the Board, not here` : ''}
+            {g.truncated ? ` · the ${nodes.length} most linked of ${g.total}: ${g.left_out} are left out, and a link to one ends in a stub` : ''}
+          </p>
+          <div className={`map-split${star ? ' has-reader' : ''}`}>
+            <div className="map-stage">
+              <canvas
+                ref={canvasRef}
+                className="map-canvas"
+                tabIndex={0}
+                aria-label={`Map of ${slug}: ${nodes.length} concepts as stars and ${showNear ? `${nearLines.length} near edges` : `${ends.length} links`} as lines. The arrows move it, plus and minus zoom it; the list under it carries the same data.`}
+                onPointerDown={down}
+                onPointerMove={move}
+                onPointerUp={up}
+                onPointerCancel={drop}
+                onLostPointerCapture={drop}
+                onPointerLeave={leave}
+                onKeyDown={key}
+              />
+              {!layout && (
+                <p className="map-progress" role="status">
+                  Laying out <span className="num">{nodes.length}</span> stars… <span ref={progressRef}>0 %</span>
+                </p>
+              )}
+              {layout && kind === 'near' && near && near.status === 'loading' && (
+                <p className="map-progress" role="status">
+                  Reading the near edges…
+                </p>
+              )}
+            </div>
+            {star && (
+              <StarReader
+                key={star.path}
+                slug={slug}
+                path={star.path}
+                star={star}
+                lines={lines}
+                nearest={nearest}
+                onClose={close}
+                onOpen={setSelected}
+                onBrowse={walker.openedBy({ kind: 'map', slug, back: `/map/${enc(slug)}` })}
+              />
+            )}
+          </div>
+          {kind === 'near' && near && near.status === 'failed' && <Failure error={near.error} onRetry={readNear} />}
+          <p className="map-hover">{under ? `${under.title || under.path} — ${under.path}` : 'Hover a star for its title and path; click it to read the concept here, click empty space to close it. The wheel zooms, a drag moves the map.'}</p>
+          <details className="map-list">
+            <summary>
+              Read it as a list — <span className="num">{shown.length}</span> of <span className="num">{nodes.length}</span> stars
+            </summary>
+            <div className="map-list-wrap">
+              <table>
+                <caption>Every star of the map as the API answers it, with its counts</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Path</th>
+                    <th scope="col">Title</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Trust tier</th>
+                    <th scope="col" className="num">Chunks</th>
+                    <th scope="col" className="num">In</th>
+                    <th scope="col" className="num">Out</th>
+                    <th scope="col" className="num">Out of view</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((n) => (
+                    <tr key={n.path}>
+                      <td>
+                        <button type="button" className="map-open mono" onClick={() => setSelected(n.path)}>
+                          {n.path}
+                        </button>
+                      </td>
+                      <td>{n.title || '—'}</td>
+                      <td>{n.type}</td>
+                      <td>{statusWord(n.status, n.type)}</td>
+                      <td>{n.trust_tier || 'unverified'}</td>
+                      <td className="num">{n.chunks}</td>
+                      <td className="num">{n.links_in}</td>
+                      <td className="num">{n.links_out}</td>
+                      <td className="num">{n.stubs}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </>
+      )}
+    </View>
+  )
+}
+
+// MapScreen is the section's screen: /map (the bundles) or /map/<slug>. It is
+// not named `Map`: a top-level function is its module's own name, and every
+// `new Map(…)` of this file would then build the screen instead of the
+// collection — the map crashed on its first render until it took this name.
+export default function MapScreen({ route }) {
+  const part = route.split('/')[2]
+  // A slug that does not decode — /map/%ZZ — is no bundle: the list is
+  // shown, and a throw in a render takes the console down with it.
+  let slug = ''
+  try {
+    slug = part ? decodeURIComponent(part) : ''
+  } catch {
+    slug = ''
+  }
+  return slug ? <StarMap key={slug} slug={slug} /> : <MapHead />
+}

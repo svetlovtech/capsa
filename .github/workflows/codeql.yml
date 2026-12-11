@@ -1,0 +1,76 @@
+# CodeQL over the Go code (github/codeql-action): security-extended, the
+# queries of .github/codeql/codeql-config.yml. The results go to the
+# repository's Security tab (code scanning) and to a pull request as
+# annotations. On pull requests and pushes to main, and weekly — a new query
+# or a new CVE in a dependency finds the code that was not touched.
+#
+# The analysis is a gate (since 2026-12-07): it fails a pull request and a
+# push when it finds something. The alerts of the first day were read and
+# fixed; a query that proves noisy is switched off by id in
+# .github/codeql/codeql-config.yml, never by widening this workflow.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly, on Monday.
+    - cron: "23 4 * * 1"
+
+# Nothing is granted by default: every job declares what it needs.
+permissions: {}
+
+# The group carries the event (2026-12-07): the weekly run 47855982614 shared
+# `codeql-refs/heads/main` with the push's run 47855800161 and cancelled it at
+# its Build step; a newer push still cancels an older run of its own kind.
+concurrency:
+  group: codeql-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOWORK: off
+
+jobs:
+  # -------------------------------------------------------------------------
+  # Analyze: the Go code, built the way ci.yml builds it (go build ./...,
+  # manual: the autobuilder guesses, and a wrong guess is an empty database
+  # and a green job). `actions: read` is what the Security-tab upload asks
+  # for; `security-events: write` is the upload.
+  # -------------------------------------------------------------------------
+  analyze:
+    name: Analyze (go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # v4: looked up at https://github.com/github/codeql-action/releases
+      # on 2026-12-05 (the newest tag v4.39.5).
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: go
+          build-mode: manual
+          config-file: ./.github/codeql/codeql-config.yml
+
+      # The one build the extractor watches: every package of the module.
+      - name: Build
+        run: go build ./...
+
+      # v4: looked up the same day at the same page.
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: "/language:go"

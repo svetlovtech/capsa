@@ -1,0 +1,693 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>capsa · A memory for your next chat</title>
+    <meta
+      name="description"
+      content="capsa is a personal memory and knowledge base for one person or a small team and their agents: save a decision in one chat and find the original note in the next."
+    />
+    <meta name="author" content="Aleksei Svetlov" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0a0b10" />
+    <link rel="canonical" href="https://svetlovtech.github.io/capsa/" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <link
+      rel="preload"
+      href="fonts/SourceSans3-latin-cyrillic.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="memory-demo.css" />
+    <link rel="stylesheet" href="playground.css" />
+    <link rel="stylesheet" href="flow.css" />
+    <link rel="stylesheet" href="semantic.css" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="capsa" />
+    <meta property="og:title" content="capsa · A memory for your next chat" />
+    <meta
+      property="og:description"
+      content="Save a project decision once. Let your connected assistant find the original note in your next chat."
+    />
+    <meta property="og:url" content="https://svetlovtech.github.io/capsa/" />
+    <meta property="og:image" content="https://svetlovtech.github.io/capsa/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="A guide decision saved in capsa yesterday answers a new chat’s question about the cover."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="capsa · A memory for your next chat" />
+    <meta
+      name="twitter:description"
+      content="Look up a saved decision in a new chat and open the note it came from."
+    />
+    <meta name="twitter:image" content="https://svetlovtech.github.io/capsa/og.png" />
+    <meta
+      name="twitter:image:alt"
+      content="A guide decision saved in capsa yesterday answers a new chat’s question about the cover."
+    />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "capsa",
+        "url": "https://svetlovtech.github.io/capsa/",
+        "codeRepository": "https://github.com/svetlovtech/capsa",
+        "description": "A personal memory and knowledge base for one person or a small team and their agents: OKF Markdown in one PostgreSQL database you run yourself, over MCP.",
+        "operatingSystem": "Linux, macOS, Windows",
+        "applicationCategory": "DeveloperApplication",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      }
+    </script>
+    <!-- Yandex Metrika: the counter's snippet is a file — the page carries no inline script. -->
+    <script src="metrika.js" async></script>
+    <script src="app.js" defer></script>
+    <script src="memory-demo.js" defer></script>
+    <script src="flow.js" defer></script>
+    <script src="semantic.js" defer></script>
+  </head>
+  <body id="top">
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="cover">
+      <header class="wrap mast">
+        <a class="wordmark" href="#top" aria-label="capsa home"
+          ><img class="brand-mark" src="mark.svg" width="35" height="35" alt="" />capsa</a
+        >
+        <nav aria-label="Page sections">
+          <a href="#meaning">How it works</a><a href="#quickstart">Install</a
+          ><a href="#galaxy">Playground</a>
+        </nav>
+        <a class="repo-link" href="https://github.com/svetlovtech/capsa"
+          >GitHub<span class="out" aria-hidden="true"></span
+        ></a>
+      </header>
+    </div>
+    <main id="main">
+      <div class="cover">
+        <section class="wrap hero" aria-labelledby="title">
+          <div class="pitch">
+            <h1 id="title">New chat.<br /><em>Same project.</em></h1>
+            <p>capsa gives your AI a project memory: a personal memory and knowledge base for one person or a small team and their agents, in one PostgreSQL database you run yourself. Save a decision in one chat. In the next, ask what you decided and open the note it came from.</p>
+            <div class="actions">
+              <a class="button" href="#quickstart">Set up capsa<span class="arrow-line" aria-hidden="true"></span></a>
+              <a class="text-action" href="#meaning">Try a search</a>
+            </div>
+          </div>
+          <fieldset class="memory-demo" id="recall">
+            <legend class="sr-only">Choose a decision from the sample hiking guide</legend>
+            <span class="demo-context" aria-hidden="true">Hiking guide project</span>
+            <input class="sr-only" name="example" id="pick-cover" type="radio" aria-controls="answer-guide-cover" checked />
+            <label for="pick-cover">Cover</label>
+            <input class="sr-only" name="example" id="pick-copies" type="radio" aria-controls="answer-print-run" />
+            <label for="pick-copies">Print run</label>
+            <input class="sr-only" name="example" id="pick-proof" type="radio" aria-controls="answer-proof-deadline" />
+            <label for="pick-proof">Deadline</label>
+            <div class="examples">
+              <article class="memory-case" id="answer-guide-cover" aria-label="Guide cover example">
+                <div class="chat-save">
+                  <p class="chat-label"><span class="chat-glyph" aria-hidden="true"></span>Yesterday’s chat</p>
+                  <p class="save-quote">“Save our cover choice. We’ll use the green one with the mountain photo.”</p>
+                </div>
+                <div class="memory-bridge">
+                  <svg class="memory-trace trace-in" viewBox="0 0 58 30" fill="none" aria-hidden="true"><path pathLength="1" d="M2 0v5q0 8 9 8h31q12 0 12 12v5"/></svg>
+                  <a class="memory-slip" href="example/guide-cover.md" aria-label="Open the saved guide cover note">
+                    <img class="slip-cover" src="guide-cover.webp" width="400" height="600" alt="The green Weekends on foot cover" />
+                    <span class="slip-copy">
+                      <span class="slip-label"><img src="mark.svg" width="16" height="16" alt="" />Saved in capsa</span>
+                      <strong>Cover design</strong>
+                      <span class="slip-detail">Green cover, mountain photograph.</span>
+                    </span>
+                  </a>
+                  <svg class="memory-trace trace-out" viewBox="0 0 58 30" fill="none" aria-hidden="true"><path pathLength="1" d="M54 0v5q0 8-10 8H14Q2 13 2 25v5"/></svg>
+                </div>
+                <div class="chat-recall">
+                  <p class="chat-label"><span class="chat-glyph" aria-hidden="true"></span>Today, in a new chat</p>
+                  <p class="recall-query">“Which cover did we pick?”</p>
+                  <div class="reply"><span class="reply-label">Assistant</span><p>The green one with the mountain photo.</p>
+                    <a href="example/guide-cover.md">Read the saved note<span class="out" aria-hidden="true"></span></a>
+                  </div>
+                </div>
+              </article>
+              <article class="memory-case" id="answer-print-run" aria-label="Print run example">
+                <div class="chat-save">
+                  <p class="chat-label"><span class="chat-glyph" aria-hidden="true"></span>Yesterday’s chat</p>
+                  <p class="save-quote">“Save the print order. We need 250 copies, including 20 for contributors.”</p>
+                </div>
+                <div class="memory-bridge">
+                  <svg class="memory-trace trace-in" viewBox="0 0 58 30" fill="none" aria-hidden="true"><path pathLength="1" d="M2 0v5q0 8 9 8h31q12 0 12 12v5"/></svg>
+                  <a class="memory-slip" href="example/print-run.md" aria-label="Open the saved print run note">
+                    <span class="slip-type" aria-hidden="true"><b>250</b>copies</span>
+                    <span class="slip-copy">
+                      <span class="slip-label"><img src="mark.svg" width="16" height="16" alt="" />Saved in capsa</span>
+                      <strong>First print run</strong>
+                      <span class="slip-detail">Keep 20 copies for the contributors.</span>
+                    </span>
+                  </a>
+                  <svg class="memory-trace trace-out" viewBox="0 0 58 30" fill="none" aria-hidden="true"><path pathLength="1" d="M54 0v5q0 8-10 8H14Q2 13 2 25v5"/></svg>
+                </div>
+                <div class="chat-recall">
+                  <p class="chat-label"><span class="chat-glyph" aria-hidden="true"></span>Today, in a new chat</p>
+                  <p class="recall-query">“How many guides are we printing?”</p>
+                  <div class="reply"><span class="reply-label">Assistant</span><p>250 copies, with 20 set aside for contributors.</p>
+                    <a href="example/print-run.md">Read the saved note<span class="out" aria-hidden="true"></span></a>
+                  </div>
+                </div>
+              </article>
+              <article class="memory-case" id="answer-proof-deadline" aria-label="Proof deadline example">
+                <div class="chat-save">
+                  <p class="chat-label"><span class="chat-glyph" aria-hidden="true"></span>Yesterday’s chat</p>
+                  <p class="save-quote">“Remember to send the proof to the printer by Friday at noon.”</p>
+                </div>
+                <div class="memory-bridge">
+                  <svg class="memory-trace trace-in" viewBox="0 0 58 30" fill="none" aria-hidden="true"><path pathLength="1" d="M2 0v5q0 8 9 8h31q12 0 12 12v5"/></svg>
+                  <a class="memory-slip" href="example/proof-deadline.md" aria-label="Open the saved proof deadline note">
+                    <span class="slip-type" aria-hidden="true"><b>Fri</b>12:00</span>
+                    <span class="slip-copy">
+                      <span class="slip-label"><img src="mark.svg" width="16" height="16" alt="" />Saved in capsa</span>
+                      <strong>Proof deadline</strong>
+                      <span class="slip-detail">Send to the printer by Friday at noon.</span>
+                    </span>
+                  </a>
+                  <svg class="memory-trace trace-out" viewBox="0 0 58 30" fill="none" aria-hidden="true"><path pathLength="1" d="M54 0v5q0 8-10 8H14Q2 13 2 25v5"/></svg>
+                </div>
+                <div class="chat-recall">
+                  <p class="chat-label"><span class="chat-glyph" aria-hidden="true"></span>Today, in a new chat</p>
+                  <p class="recall-query">“When does the printer need the proof?”</p>
+                  <div class="reply"><span class="reply-label">Assistant</span><p>The printer needs the proof by Friday at noon.</p>
+                    <a href="example/proof-deadline.md">Read the saved note<span class="out" aria-hidden="true"></span></a>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </fieldset>
+        </section>
+        <ul class="wrap trust" aria-label="Security">
+          <li>
+            <a href="https://github.com/svetlovtech/capsa/blob/main/SECURITY.md">The security model<span class="out" aria-hidden="true"></span></a>
+            <p>What is protected, what is not, and where the boundary is.</p>
+          </li>
+          <li>
+            <a href="https://github.com/svetlovtech/capsa/blob/main/docs/hardening.md">Protect an installation<span class="out" aria-hidden="true"></span></a>
+            <p>Both ports stay on loopback. A tunnel, a TLS proxy or a private network reaches an agent from another machine.</p>
+          </li>
+          <li>
+            <a href="https://github.com/svetlovtech/capsa/security/advisories/new">Report a vulnerability<span class="out" aria-hidden="true"></span></a>
+            <p>A private report to the maintainers. No public issue.</p>
+          </li>
+        </ul>
+      </div>
+      <div class="wrap page">
+        <section class="meaning" id="meaning" aria-labelledby="meaning-title">
+          <div class="meaning-copy">
+            <h2 id="meaning-title">A whole archive. <em>One answer.</em></h2>
+            <p>Ask the sample hiking guide in your own words. capsa finds chunks with a similar meaning. Your assistant can follow a saved link for one more detail.</p>
+            <div class="meaning-queries" role="group" aria-label="Try a question from the sample hiking guide" hidden>
+              <button type="button" data-search="gate" aria-pressed="true" aria-controls="meaning-results">Which gate are we looking for?</button>
+              <button type="button" data-search="meeting" aria-pressed="false" aria-controls="meaning-results">Where do we gather?</button>
+              <button type="button" data-search="tabs" aria-pressed="false" aria-controls="meaning-results">How do I find my chapter?</button>
+            </div>
+            <noscript><p>The sample guide answers “Which gate are we looking for?”</p></noscript>
+          </div>
+          <figure class="meaning-map">
+            <div class="meaning-chart">
+              <svg viewBox="0 0 680 287" preserveAspectRatio="none" fill="none" aria-hidden="true" focusable="false">
+                <defs>
+                  <radialGradient id="meaning-glow"><stop stop-color="#f5a389" stop-opacity=".25"/><stop offset="1" stop-color="#f5a389" stop-opacity="0"/></radialGradient>
+                  <radialGradient id="meaning-sweep"><stop stop-color="white"/><stop offset=".4" stop-color="white" stop-opacity=".85"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+                  <mask id="meaning-focus" maskUnits="userSpaceOnUse" x="0" y="0" width="544" height="300">
+                    <ellipse class="meaning-light" cx="150" cy="99" rx="110" ry="70" fill="url(#meaning-sweep)"/>
+                  </mask>
+                  <g id="meaning-candidates">
+                    <ellipse class="meaning-lens" rx="41" ry="17" transform="rotate(-14)"/>
+                    <path class="meaning-candidate" d="m-21 -2 3 -2 3 2 -3 2z M18 -9l3 -2 3 2 -3 2z"/>
+                    <circle r="4" fill="#ffe0ad" stroke="#fff1d7" stroke-width="1.2"/>
+                  </g>
+                  <g id="meaning-page">
+                    <path d="M-11-15H4l8 8v22h-23z" stroke-linejoin="round"/>
+                    <path d="M4-15v8h8M-6 0h12M-6 5h9" fill="none" stroke-linejoin="round"/>
+                  </g>
+                </defs>
+                <g class="meaning-library" transform="translate(-3 8) scale(.85 .89)">
+                  <use href="semantic-terrain.svg#landscape"/>
+                  <use class="meaning-marks" href="semantic-terrain.svg#passages"/>
+                  <g mask="url(#meaning-focus)">
+                    <use href="semantic-terrain.svg#passages" color="#ffd59b"/>
+                  </g>
+                </g>
+                <g class="meaning-route is-match" data-route="gate" data-field-x="150" data-field-y="99">
+                  <path class="meaning-rejected" d="M109 94C175 65 297 48 408 83 M142 89C201 67 271 166 397 176"/>
+                  <path class="meaning-line" pathLength="1" d="M125 96C212 71 268 149 354 130S451 118 489 128"/>
+                  <use href="#meaning-candidates" transform="translate(125 96)"/>
+                </g>
+                <g class="meaning-route" data-route="tabs" data-field-x="264" data-field-y="57">
+                  <path class="meaning-rejected" d="M205 56C276 17 340 50 408 83 M239 48C304 42 303 165 397 176"/>
+                  <path class="meaning-line" pathLength="1" d="M221 59C287 30 318 105 379 96S455 111 489 128"/>
+                  <use href="#meaning-candidates" transform="translate(221 59)"/>
+                </g>
+                <g class="meaning-route" data-route="meeting" data-field-x="386" data-field-y="160">
+                  <path class="meaning-rejected" d="M308 147C349 126 365 93 408 83 M342 139C361 142 366 164 397 176"/>
+                  <path class="meaning-line" pathLength="1" d="M325 150C368 134 383 160 422 145S460 129 489 128"/>
+                  <use href="#meaning-candidates" transform="translate(325 150)"/>
+                </g>
+                <g class="meaning-discard" stroke="currentColor">
+                  <circle cx="408" cy="83" r="3"/><circle cx="397" cy="176" r="3"/>
+                </g>
+                <g class="meaning-edges">
+                  <path d="M489 128Q514 165 553 195L616 214M553 195l35-22M594 62l45 11"/>
+                  <circle cx="553" cy="195" r="4"/><circle cx="616" cy="214" r="3"/>
+                  <circle cx="588" cy="173" r="2.5"/><circle cx="639" cy="73" r="2.5"/>
+                </g>
+                <path class="meaning-branch" pathLength="1" d="M489 128C536 132 540 68 594 62"/>
+                <g class="meaning-extracted" transform="translate(489 128)">
+                  <circle r="49" fill="url(#meaning-glow)"/>
+                  <circle r="25" fill="#29212a" stroke="#c39384" stroke-width=".8"/>
+                  <use href="#meaning-page" fill="#372b30" stroke="#ffe1b8" stroke-width="1.6"/>
+                </g>
+                <g class="meaning-neighbor" transform="translate(594 62)">
+                  <circle r="16" fill="#182823" stroke="#9de4ce" stroke-width="1"/>
+                  <use href="#meaning-page" transform="scale(.57)" fill="#20352e" stroke="#b4efdb" stroke-width="2.2"/>
+                </g>
+              </svg>
+              <ul class="meaning-key" aria-label="Reading the illustration">
+                <li><i class="meaning-key-library" aria-hidden="true"></i>Saved chunks</li>
+                  <li class="meaning-key-focus">Similar chunks</li>
+                <li><i class="meaning-key-match" aria-hidden="true"></i>Closest note</li>
+                <li><i class="meaning-key-linked" aria-hidden="true"></i>Linked detail</li>
+              </ul>
+            </div>
+            <figcaption id="meaning-results" aria-live="polite" aria-atomic="true">
+              <div data-answer="meeting" class="meaning-answer" hidden>
+                <div><a href="galaxy/trailhead.md">Meeting place</a><p>Meet beside the old station clock.</p></div>
+                <div><a href="galaxy/meeting-photo.md">Station photograph</a><p>The photo shows the clock beside the station entrance.</p></div>
+              </div>
+              <div data-answer="tabs" class="meaning-answer" hidden>
+                <div><a href="galaxy/edge-tabs.md">Chapter tabs</a><p>Feel for the ridge, wave or leaf on the edge.</p></div>
+                <div><a href="galaxy/cut-test.md">Tab cutting test</a><p>Round off the small points so they won’t catch on a pocket.</p></div>
+              </div>
+              <div data-answer="gate" class="meaning-answer">
+                <div><a href="galaxy/orchard-gate.md">The orchard gate</a><p>Find the gate with an oval plate numbered eight.</p></div>
+                <div><a href="galaxy/gate-plate.md">Enamel gate plate</a><p>The plate is cream with a blue rim.</p></div>
+              </div>
+            </figcaption>
+          </figure>
+          <p class="meaning-benchmark">Retrieval is what capsa measures: how often a search finds the right note, and how long a call takes. Each figure stands in the benchmark with its day and its conditions. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/benchmark.md">See the measurements</a>.</p>
+        </section>
+        <section class="why-capsa" id="why-capsa" aria-labelledby="why-title">
+          <h2 id="why-title">Why keep your project in capsa?</h2>
+          <dl>
+            <div><dt>Switch assistants mid-project.</dt>
+              <dd>Make a decision in Claude Code. Open Cursor, connect it to the same project, and ask what you decided.</dd></div>
+            <div><dt>Search from the first note.</dt>
+              <dd>Built-in word search works immediately and needs no paid AI service. Add a local model to find notes even when you remember them in different words.</dd></div>
+            <div><dt>Take the notes with you.</dt>
+              <dd>You run the memory on your computer or server. Export the project as linked Markdown files you can open in any text editor.</dd></div>
+          </dl>
+        </section>
+        <section class="spread" id="quickstart" aria-labelledby="start-title">
+          <div class="intro">
+            <h2 id="start-title">Start with one decision.</h2>
+            <p>
+              Paste this request into a coding assistant with terminal access to your computer.
+            </p>
+            <blockquote id="setup-request">Use the <a href="https://github.com/svetlovtech/capsa/blob/main/skills/capsa-setup/SKILL.md">capsa setup guide</a> to install it on my computer. Connect this assistant and help me save my first project decision.</blockquote>
+            <button class="copy-request" type="button" data-copy="setup-request" aria-live="polite" hidden>Copy setup request</button>
+          </div>
+          <div class="commands">
+            <p class="manual-intro">Setting it up yourself? With Git and Docker Compose installed, run these commands to try the hiking guide in Claude Code. The third line writes a generated password to the clone’s <code>.env</code>: Compose refuses to start without one.</p>
+            <div class="shell">
+              <div class="shell-bar">
+                <span>Terminal · Docker Compose</span
+                ><button type="button" data-copy="compose" aria-live="polite" hidden>Copy commands</button>
+              </div>
+              <pre tabindex="0"><code id="compose">git clone https://github.com/svetlovtech/capsa.git
+cd capsa
+echo "CAPSA_DATABASE_PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" > .env
+docker compose up -d --wait
+docker compose exec capsa /capsa ready
+docker compose cp site/example/. capsa:/tmp/guide
+docker compose exec capsa /capsa import --dir /tmp/guide --slug guide
+docker compose exec capsa /capsa token create --name guide-agent --scopes read,write --bundles guide --client claude-code</code></pre>
+            </div>
+            <p>
+              Run the command printed in <code>client_config.command</code> to connect Claude Code. Start
+              a new chat and ask your connected assistant, “Which cover did we choose for the guide?” It can
+              now search the imported notes.
+            </p>
+            <details>
+              <summary>Other ways to install</summary>
+              <p>
+                The current release is on
+                <a href="https://github.com/svetlovtech/capsa/releases/latest">the releases page</a>: install it with Go 1.27 using
+                <code>go install github.com/svetlovtech/capsa/cmd/capsa@latest</code>, or run the
+                <code>ghcr.io/svetlovtech/capsa:latest</code> image alongside its PostgreSQL database.
+                From a binary, <code>capsa init</code> is the one-command way: the env file, a database,
+                the console’s login and two tokens, shown once.
+                <a href="https://github.com/svetlovtech/capsa#get-it">The Linux packages, Scoop and Homebrew are in the install table</a>.
+                An agent installs it from <a href="https://github.com/svetlovtech/capsa/blob/main/llms-install.md">the install page</a>.
+              </p>
+            </details>
+            <details>
+              <summary>Use a local embedding model</summary>
+              <!-- Docker host addressing and Compose service names checked 2026-12-06 against docs.docker.com/compose/how-tos/networking/. -->
+              <p>
+                For Docker Desktop with Ollama on the host, run <code>ollama pull bge-m3</code>, then set these values in the
+                clone’s <code>.env</code>. Recreate the capsa container with
+                <code>docker compose up -d</code> and run
+                <code>docker compose exec capsa /capsa index</code> to embed pending chunks.
+              </p>
+              <pre><code>CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
+CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
+              <p>On Linux Engine, use an address reachable from the capsa container. An Ollama service named <code>ollama</code> given <code>tools</code>, capsa's network in the Compose file, is available at <code>http://ollama:11434/v1</code>.</p>
+            </details>
+          </div>
+        </section>
+        <section class="flow-section" id="choices" aria-labelledby="work-title">
+          <div class="flow-heading">
+            <h2 id="work-title">Inside a memory.</h2>
+            <div class="flow-switch" role="group" aria-label="Memory workflow" hidden>
+              <button
+                type="button"
+                data-flow-choice="search"
+                aria-controls="route-search"
+                aria-pressed="true"
+              >
+                Find an answer
+              </button>
+              <button type="button" data-flow-choice="remember" aria-controls="store" aria-pressed="false">
+                Save a note
+              </button>
+            </div>
+          </div>
+          <svg class="flow-symbols" width="0" height="0" aria-hidden="true" focusable="false">
+            <defs>
+              <symbol id="flow-icon-agent" viewBox="0 0 68 64">
+                <path class="sheet" d="m12 18 31-7 14 7v28l-31 7-14-7Z" />
+                <path d="m12 18 14 7 31-7m-31 7v28" />
+                <path class="lit" d="m18 28 5 3-5 3m12 9 12-3" />
+                <path d="m32 29 18-4m-18 9 12-3" />
+              </symbol>
+              <symbol id="flow-icon-capsa" viewBox="0 0 68 64">
+                <path class="sheet" d="m10 30 31-10 18 8v16L28 55l-18-8Z" />
+                <path d="m10 30 18 9 31-11M28 39v16" />
+                <path class="slip" d="m15 27 24-8v6l-24 8Z" />
+                <path class="slip" d="m23 23 21-7v10l-21 7Z" />
+                <path class="lit" d="m29 18 20-7v16l-20 7Z" />
+                <path d="m33 22 11-4" />
+              </symbol>
+              <symbol id="flow-icon-database" viewBox="0 0 68 64">
+                <path class="sheet" d="M13 19c0-5 9-9 21-9s22 4 22 9v26c0 5-10 9-22 9s-21-4-21-9Z" />
+                <ellipse cx="34.5" cy="19" rx="21.5" ry="9" />
+                <path d="M13 30c0 5 9 9 21 9s22-4 22-9m-43 8c0 5 9 9 21 9s22-4 22-9" />
+                <path class="lit" d="M20 30.4c3 .9 6 1.5 9 1.8" />
+              </symbol>
+              <symbol id="flow-icon-result" viewBox="0 0 68 64">
+                <path class="sheet" d="m13 44 29-8 14 7-30 9Z" />
+                <path class="sheet" d="m13 36 29-8 14 7-30 9Z" />
+                <path class="slip" d="m13 27 29-8 14 7-30 9Z" />
+                <path class="lit" d="m13 18 29-8 14 7-30 9Z" />
+                <path d="m21 18 17-5m-10 8 12-4" />
+              </symbol>
+              <symbol id="flow-icon-embedding" viewBox="0 0 68 64">
+                <path class="sheet" d="m13 24 23-12 20 8v18L32 51l-19-9Z" />
+                <path d="m13 24 19 9 24-13m-24 13v18" />
+                <path class="lit" d="m22 23 4 2m1-6 4 2m1-6 4 2m-11 10 4 2m1-6 4 2m1-6 4 2" />
+              </symbol>
+              <symbol id="flow-icon-note" viewBox="0 0 68 64">
+                <path class="sheet" d="m12 17 25-8 16 7v29l-30 9-11-7Z" />
+                <path d="m12 17 11 7 30-8m-30 8v30" />
+                <path class="lit" d="m28 31 17-5m-17 11 14-4m-14 10 11-3" />
+              </symbol>
+            </defs>
+          </svg>
+          <article class="flow-panel" id="route-search" aria-labelledby="route-search-title">
+            <div class="flow-toolbar">
+              <h3 id="route-search-title">Find a design decision</h3>
+              <div class="flow-mode" role="group" aria-label="Search method" hidden>
+                <button type="button" data-flow-mode="words" aria-pressed="true">By words</button
+                ><button type="button" data-flow-mode="meaning" aria-pressed="false">By meaning</button>
+              </div>
+              <button type="button" class="flow-play" hidden>
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8a6.5 6.5 0 1 1 .4 5M4 3v5h5" /></svg
+                >Replay
+              </button>
+            </div>
+            <ol class="flow-stops">
+              <li class="flow-stop" data-detail="memory_search · query = which cover did we choose?">
+                <span class="flow-glyph" aria-hidden="true"
+                  ><svg viewBox="0 0 68 64" focusable="false"><use href="#flow-icon-agent"></use></svg></span
+                ><span class="flow-caption"
+                  ><strong>Ask a question</strong><span>“Which cover did we choose?”</span></span
+                >
+              </li>
+              <li class="flow-stop" data-detail="MCP · authenticate token · enforce read scope">
+                <span class="flow-glyph" aria-hidden="true"
+                  ><svg viewBox="0 0 68 64" focusable="false"><use href="#flow-icon-capsa"></use></svg></span
+                ><span class="flow-caption"
+                  ><strong>Check access</strong
+                  ><span>capsa checks which notes your assistant can read.</span></span
+                >
+              </li>
+              <li
+                class="flow-stop"
+                data-flow-optional
+                hidden
+                data-detail="Optional embeddings endpoint · query text → vector"
+              >
+                <span class="flow-glyph" aria-hidden="true"
+                  ><svg viewBox="0 0 68 64" focusable="false">
+                    <use href="#flow-icon-embedding"></use></svg></span
+                ><span class="flow-caption"
+                  ><strong>Match by meaning</strong
+                  ><span>An optional model turns the question into numbers.</span></span
+                >
+              </li>
+              <li
+                class="flow-stop"
+                data-vector-detail="pgvector · nearest chunks for this embedding model"
+                data-detail="pg_textsearch · BM25 over indexed chunk text"
+              >
+                <span class="flow-glyph" aria-hidden="true"
+                  ><svg viewBox="0 0 68 64" focusable="false">
+                    <use href="#flow-icon-database"></use></svg></span
+                ><span class="flow-caption"
+                  ><strong>Find the decision</strong
+                  ><span
+                    ><span data-facet="words"
+                      >capsa checks the saved chunks for words in the question.</span
+                    ><span data-facet="meaning" hidden
+                      >capsa finds chunks with a similar meaning.</span
+                    ></span
+                  ></span
+                >
+              </li>
+              <li class="flow-stop" data-detail="Example result · guide-cover.md">
+                <span class="flow-glyph" aria-hidden="true"
+                  ><svg viewBox="0 0 68 64" focusable="false"><use href="#flow-icon-result"></use></svg></span
+                ><span class="flow-caption"
+                  ><strong>Read the source</strong
+                  ><span>The matching file records a green cover with a mountain photo.</span></span
+                >
+              </li>
+            </ol>
+            <noscript
+              ><p class="flow-fallback">
+                For search by meaning an embeddings endpoint returns a query vector to capsa, which searches the
+                pgvector index.
+              </p></noscript
+            >
+            <div class="flow-readout">
+              <span class="flow-readout-label">Example trace</span
+              ><output>memory_search · query = which cover did we choose?</output
+              ><a href="https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md"
+                >Technical details<span class="out" aria-hidden="true"></span
+              ></a>
+            </div>
+          </article>
+          <article class="flow-panel" id="store" aria-labelledby="route-store-title">
+            <div class="flow-toolbar">
+              <h3 id="route-store-title">Save a design decision</h3>
+              <button type="button" class="flow-play" hidden>
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8a6.5 6.5 0 1 1 .4 5M4 3v5h5" /></svg
+                >Replay
+              </button>
+            </div>
+            <ol class="flow-stops">
+              <li class="flow-stop" data-detail="memory_store · a draft, status: draft">
+                <span class="flow-glyph" aria-hidden="true"
+                  ><svg viewBox="0 0 68 64" focusable="false">
+                    <use href="#flow-icon-note"></use></svg></span
+                ><span class="flow-caption"
+                  ><strong>Store the note</strong
+                  ><span>“We picked the green cover with the mountain photo.” The agent writes it into capsa at once, as a draft.</span></span
+                >
+              </li>
+              <li class="flow-stop" data-detail="memory_search · the draft is found from its write">
+                <span class="flow-glyph" aria-hidden="true"
+                  ><svg viewBox="0 0 68 64" focusable="false"><use href="#flow-icon-result"></use></svg></span
+                ><span class="flow-caption"
+                  ><strong>Find it next time</strong
+                  ><span>Nothing waits for a later pass: the decision is searchable from the moment it is stored.</span></span
+                >
+              </li>
+            </ol>
+            <div class="flow-readout">
+              <span class="flow-readout-label">Example trace</span
+              ><output>memory_store · a draft, status: draft</output
+              ><a href="https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md"
+                >Technical details<span class="out" aria-hidden="true"></span
+              ></a>
+            </div>
+          </article>
+        </section>
+        <section id="galaxy" class="playground" aria-labelledby="galaxy-title">
+          <div class="playground-copy">
+            <h2 id="galaxy-title">Play with a<br><em>knowledge galaxy.</em></h2>
+            <p>Take a flight through a hiking guide. Each star is a note you can open, from a cover decision to the photograph behind it.</p>
+            <a class="launch-galaxy" href="galaxy-play.html">Launch galaxy<span class="arrow-line" aria-hidden="true"></span></a>
+            <a class="browse-notes" href="galaxy/edition-desk.md">Browse the notes</a>
+            <small>The playground loads when you launch it.</small>
+          </div>
+          <svg class="playground-map" aria-hidden="true" viewBox="0 0 440 220" fill="none">
+            <g stroke="#787380" stroke-width="1">
+              <path d="M63 149Q142 162 218 96T378 64"/>
+              <path d="M62 149 105 72 211 35 275 53 378 64" stroke-dasharray="2 6"/>
+            </g>
+            <g fill="#c0b6c9"><circle cx="105" cy="72" r="2"/><circle cx="211" cy="35" r="2.5"/><circle cx="275" cy="53" r="2"/></g>
+            <g stroke="#ffad8d"><circle cx="63" cy="149" r="12"/><circle cx="218" cy="96" r="7"/><circle cx="378" cy="64" r="6"/></g>
+            <g fill="#ffd4bd"><circle cx="63" cy="149" r="3.5"/><circle cx="218" cy="96" r="3"/><circle cx="378" cy="64" r="2.5"/></g>
+            <g fill="#e6dddb" text-anchor="middle"><text x="63" y="181">Cover design</text><text x="218" y="123">Mountain photograph</text><text x="378" y="90">Ridge walk</text></g>
+          </svg>
+          <dialog id="galaxy-dialog" class="playground-dialog" aria-label="Knowledge galaxy playground">
+            <header><strong>Knowledge galaxy</strong><button type="button" class="close-galaxy" autofocus>Close playground<span aria-hidden="true"> ×</span></button></header>
+          </dialog>
+        </section>
+        <section class="spread" id="tools" aria-labelledby="tools-title">
+          <div class="intro">
+            <h2 id="tools-title">Inside the MCP catalog.</h2>
+            <p>
+              One binary serves tools for knowledge, tasks and linting. Each agent sees the
+              groups its server enables and the tools its token permits.
+            </p>
+            <a href="https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md#6-the-tools"
+              >See inputs and outputs<span class="out" aria-hidden="true"></span
+            ></a>
+          </div>
+          <div class="catalog">
+            <details id="okf">
+              <summary>Memory<span>8 tools</span></summary>
+              <p>Search and read Markdown, write with a version check and follow the change feed.</p>
+              <ul>
+                <li><code>memory_search</code></li>
+                <li><code>memory_get</code></li>
+                <li><code>memory_list</code></li>
+                <li><code>memory_store</code></li>
+                <li><code>memory_edit</code></li>
+                <li><code>memory_deprecate</code></li>
+                <li><code>memory_changes</code></li>
+                <li><code>memory_whoami</code></li>
+              </ul>
+            </details>
+            <details id="tasks">
+              <summary>Tasks<span>5 tools</span></summary>
+              <p>List ready work, create tasks, hold a lease while working on one and leave a note on it.</p>
+              <ul>
+                <li><code>task_list</code></li>
+                <li><code>task_create</code></li>
+                <li><code>task_claim</code></li>
+                <li><code>task_update</code></li>
+                <li><code>task_note</code></li>
+              </ul>
+            </details>
+            <details id="lint">
+              <summary>Lint<span>2 tools</span></summary>
+              <p>Check a concept or bundle against OKF rules and read a bundle's hygiene. Applying fixes requires write access.</p>
+              <ul>
+                <li><code>okf_lint</code></li>
+                <li><code>memory_health</code></li>
+              </ul>
+            </details>
+          </div>
+        </section>
+        <section class="spread last" id="faq" aria-labelledby="faq-title">
+          <div class="intro"><h2 id="faq-title">Before you connect.</h2></div>
+          <div class="questions">
+            <details id="sealed">
+              <summary>Where does the data live?</summary>
+              <p>
+                Your PostgreSQL database holds the knowledge and the vectors. Keep it on
+                loopback or behind a trusted proxy, and protect its credentials, storage and backups.
+                <a href="https://github.com/svetlovtech/capsa/blob/main/SECURITY.md"
+                  >Read the security model</a
+                >.
+              </p>
+            </details>
+            <details>
+              <summary>What does a search cost?</summary>
+              <p>
+                Word search uses your own server. Search by meaning embeds the query and can reuse a cached
+                embedding. A local model runs on your hardware. A hosted provider charges for embeddings
+                and, if enabled, reranking.
+                <a href="https://github.com/svetlovtech/capsa#quality-and-cost">See the measured costs per query and for indexing</a>.
+              </p>
+            </details>
+            <details>
+              <summary>What does the model provider see?</summary>
+              <p>
+                Word search runs on your database alone. For search by meaning, the embeddings endpoint sees indexed
+                chunks and search queries. An optional reranker receives
+                candidate text. Run the providers locally to keep that traffic on your machine. capsa calls no
+                generative model.
+              </p>
+            </details>
+            <details>
+              <summary>Can I use my own Markdown files?</summary>
+              <p>
+                <code>capsa import --wrap</code> wraps ordinary Markdown as concepts. With an OKF bundle,
+                capsa reads its frontmatter and links directly. <code>capsa export</code> writes the stored
+                concepts back as Markdown.
+              </p>
+            </details>
+            <details>
+              <summary>What does capsa leave to the agent?</summary>
+              <p>
+                By choice, four things are not capsa’s. It takes text: Markdown goes in. A PDF, an image
+                or a binary is read by the agent with its own tools, and the agent stores what it learned.
+                TLS is what the reverse proxy in front of capsa speaks, and the rate limiting of the HTTP
+                routes is the proxy’s or the gateway’s. An old version is restored by the agent:
+                <code>memory_get</code> reads one (<code>version</code>), and a write stores what was read.
+                <a href="https://github.com/svetlovtech/capsa/blob/main/SECURITY.md"
+                  >Read the security model</a
+                >.
+              </p>
+            </details>
+            <details>
+              <summary>Which clients can connect?</summary>
+              <p>
+                Use an MCP client over Streamable HTTP or stdio. The CLI can print entries for Claude Code,
+                Claude Desktop, Cursor, Codex and OpenCode.
+                <a href="https://github.com/svetlovtech/capsa#connect-an-mcp-client">Find the client instructions</a>.
+              </p>
+            </details>
+          </div>
+        </section>
+      </div>
+    </main>
+    <footer class="wrap">
+      <a class="wordmark" href="#top"
+        ><img class="brand-mark" src="mark.svg" alt="" width="32" height="32" />capsa</a
+      ><a href="https://github.com/svetlovtech/capsa/blob/main/LICENSE">Apache-2.0</a
+      ><a href="https://github.com/svetlovtech/capsa">GitHub<span class="out" aria-hidden="true"></span></a>
+    </footer>
+    <!-- The counter's pixel for a visitor without JavaScript. -->
+    <noscript>
+      <img class="metrika-pixel" src="https://mc.yandex.ru/watch/114933441" alt="" />
+    </noscript>
+  </body>
+</html>

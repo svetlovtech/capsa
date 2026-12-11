@@ -1,0 +1,544 @@
+# CI: lint (fmt, vet, golangci-lint), tests with a coverage gate (the profile
+# goes to Codecov), govulncheck, the licences of the bundled modules, a
+# cross-platform build matrix, the GoReleaser config and an end-to-end smoke
+# test — the definition of done of AGENTS.md §7 — shellcheck over the shell
+# scripts, the hygiene of a pull request, the links of the documentation, the
+# registry entry against its schema, the fuzzing of okf and the build on the
+# latest stable Go. Runs on every push to main and every pull request; a
+# newer push cancels the older run.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Nothing is granted by default: every job declares what it needs.
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOWORK: off
+
+jobs:
+  # -------------------------------------------------------------------------
+  # Lint: go mod tidy leaves no diff, go vet, gofmt and goimports through
+  # golangci-lint fmt, golangci-lint (pinned).
+  # -------------------------------------------------------------------------
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # .golangci.yml lints new code against origin/main: a full clone.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: go mod tidy leaves no diff
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: Install golangci-lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          # The same version as the local gate (`golangci-lint version`).
+          version: v2.15.0
+          install-only: true
+
+      # `golangci-lint fmt` without --diff rewrites; --diff prints and exits 1
+      # when a file is not gofmt/goimports-clean (the formatters of
+      # .golangci.yml) — the first gate of AGENTS.md §7.
+      - name: gofmt and goimports leave no diff
+        run: golangci-lint fmt --diff ./...
+
+      - name: golangci-lint
+        run: golangci-lint run --timeout 10m ./...
+
+  # -------------------------------------------------------------------------
+  # Test: the suite against a real PostgreSQL server (a container of the
+  # database image, built here from the tree), with -race, shuffled, and a
+  # coverage gate on the total.
+  # -------------------------------------------------------------------------
+  # The unit tests and the tests with the server, in one go test ./...
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      # Every test binary starts its own container of this image as its
+      # PostgreSQL server (internal/testdb). It is built below from the tree:
+      # never a published one, so the tests depend on nothing a pull request
+      # has not merged.
+      PG_IMAGE: capsa-db:ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # The database image (Dockerfile.db) takes one file from the tree, its
+      # NOTICE, and two packages of PostgreSQL's own repository.
+      - name: Build the database image
+        run: docker build -f Dockerfile.db -t "$PG_IMAGE" .
+
+      # A skip is not a pass: without a server the database tests would skip
+      # and the job would go green on nothing.
+      - name: A server is configured
+        run: |
+          test -n "$PG_IMAGE" || test -n "$PG_BIN" || test -n "$DATABASE_URL"
+
+      - name: Test
+        run: go test -race -shuffle=on -count=1 -coverprofile=coverage.out ./...
+
+      # The store's suite runs on PostgreSQL, which is configured above:
+      # a skip in it is a defect, not a pass. The count is printed with the run.
+      - name: No test of the stores skipped
+        run: |
+          packages=(./internal/store/ ./internal/store/postgres/ ./internal/store/storetest/ ./internal/testdb/)
+          go test -race -count=1 -p 1 -json "${packages[@]}" > stores.json || {
+            echo "::error::a test of the stores failed:"
+            jq -r 'select(.Action == "output") | .Output' stores.json | tail -n 80
+            exit 1
+          }
+          jq -r 'select(.Action == "skip" and .Test != null) | .Test' stores.json > skipped.txt
+          echo "tests of the stores skipped: $(wc -l < skipped.txt)"
+          if test -s skipped.txt; then
+            echo "::error::a test of the stores skipped — both servers are configured here:"
+            cat skipped.txt
+            exit 1
+          fi
+
+      # 65 %, not 70: the store's suite (internal/store/storetest) runs from the
+      # postgres package's tests, where the profile does not count its statements
+      # as covered, so the total under-reads the tree.
+      - name: Coverage gate (>= 65%)
+        run: |
+          total="$(go tool cover -func=coverage.out | awk '/^total:/ { sub(/%/, "", $3); print $3 }')"
+          echo "total coverage: ${total}%"
+          awk -v t="$total" 'BEGIN {
+            if (t < 65) { printf "::error::total coverage %s%% is below the 65%% gate\n", t; exit 1 }
+          }'
+
+      # The profile goes to Codecov for the trend over time and the PR
+      # comment. An upload that fails (no token yet, Codecov down) is not a
+      # red build: the gate above is the gate.
+      - name: Upload coverage to Codecov
+        if: always()
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: coverage.out
+          disable_search: true
+          fail_ci_if_error: false
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+      - name: Upload coverage profile
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: coverage.out
+          retention-days: 7
+
+  # -------------------------------------------------------------------------
+  # The licences of every module the binary bundles, and the NOTICE files
+  # that must travel with it (scripts/thirdparty.sh, docs/licenses/). The
+  # script exits non-zero on a licence it does not know or a NOTICE file that
+  # is not reproduced under docs/licenses/notices/.
+  # -------------------------------------------------------------------------
+  thirdparty:
+    name: Third-party licences
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Licences and NOTICE files
+        run: scripts/thirdparty.sh
+
+  # -------------------------------------------------------------------------
+  # Vulnerabilities in the code paths the module actually calls.
+  # -------------------------------------------------------------------------
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  # -------------------------------------------------------------------------
+  # The GoReleaser config, so a broken one fails on the PR and not on the tag.
+  # -------------------------------------------------------------------------
+  release-config:
+    name: GoReleaser config
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # No cache here: the job runs the release tool, and a release
+          # reads no cache a pull request may have written.
+          cache: false
+
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          install-only: true
+          version: latest
+
+      - name: goreleaser check
+        run: goreleaser check
+
+  # -------------------------------------------------------------------------
+  # Cross-platform compile gate: every platform the release ships.
+  # -------------------------------------------------------------------------
+  build:
+    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [linux, darwin, windows]
+        goarch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: go build ./...
+
+  # -------------------------------------------------------------------------
+  # Smoke: build the binary and run the end-to-end test against a PostgreSQL
+  # server (the script starts a throwaway container of the database image
+  # itself: doctor, serve, tokens, import, MCP search, export, revoke).
+  # -------------------------------------------------------------------------
+  smoke:
+    name: Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build
+        run: |
+          go build -o /tmp/capsa ./cmd/capsa
+          /tmp/capsa version
+
+      - name: Smoke test
+        env:
+          CAPSA_BIN: /tmp/capsa
+        run: scripts/smoke.sh
+
+  # -------------------------------------------------------------------------
+  # The shell scripts, with the shellcheck of the runner (preinstalled on
+  # ubuntu-latest), at every severity: scripts/install.sh is what a user runs,
+  # so a finding there is fixed, never suppressed; a suppression in another
+  # script names the code and the reason on its line.
+  # -------------------------------------------------------------------------
+  scripts:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: shellcheck
+        run: |
+          shellcheck --version | sed -n '2p'
+          shellcheck -S style scripts/*.sh
+          echo "shellcheck: $(find scripts -name '*.sh' | wc -l) scripts, no finding"
+
+  # -------------------------------------------------------------------------
+  # PR hygiene, two checks in one job (AGENTS.md rules 10 and 9): the title
+  # of the pull request is a Conventional Commit, and CHANGELOG.md is among
+  # the changed files when a .go file or go.mod is — unless the pull request
+  # carries the label `no-changelog`. Dependabot's pull requests and the
+  # release workflow's own (opened by github-actions[bot]) are exempt from
+  # both.
+  # -------------------------------------------------------------------------
+  pr-hygiene:
+    name: PR hygiene
+    if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' && github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      # Through env, never inline in run: a title is text a stranger writes.
+      PR_TITLE: ${{ github.event.pull_request.title }}
+      BASE_REF: ${{ github.base_ref }}
+      NO_CHANGELOG: ${{ contains(github.event.pull_request.labels.*.name, 'no-changelog') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The tip of the base branch: the changed files are a diff from it.
+          fetch-depth: 0
+
+      # The title is never printed back (a title is a stranger's text); the
+      # pull request's page shows it.
+      - name: The title is a Conventional Commit
+        run: |
+          set -euo pipefail
+          pattern='^(feat|fix|docs|test|refactor|perf|build|ci|chore|revert)(\([a-z0-9_.-]+\))?(!)?: .+'
+          if printf '%s\n' "$PR_TITLE" | grep -q -E -- "$pattern"; then
+            echo "title: a Conventional Commit, ok"
+          else
+            echo "::error::the title is not a Conventional Commit (AGENTS.md rule 10): <type>[!(scope)]: subject, a type among feat, fix, docs, test, refactor, perf, build, ci, chore, revert"
+            exit 1
+          fi
+
+      - name: CHANGELOG.md changes with the Go code
+        run: |
+          set -euo pipefail
+          changed="$(git diff --name-only "origin/${BASE_REF}"...HEAD)"
+          go_changed="$(printf '%s\n' "$changed" | grep -E '\.go$|^go\.mod$' || true)"
+          if [ -z "$go_changed" ]; then
+            echo "no .go file and no go.mod changed: ok"
+            exit 0
+          fi
+          if printf '%s\n' "$changed" | grep -q -x 'CHANGELOG.md'; then
+            echo "CHANGELOG.md is among the changed files: ok"
+            exit 0
+          fi
+          if [ "$NO_CHANGELOG" = "true" ]; then
+            echo "CHANGELOG.md is not changed and the pull request carries no-changelog: ok"
+            exit 0
+          fi
+          echo "::error::a .go file or go.mod changed and CHANGELOG.md did not (AGENTS.md rule 9): a line under [Unreleased], or the label no-changelog"
+          exit 1
+
+  # -------------------------------------------------------------------------
+  # Docs in step — the links. A relative link in README.md, CONTRIBUTING.md,
+  # SECURITY.md, skills/capsa-setup/SKILL.md and docs/**/*.md is a file that
+  # must exist: scripts/doc-links.py, no network, a red gate. The external
+  # links are lychee's, report-only: a foreign site's outage is not our red
+  # gate.
+  # -------------------------------------------------------------------------
+  links:
+    name: Doc links
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The self-test first: one link of each kind in a throwaway tree, and
+      # the answer about it must be exact.
+      - name: Relative links
+        run: |
+          python3 scripts/doc-links.py --self-test
+          python3 scripts/doc-links.py
+
+      # v2: looked up at https://github.com/lycheeverse/lychee-action/releases
+      # on 2026-12-05 (v2.9.0); lychee v0.24.2, looked up at its releases the
+      # same day. Warned, never failed: the report is the job summary, and a
+      # link that stays broken is an issue, not a red build.
+      - name: External links (report-only)
+        continue-on-error: true
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: --no-progress --max-retries 2 README.md CONTRIBUTING.md SECURITY.md skills/capsa-setup/SKILL.md 'docs/**/*.md'
+          lycheeVersion: v0.24.2
+          fail: false
+          jobSummary: true
+        env:
+          # Read-only: github.com answers the API's limit, not a stranger's.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # -------------------------------------------------------------------------
+  # The registry entry: server.json validated against the official MCP
+  # Registry schema — the schema in force, at the URL looked up on
+  # 2026-12-05 at the registry's repository (schema/2025-12-11) — so a broken
+  # entry fails here and not when a release publishes it. scripts/server-json.py
+  # also proves the gate can fail (an entry without its name is refused) and
+  # that the version is one: the server's, the package's, the image's tag.
+  # -------------------------------------------------------------------------
+  registry-entry:
+    name: MCP Registry entry (server.json)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # jsonschema 4.26.0: the newest on PyPI on 2026-12-05.
+      - name: Validate server.json
+        run: |
+          python3 -m venv /tmp/server-json-venv
+          /tmp/server-json-venv/bin/pip install --quiet --disable-pip-version-check 'jsonschema==4.26.0'
+          /tmp/server-json-venv/bin/python scripts/server-json.py \
+            --file server.json \
+            --schema https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json
+
+  # -------------------------------------------------------------------------
+  # Fuzzing where untrusted input enters: the okf package parses the bundle
+  # a user imports, and other projects import it (its two targets are
+  # okf/fuzz_test.go: a concept file, and the target of a link line). Twenty
+  # seconds a target on every push to main, and on a pull request that
+  # touches okf/ — the seeds of a target run with the suite in the test job
+  # whatever the pull request touches. A crash is a failing input under
+  # okf/testdata/fuzz/, committed with the fix and never a disabled target;
+  # the artifact of a failed run holds it.
+  # -------------------------------------------------------------------------
+  fuzz:
+    name: Fuzz okf
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The tip of the base branch: whether okf/ changed is a diff from it.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Did okf/ change?
+        id: changed
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && git diff --quiet --name-only "origin/${BASE_REF}...HEAD" -- okf/; then
+            echo "okf=false" >> "$GITHUB_OUTPUT"
+            echo "okf/ did not change: not fuzzed (its seeds ran in the test job)"
+          else
+            echo "okf=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A crash is written to okf/testdata/fuzz/<target>/ and fails here.
+      - name: Fuzz each target (20 seconds)
+        if: steps.changed.outputs.okf == 'true'
+        run: |
+          set -euo pipefail
+          targets="$(grep -h -o '^func Fuzz[A-Za-z0-9_]*' okf/*_test.go | sed 's/^func //' | sort)"
+          n=0
+          for target in $targets; do
+            n=$((n + 1))
+            echo "== okf: ${target}, 20 s"
+            go test -run '^$' -fuzz "^${target}\$" -fuzztime 20s -fuzzminimizetime 10s ./okf/
+          done
+          echo "fuzz: ${n} targets, 20 s each, no crash"
+
+      - name: Keep a failing input
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: okf-fuzz-inputs
+          path: okf/testdata/fuzz/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # -------------------------------------------------------------------------
+  # The next Go: the same build and vet on the newest stable release of the
+  # day, whatever go.mod names — go.mod keeps its version. A Go release that
+  # breaks the build or adds a vet check is seen here first.
+  # -------------------------------------------------------------------------
+  next-go:
+    name: Build on the latest stable Go
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # `stable` is the newest stable release on the day of the run:
+          # go1.27.5 on 2026-12-08 (go.dev/dl), which go.mod names today.
+          go-version: stable
+          cache: true
+
+      - name: Build and vet
+        run: |
+          go version
+          go build ./... && go vet ./...

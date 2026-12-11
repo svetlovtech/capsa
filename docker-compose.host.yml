@@ -1,0 +1,65 @@
+# capsa on the host's network — the console's file, beside docker-compose.yml.
+#
+#   curl -fsSL -o docker-compose.yml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.yml
+#   curl -fsSL -o docker-compose.host.yml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.host.yml
+#   docker compose -f docker-compose.yml -f docker-compose.host.yml up -d
+#
+# Take it to open the console in a browser on the host. The console, its
+# files and the login answer a loopback peer alone (SECURITY.md, "the
+# console"), and behind the port the first file publishes the browser's
+# request arrives from the Docker bridge's gateway (172.18.0.1 on one host)
+# — not a loopback peer — and gets 404. With this file the capsa service
+# shares the host's network (network_mode: host), so the browser on the host
+# is the loopback peer the console answers.
+#
+# What it costs: nothing is published for capsa — the server is where the
+# host's own processes are, bound to loopback alone (CAPSA_HTTP_ADDR below),
+# on the port of the first file's published one: CAPSA_HTTP_PORT, 8116 by
+# default, set where CAPSA_DATABASE_PORT is — the shell's environment first,
+# then the .env beside the compose file (`--env-file` names another file in
+# its place; docs.docker.com/compose/how-tos/environment-variables/
+# variable-interpolation, "Ways to set variables with interpolation", read
+# on 2026-12-08).
+# Reach it from another machine through a tunnel or a proxy on the host, as
+# the README says. The database stays where the first file puts it — a
+# container on the bridge, its port published on loopback — and capsa reaches
+# it where it is published, 127.0.0.1:5432 (CAPSA_DATABASE_PORT): the name
+# `capsa-db` is Compose's network's, which the host's network does not
+# resolve. Under the `local-embeddings` profile the same: the endpoint
+# published for it, 127.0.0.1:8081 (CAPSA_EMBEDDINGS_PORT), named through
+# COMPOSE_PROFILES as the first file names the profile. A provider on the
+# host is its loopback address too — an Ollama at http://127.0.0.1:11434/v1.
+#
+# Everything else of the service is the first file's — read_only, cap_drop,
+# security_opt, the staging volume, the environment list and what the
+# operator's .env sets: only what host networking changes is written here.
+# The file is used beside the first, never alone: it adds to its service.
+#
+# `ports` is reset with `!reset` — the tag the merge documents for an override
+# file (docs.docker.com/reference/compose-file/merge, "Reset value"; read on
+# 2026-12-08, run on Compose v2.40.3): the first file publishes 8116, and a
+# service on the host's network publishes nothing (Compose refuses both).
+# `networks` is reset the same way: on the host's network capsa reaches the
+# engine through the host's loopback, and no network of the first file can
+# stop another container from doing the same.
+
+services:
+  capsa:
+    network_mode: host
+    ports: !reset []
+    networks: !reset []
+    environment:
+      # The database container, where the first file publishes it on loopback.
+      # The password is the same variable the first file's service refuses to
+      # start without; an operator's own CAPSA_DATABASE_URL in the shell or in
+      # the .env wins over this entry.
+      - CAPSA_DATABASE_URL=${CAPSA_DATABASE_URL:-postgres://${CAPSA_DATABASE_USER:-capsa}:${CAPSA_DATABASE_PASSWORD:?set CAPSA_DATABASE_PASSWORD to the database's password}@127.0.0.1:${CAPSA_DATABASE_PORT:-5432}/${CAPSA_DATABASE_DB:-capsa}?sslmode=disable}
+      # Bound to loopback on the host, on the port the first file publishes
+      # (CAPSA_HTTP_PORT, 8116 by default). `:8116` as the first file has it
+      # would be every interface of the host.
+      - CAPSA_HTTP_ADDR=127.0.0.1:${CAPSA_HTTP_PORT:-8116}
+      # The profile's server, where the first file publishes it — the entry
+      # written as the first file writes its own: the operator's variable
+      # first, the profile's when COMPOSE_PROFILES names a profile, and
+      # nothing without one.
+      - CAPSA_EMBEDDINGS_BASE_URL=${CAPSA_EMBEDDINGS_BASE_URL:-${COMPOSE_PROFILES:+http://127.0.0.1:${CAPSA_EMBEDDINGS_PORT:-8081}/v1}}

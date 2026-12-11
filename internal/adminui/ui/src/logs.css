@@ -1,0 +1,102 @@
+/* Activity, The feed: the head of figures over the last 30 days, the change
+   feed, the query log and the audit rows. */
+
+.logs-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+/* The Live switch: a named target of 24px at least. */
+.logs-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.logs-switch input {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+}
+
+/* The live line: the age of the last read, in tabular figures. */
+.logs-live {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.logs-live-failed {
+  color: var(--color-fg);
+}
+
+.logs-live .btn {
+  vertical-align: baseline;
+}
+
+.logs-section {
+  margin-top: var(--space-6);
+}
+
+.logs-section > h2 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-lg);
+}
+
+.logs-section > .help {
+  margin: 0 0 var(--space-3);
+}
+
+/* A path breaks only between segments; an identifier never breaks — and a
+   path's cell is never narrower than twelve of its characters: the automatic
+   layout gave an over-wide table's Path column its least width, and a path
+   that may break anywhere was cut to a character a line. */
+.logs-path {
+  overflow-wrap: anywhere;
+  min-width: calc(12ch + 2 * var(--cell-pad));
+}
+
+.logs-detail summary {
+  cursor: default;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.logs-detail pre {
+  margin: var(--space-1) 0 0;
+  max-width: 36rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-xs);
+}
+
+.logs-more {
+  margin: var(--space-3) 0 0;
+}
+
+/* The head of Activity: the window's title, the strip of figures (styles.css)
+   and the change feed's timeline (pulse.css) — rules, not cards. */
+.logs-head {
+  margin-bottom: var(--space-6);
+}
+
+.logs-head > h2 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-lg);
+}
+
+.logs-head > .figures {
+  margin-bottom: var(--space-4);
+}
+
+.logs-head > .help {
+  margin: var(--space-2) 0 0;
+}

@@ -1,0 +1,106 @@
+/* Tokens and bundles: the tables of what each token may call and where,
+   the one dialog that shows a plaintext, and the forms on the side. */
+
+/* The plaintext in the minted dialog: the whole token on one line where the
+   width allows, selected whole at a focus. */
+.secret {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+/* Chips side by side, each whole: a scope, a bundle, never broken inside. */
+.chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+/* A chip that carries a count sits on the number's baseline. */
+.table .chip {
+  vertical-align: baseline;
+}
+
+/* A second line of a cell: a token's tool groups under the chips of its
+   scopes — a line of its own, in the muted ink. The line is never narrower
+   than 7rem: a cut table gave this column its least width, and «Tool groups»
+   broke inside its words. */
+.cell-note {
+  display: block;
+  min-width: 7rem;
+  margin-top: var(--space-1);
+  color: var(--color-muted);
+}
+
+/* A word in the warning ink: «read-only» on a bundle's row and in its
+   dialog. The word says it; the ink is the second signal. */
+.ink-warning {
+  color: var(--color-warning);
+}
+
+/* The button of a bundle's mapped fields: the whole of it on one line — «3
+   fields mapped» never breaks inside, so one row's height is every row's —
+   and a step after the word that may stand before it. */
+.manifest-pairs-button {
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+
+.ink-warning + .manifest-pairs-button {
+  margin-left: var(--space-2);
+}
+
+/* The dialog's parts stand a step apart: the write policy, the pairs, the way
+   to change the file. */
+.manifest-body {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* The mapped fields of a bundle, one pair a line: the field, a middle dot,
+   the kind of the edge it makes. */
+.manifest-pairs {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.manifest-pairs li + li {
+  margin-top: var(--space-1);
+}
+
+/* The Actions column is named for a screen reader and takes the width of
+   its button. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* A hidden header is positioned absolutely, and the wrap that clips a wide
+   table must be its containing block: without this the one-pixel span sits at
+   the table's far edge, outside the clip, and the page gains a sideways
+   scroll at every width (the live drive of 2026-12-06). */
+.table-wrap {
+  position: relative;
+}
+
+.pane-side form + h2,
+.pane-side form + p + h2 {
+  margin-top: var(--space-5);
+}
+
+.pane-side .btn-primary {
+  margin-bottom: var(--space-2);
+}
+
+/* The scopes are one group of two rows: the presets' radios, and under them
+   the checkboxes that follow the choice. */
+.fields + .fields {
+  margin-top: calc(-1 * var(--space-2));
+}

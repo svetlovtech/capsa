@@ -1,0 +1,232 @@
+// Package api holds the admin HTTP handlers under /api/admin: the bundles,
+// concepts (read, written and searched), tokens, statistics, the query log
+// and the audit log. Every route needs a bearer token with the admin scope. A
+// token restricted to some bundles sees only those bundles and their
+// concepts; the routes that show the whole installation (status,
+// statistics, usage, queries, audit, tokens, creating bundles) need an unrestricted
+// admin token.
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/svetlovtech/capsa/internal/bearer"
+	"github.com/svetlovtech/capsa/internal/httpx"
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/updatecheck"
+)
+
+// Prefix is where the admin API is mounted.
+const Prefix = "/api/admin"
+
+// Handler holds the admin handlers.
+type Handler struct {
+	svc *service.Service
+	// onRefusal is told of every request the gate of a loopback-only route
+	// refuses — the login's three. Nil until RefusalsTo names it.
+	onRefusal bearer.Observer
+	// checker says whether a newer release is out; the two update routes
+	// answer it. Nil until ChecksFrom names one: they answer `off`.
+	checker *updatecheck.Checker
+	// database is what the door read of the store's database at the start.
+	// Nil on a handler told nothing: /status answers no database then.
+	database *DatabaseFacts
+	// readLedger reads the schema ledger live, for /status to say what the
+	// next start would apply. Nil beside a nil database.
+	readLedger func(ctx context.Context) (applied, pending []int, err error)
+}
+
+// NewHandler creates the handler.
+func NewHandler(svc *service.Service) *Handler { return &Handler{svc: svc} }
+
+// RefusalsTo names who is told of every request the loopback gate of the
+// login's routes refuses (bearer.Refusal). It is set before Register.
+func (h *Handler) RefusalsTo(onRefusal bearer.Observer) *Handler {
+	h.onRefusal = onRefusal
+	return h
+}
+
+// ChecksFrom gives the handler the checker of the latest release
+// (internal/updatecheck) that GET /update answers and POST /update/check
+// asks. It is set before Register.
+func (h *Handler) ChecksFrom(checker *updatecheck.Checker) *Handler {
+	h.checker = checker
+	return h
+}
+
+// DatabaseFrom tells the handler what the store's database answered at the
+// start, and how its ledger is read live, for GET /status to name both. It is
+// set before Register; a handler told nothing answers no database.
+func (h *Handler) DatabaseFrom(facts DatabaseFacts, readLedger func(ctx context.Context) (applied, pending []int, err error)) *Handler {
+	h.database = &facts
+	h.readLedger = readLedger
+	return h
+}
+
+// Register mounts the table of routes (routes): a line of the admin API under /api/admin behind the
+// admin scope, and a line of /api/v1 under its own scope, behind the bearer gate alone: an automation
+// reads no cookie. GET /api/v1 answers the index.
+func (h *Handler) Register(mux *http.ServeMux) {
+	for _, rt := range h.routes() {
+		if rt.planned {
+			continue // in the table and in the document, on no server yet
+		}
+		if rt.admin {
+			mux.Handle(rt.method+" "+Prefix+rt.pattern, bearer.WrapAdmin(h.svc, store.ScopeAdmin, rt.h))
+		}
+		if rt.v1 {
+			mux.Handle(rt.method+" "+V1Prefix+rt.pattern, bearer.Wrap(h.svc, rt.scope, throughV1(rt.h)))
+		}
+	}
+	mux.Handle("GET "+V1Prefix, bearer.Wrap(h.svc, "", http.HandlerFunc(h.v1Index)))
+	h.registerLogin(mux) // the login's three routes, outside the bearer
+}
+
+// actorToken is the token under the name every write is audited and versioned with: "admin:<name>"
+// through the admin API, "api:<name>" through /api/v1 — the route is named in the audit log,
+// beside the token.
+func actorToken(r *http.Request) *store.Token {
+	tok := *adminToken(r)
+	tok.Name = adminActor(r)
+	return &tok
+}
+
+// entryCaller is what a task route of the admin API names as who is calling
+// the entry itself — a claim is held from admin-api; the session and
+// the machine stay unknown. The route puts it on the request's context.
+func entryCaller() service.Caller {
+	return service.Caller{Harness: "admin-api"}
+}
+
+// callerOf is the caller of a task route both APIs share: the one the request came through — http-api
+// through /api/v1, the admin API's own otherwise.
+func callerOf(r *http.Request) service.Caller {
+	if viaV1(r) {
+		return service.Caller{Harness: "http-api"}
+	}
+	return entryCaller()
+}
+
+// wholeInstallation writes the refusal for the routes that show every
+// bundle's data when the admin token is restricted to some bundles.
+func wholeInstallation(w http.ResponseWriter, r *http.Request) bool {
+	if tok := adminToken(r); tok != nil && len(tok.BundleIDs) > 0 {
+		httpx.WriteError(w, http.StatusForbidden, "this admin token is restricted to specific bundles; statistics, logs, tokens and bundle creation need an unrestricted admin token")
+		return false
+	}
+	return true
+}
+
+// allowed checks the token's bundle restriction against a bundle named by its slug for a write: a bundle
+// outside a restricted token's list answers ErrNoBundle, like an unknown one, so the token learns no slug
+// it was not given.
+func (h *Handler) allowed(r *http.Request, slug string) error {
+	tok := adminToken(r)
+	if tok == nil || len(tok.BundleIDs) == 0 {
+		return nil
+	}
+	bundles, err := h.svc.ListBundles(r.Context())
+	if err != nil {
+		return fmt.Errorf("check the bundle restriction: %w", err)
+	}
+	for i := range bundles {
+		if bundles[i].Slug == slug && tok.AllowsBundle(bundles[i].ID) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %s", service.ErrNoBundle, slug)
+}
+
+// existingBundle checks the token's bundle restriction against a bundle named by its slug for a write
+// through the admin API, which does not create a bundle on first use: ErrNoBundle when there is no
+// such bundle, and the same for one outside a restricted token's list.
+func (h *Handler) existingBundle(r *http.Request, slug string) error {
+	if err := h.allowed(r, slug); err != nil {
+		return err
+	}
+	if tok := adminToken(r); tok != nil && len(tok.BundleIDs) > 0 {
+		return nil // allowed found the bundle
+	}
+	bundles, err := h.svc.ListBundles(r.Context())
+	if err != nil {
+		return fmt.Errorf("check the bundle restriction: %w", err)
+	}
+	for i := range bundles {
+		if bundles[i].Slug == slug {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %s", service.ErrNoBundle, slug)
+}
+
+// adminToken is the token the request was authenticated with: it carries the
+// admin scope, and its bundle restriction, when it has one, still applies.
+func adminToken(r *http.Request) *store.Token {
+	return bearer.From(r.Context())
+}
+
+// adminActor names the token in the audit log: the API the request came through, a colon, the token's
+// name.
+func adminActor(r *http.Request) string {
+	door := "admin"
+	if viaV1(r) {
+		door = "api"
+	}
+	if tok := bearer.From(r.Context()); tok != nil {
+		return door + ":" + tok.Name
+	}
+	return door
+}
+
+// respond writes the value or the error in its HTTP shape.
+func respond(w http.ResponseWriter, v any, err error) {
+	if err == nil {
+		httpx.WriteJSON(w, http.StatusOK, v)
+		return
+	}
+	httpx.WriteError(w, errorStatus(err), err.Error())
+}
+
+// errorStatus is the HTTP status of a service's error: ErrNoBundle and
+// ErrNotFound 404, ErrForbidden 403, the invalid ones 400, the conflicts
+// 409 — ErrLeaseHeld is a task write refused by another token's live lease —
+// and 500 for one this package does not know, so add it here with the
+// method: ErrInvalidVersion is an expected_version that makes no sense
+// where it was given, ErrInvalidSection an edit that cannot be made,
+// ErrTaskBody a section edit of a task, ErrInvalidUsageDays a number of days the
+// usage route does not answer; ErrSectionNotFound — a heading the body
+// does not have — is 404, like a version that is no version.
+func errorStatus(err error) int {
+	status := http.StatusInternalServerError
+	if code, ok := httpx.StatusCodeOf(err); ok {
+		status = code // 413 for an oversized body, 422 for a malformed one
+	}
+	switch {
+	case errors.Is(err, service.ErrNoBundle), errors.Is(err, store.ErrNotFound), errors.Is(err, service.ErrSectionNotFound):
+		status = http.StatusNotFound
+	case errors.Is(err, service.ErrForbidden):
+		status = http.StatusForbidden
+	case errors.Is(err, service.ErrInvalidConcept), errors.Is(err, service.ErrInvalidPath),
+		errors.Is(err, service.ErrInvalidScope), errors.Is(err, service.ErrInvalidQuery), errors.Is(err, service.ErrQueryTooLong),
+		errors.Is(err, service.ErrInvalidTask), errors.Is(err, service.ErrNotATask),
+		errors.Is(err, service.ErrTaskNotReady),
+		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup), errors.Is(err, service.ErrInvalidTokenName),
+		errors.Is(err, service.ErrInvalidVersion), errors.Is(err, service.ErrTaskBody),
+		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidStale), errors.Is(err, service.ErrInvalidTime), errors.Is(err, service.ErrInvalidUsageDays):
+		status = http.StatusBadRequest
+	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
+		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
+		errors.Is(err, store.ErrLeaseHeld),
+		errors.Is(err, service.ErrVersionConflict):
+		status = http.StatusConflict
+	}
+	if status == http.StatusInternalServerError && strings.Contains(err.Error(), "unique constraint") {
+		status = http.StatusConflict
+	}
+	return status
+}

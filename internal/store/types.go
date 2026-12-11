@@ -1,0 +1,625 @@
+package store
+
+// The types the service and the transports exchange with the store, frozen:
+// the names and fields the service already
+// used. The `db` tags are inert here — a node's properties are read
+// through decode.go — and go when nothing needs them to remember it.
+// A time is a time.Time at millisecond precision, UTC: the store keeps
+// an instant as an i64 of milliseconds since the epoch (decode.go).
+
+import (
+	"encoding/json"
+	"math"
+	"slices"
+	"time"
+)
+
+// VectorDim is the shipped width of an embedding vector — 1024, the default
+// model's own — what the provider is asked for when CAPSA_EMBEDDINGS_DIM is
+// unset, and what New gives a repository. The width of a store is the
+// configured model's (NewDim): the vector index, chunk.embedding, is built at
+// it, and a vector of another width is never stored, searched or ranked there.
+const VectorDim = 1024
+
+// FirstVectorDim is the width every database had before the width was a
+// setting — 1024, the only width there was: the identities recorded there
+// carry none (`<model>`, `<model>@v2`), and a vector of no recorded model
+// is that wide. The bare identities are kept at it whatever the shipped
+// width becomes (VectorDim), so a database stored at it stays valid — a database
+// that holds its vectors cannot take a narrower index, and keeps
+// CAPSA_EMBEDDINGS_DIM=1024; the unrecorded vector is ranked there, and
+// only there. A database stored at 512, while it was the shipped width, keeps
+// its index under CAPSA_EMBEDDINGS_DIM=512, and the vectors it recorded
+// under the bare names are another identity's there — pending, until
+// `capsa index` has made them again.
+const FirstVectorDim = 1024
+
+// validVector reports whether v can be stored and compared at the width dim:
+// exactly that wide, finite components, not all zero (a zero vector has no
+// cosine). A store without a width (0: no provider) takes no vector.
+func validVector(v []float32, dim int) bool {
+	if len(v) != dim || dim <= 0 {
+		return false
+	}
+	var norm float64
+	for _, x := range v {
+		if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
+			return false
+		}
+		norm += float64(x) * float64(x)
+	}
+	return norm > 0
+}
+
+// Bundle is a knowledge base: one OKF bundle. ID is the bundle's uuid, the
+// `id` of its node — what a token's restriction and a search's filter name;
+// Slug is its name in every concept's key.
+type Bundle struct {
+	ID          string `json:"id"`
+	Slug        string `json:"slug"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	OKFVersion  string `json:"okf_version"`
+	// Settings records how the bundle is indexed (embedding provider, model) and, under `manifest`,
+	// what the bundle's last import said of itself: a frontmatter field mapped to an edge kind, the
+	// write policy.
+	Settings  json.RawMessage `json:"settings"`
+	CreatedAt time.Time       `json:"created_at"`
+	UpdatedAt time.Time       `json:"updated_at"`
+}
+
+// BundleWithCount is a bundle with its counts: the concepts under it and the
+// chunks of them pending for the configured model (ListBundles, one request).
+type BundleWithCount struct {
+	Bundle
+	Concepts int64 `json:"concepts"`
+	Pending  int64 `json:"pending_chunks"`
+	// Chunks is every chunk under the bundle; Indexed those of them with a
+	// vector of the configured identity — the ones not pending for the model
+	// (with no model named: the ones with any vector). Chunks - Indexed is
+	// what the console's strip shows as «chunks indexed of all».
+	Chunks  int64 `json:"chunks"`
+	Indexed int64 `json:"indexed"`
+}
+
+// Concept is one stored OKF concept. ID is the concept node's `$id`; BundleID
+// its bundle's uuid.
+type Concept struct {
+	ID             int64
+	BundleID       string
+	Path           string
+	Type           string
+	Title          string
+	Description    string
+	Tags           []string
+	Status         string
+	StaleAfter     *time.Time
+	StaleMalformed bool
+	SupersededBy   string
+	TrustTier      string
+	Frontmatter    []byte
+	Body           string
+	Content        string
+	ContentHash    string
+	Version        int
+	CreatedBy      string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	// Rank is a Task's place in the board's order — the file's
+	// `x-capsa-rank` when it carries an integer (okf.RankKey), and nil when
+	// it carries none: the write then gives a new task its `created_at` and
+	// leaves a stored one as it is (task_rank.go, taskRankProps). The queue
+	// hands out the lowest rank first. A concept of another type
+	// carries none.
+	Rank *int64
+}
+
+// UpsertConceptResult tells what a concept write did.
+type UpsertConceptResult struct {
+	ID      int64 `json:"id"`
+	Changed bool  `json:"changed"`
+	Version int   `json:"version"`
+	// Created is true when the concept did not exist before the write.
+	Created bool `json:"created"`
+	// Note is the handoff the write left in the task's journal
+	// (WriteOptions.Handoff), as its own request wrote it. nil when the
+	// write carried none — and when it changed nothing, which writes no
+	// note.
+	Note *TaskNote `json:"note,omitempty"`
+}
+
+// LinkInput is one OKF link of a concept — link, source, resource,
+// superseded_by, depends_on — named by the target's bundle-relative path; a
+// target that is not stored is not an edge.
+type LinkInput struct {
+	Kind string `json:"kind"`
+	Path string `json:"path"`
+}
+
+// WriteOptions is what a concept write is made conditional on, and what it
+// records with itself. The zero value is an unconditional write that records
+// nothing here (the import's way): every condition is judged inside the one
+// request of the write, so two writers that read the same version cannot
+// both pass.
+type WriteOptions struct {
+	// ExpectedVersion, when positive, must be the stored version of the
+	// concept — the version the caller had read. A concept at another
+	// version is a VersionConflictError; so is one that does not exist yet.
+	ExpectedVersion int
+	// MustNotExist makes the write a creation only: a concept that is
+	// already there refuses it with a VersionConflictError whose Stored is
+	// the version it is at, whatever the content.
+	MustNotExist bool
+	// ExceptLeaseOf is the token a task transition belongs to. While a lease
+	// of another token sits on the concept, the write is refused with
+	// ErrLeaseHeld — a ran-out one too: only the holder's own token writes,
+	// even after its lease ran out. The transition's claim was taken over
+	// after its holder last looked. Only a write that changes content is
+	// refused: an unchanged one writes nothing.
+	ExceptLeaseOf string
+	// AnyLeaseRefuses refuses the write while a live lease sits on the
+	// concept, whoever holds it: the janitor's rule, and the rule the service
+	// gives a writer that carries no token of its own — such a writer holds
+	// no lease, so no lease is its own. A lease that ran out does not refuse
+	// it: the task is free, as it is to a claim. The two rules are journal
+	// 021's pair (lease.go).
+	AnyLeaseRefuses bool
+	// Imported marks the version the write makes as an import's. The content
+	// of the newest marked version is the base the next import decides by
+	// (ImportBases): the file alone changed, the store alone changed, or
+	// both. Only the import sets it; a version written without it has no
+	// such property, and absent reads as false.
+	Imported bool
+
+	// Chunks are the concept's new chunks, written in the same request as
+	// the concept (nil: only the concept).
+	Chunks []ChunkInput
+	// Links are the concept's own OKF links by the target's bundle-relative
+	// path, resolved inside the request (nil: the links stay as they are).
+	Links []LinkInput
+	// Audit, when set, is the row the write records with itself, in the same
+	// request: a change the feed shows is never without its row, and a row
+	// that cannot be written takes the write back with it.
+	Audit *AuditRow
+	// Handoff, when set, is a note written to the task's journal in the same
+	// request as the write — a release that says where it stopped, for the
+	// next holder. It rides the lane that changed the concept, under its
+	// guards (the version, the lease rule) and before the audit row: a
+	// refused write writes no note, and a write that changes nothing writes
+	// none — the note is written with a version or not at all. The concept
+	// must be a stored Task and the write must carry its audit row with the
+	// token that notes (the note's actor); anything else, and a text outside
+	// the bound of a note, is ErrInvalidTaskNote before anything is sent.
+	Handoff string
+}
+
+// AuditRow is the row a write records with itself, in the write's own
+// request — the change feed reads the audit log, so a write and its row
+// commit together or not at all. The detail holds identifiers only. A
+// concept write adds created, changed, version (the version after the
+// write) and the content hash; Extra adds what the caller knows — which
+// section an edit touched, never its text.
+type AuditRow struct {
+	// TokenID is the calling token's id, "" for none.
+	TokenID string
+	// Actor is who the row names.
+	Actor string
+	// Action is the row's action: "concept.put", "task.claim", "bundle.delete", …
+	Action string
+	// Extra holds identifiers to add to the detail.
+	Extra map[string]any
+}
+
+// Version is one stored version of a concept.
+type Version struct {
+	Version     int       `json:"version"`
+	Content     string    `json:"content"`
+	ContentHash string    `json:"content_hash"`
+	Actor       string    `json:"actor"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// ChunkInput is a chunk to store; its embedding comes later.
+type ChunkInput struct {
+	Ord     int
+	Heading string
+	Text    string
+}
+
+// PendingChunk is a stored chunk without an embedding, or with one another
+// model made.
+type PendingChunk struct {
+	ConceptID int64
+	Ord       int
+	// Path is the concept's: what a log line may name when a chunk stays
+	// pending — the chunk's text never reaches one.
+	Path    string
+	Heading string
+	Text    string
+	// Version is the concept's version the chunk was cut from: the vector
+	// is stored under it, and only while it is still the concept's.
+	Version int
+	// Title is the concept's: the embedding recipe v2 puts it before the
+	// chunk's text (Service.chunkInput), so the listing carries it.
+	Title string
+}
+
+// ChunkKey is a chunk's place in the listing of pending chunks: its
+// concept and its ordinal there.
+type ChunkKey struct {
+	ConceptID int64
+	Ord       int
+}
+
+// EdgeInput is an edge of the bundle's link graph between two concepts, by
+// path. A write carries its links as LinkInput.
+type EdgeInput struct {
+	Src  string
+	Dst  string
+	Kind string
+}
+
+// Neighbor is a concept one edge away.
+type Neighbor struct {
+	Path string `json:"path"`
+	Kind string `json:"kind"`
+	Out  bool   `json:"out"`
+}
+
+// ConceptContent is a concept's identity plus its whole file, what the
+// service needs to recompute the links of a bundle.
+type ConceptContent struct {
+	ID      int64
+	Path    string
+	Content string
+	// Rank is a Task's place in the board's order — what an export
+	// writes back as `x-capsa-rank`; nil for a concept that is not a task.
+	Rank *int64
+}
+
+// Filter narrows a search.
+type Filter struct {
+	// BundleID limits to one bundle ("" = every bundle).
+	BundleID string
+	// Type limits to one concept type ("" = any).
+	Type string
+	// Tags limits to concepts carrying at least one of the tags.
+	Tags []string
+	// TagsAll makes Tags keep only the concepts that carry every tag of the
+	// list; false (the zero) keeps those that carry any one of them. With no
+	// tag named, neither way filters.
+	TagsAll bool
+	// IncludeNotCurrent also returns deprecated concepts and concepts of an
+	// unknown status; current knowledge is draft and stable (OKF §5.4).
+	IncludeNotCurrent bool
+	// BundleIDs limits to these bundles regardless of BundleID: the bundle
+	// restriction of the calling token, which must hold in every search mode
+	// whether or not the request names a bundle. nil means no restriction.
+	BundleIDs []string
+	// EmbeddingModel is the model the query vector was made with: a chunk
+	// whose vector another model made is never mixed into the ranking. A
+	// vector of no recorded model — made before the identity was kept — is a
+	// candidate for every model: the mixing this prevents is a vector of
+	// another known model, and in the common case an unrecorded one is the
+	// very model still configured. It is ranked, and pending: the worker and
+	// `capsa index` make it again with the model recorded. The vector search
+	// requires a model; the full-text search leaves it empty (no
+	// restriction: a chunk waiting for its vector is still found by its words).
+	EmbeddingModel string
+	// PathPrefix limits to the concepts whose path starts with it ("" — any).
+	PathPrefix string
+	// Stale keeps the stale concepts (StaleOnly), the rest (StaleExclude) or
+	// both (StaleAny, the zero). Staleness is under no index: a read applies
+	// it to the candidates it has, by Hit.StaleAt.
+	Stale StaleFilter
+	// CreatedAfter and CreatedBefore keep the concepts whose first write in
+	// the store (`created_at`) is at or after the one and at or before the
+	// other; the zero leaves that side open. A concept outside is never a
+	// candidate: both searches compare the time before the ranking.
+	CreatedAfter  time.Time
+	CreatedBefore time.Time
+	// UpdatedAfter and UpdatedBefore keep the concepts whose last write in
+	// the store (`updated_at`) is at or after the one and at or before the
+	// other; the zero leaves that side open. The same two shapes of time and
+	// the same bounds as the created range: a last change is not a document's
+	// own date, and a concept outside is never a candidate.
+	UpdatedAfter  time.Time
+	UpdatedBefore time.Time
+	// Where keeps the concepts whose frontmatter carries every named key with
+	// the value as its scalar text — a string, a number or a boolean: a key
+	// that is absent, or whose stored value is an array, an object or a null,
+	// never equals. An empty map is no filter.
+	Where map[string]string
+}
+
+// StaleFilter is what a read keeps of the stale concepts.
+type StaleFilter string
+
+const (
+	StaleAny     StaleFilter = ""
+	StaleOnly    StaleFilter = "only"
+	StaleExclude StaleFilter = "exclude"
+	// StaleNamedAny is StaleAny as a client writes it.
+	StaleNamedAny StaleFilter = "any"
+)
+
+// None says the filter keeps every concept, stale or not.
+func (s StaleFilter) None() bool { return s == StaleAny || s == StaleNamedAny }
+
+// Valid says the filter is one of the three.
+func (s StaleFilter) Valid() bool {
+	return s.None() || s == StaleOnly || s == StaleExclude
+}
+
+// Hit is one chunk a search returned.
+type Hit struct {
+	ConceptID      int64
+	BundleID       string
+	BundleSlug     string
+	Path           string
+	Type           string
+	Title          string
+	Description    string
+	Status         string
+	TrustTier      string
+	StaleAfter     *time.Time
+	StaleMalformed bool
+	Ord            int
+	Heading        string
+	Text           string
+	Version        int
+	// Score is the cosine similarity for a vector search and the BM25 score
+	// for a word search (SearchFTS); the two are not comparable.
+	Score float32
+	// EmbeddingModel is the model recorded with the chunk's vector — "" for
+	// a chunk with no vector and for one made before the model was kept.
+	// The vector itself is never read here.
+	EmbeddingModel string
+}
+
+// StaleAt says the hit's concept is stale at now: its `stale_after` is
+// malformed, or has passed.
+func (h *Hit) StaleAt(now time.Time) bool {
+	return staleAt(h.StaleAfter, h.StaleMalformed, now)
+}
+
+// staleAt is the one rule of the two StaleAt: a malformed `stale_after`, or
+// one that has passed.
+func staleAt(after *time.Time, malformed bool, now time.Time) bool {
+	return malformed || (after != nil && !now.Before(*after))
+}
+
+// AuditEntry is one audit row. ID is the row's `seq`, the number the audit
+// counter gave it: distinct, without a gap, in commit order.
+type AuditEntry struct {
+	ID        int64           `json:"id"`
+	Actor     string          `json:"actor"`
+	Action    string          `json:"action"`
+	Path      string          `json:"path"`
+	Detail    json.RawMessage `json:"detail"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+// Change is one thing that happened to the knowledge: a row of the audit
+// log among the actions the feed shows. The feed never opens content: a
+// row's identifiers and its version, nothing more.
+type Change struct {
+	// Cursor is the audit row's seq: monotonic, and the cursor a client
+	// resumes after.
+	Cursor int64 `json:"cursor"`
+	// At is when the change was written.
+	At time.Time `json:"at"`
+	// Kind is the action: concept.put, concept.edit, concept.deprecate,
+	// concept.delete, task.create, task.claim, task.complete, task.fail,
+	// task.release, bundle.import, bundle.delete —
+	// and, for a row of a past build only, skill.put, skill.replace_files
+	// and bundle.import_skills (names no write records any more).
+	Kind string `json:"kind"`
+	// Actor is whose write it was — a token's name, an identifier, never
+	// content — so that a client can skip its own. Empty for a row that
+	// names nobody.
+	Actor string `json:"actor,omitempty"`
+	// TokenID is the id of the token whose write it was, beside its name:
+	// two tokens of one name are told apart by it. Empty for a row that
+	// carries none.
+	TokenID string `json:"token_id,omitempty"`
+	// Bundle is the bundle's slug — of a deleted bundle, the slug its row
+	// carries.
+	Bundle string `json:"bundle"`
+	// Path is the concept's path — of a deleted concept too; empty for a
+	// change of a whole bundle (its import, its deletion).
+	Path string `json:"path,omitempty"`
+	// Version is the concept's version after the change; for a delete, the
+	// version it had; 0 for a bundle-wide change.
+	Version int `json:"version,omitempty"`
+}
+
+// QueryLogEntry is one logged search. Hits are the keys (`slug/path`) of the
+// concepts it answered, in the answer's order — identifiers, never a text —
+// and are absent on a row that keeps none; TokenID and Bundle are absent
+// when no token asked and when every bundle was searched.
+type QueryLogEntry struct {
+	ID        int64     `json:"id"`
+	Tool      string    `json:"tool"`
+	Query     string    `json:"query"`
+	Mode      string    `json:"mode"`
+	LatencyMs int       `json:"latency_ms"`
+	Results   int       `json:"results"`
+	TopScore  *float32  `json:"top_score"`
+	CreatedAt time.Time `json:"created_at"`
+	TokenID   string    `json:"token_id,omitempty"`
+	Bundle    string    `json:"bundle,omitempty"`
+	Hits      []string  `json:"hits,omitempty"`
+}
+
+// QueryStats aggregates the query log: calls, vector/fts split, latency and
+// result count averages, per tool. It answers "do the agents use it?".
+type QueryStats struct {
+	Tool         string     `json:"tool"`
+	Calls        int64      `json:"calls"`
+	VectorCalls  int64      `json:"vector_calls"`
+	AvgLatencyMs float64    `json:"avg_latency_ms"`
+	AvgResults   float64    `json:"avg_results"`
+	LastUsedAt   *time.Time `json:"last_used_at"`
+}
+
+// Scopes a token can carry.
+const (
+	ScopeRead  = "read"  // memory_search, memory_get, memory_list
+	ScopeWrite = "write" // memory_store, memory_deprecate, memory_edit
+	ScopeAdmin = "admin" // the admin API: tokens, bundles, logs
+)
+
+// The scope `skills` left with the Skill feature (CHANGELOG, «Removed»). A
+// token whose stored scopes carry it — of a past build — still authenticates,
+// and its other scopes hold: the gate asks of a token a scope that exists,
+// and a name that matches none is never asked for. A token created with it is
+// refused by name (service.ErrInvalidScope).
+
+// Token is an agent's bearer token. The plaintext exists only at creation.
+// BundleIDs is nil for every bundle — and AllBundles is read from that.
+type Token struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// TokenHash is never serialized: it is what an attacker would need to
+	// forge a token, and no API has a reason to show it.
+	TokenHash string   `json:"-"`
+	Prefix    string   `json:"prefix"`
+	Scopes    []string `json:"scopes"`
+	// BundleIDs restricts the token to these bundles; nil means all of them.
+	BundleIDs  []string `json:"bundle_ids,omitempty"`
+	AllBundles bool     `json:"all_bundles"`
+	// ToolGroups is the token's own tool groups (`token create --tools`): the
+	// catalog it is shown is the installation's groups met with these. Nil —
+	// the property is absent, as on every token made before it was recorded —
+	// is the installation's groups (CAPSA_TOOLS): nothing changes for it.
+	ToolGroups []string   `json:"tool_groups,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	// Called is what a revoked token was named. The revoke writes it and
+	// makes the node's name a form no create accepts, so the name is free
+	// again. It is absent on a live token and on a token revoked before it
+	// was kept: that one is named as it was called.
+	Called string `json:"called,omitempty"`
+}
+
+// DisplayName is the name to show: what a revoked token was called, and the
+// name itself of every other token.
+func (t *Token) DisplayName() string {
+	if t.Called != "" {
+		return t.Called
+	}
+	return t.Name
+}
+
+// HasScope reports whether the token carries the scope.
+func (t *Token) HasScope(scope string) bool { return slices.Contains(t.Scopes, scope) }
+
+// Active reports whether the token may be used.
+func (t *Token) Active() bool { return t.RevokedAt == nil }
+
+// AllowsBundle reports whether the token may touch the bundle.
+func (t *Token) AllowsBundle(bundleID string) bool {
+	return len(t.BundleIDs) == 0 || slices.Contains(t.BundleIDs, bundleID)
+}
+
+// TaskLease is who holds a task and until when: the four properties of the
+// lease on the task's own node — and the three that name where the holder
+// works from (Claimant). An empty one is unknown: the property is absent on
+// the node.
+type TaskLease struct {
+	ConceptID int64
+	TokenID   string
+	Holder    string
+	// Session, Harness and Machine identify the holder's session, harness
+	// and machine when a source named them: identifiers shown in listings,
+	// never content (rule 1).
+	Session    string
+	Harness    string
+	Machine    string
+	ClaimedAt  time.Time
+	LeaseUntil time.Time
+	// Live reports whether the lease had not run out when it was read.
+	Live bool
+}
+
+// ClaimedTaskRow is a lease with what the claim's status write is made
+// conditional on: the task's path and its version at the claim.
+type ClaimedTaskRow struct {
+	TaskLease
+	Path string
+	// Version is the task's version when the lease was taken.
+	Version int
+	// Notes is the head of the task's journal as the claim's own request
+	// read it back: the newest notes, at most ClaimNotes, newest first —
+	// nil when the task has none (the task journal, task_notes.go).
+	Notes []TaskNote
+}
+
+// HeldTask is a task a live lease sits on, with the file that is stored:
+// what an import reads to leave the task alone — its dependencies are rebuilt from
+// the stored file, not from the directory's — and to name it.
+type HeldTask struct {
+	ID      int64
+	Path    string
+	Content string
+}
+
+// StaleTask is an in_progress task whose lease the janitor took away: no
+// lease, or one that ran out. The service writes the status back to open
+// through the ordinary write path, which is why this carries what identifies
+// the task and nothing of its content.
+type StaleTask struct {
+	ConceptID int64
+	BundleID  string
+	Slug      string
+	Path      string
+	// Holder is the name that lost the lease, "" when there was no lease.
+	Holder string
+}
+
+// TypedQuery selects the concepts of one type for the task listing, in
+// path order.
+type TypedQuery struct {
+	// Prefix is a path prefix ("" is the whole bundle).
+	Prefix string
+	// Statuses are the raw status values to list; nil lists every status.
+	Statuses []string
+	// After lists the paths after it: the cursor of a previous page.
+	After string
+	// Limit caps the page (0 and less: 50).
+	Limit int
+}
+
+// TypedConcept is a concept of one type as the task listing reads it: the
+// structural columns, the opened title and description, and the opened
+// frontmatter. Not-current concepts are
+// included on purpose: a task's status is its lifecycle, not its currency,
+// and the default listing (ListConcepts) is where that rule lives.
+type TypedConcept struct {
+	ID          int64
+	Path        string
+	Type        string
+	Title       string
+	Description string
+	Status      string
+	Version     int
+	UpdatedAt   time.Time
+	Frontmatter []byte
+	// Rank is a Task's place in the board's order; nil for a concept
+	// of another type and for a task written before the rank existed.
+	Rank *int64
+}
+
+// DependencyEdge is one depends_on edge with the status of its target: what
+// tells a blocked task from a ready one.
+type DependencyEdge struct {
+	SrcPath   string
+	DstPath   string
+	DstStatus string
+}
+
+// Millis is an instant in milliseconds since the epoch, UTC at millisecond
+// precision: the form a rank's instant keeps.
+func Millis(t time.Time) int64 { return t.UnixMilli() }

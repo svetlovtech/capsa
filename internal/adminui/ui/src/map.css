@@ -1,0 +1,373 @@
+/* The map: a bundle's concepts as stars and its links as lines. The stars'
+   lightness and chroma are the canvas's tokens (dark mode is drawn, not
+   inverted); the lines and the text are the console's inks. Nothing here
+   moves: the layout is computed once and painted at rest. */
+
+.map-bundles {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.map-bundles li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.map-bundles li:first-child {
+  border-top: 0;
+}
+
+.map-bundles span {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+/* The switcher: the bundle is chosen among the installation's. */
+.map-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+
+.map-switch select {
+  min-height: 32px;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  font: var(--text-base) var(--font-mono);
+}
+
+/* The bar: the search above the map, the zoom beside it. */
+.map-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: var(--space-3) 0;
+}
+
+.map-search {
+  display: flex;
+  flex: 1 1 16rem;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  min-width: 0;
+}
+
+.map-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 32px;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  font: var(--text-base) var(--font-body);
+}
+
+.map-search input:focus-visible,
+.map-switch select:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.map-zoom {
+  display: flex;
+  gap: var(--space-1);
+}
+
+/* The legend under the search. */
+.map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+}
+
+.map-key {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-fg);
+  vertical-align: -1px;
+}
+
+.map-key-draft {
+  opacity: 0.45;
+}
+
+.map-key-deprecated {
+  background: transparent;
+  border: 1.25px solid var(--color-fg);
+}
+
+.map-key-ring {
+  background: transparent;
+  border: 1.25px solid var(--color-accent);
+}
+
+.map-key-stub {
+  width: 16px;
+  height: 0;
+  border-radius: 0;
+  border-top: 2px dashed var(--color-muted);
+  vertical-align: 3px;
+}
+
+/* A near edge, as the canvas draws it under Near: the muted ink, thinner
+   than a link, and whole — none ends in a stub. */
+.map-key-near {
+  width: 16px;
+  height: 0;
+  border-radius: 0;
+  border-top: 1px solid var(--color-muted);
+  vertical-align: 3px;
+}
+
+.map-key-type {
+  background: oklch(var(--star-key-l) var(--star-chroma) var(--star-hue));
+}
+
+/* The map and, when a click opened one, the concept beside it. */
+.map-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+}
+
+@media (min-width: 960px) {
+  .map-split.has-reader {
+    grid-template-columns: minmax(0, 1fr) minmax(18rem, 32rem);
+  }
+}
+
+.map-stage {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-bg);
+}
+
+/* The stars' tokens are defined once, on the canvases that draw them (the
+   Map's and the Replay's) and on the legend whose type swatch reads the
+   chroma: the swatch is outside the canvas, and a token of the canvas alone
+   does not reach it. */
+.map-canvas,
+.replay-canvas,
+.map-legend {
+  --star-chroma: 0.11;
+  --star-key-l: 0.62;
+  --star-stable-l: 0.6;
+  --star-draft-l: 0.8;
+  --star-gone-l: 0.66;
+}
+
+.map-canvas {
+  display: block;
+  width: 100%;
+  height: clamp(320px, 62vh, 720px);
+  touch-action: none;
+  cursor: crosshair;
+}
+
+@media (prefers-color-scheme: dark) {
+  .map-canvas,
+  .replay-canvas,
+  .map-legend {
+    --star-stable-l: 0.74;
+    --star-draft-l: 0.52;
+    --star-gone-l: 0.62;
+  }
+}
+
+.map-canvas:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+/* A state of the canvas is written at its foot, over it: the layout's
+   progress, and — under Near — a read in flight. None of them takes the
+   pointer from the canvas. */
+.map-progress {
+  position: absolute;
+  pointer-events: none;
+  bottom: var(--space-3);
+  left: var(--space-3);
+  max-width: calc(100% - 2 * var(--space-3));
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+/* What is said of the near edges is a clause of the counts above the canvas,
+   in the body's ink. */
+.map-near {
+  color: var(--color-fg);
+}
+
+.map-hover {
+  min-height: 1.5em;
+  margin: var(--space-2) 0 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+/* The reader: the concept a click opened, in the finding-aid's right pane. */
+.map-reader {
+  min-width: 0;
+  padding-top: var(--space-3);
+  border-top: 2px solid var(--color-fg);
+}
+
+.map-reader-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.map-reader-path {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  /* A path breaks between its segments, never inside one: a segment wider
+     than the pane scrolls here, and the page does not. */
+  overflow-wrap: normal;
+  word-break: normal;
+  overflow-x: auto;
+}
+
+/* A star's lines as text: the path at each end, a button that opens it. An
+   item is no wider than the reader, and a segment wider than the item
+   scrolls there — as the reader's own path does — and the page does not. */
+.map-ends {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.map-ends > li {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* A line of the frontmatter is one long token at times — a path, an id: in the
+   reader it wraps where it must, and the page does not scroll sideways. */
+.map-reader .fm-line {
+  overflow-wrap: anywhere;
+}
+
+.map-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-3) 0;
+  font-size: var(--text-sm);
+}
+
+.map-facts dt {
+  color: var(--color-muted);
+}
+
+.map-facts dd {
+  margin: 0;
+  font-family: var(--font-mono);
+}
+
+/* The list: the same data as the canvas, closed until asked for. */
+.map-list {
+  margin-top: var(--space-5);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+}
+
+.map-list summary {
+  padding: var(--space-2) 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.map-list summary:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.map-list-wrap {
+  overflow-x: auto;
+}
+
+.map-list table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.map-list caption {
+  padding: var(--space-2) 0;
+  color: var(--color-muted);
+  text-align: left;
+}
+
+.map-list th,
+.map-list td {
+  padding: var(--space-1) var(--space-3) var(--space-1) 0;
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.map-list th {
+  border-bottom: 2px solid var(--color-fg);
+}
+
+.map-list .num {
+  text-align: right;
+}
+
+.map-open {
+  min-height: 24px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.map-open:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}

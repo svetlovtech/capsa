@@ -1,0 +1,169 @@
+package service
+
+// Concepts as they are read: the view, a listing, a page, the path rules and the parse of a file
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// ConceptView is a concept as the API and MCP return it.
+type ConceptView struct {
+	Bundle       string           `json:"bundle"`
+	Path         string           `json:"path"`
+	Type         string           `json:"type"`
+	Title        string           `json:"title"`
+	Description  string           `json:"description"`
+	Tags         []string         `json:"tags,omitempty"`
+	Status       string           `json:"status"`
+	TrustTier    string           `json:"trust_tier"`
+	Stale        bool             `json:"stale"`
+	StaleAfter   *time.Time       `json:"stale_after,omitempty"`
+	SupersededBy string           `json:"superseded_by,omitempty"`
+	Version      int              `json:"version"`
+	Content      string           `json:"content"`
+	Neighbors    []store.Neighbor `json:"neighbors,omitempty"`
+	// id is the concept's id in the store, for the service's own reads of a
+	// concept it just answered. Never answered.
+	id int64
+	// Changed says whether the write that returns this view stored a new
+	// version. False for a write that changed nothing, which is a success, and
+	// an agent must see it as one. A read leaves it empty.
+	Changed bool `json:"changed,omitempty"`
+}
+
+func (s *Service) view(ctx context.Context, b *store.Bundle, c *store.Concept) (*ConceptView, error) {
+	nb, err := s.repo.ListNeighbors(ctx, c.ID)
+	if err != nil {
+		return nil, fmt.Errorf("neighbors of %s: %w", c.Path, err)
+	}
+	stale := c.StaleMalformed || (c.StaleAfter != nil && !time.Now().Before(*c.StaleAfter))
+	return &ConceptView{Bundle: b.Slug, Path: c.Path, Type: c.Type, Title: c.Title, Description: c.Description,
+		Tags: c.Tags, Status: c.Status, TrustTier: c.TrustTier, Stale: stale, StaleAfter: c.StaleAfter,
+		SupersededBy: c.SupersededBy, Version: c.Version, Content: c.Content, Neighbors: nb, id: c.ID}, nil
+}
+
+// GetConcept returns a concept.
+func (s *Service) GetConcept(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ConceptView, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	c, err := s.repo.GetConcept(ctx, b.ID, NormalizePath(conceptPath))
+	if err != nil {
+		return nil, fmt.Errorf("get concept: %w", err)
+	}
+	return s.view(ctx, b, c)
+}
+
+// ListConcepts lists the concepts of a bundle under a prefix.
+func (s *Service) ListConcepts(ctx context.Context, tok *store.Token, slug, prefix string, includeNotCurrent bool) ([]store.ConceptSummary, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	concepts, err := s.repo.ListConcepts(ctx, b.Slug, NormalizePath(prefix), includeNotCurrent)
+	return concepts, wrap("list concepts", err)
+}
+
+// Page sizes of a bundle listing.
+const (
+	DefaultListLimit = 200
+	MaxListLimit     = 1000
+)
+
+// ConceptPage is one page of a bundle's concepts, in path order. NextCursor
+// is the path of the last concept of the page, and empty on the last page.
+type ConceptPage struct {
+	Concepts   []store.ConceptSummary `json:"concepts"`
+	NextCursor string                 `json:"next_cursor,omitempty"`
+}
+
+// ListConceptsPage lists up to limit concepts of a bundle under a prefix, in
+// path order, starting after cursor (the path the previous page ended at).
+// where keeps the concepts whose frontmatter carries every named key with
+// the value as its scalar text; nil is no filter. limit 0 is DefaultListLimit;
+// anything else is clamped to 1..MaxListLimit.
+func (s *Service) ListConceptsPage(ctx context.Context, tok *store.Token, slug, prefix, cursor string, where map[string]string, limit int, includeNotCurrent bool) (*ConceptPage, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	switch limit {
+	case 0:
+		limit = DefaultListLimit
+	default:
+		limit = min(max(limit, 1), MaxListLimit)
+	}
+	rows, err := s.repo.ListConceptsPage(ctx, b.Slug, NormalizePath(prefix), cursor, where, limit+1, includeNotCurrent)
+	if err != nil {
+		return nil, wrap("list concepts", err)
+	}
+	page := &ConceptPage{Concepts: rows}
+	if len(rows) > limit {
+		page.Concepts, page.NextCursor = rows[:limit], rows[limit-1].Path
+	}
+	return page, nil
+}
+
+// NormalizePath strips the ".md" suffix and slashes around a concept path.
+func NormalizePath(p string) string {
+	return strings.Trim(strings.TrimSuffix(strings.TrimSpace(p), ".md"), "/")
+}
+
+// ValidatePath reports whether p can be a concept id: a relative path inside
+// the bundle, with no reserved filename and no dot-path.
+func ValidatePath(p string) error {
+	p = strings.TrimSpace(p)
+	if strings.HasPrefix(p, "/") {
+		return fmt.Errorf("%w: absolute", ErrInvalidPath)
+	}
+	p = NormalizePath(p)
+	if p == "" {
+		return fmt.Errorf("%w: empty", ErrInvalidPath)
+	}
+	switch {
+	case strings.HasPrefix(p, "../") || p == ".." || slices.Contains(strings.Split(p, "/"), ".."):
+		return fmt.Errorf("%w: escapes the bundle", ErrInvalidPath)
+	case len(p) > 500:
+		return fmt.Errorf("%w: too long", ErrInvalidPath)
+	}
+	if !okf.IsConceptFile(p + ".md") {
+		return fmt.Errorf("%w: reserved or hidden", ErrInvalidPath)
+	}
+	return nil
+}
+
+// ErrMalformedFrontmatter marks frontmatter that does not parse as YAML.
+// The parser's own message may quote the file, so it is never part of the
+// error: the error names the path, nothing more.
+var ErrMalformedFrontmatter = errors.New("capsa: frontmatter does not parse")
+
+// parse reads a concept file; a file without a type is ErrInvalidConcept.
+func parse(p, content string) (*okf.Concept, error) {
+	c, err := okf.ParseConcept(p, path.Dir(p), []byte(content))
+	if errors.Is(err, okf.ErrNotConcept) {
+		return nil, fmt.Errorf("%w: frontmatter needs a non-empty `type`", ErrInvalidConcept)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s", ErrMalformedFrontmatter, p)
+	}
+	return c, nil
+}

@@ -1,0 +1,227 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The listings of a bundle's concepts. A bundle is named by its slug — the prefix of its concepts' keys — and a
+// bundle's keys are contiguous in byte order, so a listing is a range: one indexed query from its cursor.
+
+// currentStatuses are what a listing shows unless it is asked for the rest: current knowledge is draft and stable.
+var currentStatuses = []string{"draft", "stable"}
+
+// listingPage is how many rows one round of a listing reads when the listing has no limit of its own.
+const listingPage = 500
+
+// bundleEnd is where a bundle's keys end: every key under slug + "/" sorts before it, and no key of another bundle
+// between — "/" is the byte before "0".
+func bundleEnd(slug string) string { return slug + "0" }
+
+// keyAfterPrefix is the first text, in byte order, that does not start with prefix: the prefix with its last rune one
+// higher. A rune that is the last code point is dropped and the one before it is raised; of a prefix made of them
+// alone nothing is left (""), and the caller ends its range elsewhere. The answer is a valid UTF-8 text, as a key
+// is: it crosses to the server as a parameter.
+func keyAfterPrefix(prefix string) string {
+	for prefix != "" {
+		r, size := utf8.DecodeLastRuneInString(prefix)
+		if r < utf8.MaxRune {
+			next := r + 1
+			if r == 0xD7FF {
+				next = 0xE000 // the surrogates are no text
+			}
+			return prefix[:len(prefix)-size] + string(utf8.AppendRune(nil, next))
+		}
+		prefix = prefix[:len(prefix)-size]
+	}
+	return ""
+}
+
+// listingQuery is a listing's statement: the columns it reads, the condition that names the bundle's rows (its
+// parameters first), then the type, the statuses and the where keys, in the order of the keys.
+func listingQuery(columns, keyCond string, keys []any, typ string, statuses []string, where map[string]string) (query string, args []any) {
+	query = `SELECT ` + columns + `, c.key FROM concepts c WHERE ` + keyCond
+	args = keys
+	wheres := make([]string, 0, len(where))
+	if typ != "" {
+		args = append(args, typ)
+		query += fmt.Sprintf(` AND c.type = $%d`, len(args))
+	}
+	if len(statuses) > 0 {
+		args = append(args, statuses)
+		query += fmt.Sprintf(` AND c.status = ANY($%d::text[])`, len(args))
+	}
+	for _, k := range slices.Sorted(maps.Keys(where)) {
+		wheres = append(wheres, frontmatterIs(func(v any) string {
+			args = append(args, v)
+			return fmt.Sprintf("$%d", len(args))
+		}, k, where[k]))
+	}
+	return query + strings.Join(wheres, "") + ` ORDER BY c.key`, args
+}
+
+// listBundle lists, in path order, the concepts of the bundle slug whose path is under prefix and after the cursor
+// after: with the type ("" any) and one of the statuses (nil: every one). limit of zero or less is every one.
+// gathered is how many rows the caller keeps so far; each reads one — its last column is the concept's key — and
+// answers that key. The concept whose path is the prefix itself sorts before the prefix's own bound: it is read
+// first, by its key. The range ends where the prefix does: a listing under a narrow prefix of a large bundle reads
+// no row of another path.
+func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string, statuses []string, where map[string]string, limit int, columns string, each func(*sql.Rows) (string, error), gathered func() int) error {
+	read := func(q string, args ...any) (n int, last string, err error) {
+		rows, err := s.db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return 0, "", mapErr(err)
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			if key, err := each(rows); err != nil {
+				return n, last, err
+			} else {
+				last = key
+			}
+			n++
+		}
+		return n, last, mapErr(rows.Err())
+	}
+	if prefix != "" && prefix > after {
+		q, args := listingQuery(columns, `c.key = $1`, []any{slug + "/" + prefix}, typ, statuses, where)
+		if _, _, err := read(q+` LIMIT 1`, args...); err != nil {
+			return err
+		}
+		if limit > 0 && gathered() >= limit {
+			return nil // the page is full with the concept whose path is the prefix
+		}
+	}
+	hi := bundleEnd(slug)
+	if end := keyAfterPrefix(slug + "/" + prefix); end != "" {
+		hi = end
+	}
+	var cursor string
+	for {
+		ask := listingPage
+		if limit > 0 {
+			ask = max(limit-gathered(), 1)
+		}
+		lo := slug + "/" + max(after, prefix)
+		if cursor != "" {
+			lo = cursor
+		}
+		q, args := listingQuery(columns, `c.key > $1 AND c.key < $2`, []any{lo, hi}, typ, statuses, where)
+		n, last, err := read(q+fmt.Sprintf(` LIMIT %d`, ask), args...)
+		switch {
+		case err != nil:
+			return err
+		case n < ask, limit > 0 && gathered() >= limit:
+			return nil // the bundle ended, or enough rows are gathered
+		}
+		cursor = last
+	}
+}
+
+// ListConcepts lists every concept of the bundle under a path prefix, in path order. Not-current concepts
+// (deprecated, of an unknown status) are listed only on request.
+func (s *Store) ListConcepts(ctx context.Context, slug, prefix string, includeNotCurrent bool) ([]store.ConceptSummary, error) {
+	return s.ListConceptsPage(ctx, slug, prefix, "", nil, 0, includeNotCurrent)
+}
+
+// ListConceptsPage lists up to limit concepts of the bundle slug whose path is under prefix and comes after the
+// cursor after, in path order; a limit of zero or less is every one of them. Not-current concepts are listed only
+// on request.
+func (s *Store) ListConceptsPage(ctx context.Context, slug, prefix, after string, where map[string]string, limit int, includeNotCurrent bool) ([]store.ConceptSummary, error) {
+	var statuses []string
+	if !includeNotCurrent {
+		statuses = currentStatuses
+	}
+	var out []store.ConceptSummary
+	err := s.listBundle(ctx, slug, prefix, after, "", statuses, where, limit,
+		`c.bundle_id, c.path, c.type, COALESCE(c.data->>'title', ''), COALESCE(c.data->>'description', ''), c.status, c.version, c.updated_at`,
+		func(rows *sql.Rows) (string, error) {
+			var v store.ConceptSummary
+			var key string
+			if err := rows.Scan(&v.BundleID, &v.Path, &v.Type, &v.Title, &v.Description, &v.Status, &v.Version, &v.UpdatedAt, &key); err != nil {
+				return "", mapErr(err)
+			}
+			if strings.HasPrefix(v.Path, prefix) {
+				v.UpdatedAt = utc(v.UpdatedAt)
+				out = append(out, v)
+			}
+			return key, nil
+		}, func() int { return len(out) })
+	if err != nil {
+		return nil, fmt.Errorf("list concepts: %w", err)
+	}
+	return out, nil
+}
+
+// ListConceptsByType lists the concepts of the bundle with the type, in path order: under TypedQuery.Prefix, with
+// one of TypedQuery.Statuses (none given: every status — a task's status is its lifecycle, not its currency, so
+// not-current concepts are listed here on purpose), after the cursor TypedQuery.After. TypedQuery.Limit caps the
+// page; zero or less is every concept of the type.
+func (s *Store) ListConceptsByType(ctx context.Context, slug, typ string, q store.TypedQuery) ([]store.TypedConcept, error) {
+	var out []store.TypedConcept
+	err := s.listBundle(ctx, slug, q.Prefix, q.After, typ, q.Statuses, nil, q.Limit,
+		// The frontmatter is read as it stands — absent is nil, an empty one is empty bytes — never filled in.
+		`c.id, c.path, c.type, COALESCE(c.data->>'title', ''), COALESCE(c.data->>'description', ''), c.status, c.version, c.updated_at, c.data->>'frontmatter', c.rank`,
+		func(rows *sql.Rows) (string, error) {
+			var (
+				v           store.TypedConcept
+				frontmatter sql.Null[string]
+				rank        sql.NullInt64
+				key         string
+			)
+			if err := rows.Scan(&v.ID, &v.Path, &v.Type, &v.Title, &v.Description, &v.Status, &v.Version, &v.UpdatedAt, &frontmatter, &rank, &key); err != nil {
+				return "", mapErr(err)
+			}
+			if frontmatter.Valid {
+				v.Frontmatter = []byte(frontmatter.V)
+			}
+			if strings.HasPrefix(v.Path, q.Prefix) {
+				if rank.Valid {
+					r := rank.Int64
+					v.Rank = &r
+				}
+				v.UpdatedAt = utc(v.UpdatedAt)
+				out = append(out, v)
+			}
+			return key, nil
+		}, func() int { return len(out) })
+	if err != nil {
+		return nil, fmt.Errorf("list concepts by type: %w", err)
+	}
+	return out, nil
+}
+
+// ListConceptContents returns the id, the path and the whole file of every concept of the bundle — any type, any
+// status — in path order: what the service parses the links of a bundle from, and what an export writes back.
+func (s *Store) ListConceptContents(ctx context.Context, slug string) ([]store.ConceptContent, error) {
+	var out []store.ConceptContent
+	err := s.listBundle(ctx, slug, "", "", "", nil, nil, 0,
+		`c.id, c.path, COALESCE(c.data->>'content', ''), c.rank`,
+		func(rows *sql.Rows) (string, error) {
+			var (
+				v    store.ConceptContent
+				rank sql.NullInt64
+				key  string
+			)
+			if err := rows.Scan(&v.ID, &v.Path, &v.Content, &rank, &key); err != nil {
+				return "", mapErr(err)
+			}
+			if rank.Valid {
+				r := rank.Int64
+				v.Rank = &r
+			}
+			out = append(out, v)
+			return key, nil
+		}, func() int { return len(out) })
+	if err != nil {
+		return nil, fmt.Errorf("list concept contents: %w", err)
+	}
+	return out, nil
+}

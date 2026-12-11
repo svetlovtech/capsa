@@ -1,0 +1,625 @@
+package eval
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// The modes a run can ask.
+const (
+	// ModeHybrid asks the search's default: both legs at once, fused by the
+	// service's own reciprocal rank. It needs the embeddings endpoint the
+	// way ModeVector does; without one the words answer.
+	ModeHybrid = "hybrid"
+	// ModeVector asks the search with the configured embeddings provider. A
+	// provider that fails is the product's own fallback: the words answer.
+	ModeVector = "vector"
+	// ModeFTS asks the word search: the service as a server runs with no embeddings endpoint.
+	ModeFTS = "fts"
+)
+
+// Schema is the version of a run's JSON. A field added is no new version; a
+// field renamed, moved or given another meaning is.
+const Schema = 1
+
+// LastFile is the report of the run that wrote last under a directory
+// (`capsa eval run --out DIR`): what the next step reads.
+const LastFile = "last.json"
+
+// DefaultLimit is the hits a question asks for (`memory_search`, `limit: 50`).
+const DefaultLimit = 50
+
+// Arm is what a run asked and what answered.
+type Arm struct {
+	// Mode is the mode asked: ModeVector or ModeFTS.
+	Mode string `json:"mode"`
+	// Fusion, with `--arm`, is the arm as it names itself (`rrf-60`, `w-06+cut-05`): the two legs were asked and fused (arms_fusion.go).
+	Fusion string `json:"fusion,omitempty"`
+	// Reranker is the model that ordered the answers, "" when none did.
+	Reranker string `json:"reranker,omitempty"`
+	Limit    int    `json:"limit"`
+	// Prior, with `--prior`, is the prior as it names itself (`use-05`): each hit's score was re-ranked by it (arms_priors.go).
+	Prior string `json:"prior,omitempty"`
+	// Modes counts, over the questions, the mode each answer came in as the tool reports it.
+	Modes map[string]int `json:"modes"`
+	// Configuration is every setting the run was configured by, as `capsa
+	// config show` prints it: a secret as set or empty, the server's address with its password masked.
+	Configuration map[string]string `json:"configuration"`
+}
+
+// Binary is what ran: its version (`capsa version`) and the commit it was
+// built from — "" without the record of it.
+type Binary struct {
+	Version string `json:"version"`
+	Commit  string `json:"commit"`
+}
+
+// Corpus is what was measured. Files is how many markdown files the scan of
+// the directory reads; Concepts and PendingChunks what the bundle holds
+// after the import, the chunks without a vector of the configured model
+// among them.
+type Corpus struct {
+	Slug          string `json:"slug"`
+	Files         int    `json:"files"`
+	Concepts      int64  `json:"concepts"`
+	PendingChunks int    `json:"pending_chunks"`
+}
+
+// Import is the import of a run: what it stored and how long it took, its
+// indexing step included.
+type Import struct {
+	Ran bool `json:"ran"`
+	// WallSeconds is the import's wall.
+	WallSeconds float64 `json:"wall_s"`
+	// Concepts is how many the directory holds.
+	Concepts int `json:"concepts"`
+	// Created, Updated and Unchanged are what the import did with them.
+	Created   int `json:"created"`
+	Updated   int `json:"updated"`
+	Unchanged int `json:"unchanged"`
+	// PendingChunks is what the import left waiting for a vector.
+	PendingChunks int `json:"pending_chunks"`
+	// Embedded and Failed are what its indexing step did with them.
+	Embedded int `json:"embedded"`
+	Failed   int `json:"failed"`
+}
+
+// Figures are the metrics of a run.
+type Figures struct {
+	R1                float64 `json:"R@1"`
+	R3                float64 `json:"R@3"`
+	R5                float64 `json:"R@5"`
+	R10               float64 `json:"R@10"`
+	MRR10             float64 `json:"MRR@10"`
+	NegativesReturned int     `json:"negative_returned"`
+}
+
+// Report is the JSON of a run, schema 1: aggregates and ids — the rank of
+// the gold file per question id, never a question, a path or a text. The
+// answers are private material: WriteRaw writes them where asked.
+type Report struct {
+	Schema int       `json:"schema"`
+	At     time.Time `json:"at"`
+	Arm    Arm       `json:"arm"`
+	Binary Binary    `json:"binary"`
+	Corpus Corpus    `json:"corpus"`
+	Import Import    `json:"import"`
+	// Answerable and Negative count the question set.
+	Answerable int     `json:"answerable"`
+	Negative   int     `json:"negative"`
+	Metrics    Figures `json:"metrics"`
+	// ByCategory is R@5 for the question set's named answerable categories.
+	ByCategory []CategoryScore `json:"by_category"`
+	Rank       map[string]int  `json:"rank"`
+	// SearchP50Ms and SearchP95Ms are a search's wall through the service —
+	// the provider's calls in it — by the nearest rank; SearchN how many.
+	SearchP50Ms float64 `json:"search_p50_ms"`
+	SearchP95Ms float64 `json:"search_p95_ms"`
+	SearchN     int     `json:"search_n"`
+	// Split is the figures over dev, over holdout and over the whole set
+	// against a split file (--split): nil without one.
+	Split *Columns `json:"split,omitempty"`
+	// Gate is the gate file the run was run under (--gate): its SHA-256,
+	// read before the import, and the gate as it was then. nil without one.
+	Gate *GateRecord `json:"gate,omitempty"`
+	// Answer is what an answer holds, as a mean over the questions: the
+	// hits and the bytes of their text (arms_fusion.go).
+	Answer Answer `json:"answer"`
+	// Baseline is the run's when it is one of the two beside the product's
+	// (--baseline, baselines.go): nil for the product's own arm.
+	Baseline *BaselineFigures `json:"baseline,omitempty"`
+	// Prior is what the prior did (arms_priors.go): nil without one.
+	Prior *PriorFigures `json:"prior,omitempty"`
+	// NDCG10 is nDCG@10 over the whole set and over each column, for every
+	// arm alike (arms_priors.go).
+	NDCG10 *NDCGColumns `json:"ndcg10,omitempty"`
+	// Shape is what an answer holds by folder — the share whose first five
+	// hold two or more — and, under a shape arm, its counts (arms_shape.go).
+	Shape *ShapeFigures `json:"shape,omitempty"`
+
+	// raw is every answer — paths, private — for WriteRaw alone.
+	raw map[string]Hits
+}
+
+// IndexStep is what an import's indexing step did.
+type IndexStep struct {
+	Embedded int
+	Failed   int
+}
+
+// Options are what a run is asked.
+type Options struct {
+	// Corpus is the bundle's directory: imported under Slug, unless
+	// NoImport asks for the bundle to be there already — then it is optional.
+	Corpus    string
+	Questions []Question
+	Slug      string
+	// Mode is the search asked for: ModeHybrid, ModeVector or ModeFTS. The service
+	// decides which it is — it is built with a provider or without one.
+	Mode string
+	// Limit is the hits a question asks for (0: DefaultLimit).
+	Limit int
+	// NoImport reads the bundle as it is stored.
+	NoImport bool
+	// Wrap turns the directory's plain markdown into concepts, as `capsa import --wrap`.
+	Wrap bool
+	// AllowSecrets stores the corpus although a line of it looks like a
+	// secret (CAPSA-W007): the import's gate stands here too (service.ErrSecrets).
+	AllowSecrets bool
+	// Actor names the run in the audit log (the import's row).
+	Actor string
+	// IndexStep is the indexing step of `capsa import` — the chunks the
+	// import left pending, embedded — run after the import and timed in the
+	// import's wall. nil: none, the word search's case.
+	IndexStep func(ctx context.Context) (IndexStep, error)
+	// Reranker names the model the run asked for, "" for none: the product's
+	// own arm asks for it on every question, whatever the switch of the mode
+	// says. Arm.Reranker names it only when an answer came in its order.
+	Reranker string
+	// Version and Commit are the binary's.
+	Version string
+	Commit  string
+	// Configuration is recorded as it is given.
+	Configuration map[string]string
+	// Split, when the run names one, is what the figures are read by: the
+	// document carries a column over dev, one over holdout, beside the whole set's.
+	Split *Split
+	// Gate, when the run names one, is recorded in the document as read:
+	// the file's SHA-256 and its gate, from before the import.
+	Gate *Gate
+	// Arm, when set, is a fusion of the two legs (arms_fusion.go): every
+	// question is asked of the vectors and of the words and the fused order
+	// answers. nil: the search Mode names.
+	Arm *Fusion
+	// BM25Max, with ArmFusionAbs, is where the query's BM25 bound is read
+	// (arms_fusion.go); the arm is refused without it, before the import.
+	BM25Max BM25Max
+	// Baseline, when set, is one of the two beside the product's arm
+	// (baselines.go): BaselineNone or BaselineFull. A baseline asks no
+	// search, so Mode, Limit, Arm and Reranker mean nothing to it.
+	Baseline string
+	// ContextTokens, with BaselineFull, is the context window the arm fills:
+	// the answering model's own, named by whoever runs the arm.
+	ContextTokens int
+	// Prior, when set, is a prior without a model over the search's own answer
+	// (arms_priors.go): every hit's score gets it and the order is made again.
+	// nil: none.
+	Prior *Prior
+	// Literal, with the substring arm (ArmSubstring), is where the arm reads
+	// the engine's literal matches from (arms_substr.go). nil: none.
+	Literal Literal
+	// Shape, with a shape arm (arms_shape.go), counts what the arm did; the
+	// folder share is read for every arm with it or without. nil: none.
+	Shape *Shape
+}
+
+// ErrNoBundle is a bundle that `--no-import` asked for and the store does not hold.
+var ErrNoBundle = errors.New("capsa eval: the bundle is not stored")
+
+// ErrRerankerOrderedNothing: a run named a reranker and no answer came in the
+// order it made. Its figures are not a measurement of what the run asked for.
+var ErrRerankerOrderedNothing = errors.New("capsa eval: the reranker ordered no answer")
+
+// Run measures one arm through the product, in process: the corpus is
+// imported (unless NoImport), every question is one search of the service —
+// the call `memory_search` makes, with no bundle named and Limit hits — and
+// the answers are scored. A search is logged like any agent's.
+func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, error) {
+	rep := newReport(opts)
+	if err := refuseArm(opts); err != nil {
+		return nil, err
+	}
+	// The gate is recorded before anything is asked of the store.
+	if opts.Gate != nil {
+		rep.Gate = opts.Gate.Record()
+	}
+	// No memory returns here: nothing of the corpus is its to read.
+	if opts.Baseline == BaselineNone {
+		return runBaseline(ctx, svc, opts, rep)
+	}
+	if err := scanCorpus(opts, rep); err != nil {
+		return nil, err
+	}
+	if err := importCorpus(ctx, svc, opts, rep); err != nil {
+		return nil, err
+	}
+	// The full context reads the bundle the import stored — or the one that
+	// was there — and asks no search.
+	if opts.Baseline != "" {
+		return runBaseline(ctx, svc, opts, rep)
+	}
+	return runArm(ctx, svc, opts, rep)
+}
+
+// newReport is the report before anything ran: the mode as the options name
+// it, the hits asked (DefaultLimit for none), and the binary. The reranker is
+// not named here: an answer that came in its order names it.
+func newReport(opts *Options) *Report {
+	rep := &Report{
+		Schema: Schema, At: time.Now().UTC(),
+		Arm:    Arm{Mode: opts.Mode, Limit: max(opts.Limit, 1), Modes: map[string]int{}, Configuration: opts.Configuration},
+		Binary: Binary{Version: opts.Version, Commit: opts.Commit},
+		Rank:   map[string]int{},
+	}
+	if opts.Limit == 0 {
+		rep.Arm.Limit = DefaultLimit
+	}
+	if opts.Arm != nil {
+		rep.Arm.Fusion = opts.Arm.String()
+	}
+	if opts.Prior != nil {
+		rep.Arm.Prior = opts.Prior.String()
+	}
+	return rep
+}
+
+// refuseArm is the arm that cannot score, refused before the import costs
+// anything: a fusion by an absolute bound with no BM25Max, the substring arm
+// without the engine's literal lookup, a full-context arm with no window to fill.
+func refuseArm(opts *Options) error {
+	// An arm that cannot score is refused before the import costs anything.
+	if opts.Arm != nil && opts.Arm.Fusion == ArmFusionAbs && opts.BM25Max == nil {
+		return ErrNoBM25Max
+	}
+	// So is the substring arm without the engine's literal lookup.
+	if opts.Arm != nil && IsSubstring(opts.Arm.Fusion) && opts.Literal == nil {
+		return ErrNoLiteral
+	}
+	// So is a full-context arm with no window to fill.
+	if opts.Baseline == BaselineFull && opts.ContextTokens < 1 {
+		return ErrNoWindow
+	}
+	return nil
+}
+
+// scanCorpus counts the directory's files into the report. With NoImport
+// and no directory there is nothing to scan: Files stays 0.
+func scanCorpus(opts *Options, rep *Report) error {
+	rep.Corpus = Corpus{Slug: opts.Slug}
+	if opts.Corpus != "" || !opts.NoImport {
+		b, err := okf.ScanBundle(opts.Corpus)
+		if err != nil {
+			return fmt.Errorf("the corpus: %w", err)
+		}
+		rep.Corpus.Files = len(b.Concepts) + len(b.NonConcepts)
+	}
+	return nil
+}
+
+// importCorpus imports the corpus unless NoImport reads the bundle as stored,
+// then finds the bundle among the installation's. A bundle that is not
+// stored is ErrNoBundle.
+func importCorpus(ctx context.Context, svc *service.Service, opts *Options, rep *Report) error {
+	if !opts.NoImport {
+		if err := importAndIndex(ctx, svc, opts, rep); err != nil {
+			return err
+		}
+	}
+	bundles, err := svc.ListBundles(ctx)
+	if err != nil {
+		return fmt.Errorf("list bundles: %w", err)
+	}
+	i := slices.IndexFunc(bundles, func(b service.BundleInfo) bool { return b.Slug == opts.Slug })
+	if i < 0 {
+		return fmt.Errorf("%w: %s (import it: the same command without --no-import)", ErrNoBundle, opts.Slug)
+	}
+	rep.Corpus.Concepts, rep.Corpus.PendingChunks = bundles[i].Concepts, bundles[i].Pending
+	return nil
+}
+
+// importAndIndex is the import of the corpus and its indexing step, in one
+// wall. A failed import leaves what it wrote, as every import does.
+func importAndIndex(ctx context.Context, svc *service.Service, opts *Options, rep *Report) error {
+	start := time.Now()
+	st, err := svc.ImportBundleWith(ctx, opts.Actor, opts.Corpus, opts.Slug,
+		service.ImportOptions{Wrap: opts.Wrap, AllowSecrets: opts.AllowSecrets})
+	if st != nil {
+		rep.Import = Import{Ran: true, Concepts: st.Concepts, Created: st.Created, Updated: st.Updated,
+			Unchanged: st.Unchanged, PendingChunks: st.Pending}
+	}
+	if err != nil {
+		if errors.Is(err, service.ErrSecrets) {
+			// The import's gate: nothing was written, so nothing stands and nothing is to finish.
+			return fmt.Errorf("the corpus: %w", err)
+		}
+		return fmt.Errorf("%w — created %d, updated %d, unchanged %d of %d concepts; what it wrote stands, and the same run finishes it: an import is not atomic",
+			err, rep.Import.Created, rep.Import.Updated, rep.Import.Unchanged, rep.Import.Concepts)
+	}
+	if opts.IndexStep != nil {
+		step, err := opts.IndexStep(ctx)
+		rep.Import.Embedded, rep.Import.Failed = step.Embedded, step.Failed
+		if err != nil {
+			return fmt.Errorf("the import's indexing step: %w", err)
+		}
+	}
+	rep.Import.WallSeconds = round1(float64(time.Since(start)) / float64(time.Second))
+	return nil
+}
+
+// runArm is the run that asks: a prior is fed first, every question is one
+// search, and the answers are scored.
+func runArm(ctx context.Context, svc *service.Service, opts *Options, rep *Report) (*Report, error) {
+	// The process itself asks: every bundle, no token of the installation.
+	tok := &store.Token{Name: opts.Actor}
+	// A prior is fed first: the dev half's answers, for its counter or its
+	// clock. Use and age are refused without a split before the import costs.
+	if opts.Prior != nil {
+		if err := opts.Prior.prepare(ctx, svc, tok, opts); err != nil {
+			return nil, err
+		}
+	}
+	a, err := askAll(ctx, svc, opts, rep, tok)
+	if err != nil {
+		return nil, err
+	}
+	if err := rerankerOrdered(opts, rep); err != nil {
+		return nil, err
+	}
+	s, err := Score(opts.Questions, a.arm)
+	if err != nil {
+		return nil, err
+	}
+	rep.record(s, a.arm, a.walls)
+	rep.Answer = Answer{Hits: mean(float64(a.hits), len(a.walls)), Bytes: mean(float64(a.bytes), len(a.walls))}
+	rep.Shape = shapeFigures(a.arm, opts.Shape)
+	rep.NDCG10 = ndcg10(opts.Questions, a.arm, opts.Split)
+	if opts.Prior != nil {
+		rep.Prior = opts.Prior.figures()
+	}
+	if opts.Split != nil {
+		rep.Split, err = opts.Split.Columns(s.Ranks, rep.Metrics, "")
+		if err != nil {
+			return nil, err
+		}
+	}
+	return rep, nil
+}
+
+// rerankerOrdered refuses the run that named a reranker and had no answer in
+// its order: the product falls back when the reranker fails, and a run where
+// every answer did measured nothing it asked for. The line names the model
+// and the modes' counts, never a question.
+func rerankerOrdered(opts *Options, rep *Report) error {
+	if opts.Reranker == "" || rep.Arm.Reranker != "" {
+		return nil
+	}
+	modes := make([]string, 0, len(rep.Arm.Modes))
+	for mode, n := range rep.Arm.Modes {
+		modes = append(modes, fmt.Sprintf("%s %d", mode, n))
+	}
+	slices.Sort(modes)
+	return fmt.Errorf("%w: %s; modes: %s", ErrRerankerOrderedNothing, opts.Reranker, strings.Join(modes, ", "))
+}
+
+// asked is what the questions' answers gave: each answer's paths and mode in
+// the arm, the wall of each search, and the hits and the bytes of them all.
+type asked struct {
+	arm   map[string]Hits
+	walls []float64
+	hits  int
+	bytes int
+}
+
+// askAll asks every question of the arm, a prior re-ranking each answer
+// before it is kept, and keeps the walls of the searches.
+func askAll(ctx context.Context, svc *service.Service, opts *Options, rep *Report, tok *store.Token) (asked, error) {
+	a := asked{arm: make(map[string]Hits, len(opts.Questions)), walls: make([]float64, 0, len(opts.Questions))}
+	for i, q := range opts.Questions {
+		start := time.Now()
+		res, err := askOne(ctx, svc, tok, q, rep.Arm.Limit, opts)
+		a.walls = append(a.walls, float64(time.Since(start).Microseconds())/1e3)
+		if err != nil {
+			return a, hiddenQuestion(i, len(opts.Questions), q.Question, err)
+		}
+		if opts.Prior != nil {
+			if err := opts.Prior.rerank(ctx, res.Hits); err != nil {
+				return a, fmt.Errorf("question %d of %d: %w", i+1, len(opts.Questions), err)
+			}
+		}
+		a.keep(res, q.ID, rep)
+	}
+	return a, nil
+}
+
+// askOne is one question's search by the arm it is asked of: the substring's,
+// the shape's or the search mode's own.
+func askOne(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, opts *Options) (*service.Result, error) {
+	switch {
+	case opts.Arm != nil && IsSubstring(opts.Arm.Fusion):
+		return askSubstring(ctx, svc, tok, q.Question, limit, opts.Arm.Fusion, opts.Literal)
+	case opts.Arm != nil && IsShape(opts.Arm.Fusion):
+		return askShape(ctx, svc, tok, q, limit, opts.Arm.Fusion, opts.Shape)
+	default:
+		return ask(ctx, svc, tok, q.Question, limit, opts.Arm, opts.BM25Max, opts.Reranker != "", serviceMode(opts.Mode))
+	}
+}
+
+// hiddenQuestion is a question's error with the question hidden. A question
+// is private material: an error quoting it is not shown.
+func hiddenQuestion(i, n int, question string, err error) error {
+	if question != "" && strings.Contains(err.Error(), question) {
+		err = errors.New("the search failed")
+	}
+	return fmt.Errorf("question %d of %d: %w", i+1, n, err)
+}
+
+// keep keeps one answer: its paths and its mode in the arm, its hits and its
+// bytes in the sums, and the model of the first answer that came in a
+// reranker's order: the arm names a reranker only when it ordered an answer.
+func (a *asked) keep(res *service.Result, id string, rep *Report) {
+	a.hits, a.bytes = a.hits+len(res.Hits), a.bytes+answerBytes(res.Hits)
+	paths := make([]string, 0, len(res.Hits))
+	for i := range res.Hits {
+		paths = append(paths, res.Hits[i].Path)
+	}
+	a.arm[id] = Hits{Paths: paths, Mode: res.Mode}
+	rep.Arm.Modes[res.Mode]++
+	if res.Reranker != "" {
+		// An answer that fell back names none and takes nothing from an earlier one.
+		rep.Arm.Reranker = res.Reranker
+	}
+}
+
+// runBaseline is a run of one of the two baselines (baselines.go): no
+// question is asked. No memory returns before the import: it needs no corpus
+// and no service (nil is taken). The full context comes after the import
+// and reads the bundle once, through the service. No search, so no wall is measured.
+func runBaseline(ctx context.Context, svc *service.Service, opts *Options, rep *Report) (*Report, error) {
+	// No hits are asked for: the limit is none's.
+	rep.Arm.Mode, rep.Arm.Limit = opts.Baseline, 0
+	var window *Context
+	paths := []string{}
+	if opts.Baseline == BaselineFull {
+		p, c, err := fullContext(ctx, svc, opts.Slug, opts.ContextTokens)
+		if err != nil {
+			return nil, err
+		}
+		paths, window = p, &c
+		rep.Answer = Answer{Hits: float64(c.Concepts), Bytes: float64(c.Bytes)}
+	}
+	arm := make(map[string]Hits, len(opts.Questions))
+	for _, q := range opts.Questions {
+		arm[q.ID] = Hits{Paths: paths, Mode: opts.Baseline}
+		rep.Arm.Modes[opts.Baseline]++
+	}
+	s, err := Score(opts.Questions, arm)
+	if err != nil {
+		return nil, err
+	}
+	rep.record(s, arm, nil)
+	rep.Baseline = baselineFigures(opts.Baseline, opts.Questions, window, paths)
+	if opts.Split != nil {
+		rep.Split, err = opts.Split.Columns(s.Ranks, rep.Metrics, "")
+		if err != nil {
+			return nil, err
+		}
+	}
+	return rep, nil
+}
+
+// record puts a scored arm and the walls of its searches in the report:
+// aggregates and ids, the arm's paths stay out of it.
+func (r *Report) record(s *Result, arm map[string]Hits, walls []float64) {
+	r.raw = arm
+	r.Answerable, r.Negative = s.Answerable, s.Negative
+	r.Metrics = Figures{R1: s.R1, R3: s.R3, R5: s.R5, R10: s.R10, MRR10: s.MRR10, NegativesReturned: s.NegativesReturned}
+	r.ByCategory, r.Rank = s.ByCategory, s.Ranks
+	r.SearchP50Ms, r.SearchP95Ms = round1(percentile(walls, 50)), round1(percentile(walls, 95))
+	r.SearchN = len(walls)
+}
+
+// percentile is the nearest-rank one: of the samples sorted, the first at or
+// past the share asked (ceil(p·n), 1-based). Nothing is interpolated. Zero
+// samples: 0.
+func percentile(samples []float64, p float64) float64 {
+	if len(samples) == 0 {
+		return 0
+	}
+	sorted := slices.Clone(samples)
+	slices.Sort(sorted)
+	i := int(math.Ceil(p/100*float64(len(sorted)))) - 1
+	return sorted[min(max(i, 0), len(sorted)-1)]
+}
+
+// round1 is a figure to one decimal: a wall in milliseconds has no more.
+func round1(x float64) float64 { return math.Round(x*10) / 10 }
+
+// Slug is the bundle a run imports under when none is named: `eval-` and the
+// directory's name, lower case, a run of what a slug cannot hold one dash.
+func Slug(dir string) string {
+	var out strings.Builder
+	for _, r := range strings.ToLower(filepath.Base(dir)) {
+		switch {
+		case unicode.IsDigit(r), r >= 'a' && r <= 'z', r == '-', r == '_':
+			out.WriteRune(r)
+		default:
+			out.WriteByte('-')
+		}
+	}
+	name := strings.Join(strings.FieldsFunc(out.String(), func(r rune) bool { return r == '-' }), "-")
+	return ("eval-" + name)[:min(len("eval-")+len(name), 100)]
+}
+
+// Write writes the report under dir as `<UTC time>-<mode>.json` and as
+// last.json, replaced through a file of its own directory renamed over it,
+// so a reader never sees half a document.
+func Write(dir string, rep *Report) (string, error) {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return "", fmt.Errorf("the output directory: %w", err)
+	}
+	path := filepath.Join(dir, rep.At.Format("20060102T150405Z")+"-"+rep.Arm.Mode+".json")
+	if err := writeJSON(path, rep, 0o644); err != nil {
+		return "", err
+	}
+	if err := writeJSON(filepath.Join(dir, LastFile), rep, 0o644); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// WriteRaw writes the answers of a run — the paths of every one, private
+// material — in the runner's shape to path, readable by its owner alone.
+func WriteRaw(path string, rep *Report) error {
+	return writeJSON(path, map[string]map[string]Hits{"raw": rep.raw}, 0o600)
+}
+
+// writeJSON writes v to path through a temporary file of the same directory,
+// renamed over it: a reader sees the whole document or the one before.
+func writeJSON(path string, v any, mode os.FileMode) error {
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }() // a renamed file is gone; a failed one goes
+	if _, err = f.Write(append(raw, '\n')); err == nil {
+		err = f.Chmod(mode)
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
+	}
+	return nil
+}

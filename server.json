@@ -1,0 +1,58 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.svetlovtech/capsa",
+  "title": "capsa",
+  "description": "A memory and knowledge base for AI agents: OKF markdown in PostgreSQL, served over MCP.",
+  "version": "0.5.1",
+  "websiteUrl": "https://svetlovtech.github.io/capsa/",
+  "repository": {
+    "url": "https://github.com/svetlovtech/capsa",
+    "source": "github",
+    "id": "1481309855"
+  },
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/svetlovtech/capsa:0.5.1",
+      "runtimeHint": "docker",
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp",
+          "description": "Run the stdio MCP server (the image's default is `serve`, the HTTP server)."
+        }
+      ],
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "CAPSA_DATABASE_URL",
+          "description": "postgres://user:password@host:5432/database — the home database capsa owns (PostgreSQL 17 with pgvector and pg_textsearch); the binary applies the schema's ledger at every start.",
+          "isRequired": true,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "CAPSA_TOKEN",
+          "description": "A bearer token the process acts as (created on a machine that already has one: `capsa token create --name agent --scopes read,write`).",
+          "isRequired": true,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "CAPSA_EMBEDDINGS_BASE_URL",
+          "description": "An OpenAI-compatible embeddings endpoint (Ollama, TEI, vLLM, OpenRouter, OpenAI). Without it search is by words only — BM25 over the stored chunks, a fallback.",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "CAPSA_EMBEDDINGS_MODEL",
+          "description": "The embeddings model, as the provider spells it (bge-m3 for Ollama; the default is the hosted OpenRouter model).",
+          "isRequired": false,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}

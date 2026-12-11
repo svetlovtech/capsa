@@ -1,0 +1,471 @@
+package service
+
+import (
+	"context"
+	"crypto/pbkdf2"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The console's login: users, sessions and the throttle.
+//
+// A password is stored as PBKDF2-HMAC-SHA256 of itself, and a session as the SHA-256 of a random token.
+//
+// A login is refused, never explained: an unknown login, a wrong password and a disabled user answer the
+// same error at the same cost; the audit log alone tells them apart.
+
+const (
+	// PasswordIterations is PBKDF2's count: 600,000 for PBKDF2-HMAC-SHA256 —
+	// what the OWASP Password Storage Cheat Sheet recommends (read 2026-12-05).
+	PasswordIterations = 600_000
+	// DefaultSessionTTL is a session's length: twelve hours, absolute — the cookie is not renewed by use.
+	DefaultSessionTTL = 12 * time.Hour
+	// LoginWindow and LoginFailures are the throttle: the fifth failed login of
+	// one login, or of one peer, inside the window is refused for the rest of it.
+	LoginWindow    = time.Minute
+	LoginFailures  = 4
+	sessionJanitor = 256
+	// passwordScheme names the format in the stored string: the scheme's name, not a credential.
+	passwordScheme   = "pbkdf2-sha256" //nolint:gosec // a format's name
+	saltBytes        = 16
+	keyBytes         = 32
+	minPasswordBytes = 8
+	maxPasswordBytes = 1024
+	maxLoginBytes    = 64
+	// throttleSweep is where the throttle's map is swept of windows that ended.
+	throttleSweep = 1024
+	// throttleCap is where the map takes no new key: a caller that keeps
+	// inventing login names cannot grow the map past it.
+	throttleCap = 4096
+)
+
+var (
+	// ErrBadLoginName marks a login outside the grammar.
+	ErrBadLoginName = errors.New("capsa: a login is 1 to 64 bytes of letters, digits, '.', '_', '@' and '-'")
+	// ErrBadPassword marks a password outside the bounds.
+	ErrBadPassword = errors.New("capsa: a password is 8 to 1024 bytes")
+	// ErrBadLogin is the one refusal of a login: unknown login, wrong password or disabled user — it says which never.
+	ErrBadLogin = errors.New("capsa: the login or the password is wrong")
+	// ErrLoginThrottled marks a login refused before its password was looked at: the login or its peer has spent its failures in the minute.
+	ErrLoginThrottled = errors.New("capsa: too many failed logins; try again in a minute")
+)
+
+// hashPassword makes what the store holds for a password:
+// `pbkdf2-sha256$<iterations>$<salt>$<key>`, salt and key base64url.
+func hashPassword(password string) (string, error) {
+	salt := make([]byte, saltBytes)
+	if _, err := rand.Read(salt); err != nil {
+		return "", fmt.Errorf("password salt: %w", err)
+	}
+	return pbkdf2Encoded(password, salt, PasswordIterations)
+}
+
+func pbkdf2Encoded(password string, salt []byte, iter int) (string, error) {
+	key, err := pbkdf2.Key(sha256.New, password, salt, iter, keyBytes)
+	if err != nil {
+		return "", fmt.Errorf("password hash: %w", err)
+	}
+	return passwordScheme + "$" + strconv.Itoa(iter) + "$" +
+		base64.RawURLEncoding.EncodeToString(salt) + "$" + base64.RawURLEncoding.EncodeToString(key), nil
+}
+
+// dummyHash is the hash an unknown login is checked against: the work of a wrong password is done for
+// a login that does not exist, so the time of a refusal tells nothing. Empty when it could not be made.
+var dummyHash = sync.OnceValue(func() string {
+	salt := make([]byte, saltBytes)
+	if _, err := rand.Read(salt); err != nil {
+		return ""
+	}
+	h, _ := pbkdf2Encoded("", salt, PasswordIterations)
+	return h
+})
+
+// verifyPassword tells whether password is the one the stored string was made of. A stored string that
+// is not the scheme's costs the same work and refuses; the count is read from the string and bounded.
+func verifyPassword(stored, password string) bool {
+	parts := strings.Split(stored, "$")
+	if len(parts) != 4 || parts[0] != passwordScheme {
+		_, _ = pbkdf2.Key(sha256.New, password, []byte("capsa: no such hash"), PasswordIterations, keyBytes)
+		return false
+	}
+	iter, err := strconv.Atoi(parts[1])
+	if err != nil || iter < 1 || iter > 10_000_000 {
+		_, _ = pbkdf2.Key(sha256.New, password, []byte("capsa: no such hash"), PasswordIterations, keyBytes)
+		return false
+	}
+	salt, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return false
+	}
+	want, err := base64.RawURLEncoding.DecodeString(parts[3])
+	if err != nil || len(want) == 0 {
+		return false
+	}
+	key, err := pbkdf2.Key(sha256.New, password, salt, iter, len(want))
+	return err == nil && subtle.ConstantTimeCompare(key, want) == 1
+}
+
+// normalizeLogin is the login as it is stored and looked up: case-insensitive.
+func normalizeLogin(login string) string { return strings.ToLower(strings.TrimSpace(login)) }
+
+// ValidLogin tells whether the login is inside the grammar.
+func ValidLogin(login string) bool {
+	login = normalizeLogin(login)
+	if login == "" || len(login) > maxLoginBytes {
+		return false
+	}
+	for _, r := range login {
+		if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyz0123456789._@-", r) {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidPassword tells whether the password is inside the bounds.
+func ValidPassword(password string) bool {
+	return len(password) >= minPasswordBytes && len(password) <= maxPasswordBytes
+}
+
+// loginThrottle counts failed logins per key — a login, a peer — in memory, on an injectable clock. The
+// LoginFailures-th failure inside LoginWindow refuses until the window ends, and a refusal writes nothing
+// to the count. The state is one process's: replicas throttle apart.
+type loginThrottle struct {
+	mu    sync.Mutex
+	now   func() time.Time
+	fails map[string]loginFailure
+}
+
+type loginFailure struct {
+	since time.Time
+	n     int
+}
+
+func newLoginThrottle() *loginThrottle {
+	return &loginThrottle{now: time.Now, fails: make(map[string]loginFailure)}
+}
+
+func (t *loginThrottle) live(now time.Time, f loginFailure) bool {
+	return now.Sub(f.since) < LoginWindow
+}
+
+// refused tells whether any of the keys has spent its failures.
+func (t *loginThrottle) refused(keys ...string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	for _, k := range keys {
+		if k == "" {
+			continue // no peer: not a key
+		}
+		if f, ok := t.fails[k]; ok && t.live(now, f) && f.n >= LoginFailures {
+			return true
+		}
+	}
+	return false
+}
+
+// fail counts one failure for each key.
+func (t *loginThrottle) fail(keys ...string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	if len(t.fails) >= throttleSweep {
+		for k, f := range t.fails {
+			if !t.live(now, f) {
+				delete(t.fails, k)
+			}
+		}
+	}
+	for _, k := range keys {
+		if k == "" {
+			continue // no peer: not a key
+		}
+		if f, ok := t.fails[k]; ok && t.live(now, f) {
+			f.n++
+			t.fails[k] = f
+		} else if _, ok := t.fails[k]; ok || len(t.fails) < throttleCap {
+			// At the cap a key that is not in stays out: a new caller is held by its peer's.
+			t.fails[k] = loginFailure{since: now, n: 1}
+		}
+	}
+}
+
+// forget ends the count of each key: a login that succeeded.
+func (t *loginThrottle) forget(keys ...string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, k := range keys {
+		delete(t.fails, k) // an empty key is no key: deleting it is nothing
+	}
+}
+
+// size is what the tests read: the map's bound shows in no answer, so only the size says that the cap
+// and the sweep hold.
+func (t *loginThrottle) size() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.fails)
+}
+
+// loginKey is the throttle's key of a login. A login outside the grammar shares one single key, so a
+// caller that keeps inventing names does not grow the map.
+func loginKey(login string) string {
+	login = normalizeLogin(login)
+	if !ValidLogin(login) {
+		return "login:"
+	}
+	return "login:" + login
+}
+
+func peerKey(peer string) string {
+	if peer == "" {
+		return ""
+	}
+	return "peer:" + peer
+}
+
+// loginKeys are the two keys a login is throttled by; an empty one (no peer) is skipped.
+func loginKeys(login, peer string) []string {
+	return []string{loginKey(login), peerKey(peer)}
+}
+
+// Login checks a login and makes its session. It answers the token the cookie carries — raw, once: the
+// store holds its hash alone — and the session. A refusal is one read and one audit row of its own, with
+// its reason: `password`, `disabled` or `throttled`; peer is the caller's address ("" for none).
+//
+// The refusal does not say which was wrong (ErrBadLogin). A row that cannot be written does not turn
+// a refusal into a login.
+func (s *Service) Login(ctx context.Context, login, password, peer string) (string, *store.Session, error) {
+	const op = "login"
+	keys := loginKeys(login, peer)
+	refused := func(reason string, actor string) error {
+		s.throttle.fail(keys...)
+		s.auditRefused(ctx, actor, reason, peer)
+		return ErrBadLogin
+	}
+	if s.throttle.refused(keys...) {
+		s.auditRefused(ctx, "", "throttled", peer)
+		return "", nil, ErrLoginThrottled
+	}
+	login = normalizeLogin(login)
+	u, err := s.repo.GetUserByLogin(ctx, login)
+	if errors.Is(err, store.ErrNotFound) {
+		verifyPassword(dummyHash(), password)
+		return "", nil, refused("password", "")
+	} else if err != nil {
+		return "", nil, wrap(op, err)
+	}
+	actor := userActor(u)
+	if !verifyPassword(u.PasswordHash, password) {
+		return "", nil, refused("password", actor)
+	}
+	if u.DisabledAt != nil {
+		return "", nil, refused("disabled", actor)
+	}
+	token, err := newSessionToken()
+	if err != nil {
+		return "", nil, wrap(op, err)
+	}
+	sess, err := s.repo.CreateSession(ctx, u.ID, hashToken(token), DefaultSessionTTL,
+		&store.AuditRow{Actor: actor, Action: "session.login"})
+	if err != nil {
+		return "", nil, wrap(op, err)
+	}
+	sess.Hash = "" // the store's key stays the store's
+	s.throttle.forget(keys...)
+	return token, sess, nil
+}
+
+// auditRefused records a refused login: an audit row with the reason and the peer, the user by its actor
+// when the login exists. A login that does not exist is not named in the row: a password typed into
+// the login's field would otherwise reach the log.
+func (s *Service) auditRefused(ctx context.Context, actor, reason, peer string) {
+	detail := map[string]any{"reason": reason}
+	if peer != "" {
+		detail["peer"] = peer
+	}
+	raw, _ := json.Marshal(detail) //nolint:errchkjson // a reason and a peer
+	if err := s.repo.Audit(ctx, "", actor, "session.login", "", "", raw); err != nil {
+		s.logger.Warn("capsa: the audit row of a refused login", "error", err, "reason", reason)
+	}
+}
+
+// userActor names a user in the audit log: its login, an identifier.
+func userActor(u *store.User) string { return "user:" + u.Login }
+
+// newSessionToken makes what the cookie carries: 32 random bytes, base64url.
+func newSessionToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("session token: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// SessionToken resolves what a cookie carries into the token the admin API admits: ONE read, on the
+// server's clock. The token is named by the session's user as the session carries it — the login.
+func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token, error) {
+	const op = "session"
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return nil, store.ErrNotFound
+	}
+	sess, err := s.repo.GetSession(ctx, hashToken(token))
+	if err != nil {
+		return nil, wrap(op, err)
+	}
+	return sessionToken(sess), nil
+}
+
+// sessionToken is what a session's cookie becomes: a token with the admin scope alone and no bundle
+// restriction, its id the session's, so a task a session claims is held by that session. It is named
+// `user:<login>` when the session carries its user's login and `user:<uuid>` when it does not: the
+// absence of the property is the default.
+func sessionToken(sess *store.Session) *store.Token {
+	name := "user:" + sess.UserID
+	if sess.UserLogin != "" {
+		name = "user:" + sess.UserLogin
+	}
+	return &store.Token{
+		ID: sess.ID, Name: name, Prefix: "session",
+		Scopes: []string{store.ScopeAdmin}, AllBundles: true, CreatedAt: sess.CreatedAt,
+	}
+}
+
+// UserOfSession answers the user a session's token belongs to, for `GET /api/admin/me`.
+func (s *Service) UserOfSession(ctx context.Context, token string) (*store.User, error) {
+	sess, err := s.repo.GetSession(ctx, hashToken(strings.TrimSpace(token)))
+	if err != nil {
+		return nil, wrap("session", err)
+	}
+	return s.publicUser(ctx, sess.UserID)
+}
+
+// Logout ends the session a token carries, with its audit row `session.logout` in the request that
+// deletes it. A token that is unknown is ErrNotFound; one whose session ran out is removed, with no row.
+func (s *Service) Logout(ctx context.Context, token string) error {
+	const op = "logout"
+	hash := hashToken(strings.TrimSpace(token))
+	sess, err := s.repo.GetSession(ctx, hash)
+	switch {
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrUserDisabled):
+		return wrap(op, s.repo.DeleteSession(ctx, hash, nil))
+	case err != nil:
+		return wrap(op, err)
+	}
+	// The row names the user as the login's row does — by its login.
+	u, err := s.repo.GetUser(ctx, sess.UserID)
+	if err != nil {
+		return wrap(op, err)
+	}
+	return wrap(op, s.repo.DeleteSession(ctx, hash, &store.AuditRow{Actor: userActor(u), Action: "session.logout"}))
+}
+
+// AddUser makes a user. The login is stored in lowercase; one that is taken is store.ErrLoginTaken.
+func (s *Service) AddUser(ctx context.Context, actor, login, password string) (*store.User, error) {
+	if !ValidLogin(login) {
+		return nil, fmt.Errorf("%w: %d bytes", ErrBadLoginName, len(login))
+	}
+	if !ValidPassword(password) {
+		return nil, ErrBadPassword
+	}
+	h, err := hashPassword(password)
+	if err != nil {
+		return nil, err
+	}
+	u, err := s.repo.CreateUser(ctx, normalizeLogin(login), h, &store.AuditRow{Actor: actor, Action: "user.add"})
+	if err != nil {
+		return nil, wrap("add user", err)
+	}
+	u.PasswordHash = ""
+	return u, nil
+}
+
+// ListUsers answers every user, in login order, without a hash.
+func (s *Service) ListUsers(ctx context.Context) ([]store.User, error) {
+	users, err := s.repo.ListUsers(ctx)
+	if err != nil {
+		return nil, wrap("list users", err)
+	}
+	for i := range users {
+		users[i].PasswordHash = ""
+	}
+	return users, nil
+}
+
+// SetUserPassword replaces a user's password; the audit row `user.passwd` rides the request. The user's
+// sessions live on: `capsa user disable` is what ends them.
+func (s *Service) SetUserPassword(ctx context.Context, actor, login, password string) error {
+	if !ValidPassword(password) {
+		return ErrBadPassword
+	}
+	u, err := s.userByLogin(ctx, login)
+	if err != nil {
+		return err
+	}
+	h, err := hashPassword(password)
+	if err != nil {
+		return err
+	}
+	return wrap("set user password", s.repo.SetUserPassword(ctx, u.ID, h, &store.AuditRow{Actor: actor, Action: "user.passwd"}))
+}
+
+// SetUserDisabled disables a user or enables it again; a disabled user's sessions are deleted in the
+// same call, each with a row of its own. It answers how many sessions went.
+func (s *Service) SetUserDisabled(ctx context.Context, actor, login string, disabled bool) (int, error) {
+	u, err := s.userByLogin(ctx, login)
+	if err != nil {
+		return 0, err
+	}
+	action := "user.enable"
+	if disabled {
+		action = "user.disable"
+	}
+	if err := s.repo.SetUserDisabled(ctx, u.ID, disabled, &store.AuditRow{Actor: actor, Action: action}); err != nil {
+		return 0, wrap("set user disabled", err)
+	}
+	if !disabled {
+		return 0, nil
+	}
+	n, err := s.repo.DeleteUserSessions(ctx, u.ID, &store.AuditRow{Actor: actor, Action: "session.delete"})
+	return n, wrap("delete user sessions", err)
+}
+
+// ExpireSessions is the janitor's pass: the sessions whose end has passed are removed, at most a page of them.
+func (s *Service) ExpireSessions(ctx context.Context) (int, error) {
+	n, err := s.repo.ExpireSessions(ctx, sessionJanitor)
+	return n, wrap("expire sessions", err)
+}
+
+func (s *Service) userByLogin(ctx context.Context, login string) (*store.User, error) {
+	if !ValidLogin(login) {
+		return nil, fmt.Errorf("%w: %d bytes", ErrBadLoginName, len(login))
+	}
+	u, err := s.repo.GetUserByLogin(ctx, normalizeLogin(login))
+	if err != nil {
+		return nil, wrap("get user by login", err)
+	}
+	return u, nil
+}
+
+// publicUser answers the user by id, without its hash.
+func (s *Service) publicUser(ctx context.Context, id string) (*store.User, error) {
+	u, err := s.repo.GetUser(ctx, id)
+	if err != nil {
+		return nil, wrap("get user", err)
+	}
+	u.PasswordHash = ""
+	return u, nil
+}

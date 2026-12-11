@@ -1,0 +1,1473 @@
+/* capsa admin: an indigo accent on warm neutrals, the system sans for the
+   body and the headings, monospace for identifiers, cards with a border and
+   one radius. Authored in OKLCH; dark mode is a designed sibling, not an
+   inversion. DESIGN.md is the source of truth; this file is its projection.
+   Every colour is a token: a literal stands in no stylesheet. The policy has
+   no unsafe-inline: every style lives here, never in a style attribute or an
+   injected <style>. */
+
+:root {
+  color-scheme: light dark;
+
+  --font-body: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif;
+  --font-display: var(--font-body);
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* Type scale: ratio 1.2 over a 14px base. */
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
+  --text-md: 1.0625rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 2rem;
+
+  /* Spacing: a 4px base. */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+
+  /* Radius: small for a control, the one radius for a card, a pill for
+     chips only. */
+  --radius-sm: 6px;
+  --radius: 12px;
+  --radius-pill: 999px;
+
+  /* The palette. Text keeps 4.5:1 on the page, a card and a wash, in both
+     themes; a control's edge keeps 3:1 on every light surface. */
+  --color-bg: oklch(0.974 0.004 286);
+  --color-surface: oklch(0.96 0.007 286);
+  --color-raised: oklch(1 0 0);
+  --color-fg: oklch(0.27 0.039 290);
+  --color-muted: oklch(0.495 0.029 293);
+  --color-border: oklch(0.901 0.014 291);
+  --color-border-strong: oklch(0.633 0.027 296);
+  --color-accent: oklch(0.448 0.143 288);
+  --color-accent-hover: oklch(0.387 0.138 288);
+  --color-accent-fg: oklch(1 0 0);
+  --color-accent-soft: oklch(0.937 0.028 295);
+  --color-danger: oklch(0.493 0.156 15);
+  --color-danger-fg: oklch(1 0 0);
+  --color-danger-soft: oklch(0.949 0.024 1);
+  --color-warning: oklch(0.491 0.1 67);
+  --color-warning-soft: oklch(0.956 0.029 81);
+  --color-focus: oklch(0.518 0.161 289);
+  --color-backdrop: oklch(0.307 0.072 290 / 0.45);
+  --shadow-dialog: 0 15px 50px oklch(0.208 0.045 288 / 0.15);
+
+  /* The poster: the hero card's ground, its two inks, and the sheets of its
+     artwork. The track is the same in both themes: a fill reads on it either
+     way. */
+  --poster: oklch(0.307 0.072 290);
+  --poster-ink: oklch(0.968 0.018 300);
+  --poster-muted: oklch(0.862 0.041 301);
+  --poster-track: oklch(0.485 0.067 296);
+  --sheet: oklch(0.717 0.076 294);
+  --sheet-edge: oklch(0.519 0.086 292);
+  --sheet-cover: oklch(0.904 0.066 96);
+  --sheet-print: oklch(0.484 0.031 80);
+
+  --duration: 150ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: oklch(0.209 0.014 292);
+    --color-surface: oklch(0.276 0.02 293);
+    --color-raised: oklch(0.246 0.019 294);
+    --color-fg: oklch(0.954 0.011 308);
+    --color-muted: oklch(0.766 0.028 302);
+    --color-border: oklch(0.351 0.028 296);
+    --color-border-strong: oklch(0.565 0.025 297);
+    --color-accent: oklch(0.814 0.102 293);
+    --color-accent-hover: oklch(0.871 0.071 295);
+    --color-accent-fg: oklch(0.253 0.076 292);
+    --color-accent-soft: oklch(0.333 0.055 297);
+    --color-danger: oklch(0.799 0.12 8);
+    --color-danger-fg: oklch(0.253 0.058 10);
+    --color-danger-soft: oklch(0.312 0.049 360);
+    --color-warning: oklch(0.837 0.102 79);
+    --color-warning-soft: oklch(0.332 0.026 74);
+    --color-focus: oklch(0.814 0.102 293);
+    --color-backdrop: oklch(0 0 0 / 0.6);
+    --shadow-dialog: 0 15px 50px oklch(0 0 0 / 0.4);
+    --poster: oklch(0.336 0.068 291);
+  }
+}
+
+/* ---------- base ---------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  accent-color: var(--color-accent);
+  background: var(--color-bg);
+  color: var(--color-fg);
+}
+
+::selection {
+  background: var(--color-accent-soft);
+  color: var(--color-fg);
+}
+
+code {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+a {
+  color: var(--color-accent);
+  text-underline-offset: 0.17em;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  font-weight: 620;
+  line-height: 1.2;
+}
+
+h2 {
+  font-size: var(--text-lg);
+  margin: 0 0 var(--space-2);
+}
+
+/* One focus treatment everywhere: a 2px ink ring with a 2px gap. */
+:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-focus);
+}
+
+/* A view's heading takes the focus a render gives it; it is not a control. */
+.view-title:focus {
+  box-shadow: none;
+}
+
+.skip {
+  position: absolute;
+  top: -100px;
+  left: var(--space-2);
+  z-index: 10;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-raised);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.skip:focus {
+  top: var(--space-2);
+}
+
+.icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: -3px;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-sm);
+}
+
+/* Identifiers never break. */
+.nowrap,
+code {
+  white-space: nowrap;
+}
+
+/* The notice of a page without JavaScript: the one thing on it. */
+.noscript {
+  position: absolute;
+  top: var(--space-5);
+  left: var(--space-5);
+  max-width: 36ch;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius);
+  background: var(--color-warning-soft);
+}
+
+/* ---------- the shell ---------- */
+
+.shell {
+  display: grid;
+  grid-template-columns: 215px minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.workspace,
+.main,
+.view {
+  min-width: 0;
+}
+
+/* The rail is the window's height and stays in view while a long table or a
+   document scrolls; taller than the window, it scrolls on its own. The brand
+   and the signed-in block stay at its ends: the list alone scrolls. */
+.rail {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background: var(--color-raised);
+  border-right: 1px solid var(--color-border);
+}
+
+.rail-brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 4.5rem;
+  padding: 0 16px;
+}
+
+/* The brand — the mark and the wordmark — is whole in the rail's width at
+   every face the stack has: it never wraps and never leaves the rail. */
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--color-fg);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.brand-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius);
+  background: var(--color-accent);
+  color: var(--color-accent-fg);
+}
+
+.brand-mark .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.wordmark-sub {
+  margin-left: var(--space-1);
+  color: var(--color-muted);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.rail-nav {
+  flex: 1;
+  padding: var(--space-5) 14px;
+  overflow-y: auto;
+}
+
+.nav-group + .nav-group {
+  margin-top: 27px;
+}
+
+.nav-group > p {
+  margin: 0 12px var(--space-2);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-weight: 650;
+}
+
+.nav {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nav a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  color: var(--color-fg);
+  font-size: var(--text-md);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.nav .icon {
+  width: 18px;
+  height: 18px;
+  color: var(--color-muted);
+}
+
+.nav a:hover {
+  background: var(--color-surface);
+}
+
+.nav a[aria-current="page"] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 650;
+}
+
+.nav a[aria-current="page"] .icon {
+  color: inherit;
+}
+
+/* The narrow screen's one control (shell.jsx): not drawn while the rail shows
+   the sections; under 760px the bar's row holds it (below). */
+.rail .rail-menu {
+  display: none;
+}
+
+.rail-find {
+  margin-top: var(--space-5);
+}
+
+.rail-foot {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-5) 14px 14px;
+  border-top: 1px solid var(--color-border);
+}
+
+.rail-foot .who {
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.rail-foot .who-login {
+  color: var(--color-fg);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+/* The foot's version is muted beside the login; each clause is whole on a
+   line. A newer release is the news: the accent ink, and the way to State. */
+.rail-foot .who-version,
+.rail-foot .who-news {
+  display: inline-block;
+}
+
+.rail-foot .who-version {
+  color: var(--color-muted);
+}
+
+.rail-foot .who-news {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+/* The news in the top bar, on a narrow screen alone: there the foot's line is
+   not drawn, and the rail stays one control in one row. */
+.bar-news {
+  display: none;
+  margin: 0;
+  color: var(--color-accent);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+/* The top bar: where the person is — the section, then its screen where it
+   has more than one — and, at the right, the address of the instance. */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-5);
+  min-height: 4rem;
+  padding: 0 clamp(20px, 3vw, 54px);
+  background: var(--color-raised);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.location,
+.instance {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.location strong {
+  color: var(--color-fg);
+  font-weight: 600;
+}
+
+.instance {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.main {
+  max-width: 1520px;
+  margin: auto;
+  padding: clamp(25px, 3vw, 46px) clamp(20px, 3vw, 54px) 56px;
+}
+
+.view-title {
+  margin: 0;
+  font-size: clamp(1.9rem, 3vw, 2.55rem);
+  font-weight: 660;
+  letter-spacing: -0.04em;
+  line-height: 1.13;
+  overflow-wrap: anywhere;
+}
+
+.lede {
+  max-width: 72ch;
+  margin: var(--space-2) 0 var(--space-5);
+  font-size: var(--text-md);
+  color: var(--color-muted);
+}
+
+.help {
+  margin: var(--space-4) 0 0;
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+}
+
+.muted {
+  color: var(--color-muted);
+}
+
+/* A panel is a card: a section with its heading and a list or a table in it,
+   a raised surface with a border. Its head carries a way out at the right. */
+.panel {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-raised);
+}
+
+.panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-5) var(--space-5) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.panel-head h2 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.panel-body {
+  padding: var(--space-4) var(--space-5) var(--space-5);
+}
+
+.panel-empty {
+  margin: 0;
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  color: var(--color-muted);
+}
+
+/* A table in a panel is the panel's own: the wrapper draws no second edge. */
+.panel > .table-wrap {
+  border: 0;
+  border-radius: 0;
+}
+
+/* A heading's link: the words and an arrow, no rule under them until hovered. */
+.text-action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.text-action:hover {
+  text-decoration: underline;
+}
+
+.contents {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.contents li {
+  display: grid;
+  gap: 2px;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--color-border);
+}
+
+.contents li:hover {
+  border-left-color: var(--color-accent);
+}
+
+.contents a {
+  font-weight: 600;
+}
+
+.contents span {
+  color: var(--color-muted);
+}
+
+/* Two panes: the list on the left, the document on the right — each a card,
+   a raised surface with a border. Every item takes min-width 0, so a wide
+   table never widens the page (390px held). */
+.panes {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(0, 3fr);
+  gap: var(--space-5);
+  align-items: start;
+  margin-top: var(--space-5);
+}
+
+.panes > * {
+  min-width: 0;
+  padding: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-raised);
+}
+
+/* ---------- controls ---------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: var(--space-2) 14px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--duration) var(--ease-out), border-color var(--duration) var(--ease-out);
+}
+
+.btn:hover {
+  background: var(--color-surface);
+}
+
+.btn:active {
+  background: var(--color-accent-soft);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-fg);
+  font-weight: 600;
+}
+
+.btn-primary:hover {
+  border-color: var(--color-accent-hover);
+  background: var(--color-accent-hover);
+}
+
+.btn-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-muted);
+}
+
+.btn-quiet:hover {
+  background: var(--color-surface);
+  color: var(--color-fg);
+}
+
+/* The loud red only on the confirm inside a destructive dialog. */
+.btn-danger {
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+  color: var(--color-danger-fg);
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  margin-bottom: var(--space-4);
+}
+
+.field label {
+  font-weight: 600;
+}
+
+.field input {
+  min-height: 36px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  font: inherit;
+}
+
+/* ---------- the gate ---------- */
+
+/* The gate is the login: one card in the middle of the page — the brand,
+   the form and the one way to make a user. */
+.gate {
+  display: grid;
+  align-content: center;
+  width: min(30rem, calc(100% - 2rem));
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: var(--space-4) 0;
+}
+
+.gate .view {
+  padding: clamp(20px, 4vw, 40px);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-raised);
+}
+
+.gate-brand {
+  margin-bottom: var(--space-5);
+}
+
+.gate-form {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.gate-form .btn {
+  justify-self: start;
+}
+
+/* ---------- alerts, states, the dialog ---------- */
+
+/* An alert is a card of one tone: the wash is the tone's, the danger's edge
+   is its own. The tone is a word in the class — the colour never carries the
+   meaning alone. */
+.alert {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  margin: 0 0 var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  animation: fade var(--duration) var(--ease-out);
+}
+
+.alert p {
+  margin: 0;
+}
+
+.alert .icon {
+  margin-top: 3px;
+  color: var(--color-muted);
+}
+
+.alert-info {
+  background: var(--color-accent-soft);
+}
+
+.alert-danger {
+  border-color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+
+.alert-danger .icon {
+  color: var(--color-danger);
+}
+
+.failure {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  margin: var(--space-4) 0;
+}
+
+.state {
+  margin: 0;
+  color: var(--color-muted);
+}
+
+/* Loading is a line, not a ring: a thin rule whose fill runs from end to
+   end. Under reduced motion it runs too, slower and in even time: nothing
+   else in the console turns. */
+.loading-line {
+  display: block;
+  width: min(16rem, 100%);
+  height: 2px;
+  margin-bottom: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-soft);
+  overflow: hidden;
+}
+
+.loading-line::after {
+  content: "";
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  animation: run 1.2s var(--ease-out) infinite;
+}
+
+.dialog {
+  width: min(440px, calc(100% - 32px));
+  max-height: 90dvh;
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  box-shadow: var(--shadow-dialog);
+}
+
+.dialog::backdrop {
+  background: var(--color-backdrop);
+}
+
+.dialog-body {
+  padding: var(--space-5);
+}
+
+.dialog-body h2 {
+  font-size: var(--text-xl);
+}
+
+.dialog-body p {
+  margin: 0;
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--color-border);
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes run {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(250%);
+  }
+}
+
+/* ---------- widths ---------- */
+
+@media (max-width: 960px) {
+  .panes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The rail is one control: the bar takes one row — the brand, the control
+   named for the current section, Sign out — and the sections are a list
+   under it, in their groups, while the control says open (aria-expanded,
+   `.menu-open` on the rail). The bar's row hugs its content; the brand's
+   «admin» and the buttons' padding give the row its room on a phone. Nothing
+   scrolls sideways. */
+@media (max-width: 760px) {
+  .shell {
+    display: block;
+  }
+
+  .rail {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .rail-brand {
+    order: 1;
+    min-height: 58px;
+    padding: 0 var(--space-4);
+  }
+
+  .rail .wordmark-sub {
+    display: none;
+  }
+
+  .rail .rail-menu {
+    display: inline-flex;
+  }
+
+  .rail-foot {
+    display: flex;
+    order: 2;
+    align-items: center;
+    margin-left: auto;
+    padding: 0 var(--space-4) 0 0;
+    border-top: 0;
+  }
+
+  .rail-foot .who {
+    display: none;
+  }
+
+  .bar-news {
+    display: block;
+  }
+
+  .rail .rail-nav {
+    display: none;
+    order: 3;
+    flex: 0 0 100%;
+    padding: var(--space-2) var(--space-4) var(--space-4);
+    border-top: 1px solid var(--color-border);
+  }
+
+  .rail.menu-open .rail-nav {
+    display: block;
+  }
+
+  .nav-group + .nav-group {
+    margin-top: var(--space-3);
+  }
+
+  .nav a {
+    padding: var(--space-2) 10px;
+  }
+
+  .rail-find-menu {
+    display: list-item;
+  }
+
+  .rail .rail-find {
+    display: none;
+  }
+
+  .rail-foot .btn,
+  .rail .rail-menu {
+    padding-right: var(--space-2);
+    padding-left: var(--space-2);
+  }
+
+  .topbar {
+    min-height: 43px;
+    padding: 0 var(--space-4);
+  }
+
+  .main {
+    padding: 24px 16px 40px;
+  }
+
+  .panes > *,
+  .playground,
+  .leg,
+  .figures {
+    padding: var(--space-4);
+  }
+}
+
+/* ---------- motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-line::after {
+    animation: run 2.4s linear infinite !important;
+  }
+}
+
+/* ---------- the search playground ---------- */
+
+/* Numbers that line up: scores, latencies, places. */
+.num {
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+/* The playground, a leg and the strip of figures are cards: a raised
+   surface, a border, the one radius. */
+.playground {
+  padding: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-raised);
+}
+
+.playground .field {
+  max-width: 60ch;
+}
+
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  border: 0;
+}
+
+.fields legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+  font-weight: 600;
+}
+
+.check,
+.fields-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.fields-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3) var(--space-4);
+}
+
+.fields-row label {
+  gap: var(--space-2);
+}
+
+.fields-row select {
+  min-height: 36px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  font: inherit;
+}
+
+/* The reranker's first choice is said by the server's two switches, a long
+   sentence: its select takes the row's width and never more. */
+.fields-row label.rerank,
+.fields-row label.rerank select {
+  max-width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  /* Under 760px the select takes a row of its own, its name above: the long
+     sentence of the first choice is read whole where the width allows it. */
+  .fields-row label.rerank {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    gap: var(--space-1);
+  }
+}
+
+/* One leg, one table: the legs sit side by side where the width allows and
+   never share an order. */
+.legs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr));
+  gap: var(--space-5);
+  margin: var(--space-5) 0;
+}
+
+.leg {
+  min-width: 0;
+  padding: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-raised);
+}
+
+.leg h2 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-lg);
+}
+
+.leg-head {
+  margin: 0 0 var(--space-3);
+  color: var(--color-muted);
+}
+
+.leg-note {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--color-warning);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+
+.leg-note .icon {
+  flex: none;
+  margin-top: 3px;
+}
+
+/* «What the agent gets»: the tool's shape of the answer, openable — the
+   raw form stays with the table it explains and wraps, never scrolls. */
+.agent-answer {
+  margin: var(--space-4) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--color-border);
+}
+
+.agent-answer summary {
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.agent-answer pre {
+  margin: var(--space-2) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The hit's margin is the signature move: place, score, source. */
+.hits {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--color-border);
+}
+
+.hit {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.hit-margin {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: start;
+}
+
+.hit-place,
+.hit-sub {
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.hit-score {
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.chip {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+
+.chip-source {
+  background: var(--color-accent-soft);
+}
+
+.hit-body {
+  min-width: 0;
+}
+
+.hit-heading {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-md);
+}
+
+/* The text as the agent reads it: its line breaks kept. */
+.hit-text {
+  margin: 0 0 var(--space-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.hit-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.hit-path {
+  font-family: var(--font-mono);
+  color: var(--color-fg);
+  overflow-wrap: anywhere;
+}
+
+.btn-sm {
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+.filters label {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.filters select,
+.usage-head select {
+  min-height: 32px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  font: inherit;
+  font-weight: 400;
+}
+
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  /* A table's first column stays while the rest scrolls inside the wrapper
+     (the narrow screen, and a wide table anywhere): the cell is sticky at the
+     wrapper's left edge, opaque on the wrapper's own surface. The
+     wrapper's cut edge is a rule of the strong border while more is to the
+     right: a cover the colour of the wrapper, scrolling with the content,
+     hides it where the table ends — a table that fits draws none. */
+  /* The wrapper's cut edge is a rule of the strong border while
+     more is to the right: a cover the colour of the wrapper, scrolling with
+     the content, hides it where the table ends — a table that fits draws
+     none. */
+  background:
+    linear-gradient(to left, var(--color-raised) 48px, transparent 48px) right 0 / 48px 100% no-repeat local,
+    linear-gradient(to left, var(--color-border-strong) 2px, transparent 2px) right 0 / 2px 100% no-repeat scroll;
+  background-color: var(--color-raised);
+}
+
+.table th:first-child,
+.table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+
+.table th:first-child {
+  background: var(--color-surface);
+}
+
+.table td:first-child {
+  background: var(--color-raised);
+}
+
+/* A table is laid out at the width of its wrapper, as before. What was broken
+   on a narrow screen was a column's least width: the automatic layout gives an
+   over-wide table's columns their least width, and a cell that breaks anywhere
+   let its column shrink to a character a line. A cell's least width is the
+   knob (below). */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.table th,
+.table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.table th {
+  background: var(--color-surface);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.table tbody tr:hover {
+  background: var(--color-surface);
+}
+
+.table tr:last-child > td {
+  border-bottom: 0;
+}
+
+.table th.num,
+.table td.num {
+  text-align: right;
+}
+
+/* A cell never narrows below its least width: four of its characters and its
+   side padding. A table whose columns fit in their least widths is laid out
+   as before; one whose columns do not scrolls inside its wrapper, every
+   column at its least width or wider — never collapsed. A longer least width
+   is a class of its own (`logs.css`: a path; `tokens.css`: the tool groups);
+   `--cell-pad` is the cell's side padding, here and under 760px. `:where`
+   keeps this the floor: a class's own `min-width` wins over it. */
+:where(.table th, .table td) {
+  --cell-pad: var(--space-3);
+  min-width: calc(4ch + 2 * var(--cell-pad));
+}
+
+.query-cell {
+  min-width: 16rem;
+  overflow-wrap: anywhere;
+}
+
+/* Under 760px a cell's side padding is the small one: a column of five
+   numbers — the hours of the latency — is whole on a 360 phone, where the
+   large one cut the table by a pixel and the edge said so. (After the cells'
+   rule: the same weight, the later one wins.) */
+@media (max-width: 760px) {
+  :where(.table th, .table td) {
+    --cell-pad: var(--space-2);
+  }
+
+  .table th,
+  .table td {
+    padding-right: var(--space-2);
+    padding-left: var(--space-2);
+  }
+}
+
+@media (max-width: 480px) {
+  .hit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hit-margin {
+    grid-auto-flow: column;
+    justify-content: start;
+    align-items: baseline;
+  }
+}
+
+/* The state screen: the strip of figures is a card; a figure is a rule with
+   its note, and under a wrong one its Issue line: the reason and the way
+   forward. No pulsing dot: the age is a line of text. */
+.state-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--space-3) var(--space-6);
+  margin: 0 0 var(--space-6);
+  padding: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-raised);
+}
+
+.figure {
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-border);
+  min-width: 0;
+}
+
+.figure dt {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+/* Each figure carries its own age beside its term — the time of the route it
+   was read from. The term is in capitals and the age is not: a time reads as
+   words. */
+.figure-age {
+  margin-left: var(--space-2);
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.figure dd {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+}
+
+.figure-value {
+  display: block;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--color-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.issue {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-2);
+  border-left: 2px solid var(--color-warning);
+  overflow-wrap: anywhere;
+}
+
+.issue strong {
+  color: var(--color-fg);
+}
+
+/* The release's line under State's figure: the news in the accent ink — 4.5:1
+   on the card in both themes — and everything else a quiet clause. The ask is
+   a quiet button; nothing pulses. */
+.release-note,
+.release-news {
+  margin: var(--space-1) 0 0;
+  color: var(--color-muted);
+}
+
+.release-news,
+.release-news strong {
+  color: var(--color-accent);
+}
+
+.release-news strong {
+  font-weight: 600;
+}
+
+.release-check {
+  margin-left: var(--space-2);
+}
+
+/* «Use of the models»: the head of the block carries the window's control at
+   its right. A row is named by its use, in the body's ink, and the model and
+   the host stand under the name in the muted ink: the name breaks at its
+   dash and the line between the model and the host, never inside an
+   identifier. A figure never breaks. */
+.usage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin: var(--space-5) 0 var(--space-2);
+}
+
+.usage-head h2 {
+  margin: 0;
+}
+
+.usage-head label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.usage-head select {
+  margin-left: var(--space-1);
+}
+
+.usage-table tbody th {
+  color: var(--color-fg);
+  font-weight: 400;
+  white-space: normal;
+}
+
+/* A row's name is on the row's own ground, on a hover on the row's own. */
+.usage-table tbody th:first-child {
+  background: var(--color-raised);
+}
+
+.usage-table tbody tr:hover th:first-child {
+  background: var(--color-surface);
+}
+
+.usage-table td.num {
+  white-space: nowrap;
+}
+
+.usage-sub {
+  display: block;
+  margin-top: var(--space-1);
+  font-family: var(--font-mono);
+  color: var(--color-muted);
+}
+
+/* An age on every screen — the component When: the mono, small. */
+.when {
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}

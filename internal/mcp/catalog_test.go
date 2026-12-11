@@ -1,0 +1,817 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The catalog is what every agent pays for before its first call, so it is measured as the client
+// receives it: the tools of a group set, as tools/list marshals them. TestCatalogTable prints the
+// table with -v; TestCatalogRatchet holds the numbers down, part by part; TestCatalogKeptBytes holds
+// the very bytes to a kept file.
+
+// allScopes is a token that may call everything.
+var allScopes = &store.Token{Name: tokenAll, Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}}
+
+// scopeProfile is a scope profile the catalog is measured under.
+type scopeProfile struct {
+	// name is the tables' name of it: read, write (read and write), all.
+	name string
+	// fixture is the token newFixture mints with these scopes.
+	fixture string
+	scopes  []string
+}
+
+// scopeProfiles are the scope profiles of every table, in their order.
+var scopeProfiles = []scopeProfile{
+	{name: "read", fixture: tokenReader, scopes: []string{store.ScopeRead}},
+	{name: "write", fixture: tokenWriter, scopes: []string{store.ScopeRead, store.ScopeWrite}},
+	{name: tokenAll, fixture: tokenAdmin, scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}},
+}
+
+// token is a token of the profile, for a measurement that needs no service.
+func (p scopeProfile) token() *store.Token {
+	return &store.Token{Name: p.fixture, Scopes: p.scopes}
+}
+
+// coreTools is the core profile: search, get, put, edit and whoami — what one
+// agent needs to read and write memory.
+var coreTools = []string{searchTool.Name, getTool.Name, putTool.Name, editTool.Name, whoamiTool.Name}
+
+// listedTools is tools/list as a client of the token receives it, over the
+// SDK's own transport: the exact bytes on the wire.
+func listedTools(t *testing.T, tok *store.Token, groups []string) (tools *gomcp.ListToolsResult, instructions string) {
+	t.Helper()
+	return servedTools(t, New(nil, Options{Version: testVersion, Groups: groups}), tok)
+}
+
+// servedTools is tools/list and the instructions as a client of the token receives srv.
+func servedTools(t *testing.T, srv *Server, tok *store.Token) (tools *gomcp.ListToolsResult, instructions string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	ct, st := gomcp.NewInMemoryTransports()
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, tok, st) }()
+	client := gomcp.NewClient(&gomcp.Implementation{Name: "measure", Version: "0"}, nil)
+	cs, err := client.Connect(ctx, ct, &gomcp.ClientSessionOptions{ProtocolVersion: revision})
+	require.NoError(t, err)
+	res, err := cs.ListTools(ctx, nil)
+	require.NoError(t, err)
+	require.NoError(t, cs.Close())
+	cancel()
+	require.NoError(t, <-done)
+	return res, cs.InitializeResult().Instructions
+}
+
+// catalogSizes is a tool's entry, part by part, in compact JSON bytes.
+type catalogSizes struct {
+	name, description, input, output, annotations, total int
+}
+
+// hundredthsPerToken: the catalog measures 4.21 bytes a token under
+// o200k_base (measured 2026-12-05, a proxy — no tokenizer of the agents'
+// models is at hand). A test carries no tokenizer, so its tokens are bytes
+// divided by this, and are said as an estimate.
+const hundredthsPerToken = 421
+
+// estTokens is the estimate of a byte count's tokens.
+func estTokens(size int) int { return (size*100 + hundredthsPerToken/2) / hundredthsPerToken }
+
+func measure(tool *gomcp.Tool) catalogSizes {
+	size := func(v any) int {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return 1 << 30
+		}
+		return len(raw)
+	}
+	return catalogSizes{
+		name: size(tool.Name), description: size(tool.Description), input: size(tool.InputSchema),
+		output: size(tool.OutputSchema), annotations: size(tool.Annotations), total: size(tool),
+	}
+}
+
+// catalogSum is a listing's tools, part by part, added up.
+func catalogSum(tools *gomcp.ListToolsResult) (sum catalogSizes) {
+	for _, tool := range tools.Tools {
+		s := measure(tool)
+		sum.name += s.name
+		sum.description += s.description
+		sum.input += s.input
+		sum.output += s.output
+		sum.annotations += s.annotations
+		sum.total += s.total
+	}
+	return sum
+}
+
+// groupSets are the configurations the catalog is measured under: every group, memory alone (the floor:
+// it is always on), memory with one more, and core — the tools every agent needs, a name a group list
+// holds. own is a token's tool groups that name the same set on a server of every group: the tables'
+// last column, which must be the installation's own bytes. Nil: no list of the token's own.
+var groupSets = []struct {
+	name   string
+	groups []string
+	own    []string
+}{
+	{groupsAll, nil, nil},
+	{GroupMemory, []string{GroupMemory}, []string{GroupMemory}},
+	{groupsMemoryLint, []string{GroupMemory, GroupLint}, []string{GroupMemory, GroupLint}},
+	{"memory+tasks", []string{GroupMemory, GroupTasks}, []string{GroupMemory, GroupTasks}},
+	{GroupCore, []string{GroupCore}, []string{GroupCore}},
+}
+
+// catalogBytes is the size of a group set's tools/list result, compact.
+func catalogBytes(t *testing.T, groups []string) (tools *gomcp.ListToolsResult, instructions string, size int) {
+	t.Helper()
+	tools, instructions = listedTools(t, allScopes, groups)
+	raw, err := json.Marshal(tools)
+	require.NoError(t, err)
+	return tools, instructions, len(raw)
+}
+
+// listedBytes is a profile's tools/list as the tables measure it: the
+// listing over the SDK's in-memory transport, re-encoded by the test.
+func listedBytes(t *testing.T, tok *store.Token, groups []string) int {
+	t.Helper()
+	tools, _ := listedTools(t, tok, groups)
+	raw, err := json.Marshal(tools)
+	require.NoError(t, err)
+	return len(raw)
+}
+
+// withGroups is the profile's token with tool groups of its own.
+func (p scopeProfile) withGroups(own []string) *store.Token {
+	tok := p.token()
+	tok.ToolGroups = slices.Clone(own)
+	return tok
+}
+
+// TestCatalogTable prints, with -v, what the catalog costs: the server's
+// instructions, then per group set its tools part by part, then the same per
+// scope profile. Bytes are exact; a token figure is an estimate (bytes
+// divided by 4.21: o200k_base's measure of the catalog — no tokenizer in a
+// test). Run it with
+//
+//	go test -run TestCatalogTable -v ./internal/mcp/
+func TestCatalogTable(t *testing.T) {
+	_, instructions, _ := catalogBytes(t, nil)
+	fmt.Printf("catalog: instructions %d bytes (about %d tokens; %d words)\n", len(instructions), estTokens(len(instructions)), len(strings.Fields(instructions)))
+	for _, set := range groupSets {
+		tools, _, total := catalogBytes(t, set.groups)
+		fmt.Printf("\ncatalog: %s — %d tools, tools/list %d bytes (about %d tokens)\n", set.name, len(tools.Tools), total, estTokens(total))
+		fmt.Printf("  %-18s %5s %5s %5s %5s %6s %5s %6s %6s\n", "tool", keyName, "desc", "in", "out", "annot", "total", "~tok", "")
+		for _, tool := range tools.Tools {
+			s := measure(tool)
+			fmt.Printf("  %-18s %5d %5d %5d %5d %6d %5d %6d\n", tool.Name, s.name, s.description, s.input, s.output, s.annotations, s.total, estTokens(s.total))
+		}
+		sum := catalogSum(tools)
+		fmt.Printf("  %-18s %5d %5d %5d %5d %6d %5d %6d  (envelope: %d)\n", "sum", sum.name, sum.description, sum.input, sum.output, sum.annotations, sum.total, estTokens(sum.total), total-sum.total)
+		for _, part := range []struct {
+			name string
+			n    int
+		}{{"descriptions", sum.description}, {"input schemas", sum.input}, {"output schemas", sum.output}, {"annotations", sum.annotations}} {
+			fmt.Printf("  %-18s %5d bytes, about %d tokens (%d%%)\n", part.name, part.n, estTokens(part.n), (part.n*100+total/2)/total)
+		}
+	}
+
+	// The same catalog per scope profile: what a read token, a read + write
+	// token and a token with every scope pays under each group set.
+	fmt.Printf("\ncatalog: tools/list bytes, about tokens (tools) per scope profile — read | read+write | all\n")
+	// CAPSA_CATALOG_DUMP names a directory: every cell's tools/list is
+	// written there as compact JSON (<group set>.<profile>.json), for a
+	// tokenizer outside the test.
+	dump := os.Getenv("CAPSA_CATALOG_DUMP")
+	for _, set := range groupSets {
+		cells := make([]string, 3)
+		for i, p := range scopeProfiles {
+			tools, _ := listedTools(t, p.token(), set.groups)
+			raw, err := json.Marshal(tools)
+			require.NoError(t, err)
+			if dump != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(dump, set.name+"."+p.name+".json"), raw, 0o644))
+			}
+			cells[i] = fmt.Sprintf("%6d, ~%5d (%2d)", len(raw), estTokens(len(raw)), len(tools.Tools))
+		}
+		fmt.Printf("  %-20s %s\n", set.name, strings.Join(cells, " | "))
+		// The same set as a token's own groups, on a server of every group:
+		// the installation's narrowing and the token's are one catalog.
+		if set.own != nil {
+			own := make([]string, 3)
+			for i, p := range scopeProfiles {
+				size := listedBytes(t, p.withGroups(set.own), nil)
+				own[i] = fmt.Sprintf("%6d", size)
+				assert.Equal(t, size, listedBytes(t, p.token(), set.groups), "%s/%s: a token given %v on a server of every group is shown what CAPSA_TOOLS=%s shows", set.name, p.name, set.own, set.name)
+			}
+			fmt.Printf("  %-20s %s  (a token's groups)\n", "  as "+set.name, strings.Join(own, " | "))
+		}
+	}
+
+	// The core profile — search, get, put, edit and whoami — in the measure docs/mcp.md §3 quotes: the
+	// entries of every group's listing with the other tools left out, in an empty envelope (139 B under
+	// the wire's: §3a). As a group list it is `core`, above, on the server's side and on the token's.
+	core := coreTools
+	fmt.Printf("\ncatalog: the core profile (%s), an empty envelope — read | read+write | all\n", strings.Join(core, ", "))
+	coreCells := make([]string, 0, 3)
+	for _, p := range scopeProfiles {
+		all, _ := listedTools(t, p.token(), nil)
+		only := &gomcp.ListToolsResult{}
+		for _, tool := range all.Tools {
+			if slices.Contains(core, tool.Name) {
+				only.Tools = append(only.Tools, tool)
+			}
+		}
+		raw, err := json.Marshal(only)
+		require.NoError(t, err)
+		if dump != "" {
+			require.NoError(t, os.WriteFile(filepath.Join(dump, "core."+p.name+".json"), raw, 0o644))
+		}
+		coreCells = append(coreCells, fmt.Sprintf("%6d, ~%5d (%2d)", len(raw), estTokens(len(raw)), len(only.Tools)))
+	}
+	fmt.Printf("  %-20s %s\n", GroupCore, strings.Join(coreCells, " | "))
+}
+
+// The ratchet: a description is within 50 words and says when to reach for its
+// tool, and a group set's catalog does not grow past its ceiling — the measured
+// bytes plus a margin — as a whole and part by part: descriptions, input
+// schemas, output schemas and annotations each have their own, so a diet in one
+// cannot pay for growth in another. A tool that needs more says so here, with
+// its reason, and the number moves.
+const maxDescriptionWords = 50
+
+// catalogCeiling is one group set's ceilings, in compact JSON bytes. A
+// part's is its measured bytes plus 3 %, to the next ten; the total keeps
+// the ceiling it had. Each comment carries the measurement a ceiling was
+// set from: bytes, and tokens at 4.21 B/t (an estimate, as TestCatalogTable's).
+type catalogCeiling struct{ total, descriptions, input, output, annotations int }
+
+var catalogCeilings = map[string]catalogCeiling{
+	groupsAll:        {26552, 3730, 10390, 9820, 1180}, // 26 543 B, ~6 305 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema, 630 bytes; where's bounds in two schemas, 142 bytes; descriptions 3 728, input 10 382, output 9 811, annotations 1 180
+	GroupMemory:      {14035, 1970, 6662, 3950, 600},   // 14 026 B, ~3 332 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema; where's bounds in two schemas, 142 bytes; descriptions 1 969, input 6 654, output 3 948, annotations 595
+	groupsMemoryLint: {18663, 2490, 7402, 7000, 760},   // 18 654 B, ~4 431 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema; where's bounds in two schemas, 142 bytes; descriptions 2 487, input 7 394, output 6 995, annotations 751
+	"memory+tasks":   {21924, 3210, 9650, 6770, 1030},  // 21 915 B, ~5 205 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema; where's bounds in two schemas, 142 bytes; descriptions 3 210, input 9 642, output 6 764, annotations 1 024
+	GroupCore:        {9809, 1250, 4622, 2970, 380},    // 9 800 B, ~2 328 tokens at 4.21 B/t, 2026-12-11: tags_match in memory_search's schema; where's bounds in two schemas, 71 bytes; descriptions 1 242, input 4 614, output 2 968, annotations 376
+}
+
+// everyTool is every tool, registered or waiting for the service: the cap
+// holds for the ones that will register too.
+func everyTool() []*gomcp.Tool {
+	return []*gomcp.Tool{searchTool, getTool, listTool, putTool, deprecateTool, whoamiTool, editTool, changesTool,
+		lintTool, healthTool, taskListTool, taskClaimTool, taskCreateTool, taskUpdateTool, taskNoteTool}
+}
+
+func TestCatalogRatchet(t *testing.T) {
+	for _, tool := range everyTool() {
+		words := len(strings.Fields(tool.Description))
+		assert.LessOrEqual(t, words, maxDescriptionWords, "%s's description is within %d words", tool.Name, maxDescriptionWords)
+		assert.Contains(t, tool.Description, " ", "%s has a description", tool.Name)
+	}
+	// The sentences a model needs to pick a tool right, each one a wrong call it prevents: a diet must not
+	// bring a wrong call back.
+	for tool, needs := range map[*gomcp.Tool][]string{
+		searchTool:     {"any language", "low_confidence"},
+		getTool:        {"trimmed", "offset=next_offset"},
+		putTool:        {"frontmatter", "new version", "answers near"},
+		changesTool:    {"since a cursor", "never content"},
+		lintTool:       {"Changes nothing unless fix is apply"},
+		healthTool:     {"okf_lint", "changes nothing"},
+		taskClaimTool:  {"renewed", "task:null", "lease_expires_at"},
+		editTool:       {"frontmatter stays"},
+		taskCreateTool: {toolTaskClaim},
+	} {
+		for _, need := range needs {
+			assert.Contains(t, tool.Description, need, "%s's description keeps %q", tool.Name, need)
+		}
+	}
+	// Every description opens with its when — the agreement (server.go) says why a tool is
+	// reached for, the catalog says when — and a diet must not take it away.
+	for tool, when := range map[*gomcp.Tool]string{
+		searchTool:     "at the start of any task",
+		getTool:        "when a search names its path",
+		listTool:       "To see what a folder holds",
+		changesTool:    "To refetch what moved",
+		putTool:        "Before a context is lost",
+		deprecateTool:  "When a concept is wrong or replaced",
+		whoamiTool:     "To learn the bundles this token reaches",
+		editTool:       "When one section changes",
+		lintTool:       "Before you store a draft",
+		healthTool:     "Before a cleanup",
+		taskCreateTool: "When the user speaks of a task",
+		taskListTool:   "To see what is open",
+		taskClaimTool:  "before you work it",
+		taskUpdateTool: "When the work is done, fails or changes hands",
+		taskNoteTool:   "As you work, under your claim",
+		grepTool:       "when the words are known",
+	} {
+		assert.Contains(t, tool.Description, when, "%s's description says when: %q", tool.Name, when)
+	}
+	assert.False(t, lintTool.Annotations.ReadOnlyHint, "okf_lint writes on fix: apply: not read-only")
+	assert.True(t, healthTool.Annotations.ReadOnlyHint, "memory_health reads alone")
+	for _, set := range groupSets {
+		t.Run(set.name, func(t *testing.T) {
+			tools, instructions, size := catalogBytes(t, set.groups)
+			assert.LessOrEqual(t, len(instructions), maxInstructionsChars, "the instructions enter every client's context")
+			// The rules every scope set reads; the task's and the store's only where their tools are
+			// listed (TestAgreementNamesNoToolOutsideTheCatalog).
+			for _, need := range []string{ruleSearch, ruleTheStore, ruleNothingSensitive, agreementClosing} {
+				assert.Contains(t, instructions, need, "the instructions say %q", need)
+			}
+			if slices.ContainsFunc(tools.Tools, func(tool *gomcp.Tool) bool { return tool.Name == toolTaskCreate }) {
+				assert.Contains(t, instructions, ruleTask, "a set with task_create reads the task's rule")
+			}
+			assert.Contains(t, instructions, ruleStore, "a token that can store reads the store's rule")
+			sum := catalogSum(tools)
+			ceiling := catalogCeilings[set.name]
+			for _, part := range []struct {
+				name      string
+				got, most int
+			}{
+				{"tools/list", size, ceiling.total},
+				{"the descriptions", sum.description, ceiling.descriptions},
+				{"the input schemas", sum.input, ceiling.input},
+				{"the output schemas", sum.output, ceiling.output},
+				{"the annotations", sum.annotations, ceiling.annotations},
+			} {
+				assert.LessOrEqual(t, part.got, part.most, "%s of %s grew past its ceiling (%d); measure, cut, or move the number with a reason", part.name, set.name, part.most)
+			}
+			for _, tool := range tools.Tools {
+				// A read carries no write hint; an output schema carries no
+				// validation-only key.
+				if tool.Annotations != nil && tool.Annotations.ReadOnlyHint {
+					assert.Nil(t, tool.Annotations.DestructiveHint, "%s: a read carries no write hint", tool.Name)
+				}
+				slimmed(t, tool.OutputSchema)
+			}
+		})
+	}
+}
+
+// slimmed is an output schema as the catalog carries it: no `required`, no
+// `additionalProperties`, nowhere.
+func slimmed(t *testing.T, schema any) {
+	t.Helper()
+	raw, err := json.Marshal(schema)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"required"`)
+	assert.NotContains(t, string(raw), `"additionalProperties"`)
+}
+
+// TestParameterRatchet holds the parameters as a stand of agents left them (docs/mcp.md §6): a
+// parameter carries a description only for a call an agent got wrong — one nobody misgave says
+// nothing, and the catalog does not grow by prose — and `bundle` stays required wherever the tool's
+// job is within one bundle. The table is tool → the parameters without a description (alphabetical)
+// | the required ones (the schema's order).
+func TestParameterRatchet(t *testing.T) {
+	// The three descriptions a stand of agents corrected: the type filter is an exact match (one agent gave
+	// `note` for `Note`: 0 hits), okf_lint refuses a bundle beside a draft (three calls), and the work of
+	// a task goes in its body, not its description (one agent).
+	corrected := map[string]map[string]string{
+		searchTool.Name:     {keyType: "case-sensitive"},
+		lintTool.Name:       {keyBundle: "never together with content"},
+		taskCreateTool.Name: {keyDescription: "goes in body"},
+	}
+	table := map[string][2]string{
+		toolMemorySearch:    {"include_deprecated", "query"},
+		toolMemoryGet:       {hintBundlePath, hintBundlePath},
+		toolMemoryList:      {"bundle include_deprecated", keyBundle},
+		toolMemoryChanges:   {"", ""},
+		toolMemoryWhoami:    {"", ""},
+		toolMemoryEdit:      {hintBundlePath, "bundle path section"},
+		toolMemoryStore:     {hintBundlePath, "bundle path content"},
+		toolMemoryDeprecate: {hintBundlePath, hintBundlePath},
+		toolOKFLint:         {"", ""},
+		toolMemoryHealth:    {"", ""}, // the lint group's read: a bundle named or none
+		toolTaskList:        {keyBundle, keyBundle},
+		toolTaskClaim:       {keyBundle, keyBundle},
+		toolTaskCreate:      {keyBundle, "bundle title"},
+		toolTaskUpdate:      {"action bundle path", "bundle path action"},
+		toolTaskNote:        {hintBundlePath, "bundle path text"}, // the task journal's tool
+	}
+	require.Len(t, table, len(everyTool()))
+	undescribed, withBundle := 0, 0
+	for _, tool := range everyTool() {
+		var schema struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+			Required []string `json:"required"`
+		}
+		raw, err := json.Marshal(tool.InputSchema)
+		require.NoError(t, err, tool.Name)
+		require.NoError(t, json.Unmarshal(raw, &schema), tool.Name)
+		row, ok := table[tool.Name]
+		require.True(t, ok, "%s is in the table", tool.Name)
+		var bare []string
+		for name, p := range schema.Properties {
+			if p.Description == "" {
+				bare = append(bare, name)
+				continue
+			}
+			if want, is := corrected[tool.Name][name]; is {
+				assert.Contains(t, p.Description, want, "%s's %s keeps its correction", tool.Name, name)
+			}
+		}
+		slices.Sort(bare)
+		assert.Equal(t, row[0], strings.Join(bare, " "), "%s: the parameters without a description", tool.Name)
+		assert.Equal(t, row[1], strings.Join(schema.Required, " "), "%s: the required parameters", tool.Name)
+		undescribed += len(bare)
+		if slices.Contains(schema.Required, keyBundle) {
+			withBundle++
+		}
+	}
+	assert.Equal(t, 19, undescribed, "the parameters without a description") // 17 + task_note's bundle and path
+	assert.Equal(t, 10, withBundle, "the tools that require bundle")         // 9 + task_note
+}
+
+// catalogKept is the file the catalog's exact bytes are kept in: the instructions, and tools/list for
+// every group set of groupSets, every scope profile of scopeProfiles and the core profile — the result
+// as a client receives it over HTTP, byte for byte. TestCatalogKeptBytes asks the server again and
+// compares, so one added word is a line in a pull request. A deliberate change of the catalog rewrites
+// the file with CAPSA_CATALOG_KEEP=1 go test -run TestCatalogKeptBytes ./internal/mcp/ and commits it;
+// docs/mcp.md §3a is held to the file by TestCatalogBytesDocument.
+const catalogKept = "testdata/catalog_bytes.json"
+
+// docsFile is the document whose §3a carries the kept file's numbers.
+const docsFile = "../../docs/mcp.md"
+
+// catalogKeptFile is the kept file.
+type catalogKeptFile struct {
+	InstructionsBytes int    `json:"instructions_bytes"`
+	Instructions      string `json:"instructions"`
+	// The agreement as a token without the task tools reads it: four rules.
+	InstructionsFourBytes int    `json:"instructions_four_bytes"`
+	InstructionsFour      string `json:"instructions_four"`
+	// The agreement as a token that cannot store reads it: three rules.
+	InstructionsThreeBytes int           `json:"instructions_three_bytes"`
+	InstructionsThree      string        `json:"instructions_three"`
+	Cells                  []catalogCell `json:"cells"`
+}
+
+// cell is the profile's cell of the file, or nil.
+func (f catalogKeptFile) cell(set, profile string) *catalogCell {
+	for i := range f.Cells {
+		if f.Cells[i].Set == set && f.Cells[i].Profile == profile {
+			return &f.Cells[i]
+		}
+	}
+	return nil
+}
+
+// catalogCell is one profile's tools/list: Bytes is the length of ToolsList. The core cells are what
+// CAPSA_TOOLS=core answers a token without groups of its own (catalogLive asserts the two are one).
+type catalogCell struct {
+	Set       string          `json:"set"`
+	Profile   string          `json:"profile"`
+	Tools     int             `json:"tools"`
+	Bytes     int             `json:"bytes"`
+	ToolsList json.RawMessage `json:"tools_list"`
+}
+
+// encodeKept writes the kept file: a number a line, and a cell's tools_list
+// on a line of its own, compact — a change to the catalog is two lines of a
+// pull request's diff.
+func encodeKept(f catalogKeptFile) ([]byte, error) {
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "{\n  \"instructions_bytes\": %d,\n  \"instructions\": ", f.InstructionsBytes)
+	instructions, err := json.Marshal(f.Instructions)
+	if err != nil {
+		return nil, err
+	}
+	b.Write(instructions)
+	b.WriteString(",\n  \"instructions_four_bytes\": ")
+	fmt.Fprintf(&b, "%d", f.InstructionsFourBytes)
+	b.WriteString(",\n  \"instructions_four\": ")
+	four, err := json.Marshal(f.InstructionsFour)
+	if err != nil {
+		return nil, err
+	}
+	b.Write(four)
+	b.WriteString(",\n  \"instructions_three_bytes\": ")
+	fmt.Fprintf(&b, "%d", f.InstructionsThreeBytes)
+	b.WriteString(",\n  \"instructions_three\": ")
+	three, err := json.Marshal(f.InstructionsThree)
+	if err != nil {
+		return nil, err
+	}
+	b.Write(three)
+	b.WriteString(",\n  \"cells\": [\n")
+	for i, c := range f.Cells {
+		if i > 0 {
+			b.WriteString(",\n")
+		}
+		fmt.Fprintf(&b, "    {\"set\": %q, \"profile\": %q, \"tools\": %d, \"bytes\": %d,\n     \"tools_list\": ", c.Set, c.Profile, c.Tools, c.Bytes)
+		b.Write(c.ToolsList)
+		b.WriteByte('}')
+	}
+	b.WriteString("\n  ]\n}\n")
+	return b.Bytes(), nil
+}
+
+// readKept is the kept file — and it must be the file encodeKept writes.
+func readKept(t *testing.T) catalogKeptFile {
+	t.Helper()
+	raw, err := os.ReadFile(catalogKept)
+	require.NoError(t, err)
+	var kept catalogKeptFile
+	require.NoError(t, json.Unmarshal(raw, &kept), "%s parses", catalogKept)
+	again, err := encodeKept(kept)
+	require.NoError(t, err)
+	require.Equal(t, string(raw), string(again), "%s is not as the test writes it: rewrite it with CAPSA_CATALOG_KEEP=1", catalogKept)
+	return kept
+}
+
+// catalogLive is the kept file's content as a server answers it today:
+// tools/list over HTTP — the bytes of the result, unchanged — for every
+// group set and scope profile, the core profile beside, and the instructions
+// from server/discover.
+func catalogLive(t *testing.T, f *fixture) catalogKeptFile {
+	t.Helper()
+	listing := func(srv *Server, token string) []byte {
+		t.Helper()
+		e := &endpoint{t: t, url: served(t, srv), token: token}
+		status, raw := e.request("tools/list", "")
+		require.Equal(t, http.StatusOK, status)
+		var env struct {
+			Result json.RawMessage `json:"result"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(raw), &env), "the answer is a JSON-RPC envelope")
+		return env.Result
+	}
+	names := func(raw []byte) []string {
+		var res gomcp.ListToolsResult
+		require.NoError(t, json.Unmarshal(raw, &res))
+		list := make([]string, 0, len(res.Tools))
+		for _, tool := range res.Tools {
+			list = append(list, tool.Name)
+		}
+		return list
+	}
+	count := func(raw []byte) int { return len(names(raw)) }
+	live := catalogKeptFile{}
+	// The core profile is a group list: the file's core cells are the server's answer to CAPSA_TOOLS=core,
+	// and a token given core on a server of every group is shown the same bytes — asserted here.
+	own := map[string]string{} // a scope profile → a token given core
+	for _, p := range scopeProfiles {
+		var err error
+		own[p.name], _, err = f.svc.CreateTokenWithGroups(t.Context(), testCompany, "core-"+p.fixture, p.scopes, nil, []string{GroupCore})
+		require.NoError(t, err)
+	}
+	every := New(f.svc, Options{Version: testVersion})
+	for _, set := range groupSets {
+		srv := New(f.svc, Options{Version: testVersion, Groups: set.groups})
+		for _, p := range scopeProfiles {
+			raw := listing(srv, f.plain[p.fixture])
+			if set.name == GroupCore {
+				require.Equal(t, listing(every, own[p.name]), raw, "%s: a token given core and CAPSA_TOOLS=core are one catalog on the wire", p.name)
+			}
+			live.Cells = append(live.Cells, catalogCell{Set: set.name, Profile: p.name, Tools: count(raw), Bytes: len(raw), ToolsList: raw})
+		}
+	}
+	// The instructions are server/discover's answer (docs/mcp.md §1): the five rules to a token with
+	// the task tools and the store, the four to one without the task tools, the three to one that
+	// cannot store.
+	discover := func(srv *Server, token string) string {
+		t.Helper()
+		_, env := (&endpoint{t: t, url: served(t, srv), token: token}).rpc("server/discover", "")
+		require.False(t, env.Result.IsError, "server/discover answers")
+		require.NotEmpty(t, env.Result.Instructions, "server/discover carries the instructions")
+		return env.Result.Instructions
+	}
+	live.Instructions = discover(every, f.plain[tokenAdmin])
+	live.InstructionsBytes = len(live.Instructions)
+	live.InstructionsFour = discover(New(f.svc, Options{Version: testVersion, Groups: []string{GroupMemory}}), f.plain[tokenWriter])
+	live.InstructionsFourBytes = len(live.InstructionsFour)
+	live.InstructionsThree = discover(every, f.plain[tokenReader])
+	live.InstructionsThreeBytes = len(live.InstructionsThree)
+	return live
+}
+
+// catalogDifference names, for two tools/list results, the tools whose entry
+// differs and their bytes — the file's, then today's — and where the two
+// part.
+func catalogDifference(file, today []byte) string {
+	var a, b gomcp.ListToolsResult
+	if err := json.Unmarshal(file, &a); err != nil {
+		return "the kept cell is not a listing: " + err.Error()
+	}
+	if err := json.Unmarshal(today, &b); err != nil {
+		return "today's answer is not a listing: " + err.Error()
+	}
+	size := func(tools []*gomcp.Tool) map[string]int {
+		sizes := make(map[string]int, len(tools))
+		for _, tool := range tools {
+			sizes[tool.Name] = measure(tool).total
+		}
+		return sizes
+	}
+	inFile, now := size(a.Tools), size(b.Tools)
+	var lines []string
+	seen := map[string]bool{}
+	for i := range b.Tools {
+		name := b.Tools[i].Name
+		seen[name] = true
+		if inFile[name] != now[name] {
+			lines = append(lines, fmt.Sprintf("  %s: %d → %d bytes (%+d)", name, inFile[name], now[name], now[name]-inFile[name]))
+		}
+	}
+	for i := range a.Tools {
+		if name := a.Tools[i].Name; !seen[name] {
+			lines = append(lines, fmt.Sprintf("  %s: %d → 0 bytes (%d)", name, inFile[name], -inFile[name]))
+		}
+	}
+	return strings.Join(lines, "\n") + "\n" + firstDifference(file, today)
+}
+
+// firstDifference is where two listings part, with a window of each side.
+func firstDifference(file, today []byte) string {
+	i := 0
+	for i < len(file) && i < len(today) && file[i] == today[i] {
+		i++
+	}
+	window := func(s []byte) string {
+		return "…" + strings.ToValidUTF8(string(s[max(0, i-40):min(len(s), i+60)]), "�") + "…"
+	}
+	return fmt.Sprintf("they part at byte %d\n  file: %s\n  today: %s", i, window(file), window(today))
+}
+
+// TestCatalogKeptBytes holds the catalog to the kept file, byte for byte:
+// the instructions and every profile's tools/list, as a client receives them
+// from a server of the fixture's.
+func TestCatalogKeptBytes(t *testing.T) {
+	live := catalogLive(t, newFixture(t))
+	if os.Getenv("CAPSA_CATALOG_KEEP") != "" {
+		raw, err := encodeKept(live)
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(filepath.Dir(catalogKept), 0o755))
+		require.NoError(t, os.WriteFile(catalogKept, raw, 0o644))
+		t.Logf("%s is written: %d cells — commit it", catalogKept, len(live.Cells))
+	}
+	kept := readKept(t)
+	assert.Equal(t, kept.Instructions, live.Instructions, "the instructions")
+	assert.Equal(t, kept.InstructionsBytes, live.InstructionsBytes, "the instructions' bytes")
+	assert.Equal(t, kept.InstructionsFour, live.InstructionsFour, "the four rules")
+	assert.Equal(t, kept.InstructionsFourBytes, live.InstructionsFourBytes, "the four rules' bytes")
+	assert.Equal(t, kept.InstructionsThree, live.InstructionsThree, "the three rules")
+	assert.Equal(t, kept.InstructionsThreeBytes, live.InstructionsThreeBytes, "the three rules' bytes")
+	require.Len(t, kept.Cells, len(live.Cells), "a cell a profile")
+	for i := range live.Cells {
+		want, got := live.Cells[i], kept.Cells[i]
+		assert.Equal(t, want.Set, got.Set, "cell %d", i)
+		assert.Equal(t, want.Profile, got.Profile, "cell %d", i)
+		if got.Bytes != want.Bytes || got.Tools != want.Tools {
+			t.Errorf("%s/%s: the file says %d tools, %d bytes; the server answers %d tools, %d bytes (%+d)",
+				got.Set, got.Profile, got.Tools, got.Bytes, want.Tools, want.Bytes, want.Bytes-got.Bytes)
+		}
+		if !bytes.Equal(got.ToolsList, want.ToolsList) {
+			t.Errorf("%s/%s: tools/list is not the kept file's —\n%s", got.Set, got.Profile, catalogDifference(got.ToolsList, want.ToolsList))
+		}
+	}
+	// The measure of TestCatalogTable and TestCatalogRatchet — the listing over the SDK's in-memory
+	// transport, re-encoded by the test — is the wire's bytes plus what escaping adds: json.Marshal
+	// writes `<`, `>` and `&` as six bytes where the wire carries one. So a table's number and a ceiling
+	// speak of the kept file's within that — the same for a read token, whose catalog carries none of
+	// the three.
+	escaped := func(raw []byte) int {
+		return 5 * (bytes.Count(raw, []byte(`\u0026`)) + bytes.Count(raw, []byte(`\u003c`)) + bytes.Count(raw, []byte(`\u003e`)))
+	}
+	for _, set := range groupSets {
+		for _, p := range scopeProfiles {
+			tools, _ := listedTools(t, p.token(), set.groups)
+			raw, err := json.Marshal(tools)
+			require.NoError(t, err)
+			cell := live.cell(set.name, p.name)
+			require.NotNil(t, cell)
+			assert.Equal(t, len(raw)-escaped(raw), cell.Bytes, "%s/%s: the table's bytes are the wire's once escaping is undone", set.name, p.name)
+			// A token's own groups name the same catalog: the wire's bytes
+			// of every group's listing met with them are the installation's.
+			if set.own != nil {
+				tools, _ := listedTools(t, p.withGroups(set.own), nil)
+				raw, err := json.Marshal(tools)
+				require.NoError(t, err)
+				assert.Equal(t, cell.Bytes, len(raw)-escaped(raw), "%s/%s: a token given %v is shown what the installation's groups show", set.name, p.name, set.own)
+			}
+		}
+	}
+}
+
+// docsSection is the text of docs/mcp.md under the heading that starts with
+// prefix, up to the next heading.
+func docsSection(t *testing.T, prefix string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(docsFile)
+	require.NoError(t, err)
+	lines := strings.Split(string(raw), "\n")
+	start := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, prefix) })
+	require.NotEqual(t, -1, start, "%s has a heading that starts with %q", docsFile, prefix)
+	end := len(lines)
+	if next := slices.IndexFunc(lines[start+1:], func(l string) bool { return strings.HasPrefix(l, "## ") }); next >= 0 {
+		end = start + 1 + next
+	}
+	return lines[start:end]
+}
+
+// docCell is a line of the table in docs/mcp.md §3a as docRow reads it.
+type docCell struct {
+	set, profile string
+	tools, size  int
+	own          int // the bytes as a token's own groups; -1 on a line of four cells
+}
+
+// docRow is a line of the table in docs/mcp.md §3a — a group set, a scope
+// profile, its tools, its bytes and its bytes as a token's own groups — and
+// ok false for any other line: the header, the rule, prose. A number is read
+// without its separator; an em dash is none (-1); a line of four cells has
+// no column of a token's groups (own is -1).
+func docRow(line string) (docCell, bool) {
+	none := docCell{tools: -1, size: -1, own: -1}
+	line = strings.TrimSpace(line)
+	if !strings.HasPrefix(line, "|") || !strings.HasSuffix(line, "|") {
+		return none, false
+	}
+	cells := strings.Split(strings.Trim(line, "|"), "|")
+	if len(cells) != 4 && len(cells) != 5 {
+		return none, false
+	}
+	row := docCell{own: -1}
+	if len(cells) == 5 {
+		row.own = number(cells[4])
+	}
+	text := strings.TrimSpace
+	row.set, row.profile = text(cells[0]), text(cells[1])
+	if row.set != "—" && !strings.HasPrefix(row.set, "`") {
+		return none, false
+	}
+	row.set, row.profile = strings.Trim(row.set, "`"), strings.Trim(row.profile, "`")
+	row.tools, row.size = number(text(cells[2])), number(text(cells[3]))
+	return row, true
+}
+
+// number reads a table cell's number, without its separator; an em dash or
+// a word is none (-1).
+func number(s string) int {
+	n, err := strconv.Atoi(strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, s))
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// TestCatalogBytesDocument holds docs/mcp.md §3a to the kept file: a line a
+// profile with its bytes, read from the file — as config_test.go holds
+// .env.example to the settings. A line's last column is the same catalog as
+// a token's own groups: the file's bytes, which the wire answers to a token
+// so given (TestCatalogKeptBytes).
+func TestCatalogBytesDocument(t *testing.T) {
+	kept := readKept(t)
+	lines := map[[2]string][3]int{}
+	for _, line := range docsSection(t, "## 3a.") {
+		row, ok := docRow(line)
+		if !ok {
+			continue
+		}
+		key := [2]string{row.set, row.profile}
+		_, twice := lines[key]
+		assert.False(t, twice, "%s §3a: %s/%s is one line", docsFile, row.set, row.profile)
+		lines[key] = [3]int{row.tools, row.size, row.own}
+	}
+	for _, c := range kept.Cells {
+		key := [2]string{c.Set, c.Profile}
+		line, ok := lines[key]
+		require.True(t, ok, "%s §3a has a line for %s/%s", docsFile, c.Set, c.Profile)
+		assert.Equal(t, [3]int{c.Tools, c.Bytes, c.Bytes}, line, "%s §3a: the line of %s/%s is the kept file's, and a token given the set is shown the same bytes", docsFile, c.Set, c.Profile)
+		delete(lines, key)
+	}
+	line, ok := lines[[2]string{"—", keyInstructions}]
+	require.True(t, ok, "%s §3a has the line of the instructions", docsFile)
+	assert.Equal(t, kept.InstructionsBytes, line[1], "%s §3a: the instructions' bytes")
+	delete(lines, [2]string{"—", keyInstructions})
+	line, ok = lines[[2]string{"—", keyInstructionsFour}]
+	require.True(t, ok, "%s §3a has the line of the four rules", docsFile)
+	assert.Equal(t, kept.InstructionsFourBytes, line[1], "%s §3a: the four rules' bytes", docsFile)
+	delete(lines, [2]string{"—", keyInstructionsFour})
+	line, ok = lines[[2]string{"—", keyInstructionsThree}]
+	require.True(t, ok, "%s §3a has the line of the three rules", docsFile)
+	assert.Equal(t, kept.InstructionsThreeBytes, line[1], "%s §3a: the three rules' bytes", docsFile)
+	delete(lines, [2]string{"—", keyInstructionsThree})
+	assert.Empty(t, lines, "%s §3a: every line is a profile of the kept file", docsFile)
+}

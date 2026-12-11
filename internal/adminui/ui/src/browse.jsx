@@ -1,0 +1,959 @@
+// The content browser: a bundle's catalogue on the left, a concept on the
+// right — read, its chunks and versions under the facts, and the editor.
+// Routes: /browse (the bundles), /browse/<slug> (the catalogue), and
+// /browse/<slug>/<path…> (one concept open; #chunk-<ord> names a chunk).
+// The catalogue's prefix and type are a query on its route (?prefix=<folder>/,
+// ?type=<type>): the URL is the filter (Catalogue).
+// Every string of the API is a text node; nothing here reaches for an HTML
+// sink. A write goes through the editor's path alone: the content with the
+// version the screen opened, a 409 answered with its two ways out.
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { api, ApiError } from './api.js'
+import { Link, NavContext, setLeaveGuard } from './router.jsx'
+import { Frontmatter, Reader, browseTo, isCurrent, splitFile, statusKind, statusWord } from './reader.jsx'
+import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
+import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
+import * as walker from './walker.js'
+import './browse.css'
+import './walker.css'
+
+const enc = (s) => encodeURIComponent(s)
+const encPath = (p) => String(p || '').split('/').map(enc).join('/')
+const apiBase = (slug) => `/api/admin/bundles/${enc(slug)}`
+const NEW_CONCEPT = '---\ntype: How-to\ntitle: \ndescription: \ntags: []\nstatus: draft\n---\n\n# Title\n\nBody.\n'
+// A filter that lives in the address, as Pulse's ?day= does: read from the
+// URL, written into it in place (an empty value is the plain route).
+const queryParam = (name) => new URLSearchParams(window.location.search).get(name) ?? ''
+function setQueryParam(name, value) {
+  const url = new URL(window.location.href)
+  if (value) url.searchParams.set(name, value)
+  else url.searchParams.delete(name)
+  window.history.replaceState(null, '', url)
+}
+// The columns in their order: the chip follows the title, so it is never the
+// column a narrow pane hides (browse.css).
+const SORTS = [
+  ['path', 'Path'],
+  ['status', 'Status'],
+  ['type', 'Type'],
+  ['version', 'Version'],
+]
+
+const bytes = (n) => (typeof n === 'number' ? `${n.toLocaleString('en-US')} B` : '—')
+
+// fetchOne reads one route into state: data, error, and a reload. key is
+// what makes the same route read again (a write the screen made).
+function useFetch(url, key) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState(null)
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    let live = true
+    setData(null)
+    setError(null)
+    api.get(url).then(
+      (d) => live && setData(d),
+      (e) => live && setError(e),
+    )
+    return () => {
+      live = false
+    }
+  }, [url, key, tick])
+  return { data, error, reload: () => setTick((n) => n + 1) }
+}
+
+function Chip({ status, type }) {
+  const kind = statusKind(status, type)
+  return <span className={`chip${kind ? ` chip-${kind}` : ''}`}>{statusWord(status, type)}</span>
+}
+
+// useSave is the one way out of a write: the content with the version the
+// screen opened. A 409 is kept as the conflict with its two ways out, each
+// asking once (ask: 'reload' | 'overwrite').
+function useSave(onSaved, onDiscard) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const [conflict, setConflict] = useState(null)
+  const [ask, setAsk] = useState(null)
+  async function put(slug, path, body, label) {
+    setBusy(true)
+    setError(null)
+    setConflict(null)
+    try {
+      const res = await api.put(`${apiBase(slug)}/concepts/${encPath(path)}`, body)
+      await onSaved(res.path || path, `${label} ${res.path || path} as version ${res.version}.`)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) setConflict(err)
+      else setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return {
+    busy,
+    error,
+    conflict,
+    ask,
+    setAsk,
+    save: (slug, path, content, version, label) => put(slug, path, { content, expected_version: version }, label),
+    overwrite: (slug, path, content) => put(slug, path, { content }, 'Overwrote'),
+    discard: onDiscard,
+  }
+}
+
+// SaveProblem is a refused write: the API's detail, or a 409 with the two
+// ways out. Each asks once, here; the editor's guard does not ask again. The
+// two dialogs stand on ask alone, outside the conflict's branch: the overwrite
+// clears the conflict as it starts, and its dialog stays, locked, until the
+// write is answered.
+function SaveProblem({ st }) {
+  return (
+    <>
+      {st.conflict && (
+        <Alert tone="warn">
+          <p>
+            <strong>The concept changed while you edited it.</strong> {st.conflict.detail}
+          </p>
+          <div className="btn-row">
+            <button type="button" className="btn btn-quiet" onClick={() => st.setAsk('reload')}>
+              Load the stored version
+            </button>
+            <button type="button" className="btn btn-quiet" onClick={() => st.setAsk('overwrite')}>
+              Overwrite anyway
+            </button>
+          </div>
+        </Alert>
+      )}
+      {st.ask === 'reload' && (
+        <Dialog
+          title="Load the stored version?"
+          onClose={() => st.setAsk(null)}
+          actions={
+            <>
+              <button type="button" className="btn btn-quiet" onClick={() => st.setAsk(null)} autoFocus>
+                Keep editing
+              </button>
+              <button type="button" className="btn btn-danger" onClick={st.discard}>
+                Discard my edits
+              </button>
+            </>
+          }
+        >
+          <p>Your text in the editor is replaced by what is stored now. Copy anything you want to keep first.</p>
+        </Dialog>
+      )}
+      {st.ask === 'overwrite' && (
+        <Dialog
+          title="Overwrite anyway?"
+          onClose={() => st.setAsk(null)}
+          locked={st.busy}
+          actions={
+            <>
+              <button type="button" className="btn btn-quiet" onClick={() => st.setAsk(null)} autoFocus disabled={st.busy}>
+                Keep editing
+              </button>
+              <OverwriteButton st={st} />
+            </>
+          }
+        >
+          <p>Your text replaces the stored version as a new version. The version that changed meanwhile stays in the history.</p>
+        </Dialog>
+      )}
+      {st.error ? <Failure error={st.error}>{
+        // The way forward is the same Save, once the cause is seen to.
+        null
+      }</Failure> : null}
+    </>
+  )
+}
+
+// OverwriteButton runs the overwrite st names; it lives in its own node so
+// the dialog's other button keeps the focus it was given.
+function OverwriteButton({ st }) {
+  return (
+    <button type="button" className="btn btn-danger" disabled={st.busy} onClick={() => st.runOverwrite()}>
+      Overwrite
+    </button>
+  )
+}
+
+// useGuard asks before an edited concept is left: a link in the console
+// (router.jsx asks), and the tab (the browser's own).
+function useGuard(dirty, what) {
+  useEffect(() => {
+    setLeaveGuard(dirty ? () => window.confirm(`Discard your unsaved changes to ${what}?`) : null)
+    return () => setLeaveGuard(null)
+  }, [dirty, what])
+  useEffect(() => {
+    if (!dirty) return
+    const ask = (event) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [dirty])
+}
+
+// Editor is the whole file in a monospace textarea. Save and Ctrl+S send the
+// content with expected_version, the version the editor opened.
+function Editor({ slug, initial, onSaved, onClosed }) {
+  const isNew = !initial
+  const original = initial ? initial.content : NEW_CONCEPT
+  const path = initial ? initial.path : ''
+  const version = initial ? initial.version : 0
+  const [content, setContent] = useState(original)
+  const [typed, setTyped] = useState('')
+  const [invalid, setInvalid] = useState(false)
+  const st = useSave(onSaved, () => onClosed(path, true))
+  const dirty = content !== original || (isNew && typed.trim() !== '')
+  useGuard(dirty, path || 'the new concept')
+  // The overwrite needs the editor's text at the moment of the answer. The
+  // dialog stays, locked, while the write is in flight: its answer closes it
+  // — a saved concept closes the editor with it, a refusal is the editor's
+  // to tell, where the conflict stood.
+  const target = () => typed.trim().replace(/\\/g, '/').replace(/\.md$/i, '').replace(/^\/+|\/+$/g, '')
+  const to = isNew ? target() : path
+  st.runOverwrite = async () => {
+    await st.overwrite(slug, to, content)
+    st.setAsk(null)
+  }
+
+  function submit(event) {
+    event.preventDefault()
+    if (st.busy) return
+    // A path with a reserved or an escaping segment is refused by the API;
+    // the editor says so before the request.
+    if (isNew && (!to || to.split('/').some((s) => !s || s === '.' || s === '..'))) {
+      setInvalid(true)
+      return
+    }
+    setInvalid(false)
+    st.save(slug, to, content, version, isNew ? 'Created' : 'Saved')
+  }
+
+  return (
+    <form
+      className="editor"
+      noValidate
+      onSubmit={submit}
+      onKeyDown={(event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key === 's') {
+          event.preventDefault()
+          event.currentTarget.requestSubmit()
+        }
+      }}
+    >
+      <p className="doc-path mono">{isNew ? `in ${slug}` : path}</p>
+      <h2 className="doc-title" tabIndex={-1}>
+        {isNew ? 'New concept' : 'Edit'}
+      </h2>
+      {isNew && (
+        <div className="field">
+          <label htmlFor="edit-path">Concept path</label>
+          <input
+            id="edit-path"
+            className="mono"
+            type="text"
+            maxLength={500}
+            value={typed}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="howto/deploy"
+            aria-describedby="edit-path-help"
+            onChange={(e) => setTyped(e.target.value)}
+          />
+          <p className="help" id="edit-path-help">
+            Bundle-relative, without .md{invalid && '; a segment may not be empty, "." or ".."'}.
+          </p>
+        </div>
+      )}
+      <div className="field">
+        <label htmlFor="edit-content">The whole file</label>
+        <textarea
+          id="edit-content"
+          className="editor-area mono"
+          rows={24}
+          spellCheck={false}
+          autoComplete="off"
+          required
+          value={content}
+          aria-describedby="edit-help"
+          onChange={(e) => setContent(e.target.value)}
+        />
+        <p className="help" id="edit-help">
+          YAML frontmatter with a non-empty type, then markdown. Ctrl+S saves.{' '}
+          {isNew ? 'Creates the concept at the path you give.' : `Saving stores version ${version + 1}; version ${version} stays in the history.`}
+        </p>
+      </div>
+      <SaveProblem st={st} />
+      <div className="form-actions">
+        <button type="submit" className="btn btn-primary" disabled={st.busy}>
+          {st.busy ? 'Saving' : isNew ? 'Create concept' : 'Save'}
+        </button>
+        <button type="button" className="btn btn-quiet" onClick={() => onClosed(path, false)}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  )
+}
+
+// Chunks are a concept's chunks under its facts: the ordinal, the heading,
+// the size of the text and the model that made its vector — never the text,
+// never the vector. #chunk-<ord> names one: a link that carries it scrolls
+// there and moves the focus.
+function Chunks({ slug, path }) {
+  const first = useFetch(`${apiBase(slug)}/chunks/${encPath(path)}`)
+  // The pages after the first, in the order they came.
+  const [pages, setPages] = useState([])
+  const tail = pages.length ? pages[pages.length - 1].next_after : first.data?.next_after
+  useEffect(() => {
+    if (!first.data || !window.location.hash.startsWith('#chunk-')) return
+    const el = document.getElementById(window.location.hash.slice(1))
+    if (el) {
+      el.scrollIntoView({ block: 'center' })
+      el.focus()
+    }
+  }, [first.data])
+  if (first.error) return <Failure error={first.error} onRetry={first.reload} />
+  if (!first.data) return <Loading what="the chunks" />
+  const rows = [ ...(first.data.chunks || []), ...pages.flatMap((p) => p.chunks || []) ]
+  return (
+    <section className="parts" aria-labelledby="chunks-title">
+      <h2 id="chunks-title">Chunks</h2>
+      {rows.length === 0 ? (
+        <p className="state">No chunk yet — a concept is chunked when it is stored; run capsa lint, then save the file again.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th scope="col" className="num">
+                  #
+                </th>
+                <th scope="col">Heading</th>
+                <th scope="col" className="num">
+                  Text
+                </th>
+                <th scope="col">Vector</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((c) => (
+                <tr id={`chunk-${c.ord}`} key={c.ord} tabIndex={-1}>
+                  <td className="num">{c.ord}</td>
+                  <td>{c.heading || <span className="muted">— before the first heading</span>}</td>
+                  <td className="num">{bytes(c.size)}</td>
+                  <td>{c.pending ? 'pending' : c.embedding_model || <span className="muted">none recorded</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {tail && (
+        <button
+          type="button"
+          className="btn btn-quiet btn-sm"
+          onClick={async () => {
+            const page = await api.get(`${apiBase(slug)}/chunks/${encPath(path)}?after=${enc(tail)}`)
+            setPages((all) => [...all, page])
+          }}
+        >
+          More chunks
+        </button>
+      )}
+    </section>
+  )
+}
+
+// Versions lists a concept's versions, newest first, without their content;
+// one chosen is read beside the current one, and «restore» asks once and
+// writes it as a new version through the editor's path.
+function Versions({ slug, view, onSaved }) {
+  const list = useFetch(`${apiBase(slug)}/versions/${encPath(view.path)}`)
+  const [picked, setPicked] = useState(null)
+  const one = useFetch(picked ? `${apiBase(slug)}/version/${picked}/${encPath(view.path)}` : null)
+  const [confirming, setConfirming] = useState(null)
+  const st = useSave(onSaved, (path) => setPicked(null))
+  // The restore's dialog stays, locked, while the write is in flight: its
+  // answer closes it — the versions are read again — and a refusal is told
+  // under them.
+  st.runOverwrite = async () => {
+    await st.overwrite(slug, view.path, one.data.content)
+    st.setAsk(null)
+  }
+  if (list.error) return <Failure error={list.error} onRetry={list.reload} />
+  if (!list.data) return <Loading what="the versions" />
+  const rows = list.data.versions || []
+  return (
+    <section className="parts" aria-labelledby="versions-title">
+      <h2 id="versions-title">Versions</h2>
+      {rows.length === 0 ? (
+        <p className="state">No version yet.</p>
+      ) : (
+        <ol className="version-list">
+          {rows.map((v) => (
+            <li key={v.version}>
+              <button
+                type="button"
+                className={`version-pick${picked === v.version ? ' is-picked' : ''}`}
+                aria-pressed={picked === v.version}
+                onClick={() => setPicked(v.version)}
+              >
+                <span className="num">v{v.version}</span>
+                {v.version === view.version && <span className="chip">current</span>}
+                <span>{v.actor || '—'}</span>
+                <span className="num">
+                  <When at={v.created_at} />
+                </span>
+                <span className="num">{bytes(v.size)}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+      {picked !== null && (one.error ? <Failure error={one.error} onRetry={one.reload} /> : !one.data ? <Loading what={`version ${picked}`} /> : (
+        <>
+          <div className="compare">
+            <div className="compare-col">
+              <h3>Version {one.data.version}</h3>
+              <p className="help">
+                {one.data.actor || '—'} · <When at={one.data.created_at} /> · {bytes(rows.find((v) => v.version === one.data.version)?.size)}
+              </p>
+              <pre className="raw mono">{one.data.content}</pre>
+            </div>
+            <div className="compare-col">
+              <h3>Current · version {view.version}</h3>
+              <p className="help">As the reader shows it now.</p>
+              <pre className="raw mono">{view.content}</pre>
+            </div>
+          </div>
+          {one.data.version !== view.version && (
+            <>
+              <button type="button" className="btn btn-quiet" onClick={() => setConfirming(one.data.version)}>
+                Restore this version
+              </button>
+              {confirming !== null && (
+                <Dialog
+                  title={`Restore version ${confirming}?`}
+                  onClose={() => setConfirming(null)}
+                  locked={st.busy}
+                  actions={
+                    <>
+                      <button type="button" className="btn btn-quiet" onClick={() => setConfirming(null)} autoFocus disabled={st.busy}>
+                        Keep the current version
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger"
+                        onClick={async () => {
+                          if (st.busy) return
+                          await st.save(slug, view.path, one.data.content, view.version, 'Restored')
+                          setConfirming(null)
+                        }}
+                      >
+                        Restore
+                      </button>
+                    </>
+                  }
+                >
+                  <p>The text of version {confirming} is stored as version {view.version + 1}. The current version stays in the history.</p>
+                </Dialog>
+              )}
+              <SaveProblem st={st} />
+            </>
+          )}
+        </>
+      ))}
+    </section>
+  )
+}
+
+// Facts are a concept's own: its type, status, trust, version, tags, the
+// concepts it links to, and — a task — its lease as data.
+function Facts({ view, lease, leaseError }) {
+  const file = splitFile(view.content)
+  return (
+    <dl className="doc-facts">
+      <dt className="mono">Path</dt>
+      <dd className="mono">{view.path}</dd>
+      <dt>Type</dt>
+      <dd>{view.type || '—'}</dd>
+      <dt>Status</dt>
+      <dd>
+        <Chip status={view.status} type={view.type} />
+        {view.stale && <span className="muted"> · stale</span>}
+        {view.superseded_by && <span className="muted"> · superseded by {view.superseded_by}</span>}
+      </dd>
+      <dt>Trust tier</dt>
+      <dd>{view.trust_tier || '—'}</dd>
+      <dt>Version</dt>
+      <dd className="num">{view.version}</dd>
+      {view.tags && view.tags.length > 0 && (
+        <>
+          <dt>Tags</dt>
+          <dd>{view.tags.join(', ')}</dd>
+        </>
+      )}
+      {view.type === 'Task' && (
+        <>
+          <dt>Lease</dt>
+          <dd>
+            {leaseError && <span className="muted">not read now — try again below</span>}
+            {lease && !lease.lease && <span>none — the task is open to a claim</span>}
+            {lease && lease.lease && (
+              <span>
+                held by <strong>{lease.lease.holder}</strong> since <When at={lease.lease.claimed_at} />, free{' '}
+                <When at={lease.lease.expires_at} />
+                {lease.lease.live ? '' : ' — ran out; the server returns the task to open'}
+              </span>
+            )}
+          </dd>
+        </>
+      )}
+      {view.neighbors && view.neighbors.length > 0 && (
+        <>
+          <dt>Links</dt>
+          <dd>
+            <ul className="link-list">
+              {view.neighbors.map((n, i) => (
+                <li key={`${n.path}/${n.kind}/${i}`}>
+                  <Link className="link" to={browseTo(view.bundle, n.path)}>
+                    {n.path}
+                  </Link>
+                  <span className="muted"> · {n.out ? 'links to' : 'linked from'}</span>
+                </li>
+              ))}
+            </ul>
+          </dd>
+        </>
+      )}
+    </dl>
+  )
+}
+
+// WalkerLine is the way through the list the concept was opened from: where
+// it stands, and Previous and Next by the list's order. j and k are the two
+// ways, Escape returns to the list, and the focus stays on the button a move
+// was made from. A key does nothing while the focus is in a text control or a
+// dialog is open. The editor never shows the line, so no key leaves unsaved
+// work behind.
+const TEXT = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
+
+function WalkerLine({ place, slug }) {
+  const navigate = useContext(NavContext)
+  const nav = useRef(null)
+  useEffect(() => {
+    const want = walker.takeFocus()
+    if (!want) return
+    requestAnimationFrame(() => {
+      const el = nav.current
+      const button = el && el.querySelector(`[data-way="${want}"]:not(:disabled)`)
+      ;(button || el)?.focus()
+    })
+  }, [])
+  const go = (delta) => {
+    const target = walker.step(delta)
+    if (target) navigate(browseTo(target.bundle, target.path))
+  }
+  useEffect(() => {
+    function key(event) {
+      if (document.querySelector('dialog[open]')) return
+      if (event.target instanceof Element && event.target.closest(TEXT)) return
+      if (event.key === 'Escape') {
+        const back = walker.leave()
+        if (!back) return
+        event.preventDefault()
+        if (back.route) navigate(back.route)
+        else document.querySelector('.catalogue a[aria-current="page"]')?.focus()
+        return
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey) return
+      if (event.key === 'j') go(1)
+      else if (event.key === 'k') go(-1)
+      else return
+      event.preventDefault()
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [navigate])
+  const named = (item) => (item.bundle === slug ? item.path : `${item.bundle}/${item.path}`)
+  const way = (which, word, keyName) => {
+    const item = place[which]
+    const name = item ? `${word}: ${named(item)} (${keyName})` : `Nothing ${which} in the list`
+    return (
+      <button
+        type="button"
+        className="btn btn-quiet btn-sm"
+        data-way={which}
+        disabled={!item}
+        aria-label={item ? `${word}: ${named(item)}` : word}
+        title={name}
+        onClick={() => go(which === 'next' ? 1 : -1)}
+      >
+        {word}
+      </button>
+    )
+  }
+  return (
+    <nav className="walker" aria-label="In the list" tabIndex={-1} ref={nav}>
+      <p className="walker-count num" title="Escape returns to the list">
+        {place.index + 1} of {place.count}
+      </p>
+      {way('previous', 'Previous', 'k')}
+      {way('next', 'Next', 'j')}
+    </nav>
+  )
+}
+
+// ConceptPane is one concept: the facts, the text (read, or the raw file),
+// the chunks and the versions; or the editor in its place.
+function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSaved, notice }) {
+  const q = useFetch(`${apiBase(slug)}/concepts/${encPath(path)}`, refreshKey)
+  const lease = useFetch(q.data?.type === 'Task' ? `${apiBase(slug)}/lease/${encPath(path)}` : null)
+  const [mode, setMode] = useState('read')
+  useEffect(() => setMode('read'), [path])
+  // The list the concept was opened from is read on the first render, and
+  // again when that list draws another order. A concept with no list takes
+  // no focus a move left.
+  useSyncExternalStore(walker.subscribe, walker.current)
+  const item = { bundle: slug, path }
+  walker.arrive(item)
+  const place = walker.place(item)
+  useEffect(() => {
+    // A move to a concept that does not open leaves its focus unclaimed.
+    if (!walker.place(item) || q.error) walker.takeFocus()
+  }, [q.error])
+  if (editing && q.data) {
+    return (
+      <Editor
+        slug={slug}
+        initial={q.data}
+        onSaved={(saved, line) => {
+          onEditEnd()
+          onSaved(saved, line)
+        }}
+        onClosed={(left, forced) => {
+          onEditEnd()
+          if (forced) q.reload()
+        }}
+      />
+    )
+  }
+  if (q.error)
+    return (
+      <Failure error={q.error} onRetry={q.reload}>
+        {q.error.status === 404 && <p className="help">No concept lives at this path — it was deleted, renamed, or never written.</p>}
+      </Failure>
+    )
+  if (!q.data) return <Loading what={path} />
+  const view = q.data
+  const file = splitFile(view.content)
+  return (
+    <article className="doc" aria-labelledby="doc-title">
+      <header className="doc-head">
+        <p className="doc-path mono">{view.path}</p>
+        <h2 id="doc-title" className="doc-title" tabIndex={-1}>
+          {view.title || view.path.split('/').pop()}
+        </h2>
+        {view.description && <p className="doc-lede">{view.description}</p>}
+        <div className="doc-tools">
+          <div className="seg" role="group" aria-label="How to read">
+            <button type="button" className="seg-btn" aria-pressed={mode === 'read'} onClick={() => setMode('read')}>
+              Reader
+            </button>
+            <button type="button" className="seg-btn" aria-pressed={mode === 'raw'} onClick={() => setMode('raw')}>
+              Raw file
+            </button>
+          </div>
+          <button type="button" className="btn btn-quiet" onClick={onEdit}>
+            Edit
+          </button>
+        </div>
+      </header>
+      {place && <WalkerLine place={place} slug={slug} />}
+      {notice && <Alert tone="info">{notice}</Alert>}
+      <Facts view={view} lease={lease.data} leaseError={lease.error} />
+      {mode === 'raw' ? <pre className="raw mono">{view.content}</pre> : <Reader body={file.body} slug={slug} path={view.path} title={view.title} />}
+      {mode === 'read' && file.frontmatter.trim() && <Frontmatter raw={file.frontmatter} />}
+      <Chunks slug={slug} path={view.path} />
+      <Versions slug={slug} view={view} onSaved={onSaved} />
+    </article>
+  )
+}
+
+// Catalogue is the bundle, whole: its concepts and its tasks, each with its
+// chip. The listing is always read whole (include_deprecated=true carries the
+// deprecated and the tasks), and the filters are the page's own over the rows
+// it read — type, status and prefix, and «Current only» (isCurrent), off by
+// default — sorted in place. The prefix and the type are the address's: a
+// link that names one (a folder's or a type's row on Hygiene) opens the
+// catalogue filtered, and typing writes the address.
+function Catalogue({ slug, current, refreshKey }) {
+  const [typed, setTyped] = useState(() => queryParam('prefix'))
+  const [prefix, setPrefixState] = useState(() => queryParam('prefix'))
+  const [type, setTypeState] = useState(() => queryParam('type'))
+  const [status, setStatus] = useState('')
+  const [currentOnly, setCurrentOnly] = useState(false)
+  const [sort, setSort] = useState({ key: 'path', dir: 1 })
+  const q = useFetch(`${apiBase(slug)}/concepts?prefix=${enc(prefix)}&include_deprecated=true`, refreshKey)
+  // Back and forward: an address that names a filter applies it. One that
+  // names none leaves the catalogue as it is — a concept's link carries no
+  // query, and the catalogue would else change under the concept it opened.
+  useEffect(() => {
+    const onPop = () => {
+      const p = queryParam('prefix')
+      const t = queryParam('type')
+      if (p) {
+        setTyped(p)
+        setPrefixState(p)
+      }
+      if (t) setTypeState(t)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+  const setPrefix = (next) => {
+    setPrefixState(next)
+    setQueryParam('prefix', next)
+  }
+  const setType = (next) => {
+    setTypeState(next)
+    setQueryParam('type', next)
+  }
+  useEffect(() => setSort({ key: 'path', dir: 1 }), [slug])
+  const read = q.data?.concepts || []
+  const filtered = Boolean(prefix || type || status || currentOnly)
+  const types = [...new Set(read.map((c) => c.type).filter(Boolean))].sort()
+  const statuses = [...new Set(read.map((c) => statusWord(c.status, c.type)).filter(Boolean))].sort()
+  const rows = read
+    .filter(
+      (c) =>
+        (!type || c.type === type) &&
+        (!status || statusWord(c.status, c.type) === status) &&
+        (!currentOnly || isCurrent(c.status, c.type)),
+    )
+    .sort((a, b) => {
+      const x = a[sort.key]
+      const y = b[sort.key]
+      const cmp = typeof x === 'number' && typeof y === 'number' ? x - y : String(x ?? '').localeCompare(String(y ?? ''))
+      return cmp * sort.dir
+    })
+  // The walk follows the rows as they stand: sorted and filtered.
+  const order = rows.map((c) => c.path).join('\n')
+  useEffect(() => {
+    walker.drawn({ kind: 'catalogue', slug, items: rows.map((c) => ({ bundle: slug, path: c.path })) })
+  }, [slug, order])
+  return (
+    <nav className="catalogue" aria-label="Catalogue">
+      <form
+        className="filters"
+        onSubmit={(event) => {
+          event.preventDefault()
+          setPrefix(typed.trim())
+        }}
+      >
+        <div className="field">
+          <label htmlFor="cat-prefix">Prefix</label>
+          <input id="cat-prefix" className="mono" type="search" value={typed} placeholder="howto/" onChange={(e) => setTyped(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="cat-type">Type</label>
+          <select id="cat-type" value={type} onChange={(e) => setType(e.target.value)}>
+            <option value="">Every type</option>
+            {types.map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+            {/* An address may name a type the bundle has no concept of. */}
+            {type && !types.includes(type) && <option value={type}>{type}</option>}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="cat-status">Status</label>
+          <select id="cat-status" value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="">Every status</option>
+            {statuses.map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+        </div>
+        <label className="check" title="Draft and stable concepts; a task's status is its lifecycle, so no task is current">
+          <input type="checkbox" checked={currentOnly} onChange={(e) => setCurrentOnly(e.target.checked)} />
+          Current only
+        </label>
+      </form>
+      {q.error && <Failure error={q.error} onRetry={q.reload} />}
+      {!q.error && !q.data && <Loading what="the catalogue" />}
+      {q.data && rows.length === 0 && (
+        <p className="state">
+          {filtered
+            ? 'Nothing matches these filters. Clear them to see the whole bundle.'
+            : 'This bundle has no concept yet. New concept is the way in.'}
+        </p>
+      )}
+      {q.data && rows.length === 0 && filtered && (
+        <button
+          type="button"
+          className="btn btn-quiet"
+          onClick={() => {
+            setTyped('')
+            setPrefix('')
+            setType('')
+            setStatus('')
+            setCurrentOnly(false)
+          }}
+        >
+          Clear the filters
+        </button>
+      )}
+      {rows.length > 0 && (
+        // Every table of the console scrolls inside its pane (table-wrap); the
+        // catalogue's was the one that widened the page when a pane was narrower
+        // than its least width (390px, a task «in progress» among the rows). A
+        // column the pane cannot hold whole is not shown at all (browse.css).
+        <div className="table-wrap">
+          <table className="table catalogue-table">
+            <thead>
+              <tr>
+                {SORTS.map(([key, label]) => (
+                  <th key={key} scope="col" aria-sort={sort.key === key ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'} className={key === 'version' ? 'num' : undefined}>
+                    <button
+                      type="button"
+                      className="sort-btn"
+                      onClick={() => setSort((s) => ({ key, dir: s.key === key ? -s.dir : 1 }))}
+                    >
+                      {label}
+                      {sort.key === key && (sort.dir > 0 ? ' ↑' : ' ↓')}
+                    </button>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((c) => (
+                <tr key={c.path} className={c.path === current ? 'is-current' : undefined}>
+                  <td onClick={walker.openedBy({ kind: 'catalogue', slug, back: null })}>
+                    <Link to={browseTo(slug, c.path)} aria-current={c.path === current ? 'page' : undefined}>
+                      {c.title || c.path.split('/').pop()}
+                    </Link>
+                    <span className="cat-path mono">{c.path}</span>
+                  </td>
+                  <td>
+                    <Chip status={c.status} type={c.type} />
+                  </td>
+                  <td>{c.type || '—'}</td>
+                  <td className="num">{c.version}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </nav>
+  )
+}
+
+// Bundle is one bundle: the catalogue and a concept beside it, under the
+// screen's h1. A write the screen made reaches the catalogue through
+// refreshKey, and its line is kept here: a new concept changes the route.
+function Bundle({ slug, path }) {
+  const navigate = useContext(NavContext)
+  // editAt is the path the editor is open on ('' a new concept); a route
+  // change ends it — the editor never follows a concept it was not opened on.
+  const [editAt, setEditAt] = useState(null)
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [notice, setNotice] = useState(null)
+  // onSaved is called with the path a write stored and its line.
+  const onSaved = (saved, line) => {
+    setNotice(line)
+    setRefreshKey((n) => n + 1)
+    if (saved && saved !== path) navigate(browseTo(slug, saved))
+  }
+  let main
+  if (editAt === '' && !path)
+    main = <Editor slug={slug} initial={null} onSaved={onSaved} onClosed={() => setEditAt(null)} />
+  else if (path)
+    main = (
+      <ConceptPane
+        key={`${slug}/${path}`}
+        slug={slug}
+        path={path}
+        refreshKey={refreshKey}
+        editing={editAt === path}
+        notice={notice}
+        onEdit={() => setEditAt(path)}
+        onEditEnd={() => setEditAt(null)}
+        onSaved={onSaved}
+      />
+    )
+  else
+    main = (
+      <div className="doc-placeholder">
+        <h2>Nothing open</h2>
+        <p className="lede">Choose a concept in the catalogue, or write a new one.</p>
+        <button type="button" className="btn btn-primary" onClick={() => setEditAt('')}>
+          New concept
+        </button>
+      </div>
+    )
+  return (
+    <View title="Browse">
+      <ScreenSwitch screens={MEMORY_SCREENS} />
+      <Panes
+        aside={
+          <>
+            <p className="cat-back">
+              <Link to="/browse">All bundles</Link>
+            </p>
+            <h2 className="cat-title mono">{slug}</h2>
+            <Catalogue slug={slug} current={path} refreshKey={refreshKey} />
+          </>
+        }
+      >
+        {main}
+      </Panes>
+    </View>
+  )
+}
+
+// Browse is the screen: the bundles, then one bundle — its catalogue, and
+// a concept under it by its path, every segment decoded.
+export default function Browse({ route }) {
+  const rest = route.slice('/browse'.length).replace(/^\//, '')
+  const segs = rest ? rest.split('/').map(decodeURIComponent) : []
+  if (segs.length === 0) return <Bundles />
+  if (segs.length === 1) return <Bundle key={segs[0]} slug={segs[0]} path={null} />
+  return <Bundle key={segs[0]} slug={segs[0]} path={segs.slice(1).join('/')} />
+}
+
+// Bundles are the installation's bundles, each one screen.
+function Bundles() {
+  const q = useFetch('/api/admin/bundles')
+  // The route answers the list itself, not an envelope around it.
+  const list = Array.isArray(q.data) ? q.data : []
+  return (
+      <View title="Browse">
+        <p className="lede">One bundle is one screen: its catalogue and what is in it.</p>
+        <ScreenSwitch screens={MEMORY_SCREENS} />
+        {q.error && <Failure error={q.error} onRetry={q.reload} />}
+        {!q.error && !q.data && <Loading what="the bundles" />}
+        {q.data && list.length === 0 && (
+          <p className="state">No bundle yet. One is made behind a token that may — through memory_store, or the admin API's POST /bundles.</p>
+        )}
+        {q.data && list.length > 0 && (
+          <ul className="contents">
+            {list.map((b) => (
+              <li key={b.slug}>
+                <Link to={`/browse/${enc(b.slug)}`}>
+                  <span className="mono">{b.slug}</span>
+                </Link>
+                <span>{b.title || b.description || '—'}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </View>
+  )
+}

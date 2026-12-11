@@ -1,0 +1,477 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+	"unicode/utf8"
+
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// Task tools over service/tasks.go. A task is a concept of type Task whose
+// status is its lifecycle; the claim is a lease, and the answer of a claim
+// carries when it runs out — the one thing a worker must know.
+
+var (
+	taskCreateTool = &gomcp.Tool{
+		Name: "task_create",
+		Description: "When the user speaks of a task, leave work in capsa for later or for another agent; depends_on are tasks to finish first. " +
+			"Does not claim it: task_claim does.",
+		Annotations: &additive,
+		InputSchema: json.RawMessage(taskCreateSchema),
+	}
+	taskListTool = &gomcp.Tool{
+		Name: "task_list",
+		Description: "To see what is open, a bundle's open tasks in path order, each with rank — the board's order task_claim next follows, lowest first: " +
+			"ready ones task_claim takes, blocked ones with blocked_by; other statuses with status (all for every one). " +
+			"memory_search never shows them. Follow next_cursor.",
+		Annotations: &readOnly,
+		InputSchema: json.RawMessage(taskListSchema),
+	}
+	taskClaimTool = &gomcp.Tool{
+		Name: "task_claim",
+		Description: "Take and read a task before you work it: next:true takes the next ready task under prefix (task:null when nothing is ready), " +
+			"path that task; renewed:true when this token already holds it; under a lease. Call again before lease_expires_at; close with task_update. " +
+			"context:true adds what the memory holds on it.",
+		Annotations: &additive,
+		InputSchema: json.RawMessage(taskClaimSchema),
+	}
+	taskUpdateTool = &gomcp.Tool{
+		Name: "task_update",
+		Description: "When the work is done, fails or changes hands, close the task: complete, fail, cancel, or release it to open with a handoff; " +
+			"reopen a done, failed or cancelled task. A claimed task is its holder's alone; an open one is cancelled and a closed one reopened by any writer.",
+		Annotations: &additive,
+		InputSchema: json.RawMessage(taskUpdateSchema),
+	}
+	taskNoteTool = &gomcp.Tool{
+		Name: "task_note",
+		Description: "As you work, under your claim, leave a note on a task — where you stopped; task_claim's answer carries the newest notes. " +
+			"Refused while another token holds the task. Changes no status, writes no version.",
+		Annotations: &additive,
+		InputSchema: json.RawMessage(taskNoteSchema),
+	}
+)
+
+// taskNoteInput is a note on a task: the journal is where a worker says where it stopped (a node
+// behind the task — never a part of the body, never exported).
+type taskNoteInput struct {
+	Bundle string `json:"bundle"`
+	Path   string `json:"path"`
+	Text   string `json:"text"`
+}
+
+// noteRef is a stored note as task_note's answer names it: where it is in
+// the journal. The text is the caller's own; the answer does not echo it.
+type noteRef struct {
+	ID int64     `json:"id"`
+	At time.Time `json:"at"`
+}
+
+type taskNoteOutput struct {
+	Bundle string  `json:"bundle"`
+	Path   string  `json:"path"`
+	Note   noteRef `json:"note"`
+}
+
+type taskCreateInput struct {
+	Bundle      string   `json:"bundle"`
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	Path        string   `json:"path"`
+	DependsOn   []string `json:"depends_on"`
+	Body        string   `json:"body"`
+}
+
+type taskCreateOutput struct {
+	Bundle  string `json:"bundle"`
+	Path    string `json:"path"`
+	Title   string `json:"title"`
+	Status  string `json:"status"`
+	Version int    `json:"version"`
+}
+
+type taskListInput struct {
+	Bundle string `json:"bundle"`
+	Status string `json:"status"`
+	Prefix string `json:"prefix"`
+	Limit  int    `json:"limit"`
+	Cursor string `json:"cursor"`
+}
+
+type taskListOutput struct {
+	Tasks      []service.TaskView `json:"tasks"`
+	NextCursor string             `json:"next_cursor,omitempty"`
+}
+
+type taskClaimInput struct {
+	Bundle string `json:"bundle"`
+	Path   string `json:"path"`
+	Next   bool   `json:"next"`
+	Prefix string `json:"prefix"`
+	Holder string `json:"holder"`
+	// Session, Harness and Machine name who takes the lease when the
+	// transport could not: they fill what it left empty, and a value
+	// outside the lease's grammar is invalid.
+	Session string `json:"session"`
+	Harness string `json:"harness"`
+	Machine string `json:"machine"`
+	// Context asks for what the memory holds on the task: the concepts
+	// nearest to its title and its dependencies, on a fresh claim alone.
+	Context bool `json:"context"`
+}
+
+// claimedTask is a claimed task: the work (content, in a window of the byte budget), where it is,
+// its status and version, and the lease — who holds it (the holder, and the session, the harness and
+// the machine when a source named them: the word unknown otherwise) and from when until when. It is
+// what a worker needs and nothing else: the concept's neighbours and metadata are a memory_get away.
+type claimedTask struct {
+	Bundle         string    `json:"bundle"`
+	Path           string    `json:"path"`
+	Title          string    `json:"title"`
+	Status         string    `json:"status"`
+	Version        int       `json:"version"`
+	Content        string    `json:"content"`
+	Truncated      bool      `json:"truncated"`
+	NextOffset     int       `json:"next_offset,omitempty"`
+	ContentBytes   int       `json:"content_bytes,omitempty"`
+	Holder         string    `json:"holder"`
+	Session        string    `json:"session"`
+	Harness        string    `json:"harness"`
+	Machine        string    `json:"machine"`
+	ClaimedAt      time.Time `json:"claimed_at"`
+	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+	// Notes is the head of the task's journal — where the holders before
+	// stopped — newest first, as many as fit in claimNotesBytes. Absent
+	// when the task has none, and on a renewal (no claim read it).
+	Notes []taskNoteView `json:"notes,omitempty"`
+}
+
+// taskNoteView is a note of a claim's answer. truncated says the text was
+// cut to fit the budget of notes: nothing older follows it.
+type taskNoteView struct {
+	ID        int64     `json:"id"`
+	At        time.Time `json:"at"`
+	Actor     string    `json:"actor"`
+	Text      string    `json:"text"`
+	Truncated bool      `json:"truncated,omitempty"`
+}
+
+// claimNotesBytes is how much of the byte budget a claim's answer spends on the journal's notes:
+// the newest that fit in it, the last one cut with truncated.
+const claimNotesBytes = 1500
+
+// noted is the journal's head for a claim's answer: the notes newest first, as many whole as fit in
+// claimNotesBytes; the one that does not is cut to the longest prefix of its text that fits — never
+// splitting a character — and nothing older follows it. nil when there are none.
+func noted(notes []store.TaskNote) []taskNoteView {
+	if len(notes) == 0 {
+		return nil
+	}
+	out := []taskNoteView{}
+	for i := range notes {
+		v := taskNoteView{ID: notes[i].ID, At: notes[i].At, Actor: notes[i].Actor, Text: notes[i].Text}
+		next := append(append([]taskNoteView{}, out...), v)
+		if jsonBytes(next) <= claimNotesBytes {
+			out = next
+			continue
+		}
+		// The longest prefix that fits (the encoded length only grows with it), found by bisection;
+		// truncated is part of what the answer carries, so it is measured too.
+		v.Truncated = true
+		next[len(next)-1] = v
+		lo, hi := 0, len(v.Text)
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			t := v
+			t.Text = v.Text[:mid]
+			next[len(next)-1] = t
+			if jsonBytes(next) <= claimNotesBytes {
+				lo = mid
+			} else {
+				hi = mid - 1
+			}
+		}
+		v.Text = v.Text[:lo]
+		for v.Text != "" && !utf8.ValidString(v.Text) {
+			v.Text = v.Text[:len(v.Text)-1]
+		}
+		return append(out, v)
+	}
+	return out
+}
+
+// taskClaimOutput is one shape for every claim: the task, or null when the
+// queue had nothing ready.
+type taskClaimOutput struct {
+	Task *claimedTask `json:"task"`
+	// Renewed says the token already held this task and the lease was
+	// extended; no version was written.
+	Renewed bool `json:"renewed,omitempty"`
+	// Context is what the memory holds on the task: present on a fresh
+	// claim that asked for it, absent otherwise (tasks_context.go).
+	Context *taskContextView `json:"context,omitempty"`
+}
+
+type taskUpdateInput struct {
+	Bundle string `json:"bundle"`
+	Path   string `json:"path"`
+	Action string `json:"action"`
+	Reason string `json:"reason"`
+	// Handoff goes with action release alone: where the holder stopped, a
+	// note of the task's journal written with the release, in one request.
+	Handoff string `json:"handoff"`
+}
+
+type taskUpdateOutput struct {
+	Bundle  string `json:"bundle"`
+	Path    string `json:"path"`
+	Status  string `json:"status"`
+	Version int    `json:"version"`
+	// Note is the handoff the release wrote; absent without one.
+	Note *noteRef `json:"note,omitempty"`
+}
+
+func (s *Server) taskCreate(ctx context.Context, _ *gomcp.CallToolRequest, in taskCreateInput) (*gomcp.CallToolResult, taskCreateOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+	var out taskCreateOutput
+	tok, res := s.require(ctx, store.ScopeWrite)
+	if res != nil {
+		return res, out, nil
+	}
+	v, err := s.svc.TaskCreate(ctx, tok, in.Bundle, service.TaskInput{
+		Path: in.Path, Title: in.Title, Description: in.Description, DependsOn: in.DependsOn, Body: in.Body,
+	})
+	if err != nil {
+		return fail("task_create", err), out, nil
+	}
+	out = taskCreateOutput{Bundle: v.Bundle, Path: v.Path, Title: v.Title, Status: v.Status, Version: v.Version}
+	return nil, out, nil
+}
+
+func (s *Server) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in taskListInput) (*gomcp.CallToolResult, taskListOutput, error) {
+	var out taskListOutput
+	tok, res := s.require(ctx, store.ScopeRead)
+	if res != nil {
+		return res, out, nil
+	}
+	after, res := taskListAfter(&in)
+	if res != nil {
+		return res, out, nil
+	}
+	rows, next, err := s.svc.ListTasks(ctx, tok, in.Bundle, service.TaskFilter{
+		Status: in.Status, Prefix: in.Prefix, Limit: in.Limit, Cursor: after,
+	})
+	if err != nil {
+		return fail("task_list", err), out, nil
+	}
+	// The service pages by the limit; the byte budget may cut the page
+	// shorter, and the cursor follows the last row kept.
+	kept := fitRows(s, rows, func(rows []service.TaskView) any { return taskListPage(&in, rows) })
+	out = *taskListPage(&in, kept)
+	if out.Tasks == nil {
+		out.Tasks = []service.TaskView{}
+	}
+	if len(kept) == len(rows) && next == "" {
+		out.NextCursor = ""
+	}
+	return nil, out, nil
+}
+
+// taskListAfter is where the page starts: after the row its cursor names. A
+// cursor of another listing — another bundle, status or prefix — is refused,
+// not continued.
+func taskListAfter(in *taskListInput) (string, *gomcp.CallToolResult) {
+	if in.Cursor == "" {
+		return "", nil
+	}
+	c, err := decodeCursor(in.Cursor)
+	if err != nil || c.Bundle != in.Bundle || c.Prefix != in.Prefix || c.Status != in.Status {
+		return "", invalid("task_list", "the cursor belongs to another listing (another bundle, status or prefix); start again without it")
+	}
+	return c.After, nil
+}
+
+// taskListPage is a page as answered: its rows, and the cursor of the last
+// one kept.
+func taskListPage(in *taskListInput, rows []service.TaskView) *taskListOutput {
+	o := taskListOutput{Tasks: rows}
+	if len(rows) > 0 {
+		o.NextCursor = encodeCursor(&cursor{Bundle: in.Bundle, Prefix: in.Prefix, Status: in.Status, After: rows[len(rows)-1].Path})
+	}
+	return &o
+}
+
+func (s *Server) taskClaim(ctx context.Context, req *gomcp.CallToolRequest, in taskClaimInput) (*gomcp.CallToolResult, taskClaimOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+	var out taskClaimOutput
+	tok, res := s.require(ctx, store.ScopeWrite)
+	if res != nil {
+		return res, out, nil
+	}
+	// The lease names who is calling: the transport first, the call's own
+	// parameters for what it left empty.
+	ctx, err := s.caller(ctx, req, &in)
+	if err != nil {
+		return invalid("task_claim", "%s", err), out, nil
+	}
+	var (
+		task    *service.ClaimedTask
+		renewed bool
+	)
+	switch {
+	case in.Path != "":
+		task, err = s.svc.ClaimTask(ctx, tok, in.Bundle, in.Path, in.Holder)
+		if errors.Is(err, service.ErrTaskClaimed) {
+			// A live lease stands on the task. This token's own is renewed
+			// (no version is written); another token's leaves the claim's
+			// error standing, which names the holder and when the lease ends.
+			if again, rerr := s.svc.RenewTask(ctx, tok, in.Bundle, in.Path, ""); rerr == nil {
+				task, err, renewed = again, nil, true
+			}
+		}
+	case in.Next:
+		task, err = s.svc.ClaimNextTask(ctx, tok, in.Bundle, in.Prefix, in.Holder)
+	default:
+		return invalid("task_claim", "give path (this task) or next:true (the next ready task)"), out, nil
+	}
+	if err != nil {
+		return fail("task_claim", err), out, nil
+	}
+	if task == nil {
+		return nil, out, nil // nothing ready: task:null
+	}
+	out.Renewed = renewed
+	out.Task = s.claimed(task, nil)
+	if in.Context && !renewed {
+		// A read of its own, after the claim: a renewal answers none, as it
+		// answers no notes.
+		block := s.claimContext(ctx, tok, task)
+		out.Task, out.Context = s.claimed(task, block), block
+	}
+	return nil, out, nil
+}
+
+// claimed is the answer's view of a claimed task, its content in a window
+// that leaves room for the context beside it (nil: none).
+func (s *Server) claimed(task *service.ClaimedTask, block *taskContextView) *claimedTask {
+	// The journal's head came back in the claim's own request; its bytes are
+	// part of the answer, so the content's window leaves room for them.
+	notes := noted(task.Notes)
+	out := &claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
+		Holder: task.Holder, Session: task.Session, Harness: task.Harness, Machine: task.Machine, ClaimedAt: task.ClaimedAt,
+		LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes}
+	overhead := jsonBytes(claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
+		Truncated: true, NextOffset: 1 << 30, ContentBytes: 1 << 31, Holder: task.Holder, Session: task.Session, Harness: task.Harness,
+		Machine: task.Machine, ClaimedAt: task.ClaimedAt, LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes})
+	// The context beside the task is part of the answer too: its bytes are
+	// the window's to leave.
+	if block != nil {
+		overhead += jsonBytes(block)
+	}
+	w := s.cut(task.Content, 0, 0, s.opts.MaxResultBytes-overhead)
+	out.Content, out.Truncated = w.part, w.more
+	if w.more {
+		out.NextOffset, out.ContentBytes = w.next, w.size
+	}
+	return out
+}
+
+func (s *Server) taskNote(ctx context.Context, _ *gomcp.CallToolRequest, in taskNoteInput) (*gomcp.CallToolResult, taskNoteOutput, error) {
+	var out taskNoteOutput
+	tok, res := s.require(ctx, store.ScopeWrite)
+	if res != nil {
+		return res, out, nil
+	}
+	note, err := s.svc.NoteTask(ctx, tok, in.Bundle, in.Path, in.Text)
+	if err != nil {
+		return fail("task_note", err), out, nil
+	}
+	out = taskNoteOutput{Bundle: in.Bundle, Path: in.Path, Note: noteRef{ID: note.ID, At: note.At}}
+	return nil, out, nil
+}
+
+func (s *Server) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in taskUpdateInput) (*gomcp.CallToolResult, taskUpdateOutput, error) {
+	var out taskUpdateOutput
+	tok, res := s.require(ctx, store.ScopeWrite)
+	if res != nil {
+		return res, out, nil
+	}
+	if in.Handoff != "" && in.Action != "release" {
+		// The schema cannot refuse the mix of two optional properties.
+		return invalid("task_update", "handoff goes with action release alone: a %s writes no handoff", in.Action), out, nil
+	}
+	v, note, res := s.taskTransition(ctx, tok, &in)
+	if res != nil {
+		return res, out, nil
+	}
+	out = taskUpdateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version, Note: note}
+	return nil, out, nil
+}
+
+// taskTransition makes the task's transition and answers with the task as it
+// stands — and the note, when a release carried a handoff; a refusal or a
+// failure is the answer instead.
+func (s *Server) taskTransition(ctx context.Context, tok *store.Token, in *taskUpdateInput) (*service.ConceptView, *noteRef, *gomcp.CallToolResult) {
+	var (
+		v    *service.ConceptView
+		note *noteRef
+		err  error
+	)
+	switch in.Action {
+	case "complete":
+		v, err = s.svc.CompleteTask(ctx, tok, in.Bundle, in.Path, "")
+	case "fail":
+		v, err = s.svc.FailTask(ctx, tok, in.Bundle, in.Path, "", in.Reason)
+	case "cancel":
+		v, err = s.svc.CancelTask(ctx, tok, in.Bundle, in.Path, "")
+	case "release":
+		return s.released(ctx, tok, in)
+	case "reopen":
+		v, err = s.svc.ReopenTask(ctx, tok, in.Bundle, in.Path, "")
+	default:
+		return nil, nil, invalid("task_update", "unknown action %q", in.Action)
+	}
+	if err != nil {
+		return nil, nil, taskUpdateFailure(*in, err)
+	}
+	return v, note, nil
+}
+
+// released is a release: with a handoff, through the release that writes the note with its version —
+// and the note for the answer; without one, the plain release. A refusal or a failure is the answer.
+func (s *Server) released(ctx context.Context, tok *store.Token, in *taskUpdateInput) (*service.ConceptView, *noteRef, *gomcp.CallToolResult) {
+	if in.Handoff == "" {
+		v, err := s.svc.ReleaseTask(ctx, tok, in.Bundle, in.Path, "")
+		if err != nil {
+			return nil, nil, taskUpdateFailure(*in, err)
+		}
+		return v, nil, nil
+	}
+	out, err := s.svc.ReleaseTaskWithHandoff(ctx, tok, in.Bundle, in.Path, in.Handoff)
+	if err != nil {
+		return nil, nil, taskUpdateFailure(*in, err)
+	}
+	if out.Note == nil {
+		return out.ConceptView, nil, nil
+	}
+	return out.ConceptView, &noteRef{ID: out.Note.ID, At: out.Note.At}, nil
+}
+
+// taskUpdateFailure is a transition's failure as the tool answers it: a task
+// no lease of this token holds names the way in, a missing task is not found
+// — and the service's own error is the answer for the rest.
+func taskUpdateFailure(in taskUpdateInput, err error) *gomcp.CallToolResult {
+	switch {
+	case errors.Is(err, service.ErrTaskNotClaimed):
+		// No lease of this token is on the task — never claimed, or
+		// released: the way in is the claim.
+		return fail("task_update", fmt.Errorf("%s/%s is not claimed by this token; task_claim it first", in.Bundle, in.Path))
+	case errors.Is(err, store.ErrNotFound):
+		return notFound("task_update", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err)
+	}
+	return fail("task_update", err)
+}

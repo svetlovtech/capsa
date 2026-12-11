@@ -1,0 +1,61 @@
+# The benchmark
+
+Every figure the README's «Quality and cost» quotes is held here with its day and its conditions; nothing is rounded anew and nothing is claimed that was not measured. No question's text, no path and no chunk is written here: aggregates and ids alone. A question set that references private documents is not in the tree and never was.
+
+## What these figures are
+
+One kind of figure stands here, and it says who measured it and what a reader can check.
+
+**The private corpus, through the product.** Measured by the authors on PostgreSQL, retrieval alone: the word search, [below](#the-word-search-through-the-product-2026-12-11). The corpus and its questions are not published, and nobody outside has reproduced these figures. No figure of the vector search or of the hybrid stands here yet, and none of a public set does; each is added when it is measured through the product, with its day and its conditions.
+
+**The answer's quality.** No figure is published: what is measured is retrieval, and nothing is promised about how well a conversation is answered.
+
+## The word search through the product (2026-12-11)
+
+**The words through the product** — on PostgreSQL, one `memory_search` a question with `limit: 50`, no embeddings endpoint, no reranker, 2026-12-11:
+
+| Search | R@1 | R@3 | R@5 | R@10 | MRR@10 |
+|---|---|---|---|---|---|
+| The word search, the default under `simple` | 25.7 % | 42.9 % | **52.9 %** | 62.9 % | 0.375 |
+| The same with `CAPSA_FTS_NORM=1` (opt-in) | 27.1 % | 52.9 % | **58.6 %** | 65.7 % | 0.410 |
+
+R@5 by category (hits, of 15 · 15 · 15 · 10 · 10 · 5): the default 6 · 8 · 11 · 2 · 8 · 2; with the normalisation 7 · 10 · 11 · 2 · 7 · 4.
+
+**The conditions.** The private corpus of [the method](#the-method), and nothing asked of a provider. The word search runs under `simple`, on the extensions the database image pins ([Dockerfile.db](../Dockerfile.db): PostgreSQL 17, pgvector 0.8.7, pg_textsearch 1.6.1).
+
+**The tokeniser of pg_textsearch under `simple`**, probed on invented words: `backend_runet_ip` makes three terms (a split at `_`, as the product's word search does); `camelCase` stays one term, lowercased; `don't` makes `don` and `t`; a run of Han characters is one term; a hyphenated word gives both parts and the whole word — wider than the product's rule, which splits at a hyphen; an ORed query returns every row holding any term. Under `russian` the behaviour moves: stop words and stemming (`как` makes no term, `don't` makes none).
+
+## A provider's price
+
+A model's price is its provider's, whatever the store. The hosted router's list, USD per 1M input tokens, read on 2026-12-05 and on 2026-12-07: `qwen3-embedding-8b` 0.01, `pplx-embed-v2` 0.02. With a local endpoint it is 0.
+
+## Measure on your own corpus
+
+**A question file.** A JSON list, one object a question, as `internal/eval` reads it (`LoadQuestions` in `score.go`): `id`, `question`, `category` and `gold`. `gold` is the list of the files that answer the question, each written `<bundle>/<path>.md`; a file without the bundle's name is refused. An empty `gold` makes a negative: a question no file answers, left out of the recall and counted only as «returned anything». `category` is any name; R@5 by category groups the questions by it, and an empty one is in no group. A file that is not a list, or a key of another type, is refused; a key the four do not name is ignored, and an absent one reads as empty.
+
+**The command.** Measure the arm of today, change what you want judged, measure again, compare:
+
+```bash
+capsa eval run --corpus DIR --questions SET.json --slug NAME --mode vector -o out/before
+# the change: CAPSA_EMBEDDINGS_MODEL, a width, a recipe — then `capsa index`
+capsa eval run --slug NAME --no-import --questions SET.json --mode vector -o out/after
+capsa eval compare out/before/last.json out/after/last.json            # the paired counts, the drop
+capsa eval compare out/before/last.json out/after/last.json --split eval/splits/locomo.json --gate gate.json
+capsa eval score --questions SET.json HITS.json -o scored.json         # a kept answer, the same document
+```
+
+**Where a result is shared.** An issue of this repository with the label [`benchmark`](https://github.com/svetlovtech/capsa/labels/benchmark). It carries aggregates alone: no question, no path, no chunk. It names the size of the corpus, the model, the day and the conditions.
+
+## The method
+
+**Measured through the product.** A figure is the answer of the search an agent gets — the call `memory_search` makes, in process (`capsa eval run`) or over `/mcp` — never a spike's own loader. The import is the product's, the chunker is the OKF one, and the scorer is `internal/eval`, the definitions of `scripts/recompute_agentops.py`. An arm that names a reranker (`--rerank MODEL`) asks for it on every question, whatever the switch of the mode says; its JSON names the model only when an answer came in its order, and a run where none did exits 1.
+
+**The corpora.** (1) A private OKF bundle — 899 files imported as 898 concepts, 5,758 chunks, 534 edges — and its 75 blind questions, written by an agent that knew none of the retrieval methods: 70 answerable, each with one gold file, and 5 unanswerable. One of the 70 names a gold file the corpus does not hold (q15, `exact`; measured 2026-12-09): no arm can find it, so a recall figure's ceiling is 69 of 70. The denominator stays 70. The question set is not published. Two gold sets exist, *strict* (the file the author named) and *lenient* (any file that contains the answer); every figure here is on the strict one. Six categories: exact (15), morph (15), paraphrase (15), xling (10), multi (10), current (5). One question of 70 is 1.4 points. (2) LoCoMo: ten conversations, 272 sessions, 5,882 turns, 1,986 questions — 1,535 answerable and 446 adversarial — asked per conversation and pooled; the answer quality on a seeded sample of 160 questions. (3) Two test sets of BEIR: NFCorpus (323 questions, 3,633 documents, 5,897 chunks) and SciFact (300, 5,183, 7,608). (4) RuBQ 2.0: 56,952 paragraphs of Russian Wikipedia as 67,357 chunks, 2,138 questions.
+
+**The metrics.** R@k is file-level recall: a hit is a gold file among the first *k* distinct files of an answer. MRR@10 is the mean reciprocal rank of the first hit over the answerable questions, zero for a miss. nDCG@10 (BEIR) keeps the order of a document's first hit. The answer accuracy (LoCoMo) is a judge's verdict, `CORRECT` or `WRONG` — a generative model the harness calls ([scripts/locomo.py](../scripts/locomo.py) `judge`), never capsa. Paired counts (W / T / L) set two arms' answers side by side, question by question.
+
+**The splits.** A public set's figure is the whole set's. `eval/splits/<set>.json` says, before any run, which 20 % of a set is dev — where a recipe may be tuned — and which is holdout — where its number is read: seed 42, stratified by the category and, on LoCoMo, by the conversation (`scripts/eval_split.py`). One answerable question is 0.08 points of R@5 on LoCoMo, 0.4 on NFCorpus and on SciFact.
+
+**The gate.** A threshold is written before a run, never after its result is known. `capsa eval compare` exits 1 when R@5 or MRR@10 dropped by more than `--max-drop-r5` questions — 1 by default, the noise of a second import; 0 for a gate on one import. `--gate FILE` judges the holdout by a file committed before the run it judges; the run records its SHA-256 and refuses another content.
+
+**Distinct files.** R@k counts a hit wherever the gold file sits among the first *k* **distinct files** of an answer (`internal/eval/score.go`: the rank of the gold among the distinct paths of the fifty hits of a `limit: 50` call). `memory_search` answers chunk hits, eight by default ([mcp.md](mcp.md) §6), and `diversify` keeps one chunk of a concept among the first eight hits, so the page the tool answers by default is eight distinct files whenever its candidate pool holds them. The table's cuts are read from answers of fifty hits, whose candidate pool (`limit × 4`, [design.md](design.md) §3: 200 candidates) is wider than a page of eight asks (32), and each pool is re-scored on its own: the default page's own figures are not measured, and its cut at eight is neither the table's nor bounded by it.

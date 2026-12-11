@@ -1,0 +1,25 @@
+# gitleaks: the configuration of the secrets gate (.github/workflows/secrets.yml)
+# and of `gitleaks detect` run by hand at the repository's root.
+#
+# The default rules are used as they are ([extend] useDefault = true).
+#
+# The allowlist is EMPTY on purpose. A scan of the whole history on 2026-12-05
+# (370 commits, gitleaks v8.30.1) found nothing, so there is no fixture to
+# name. A line comes in here only for what is certainly a fixture — a token a
+# test makes up, a key of a made-up example — with a comment saying which file
+# makes it and why it is not a secret. A real secret that reached the history
+# is rewritten out of it and rotated; it is never allowlisted.
+
+title = "capsa"
+
+[extend]
+useDefault = true
+
+# There is no [allowlist] table on purpose: gitleaks refuses one with no check
+# in it ("must contain at least one check for: commits, paths, regexes, or
+# stopwords"), and an allowlist with nothing to name is the table's absence.
+# The first fixture that needs a line gets its own table, with the reason:
+#
+#   [[allowlists]]
+#   description = "<the file that makes the fixture, and why it is not a secret>"
+#   paths = ['''<that file>''']

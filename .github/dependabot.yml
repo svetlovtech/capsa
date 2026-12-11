@@ -1,0 +1,64 @@
+# Dependabot: version updates, once a week per ecosystem.
+#
+# - Minor and patch updates come grouped: one pull request an ecosystem.
+# - A major update comes alone: it may break something.
+# - An update waits seven days after its release, a major one of a Go module
+#   fourteen (zizmor's floor for its cooldown audit). Security updates are
+#   never delayed.
+# - One label, `dependencies`: a label not defined in the repository is
+#   ignored by Dependabot.
+#
+# The compose file's database image (`ghcr.io/svetlovtech/capsa-db`) is built
+# from this tree (Dockerfile.db, published by the db-image workflow) and pinned
+# by its digest. A pull request that moves the digest is finished by hand, and
+# `TestComposeDatabaseImagePinnedByDigest` pins the shape of the pin. When the
+# image's PostgreSQL line moves, that version moves in the person-facing texts
+# in the same pull request (AGENTS.md, "Add a dependency").
+#
+# Dependabot's pull requests skip the PR hygiene job: their titles are
+# Dependabot's, and a dependency bump is not a line of the CHANGELOG.
+version: 2
+updates:
+  # Go modules: go.mod and go.sum.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: ["dependencies"]
+    cooldown:
+      default-days: 7
+      # A major of a module may break the build: two weeks, and alone.
+      semver-major-days: 14
+    groups:
+      go-minor-patch:
+        update-types: [minor, patch]
+
+  # GitHub Actions: the workflows and any composite action they pin.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: ["dependencies"]
+    cooldown:
+      default-days: 7
+    groups:
+      actions-minor-patch:
+        update-types: [minor, patch]
+
+  # Docker: the base images of the Dockerfile and the images of the compose
+  # file.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    labels: ["dependencies"]
+    cooldown:
+      default-days: 7
+    groups:
+      docker-minor-patch:
+        update-types: [minor, patch]

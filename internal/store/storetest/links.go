@@ -1,0 +1,210 @@
+package storetest
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// linksOfLine is the suite's parser for the relink pass — the store reads no
+// OKF, the caller does: the links of a file are the paths on its `links:`
+// line, each a plain link; a file without the line has none.
+func linksOfLine(src store.RelinkSource) ([]store.LinkInput, error) {
+	_, after, found := strings.Cut(src.Content, yamlDivider+"\nlinks: ")
+	if !found {
+		return nil, nil
+	}
+	var out []store.LinkInput
+	for p := range strings.FieldsSeq(after) {
+		out = append(out, store.LinkInput{Kind: kindLink, Path: p})
+	}
+	return out, nil
+}
+
+// Links is the suite of the links through the store: the neighbours, the
+// dependencies of the tasks and the relink pass. Every link is the one
+// write's: a source is written after its targets, and a link it gains later
+// is a new version of its file.
+func Links(t *testing.T, newStore Factory) {
+	t.Helper()
+
+	// The neighbours of a concept are the concepts one link away, both ways:
+	// an edge that leaves it is Out, one that reaches it is not; a link to
+	// itself is both. In path order, then by kind, then by direction.
+	t.Run("the neighbours are one link away, both ways", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb := seedBundle(t, r, "kb")
+		seedConcept(t, r, kb, &concept{path: pathC, typ: typeNote, content: "c\n"})
+		d := seedConcept(t, r, kb, &concept{path: pathD, typ: typeNote, content: "d\n"})
+		a := seedConcept(t, r, kb, &concept{path: pathA, typ: typeNote, content: "---\ntype: Note\n---\n[c](c) [d](d)\n",
+			links: []store.LinkInput{{Kind: kindLink, Path: pathC}, {Kind: kindSource, Path: pathD}}})
+
+		// The file of c is written again, with a link back to a.
+		c := seedConcept(t, r, kb, &concept{path: pathC, typ: typeNote, content: "---\ntype: Note\n---\n[a](a)\n",
+			links: []store.LinkInput{{Kind: kindLink, Path: pathA}}})
+
+		nb, err := r.ListNeighbors(ctx, a.ID)
+		require.NoError(t, err)
+		assert.Equal(t, []store.Neighbor{{Path: pathC, Kind: kindLink, Out: false}, {Path: pathC, Kind: kindLink, Out: true},
+			{Path: pathD, Kind: kindSource, Out: true}}, nb)
+		nb, err = r.ListNeighbors(ctx, c.ID)
+		require.NoError(t, err)
+		assert.Equal(t, []store.Neighbor{{Path: pathA, Kind: kindLink, Out: false}, {Path: pathA, Kind: kindLink, Out: true}}, nb)
+
+		// The file of a is written again, with a link to itself.
+		a = seedConcept(t, r, kb, &concept{path: pathA, typ: typeNote, content: "---\ntype: Note\n---\n[c](c) [d](d) [a](a)\n",
+			links: []store.LinkInput{{Kind: kindLink, Path: pathC}, {Kind: kindSource, Path: pathD}, {Kind: kindLink, Path: pathA}}})
+		nb, err = r.ListNeighbors(ctx, a.ID)
+		require.NoError(t, err)
+		assert.Equal(t, []store.Neighbor{
+			{Path: pathA, Kind: kindLink, Out: false}, {Path: pathA, Kind: kindLink, Out: true},
+			{Path: pathC, Kind: kindLink, Out: false}, {Path: pathC, Kind: kindLink, Out: true}, {Path: pathD, Kind: kindSource, Out: true},
+		}, nb, "a link to itself is both ways")
+
+		nb, err = r.ListNeighbors(ctx, d.ID)
+		require.NoError(t, err)
+		assert.Equal(t, []store.Neighbor{{Path: pathA, Kind: kindSource, Out: false}}, nb, "the link that reaches d, from a")
+		nb, err = r.ListNeighbors(ctx, goneID)
+		require.NoError(t, err)
+		assert.Empty(t, nb, "an unknown concept has no neighbours")
+	})
+
+	// The dependencies of tasks are their depends_on links alone, each with
+	// the status of the task it waits for — the reverse `blocks` edge is
+	// derived from them and never stored — in the order of the source's
+	// path, then the target's. No ids is no request.
+	t.Run("the dependencies name the status of each target", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb := seedBundle(t, r, "kb")
+		other := seedBundle(t, r, "zz")
+		// Three tasks are stored first, each with its status.
+		seedConcept(t, r, kb, &concept{path: pathTasksB, typ: okf.TaskType, status: okf.TaskOpen, content: "b\n"})
+		seedConcept(t, r, kb, &concept{path: pathTasksC, typ: okf.TaskType, status: okf.TaskDone, content: "c\n"})
+		seedConcept(t, r, kb, &concept{path: pathTasksA, typ: okf.TaskType, status: okf.TaskInProgress, content: "a\n"})
+		x := seedConcept(t, r, other, &concept{path: pathTasksX, typ: okf.TaskType, status: okf.TaskOpen, content: "x\n"})
+		// The files are written again, each with its link: c links to a, b
+		// says a blocks it, and a waits for both.
+		c := seedConcept(t, r, kb, &concept{path: pathTasksC, typ: okf.TaskType, status: okf.TaskDone, content: "---\ntype: Task\n---\n[a](a)\n",
+			links: []store.LinkInput{{Kind: kindLink, Path: pathA}}})
+		b := seedConcept(t, r, kb, &concept{path: pathTasksB, typ: okf.TaskType, status: okf.TaskOpen, content: "---\ntype: Task\n---\n[a](a)\n",
+			links: []store.LinkInput{{Kind: kindBlocks, Path: pathA}}})
+		a := seedConcept(t, r, kb, &concept{path: pathTasksA, typ: okf.TaskType, status: okf.TaskInProgress,
+			content: "---\ntype: Task\nx-capsa-depends-on: [b, c]\n---\na\n",
+			links:   []store.LinkInput{{Kind: kindDependsOn, Path: pathTasksC}, {Kind: kindDependsOn, Path: pathTasksB}}})
+
+		deps, err := r.ListDependsOn(ctx, []int64{b.ID, a.ID})
+		require.NoError(t, err)
+		assert.Equal(t, []store.DependencyEdge{
+			{SrcPath: pathTasksA, DstPath: pathTasksB, DstStatus: okf.TaskOpen},
+			{SrcPath: pathTasksA, DstPath: pathTasksC, DstStatus: okf.TaskDone},
+		}, deps, "only depends_on, with the status of each target")
+		deps, err = r.ListDependsOn(ctx, []int64{c.ID, x.ID})
+		require.NoError(t, err)
+		assert.Empty(t, deps, "a link of another kind is not a dependency; neither bundle is named")
+		deps, err = r.ListDependsOn(ctx, nil)
+		require.NoError(t, err)
+		assert.Empty(t, deps)
+		deps, err = r.ListDependsOn(ctx, []int64{goneID})
+		require.NoError(t, err)
+		assert.Empty(t, deps, "an unknown id is no row")
+	})
+
+	// A board reads a task's dependencies in the order of its sources.
+	t.Run("a task's dependencies are read by the ids given", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		b := seedBundle(t, r, "kb")
+		seedConcept(t, r, b, &concept{path: pathTasksB, typ: okf.TaskType, status: okf.TaskOpen, content: "b\n"})
+		seedConcept(t, r, b, &concept{path: pathTasksC, typ: okf.TaskType, status: okf.TaskDone, content: "c\n"})
+		seedConcept(t, r, b, &concept{path: pathTasksA, typ: okf.TaskType, status: okf.TaskInProgress, content: "a\n"})
+		// The files of b and a are written again, each with its link.
+		taskB := seedConcept(t, r, b, &concept{path: pathTasksB, typ: okf.TaskType, status: okf.TaskOpen,
+			content: "---\ntype: Task\n---\n[a](a)\n", links: []store.LinkInput{{Kind: kindBlocks, Path: pathTasksA}}})
+		a := seedConcept(t, r, b, &concept{path: pathTasksA, typ: okf.TaskType, status: okf.TaskInProgress,
+			content: "---\ntype: Task\nx-capsa-depends-on: [b, c]\n---\na\n",
+			links:   []store.LinkInput{{Kind: kindDependsOn, Path: pathTasksB}, {Kind: kindDependsOn, Path: pathTasksC}}})
+
+		deps, err := r.ListDependsOn(ctx, []int64{a.ID, taskB.ID})
+		require.NoError(t, err)
+		assert.Equal(t, []store.DependencyEdge{
+			{SrcPath: pathTasksA, DstPath: pathTasksB, DstStatus: okf.TaskOpen},
+			{SrcPath: pathTasksA, DstPath: pathTasksC, DstStatus: okf.TaskDone},
+		}, deps, "only the depends_on edges, with the status of each dependency")
+		deps, err = r.ListDependsOn(ctx, nil)
+		require.NoError(t, err)
+		assert.Empty(t, deps)
+		deps, err = r.ListDependsOn(ctx, []int64{goneID})
+		require.NoError(t, err)
+		assert.Empty(t, deps, "an unknown id is no row")
+	})
+
+	// The relink pass links every concept of a bundle again from its file: a
+	// link to a target stored meanwhile becomes an edge, and a pass of many
+	// sources ends with one awaited write.
+	t.Run("the relink pass is a pass over the bundle", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb := seedBundle(t, r, "kb")
+		// a named b before b was stored, and b named c before c was: neither
+		// link is an edge until the pass.
+		seedConcept(t, r, kb, &concept{path: pathA, typ: typeNote, content: "---\ntype: Note\n---\nlinks: b nowhere\n",
+			links: []store.LinkInput{{Kind: kindLink, Path: pathB}, {Kind: kindLink, Path: pathNowhere}}})
+		b := seedConcept(t, r, kb, &concept{path: pathB, typ: typeNote, content: "---\ntype: Note\n---\nlinks: c\n",
+			links: []store.LinkInput{{Kind: kindLink, Path: pathC}}})
+		c := seedConcept(t, r, kb, &concept{path: pathC, typ: typeNote, content: "---\ntype: Note\n---\nno links here\n"})
+		n, err := r.CountLinks(ctx, kb.ID)
+		require.NoError(t, err)
+		assert.Zero(t, n, "a link to a path not stored is no edge")
+
+		edges, err := r.RelinkBundle(ctx, "kb", "", linksOfLine)
+		require.NoError(t, err)
+		assert.Equal(t, 2, edges, "a to b, b to c: nowhere is not an edge, c has no link")
+		nb, err := r.ListNeighbors(ctx, c.ID)
+		require.NoError(t, err)
+		assert.Equal(t, []store.Neighbor{{Path: pathB, Kind: kindLink, Out: false}}, nb, "only b reaches c: nowhere is no concept")
+		nb, err = r.ListNeighbors(ctx, b.ID)
+		require.NoError(t, err)
+		assert.Equal(t, []store.Neighbor{{Path: pathA, Kind: kindLink, Out: false}, {Path: pathC, Kind: kindLink, Out: true}}, nb)
+
+		edges, err = r.RelinkBundle(ctx, "kb", pathC, linksOfLine)
+		require.NoError(t, err)
+		assert.Equal(t, 1, edges, "only b names c")
+		_, err = r.RelinkBundle(ctx, "kb", "", func(store.RelinkSource) ([]store.LinkInput, error) {
+			return nil, errors.New("a parser that fails")
+		})
+		require.ErrorContains(t, err, "relink a: a parser that fails", "the pass stops at the first source that does not parse")
+	})
+
+	// CountLinks is the edges that leave a bundle's concepts, and only its
+	// own: made again, they are the same number.
+	t.Run("the links of a bundle are its own concepts' edges", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb := seedBundle(t, r, "kb")
+		other := seedBundle(t, r, "zz")
+		seedConcept(t, r, kb, &concept{path: pathB, typ: typeNote, content: "b\n"})
+		seedConcept(t, r, kb, &concept{path: pathA, typ: typeNote, content: "---\ntype: Note\n---\nlinks: b\n",
+			links: []store.LinkInput{{Kind: kindLink, Path: pathB}}})
+		seedConcept(t, r, other, &concept{path: "y", typ: typeNote, content: "y\n"})
+		seedConcept(t, r, other, &concept{path: "x", typ: typeNote, content: "x\n",
+			links: []store.LinkInput{{Kind: kindSource, Path: "y"}}})
+
+		n, err := r.CountLinks(ctx, kb.ID)
+		require.NoError(t, err)
+		assert.Equal(t, 1, n, "a to b; the other bundle's edge is not counted")
+		edges, err := r.RelinkBundle(ctx, "kb", "", linksOfLine)
+		require.NoError(t, err)
+		assert.Equal(t, 1, edges, "the pass answers the links that are edges")
+		n, err = r.CountLinks(ctx, kb.ID)
+		require.NoError(t, err)
+		assert.Equal(t, 1, n, "made again, they are as many: the pass made none")
+	})
+}

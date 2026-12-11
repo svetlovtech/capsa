@@ -1,0 +1,1134 @@
+package mcp
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// The keys the hit, the slim row and the listing row share by name alone.
+const fieldPath = "path"
+
+const fieldStatus = "status"
+
+const fieldTitle = "title"
+
+const fieldType = "type"
+
+const fieldVersion = "version"
+
+// changesTool is memory_changes: the feed of what changed, for a client that caches and
+// refetches exactly what moved.
+var changesTool = &gomcp.Tool{
+	Name: "memory_changes",
+	Description: "To refetch what moved, list what changed since a cursor — or since_time, a time — concepts put, edited, deprecated, removed; tasks, imports — oldest first: cursor, time, kind, actor, bundle, path, version. " +
+		"Identifiers only, never content; nothing is pushed. path: one concept's rows.",
+	Annotations: &readOnly,
+	InputSchema: json.RawMessage(changesSchema),
+}
+
+// A host may auto-approve a read; it asks before a write. The two write hints are meaningful only
+// when readOnlyHint is false, so the reads carry none: the catalog pays for every byte.
+var (
+	readOnly = gomcp.ToolAnnotations{
+		ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: new(false),
+	}
+	// additive is a write that loses nothing: every change is a new version.
+	additive = gomcp.ToolAnnotations{
+		DestructiveHint: new(false), OpenWorldHint: new(false),
+	}
+	// versionedAdditive is additive and a no-op when repeated unchanged.
+	versionedAdditive = gomcp.ToolAnnotations{
+		IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false),
+	}
+	// edited is a section edit: a write that loses nothing (every change is a version), and not
+	// idempotent until the service refuses a repeated append and answers a repeated replace as a no-op.
+	edited = gomcp.ToolAnnotations{DestructiveHint: new(false), OpenWorldHint: new(false)}
+	// destructive retires something; repeating it changes nothing more.
+	destructive = gomcp.ToolAnnotations{
+		IdempotentHint: true, DestructiveHint: new(true), OpenWorldHint: new(false),
+	}
+)
+
+var (
+	searchTool = &gomcp.Tool{
+		Name: "memory_search",
+		Description: "Call it first, at the start of any task: find concepts by meaning, in any language the embedding model covers; returns matching chunks with their path — memory_get reads the whole file. " +
+			"low_confidence=true: read the chunks before trusting them. A configured reranker may order the answer; reranker names it.",
+		Annotations: &readOnly,
+		InputSchema: json.RawMessage(searchSchema),
+	}
+	getTool = &gomcp.Tool{
+		Name: "memory_get",
+		Description: "Read one concept when a search names its path: its file, status, trust tier, version and linked concepts; near: true adds its three nearest; section reads one by its heading; version reads an earlier one. " +
+			"Over the byte budget, content is trimmed — call again with offset=next_offset.",
+		Annotations: &readOnly,
+		InputSchema: json.RawMessage(getSchema),
+	}
+	listTool = &gomcp.Tool{
+		Name: "memory_list",
+		Description: "To see what a folder holds, list a bundle's concepts under a path prefix: path, type, title, description, status, version; fields keeps the named keys. " +
+			"Over 50 rows without limit or fields: the slim five (slim: true). " +
+			"Deprecated only with include_deprecated; tasks have task_list. Follow next_cursor.",
+		Annotations: &readOnly,
+		InputSchema: json.RawMessage(listSchema),
+	}
+	putTool = &gomcp.Tool{
+		Name: "memory_store",
+		Description: "Before a context is lost, store a concept to find later as an OKF file: YAML frontmatter, then markdown. " +
+			"A new path creates it and answers near, its nearest concepts: update one unless truly apart; changed content is a new version. " +
+			"Does not edit one section (memory_edit).",
+		Annotations: &versionedAdditive,
+		InputSchema: json.RawMessage(putSchema),
+	}
+	deprecateTool = &gomcp.Tool{
+		Name:        "memory_deprecate",
+		Description: "When a concept is wrong or replaced, retire it: status deprecated, with superseded_by. Nothing is deleted; it leaves search results.",
+		Annotations: &destructive,
+		InputSchema: json.RawMessage(deprecateSchema),
+	}
+	whoamiTool = &gomcp.Tool{
+		Name:        "memory_whoami",
+		Description: "To learn the bundles this token reaches: its name, scopes, the server's version and catalog_hash. Reads no concept.",
+		Annotations: &readOnly,
+		InputSchema: json.RawMessage(whoamiSchema),
+	}
+
+	// editTool is memory_edit: the section-level write, next to memory_store.
+	editTool = &gomcp.Tool{
+		Name: "memory_edit",
+		Description: "When one section changes and the rest stays: replace, append, delete or rename it as a new version; the frontmatter stays. " +
+			"Does not edit a task (task_update) or the frontmatter (memory_store). expected_version, when given, must be the current version.",
+		Annotations: &edited,
+		InputSchema: json.RawMessage(editSchema),
+	}
+)
+
+// whereBounds bound a search's `where`: the schema names them and the SDK holds a client to them; the handlers ask
+// again, so nothing past them reaches a statement. A key's own length the schema does not name: the handler does.
+const (
+	maxWhereKeys  = 16
+	maxWhereValue = 256
+)
+
+// whereRefused names a where past its bounds: more keys than maxWhereKeys, a key or a value longer than
+// maxWhereValue — in characters, as the schema counts a string. A value over the bound is refused before
+// the SDK reads the call (refuseOverBound), whose word a client meets first; this is the tool's own, and
+// the only one for a key, whose length the schema does not name. A client's text is echoed nowhere.
+func whereRefused(tool string, where map[string]string) *gomcp.CallToolResult {
+	if len(where) > maxWhereKeys {
+		return invalid(tool, "where: at most %d keys", maxWhereKeys)
+	}
+	for key, value := range where {
+		if utf8.RuneCountInString(key) > maxWhereValue || utf8.RuneCountInString(value) > maxWhereValue {
+			return invalid(tool, "where: a key and a value are at most %d characters", maxWhereValue)
+		}
+	}
+	return nil
+}
+
+type searchInput struct {
+	Query  string   `json:"query"`
+	Bundle string   `json:"bundle"`
+	Type   string   `json:"type"`
+	Tags   []string `json:"tags"`
+	// TagsMatch names how Tags keeps: all — every tag of the list; absent
+	// or any — one of them is enough.
+	TagsMatch         string `json:"tags_match"`
+	Limit             int    `json:"limit"`
+	IncludeDeprecated bool   `json:"include_deprecated"`
+	// PathPrefix narrows the search to the concepts whose path starts with it; empty is every path.
+	PathPrefix string `json:"path_prefix"`
+	// Stale keeps the stale hits (only), leaves them out (exclude) or either (any, the default).
+	Stale store.StaleFilter `json:"stale"`
+	// Mode names the leg the search asks for: hybrid, the default, asks both and fuses
+	// them; vector and word ask one. Empty is the default.
+	Mode string `json:"mode"`
+	// CreatedAfter and CreatedBefore narrow the search to the concepts first written in the store at or
+	// after the one and at or before the other; absent is that side open.
+	CreatedAfter  *string `json:"created_after"`
+	CreatedBefore *string `json:"created_before"`
+	// UpdatedAfter and UpdatedBefore narrow the search to the concepts last written in the store at
+	// or after the one and at or before the other; absent is that side open.
+	UpdatedAfter  *string `json:"updated_after"`
+	UpdatedBefore *string `json:"updated_before"`
+	// Where keeps the concepts whose frontmatter carries every named key with the value as its
+	// scalar text; absent is no filter.
+	Where map[string]string `json:"where"`
+	// Fields projects each hit to the named keys; empty is every key.
+	Fields []string `json:"fields"`
+}
+
+// hitView is a search hit as the answer carries it: the service's hit, whole or projected to the
+// keys the caller named (project). The derived output schema stays the full hit: a partial
+// object validates because the schema of the catalog carries no `required`.
+type hitView struct {
+	service.Hit
+	keep map[string]bool
+}
+
+// MarshalJSON is the whole hit, or only the keys `fields` named.
+func (h hitView) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value, as the answer holds them
+	return project(h.Hit, hitKeys, h.keep)
+}
+
+// hitKeys are a hit's keys: the schema's enum and what a projection may name.
+var hitKeys = []string{"bundle", fieldPath, fieldType, fieldTitle, "description", fieldStatus, "trust_tier", "stale", "heading", "text", "score", fieldVersion}
+
+// projection is the `fields` argument turned into a set: nil for every key.
+func projection(fields []string) map[string]bool {
+	if len(fields) == 0 {
+		return nil
+	}
+	keep := make(map[string]bool, len(fields))
+	for _, key := range fields {
+		keep[key] = true
+	}
+	return keep
+}
+
+// project encodes v whole when keep is nil, else as the object of only its
+// named keys — in the order of keys, which is the type's own.
+func project(v any, keys []string, keep map[string]bool) ([]byte, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("project: %w", err)
+	}
+	if keep == nil {
+		return raw, nil
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &all); err != nil {
+		return nil, fmt.Errorf("project: %w", err)
+	}
+	var b strings.Builder
+	b.WriteByte('{')
+	first := true
+	for _, key := range keys {
+		value, there := all[key]
+		if !there || !keep[key] {
+			continue // a key the type left out (omitempty) is left out here too
+		}
+		if !first {
+			b.WriteByte(',')
+		}
+		first = false
+		b.WriteString(strconv.Quote(key))
+		b.WriteByte(':')
+		b.Write(value)
+	}
+	b.WriteByte('}')
+	return []byte(b.String()), nil
+}
+
+// searchOutput is the service's answer, declared field for field in its order, plus the budget's
+// word: shortened chunk texts, and — when even their metadata was too much — the hits left out,
+// counted.
+type searchOutput struct {
+	Mode          string    `json:"mode"`
+	Hits          []hitView `json:"hits"`
+	LowConfidence bool      `json:"low_confidence"`
+	Fallback      string    `json:"fallback_reason,omitempty"`
+	Reranker      string    `json:"reranker,omitempty"`
+	// Truncated says the answer was cut to fit the byte budget.
+	Truncated bool `json:"truncated,omitempty"`
+	// HitsDropped is how many of the lowest-ranked hits were left out; a
+	// shortened text ends with a marker saying how many bytes were cut.
+	HitsDropped int `json:"hits_dropped,omitempty"`
+	// Filtered is how many candidates the stale filter took out before the answer was chosen:
+	// a short answer after many is the candidate pool's end.
+	Filtered int `json:"filtered,omitempty"`
+}
+
+type getInput struct {
+	Bundle string `json:"bundle"`
+	Path   string `json:"path"`
+	Near   bool   `json:"near"`
+	Offset int    `json:"offset"`
+	Limit  int    `json:"limit"`
+	// Section is a heading of the body, as memory_edit names one; empty: the whole file. Offset and
+	// limit are within the section then.
+	Section string `json:"section"`
+	// Version is the version of the file read; 0 is the latest.
+	Version int `json:"version"`
+}
+
+// conceptOutput is a concept as the service returns it, with the content window of the byte budget.
+// The fields are declared here and not embedded from the service's view: the neighbours are a
+// view of this package, and a store type placed in an answer serializes with Go field names.
+type conceptOutput struct {
+	Bundle       string         `json:"bundle"`
+	Path         string         `json:"path"`
+	Type         string         `json:"type"`
+	Title        string         `json:"title"`
+	Description  string         `json:"description"`
+	Tags         []string       `json:"tags,omitempty"`
+	Status       string         `json:"status"`
+	TrustTier    string         `json:"trust_tier"`
+	Stale        bool           `json:"stale"`
+	StaleAfter   *time.Time     `json:"stale_after,omitempty"`
+	SupersededBy string         `json:"superseded_by,omitempty"`
+	Version      int            `json:"version"`
+	Content      string         `json:"content"`
+	Neighbors    []neighborView `json:"neighbors,omitempty"`
+	// Near is the concept's nearest by their vectors, the nearest first: what
+	// near: true asks for, from the edges the worker's pass made.
+	Near []nearEdgeView `json:"near,omitempty"`
+	// NearPending says the near edges are not made yet.
+	NearPending bool `json:"near_pending,omitempty"`
+	// Truncated says the content continues after this window, or that the
+	// linked concepts were cut (neighbors_total says how many there are), or
+	// that the near edges were.
+	Truncated bool `json:"truncated"`
+	// NextOffset is where the rest of the content starts: memory_get with
+	// this offset.
+	NextOffset int `json:"next_offset,omitempty"`
+	// ContentBytes is the whole file's length — of the section's text, when a section is named.
+	ContentBytes int `json:"content_bytes,omitempty"`
+	// Section is the heading read, as the file writes it, when the call named one; NextSection is the
+	// heading that follows it, absent at the last.
+	Section     string `json:"section,omitempty"`
+	NextSection string `json:"next_section,omitempty"`
+	// LatestVersion is the concept's version as it stands, and Current says whether the content shown
+	// is that version's. Both only when the call named a version.
+	LatestVersion int   `json:"latest_version,omitempty"`
+	Current       *bool `json:"current,omitempty"`
+	// NeighborsTotal is how many concepts are linked, when the list was cut.
+	NeighborsTotal int `json:"neighbors_total,omitempty"`
+}
+
+// nearEdgeView is one of a concept's nearest concepts, by their vectors: its
+// path, title and the cosine of the two.
+type nearEdgeView struct {
+	Path  string  `json:"path"`
+	Title string  `json:"title"`
+	Score float32 `json:"score"`
+}
+
+// neighborView is a concept one link away: its path, the link's kind, and
+// whether the link leaves this concept (out true) or enters it.
+type neighborView struct {
+	Path string `json:"path"`
+	Kind string `json:"kind"`
+	Out  bool   `json:"out"`
+}
+
+// newView is viewOf's value behind a pointer, for window.
+func newView(v *service.ConceptView) *conceptOutput {
+	out := viewOf(v)
+	return &out
+}
+
+// viewOf is the concept as an answer carries it, content included.
+func viewOf(v *service.ConceptView) conceptOutput {
+	neighbors := make([]neighborView, 0, len(v.Neighbors))
+	for _, n := range v.Neighbors {
+		neighbors = append(neighbors, neighborView{Path: n.Path, Kind: n.Kind, Out: n.Out})
+	}
+	if v.Neighbors == nil {
+		neighbors = nil
+	}
+	return conceptOutput{Bundle: v.Bundle, Path: v.Path, Type: v.Type, Title: v.Title, Description: v.Description, Tags: v.Tags,
+		Status: v.Status, TrustTier: v.TrustTier, Stale: v.Stale, StaleAfter: v.StaleAfter, SupersededBy: v.SupersededBy,
+		Version: v.Version, Content: v.Content, Neighbors: neighbors}
+}
+
+type listInput struct {
+	Bundle            string `json:"bundle"`
+	Prefix            string `json:"prefix"`
+	IncludeDeprecated bool   `json:"include_deprecated"`
+	Limit             int    `json:"limit"`
+	Cursor            string `json:"cursor"`
+	// Where keeps the concepts whose frontmatter carries every named key with the value as its
+	// scalar text; absent is no filter.
+	Where map[string]string `json:"where"`
+	// Fields projects each row to the named keys; empty is every key, or
+	// the slim five on a long default page (slimAbove).
+	Fields []string `json:"fields"`
+}
+
+type listOutput struct {
+	Concepts   []rowView `json:"concepts"`
+	NextCursor string    `json:"next_cursor,omitempty"`
+	// Slim says each row carries path, type, title, status and version alone: the default page's
+	// projection when it holds more than slimAbove rows.
+	Slim bool `json:"slim,omitempty"`
+}
+
+// A whole row was the dearest default answer of the catalog (19.3 KB for 100 rows on 120 short
+// notes), and the agents it was measured with read the first page whole, then narrowed. So a
+// page called with neither limit nor fields carries slim keys a row above this many rows; a short
+// page, and every page asked for by limit or fields, is what it was.
+const slimAbove = 50
+
+// slimKeys are a slim row's keys.
+var slimKeys = []string{fieldPath, fieldType, fieldTitle, fieldStatus, fieldVersion}
+
+// rowView is a concept of a listing, whole or projected to the keys
+// `fields` named — the same view as a search hit.
+type rowView struct {
+	store.ConceptSummary
+	keep map[string]bool
+}
+
+// MarshalJSON is the whole row, or only the keys `fields` named.
+func (r rowView) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value, as the answer holds them
+	return project(r.ConceptSummary, rowKeys, r.keep)
+}
+
+// rowKeys are a listing row's keys.
+var rowKeys = []string{"bundle_id", fieldPath, fieldType, fieldTitle, "description", fieldStatus, fieldVersion, "updated_at"}
+
+type putInput struct {
+	Bundle  string `json:"bundle"`
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	// ExpectedVersion is nil when absent (no check), 0 for create-only, n for
+	// the stored version the write expects.
+	ExpectedVersion *int `json:"expected_version"`
+}
+
+type putOutput struct {
+	Bundle    string `json:"bundle"`
+	Path      string `json:"path"`
+	Version   int    `json:"version"`
+	Created   bool   `json:"created"`
+	Status    string `json:"status"`
+	TrustTier string `json:"trust_tier"`
+	// Changed is false when the write stored nothing — the same content put again, a retried write
+	// whose answer was lost: a success, not a conflict.
+	Changed bool `json:"changed"`
+	// Lint counts what the linter found in what was stored, errors and warnings; absent when it found
+	// neither. A warning costs the write nothing.
+	Lint *service.LintCounts `json:"lint,omitempty"`
+	// Near is the mirror of a create: the concepts of the bundle nearest to the new one, so a writer
+	// updates one instead of writing beside it. Absent when the write updated, when the bundle holds
+	// nothing near, and never on a write that changed nothing.
+	Near *nearView `json:"near,omitempty"`
+}
+
+// editInput mirrors the service's Edit field by field, in snake_case.
+type editInput struct {
+	Bundle  string `json:"bundle"`
+	Path    string `json:"path"`
+	Section string `json:"section"`
+	Content string `json:"content"`
+	Append  bool   `json:"append"`
+	Delete  bool   `json:"delete"`
+	Rename  string `json:"rename"`
+	// ExpectedVersion is nil when absent; the schema's minimum is 1.
+	ExpectedVersion *int `json:"expected_version"`
+}
+
+// editOutput is what an edit answers: where it landed, the version after
+// it, and whether anything changed — an edit that re-applies the text
+// already there writes nothing and says so.
+type editOutput struct {
+	Bundle  string `json:"bundle"`
+	Path    string `json:"path"`
+	Version int    `json:"version"`
+	Changed bool   `json:"changed"`
+	// Op is what was done: replace, append, delete or rename.
+	Op string `json:"op"`
+	// Lint is as on memory_store: what the linter found in the file as the
+	// edit left it, absent when nothing.
+	Lint *service.LintCounts `json:"lint,omitempty"`
+}
+
+type deprecateInput struct {
+	Bundle       string `json:"bundle"`
+	Path         string `json:"path"`
+	SupersededBy string `json:"superseded_by"`
+	// ExpectedVersion is nil when absent; the schema's minimum is 1.
+	ExpectedVersion *int `json:"expected_version"`
+}
+
+type deprecateOutput struct {
+	Bundle       string `json:"bundle"`
+	Path         string `json:"path"`
+	Status       string `json:"status"`
+	SupersededBy string `json:"superseded_by"`
+	Version      int    `json:"version"`
+	// Changed is false when the concept was deprecated already.
+	Changed bool `json:"changed"`
+}
+
+type whoamiInput struct{}
+
+type whoamiOutput struct {
+	Name       string   `json:"name"`
+	Scopes     []string `json:"scopes"`
+	Bundles    []string `json:"bundles"`
+	AllBundles bool     `json:"all_bundles"`
+	// Version is the server's: a client tells an upgrade from it.
+	Version string `json:"version"`
+	// CatalogHash covers what decides the catalog this token is shown, for telling a changed catalog
+	// (CAPSA_TOOLS edited, an upgrade) from the one a client cached, without fetching tools/list again.
+	CatalogHash string `json:"catalog_hash"`
+}
+
+// changesInput is the feed's arguments: since nil is a baseline at the head, 0 the beginning, n the
+// cursor a page answered. Both since and since_time given is refused by the handler: the schema
+// cannot say that one property excludes another.
+type changesInput struct {
+	Since     *int64  `json:"since"`
+	SinceTime *string `json:"since_time"`
+	Limit     int     `json:"limit"`
+	Bundle    string  `json:"bundle"`
+	// Path narrows the feed to one concept of the bundle; empty is every concept's.
+	Path string `json:"path"`
+}
+
+// changesOutput is a page of the feed, oldest first; a row is the store's Change, defined once.
+// A page ends at the head of the log when nothing more follows, so a client that polls moves
+// past the rows the feed does not show.
+type changesOutput struct {
+	Changes    []service.Change `json:"changes"`
+	NextCursor int64            `json:"next_cursor"`
+	HasMore    bool             `json:"has_more"`
+}
+
+func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in searchInput) (*gomcp.CallToolResult, searchOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+	var out searchOutput
+	tok, res := s.require(ctx, store.ScopeRead)
+	if res != nil {
+		return res, out, nil
+	}
+	after, before, updAfter, updBefore, res := createdRange("memory_search", in.CreatedAfter, in.CreatedBefore, in.UpdatedAfter, in.UpdatedBefore)
+	if res != nil {
+		return res, out, nil
+	}
+	if in.TagsMatch != "" && in.TagsMatch != "any" && in.TagsMatch != "all" {
+		return invalid("memory_search", "tags_match: any or all"), out, nil
+	}
+	if res := whereRefused("memory_search", in.Where); res != nil {
+		return res, out, nil
+	}
+	r, err := s.svc.Search(ctx, tok, &service.Query{
+		Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags, TagsAll: in.TagsMatch == "all",
+		IncludeNotCurrent: in.IncludeDeprecated, Limit: in.Limit, PathPrefix: in.PathPrefix, Stale: in.Stale,
+		Mode: in.Mode, CreatedAfter: after, CreatedBefore: before, UpdatedAfter: updAfter, UpdatedBefore: updBefore,
+		Where: in.Where,
+	})
+	if err != nil {
+		return fail("memory_search", err), out, nil
+	}
+	out = searchOutput{Mode: r.Mode, Hits: make([]hitView, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Reranker: r.Reranker, Filtered: r.Filtered}
+	keep := projection(in.Fields)
+	for i := range r.Hits {
+		out.Hits = append(out.Hits, hitView{Hit: r.Hits[i], keep: keep})
+	}
+	// The projection shrinks each hit before the budget is applied: more
+	// hits fit, and a hit cut by the budget keeps the keys it was asked for.
+	s.fitSearch(&out)
+	return nil, out, nil
+}
+
+// createdRange reads a search's four bounds, created_after, created_before, updated_after and
+// updated_before. Absent is the zero — that side is open — and a string given, empty or not, is read
+// or refused before anything is: the schema describes the shapes and enforces none of them.
+func createdRange(tool string, after, before, updatedAfter, updatedBefore *string) (from, to, updFrom, updTo time.Time, refused *gomcp.CallToolResult) {
+	for _, b := range []struct {
+		name  string
+		given *string
+		at    *time.Time
+	}{{"created_after", after, &from}, {"created_before", before, &to},
+		{"updated_after", updatedAfter, &updFrom}, {"updated_before", updatedBefore, &updTo}} {
+		if b.given == nil {
+			continue
+		}
+		at, err := service.ParseTimeBound(*b.given)
+		if err != nil {
+			return from, to, updFrom, updTo, invalid(tool, "%s: %v", b.name, err)
+		}
+		*b.at = at
+	}
+	return from, to, updFrom, updTo, nil
+}
+
+// fitSearch brings a search answer within the byte budget: first every chunk text is shortened,
+// all to the same number of bytes, so every hit stays with its path and score; then hits go from
+// the end, counted in hits_dropped. A shortened text ends with a marker saying how many bytes
+// were left out, so a cut is never read for the end of a chunk.
+func (s *Server) fitSearch(out *searchOutput) {
+	if s.fits(out) {
+		return
+	}
+	out.Truncated = true
+	longest := 0
+	for i := range out.Hits {
+		longest = max(longest, len(out.Hits[i].Text))
+	}
+	shortened := func(n int) *searchOutput {
+		c := *out
+		c.Hits = append([]hitView(nil), out.Hits...)
+		for i := range c.Hits {
+			if left := len(c.Hits[i].Text) - n; left > 0 {
+				c.Hits[i].Text = cutMarker(left)
+			}
+		}
+		return &c
+	}
+	// The longest cap that fits: the answer only grows with it.
+	lo, hi := 0, longest
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if s.fits(shortened(mid)) {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	*out = *shortened(lo)
+	if s.fits(out) {
+		return
+	}
+	kept := fitRows(s, out.Hits, func(rows []hitView) any {
+		c := *out
+		c.Hits = rows
+		return &c
+	})
+	out.HitsDropped = len(out.Hits) - len(kept)
+	out.Hits = kept
+}
+
+// cutMarker ends a shortened text, saying how many bytes were left out.
+func cutMarker(left int) string { return fmt.Sprintf(" …(+%d bytes)", left) }
+
+func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput) (*gomcp.CallToolResult, conceptOutput, error) {
+	var out conceptOutput
+	tok, res := s.require(ctx, store.ScopeRead)
+	if res != nil {
+		return res, out, nil
+	}
+	if in.Section != "" && !notBlank(in.Section) {
+		return invalid("memory_get", "section is a heading of the file, as it is written"), out, nil
+	}
+	v, sec, res := s.readFile(ctx, tok, &in)
+	if res != nil {
+		return res, out, nil
+	}
+	text, part := v.Content, "file"
+	if sec != nil {
+		text, part = sec.Content, "section"
+	}
+	if in.Offset > len(text) {
+		return invalid("memory_get", "offset %d is past the end of the %s (%d bytes)", in.Offset, part, len(text)), out, nil
+	}
+	base := newView(v)
+	base.Content = text
+	if sec != nil {
+		base.Section, base.NextSection = sec.Heading, sec.Next
+	}
+	if in.Version > 0 {
+		current := in.Version == v.Version
+		base.Version, base.LatestVersion, base.Current = in.Version, v.Version, &current
+	}
+	if in.Near {
+		edges, pending, err := s.svc.NearEdges(ctx, v)
+		if err != nil {
+			return fail("memory_get", err), out, nil
+		}
+		base.Near, base.NearPending = nearViews(edges), pending
+	}
+	out = s.concept(base, text, in.Offset, in.Limit)
+	return nil, out, nil
+}
+
+// readFile is the read a call asks for — the file, the file of one version, or a section of either
+// — and the answer when it gives none: nil then. A call that names a section is read whole first,
+// at the version it names, and the section is taken from that file. Without a section the file is
+// read once: at a version through ConceptAtVersion, as it stands through GetConcept.
+func (s *Server) readFile(ctx context.Context, tok *store.Token, in *getInput) (*service.ConceptView, *service.SectionView, *gomcp.CallToolResult) {
+	if notBlank(in.Section) {
+		v, sec, err := s.svc.ConceptSection(ctx, tok, in.Bundle, in.Path, in.Section, in.Version)
+		return v, sec, s.readFailure(in, sec, err)
+	}
+	if in.Version > 0 {
+		v, err := s.svc.ConceptAtVersion(ctx, tok, in.Bundle, in.Path, in.Version)
+		return v, nil, s.readFailure(in, nil, err)
+	}
+	v, err := s.svc.GetConcept(ctx, tok, in.Bundle, in.Path)
+	return v, nil, s.readFailure(in, nil, err)
+}
+
+// readFailure is the answer to a read that gives no file: a concept not there for this token, a
+// version the concept never had, a heading its body does not have — the body's headings are named,
+// as many as the byte budget holds — and a name that addresses several sections. Nil when the read
+// gives a file.
+func (s *Server) readFailure(in *getInput, sec *service.SectionView, err error) *gomcp.CallToolResult {
+	var nv *service.NoVersionError
+	switch {
+	case err == nil && sec != nil && !sec.Found:
+		return s.noHeading(in.Path, in.Section, sec.Headings)
+	case errors.As(err, &nv):
+		return invalid("memory_get", "%s/%s has no version %d; its latest is %d", in.Bundle, service.NormalizePath(in.Path), nv.Asked, nv.Latest)
+	case errors.Is(err, store.ErrNotFound):
+		return fail("memory_get", fmt.Errorf("not found: %s/%s; memory_search or memory_list shows the paths of %s", in.Bundle, service.NormalizePath(in.Path), in.Bundle))
+	case err != nil:
+		return fail("memory_get", err)
+	}
+	return nil
+}
+
+// noHeading is the answer to a heading the file does not have: its headings, as many as the byte
+// budget holds, the rest counted.
+func (s *Server) noHeading(rawPath, name string, headings []string) *gomcp.CallToolResult {
+	answer := func(shown []string) *gomcp.CallToolResult {
+		text := fmt.Sprintf("no heading %q in %s", name, service.NormalizePath(rawPath))
+		if len(shown) > 0 {
+			text += "; its headings: " + strings.Join(shown, ", ")
+		} else {
+			text += "; it has no headings"
+		}
+		if more := len(headings) - len(shown); more > 0 {
+			text += fmt.Sprintf(" (and %d more)", more)
+		}
+		return invalid("memory_get", "%s", text)
+	}
+	return answer(fitRows(s, headings, func(rows []string) any { return answer(rows) }))
+}
+
+// nearViews is a concept's near edges as memory_get answers them.
+func nearViews(edges []store.NearEdge) []nearEdgeView {
+	if len(edges) == 0 {
+		return nil
+	}
+	near := make([]nearEdgeView, 0, len(edges))
+	for _, e := range edges {
+		near = append(near, nearEdgeView{Path: e.Path, Title: e.Title, Score: e.Score})
+	}
+	return near
+}
+
+// concept prepares a concept answer: its content, a file's or a section's, as
+// a window of the byte budget, and — when no content fits while there is
+// more, or when even an empty window leaves the answer too large — fewer
+// neighbours, then fewer near edges, the farthest first. The rows are cut
+// against the widest window, and the window is made again after each cut: the
+// bytes a cut frees go to the content.
+func (s *Server) concept(base *conceptOutput, content string, offset, limit int) conceptOutput {
+	out := s.window(base, content, offset, limit)
+	if s.starved(&out) && len(out.Neighbors) > 0 {
+		out.NeighborsTotal = len(out.Neighbors)
+		wide := widest(&out)
+		out.Neighbors = fitRows(s, out.Neighbors, func(rows []neighborView) any {
+			c := wide
+			c.Neighbors = rows
+			return &c
+		})
+		out = s.window(&out, content, offset, limit)
+		out.Truncated = true
+	}
+	if s.starved(&out) && len(out.Near) > 0 {
+		wide := widest(&out)
+		out.Near = fitRows(s, out.Near, func(rows []nearEdgeView) any {
+			c := wide
+			c.Near = rows
+			return &c
+		})
+		out = s.window(&out, content, offset, limit)
+		out.Truncated = true
+	}
+	return out
+}
+
+// starved says the rows of a concept answer give way: the answer is over the
+// byte budget, or it holds no content and says there is more.
+func (s *Server) starved(out *conceptOutput) bool {
+	return !s.fits(out) || (out.Content == "" && out.Truncated)
+}
+
+// window fills a concept answer's content with a window of text: from offset, at most limit bytes,
+// within what the byte budget leaves once the answer's own fields are counted. base is the answer
+// with every other field set and its content ignored.
+func (s *Server) window(base *conceptOutput, content string, offset, limit int) conceptOutput {
+	w := s.cut(content, offset, limit, s.opts.MaxResultBytes-jsonBytes(widest(base)))
+	out := *base
+	out.Content, out.Truncated, out.NextOffset, out.ContentBytes = w.part, w.more, 0, 0
+	if w.more {
+		out.NextOffset, out.ContentBytes = w.next, w.size
+	}
+	return out
+}
+
+// widest is an answer with no content and the widest window fields: what the byte budget leaves
+// to a window, and what a cut of rows is measured against — what it leaves is the window's.
+func widest(c *conceptOutput) conceptOutput {
+	w := *c
+	w.Truncated, w.NextOffset, w.ContentBytes, w.Content = true, 1<<30, 1<<31, ""
+	return w
+}
+
+func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInput) (*gomcp.CallToolResult, listOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+	var out listOutput
+	tok, res := s.require(ctx, store.ScopeRead)
+	if res != nil {
+		return res, out, nil
+	}
+	after, res := listAfter(&in)
+	if res != nil {
+		return res, out, nil
+	}
+	limit := in.Limit
+	if limit <= 0 {
+		limit = defaultListPage
+	}
+	if res := whereRefused("memory_list", in.Where); res != nil {
+		return res, out, nil
+	}
+	page, err := s.svc.ListConceptsPage(ctx, tok, in.Bundle, in.Prefix, after, in.Where, limit, in.IncludeDeprecated)
+	if err != nil {
+		return fail("memory_list", err), out, nil
+	}
+	return nil, *listPage(s, &in, page), nil
+}
+
+// listAfter is where the page starts: after the row its cursor names when the
+// cursor is this listing's own, the start of the listing without a cursor —
+// and a cursor of another listing is refused, not ignored.
+func listAfter(in *listInput) (string, *gomcp.CallToolResult) {
+	if in.Cursor == "" {
+		return "", nil
+	}
+	c, err := decodeCursor(in.Cursor)
+	same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == "" && c.All == in.IncludeDeprecated &&
+		c.Where == whereOf(in.Where)
+	if !same {
+		return "", invalid("memory_list", "the cursor belongs to another listing (another bundle, prefix, include_deprecated or where); start again without it")
+	}
+	return c.After, nil
+}
+
+// listPage is the listing's answer for the service's page: each row as the call's fields name them
+// — slim when neither limit nor fields came and the page is long; decided on the service's page, so
+// the answer says it even when the budget cuts rows — then cut to the byte budget, the cursor
+// following the last row kept.
+func listPage(s *Server, in *listInput, page *service.ConceptPage) *listOutput {
+	keep := projection(in.Fields)
+	slim := in.Limit <= 0 && len(in.Fields) == 0 && len(page.Concepts) > slimAbove
+	if slim {
+		keep = projection(slimKeys)
+	}
+	rows := make([]rowView, 0, len(page.Concepts))
+	for i := range page.Concepts {
+		rows = append(rows, rowView{ConceptSummary: page.Concepts[i], keep: keep})
+	}
+	// The service pages by the limit; the byte budget may cut the page
+	// shorter, and the cursor follows the last row kept.
+	pageOf := func(rows []rowView) *listOutput {
+		o := listOutput{Concepts: rows, Slim: slim}
+		if len(rows) > 0 {
+			o.NextCursor = encodeCursor(&cursor{Bundle: in.Bundle, Prefix: in.Prefix, All: in.IncludeDeprecated, Where: whereOf(in.Where), After: rows[len(rows)-1].Path})
+		}
+		return &o
+	}
+	kept := fitRows(s, rows, func(rows []rowView) any { return pageOf(rows) })
+	out := *pageOf(kept)
+	if len(kept) == len(rows) && page.NextCursor == "" {
+		out.NextCursor = ""
+	}
+	return &out
+}
+
+const defaultListPage = 100
+
+// writeOptions is a write's expected_version in the service's terms: absent
+// is no check, 0 creates only, n must be the stored version.
+func writeOptions(expected *int) ([]service.WriteOption, error) {
+	switch {
+	case expected == nil:
+		return nil, nil
+	case *expected < 0:
+		return nil, fmt.Errorf("%w: %d; 0 creates only, a stored version is 1 or more", service.ErrInvalidVersion, *expected)
+	case *expected == 0:
+		return []service.WriteOption{service.MustNotExist()}, nil
+	}
+	return []service.WriteOption{service.ExpectVersion(*expected)}, nil
+}
+
+func (s *Server) put(ctx context.Context, _ *gomcp.CallToolRequest, in putInput) (*gomcp.CallToolResult, putOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+	var out putOutput
+	tok, res := s.require(ctx, store.ScopeWrite)
+	if res != nil {
+		return res, out, nil
+	}
+	opts, err := writeOptions(in.ExpectedVersion)
+	if err != nil {
+		return invalid("memory_store", "%v", err), out, nil
+	}
+	v, created, err := s.svc.PutConcept(ctx, tok, in.Bundle, in.Path, in.Content, opts...)
+	if err != nil {
+		return fail("memory_store", s.conflict(in.Path, err)), out, nil
+	}
+	out = putOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Created: created, Status: v.Status, TrustTier: v.TrustTier, Changed: v.Changed}
+	out.Lint = s.lintCounts(v)
+	if created {
+		out.Near = s.storeNear(ctx, tok, v)
+	}
+	return nil, out, nil
+}
+
+func (s *Server) deprecate(ctx context.Context, _ *gomcp.CallToolRequest, in deprecateInput) (*gomcp.CallToolResult, deprecateOutput, error) {
+	var out deprecateOutput
+	tok, res := s.require(ctx, store.ScopeWrite)
+	if res != nil {
+		return res, out, nil
+	}
+	opts, err := writeOptions(in.ExpectedVersion)
+	if err != nil {
+		return invalid("memory_deprecate", "%v", err), out, nil
+	}
+	v, err := s.svc.DeprecateConcept(ctx, tok, in.Bundle, in.Path, in.SupersededBy, opts...)
+	if err != nil {
+		return orFail(notFound("memory_deprecate", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err), "memory_deprecate", s.conflict(in.Path, err)), out, nil
+	}
+	out = deprecateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, SupersededBy: v.SupersededBy, Version: v.Version, Changed: v.Changed}
+	return nil, out, nil
+}
+
+// edit replaces, appends, deletes or renames one section. The combinations the schema cannot
+// refuse are refused here, before anything is read.
+func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInput) (*gomcp.CallToolResult, editOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+	var out editOutput
+	tok, res := s.require(ctx, store.ScopeWrite)
+	if res != nil {
+		return res, out, nil
+	}
+	if res := refuseEdit(&in); res != nil {
+		return res, out, nil
+	}
+	opts, err := writeOptions(in.ExpectedVersion)
+	if err != nil {
+		return invalid("memory_edit", "%v", err), out, nil
+	}
+	v, _, err := s.svc.EditConcept(ctx, tok, in.Bundle, in.Path, &service.Edit{
+		Section: in.Section, Content: in.Content, Append: in.Append, Delete: in.Delete, Rename: in.Rename,
+	}, opts...)
+	if res := s.editFailure(&in, err); res != nil {
+		return res, out, nil
+	}
+	out = editOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Changed: v.Changed}
+	out.Lint = s.lintCounts(v)
+	out.Op = editOperation(&in)
+	return nil, out, nil
+}
+
+// notBlank says whether a string says something: not empty, not spaces only.
+func notBlank(s string) bool { return strings.TrimSpace(s) != "" }
+
+// refuseEdit is the answer to an edit the schema cannot refuse — two operations at once, or text
+// where there must be none and none where there must be text; nil for an edit that says one thing.
+func refuseEdit(in *editInput) *gomcp.CallToolResult {
+	if res := refuseEditOps(in); res != nil {
+		return res
+	}
+	return refuseEditText(in)
+}
+
+// refuseEditOps refuses an edit that carries two operations at once: a
+// delete that is a rename too, an append beside a delete or a rename.
+func refuseEditOps(in *editInput) *gomcp.CallToolResult {
+	renames := notBlank(in.Rename)
+	switch {
+	case in.Delete && renames:
+		return invalid("memory_edit", "a section is deleted or renamed, not both")
+	case in.Append && (in.Delete || renames):
+		return invalid("memory_edit", "append takes a heading and text, nothing else")
+	}
+	return nil
+}
+
+// refuseEditText refuses an edit whose content is wrong for its one
+// operation: a delete or a rename that carries text, an append or a replace
+// without it.
+func refuseEditText(in *editInput) *gomcp.CallToolResult {
+	text := notBlank(in.Content)
+	renames := notBlank(in.Rename)
+	switch {
+	case (in.Delete || renames) && text:
+		return invalid("memory_edit", "a delete or a rename takes no content")
+	case in.Append && !text:
+		return invalid("memory_edit", "an append needs the new section's text in content")
+	case !in.Append && !in.Delete && !renames && !text:
+		return invalid("memory_edit", "a replace needs the section's new text in content")
+	}
+	return nil
+}
+
+// editFailure is the answer to an edit the service refused — a task's body, a concept not there for
+// this token, a version conflict in the words the caller needs; nil when the edit was made.
+func (s *Server) editFailure(in *editInput, err error) *gomcp.CallToolResult {
+	switch {
+	case errors.Is(err, service.ErrTaskBody):
+		return invalid("memory_edit", "%s is a task: its body is written by the task tools (task_update; task_create), not memory_edit", in.Path)
+	case errors.Is(err, store.ErrNotFound):
+		return notFound("memory_edit", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err)
+	case err != nil:
+		return fail("memory_edit", s.conflict(in.Path, err))
+	}
+	return nil
+}
+
+// editOperation names what the edit did, for the answer: an append, a
+// delete, a rename — and a replace, which carries no flag of its own.
+func editOperation(in *editInput) string {
+	switch {
+	case in.Append:
+		return "append"
+	case in.Delete:
+		return "delete"
+	case notBlank(in.Rename):
+		return "rename"
+	default:
+		return "replace"
+	}
+}
+
+// feedTime is the shape of since_time: an RFC 3339 stamp with its offset — a time without one is
+// not a moment and is refused.
+const feedTime = time.RFC3339
+
+// openFeed is the page the arguments ask for: after a cursor, from a time, or the baseline at the
+// head. The two ways of opening are refused together, and a since_time that is not a stamp with
+// an offset is the tool's own refusal: the schema describes the shape and enforces none of it.
+// since_time is a pointer: a string given, empty or not, is not an absent one. A path narrows
+// either page to one concept; it needs the bundle, which the service refuses.
+func (s *Server) openFeed(ctx context.Context, tok *store.Token, in changesInput) (*gomcp.CallToolResult, *service.ChangePage) {
+	if in.Since != nil && in.SinceTime != nil {
+		return invalid("memory_changes", "since and since_time are both given: one opens the feed — a cursor or a time"), nil
+	}
+	if in.SinceTime == nil {
+		page, res := s.feedFrom(ctx, tok, in, nil)
+		return res, page
+	}
+	at, err := time.Parse(feedTime, *in.SinceTime)
+	if err != nil {
+		return invalid("memory_changes", "since_time must be a time in RFC 3339 with its offset, as 2026-01-02T15:04:05+03:00"), nil
+	}
+	page, res := s.feedFrom(ctx, tok, in, &at)
+	return res, page
+}
+
+// feedFrom is the service's page — from a time when one is given, else after a cursor or the baseline
+// — or the tool's refusal. A path named is one concept's rows.
+func (s *Server) feedFrom(ctx context.Context, tok *store.Token, in changesInput, at *time.Time) (*service.ChangePage, *gomcp.CallToolResult) {
+	var (
+		page *service.ChangePage
+		err  error
+	)
+	switch {
+	case at != nil && in.Path != "":
+		page, err = s.svc.ChangesAtOf(ctx, tok, *at, in.Bundle, in.Path, in.Limit)
+	case at != nil:
+		page, err = s.svc.ChangesAt(ctx, tok, *at, in.Bundle, in.Limit)
+	case in.Path != "":
+		page, err = s.svc.ChangesOf(ctx, tok, in.Since, in.Bundle, in.Path, in.Limit)
+	default:
+		page, err = s.svc.Changes(ctx, tok, in.Since, in.Bundle, in.Limit)
+	}
+	if err != nil {
+		return nil, fail("memory_changes", err)
+	}
+	return page, nil
+}
+
+// changes is the feed: a page after a cursor, from a time, or a baseline at the head, cut to the byte
+// budget like any list. A budget that cannot hold one row is refused, not answered with an empty
+// page a client would read as "nothing changed".
+func (s *Server) changes(ctx context.Context, _ *gomcp.CallToolRequest, in changesInput) (*gomcp.CallToolResult, changesOutput, error) {
+	var out changesOutput
+	tok, res := s.require(ctx, store.ScopeRead)
+	if res != nil {
+		return res, out, nil
+	}
+	res, page := s.openFeed(ctx, tok, in)
+	if res != nil {
+		return res, out, nil
+	}
+	rows := page.Changes
+	if rows == nil {
+		rows = []service.Change{}
+	}
+	// The page as answered: the service's cursor and has_more for the rows shown.
+	pageOf := func(rows []service.Change) *changesOutput {
+		return &changesOutput{Changes: rows, NextCursor: page.Next, HasMore: page.HasMore}
+	}
+	kept := fitRows(s, rows, func(rows []service.Change) any { return pageOf(rows) })
+	switch {
+	case len(kept) == len(rows):
+		out = *pageOf(kept)
+	case len(kept) == 0:
+		return fail("memory_changes", fmt.Errorf("the byte budget (%d bytes) cannot hold one change's row; raise CAPSA_MCP_MAX_RESULT_BYTES", s.opts.MaxResultBytes)), out, nil
+	default:
+		// Cut by the budget: the next page starts right after the last row
+		// kept, not where the whole page ended, and more follows.
+		out = *pageOf(kept)
+		out.NextCursor, out.HasMore = kept[len(kept)-1].Cursor, true
+	}
+	return nil, out, nil
+}
+
+func (s *Server) whoami(ctx context.Context, _ *gomcp.CallToolRequest, _ whoamiInput) (*gomcp.CallToolResult, whoamiOutput, error) {
+	var out whoamiOutput
+	tok := s.token(ctx)
+	if tok == nil {
+		return fail("memory_whoami", errNoToken), out, nil
+	}
+	out.Name, out.Scopes, out.AllBundles = tok.Name, tok.Scopes, tok.BundleIDs == nil
+	out.Bundles, out.Version = []string{}, s.opts.Version
+	out.CatalogHash = s.catalogHash(tok)
+	// A restricted token is shown slugs, which are what the tools take; the
+	// stored restriction is a list of ids.
+	bundles, err := s.svc.ListBundles(ctx)
+	if err != nil {
+		return fail("memory_whoami", err), out, nil
+	}
+	for i := range bundles {
+		if tok.AllowsBundle(bundles[i].ID) {
+			out.Bundles = append(out.Bundles, bundles[i].Slug)
+		}
+	}
+	return nil, out, nil
+}
+
+// catalogHash is what decides the catalog a token is shown: the server's version, its instructions,
+// its tool groups and the token's own. For one token the hash moves only between server starts.
+func (s *Server) catalogHash(tok *store.Token) string {
+	met := strings.Join(s.groups.met(toolGroupsOf(tok)), ",")
+	sum := sha256.Sum256([]byte(s.opts.Version + "\x00" + s.opts.Instructions + "\x00" + strings.Join(s.groups, ",") + "\x00" + met))
+	return hex.EncodeToString(sum[:8])
+}
+
+// lintCounts is what the linter found in what a write stored, as an import counts it: errors and
+// warnings, never the infos. Nil when there are neither.
+func (s *Server) lintCounts(v *service.ConceptView) *service.LintCounts {
+	var c service.LintCounts
+	for _, f := range s.svc.LintContent(v.Path, v.Content, okf.LintOptions{}) {
+		switch f.Severity {
+		case okf.SeverityError:
+			c.Errors++
+		case okf.SeverityWarning:
+			c.Warnings++
+		case okf.SeverityInfo:
+			// Worth knowing, not worth a write's answer saying so.
+		}
+	}
+	if c.Errors == 0 && c.Warnings == 0 {
+		return nil
+	}
+	return &c
+}

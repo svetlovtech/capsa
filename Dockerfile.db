@@ -1,0 +1,50 @@
+# syntax=docker/dockerfile:1
+# capsa-db: the database capsa's store on PostgreSQL runs in — the official
+# image of PostgreSQL 17 with pgvector and pg_textsearch. Nothing of capsa is
+# in it, and it holds no key.
+#
+#   docker build -f Dockerfile.db -t capsa-db:local .
+#
+# pg_textsearch must be preloaded before a server can create it. The line is
+# not in the image: it goes on the server's command line,
+#
+#   docker run --rm -e POSTGRES_HOST_AUTH_METHOD=trust capsa-db:local \
+#     postgres -c shared_preload_libraries=pg_textsearch
+#
+# and an administrator of an existing instance writes it once in
+# postgresql.conf. Neither extension is a trusted one: CREATE EXTENSION is a
+# superuser's.
+#
+# The base is pinned by its digest, and the two packages to the exact versions
+# PostgreSQL's own repository carries for the base's minor. Each was looked up
+# on 2026-12-10; a new digest is looked up the same way, the two with it.
+
+ARG BASE_DIGEST=sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+ARG PGVECTOR_VERSION=0.8.7
+ARG PGVECTOR_PACKAGE=0.8.7-2.pgdg13+1
+ARG PG_TEXTSEARCH_VERSION=1.6.1
+ARG PG_TEXTSEARCH_PACKAGE=1.6.1+dfsg-1.pgdg13+1
+
+FROM postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+
+ARG PGVECTOR_PACKAGE
+ARG PG_TEXTSEARCH_PACKAGE
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        postgresql-17-pgvector="${PGVECTOR_PACKAGE}" \
+        postgresql-17-pg-textsearch="${PG_TEXTSEARCH_PACKAGE}" \
+    && rm -rf /var/lib/apt/lists/*
+
+# The PostgreSQL Licence asks that the copyright notice travel with a copy.
+COPY docs/licenses/CAPSA-DB-NOTICE.txt /usr/share/doc/capsa-db/NOTICE
+
+ARG BASE_DIGEST
+ARG PGVECTOR_VERSION
+ARG PG_TEXTSEARCH_VERSION
+
+LABEL org.opencontainers.image.base.digest="${BASE_DIGEST}" \
+      org.opencontainers.image.base.name="postgres:17" \
+      io.github.svetlovtech.capsa-db.postgresql="${PG_VERSION}" \
+      io.github.svetlovtech.capsa-db.pgvector="${PGVECTOR_VERSION}" \
+      io.github.svetlovtech.capsa-db.pg-textsearch="${PG_TEXTSEARCH_VERSION}"

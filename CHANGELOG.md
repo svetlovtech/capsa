@@ -1,0 +1,381 @@
+## [Unreleased]
+
+### Changed
+
+- **docs** — the landing says what capsa is, and its quick start names the password the compose file requires.
+- **docs** — The README, the benchmark and the CHANGELOG tell what capsa is: one store, for whom — one person or a small team and their agents — and what capsa leaves to the agent (a PDF, an image or a binary; TLS and the rate limiting of the HTTP routes; the restoring of an old version).
+
+### Fixed
+
+- **store** — a concept that stops being a Task carries no rank: written again as a concept of another type, it kept the rank it had as a task, and `capsa export` wrote it into the file's frontmatter. The update of a concept makes its rank NULL, as the insert always did.
+- **store** — the schema's lock is not left to a connection pool: when the release of the ledger's advisory lock failed under a pool of one connection, the connection went back to the pool with the lock, and every later start of the schema waited on it. The connection is discarded first — the end of its session releases the lock — and the holder's process is ended after, from a connection the pool can give.
+- **api** — the status names every group that is on for a configuration built by hand.
+
+## [0.5.1] - 2026-12-11
+
+The search narrows further — by a concept's last change in the store, by its frontmatter and by every tag of a list — and three defects of the store are fixed: a vector stored late by a model that was replaced, and two ways a write could stand in a cycle of locks.
+
+### Added
+
+- **search** — `memory_search` takes `tags_match` (`any`, the default, or `all`): `all` keeps only the concepts that carry every tag of `tags`, `any` one that carries any of them.
+- **search** — `memory_search` and the HTTP API's search take `updated_after` and `updated_before` (the two shapes of time `created_after` takes): only the concepts last changed in the store between the two times — a first write is `created_*`, a last change is `updated_*`, and a later write moves it alone.
+- **search** — `memory_search` and `memory_list` take `where`, an object of strings: only the concepts whose frontmatter carries every key with the value as its scalar text; a key whose stored value is not a scalar never matches, and an empty object is no filter.
+
+### Changed
+
+- **ci** — the coverage gate of CI and `make coverage-gate` reads 65 % (it was 70 %): the statements of the store's suite (`internal/store/storetest`) run from another package's tests, where the profile does not count them as covered, and the tree read 70.0 % by a hair.
+
+### Fixed
+
+- **store** — a late answer of a model that was just replaced stores nothing: a vector's write (`SetChunkEmbeddings`, and the sidecar's `StoreChunkVectors`) takes the adoption's lock in a transaction of its own and stands only while no adoption names another model; the chunk stays in the page of the adopted model, where before it left the page with a vector no search ranked and no pass made again.
+- **store** — a write that was the victim of a cycle of locks takes the round again: the server's 40P01 is what `race` answers for as it does for 23503 and 23505 — in the driver's error and in the store's own — and `writeConcept` sends the write again, `writeRounds` times at most; where before the write answered the deadlock. `adoptModel` and `DeleteBundle` take their round again under the same bound.
+- **store** — an adoption no longer holds a concept's chunks while it waits for its row: `adoptModel` takes every concept's row (`queueAllForNear`) and then the chunk rows (`flagStaleVectors`), the order of a write, so the two never stand in that cycle.
+
+## [0.5.0] - 2026-12-11
+
+### Added
+
+- **init** — one command, two ways: with `--docker` the compose file's two services are started and waited for — capsa and its PostgreSQL 17 database, the database the repository's image pinned by its digest, the data on a named volume; with `--database`, the address of an existing PostgreSQL server, `capsa init` prepares it as a superuser's connection can: the `shared_preload_libraries` line for the server's next start, a marked role with a generated password, its database, the two extensions, and the ledger as at every start; what no SQL can do — the extensions' packages and the restart — is named for the administrator, and a second run finishes.
+- **adminui** — the Bundles block of System — Tokens shows a bundle's manifest: a read-only bundle says «read-only», a bundle whose fields make edges says «N fields mapped» and opens the pairs with the write policy; nothing of it is changed there, the bundle's `index.md` is the way.
+- **bundle** — `x-capsa-write: read_only` in a bundle's manifest makes the bundle read-only for every token: a write through MCP, the console's editor or `capsa lint --fix` is refused with the reason and the way, and only `capsa import` writes it.
+- **import** — a file is not stored over a change made in capsa since the last import: the document counts it `kept` when the file did not change and a conflict when it did, and `--yes` takes the files of a conflict. Under `--prune` a concept written in capsa since stays, counted `kept_native`.
+- **server** — `capsa serve` says whether a newer release is out: it asks GitHub for the latest release once a day and `GET /api/admin/update` answers the running version, that release and whether it is greater (`POST /api/admin/update/check` asks again, at most once a minute); `CAPSA_UPDATE_CHECK=off` turns it off.
+- **adminui** — System — State has a Release figure and the shell's foot names the running version: a newer release is said once, in the accent ink, with a link to its page; «Check now» asks the check again, and a failure is a quiet clause.
+- **adminui** — System — State names a configured reranker's two switches and the installation's tool groups as the server has them; `GET /api/admin/status` answers `tools`, the groups that are on.
+- **admin** — every call to the embeddings endpoint and to the reranker is counted per day in the database — the calls, the errors, the texts and the tokens the provider's answer reported — and `GET /api/admin/usage?days=N` answers the rows with their sums, in dollars at the operator's price where `CAPSA_EMBEDDINGS_USD_PER_MTOK` or `CAPSA_RERANK_USD_PER_MTOK` names one.
+- **search** — `memory_search` and `memory_grep` take `created_after` and `created_before` (a stamp with its offset, or a full date): only the concepts first written between the two times, in the vector and in the word mode.
+- **api** — `GET /api/v1/search` takes what `memory_search` takes: `path_prefix`, `stale`, `created_after` and `created_before`.
+- **adminui** — System — State has «Use of the models»: what the embeddings endpoint and the reranker were asked, today and over 7, 30 or 90 days — the calls, the texts and the tokens the provider's answer reported, and an estimate in USD at the operator's price; with no price the tokens stand alone, and the console writes no setting.
+- **config** — `CAPSA_DATABASES` names the other databases of the installation: `name=address`, apart by commas, each address a PostgreSQL connection string in the URL form that carries the database's own credentials; `capsa config check` asks each of them after the home — reached, the two extensions, the library and the ledger at the binary's head — and `config show` and `config export` carry the table. Nothing is stored in or read from one yet.
+- **doctor** — `capsa doctor` and the home of `capsa config check` examine a PostgreSQL database when `CAPSA_DATABASE_URL` names the door: the server's version, the two extensions and the preload library — a missing one is a failed check with what an administrator runs once —, the ledger brought to this binary's head as at every start, the role's right in its schema, the server's `fsync`, the transport and the stored vectors. The flags, the statuses, the exit codes and the shape of the report are as they were; no detail carries the address, and the report's is masked.
+
+### Changed
+
+- **backup** — a copy of the data is `pg_dump`: of the home database and of each `CAPSA_DATABASES` names.
+- **tests** — the suite runs against PostgreSQL alone: a container of the repository's database image (`PG_IMAGE`), a server of the host's own (`PG_BIN`) or an adopted one (`DATABASE_URL`); without one of the three the tests say so and skip.
+- **adminui** — System — State names the database: the server's version, the two extensions with theirs, and the ledger (applied, pending). Identifiers and versions, never an address.
+- **search** — the hybrid of the vector search and the word search is the search's default: both legs are asked at once under one filter and their orders are fused by reciprocal rank at k = 60; a hit's `score` is its rank's share. `memory_search` takes `mode` (`hybrid`, the default; `vector`; `word`), the HTTP API's search the same, and `capsa eval run --mode hybrid` asks it. One leg failing leaves the other to answer, and `fallback_reason` names which.
+- **smoke** — `scripts/smoke.sh` walks PostgreSQL: it starts the repository's database image (pinned by its digest, the preload line on the server's command, the two extensions made by the first start's init script), or takes `SMOKE_DATABASE_URL`.
+- **build** — the toolchain `go.mod` names is go1.27.5 (released 2026-12-08): `net/http`'s GO-2026-7052, CVE-2026-97047, is fixed there.
+- **mcp** — the server's instructions are a working agreement: five rules — search before you decide, a task is a capsa task, store while the context lives, capsa is the store, no secrets — a rule that names a tool sent only to a token that has it (the task's needs `task_create`, the store's `memory_store`), the text of `CAPSA_INSTRUCTIONS_FILE` standing after the agreement instead of replacing it, and every tool's description saying when to reach for it.
+- **adminui** — the Board is three columns by what a task needs — Ready, In progress, Needs a look — with a narrow Closed rail and Waiting folded under Ready; `/board` is every bundle's tasks in one Board, a card is read in one second and its menu names the transitions its state allows.
+- **search** — a configured reranker has a switch per mode: `CAPSA_RERANK_WORDS` (on) and `CAPSA_RERANK_VECTOR` (off) decide whether it orders the answer of the word search and of the vector search, the admin route's `rerank=on|off` chooses for one search, and `CAPSA_RERANK_TIMEOUT_SECONDS` bounds one call (30 s by default).
+- **compose** — the capsa container takes `CAPSA_RERANK_WORDS`, `CAPSA_RERANK_VECTOR` and `CAPSA_RERANK_TIMEOUT_SECONDS`.
+- **adminui** — the Search screen's reranker control chooses Default, On or Off for one search, and Default sends no `rerank`, leaving each leg to the server's switch.
+- **import** — a run that changed nothing writes no row in the change feed: the row is written when a file was stored, the bundle's own record changed or a link became an edge, so `memory_changes` no longer shows an import of an unchanged directory.
+- **docs** — `docs/hardening.md` is the guide to protecting an installation, for an agent that installs: what the compose file protects as it comes, what it does not, three ways to reach `/mcp` from another machine and five lines at the install, which the install page and the setup skill repeat.
+- **docs** — the benchmark says what each figure is: a public set anyone can rerun from a clone (NFCorpus, SciFact, RuBQ 2.0), the authors' private corpus or the answer's quality; the README and the landing say the corpus is private beside 80 %, and a section says how to measure on a corpus of your own and to share the result in an issue with the label `benchmark`.
+
+### Fixed
+
+- **import** — a run whose own row the store refuses answers `complete: false`: the row is the one awaited write of the run, and nothing durable says the run is complete while it did not land.
+- **adminui** — a search run again from the query log sets the Search screen's reranker control to the reranker it ran with, On or Off, and the next search sends the same.
+- **tasks** — a task held by another token is refused by its own words, the task and the holder; a refusal never says that a token may not access the bundle it is reading.
+- **eval** — `capsa eval run --rerank MODEL` asks the reranker on every question of its arm, whatever the switch of the mode says; the report names the model only when it ordered an answer, and a run where it ordered none exits 1.
+- **adminui** — the console's texts name `memory_store` as the catalog does: the empty states of Browse, Hygiene, Map and Replay, and the help of the `write` scope on Tokens, which names the writers a token gets.
+- **lint** — `OKF-I014`'s message names `memory_store`, the tool that refuses a file without frontmatter.
+- **bearer** — the console, its files, the root and the routes of the login answer 404 from a name in `Host` that is not loopback, from a loopback peer too: `/api/admin/logout` and `/api/admin/me` as a browser under another name asks them, and the rest of `/api/admin` is not touched; `localhost` or a loopback address is answered, and a proxy on the loopback sends a loopback `Host`.
+- **api** — a bundle outside a restricted token's list answers as an unknown one on every write, 404 on every route of `/api/admin` and `/api/v1` and `not found` from every write tool of MCP, as its reads do: a token learns no slug it was not given, and 403 stays for a scope it lacks, a read-only bundle and a task another token's lease holds.
+- **search** — a query is at most 8,192 characters on `memory_search`, `GET /api/v1/search` and `GET /api/admin/search`: a longer one is refused with its length and the bound, never its text (400 over HTTP), and nothing reaches the embeddings endpoint.
+- **clients** — capsa follows no redirect from the embeddings endpoint, the reranker, the release check or the probe of `capsa ready`. The error of each is a class — a status with its code, a transport error, a timeout — and never the provider's own text or address, which its own log keeps. An endpoint reached through a redirect, http to https or a proxy, now fails with its status: name the address it ends at.
+
+## [0.4.0] - 2026-12-09
+
+The episode log is gone and an agent stores while the session lives — with events over the change feed, a bundle's manifest, a field that makes an edge and a narrower search.
+
+### Added
+
+- **import** — a bundle's manifest, `x-capsa-links` and `x-capsa-write` in the frontmatter of its root `index.md`, is kept in the bundle's settings and written into the `index.md` an export makes: a bundle carries it through export and import.
+- **lint** — `CAPSA-W008` names a manifest value of the wrong shape (a warning: that import stores no manifest) and `CAPSA-I018` a key under capsa's prefix that capsa does not know (an info).
+- **mcp** — `memory_changes` takes `path` with `bundle`: the changes of one concept alone, after a cursor or from a time, where an agent read the whole feed and kept its rows.
+- **mcp** — `memory_get` takes `section` (one section by its heading, as `memory_edit` names it) and `version` (the file as it was written then): a caller reads the part it needs instead of paging a file by bytes.
+- **mcp** — the Events extension (`io.modelcontextprotocol/events`) over the change feed: `events/list`, `events/poll` and, on `/mcp`, `events/stream` — each change sent as a frame of identifiers under the token's restriction, with a heartbeat; [docs/mcp.md](docs/mcp.md) §6a is the contract.
+- **adminui** — the Map's control «Links · Near»: a bundle's near edges on its canvas — each concept's three nearest by meaning, in the muted ink — read when Near is chosen the first time; a star's reader names its three nearest with their scores, and the graph's route answers them with `near=1`.
+- **links** — a frontmatter field that `x-capsa-links` maps is an edge of that kind: made at an import, at a write and by the relink pass, and answered by the map and by `memory_get` with its kind. `CAPSA-W009` (a warning) names a value that is not a concept of the bundle.
+- **search** — `memory_search` and `memory_grep` take `path_prefix` (only the concepts under a path) and `stale` (`only` or `exclude`): both hold in the vector and in the word mode, and the answer's `filtered` says how many candidates `stale` took out.
+
+### Changed
+
+- **admin** — a session's token is named by the login of its user: a write made from the console is audited as `admin:user:<login>`, a lease it takes is held by `user:<login>` and its generation stamp is `capsa/user:<login>`; a session that carries no login keeps a name by the user's id.
+
+### Fixed
+
+- **search** — the near pass asks a concept's own chunk count plus 13 rows, so a concept of many chunks gets its three nearest too, and a concept whose target was rewritten while a page was made waits again: one read follows each page's write.
+- **mcp** — `memory_get` answers content again once its neighbour and near rows are cut to the byte budget: the window of the content is made again after each cut.
+
+### Removed
+
+- **adminui** — the Queue, with Today's and the Map's notes: the console reads no episode log.
+- **mcp** — `memory_remember`, `memory_inbox` and `memory_consolidate` leave the catalog with the `consolidate` group: `CAPSA_TOOLS` naming it is refused as removed. `derived_from` leaves `memory_store`, `memory_edit` and `task_create`, and nothing reads a file's `x-capsa-derived-from`. An agent stores while the session lives — a concept, a draft when its place is unsure, or a task — and `skills/capsa-consolidate` is removed.
+- **api** — the routes of a bundle's episodes leave `/api/admin` and `/api/v1`: the log, the inbox, the funnel, one episode, the mark and the append; `episodes_waiting` leaves the status and `derived_from` the edit's body.
+- **service** — the episode queue leaves the service: the inbox, the mark, the backlog vectors and the worker's pass of them. `memory_health` answers the hygiene alone — `episodes_waiting` leaves a bundle's line and `backlog` the block.
+- **mcp** — `memory_put`, the former name of `memory_store` since 0.2.0, is an unknown tool: a former name stood for one release.
+- **cli** — `capsa hook session-start` prints no line of the waiting episodes, and `capsa lint` no «Backlog» line in the text format.
+
+## [0.3.8] - 2026-12-09
+
+Near edges on every concept and `near` on `memory_get`, two hooks for a host's session with a plugin for Claude Code, the `capsa-curate` skill, a card of the open work on Today, and an import that answers one document when its indexing step fails.
+
+### Added
+
+- **cli** — `capsa hook session-start` prints where the work stood for a host's hook — the open and the held tasks, the last changes and the count of the waiting episodes, identifiers alone — and `capsa hook pre-compact` prints the line that names the checkpoint skill; both fail open.
+- **cli** — the plugin of Claude Code installs the two hooks: `claude plugin marketplace add svetlovtech/capsa`, then `claude plugin install capsa@capsa`; [docs/hooks.md](docs/hooks.md) says what each host does with what they print.
+- **search** — near edges: each concept's three nearest of its bundle, made by the worker and by `capsa index` from the vectors it already has, with no provider and no model asked. `memory_get` answers them with `near: true` (`near_pending: true` until they are made), `capsa index` counts them as `near_edges` and `capsa stats` counts what waits as `near_waiting`.
+- **skills** — `capsa-curate`: a maintenance pass over a bundle — the concepts without a link, the pairs on one subject, what is stale and the linter's fixes — as one plan, and a write only after the user's yes.
+- **cli** — `capsa hook pre-compact --summary` prints the instruction for a compaction summary: what the summary keeps for the thread to survive, and the resume skill that finds the thread again; the plugin of Claude Code calls it.
+- **adminui** — Today names the open work: a card with the tasks in progress of every bundle — who holds each, since when, until when — and the open ones, at most eight rows, each a way to its bundle's board.
+
+### Fixed
+
+- **import** — `capsa import` answers one document when its indexing step fails: the files are stored and the chunks that were embedded are counted in it.
+
+## [0.3.7] - 2026-12-09
+
+The console's palette, its new look and Replay, `capsa init --data-dir`, `memory_health`, the export of a
+bundle's vectors and a revoked token's name that is free again.
+
+### Added
+
+- **adminui** — the palette: Ctrl+K (⌘K on a Mac), `/` outside a text control or «Find…» in the rail opens one field over every
+  screen, bundle and concept of every bundle — whatever their status and whatever a page's filter hides — found by path, title and
+  description, in the query's other writings too (the look-alikes of a path, the other keyboard's layout); a choice opens the
+  screen or the reader through the leave guard. Every dialog of the console now returns the focus to its trigger on Escape.
+- **mcp** — `memory_health`: the hygiene of a bundle over MCP — a bundle's islands, giants, dangling targets, stale
+  and the rows by folder, by type and by writer, or one line of figures a bundle when no bundle is named. A read tool of
+  the `lint` group: it shows no finding a line (`okf_lint`'s) and writes nothing.
+- **skills** — `capsa-resume` and `capsa-checkpoint`: an agent reads where the work stood at the start of a session, and writes it down before its context is lost.
+- **docs** — `llms-install.md`: one short page from which an agent installs capsa, from the install to the first search.
+- **docs** — how many bundles to make: one for a person's memory, a split only where an agent must not read the other part, and how two are joined; `capsa init` says it after the import that made a bundle.
+- **adminui** — Replay, the third screen of Activity (`/admin/replay`): a bundle's concepts as the Map's stars, played event by event over
+  its change feed, its notes and its searches, with Play, a speed, a scrubber and a window of 30 days, 90 days or all; the same frame is a list
+  under the canvas.
+- **adminui** — a concept opened from the catalogue, the Search's hits or the Map's list has a line on its pane: where it stands in the list, and Previous and Next. `j` and `k` are the two ways; Escape returns to the list, the Search's results as they were.
+- **export** — `capsa export --vectors` (`-v`) writes a bundle's vectors beside its files, in `.capsa/vectors.jsonl.gz`. An import of that directory stores the vectors of its own configured identity — model, recipe and width — whose hashes equal the bytes it stored, instead of embedding the bundle again.
+
+### Changed
+
+- **adminui** — the last class name that no rule and no script read is gone from the console's shared view.
+- **search** — a logged search keeps the concepts it found: its row of the query log stores the keys (`slug/path`) of the first eight
+  hits of its answer, a concept once, in the answer's order, and the admin API's `/queries` and `/queries/{id}` answer them as `hits`
+  beside `token_id` and `bundle` (each absent when the row has none). Identifiers only — no text, no score; a row written before
+  holds none. The write stays unawaited, without a counter and without an audit row; the fold, the statistics and the retention are
+  as they were.
+- **docs** — the release notes and `go.mod` say only what a reader does now: where the server listens, where the data
+  stands, how it is backed up.
+- **adminui** — the console takes a new look: an indigo accent on warm neutrals in both themes, the system sans for
+  the headings, cards with a border and one radius, a top bar with the place and the instance's address, and a rail
+  in three groups with an icon each. Today is a page of cards: the knowledge index, the totals, the bundles, the
+  newest changes and each bundle's newest notes; the other screens, their routes and the login are as they were.
+- **adminui** — the State screen's card of the content says how the data is protected ([docs/hardening.md](docs/hardening.md)).
+- **cli** — the help of `capsa` and `capsa init` says how a key is kept out of a flag and the output, and nothing of how the content is stored.
+- **docs** — the README, the landing page and the setup skill say it in plain words: what capsa is, how to get it
+  and connect a client, then the tools, the settings and the commands as tables to look a thing up in.
+- **adminui** — the console's code nothing uses is gone: three selectors no element wears, six exports nothing
+  imports, two helpers nothing calls and an import never rendered. Nothing changes on a screen.
+- **adminui** — nine class names that no stylesheet defines and no script reads are off the console's elements: five on the
+  Notes screen (the queue), one in the browser and two in the reader, one on a search's hit, one on the pulse's table.
+  Nothing changes on a screen.
+- **cli** — `capsa import --prune` deletes more than a tenth of a bundle only with `--yes`: without it the files are stored, nothing is deleted and the command exits 1 naming the paths.
+
+### Fixed
+
+- **tokens** — a name is free again once the token that held it is revoked: the next token may take it, `capsa init`
+  run again makes a token of its names again, and `id` tells two tokens of one name apart — on every audit row and as
+  `token_id` beside `actor` on a change of the feed. `capsa token list` lists every token under the name it was
+  called, the revoked ones included.
+
+## [0.3.6] - 2026-12-08
+
+`capsa init`, the secret gate at the import, the compose files of the published image and a checklist of a setup
+skill: what an agent that installed capsa on a fresh host wrote down.
+
+- **cli** — `capsa init`: one command from nothing to a working capsa — the home's env file written first (`0600`;
+  every later command on the host is given `ENV_FILE=<home>/.env`), a server started by Compose from the two compose
+  files the binary embeds and waited for, the
+  console's login (the password read with `--password-stdin`, or generated without a terminal and shown once), two
+  tokens shown once (`admin`, `agent`), an import through `capsa import`'s door and a client handed the agent token
+  with `--apply`. The compose file runs the published image and builds nothing — one file, fetched into an empty
+  directory, is a whole install — and a second file, `docker-compose.host.yml`, puts capsa on the host's network so
+  the console answers a browser on the host; the HTTP port of both is `CAPSA_HTTP_PORT`. `token create --apply` runs
+  the client's own command for the entry (OpenCode, Claude Code, Codex) with a reference to `CAPSA_TOKEN` — Codex
+  over stdio alone takes the token in its arguments — and keeps its token through an interrupt.
+- **lint** — The gate at the import: `CAPSA-W007` names a line that looks like a secret — a private key, a JWT, a key
+  by its vendor's prefix, a value assigned to a secret's name — and `capsa import` refuses the directory before
+  anything is written unless `--allow-secrets` is given (`capsa eval run` takes the flag too). The gate asks of the
+  very bytes it stores, reads every match of a line and scans index.md and log.md. `capsa import` and `capsa lint
+  --dir` take `--exclude`, and the import's lint names the five rules most of its findings come from. The registry is
+  51 rules.
+- **server** — A request for the console that is refused is one line in the log — the peer's address and the route's
+  name, at most one line a minute — one line at start says when the bind is not loopback's, and `GET /` leads to the
+  console from loopback: the 404 behind a container's published port is no longer silent.
+- **adminui** — A locked dialog holds its quiet way out while its request is in flight.
+- **docs** — The setup skill is a checklist around `capsa init` (149 lines); its Troubleshooting table is
+  `docs/troubleshooting.md`; the README, the skill and the landing name no release's number — the current release is
+  on `releases/latest`; the counts are held by tests; `install.sh` says what failed.
+
+## [0.3.5] - 2026-12-08
+
+The console's old windows in milliseconds, every dialog that stays until its answer, a catalogue that opens
+filtered, and the hygiene of a bundle kept as files.
+
+- **adminui** — Every dialog that runs a request stays until its answer — Escape and the backdrop do nothing while it
+  is in flight, and a confirm that closes on its answer holds until it comes. The catalogue's route carries its
+  prefix and its type: a folder's row on Hygiene opens the catalogue filtered.
+- **lint** — The hygiene of a directory: `capsa lint --dir` ends with the block a stored bundle gets — the counts by
+  folder, by type and by writer, the keys most used, the targets most wanted — from one grouping in `okf` the
+  service shares.
+
+## [0.3.4] - 2026-12-08
+
+A write that shows what it nearly repeats, a feed that opens at a time, and the findings of a bundle under its
+hygiene.
+
+- **mcp** — `memory_store` of a new path answers `near`: up to three concepts nearest to the new one — one search by
+  its title and description, no refusal — so a writer updates instead of writing beside. `memory_changes` takes
+  `since_time` beside the cursor: the feed opens at the first change at or after a time.
+- **adminui** — The findings under the hygiene: a bundle's lint findings fifty a page, by rule, each a way to its
+  concept, and the safe fixes in one button behind a dialog that stays while its request is in flight.
+- **api** — The episodes' route takes `until`: a window of the log through the admin API.
+
+## [0.3.3] - 2026-12-08
+
+A search that answers files, a linter that sees the mess, the hygiene of a bundle in one answer and on a screen, and a
+task that hands itself on.
+
+- **search** — A page of eight hits holds eight distinct files whenever its candidate pool has them: `diversify` keeps
+  one chunk of a concept among the first eight hits, where it kept two among the first five and capped nothing after.
+  A file's rank among the distinct ones of an answer does not move; an answer may hold a file the old rule cut at fifty.
+- **lint** — Five hygiene rules, none an error: a frontmatter key outside the vocabulary and not `x-` (a warning — the
+  spec asks `x-<producer>-<name>`), a body over 32 KiB, an island with no link in and no link out, a title of one word,
+  a title two concepts share; the registry is 50. The linter ranks the missing link targets by the links that point at
+  them. **The hygiene of a stored bundle in one answer** — the counts, then the same counts by folder, by type and by
+  writer, the keys most used, the targets most wanted, the backlog: `capsa lint --slug` prints it and
+  `GET /bundles/{slug}/hygiene` answers it.
+- **adminui** — Hygiene is Memory's third screen (`/admin/hygiene`): a bundle's figures with their reasons, the three
+  tables with their shares, the keys and the targets, a way to the findings. A cut table keeps its columns' width on a
+  narrow screen: every cell a floor of four characters, a path's twelve.
+- **tasks** — A handoff goes with the release: `task_update` with `action: release` takes `handoff`, a note of the
+  task's journal written in the release's own guarded request, and the next claim reads it first. The context on a
+  claim: `task_claim` with `context: true` answers the concepts nearest to the task's title and its dependencies — one
+  search, no model.
+- **docs** — The benchmark reads the line-up by the rank of the gold file among distinct files and measures the 9b of
+  the default's family; the default stays `pplx-embed-v2-context-0.6b` by the owner's ruling.
+
+## [0.3.2] - 2026-12-07
+
+The console on a narrow screen, and Activity's latency read from the server.
+
+- **api** — `GET /api/admin/pulse?days=` answers the latency's p50 and p95 of the window whole — `p50_ms` and
+  `p95_ms` beside the hours': the nearest rank over every search of the window, over the newest alone when the
+  window holds more than capsa read, zero when it holds none.
+- **adminui** — Under 760px the rail is one control («Menu · <the current section>»), the board a list by a status,
+  a table's first column stays while the rest scrolls inside its wrapper, and the timeline's last label is whole at
+  every width. Activity's head takes its two figures of the latency from the pulse's count — the server's when it
+  counted the window — and no more from the rows of a cut listing.
+- **docs** — AGENTS.md's roadmap says what the tree has: the embedding recipe `v2` is the default since 0.2.0, and
+  the reranker is not adopted (2026-12-07) — it stays opt-in and off by default.
+
+## [0.3.1] - 2026-12-07
+
+The query log's retention, the console by its seven tasks, a fix at the door, and the repository without its
+working paper.
+
+- **server** — The query log has a retention: the worker folds it into the statistics' counters and deletes the
+  folded rows older than `CAPSA_QUERYLOG_RETENTION_DAYS` (30 by default; `0` keeps every row) — before, nothing
+  folded or pruned it but `Stats`, and a server grew with its searches.
+- **adminui** — The console names seven tasks: Today, Search, Memory, Tasks, Notes, Activity, System on the rail,
+  the six screens with a switcher of two links under the lede; `/board` is every bundle's board, and a bundle
+  without a task is watched; the catalogue is whole by default, «Current only» the filter; the Tokens screen takes
+  a token's tool groups. No route moved and no heading changed.
+- **api** — The five loopback-only routes answer every method from a peer that is not loopback as an unknown path
+  does — the status, the body and the `Content-Type`.
+- **docs** — `docs/benchmark.md` is the one document behind the README's figures; `docs/journal/` and `docs/eval/` leave the repository.
+- **ci** — The CodeQL analysis is a gate on every pull request and push, and its weekly run cancels no push's.
+- **site** — Yandex Metrika on the landing, by the owner's decision: one third-party script, the snippet as a file.
+- **fixes** — The listings of every bundle and of every token read under a limit; `capsa doctor` says `queries.unbounded_scans` in capsa's words; a bundle without a task is watched on `/board`.
+
+## [0.3.0] - 2026-12-07
+
+The console rebuilt around the user's tasks, an HTTP API for automations, and Skills gone.
+
+- **adminui** — The console by the user's tasks: **Today** comes first (whether capsa is answering, and how the search
+  stands), **Notes** is the episode log's own screen with the mark on the row, **State** names one cause and one remedy —
+  an Issue line says why the embeddings provider did not embed, by class and never by a message — **Tokens** has a preset
+  above the scopes, `When` tells time one way on every screen, and a dotted route opens the concept: no dead end without a
+  way home (`internal/adminui/DESIGN.md`).
+- **api** — An HTTP API for automations under `/api/v1`: the admin API's handlers mounted a second time, each behind the
+  least scope that fits it, with the token's bundle restriction on every route, an index of the routes the calling token may
+  call, and one contract generated from the handlers' own types ([`docs/api.md`](docs/api.md)). `/status` carries the
+  provider's failure as a class, and the episode log takes its four filters on both doors.
+- **skills** — Skills leave capsa: the tools, the scope, the type, the files, the routes and the flags.
+- **fixes** — A token minted under a taken name is a 409 with its reason; `ErrExists` says what is taken; the OpenAPI
+  document keeps every method of a path; the README's figures are read from their reports; the registry entry's package
+  carries its version where the registry takes it.
+- **docs** — One configuration offered — the shipped values — and
+  the fusion arms measured on the default model.
+
+## [0.2.0] - 2026-12-06
+
+- **search** — A search by meaning and by words, and no LLM is called in either.
+- **embeddings** — The default model is `perplexity/pplx-embed-v2-context-0.6b` — open weights under MIT, about
+  0.02 USD a million tokens — at `CAPSA_EMBEDDINGS_RECIPE=v2` (the concept's title before the chunk's text) and
+  `CAPSA_EMBEDDINGS_DIM=1024`. A vector's identity is the model, the recipe and the width, recorded per chunk, and
+  `capsa index` makes again one of another identity. `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, a same-model fallback
+  endpoint, the cache of the query vectors and `CAPSA_FTS_NORM` (the Russian normalisation of the word search,
+  opt-in).
+- **mcp** — The MCP server on the official Go SDK, revision 2026-07-28: a stateless core at `/mcp` and the same
+  tools over stdio (`capsa mcp`), in five groups on by default (`CAPSA_TOOLS`), an `outputSchema` a tool, a byte
+  budget on every answer (`CAPSA_MCP_MAX_RESULT_BYTES`), `expected_version` and `changed` on every write,
+  `memory_edit`, `memory_changes` and `memory_grep` (a literal search, the group `literal`, off by default);
+  `memory_put` is `memory_store`; a token carries tool groups of its own (`capsa token create --tools`). The
+  contract is [`docs/mcp.md`](docs/mcp.md).
+- **consolidation** — The queue: `memory_remember` appends a note, `memory_inbox` lists what waits with its
+  candidates (suggestions, never decisions), a write with `derived_from` consolidates, `memory_consolidate` marks.
+  capsa calls no model: the agent decides and capsa records.
+- **tasks** — `type: Task` concepts: the lifecycle in `status`, dependencies, an atomic claim with a lease
+  (`CAPSA_TASK_LEASE_SECONDS`) and its janitor, `cancel` and `reopen`, `task_note` and a task's journal of notes.
+  The lease invariant holds on every write path.
+- **core** — `expected_version` means one thing everywhere; a retried write of unchanged content is a no-op success;
+  `capsa import` prints one JSON document and reports what the linter found.
+- **linter** — `capsa lint`: 47 rules with stable ids, and an error is non-conformance alone; `--format text|json|sarif`,
+  `--rules`, `--strict`, `--fix` (a dry run that writes only with `--yes`); `okf_lint` over MCP.
+- **console** — A React application whose bundle is in the binary, behind a login (`capsa user add`): nine screens
+  — Search, Browse, Board, Queue, State, Logs, Tokens, Map and Pulse — and the admin API they read.
+- **cli** — `capsa config show | export | check`; `capsa token create --client` prints the entry a vendor documents;
+  `capsa export --since CURSOR` brings a folder in step with the change feed.
+- **eval** — `capsa eval run | score | compare`: the benchmark in one command, with a dev/holdout split of every
+  public question set (`--split`) and a gate written before the run (`--gate`). The method is
+  [docs/benchmark.md](docs/benchmark.md), and a test holds every figure of the README's «Quality and cost» to it.
+- **local model** — The Compose profile `local-embeddings`, opt-in: Text Embeddings Inference serving `BAAI/bge-m3`
+  on the CPU.
+- **distribution** — Linux packages (`.deb`, `.rpm`, `.apk`), a Scoop manifest and a Homebrew cask with every
+  release, `scripts/install.sh`, `server.json` to the MCP Registry; `scripts/thirdparty.sh` and a generated
+  `THIRD-PARTY.md`. Tests come in four kinds, and CI runs the live tests in a job of their own and fails on a skip;
+  every GitHub Action is pinned to its commit.
+- **site** — The landing page redesigned: an interactive search example, a setup request to copy for an assistant,
+  and an optional galaxy of up to 72 linked notes.
+
+## [0.1.0] - 2026-12-02
+
+First public preview.
+
+- `capsa serve`: one binary; its schema is embedded and migrated at every start, under an advisory lock so replicas
+  can start together.
+- MCP server at `/mcp` (Streamable HTTP, stateless) with seven tools: `memory_search`, `memory_get`, `memory_list`,
+  `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
+- Retrieval benchmark over 75 blind questions on a real OKF bundle.
+
+[Unreleased]: https://github.com/svetlovtech/capsa/commits/main
+[0.5.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.1
+[0.5.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.0
+[0.4.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.4.0
+[0.3.8]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.8
+[0.3.7]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.7
+[0.3.6]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.6
+[0.3.5]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.5
+[0.3.4]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.4
+[0.3.3]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.3
+[0.3.2]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.2
+[0.3.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.1
+[0.3.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.0
+[0.2.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.2.0

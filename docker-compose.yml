@@ -1,0 +1,280 @@
+# capsa with its own database — a local run in one command, from this file
+# alone: no clone, nothing is built.
+#
+#   curl -fsSL -o compose.yaml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.yml
+#   CAPSA_DATABASE_PASSWORD=<a password of yours> docker compose up -d      # capsa-db + capsa on 127.0.0.1:8116
+#   # another port on the host: CAPSA_HTTP_PORT=<port>, the header below
+#   docker compose exec capsa /capsa doctor   # the database is reached, its indexes built
+#   docker compose exec capsa /capsa token create --name admin --scopes admin
+#   docker compose logs capsa
+#   docker compose down                       # add -v to drop the data too
+#
+# The database's password is the file's one requirement: the service refuses
+# to start without it (CAPSA_DATABASE_PASSWORD below). The shell's environment
+# carries it, or the .env beside this file; `capsa init --docker` writes a
+# generated one there. No password is defaulted in this file.
+#
+# The capsa service runs the image the release publishes,
+# ghcr.io/svetlovtech/capsa:<tag>. The tag is the release's: the default below
+# is the release this file ships with, and CAPSA_IMAGE_TAG names another
+# (`edge` is the image a push to main publishes). An update is a change of the
+# tag and `docker compose up -d`; a moving tag is pulled again by `docker
+# compose pull`. Building from the source stays one line more, and takes the
+# clone: `docker build -t ghcr.io/svetlovtech/capsa:local .`, then
+# `CAPSA_IMAGE_TAG=local docker compose up -d` (`make image` builds the source
+# too, as `capsa:<version>`).
+#
+# From the host, the same database is reachable on 127.0.0.1:5432 (override
+# the port with CAPSA_DATABASE_PORT), so the CLI works against it — the
+# image's own binary, taken out with `docker compose cp capsa:/capsa ./capsa`
+# (`./capsa version` says which), or one built locally:
+#   CAPSA_DATABASE_URL=postgres://capsa:<the password>@127.0.0.1:5432/capsa?sslmode=disable capsa stats
+#
+# capsa itself is published on the host at 127.0.0.1:8116 — the port is
+# CAPSA_HTTP_PORT's, 8116 by default, set where CAPSA_DATABASE_PORT is: the
+# shell's environment first, then the .env beside this file (`--env-file`
+# names another file in its place; docs.docker.com/compose/how-tos/
+# environment-variables/variable-interpolation, "Ways to set variables with
+# interpolation", read on 2026-12-08). The container listens on 8116 whatever
+# the host's port is.
+#
+# The console (`/admin/`) answers a loopback peer alone, and behind the port
+# published below a browser's request arrives from the Docker bridge's
+# gateway — not loopback — and gets 404. To open the console in a browser on
+# the host, add the second file, docker-compose.host.yml, beside this one
+# (its header says what it changes).
+#
+# Tokens are never defaulted: mint them with `capsa token create` (above) and
+# hand them to agents as `Authorization: Bearer <token>`.
+#
+# A local embeddings model, no key — the `local-embeddings` profile, which
+# nobody gets unless they name it:
+#   COMPOSE_PROFILES=local-embeddings docker compose up -d
+# It starts one more service, `embeddings`, and points capsa at it. The
+# profile is named through COMPOSE_PROFILES and not through `--profile`:
+# Compose's interpolation sees the variable and not the flag, and it is the
+# interpolation that points capsa (the entries marked "the profile" in capsa's
+# environment). With `--profile local-embeddings` the server starts and capsa
+# is not pointed at it (Compose v2.40.3, 2026-12-06). Without the profile
+# every entry resolves to what it did before the profile existed.
+#
+# The database's protection is this file's — a loopback port, a named volume,
+# a network of its own, its password, the capabilities its image needs and no
+# more — and the operator's; docs/hardening.md says what to add to it (an
+# encrypted volume, encrypted backups, TLS). The database's port is published
+# on loopback only, as capsa's is: expose it to nothing but a proxy you trust.
+#
+# The environment is a list on purpose. An entry with no `=` —
+# CAPSA_EMBEDDINGS_QUERY_INSTRUCTION below — is unset in the container unless
+# the host sets it, which the server reads as "the instruction the named model
+# needs". Written as KEY=${KEY:-} like the rest, it would be set to an empty
+# value, which the server reads as "no instruction at all", and the hosted
+# default model would be queried without its instruction.
+
+services:
+  capsa-db:
+    # The database capsa runs in: PostgreSQL 17 with pgvector and pg_textsearch
+    # (Dockerfile.db builds it; the image db-image.yml publishes). Pinned by its
+    # digest, never a moving tag. The data is kept on a named volume mounted
+    # where the image has its own directory, /var/lib/postgresql/data.
+    image: ghcr.io/svetlovtech/capsa-db@sha256:4d33dbef33730499f5f5cb8e953dd4dc8a1ba4d1b80d1062effcffb09608db23
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    # The five the image's own entrypoint needs: the first start changes the
+    # data directory's owner and becomes the server's user (cap_drop ALL took
+    # them; the server refuses to start without them).
+    cap_add:
+      - CHOWN
+      - DAC_READ_SEARCH
+      - FOWNER
+      - SETGID
+      - SETUID
+    # pg_textsearch must be preloaded before a server can create it: the line
+    # goes on the server's command line, and an administrator of an existing
+    # instance writes it once in postgresql.conf. The init script is written
+    # before the entrypoint starts, and the first start of an empty data
+    # directory runs it: both extensions are created there, a superuser's
+    # act the container does so that no hand is wanted for it.
+    command:
+      - /bin/bash
+      - -c
+      - |
+        printf 'CREATE EXTENSION IF NOT EXISTS vector;\nCREATE EXTENSION IF NOT EXISTS pg_textsearch;\n' \
+          > /docker-entrypoint-initdb.d/capsa-extensions.sql
+        exec docker-entrypoint.sh postgres -c shared_preload_libraries=pg_textsearch
+    environment:
+      # The name and the owner of the database capsa's store uses. The
+      # password has no default here: `${VAR:?}` makes the service refuse to
+      # start until the operator names it, so an empty one can never stand.
+      - POSTGRES_DB=${CAPSA_DATABASE_DB:-capsa}
+      - POSTGRES_USER=${CAPSA_DATABASE_USER:-capsa}
+      - POSTGRES_PASSWORD=${CAPSA_DATABASE_PASSWORD:?set CAPSA_DATABASE_PASSWORD to the database's password}
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${CAPSA_DATABASE_PORT:-5432}:5432"
+    networks:
+      - db
+    restart: unless-stopped
+
+  capsa:
+    # The image the release publishes, not a build: the tag is the release's
+    # (the header), and CAPSA_IMAGE_TAG names another.
+    image: ghcr.io/svetlovtech/capsa:${CAPSA_IMAGE_TAG:-0.5.1}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    read_only: true
+    # Docker can copy into this writable volume with the root read-only.
+    volumes:
+      - staging:/tmp
+    # Runs as the distroless nonroot user (65532).
+    depends_on:
+      # Start order only: the image has no shell, so it carries no
+      # healthcheck; `capsa serve` waits for the database's readiness itself
+      # (bounded, 30 s).
+      - capsa-db
+    # The port on the host is CAPSA_HTTP_PORT's (8116 by default); the
+    # container listens on 8116 whatever it is (CAPSA_HTTP_ADDR below).
+    ports:
+      - "127.0.0.1:${CAPSA_HTTP_PORT:-8116}:8116"
+    # Both networks: capsa alone passes from the embeddings service to the
+    # database.
+    networks:
+      - db
+      - tools
+    environment:
+      # The database of this file's own service, by its name on the compose
+      # network. The operator's own CAPSA_DATABASE_URL (an existing instance)
+      # wins over it; the password is the same variable the service above
+      # refuses to start without.
+      - CAPSA_DATABASE_URL=${CAPSA_DATABASE_URL:-postgres://${CAPSA_DATABASE_USER:-capsa}:${CAPSA_DATABASE_PASSWORD:?set CAPSA_DATABASE_PASSWORD to the database's password}@capsa-db:5432/${CAPSA_DATABASE_DB:-capsa}?sslmode=disable}
+      - CAPSA_HTTP_ADDR=:8116
+      - CAPSA_LOG_FORMAT=json
+      # Embeddings (OpenAI-compatible /embeddings endpoint). Empty: search
+      # by words only, no vector is made. A hosted endpoint needs the key.
+      # The `local-embeddings` profile (the header): an entry marked "the
+      # profile" takes the local server's value when COMPOSE_PROFILES names a
+      # profile, and the operator's variable wins either way. The
+      # interpolation cannot tell one profile's name from another's, so
+      # another profile named alone points capsa at a server that is not
+      # started: name both, COMPOSE_PROFILES=<other>,local-embeddings. Nor
+      # can it make one entry follow another — each is decided by itself,
+      # and none can ask whether its neighbour took the operator's value:
+      # an operator's own CAPSA_EMBEDDINGS_BASE_URL keeps its endpoint, and
+      # an unset model takes the profile's, so that endpoint is asked for
+      # bge-m3 (Compose v2.40.3, `docker compose config`, 2026-12-06); an
+      # unset width is capsa's default, 1024 — the profile model's own. An
+      # endpoint of the operator's under the profile names its model and its
+      # width too.
+      - CAPSA_EMBEDDINGS_BASE_URL=${CAPSA_EMBEDDINGS_BASE_URL:-${COMPOSE_PROFILES:+http://embeddings:8080/v1}}
+      - CAPSA_EMBEDDINGS_API_KEY=${CAPSA_EMBEDDINGS_API_KEY:-}
+      # The model passes through; empty is capsa's default (a hosted
+      # Perplexity embedding model, `perplexity/pplx-embed-v2-context-0.6b`).
+      # A local Ollama on the host needs its own name:
+      #   CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
+      #   CAPSA_EMBEDDINGS_MODEL=bge-m3
+      # The profile: the model `embeddings` serves, the same entry of the
+      # same variable (CAPSA_LOCAL_EMBEDDINGS_MODEL).
+      - CAPSA_EMBEDDINGS_MODEL=${CAPSA_EMBEDDINGS_MODEL:-${COMPOSE_PROFILES:+${CAPSA_LOCAL_EMBEDDINGS_MODEL:-BAAI/bge-m3}}}
+      # The rest of the vectors' identity beside the model: the recipe and
+      # the width. The recipe is a bare name (see the header): unset, it
+      # keeps capsa's default (v2); set on the host or in .env, it reaches
+      # the container — a restored copy answers by meaning only under the
+      # identity its vectors were made with.
+      - CAPSA_EMBEDDINGS_RECIPE
+      # The width of the model's vectors; unset is capsa's default (1024
+      # since 2026-12-06), which is the profile model's own width too (asked
+      # for a narrower one, a model without MRL is cut, not made). Set on the
+      # host or in .env, it reaches the container, as the recipe does.
+      - CAPSA_EMBEDDINGS_DIM
+      # What one embeddings request gets (30 s by default); a batch that
+      # runs out of it is split in halves, down to one text.
+      - CAPSA_EMBEDDINGS_TIMEOUT_SECONDS=${CAPSA_EMBEDDINGS_TIMEOUT_SECONDS:-}
+      # Not defaulted here (see the header): unset, the server sends the
+      # named model the instruction it expects.
+      - CAPSA_EMBEDDINGS_QUERY_INSTRUCTION
+      # A second endpoint of the same model, asked once when the first fails
+      # in a way that can change. Empty: no failover.
+      - CAPSA_EMBEDDINGS_FALLBACK_URL=${CAPSA_EMBEDDINGS_FALLBACK_URL:-}
+      - CAPSA_EMBEDDINGS_FALLBACK_API_KEY=${CAPSA_EMBEDDINGS_FALLBACK_API_KEY:-}
+      # OpenRouter only: `deny` asks the providers not to collect the text.
+      - CAPSA_EMBEDDINGS_DATA_COLLECTION=${CAPSA_EMBEDDINGS_DATA_COLLECTION:-}
+      # The MCP tool groups exposed, comma-separated; empty is all five.
+      - CAPSA_TOOLS=${CAPSA_TOOLS:-}
+      # Optional reranker: a cross-encoder over HTTP that re-orders the answers
+      # of the modes it is on for. Empty = off.
+      - CAPSA_RERANK_BASE_URL=${CAPSA_RERANK_BASE_URL:-}
+      - CAPSA_RERANK_API_KEY=${CAPSA_RERANK_API_KEY:-}
+      - CAPSA_RERANK_MODEL=${CAPSA_RERANK_MODEL:-}
+      - CAPSA_RERANK_API=${CAPSA_RERANK_API:-}
+      # Which searches a configured reranker orders, on or off; and the bound
+      # of one call, in seconds. Empty is the binary's default (on, off, 30).
+      - CAPSA_RERANK_WORDS=${CAPSA_RERANK_WORDS:-}
+      - CAPSA_RERANK_VECTOR=${CAPSA_RERANK_VECTOR:-}
+      - CAPSA_RERANK_TIMEOUT_SECONDS=${CAPSA_RERANK_TIMEOUT_SECONDS:-}
+      # Optional tuning; empty is the binary's default (info, 900 seconds, 30 days).
+      - CAPSA_LOG_LEVEL=${CAPSA_LOG_LEVEL:-}
+      - CAPSA_TASK_LEASE_SECONDS=${CAPSA_TASK_LEASE_SECONDS:-}
+      - CAPSA_QUERYLOG_RETENTION_DAYS=${CAPSA_QUERYLOG_RETENTION_DAYS:-}
+    extra_hosts:
+      # Lets the container reach a provider on the host by that name (Docker
+      # Desktop has it already; Linux needs this line).
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  # The `local-embeddings` profile (the header): Text Embeddings Inference
+  # (Apache-2.0), pinned to its release, one model on the CPU over the
+  # OpenAI-compatible /v1/embeddings — the route capsa's embeddings client
+  # speaks. The model comes from the Hub at the first start and is kept on a
+  # named volume, so it is downloaded once; a gated model would need a token
+  # (HF_TOKEN), and the default is not one. It has no authentication of its
+  # own: published on loopback only, as the database is, so a CLI built on the
+  # host embeds with the same model (127.0.0.1:8081). It needs no key, and
+  # capsa sends none it does not have.
+  #
+  # Three flags against the image's defaults (its `--help`, 2026-12-06). The
+  # port: the image listens on 80 (its own `PORT`), so a `command` in its
+  # place names the port it listens on — capsa asks for 8080, and at 80 the
+  # server was up and never reached. The other two: capsa's embeddings client
+  # sends 64 texts in a request, and the server by default takes 32 at most;
+  # and the server warms up with a batch as large as `--max-batch-tokens` —
+  # 16,384 by default, a warm-up that was killed at a 4,000 MiB limit on the
+  # measuring host, where 4,096 tokens peaked at 4,126 MiB and became ready.
+  # The model is still the whole of it: 2.3 GB of weights on the volume, and
+  # the memory to hold them.
+  embeddings:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1
+    profiles: ["local-embeddings"]
+    command: >-
+      --model-id ${CAPSA_LOCAL_EMBEDDINGS_MODEL:-BAAI/bge-m3}
+      --port 8080
+      --max-batch-tokens 4096
+      --max-client-batch-size 64
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    volumes:
+      - embeddings:/data
+    ports:
+      - "127.0.0.1:${CAPSA_EMBEDDINGS_PORT:-8081}:8080"
+    networks:
+      - tools
+    restart: unless-stopped
+
+# The database's network holds capsa alone: a service that need not reach the
+# database is given `tools` alone.
+networks:
+  db: {}
+  tools: {}
+
+volumes:
+  dbdata:
+  embeddings:
+  staging:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=256m,mode=1777,nosuid,nodev,noexec

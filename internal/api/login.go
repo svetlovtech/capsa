@@ -1,0 +1,124 @@
+package api
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/svetlovtech/capsa/internal/bearer"
+	"github.com/svetlovtech/capsa/internal/httpx"
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The console's login: three routes outside the bearer — the way a person comes in. They answer a
+// loopback peer under a loopback name in Host alone (404 to any other: access from outside is the
+// operator's tunnel or proxy, never a port of capsa's) and the console's own origin alone (403 to any
+// other: a cross-site page cannot spend a password, and a cookie is never read on a request another
+// site made). The rest of the admin API admits a session cookie beside the bearer, through
+// bearer.WrapAdmin.
+
+// loginRequest is the body of POST /api/admin/login.
+type loginRequest struct {
+	Login    string `json:"login"`
+	Password string `json:"password"`
+}
+
+// registerLogin mounts the routes of the login, outside the bearer.
+func (h *Handler) registerLogin(mux *http.ServeMux) {
+	// The routes are mounted from the bearer's one list of loopback-only
+	// routes: each goes behind LoopbackOnly with the twin of its pattern,
+	// so from outside every method answers as an unknown path does — and
+	// each refusal is the server's to log.
+	bearer.MountLoopbackOnly(mux, bearer.RouteLogin, fromConsoleOrigin(h.login), h.onRefusal)
+	bearer.MountLoopbackOnly(mux, bearer.RouteLogout, bearer.WrapAdmin(h.svc, store.ScopeAdmin, http.HandlerFunc(h.logout)), h.onRefusal)
+	bearer.MountLoopbackOnly(mux, bearer.RouteMe, bearer.WrapAdmin(h.svc, store.ScopeAdmin, http.HandlerFunc(h.me)), h.onRefusal)
+}
+
+// fromConsoleOrigin refuses a request that is not from the console's own
+// origin: 403, and nothing is read, hashed or written.
+func fromConsoleOrigin(next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !bearer.SameOrigin(r) {
+			httpx.WriteError(w, http.StatusForbidden, "the login is accepted from the console's own origin only")
+			return
+		}
+		next(w, r)
+	})
+}
+
+// login signs a person in: 204 and the session's cookie. A login that does
+// not open is 401 — the login unknown, the password wrong and the user
+// disabled are one answer — and one that has spent its failures is 429: the
+// user who mistyped four times is told to wait, not told the password is
+// wrong. The peer of RemoteAddr is what the throttle counts by.
+func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
+	var req loginRequest
+	if err := httpx.ReadJSON(r, &req); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	token, _, err := h.svc.Login(r.Context(), req.Login, req.Password, bearer.Peer(r))
+	switch {
+	case err == nil:
+		bearer.SetSessionCookie(w, r, token, service.DefaultSessionTTL)
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, service.ErrLoginThrottled):
+		w.Header().Set("Retry-After", "60")
+		httpx.WriteError(w, http.StatusTooManyRequests, "too many failed logins; try again in a minute")
+	case errors.Is(err, service.ErrBadLogin):
+		httpx.WriteError(w, http.StatusUnauthorized, "the login or the password is wrong")
+	default:
+		respond(w, nil, err)
+	}
+}
+
+// logout ends the session the cookie carries — with its audit row — and
+// clears the cookie: 204. A request with no session cookie (a bearer's) is
+// 204 with the cookie cleared and nothing asked of the store. A store that
+// fails answers 503 and the cookie stays: a session that may live on must
+// not be forgotten by the browser.
+func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
+	cookie, err := r.Cookie(bearer.SessionCookie)
+	if err == nil && cookie.Value != "" {
+		if err := h.svc.Logout(r.Context(), cookie.Value); err != nil {
+			if !errors.Is(err, store.ErrNotFound) {
+				slog.Warn("capsa: ending a session", "error", err)
+				httpx.WriteError(w, http.StatusServiceUnavailable, "Session storage is unavailable, try again later")
+				return
+			}
+		}
+	}
+	bearer.ClearSessionCookie(w, r)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// meView is who the session belongs to: the console asks it first.
+type meView struct {
+	Login string `json:"login"`
+}
+
+// me answers the login of the session the cookie carries. A bearer is not a
+// login: 401 — the console's gate asks this route with the cookie alone.
+func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
+	cookie, err := r.Cookie(bearer.SessionCookie)
+	if err != nil || cookie.Value == "" {
+		httpx.WriteError(w, http.StatusUnauthorized, "no session: a bearer token is not a login")
+		return
+	}
+	u, err := h.svc.UserOfSession(r.Context(), cookie.Value)
+	switch {
+	case err == nil:
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrUserDisabled):
+		// The session ended between the gate and here: as the gate answers.
+		bearer.ClearSessionCookie(w, r)
+		httpx.WriteError(w, http.StatusUnauthorized, "no session, or the session ran out")
+	default:
+		slog.Warn("capsa: reading a session", "error", err)
+		httpx.WriteError(w, http.StatusServiceUnavailable, "Session storage is unavailable, try again later")
+	}
+	if err != nil {
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, meView{Login: u.Login})
+}

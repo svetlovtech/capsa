@@ -1,0 +1,308 @@
+package capsa
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// logSignal is a slog handler that hands every record to the test: a sync point instead of a sleep.
+type logSignal chan string
+
+func (h logSignal) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h logSignal) Handle(_ context.Context, r slog.Record) error { //nolint:gocritic // the slog.Handler signature
+	h <- r.Message + attrsOf(&r)
+	return nil
+}
+
+// attrsOf is a record's attributes, ` key=value` each: what a pass reports, never a query.
+func attrsOf(r *slog.Record) string {
+	var b strings.Builder
+	r.Attrs(func(a slog.Attr) bool {
+		fmt.Fprintf(&b, " %s=%v", a.Key, a.Value)
+		return true
+	})
+	return b.String()
+}
+
+func (h logSignal) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h logSignal) WithGroup(string) slog.Handler      { return h }
+
+// waitLog waits for a log message that contains s, skipping the others.
+func (h logSignal) waitLog(t *testing.T, s string) {
+	t.Helper()
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case msg := <-h:
+			if strings.Contains(msg, s) {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("no log line %q from the worker", s)
+		}
+	}
+}
+
+// The worker runs the lease janitor with no provider: at start, and then at every interval.
+func TestWorkerRunsTheJanitorWithoutAProvider(t *testing.T) {
+	st, db, _ := teststore.StoreOnDB(t)
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: 40 * time.Millisecond}, nil)
+	logs := logSignal(make(chan string, 16))
+	require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
+	assert.False(t, srv.svc.HasEmbeddings(), "word-search only: the worker used to return at once here")
+	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	// A claim stores `lease_until`; the fixture moves it into the past with the server's own clock.
+	expire := func(conceptPath string) {
+		_, err := db.ExecContext(t.Context(), `UPDATE concepts SET lease_until = now() - interval '1 hour' WHERE key = $1`,
+			"kb/"+conceptPath)
+		require.NoError(t, err)
+	}
+
+	// A task left in_progress by a worker that died while the server was down.
+	stuck, err := srv.svc.TaskCreate(t.Context(), tok, "kb", service.TaskInput{Title: "stuck"})
+	require.NoError(t, err)
+	_, err = srv.svc.ClaimTask(t.Context(), tok, "kb", stuck.Path, "w")
+	require.NoError(t, err)
+	expire(stuck.Path)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = srv.RunWorker(ctx) }()
+	logs.waitLog(t, "tasks released whose lease ran out")
+	got, err := srv.svc.GetConcept(t.Context(), tok, "kb", stuck.Path)
+	require.NoError(t, err)
+	assert.Equal(t, okf.TaskOpen, got.Status, "released at start, without waiting an interval")
+
+	// One that runs out while the server is up: the next pass takes it.
+	later, err := srv.svc.TaskCreate(t.Context(), tok, "kb", service.TaskInput{Title: "later"})
+	require.NoError(t, err)
+	_, err = srv.svc.ClaimTask(t.Context(), tok, "kb", later.Path, "w")
+	require.NoError(t, err)
+	expire(later.Path)
+	logs.waitLog(t, "tasks released whose lease ran out")
+	got, err = srv.svc.GetConcept(t.Context(), tok, "kb", later.Path)
+	require.NoError(t, err)
+	assert.Equal(t, okf.TaskOpen, got.Status)
+
+	cancel()
+	<-done
+}
+
+// The session janitor runs beside the lease one: a session that ran out is removed at start or at the next pass; a live one stands.
+func TestWorkerExpiresSessions(t *testing.T) {
+	st := teststore.Store(t)
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: 40 * time.Millisecond}, nil)
+	logs := logSignal(make(chan string, 16))
+	require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
+	const password = "a password long enough"
+	u, err := srv.svc.AddUser(t.Context(), "cli:user", "alice", password)
+	require.NoError(t, err)
+	live, _, err := srv.svc.Login(t.Context(), "alice", password, "127.0.0.1")
+	require.NoError(t, err)
+	// A session that ended before it was made, behind the service: the server's clock has it ran out.
+	sum := sha256.Sum256([]byte("ran-out"))
+	dead := hex.EncodeToString(sum[:])
+	_, err = st.CreateSession(t.Context(), u.ID, dead, -time.Second, nil)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = srv.RunWorker(ctx) }()
+	const line = "sessions removed whose end passed"
+	logs.waitLog(t, line)
+	n, err := srv.svc.ExpireSessions(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, n, "the worker's pass took it at start")
+
+	// One that runs out while the server is up: the next pass takes it.
+	_, err = st.CreateSession(t.Context(), u.ID, dead, -time.Second, nil)
+	require.NoError(t, err)
+	logs.waitLog(t, line)
+	n, err = srv.svc.ExpireSessions(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, n, "the next pass took it")
+
+	cancel()
+	<-done
+	// The live one stands.
+	tok, err := srv.svc.SessionToken(t.Context(), live)
+	require.NoError(t, err)
+	assert.Equal(t, []string{store.ScopeAdmin}, tok.Scopes)
+}
+
+// With no user the start says once how the first is made; the line names a command, never a secret.
+func TestWorkerSaysWhenNobodyCanSignIn(t *testing.T) {
+	st := teststore.Store(t)
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: time.Hour}, nil)
+	logs := logSignal(make(chan string, 16))
+	require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = srv.RunWorker(ctx) }()
+	logs.waitLog(t, "no user can sign in to the console")
+	cancel()
+	<-done
+
+	// A user made behind the service: the same call at the start is silent.
+	_, err := st.CreateUser(t.Context(), "alice", "not-a-hash", nil)
+	require.NoError(t, err)
+	srv.noteNoUser(t.Context())
+	assert.Empty(t, logs, "a user exists: nothing is said")
+}
+
+// seedQueryLog puts n rows of the query log straight into its table, a
+// millisecond apart, 500 rows a statement. The stamps are the fixture's: a
+// millisecond is never shared, which the fold's page cut reads.
+func seedQueryLog(t *testing.T, db *sql.DB, n int, ago time.Duration) {
+	t.Helper()
+	base := time.Now().Add(-ago)
+	for lo := 0; lo < n; {
+		hi := min(lo+500, n)
+		var values strings.Builder
+		args := make([]any, 0, 4*(hi-lo))
+		for i := lo; i < hi; i++ {
+			if i > lo {
+				values.WriteByte(',')
+			}
+			fmt.Fprintf(&values, "($%d, $%d, $%d, $%d)", len(args)+1, len(args)+2, len(args)+3, len(args)+4)
+			args = append(args, base.Add(-time.Duration(i)*time.Millisecond), "memory_search", "fts",
+				`{"query": "fixture", "latency_ms": 1, "results": 0}`)
+		}
+		_, err := db.ExecContext(t.Context(), "INSERT INTO query_log (at, tool, mode, data) VALUES "+values.String(), args...)
+		require.NoError(t, err)
+		lo = hi
+	}
+}
+
+// queryLogShape: how many rows, and the oldest and the youngest, as ages on the server's clock.
+type queryLogShape struct {
+	rows             int
+	oldest, youngest time.Duration
+}
+
+// shapeOfQueryLog reads the log's shape in one statement.
+func shapeOfQueryLog(t *testing.T, db *sql.DB) queryLogShape {
+	t.Helper()
+	rows, err := db.QueryContext(t.Context(),
+		`SELECT (extract(epoch FROM at) * 1000)::bigint AS at_ms,
+			(extract(epoch FROM now()) * 1000)::bigint AS now_ms FROM query_log`)
+	require.NoError(t, err)
+	defer rows.Close()
+	shape := queryLogShape{}
+	for rows.Next() {
+		var atMs, nowMs int64
+		require.NoError(t, rows.Scan(&atMs, &nowMs))
+		shape.rows++
+		age := time.Duration(nowMs-atMs) * time.Millisecond
+		if shape.rows == 1 || age > shape.oldest {
+			shape.oldest = age
+		}
+		if shape.rows == 1 || age < shape.youngest {
+			shape.youngest = age
+		}
+	}
+	require.NoError(t, rows.Err())
+	return shape
+}
+
+// The worker keeps the query log: each pass folds a page of it, and the
+// retention deletes the folded rows older than CAPSA_QUERYLOG_RETENTION_DAYS. The lines say counts, never a query.
+func TestWorkerFoldsAndPrunesTheQueryLog(t *testing.T) {
+	const (
+		day       = 24 * time.Hour
+		tolerance = time.Minute
+		folded    = "capsa: query log rows folded count="
+		pruned    = "capsa: query log rows pruned count="
+	)
+	type seed struct {
+		n   int
+		ago time.Duration
+	}
+	for _, tt := range []struct {
+		name      string
+		retention int
+		seeded    []seed
+		lines     []string // the worker's lines, in order, each as it is
+		want      queryLogShape
+		noPrune   bool
+	}{
+		{
+			name:      "30 days: a folded row 31 days old is deleted, one 29 days old and one younger than the grace stay",
+			retention: 30,
+			seeded:    []seed{{3, 31 * day}, {3, 29 * day}, {1, 0}},
+			lines:     []string{folded + "6", pruned + "3"},
+			want:      queryLogShape{rows: 4, oldest: 29 * day, youngest: 0},
+		},
+		{
+			name:      "0 keeps every row: the fold runs and the prune is off",
+			retention: 0,
+			seeded:    []seed{{3, 31 * day}, {3, 29 * day}, {1, 0}},
+			lines:     []string{folded + "6"},
+			want:      queryLogShape{rows: 7, oldest: 31 * day, youngest: 0},
+			noPrune:   true,
+		},
+		{
+			name:      "a page a pass: a row the page left is never deleted before a fold counts it",
+			retention: 30,
+			seeded:    []seed{{1001, 31 * day}},
+			// A full page folds a thousand, and the prune deletes what the
+			// watermark says was folded: one stays, the next pass folds it,
+			// and no prune runs again that hour.
+			lines: []string{"capsa: query log rows pruned", "capsa: query log rows folded"},
+			want:  queryLogShape{rows: 1, oldest: 31 * day, youngest: 31 * day},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st, db, _ := teststore.StoreOnDB(t)
+			srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: 40 * time.Millisecond, QueryLogRetentionDays: tt.retention}, nil)
+			logs := logSignal(make(chan string, 64))
+			require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
+			for _, s := range tt.seeded {
+				seedQueryLog(t, db, s.n, s.ago)
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() { defer close(done); _ = srv.RunWorker(ctx) }()
+			for _, line := range tt.lines {
+				logs.waitLog(t, line)
+			}
+			cancel()
+			<-done
+			for {
+				select { // drain: no line pruned where nothing is to prune, none carries a query
+				case msg := <-logs:
+					if tt.noPrune {
+						assert.NotContains(t, msg, "query log rows pruned", msg)
+					}
+					assert.NotContains(t, msg, "fixture", "no log line carries a query")
+				default:
+					goto drained
+				}
+			}
+		drained:
+			got := shapeOfQueryLog(t, db)
+			assert.Equal(t, tt.want.rows, got.rows, "rows left")
+			assert.WithinDuration(t, time.Time{}.Add(tt.want.oldest), time.Time{}.Add(got.oldest), tolerance, "the oldest row's age")
+			assert.WithinDuration(t, time.Time{}.Add(tt.want.youngest), time.Time{}.Add(got.youngest), tolerance, "the youngest row's age")
+		})
+	}
+}

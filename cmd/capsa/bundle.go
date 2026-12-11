@@ -1,0 +1,413 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/svetlovtech/capsa/internal/service"
+)
+
+// newImportCmd is `capsa import`: store an OKF bundle directory as a bundle.
+func newImportCmd(c *cli) *cobra.Command {
+	var dir, slug string
+	var exclude []string
+	var prune, index, wrap, yes, allowSecrets bool
+	cmd := &cobra.Command{
+		Use:   "import",
+		Short: "Store an OKF bundle directory in the database",
+		Long: `Store an OKF bundle directory in the database.
+
+The manifest of the bundle, capsa's keys in the frontmatter of its root index.md (x-capsa-links and
+x-capsa-write), is kept in the bundle's settings: the last import's file says what it is.
+
+A file is not stored over a change made in capsa since the last import: the import counts it kept when
+the file did not change, a conflict when it did. --yes takes the files of a conflict.`,
+		Args: cobra.NoArgs,
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			// The prune rule is answered before any configuration is read.
+			if err := importPruneUsage(exclude, prune, yes); err != nil {
+				return err
+			}
+			return cmd.Parent().PersistentPreRunE(cmd, nil)
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if dir == "" || slug == "" {
+				return usagef("import needs --dir and --slug")
+			}
+			svc, err := c.service()
+			if err != nil {
+				return err
+			}
+			// One JSON document on stdout, whatever happened; diagnostics go to stderr, so a
+			// script reads stdout as one answer. An import is not atomic: a run that fails
+			// leaves what it wrote, and its stats come back with the error.
+			st, err := svc.ImportBundleWith(cmd.Context(), "cli", dir, slug,
+				service.ImportOptions{Prune: prune, Wrap: wrap, Exclude: exclude, AllowSecrets: allowSecrets, Yes: yes})
+			// A prune above a tenth of what an import gave is no failed import: the files are stored, the
+			// document is answered whole, and the refusal is the command's error.
+			refused, aboveLine := errors.AsType[*service.PruneNeedsYesError](err)
+			if err != nil && !aboveLine {
+				if gate, refused := errors.AsType[*service.SecretsError](err); refused {
+					noteSecrets(cmd.ErrOrStderr(), gate)
+				}
+				if st != nil {
+					printJSON(importReport{ImportStats: *st, Error: err.Error()})
+				}
+				return fmt.Errorf("import: %w", err)
+			}
+			report := importReport{ImportStats: *st}
+			// The sidecar's vectors go in before the indexing step, so only what is left is embedded.
+			if report.Vectors, err = svc.ImportVectors(cmd.Context(), slug, dir); err != nil {
+				report.Error = err.Error()
+				printJSON(report)
+				return fmt.Errorf("import: %w", err)
+			}
+			if report.Vectors.Note != "" {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "vectors: %s\n", report.Vectors.Note)
+			}
+			if index {
+				if report.IndexResult, report.Pending, err = embedAfterImport(cmd, svc, slug); err != nil {
+					// The files are stored, and the chunks embedded that were: the document says how many wait still.
+					report.Pending = pendingOf(cmd.Context(), svc, slug)
+					report.Error = err.Error()
+					printJSON(report)
+					return fmt.Errorf("import: %w", err)
+				}
+			} else if report.Vectors.Taken > 0 {
+				// Pending is counted again: the import's count is from before the sidecar's vectors went in.
+				report.Pending = pendingOf(cmd.Context(), svc, slug)
+			}
+			printJSON(report)
+			noteLint(cmd.ErrOrStderr(), st.Lint)
+			if aboveLine {
+				// err is the last step's by now: the refusal itself is the error, its paths after its line.
+				return fmt.Errorf("import: %w%s", refused, prunePaths(refused))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&dir, "dir", "d", "", "bundle directory (OKF markdown tree)")
+	cmd.Flags().StringVarP(&slug, "slug", "s", "", "bundle slug")
+	cmd.Flags().StringArrayVarP(&exclude, "exclude", "e", nil,
+		"leave what the pattern names out of the directory (repeatable; a name at any depth, a directory with its tree)")
+	cmd.Flags().BoolVarP(&prune, "prune", "p", false, "remove the concepts the directory no longer holds when an import gave them; what was written in capsa stays")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "with --prune: delete more than a tenth of what an import gave, and the concepts of the paths --exclude leaves out; and take a file that conflicts with a change made in capsa")
+	cmd.Flags().BoolVarP(&index, "index", "i", true, "embed the chunks left pending after the import (the sidecar's vectors, .capsa/vectors.jsonl.gz, go in first)")
+	cmd.Flags().BoolVarP(&wrap, "wrap", "w", false, "also import the plain markdown files (no OKF type) as concepts with synthesized frontmatter")
+	cmd.Flags().BoolVar(&allowSecrets, "allow-secrets", false, "store the directory although a line looks like a secret (CAPSA-W007); the import refuses it otherwise, before anything is written")
+	return cmd
+}
+
+// noteSecrets says what the import's gate found, one line each on stderr — never the value.
+func noteSecrets(w io.Writer, gate *service.SecretsError) {
+	for _, f := range gate.Findings {
+		_, _ = fmt.Fprintln(w, f)
+	}
+}
+
+// importPruneUsage is the prune rule of --exclude: prune would delete the concepts
+// of an excluded path — a mass operation, which --yes alone allows.
+func importPruneUsage(exclude []string, prune, yes bool) error {
+	if len(exclude) > 0 && prune && !yes {
+		return usagef("--exclude with --prune needs --yes: an excluded path is not in the directory as capsa reads it, " +
+			"and prune would delete its concepts; without --yes a prune deletes at most a tenth of what an import gave")
+	}
+	return nil
+}
+
+// prunePaths is what the refusal names after its line: the first paths, identifiers
+// alone, each on its own line, and how many more there are.
+func prunePaths(refused *service.PruneNeedsYesError) string {
+	var b strings.Builder
+	for _, p := range refused.Paths {
+		_, _ = fmt.Fprintf(&b, "\n  %s", p)
+	}
+	if more := refused.WouldDelete - len(refused.Paths); more > 0 {
+		_, _ = fmt.Fprintf(&b, "\n  … and %d more", more)
+	}
+	return b.String()
+}
+
+// noteLint says on stderr what the import's lint found: it blocked nothing.
+func noteLint(w io.Writer, lint service.ImportLint) {
+	if len(lint.TopRules) == 0 {
+		return
+	}
+	rules := make([]string, len(lint.TopRules))
+	for i, r := range lint.TopRules {
+		rules[i] = r.ID + " × " + strconv.Itoa(r.Count)
+	}
+	_, _ = fmt.Fprintf(w, "lint: %d errors, %d warnings — they do not block the import; the five rules with the most: %s; "+
+		"capsa lint --dir prints them all\n", lint.Errors, lint.Warnings, strings.Join(rules, ", "))
+}
+
+// importReport is what `capsa import` prints: the import's stats and its indexing step.
+type importReport struct {
+	service.ImportStats
+	service.IndexResult
+	// Vectors is what the import did with the directory's sidecar (.capsa/vectors.jsonl.gz):
+	// the chunks whose vectors it took, kept, found stale or refused, or why it took none.
+	Vectors service.VectorsOutcome `json:"vectors"`
+	// Error is set when the run stopped: what was stored stands.
+	Error string `json:"error,omitempty"`
+}
+
+// embedAfterImport is the indexing step of `capsa import`: a refused chunk is no failure of it.
+func embedAfterImport(cmd *cobra.Command, svc *service.Service, slug string) (service.IndexResult, int, error) {
+	step, err := embedPending(cmd.Context(), svc, false)
+	if step.Note != "" {
+		fmt.Fprintln(os.Stderr, step.Note)
+	}
+	noteRefused(os.Stderr, step.IndexResult)
+	if err != nil {
+		return step.IndexResult, -1, err
+	}
+	// What the import reported as pending is embedded by now, but for what the provider refused.
+	return step.IndexResult, pendingOf(cmd.Context(), svc, slug), nil
+}
+
+// noteRefused names the chunks the provider refused on stderr — identifiers, never a text.
+func noteRefused(w io.Writer, r service.IndexResult) {
+	if r.Failed > 0 {
+		_, _ = fmt.Fprintf(w, "%d chunk(s) the provider refused, each tried alone, stay pending, in %s\n", r.Failed, strings.Join(r.FailedPaths, ", "))
+	}
+}
+
+// cursorKey is the field of an export's document with the cursor the next --since starts from.
+const cursorKey = "cursor"
+
+// exportSince writes what the change feed changed since a cursor into an earlier export's directory.
+func exportSince(cmd *cobra.Command, svc *service.Service, slug, dir string, from int64, yes, vectors bool) error {
+	d, err := svc.ExportBundleSince(cmd.Context(), slug, dir, from, yes)
+	if err != nil {
+		if errors.Is(err, service.ErrDirNotEmpty) {
+			return fmt.Errorf("export: %w; rerun with --yes to write into it", err)
+		}
+		return fmt.Errorf("export: %w", err)
+	}
+	doc, verr := exportVectors(cmd, svc, slug, dir, vectors)
+	printJSON(map[string]any{"slug": slug, "since": d.Since, cursorKey: d.Cursor, "changed": d.Changed, "written": d.Written, "removed": d.Removed, "whole_bundle": d.Whole, "dir": dir,
+		"vectors": doc})
+	return verr
+}
+
+// exportVectorsDoc is the `vectors` of an export's document: how many vectors, and where.
+type exportVectorsDoc struct {
+	Written int    `json:"written"`
+	File    string `json:"file,omitempty"`
+}
+
+// exportVectors writes the sidecar beside the files: whole, whatever an export with
+// --since wrote; a sidecar that cannot be written is an error answered after the document.
+func exportVectors(cmd *cobra.Command, svc *service.Service, slug, dir string, vectors bool) (exportVectorsDoc, error) {
+	if !vectors {
+		return exportVectorsDoc{}, nil
+	}
+	n, err := svc.ExportVectors(cmd.Context(), slug, dir)
+	if err != nil {
+		return exportVectorsDoc{}, fmt.Errorf("export: %w", err)
+	}
+	if n == 0 {
+		return exportVectorsDoc{}, nil
+	}
+	return exportVectorsDoc{Written: n, File: service.VectorsFile}, nil
+}
+
+// exportVectorsUsage is the flag's rule: --vectors without an embeddings model is a usage error.
+func exportVectorsUsage(svc *service.Service, vectors bool) error {
+	if vectors && !svc.HasEmbeddings() {
+		return usagef("--vectors needs an embeddings model (CAPSA_EMBEDDINGS_BASE_URL and CAPSA_EMBEDDINGS_MODEL): the sidecar carries the configured identity's vectors")
+	}
+	return nil
+}
+
+// exportBundle writes a whole bundle into a directory. The head is read before
+// the files, so nothing committed meanwhile is missed.
+func exportBundle(cmd *cobra.Command, svc *service.Service, slug, dir string, yes, vectors bool) error {
+	cursor, err := svc.FeedHead(cmd.Context())
+	if err != nil {
+		return fmt.Errorf("export: %w", err)
+	}
+	n, err := svc.ExportBundle(cmd.Context(), slug, dir, yes)
+	if err != nil {
+		if errors.Is(err, service.ErrDirNotEmpty) {
+			return fmt.Errorf("export: %w; rerun with --yes to write into it", err)
+		}
+		return fmt.Errorf("export: %w", err)
+	}
+	doc, verr := exportVectors(cmd, svc, slug, dir, vectors)
+	printJSON(map[string]any{"slug": slug, "concepts": n, cursorKey: cursor, "dir": dir, "vectors": doc})
+	return verr
+}
+
+// newExportCmd is `capsa export`: write a bundle back as an OKF directory.
+func newExportCmd(c *cli) *cobra.Command {
+	var dir, slug, since string
+	var yes, vectors bool
+	cmd := &cobra.Command{
+		Use:   "export",
+		Short: "Write a bundle back as an OKF directory",
+		Long: `Write a bundle back as an OKF directory.
+
+The generated index.md carries the bundle's manifest in its frontmatter (x-capsa-links, x-capsa-write),
+so an import of the directory keeps it.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if dir == "" || slug == "" {
+				return usagef("export needs --dir and --slug")
+			}
+			var from int64
+			if since != "" {
+				// A string flag on purpose: a value that is not a cursor is a usage error (exit 2).
+				n, err := strconv.ParseInt(since, 10, 64)
+				if err != nil || n < 0 {
+					return usagef("--since is a cursor: the non-negative integer an earlier export printed as \"cursor\"")
+				}
+				from = n
+			}
+			svc, err := c.service()
+			if err != nil {
+				return err
+			}
+			if err := exportVectorsUsage(svc, vectors); err != nil {
+				return err
+			}
+			if since != "" {
+				return exportSince(cmd, svc, slug, dir, from, yes, vectors)
+			}
+			return exportBundle(cmd, svc, slug, dir, yes, vectors)
+		},
+	}
+	cmd.Flags().StringVarP(&slug, "slug", "s", "", "bundle slug")
+	cmd.Flags().StringVarP(&dir, "dir", "d", "", "output directory (empty, or not yet there, unless --yes)")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "write into a directory that is not empty, replacing the files of the same name")
+	cmd.Flags().StringVarP(&since, "since", "c", "", "cursor of an earlier export: write only what the change feed changed since, into that directory")
+	cmd.Flags().BoolVarP(&vectors, "vectors", "v", false, "also write the vectors the configured embeddings model made, beside the files (.capsa/vectors.jsonl.gz): an import takes them instead of embedding the bundle again")
+	return cmd
+}
+
+// newIndexCmd is `capsa index`: embed every pending chunk, then make the near
+// edges of the concepts that wait for them. One document answers on stdout
+// whatever happened, printed before any failure.
+func newIndexCmd(c *cli) *cobra.Command {
+	return &cobra.Command{
+		Use:   "index",
+		Short: "Embed chunks a write or an import left pending, and make the near edges",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			svc, err := c.service()
+			if err != nil {
+				return err
+			}
+			step, err := embedPending(cmd.Context(), svc, true)
+			noteRefused(os.Stderr, step.IndexResult)
+			// What was done stands, even when the embedding step failed; why is the error, on stderr.
+			printJSON(struct {
+				service.IndexResult
+				Normalised int `json:"normalised_words,omitempty"`
+				Near       int `json:"near_edges,omitempty"`
+			}{step.IndexResult, step.Normalised, step.Near})
+			if err != nil {
+				return err
+			}
+			if step.Failed > 0 {
+				// The provider refused some chunks: the command exits 1, the count in the document.
+				return fmt.Errorf("%d chunk(s) stay pending: the provider did not embed them, alone or in a batch; the worker tries them again at every interval", step.Failed)
+			}
+			return nil
+		},
+	}
+}
+
+// indexStep is what an indexing step did.
+type indexStep struct {
+	service.IndexResult
+	// Note says why nothing was embedded: no embeddings endpoint.
+	Note string
+	// Normalised is how many chunks got their `text_norm` here; 0 and absent with CAPSA_FTS_NORM off.
+	Normalised int `json:"normalised_words,omitempty"`
+	// Near is how many concepts got their near edges here: 0 when the vectors are not all made.
+	Near int `json:"near_edges,omitempty"`
+}
+
+// embedPending embeds the pending chunks in one pass, then makes the near edges
+// of the concepts whose vectors are all made. Without an embeddings endpoint the
+// chunks stay pending for the worker, and only explicit — `capsa index` — is an
+// error. A chunk the provider refused is in the result: the command that called decides.
+func embedPending(ctx context.Context, svc *service.Service, explicit bool) (indexStep, error) {
+	step := indexStep{}
+	n, err := svc.NormalisedWordsPass(ctx, 256)
+	step.Normalised = n
+	if err != nil {
+		// What the pass made stands and is the answer's, as below.
+		return step, fmt.Errorf("make the chunks' normalised words: %w", err)
+	}
+	if !svc.HasEmbeddings() {
+		pending := 0
+		if bundles, err := svc.ListBundles(ctx); err == nil {
+			for i := range bundles {
+				pending += bundles[i].Pending
+			}
+		}
+		step.Note = fmt.Sprintf("no embeddings endpoint configured; %d chunks stay pending until one is set (then `capsa index`)", pending)
+		if explicit {
+			// The step keeps what the normalisation made: the command prints it before this error.
+			return step, fmt.Errorf("no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL): %d chunks are pending", pending)
+		}
+		return step, nil
+	}
+	pass, err := svc.IndexPass(ctx, 128)
+	step.IndexResult = pass
+	if err != nil {
+		return step, fmt.Errorf("index pending chunks: %w", err)
+	}
+	// The edges stand on the vectors: a concept whose chunk was refused waits for the worker.
+	step.Near, err = svc.NearPassAll(ctx, 256)
+	if err != nil {
+		return step, fmt.Errorf("make the near edges: %w", err)
+	}
+	return step, nil
+}
+
+// pendingOf is how many chunks of the bundle still wait for an embedding: -1 when it cannot be listed.
+func pendingOf(ctx context.Context, svc *service.Service, slug string) int {
+	bundles, err := svc.ListBundles(ctx)
+	if err != nil {
+		return -1
+	}
+	for i := range bundles {
+		b := &bundles[i]
+		if b.Slug == slug {
+			return b.Pending
+		}
+	}
+	return -1
+}
+
+// newStatsCmd is `capsa stats`.
+func newStatsCmd(c *cli) *cobra.Command {
+	return &cobra.Command{
+		Use:   "stats",
+		Short: "Bundles, indexing state, query-log aggregates",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			svc, err := c.service()
+			if err != nil {
+				return err
+			}
+			st, err := svc.Stats(cmd.Context())
+			if err != nil {
+				return fmt.Errorf("stats: %w", err)
+			}
+			printJSON(st)
+			return nil
+		},
+	}
+}

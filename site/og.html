@@ -1,0 +1,41 @@
+<!doctype html>
+<!--
+  Render the share images from the repository root. In one terminal run
+  python3 -m http.server 8000 --bind 127.0.0.1 --directory site
+  In another terminal, with Playwright and its Chromium installed, run
+  playwright screenshot --browser chromium --viewport-size "1200,630" --wait-for-timeout 1000 http://127.0.0.1:8000/og.html site/og.png
+  playwright screenshot --browser chromium --viewport-size "1200,350" --wait-for-timeout 1000 http://127.0.0.1:8000/og.html docs/media/capsa-cover.png
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>capsa · Share preview</title>
+    <link rel="icon" href="favicon.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="og.css" />
+  </head>
+  <body class="cover preview">
+    <div class="wordmark"><img class="brand-mark" src="mark.svg" width="48" height="48" alt="" />capsa</div>
+    <main>
+      <div class="intro-copy">
+        <h1>Give your AI<br />a <em>memory.</em></h1>
+        <p>Save a decision today. Ask for it in your next chat.</p>
+      </div>
+      <div class="recall-proof">
+        <article class="saved-note">
+          <div>
+            <p class="dateline">Saved in capsa yesterday</p>
+            <h2>Cover design</h2>
+            <p class="decision">Green cover. Mountain photograph. White title.</p>
+          </div>
+          <img src="guide-cover.webp" width="400" height="600" alt="Green cover of Weekends on foot" />
+        </article>
+        <div class="new-chat">
+          <p class="dateline">Today · New chat</p>
+          <p class="question">Which cover did we choose?</p>
+          <p class="answer">“The green one with the mountain photo.”</p>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

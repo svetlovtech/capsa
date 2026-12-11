@@ -1,0 +1,14 @@
+{
+  "name": "capsa",
+  "description": "The hooks of capsa for Claude Code",
+  "owner": {
+    "name": "svetlovtech"
+  },
+  "plugins": [
+    {
+      "name": "capsa",
+      "source": "./plugins/claude-code",
+      "description": "Where the work stood at the start of a session, and the instruction for a compaction summary"
+    }
+  ]
+}

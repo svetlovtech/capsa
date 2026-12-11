@@ -1,0 +1,73 @@
+# The workflows themselves: actionlint (the syntax, the types of the
+# expressions, the shell of every run — rhysd/actionlint) and zizmor (the
+# security audit of GitHub Actions: template injection, pull_request_target,
+# unpinned actions, over-wide permissions — zizmorcore/zizmor). Every file in
+# .github/workflows is the input.
+#
+# actionlint and zizmor are both gates. Every action is pinned to its commit,
+# with its release beside it (`uses: owner/action@<commit> # vX.Y.Z`; the
+# commits were looked up on 2026-12-05, and Dependabot moves both), every
+# checkout keeps no credential on the runner (`persist-credentials: false`),
+# and no job of a release's shape reads a cache. A new `uses:` is written the
+# same way: before this day zizmor counted 65 unpinned actions, 24 checkouts
+# that kept their token and 4 caches a release could read, and each of the
+# three is a red gate now.
+name: Workflows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+
+# Nothing is granted by default: every job declares what it needs.
+permissions: {}
+
+concurrency:
+  group: workflows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The tool's repository publishes no floating tag (v1.7.12, v1.7.11, …)
+      # and is not an action: the image is pinned by its version tag on Docker
+      # Hub, looked up on 2026-12-05 (1.7.12; digest sha256:b1934ee5f1c5). A
+      # green run prints nothing and exits 0; a finding is a file:line with the
+      # expression and what is wrong in it.
+      - uses: docker://rhysd/actionlint:1.7.12
+
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # v0: looked up at https://github.com/zizmorcore/zizmor-action/releases
+      # on 2026-12-05 (v0.9.2). The offline audits only (online-audits: false):
+      # they need no token and their answer is the same on every runner. The
+      # whole of .github is the input: the workflows, and dependabot.yml, whose
+      # cooldowns are an audit of their own. The plain output, not the SARIF
+      # one (advanced-security): in SARIF the step succeeds with its findings,
+      # and a gate that never fails is none. A finding fails the run.
+      - name: zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          inputs: .github
+          online-audits: false
+          advanced-security: false

@@ -1,0 +1,77 @@
+package capsa
+
+import "strings"
+
+// Status is the outcome of one check of the doctor's report.
+type Status string
+
+const (
+	// StatusOK: the check found what capsa needs.
+	StatusOK Status = "ok"
+	// StatusWarn: the server can be used, and the check says what to run.
+	StatusWarn Status = "warn"
+	// StatusFailed: a process of capsa cannot start against this server.
+	StatusFailed Status = "failed"
+)
+
+// Check is one line of the doctor's report: its name, status, what it found and the fix.
+type Check struct {
+	Name   string `json:"name"`
+	Status Status `json:"status"`
+	Detail string `json:"detail"`
+	Fix    string `json:"fix,omitempty"`
+}
+
+// Report is what `capsa doctor` answers. Ready is true when no check failed;
+// IndexesBuilt names the indexes this run created, which the server cannot list.
+type Report struct {
+	URL          string   `json:"url"`
+	Mode         string   `json:"mode,omitempty"`
+	Storage      string   `json:"storage,omitempty"`
+	IndexesBuilt []string `json:"indexes_built"`
+	Checks       []Check  `json:"checks"`
+	Ready        bool     `json:"ready"`
+}
+
+func (r *Report) setReady() {
+	r.Ready = true
+	for _, c := range r.Checks {
+		if c.Status == StatusFailed {
+			r.Ready = false
+		}
+	}
+}
+
+// DoctorOption changes what the doctor examines.
+type DoctorOption func(*doctorConfig)
+
+// doctorConfig is what the options set.
+type doctorConfig struct {
+	// identity is what a vector of the configured model, recipe and width is recorded with; "": no vectors check.
+	identity string
+	// width is the width the index of the vector search is built at; 0: no provider, no index and no check.
+	width uint
+}
+
+// WithVectorIdentity adds the `vectors` check: the chunks whose stored vector
+// the configured identity did not make are counted, and a warning names `capsa index`.
+func WithVectorIdentity(identity string) DoctorOption {
+	return func(c *doctorConfig) { c.identity = identity }
+}
+
+// WithVectorWidth adds the `index` check of the store on PostgreSQL: the index of the vector search is built
+// at the width given, as at every start, and the check says whether it stands.
+func WithVectorWidth(width uint) DoctorOption {
+	return func(c *doctorConfig) { c.width = width }
+}
+
+func (r *Report) add(name string, status Status, detail, fix string) {
+	r.Checks = append(r.Checks, Check{Name: name, Status: status, Detail: strings.TrimSpace(detail), Fix: strings.TrimSpace(fix)})
+}
+
+func firstLine(s string) string {
+	if line, _, found := strings.Cut(s, "\n"); found {
+		return line
+	}
+	return s
+}

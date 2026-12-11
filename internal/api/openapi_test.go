@@ -1,0 +1,124 @@
+package api
+
+import (
+	"bytes"
+	"flag"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// updateOpenAPI rewrites docs/api/openapi.yaml from the table and the
+// handlers' types: `go test ./internal/api/ -run TestOpenAPIDocument
+// -update-openapi`. A change to a body, an answer or a route without it is
+// a red test.
+var updateOpenAPI = flag.Bool("update-openapi", false, "rewrite the OpenAPI document of /api/v1")
+
+// TestOpenAPIDocument builds the document of /api/v1 from the table of
+// routes and the handlers' own types, and fails when the file in the
+// repository says anything else: a path, a method, a scope, a parameter or
+// a schema.
+func TestOpenAPIDocument(t *testing.T) {
+	doc, err := openAPIDocument((&Handler{}).routes())
+	require.NoError(t, err)
+	got, err := marshalDocument(doc)
+	require.NoError(t, err)
+	if *updateOpenAPI {
+		require.NoError(t, os.WriteFile(DocumentPath, got, 0o644))
+		return
+	}
+	stored, err := os.ReadFile(DocumentPath)
+	require.NoError(t, err)
+	if !bytes.Equal(stored, got) {
+		as, bs := strings.Split(string(stored), "\n"), strings.Split(string(got), "\n")
+		line := "the documents differ in length"
+		for i := 0; i < len(as) && i < len(bs); i++ {
+			if as[i] != bs[i] {
+				line = "line " + strconv.Itoa(i+1) + "\n- " + as[i] + "\n+ " + bs[i]
+				break
+			}
+		}
+		t.Fatalf("docs/api/openapi.yaml and the code disagree (%s); run the test with -update-openapi and read the diff", line)
+	}
+}
+
+// A path with four methods keeps all in the document: a concept is read,
+// stored, edited and deprecated at one path.
+func TestOpenAPIDocumentKeepsEveryMethodOfAPath(t *testing.T) {
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal(mustDocument(t), &doc))
+	path, _ := doc["paths"].(map[string]any)["/api/v1/bundles/{slug}/concepts/{path}"].(map[string]any)
+	require.NotNil(t, path)
+	for _, method := range []string{"get", "put", "patch", "delete"} {
+		require.NotNil(t, path[method], method)
+	}
+	names := map[string]bool{}
+	for _, p := range path["delete"].(map[string]any)["parameters"].([]any) {
+		names[p.(map[string]any)["name"].(string)] = true
+	}
+	for _, name := range []string{"slug", "path", "superseded_by", "expected_version"} {
+		require.True(t, names[name], "the deprecation's parameter %q is in the document", name)
+	}
+}
+
+// TestRouteTable pins the table against the two APIs: every line is under
+// /api/admin; a line of /api/v1 carries the least scope that fits it —
+// read for a read, write for a write — and a document with an answer; a
+// planned line is mounted nowhere; the operation ids are unique.
+func TestRouteTable(t *testing.T) {
+	routes := (&Handler{}).routes()
+	mux := http.NewServeMux()
+	NewHandler(nil).Register(mux)
+	mounted := func(method, prefix, pattern string) string {
+		_, got := mux.Handler(httptest.NewRequest(method, prefix+strings.ReplaceAll(pattern, "{path...}", "x"), http.NoBody))
+		return got
+	}
+	ids := map[string]bool{}
+	v1 := 0
+	for _, rt := range routes {
+		if rt.planned {
+			require.Empty(t, mounted(rt.method, V1Prefix, rt.pattern), "a planned line is on no server: %s %s", rt.method, rt.pattern)
+			require.Empty(t, mounted(rt.method, Prefix, rt.pattern), "a planned line is on no server: %s %s", rt.method, rt.pattern)
+			continue
+		}
+		if rt.admin {
+			require.Equal(t, rt.method+" "+Prefix+rt.pattern, mounted(rt.method, Prefix, rt.pattern))
+		}
+		if !rt.v1 {
+			continue
+		}
+		v1++
+		require.Equal(t, rt.method+" "+V1Prefix+rt.pattern, mounted(rt.method, V1Prefix, rt.pattern))
+		want := store.ScopeWrite
+		if rt.method == http.MethodGet {
+			want = store.ScopeRead
+		}
+		require.Equal(t, want, rt.scope, "%s %s: the least scope that fits it", rt.method, rt.pattern)
+		require.NotNil(t, rt.doc, "%s %s: the document of the line", rt.method, rt.pattern)
+		require.NotNil(t, rt.doc.answer, "%s %s: the document needs the answer's type", rt.method, rt.pattern)
+		require.NotEmpty(t, rt.doc.summary, "%s %s", rt.method, rt.pattern)
+		id := operationID(rt)
+		require.False(t, ids[id], "the operation id %q is taken twice", id)
+		ids[id] = true
+	}
+	require.Equal(t, 26, v1, "the lines of /api/v1")
+	require.Len(t, ids, 26, "an operation id a line")
+}
+
+// mustDocument is the document as the table builds it.
+func mustDocument(t *testing.T) []byte {
+	t.Helper()
+	doc, err := openAPIDocument((&Handler{}).routes())
+	require.NoError(t, err)
+	out, err := marshalDocument(doc)
+	require.NoError(t, err)
+	return out
+}

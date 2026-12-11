@@ -1,0 +1,20 @@
+{
+  "name": "capsa-admin",
+  "private": true,
+  "type": "module",
+  "description": "The capsa admin console: a React application built by Vite into ../static, which the Go binary embeds.",
+  "scripts": {
+    "build": "vite build && node scripts/finish.mjs",
+    "prebuild": "npm test",
+    "test": "node --test \"test/*.test.mjs\"",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "6.3.1",
+    "vite": "8.4.1"
+  }
+}

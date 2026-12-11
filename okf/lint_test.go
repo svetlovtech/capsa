@@ -1,0 +1,651 @@
+package okf
+
+import (
+	"encoding/json"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var lintNow = time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+
+// lintFiles lays out a bundle, scans it leniently and lints it.
+func lintFiles(t *testing.T, files map[string]string, opts LintOptions) *LintReport {
+	t.Helper()
+	b, err := ScanBundleWith(writeBundle(t, files), ScanBundleOptions{Lenient: true})
+	require.NoError(t, err)
+	rep, err := LintBundle(b, opts)
+	require.NoError(t, err)
+	return rep
+}
+
+// key is a finding as the tables write it: "path:line:rule".
+func key(f *Finding) string { return f.Path + ":" + strconv.Itoa(f.Line) + ":" + f.Rule }
+
+// keysOf lists the findings of the given files, and of the bundle itself, in report order; every finding when no file is named.
+func keysOf(rep *LintReport, paths ...string) []string {
+	var out []string
+	for _, f := range rep.Findings {
+		if len(paths) == 0 || f.Path == "" || slices.Contains(paths, f.Path) {
+			out = append(out, key(&f))
+		}
+	}
+	return out
+}
+
+func hasRule(rep *LintReport, id string) bool {
+	for _, f := range rep.Findings {
+		if f.Rule == id {
+			return true
+		}
+	}
+	return false
+}
+
+// concept is a file: frontmatter lines, a closing delimiter, a body.
+func concept(fm, body string) string { return fmOpen + fm + fmOpen + body }
+
+// cleanFM is a concept that lints to nothing, the hygiene rules included.
+const cleanFM = `type: Playbook
+title: Deploy the playbook
+description: How to deploy.
+tags: [deploy]
+generated: { by: human:alice, at: "2026-06-20T00:00:00Z" }
+verified: { by: process:nightly, at: "2026-06-21T00:00:00Z" }
+`
+
+// baseBundle is conformant and clean. The hub in refs/ links to c.md, so that c.md is no island whatever a case
+// writes into its body.
+func baseBundle() map[string]string {
+	return map[string]string{
+		indexName:       "---\nokf_version: \"0.3\"\n---\n# KB\n\n- [Deploy](c.md) - How to deploy.\n",
+		cName:           concept(cleanFM, "# Deploy\n\nRun the playbook.\n"),
+		"refs/index.md": "# Refs\n\n- [The playbook hub](hub.md) - Where the playbook is kept.\n",
+		"refs/hub.md": concept(`type: Playbook
+title: The playbook hub
+description: Where the playbook is kept.
+generated: { by: human:alice, at: "2026-06-20T00:00:00Z" }
+verified: { by: process:nightly, at: "2026-06-21T00:00:00Z" }
+`, "# The playbook hub\n\nSee [the playbook](/c.md).\n"),
+	}
+}
+
+// titled is cleanFM under another title: two concepts of one bundle that both carry cleanFM would share a title (CAPSA-I017).
+func titled(title string) string { return strings.Replace(cleanFM, "Deploy the playbook", title, 1) }
+
+// bare is what a concept with a type and nothing else gets: no generated (line 1), no title and no description
+// (the line of `type:`), then extra, in report order.
+func bare(p string, extra ...string) []string {
+	out := append([]string{p + ".md:1:OKF-I003", p + ".md:2:OKF-I001", p + ".md:2:OKF-I002"}, extra...)
+	slices.SortFunc(out, func(a, b string) int {
+		ka, kb := strings.SplitN(a, ":", 3), strings.SplitN(b, ":", 3)
+		la, _ := strconv.Atoi(ka[1])
+		lb, _ := strconv.Atoi(kb[1])
+		if la != lb {
+			return la - lb
+		}
+		return strings.Compare(ka[2], kb[2])
+	})
+	return out
+}
+
+// A table per rule: every rule fires on its positive case at the exact line, and the negative case next to it does not.
+func TestLintRules(t *testing.T) {
+	cases := []struct {
+		name   string
+		files  map[string]string // added to, or replacing, the base bundle
+		want   []string          // "path:line:rule", for the case's files and the bundle
+		noWant []string          // rule ids that must not fire anywhere
+		fix    map[string]string // "path:line:rule" → the Fix of that finding
+	}{
+		// ---- errors: the bundle is not conformant, or a file cannot be read ----
+		{name: "frontmatter never closes", files: map[string]string{uName: "---\ntype: x\n"},
+			want: []string{"u.md:1:OKF-E001"}},
+		{name: "frontmatter is not YAML", files: map[string]string{uName: fmBadType},
+			want: []string{findUE001}},
+		{name: "frontmatter is a sequence", files: map[string]string{uName: "---\n- a\n- b\n---\n"},
+			want: []string{findUE001}},
+		{name: "frontmatter is a scalar", files: map[string]string{uName: "---\njust text\n---\n"},
+			want: []string{findUE001}},
+		{name: "frontmatter repeats a key", files: map[string]string{uName: "---\ntype: x\ntitle: a\ntype: y\n---\n"},
+			want: []string{"u.md:4:OKF-E002"}},
+		{name: "file is not UTF-8", files: map[string]string{uName: "---\ntype: x\n---\n\xff\xfe\n"},
+			want: []string{"u.md:1:OKF-E003"}},
+		{name: "log.md has frontmatter", files: map[string]string{logName: "---\ntitle: x\n---\n# Log\n"},
+			want: []string{"log.md:1:OKF-E004"}},
+		{name: "a sub-directory index.md has frontmatter", files: map[string]string{"sub/index.md": "---\ntitle: x\n---\n# Sub\n"},
+			want: []string{"sub/index.md:1:OKF-E004"}},
+		{name: "log.md date heading", files: map[string]string{logName: "# Log\n\n## 2026-05-22\n\n## May 1\n"},
+			want: []string{"log.md:5:OKF-E005"}},
+		{name: "log.md with an impossible date", files: map[string]string{logName: "# Log\n\n## 2026-13-45\n"},
+			want: []string{"log.md:3:OKF-E005"}},
+		{name: "a valid log.md", files: map[string]string{logName: "# Log\n\n## 2026-05-22\n* **Update**: x\n"},
+			want: nil},
+		{name: "a root index.md may have frontmatter", files: nil, want: nil},
+
+		// ---- warnings: a SHOULD is violated, or an agent will trip on it ----
+		{name: "frontmatter without a type", files: map[string]string{uName: "---\ntitle: x\n---\n"},
+			want: []string{"u.md:1:OKF-W001"}, noWant: []string{"OKF-E001", "OKF-I014"}},
+		{name: "an empty type", files: map[string]string{uName: "---\ntype: \"\"\n---\n"},
+			want: []string{"u.md:2:OKF-W001"}},
+		{name: "timestamp without an offset", files: map[string]string{cName: concept("type: x\ngenerated: { by: human:a, at: 2026-06-20T00:00:00 }\n", "# T\n")},
+			want: []string{findCI001, findCI002, "c.md:3:OKF-W002"}},
+		{name: "a native timestamp is accepted", files: map[string]string{cName: concept("type: x\ngenerated: { by: human:a, at: 2026-06-20T00:00:00Z }\n", "# T\n")},
+			want: []string{findCI001, findCI002}, noWant: []string{"OKF-W002"}},
+		{name: "a date-only timestamp is accepted", files: map[string]string{cName: concept("type: x\nstale_after: 2027-01-01\n", "# T\n")},
+			want: bare("c"), noWant: []string{"OKF-W002", "OKF-W003", "OKF-I005"}},
+		{name: "stale_after does not parse", files: map[string]string{cName: concept("type: x\nstale_after: soon\n", "# T\n")},
+			want: bare("c", "c.md:3:OKF-W003")},
+		{name: "generated without by", files: map[string]string{cName: concept("type: x\ngenerated: { at: 2026-06-20T00:00:00Z }\n", "# T\n")},
+			want: []string{findCI001, findCI002, "c.md:3:OKF-W004"}},
+		{name: "verified entry without at", files: map[string]string{cName: concept("type: x\nverified:\n  - by: human:a\n  - { by: human:b, at: 2026-06-21T00:00:00Z }\n", "# T\n")},
+			want: bare("c", "c.md:4:OKF-W004")},
+		{name: "sources entry without resource", files: map[string]string{cName: concept("type: x\nsources:\n  - { title: no resource }\n  - { resource: ./c.md, id: r1 }\n", "# T\n")},
+			want: bare("c", "c.md:4:OKF-W004")},
+		{name: "parameters entry without type", files: map[string]string{cName: concept("type: Attested Computation\nruntime: bigquery\nparameters:\n  - { name: year }\n  - { name: q, type: string }\n", "# Computation\n\n```sql\nSELECT 1\n```\n")},
+			want: bare("c", "c.md:5:OKF-W004")},
+		{name: "actor forms", files: map[string]string{cName: concept("type: x\ngenerated: { by: Jane Doe, at: 2026-06-20T00:00:00Z }\nverified:\n  - { by: bob, at: 2026-06-21T00:00:00Z }\nsources:\n  - { resource: https://x.y, author: Team A }\n", "# T\n")},
+			want: []string{findCI001, findCI002, "c.md:3:OKF-W005", "c.md:5:OKF-W005", "c.md:7:OKF-W005"}},
+		{name: "valid actors", files: map[string]string{cName: concept("type: x\ngenerated: { by: reference_agent/gemini-2.5-pro, at: 2026-06-20T00:00:00Z }\nverified:\n  - { by: \"team:finance-fpa\", at: 2026-06-21T00:00:00Z }\nsources:\n  - { resource: https://x.y, author: \"process:nightly\" }\n", "# T\n")},
+			want: []string{findCI001, findCI002}, noWant: []string{"OKF-W005"}},
+		{name: "unknown status", files: map[string]string{cName: concept("type: x\nstatus: Active\n", "# T\n")},
+			want: bare("c", "c.md:3:OKF-W006")},
+		{name: "the three statuses", files: map[string]string{aName: concept(titled("A draft of the playbook")+"status: draft\n", "# T\n"), bName: concept(titled("The playbook, retired")+"status: deprecated\nsuperseded_by: /c.md\n", "# T\n")},
+			want: []string{"a.md:0:CAPSA-I015"}, noWant: []string{ruleW006, ruleW007, "OKF-I006", "CAPSA-I017"}},
+		{name: "superseded_by on a stable concept", files: map[string]string{cName: concept("type: x\nsuperseded_by: /c.md\n", "# T\n")},
+			want: bare("c", "c.md:3:OKF-W007")},
+		{name: "deprecated with a successor", files: map[string]string{cName: concept("type: x\nstatus: deprecated\nsuperseded_by: /d.md\n", "# T\n"), dName: concept(cleanFM, "# T\n")},
+			want: append(bare("c"), "d.md:0:CAPSA-I015"), noWant: []string{ruleW007, "OKF-I006", ruleW008}},
+		{name: "deprecated without a successor", files: map[string]string{cName: concept("type: x\nstatus: deprecated\n", "# T\n")},
+			want: bare("c", "c.md:3:OKF-I006")},
+		{name: "superseded_by names a missing concept", files: map[string]string{cName: concept("type: x\nstatus: deprecated\nsuperseded_by: /gone.md\n", "# T\n")},
+			want: bare("c", "c.md:4:OKF-W008")},
+		{name: "superseded_by names a file that is not a concept", files: map[string]string{cName: concept("type: x\nstatus: deprecated\nsuperseded_by: /log.md\n", "# T\n"), logName: logBody},
+			want: bare("c", "c.md:4:OKF-W008")},
+		{name: "computation names a missing file", files: map[string]string{cName: concept("type: Attested Computation\nruntime: bigquery\ncomputation: /references/revenue.sql\n", "# T\n")},
+			want: bare("c", "c.md:4:OKF-W008")},
+		{name: "executor resource names a missing file", files: map[string]string{cName: concept("type: Attested Computation\nruntime: bigquery\nexecutor:\n  resource: /references/run.py\n  receipt: [job_id]\n", "# Computation\n\n```sql\nSELECT 1\n```\n")},
+			want: bare("c", "c.md:5:OKF-W008")},
+		{name: "path fields that resolve", files: map[string]string{cName: concept("type: Attested Computation\nruntime: bigquery\nresource: /c.md\ncomputation: /d.md\nattester:\n  resource: /d.md\nsources:\n  - resource: ./c.md\n", "# T\n"), dName: concept(cleanFM, "# T\n")},
+			want: append(bare("c"), "d.md:0:CAPSA-I015"), noWant: []string{ruleW008}},
+		{name: "an external resource is not a path", files: map[string]string{cName: concept("type: x\nresource: https://console.example.com/t\ngenerated: { by: human:a, at: 2026-06-20T00:00:00Z }\nsources:\n  - resource: all queries in project X\n", "# T\n")},
+			want: []string{findCI001, findCI002}, noWant: []string{ruleW008, "OKF-W019"}},
+		{name: "wikilink", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\nSee [[joy]] now.\n")},
+			want: []string{"c.md:11:OKF-W009"}},
+		{name: "link target with a space", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\nSee [a](my file.md).\n")},
+			want: []string{"c.md:11:OKF-W010"}},
+		{name: "link target with a bad escape", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\nSee [a](a%zz.md).\n")},
+			want: []string{"c.md:11:OKF-W010"}},
+		{name: "an encoded space is fine", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\nSee [a](my%20file.md).\n")},
+			want: []string{"c.md:11:OKF-I007"}},
+		{name: "paths that differ only by case", files: map[string]string{"a/Foo.md": concept(titled("Foo, in capitals"), "# T\n"), "a/foo.md": concept(titled("foo, in small letters"), "# T\n")},
+			want: []string{":0:OKF-W011", "a/Foo.md:0:CAPSA-I015", "a/foo.md:0:CAPSA-I015"}},
+		{name: "footnote without a source", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\nA claim.[^nope] Another.[^nope]\n")},
+			want: []string{"c.md:11:OKF-W012"}},
+		{name: "footnote with a source", files: map[string]string{cName: concept("type: x\nsources:\n  - id: runbook\n    resource: https://x.y\n", "# T\n\nA claim.[^runbook]\n")},
+			want: bare("c"), noWant: []string{"OKF-W012"}},
+		{name: "unbalanced code fence", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\n```bash\nls\n# not a heading\n")},
+			want: []string{"c.md:11:OKF-W013"}},
+		{name: "code fence that closes", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\n```bash\nls\n```\n\n## After\n")},
+			want: nil},
+		{name: "a longer fence needs a longer close", files: map[string]string{cName: concept(cleanFM, "# D\n\n````\n```\nstill code\n")},
+			want: []string{"c.md:11:OKF-W013"}},
+		{name: "empty body", files: map[string]string{cName: concept(cleanFM, "")},
+			want: []string{"c.md:8:OKF-W014"}},
+		{name: "index entry to a missing file", files: map[string]string{indexName: "---\nokf_version: \"0.3\"\n---\n# KB\n\n- [Gone](gone.md)\n"},
+			want: []string{findIndexI008, "index.md:6:OKF-W015"}},
+		{name: "index entry to a subdirectory", files: map[string]string{"sub/x.md": concept(titled("A concept below"), "# T\n"), indexName: "---\nokf_version: \"0.3\"\n---\n# KB\n\n- [Sub](sub/)\n- [Deploy](c.md) - How to deploy.\n"},
+			want: []string{"sub/x.md:0:CAPSA-I015"}},
+		{name: "citations section", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\n## Citations\n\n- a\n")},
+			want: []string{"c.md:11:OKF-W016"}},
+		{name: "attested computation without runtime", files: map[string]string{cName: concept("type: Attested Computation\n", "# Computation\n\n```sql\nSELECT 1\n```\n")},
+			want: bare("c", "c.md:2:OKF-W017")},
+		{name: "okf_version newer than known", files: map[string]string{indexName: "---\nokf_version: \"1.0\"\n---\n# KB\n\n- [Deploy](c.md) - How to deploy.\n"},
+			want: []string{"index.md:2:OKF-W018"}},
+		{name: "okf_version malformed", files: map[string]string{indexName: "---\nokf_version: v0.3\n---\n# KB\n\n- [Deploy](c.md) - How to deploy.\n"},
+			want: []string{"index.md:2:OKF-W018"}},
+		{name: "path that escapes the bundle", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\nSee [a](../../up.md).\n")},
+			want: []string{"c.md:11:OKF-W019"}, noWant: []string{"OKF-I007"}},
+		{name: "path field that escapes the bundle", files: map[string]string{cName: concept("type: x\nstatus: deprecated\nsuperseded_by: ../../etc/passwd\n", "# T\n")},
+			want: bare("c", "c.md:4:OKF-W019")},
+		{name: "okf_version unquoted", files: map[string]string{indexName: "---\nokf_version: 0.3\n---\n# KB\n\n- [Deploy](c.md) - How to deploy.\n"},
+			want: []string{findIndexW020}, fix: map[string]string{findIndexW020: "quote okf_version"}},
+		{name: "tags as a scalar", files: map[string]string{cName: concept("type: x\ntags: deploy, ansible\n", "# T\n")},
+			want: bare("c", "c.md:3:OKF-W021")},
+		{name: "source id used twice", files: map[string]string{cName: concept("type: x\nsources:\n  - { id: a, resource: https://x.y/1 }\n  - { id: a, resource: https://x.y/2 }\n", "# T\n")},
+			want: bare("c", "c.md:5:OKF-W022")},
+		{name: "computation missing", files: map[string]string{cName: concept("type: Attested Computation\nruntime: bigquery\n", "# Computation\n\nNo fence here.\n")},
+			want: bare("c", "c.md:2:OKF-W023")},
+
+		// ---- info: worth knowing ----
+		{name: "no title, with a heading", files: map[string]string{cName: concept(fmTypeX, "# Heading\n\nText.\n")},
+			want: bare("c"), fix: map[string]string{findCI001: "add title from the first heading"}},
+		{name: "no title, no heading", files: map[string]string{cName: concept(fmTypeX, "Text.\n")},
+			want: bare("c", "c.md:4:OKF-I012"), fix: map[string]string{findCI001: "add title from the filename"}},
+		{name: "no description, no prose", files: map[string]string{cName: concept("type: x\ntitle: T\n", "# H\n\n| a |\n|---|\n| 1 |\n")},
+			want: []string{findCI003, findCI002, "c.md:3:CAPSA-I016"}, fix: map[string]string{findCI002: ""}},
+		{name: "verification older than the change", files: map[string]string{cName: concept("type: x\ntitle: T\ndescription: D\ngenerated: { by: human:a, at: 2026-06-20T00:00:00Z }\nverified: { by: human:b, at: 2026-06-19T00:00:00Z }\n", "# T\n")},
+			want: []string{"c.md:3:CAPSA-I016", "c.md:6:OKF-I004"}},
+		{name: "verification at the same instant is current", files: map[string]string{cName: concept("type: x\ntitle: T\ndescription: D\ngenerated: { by: human:a, at: 2026-06-20T00:00:00Z }\nverified: { by: human:b, at: 2026-06-20T00:00:00Z }\n", "# T\n")},
+			want: []string{"c.md:3:CAPSA-I016"}},
+		{name: "stale", files: map[string]string{cName: concept("type: x\ntitle: T\ndescription: D\nstale_after: \"2026-01-01T00:00:00Z\"\n", "# T\n")},
+			want: []string{findCI003, "c.md:3:CAPSA-I016", "c.md:5:OKF-I005"}},
+		{name: "fresh", files: map[string]string{cName: concept("type: x\ntitle: T\ndescription: D\nstale_after: \"2027-01-01T00:00:00Z\"\n", "# T\n")},
+			want: []string{findCI003, "c.md:3:CAPSA-I016"}},
+		{name: "broken link", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\nSee [gone](/gone.md) and [gone again](/gone.md).\n")},
+			want: []string{"c.md:11:OKF-I007"}},
+		{name: "a plain readme is not a concept", files: map[string]string{readmeName: "# Readme\n"},
+			want: []string{"README.md:1:OKF-I014"}},
+		{name: "concept missing from the index", files: map[string]string{indexName: "---\nokf_version: \"0.3\"\n---\n# KB\n\n- [Deploy](c.md) - How to deploy.\n", dName: concept(titled("Not in the index"), "# T\n")},
+			want: []string{"d.md:0:CAPSA-I015", findIndexI008}},
+		{name: "index entry without a description", files: map[string]string{indexName: "---\nokf_version: \"0.3\"\n---\n# KB\n\n- [Deploy](c.md)\n"},
+			want: []string{"index.md:6:OKF-I009"}},
+		{name: "byte order mark", files: map[string]string{cName: "\ufeff" + concept(cleanFM, "# Deploy\n\nRun.\n")},
+			want: []string{"c.md:1:OKF-I010"}},
+		{name: "CRLF line endings", files: map[string]string{cName: strings.ReplaceAll(concept(cleanFM, "# Deploy\n\nRun.\n"), "\n", "\r\n")},
+			want: []string{"c.md:1:OKF-I010"}},
+		{name: "heading levels skip", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\n### Deep\n\n#### Deeper\n")},
+			want: []string{"c.md:11:OKF-I011"}},
+		{name: "body without a heading", files: map[string]string{cName: concept(cleanFM, "Just text.\n")},
+			want: []string{"c.md:9:OKF-I012"}},
+		{name: "no root index", files: map[string]string{indexName: ""},
+			want: []string{findI013}, noWant: []string{"OKF-W018"}},
+		{name: "a v0.2 bundle", files: map[string]string{indexName: "---\nokf_version: \"0.2\"\n---\n# KB\n\n- [Deploy](c.md) - How to deploy.\n"},
+			want: []string{"index.md:2:OKF-I013"}},
+		{name: "a root index without frontmatter", files: map[string]string{indexName: "# KB\n\n- [Deploy](c.md) - How to deploy.\n"},
+			want: []string{findI013}},
+
+		// ---- the capsa Task model ----
+		// A type capsa gives no meaning is an ordinary concept: a stored `type: Skill` file lints by the spec's rules and
+		// the hygiene rules alone, so its `name` is a key nobody knows and its title is one word.
+		{name: "a type capsa gives no meaning (a stored Skill)", files: map[string]string{sName: concept("type: Skill\nname: deploy\ntitle: Deploy\ndescription: How to deploy.\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# Deploy\n\nRun.\n")},
+			want: []string{"s.md:0:CAPSA-I015", "s.md:3:CAPSA-W005", "s.md:4:CAPSA-I016"}},
+		{name: "the same file without a description: the spec's rule and the hygiene's, never a retired one", files: map[string]string{sName: concept("type: Skill\nname: deploy\ntitle: Deploy\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# Deploy\n\nRun.\n")},
+			want: []string{"s.md:0:CAPSA-I015", "s.md:2:OKF-I002", "s.md:3:CAPSA-W005", "s.md:4:CAPSA-I016"}, noWant: []string{"CAPSA-E001", "CAPSA-W001"}},
+		{name: "task status outside the five", files: map[string]string{tName: concept("type: Task\nstatus: stable\n", "# T\n")},
+			want: bare("t", "t.md:3:CAPSA-W002"), noWant: []string{ruleW006}},
+		{name: "task with a status of the model", files: map[string]string{tName: concept("type: Task\nstatus: in_progress\n", "# T\n")},
+			want: bare("t")},
+		{name: "task depends on a missing concept", files: map[string]string{tName: concept("type: Task\nx-capsa-depends-on: [nope]\n", "# T\n")},
+			want: bare("t", "t.md:3:CAPSA-W003")},
+		{name: "task depends on a non-task", files: map[string]string{tName: concept("type: Task\nx-capsa-depends-on: [c]\n", "# T\n")},
+			want: bare("t", "t.md:3:CAPSA-W003")},
+		{name: "task depends on a task", files: map[string]string{tName: concept("type: Task\nx-capsa-depends-on: [u, tasks/v]\n", "# T\n"),
+			uName: concept(strings.Replace(titled("A task upstream"), "type: Playbook", "type: Task", 1), "# T\n"), "tasks/v.md": concept(strings.Replace(titled("A task downstream"), "type: Playbook", "type: Task", 1), "# T\n")},
+			want: bare("t"), noWant: []string{"CAPSA-W003"}},
+		{name: "task rank that is not an integer", files: map[string]string{tName: concept(strings.Replace(titled("A task with a bad rank"), "type: Playbook", "type: Task", 1)+"x-capsa-rank: five\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W004"}},
+		{name: "task rank that is an integer", files: map[string]string{tName: concept(strings.Replace(titled("A task with a rank"), "type: Playbook", "type: Task", 1)+"x-capsa-rank: 5\n", "# T\n")},
+			want: nil, noWant: []string{ruleCapsaW004}},
+		{name: "task without a rank", files: map[string]string{tName: concept(strings.Replace(titled("A task without a rank"), "type: Playbook", "type: Task", 1), "# T\n")},
+			want: nil, noWant: []string{ruleCapsaW004}},
+		{name: "a rank on a concept that is not a task", files: map[string]string{tName: concept(titled("A playbook with a rank")+"x-capsa-rank: five\n", "# T\n")},
+			want: []string{"t.md:0:CAPSA-I015"}, noWant: []string{ruleCapsaW004}},
+
+		// ---- hygiene: what capsa knows of a bundle the spec is silent about ----
+		{name: "a key nobody knows", files: map[string]string{cName: concept("type: x\nkind: fact\nowner: team\nx-acme-owner: team-a\n", "# T\n")},
+			want: bare("c", "c.md:3:CAPSA-W005", "c.md:4:CAPSA-W005")},
+		{name: "the vocabulary and x- keys are known", files: map[string]string{cName: concept("type: x\ntitle: Two words here\ndescription: D\nresource: https://x.y\ntags: [a]\nusage_window: { from: \"2026-06-01T00:00:00Z\", to: \"2026-06-30T00:00:00Z\" }\ntimestamp: 2026-06-01\nx-acme-owner: team-a\n", "# T\n")},
+			want: []string{findCI003}, noWant: []string{"CAPSA-W005"}},
+		{name: "a body at the budget", files: map[string]string{cName: concept(cleanFM, "# T\n\n"+strings.Repeat("a", GiantBodyBytes-6)+"\n")},
+			want: nil},
+		{name: "a body one byte over the budget", files: map[string]string{cName: concept(cleanFM, "# T\n\n"+strings.Repeat("a", GiantBodyBytes-5)+"\n")},
+			want: []string{"c.md:9:CAPSA-W006"}},
+		{name: "an island", files: map[string]string{dName: concept(titled("A lone concept"), "# T\n")},
+			want: []string{"d.md:0:CAPSA-I015"}},
+		{name: "a path field makes no edge: still an island", files: map[string]string{dName: concept(titled("A lone concept")+"resource: /refs/hub.md\n", "# T\n")},
+			want: []string{"d.md:0:CAPSA-I015"}, noWant: []string{ruleW008}},
+		{name: "a self-link is no neighbour", files: map[string]string{dName: concept(titled("A lone concept"), "# T\n\nItself, [again](d.md).\n")},
+			want: []string{"d.md:0:CAPSA-I015"}},
+		{name: "a link out to a target nobody wrote is no edge either", files: map[string]string{dName: concept(titled("A lone concept"), "# T\n\nSee [gone](/gone.md).\n")},
+			want: []string{"d.md:0:CAPSA-I015", "d.md:11:OKF-I007"}},
+		{name: "a link in is enough", files: map[string]string{dName: concept(titled("The other concept"), "# T\n"), cName: concept(cleanFM, "# Deploy\n\nSee [the other](/d.md).\n")},
+			want: nil, noWant: []string{"CAPSA-I015"}},
+		{name: "a deprecated concept is no island", files: map[string]string{dName: concept(cleanFM+"status: deprecated\n", "# T\n")},
+			want: []string{"d.md:8:OKF-I006"}, noWant: []string{"CAPSA-I015", "CAPSA-I017"}},
+		{name: "a title of one word", files: map[string]string{cName: concept("type: x\ntitle:   Deploy \n", "# T\n")},
+			want: []string{findCI003, findCI002, "c.md:3:CAPSA-I016"}},
+		{name: "a title shared, case and whitespace aside", files: map[string]string{
+			aName: concept("type: Playbook\ntitle: Roll out the fleet\ndescription: A.\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# A\n\nSee [b](b.md).\n"),
+			bName: concept("type: Playbook\ntitle: roll   OUT the Fleet\ndescription: B.\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# B\n")},
+			want: []string{"a.md:3:CAPSA-I017", "b.md:3:CAPSA-I017"}},
+		{name: "a title shared with a deprecated concept is not shared", files: map[string]string{
+			aName: concept("type: Playbook\ntitle: Roll out the fleet\ndescription: A.\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# A\n\nSee [b](b.md).\n"),
+			bName: concept("type: Playbook\ntitle: Roll out the fleet\ndescription: B.\nstatus: deprecated\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# B\n")},
+			want: []string{"b.md:5:OKF-I006"}, noWant: []string{"CAPSA-I017", "CAPSA-I015"}},
+
+		// ---- the manifest: capsa's keys in the bundle root's index.md ----
+		{name: "a manifest in the root index.md", files: map[string]string{indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: { resource: supports }\nx-capsa-write: read_only\n"))},
+			want: nil, noWant: []string{"CAPSA-W008", "CAPSA-I018"}},
+		{name: "a manifest key of the wrong shape", files: map[string]string{indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: related\nx-capsa-write: readonly\n"))},
+			want: []string{"index.md:3:CAPSA-W008", "index.md:4:CAPSA-W008"}},
+		{name: "a manifest entry of the wrong shape", files: map[string]string{indexName: string(index("okf_version: \"0.3\"\nx-capsa-links:\n  resource: supports\n  owner: 3\n"))},
+			want: []string{"index.md:5:CAPSA-W008"}},
+		{name: "a manifest key capsa does not know", files: map[string]string{indexName: string(index("okf_version: \"0.3\"\nx-capsa-vectors: dense\n"))},
+			want: []string{"index.md:3:CAPSA-I018"}, noWant: []string{"CAPSA-W008"}},
+
+		// ---- a field the manifest maps: an edge, or a warning ----
+		{name: "the manifest maps the dependency key", files: map[string]string{indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: { x-capsa-depends-on: waits_for }\n"))},
+			want: []string{"index.md:3:CAPSA-W008"}},
+		{name: "a manifest of the wrong shape maps no field", files: map[string]string{
+			indexName: string(index("okf_version: \"0.3\"\nx-capsa-links:\n  about: about\n  owner: 3\n")),
+			cName:     concept("type: x\nabout: /nope.md\n", "# T\n")},
+			want: append(bare("c", "c.md:3:CAPSA-W005"), "index.md:5:CAPSA-W008"), noWant: []string{"CAPSA-W009"}},
+		{name: "a mapped field names a concept that is not in the bundle", files: map[string]string{
+			indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: { about: about }\n")),
+			cName:     concept("type: x\nabout: /nope.md\n", "# T\n")},
+			want: bare("c", "c.md:3:CAPSA-W009"), noWant: []string{"CAPSA-W005"}},
+		{name: "a mapped field names a file that is no concept", files: map[string]string{
+			indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: { about: about }\n")),
+			cName:     concept("type: x\nabout:\n  - https://x.y\n  - refs/index.md\n  - refs/hub\n", "# T\n")},
+			want: bare("c", "c.md:4:CAPSA-W009", "c.md:5:CAPSA-W009"), noWant: []string{"OKF-W019", "OKF-W010"}},
+		{name: "a field makes an edge only when the manifest maps it", files: map[string]string{
+			uName: concept(titled("A note apart")+"about: refs/hub\n", "# Note\n\nText.\n")},
+			want: []string{"u.md:0:CAPSA-I015", "u.md:8:CAPSA-W005"}},
+		{name: "a mapped field joins a concept to the bundle", files: map[string]string{
+			indexName: "---\nokf_version: \"0.3\"\nx-capsa-links: { about: about }\n---\n# KB\n\n- [Deploy](c.md) - How to deploy.\n- [A note apart](u.md) - A note that stands apart.\n",
+			uName:     concept(titled("A note apart")+"about: refs/hub\n", "# Note\n\nText.\n")},
+			want: nil, noWant: []string{"CAPSA-I015", "CAPSA-W005", "CAPSA-W009"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			files := baseBundle()
+			var paths []string
+			for p, c := range tc.files {
+				if c == "" {
+					delete(files, p)
+					continue
+				}
+				files[p] = c
+				paths = append(paths, p)
+			}
+			if len(paths) == 0 {
+				paths = []string{cName, indexName}
+			}
+			rep := lintFiles(t, files, LintOptions{Now: lintNow})
+			assert.Equal(t, tc.want, keysOf(rep, paths...), "findings of the case's files, as path:line:rule")
+			for _, id := range tc.noWant {
+				assert.False(t, hasRule(rep, id), "%s must not fire", id)
+			}
+			for _, f := range rep.Findings {
+				if r, ok := RuleByID(f.Rule); ok {
+					assert.Equal(t, r.Severity, f.Severity, "%s: the finding carries the severity of its rule", f.Rule)
+				}
+				if want, ok := tc.fix[key(&f)]; ok {
+					assert.Equal(t, want, f.Fix, "fix of %s", key(&f))
+				}
+			}
+		})
+	}
+}
+
+// A bundle may be ugly and still conformant: warnings and infos never add up to an error.
+func TestLintConformantButUgly(t *testing.T) {
+	rep := lintFiles(t, map[string]string{
+		cName: concept("type: x\nstatus: Active\ntags: a, b\nsuperseded_by: /nope.md\nstale_after: soon\ngenerated: { by: Jane, at: 2026-01-01T00:00:00 }\nverified: { by: bob }\nsources:\n  - { title: no resource }\n",
+			"Just [[text]] with [a](my file.md), [gone](/gone.md) and [up](../../up.md).\n\n## Citations\n\n```go\nnever closed\n"),
+		readmeName: "# readme\n",
+		"NOTES.md": "---\ntitle: no type\n---\n",
+		logName:    logBody,
+	}, LintOptions{Now: lintNow})
+	assert.Zero(t, rep.Errors, "conformant")
+	assert.Greater(t, rep.Warnings, 10, "ugly")
+	assert.Positive(t, rep.Infos)
+}
+
+// The report is deterministic: ordered by path, line and rule, and equal from one run to the next.
+func TestLintReportOrder(t *testing.T) {
+	files := map[string]string{
+		indexName:  "---\nokf_version: 0.3\n---\n# KB\n- [Deploy](c.md)\n- [Gone](gone.md)\n",
+		cName:      concept("type: x\nstatus: Active\n", "# T\n\n[[w]] [gone](gone.md) [up](../../x.md)\n"),
+		dName:      concept(fmTypeX, "# T\n"),
+		"a/Foo.md": concept(fmTypeX, "# T\n"),
+		"a/foo.md": concept(fmTypeX, "# T\n"),
+	}
+	rep := lintFiles(t, files, LintOptions{Now: lintNow})
+	assert.Equal(t, rep, lintFiles(t, files, LintOptions{Now: lintNow}))
+	assert.True(t, slices.IsSortedFunc(rep.Findings, func(a, b Finding) int {
+		if c := strings.Compare(a.Path, b.Path); c != 0 {
+			return c
+		}
+		if a.Line != b.Line {
+			return a.Line - b.Line
+		}
+		return strings.Compare(a.Rule, b.Rule)
+	}), "path, line, rule")
+	keys := keysOf(rep)
+	assert.Equal(t, []string{":0:OKF-W011", "a/Foo.md:0:CAPSA-I015", "a/Foo.md:1:OKF-I003", "a/Foo.md:2:OKF-I001"}, keys[:4])
+	assert.Equal(t, []string{findIndexI008, findIndexW020, "index.md:5:OKF-I009", "index.md:6:OKF-W015"}, keys[len(keys)-4:])
+	assert.Equal(t, []string{"c.md:7:OKF-I007", "c.md:7:OKF-W009", "c.md:7:OKF-W019"}, keysOf(lintFiles(t, map[string]string{cName: files[cName]}, LintOptions{Now: lintNow}), cName)[5:8])
+	assert.Len(t, rep.Findings, rep.Errors+rep.Warnings+rep.Infos)
+	assert.Equal(t, 5, rep.Files, "four concepts and the index")
+	assert.Len(t, rep.Fixable(), 6, "the version, a title for each concept without one, and one description")
+
+	// The JSON shape is what the MCP tool and the admin API return.
+	raw, err := json.Marshal(Finding{Rule: ruleW006, Severity: SeverityWarning, Path: cName, Line: 3, Message: "m"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"rule":"OKF-W006","severity":"warning","path":"c.md","line":3,"message":"m"}`, string(raw), "no fix key without a fix")
+}
+
+// LintContent is the check before a memory_store: the rules of the file run, the rules that need the neighbours do not.
+func TestLintContent(t *testing.T) {
+	findings := LintContent("concepts/deploy", "concepts", []byte(concept("type: x\nstatus: Active\nsuperseded_by: /gone.md\n",
+		"# T\n\nSee [gone](./gone.md) and [up](../../x.md).\n")), LintOptions{Now: lintNow})
+	got := make([]string, 0, len(findings))
+	for _, f := range findings {
+		got = append(got, f.Rule)
+	}
+	assert.ElementsMatch(t, []string{ruleW006, ruleW007, "OKF-W019", ruleI001, ruleI002, "OKF-I003"}, got)
+	assert.Equal(t, "concepts/deploy.md", findings[0].Path)
+	assert.NotContains(t, got, "OKF-I007", "no bundle: a relative link is not known to be broken")
+	assert.NotContains(t, got, ruleW008, "no bundle: the successor is not known to be missing")
+
+	got = make([]string, 0, 1)
+	for _, f := range LintContent("readme", "", []byte("# Readme\n"), LintOptions{}) {
+		got = append(got, f.Rule)
+	}
+	assert.Equal(t, []string{"OKF-I014"}, got)
+}
+
+// A bundle of stored concepts has no root, no reserved files and no assets: it lints with what it lists, and the
+// recorded version stands in for the root index.md.
+func TestLintStoredBundle(t *testing.T) {
+	parse := func(p, c string) *Concept {
+		t.Helper()
+		cpt, err := ParseConcept(p, "", []byte(c))
+		require.NoError(t, err)
+		return cpt
+	}
+	a := parse("a", concept(cleanFM, "# A\n\nSee [b](/b.md), [pic](/pic.png) and [gone](/gone.md).\n"))
+	b := parse("b", concept(titled("The other side"), "# B\n"))
+	rep, err := LintBundle(&Bundle{Version: "0.3", Concepts: []*Concept{a, b}}, LintOptions{Now: lintNow})
+	require.NoError(t, err)
+	assert.Equal(t, []string{findAI007, findAI007}, keysOf(rep, aName), "the asset is not stored, so its link reads as broken")
+	assert.Equal(t, []MissingTarget{{Target: "gone.md", References: 1}, {Target: "pic.png", References: 1}}, rep.MissingTargets,
+		"a tie in target order: the asset is a target nobody wrote too")
+	assert.Equal(t, 2, rep.Files)
+
+	rep, err = LintBundle(&Bundle{Concepts: []*Concept{a, b}}, LintOptions{Now: lintNow, OKFVersion: "0.2"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{findI013, findAI007, findAI007}, keysOf(rep), "an override version is read like a declared one")
+
+	_, err = LintBundle(nil, LintOptions{})
+	assert.Error(t, err)
+}
+
+// ScanBundle fails on a file it cannot read; a lenient scan collects it with its content; both keep the reserved files with theirs.
+func TestScanBundleLenient(t *testing.T) {
+	files := map[string]string{
+		indexName: "---\nokf_version: \"0.3\"\n---\n# KB\n",
+		logName:   logBody,
+		"bad.md":  fmBadType,
+		"ok.md":   concept(fmTypeX, "b\n"),
+	}
+	root := writeBundle(t, files)
+	_, err := ScanBundle(root)
+	require.Error(t, err, "the strict scan still fails")
+	assert.Contains(t, err.Error(), "bad.md")
+
+	b, err := ScanBundleWith(root, ScanBundleOptions{Lenient: true})
+	require.NoError(t, err)
+	require.Len(t, b.Concepts, 1)
+	assert.Equal(t, "ok", b.Concepts[0].ID)
+	require.Len(t, b.FileErrors, 1)
+	assert.Equal(t, "bad.md", b.FileErrors[0].Path)
+	require.Error(t, b.FileErrors[0].Err)
+	assert.Equal(t, files["bad.md"], string(b.FileErrors[0].Content))
+	require.Len(t, b.Reserved, 2)
+	assert.Equal(t, []string{indexName, logName}, []string{b.Reserved[0].Path, b.Reserved[1].Path})
+	assert.Equal(t, files[logName], string(b.Reserved[1].Content))
+	assert.Equal(t, "0.3", b.Version, "the lenient scan reads the metadata too")
+
+	strict, err := ScanBundle(writeBundle(t, map[string]string{"a/x.md": concept(fmTypeX, ""), "a/index.md": "# A\n"}))
+	require.NoError(t, err)
+	require.Len(t, strict.Reserved, 1)
+	assert.Equal(t, "a/index.md", strict.Reserved[0].Path)
+}
+
+// The missing targets are what OKF-I007 reports one finding at a time, counted per resolved path, the most
+// wanted first and a tie in target order; nothing when every link resolves.
+func TestLintMissingTargets(t *testing.T) {
+	files := map[string]string{
+		indexName: "---\nokf_version: \"0.3\"\n---\n# KB\n",
+		cName:     concept(cleanFM, "# Deploy\n\nSee [gone](/gone.md) and [gone again](gone.md).\n"),
+		dName:     concept(titled("A lonely concept"), "# T\n\nItself, [again](d.md): no edge. See [wants](/wants.md) and [pic](/pic.png).\n"),
+	}
+	rep := lintFiles(t, files, LintOptions{Now: lintNow})
+	assert.Equal(t, []MissingTarget{{Target: "gone.md", References: 2}, {Target: "pic.png", References: 1}, {Target: "wants.md", References: 1}},
+		rep.MissingTargets)
+	assert.Equal(t, 4, countRule(rep, "OKF-I007"), "one finding a link, as before")
+	assert.Equal(t, []string{"d.md:0:CAPSA-I015", "d.md:11:OKF-I007", "d.md:11:OKF-I007"}, keysOf(rep, dName),
+		"a link out to a target nobody wrote leaves the concept an island")
+
+	rep = lintFiles(t, baseBundle(), LintOptions{Now: lintNow})
+	assert.Empty(t, rep.MissingTargets, "every link resolves")
+	raw, err := json.Marshal(rep)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "missing_targets", "absent, never null, when there is none")
+}
+
+// Hygiene is never an error: a bundle may be a mess and still conformant.
+func TestLintHygieneIsNeverAnError(t *testing.T) {
+	rep := lintFiles(t, map[string]string{
+		cName: concept("type: x\nkind: fact\ntitle: Mess\n", "# T\n\n"+strings.Repeat("a", GiantBodyBytes)+"\nSee [gone](/gone.md).\n"),
+	}, LintOptions{Now: lintNow})
+	assert.Zero(t, rep.Errors, "conformant")
+	assert.Equal(t, 2, rep.Warnings, "a key nobody knows and a giant body")
+	assert.Equal(t, []string{findI013, "c.md:0:CAPSA-I015", "c.md:1:OKF-I003", "c.md:2:OKF-I002", "c.md:3:CAPSA-W005", "c.md:4:CAPSA-I016", "c.md:6:CAPSA-W006", "c.md:9:OKF-I007"},
+		keysOf(rep), "an island too: a link to a target nobody wrote is no edge")
+	assert.Equal(t, []MissingTarget{{Target: "gone.md", References: 1}}, rep.MissingTargets)
+}
+
+func countRule(rep *LintReport, id string) int {
+	n := 0
+	for _, f := range rep.Findings {
+		if f.Rule == id {
+			n++
+		}
+	}
+	return n
+}
+
+// The hygiene rules of one file run on a draft, and those that need the neighbours do not.
+func TestLintContentHygiene(t *testing.T) {
+	findings := LintContent("concepts/deploy", "concepts", []byte(concept("type: x\nkind: fact\ntitle: Mess\n", "# T\n\n"+strings.Repeat("a", GiantBodyBytes)+"\n")), LintOptions{Now: lintNow})
+	got := make([]string, 0, len(findings))
+	for _, f := range findings {
+		got = append(got, key(&f))
+		assert.Contains(t, []string{"OKF-I003", "OKF-I002", "CAPSA-W005", "CAPSA-I016", "CAPSA-W006"}, f.Rule, "no rule of the bundle runs on one file")
+	}
+	assert.Equal(t, []string{"concepts/deploy.md:1:OKF-I003", "concepts/deploy.md:2:OKF-I002", "concepts/deploy.md:3:CAPSA-W005", "concepts/deploy.md:4:CAPSA-I016", "concepts/deploy.md:6:CAPSA-W006"}, got)
+}
+
+// The registry is the contract an agent filters on.
+func TestRulesRegistry(t *testing.T) {
+	rules := Rules()
+	require.Len(t, rules, 54)
+	seen := map[string]bool{}
+	for _, r := range rules {
+		assert.False(t, seen[r.ID], "%s is unique", r.ID)
+		seen[r.ID] = true
+		assert.Regexp(t, `^(OKF|CAPSA)-[EWI]\d{3}$`, r.ID)
+		assert.Contains(t, []Severity{SeverityError, SeverityWarning, SeverityInfo}, r.Severity)
+		assert.Equal(t, strings.Split(r.ID, "-")[1][:1], strings.ToUpper(string(r.Severity[0])), "%s: the id names its severity", r.ID)
+		assert.NotEmpty(t, r.Description)
+		assert.NotEmpty(t, r.Section)
+		got, ok := RuleByID(r.ID)
+		assert.True(t, ok)
+		assert.Equal(t, r, got)
+	}
+	assert.True(t, slices.IsSortedFunc(rules, func(a, b Rule) int { return ruleOrder(&a, &b) }),
+		"the spec's rules, then capsa's; errors, warnings, infos; by number")
+	_, ok := RuleByID("OKF-E999")
+	assert.False(t, ok)
+	rules[0].Description = "changed"
+	got, _ := RuleByID("OKF-E001")
+	assert.NotEqual(t, "changed", got.Description, "Rules returns a copy")
+}
+
+// ruleOrder is the order of the registry: the spec's rules before capsa's, errors before warnings before infos, then by number.
+func ruleOrder(a, b *Rule) int {
+	sev := map[byte]int{'E': 0, 'W': 1, 'I': 2}
+	rank := func(r *Rule) [3]int {
+		n, _ := strconv.Atoi(r.ID[5:])
+		if strings.HasPrefix(r.ID, "CAPSA-") {
+			return [3]int{1, sev[r.ID[6]], n}
+		}
+		return [3]int{0, sev[r.ID[4]], n}
+	}
+	x, y := rank(a), rank(b)
+	for i := range x {
+		if x[i] != y[i] {
+			return x[i] - y[i]
+		}
+	}
+	return 0
+}
+
+func TestActorOK(t *testing.T) {
+	for _, tc := range []struct {
+		actor string
+		ok    bool
+	}{
+		{"human:ahormati", true}, {"team:finance-fpa", true}, {"process:nightly", true}, {"reference_agent/gemini-2.5-pro", true},
+		{"cli+capsa:lint", true}, {"a-b.c:d", true},
+		{"Jane Doe", false}, {"human:", false}, {"/model", false}, {"tool/", false}, {"human:a b", false}, {"", false}, {"1tool:x", false},
+	} {
+		assert.Equal(t, tc.ok, actorOK(tc.actor), "%q", tc.actor)
+	}
+}
+
+func TestScanBody(t *testing.T) {
+	sc := scanBody(strings.Split("# One\n\nText [a](x.md \"t\") [b](<y z.md>) ![i](p.png)\n[[w]] [^f] `[^code]`\n\n```go\n# no\n[c](d.md)\n```\n\n### Skips\n\n    [indented](code.md)\n[q]: ref.md \"title\"\n", "\n"), 10)
+	require.Len(t, sc.headings, 2)
+	assert.Equal(t, bodyHeading{level: 1, text: "One", line: 10, from: 0}, sc.headings[0])
+	assert.Equal(t, bodyHeading{level: 3, text: "Skips", line: 20, from: 1}, sc.headings[1])
+	require.Len(t, sc.links, 4)
+	assert.Equal(t, bodyLink{target: "x.md", tail: " [b](<y z.md>) ![i](p.png)", line: 12}, sc.links[0])
+	assert.Equal(t, "y z.md", sc.links[1].target)
+	assert.Equal(t, "p.png", sc.links[2].target)
+	assert.Equal(t, bodyLink{target: "ref.md", line: 23}, sc.links[3])
+	assert.Equal(t, []string{"w"}, []string{sc.wikilinks[0].target})
+	assert.Equal(t, []string{"f"}, []string{sc.footnotes[0].target})
+	assert.Zero(t, sc.openFence)
+	assert.Equal(t, 10, sc.firstLine)
+
+	sc = scanBody([]string{"# Computation", "", "```sql", "SELECT 1"}, 1)
+	assert.True(t, sc.computationFence)
+	assert.Equal(t, 3, sc.openFence)
+	assert.Zero(t, scanBody([]string{"", "  "}, 1).firstLine)
+}
+
+// The description of an index entry is the text after its link.
+func TestHasDescription(t *testing.T) {
+	assert.False(t, hasDescription("") || hasDescription(" \n") || hasDescription(" - ") || hasDescription(" –.\n"))
+	assert.True(t, hasDescription(" - How to deploy.") && hasDescription(": the thing"))
+}

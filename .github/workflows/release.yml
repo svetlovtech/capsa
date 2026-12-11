@@ -1,0 +1,381 @@
+# Release: on a v* tag, the binaries and archives through GoReleaser — with
+# the Linux packages (.deb/.rpm/.apk) and the Scoop manifest and Homebrew
+# cask it commits back into this repository — and the multi-platform image on
+# GHCR (ghcr.io/svetlovtech/capsa); then server.json is published to the MCP
+# Registry. On a push to main the same image job publishes the :edge tag; on a
+# pull request it only builds (push: false) to prove the Dockerfile. Before
+# it, on every event but a dispatch, the image's gates: hadolint over the Dockerfile and
+# Trivy over the image built for one platform and never pushed — a job with
+# no right to push. A dispatch (one input, the tag) runs the
+# registry job alone, from main's server.json: the way an entry is published
+# when its job failed on the tag and the cause was fixed on main afterwards.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  # The registry job again, for a release whose entry it failed to publish.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release (vX.Y.Z) whose entry is published: the job reads main's server.json and refuses unless it names this version"
+        required: true
+        type: string
+
+permissions: {}
+
+# A release in flight is never cancelled by a newer one.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOWORK: off
+
+jobs:
+  # The config is checked before anything is built or published.
+  check:
+    name: GoReleaser config
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # No cache in a release: a build that ships reads none a pull request
+          # may have written (zizmor's cache-poisoning).
+          cache: false
+
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          install-only: true
+          version: latest
+
+      - name: goreleaser check
+        run: goreleaser check
+
+  # -------------------------------------------------------------------------
+  # Binaries, archives, checksums, SBOMs and the GitHub Release.
+  # -------------------------------------------------------------------------
+  release:
+    name: GoReleaser
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # No cache in a release: a build that ships reads none a pull request
+          # may have written (zizmor's cache-poisoning).
+          cache: false
+
+      # The sboms section of .goreleaser.yml catalogs the archives with syft.
+      - name: Install syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          syft-version: latest
+
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: latest
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # -------------------------------------------------------------------------
+  # The container image: linux/amd64 + linux/arm64, provenance and SBOM.
+  #   tag v1.2.3  -> 1.2.3, 1.2, 1, latest (a pre-release gets no latest)
+  #   main        -> edge
+  #   every event -> sha-<commit>
+  #   pull_request: built (both platforms), never pushed.
+  #   workflow_dispatch: not run — the tag's image exists; a dispatch is the registry job's.
+  # -------------------------------------------------------------------------
+  image:
+    name: Image (ghcr.io/svetlovtech/capsa)
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      packages: write
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The image carries the licences and notices of every module the binary
+      # bundles (scripts/thirdparty.sh --notices); the Dockerfile copies the
+      # file when it exists. The script fails here on a licence it does not
+      # know, before anything is pushed.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # No cache in a release: a build that ships reads none a pull request
+          # may have written (zizmor's cache-poisoning).
+          cache: false
+
+      - name: Third-party notices
+        run: scripts/thirdparty.sh --notices > THIRD-PARTY.md
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/svetlovtech/capsa
+          flavor: |
+            latest=auto
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=raw,value=edge,enable=${{ github.ref == 'refs/heads/main' }}
+            type=sha,format=long
+          # The registry job below lists this image as the server's package; the
+          # MCP Registry checks this label against the name in server.json.
+          labels: |
+            io.modelcontextprotocol.server.name=io.github.svetlovtech/capsa
+
+      - name: Build and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=capsa
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=capsa' || '' }}
+
+  # -------------------------------------------------------------------------
+  # The image's gates, and none of them able to push: hadolint over the
+  # Dockerfile, then Trivy over the image built for linux/amd64 (the arm64
+  # image is the same base and the same binary), loaded into the runner's
+  # docker and never pushed. A CRITICAL or HIGH vulnerability of an OS
+  # package that has a fix fails the job; the unfixed ones do not, and both
+  # go to the Security tab (code scanning, a category a tool). The binary's
+  # own modules are govulncheck's (ci.yml): it tells whether the vulnerable
+  # function is called, and Trivy does not — trivy.dev, "Golang", read on
+  # 2026-12-05: "It possibly produces false positives."
+  # -------------------------------------------------------------------------
+  scan:
+    name: Image (hadolint, Trivy)
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # What the Security-tab upload asks for. There is no `packages: write`
+      # here: the image job alone pushes.
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # v3: looked up at https://github.com/hadolint/hadolint-action/releases
+      # on 2026-12-05 (the newest tag v3.5.0; its hadolint 2.15.1 found
+      # nothing on the Dockerfile that day). The default threshold: any
+      # finding fails, and the SARIF still goes to the Security tab.
+      - name: hadolint (the Dockerfile)
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: Dockerfile
+          format: sarif
+          output-file: hadolint-results.sarif
+
+      # v4: looked up at https://github.com/github/codeql-action/releases
+      # on 2026-12-05 (the newest tag v4.39.5).
+      - name: hadolint to the Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: hadolint-results.sarif
+          category: hadolint-dockerfile
+
+      # The Dockerfile of the release's image job, one platform, loaded and
+      # never pushed; the provenance and the SBOM are that job's.
+      - name: Build the image (linux/amd64, never pushed)
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: capsa:scan
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=capsa
+
+      # v0: looked up at https://github.com/aquasecurity/trivy-action/releases
+      # on 2026-12-05 (the newest tag v0.36.0; it installs its own pinned
+      # Trivy, v0.70.0).
+      - name: "Trivy (the gate: a fix exists)"
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: capsa:scan
+          # The action's --scanners takes vuln|misconfig|secret|license — `os`
+          # is not one of them (Trivy v0.70.0 refused it at flag parse). The
+          # OS packages alone are the gate: vuln, and vuln-type os.
+          scanners: vuln
+          vuln-type: os
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: 1
+
+      # The same scan with the unfixed ones in it, to the Security tab.
+      - name: "Trivy (the report: the unfixed ones too)"
+        if: always() && steps.build.outcome == 'success'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: capsa:scan
+          scanners: vuln
+          vuln-type: os
+          severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
+          ignore-unfixed: false
+          format: sarif
+          output: trivy-results.sarif
+          exit-code: 0
+
+      - name: Trivy to the Security tab
+        if: always() && steps.build.outcome == 'success'
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy-image
+
+  # -------------------------------------------------------------------------
+  # The MCP Registry (registry.modelcontextprotocol.io): server.json at the
+  # repository root, with the version and the image tag taken from this
+  # release. The namespace io.github.svetlovtech is proven with the workflow's
+  # OIDC token — no stored secret. The image must exist first (the registry
+  # reads its io.modelcontextprotocol.server.name label), so this job waits
+  # for the image. Runs for releases only, never for a pre-release tag.
+  # A dispatch runs it alone, from main: a release whose job failed keeps
+  # the defect in its tag's server.json, so a re-run would fail again. The
+  # jobs it needs are skipped on a dispatch — the status function lets it
+  # run; on a tag it still needs both to have succeeded.
+  # -------------------------------------------------------------------------
+  registry:
+    name: MCP Registry (server.json)
+    if: >-
+      !cancelled() &&
+      (github.event_name == 'workflow_dispatch' ||
+       (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') &&
+        needs.release.result == 'success' && needs.image.result == 'success'))
+    needs: [release, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      # Pinned deliberately; verify the Sigstore bundle before running it.
+      MCP_PUBLISHER_VERSION: v1.8.21
+    steps:
+      # A tag: its tree. A dispatch: main's — the corrected file.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || '' }}
+
+      - name: Stamp the release version into server.json
+        env:
+          # Through the environment, never inline: an input is not code.
+          DISPATCH_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -n "${DISPATCH_TAG:-}" ]; then
+            # A dispatch publishes what main already names: the input, with
+            # or without its v, is the version of main's server.json.
+            version="${DISPATCH_TAG#v}"
+            said="$(jq -r '.version' server.json)"
+            if [ "$said" != "$version" ]; then
+              echo "::error::main's server.json says ${said}, not ${version}: fix main first, then dispatch again"
+              exit 1
+            fi
+          else
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          # The version is stamped in the entry and in the tag of the OCI
+          # identifier, and in no package `version`: the registry refuses the
+          # field on an OCI package, and the schema does not.
+          jq --arg v "$version" \
+            '.version = $v
+             | del(.packages[0].version)
+             | .packages[0].identifier = "ghcr.io/svetlovtech/capsa:" + $v' \
+            server.json > server.tmp.json
+          mv server.tmp.json server.json
+          cat server.json
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+
+      - name: Validate server.json
+        run: ./mcp-publisher validate
+
+      - name: Authenticate to the MCP Registry
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish
+        run: ./mcp-publisher publish

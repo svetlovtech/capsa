@@ -1,0 +1,780 @@
+package service
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// ImportStats is what an import did.
+type ImportStats struct {
+	Concepts  int `json:"concepts"`
+	Created   int `json:"created"`
+	Updated   int `json:"updated"`
+	Unchanged int `json:"unchanged"`
+	Removed   int `json:"removed"`
+	// ClaimedLeft counts the tasks a live lease kept the import from writing or, under prune, deleting; their paths are named on stderr.
+	ClaimedLeft int `json:"claimed_left"`
+	Edges       int `json:"edges"`
+	Pending     int `json:"pending_chunks"`
+	// Excluded is how many files the scan's Exclude patterns left out; under prune their stored concepts go.
+	Excluded int `json:"excluded"`
+	// Complete is false on a run that failed after it changed something; the same command finishes the work.
+	Complete bool `json:"complete"`
+	// Kept is how many files were not stored: the stored concept changed since the last import and the file
+	// did not, so what capsa holds stands.
+	Kept int `json:"kept,omitempty"`
+	// Conflicts is how many files were not stored: the stored concept changed since the last import by
+	// another way and the file did too, or no import wrote it. Yes takes them (TakenConflicts).
+	Conflicts int `json:"conflicts,omitempty"`
+	// TakenUnknownBase is how many differing files were stored with no version of the concept on record.
+	TakenUnknownBase int `json:"taken_unknown_base,omitempty"`
+	// TakenConflicts is how many conflicting files Yes stored over what capsa held.
+	TakenConflicts int `json:"taken_conflicts,omitempty"`
+	// Lint is the linter's counts over the directory. Nothing in it blocks the
+	// import but CAPSA-W007, a line that looks like a secret (ErrSecrets).
+	Lint ImportLint `json:"lint"`
+	// SecretsAllowed is how many lines that look like a secret were stored anyway; zero without AllowSecrets.
+	SecretsAllowed int `json:"secrets_allowed,omitempty"`
+	// Prune is what the prune did; absent when none was asked for.
+	Prune *PruneOutcome `json:"prune,omitempty"`
+}
+
+// PruneOutcome is the `prune` of an import's stats. The prune takes back only what an import gave: Of is
+// how many concepts of the bundle an import gave before the import wrote, and Deleted is what it took.
+// KeptNative is how many the directory no longer holds and the prune left, because another way wrote their
+// newest version — a concept, a task, a task's state, an edit. WouldDelete with NeedsYes says it took
+// nothing: that is more than a tenth of what an import gave, and Yes was not given.
+type PruneOutcome struct {
+	WouldDelete int  `json:"would_delete,omitempty"`
+	Of          int  `json:"of"`
+	Deleted     int  `json:"deleted"`
+	NeedsYes    bool `json:"needs_yes,omitempty"`
+	KeptNative  int  `json:"kept_native,omitempty"`
+}
+
+// pruneLine is how many concepts a prune deletes without Yes: a tenth of what an import gave, one at least.
+func pruneLine(concepts int) int { return max(1, concepts/10) }
+
+// pruneNamed is how many paths a refusal names.
+const pruneNamed = 20
+
+// ErrPruneNeedsYes is a prune of more than a tenth of what an import gave that was not allowed: the files are
+// stored and nothing is deleted.
+var ErrPruneNeedsYes = errors.New("prune needs --yes")
+
+// PruneNeedsYesError is ErrPruneNeedsYes with what the prune would have deleted; Paths are the first it names.
+type PruneNeedsYesError struct {
+	WouldDelete int
+	Of          int
+	Paths       []string
+}
+
+func (e *PruneNeedsYesError) Error() string {
+	return fmt.Sprintf("prune would delete %d of %d concepts (more than a tenth): rerun with --yes to delete them",
+		e.WouldDelete, e.Of)
+}
+
+func (e *PruneNeedsYesError) Unwrap() error { return ErrPruneNeedsYes }
+
+// changed is how many concepts the run created, updated or removed.
+func (st *ImportStats) changed() int { return st.Created + st.Updated + st.Removed }
+
+// row is the import's audit document: the counts, saying whether the run is complete.
+func (st *ImportStats) row(complete bool) (json.RawMessage, error) {
+	st.Complete = complete
+	raw, err := json.Marshal(st) //nolint:errchkjson // the error is checked below; counts and a bool
+	return raw, err              //nolint:wrapcheck // worded by every caller with its action
+}
+
+// LintCounts is the errors and warnings of a lint run over one file. The MCP tools' output schema is
+// drawn from this type: a field added here is bytes in every write's catalog.
+type LintCounts struct {
+	Errors   int `json:"errors"`
+	Warnings int `json:"warnings"`
+}
+
+// ImportLint is the lint of an import over its directory: the counts, and TopRules, at most topShown
+// rules with the most findings, the most first and a tie in id order. Nil without a finding.
+type ImportLint struct {
+	LintCounts
+	TopRules []RuleCount `json:"top_rules,omitempty"`
+}
+
+// RuleCount is how many findings one rule has.
+type RuleCount struct {
+	ID       string       `json:"id"`
+	Severity okf.Severity `json:"severity"`
+	Count    int          `json:"count"`
+}
+
+// topShown is how many rules an import's lint names.
+const topShown = 5
+
+// ImportOptions is what an import is asked to do, beside the directory and the slug.
+type ImportOptions struct {
+	// Prune removes the concepts of the bundle that the directory no longer holds.
+	Prune bool
+	// Wrap turns the directory's plain markdown files (no `type`) into concepts.
+	Wrap bool
+	// Exclude is the scan's patterns: what they name is never linted, never stored,
+	// and under Prune a stored concept of it goes.
+	Exclude []string
+	// AllowSecrets stores the directory although a line of it looks like a secret
+	// (okf.RuleSecret); without it ErrSecrets refuses the import before anything is written.
+	AllowSecrets bool
+	// Yes lets Prune delete more than a tenth of what an import gave (pruneLine), and stores a file that conflicts
+	// with what capsa holds; without it the files are stored, nothing is deleted, and the import answers
+	// ErrPruneNeedsYes.
+	Yes bool
+}
+
+// ErrSecrets is the import's gate: the directory holds what looks like a secret (okf.RuleSecret) and
+// ImportOptions.AllowSecrets is not set. What is stored goes to the embeddings provider and cannot be
+// taken back, so the gate stands before the first write.
+var ErrSecrets = errors.New("the directory holds what looks like a secret")
+
+// SecretsError is ErrSecrets with what the linter named: a path, a line and a kind for each finding — identifiers, never a value.
+type SecretsError struct {
+	Findings []okf.SecretFinding
+}
+
+func (e *SecretsError) Error() string {
+	s := fmt.Sprintf("%s: %d line(s)", ErrSecrets, len(e.Findings))
+	if len(e.Findings) > 0 {
+		s += ", the first at " + e.Findings[0].String()
+	}
+	return s + "; move it out of the bundle, leave the file out with --exclude, or pass --allow-secrets to store it as written"
+}
+
+func (e *SecretsError) Unwrap() error { return ErrSecrets }
+
+// ImportBundle stores the OKF bundle under dir as slug; an unchanged concept (same content hash) is left
+// alone, and chunks are stored without vectors.
+//
+// A sequence of requests, not atomic: a run that fails leaves what it wrote, its audit row carries
+// complete:false, and the same command finishes the work; the prune runs only after every write succeeded.
+// A run that changes nothing writes no row in the change feed.
+func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, prune, wrap bool) (*ImportStats, error) {
+	return s.ImportBundleWith(ctx, actor, dir, slug, ImportOptions{Prune: prune, Wrap: wrap})
+}
+
+// ImportBundleWith is ImportBundle under its options: an excluded file has no finding and counts as excluded.
+func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string, opts ImportOptions) (*ImportStats, error) {
+	if !validSlug(slug) {
+		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
+	}
+	b, err := okf.ScanBundleWith(dir, okf.ScanBundleOptions{Exclude: opts.Exclude})
+	if err != nil {
+		return nil, fmt.Errorf("import bundle: %w", err)
+	}
+	src, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("import bundle: %w", err)
+	}
+	defer func() { _ = src.Close() }()
+	// The gate stands before the first write: the lint is made here, once.
+	lint, secrets, err := lintDirectory(b, opts.AllowSecrets)
+	if err != nil {
+		return nil, err
+	}
+	// The wrapped files are read once, here, so the gate asks of the very bytes that are stored.
+	wrapped, err := readWrapped(src, b, opts.Wrap)
+	if err != nil {
+		return nil, err
+	}
+	if err := gateWrapped(wrapped, opts.AllowSecrets); err != nil {
+		return nil, err
+	}
+	title := b.Title
+	if title == "" {
+		title = slug
+	}
+	// The manifest is read here, once, before the first write.
+	return s.runImport(ctx, actor, b, slug, title, indexManifest(b), opts, lint, secrets, wrapped)
+}
+
+// importManifest is the mapping an import links its concepts under: what the index.md states, and when it
+// states none readably what the bundle keeps — the same manifest the import stores.
+func importManifest(stated *okf.Manifest, b *store.Bundle) okf.Manifest {
+	if stated != nil {
+		return *stated
+	}
+	return bundleManifest(b)
+}
+
+// indexManifest is the manifest an import stores: what the bundle root's index.md states, the defaults
+// when it states none. Nil when a key has the wrong shape or the block does not parse: the bundle then
+// keeps what it had, and the lint names the key (CAPSA-W008).
+func indexManifest(b *okf.Bundle) *okf.Manifest {
+	var content []byte
+	for _, r := range b.Reserved {
+		if r.Path == "index.md" {
+			content = r.Content
+		}
+	}
+	m, problems, err := okf.ParseManifest(content)
+	if err != nil {
+		return nil
+	}
+	for _, p := range problems {
+		if !p.Unknown {
+			return nil
+		}
+	}
+	return &m
+}
+
+// runImport is the body of an import: the sequence of its requests. Nothing is
+// read from the directory inside it: the first write stands after every read.
+func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, slug, title string, manifest *okf.Manifest, opts ImportOptions, lint ImportLint, secrets int, wrapped map[string][]byte) (*ImportStats, error) {
+	bundle, written, err := s.importTarget(ctx, slug, title, b.Description, b.Version, manifest)
+	if err != nil {
+		return nil, err
+	}
+	concepts, sourceHashes := importConcepts(b, wrapped)
+	r := &importRun{
+		s: s, actor: actor, slug: slug, root: b.Root, bundle: bundle, manifest: importManifest(manifest, bundle),
+		st:     &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lint, SecretsAllowed: secrets},
+		record: written,
+	}
+	if opts.Prune {
+		if err := r.planPrune(ctx, concepts); err != nil {
+			return nil, err
+		}
+	}
+	paths, left, err := r.storeConcepts(ctx, concepts, sourceHashes, opts.Yes)
+	if err != nil {
+		return r.fail(ctx, err)
+	}
+	if fresh(bundle) {
+		// A bundle is created by the run's first stored concept; an import that
+		// stores nothing creates nothing and writes no row.
+		if r.bundle, err = s.storedDraft(ctx, slug, bundle); errors.Is(err, ErrNoBundle) {
+			return r.st, nil
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	return r.end(ctx, paths, left, opts)
+}
+
+// importConcepts is what the import stores: the bundle's concepts and the wrapped plain files, each with
+// the hash of the file it was made from, so the synthesized timestamp does not make every re-import a new version.
+func importConcepts(b *okf.Bundle, wrapped map[string][]byte) (concepts []*okf.Concept, sourceHashes map[string]string) {
+	concepts = b.Concepts
+	sourceHashes = map[string]string{}
+	if wrapped == nil {
+		return concepts, sourceHashes
+	}
+	for _, rel := range b.NonConcepts {
+		raw := wrapped[rel] // read once, before the gate; never again
+		c := okf.WrapDocument(okf.ConceptID(rel), path.Dir(rel), raw, time.Now())
+		sourceHashes[c.ID] = hash(string(raw))
+		concepts = append(concepts, c)
+	}
+	return concepts, sourceHashes
+}
+
+// readWrapped reads the plain files the import wraps, each once; nil without Wrap.
+func readWrapped(src *os.Root, b *okf.Bundle, wrap bool) (map[string][]byte, error) {
+	if !wrap {
+		return nil, nil
+	}
+	out := make(map[string][]byte, len(b.NonConcepts))
+	for _, rel := range b.NonConcepts {
+		raw, err := src.ReadFile(rel) // confined to the bundle root, like the scan
+		if err != nil {
+			return nil, fmt.Errorf("import bundle: %w", err)
+		}
+		out[rel] = raw
+	}
+	return out, nil
+}
+
+// gateWrapped is the secret gate over the bytes readWrapped captured. It counts nothing: the lint counted
+// the same files, and under allow that count is the document's.
+func gateWrapped(wrapped map[string][]byte, allow bool) error {
+	found := make([]okf.SecretFinding, 0, len(wrapped))
+	for rel, raw := range wrapped {
+		found = append(found, okf.SecretsIn(okf.ConceptID(rel), raw)...)
+	}
+	if len(found) == 0 || allow {
+		return nil
+	}
+	slices.SortFunc(found, func(a, b okf.SecretFinding) int {
+		if c := cmp.Compare(a.Path, b.Path); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Line, b.Line)
+	})
+	return &SecretsError{Findings: found}
+}
+
+// lintDirectory is the lint of an import over its directory, and its gate: a finding of okf.RuleSecret
+// refuses the import unless allow is set. Nothing else blocks it.
+func lintDirectory(b *okf.Bundle, allow bool) (ImportLint, int, error) {
+	rep := lintOrNothing(b)
+	if rep == nil {
+		return ImportLint{}, 0, nil
+	}
+	secrets := okf.SecretsOf(rep)
+	if len(secrets) > 0 && !allow {
+		return ImportLint{}, 0, &SecretsError{Findings: secrets}
+	}
+	return ImportLint{Errors: rep.Errors, Warnings: rep.Warnings, TopRules: topRules(rep.Findings)}, len(secrets), nil
+}
+
+// lintOrNothing is the linter's report over a directory; nil when the lint failed, so it counts nothing.
+func lintOrNothing(b *okf.Bundle) *okf.LintReport {
+	rep, err := okf.LintBundle(b, okf.LintOptions{})
+	if err != nil {
+		return nil
+	}
+	return rep
+}
+
+func topRules(findings []okf.Finding) []RuleCount {
+	counts := map[string]*RuleCount{}
+	for _, f := range findings {
+		c := counts[f.Rule]
+		if c == nil {
+			c = &RuleCount{ID: f.Rule, Severity: f.Severity}
+			counts[f.Rule] = c
+		}
+		c.Count++
+	}
+	out := make([]RuleCount, 0, len(counts))
+	for _, c := range counts {
+		out = append(out, *c)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	slices.SortFunc(out, func(a, b RuleCount) int {
+		if c := cmp.Compare(b.Count, a.Count); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	return out[:min(topShown, len(out))]
+}
+
+type importRun struct {
+	s      *Service
+	actor  string
+	slug   string
+	root   string
+	st     *ImportStats
+	bundle *store.Bundle
+	// manifest is the mapping the import links under: what its index.md states, else what the bundle keeps.
+	manifest okf.Manifest
+	// plan is what the prune would do; set when one was asked for, before the first write.
+	plan *prunePlan
+	// conflicts and noBase name, by path, the files the import did not store and those it took with no
+	// base on record; over, those Yes stored over what capsa held.
+	conflicts, noBase, over []string
+	// record says the run wrote the bundle's own record, and became how many links it made edges.
+	// Neither is printed: with the concepts they say whether the run is a change.
+	record bool
+	became int
+}
+
+// isChange says whether the run changed the bundle: a concept, the bundle's own record, or a link
+// that became an edge. The change feed is a log of changes, so the run's row is written when this is
+// true, and then only.
+func (r *importRun) isChange() bool { return r.st.changed() > 0 || r.record || r.became > 0 }
+
+// prunePlan is what a prune would do, read before the import's first write: missing, the paths the
+// directory does not hold and an import gave, in path order; native, the paths of the others the directory
+// does not hold, which the prune leaves — a held task is among them, since its claim wrote its newest
+// version; total, how many concepts of the bundle an import gave.
+type prunePlan struct {
+	missing []string
+	native  []string
+	total   int
+}
+
+// planPrune reads the plan. The count stands before the first write, so a bundle the import fills is
+// measured as it was.
+func (r *importRun) planPrune(ctx context.Context, concepts []*okf.Concept) error {
+	inDirectory := make([]string, len(concepts))
+	for i, c := range concepts {
+		inDirectory[i] = c.ID
+	}
+	missing, native, total, err := r.s.repo.MissingConcepts(ctx, r.bundle.ID, inDirectory)
+	if err != nil {
+		return fmt.Errorf("import bundle: %w", err)
+	}
+	r.plan = &prunePlan{missing: slices.Sorted(slices.Values(missing)), native: slices.Sorted(slices.Values(native)), total: total}
+	r.st.Prune = &PruneOutcome{Of: r.plan.total, KeptNative: len(native)}
+	return nil
+}
+
+// named is the first paths a refusal names: identifiers, at most pruneNamed.
+func (p *prunePlan) named() []string { return p.missing[:min(pruneNamed, len(p.missing))] }
+
+// namedNative is the first native paths a warning names: identifiers, at most pruneNamed.
+func (p *prunePlan) namedNative() []string { return p.native[:min(pruneNamed, len(p.native))] }
+
+// fail ends a run that failed after it changed something: what it wrote stands, and its row says so.
+// A change is what isChange names: a link the run made an edge before the failure counts.
+func (r *importRun) fail(ctx context.Context, err error) (*ImportStats, error) {
+	return importFailed(ctx, r.s, r.actor, "bundle.import", r.slug, r.bundle, r.root, r.st, r.isChange(), err)
+}
+
+// importWay is what the import does with one file.
+type importWay uint8
+
+const (
+	// take stores the file: the concept is new, or unchanged, or the file alone changed since the last import.
+	take importWay = iota
+	// takeNoBase stores the file: no version of the concept is on record.
+	takeNoBase
+	// keep stores nothing: the concept alone changed since the last import.
+	keep
+	// conflict stores nothing without Yes: the concept and the file both changed, or no import wrote it.
+	conflict
+)
+
+// wayOf decides by the base, the content of the concept's newest version an import wrote. An import
+// does not overwrite a write made through another way since its last one: a concept no import wrote is
+// never taken from it.
+func wayOf(base store.ImportBase, fileHash, storedHash string) importWay {
+	switch {
+	case base.Versions == 0:
+		return takeNoBase
+	case base.ImportHash == "":
+		return conflict
+	case base.ImportHash == storedHash:
+		return take
+	case base.ImportHash == fileHash:
+		return keep
+	default:
+		return conflict
+	}
+}
+
+// changedFile is a stored concept whose file differs from it: what wayOf is asked of.
+type changedFile struct {
+	row        int
+	id         int64
+	fileHash   string
+	storedHash string
+}
+
+// ways is, for each concept of the directory, what the import does with its file. Two reads answer it:
+// the bundle's stored concepts, and the base of each whose content differs. A concept that is not stored,
+// or whose file says what it stores, is taken as it always was.
+func (r *importRun) ways(ctx context.Context, rows []*store.Concept) ([]importWay, error) {
+	stored, err := r.s.repo.StoredHashes(ctx, r.bundle.ID)
+	if err != nil {
+		return nil, fmt.Errorf("import bundle: %w", err)
+	}
+	ways := make([]importWay, len(rows))
+	changed := make([]changedFile, 0, len(rows))
+	for i, row := range rows {
+		if s, ok := stored[row.Path]; ok && s.Hash != row.ContentHash {
+			changed = append(changed, changedFile{row: i, id: s.ID, fileHash: row.ContentHash, storedHash: s.Hash})
+		}
+	}
+	ids := make([]int64, len(changed))
+	for i, c := range changed {
+		ids[i] = c.id
+	}
+	bases, err := r.s.repo.ImportBases(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("import bundle: %w", err)
+	}
+	for _, c := range changed {
+		ways[c.row] = wayOf(bases[c.id], c.fileHash, c.storedHash)
+	}
+	return ways, nil
+}
+
+// storeConcepts is the import's writes, one request a concept, unawaited: the import's row makes them
+// durable. The import holds no lease, and a task a live lease sits on is not its file to change: the
+// write's own condition decides (store.WriteOptions.AnyLeaseRefuses), and an unchanged file is never refused.
+// Each version it makes is marked as an import's: the next import decides by the content of the last.
+// A file whose way is keep or conflict is not sent; yes takes a conflict.
+func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, sourceHashes map[string]string, yes bool) (paths, left []string, err error) {
+	rows := make([]*store.Concept, len(concepts))
+	paths = make([]string, 0, len(concepts))
+	for i, c := range concepts {
+		paths = append(paths, c.ID)
+		rows[i] = r.s.conceptRow(r.bundle.ID, c)
+		if h, ok := sourceHashes[c.ID]; ok {
+			rows[i].ContentHash = h
+		}
+	}
+	ways, err := r.ways(ctx, rows)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, row := range rows {
+		// A way that stores counts what it stored only once the write took it: a live lease
+		// may still refuse the file.
+		var noBase, over bool
+		switch ways[i] {
+		case keep:
+			r.st.Kept++
+			continue
+		case takeNoBase:
+			noBase = true
+		case conflict:
+			if !yes {
+				r.conflicts = append(r.conflicts, row.Path)
+				r.st.Conflicts++
+				continue
+			}
+			over = true
+		case take:
+		}
+		res, err := r.s.repo.UpsertConceptInSeq(ctx, row, r.bundle, r.actor, store.WriteOptions{
+			Imported: true, AnyLeaseRefuses: true, Chunks: chunkInputs(concepts[i].Body), Links: linkInputs(concepts[i], r.manifest),
+		}, store.Unawaited())
+		switch {
+		case errors.Is(err, store.ErrLeaseHeld):
+			left = append(left, row.Path) // its holder's: no version, no chunks, no row
+			continue
+		case err != nil:
+			return nil, nil, fmt.Errorf("import bundle: %s: %w; %d of %d concepts are stored — import again to finish",
+				row.Path, err, r.st.Created+r.st.Updated, len(concepts))
+		}
+		if !res.Changed {
+			r.st.Unchanged++
+			continue
+		}
+		if noBase {
+			r.noBase = append(r.noBase, row.Path)
+			r.st.TakenUnknownBase++
+		}
+		if over {
+			r.over = append(r.over, row.Path)
+			r.st.TakenConflicts++
+		}
+		if res.Version == 1 {
+			r.st.Created++
+		} else {
+			r.st.Updated++
+		}
+	}
+	return paths, left, nil
+}
+
+// end is the run after its writes: the prune when it was asked for, what follows the stored files, the row
+// of the import and its log line. A prune above the line without Yes deletes nothing and is the run's
+// error; the files are stored and what changed is written all the same.
+func (r *importRun) end(ctx context.Context, paths, left []string, opts ImportOptions) (*ImportStats, error) {
+	r.st.ClaimedLeft = len(left)
+	refused := r.decidePrune(opts)
+	if opts.Prune && refused == nil {
+		if err := r.prune(ctx, paths, left); err != nil {
+			return r.fail(ctx, err)
+		}
+	}
+	if err := r.follow(ctx); err != nil {
+		return r.fail(ctx, err)
+	}
+	if st, err := r.row(ctx); err != nil {
+		return st, err
+	}
+	r.s.importLeftAlone(r.slug, r.st, left)
+	r.s.importNotTaken(r.slug, r.st, r.conflicts, r.noBase, r.over)
+	if r.plan != nil {
+		r.s.importKeptNative(r.slug, r.st.Prune.KeptNative, r.plan.namedNative())
+	}
+	return r.st, refused
+}
+
+// decidePrune says whether the prune runs: it does when asked and at most pruneLine concepts would go,
+// or when Yes was given. Else the stats say what it would have deleted and the refusal is answered.
+func (r *importRun) decidePrune(opts ImportOptions) error {
+	if !opts.Prune || len(r.plan.missing) <= pruneLine(r.plan.total) || opts.Yes {
+		return nil
+	}
+	r.st.Prune.WouldDelete, r.st.Prune.NeedsYes = len(r.plan.missing), true
+	return &PruneNeedsYesError{WouldDelete: len(r.plan.missing), Of: r.plan.total, Paths: r.plan.named()}
+}
+
+// prune removes what the directory no longer holds and an import gave, only after every write succeeded.
+// A candidate a live lease sits on is kept by the delete itself and counted with the files left alone.
+func (r *importRun) prune(ctx context.Context, paths, left []string) error {
+	gone, kept, err := r.s.repo.DeleteConceptsNotIn(ctx, r.bundle.ID, paths, &store.AuditRow{Actor: r.actor, Action: "concept.delete"})
+	r.st.Removed, r.st.Prune.Deleted, r.st.ClaimedLeft = int(gone), int(gone), len(left)+int(kept)
+	if err != nil {
+		return fmt.Errorf("import bundle: %w", err)
+	}
+	return nil
+}
+
+// follow is what follows the stored files: their links, made again from what each stores, and the chunks
+// still without a vector.
+//
+// The pass answers how many links are edges now, not how many it made. A run that changed nothing so far
+// asks that: the bundle's edges are counted before the pass, and a link that became an edge is a change,
+// whose row follows. No row is certain then, so the pass ends with its own awaited request: nothing of
+// the run is left to the next awaited write of another.
+func (r *importRun) follow(ctx context.Context) error {
+	mode := []store.SendOption{store.Unawaited()}
+	var before int
+	if !r.isChange() {
+		n, err := r.s.repo.CountLinks(ctx, r.bundle.ID)
+		if err != nil {
+			return fmt.Errorf("import bundle: %w", err)
+		}
+		before, mode = n, nil
+	}
+	edges, err := r.s.relinkBundleWith(ctx, r.slug, r.manifest, mode...)
+	r.became = max(0, edges-before) // with an error too: what the pass made stands
+	if err != nil {
+		return err
+	}
+	r.st.Edges = edges
+	pending, err := r.s.repo.CountPendingChunks(ctx, r.bundle.ID, r.s.chunkIdentity())
+	if err != nil {
+		return fmt.Errorf("import bundle: %w", err)
+	}
+	r.st.Pending = pending
+	return nil
+}
+
+// row is the import's row, the sequence's one awaited write: what the run wrote unawaited is durable
+// with it. It is written when the run changed something, and then only: the change feed is a log of
+// changes. A row the store refuses answers the stats with the error.
+func (r *importRun) row(ctx context.Context) (*ImportStats, error) {
+	if r.isChange() {
+		detail, err := r.st.row(true)
+		if err != nil {
+			return nil, err
+		}
+		if err := r.s.repo.Audit(ctx, "", r.actor, "bundle.import", r.bundle.ID, r.root, detail); err != nil {
+			// The row did not land, so nothing durable says the run is
+			// complete: the stats say so too, and the same command finishes
+			// the work.
+			r.st.Complete = false
+			return r.st, fmt.Errorf("import bundle: %w", err)
+		}
+	}
+	args := []any{"bundle", r.slug, "concepts", r.st.Concepts, "created", r.st.Created, "updated", r.st.Updated, "pending", r.st.Pending,
+		"claimed_left", r.st.ClaimedLeft, "excluded", r.st.Excluded, "lint_errors", r.st.Lint.Errors, "lint_warnings", r.st.Lint.Warnings}
+	if r.st.SecretsAllowed > 0 {
+		args = append(args, "secrets_allowed", r.st.SecretsAllowed)
+	}
+	if n := r.st.Kept + r.st.Conflicts + r.st.TakenUnknownBase + r.st.TakenConflicts; n > 0 {
+		args = append(args, "kept", r.st.Kept, "conflicts", r.st.Conflicts, "taken_unknown_base", r.st.TakenUnknownBase, "taken_conflicts", r.st.TakenConflicts)
+	}
+	if r.st.Prune != nil && r.st.Prune.KeptNative > 0 {
+		args = append(args, "kept_native", r.st.Prune.KeptNative)
+	}
+	if top := r.st.Lint.TopRules; len(top) > 0 {
+		keys := make([]string, len(top))
+		for i, r := range top {
+			keys[i] = r.ID + ":" + strconv.Itoa(r.Count)
+		}
+		args = append(args, "lint_top", keys)
+	}
+	r.s.logger.Info("capsa: bundle imported", args...)
+	return r.st, nil
+}
+
+// storedDraft answers the bundle a draft stood for once a write of this run created it; ErrNoBundle when nobody did.
+func (s *Service) storedDraft(ctx context.Context, slug string, draft *store.Bundle) (*store.Bundle, error) {
+	stored, err := s.bundle(ctx, slug)
+	if errors.Is(err, ErrNoBundle) {
+		return draft, fmt.Errorf("%w: nothing was stored into %s", ErrNoBundle, slug)
+	}
+	if err != nil {
+		return draft, err
+	}
+	return stored, nil
+}
+
+// importProgress is what a failed import says of itself: how many concepts it changed, and its row's document.
+type importProgress interface {
+	changed() int
+	row(complete bool) (json.RawMessage, error)
+}
+
+// importFailed ends an import that failed after it began to write; changed is isChange's answer, read
+// after the failure. A run that changed something writes its row with complete:false, the awaited write
+// that makes the rest durable; a run that changed nothing writes none.
+func importFailed[P importProgress](ctx context.Context, s *Service, actor, action, slug string, bundle *store.Bundle, root string, st P, changed bool, err error) (P, error) {
+	if fresh(bundle) {
+		stored, derr := s.storedDraft(ctx, slug, bundle)
+		if errors.Is(derr, ErrNoBundle) {
+			return st, err // nothing was stored, and nothing is to record
+		}
+		if derr != nil {
+			return st, errors.Join(err, derr)
+		}
+		bundle = stored
+	}
+	if !changed {
+		return st, err
+	}
+	detail, derr := st.row(false)
+	if derr != nil {
+		return st, errors.Join(err, fmt.Errorf("%s: %w", action, derr))
+	}
+	if aerr := s.repo.Audit(ctx, "", actor, action, bundle.ID, root, detail); aerr != nil {
+		return st, errors.Join(err, fmt.Errorf("%s: the row of the failed run was not written: %w", action, aerr))
+	}
+	s.logger.Warn("capsa: import failed; what it stored stands — import again to finish", "action", action, "bundle", slug,
+		"changed", st.changed(), "error", shortErr(err))
+	return st, err
+}
+
+// importLeftAlone warns of the tasks the import did not touch, by path
+// alone. A lease that ran out between the read and the write is counted and not named.
+func (s *Service) importLeftAlone(slug string, st *ImportStats, left []string) {
+	if st.ClaimedLeft == 0 {
+		return
+	}
+	s.logger.Warn("capsa: import left claimed tasks alone; import again once they are free",
+		"bundle", slug, "count", st.ClaimedLeft, "paths", slices.Sorted(slices.Values(slices.Clone(left))))
+}
+
+// importKeptNative warns, by path alone, of the concepts the directory no longer holds and the prune left:
+// another way wrote their newest version, so they are not the import's to take back. A line names at most
+// pruneNamed paths.
+func (s *Service) importKeptNative(slug string, count int, paths []string) {
+	if count == 0 {
+		return
+	}
+	s.logger.Warn("capsa: import kept concepts the prune may not take: their newest version was not written by an import; delete them in capsa, or bring their files back",
+		"bundle", slug, "count", count, "paths", namedPaths(paths))
+}
+
+// importNotTaken warns, by path alone, of the files the import left alone, of those it took with no base
+// on record, and of those Yes took over what capsa held. A line names at most pruneNamed paths.
+func (s *Service) importNotTaken(slug string, st *ImportStats, conflicts, noBase, over []string) {
+	if st.Conflicts > 0 {
+		s.logger.Warn("capsa: import left files alone: capsa changed them since its last import — bring a file to what capsa holds, or import with --yes to take the files",
+			"bundle", slug, "count", st.Conflicts, "paths", namedPaths(conflicts))
+	}
+	if st.TakenUnknownBase > 0 {
+		s.logger.Warn("capsa: import took files whose stored concept has no version on record",
+			"bundle", slug, "count", st.TakenUnknownBase, "paths", namedPaths(noBase))
+	}
+	if st.TakenConflicts > 0 {
+		s.logger.Warn("capsa: import took files over what capsa changed since its last import",
+			"bundle", slug, "count", st.TakenConflicts, "paths", namedPaths(over))
+	}
+}
+
+// namedPaths is the first paths a line names, in path order: identifiers, at most pruneNamed.
+func namedPaths(paths []string) []string {
+	sorted := slices.Sorted(slices.Values(paths))
+	return sorted[:min(pruneNamed, len(sorted))]
+}

@@ -1,0 +1,665 @@
+// Package mcp is capsa's MCP server: the same tools over Streamable HTTP at
+// /mcp and over stdio (`capsa mcp`). One SDK server per scope set: a token's
+// tools/list holds only the tools its scopes allow, in a fixed order.
+// docs/mcp.md is the contract.
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/svetlovtech/capsa/internal/bearer"
+	"github.com/svetlovtech/capsa/internal/feedsignal"
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// Options tunes the server.
+type Options struct {
+	// Instructions is the house's own text, sent after the agreement with one blank line
+	// between (CAPSA_INSTRUCTIONS_FILE); empty: the agreement alone.
+	Instructions string
+	// Version is the server's version, as serverInfo reports it.
+	Version string
+	// MaxResultBytes bounds every tool answer; 0: DefaultMaxResultBytes.
+	MaxResultBytes int
+	// Groups is the tool groups the server exposes; empty: all of them.
+	Groups []string
+	// Logger receives the transport's warnings; nil discards them.
+	Logger *slog.Logger
+	// Wake is the change feed's wake of this process: a write pings it, and the
+	// event streams (docs/mcp.md §6a) read the feed at once. Nil: they read on
+	// their heartbeat's tick alone.
+	Wake *feedsignal.Signal
+}
+
+// The cache hint is a minute: the catalog changes between deploys and with CAPSA_TOOLS.
+const (
+	DefaultMaxResultBytes = 32 << 10
+	// cacheTTL is the ttlMs of server/discover and tools/list.
+	cacheTTL = 60 * 1000
+	// cacheScopePrivate: the result depends on the token that asked.
+	cacheScopePrivate = "private"
+	// maxRequestBytes bounds a request body, as the admin API does.
+	maxRequestBytes = 4 << 20
+)
+
+// maxInstructionsChars bounds the agreement: it enters every client's context.
+const maxInstructionsChars = 2400
+
+// The agreement — the built-in instructions, by its sentences. The rules, their order and
+// their obligations are the contract; the words may be set in order to the house's grammar.
+const (
+	agreementOpening     = "capsa is the memory of this workspace. Work with it by %s rules, whatever the task."
+	ruleSearch           = "**Search before you decide.** At the start of any task — a problem, a change, a question — call `memory_search` with what it is about, and read what it finds (`memory_get`) before you plan: what was hard to win once is written here."
+	ruleTask             = "**A task is a capsa task.** When the user speaks of a task, it lives in capsa: `task_create` with the context you gathered, `task_claim` to take it, `task_note` as you go, `task_update` to close it or hand it over. Never another tracker, never a file."
+	ruleStore            = "**Store while you still have the context.** At the end of a session, before a compaction, at a handoff: what someone must find later goes through `memory_store` — a concept with a path and a type, a draft (`status: draft`) when its place is unsure. Nothing waits for a later pass."
+	ruleTheStore         = "**capsa is the store.** Write into it with these tools; never a concept as a file to import later, never a sync."
+	ruleNothingSensitive = "**No secrets.** A key, a token, a password never enters capsa: name the variable or the account, not its value."
+	agreementClosing     = "`memory_whoami` says which bundles this token reaches. Each tool's description says what it does not do."
+)
+
+// ruleCountWords names a count of rules in the opening line.
+var ruleCountWords = [...]string{"", "one", "two", "three", "four", "five"}
+
+// DefaultInstructions is the agreement as a scope set with the task tools and the store receives
+// it: five rules. A rule that names a tool goes only to a scope set whose catalog has it — the
+// task's needs task_create, the store's memory_store — and the rest are numbered as they stand:
+// the instructions name no tool the token does not have. The house's own text
+// (CAPSA_INSTRUCTIONS_FILE) stands after them all. TestCatalogRatchet holds the ceiling.
+var DefaultInstructions = agreement(true, true)
+
+// agreement is the built-in instructions of a scope set: its rules in their order, each
+// numbered in its place. The task's rule stands second and the store's after it, each only
+// when the set's catalog lists the tool it names.
+func agreement(tasks, writing bool) string {
+	rules := []string{ruleSearch}
+	if tasks {
+		rules = append(rules, ruleTask)
+	}
+	if writing {
+		rules = append(rules, ruleStore)
+	}
+	rules = append(rules, ruleTheStore, ruleNothingSensitive)
+	var b strings.Builder
+	fmt.Fprintf(&b, agreementOpening, ruleCountWords[len(rules)])
+	for i, rule := range rules {
+		fmt.Fprintf(&b, "\n\n%d. %s", i+1, rule)
+	}
+	fmt.Fprintf(&b, "\n\n%s", agreementClosing)
+	return b.String()
+}
+
+// instructionsFor is what a scope set reads about capsa: the agreement, each rule that names a
+// tool only where the set lists the tool — and after it, one blank line and the house's own
+// text. The file stands after the agreement, never in its place.
+func (s *Server) instructionsFor(set scopes, eff groups) string {
+	// memory_store is a core tool of the write scope; the task tools need the scope and the group.
+	writing := set&scWrite != 0
+	text := agreement(writing && eff.has(GroupTasks), writing)
+	if s.opts.Instructions != "" {
+		text += "\n\n" + s.opts.Instructions
+	}
+	return text
+}
+
+// Server is the MCP server: one SDK server per scope set, built on first use and reused.
+type Server struct {
+	svc     *service.Service
+	opts    Options
+	groups  groups
+	schemas *gomcp.SchemaCache
+	// fixed is the token every call is made with (stdio); nil over HTTP.
+	fixed *store.Token
+	// env is the caller the environment named when Serve ran (stdio); the zero value over HTTP,
+	// where a request's headers name it.
+	env service.Caller
+
+	// heartbeat is the interval a stream is granted without a suggestion, and
+	// the reader's own tick; frameDeadline bounds the writing of one frame.
+	heartbeat     time.Duration
+	frameDeadline time.Duration
+	// reader is the one reader of the feed the event streams share.
+	reader feedReader
+
+	mu      sync.Mutex
+	servers map[catalogKey]*gomcp.Server
+}
+
+// catalogKey is what decides a token's catalog: its scopes and the tool groups they are met with.
+type catalogKey struct {
+	scopes
+	groups string
+}
+
+// New creates the server over the service.
+func New(svc *service.Service, opts Options) *Server {
+	if opts.Version == "" {
+		opts.Version = "dev"
+	}
+	if opts.MaxResultBytes <= 0 {
+		opts.MaxResultBytes = DefaultMaxResultBytes
+	}
+	opts.Groups = normalizeGroups(opts.Groups)
+	if opts.Logger == nil {
+		opts.Logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
+	}
+	srv := &Server{
+		svc: svc, opts: opts, groups: normalizeGroups(opts.Groups), schemas: new(gomcp.SchemaCache), servers: map[catalogKey]*gomcp.Server{},
+		heartbeat: heartbeatInterval, frameDeadline: defaultFrameDeadline, reader: feedReader{open: map[*stream]struct{}{}},
+	}
+	srv.reader.s = srv
+	return srv
+}
+
+// Handler is the authenticated /mcp endpoint: bearer.Wrap, then the origin check the revision
+// requires, then the Events extension: a stream is served here, beside the transport, and every
+// events/* request has its name header checked; then the stateless transport (POST only; nothing
+// is kept between requests, so N replicas serve one URL).
+func (s *Server) Handler() http.Handler {
+	transport := gomcp.NewStreamableHTTPHandler(func(r *http.Request) *gomcp.Server {
+		return s.serverFor(bearer.From(r.Context()))
+	}, &gomcp.StreamableHTTPOptions{
+		Stateless:                    true,
+		JSONResponse:                 true,
+		PropagateRequestCancellation: true,
+		MaxRequestBodyBytes:          maxRequestBytes,
+		// The transport's Host check would refuse a reverse proxy that keeps the public Host header;
+		// every request carries a bearer, and the origin check below covers the browser case.
+		DisableLocalhostProtection: true,
+		Logger:                     slog.New(sdkLog{s.opts.Logger.Handler()}),
+	})
+	// The revision asks servers to validate Origin on POST and to answer a foreign one with 403.
+	// The SDK applies none by default; the standard library's protection rejects browser
+	// cross-origin requests and lets requests without browser metadata (agents, curl) through.
+	gate := http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.streamRequested(w, r) || !eventsNameChecked(w, r) {
+			return
+		}
+		transport.ServeHTTP(w, r.WithContext(service.WithCaller(r.Context(), headerCaller(r))))
+	}))
+	return bearer.Wrap(s.svc, "", gate)
+}
+
+// ServeStdio runs the same tools over stdio until the client closes the stream or ctx ends;
+// every call is made as tok.
+func (s *Server) ServeStdio(ctx context.Context, tok *store.Token) error {
+	return s.Serve(ctx, tok, &gomcp.StdioTransport{})
+}
+
+// Serve runs the tools over t as tok until the stream ends or ctx does.
+func (s *Server) Serve(ctx context.Context, tok *store.Token, t gomcp.Transport) error {
+	sdk := s.serverFor(tok)
+	s.mu.Lock()
+	s.fixed = tok
+	s.env = envCaller()
+	s.mu.Unlock()
+	if err := sdk.Run(ctx, t); err != nil && !errors.Is(err, context.Canceled) {
+		return fmt.Errorf("mcp over %T: %w", t, err)
+	}
+	return nil
+}
+
+// token is the token a call is made with: the request's, or the fixed one.
+func (s *Server) token(ctx context.Context) *store.Token {
+	if tok := bearer.From(ctx); tok != nil {
+		return tok
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fixed
+}
+
+// serverFor returns the SDK server whose tools are the ones tok's scopes allow of the groups
+// met with the token's own, building it on first use.
+func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
+	set, eff := scopesOf(tok), s.groups.met(toolGroupsOf(tok))
+	key := catalogKey{set, strings.Join(eff, ",")}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sdk, ok := s.servers[key]; ok {
+		return sdk
+	}
+	sdk := gomcp.NewServer(&gomcp.Implementation{Name: "capsa", Title: "capsa memory", Version: s.opts.Version}, &gomcp.ServerOptions{
+		Instructions: s.instructionsFor(set, eff),
+		Capabilities: &gomcp.ServerCapabilities{
+			// No logging capability: the revision deprecates it. The Events
+			// extension is advertised, with no list-change notification: its
+			// one event type never changes.
+			Extensions: map[string]any{eventsExtension: map[string]any{"listChanged": false}},
+		},
+		SchemaCache: s.schemas,
+		Logger:      slog.New(sdkLog{s.opts.Logger.Handler()}),
+		// Every cacheable result is one token's view: private, never the SDK's default of public.
+		SetCacheable: func(_ context.Context, _ gomcp.Request, c *gomcp.Cacheable) {
+			c.TTLMs, c.CacheScope = cacheTTL, cacheScopePrivate
+		},
+	})
+	order, skipped, bounds := s.registerTools(sdk, set, eff)
+	s.registerEvents(sdk)
+	sdk.AddReceivingMiddleware(orderTools(order))
+	if len(skipped) > 0 {
+		sdk.AddReceivingMiddleware(refuseUnlisted(skipped))
+	}
+	sdk.AddReceivingMiddleware(refuseOverBound(bounds))
+	s.servers[key] = sdk
+	return sdk
+}
+
+// The tool groups (CAPSA_TOOLS): the configuration decides what an agent sees, and a token's
+// scopes decide what it may call. A token's catalog is the installation's groups met with its
+// own (docs/mcp.md §3).
+const (
+	GroupMemory = "memory"
+	GroupTasks  = "tasks"
+	GroupLint   = "lint"
+	// GroupLiteral is the literal search (memory_grep), off by default: an empty CAPSA_TOOLS is every
+	// group but this one, and a list names it to turn it on. A token may carry it as its own group.
+	GroupLiteral = "literal"
+	// GroupCore is the core profile, within memory: the tools every agent needs. A list holding
+	// both is memory.
+	GroupCore = "core"
+)
+
+// AllGroups is every group that is on by default, in the order they are documented; the literal
+// group is not among them.
+var AllGroups = []string{GroupMemory, GroupTasks, GroupLint}
+
+// groupNames is every name a group list may hold: the groups and core.
+var groupNames = append(slices.Clone(AllGroups), GroupCore, GroupLiteral)
+
+// A tool group that left capsa is an unknown group like any other, and the message says it
+// was removed — never silently.
+const (
+	removedGroupSkills      = "skills"
+	removedGroupConsolidate = "consolidate"
+)
+
+// groups is an enabled set; empty means all of them, and memory is always
+// one of them — it cannot be turned off, only narrowed to core.
+type groups []string
+
+// ParseGroups reads a group list (CAPSA_TOOLS, a token's `--tools`): a comma-separated
+// allow-list of the groups and of core. An unknown name is refused, the order does not matter,
+// a duplicate is dropped, and an empty value means every group that is on by default. Memory is
+// always on unless the list narrows it to core.
+func ParseGroups(s string) ([]string, error) {
+	seen := map[string]bool{}
+	for name := range strings.SplitSeq(s, ",") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		switch name {
+		case removedGroupSkills:
+			return nil, fmt.Errorf("unknown tool group %q (the skills group was removed: Skills left capsa; %s)", name, strings.Join(groupNames, ", "))
+		case removedGroupConsolidate:
+			return nil, fmt.Errorf("unknown tool group %q (the consolidate group was removed: memory is stored while the session lives — memory_store, a draft when its place is unsure, or task_create; %s)", name, strings.Join(groupNames, ", "))
+		}
+		if !slices.Contains(groupNames, name) {
+			return nil, fmt.Errorf("unknown tool group %q (%s)", name, strings.Join(groupNames, ", "))
+		}
+		seen[name] = true
+	}
+	if len(seen) == 0 {
+		return slices.Clone(AllGroups), nil
+	}
+	if !seen[GroupCore] {
+		seen[GroupMemory] = true // memory is always on, unless the list narrows it to core
+	}
+	return slices.Sorted(maps.Keys(seen)), nil
+}
+
+// normalizeGroups is ParseGroups' rule for a hand-built Options, without its refusal: the
+// configuration was validated before it got here.
+func normalizeGroups(list []string) groups {
+	if len(list) == 0 {
+		return AllGroups
+	}
+	set, _ := ParseGroups(strings.Join(list, ","))
+	return set
+}
+
+// has says whether the set lists the group; a set that holds memory holds core.
+func (g groups) has(name string) bool {
+	memory := slices.Contains(g, GroupMemory) || !slices.Contains(g, GroupCore)
+	switch name {
+	case GroupMemory:
+		return memory
+	case GroupCore:
+		return memory || slices.Contains(g, GroupCore)
+	}
+	return slices.Contains(g, name)
+}
+
+// met is the catalog's group set of a token with tool groups of its own: the installation's
+// met with the token's; nil is the installation's. A group is listed when both hold it. A
+// list that names nothing both hold leaves the core tools: the least a token is shown.
+func (g groups) met(tokGroups []string) groups {
+	if len(tokGroups) == 0 {
+		return g
+	}
+	t := normalizeGroups(tokGroups)
+	var out groups
+	if slices.Contains(g, GroupMemory) && slices.Contains(t, GroupMemory) {
+		out = append(out, GroupMemory)
+	} else if g.has(GroupCore) && t.has(GroupCore) {
+		out = append(out, GroupCore)
+	}
+	for _, name := range []string{GroupTasks, GroupLint, GroupLiteral} {
+		if slices.Contains(g, name) && slices.Contains(t, name) {
+			out = append(out, name)
+		}
+	}
+	if len(out) == 0 {
+		return groups{GroupCore}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// toolGroupsOf is the token's own tool groups; nil — no token, or a token without the field —
+// is the installation's.
+func toolGroupsOf(tok *store.Token) []string {
+	if tok == nil {
+		return nil
+	}
+	return tok.ToolGroups
+}
+
+// scopes is the set of a token's tool-bearing scopes, the key of the servers.
+type scopes uint8
+
+const (
+	scRead scopes = 1 << iota
+	scWrite
+)
+
+func scopesOf(tok *store.Token) scopes {
+	var set scopes
+	for sc, bit := range map[string]scopes{store.ScopeRead: scRead, store.ScopeWrite: scWrite} {
+		if tok != nil && tok.HasScope(sc) {
+			set |= bit
+		}
+	}
+	return set
+}
+
+// registerTools adds the tools the group set and the scopes both allow and returns them in the
+// order tools/list answers them, with the tools the scopes leave out and the scope each needs.
+// A tool of a group the set does not hold is an unknown tool on this server.
+func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups) (order []string, skipped map[string]string, bounds argumentBounds) {
+	skipped = map[string]string{}
+	bounds = argumentBounds{}
+	listed := func(core bool, group string) bool { return eff.has(group) || (core && eff.has(GroupCore)) }
+	add := func(core bool, bit scopes, scope, group, name string, register func()) {
+		if !listed(core, group) {
+			return
+		}
+		if set&bit == 0 {
+			skipped[name] = scope
+			return
+		}
+		register()
+	}
+	add(true, scRead, store.ScopeRead, GroupMemory, searchTool.Name, func() { addTool(&order, bounds, sdk, searchTool, s.search) })
+	add(true, scRead, store.ScopeRead, GroupMemory, getTool.Name, func() { addTool(&order, bounds, sdk, getTool, s.get) })
+	add(false, scRead, store.ScopeRead, GroupMemory, listTool.Name, func() { addTool(&order, bounds, sdk, listTool, s.list) })
+	add(false, scRead, store.ScopeRead, GroupMemory, changesTool.Name, func() { addTool(&order, bounds, sdk, changesTool, s.changes) })
+	add(true, scWrite, store.ScopeWrite, GroupMemory, editTool.Name, func() { addTool(&order, bounds, sdk, editTool, s.edit) })
+	add(true, scWrite, store.ScopeWrite, GroupMemory, putTool.Name, func() { addTool(&order, bounds, sdk, putTool, s.put) })
+	add(false, scWrite, store.ScopeWrite, GroupMemory, deprecateTool.Name, func() { addTool(&order, bounds, sdk, deprecateTool, s.deprecate) })
+	add(false, scRead, store.ScopeRead, GroupLiteral, grepTool.Name, func() { addTool(&order, bounds, sdk, grepTool, s.grep) })
+	add(false, scRead, store.ScopeRead, GroupLint, lintTool.Name, func() { addTool(&order, bounds, sdk, lintTool, s.lint) })
+	add(false, scRead, store.ScopeRead, GroupLint, healthTool.Name, func() { addTool(&order, bounds, sdk, healthTool, s.health) })
+	add(false, scRead, store.ScopeRead, GroupTasks, taskListTool.Name, func() { addTool(&order, bounds, sdk, taskListTool, s.taskList) })
+	add(false, scWrite, store.ScopeWrite, GroupTasks, taskClaimTool.Name, func() { addTool(&order, bounds, sdk, taskClaimTool, s.taskClaim) })
+	add(false, scWrite, store.ScopeWrite, GroupTasks, taskCreateTool.Name, func() { addTool(&order, bounds, sdk, taskCreateTool, s.taskCreate) })
+	add(false, scWrite, store.ScopeWrite, GroupTasks, taskUpdateTool.Name, func() { addTool(&order, bounds, sdk, taskUpdateTool, s.taskUpdate) })
+	add(false, scWrite, store.ScopeWrite, GroupTasks, taskNoteTool.Name, func() { addTool(&order, bounds, sdk, taskNoteTool, s.taskNote) })
+	// memory_whoami is not gated: it is every valid token's, whatever the groups.
+	addTool(&order, bounds, sdk, whoamiTool, s.whoami)
+	return order, skipped, bounds
+}
+
+// addTool registers one tool under its handler and records its place. Its output schema is the
+// one the SDK derives from the handler's output type, less its validation-only keys
+// (slimOutput): the properties stay the code's, so the schema cannot drift from the answer.
+func addTool[In, Out any](order *[]string, bounds argumentBounds, sdk *gomcp.Server, t *gomcp.Tool, h gomcp.ToolHandlerFor[In, Out]) {
+	bounds.read(t)
+	if t.OutputSchema == nil {
+		if schema, err := jsonschema.For[Out](nil); err == nil {
+			slimOutput(schema)
+			t.OutputSchema = schema
+		}
+	}
+	gomcp.AddTool(sdk, t, h)
+	*order = append(*order, t.Name)
+}
+
+// slimOutput drops the validation-only keys of a derived output schema,
+// recursively.
+func slimOutput(s *jsonschema.Schema) {
+	s.Required, s.AdditionalProperties = nil, nil
+	for _, child := range s.Properties {
+		slimOutput(child)
+	}
+	for _, group := range [][]*jsonschema.Schema{s.PrefixItems, s.ItemsArray, s.AnyOf, s.OneOf, s.AllOf} {
+		for _, child := range group {
+			slimOutput(child)
+		}
+	}
+	for _, defs := range []map[string]*jsonschema.Schema{s.Defs, s.Definitions} {
+		for _, child := range defs {
+			slimOutput(child)
+		}
+	}
+	if s.Items != nil {
+		slimOutput(s.Items)
+	}
+}
+
+// refuseUnlisted answers a call to a tool this server does not list — one the token's scopes
+// leave out — with the scope it lacks, where the SDK would only say "unknown tool".
+func refuseUnlisted(skipped map[string]string) gomcp.Middleware {
+	return func(next gomcp.MethodHandler) gomcp.MethodHandler {
+		return func(ctx context.Context, method string, req gomcp.Request) (gomcp.Result, error) {
+			if call, ok := req.(*gomcp.CallToolRequest); ok && call.Params != nil {
+				if scope, is := skipped[call.Params.Name]; is {
+					tok := bearer.From(ctx)
+					if tok == nil {
+						return fail("", errNoToken), nil
+					}
+					return fail("", fmt.Errorf("this token (%s) has no %q scope", tok.Name, scope)), nil
+				}
+			}
+			return next(ctx, method, req)
+		}
+	}
+}
+
+// argumentBounds is, per tool, the maxLength of each string property of its input schema — and, under
+// the property's name and valuesSuffix, of each value of a property that is an object of strings (where).
+type argumentBounds map[string]map[string]int
+
+// valuesSuffix closes the name under which the values of an object of strings are bounded.
+const valuesSuffix = ".*"
+
+// read notes the maxLength of each string property of a tool's input schema, and the one each value of
+// an object of strings carries (additionalProperties): the SDK's refusal would quote such a value whole.
+func (b argumentBounds) read(t *gomcp.Tool) {
+	raw, err := json.Marshal(t.InputSchema)
+	if err != nil {
+		return
+	}
+	var schema struct {
+		Properties map[string]struct {
+			MaxLength            *int            `json:"maxLength"`
+			AdditionalProperties json.RawMessage `json:"additionalProperties"`
+		} `json:"properties"`
+	}
+	if json.Unmarshal(raw, &schema) != nil { //nolint:errchkjson // a schema that does not parse is the SDK's to refuse
+		return
+	}
+	for name, prop := range schema.Properties {
+		// additionalProperties may be a boolean (false: no more properties): then no value is bounded.
+		var values struct {
+			MaxLength *int `json:"maxLength"`
+		}
+		ofStrings := len(prop.AdditionalProperties) > 0 && json.Unmarshal(prop.AdditionalProperties, &values) == nil && values.MaxLength != nil //nolint:errchkjson // a boolean is not a schema of strings
+		if prop.MaxLength == nil && !ofStrings {
+			continue
+		}
+		if b[t.Name] == nil {
+			b[t.Name] = map[string]int{}
+		}
+		if prop.MaxLength != nil {
+			b[t.Name][name] = *prop.MaxLength
+		}
+		if ofStrings {
+			b[t.Name][name+valuesSuffix] = *values.MaxLength
+		}
+	}
+}
+
+// refuseOverBound answers a call whose string argument is over its schema's
+// maxLength before the SDK reads the arguments. The SDK would refuse it too,
+// quoting the value whole, which is as long as the request.
+func refuseOverBound(bounds argumentBounds) gomcp.Middleware {
+	return func(next gomcp.MethodHandler) gomcp.MethodHandler {
+		return func(ctx context.Context, method string, req gomcp.Request) (gomcp.Result, error) {
+			call, ok := req.(*gomcp.CallToolRequest)
+			if ok && call.Params != nil {
+				if res := bounds.over(call.Params.Name, call.Params.Arguments); res != nil {
+					return res, nil
+				}
+			}
+			return next(ctx, method, req)
+		}
+	}
+}
+
+// over is the answer to the first of a call's string arguments that is over
+// its schema's maxLength, and nil when none is. It carries the argument's
+// name, its length and the bound, never its text. An argument that is not a
+// string, or arguments that are not an object, are the SDK's to refuse.
+func (b argumentBounds) over(tool string, args json.RawMessage) *gomcp.CallToolResult {
+	props := b[tool]
+	if len(props) == 0 {
+		return nil
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(args, &object) != nil { //nolint:errchkjson // not an object: the SDK refuses it
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(props)) {
+		if strings.HasSuffix(name, valuesSuffix) {
+			continue
+		}
+		raw, is := object[name]
+		if !is {
+			continue
+		}
+		var value string
+		if json.Unmarshal(raw, &value) != nil { //nolint:errchkjson // not a string: the SDK refuses it
+			continue
+		}
+		if n := utf8.RuneCountInString(value); n > props[name] {
+			return fail(tool, overBoundError(tool, name, n, props[name]))
+		}
+	}
+	// The values of an object of strings (where), each by its own length: the answer names the argument
+	// and never a key — a key is the client's text too.
+	for _, name := range slices.Sorted(maps.Keys(props)) {
+		prop, is := strings.CutSuffix(name, valuesSuffix)
+		if !is {
+			continue
+		}
+		raw, given := object[prop]
+		if !given {
+			continue
+		}
+		var values map[string]string
+		if json.Unmarshal(raw, &values) != nil { //nolint:errchkjson // not an object of strings: the SDK refuses it
+			continue
+		}
+		for _, key := range slices.Sorted(maps.Keys(values)) {
+			if n := utf8.RuneCountInString(values[key]); n > props[name] {
+				return fail(tool, fmt.Errorf("%s: a value of %d characters, at most %d", prop, n, props[name]))
+			}
+		}
+	}
+	return nil
+}
+
+// overBoundError words a refusal of an argument over its schema's maxLength,
+// as the schema counts it: in characters. The search's query is worded by the
+// service, whose sentence the HTTP routes answer too.
+func overBoundError(tool, name string, n, bound int) error {
+	if tool == searchTool.Name && name == "query" {
+		return fmt.Errorf("%w, not %d", service.ErrQueryTooLong, n)
+	}
+	return fmt.Errorf("%s: %d characters, at most %d", name, n, bound)
+}
+
+// orderTools restores the registration order of tools/list: the SDK lists tools by name.
+// A tool outside it keeps its place.
+func orderTools(order []string) gomcp.Middleware {
+	return func(next gomcp.MethodHandler) gomcp.MethodHandler {
+		return func(ctx context.Context, method string, req gomcp.Request) (gomcp.Result, error) {
+			res, err := next(ctx, method, req)
+			if list, ok := res.(*gomcp.ListToolsResult); err == nil && ok {
+				rank := func(t *gomcp.Tool) int {
+					if i := slices.Index(order, t.Name); i >= 0 {
+						return i
+					}
+					return len(order)
+				}
+				slices.SortStableFunc(list.Tools, func(a, b *gomcp.Tool) int { return rank(a) - rank(b) })
+			}
+			return res, err
+		}
+	}
+}
+
+// sdkLog is the logger the SDK gets: warnings and above, minus "server run cancelled" — on
+// `capsa mcp` a signal or a client that closed its stream, a clean stop and not an error.
+type sdkLog struct{ inner slog.Handler }
+
+func (l sdkLog) Enabled(_ context.Context, level slog.Level) bool { return level >= slog.LevelWarn }
+
+func (l sdkLog) Handle(ctx context.Context, r slog.Record) error { //nolint:gocritic // the slog.Handler signature
+	if r.Message == "server run cancelled" && cancelled(&r) {
+		return nil
+	}
+	return l.inner.Handle(ctx, r) //nolint:wrapcheck // the handler's error is the caller's
+}
+
+func (l sdkLog) WithAttrs(attrs []slog.Attr) slog.Handler { return sdkLog{l.inner.WithAttrs(attrs)} }
+func (l sdkLog) WithGroup(name string) slog.Handler       { return sdkLog{l.inner.WithGroup(name)} }
+
+// cancelled says whether the record's error attribute is a cancelled context.
+func cancelled(r *slog.Record) bool {
+	found := false
+	r.Attrs(func(a slog.Attr) bool {
+		if err, ok := a.Value.Any().(error); ok && errors.Is(err, context.Canceled) {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
