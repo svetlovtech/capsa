@@ -3,7 +3,8 @@
 ### Fixed
 
 - **store** — a late answer of a model that was just replaced stores nothing: a vector's write (`SetChunkEmbeddings`, and the sidecar's `StoreChunkVectors`) takes the adoption's lock in a transaction of its own and stands only while no adoption names another model; the chunk stays in the page of the adopted model, where before it left the page with a vector no search ranked and no pass made again.
-- **store** — a write that was the victim of a cycle of locks takes the round again: the server's 40P01 is what `race` answers for as it does for 23503 and 23505 — in the driver's error and in the store's own — and `writeConcept` sends the write again, `writeRounds` times at most; where before the write answered the deadlock. `DeleteBundle` takes its round again under the same bound.
+- **store** — a write that was the victim of a cycle of locks takes the round again: the server's 40P01 is what `race` answers for as it does for 23503 and 23505 — in the driver's error and in the store's own — and `writeConcept` sends the write again, `writeRounds` times at most; where before the write answered the deadlock. `adoptModel` and `DeleteBundle` take their round again under the same bound.
+- **store** — an adoption no longer holds a concept's chunks while it waits for its row: `adoptModel` takes every concept's row (`queueAllForNear`) and then the chunk rows (`flagStaleVectors`), the order of a write, so the two never stand in that cycle.
 
 ## [0.5.0] - 2026-12-11
 
