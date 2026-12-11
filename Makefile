@@ -1,11 +1,10 @@
 # capsa — build, test and run. `make help` lists the targets.
 #
 # Everything runs with GOWORK=off: the module builds on its own, as in CI.
-# Tests need a store server. The store's tests on PostgreSQL: DATABASE_URL
-# names a server that already runs, PG_BIN a binary of one's own, PG_IMAGE an
-# image (the pinned capsa-db image when none is named). The graph's tests:
-# HELIX_BIN or HELIX_URL. Without one of them the tests that need a server
-# skip themselves.
+# Tests need a store server: DATABASE_URL names a server that already runs,
+# PG_BIN a binary of one's own, PG_IMAGE an image (the pinned capsa-db image
+# when none is named). Without one of them the tests that need a server skip
+# themselves.
 #   make test DATABASE_URL=postgres://capsa:test@127.0.0.1:5432/capsa_test
 
 BINARY     := bin/capsa
@@ -17,7 +16,6 @@ GOLANGCI   := golangci-lint
 COVERAGE_MIN := 70
 
 # Test and smoke settings pass through to the tools: `make test PG_BIN=…`.
-export HELIX_URL HELIX_BIN
 export DATABASE_URL PG_BIN PG_IMAGE
 export SMOKE_DATABASE_URL SMOKE_DATABASE_IMAGE
 export GOWORK := off
@@ -30,14 +28,14 @@ export GOWORK := off
 build:
 	$(GO) build $(LDFLAGS) -o $(BINARY) ./cmd/capsa
 
-## test: unit and server tests (DATABASE_URL, PG_BIN or PG_IMAGE, or HELIX_URL or HELIX_BIN, from the environment)
+## test: unit and server tests (DATABASE_URL, PG_BIN or PG_IMAGE, from the environment)
 test:
-	@test -n "$(DATABASE_URL)$(PG_BIN)$(PG_IMAGE)" || test -n "$(HELIX_URL)$(HELIX_BIN)" || echo "No store server is set (DATABASE_URL, PG_BIN or PG_IMAGE; HELIX_URL or HELIX_BIN for the graph's tests): the tests that need a server will skip themselves" >&2
+	@test -n "$(DATABASE_URL)$(PG_BIN)$(PG_IMAGE)" || echo "No store server is set (DATABASE_URL, PG_BIN or PG_IMAGE): the tests that need a server will skip themselves" >&2
 	$(GO) test -count=1 -coverprofile=coverage.out ./...
 
 ## test-race: the CI gate — race detector, shuffled order, no cache
 test-race:
-	@test -n "$(DATABASE_URL)$(PG_BIN)$(PG_IMAGE)" || test -n "$(HELIX_URL)$(HELIX_BIN)" || echo "No store server is set (DATABASE_URL, PG_BIN or PG_IMAGE; HELIX_URL or HELIX_BIN for the graph's tests): the tests that need a server will skip themselves" >&2
+	@test -n "$(DATABASE_URL)$(PG_BIN)$(PG_IMAGE)" || echo "No store server is set (DATABASE_URL, PG_BIN or PG_IMAGE): the tests that need a server will skip themselves" >&2
 	$(GO) test -race -shuffle=on -count=1 -coverprofile=coverage.out ./...
 
 ## coverage-gate: the CI gate in one target — test-race, then fail below $(COVERAGE_MIN)%

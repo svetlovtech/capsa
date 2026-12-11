@@ -16,7 +16,7 @@ Three kinds of figures stand here. Each says who measured it and what a reader c
 
 The rows are in [The public sets](#the-public-sets) and in [RuBQ 2.0](#rubq-20).
 
-**The private corpus.** Measured by the authors, through the product, retrieval alone. The corpus and its questions are not published, and nobody outside has reproduced these figures. The sections from «The search modes on the store before 0.5.0» to «The cost of one call at the store» are on it, and so is «The two stores on one corpus (2026-12-10)», whose PostgreSQL rows were read through a loader, not the product.
+**The private corpus.** Measured by the authors, through the product, retrieval alone. The corpus and its questions are not published, and nobody outside has reproduced these figures. The sections from «The search modes on the store before 0.5.0» to «The cost of one call at the store» are on it, and so is «The two stores on one corpus (2026-12-10)», whose rows at the store were read through a loader, not the product.
 
 **The answer's quality.** On the private corpus no figure is published: what is measured there is retrieval, and nothing is promised about how well a conversation is answered. One figure stands on a public set, LoCoMo: 75.9 % of 160 questions answered correctly from the word search's first five sessions, the verdict of a judge model the harness calls (2026-12-06, «LoCoMo: session retrieval and the answer quality»). One judge on one set is not a promise for another corpus.
 
@@ -189,7 +189,7 @@ The private corpus — 898 concepts, 5,758 chunks, 75 questions, 70 with an answ
 
 The product's own figures on the store before 0.5.0 ([«The search modes on the store before 0.5.0»](#the-search-modes-on-the-store-before-050), 2026-12-05) stand beside these tables: 80.0 % R@5 by vectors and 58.6 % by words. This section's rows of the store before 0.5.0 are the store's own order — one question apart (57 of 70 and 40 of 70).
 
-This section is not the product on PostgreSQL: its figures through the product are added when that measurement is made, measured as the rest of this document is.
+This section's rows at the store were read through a loader, not the product; the words' rows through the product stand below. The vectors' and the hybrid's figures through the product are added when that measurement is made, measured as the rest of this document is.
 
 In every row the latency is of the measurement its quality figures come from. A cold figure is the first pass after a restart of the server, alone: 75 searches. A warm one is the two passes after it, pooled: 150. The percentile is the nearest rank, as `capsa eval` counts it.
 
@@ -210,9 +210,18 @@ The order of HNSW against the exact one, the top-20 of each question: the same f
 |---|---|---|---|---|---|
 | The store before 0.5.0, its BM25 | 30.0 % | 57.1 % | 0.416 | 77.6 / 102.3 ms | 67.3 / 83.1 ms |
 | PostgreSQL 17, `pg_search` 0.28.0 | 28.6 % | 57.1 % | 0.395 | 6.9 / 9.7 ms | 6.8 / 10.3 ms |
-| PostgreSQL 17, pg_textsearch 1.6.1, `text_config = 'simple'` | 37.1 % | 61.4 % | 0.476 | 4.8 / 8.4 ms | 4.3 / 5.7 ms |
-| The same, `text_config = 'russian'` | 37.1 % | 62.9 % | 0.481 | 6.1 / 10.4 ms | 5.5 / 8.3 ms |
 | PostgreSQL 17, `pgx-bm25` 1.0.1, its default `english` index | 31.4 % | 60.0 % | 0.427 | 5.5 / 8.9 ms | 5.1 / 9.6 ms |
+
+The pg_textsearch rows of this read are not trusted: two BM25 indexes stood on one column, and the statement of `simple` was answered in the `russian` index's order (reproduced to the position, 2026-12-11). They are replaced by the rows through the product.
+
+**The words through the product** — on PostgreSQL, one `memory_search` a question with `limit: 50`, no embeddings endpoint, no reranker, 2026-12-11:
+
+| Search | R@1 | R@3 | R@5 | R@10 | MRR@10 |
+|---|---|---|---|---|---|
+| The word search, the default under `simple` | 25.7 % | 42.9 % | **52.9 %** | 62.9 % | 0.375 |
+| The same with `CAPSA_FTS_NORM=1` (opt-in) | 27.1 % | 52.9 % | **58.6 %** | 65.7 % | 0.410 |
+
+Under the configuration that names no language the word search on PostgreSQL finds less than the store before's 58.6 % / 0.419 (2026-12-05); with the opt-in normalisation it finds what the store before did. R@5 by category (hits, of 15 · 15 · 15 · 10 · 10 · 5): the default 6 · 8 · 11 · 2 · 8 · 2; with the normalisation 7 · 10 · 11 · 2 · 7 · 4.
 
 R@5 by category:
 
@@ -221,11 +230,9 @@ R@5 by category:
 | pgvector, `hnsw.ef_search` 40 | 80.0 % | 46.7 % | 93.3 % | 90.0 % | 80.0 % | 80.0 % |
 | pgvector, `hnsw.ef_search` 100 | 80.0 % | 60.0 % | 93.3 % | 90.0 % | 80.0 % | 80.0 % |
 | pgvector, the exact scan | 80.0 % | 66.7 % | 93.3 % | 90.0 % | 80.0 % | 80.0 % |
-| pg_textsearch, `simple` | 46.7 % | 66.7 % | 66.7 % | 40.0 % | 80.0 % | 80.0 % |
-| pg_textsearch, `russian` | 53.3 % | 66.7 % | 66.7 % | 40.0 % | 80.0 % | 80.0 % |
 | `pg_search` and the old store's BM25 | 40.0 % | 60.0 % | 80.0 % | 20.0 % | 80.0 % | 60.0 % |
 
-`pgx-bm25` was measured under `english` alone: with two of its indexes on one column the planner served both arms from that one, so a `russian` index of its own was not measured.
+`pgx-bm25` was measured under `english` alone: with two of its indexes on one column the planner served both arms from that one, so a `russian` index of its own was not measured. The pg_textsearch arms stood the same two indexes on one column, and their rows above are not trusted.
 
 **Cost at 5,758 chunks.** The store before 0.5.0: 88 MiB at rest and 470 MiB after the searches, 199–395 MB on disk. PostgreSQL, the image with `pg_search` and pgvector: 392 MB at rest and 290 MB after, 216 MB on disk. pg_textsearch's index under `simple` is 4.69 MB, built in 0.81 s; with `russian`, 3.35 MB in 1.00 s. A cluster holding the two indexes is 78 MB, of which an empty cluster is 47; its RSS is 116 MB at rest.
 

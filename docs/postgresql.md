@@ -172,7 +172,7 @@ commit, so two writers take their numbers in the order they commit: no number is
 passed before its row is visible, and a reader at the head has seen every row
 below it. A sequence alone would not give that.
 
-### Errors and stubs
+### Errors
 
 Every error the store answers is the package's own. A statement the server
 refused is a `*postgres.Error` by its SQLSTATE, or a `store.UniqueViolationError`
@@ -181,10 +181,6 @@ quote a literal of the statement. The driver's error is not kept either: nothing
 unwraps to it, so neither the message nor the detail of a unique violation is
 reachable through a chain. A call that was cut off answers the context's error
 itself.
-
-A method of `store.Store` that its family has not ported yet is a stub in
-`stub_<family>.go` and answers `ErrNotBuilt`. The core has none left. A pull
-request that adds a method to `store.Store` adds its port or its stub with it.
 
 ### Vectors
 
@@ -763,19 +759,9 @@ transaction answers those the identity made and whether each concept waits for
 the pass. It is the store's one read that is not a page, on purpose: a degree is
 known only once every link is.
 
-### What is not ported
+### The doctor
 
-- `Resends` answers zeros: a statement is sent once, and a transaction that
-  could not commit answers its error. The status reads the counters as before.
-- `MissingIndexes`, `UnboundedScans` and `WholeLabelReads` read the graph
-  store's diagnostics for `capsa doctor`. They are not methods of `store.Store`
-  and have no counterpart here; `capsa doctor` and `capsa config check` examine
-  a PostgreSQL database through `DoctorDatabase` (`doctor_database.go`) when
-  `CAPSA_DATABASE_URL` names the door.
-- `Rows` is a stub: it reads a page of the graph's nodes for the pass that
-  walked them. Outside the store, only two white-box tests of the service call
-  it, with the graph's labels; the stub goes when the graph store goes.
-
-`store.Store` has 103 methods. All are ported here but `Rows`, which stays in
-`stub_rest.go` until the graph store is deleted. A method still waiting is
-answered there with `ErrNotBuilt`, and `stub_rest_test.go` names it.
+`capsa doctor` and `capsa config check` examine a PostgreSQL database through
+`DoctorDatabase` (`doctor_database.go`) when `CAPSA_DATABASE_URL` names the
+door: the extensions and the preload line, the ledger, the role's rights in its
+schema, the storage's fsync, and the way the door is reached.
