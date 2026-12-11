@@ -314,8 +314,6 @@ The default model's vector is 1024 wide. At 512 the first place is lost on seven
 
 The word search also ran two public test sets of BEIR, through the product on 2026-12-05 ([the benchmark](docs/benchmark.md)). On NFCorpus it reaches nDCG@10 0.297 against the published BM25's 0.325, and on SciFact 0.642 against 0.665; `all-minilm:22m`, a small local model 384 wide, reaches 0.325 and 0.671. By R@5: 61.6 % and 72.7 % by words, 64.4 % and 75.3 % by vectors. They are English retrieval sets, not memory: they say where the search stands among retrieval systems, not how well it answers an agent.
 
-The memory, CPU, disk and the latency of every tool under 1, 8 and 32 concurrent clients are in [the benchmark](docs/benchmark.md). The measurement took one runner and bundles of 1,000 and 10,000 concepts (2026-12-05). From idle to the 32-client stage: capsa 16 to 37 MiB, the previous store 68 to 831 MiB. Under 32 clients, a search by words at p95 takes 1.2 s on 1,000 concepts and 3.8 s on 10,000.
-
 With a local embeddings endpoint nothing is billed; with a hosted one, the query's embedding is — a repeated query reuses a cached vector.
 
 What the two providers are asked is counted: every call to the embeddings endpoint and to the reranker leaves its calls, errors, texts and the tokens the provider's answer reported on a row a day, and `GET /api/admin/usage` answers them ([the admin API](#admin-page-and-admin-api)). capsa estimates no token and knows no price: the dollars are an estimate at the price the operator names (`CAPSA_EMBEDDINGS_USD_PER_MTOK`, `CAPSA_RERANK_USD_PER_MTOK`); unset, the tokens stand alone.

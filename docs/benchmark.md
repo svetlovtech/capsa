@@ -307,30 +307,6 @@ Given the evidence, both answer — capsa 114 of 128, the window 83 of 101 — a
 
 The normalisation is worth 12.1 points of R@5 here and stays opt-in: on the private corpus it loses two questions where one is allowed.
 
-## The resources
-
-One GitHub Actions runner of four vCPUs, 15.61 GiB, synthetic bundles of 1,000 and 10,000 concepts, a fresh pair of servers and an empty data directory for each run, 1, 8 and 32 clients admitted for five minutes a level, every client on one connection to `/mcp`; the vector arms `all-minilm:22m` at 384 wide on a CPU; 2026-12-05. The table is the 32-client stage:
-
-| Corpus | Search | capsa peak MiB | store peak MiB | Search p95 ms | Errors / calls |
-|---|---|---|---|---|---|
-| 1,000 | Word | 37.2 | 522.5 | 1189.96 | 94 / 7,516 |
-| 10,000 | Word | 29.2 | 575.9 | 3840.98 | 0 / 3,901 |
-| 1,000 | Vector | 35.2 | 429.9 | 1649.27 | 16 / 6,552 |
-| 10,000 | Vector | 31.4 | 830.6 | 5129.75 | 0 / 2,996 |
-
-From idle to that stage capsa goes from 16.2 MiB to 37.2 and the store before 0.5.0 from 68.2 MiB (the 10,000 vector run, idle) to 830.6. Every error is a task claim and its follow-on update on the 1,000-concept corpus, under 32 clients at once — measured before a claim was sent again within a budget of time; the stage read again after that change: 1,454 calls, 2 errors (0.1 %).
-
-`memory_search`, p50 / p95 / p99 in ms, by clients:
-
-| Run | 1 client | 8 clients | 32 clients |
-|---|---|---|---|
-| 1,000 concepts, words | 98.66 / 99.74 / 100.59 | 100.81 / 200.65 / 284.35 | 688.81 / 1189.96 / 1394.79 |
-| 10,000 concepts, words | 199.33 / 200.56 / 300.36 | 491.38 / 697.30 / 708.09 | 2515.87 / 3840.98 / 4128.07 |
-| 1,000 concepts, vectors | 98.80 / 99.89 / 100.35 | 201.74 / 388.04 / 408.40 | 1095.53 / 1649.27 / 1857.96 |
-| 10,000 concepts, vectors | 401.35 / 402.51 / 403.65 | 895.97 / 1203.33 / 1314.91 | 3063.57 / 5129.75 / 6075.40 |
-
-`memory_put`, awaited, at 32 clients: p50 1651.72 ms on 1,000 concepts by words, 2870.61 by vectors, 5803.99 on 10,000 by words and 7640.92 by vectors — a write awaited seconds at that load.
-
 ## The figures of 2026-12-04
 
 Under its own label and never beside a row above: the same corpus and questions through the product on 2026-12-04.

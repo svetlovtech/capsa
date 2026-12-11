@@ -54,7 +54,7 @@ func TestReleaseCarriesAHandoffAndTheNextClaimReadsIt(t *testing.T) {
 	f := newServiceFixtureIn(t, "kb", Config{TaskLease: 10 * time.Minute})
 	svc := f.svc
 	a, b, rival := token(t, svc, store.ScopeWrite), token(t, svc, store.ScopeWrite), token(t, svc, store.ScopeWrite)
-	const handoff = "Verified steps 1–3; next: the migration in step 4, then the load test."
+	const handoff = "Verified steps 1–3; next: the migration in step 4, then the release notes."
 
 	// A claims, notes under the claim, and releases with a handoff.
 	_, err := svc.TaskCreate(t.Context(), a, f.slug, TaskInput{Path: taskPathA, Title: "a", Body: "## Work\n\ndo it"})
