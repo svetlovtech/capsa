@@ -43,6 +43,7 @@ type Store interface {
 	UpsertConcept(ctx context.Context, c *Concept, actor string) (UpsertConceptResult, error)
 	UpsertConceptIn(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions) (UpsertConceptResult, error)
 	FillTextNorm(ctx context.Context, after string, limit int, opts ...SendOption) (made int, last string, more bool, err error)
+	CountChunksWithoutNorm(ctx context.Context) (int, error)
 	BundleGraph(ctx context.Context, bundleID string, opts GraphOptions) (nodes []GraphNode, links []GraphLink, near []GraphNearEdge, err error)
 	SearchGrep(ctx context.Context, needle string, f *Filter, limit int) ([]Hit, error)
 	EnsureSubstring(ctx context.Context) error

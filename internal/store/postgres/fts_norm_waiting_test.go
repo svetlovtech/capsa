@@ -1,0 +1,131 @@
+package postgres
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The word search, the normalisation on, reads the text while a chunk of the database waits for its column and the
+// column once none does — and asks again at a search once the answer has stood: a chunk another process wrote with
+// the setting off is found again through its text, until a pass has made its words. Two stores on one database
+// stand for the two processes; here every search asks again.
+func TestASearchAsksAgainWhetherAChunkWaits(t *testing.T) {
+	const (
+		asWritten = "резервная"
+		otherCase = "резервной"
+	)
+	s, db := wordsStore(t)
+	ctx := t.Context()
+	other, err := New(ctx, db)
+	require.NoError(t, err)
+	s.normRefresh = 0
+	b, err := s.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", json.RawMessage(`{}`))
+	require.NoError(t, err)
+	in := &store.Filter{BundleID: b.ID}
+	hits := func(query string) []store.Hit {
+		t.Helper()
+		h, err := s.SearchFTS(ctx, query, in, 10)
+		require.NoError(t, err)
+		return h
+	}
+
+	s.SetNormalisedWords(true)
+	require.False(t, s.normWaiting.Load(), "turned on over a database where no chunk waits")
+	writeNorm(t, s, b, "on/one", "H", "Резервная копия")
+	made, _, more, err := s.FillTextNorm(ctx, "", 100)
+	require.NoError(t, err)
+	assert.Zero(t, made)
+	assert.False(t, more)
+	assert.False(t, s.normWaiting.Load(), "the pass's end asked, and no chunk waits")
+	assert.Len(t, hits(otherCase), 1, "the column is read")
+
+	// The other process has the setting off: its write leaves the column empty, and the search reads the text again.
+	other.SetNormalisedWords(false)
+	writeNorm(t, other, b, "off/two", "H", "Резервная копия")
+	assert.Empty(t, hits(otherCase), "a chunk waits: the text is read, and the other case is not in it")
+	assert.True(t, s.normWaiting.Load())
+	assert.Len(t, hits(asWritten), 2, "both chunks, as written")
+
+	// The count keeps the same answer, and the pass makes the chunk's words: the column is read again.
+	n, err := s.CountChunksWithoutNorm(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	made, _, _, err = s.FillTextNorm(ctx, "", 100)
+	require.NoError(t, err)
+	assert.Equal(t, 1, made)
+	assert.Len(t, hits(otherCase), 2, "the column again")
+}
+
+// The window. A process with the setting on keeps its answer «no chunk waits» for normRefreshEvery, thirty
+// seconds, and no search of it asks again before that. A chunk a process with the setting off writes meanwhile
+// has no text_norm, is in no normalised index, and the word search of the first does not find it — not even in
+// the form it was written. The window closes when the store asks again, at a search once the answer has stood:
+// the chunk is found through its text until a pass has made its words. The writer finds its own write from the
+// write. This is the behaviour as it stands, named so that a change is seen, and not a promise to keep: the day
+// the window closes for good, this test goes with it. The clock is moved by hand: no search waits the thirty
+// seconds out, and no timing is measured.
+func TestAChunkWrittenOffIsNotSeenWhileNoChunkWaits(t *testing.T) {
+	const (
+		onWords  = "Резервная копия"
+		offWords = "Резервная ведомость"
+		// offWord is in the chunk written off alone, as it was written; onCase is a word of the chunk written on
+		// alone, in another form — found through the column alone; shared is in both, as written.
+		offWord = "ведомость"
+		onCase  = "копией"
+		shared  = "резервная"
+	)
+	s, db := wordsStore(t)
+	ctx := t.Context()
+	other, err := New(ctx, db)
+	require.NoError(t, err)
+	s.normRefresh = time.Hour
+	b, err := s.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", json.RawMessage(`{}`))
+	require.NoError(t, err)
+	in := &store.Filter{BundleID: b.ID}
+	paths := func(st *Store, query string) []string {
+		t.Helper()
+		hits, err := st.SearchFTS(ctx, query, in, 10)
+		require.NoError(t, err)
+		out := make([]string, len(hits))
+		for i, h := range hits {
+			out[i] = h.Path
+		}
+		return out
+	}
+	// The answer has stood since the setting was turned on over a database where no chunk waits.
+	s.SetNormalisedWords(true)
+	require.False(t, s.normWaiting.Load())
+	writeNorm(t, s, b, "on/one", "H", onWords)
+	other.SetNormalisedWords(false)
+	writeNorm(t, other, b, "off/two", "H", offWords)
+
+	// The window: the column is read, and the chunk written off is not in it.
+	assert.False(t, s.normWaiting.Load(), "no search has asked again")
+	assert.Empty(t, paths(s, offWord), "the window: not found, even as it was written")
+	assert.Equal(t, []string{"on/one"}, paths(s, onCase), "what this process wrote itself is found from the write")
+	assert.Equal(t, []string{"off/two"}, paths(other, offWord), "the writer finds its own write from the write")
+
+	// Thirty seconds have passed since the store last asked: its next search asks again, and reads the text.
+	s.normChecked.Store(time.Now().Add(-s.normRefresh).UnixNano())
+	assert.Equal(t, []string{"off/two"}, paths(s, offWord), "asked again: found through its text")
+	assert.True(t, s.normWaiting.Load())
+	assert.Empty(t, paths(s, onCase), "a chunk waits: the other form is not in the text")
+	assert.Len(t, paths(s, shared), 2, "both chunks, as written")
+
+	// An answer that a chunk waits stands: no search asks again, and the text is read, until a pass of this
+	// process ends — a process that runs none reads the text until it restarts, and loses no hit.
+	s.normChecked.Store(time.Now().Add(-s.normRefresh).UnixNano())
+	assert.Len(t, paths(s, shared), 2, "the time has passed and no search asked: the text is still read")
+	made, _, _, err := s.FillTextNorm(ctx, "", 100)
+	require.NoError(t, err)
+	assert.Equal(t, 1, made)
+	assert.False(t, s.normWaiting.Load(), "the pass's end asked, and no chunk waits")
+	assert.Equal(t, []string{"on/one"}, paths(s, onCase), "the column again")
+	assert.Equal(t, []string{"off/two"}, paths(s, offWord))
+}
