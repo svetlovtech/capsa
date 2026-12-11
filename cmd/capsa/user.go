@@ -13,6 +13,9 @@ import (
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
+
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // cliUser is the audit actor: the command line holds no token of its own.
@@ -23,32 +26,52 @@ const maxPasswordRead = 4096
 
 const loginKey = "login"
 
-// userView is a printed user: a hash has no field here, whatever the service answers.
+// userView is a printed user: a hash has no field here, whatever the service answers. A user's role is
+// printed, and the slugs of the bundles they are given — empty under an admin that holds none.
 type userView struct {
 	Login      string     `json:"login"`
+	Role       string     `json:"role"`
+	Bundles    []string   `json:"bundles"`
 	CreatedAt  time.Time  `json:"created_at"`
 	DisabledAt *time.Time `json:"disabled_at,omitempty"`
 }
 
-func viewOf(login string, createdAt time.Time, disabledAt *time.Time) userView {
-	return userView{Login: login, CreatedAt: createdAt, DisabledAt: disabledAt}
+func viewOf(u store.User) userView {
+	v := userView{Login: u.Login, Role: u.Role, Bundles: []string{}, CreatedAt: u.CreatedAt, DisabledAt: u.DisabledAt}
+	for _, b := range u.Bundles {
+		v.Bundles = append(v.Bundles, b.Slug)
+	}
+	return v
+}
+
+// slugList is a list of slugs as a flag gives it: apart by commas, trimmed, the empty ones left out.
+func slugList(list string) []string {
+	var out []string
+	for _, slug := range strings.Split(list, ",") {
+		if slug = strings.TrimSpace(slug); slug != "" {
+			out = append(out, slug)
+		}
+	}
+	return out
 }
 
 // newUserCmd is `capsa user`: the console's logins. The first user is made
 // here, no route does it, and a password never rides a flag: it is typed twice
-// at a terminal or read from the standard input.
+// at a terminal or read from the standard input. A user has a role — admin of
+// the whole installation, or user of the bundles they are given.
 func newUserCmd(c *cli) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "user",
-		Short: "The console's logins: add, list, passwd, disable, enable",
+		Short: "The console's logins: add, list, passwd, role, bundles, disable, enable",
 		Args:  cobra.NoArgs,
 	}
-	cmd.AddCommand(newUserAddCmd(c), newUserListCmd(c), newUserPasswdCmd(c), newUserDisableCmd(c), newUserEnableCmd(c))
+	cmd.AddCommand(newUserAddCmd(c), newUserListCmd(c), newUserPasswdCmd(c), newUserRoleCmd(c), newUserBundlesCmd(c),
+		newUserDisableCmd(c), newUserEnableCmd(c))
 	return cmd
 }
 
 func newUserAddCmd(c *cli) *cobra.Command {
-	var login string
+	var login, role, bundles string
 	var fromStdin bool
 	cmd := &cobra.Command{
 		Use:   "add",
@@ -58,6 +81,9 @@ func newUserAddCmd(c *cli) *cobra.Command {
 			// A wrong invocation is answered before any configuration is read.
 			if login == "" {
 				return usagef("user add needs --login")
+			}
+			if !service.ValidRole(role) {
+				return usagef("user add takes --role admin or user, not %q", role)
 			}
 			return c.load(cmd.Name())
 		},
@@ -76,11 +102,15 @@ func newUserAddCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("user add: %w", err)
 			}
-			u, err := svc.AddUser(cmd.Context(), cliUser, login, password)
+			slugs := slugList(bundles)
+			u, err := svc.AddUserAs(cmd.Context(), cliUser, login, password, role, slugs)
 			if err != nil {
 				return fmt.Errorf("user add: %w", err)
 			}
-			out := map[string]any{loginKey: u.Login, "created_at": u.CreatedAt}
+			out := map[string]any{loginKey: u.Login, "role": u.Role, "bundles": slugs, "created_at": u.CreatedAt}
+			if len(u.Bundles) > 0 {
+				out["bundles"] = viewOf(*u).Bundles // as stored: in slug order
+			}
 			if len(before) == 0 {
 				out["note"] = "the first user: the console is at " + consoleAddress(c.cfg.HTTPAddr) +
 					" — sign in with this login; nobody without an account is shown it"
@@ -90,6 +120,8 @@ func newUserAddCmd(c *cli) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVarP(&login, "login", "l", "", "the login: 1 to 64 bytes of letters, digits, '.', '_', '@' and '-' (stored in lowercase)")
+	cmd.Flags().StringVarP(&role, "role", "r", service.RoleAdmin, "admin: the whole installation (the default); user: the bundles they are given, and no route of the whole installation")
+	cmd.Flags().StringVarP(&bundles, "bundles", "b", "", "the bundles a user is given, by slug, apart by commas; a user needs at least one, an admin may hold them for later")
 	cmd.Flags().BoolVarP(&fromStdin, "password-stdin", "p", false, "read the password from the first line of the standard input, not from a terminal")
 	return cmd
 }
@@ -113,7 +145,7 @@ func newUserListCmd(c *cli) *cobra.Command {
 			}
 			out := make([]userView, 0, len(users))
 			for i := range users {
-				out = append(out, viewOf(users[i].Login, users[i].CreatedAt, users[i].DisabledAt))
+				out = append(out, viewOf(users[i]))
 			}
 			printJSON(out)
 			return nil
@@ -145,6 +177,51 @@ func newUserPasswdCmd(c *cli) *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&fromStdin, "password-stdin", "p", false, "read the password from the first line of the standard input, not from a terminal")
 	return cmd
+}
+
+// newUserRoleCmd is `capsa user role LOGIN admin|user`: the last admin is never demoted, and a user is
+// made only where a bundle is given — both refused by the service, before anything is written.
+func newUserRoleCmd(c *cli) *cobra.Command {
+	return &cobra.Command{
+		Use:       "role LOGIN admin|user",
+		Short:     "Set a user's role: admin sees the whole installation, user works in the bundles they are given",
+		ValidArgs: []string{service.RoleAdmin, service.RoleUser},
+		Args:      cobra.MatchAll(cobra.ExactArgs(2), cobra.OnlyValidArgs),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			svc, err := c.service()
+			if err != nil {
+				return err
+			}
+			if err := svc.SetUserRole(cmd.Context(), cliUser, args[0], args[1]); err != nil {
+				return fmt.Errorf("user role: %w", err)
+			}
+			printJSON(map[string]string{loginKey: typedLogin(args[0]), "role": args[1]})
+			return nil
+		},
+	}
+}
+
+// newUserBundlesCmd is `capsa user bundles LOGIN a,b`: the list replaces the bundles a user is given, by
+// slug; a live session of theirs sees it at its next request. A user keeps at least one; an empty list
+// clears an admin's.
+func newUserBundlesCmd(c *cli) *cobra.Command {
+	return &cobra.Command{
+		Use:   "bundles LOGIN a,b",
+		Short: "Replace the bundles a user is given, by slug; a live session sees it at its next request",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			svc, err := c.service()
+			if err != nil {
+				return err
+			}
+			slugs := slugList(args[1])
+			if err := svc.SetUserBundles(cmd.Context(), cliUser, args[0], slugs); err != nil {
+				return fmt.Errorf("user bundles: %w", err)
+			}
+			printJSON(map[string]any{loginKey: typedLogin(args[0]), "bundles": slugs})
+			return nil
+		},
+	}
 }
 
 // newUserDisableCmd is `capsa user disable`.

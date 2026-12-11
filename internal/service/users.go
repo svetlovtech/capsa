@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,7 +60,19 @@ var (
 	ErrBadLogin = errors.New("capsa: the login or the password is wrong")
 	// ErrLoginThrottled marks a login refused before its password was looked at: the login or its peer has spent its failures in the minute.
 	ErrLoginThrottled = errors.New("capsa: too many failed logins; try again in a minute")
+	// ErrBadRole marks a role outside the two, admin and user.
+	ErrBadRole = errors.New("capsa: a role is admin or user")
 )
+
+// RoleAdmin and RoleUser name the two roles of a console user: an admin sees the whole installation; a user
+// works in the bundles they are given and is refused every route of the whole installation.
+const (
+	RoleAdmin = store.RoleAdmin
+	RoleUser  = store.RoleUser
+)
+
+// ValidRole tells whether role is one of the two a user has.
+func ValidRole(role string) bool { return role == RoleAdmin || role == RoleUser }
 
 // hashPassword makes what the store holds for a password:
 // `pbkdf2-sha256$<iterations>$<salt>$<key>`, salt and key base64url.
@@ -274,6 +287,12 @@ func (s *Service) Login(ctx context.Context, login, password, peer string) (stri
 	if u.DisabledAt != nil {
 		return "", nil, refused("disabled", actor)
 	}
+	if u.Role == store.RoleUser && len(u.Bundles) == 0 {
+		// A user given no bundle — the cascade took the last one — is closed out, and the refusal says why:
+		// the password was right, so the throttle counts nothing.
+		s.auditRefused(ctx, actor, "no_bundle", peer)
+		return "", nil, fmt.Errorf("%w: an administrator gives one with \"capsa user bundles %s SLUG,…\"", store.ErrUserNoBundle, u.Login)
+	}
 	token, err := newSessionToken()
 	if err != nil {
 		return "", nil, wrap(op, err)
@@ -326,11 +345,16 @@ func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token,
 	if err != nil {
 		return nil, wrap(op, err)
 	}
+	if sess.Role == store.RoleUser && len(sess.BundleIDs) == 0 {
+		return nil, wrap(op, store.ErrUserDisabled) // closed out: an empty list is every bundle, and is never one
+	}
 	return sessionToken(sess), nil
 }
 
-// sessionToken is what a session's cookie becomes: a token with the admin scope alone and no bundle
-// restriction, its id the session's, so a task a session claims is held by that session. It is named
+// sessionToken is what a session's cookie becomes — the session is a token, read with the user's grants at
+// every request. An admin's: the admin scope alone and no bundle restriction. A user's: the read and write
+// scopes over the user's bundles alone, and no admin — every check that holds for a bundle-restricted token
+// holds for it. Its id is the session's, so a task a session claims is held by that session. It is named
 // `user:<login>` when the session carries its user's login and `user:<uuid>` when it does not: the
 // absence of the property is the default.
 func sessionToken(sess *store.Session) *store.Token {
@@ -338,10 +362,14 @@ func sessionToken(sess *store.Session) *store.Token {
 	if sess.UserLogin != "" {
 		name = "user:" + sess.UserLogin
 	}
-	return &store.Token{
-		ID: sess.ID, Name: name, Prefix: "session",
-		Scopes: []string{store.ScopeAdmin}, AllBundles: true, CreatedAt: sess.CreatedAt,
+	tok := &store.Token{
+		ID: sess.ID, Name: name, Prefix: "session", CreatedAt: sess.CreatedAt,
+		Scopes: []string{store.ScopeAdmin}, AllBundles: true,
 	}
+	if sess.Role == store.RoleUser {
+		tok.Scopes, tok.AllBundles, tok.BundleIDs = []string{store.ScopeRead, store.ScopeWrite}, false, sess.BundleIDs
+	}
+	return tok
 }
 
 // UserOfSession answers the user a session's token belongs to, for `GET /api/admin/me`.
@@ -373,24 +401,116 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	return wrap(op, s.repo.DeleteSession(ctx, hash, &store.AuditRow{Actor: userActor(u), Action: "session.logout"}))
 }
 
-// AddUser makes a user. The login is stored in lowercase; one that is taken is store.ErrLoginTaken.
+// AddUser makes a user as an admin, given no bundle: the way every user was made before roles were recorded.
 func (s *Service) AddUser(ctx context.Context, actor, login, password string) (*store.User, error) {
+	return s.AddUserAs(ctx, actor, login, password, store.RoleAdmin, nil)
+}
+
+// AddUserAs makes a user with a role and the bundles it is given, by slug. The login is stored in lowercase;
+// one that is taken is store.ErrLoginTaken. A role outside the two is ErrBadRole, a slug that is no bundle is
+// ErrNoBundle, and a user of role user with no bundle is store.ErrUserNoBundle — each before anything is
+// written. The audit row is `user.add`, with the role and the slugs.
+func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role string, slugs []string) (*store.User, error) {
 	if !ValidLogin(login) {
 		return nil, fmt.Errorf("%w: %d bytes", ErrBadLoginName, len(login))
 	}
 	if !ValidPassword(password) {
 		return nil, ErrBadPassword
 	}
+	ids, err := s.bundlesBySlug(ctx, role, slugs)
+	if err != nil {
+		return nil, err
+	}
 	h, err := hashPassword(password)
 	if err != nil {
 		return nil, err
 	}
-	u, err := s.repo.CreateUser(ctx, normalizeLogin(login), h, &store.AuditRow{Actor: actor, Action: "user.add"})
+	u, err := s.repo.CreateUserAs(ctx, normalizeLogin(login), h, role, ids, &store.AuditRow{Actor: actor, Action: "user.add",
+		Extra: map[string]any{"login": normalizeLogin(login), "role": role, "bundles": slugList(slugs)}})
 	if err != nil {
 		return nil, wrap("add user", err)
 	}
 	u.PasswordHash = ""
 	return u, nil
+}
+
+// SetUserRole sets a user's role, admin or user; the audit row `user.role` rides the request, with the login
+// and the role. A user given no bundle is not made a user (store.ErrUserNoBundle) and the last admin is never
+// demoted (store.ErrLastAdmin). A role already the user's writes nothing and no row.
+func (s *Service) SetUserRole(ctx context.Context, actor, login, role string) error {
+	if !ValidRole(role) {
+		return ErrBadRole
+	}
+	u, err := s.userByLogin(ctx, login)
+	if err != nil {
+		return err
+	}
+	if role == store.RoleUser && len(u.Bundles) == 0 {
+		return store.ErrUserNoBundle
+	}
+	return wrap("set user role", s.repo.SetUserRole(ctx, u.ID, role, &store.AuditRow{Actor: actor, Action: "user.role",
+		Extra: map[string]any{"login": u.Login, "role": role}}))
+}
+
+// SetUserBundles replaces the bundles a user is given, by slug; the audit row `user.bundles` rides the
+// request, with the login and the slugs. A slug that is no bundle is ErrNoBundle, before anything is written.
+// A user of role user keeps at least one: an empty list is store.ErrUserNoBundle. An admin's list may be
+// emptied. A grant is read at the next request of a live session: nobody signs in again.
+func (s *Service) SetUserBundles(ctx context.Context, actor, login string, slugs []string) error {
+	u, err := s.userByLogin(ctx, login)
+	if err != nil {
+		return err
+	}
+	ids, err := s.bundlesBySlug(ctx, u.Role, slugs)
+	if err != nil {
+		return err
+	}
+	return wrap("set user bundles", s.repo.SetUserBundles(ctx, u.ID, ids, &store.AuditRow{Actor: actor, Action: "user.bundles",
+		Extra: map[string]any{"login": u.Login, "bundles": slugList(slugs)}}))
+}
+
+// bundlesBySlug resolves the slugs of a grant to the bundles' ids. A slug that is no bundle is ErrNoBundle,
+// and a user of role user given none is store.ErrUserNoBundle — both before anything is written. The list
+// is read once, whole: a slug is found by it as a token's is.
+func (s *Service) bundlesBySlug(ctx context.Context, role string, slugs []string) ([]string, error) {
+	slugs = slugList(slugs)
+	if len(slugs) == 0 {
+		if role == store.RoleUser {
+			return nil, store.ErrUserNoBundle
+		}
+		return nil, nil
+	}
+	bundles, err := s.ListBundles(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the bundles of a user: %w", err)
+	}
+	ids := make([]string, 0, len(slugs))
+	for _, slug := range slugs {
+		found := false
+		for i := range bundles {
+			if bundles[i].Slug == slug {
+				ids = append(ids, bundles[i].ID)
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
+		}
+	}
+	return ids, nil
+}
+
+// slugList is a list of slugs as a command gives it: trimmed, without a repeat and without the empty ones,
+// in their order.
+func slugList(slugs []string) []string {
+	out := make([]string, 0, len(slugs))
+	for _, slug := range slugs {
+		if slug = strings.TrimSpace(slug); slug != "" && !slices.Contains(out, slug) {
+			out = append(out, slug)
+		}
+	}
+	return out
 }
 
 // ListUsers answers every user, in login order, without a hash.
