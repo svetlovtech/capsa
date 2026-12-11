@@ -1,0 +1,105 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"time"
+	"unicode/utf8"
+
+	"github.com/svetlovtech/capsa/internal/httpx"
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The journal on the API: one recorder around every route of /api/v1 and /api/admin, inside the bearer gate —
+// the token is known there, and a call the gate refuses (no credentials, a scope the token lacks) is no row.
+// After the answer a row carries the method and the route's pattern, never the raw path: a path holds a slug
+// or a concept's path, and the slug alone is kept, from the route's own {slug}.
+
+// maxSlugArg is the longest slug a row keeps, in characters: a slug is short, and the rest of a path is
+// never read.
+const maxSlugArg = 128
+
+// journalMark is the mark of a request whose call is no row of the journal.
+type journalMark struct{}
+
+// notJournaled wraps a route whose own call the journal does not keep: the journal's read.
+func notJournaled(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		h(w, r.WithContext(context.WithValue(r.Context(), journalMark{}, true)))
+	}
+}
+
+// journaled is the recorder of one route: around the handler, inside the gate. The token's last use is noted
+// on every call the gate admitted; the row is written after the answer, with the status the handler wrote —
+// 200 when it wrote none.
+func journaled(svc *service.Service, name string, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tok := adminToken(r)
+		if tok == nil {
+			h(w, r)
+			return
+		}
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		h(sw, r)
+		svc.TokenUsed(r.Context(), tok)
+		if r.Context().Value(journalMark{}) == true {
+			return
+		}
+		slug := r.PathValue("slug")
+		if utf8.RuneCountInString(slug) > maxSlugArg {
+			slug = ""
+		}
+		svc.Journal(r.Context(), store.JournalEntry{
+			At: start, TokenID: tok.ID, Actor: tok.Name, Kind: store.JournalAPI, Name: name, Bundle: slug,
+			Status: strconv.Itoa(sw.status), Ms: int(time.Since(start).Milliseconds()),
+		})
+	}
+}
+
+// statusWriter remembers the status the handler wrote.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// routeName is what a row names a route: the method and the route's pattern as the table of routes names it
+// under its prefix — never the raw path.
+func routeName(prefix string, rt route) string {
+	return rt.method + " " + prefix + rt.pattern
+}
+
+// journalView is one page of the journal as the route answers it.
+type journalView struct {
+	Journal []store.JournalEntry `json:"journal"`
+	Next    int64                `json:"next"`
+	HasMore bool                 `json:"has_more"`
+}
+
+// journal is the journal — the calls of the tools and of the routes, identifiers alone — for the whole
+// installation: a restricted token is refused, as on the audit log. since absent is a baseline at the head:
+// no rows, and next the head; 0 is the beginning, and the rows that follow come oldest first. kind, token
+// (a token's id) and bundle narrow the page. The call that reads the journal writes no row of its own.
+func (h *Handler) journal(w http.ResponseWriter, r *http.Request) {
+	if !wholeInstallation(w, r) {
+		return
+	}
+	since, ok := queryCursor(w, r, "since")
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	out, err := h.svc.JournalPage(r.Context(), since, q.Get("kind"), q.Get("token"), q.Get("bundle"), httpx.QueryInt(r, "limit", 0))
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	respond(w, &journalView{Journal: out.Journal, Next: out.Next, HasMore: out.HasMore}, nil)
+}

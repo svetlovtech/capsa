@@ -1,6 +1,6 @@
 // Package api holds the admin HTTP handlers under /api/admin: the bundles,
-// concepts (read, written and searched), tokens, statistics, the query log
-// and the audit log. Every route needs a bearer token with the admin scope. A
+// concepts (read, written and searched), tokens, statistics, the query log,
+// the audit log and the journal. Every route needs a bearer token with the admin scope. A
 // token restricted to some bundles sees only those bundles and their
 // concepts; the routes that show the whole installation (status,
 // statistics, usage, queries, audit, tokens, creating bundles) need an unrestricted
@@ -86,14 +86,25 @@ func (h *Handler) Register(mux *http.ServeMux) {
 			if rt.v1 {
 				sessionScope = rt.scope
 			}
-			mux.Handle(rt.method+" "+Prefix+rt.pattern, bearer.WrapAdminAs(h.svc, store.ScopeAdmin, sessionScope, rt.h))
+			mux.Handle(rt.method+" "+Prefix+rt.pattern, bearer.WrapAdminAs(h.svc, store.ScopeAdmin, sessionScope, h.recorder(Prefix, rt)))
 		}
 		if rt.v1 {
-			mux.Handle(rt.method+" "+V1Prefix+rt.pattern, bearer.Wrap(h.svc, rt.scope, throughV1(rt.h)))
+			mux.Handle(rt.method+" "+V1Prefix+rt.pattern, bearer.Wrap(h.svc, rt.scope, throughV1(h.recorder(V1Prefix, rt))))
 		}
 	}
-	mux.Handle("GET "+V1Prefix, bearer.Wrap(h.svc, "", http.HandlerFunc(h.v1Index)))
+	mux.Handle("GET "+V1Prefix, bearer.Wrap(h.svc, "", throughV1(journaled(h.svc, "GET "+V1Prefix, http.HandlerFunc(h.v1Index)))))
 	h.registerLogin(mux) // the login's three routes, outside the bearer
+}
+
+// recorder is one route's handler inside the gate, under the journal's recorder: a row names the method and
+// the route's pattern as the table names it under the prefix. A route that keeps no row of its own is marked
+// so before its handler runs.
+func (h *Handler) recorder(prefix string, rt route) http.Handler {
+	rec := journaled(h.svc, routeName(prefix, rt), rt.h)
+	if rt.notJournaled {
+		rec = notJournaled(rec)
+	}
+	return rec
 }
 
 // actorToken is the token under the name every write is audited and versioned with: "admin:<name>"

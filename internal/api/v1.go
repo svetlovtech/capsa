@@ -62,12 +62,20 @@ type route struct {
 	h               http.HandlerFunc
 	admin, v1       bool
 	planned         bool
-	doc             *opDoc
+	// notJournaled: the route's own call is no row of the journal — the journal's read.
+	notJournaled bool
+	doc          *opDoc
 }
 
 // adminOnly is a line of the admin API alone.
 func adminOnly(method, pattern string, h http.HandlerFunc) route {
 	return route{method: method, pattern: pattern, h: h, admin: true}
+}
+
+// unjournaled is the line whose own call the journal does not keep.
+func (rt route) unjournaled() route {
+	rt.notJournaled = true
+	return rt
 }
 
 // both is a line mounted on both APIs: /api/admin behind the admin scope, /api/v1 behind scope, with
@@ -160,6 +168,7 @@ func (h *Handler) routes() []route {
 		both("GET", "/changes", store.ScopeRead, h.changes, &opDoc{summary: "The change feed, one page", kind: "changes", answer: reflect.TypeFor[*service.ChangePage](),
 			query: []queryDoc{{"since", typeInteger, "the cursor; absent is a baseline at the head, 0 the beginning"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, defaultPageDoc}, {"newest", typeBoolean, "the newest rows first, with no cursor: true"}}}),
 		adminOnly("GET", "/audit", h.audit),
+		adminOnly("GET", "/journal", h.journal).unjournaled(),
 		// The two writes MCP has and the admin API has not: /api/v1 alone, their bodies the memory tools'
 		// inputs without the bundle.
 		v1Only("PATCH", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.editConcept, &opDoc{summary: "A section's edit (memory_edit)", kind: kindConcepts,
@@ -213,7 +222,7 @@ func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 	tok := bearer.From(r.Context())
 	view := v1IndexView{Version: APIVersion, Routes: []v1RouteView{},
 		NotInV1: []string{"CORS", "rate limits beyond the login's", "webhooks", "the console's session cookie",
-			"the installation's routes of /api/admin: tokens, status, the release check, stats, usage, queries, audit, the pulse, the link graph, the board, the reorder, creating and deleting a bundle"}}
+			"the installation's routes of /api/admin: tokens, status, the release check, stats, usage, queries, audit, the journal, the pulse, the link graph, the board, the reorder, creating and deleting a bundle"}}
 	for _, rt := range h.routes() {
 		if !rt.v1 && !rt.planned {
 			continue
