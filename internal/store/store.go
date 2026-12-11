@@ -66,6 +66,12 @@ type Store interface {
 	QueryStats(ctx context.Context) ([]QueryStats, error)
 	FoldQueryLog(ctx context.Context, limit int, now time.Time) (int, error)
 	PruneQueryLog(ctx context.Context, before time.Time, limit int) (int, error)
+	// Journal writes one call of the journal: identifiers alone, no counter and no audit row. JournalPage reads
+	// the rows after a cursor, oldest first, of the kind, the token and the bundle named, and the head;
+	// PruneJournal deletes the oldest rows before a time.
+	Journal(ctx context.Context, e JournalEntry, opts ...SendOption) error
+	JournalPage(ctx context.Context, since int64, limit int, kind, tokenID, bundle string) (rows []JournalEntry, head int64, hasMore bool, err error)
+	PruneJournal(ctx context.Context, before time.Time, limit int) (int, error)
 	RelinkBundle(ctx context.Context, slug, path string, linksOf func(RelinkSource) ([]LinkInput, error), opts ...SendOption) (edges int, err error)
 	CountLinks(ctx context.Context, bundleID string) (int, error)
 	SetNormalisedWords(on bool)

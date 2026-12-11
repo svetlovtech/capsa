@@ -1,0 +1,41 @@
+package store
+
+import "time"
+
+// The journal: one row a call — of an MCP tool or of a route of /api/v1 or /api/admin — with identifiers
+// alone. It is no audit row: it grows no counter and is in no change feed, and a row that could not be written
+// is lost, never a reason to refuse the call.
+
+// What a row records a call of.
+const (
+	JournalTool = "tool"
+	JournalAPI  = "api"
+)
+
+// A tool call's outcome: the handler answered, answered with an error of the tool's own, or was refused
+// by the gate before the tool's work began — a scope, a bound, an unknown tool. A route's outcome is the
+// three digits of its status.
+const (
+	JournalAnswered = "answered"
+	JournalIsError  = "is_error"
+	JournalRefused  = "refused"
+)
+
+// JournalPrunePage is one page of the retention's delete: the oldest rows.
+const JournalPrunePage = 1000
+
+// JournalEntry is one call. TokenID is the token's row id and Actor its name as the audit log carries
+// them; Name is a tool's name, or on the API the method and the route's pattern with a space between;
+// Bundle is the slug the call names, empty when it names none. No field holds content: never an argument,
+// a query, a body, a concept's path or a token's value.
+type JournalEntry struct {
+	Seq     int64     `json:"seq"`
+	At      time.Time `json:"at"`
+	TokenID string    `json:"token_id"`
+	Actor   string    `json:"actor"`
+	Kind    string    `json:"kind"`
+	Name    string    `json:"name"`
+	Bundle  string    `json:"bundle,omitempty"`
+	Status  string    `json:"status"`
+	Ms      int       `json:"ms"`
+}
