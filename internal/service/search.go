@@ -327,7 +327,7 @@ func (s *Service) hybridLeg(ctx context.Context, text string, filter *store.Filt
 			reason = "embedding provider failed: " + shortErr(vecErr)
 			s.logger.Warn("capsa: embedding provider failed, searching by words", "error", vecErr)
 		}
-		return searchState{mode: modeFTS, hits: wh, fallback: reason}, nil //nolint:nilerr // one leg failing leaves the other to answer
+		return searchState{mode: modeFTS, hits: wh, fallback: reason}, nil
 	case woErr != nil:
 		// The words failed alone: the vectors' order answers as the vector mode's does, and
 		// the reason says which leg did not.
