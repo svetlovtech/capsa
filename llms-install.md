@@ -26,7 +26,7 @@ capsa doctor
 capsa ready
 ```
 
-The commands read the env file of the default home (`~/.config/capsa/.env`) with no `ENV_FILE`. For a home made with `--home` elsewhere, begin each command with `ENV_FILE=<env_file of the document>`.
+Commands read the default home's env file (`~/.config/capsa/.env`) with no `ENV_FILE`; with `--home` elsewhere, begin each with `ENV_FILE=<env_file of the document>`.
 
 `capsa doctor` answers `ready: true`; a `warn` row leaves it true and names what to run. A command that fails: [docs/troubleshooting.md](docs/troubleshooting.md).
 
