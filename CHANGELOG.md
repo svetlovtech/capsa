@@ -2,6 +2,7 @@
 
 ### Added
 
+- **ci** — the packages that need no server (`cmd/capsa`, the root package, `internal/adminui`, `okf`, `internal/embed`, `internal/rerank`, `internal/httpx`) are tested on Windows, macOS and Linux by the `cli-platforms` job, built as the release builds them (`CGO_ENABLED=0`). The tests that need a server skip there and are counted and named, never passed; the job is red on a failed test and on a package that ran none of its own.
 - **capsa-db** — the database's server preloads `pg_stat_statements` and `auto_explain` beside `pg_textsearch`, wherever the repository starts the image: `pg_stat_statements` is on and shows where the time goes without a load test, and `auto_explain` is loaded and off (`auto_explain.log_min_duration = -1`); under the shipped settings no parameter of capsa's statements reaches the server's log. A plan that auto_explain logs carries the values of a custom plan, so it is turned on for a time, by an administrator, and off again; its guard (`auto_explain.log_parameter_max_length = 0`) stays beside the preload, because the module's default writes every parameter of a statement into the server's log. The binary reads neither. `pg_stat_statements` tracks no utility statement (`track_utility = off`): its text is kept as it was written, and `capsa init` names a role's password in one.
 
 ### Changed

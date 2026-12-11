@@ -1,6 +1,7 @@
 # CI: lint (fmt, vet, golangci-lint), tests with a coverage gate (the profile
 # goes to Codecov), govulncheck, the licences of the bundled modules, a
-# cross-platform build matrix, the GoReleaser config and an end-to-end smoke
+# cross-platform build matrix, the packages that need no server tested on
+# Windows, macOS and Linux, the GoReleaser config and an end-to-end smoke
 # test — the definition of done of AGENTS.md §7 — shellcheck over the shell
 # scripts, the hygiene of a pull request, the links of the documentation, the
 # registry entry against its schema, the fuzzing of okf and the build on the
@@ -267,6 +268,73 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
         run: go build ./...
+
+  # -------------------------------------------------------------------------
+  # The packages that need no server, tested on the three systems the release
+  # ships for — built as the release builds them (CGO_ENABLED=0; no -race, it
+  # needs cgo: the Test job keeps it, on Linux). No server is configured here:
+  # the tests that need one skip, scripts/test-counts.py counts and names them
+  # and fails the job on a failed test, on a package that ran none of its tests
+  # and on a run that did not end in a pass. The Linux runner is the control:
+  # what is red there is red everywhere.
+  # -------------------------------------------------------------------------
+  cli-platforms:
+    name: CLI platforms (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # The labels of GitHub's standard hosted runners, read on 2026-12-11
+        # in its reference of them: ubuntu-latest and macos-latest move (24.04
+        # and 26 today); windows-2022 is the image the Windows probe ran on.
+        os: [windows-2022, macos-latest, ubuntu-latest]
+    defaults:
+      run:
+        # One shell on the three runners: bash is Git Bash on Windows.
+        shell: bash
+    env:
+      # Built as the release builds it: no cgo.
+      CGO_ENABLED: "0"
+    steps:
+      # The tree as the release builds it: a checkout on Windows would end
+      # every line of a text file with CR (Git for Windows sets
+      # core.autocrlf), and a byte or a hash a test pins is over LF.
+      - name: No conversion of line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # -count=1: the tests run on this runner, a cached answer says nothing
+      # about it. go test's own status is kept: a run that passed and did not
+      # end cleanly is red too.
+      - name: Test and count
+        run: |
+          packages=(./cmd/capsa/ . ./internal/adminui/ ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/)
+          status=0
+          go test -json -count=1 "${packages[@]}" > tests.json || status=$?
+          go list -f '{{.ImportPath}} {{.Dir}}' "${packages[@]}" > packages.txt
+          py=""
+          for candidate in python3 python; do
+            if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys' >/dev/null 2>&1; then
+              py="$candidate"
+              break
+            fi
+          done
+          test -n "$py" || { echo "::error::no Python interpreter on this runner"; exit 1; }
+          "$py" scripts/test-counts.py --self-test
+          "$py" scripts/test-counts.py packages.txt tests.json || exit 1
+          echo "go test exit=$status"
+          exit "$status"
 
   # -------------------------------------------------------------------------
   # Smoke: build the binary and run the end-to-end test against a PostgreSQL
