@@ -21,7 +21,7 @@ import (
 )
 
 // journalBundle is the slug the calls of the journal's tests name.
-const journalBundle = journalBundle
+const journalBundle = "notes"
 
 // journalMarked is the text no row of the journal may hold: a query, a path, a content, a tool's name a client
 // made up, and a header carry it in the tests.
