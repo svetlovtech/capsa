@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -92,54 +91,12 @@ func freePorts(ctx context.Context) (ports, error) {
 	return p, nil
 }
 
-// waitReady polls /readyz until the server answers 200, or the process ends (a container is not watched), or the deadline passes.
-func waitReady(ctx context.Context, url string, ch *child) error {
-	deadline := time.NewTimer(readyTimeout)
-	defer deadline.Stop()
-	client := &http.Client{Timeout: 2 * time.Second}
-	defer client.CloseIdleConnections()
-	pause := time.NewTimer(0)
-	defer pause.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("waiting for the server: %w", ctx.Err())
-		case <-ended(ch):
-			return fmt.Errorf("the server ended before it was ready: %w", ch.err)
-		case <-deadline.C:
-			return fmt.Errorf("the server did not answer /readyz in %s", readyTimeout)
-		case <-pause.C:
-		}
-		res, err := get(ctx, client, url+"/readyz")
-		if err == nil {
-			_ = res.Body.Close()
-			if res.StatusCode == http.StatusOK {
-				return nil
-			}
-		}
-		pause.Reset(25 * time.Millisecond)
-	}
-}
-
 // ended is the channel that closes when the child ended; one that never does when there is no child to watch.
 func ended(ch *child) <-chan struct{} {
 	if ch == nil {
 		return nil
 	}
 	return ch.done
-}
-
-// get is one GET with the request's context.
-func get(ctx context.Context, client *http.Client, url string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
-	if err != nil {
-		return nil, fmt.Errorf("the readiness request: %w", err)
-	}
-	res, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("the server is not answering yet: %w", err)
-	}
-	return res, nil
 }
 
 // portTaken says whether a server ended at its start because one of its ports was another's.
