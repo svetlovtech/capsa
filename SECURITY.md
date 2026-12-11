@@ -77,7 +77,7 @@ Structural columns (the filters, the listings and the pages need them):
 | `concepts` | `bundle_id`, `path`, `key`, `type`, `status`, `content_hash`, `near_queued`, timestamps; for a Task only: the seven lease columns (`lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until`, and who held it) | search filters, listings, version detection, the lease |
 | `chunks` | `embedding`, `embedding_model`, `pending` | ranking; the model that made the vector is an identifier |
 | `versions` | `content_hash`, `actor`, `created_at` | history |
-| `tokens` | `name`, `hash` (the SHA-256 of the token), `data`: `prefix` (the first 12 characters), `scopes`, `bundle_ids`, `tool_groups` | authentication and display |
+| `tokens` | `name`, `hash` (the SHA-256 of the token), `data`: `prefix` (the first 16 characters), `scopes`, `bundle_ids`, `tool_groups` | authentication and display |
 | `audit_log` | `action`, `bundle_id`, `path`, `seq`, `at` | the audit trail, and the source of the change feed |
 | `query_log` | `mode`, `latency_ms`, `results`, `top_score`, `at`; `data`: the hit keys (at most eight `slug/path` — the concepts a search answered; identifiers, never a text) | "do the agents use it?" |
 | `usage` | `day`, `role`, `kind`, `model`, `host`, `calls`, `errors`, `texts`, `tokens`, `no_usage` | what the providers were asked, counted a day: a day, names and counts — `host` is hostname and port alone, never the user info of an address |
