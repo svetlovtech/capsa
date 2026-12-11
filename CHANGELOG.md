@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **test** — every exported entry of `okf` that takes a person's text has a fuzz target, each with its seeds: the chunker, the link text, one file's lint, `ApplyFixes`, and, in `internal/service`, the parser of a created range's bound. `make fuzz` runs every `okf` target for 20 seconds, the list CI's fuzz job runs.
+
 ## [0.5.2] - 2026-12-11
 
 A patch release on 0.5.1: a server that already preloads another library starts again after `capsa init --database`, four more defects are fixed, the database's server preloads two of PostgreSQL's own libraries that show where the time goes, and the documents say what capsa is and how the data is protected.
