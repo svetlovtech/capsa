@@ -25,7 +25,7 @@ type claimDoor struct {
 	step func()
 }
 
-func (d *claimDoor) UpsertConceptIn(ctx context.Context, c *store.Concept, b *store.Bundle, actor string, o store.WriteOptions) (store.UpsertConceptResult, error) {
+func (d *claimDoor) UpsertConceptIn(ctx context.Context, c *store.Concept, b *store.Bundle, actor string, o store.WriteOptions) (store.UpsertConceptResult, error) { //nolint:gocritic // the store's signature
 	if d.step != nil {
 		d.once.Do(d.step)
 	}
