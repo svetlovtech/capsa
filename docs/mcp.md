@@ -66,7 +66,7 @@ expose ∩ what the token's scopes allow, in a fixed order (`registerTools` in
 | Groups (`CAPSA_TOOLS`) | `memory`, `tasks`, `lint`, `core` and `literal`. `memory` is always on; `literal` (`memory_grep`) is off by default; an unknown name is refused at load; a removed one (`consolidate`, `skills`) is refused as removed, and the message says so. A token's own groups (`token create --tools`) are met with the installation's. A tool of a disabled group is an unknown tool (-32602). |
 | `core` | A name a group list holds, and no default: `memory_whoami`, `memory_search`, `memory_get`, `memory_store` and `memory_edit`, within `memory`. |
 | `readOnlyHint` | On the reads and only those, so a host can auto-approve them. `okf_lint` is not marked read-only: `fix: apply` writes. |
-| `destructiveHint` | `true` on `memory_deprecate` alone. `false` means a write that loses nothing: every change is a new version. No tool restores a version. |
+| `destructiveHint` | `true` on `memory_deprecate` alone. `false` means a write that loses nothing: every change is a new version. No tool restores a version, by choice: `memory_get` reads one and a write stores what was read. |
 | `idempotentHint` | `false` where a repeated call has an effect: `memory_edit`, the four task writes and `okf_lint`. `true` elsewhere. |
 | `openWorldHint` | `false` on every tool; the specification's default is `true`. |
 | Cache | `ttlMs: 60000`, `cacheScope: "private"` on `server/discover` and `tools/list`: the list depends on the token, never on the data. |
@@ -359,7 +359,7 @@ that does not echo it.
 | --- | --- |
 | A notification outside a subscription | The SDK cannot send a server's own notification over a session; what a client asks for is the stream of the Events extension (§6a). |
 | A paged lint report | A large bundle is cut to the byte budget and the cut is said. |
-| `memory_restore` | No tool restores a version: `memory_get` reads one (`version`), and a restore is a write of what was read. |
+| `memory_restore` | Not built, by choice: `memory_get` reads a version (`version`), and a restore is a write of what was read — the agent's act. |
 | A queue of notes and its pass | Memory is stored while the session lives — a concept, a draft when its place is unsure, or a task (§6b); nothing waits for a later pass. |
 | The built-in worker behind `CAPSA_LLM_BASE_URL` | A generative model on the content: its paragraph goes into design.md §5, SECURITY.md and AGENTS.md §0 before any of its code. |
 | Resources | A second read path with less than `memory_get` gives. |

@@ -10,7 +10,7 @@ Start a new chat and pick up where you left off. Ask your assistant to save a pr
 
 ## What capsa is
 
-**capsa** is a memory and knowledge base for AI agents, over one PostgreSQL database you run yourself: nothing is hosted but the database. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and stores what it learns while the session lives. All of it goes over the Model Context Protocol: Streamable HTTP at `/mcp`, or stdio through `capsa mcp`.
+**capsa** is a personal memory and knowledge base for AI agents, over one PostgreSQL database you run yourself: nothing is hosted but the database. It is for one person or a small team and their agents, not a service for many. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and stores what it learns while the session lives. All of it goes over the Model Context Protocol: Streamable HTTP at `/mcp`, or stdio through `capsa mcp`.
 
 [![CI](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml/badge.svg)](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/svetlovtech/capsa)](https://github.com/svetlovtech/capsa/releases) [![License](https://img.shields.io/github/license/svetlovtech/capsa)](LICENSE) [![Go](https://img.shields.io/github/go-mod/go-version/svetlovtech/capsa)](https://go.dev/) [![Go Reference](https://pkg.go.dev/badge/github.com/svetlovtech/capsa.svg)](https://pkg.go.dev/github.com/svetlovtech/capsa) [![Codecov](https://codecov.io/gh/svetlovtech/capsa/graph/badge.svg)](https://codecov.io/gh/svetlovtech/capsa)
 
@@ -30,7 +30,7 @@ An agent's first steps are in the skills under [`skills/`](skills/). `capsa-setu
 
 To have an agent install capsa, give it [llms-install.md](llms-install.md): one page, from the install to the first search.
 
-capsa decides nothing for an agent, forgets nothing by itself (`stale_after` is the author's to write) and keeps no user profile. It takes text: Markdown goes in, PDF and OCR do not. What is measured is retrieval ([the benchmark](docs/benchmark.md)), not how well a conversation is answered.
+capsa decides nothing for an agent, forgets nothing by itself (`stale_after` is the author's to write) and keeps no user profile. It takes text by choice: Markdown goes in. A PDF, an image or a binary is read by the agent with its own tools, and the agent stores what it learned. What is measured is retrieval ([the benchmark](docs/benchmark.md)), not how well a conversation is answered.
 
 ## Get capsa
 
@@ -349,7 +349,7 @@ A dump of the database (`pg_dump`) is the whole knowledge base. It holds the con
 | A token | Is the access control: anyone with a valid one reads the knowledge. A token is `mem_` plus 32 random base64url characters, shown once and stored as a hash; no default token exists, the first is made with the CLI. |
 | A scope | `read`, `write` or `admin`, with an optional bundle restriction that holds in every search mode and on every read and write: a foreign bundle answers as an unknown one on every read and on every write (`not found` over MCP, 404 on the HTTP API). The routes of the whole installation answer 403 to a bundle-restricted admin token. Under a restriction the vector scan's bound stands: the filter is behind the index in the plan, so when the tuples nearest the query belong to other bundles a token restricted to a small bundle answers short, or none — the bound counts the tuples the scan visits and is no recall bound under a restriction ([docs/postgresql.md](docs/postgresql.md)). |
 | The console's session | A token's equal on the admin API alone: the `admin` scope, no bundle restriction, loopback alone. |
-| The server | Speaks plain HTTP on loopback and has no TLS: expose it only behind a TLS reverse proxy. JSON bodies are capped at 4 MiB; nothing is rate limited but the console's login. |
+| The server | Speaks plain HTTP on loopback and has no TLS of its own, by choice: TLS is what the reverse proxy in front of capsa speaks, so expose it only behind one. JSON bodies are capped at 4 MiB; the rate limiting of the HTTP routes is the proxy's or the gateway's — capsa rate limits the console's login alone. |
 
 ## Configuration
 
@@ -498,8 +498,8 @@ The fourth kind runs over private material and skips without it, on purpose. Bef
 
 None of it dated:
 
-1. Files and assets: content-addressed blobs, text extraction, upload — no binary file has a door yet.
-2. Restoring an old version — `memory_restore`: no tool does it today.
+1. Files and assets — not planned, by choice: capsa takes Markdown, and the agent reads a PDF, an image or a binary with its own tools and stores what it learned.
+2. Restoring an old version — not planned, by choice: `memory_get` reads a version (`version`), and a write stores what was read.
 3. Skills as the standard MCP extension (`io.modelcontextprotocol/skills`), if anyone asks for them.
 
 **Decided:** push is the Events extension's stream — a subscription the client opens, since the official Go SDK cannot send a server notification outside one; no private protocol is built ([docs/mcp.md](docs/mcp.md) §6a).

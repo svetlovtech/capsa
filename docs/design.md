@@ -43,13 +43,17 @@ Non-goals:
 
 - A model on a write (§3): an agent stores while the session lives, and no
   worker of capsa's consolidates or rewrites behind an LLM endpoint.
-- Files and assets (PDF, images) and text extraction.
+- Files and assets (PDF, images) and text extraction — by choice: capsa takes Markdown,
+  the agent reads the rest with its own tools and stores what it learned.
+- Restoring an old version: `memory_get` reads one (`version`) and a write stores what was
+  read — the agent's act, not a tool's, by choice.
 - Typed relations in OKF (the spec defers them).
 - Agent-issued queries over the knowledge base.
 - Latent memory tokens: they are useful only to the model whose embedding space
   they were trained for, and capsa hands text to any model (§7).
-- Multi-tenancy beyond the token's bundle restriction, rate limiting, TLS
-  termination (a reverse proxy does it), an LLM gateway.
+- Multi-tenancy beyond the token's bundle restriction (capsa is for one person or a
+  small team and their agents), rate limiting and TLS termination (the reverse proxy
+  or the gateway in front of capsa does it, by choice), an LLM gateway.
 
 ## 2. Data model
 
@@ -332,7 +336,8 @@ Rejected outright: typed relations, MCP resources as a second read path for conc
   through the product (2026-12-05).
 - `memory_edit` on one section with a version check — done, with the change
   feed.
-- Files and assets: blobs, upload, text extraction — planned, nothing built.
+- Files and assets: blobs, upload, text extraction — not planned, by choice: the agent
+  reads a file with its own tools and stores what it learned.
 - Tasks: concepts of type `Task` with a claim under a lease — done (§9,
   [tasks.md](tasks.md)).
 - stdio transport (`capsa mcp`), the admin console, the OKF linter
@@ -344,10 +349,9 @@ Rejected outright: typed relations, MCP resources as a second read path for conc
   (2026-12-10).
 
 - Memory and forgetting — an agent stores while the session lives and capsa
-  calls no model; no queue is built or planned. Not built: `memory_restore`, and
-  forgetting: the sketch is a concept with no strength, no pin and no incoming
-  link from a current concept for 14 days leaving the default search, deleted 90
-  days later.
+  calls no model; no queue is built or planned. `memory_restore` is not planned, by
+  choice: `memory_get` reads a version and a write stores what was read. capsa
+  forgets nothing; the agent curates (`skills/capsa-curate`).
 
 A `verified` event is an admin's to write, and a text that changes under the
     mark reads as unverified until a person confirms it again. A contradiction

@@ -84,7 +84,8 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
 
 ## 1. What capsa is
 
-A memory and knowledge base for AI agents. OKF v0.3 markdown bundles (typed
+A personal memory and knowledge base for AI agents — for one person or a small
+team and their agents, not a service for many. OKF v0.3 markdown bundles (typed
 concepts with YAML frontmatter and links) live in **PostgreSQL** — PostgreSQL 17
 with pgvector and pg_textsearch, one database named by `CAPSA_DATABASE_URL`, that
 only capsa talks to (the store's contract is
@@ -507,7 +508,8 @@ on `main`.
 1. The reranker's candidates — done. The reranker stays opt-in: behind its address, on for the words and off for the vectors.
 2. `memory_edit` and `memory_changes` — done.
 3. Embedding model identity — done; the byte budget is `CAPSA_MCP_MAX_RESULT_BYTES`.
-4. Files and assets — not built.
+4. Files and assets — not planned, by choice: capsa takes Markdown, and the agent
+   reads a PDF, an image or a binary with its own tools and stores what it learned.
 5. Tasks — done ([docs/tasks.md](docs/tasks.md)).
 6. Skills — not built; it may return as the MCP extension of item 12.
 7. The OKF linter — done ([docs/lint.md](docs/lint.md)).
@@ -520,7 +522,8 @@ on `main`.
 9. stdio transport — done (`capsa mcp`).
 10. Memory is stored while the session lives — `skills/capsa-checkpoint` is
     the procedure — and no queue is built or planned. `memory_restore` is not
-    built.
+    planned, by choice: `memory_get` reads a version (`version`) and a write stores
+    what was read. capsa forgets nothing; the agent curates (`skills/capsa-curate`).
 11. The data's protection is the host's: [docs/hardening.md](docs/hardening.md).
 12. Native loading, after 0.3.0: Skills over MCP, if anyone asks for them —
     design.md §7's rejection of MCP resources is reversed for that extension
