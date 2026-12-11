@@ -70,9 +70,10 @@ func (s *Service) GetConcept(ctx context.Context, tok *store.Token, slug, concep
 	return s.view(ctx, b, c)
 }
 
-// OpenConcept is a direct read at a door — memory_get, and the GET of one concept on either HTTP
-// door: the concept with its reads, the opening counted. The reads the server makes on its own go
-// through GetConcept and count nothing.
+// OpenConcept is a direct read at the HTTP doors — the GET of one concept on either: the concept
+// with its reads, the opening counted. memory_get counts its own opening through Opened, once the
+// call is one it answers. The reads the server makes on its own go through GetConcept and count
+// nothing.
 func (s *Service) OpenConcept(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ConceptView, error) {
 	v, err := s.GetConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
@@ -83,9 +84,9 @@ func (s *Service) OpenConcept(ctx context.Context, tok *store.Token, slug, conce
 }
 
 // Opened answers the view with its concept's reads — this opening among them — and counts the
-// opening. It is for a direct read at a door that went another way than OpenConcept (a version, a
-// section); a refused read never reaches it. A failure of the count or of the read of the counts
-// leaves the concept answered, without its reads.
+// opening. A door calls it once its read is one it answers: every check is made, so a refused
+// request never reaches it. A failure of the count or of the read of the counts leaves the concept
+// answered, without its reads.
 func (s *Service) Opened(ctx context.Context, v *ConceptView) {
 	s.countReads(ctx, []store.ReadDelta{{ConceptID: v.id, Opened: 1}})
 	reads, err := s.repo.ConceptReads(ctx, []int64{v.id})

@@ -669,6 +669,10 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 		}
 		base.Near, base.NearPending = nearViews(edges), pending
 	}
+	// Every check is made and the call is answered: its opening is counted here and nowhere earlier,
+	// so an offset past the end and a failed near pass count nothing.
+	s.svc.Opened(ctx, v)
+	base.Reads = v.Reads
 	out = s.concept(base, text, in.Offset, in.Limit)
 	return nil, out, nil
 }
@@ -676,26 +680,18 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 // readFile is the read a call asks for — the file, the file of one version, or a section of either
 // — and the answer when it gives none: nil then. A call that names a section is read whole first,
 // at the version it names, and the section is taken from that file. Without a section the file is
-// read once: at a version through ConceptAtVersion, as it stands through OpenConcept. Each is a
-// direct read: the opening is counted, and the view carries the concept's reads.
+// read once: at a version through ConceptAtVersion, as it stands through GetConcept. The read counts
+// nothing: get counts the opening once the call is one it answers.
 func (s *Server) readFile(ctx context.Context, tok *store.Token, in *getInput) (*service.ConceptView, *service.SectionView, *gomcp.CallToolResult) {
 	if notBlank(in.Section) {
 		v, sec, err := s.svc.ConceptSection(ctx, tok, in.Bundle, in.Path, in.Section, in.Version)
-		if res := s.readFailure(in, sec, err); res != nil {
-			return nil, nil, res
-		}
-		s.svc.Opened(ctx, v)
-		return v, sec, nil
+		return v, sec, s.readFailure(in, sec, err)
 	}
 	if in.Version > 0 {
 		v, err := s.svc.ConceptAtVersion(ctx, tok, in.Bundle, in.Path, in.Version)
-		if res := s.readFailure(in, nil, err); res != nil {
-			return nil, nil, res
-		}
-		s.svc.Opened(ctx, v)
-		return v, nil, nil
+		return v, nil, s.readFailure(in, nil, err)
 	}
-	v, err := s.svc.OpenConcept(ctx, tok, in.Bundle, in.Path)
+	v, err := s.svc.GetConcept(ctx, tok, in.Bundle, in.Path)
 	return v, nil, s.readFailure(in, nil, err)
 }
 
@@ -863,6 +859,11 @@ func listAfter(in *listInput) (store.ReadCursor, *gomcp.CallToolResult) {
 		return store.ReadCursor{}, nil
 	}
 	c, err := decodeCursor(in.Cursor)
+	// A cursor made before the sort was carried names none: it is the path listing's, then the default
+	// and now.
+	if err == nil && c.Sort == "" {
+		c.Sort = string(store.ReadByPath)
+	}
 	same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == "" && c.All == in.IncludeDeprecated &&
 		c.Where == whereOf(in.Where) && c.Sort == string(q.Sort) && c.Desc == q.Desc && c.Unopened == q.Unopened && c.Unshown == q.Unshown
 	if !same {

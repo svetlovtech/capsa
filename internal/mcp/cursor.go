@@ -42,8 +42,9 @@ type cursor struct {
 	Where string `json:"w,omitempty"`
 	// A concept listing by reads (memory_list): the four inputs it was asked by — q the sort, o the
 	// descending way, u unopened and h unshown — and where it stopped at the row's own figure: v for
-	// the three counts and t for the stamp. None of them is the listing by the path, ascending and
-	// unfiltered, so a cursor made before them is its own still.
+	// the three counts and t for the stamp. None of them is the listing by the path, descending or
+	// filtered, so a cursor made before them is the listing by the path, ascending — and listAfter
+	// reads an absent q as that.
 	Sort     string `json:"q,omitempty"`
 	Desc     bool   `json:"o,omitempty"`
 	Unopened bool   `json:"u,omitempty"`

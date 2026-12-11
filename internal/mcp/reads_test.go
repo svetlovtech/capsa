@@ -1,14 +1,22 @@
 package mcp
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // readsTest seeds four notes, then reads two of them: a is opened twice by memory_get, and b stands once at
@@ -213,7 +221,8 @@ func TestGetAnswersReads(t *testing.T) {
 	assert.Equal(t, float64(5), a["opened"], "five calls, five openings")
 
 	// A read that is refused counts nothing; the one that follows sees none of them.
-	for _, args := range []string{`{"bundle":"ops","path":"notes/ghost"}`, `{"bundle":"ops","path":"notes/a","section":"Missing"}`, `{"bundle":"beta","path":"notes/a"}`} {
+	for _, args := range []string{`{"bundle":"ops","path":"notes/ghost"}`, `{"bundle":"ops","path":"notes/a","section":"Missing"}`, `{"bundle":"beta","path":"notes/a"}`,
+		`{"bundle":"ops","path":"notes/a","offset":100000}`, `{"bundle":"ops","path":"notes/a","section":"Two","offset":100000}`} {
 		e.fails(toolMemoryGet, args)
 	}
 	a = reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a"}`))
@@ -230,4 +239,70 @@ func TestGetAnswersReads(t *testing.T) {
 	delete(b, "last_opened_at")
 	assert.Equal(t, map[string]any{"shown_vector": float64(0), "shown_word": float64(1), "shown_w": float64(1000), "opened": float64(1),
 		"rank_weight": float64(1), "use": float64(2)}, b, "one first place and one opening: use weighs them alike")
+}
+
+// noNear is a store whose near pass fails: what memory_get with near: true meets when the edges
+// cannot be read.
+type noNear struct{ store.Store }
+
+func (noNear) NearOf(context.Context, int64, string, int) ([]store.NearEdge, bool, error) {
+	return nil, false, errors.New("the near edges are not readable")
+}
+
+// memory_get counts its opening once the call is one it answers: an offset past the end — of the
+// file or of a section — and a near pass that fails are refused calls, and a refused request counts
+// nothing. The call that follows sees none of them.
+func TestGetCountsAnOpeningAfterItsChecks(t *testing.T) {
+	svc := service.New(noNear{teststore.Store(t)}, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	plain, _, err := svc.CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeRead, store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	tok, err := svc.Authenticate(t.Context(), plain)
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), tok, opsBundle, "notes/a", "---\ntype: Note\ntitle: a\n---\n## One\n\nFirst.\n")
+	require.NoError(t, err)
+	e := &endpoint{t: t, url: served(t, New(svc, Options{Version: testVersion})), token: plain}
+	opened := func() float64 {
+		r, ok := e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a"}`)["reads"].(map[string]any)
+		require.True(t, ok, "memory_get answers reads")
+		n, ok := r["opened"].(float64)
+		require.True(t, ok, "opened is a count: %v", r["opened"])
+		return n
+	}
+	require.Equal(t, float64(1), opened(), "the first call is the first opening")
+	for _, refused := range []struct{ args, text string }{
+		{`{"bundle":"ops","path":"notes/a","near":true}`, "not readable"},
+		{`{"bundle":"ops","path":"notes/a","offset":100000}`, "past the end of the file"},
+		{`{"bundle":"ops","path":"notes/a","section":"One","offset":100000}`, "past the end of the section"},
+	} {
+		assert.Contains(t, e.fails(toolMemoryGet, refused.args), refused.text, refused.args)
+	}
+	assert.Equal(t, float64(2), opened(), "the refused calls counted nothing: one call of the test's own since the first")
+}
+
+// A cursor made before the sort was carried names no sort: it is the path listing's, the listing's
+// default then and now, and it continues that listing — with no sort given and with the path named.
+// On any other listing it is refused, as a cursor of another listing is.
+func TestListAfterReadsAnAbsentSortAsThePath(t *testing.T) {
+	// continued is where the listing asked starts after the cursor, and whether it is continued at all:
+	// a cursor of another listing is refused.
+	continued := func(prefix, extra string) (store.ReadCursor, bool) {
+		var in listInput
+		args := `{"bundle":"ops","prefix":"` + prefix + `","cursor":` + js(encodeCursor(&cursor{Bundle: "ops", Prefix: "notes/", After: "notes/a"})) + extra + `}`
+		require.NoError(t, json.Unmarshal([]byte(args), &in), args)
+		after, res := listAfter(&in)
+		return after, res == nil
+	}
+	for _, extra := range []string{``, `,"sort":"path"`, `,"order":"asc"`} {
+		after, ok := continued("notes/", extra)
+		require.True(t, ok, "the cursor continues the listing: %s", extra)
+		assert.Equal(t, "notes/a", after.Path, extra)
+	}
+	for _, extra := range []string{
+		`,"sort":"use"`, `,"sort":"opened"`, `,"sort":"last_read"`, `,"order":"desc"`, `,"unopened":true`, `,"unshown":true`, `,"include_deprecated":true`,
+	} {
+		_, ok := continued("notes/", extra)
+		assert.False(t, ok, "the cursor belongs to another listing: %s", extra)
+	}
+	_, ok := continued("other/", ``)
+	assert.False(t, ok, "the cursor names the prefix it was made for")
 }
