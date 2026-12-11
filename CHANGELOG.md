@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- **search** — the normalised words of the word search are on by default: a Russian word is found by its stem, in any case or form. `CAPSA_FTS_NORM=0` is the word search over a chunk's text as written. After an upgrade the worker of `capsa serve` gives a stored base its normalised words, and until the last chunk has them the search reads the text: nothing is found less than before. `capsa stats` counts the chunks that wait (`words_waiting`).
+
 ## [0.5.2] - 2026-12-11
 
 A patch release on 0.5.1: a server that already preloads another library starts again after `capsa init --database`, four more defects are fixed, the database's server preloads two of PostgreSQL's own libraries that show where the time goes, and the documents say what capsa is and how the data is protected.
