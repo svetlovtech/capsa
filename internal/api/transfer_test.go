@@ -632,6 +632,16 @@ func TestPlainName(t *testing.T) {
 	assert.Equal(t, http.StatusRequestEntityTooLarge, statusOf(checkEntry(hdr, 0, 1)), "the size over its bound")
 }
 
+// The status of what a reader of the archive answered: the body over its bound alone is 413; the rest — a
+// body that is not gzip, not a tar archive or one that ends early — is 400. The bound itself is
+// http.MaxBytesReader's at maxImportBytes; a body that reaches it is not made here.
+func TestReaderError(t *testing.T) {
+	assert.Equal(t, http.StatusRequestEntityTooLarge, statusOf(readerError(&http.MaxBytesError{Limit: maxImportBytes})), "the body over its bound")
+	for _, err := range []error{io.ErrUnexpectedEOF, gzip.ErrHeader, tar.ErrHeader} {
+		assert.Equal(t, http.StatusBadRequest, statusOf(readerError(err)), "%v", err)
+	}
+}
+
 // TestV1ImportNamesUnderDot: an archive made as tar -C dir . names every entry ./… — the prefix is
 // taken off, a directory entry is ignored, and the bundle is the one the plain names give.
 func TestV1ImportNamesUnderDot(t *testing.T) {

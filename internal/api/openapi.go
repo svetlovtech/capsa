@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"reflect"
 	"strconv"
 	"strings"
@@ -60,7 +61,7 @@ type opDoc struct {
 	// refuses is what the operation answers 400 for beside the common causes, or empty.
 	refuses string
 	// archive says the operation carries a bundle as an archive in gzip in place of JSON: a POST takes it
-	// as its body, a GET answers with it.
+	// as its body and answers its counts as JSON, a GET takes no body and answers with it.
 	archive bool
 }
 
@@ -171,9 +172,14 @@ func pathParamType(name string) string {
 }
 
 // operationBody is the operation's requestBody — the handler's type as a
-// JSON Schema under application/json — and nil for a line with no body.
+// JSON Schema under application/json, the archive an import takes under
+// application/gzip — and nil for a line with no body: an export answers
+// the archive and takes none.
 func operationBody(rt route) (*yaml.Node, error) {
 	if rt.doc.archive {
+		if rt.method != http.MethodPost {
+			return nil, nil
+		}
 		return requiredBinary(importBodyDoc), nil
 	}
 	if rt.doc.body == nil {
@@ -191,9 +197,9 @@ func operationBody(rt route) (*yaml.Node, error) {
 
 // operationResponses is the operation's answers: the line's status (200
 // when it names none) with the answer's type as a JSON Schema, and the
-// default — the body of every error.
+// default — the body of every error. An export alone answers the archive.
 func operationResponses(rt route) (*yaml.Node, error) {
-	if rt.doc.archive {
+	if rt.doc.archive && rt.method == http.MethodGet {
 		return binaryAnswer(rt), nil
 	}
 	if rt.doc.answer == nil {

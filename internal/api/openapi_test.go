@@ -69,6 +69,40 @@ func TestOpenAPIDocumentKeepsEveryMethodOfAPath(t *testing.T) {
 	}
 }
 
+// A bundle goes in as an archive and comes out as one, and the document says
+// which way: an import takes application/gzip and answers its counts as
+// JSON; an export takes no body and answers application/gzip.
+func TestOpenAPIDocumentNamesTheArchiveOfABundle(t *testing.T) {
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal(mustDocument(t), &doc))
+	paths := doc["paths"].(map[string]any)
+	imp, _ := paths["/api/v1/bundles/{slug}/import"].(map[string]any)["post"].(map[string]any)
+	exp, _ := paths["/api/v1/bundles/{slug}/export"].(map[string]any)["get"].(map[string]any)
+	require.NotNil(t, imp, "the import is in the document")
+	require.NotNil(t, exp, "the export is in the document")
+
+	body, ok := imp["requestBody"].(map[string]any)
+	require.True(t, ok, "an import takes the archive as its body")
+	required, _ := body["required"].(bool)
+	require.True(t, required)
+	require.Contains(t, body["content"], mimeGzip)
+	require.NotContains(t, body["content"], mimeJSON)
+
+	content := imp["responses"].(map[string]any)["200"].(map[string]any)["content"]
+	require.Contains(t, content, mimeJSON, "an import answers its counts as JSON")
+	require.NotContains(t, content, mimeGzip, "the archive is the export's answer, never the import's")
+	schema := content.(map[string]any)[mimeJSON].(map[string]any)["schema"].(map[string]any)
+	properties, _ := schema["properties"].(map[string]any)
+	for _, name := range []string{"concepts", "created", "complete"} {
+		require.Contains(t, properties, name, "the answer is the import's counts")
+	}
+
+	require.NotContains(t, exp, "requestBody", "an export takes no body")
+	content = exp["responses"].(map[string]any)["200"].(map[string]any)["content"]
+	require.Contains(t, content, mimeGzip, "an export answers the archive")
+	require.NotContains(t, content, mimeJSON)
+}
+
 // TestRouteTable pins the table against the two APIs: every line is under
 // /api/admin; a line of /api/v1 carries the least scope that fits it —
 // read for a read, write for a write — and a document with an answer; a
