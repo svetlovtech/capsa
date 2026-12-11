@@ -34,8 +34,9 @@ func (s *Store) usableVector(v []float32) bool {
 
 // SetChunkEmbeddings stores the vectors of a concept's chunks — ords[i] takes vecs[i] — under the concept's
 // version: a late answer, for a concept rewritten meanwhile, sets nothing. A chunk takes a vector only while it is
-// pending for the model. Every vector is checked before anything is sent; one unusable refuses the call and nothing
-// is written. The count is the chunks set.
+// pending for the model, and only while no adoption replaced the model. One transaction of its own, under the
+// adoption's lock (lockAdoption). Every vector is checked before anything is sent; one unusable refuses the call
+// and nothing is written. The count is the chunks set.
 func (s *Store) SetChunkEmbeddings(ctx context.Context, conceptID int64, version int, model string, ords []int, vecs [][]float32) (int, error) {
 	if len(ords) != len(vecs) {
 		return 0, fmt.Errorf("store embeddings: %d ords for %d vectors", len(ords), len(vecs))
@@ -45,25 +46,37 @@ func (s *Store) SetChunkEmbeddings(ctx context.Context, conceptID int64, version
 			return 0, fmt.Errorf("store embeddings: chunk %d has an unusable vector (length %d, NaN, Inf or all zero; the width is %d)", ord, len(vecs[i]), s.dim)
 		}
 	}
-	return setVectors(ctx, s.db, "store embeddings", conceptID, version, model, ords, vecs)
+	const op = "store embeddings"
+	stored := 0
+	err := s.transact(ctx, func(tx *sql.Tx) error {
+		if err := lockAdoption(ctx, tx, op); err != nil {
+			return err
+		}
+		n, err := setVectors(ctx, tx, op, conceptID, version, model, ords, vecs)
+		stored = n
+		return err
+	})
+	return stored, err
 }
 
-// execer is what setVectors asks of: the pool, or the transaction of a write.
-type execer interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
+// adoptedOnly is setVectors' guard on the marker of the adoption: the write stands while the marker is absent or
+// names the model the vectors were made by. The statement reads the marker in its own snapshot, so a write that
+// stands after an adoption sees the model the adoption wrote and stores nothing under the one it replaced.
+const adoptedOnly = ` AND NOT EXISTS (SELECT 1 FROM meta WHERE name = '` + embeddingModelMarker + `' AND value <> $%d)`
 
-// setVectors is one statement: each chunk named takes its vector and the model that made it, and leaves the page of
-// the pending — only while the concept stands at the version and the chunk is pending for the model. The count is
-// the chunks it set.
-func setVectors(ctx context.Context, q execer, op string, conceptID int64, version int, model string, ords []int, vecs [][]float32) (int, error) {
+// setVectors is one statement of a transaction that holds the adoption's lock: each chunk named takes its vector
+// and the model that made it, and leaves the page of the pending — only while the concept stands at the version,
+// the chunk is pending for the model, and no adoption replaced the model (adoptedOnly). A chunk that takes
+// nothing here is the adopted model's to make again, and the next pass lists it. The count is the chunks it set.
+func setVectors(ctx context.Context, tx *sql.Tx, op string, conceptID int64, version int, model string, ords []int, vecs [][]float32) (int, error) {
 	if len(ords) == 0 {
 		return 0, nil
 	}
-	res, err := q.ExecContext(ctx, `UPDATE chunks k SET embedding = v.vec, embedding_model = $3, pending = false, queued = NULL
+	//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
+	res, err := tx.ExecContext(ctx, `UPDATE chunks k SET embedding = v.vec, embedding_model = $3, pending = false, queued = NULL
 		FROM unnest($4::int[], $5::vector[]) AS v(ord, vec)
 		WHERE k.concept_id = $1 AND k.ord = v.ord AND $2 = (SELECT c.version FROM concepts c WHERE c.id = $1)
-			AND `+fmt.Sprintf(chunkPending, "k", 3),
+			AND `+fmt.Sprintf(chunkPending, "k", 3)+fmt.Sprintf(adoptedOnly, 3),
 		conceptID, version, model, ords, vectorArray(vecs))
 	if err != nil {
 		return 0, fmt.Errorf("%s: %w", op, mapErr(err))
@@ -98,9 +111,12 @@ func vectorOf(text string) ([]float32, error) {
 }
 
 // StoreChunkVectors stores the vectors of concepts' chunks as the indexer does, each under its concept's version:
-// the sidecar of an import. One transaction holds everything the caller gives it, so it stands whole or none of it
-// does; awaited has nothing to decide here, a call that returns has committed. No audit row. Every vector is
-// checked before anything is written; one unusable refuses the page.
+// the sidecar of an import, whose identity is the configured model's. One transaction holds everything the caller
+// gives it, so it stands whole or none of it does, under the adoption's lock as every write of a vector is
+// (lockAdoption): a record is taken while its chunk is pending for the identity and no adoption replaced it;
+// under a model an adoption replaced nothing is taken and the chunks wait for the indexer. awaited has nothing to
+// decide here, a call that returns has committed. No audit row. Every vector is checked before anything is
+// written; one unusable refuses the page.
 func (s *Store) StoreChunkVectors(ctx context.Context, identity string, in []store.ConceptVectorsIn, _ bool) (int, error) {
 	if len(in) == 0 {
 		return 0, nil
@@ -120,6 +136,9 @@ func (s *Store) StoreChunkVectors(ctx context.Context, identity string, in []sto
 	}
 	stored := 0
 	err := s.transact(ctx, func(tx *sql.Tx) error {
+		if err := lockAdoption(ctx, tx, "store vectors"); err != nil {
+			return err
+		}
 		for _, c := range in {
 			n, err := setVectors(ctx, tx, "store vectors", c.ID, c.Version, identity, c.Ords, c.Vectors)
 			stored += n

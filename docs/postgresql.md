@@ -155,8 +155,13 @@ A refused write writes no row, and a row that cannot be written takes the write
 back with it. A write of unchanged content writes no version and changes no row;
 its audit row alone is written, when there is one. A write whose statement found
 the concept moved on since its read is read again and sent again, four times at
-most, and answers the conflict then. `WriteOptions.Handoff` is the note the write
-carries (§9): inserted in the write's transaction, before the audit row.
+most, and answers the conflict then. A write that was the victim of a cycle of
+locks — with an adoption, with a bundle's deletion — is sent again the same way:
+the server answers 40P01 and nothing of the write stands; after the fourth round
+the write answers the deadlock. An adoption and a bundle's deletion, the other
+side of either cycle, take their round again under the same bound.
+`WriteOptions.Handoff` is the note the write carries (§9): inserted in the write's
+transaction, before the audit row.
 
 A created concept waits for the near pass. A changed write drops the near edges
 of both ends and makes both wait again, each under its own key. The lease rules
@@ -188,7 +193,10 @@ itself.
 vector of another width than the store's is refused before anything is sent. A
 chunk records the model that made its vector. `SetChunkEmbeddings` is the
 indexer's write: it stores a vector on a chunk pending for the model alone, under
-the concept's version, and writes no audit row. A chunk with no vector, or one
+the concept's version, and writes no audit row. The write is one transaction
+under the adoption's lock, and it stores nothing under a model an adoption
+replaced: a late answer of that model leaves the chunk in the page of the
+adopted one. A chunk with no vector, or one
 another or no recorded model made, is pending.
 
 The page of the pending chunks adopts the model before it is read. An adoption

@@ -182,8 +182,13 @@ func (s *Store) ListBundles(ctx context.Context, model string) ([]store.BundleWi
 // DeleteBundle removes a bundle with everything that hangs under it — its concepts with their chunks, versions,
 // links and notes — and records its row in the same transaction: a row that cannot be written takes the deletion
 // back with it. An unknown slug is ErrNotFound; the audit rows and the tags outlive the bundle.
+//
+// The locks: the bundle's row, then its concepts' rows one by one, as the cascade reaches them. A write holds its
+// own concept's row and then asks for a link's target under FOR KEY SHARE (changeConcept): holding a row the
+// cascade waits for while it waits for a row the cascade took, the write stands in a cycle with the deletion. The
+// server breaks it (40P01) and the transaction that was the victim takes the round again.
 func (s *Store) DeleteBundle(ctx context.Context, slug string, audit *store.AuditRow) error {
-	err := s.transact(ctx, func(tx *sql.Tx) error {
+	err := s.transactAgain(ctx, func(tx *sql.Tx) error {
 		var id string
 		if err := tx.QueryRowContext(ctx, `SELECT id FROM bundles WHERE slug = $1 FOR UPDATE`, slug).Scan(&id); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
