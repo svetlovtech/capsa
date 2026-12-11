@@ -322,12 +322,18 @@ jobs:
           packages=(./cmd/capsa/ . ./internal/adminui/ ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/)
           status=0
           # No server is configured. Where Docker is (the Linux control) a test that needs one would start a
-          # container of the default image instead of skipping: for the tests alone Docker is out of the PATH,
-          # and they skip as on the other two runners.
-          test_path="$PATH"
-          if docker="$(command -v docker)"; then
-            test_path="$(printf '%s\n' "$PATH" | tr ':' '\n' | grep -v -x -F "$(dirname "$docker")" | paste -sd:)"
-          fi
+          # container of the default image instead of skipping: for the tests alone every directory of the PATH
+          # that holds a docker leaves it, and they skip as on a runner without it.
+          test_path=""
+          kept=0
+          IFS=: read -r -a path_entries <<< "$PATH"
+          for entry in "${path_entries[@]}"; do
+            if [[ -n "$entry" && ! -x "$entry/docker" && ! -x "$entry/docker.exe" ]]; then
+              test_path="${test_path:+$test_path:}$entry"
+              kept=$((kept + 1))
+            fi
+          done
+          echo "directories of the PATH with a docker, out of the tests' PATH: $((${#path_entries[@]} - kept))"
           PATH="$test_path" go test -json -count=1 "${packages[@]}" > tests.json || status=$?
           go list -f '{{.ImportPath}} {{.Dir}}' "${packages[@]}" > packages.txt
           py=""
