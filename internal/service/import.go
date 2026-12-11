@@ -659,6 +659,10 @@ func (r *importRun) row(ctx context.Context) (*ImportStats, error) {
 			return nil, err
 		}
 		if err := r.s.repo.Audit(ctx, "", r.actor, "bundle.import", r.bundle.ID, r.root, detail); err != nil {
+			// The row did not land, so nothing durable says the run is
+			// complete: the stats say so too, and the same command finishes
+			// the work.
+			r.st.Complete = false
 			return r.st, fmt.Errorf("import bundle: %w", err)
 		}
 	}
