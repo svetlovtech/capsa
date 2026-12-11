@@ -363,7 +363,8 @@ agent's run has ended — a clean tree proves nothing about a running one.
 8. **Tests come in kinds, and a test says its kind by what it calls — never by
    its name alone**:
    - Unit — no server: the logic under an interface, `embed.NewFake`,
-     `httptest`. A unit test never imports `internal/testdb`.
+     `httptest`. A unit test never imports `internal/testdb`. A fuzz target
+     (`FuzzX`, its seeds by `f.Add`) is a unit test.
    - With the test server — `testdb.NewPG(t)` gives the store's tests an empty
      database; never `t.Parallel()`; the package carries
      `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`. Without a server

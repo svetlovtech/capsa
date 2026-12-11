@@ -37,6 +37,8 @@ func (c Chunk) Input() string {
 // ChunkBody splits a markdown body into chunks of Min..Max bytes along its ATX headings (a `#` inside
 // a code fence is not one). Small sections are packed in document order until they reach Min; a long
 // one is cut at paragraph boundaries outside code fences, an oversized paragraph at line boundaries.
+// A rune is never cut: one wider than Max is a piece of its own, so a chunk may be wider than Max by
+// less than one rune.
 func ChunkBody(body string, opt ChunkOptions) []Chunk {
 	if opt.Min <= 0 || opt.Max <= opt.Min {
 		opt = DefaultChunkOptions()
@@ -414,12 +416,20 @@ func cutParagraph(p string, maxSize int) []string {
 	return parts
 }
 
+// lastSpaceBefore is where a line longer than maxSize is cut: before its last space under maxSize,
+// else at maxSize stepped back to the start of the rune that holds it. When the step reaches the
+// line's first byte, the bound leaves no start to cut at: the first rune is a piece of its own, cut
+// at its width (an invalid byte is one byte), so a cut always consumes something and never splits a
+// rune.
 func lastSpaceBefore(s string, maxSize int) int {
 	cut := strings.LastIndexByte(s[:maxSize], ' ')
 	if cut <= 0 {
 		cut = maxSize
 		for cut > 0 && !utf8.RuneStart(s[cut]) {
 			cut--
+		}
+		if cut == 0 {
+			_, cut = utf8.DecodeRuneInString(s)
 		}
 	}
 	return cut
