@@ -252,6 +252,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.IntVarP(&in.limit, "limit", "l", eval.DefaultLimit, "hits a question asks for, 1 to 50")
 	f.StringVarP(&in.out, "out", "o", "", "write <UTC time>-<mode>.json and last.json under this directory")
 	f.BoolVar(&in.noImport, "no-import", false, "the bundle is stored already: ask the questions, import nothing")
+	f.BoolVar(&in.restrict, "restrict", false, "ask every search as a token restricted to the bundle --slug names is asked over /mcp: what that bundle's agent sees while other bundles are stored beside it")
 	f.StringVar(&in.split, "split", "", "the dev/holdout split of the question set (eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
 	f.StringVar(&in.arm, "arm", "", "a second ranking over what the search returned, no model in it: "+strings.Join(slices.Concat(eval.Arms, eval.PPRArms, eval.SubstrArms, eval.ShapeArms), "|")+", the fusions each with +"+eval.Cut05+", or several apart by commas, asked in one process; the fusions ask the vectors and the words")
 	f.StringVar(&in.gate, "gate", "", "the gate file the run is judged by (a JSON file written before the run, as docs/benchmark.md, \"The gate\", says): its SHA-256 is recorded in the run's JSON; with a list of arms or of priors, as many files as of them, apart by commas")
@@ -267,7 +268,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 type evalRunFlags struct {
 	corpus, questions, slug, mode, rerank, out, raw, split, gate, arm, prior, baseline string
 	limit, contextTokens                                                               int
-	wrap, noImport, allowSecrets                                                       bool
+	wrap, noImport, allowSecrets, restrict                                             bool
 }
 
 // evalRun is one `eval run` in progress.
@@ -593,8 +594,8 @@ func (r *evalRun) options(noImport bool, a *eval.Fusion, p *eval.Prior, g *eval.
 	in := &r.flags
 	return &eval.Options{
 		Corpus: in.corpus, Questions: r.questions, Slug: r.slug, Mode: in.mode, Limit: in.limit, NoImport: noImport, Wrap: in.wrap,
-		AllowSecrets: in.allowSecrets,
-		Actor:        "cli:eval", Reranker: r.asked, Version: buildVersion(), Commit: buildCommit(), Configuration: r.recorded, Split: r.split, Gate: g, Arm: a,
+		AllowSecrets: in.allowSecrets, Restrict: in.restrict,
+		Actor: "cli:eval", Reranker: r.asked, Version: buildVersion(), Commit: buildCommit(), Configuration: r.recorded, Split: r.split, Gate: g, Arm: a,
 		Prior: p, Baseline: r.base, ContextTokens: in.contextTokens, Literal: r.literal, Shape: shape,
 		// The chunks the import left pending are embedded before a question is asked;
 		// the word search waits for no vector, so its note is not printed.
