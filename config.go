@@ -72,6 +72,10 @@ const (
 // password, so it is masked wherever capsa quotes it.
 const envDatabaseURL = "CAPSA_DATABASE_URL"
 
+// envServerURL names a capsa server this binary is the client of (CAPSA_SERVER_URL): set, `capsa mcp` is the
+// bridge from stdio to its /mcp, and no database is opened. It is no secret: it may not carry user information.
+const envServerURL = "CAPSA_SERVER_URL"
+
 // Database is one PostgreSQL database of the table, meant for content. The home is not among them.
 type Database struct {
 	// Name is how a bundle's slug names it: 1 to 32 runes of a-z, 0-9, - and _, and never "home".
@@ -103,6 +107,9 @@ type Config struct {
 	// DatabaseURL is the PostgreSQL database capsa opens (CAPSA_DATABASE_URL): a connection string in the URL
 	// form, which may carry a password.
 	DatabaseURL string
+	// ServerURL is the capsa server this binary is the client of (CAPSA_SERVER_URL): a base address — a scheme,
+	// a host and a port at most. Set alone, no database is opened and `capsa mcp` is the bridge to its /mcp.
+	ServerURL string
 	// Databases are the other PostgreSQL databases of the installation (CAPSA_DATABASES), in the order named: each
 	// meant for content — nothing is stored in or read from one yet — at the connection string that is its own
 	// credentials. The home — the database CAPSA_DATABASE_URL names, which holds the installation — is not among
@@ -364,6 +371,7 @@ func defaultConfig() Config {
 	model := envOr("CAPSA_EMBEDDINGS_MODEL", defaultEmbeddingsModel)
 	return Config{
 		DatabaseURL:                strings.TrimSpace(os.Getenv(envDatabaseURL)),
+		ServerURL:                  strings.TrimSpace(os.Getenv(envServerURL)),
 		HTTPAddr:                   envOr("CAPSA_HTTP_ADDR", defaultHTTPAddr),
 		LogLevel:                   envOr("CAPSA_LOG_LEVEL", "info"),
 		LogFormat:                  envOr("CAPSA_LOG_FORMAT", "text"),
@@ -688,19 +696,49 @@ func (c *Config) validatePrices() error {
 	return nil
 }
 
-// validateDoor: the database's connection string is in the form the door opens, and no setting of a
-// store capsa no longer reads is set. Its value is not echoed: it may carry a password.
+// validateDoor: the database's connection string is in the form the door opens, a named server is an
+// address of the right shape, and no setting of a store capsa no longer reads is set. Their values are
+// not echoed: the database's may carry a password.
 func (c *Config) validateDoor() error {
 	for _, name := range removedSettings() {
 		if os.Getenv(name) != "" {
 			return fmt.Errorf("%s was removed: capsa stores on PostgreSQL; name %s (a postgres:// address)", name, envDatabaseURL)
 		}
 	}
-	if c.DatabaseURL == "" {
-		return errors.New("CAPSA_DATABASE_URL is required (postgres://user:password@host:5432/database)")
+	if c.DatabaseURL == "" && c.ServerURL == "" {
+		return errors.New("CAPSA_DATABASE_URL is required (postgres://user:password@host:5432/database) unless " + envServerURL + " names a server this binary is the client of")
 	}
-	if err := postgres.CheckURL(c.DatabaseURL); err != nil {
-		return fmt.Errorf("CAPSA_DATABASE_URL %w", err)
+	if c.DatabaseURL != "" {
+		if err := postgres.CheckURL(c.DatabaseURL); err != nil {
+			return fmt.Errorf("CAPSA_DATABASE_URL %w", err)
+		}
+	}
+	return c.validateServerURL()
+}
+
+// validateServerURL: the address names a server and nothing more. The error names the setting and
+// the rule, never the value.
+func (c *Config) validateServerURL() error {
+	if c.ServerURL == "" {
+		return nil
+	}
+	u, err := url.Parse(c.ServerURL)
+	switch {
+	case err != nil, (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
+		return fmt.Errorf("%s must be a base address with the scheme http or https and a host (http://127.0.0.1:8116, https://capsa.example.com)", envServerURL)
+	case u.User != nil:
+		return fmt.Errorf("%s must not carry user information: the token is set apart, in CAPSA_TOKEN", envServerURL)
+	case u.Path != "" || u.RawQuery != "" || u.Fragment != "":
+		return fmt.Errorf("%s must name the server alone: no path, no query, no fragment", envServerURL)
+	}
+	return nil
+}
+
+// OneDoor refuses a configuration that names both doors — a database and a server: a command walks
+// through one at a time, and `capsa mcp` asks this first.
+func (c *Config) OneDoor() error {
+	if c.DatabaseURL != "" && c.ServerURL != "" {
+		return fmt.Errorf("%s and %s are both set: one door at a time — unset the one this machine does not use", envDatabaseURL, envServerURL)
 	}
 	return nil
 }

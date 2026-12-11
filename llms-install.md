@@ -36,7 +36,7 @@ Commands read the default home's env file (`~/.config/capsa/.env`) with no `ENV_
 capsa token create --name <client>-<user> --scopes read,write --client opencode --apply
 ```
 
-The answer carries the entry with the token in it, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` the client's own command adds it, for `opencode`, `claude-code` and `codex`. The token is in neither the command line nor the file: set it in the client's environment first. `codex` over `--transport stdio` has no reference: there the token is in both. By hand, Cursor, Windsurf and Cline:
+The answer carries the entry with the token in it, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` the client's own command adds it, for `opencode`, `claude-code` and `codex`. The token is in neither the command line nor the file: set it in the client's environment first. `codex` over `--transport stdio` has no reference: there the token is in both. On macOS and Windows the binary is a client: `capsa mcp` with `CAPSA_SERVER_URL` and `CAPSA_TOKEN` bridges stdio to a server. By hand, Cursor, Windsurf and Cline:
 
 ```json
 {
