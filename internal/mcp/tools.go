@@ -127,6 +127,9 @@ type searchInput struct {
 	PathPrefix string `json:"path_prefix"`
 	// Stale keeps the stale hits (only), leaves them out (exclude) or either (any, the default).
 	Stale store.StaleFilter `json:"stale"`
+	// Mode names the leg the search asks for: hybrid, the default, asks both and fuses
+	// them; vector and word ask one. Empty is the default.
+	Mode string `json:"mode"`
 	// CreatedAfter and CreatedBefore narrow the search to the concepts first written in the store at or
 	// after the one and at or before the other; absent is that side open.
 	CreatedAfter  *string `json:"created_after"`
@@ -474,7 +477,7 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	r, err := s.svc.Search(ctx, tok, &service.Query{
 		Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags,
 		IncludeNotCurrent: in.IncludeDeprecated, Limit: in.Limit, PathPrefix: in.PathPrefix, Stale: in.Stale,
-		CreatedAfter: after, CreatedBefore: before,
+		Mode: in.Mode, CreatedAfter: after, CreatedBefore: before,
 	})
 	if err != nil {
 		return fail("memory_search", err), out, nil

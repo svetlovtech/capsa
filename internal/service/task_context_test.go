@@ -125,7 +125,7 @@ func TestTaskContextAnswersTheNearestConceptsAndTheDependencies(t *testing.T) {
 
 	got, err := svc.TaskContext(t.Context(), reader, contextSlug, "tasks/waiting")
 	require.NoError(t, err)
-	assert.Equal(t, ModeVector, got.Mode, "no reranker on this path")
+	assert.Equal(t, ModeHybrid, got.Mode, "no reranker on this path")
 	assert.Equal(t, seen, rr.seen, "the reranker saw nothing of the context's search")
 	assert.Empty(t, got.Fallback)
 	require.Len(t, got.Related, taskContextHits, "the nearest five, and no more")

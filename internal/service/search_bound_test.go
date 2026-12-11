@@ -28,7 +28,7 @@ func TestSearchRefusesAQueryOverItsBound(t *testing.T) {
 		{"the space trimming would take", " " + strings.Repeat("a", MaxQueryRunes) + " "},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			for _, mode := range []string{ModeVector, ModeWord} {
+			for _, mode := range []string{ModeHybrid, ModeVector, ModeWord} {
 				_, err := svc.Search(t.Context(), reader, &Query{Text: c.text, Mode: mode})
 				require.ErrorIs(t, err, ErrQueryTooLong, mode)
 				assert.Equal(t, 1, strings.Count(err.Error(), "characters"), "the error names the bound and the count")

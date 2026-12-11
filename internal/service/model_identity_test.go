@@ -36,7 +36,7 @@ func TestAModelSwitchIsRefusedThenHealed(t *testing.T) {
 		_, _, err := svc.PutConcept(ctx, writer, "kb", p, "---\ntype: Playbook\n---\n# "+p+"\n\n"+p+" the "+p+" thing\n")
 		require.NoError(t, err)
 	}
-	res, err := svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb"})
+	res, err := svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb", Mode: ModeVector})
 	require.NoError(t, err)
 	require.Equal(t, "vector", res.Mode)
 	require.NotEmpty(t, res.Hits)
@@ -44,7 +44,7 @@ func TestAModelSwitchIsRefusedThenHealed(t *testing.T) {
 
 	// The switch: the provider now answers to another model's name.
 	svc.embed = &renamedProvider{Provider: fake, name: fixtureOtherModel}
-	res, err = svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb"})
+	res, err = svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb", Mode: ModeVector})
 	require.NoError(t, err)
 	assert.Equal(t, "vector", res.Mode)
 	assert.Empty(t, res.Hits, "refused rather than mixed: no vector of the old model is ranked")
@@ -137,7 +137,7 @@ func TestALegacyVectorKeepsBeingRanked(t *testing.T) {
 		map[string]any{fixtureKey: "kb/legacy"})
 	require.NoError(t, err)
 	paths := func(q string) []string {
-		res, err := svc.Search(ctx, writer, &Query{Text: q, Bundle: "kb"})
+		res, err := svc.Search(ctx, writer, &Query{Text: q, Bundle: "kb", Mode: ModeVector})
 		require.NoError(t, err)
 		require.Equal(t, "vector", res.Mode)
 		out := make([]string, 0, len(res.Hits))

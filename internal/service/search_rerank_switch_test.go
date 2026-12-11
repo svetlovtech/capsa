@@ -60,7 +60,7 @@ func TestSearchRerankSwitchPerMode(t *testing.T) {
 		require.NoError(t, err)
 	}
 	plain := New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
-	for _, mode := range []string{ModeVector, ModeWord} {
+	for _, mode := range []string{ModeHybrid, ModeVector, ModeWord} {
 		base, err := plain.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: mode})
 		require.NoError(t, err)
 		for _, on := range []bool{true, false} {
@@ -147,7 +147,7 @@ func TestSearchRerankerOverItsBound(t *testing.T) {
 		_, _, err := svc.PutConcept(t.Context(), writer, "kb", path, "---\ntype: Note\n---\n"+text+"\n")
 		require.NoError(t, err)
 	}
-	res, err := svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
+	res, err := svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: ModeVector})
 	require.NoError(t, err)
 	assert.Equal(t, ModeVector, res.Mode, "the vector order stands")
 	assert.Contains(t, res.Fallback, "reranker failed")

@@ -247,7 +247,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.StringVar(&in.corpus, "corpus", "", "the bundle's directory, imported under --slug (optional with --no-import: --slug names what is stored)")
 	f.StringVar(&in.questions, "questions", "", "the question set: a JSON list of {id, question, category, gold}")
 	f.StringVar(&in.slug, "slug", "", "the bundle the corpus is imported under (default eval-<the directory's name>; required with --no-import and no --corpus)")
-	f.StringVarP(&in.mode, "mode", "m", eval.ModeVector, "the search asked: "+eval.ModeVector+" (the configured embeddings model) or "+eval.ModeFTS+" (the words, no endpoint)")
+	f.StringVarP(&in.mode, "mode", "m", eval.ModeVector, "the search asked: "+eval.ModeVector+" (the configured embeddings model), "+eval.ModeHybrid+" (both, fused by reciprocal rank — the server's default) or "+eval.ModeFTS+" (the words, no endpoint)")
 	f.StringVar(&in.rerank, "rerank", "", "the reranker's model, on CAPSA_RERANK_BASE_URL, asked for on every question whatever CAPSA_RERANK_VECTOR says; "+noRerank+" for none (default: as configured)")
 	f.IntVarP(&in.limit, "limit", "l", eval.DefaultLimit, "hits a question asks for, 1 to 50")
 	f.StringVarP(&in.out, "out", "o", "", "write <UTC time>-<mode>.json and last.json under this directory")
@@ -374,8 +374,8 @@ func (in *evalRunFlags) checkInputs(base string) error {
 
 func (in *evalRunFlags) checkSearch() error {
 	switch {
-	case in.mode != eval.ModeVector && in.mode != eval.ModeFTS:
-		return usagef("--mode is %s or %s", eval.ModeVector, eval.ModeFTS)
+	case in.mode != eval.ModeVector && in.mode != eval.ModeFTS && in.mode != eval.ModeHybrid:
+		return usagef("--mode is %s, %s or %s", eval.ModeVector, eval.ModeHybrid, eval.ModeFTS)
 	case in.limit < 1 || in.limit > 50:
 		return usagef("--limit is 1 to 50")
 	}

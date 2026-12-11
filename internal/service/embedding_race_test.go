@@ -67,7 +67,7 @@ func TestALateEmbeddingDoesNotLandOnANewerText(t *testing.T) {
 	// A's answer arrives: for a version that is not the concept's any more.
 	freeA()
 	require.NoError(t, <-done)
-	res, err := svc.Search(ctx, writer, &Query{Text: "beta words here", Bundle: f.slug})
+	res, err := svc.Search(ctx, writer, &Query{Text: "beta words here", Bundle: f.slug, Mode: ModeVector})
 	require.NoError(t, err)
 	require.Len(t, res.Hits, 1)
 	assert.Equal(t, "vector", res.Mode)
@@ -94,7 +94,7 @@ func TestALateEmbeddingDoesNotLandOnANewerText(t *testing.T) {
 	pending, err = f.repo.ListPendingChunksOf(ctx, f.id(t, notePathB), "fake")
 	require.NoError(t, err)
 	assert.Len(t, pending, 1, "A's answer did not land on it: still pending, for the worker")
-	res, err = svc.Search(ctx, writer, &Query{Text: "gamma words here", Bundle: f.slug})
+	res, err = svc.Search(ctx, writer, &Query{Text: "gamma words here", Bundle: f.slug, Mode: ModeVector})
 	require.NoError(t, err)
 	for _, h := range res.Hits {
 		assert.NotEqual(t, notePathB, h.Path, "the previous text's meaning is not what the concept is found by")
@@ -143,7 +143,7 @@ func TestAnEditReEmbedsOnlyTheChangedChunk(t *testing.T) {
 	pending, err := f.repo.ListPendingChunksOf(t.Context(), f.id(t, "notes/long"), "fake")
 	require.NoError(t, err)
 	assert.Empty(t, pending)
-	res, err := svc.Search(t.Context(), writer, &Query{Text: "One " + strings.Repeat("wordone ", 100), Bundle: f.slug})
+	res, err := svc.Search(t.Context(), writer, &Query{Text: "One " + strings.Repeat("wordone ", 100), Bundle: f.slug, Mode: ModeVector})
 	require.NoError(t, err)
 	require.NotEmpty(t, res.Hits)
 	assert.Equal(t, "vector", res.Mode)

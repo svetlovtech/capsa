@@ -421,7 +421,7 @@ func TestMemoryTools(t *testing.T) {
 	require.NoError(t, json.Unmarshal(env.Result.StructuredContent, &structured))
 	assert.Equal(t, structured, mustJSON(t, text))
 	assert.NotContains(t, text, "\n", "compact: the text parses as the structured object")
-	assert.Contains(t, text, `"mode":"vector"`)
+	assert.Contains(t, text, `"mode":"hybrid"`)
 
 	get := e.must(toolMemoryGet, `{"bundle":"ops","path":"hosts/contabo-main"}`)
 	assert.Equal(t, conceptFile, get["content"])

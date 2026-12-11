@@ -68,7 +68,7 @@ func TestServiceLogsTheFallbackHostAtDebug(t *testing.T) {
 	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "notes/a", "---\ntype: Note\n---\nthe harbour keeps its beacon\n")
 	require.NoError(t, err, "the write's documents were embedded by the fallback")
 
-	res, err := svc.Search(t.Context(), writer, &Query{Text: "harbor beacon", Bundle: f.slug})
+	res, err := svc.Search(t.Context(), writer, &Query{Text: "harbor beacon", Bundle: f.slug, Mode: ModeVector})
 	require.NoError(t, err)
 	assert.Equal(t, "vector", res.Mode)
 	assert.Contains(t, logs.String(), "embeddings answered by the fallback endpoint")
