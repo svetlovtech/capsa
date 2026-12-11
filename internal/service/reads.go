@@ -1,0 +1,195 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"math"
+	"time"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// A concept's reads are counts of use, answered to the one who curates: they rank nothing and judge nothing. The
+// store keeps the counts; the two derived figures are computed here when they are answered, so nothing stored has to
+// change when a reader would weigh them otherwise.
+
+// readWeight is what one show at the first place counts: a show at a lower place counts less.
+const readWeight = 1000
+
+// readDecimals is how many decimals the two derived figures are rounded to.
+const readDecimals = 3
+
+// Reads is a concept's reads as they are answered: the four counts the store keeps, the time of the last show and of
+// the last opening (each absent until it first happens), and two figures computed from the counts. RankWeight is the
+// mean place of the shows: one when the concept was always first, a half at the third place. Use weighs a direct read
+// like one first place. Use is a key to sort by and never a verdict: every input of it stands in this object.
+type Reads struct {
+	ShownVector  int64      `json:"shown_vector"`
+	ShownWord    int64      `json:"shown_word"`
+	ShownW       int64      `json:"shown_w"`
+	Opened       int64      `json:"opened"`
+	LastShownAt  *time.Time `json:"last_shown_at,omitempty"`
+	LastOpenedAt *time.Time `json:"last_opened_at,omitempty"`
+	RankWeight   float64    `json:"rank_weight"`
+	Use          float64    `json:"use"`
+}
+
+// readsOf computes a concept's reads from what the store keeps. A concept that was never read answers zeros and no
+// stamp: there is no row to read, and the zero of the store's Reads is what it has.
+func readsOf(r store.Reads) Reads {
+	out := Reads{ShownVector: r.ShownVector, ShownWord: r.ShownWord, ShownW: r.ShownW, Opened: r.Opened,
+		LastShownAt: r.LastShownAt, LastOpenedAt: r.LastOpenedAt}
+	if shown := r.ShownVector + r.ShownWord; shown > 0 {
+		out.RankWeight = rounded(float64(r.ShownW) / (readWeight * float64(shown)))
+	}
+	out.Use = rounded(float64(r.Opened) + float64(r.ShownW)/readWeight)
+	return out
+}
+
+// ReadRow is a concept of a listing by reads: the concept as a listing answers it, with its reads as they are
+// answered — zeros and no stamp where it was never read.
+type ReadRow struct {
+	store.ConceptSummary
+	Reads Reads `json:"reads"`
+	// kept is the row's reads as the store keeps them: the exact figures a cursor is made from.
+	kept store.Reads
+}
+
+// Cursor is where a listing ordered by sort continues after this row.
+func (r *ReadRow) Cursor(sort store.ReadSort) store.ReadCursor {
+	return store.ReadCursorOf(&store.ConceptWithReads{ConceptSummary: r.ConceptSummary, Reads: r.kept}, sort)
+}
+
+// ReadPage is one page of a listing by reads. Next is where the next page starts, at the last row of the
+// page as the service cut it; the zero value on the last page.
+type ReadPage struct {
+	Concepts []ReadRow        `json:"concepts"`
+	Next     store.ReadCursor `json:"next"`
+}
+
+// ErrInvalidSort marks a listing asked to be ordered by what is not one of its orders.
+var ErrInvalidSort = errors.New("capsa: unknown sort of a listing")
+
+// knownReadSort says whether sort is one of the listing's, the path alone when none is given.
+func knownReadSort(sort store.ReadSort) bool {
+	switch sort {
+	case "", store.ReadByPath, store.ReadByUse, store.ReadByOpened, store.ReadByShown, store.ReadByLastRead:
+		return true
+	}
+	return false
+}
+
+// ReadQueryOf is a listing by reads as the store takes it, from what a door was asked: the prefix, the sort —
+// the path when none is given — and its way, asc for the path and the stamp and desc for the three counts
+// unless order says one, the two filters, the not-current concepts and the frontmatter's where. An unknown
+// sort or order is ErrInvalidSort.
+func ReadQueryOf(prefix, sort, order string, unopened, unshown, includeNotCurrent bool, where map[string]string) (store.ReadQuery, error) {
+	s := store.ReadSort(sort)
+	if !knownReadSort(s) || (order != "" && order != "asc" && order != "desc") {
+		return store.ReadQuery{}, ErrInvalidSort
+	}
+	if s == "" {
+		s = store.ReadByPath
+	}
+	// The way when order is not given: the path and the stamp ascend, the three counts descend.
+	desc := order == "desc"
+	if order == "" {
+		desc = s == store.ReadByUse || s == store.ReadByOpened || s == store.ReadByShown
+	}
+	return store.ReadQuery{Prefix: NormalizePath(prefix), Sort: s, Desc: desc, Unopened: unopened, Unshown: unshown,
+		IncludeNotCurrent: includeNotCurrent, Where: where}, nil
+}
+
+// ListConceptsByReads lists up to limit concepts of a bundle under the query's prefix, ordered and filtered as
+// it asks — by the path or by a figure of the reads — each with its reads as they are answered, after the
+// cursor. limit 0 is DefaultListLimit; anything else is clamped to 1..MaxListLimit. The page is one statement
+// of the store: nothing is sorted here. The token's bundle restriction holds as on every read.
+func (s *Service) ListConceptsByReads(ctx context.Context, tok *store.Token, slug string, q store.ReadQuery, after store.ReadCursor, limit int) (*ReadPage, error) {
+	if !knownReadSort(q.Sort) {
+		return nil, ErrInvalidSort
+	}
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	switch limit {
+	case 0:
+		limit = DefaultListLimit
+	default:
+		limit = min(max(limit, 1), MaxListLimit)
+	}
+	q.Prefix = NormalizePath(q.Prefix)
+	rows, err := s.repo.ListConceptsByReads(ctx, b.Slug, q, after, limit+1)
+	if err != nil {
+		return nil, wrap("list concepts", err)
+	}
+	more := len(rows) > limit
+	if more {
+		rows = rows[:limit]
+	}
+	page := &ReadPage{Concepts: make([]ReadRow, 0, len(rows))}
+	for i := range rows {
+		page.Concepts = append(page.Concepts, ReadRow{ConceptSummary: rows[i].ConceptSummary, Reads: readsOf(rows[i].Reads), kept: rows[i].Reads})
+	}
+	if more {
+		// One row more than the limit stood: another page follows, from the last row kept.
+		page.Next = page.Concepts[len(page.Concepts)-1].Cursor(q.Sort)
+	}
+	return page, nil
+}
+
+// shownWeight is what one show adds to a concept's shown_w: the discount of DCG, readWeight / log2(rank + 1) with the
+// rank from 1, to the integer. The first place is 1000, the third 500, the tenth 289. A rank before the first counts
+// nothing.
+func shownWeight(rank int) int64 {
+	if rank < 1 {
+		return 0
+	}
+	return int64(math.Round(readWeight / math.Log2(float64(rank+1))))
+}
+
+// shownDeltas is what one answer grows its concepts by: a concept once, however many of its chunks are
+// in the answer, at its first place, by the leg that placed that hit. st is the answer's hits and res the
+// answer as the service makes it, one hit for one.
+func shownDeltas(st *searchState, res *Result) []store.ReadDelta {
+	out := make([]store.ReadDelta, 0, len(res.Hits))
+	seen := make(map[int64]struct{}, len(res.Hits))
+	for i := range res.Hits {
+		id := st.hits[i].ConceptID
+		if _, twice := seen[id]; twice {
+			continue
+		}
+		seen[id] = struct{}{}
+		d := store.ReadDelta{ConceptID: id, ShownW: shownWeight(i + 1)}
+		if res.Hits[i].Source == ModeVector {
+			d.ShownVector = 1
+		} else {
+			d.ShownWord = 1
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// countReads grows the reads by the deltas, in the lane the query log's row takes: unawaited, its error
+// dropped. A failure is one log line of how many deltas were lost — a count, never a text — and never an
+// error to the caller: an answer is not lost for a count.
+func (s *Service) countReads(ctx context.Context, deltas []store.ReadDelta) {
+	if len(deltas) == 0 {
+		return
+	}
+	if err := s.repo.GrowReads(ctx, deltas, store.Unawaited()); err != nil {
+		s.logger.Warn("capsa: concept reads not counted", "lost", len(deltas), "error", err)
+	}
+}
+
+// rounded is a figure to readDecimals: the store keeps integers, and a figure answered with more digits would claim
+// a precision the counts do not have.
+func rounded(v float64) float64 {
+	const ten = 10
+	scale := math.Pow(ten, readDecimals)
+	return math.Round(v*scale) / scale
+}

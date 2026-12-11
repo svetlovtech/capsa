@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -253,7 +252,7 @@ func TestConfigExportWritesAPrivateFile(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	assert.Equal(t, fs.FileMode(0o600), info.Mode().Perm())
+	privateMode(t, "the file is private", info)
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
 	file := string(raw)
@@ -301,7 +300,7 @@ func TestConfigExportWritesAPrivateFile(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	info, err = os.Stat(path)
 	require.NoError(t, err)
-	assert.Equal(t, fs.FileMode(0o600), info.Mode().Perm(), "a replaced file is private again")
+	privateMode(t, "a replaced file is private again", info)
 	entries, err := os.ReadDir(filepath.Dir(path))
 	require.NoError(t, err)
 	assert.Len(t, entries, 1, "the temporary file is gone")
