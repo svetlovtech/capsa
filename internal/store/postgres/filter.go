@@ -46,8 +46,8 @@ func allowedBundles(f *store.Filter) (ids []string, ok bool) {
 }
 
 // filter appends the condition of the filter on the concept's row: the allowed bundles, the type, the statuses —
-// draft and stable unless the rest is asked for — the path prefix, the created range and the tags. What the filter
-// does not name is not written, so a search without it has no dead comparison to plan around.
+// draft and stable unless the rest is asked for — the path prefix, the created range, the updated range and the
+// tags. What the filter does not name is not written, so a search without it has no dead comparison to plan around.
 func (b *stmt) filter(f *store.Filter, allowed []string) {
 	if len(allowed) > 0 {
 		b.sql += ` AND c.bundle_id = ANY(` + b.param(allowed) + `::text[])`
@@ -66,6 +66,12 @@ func (b *stmt) filter(f *store.Filter, allowed []string) {
 	}
 	if !f.CreatedBefore.IsZero() {
 		b.sql += ` AND c.created_at <= ` + b.param(f.CreatedBefore.Truncate(time.Millisecond).UTC())
+	}
+	if !f.UpdatedAfter.IsZero() {
+		b.sql += ` AND c.updated_at >= ` + b.param(lowerBound(f.UpdatedAfter))
+	}
+	if !f.UpdatedBefore.IsZero() {
+		b.sql += ` AND c.updated_at <= ` + b.param(f.UpdatedBefore.Truncate(time.Millisecond).UTC())
 	}
 	if len(f.Tags) > 0 {
 		b.sql += ` AND EXISTS (SELECT 1 FROM concept_tags ct JOIN tags t ON t.id = ct.tag_id

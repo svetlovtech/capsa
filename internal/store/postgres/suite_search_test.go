@@ -12,12 +12,13 @@ import (
 )
 
 // The searches' suite over the PostgreSQL store: the vector search, the word search, the literal lookup, the
-// word search's opt-in normalisation, whose index the store builds at its switch, the created range and a store at
-// another width.
+// word search's opt-in normalisation, whose index the store builds at its switch, the created range, the updated
+// range and a store at another width.
 func TestSuiteSearch(t *testing.T) {
 	storetest.Search(t, newEmptyStore)
 	storetest.NormalisedWords(t, newEmptyStore)
 	storetest.CreatedRange(t, newDatedStore)
+	storetest.UpdatedRange(t, newUpdatedStore)
 	storetest.AnotherWidth(t, atWidth)
 }
 
@@ -47,6 +48,23 @@ func newDatedStore(tb testing.TB) (store.Store, storetest.Dater) {
 		tb.Helper()
 		if _, err := db.ExecContext(tb.Context(), `UPDATE concepts SET created_at = $1 WHERE key = $2`, at.UTC(), key); err != nil {
 			tb.Fatalf("the created time of a concept: %v", err)
+		}
+	}
+}
+
+// newUpdatedStore is an empty store and the way a concept's updated time is written on its database:
+// the test's own statement, since the store reads the clock at a write and no door of it takes that time.
+func newUpdatedStore(tb testing.TB) (store.Store, storetest.Dater) {
+	tb.Helper()
+	db := newEmptyDB(tb)
+	s, err := postgres.New(tb.Context(), db)
+	if err != nil {
+		tb.Fatalf("the store on PostgreSQL: %v", err)
+	}
+	return s, func(tb testing.TB, _ store.Store, key string, at time.Time) {
+		tb.Helper()
+		if _, err := db.ExecContext(tb.Context(), `UPDATE concepts SET updated_at = $1 WHERE key = $2`, at.UTC(), key); err != nil {
+			tb.Fatalf("the updated time of a concept: %v", err)
 		}
 	}
 }

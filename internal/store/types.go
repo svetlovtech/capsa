@@ -315,6 +315,13 @@ type Filter struct {
 	// candidate: both searches compare the time before the ranking.
 	CreatedAfter  time.Time
 	CreatedBefore time.Time
+	// UpdatedAfter and UpdatedBefore keep the concepts whose last write in
+	// the store (`updated_at`) is at or after the one and at or before the
+	// other; the zero leaves that side open. The same two shapes of time and
+	// the same bounds as the created range: a last change is not a document's
+	// own date, and a concept outside is never a candidate.
+	UpdatedAfter  time.Time
+	UpdatedBefore time.Time
 }
 
 // StaleFilter is what a read keeps of the stale concepts.

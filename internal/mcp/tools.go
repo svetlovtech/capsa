@@ -134,6 +134,10 @@ type searchInput struct {
 	// after the one and at or before the other; absent is that side open.
 	CreatedAfter  *string `json:"created_after"`
 	CreatedBefore *string `json:"created_before"`
+	// UpdatedAfter and UpdatedBefore narrow the search to the concepts last written in the store at
+	// or after the one and at or before the other; absent is that side open.
+	UpdatedAfter  *string `json:"updated_after"`
+	UpdatedBefore *string `json:"updated_before"`
 	// Fields projects each hit to the named keys; empty is every key.
 	Fields []string `json:"fields"`
 }
@@ -470,14 +474,14 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	if res != nil {
 		return res, out, nil
 	}
-	after, before, res := createdRange("memory_search", in.CreatedAfter, in.CreatedBefore)
+	after, before, updAfter, updBefore, res := createdRange("memory_search", in.CreatedAfter, in.CreatedBefore, in.UpdatedAfter, in.UpdatedBefore)
 	if res != nil {
 		return res, out, nil
 	}
 	r, err := s.svc.Search(ctx, tok, &service.Query{
 		Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags,
 		IncludeNotCurrent: in.IncludeDeprecated, Limit: in.Limit, PathPrefix: in.PathPrefix, Stale: in.Stale,
-		Mode: in.Mode, CreatedAfter: after, CreatedBefore: before,
+		Mode: in.Mode, CreatedAfter: after, CreatedBefore: before, UpdatedAfter: updAfter, UpdatedBefore: updBefore,
 	})
 	if err != nil {
 		return fail("memory_search", err), out, nil
@@ -493,25 +497,26 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	return nil, out, nil
 }
 
-// createdRange reads a search's two bounds, created_after and created_before. Absent is the zero —
-// that side is open — and a string given, empty or not, is read or refused before anything is: the
-// schema describes the shapes and enforces none of them.
-func createdRange(tool string, after, before *string) (from, to time.Time, refused *gomcp.CallToolResult) {
+// createdRange reads a search's four bounds, created_after, created_before, updated_after and
+// updated_before. Absent is the zero — that side is open — and a string given, empty or not, is read
+// or refused before anything is: the schema describes the shapes and enforces none of them.
+func createdRange(tool string, after, before, updatedAfter, updatedBefore *string) (from, to, updFrom, updTo time.Time, refused *gomcp.CallToolResult) {
 	for _, b := range []struct {
 		name  string
 		given *string
 		at    *time.Time
-	}{{"created_after", after, &from}, {"created_before", before, &to}} {
+	}{{"created_after", after, &from}, {"created_before", before, &to},
+		{"updated_after", updatedAfter, &updFrom}, {"updated_before", updatedBefore, &updTo}} {
 		if b.given == nil {
 			continue
 		}
 		at, err := service.ParseTimeBound(*b.given)
 		if err != nil {
-			return from, to, invalid(tool, "%s: %v", b.name, err)
+			return from, to, updFrom, updTo, invalid(tool, "%s: %v", b.name, err)
 		}
 		*b.at = at
 	}
-	return from, to, nil
+	return from, to, updFrom, updTo, nil
 }
 
 // fitSearch brings a search answer within the byte budget: first every chunk text is shortened,

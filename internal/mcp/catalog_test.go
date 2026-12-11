@@ -261,11 +261,11 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:        {25420, 3730, 9258, 9820, 1180}, // 25 411 B, ~6 036 tokens at 4.21 B/t, 2026-12-11: memory_search's mode in its schema, 231 bytes; descriptions 3 728, input 9 250, output 9 811, annotations 1 180
-	GroupMemory:      {12905, 1970, 5530, 3950, 600},  // 12 894 B, ~3 063 tokens at 4.21 B/t, 2026-12-11: memory_search's mode in its schema; descriptions 1 969, input 5 522, output 3 948, annotations 595
-	groupsMemoryLint: {17530, 2490, 6270, 7000, 760},  // 17 522 B, ~4 162 tokens at 4.21 B/t, 2026-12-11: memory_search's mode in its schema; descriptions 2 487, input 6 262, output 6 995, annotations 751
-	"memory+tasks":   {20790, 3210, 8518, 6770, 1030}, // 20 783 B, ~4 937 tokens at 4.21 B/t, 2026-12-11: memory_search's mode in its schema; descriptions 3 210, input 8 510, output 6 764, annotations 1 024
-	GroupCore:        {8970, 1250, 3784, 2970, 380},   // 8 962 B, ~2 129 tokens at 4.21 B/t, 2026-12-11: memory_search's mode in its schema; descriptions 1 242, input 3 776, output 2 968, annotations 376
+	groupsAll:        {25780, 3730, 9618, 9820, 1180}, // 25 771 B, ~6 122 tokens at 4.21 B/t, 2026-12-11: the updated range in memory_search's schema, 360 bytes; descriptions 3 728, input 9 610, output 9 811, annotations 1 180
+	GroupMemory:      {13265, 1970, 5890, 3950, 600},  // 13 254 B, ~3 148 tokens at 4.21 B/t, 2026-12-11: the updated range in memory_search's schema; descriptions 1 969, input 5 882, output 3 948, annotations 595
+	groupsMemoryLint: {17890, 2490, 6630, 7000, 760},  // 17 882 B, ~4 248 tokens at 4.21 B/t, 2026-12-11: the updated range in memory_search's schema; descriptions 2 487, input 6 622, output 6 995, annotations 751
+	"memory+tasks":   {21150, 3210, 8878, 6770, 1030}, // 21 143 B, ~5 022 tokens at 4.21 B/t, 2026-12-11: the updated range in memory_search's schema; descriptions 3 210, input 8 870, output 6 764, annotations 1 024
+	GroupCore:        {9330, 1250, 4144, 2970, 380},   // 9 322 B, ~2 214 tokens at 4.21 B/t, 2026-12-11: the updated range in memory_search's schema; descriptions 1 242, input 4 136, output 2 968, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap

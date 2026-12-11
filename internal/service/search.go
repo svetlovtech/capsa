@@ -93,6 +93,11 @@ type Query struct {
 	// before the other: the store's time of a first write, never a document's own date. The zero leaves that side open.
 	CreatedAfter  time.Time `json:"created_after,omitzero"`
 	CreatedBefore time.Time `json:"created_before,omitzero"`
+	// UpdatedAfter and UpdatedBefore narrow the search to the concepts last written at or after the one and at or
+	// before the other: the store's time of a concept's last change, never a document's own date. The zero leaves
+	// that side open.
+	UpdatedAfter  time.Time `json:"updated_after,omitzero"`
+	UpdatedBefore time.Time `json:"updated_before,omitzero"`
 	// Unlogged leaves the query log alone: a search the server made on its own is not one an agent asked
 	// for. No transport sets it.
 	Unlogged bool `json:"-"`
@@ -200,6 +205,7 @@ func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) 
 	filter := store.Filter{
 		Type: q.Type, Tags: q.Tags, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs,
 		PathPrefix: q.PathPrefix, Stale: q.Stale, CreatedAfter: q.CreatedAfter, CreatedBefore: q.CreatedBefore,
+		UpdatedAfter: q.UpdatedAfter, UpdatedBefore: q.UpdatedBefore,
 	}
 	if !q.Stale.Valid() {
 		return filter, ErrInvalidStale

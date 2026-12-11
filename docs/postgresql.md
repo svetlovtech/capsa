@@ -245,10 +245,18 @@ is missing. Nothing of the migration is left, and the same start stands once
 grep read a chunk through it. It stands on the concept's row before the
 ranking or the order, so the limit is never spent on a concept the filter
 excludes: the token's bundle restriction, the type, the statuses (draft and
-stable unless the rest is asked for), the path prefix, the created range and
-the tags. Both bounds of a created range are inclusive; a lower bound with a
-fraction of a millisecond goes up to the next one. A filter that names a
-bundle outside the token's restriction answers no hits and sends no statement.
+stable unless the rest is asked for), the path prefix, the created range, the
+updated range and the tags. Both bounds of either range are inclusive; a lower
+bound with a fraction of a millisecond goes up to the next one. A filter that
+names a bundle outside the token's restriction answers no hits and sends no
+statement.
+
+The time filters carry no index of their own: they are conditions of the one
+prefilter, compared on the candidates the searches' indexes reach. That cost
+is bounded by the candidates visited, not by the table — and in the vector
+search the scan ends at its bound of 20,000 tuples, so a filter that keeps a
+sliver of a corpus larger than that bound can leave the leg short. An index
+for a time condition is not built until a bundle's real size asks for it.
 
 ### The vector search
 
