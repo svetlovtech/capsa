@@ -181,6 +181,45 @@ func TestInitSetupAsksTheProviders(t *testing.T) {
 	assert.NotContains(t, out.String(), "A reranker")
 }
 
+// The probe asks what the saved configuration will use: the width the env file or the environment keeps
+// when one stands, the product's when none does or the one named is out of range.
+func TestInitProbeAsksAsTheSavedConfigurationWill(t *testing.T) {
+	clearSettings(t)
+	home := filepath.Join(t.TempDir(), "home")
+	require.NoError(t, os.MkdirAll(home, 0o700))
+	useDockerPath(t, true)
+	docker := &fakeDocker{}
+	port := freePort(t)
+	var out bytes.Buffer
+	prev := initAsk
+	t.Cleanup(func() { initAsk = prev })
+	hosterScript := "\n1\n1\nhttps://api.example.com/v1\n" + askKey + "\n\n\n"
+	for name, tc := range map[string]struct {
+		line string // the case's line of the env file written before the run, beside CAPSA_LOG_LEVEL
+		env  string // the case's setting of the environment
+		want int
+	}{
+		"shipped width":       {want: capsa.VectorDim},
+		"the file's width":    {line: "CAPSA_EMBEDDINGS_DIM=768\n", want: 768},
+		"the environment's":   {env: "768", want: 768},
+		"the environment over": {line: "CAPSA_EMBEDDINGS_DIM=768\n", env: "512", want: 512},
+		"out of range":        {line: "CAPSA_EMBEDDINGS_DIM=3000\n", want: capsa.VectorDim},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.env != "" {
+				t.Setenv(initKeyEmbedDim, tc.env)
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(home, initEnvName), []byte("CAPSA_LOG_LEVEL=info\n"+tc.line), 0o600))
+			tries := useTries(t, true)
+			in := &initOptions{httpPort: port, databasePort: initDatabasePort, home: home}
+			initAsk = func(<-chan os.Signal) initAsker { return scripted(hosterScript, &out) }
+			require.NoError(t, in.setup(context.Background(), docker, filepath.Join(home, initEnvName), func(string) bool { return false }))
+			require.NotNil(t, tries.embed)
+			assert.Equal(t, tc.want, tries.embed.Dim, "the probe asks the width the saved configuration will use")
+		})
+	}
+}
+
 // At the command, against two servers of the test's own — an embeddings one and a reranker's: the keys
 // typed reach the env file alone, in the mode 0600; the document on stdout names each provider by its host
 // and says that its key is set; the questions, the error and every other line on stderr carry neither key;

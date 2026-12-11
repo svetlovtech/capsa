@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +24,7 @@ const (
 	initKeyEmbedURL    = initFromEnv + "BASE_URL"
 	initKeyEmbedModel  = initFromEnv + "MODEL"
 	initKeyEmbedKey    = initFromEnv + "API_" + "KEY"
+	initKeyEmbedDim    = initFromEnv + "DIM"
 	initKeyRerankURL   = initRerankFromEnv + "BASE_URL"
 	initKeyRerankModel = initRerankFromEnv + "MODEL"
 	initKeyRerankKey   = initRerankFromEnv + "API_" + "KEY"
@@ -59,6 +62,30 @@ func (in *initOptions) decide(lines []envLine, keys []string) {
 		}
 	}
 	slices.SortFunc(in.answers, func(a, b envLine) int { return strings.Compare(a.key, b.key) })
+}
+
+// saved answers what the saved configuration holds for a key: the environment's when it is set, else
+// the env file of the home. The keys the questions do not decide — the width, the input type, the
+// reranker's shape — stand as the configuration the service will read them from.
+func (in *initOptions) saved(key string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return oldValue(in.oldFile(), key)
+}
+
+// oldFile reads the env file the home holds; a file that is not there or does not parse answers none
+// of it, as the run would keep it.
+func (in *initOptions) oldFile() []envLine {
+	home, err := in.homePath()
+	if err != nil {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(home, initEnvName))
+	if err != nil {
+		return nil
+	}
+	return oldEnv(raw)
 }
 
 // initTryEmbed and initTryRerank are the tries of a provider chosen: one text embedded, two texts reranked,
@@ -176,7 +203,13 @@ func (in *initOptions) askEmbeddingsEndpoint(ctx context.Context, ask initAsker,
 	if err != nil {
 		return false, err
 	}
-	err = initTryEmbed(ctx, &embed.OpenAIConfig{BaseURL: base, APIKey: key, Model: model, Dim: capsa.VectorDim,
+	// The probe asks what the saved configuration will: the width the file or the environment keeps
+	// when one stands, the product's when none does or the one named is out of range.
+	dim := capsa.VectorDim
+	if n, perr := strconv.Atoi(strings.TrimSpace(in.saved(initKeyEmbedDim))); perr == nil && n >= 64 && n <= 2000 {
+		dim = n
+	}
+	err = initTryEmbed(ctx, &embed.OpenAIConfig{BaseURL: base, APIKey: key, Model: model, Dim: dim,
 		Timeout: initTryTimeout, Attempts: 1})
 	if err == nil {
 		ask.say("embeddings: " + usage.HostOf(base) + " answered: one text embedded.")
