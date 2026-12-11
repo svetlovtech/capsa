@@ -87,8 +87,9 @@ func NewServer(cfg *Config, provider embed.Provider) *Server {
 
 // Start wires the server over the store the door opened: the provider, the service and the routes. The
 // database was asked what a start needs and brought to the schema before it ran (Config.NewStore); the
-// store is closed by the caller that opened it.
-func (s *Server) Start(_ context.Context, st store.Store, logger *slog.Logger) error {
+// store is closed by the caller that opened it. After the service stands and before the server listens,
+// the administrator the environment names is asserted against the settings.
+func (s *Server) Start(ctx context.Context, st store.Store, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -100,7 +101,20 @@ func (s *Server) Start(_ context.Context, st store.Store, logger *slog.Logger) e
 	if err != nil {
 		return err
 	}
-	return s.wire(st, provider, logger)
+	if err := s.wire(st, provider, logger); err != nil {
+		return err
+	}
+	return s.assertEnvAdmin(ctx)
+}
+
+// assertEnvAdmin is the start's assertion of the first administrator: with CAPSA_ADMIN_PASSWORD set, the
+// account of CAPSA_ADMIN_LOGIN is as the settings say (service.AssertEnvAdmin); a store that refuses it
+// fails the start. With the password unset nothing is read and nothing is written.
+func (s *Server) assertEnvAdmin(ctx context.Context) error {
+	if s.cfg.AdminPassword == "" {
+		return nil
+	}
+	return s.svc.AssertEnvAdmin(ctx, s.cfg.EnvAdminLogin(), s.cfg.AdminPassword)
 }
 
 // DatabaseFrom tells the server what the door read of the store's database at the start, and how its ledger is

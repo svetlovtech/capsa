@@ -22,6 +22,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/adminui"
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
@@ -364,6 +365,40 @@ func TestServerAnswersTheReleaseCheck(t *testing.T) {
 	}
 }
 
+// The start's assertion of the first administrator: with CAPSA_ADMIN_PASSWORD set, the account of
+// CAPSA_ADMIN_LOGIN stands as the settings say before the server listens; with it unset, nothing is
+// read and nothing is written.
+func TestStartAssertsTheAdministratorTheEnvironmentNames(t *testing.T) {
+	st := teststore.Store(t)
+	svc := service.New(st, nil, quietLogger(), service.Config{})
+
+	// The password unset: the start asserts nothing.
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase}, nil)
+	require.NoError(t, srv.Start(context.Background(), st, quietLogger()))
+	users, err := svc.ListUsers(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, users, "the password unset asserts nothing")
+
+	// The password set: the account is made — an enabled admin of the default login.
+	const password = "correct horse battery staple"
+	srv = NewServer(&Config{DatabaseURL: urlLocalDatabase, AdminPassword: password}, nil)
+	require.NoError(t, srv.Start(context.Background(), st, quietLogger()))
+	users, err = svc.ListUsers(context.Background())
+	require.NoError(t, err)
+	require.Len(t, users, 1)
+	assert.Equal(t, "admin", users[0].Login)
+	assert.Equal(t, service.RoleAdmin, users[0].Role)
+	assert.Nil(t, users[0].DisabledAt)
+
+	// Started again with a changed password, the stored one is replaced.
+	srv = NewServer(&Config{DatabaseURL: urlLocalDatabase, AdminPassword: "another long password"}, nil)
+	require.NoError(t, srv.Start(context.Background(), st, quietLogger()))
+	_, _, err = svc.Login(context.Background(), "admin", password, "127.0.0.1")
+	require.ErrorIs(t, err, service.ErrBadLogin, "the old password is refused")
+	_, _, err = svc.Login(context.Background(), "admin", "another long password", "127.0.0.1")
+	require.NoError(t, err)
+}
+
 // What Start refuses, before the first request: a provider or a reranker that cannot be built, a server that does not answer.
 func TestServerStartRefusals(t *testing.T) {
 	st := teststore.Store(t)
@@ -374,6 +409,8 @@ func TestServerStartRefusals(t *testing.T) {
 	}{
 		{"a provider that cannot be built", NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsBaseURL: urlXV1}, nil), "embeddings provider:"},
 		{"a reranker that cannot be built", NewServer(&Config{DatabaseURL: urlLocalDatabase, RerankBaseURL: "https://x/v1", RerankAPI: tokenNope}, embed.NewFake(store.VectorDim)), "unknown rerank API"},
+		{"a password outside the rule", NewServer(&Config{DatabaseURL: urlLocalDatabase, AdminPassword: "short"}, nil), "CAPSA_ADMIN_PASSWORD must be 8 to 1024 bytes"},
+		{"a login that is not a login", NewServer(&Config{DatabaseURL: urlLocalDatabase, AdminLogin: "bad login!", AdminPassword: "correct horse battery staple"}, nil), "CAPSA_ADMIN_LOGIN must be"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

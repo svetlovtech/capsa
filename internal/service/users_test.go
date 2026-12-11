@@ -410,6 +410,110 @@ func TestLoginRefusalsAreAlikeAndTheirRows(t *testing.T) {
 	assertNoPassword(t, rows, testPassword, "wrong password", "nobody")
 }
 
+// newEnvAdminService is a service whose settings name login the first administrator: the account
+// every hand's change is refused on.
+func newEnvAdminService(t *testing.T, login string) (*Service, store.Store) {
+	t.Helper()
+	repo := teststore.Store(t)
+	svc := New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{EnvAdmin: login})
+	return svc, repo
+}
+
+// The start's assertion: the account the environment names is made, promoted, enabled, given the
+// setting's password — and an account already as the settings say writes no row. The refusals write
+// no row either.
+func TestTheStartAssertsTheAdministratorTheEnvironmentNames(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := context.Background()
+
+	// A missing account is made: an admin with no bundle, its login stored in lowercase.
+	require.NoError(t, svc.AssertEnvAdmin(ctx, " Root ", testPassword))
+	users, err := svc.ListUsers(ctx)
+	require.NoError(t, err)
+	require.Len(t, users, 1)
+	require.Equal(t, "root", users[0].Login)
+	require.Equal(t, RoleAdmin, users[0].Role)
+	require.Empty(t, users[0].Bundles)
+	rows := recentRows(t, repo, 10)
+	require.Len(t, rows, 1)
+	require.Equal(t, "user.add", rows[0].Action)
+	require.Equal(t, envAdminActor, rows[0].Actor)
+	assertNoPassword(t, rows, testPassword)
+
+	// Asserted again, the unchanged account writes no row.
+	n := len(recentRows(t, repo, 10))
+	require.NoError(t, svc.AssertEnvAdmin(ctx, "root", testPassword))
+	require.Len(t, recentRows(t, repo, 10), n, "an unchanged account writes no row")
+
+	// A user of role user, disabled, with a password of its own: three rows, in the order the
+	// contract names them — the role, the enabling, the password.
+	_, err = svc.CreateBundle(ctx, "cli:user", "ops", "", "")
+	require.NoError(t, err)
+	_, err = svc.AddUserAs(ctx, "cli:user", "carol", "carol's own password", RoleUser, []string{"ops"})
+	require.NoError(t, err)
+	_, err = svc.SetUserDisabled(ctx, "cli:user", "carol", true)
+	require.NoError(t, err)
+	n = len(recentRows(t, repo, 10))
+	require.NoError(t, svc.AssertEnvAdmin(ctx, "root", testPassword))
+	rows = recentRows(t, repo, 10)
+	require.Len(t, rows, n+3)
+	actions := make([]string, 0, 3)
+	for _, row := range rows[:3] {
+		actions = append(actions, row.Action)
+		require.Equal(t, envAdminActor, row.Actor)
+	}
+	require.Equal(t, []string{"user.passwd", "user.enable", "user.role"}, actions, "newest first")
+	assertNoPassword(t, rows, testPassword, "carol's own password")
+
+	// The account is an enabled admin whose password is the setting's.
+	_, _, err = svc.Login(ctx, "carol", "carol's own password", "10.0.0.1")
+	require.ErrorIs(t, err, ErrBadLogin)
+	_, _, err = svc.Login(ctx, "carol", testPassword, "10.0.0.1")
+	require.NoError(t, err)
+	users, err = svc.ListUsers(ctx)
+	require.NoError(t, err)
+	require.Len(t, users, 2)
+	require.Equal(t, RoleAdmin, users[0].Role)
+	require.Nil(t, users[0].DisabledAt)
+}
+
+// While the settings name the account, every hand's change is refused with ErrEnvAdmin and no row;
+// the same calls succeed once the password is unset again.
+func TestTheAdministratorTheEnvironmentNamesIsProtected(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := context.Background()
+	require.NoError(t, svc.AssertEnvAdmin(ctx, "root", testPassword))
+	// A second admin stands beside it: the protection is not the last admin's rule.
+	addUser(t, svc, "alice")
+
+	protected, _ := newEnvAdminService(t, "root")
+	require.ErrorIs(t, protected.SetUserPassword(ctx, "cli:user", "ROOT", testPassword), ErrEnvAdmin)
+	require.ErrorIs(t, protected.SetUserRole(ctx, "cli:user", "root", RoleUser), ErrEnvAdmin)
+	require.ErrorIs(t, protected.SetUserRole(ctx, "cli:user", "root", RoleAdmin), ErrEnvAdmin, "both directions")
+	n, err := protected.SetUserDisabled(ctx, "cli:user", "root", true)
+	require.ErrorIs(t, err, ErrEnvAdmin)
+	require.Zero(t, n)
+	n, err = protected.SetUserDisabled(ctx, "cli:user", "root", false)
+	require.NoError(t, err, "enable is a no-op success")
+	require.Zero(t, n)
+	_, err = protected.AddUserAs(ctx, "cli:user", "root", testPassword, RoleAdmin, nil)
+	require.ErrorIs(t, err, ErrEnvAdmin, "the login the settings name is not made again")
+	require.ErrorIs(t, protected.SetUserPassword(ctx, "cli:user", "root", "another long password"), ErrEnvAdmin)
+	// An unknown login is refused as it always was: the protection is read from the settings.
+	require.ErrorIs(t, protected.SetUserPassword(ctx, "cli:user", "nobody", testPassword), store.ErrNotFound)
+
+	rows := recentRows(t, repo, 30)
+	require.Len(t, rows, 2, "a refusal writes no row: the account's and the second admin's")
+	assertNoPassword(t, rows, testPassword)
+
+	// The same calls on an ordinary account stand beside the protected one.
+	require.NoError(t, protected.SetUserPassword(ctx, "cli:user", "alice", "another long password"))
+
+	// With the password unset again, the account is an ordinary administrator.
+	require.NoError(t, svc.SetUserPassword(ctx, "cli:user", "root", "another long password"))
+	require.NoError(t, svc.SetUserRole(ctx, "cli:user", "root", RoleUser))
+}
+
 func TestUsersFromTheCommandLine(t *testing.T) {
 	svc, _ := newService(t, nil)
 	ctx := context.Background()
