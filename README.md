@@ -28,7 +28,7 @@ Four things a reader can check:
 
 An agent's first steps are in the skills under [`skills/`](skills/). `capsa-setup` installs capsa. `capsa-resume` says where the work stood at the start of a session; `capsa-checkpoint` writes where it stands into the bundle while the session lives; [`capsa-curate`](skills/capsa-curate/SKILL.md) tidies a bundle, its plan first and a write after the user's yes.
 
-To have an agent install capsa, give it [llms-install.md](llms-install.md): one page, from the install to the first search.
+To have an agent install capsa, give it [llms-install.md](llms-install.md): one page, from the install to the first search. A web chat that fetches the repository starts at [llms.txt](llms.txt): what capsa is, and what it is not.
 
 capsa decides nothing for an agent, forgets nothing by itself (`stale_after` is the author's to write) and keeps no user profile. It takes text by choice: Markdown goes in. A PDF, an image or a binary is read by the agent with its own tools, and the agent stores what it learned. What is measured is retrieval ([the benchmark](docs/benchmark.md)), not how well a conversation is answered.
 
