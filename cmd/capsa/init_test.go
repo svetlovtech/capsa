@@ -156,8 +156,11 @@ func TestInitDataDir(t *testing.T) {
 
 	raw, err := os.ReadFile(filepath.Join(home, initEnvName))
 	require.NoError(t, err)
+	// The directory as the env file holds it: quoted where the path holds a backslash.
+	dataValue, err := envValue(initKeyDataDir, data)
+	require.NoError(t, err)
 	for _, line := range []string{
-		"CAPSA_DATA_DIR=" + data, "CAPSA_DATA_UID=" + strconv.Itoa(os.Getuid()), "CAPSA_DATA_GID=" + strconv.Itoa(os.Getgid()),
+		"CAPSA_DATA_DIR=" + dataValue, "CAPSA_DATA_UID=" + strconv.Itoa(os.Getuid()), "CAPSA_DATA_GID=" + strconv.Itoa(os.Getgid()),
 	} {
 		assert.Contains(t, string(raw), line)
 	}
