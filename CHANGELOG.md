@@ -37,6 +37,7 @@
 
 ### Fixed
 
+- **import** — a run whose own row the store refuses answers `complete: false`: the row is the one awaited write of the run, and nothing durable says the run is complete while it did not land.
 - **adminui** — a search run again from the query log sets the Search screen's reranker control to the reranker it ran with, On or Off, and the next search sends the same.
 - **tasks** — a task held by another token is refused by its own words, the task and the holder; a refusal never says that a token may not access the bundle it is reading.
 - **eval** — `capsa eval run --rerank MODEL` asks the reranker on every question of its arm, whatever the switch of the mode says; the report names the model only when it ordered an answer, and a run where it ordered none exits 1.
