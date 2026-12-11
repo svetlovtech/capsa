@@ -24,7 +24,7 @@
 
 ### Fixed
 
-- **store** — a session answers its grants in slug order, as the user's row does: two queries promised two orders, and the store's test compared them.
+- **store** — a test of the store compared the grants of a session with the user's row in one order, and the two reads order them differently: each in the order of its own plan. The test compares the grants as a set; a run in two was red on a runner.
 
 ## [0.5.2] - 2026-12-11
 
