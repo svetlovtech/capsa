@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+### Added
+
+- **store** — a concept's reads are kept: how many times a search's answer showed it, by the leg that placed the hit and with the place it had, how many times it was opened directly, and the time of the last of each — one row a concept, counts and stamps alone. They rank nothing: no search reads them.
 ### Changed
 
 - **docs** — the landing says what capsa is, and its quick start names the password the compose file requires.
