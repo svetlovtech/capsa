@@ -255,7 +255,7 @@ func grantsArg(_ *cobra.Command, args []string) error {
 
 // grantNames is a list of grants as a command prints it: each `slug:level`, never null.
 func grantNames(grants []service.Grant) []string {
-	out := []string{}
+	out := make([]string, 0, len(grants))
 	for _, g := range grants {
 		out = append(out, g.String())
 	}
