@@ -58,6 +58,16 @@ func From(ctx context.Context) *store.Token {
 	return tok
 }
 
+const sessionKey ctxKey = 1
+
+// SessionOf returns the session a request's cookie was admitted by — its grants as they stand at the request,
+// each with the base's slug and the level on it. Nil when the request came with a bearer token, or with none:
+// a token holds no level.
+func SessionOf(ctx context.Context) *store.Session {
+	sess, _ := ctx.Value(sessionKey).(*store.Session)
+	return sess
+}
+
 func writeError(w http.ResponseWriter, status int, detail string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
