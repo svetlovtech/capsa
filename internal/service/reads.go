@@ -127,10 +127,10 @@ func (s *Service) ListConceptsByReads(ctx context.Context, tok *store.Token, slu
 		return nil, wrap("list concepts", err)
 	}
 	more := len(rows) > limit
-	page := &ReadPage{Concepts: make([]ReadRow, 0, min(len(rows), limit))}
 	if more {
 		rows = rows[:limit]
 	}
+	page := &ReadPage{Concepts: make([]ReadRow, 0, len(rows))}
 	for i := range rows {
 		page.Concepts = append(page.Concepts, ReadRow{ConceptSummary: rows[i].ConceptSummary, Reads: readsOf(rows[i].Reads), kept: rows[i].Reads})
 	}
