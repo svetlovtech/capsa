@@ -119,15 +119,15 @@ func TestPGANamedImageThatDoesNotStartIsFatal(t *testing.T) {
 }
 
 // The server of PG_BIN keeps its socket in the cluster's working directory, so that it starts as a user on a
-// distribution whose own directory only root may write; the line of the three libraries, the guard beside it and
-// loopback alone come with it.
+// distribution whose own directory only root may write; the line of the three libraries (auto_explain loaded
+// and off), the guard beside it and loopback alone come with it.
 func TestPGServerArgsKeepTheSocketInTheClusterDirectory(t *testing.T) {
 	args := pgServerArgs("/cluster/data", 54329, "/cluster", true)
 	require.Equal(t, []string{"-D", "/cluster/data", "-p", "54329",
 		"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=/cluster",
 		"-c", "shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain",
 		"-c", "pg_stat_statements.track_utility=off", "-c", "auto_explain.log_parameter_max_length=0",
-		"-c", "auto_explain.log_min_duration=1s", "-c", "fsync=off"}, args)
+		"-c", "auto_explain.log_min_duration=-1", "-c", "fsync=off"}, args)
 	for _, a := range args {
 		require.NotContains(t, a, "/var/run")
 	}
@@ -138,8 +138,8 @@ func TestPGServerArgsKeepTheSocketInTheClusterDirectory(t *testing.T) {
 }
 
 // A container of the image starts with the same line and the same guard as the child and the compose file: the
-// three libraries, and no parameter of a statement in the server's log. The plain server's second life, on the
-// volume the first made, starts without either.
+// three libraries, auto_explain loaded and off. The plain server's second
+// life, on the volume the first made, starts without either.
 func TestPGContainerArgsCarryTheLibrariesAndTheGuard(t *testing.T) {
 	t.Setenv("PG_IMAGE", "capsa-db:test")
 	args := containerArgs("capsa-pg-test-1", "", true)
@@ -148,7 +148,7 @@ func TestPGContainerArgsCarryTheLibrariesAndTheGuard(t *testing.T) {
 		"capsa-db:test", "postgres",
 		"-c", "shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain",
 		"-c", "pg_stat_statements.track_utility=off", "-c", "auto_explain.log_parameter_max_length=0",
-		"-c", "auto_explain.log_min_duration=1s", "-c", "fsync=off"}, args)
+		"-c", "auto_explain.log_min_duration=-1", "-c", "fsync=off"}, args)
 	plain := containerArgs("capsa-pg-plain-1-second", "capsa-pg-plain-1", false)
 	require.Equal(t, []string{"run", "-d", "--rm", "--name", "capsa-pg-plain-1-second",
 		"-p", "127.0.0.1::5432", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",

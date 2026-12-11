@@ -322,7 +322,9 @@ func TestComposeDatabaseImagePinnedByDigest(t *testing.T) {
 // it, and CREATE EXTENSION is a superuser's — the container does both, so a
 // hand is wanted for nothing on this way. auto_explain's default writes every
 // parameter of a slow statement into the server's log, and a parameter of
-// capsa's is content: the library is never preloaded without its guard.
+// capsa's is content: the library is never preloaded without its guard, and
+// it is loaded and off (log_min_duration = -1): a plan it logs carries the
+// values of a custom plan.
 func TestComposeDatabaseService(t *testing.T) {
 	raw, err := os.ReadFile("docker-compose.yml")
 	require.NoError(t, err)
@@ -361,8 +363,9 @@ func TestComposeDatabaseService(t *testing.T) {
 	assert.Contains(t, command, "-c pg_stat_statements.track_utility=off",
 		"a utility statement's text is kept as it was written, and capsa init names a role's password in one")
 	assert.Contains(t, command, "-c auto_explain.log_parameter_max_length=0",
-		"the guard: no parameter of a slow statement reaches the server's log")
-	assert.Contains(t, command, "-c auto_explain.log_min_duration=1s", "the plan of a statement over a second is logged")
+		"the guard, for the day an administrator turns the module on")
+	assert.Contains(t, command, "-c auto_explain.log_min_duration=-1",
+		"auto_explain is loaded and off: PostgreSQL's own default, written out")
 	assert.Contains(t, command, "docker-entrypoint-initdb.d", "the init script goes where the first start runs it")
 	assert.Contains(t, command, "CREATE EXTENSION IF NOT EXISTS vector;")
 	assert.Contains(t, command, "CREATE EXTENSION IF NOT EXISTS pg_textsearch;")

@@ -33,13 +33,14 @@ const defaultPGImage = "ghcr.io/svetlovtech/capsa-db:17"
 // started server gets them on its command line. The binary reads neither of the two.
 const pgPreload = "shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain"
 
-// pgGuard goes wherever pgPreload goes. auto_explain's default (log_parameter_max_length = -1) writes every
-// parameter of a statement over the threshold into the server's log, and a parameter of capsa's statements is
-// content: the first line switches that off, and goes wherever the library goes. The second is the threshold — the
-// estimated plan of a statement over a second is logged — a choice, not a measure.
-// The first line is pg_stat_statements': a utility statement's text is kept there as it was written, and capsa init
-// names a role's password in one.
-var pgGuard = []string{"-c", "pg_stat_statements.track_utility=off", "-c", "auto_explain.log_parameter_max_length=0", "-c", "auto_explain.log_min_duration=1s"}
+// pgGuard goes wherever pgPreload goes. The first line is pg_stat_statements': a utility statement's text is kept
+// there as it was written, and capsa init names a role's password in one. The other two are auto_explain's, as the
+// compose file has them: loaded and off (log_min_duration = -1, PostgreSQL's own default, written out so a reader
+// sees it is a choice), and its guard, log_parameter_max_length = 0, which stays for the day an administrator turns
+// the module on. Without the guard the module's default (-1) writes every parameter of a statement into the
+// server's log, and a parameter of capsa's statements is content; with the module on, a logged plan carries the
+// values of a custom plan all the same.
+var pgGuard = []string{"-c", "pg_stat_statements.track_utility=off", "-c", "auto_explain.log_parameter_max_length=0", "-c", "auto_explain.log_min_duration=-1"}
 
 // serverLogName is the file, beside a child's cluster, that its whole output goes to.
 const serverLogName = "server.log"

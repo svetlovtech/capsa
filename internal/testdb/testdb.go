@@ -13,9 +13,10 @@
 //
 // A started server takes its port from the loopback, asks no password and loads three libraries:
 // pg_textsearch, which the tests need — they create both extensions in every database — and
-// pg_stat_statements and auto_explain, which show where the time goes. auto_explain never comes
-// without auto_explain.log_parameter_max_length = 0: its default writes every parameter of a
-// statement over the threshold into the server's log, and a parameter of capsa's is content.
+// pg_stat_statements and auto_explain: the first is on, the second is loaded and off
+// (auto_explain.log_min_duration = -1), as every start of the image's server has them.
+// auto_explain never comes without auto_explain.log_parameter_max_length = 0: its default writes every
+// parameter of a statement into the server's log, and a parameter of capsa's is content.
 // PG.ServerLog gives a test that log; an adopted server's is not read.
 package testdb
 
