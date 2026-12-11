@@ -449,17 +449,26 @@ nor one with `foo` alone.
 
 `chunks.text_norm` holds a chunk's heading and text, word by word, as the Go
 stemmer makes them — it stems Russian alone — under `CAPSA_FTS_NORM`, on by
-default. With the setting on, a write carries the column and the word search
+default; the setting is the database's, alike on every process that writes
+into it. With the setting on, a write carries the column and the word search
 reads it, the query made by the same stemmer, once no chunk of the database
 waits for it: while one does, written with the setting off, the search reads a
 chunk's text as written and finds it as it did before. The store asks whether a
 chunk waits with one statement when the setting is turned on, at the end of a
-pass, and at a search once the answer has stood for thirty seconds; a stale
-answer costs the improvement, never a hit. `FillTextNorm` makes the column for
-the chunks that have none — the worker of `capsa serve` and `capsa index` run
-it: a page of concepts in key order behind a cursor, 200 chunks a statement, no
-audit row. `CountChunksWithoutNorm` is how many wait, and `capsa stats` answers
-it as `words_waiting`. With the setting off, a write leaves the column empty and
+pass, and at a search only while its last answer is that no chunk waits and
+thirty seconds have passed since it was given; a stale answer costs the
+improvement, never a hit. So while that answer stands a chunk written with the
+setting off is not found by the word search of a process with it on — up to
+thirty seconds, until its next search — and then through its text until a pass
+has made its words; every process finds what it writes itself from the write.
+An answer that a chunk waits stands until this process asks again: a pass does,
+first and last, and so does the count. A process that runs no pass and serves
+no statistics (`capsa mcp`) reads the text until it restarts, and loses no hit.
+`FillTextNorm` makes the column for the chunks that have none — the worker of
+`capsa serve` and `capsa index` run it: a page of concepts in key order behind a
+cursor, 200 chunks a statement, no audit row. `CountChunksWithoutNorm` is how
+many wait — a pass begins with it — and `capsa stats` answers it as
+`words_waiting`. With the setting off, a write leaves the column empty and
 the search reads a chunk's text. A chunk a later write takes over keeps the
 column as it had it, empty or not.
 

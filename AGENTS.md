@@ -57,7 +57,14 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      of the database waits for its column — written with the setting off — the
      search reads a chunk's text as written, so it never finds less than before
      the default moved**; the worker of `capsa serve` makes the waiting chunks'
-     words, and nobody runs a command for it. `0` is the word search over the
+     words, and nobody runs a command for it. The setting is the database's,
+     alike on every process that writes into it: the store asks again at a
+     search only while its last answer is that no chunk waits, so for up to
+     thirty seconds a process with it on does not find, by the word search, a
+     chunk a process with it off has written — then through its text until a
+     pass has made its words; an answer that a chunk waits stands until this
+     process asks again, and a process with no worker (`capsa mcp`) reads the
+     text until it restarts, losing no hit. `0` is the word search over the
      text: no stemming, no prefix, a word matched whole, the heading not matched.
      **Its recall through the product on PostgreSQL is 58.6 % R@5 and MRR@10 0.410
      under the default, and 52.9 % and 0.375 with `CAPSA_FTS_NORM=0`** — 75

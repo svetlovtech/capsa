@@ -7,7 +7,7 @@
 - **docs** — `docs/glossary.md`: one page names every term the documents use in passing, each in one to three sentences from those documents with a link to the page that says more; the README links it where «What capsa is» ends, and a test pins that the page holds the fixed list of terms, that each section carries a link, and that the README links it once.
 ### Changed
 
-- **search** — the normalised words of the word search are on by default: a Russian word is found by its stem, in any case or form. `CAPSA_FTS_NORM=0` is the word search over a chunk's text as written. After an upgrade the worker of `capsa serve` gives a stored base its normalised words, and until the last chunk has them the search reads the text: nothing is found less than before. `capsa stats` counts the chunks that wait (`words_waiting`).
+- **search** — the normalised words of the word search are on by default: a Russian word is found by its stem, in any case or form. `CAPSA_FTS_NORM=0` is the word search over a chunk's text as written. After an upgrade the worker of `capsa serve` gives a stored base its normalised words, and until the last chunk has them the search reads the text: nothing is found less than before. The setting is the database's, alike on every process that writes into it: a process with it on finds a chunk written with it off by the word search within thirty seconds, and then through its text until the pass has made its normalised words. `capsa stats` counts the chunks that wait (`words_waiting`).
 
 ## [0.5.2] - 2026-12-11
 
