@@ -165,6 +165,8 @@ type initOptions struct {
 	wrap             bool
 	allowSecrets     bool
 	yes              bool
+	// asked says the setup of a terminal ran: the flags' values came from its answers.
+	asked bool
 }
 
 // removedFlag is the flag of a store capsa no longer reads, spelled in pieces so no line of this
@@ -698,6 +700,14 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 		return err
 	}
 	envPath := filepath.Join(home, initEnvName)
+	if in.asking() {
+		// At a terminal with no flag naming the database: the way is asked first, and a quit leaves
+		// nothing behind — nothing of the home is read and nothing is written before the answers.
+		if err := in.setup(cmd.Context(), initDocker, home, envPath, cmd.Flags().Changed); err != nil {
+			return err
+		}
+		in.asked = true
+	}
 	mode, err := in.serverMode(cmd.Context(), initDocker)
 	if err != nil {
 		return err
@@ -719,6 +729,10 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 			Server: initServerView{Mode: mode}, Database: database,
 			Tokens: []initTokenView{}, Imports: []initImportView{}, Stopped: "database"}
 		printInitDoc(cmd, doc)
+		if in.asked && errors.Is(prepareErr, errInitRestart) {
+			// The setup has no address on a flag to repeat: the same answers are.
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), initAskRestartNote)
+		}
 		return fmt.Errorf("init stopped at database: %w", prepareErr)
 	}
 	lines := initEnv(in, mode, databaseURL, os.Environ(), parsed)
