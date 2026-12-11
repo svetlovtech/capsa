@@ -231,7 +231,7 @@ func indexFrontmatter(raw []byte) (map[string]any, error) {
 	return fm, nil
 }
 
-// Edge kinds of the bundle graph.
+// Edge kinds of the bundle's link graph.
 const (
 	EdgeLink         = "link"
 	EdgeSource       = "source"
@@ -243,14 +243,14 @@ const (
 	EdgeBlocks = "blocks"
 )
 
-// Edge is a directed edge of the bundle graph (§6.4): a link from a concept to a concept, a path field that resolves to one, or a field the manifest maps (ManifestLinksKey).
+// Edge is a directed edge of the bundle's link graph (§6.4): a link from a concept to a concept, a path field that resolves to one, or a field the manifest maps (ManifestLinksKey).
 type Edge struct {
 	From string
 	To   string
 	Kind string
 }
 
-// Edges lists the bundle graph. A broken link is not an edge: its target is not a concept of the bundle
+// Edges lists the bundle's link graph. A broken link is not an edge: its target is not a concept of the bundle
 // (§6.1), and neither is a link to an asset, and neither is a mapped field's value that is not. The `blocks`
 // edges are derived here from the `depends_on` ones and never stored in a file: the frontmatter of a task
 // names what it waits for once.

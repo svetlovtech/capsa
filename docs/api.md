@@ -102,7 +102,7 @@ Every error is JSON `{"detail": "…"}`, with the status the admin API answers f
 | 404 | a bundle or a concept not there — or a bundle outside the token's restriction, on a read and on a write: the same answer; a heading an edit names that the body has not |
 | 409 | a version conflict (`expected_version`), a task claimed or held under another token's lease, a transition the task's state refuses |
 | 413 / 422 | a body over 4 MiB / a malformed one |
-| 503 | the token store or the graph is not answering — the token is fine, try again |
+| 503 | the token store or the database is not answering — the token is fine, try again |
 
 ## The document, and how it is kept true
 
@@ -136,7 +136,7 @@ that the line does not name is a defect of the line — caught in review, not by
 - **Rate limits** beyond the login's (SECURITY.md) and **webhooks**: nothing is pushed
   (`docs/mcp.md` §6a); an automation polls `GET /changes`.
 - **The installation's routes**, which stay under `/api/admin` alone behind `admin`: tokens,
-  the login, status, stats, the query log, the audit log, the pulse, the graph,
+  the login, status, stats, the query log, the audit log, the pulse, a bundle's link graph (the Map's read),
   the task board and its move, the reorder, and the creating and the deleting of a bundle.
 - **The lease route** (`GET …/lease/{path}`): the answer is the task's own through a claim.
 

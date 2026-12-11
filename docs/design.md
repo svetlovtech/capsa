@@ -8,10 +8,10 @@ Why capsa is the way it is: what it stores, how a search is answered, how the
 
 ## One server holds all of it
 
-- One PostgreSQL 17 server holds the graph (its tables), search by meaning
+- One PostgreSQL 17 server holds the store (its tables), search by meaning
   (pgvector) and search by words (BM25 by pg_textsearch). The MCP server, the
   admin API and the console are one capsa binary. To run: two processes. No
-  search engine, no separate graph store, no cache beside them. An agent
+  search engine, no second store, no cache beside them. An agent
   installs it with `capsa init` ([the setup
   skill](../skills/capsa-setup/SKILL.md)).
 - The two extensions are one install: both are packages of PostgreSQL's own

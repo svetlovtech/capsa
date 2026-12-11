@@ -391,7 +391,7 @@ func (l *linter) report() *LintReport {
 	return rep
 }
 
-// link records an edge of the bundle graph (§6.4): a body link that resolves to a concept; a self-link is none.
+// link records an edge of the bundle's link graph (§6.4): a body link that resolves to a concept; a self-link is none.
 func (l *linter) link(from, to string) {
 	if from == to {
 		return

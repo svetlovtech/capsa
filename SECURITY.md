@@ -183,7 +183,7 @@ itself, so a chunk is findable by its words from the moment it is written.
   its bundle restriction held on every frame
   ([docs/mcp.md](docs/mcp.md) §6a). `CAPSA_MCP_MAX_RESULT_BYTES` bounds every
   answer as JSON, a stream's replayed page among them.
-- **There is no default token and no bootstrap token.** A fresh graph has none,
+- **There is no default token and no bootstrap token.** A fresh database has none,
   and the only way to mint the first one is the CLI against the server (`capsa
   token create --name admin --scopes admin`): reaching the server is the real
   root of the system.
@@ -222,7 +222,7 @@ the name. Every sentence of this section is held by a test, in
   hash and can guess the password offline, each guess at the price of one PBKDF2,
   and the typed password is in the process's memory for the length of the request.
 - **The session is 32 random bytes in an `HttpOnly`, `SameSite=Strict`,
-  host-only cookie** (`capsa_session`, `Path=/`), and the graph holds its SHA-256
+  host-only cookie** (`capsa_session`, `Path=/`), and the database holds its SHA-256
   alone. `Secure` is set when the request says it came over TLS
   (`X-Forwarded-Proto: https`, the proxy's word) and is not otherwise. A session
   lives **twelve hours, absolute**: no use moves its end.

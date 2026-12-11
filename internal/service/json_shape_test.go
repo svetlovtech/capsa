@@ -62,7 +62,7 @@ var neverJSON = map[string]string{
 	"store.QueryTick":        "a query-log row's when, latency and result count — never its text — for the pulse's counts; the service builds its QueryHours from it",
 	"store.GraphNode":        "a concept's row for the map, with its counts; the service builds its GraphNode from it",
 	"store.GraphLink":        "a link between two concepts' ids; the service's GraphLink, by paths, is the answer",
-	"store.GraphOptions":     "what a view asks of the graph's read; the service builds it",
+	"store.GraphOptions":     "what a view asks of the link graph's read; the service builds it",
 	"store.GraphNearEdge":    "a near edge between two concepts' ids, with the identity that made it; the service's GraphNearEdge, by paths, is the answer",
 	"service.ImportOptions":  "what a caller asks an import to do — flags of a command, never a document",
 	"service.SectionView":    "a section's text, its heading and the heading that follows, for the MCP tool that builds its own answer from it",

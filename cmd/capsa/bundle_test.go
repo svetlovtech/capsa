@@ -370,7 +370,7 @@ func TestEmbedPending(t *testing.T) {
 	assert.Zero(t, step.Near)
 
 	// `capsa index` is where the absence of an endpoint is an error: the document of what was
-	// done is printed before the exit. A second server of the test's own: an empty graph.
+	// done is printed before the exit. A second server of the test's own: an empty database.
 	clearSettings(t)
 	anotherServer(t)
 	code, out := runArgs(t, keyIndex)

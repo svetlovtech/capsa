@@ -118,7 +118,7 @@ func TestNoProviderMeansNoStaleVectors(t *testing.T) {
 // mixing the identity stops is a vector of another *known* model, and an unrecorded one is, in the
 // common case, the very model still configured. It is counted stale, and `capsa index` stamps it.
 func TestALegacyVectorKeepsBeingRanked(t *testing.T) {
-	// A graph made before the model was recorded is 1024 wide — the first
+	// Vectors made before the model was recorded are 1024 wide — the first
 	// width, where an unrecorded vector is ranked, and only there.
 	fake := embed.NewFake(store.FirstVectorDim)
 	client, db, _ := teststore.StoreOnDB(t, store.FirstVectorDim)

@@ -4,7 +4,7 @@ package store
 // the names and fields the service already
 // used. The `db` tags are inert here — a node's properties are read
 // through decode.go — and go when nothing needs them to remember it.
-// A time is a time.Time at millisecond precision, UTC: the graph keeps
+// A time is a time.Time at millisecond precision, UTC: the store keeps
 // an instant as an i64 of milliseconds since the epoch (decode.go).
 
 import (
@@ -16,19 +16,19 @@ import (
 
 // VectorDim is the shipped width of an embedding vector — 1024, the default
 // model's own — what the provider is asked for when CAPSA_EMBEDDINGS_DIM is
-// unset, and what New gives a repository. The width of a graph is the
+// unset, and what New gives a repository. The width of a store is the
 // configured model's (NewDim): the vector index, chunk.embedding, is built at
 // it, and a vector of another width is never stored, searched or ranked there.
 const VectorDim = 1024
 
-// FirstVectorDim is the width every graph had before the width was a
+// FirstVectorDim is the width every database had before the width was a
 // setting — 1024, the only width there was: the identities recorded there
 // carry none (`<model>`, `<model>@v2`), and a vector of no recorded model
 // is that wide. The bare identities are kept at it whatever the shipped
-// width becomes (VectorDim), so a graph stored at it stays valid — a graph
+// width becomes (VectorDim), so a database stored at it stays valid — a database
 // that holds its vectors cannot take a narrower index, and keeps
 // CAPSA_EMBEDDINGS_DIM=1024; the unrecorded vector is ranked there, and
-// only there. A graph stored at 512, while it was the shipped width, keeps
+// only there. A database stored at 512, while it was the shipped width, keeps
 // its index under CAPSA_EMBEDDINGS_DIM=512, and the vectors it recorded
 // under the bare names are another identity's there — pending, until
 // `capsa index` has made them again.
@@ -251,9 +251,8 @@ type ChunkKey struct {
 	Ord       int
 }
 
-// EdgeInput is a bundle-graph edge between two concepts, by path: the old
-// store's shape, still named by the service until the wiring step. A write
-// carries its links as LinkInput.
+// EdgeInput is an edge of the bundle's link graph between two concepts, by
+// path. A write carries its links as LinkInput.
 type EdgeInput struct {
 	Src  string
 	Dst  string
@@ -559,7 +558,7 @@ type ClaimedTaskRow struct {
 }
 
 // HeldTask is a task a live lease sits on, with the file that is stored:
-// what an import reads to leave the task alone — its graph is rebuilt from
+// what an import reads to leave the task alone — its dependencies are rebuilt from
 // the stored file, not from the directory's — and to name it.
 type HeldTask struct {
 	ID      int64

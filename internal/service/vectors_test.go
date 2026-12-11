@@ -82,7 +82,7 @@ func exportedWithVectors(t *testing.T) (dir string, written int, svc *Service) {
 }
 
 // TestVectorsRoundTrip is the sidecar's point: a bundle exported with its
-// vectors and imported into another graph under the same identity is
+// vectors and imported into another database under the same identity is
 // indexed there without one call to the provider — pending 0 — and the
 // vector search answers what it answered where the vectors were made.
 func TestVectorsRoundTrip(t *testing.T) {
@@ -115,7 +115,7 @@ func TestVectorsRoundTrip(t *testing.T) {
 	require.Equal(t, 0, step.Embedded)
 	require.Equal(t, 0, counter.calls)
 
-	// The vector search on the second graph answers what the first did:
+	// The vector search on the second database answers what the first did:
 	// the same file first, at the same score — the vector is the one that
 	// was made where the bundle was indexed, not one made again.
 	calls := counter.calls
@@ -134,7 +134,7 @@ func TestVectorsRoundTrip(t *testing.T) {
 }
 
 // TestVectorsTaskRoundTrip is a task's vectors across an export: its file
-// is written with the rank the graph holds for it, a line the stored
+// is written with the rank the store holds for it, a line the stored
 // content has not, so the sidecar hashes the file as it is written and the
 // import of it takes every vector.
 func TestVectorsTaskRoundTrip(t *testing.T) {

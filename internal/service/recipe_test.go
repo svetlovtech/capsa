@@ -36,7 +36,7 @@ func (r *recorder) sent() []string {
 }
 
 // The default is v1, and a vector's identity is the model AND the recipe: a chunk is embedded as its
-// breadcrumb and its text, and recorded with the bare model's name — every graph already stored stays
+// breadcrumb and its text, and recorded with the bare model's name — every database already stored stays
 // valid. Under v2 a chunk is embedded as `title: … | text: …` and recorded as `<model>@v2`: a server
 // configured with v1 does not rank it and makes it again at its next pass, as after a model switch.
 func TestRecipeIsPartOfTheVectorsIdentity(t *testing.T) {
@@ -45,7 +45,7 @@ func TestRecipeIsPartOfTheVectorsIdentity(t *testing.T) {
 	f := newServiceFixtureIn(t, "kb", Config{})
 	repo, v1 := f.repo, f.svc
 	v1.embed = rec
-	assert.Equal(t, "fake", v1.chunkIdentity(), "the default is v1: the bare model's name, so a stored graph stays valid")
+	assert.Equal(t, "fake", v1.chunkIdentity(), "the default is v1: the bare model's name, so a stored database stays valid")
 	v2 := New(repo, rec, logger, Config{EmbeddingsTitleFirst: true})
 	assert.Equal(t, "fake@v2", v2.chunkIdentity())
 	assert.Equal(t, "title: Shipping | text: ship it", v2.chunkInput(&store.PendingChunk{Heading: fixtureDeployWord, Text: "ship it", Title: "Shipping"}))

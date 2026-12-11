@@ -14,7 +14,7 @@ import "slices"
 //
 // `episode.consolidate` is not among them. The episode log left capsa, and a
 // mark's row named an episode — a thing no request reads any more — not a
-// path: the row stays in the graph, out of the feed.
+// path: the row stays in the database, out of the feed.
 var changeActions = []string{
 	"concept.put", "concept.edit", "concept.deprecate", "concept.delete",
 	"task.create", "task.claim", "task.complete", "task.fail", "task.release",

@@ -19,7 +19,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
-// logsAPI mounts the admin routes over an empty graph the test writes to
+// logsAPI mounts the admin routes over an empty database the test writes to
 // itself and keeps the service's log lines.
 func logsAPI(t *testing.T) (store.Store, *service.Service, http.Handler, string, *bytes.Buffer) {
 	t.Helper()

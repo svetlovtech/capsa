@@ -80,7 +80,7 @@ func TestTheLockOfAServerIsHeldAcrossProcesses(t *testing.T) {
 	Hold(t, url)
 }
 
-// A subtest of the test that holds the lock shares it: its New empties the same graph under the same lock.
+// A subtest of the test that holds the lock shares it: its New empties the same database under the same lock.
 func TestASubtestSharesTheLock(t *testing.T) {
 	const url = "http://subtest.invalid:1"
 	Hold(t, url)

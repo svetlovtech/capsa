@@ -301,7 +301,7 @@ ends a stream by aborting the request; no final message follows.
 | A frame that cannot be written | A frame has ten seconds. A stream that cannot take it is closed, and the client returns with its cursor. |
 | The token | Before every delivery and before every heartbeat the token is looked up again. A revoked one ends the stream with `terminated`; one whose bundles changed is answered under the new restriction. A frame carries nothing of a bundle the token may not read. |
 | Several streams | One reader of the feed serves every stream a process has open: the streams under one bundle restriction share a read, whatever their count. |
-| A second capsa process | A write on another process over the same graph reaches the streams at their next heartbeat. |
+| A second capsa process | A write on another process over the same database reaches the streams at their next heartbeat. |
 | In front of capsa | A proxy holds a stream open longer than the heartbeat and buffers nothing of it. |
 | OpenCode's watch | The client's: an automation made by a hook at each session's start, or a session kept for it. capsa takes neither as its own. |
 

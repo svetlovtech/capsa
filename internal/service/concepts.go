@@ -31,7 +31,7 @@ type ConceptView struct {
 	Version      int              `json:"version"`
 	Content      string           `json:"content"`
 	Neighbors    []store.Neighbor `json:"neighbors,omitempty"`
-	// id is the concept's id in the graph, for the service's own reads of a
+	// id is the concept's id in the store, for the service's own reads of a
 	// concept it just answered. Never answered.
 	id int64
 	// Changed says whether the write that returns this view stored a new

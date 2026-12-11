@@ -13,7 +13,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
-// loggedAPI mounts the admin routes over an empty graph, with no embeddings
+// loggedAPI mounts the admin routes over an empty database, with no embeddings
 // provider, and keeps the service's log lines, so that a test can pin what
 // never reaches them.
 func loggedAPI(t *testing.T) (*service.Service, http.Handler, string, *bytes.Buffer) {

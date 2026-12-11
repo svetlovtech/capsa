@@ -12,7 +12,7 @@ import (
 // the one rule for a chunk's vector. It is the
 // model's name; under recipe v2 the recipe after it (`<model>@v2`); and the
 // width after that at any other width (`<model>@768`, `<model>@v2@768`).
-// The bare names carry every graph stored before the width was a setting:
+// The bare names carry every database stored before the width was a setting:
 // a vector of another width is never ranked with the configured one. ""
 // without a model.
 func VectorIdentity(model string, titleFirst bool, dim int) string {

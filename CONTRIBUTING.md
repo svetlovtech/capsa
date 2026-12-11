@@ -91,7 +91,7 @@ bug even when the tests pass. The two a contributor meets first:
    (bundle slug, concept path, token name) and counts.
 2. **All content reads and writes go through `internal/store`.** It is the only
    package that reads or writes a node's content; the service asks it and never
-   speaks to the graph itself.
+   speaks to the database itself.
 
 ## Commit style
 

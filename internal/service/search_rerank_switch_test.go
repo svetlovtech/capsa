@@ -40,7 +40,7 @@ func (g *gammaFirst) Rerank(_ context.Context, _ string, texts []string) ([]rera
 	return out, nil
 }
 
-// searchOver builds a service over the test's server, its graph left as it is.
+// searchOver builds a service over the test's server, its store left as it is.
 func searchOver(st store.Store, provider embed.Provider, cfg *Config) *Service {
 	return New(st, provider, slog.New(slog.NewTextHandler(io.Discard, nil)), *cfg)
 }

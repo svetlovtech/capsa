@@ -506,8 +506,8 @@ bundle and no `tool_groups` the installation's groups. `created_at` is kept
 to the microsecond, so two tokens made one after the other are listed in
 that order; every other instant of the schema is kept to the millisecond.
 
-The two unique indexes are named `token.name` and `token.hash`, as the
-graph named them: a refused create answers the index by its name.
+The two unique indexes are named `token.name` and `token.hash`: a refused
+create answers the index by its name.
 
 | Method | The statement | The index it reads |
 | --- | --- | --- |
@@ -759,7 +759,7 @@ the write.
 - `CountNearWaiting` is a count of the waiting: a status read, and nothing is
   written.
 
-### The graph
+### A bundle's concepts and links in one read
 
 `BundleGraph` reads a whole bundle in one read-only transaction, so its answers
 stand in one snapshot: every concept in path order with the count of its chunks,

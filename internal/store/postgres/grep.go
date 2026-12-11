@@ -8,7 +8,7 @@ import (
 
 // The grep: a literal lookup over a chunk's text, for `capsa eval` alone.
 
-// EnsureSubstring answers nil and changes nothing. On the graph it built the engine's substring index; here the
+// EnsureSubstring answers nil and changes nothing. The
 // grep is one statement over the text, and no index is built for it: a trigram index would be a third extension
 // for an administrator to install, and the cost is a scan of the chunks the filter keeps. The method stays for its
 // caller, which asks for the index before a grep.

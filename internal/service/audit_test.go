@@ -43,7 +43,7 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	require.Error(t, err, "a concept is not stored without its row")
 	assert.False(t, created)
 	// The whole write went back: not even the bundle a first put creates is
-	// there — the write that would have made it never reached the graph.
+	// there — the write that would have made it never reached the database.
 	_, err = svc.bundle(t.Context(), "kb")
 	require.ErrorIs(t, err, ErrNoBundle, "no empty bundle is left behind by a refused write")
 	// Tasks: every transition is its write's row.

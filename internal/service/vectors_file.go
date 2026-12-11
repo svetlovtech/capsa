@@ -1,7 +1,7 @@
 package service
 
 // The sidecar of an export — `.capsa/vectors.jsonl.gz`: the vectors the
-// configured identity made, beside the files, so that an import into a graph
+// configured identity made, beside the files, so that an import into a database
 // that has none stores them instead of embedding the whole bundle again.
 // JSON Lines under gzip; a header on the first line, then one line a
 // concept. It carries no text: a path, two hashes and vectors. The format

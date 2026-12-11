@@ -16,7 +16,7 @@ import (
 // listingPage is the width of a page the store reads a listing with: here it is a limit like any other.
 const listingPage = 500
 
-// skillType is the type a Skill concept keeps in a graph that has one: the
+// skillType is the type a Skill concept keeps in a store that has one: the
 // feature left capsa, and the stored type is an ordinary one — a listing by
 // type finds it like any other.
 const skillType = "Skill"

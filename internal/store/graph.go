@@ -2,7 +2,7 @@ package store
 
 import "time"
 
-// GraphOptions is what a view asks of the graph's read beside the stars and
+// GraphOptions is what a view asks of the link graph's read beside the stars and
 // the links.
 type GraphOptions struct {
 	// Near asks for the near edges too: the request's fifth answer, and of

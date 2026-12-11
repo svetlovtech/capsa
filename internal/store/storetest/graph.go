@@ -10,7 +10,7 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// Graph is the suite's read of a bundle's whole graph: every concept in path order with the count of its chunks
+// Graph is the suite's read of a bundle's whole link graph: every concept in path order with the count of its chunks
 // and its links in and out, each link once, and the near edges of the model when a view asks for them.
 func Graph(t *testing.T, factory Factory) {
 	t.Helper()

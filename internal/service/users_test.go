@@ -747,7 +747,7 @@ func TestASessionIsAbsoluteAndItsHashIsSHA256(t *testing.T) {
 	require.NoError(t, err, "one session ends alone")
 }
 
-// The throttle's count is in the memory of the one process: two processes on one graph count
+// The throttle's count is in the memory of the one process: two processes on one database count
 // apart, each as strictly — a deployment of replicas has no shared count. And a login that does
 // not exist is a key of its own: its failures refuse it from every peer, as a real one's do.
 func TestTheThrottleIsOneProcessesState(t *testing.T) {

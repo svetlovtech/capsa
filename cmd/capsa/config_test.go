@@ -484,7 +484,7 @@ func TestConfigCheck(t *testing.T) {
 	got = mustJSON(t, out)
 	assert.Equal(t, true, got["ok"])
 	assert.Equal(t, map[string]any{keyURL: maskDSN(url), "reachable": true}, got["database"])
-	assert.NotContains(t, got, "schema_version", "the graph has no schema version to name")
+	assert.NotContains(t, got, "schema_version", "the store has no schema version to name")
 	assert.Empty(t, got["indexes_built"], "the harness built them: nothing left to build")
 	assert.Contains(t, warningsOf(t, got), "storage:", "the throwaway server keeps its data in memory, and the check says so")
 	assert.Equal(t, map[string]any{"base_url": "", "model": "perplexity/pplx-embed-v2-context-0.6b", "dim": float64(capsa.VectorDim), "api_key": "empty",

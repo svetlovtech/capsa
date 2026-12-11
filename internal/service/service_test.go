@@ -250,7 +250,7 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err, "the import did what it could: it succeeds")
 	assert.Equal(t, ImportStats{Concepts: 5, Unchanged: 3, Kept: 1, Conflicts: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true}, *st,
-		"fact, gone and same unchanged, free kept, held a conflict; the graph is the stored file's")
+		"fact, gone and same unchanged, free kept, held a conflict; the store is the stored file's")
 	got := f.get(t, "tasks/held")
 	assert.Equal(t, held.Version, got.Version, "no version over the claimed task")
 	assert.Equal(t, held.Content, got.Content, "and not a byte of the directory's file")
@@ -266,7 +266,7 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	_, has = f.lease(t, "tasks/same")
 	assert.True(t, has, "and its lease too")
 
-	// The graph is the stored file's, not the directory's.
+	// The store is the stored file's, not the directory's.
 	deps, err := repo.ListDependsOn(t.Context(), []int64{held.ID})
 	require.NoError(t, err)
 	assert.Empty(t, deps, "x-capsa-depends-on from the directory's file is not stored")

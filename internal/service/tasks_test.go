@@ -260,7 +260,7 @@ func TestTaskCreateAndList(t *testing.T) {
 	}
 	assert.Equal(t, []string{taskPathC, taskPathDep, taskPathDeployThing, workPathB}, pages, "path order, two per page, the cursor continues after the last one")
 
-	// The graph: depends_on one way, blocks the other — computed, never stored.
+	// The listing: depends_on one way, blocks the other — computed, never stored.
 	assert.ElementsMatch(t, []store.Neighbor{
 		{Path: taskPathDeployThing, Kind: okf.EdgeDependsOn, Out: true}, // b waits for a
 		{Path: taskPathC, Kind: okf.EdgeDependsOn, Out: false},          // c waits for b: b blocks c

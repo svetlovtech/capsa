@@ -1,9 +1,9 @@
 package postgres
 
-// The queue: the first ready task of a bundle, taken by one statement. On the graph this was pages of candidates and
-// the guarded claim of each; here the candidates are read in the order of the board, and the first that is free and
-// whose dependencies are all done is locked and claimed by the same statement, so the order holds across what were
-// pages, and a task behind a page of one rank is reached.
+// The queue: the first ready task of a bundle, taken by one statement. The
+// candidates are read in the order of the board, and the first that is free and
+// whose dependencies are all done is locked and claimed by the same statement, so
+// the order holds, and a task behind many of one rank is reached.
 
 import (
 	"context"
