@@ -718,9 +718,10 @@ day by role, kind, model and host.
 
 ## 8. The users
 
-The console's login: twelve methods on `users` and `sessions`, two tables of
-the first migration. The family needed no migration of its own: the tables, a
-session's foreign key to its user and the four indexes serve every statement.
+The console's login: fourteen methods on `users`, `sessions` and
+`user_bundles`. The first two are of the first migration; `0009_user_roles.sql`
+adds a user's role and the table of the bundles a user is given. A session's
+foreign key to its user and the indexes below serve every statement.
 
 | Index | What it serves |
 | --- | --- |
@@ -728,6 +729,7 @@ session's foreign key to its user and the four indexes serve every statement.
 | `sessions_by_hash` (unique, `hash`) | The read of a session: one statement. |
 | `sessions_of_user` (`user_id`) | `DeleteUserSessions`: every session of a user goes together. |
 | `sessions_that_ran_out` (`expires_at`) | The janitor's page: `expires_at <= now()`, the earliest first, stopped by the limit. |
+| `user_bundles_pkey` (`user_id`, `bundle_id`) | The grants of one user: a session's read and a user's read take them by the user's id. |
 
 The store hashes nothing and compares nothing: PBKDF2 and the comparison are
 the service's. `User.PasswordHash` and `Session.Hash` are never JSON, and no
@@ -736,7 +738,7 @@ error and no audit row carries either. An audit row names the user by its id.
 | Statement | Clock | Answer |
 | --- | --- | --- |
 | `CreateSession`: one `INSERT`, `created_at` and `expires_at` from one reading of `now()` | The database's | `ExpiresAt - CreatedAt` is the ttl; an unknown user is `ErrNotFound`. |
-| `GetSession`: one `SELECT`, `expires_at > now()`, beside its user's `disabled_at` | The database's | Ran out or unknown: `ErrNotFound`; the user disabled: `ErrUserDisabled`. |
+| `GetSession`: one `SELECT`, `expires_at > now()`, beside its user's `disabled_at`, role and grants | The database's | Ran out or unknown: `ErrNotFound`; the user disabled, or a user with no bundle: `ErrUserDisabled`. |
 | `ExpireSessions`: one `DELETE` of the page, each row found by its address | The database's | How many went; a live session is never taken; no audit row. |
 
 - `CreateUser` reads the login first. A creator that raced another is refused
@@ -746,6 +748,21 @@ error and no audit row carries either. An audit row names the user by its id.
 - `DeleteSession` judges nothing. `DeleteUserSessions` writes one row, when
   something went.
 - `ListUsers` has no bound: every user, in login order.
+- `users.role` is `admin` or `user` under a check, and its default is `admin`:
+  a user made before the column stood is an admin. `user_bundles` stands under
+  two foreign keys, `ON DELETE CASCADE` — a bundle deleted takes its grants, a
+  user deleted takes theirs — with the pair as its primary key. It holds ids
+  alone.
+- `CreateUserAs` makes the user and its grants under one audit row. A role is
+  never written outside the two: the check refuses it.
+- `SetUserRole` is one statement. Its `admins` CTE locks every admin in id order
+  and counts them where they stand, so two admins demoting themselves at once
+  leave one (`ErrLastAdmin`); a user is made only where a bundle is given
+  (`ErrUserNoBundle`). A role already the user's moves nothing and writes no row.
+- `SetUserBundles` is one statement: a grant outside the list goes, one of the
+  list that stands not comes in, and the count of what moved decides the audit
+  row — the same list again writes none. A user of role `user` keeps at least
+  one: an empty list is `ErrUserNoBundle`; an admin's may be emptied.
 
 ## 9. The tasks and their leases
 
