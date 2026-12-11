@@ -360,6 +360,33 @@ that does not echo it.
 | The streams | Only the protocol reaches stdout; diagnostics go to stderr. |
 | Who is calling | `CAPSA_SESSION`, `CAPSA_HARNESS` and `CAPSA_MACHINE` from the environment: identifiers of at most 100 characters, unset meaning unknown; not settings — `capsa serve` never reads them. |
 
+### The bridge
+
+On a machine that reaches a server and holds no database — every Windows and
+macOS machine, where the server does not run — `capsa mcp` is a bridge: the
+stdio binding on its own streams, carried to the `/mcp` of the server
+`CAPSA_SERVER_URL` names, every call as the token in `CAPSA_TOKEN`. It is for
+a client that runs a command; a client that reaches a URL needs nothing of
+capsa on its machine. The database's address is required only when no server
+is named; with both named `capsa mcp` refuses (exit 2) — one door at a time.
+The commands that open the database (`capsa serve`, `doctor`, `token`,
+`import`, …) run where the database is.
+
+```json
+{"mcp": {"servers": {"capsa": {"type": "local",
+  "command": ["/usr/local/bin/capsa", "mcp"],
+  "environment": {"CAPSA_SERVER_URL": "https://capsa.example.com", "CAPSA_TOKEN": "{env:CAPSA_TOKEN}"}}}}}
+```
+
+| Rule | |
+| --- | --- |
+| What passes | Every request and notification of the client goes to the server as the revision in force says (§1) — the metadata headers are drawn from the body's `_meta`, `method` and `params` — and every response and notification of the server reaches stdout as it came: no tool is re-described and no answer is re-marshalled. The byte budget (§4), `structuredContent` and `isError` are the server's. A client that opens with the legacy `initialize` handshake is carried the same way. |
+| Requests | Carried as they come, not one behind another; stdout has one writer. |
+| Cancellation | `notifications/cancelled` for a call in flight closes that call's HTTP stream, and a response that comes for the cancelled id is not written. |
+| The start | Before the first byte of stdin is read, one `ping` asks the server whether it is there and the token is active. A server not reached: a line on stderr naming `CAPSA_SERVER_URL`, exit 1. A token refused: a line naming `CAPSA_TOKEN` as inactive, exit 1 — never its value. |
+| The address | `https` is verified and no flag skips it; a plain `http` is allowed (a loopback address, or behind the operator's proxy). The token is sent to the address named — the two belong together ([SECURITY.md](SECURITY.md)). |
+| The end | The end of stdin ends the bridge (exit 0): what is in flight is dropped. The bridge sets no timeout of its own — a search is long, and the client cancels. |
+
 ## 8. Settings
 
 | Variable | Default | Meaning |
@@ -368,6 +395,7 @@ that does not echo it.
 | `CAPSA_MCP_MAX_RESULT_BYTES` | `32768` | The byte budget of an answer (§4). At least 1 024. |
 | `CAPSA_TOOLS` | *(empty: every group but `literal`)* | The tool groups exposed (§3). |
 | `CAPSA_TOKEN` | — | Only for `capsa mcp`: the token every call is made with (§7). |
+| `CAPSA_SERVER_URL` | *(empty)* | When set, this binary is a client of that server — `http://127.0.0.1:8116`, `https://capsa.example.com`: a scheme, a host and a port at most; no path, no query, no user information — and `capsa mcp` is its bridge (§7). The database's address is required only when no server is named. |
 
 ## 9. What is not built
 

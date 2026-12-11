@@ -35,7 +35,7 @@ capsa ready
 capsa token create --name <client>-<user> --scopes read,write --client opencode --apply
 ```
 
-The answer carries the entry with the token in it, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` the client's own command adds it, for `opencode`, `claude-code` and `codex`. The token is in neither the command line nor the file: set it in the client's environment first. `codex` over `--transport stdio` has no reference: there the token is in both. By hand, Cursor, Windsurf and Cline:
+The answer carries the entry with the token in it, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` the client's own command adds it, for `opencode`, `claude-code` and `codex`. The token is in neither the command line nor the file: set it in the client's environment first. `codex` over `--transport stdio` has no reference: there the token is in both. On macOS and Windows, where the server does not run, the binary is a client of a server: the same stdio entry with `CAPSA_SERVER_URL` (the server's address) and `CAPSA_TOKEN` in the environment of `capsa mcp`, which carries stdio to that server's `/mcp` — a client that reaches a URL needs nothing of capsa on the machine. By hand, Cursor, Windsurf and Cline:
 
 ```json
 {
