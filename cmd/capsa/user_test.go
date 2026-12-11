@@ -164,6 +164,57 @@ func TestUserCommands(t *testing.T) {
 	}
 }
 
+// The administrator named by the environment: while CAPSA_ADMIN_PASSWORD is set, the command line
+// refuses a hand's change on that login — exit 1, the message naming the setting, nothing written —
+// and `user enable` is a no-op success. With the password unset the same calls succeed.
+func TestUserCommandsOnTheEnvironmentAdministrator(t *testing.T) {
+	clearSettings(t)
+	url := scratch(t)
+	const password = "correct horse battery staple"
+	t.Setenv(envDatabaseURL, url)
+	t.Setenv(envHTTPAddr, addrLoopback8116)
+	t.Setenv("CAPSA_ADMIN_LOGIN", "root")
+	t.Setenv("CAPSA_ADMIN_PASSWORD", password)
+	svc := serviceOn(t, url)
+
+	// A refused command writes nothing: the login is not there afterwards.
+	for _, c := range []struct {
+		args []string
+		in   string
+	}{
+		{[]string{cmdUser, cmdUserAdd, flagLogin, "ROOT", flagPasswordStdin}, password + "\n"},
+		{[]string{cmdUser, "passwd", flagPasswordStdin, "root"}, password + "\n"},
+		{[]string{cmdUser, "role", "root", "user"}, ""},
+		{[]string{cmdUser, "disable", "root"}, ""},
+	} {
+		code, out := runArgsStdin(t, c.in, c.args...)
+		assert.Equal(t, exitFail, code, "%v", c.args)
+		assert.Empty(t, out.stdout, "%v", c.args)
+		assert.Contains(t, out.stderr, "CAPSA_ADMIN_LOGIN", "%v", c.args)
+	}
+	users, err := svc.ListUsers(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, users, "a refused command changed nothing")
+
+	// enable is a no-op success.
+	code, out := runArgs(t, cmdUser, "enable", "root")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.JSONEq(t, `{"login":"root","enabled":true}`, strings.TrimSpace(out.stdout))
+
+	// With the password unset, the same calls succeed: the account is an ordinary administrator.
+	t.Setenv("CAPSA_ADMIN_PASSWORD", "")
+	code, out = runArgsStdin(t, password+"\n", cmdUser, cmdUserAdd, flagLogin, "root", flagPasswordStdin)
+	require.Equal(t, exitOK, code, out.stderr)
+	code, out = runArgsStdin(t, "another long password\n", cmdUser, "passwd", flagPasswordStdin, "root")
+	require.Equal(t, exitOK, code, out.stderr)
+	code, out = runArgs(t, cmdUser, "disable", "root")
+	require.Equal(t, exitOK, code, out.stderr)
+	code, out = runArgs(t, cmdUser, "enable", "root")
+	require.Equal(t, exitOK, code, out.stderr)
+	_, _, err = svc.Login(t.Context(), "root", "another long password", "127.0.0.1")
+	require.NoError(t, err)
+}
+
 // usersOf decodes the array `capsa user list` prints.
 func usersOf(t *testing.T, out captured) []map[string]any {
 	t.Helper()
