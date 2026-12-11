@@ -144,7 +144,7 @@ golangci-lint fmt ./...                     # gofmt + goimports
 make smoke                                  # end-to-end: build, doctor, serve, import, MCP search, export
 go run ./cmd/capsa lint --dir testdata/smoke # the linter over a directory; no server, exit 0
 go run ./cmd/capsa lint --rules              # the registry: 54 ids with their severity
-CAPSA_TOKEN=mem_… go run ./cmd/capsa mcp      # the same tools over stdio, as that token
+CAPSA_TOKEN=sk-capsa-… go run ./cmd/capsa mcp      # the same tools over stdio, as that token
 scripts/thirdparty.sh                        # every module the binary bundles, with its licence
 ```
 
@@ -418,8 +418,10 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   with the exit status of `go test` kept,
   never through a pipe: `go test -race -json ./... > suite.json; echo "go test
   exit=$?"; grep -c '"Action":"skip"' suite.json`.
-- `.env` in the working directory wins over the environment (`godotenv.Overload`);
-  `ENV_FILE` names another file.
+- The order of the env files (`capsa.EnvFileOf`): the file `ENV_FILE` names, else `.env` in the working
+  directory — each wins over the environment (`godotenv.Overload`) —, else the default home's
+  (`~/.config/capsa/.env`), over which the environment wins (`godotenv.Load`): a `CAPSA_` setting exported
+  for one command does what it says. A home made with `--home` elsewhere is looked for by no command.
 - `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` unset is what the named model needs
   (Qwen3-Embedding's instruction, none for any other); explicitly empty stays
   empty; a value is sent as written, its last space included. `.env.example`

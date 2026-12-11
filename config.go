@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -229,15 +230,139 @@ const (
 	minMaxResultBytes    = 1024
 )
 
-// LoadConfig reads the settings from the environment and, when it exists, from the env file, which wins.
-func LoadConfig(envFile string) (Config, error) {
-	if envFile == "" {
-		envFile = ".env"
+// envFileName is the name of the env files no flag names: the working directory's and the default home's.
+const envFileName = ".env"
+
+// homeDirName is the default home under the user's home directory, the same on every OS.
+const homeDirName = ".config/capsa"
+
+// EnvRule is why an env file was the one a load read.
+type EnvRule uint8
+
+const (
+	// EnvNone: no file stood — the environment alone.
+	EnvNone EnvRule = iota
+	// EnvNamed: ENV_FILE names the file, and it wins over the environment.
+	EnvNamed
+	// EnvHere: .env of the working directory, when ENV_FILE names none; it wins over the environment.
+	EnvHere
+	// EnvHome: the default home's, when no other file stands; the environment wins over it.
+	EnvHome
+)
+
+// EnvFile is the env file a load read, and the rule that chose it.
+type EnvFile struct {
+	// Path is the file as it was named: by ENV_FILE, as .env, or as the default home's. Empty when none was read.
+	Path string
+	// Rule says which of the three it is, and so which wins: the file or the environment.
+	Rule EnvRule
+}
+
+// String is the file and its rule, as `capsa config show` names where the settings came from.
+func (e EnvFile) String() string {
+	switch e.Rule {
+	case EnvNone:
+		return "none — the environment alone"
+	case EnvNamed:
+		return e.Path + " — named by ENV_FILE: it wins over the environment"
+	case EnvHere:
+		return e.Path + " — .env of the working directory: it wins over the environment"
+	case EnvHome:
+		return e.Path + " — the default home's: the environment wins over it"
 	}
-	if _, err := os.Stat(envFile); err == nil {
-		if err := godotenv.Overload(envFile); err != nil {
-			return Config{}, fmt.Errorf("env file %s: %w", envFile, err)
-		}
+	return e.Path
+}
+
+// userHome is how the default home is found: the OS's, until a test binary names another.
+var userHome = os.UserHomeDir
+
+// SetHomeLookup names how the default home is found and answers the lookup it replaces. A test binary
+// puts an empty directory of its own there, so none of its tests reads the host's home; a test of the
+// order puts os.UserHomeDir back and sets HOME and USERPROFILE itself.
+func SetHomeLookup(lookup func() (string, error)) (previous func() (string, error)) {
+	userHome, previous = lookup, userHome
+	return previous
+}
+
+// DefaultHome is the home `capsa init` makes when --home names none: the directory the OS names as the
+// user's — os.UserHomeDir answers $HOME on Unix and macOS, %USERPROFILE% on Windows (Go 1.27.5, read
+// 2026-12-11) — under .config/capsa, the same on every OS. It is the one home whose env file a command
+// reads when ENV_FILE names no file and no .env stands in the working directory; a home made with --home
+// elsewhere is looked for by no command.
+func DefaultHome() (string, error) {
+	dir, err := userHome()
+	if err != nil || dir == "" {
+		return "", errors.New("the OS names no home directory")
+	}
+	return filepath.Join(dir, homeDirName), nil
+}
+
+// DefaultEnvFile is the env file of the default home, whether it stands or not.
+func DefaultEnvFile() (string, error) {
+	home, err := DefaultHome()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, envFileName), nil
+}
+
+// EnvFileOf is the order of the env files, and names the one a load reads without reading it: the file
+// ENV_FILE names when it stands, else .env of the working directory, else the default home's, else none.
+// The first two win over the environment, for a person named the one or stands in the other; the home's
+// yields to it.
+func EnvFileOf(named string) EnvFile {
+	first := EnvFile{envFileName, EnvHere}
+	if named != "" {
+		first = EnvFile{named, EnvNamed}
+	}
+	if stands(first.Path) {
+		return first
+	}
+	if home, err := DefaultEnvFile(); err == nil && stands(home) {
+		return EnvFile{home, EnvHome}
+	}
+	return EnvFile{Rule: EnvNone}
+}
+
+// stands says whether a file is there to be read.
+func stands(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// readEnvFile reads into the environment the env file the order chooses (EnvFileOf): a variable
+// exported for one command does what it says over the home's file, an empty one too. With no file the
+// environment is read as it stands. A file that stands and cannot be parsed is the error, naming the
+// file, and nothing of it is set.
+func readEnvFile(named string) (EnvFile, error) {
+	f := EnvFileOf(named)
+	if f.Rule == EnvNone {
+		return f, nil
+	}
+	var err error
+	if f.Rule == EnvHome {
+		err = godotenv.Load(f.Path) // what the environment holds stands, an empty value too
+	} else {
+		err = godotenv.Overload(f.Path)
+	}
+	if err != nil {
+		return f, fmt.Errorf("env file %s: %w", f.Path, err)
+	}
+	return f, nil
+}
+
+// LoadConfig reads the settings from the environment and from an env file: the file ENV_FILE names, else
+// .env of the working directory, else the default home's (readEnvFile).
+func LoadConfig(envFile string) (Config, error) {
+	cfg, _, err := LoadConfigFrom(envFile)
+	return cfg, err
+}
+
+// LoadConfigFrom is LoadConfig, and names the env file that was read and the rule that chose it.
+func LoadConfigFrom(envFile string) (Config, EnvFile, error) {
+	file, err := readEnvFile(envFile)
+	if err != nil {
+		return Config{}, file, err
 	}
 	cfg := defaultConfig()
 	// The reads keep the settings' order: the first invalid one is the one the error names.
@@ -251,13 +376,13 @@ func LoadConfig(envFile string) (Config, error) {
 		(*Config).readUpdateCheck,
 	} {
 		if err := read(&cfg); err != nil {
-			return cfg, err
+			return cfg, file, err
 		}
 	}
 	if err := cfg.Validate(); err != nil {
-		return cfg, err
+		return cfg, file, err
 	}
-	return cfg, nil
+	return cfg, file, nil
 }
 
 // defaultConfig: every default, with the settings the environment names read into it.
