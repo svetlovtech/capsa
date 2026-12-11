@@ -51,13 +51,13 @@ const (
 // (never read directly) and Unshown (never in an answer) — the not-current concepts and the frontmatter's where.
 // An empty Sort is the path. Whatever the order, rows of one figure are in path order.
 type ReadQuery struct {
-	Prefix            string
-	Sort              ReadSort
-	Desc              bool
-	Unopened          bool
-	Unshown           bool
-	IncludeNotCurrent bool
-	Where             map[string]string
+	Prefix            string            `json:"prefix"`
+	Sort              ReadSort          `json:"sort"`
+	Desc              bool              `json:"desc"`
+	Unopened          bool              `json:"unopened"`
+	Unshown           bool              `json:"unshown"`
+	IncludeNotCurrent bool              `json:"include_not_current"`
+	Where             map[string]string `json:"where,omitempty"`
 }
 
 // ReadCursor is where a listing by reads stopped: the path of its last row and the figure it was ordered by there —

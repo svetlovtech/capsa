@@ -1,0 +1,187 @@
+package mcp
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// readsTest seeds four notes, then reads two of them: a is opened twice by memory_get, and b stands once at
+// the first place of a search's answer by the words. c and d are never read.
+func readsTest(t *testing.T) *endpoint {
+	t.Helper()
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	for _, p := range []string{"a", "b", "c", "d"} {
+		body := "Note " + p + "."
+		if p == "b" {
+			body = "Note with the word quuxbow in it."
+		}
+		f.put(t, opsBundle, "notes/"+p, "---\ntype: Note\ntitle: "+p+"\n---\n"+body+"\n")
+	}
+	e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a"}`)
+	e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a"}`)
+	hits := e.must(toolMemorySearch, `{"bundle":"ops","query":"quuxbow","mode":"word"}`)["hits"].([]any)
+	require.Len(t, hits, 1, "the search's answer is b alone")
+	return e
+}
+
+func paths(t *testing.T, page map[string]any) []string {
+	t.Helper()
+	rows := summaries(t, page["concepts"])
+	out := make([]string, 0, len(rows))
+	for i := range rows {
+		out = append(out, rows[i].Path)
+	}
+	return out
+}
+
+func readsOfRow(t *testing.T, page map[string]any, i int) map[string]any {
+	t.Helper()
+	row, ok := page["concepts"].([]any)[i].(map[string]any)["reads"].(map[string]any)
+	require.True(t, ok, "row %d carries its reads: %v", i, page["concepts"].([]any)[i])
+	return row
+}
+
+// memory_list orders a page by a figure of the reads, each row carrying its reads as they are answered —
+// zeros where a concept was never read — and keeps the two lists of the never-read. The figures are the
+// service's: use weighs a direct read like one first place.
+func TestListSortsByReads(t *testing.T) {
+	e := readsTest(t)
+	use := e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","sort":"use"}`)
+	assert.Equal(t, []string{"notes/a", "notes/b", "notes/c", "notes/d"}, paths(t, use), "the default way is descending, rows of one figure in path order")
+	a := readsOfRow(t, use, 0)
+	assert.Equal(t, float64(2), a["opened"], "a was opened twice")
+	assert.Equal(t, float64(2), a["use"])
+	assert.Equal(t, float64(0), a["rank_weight"])
+	assert.Contains(t, a, "last_opened_at")
+	assert.NotContains(t, a, "last_shown_at", "a was never in an answer")
+	b := readsOfRow(t, use, 1)
+	assert.Equal(t, float64(1), b["shown_word"], "b was shown by the words")
+	assert.Equal(t, float64(0), b["shown_vector"])
+	assert.Equal(t, float64(1000), b["shown_w"], "at the first place")
+	assert.Equal(t, float64(1), b["rank_weight"])
+	assert.Equal(t, float64(1), b["use"])
+	assert.Contains(t, b, "last_shown_at")
+	assert.Equal(t, map[string]any{"shown_vector": float64(0), "shown_word": float64(0), "shown_w": float64(0), "opened": float64(0),
+		"rank_weight": float64(0), "use": float64(0)}, readsOfRow(t, use, 2), "a concept never read answers zeros and no stamp")
+
+	asc := e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","sort":"use","order":"asc"}`)
+	assert.Equal(t, []string{"notes/c", "notes/d", "notes/b", "notes/a"}, paths(t, asc))
+	assert.Equal(t, []string{"notes/a", "notes/b", "notes/c", "notes/d"}, paths(t, e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","sort":"opened"}`)))
+	assert.Equal(t, []string{"notes/b", "notes/a", "notes/c", "notes/d"}, paths(t, e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","sort":"shown"}`)),
+		"shown: the later of two equal figures' rows in path order, the never-read last")
+	assert.Equal(t, []string{"notes/c", "notes/d", "notes/a", "notes/b"}, paths(t, e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","sort":"last_read"}`)),
+		"last_read ascends by default: the stale first, the never-read before any read")
+	assert.Equal(t, []string{"notes/b", "notes/a", "notes/c", "notes/d"}, paths(t, e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","sort":"last_read","order":"desc"}`)),
+		"the latest read first, the never-read last")
+
+	assert.Equal(t, []string{"notes/b", "notes/c", "notes/d"}, paths(t, e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","unopened":true}`)), "never opened directly")
+	assert.Equal(t, []string{"notes/a", "notes/c", "notes/d"}, paths(t, e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","unshown":true}`)), "never in an answer")
+	assert.Equal(t, []string{"notes/c", "notes/d"}, paths(t, e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","unopened":true,"unshown":true}`)))
+
+	// A projection names reads as it names the row's other keys — on a listing by the path too, zeros
+	// included; and the path listing's whole row is what it was.
+	thin := e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","fields":["path","reads"]}`)
+	for _, row := range thin["concepts"].([]any) {
+		assert.Len(t, row, 2, "path and reads only: %v", row)
+	}
+	assert.Equal(t, float64(2), readsOfRow(t, thin, 0)["opened"])
+	plain := e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","limit":10}`)
+	assert.NotContains(t, plain["concepts"].([]any)[0], "reads", "the listing by the path carries no reads unless fields names them")
+	assert.Equal(t, []string{"notes/a", "notes/b", "notes/c", "notes/d"}, paths(t, plain), "the path is the default sort")
+	assert.Equal(t, []string{"notes/d", "notes/c", "notes/b", "notes/a"}, paths(t, e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","order":"desc"}`)), "the path, descending")
+}
+
+// A listing by reads pages by its cursor: no row twice and none left out, the cursor bound to the four
+// inputs — one sent with another of them is refused — and a long default page is slim with the reads
+// beside the slim five.
+func TestListByReadsPagesByCursor(t *testing.T) {
+	e := readsTest(t)
+	first := e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","sort":"use","limit":2}`)
+	assert.Equal(t, []string{"notes/a", "notes/b"}, paths(t, first))
+	next, _ := first["next_cursor"].(string)
+	require.NotEmpty(t, next)
+	second := e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","sort":"use","limit":2,"cursor":`+js(next)+`}`)
+	assert.Equal(t, []string{"notes/c", "notes/d"}, paths(t, second))
+	assert.NotContains(t, second, "next_cursor", "the last page")
+	// The stamp: a row a page by the latest read, through a cursor of a concept never read and of one
+	// with a stamp.
+	var walked []string
+	cur := ""
+	for range 5 {
+		args := `{"bundle":"ops","prefix":"notes/","sort":"last_read","limit":1`
+		if cur != "" {
+			args += `,"cursor":` + js(cur)
+		}
+		late := e.must(toolMemoryList, args+`}`)
+		walked = append(walked, paths(t, late)...)
+		cur, _ = late["next_cursor"].(string)
+		if cur == "" {
+			break
+		}
+	}
+	assert.Equal(t, []string{"notes/c", "notes/d", "notes/a", "notes/b"}, walked)
+	for _, other := range []string{
+		`"sort":"opened"`, `"sort":"opened","order":"desc"`, `"sort":"use","order":"asc"`, `"sort":"use","unopened":true`, `"unshown":true`, `"order":"asc"`,
+	} {
+		assert.Contains(t, e.fails(toolMemoryList, `{"bundle":"ops","prefix":"notes/","limit":2,`+other+`,"cursor":`+js(next)+`}`), "another listing", other)
+	}
+	// A cursor of the path listing still continues the path listing.
+	p := e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","limit":1}`)
+	path, _ := p["next_cursor"].(string)
+	require.NotEmpty(t, path)
+	assert.Equal(t, []string{"notes/b", "notes/c", "notes/d"}, paths(t, e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","sort":"path","cursor":`+js(path)+`}`)), "no sort and the path are one listing")
+}
+
+// A long default page of a listing by reads is slim, with the reads beside the slim five: the figure the
+// page is ordered by stands on every row.
+func TestListByReadsSlimPage(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	for i := range 55 {
+		f.put(t, opsBundle, "many/n"+fmt.Sprintf("%02d", i), "---\ntype: Note\ntitle: n\n---\nNote.\n")
+	}
+	slim := e.must(toolMemoryList, `{"bundle":"ops","prefix":"many/","sort":"use"}`)
+	assert.Equal(t, true, slim["slim"])
+	require.Len(t, slim["concepts"].([]any), 55)
+	for _, row := range slim["concepts"].([]any) {
+		assert.Len(t, row, 6, "the slim five and reads: %v", row)
+	}
+}
+
+// The bundle restriction holds on the listings by reads: a restricted token's page never shows a foreign
+// concept, however read, and names no slug it was not given.
+func TestListByReadsHoldsTheBundleRestriction(t *testing.T) {
+	f := newFixture(t)
+	for _, p := range []string{"a", "b"} {
+		f.put(t, opsBundle, "notes/"+p, "---\ntype: Note\ntitle: ops "+p+"\n---\nNote quuxbow "+p+".\n")
+		f.put(t, "beta", "notes/"+p, "---\ntype: Note\ntitle: beta "+p+"\n---\nNote quuxbow "+p+".\n")
+	}
+	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	require.NoError(t, err)
+	e := f.endpoint(t, restricted)
+	e.must(toolMemorySearch, `{"query":"quuxbow","mode":"word"}`)
+	e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/b"}`)
+	// A read of a foreign bundle is refused, and counts nothing there.
+	assert.Contains(t, e.fails(toolMemoryGet, `{"bundle":"beta","path":"notes/a"}`), "not found")
+	for args, want := range map[string][]string{
+		`"sort":"use"`:                 {"notes/b", "notes/a"},
+		`"sort":"shown"`:               {"notes/a", "notes/b"},
+		`"sort":"use","limit":1`:       {"notes/b"},
+		`"unopened":true`:              {"notes/a"},
+		`"sort":"path","order":"desc"`: {"notes/b", "notes/a"},
+	} {
+		page := e.must(toolMemoryList, `{"bundle":"ops",`+args+`}`)
+		rows := summaries(t, page["concepts"])
+		assert.Equal(t, want, paths(t, page), args)
+		for i := range rows {
+			assert.True(t, strings.HasPrefix(rows[i].Title, opsBundle+" "), "%s: no concept of another bundle: %s", args, rows[i].Title)
+		}
+	}
+}

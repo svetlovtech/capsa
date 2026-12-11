@@ -40,6 +40,16 @@ type cursor struct {
 	// the keys and their values, digested by whereOf. Omitted and an empty
 	// object are one, and a cursor made before the filter was is its own still.
 	Where string `json:"w,omitempty"`
+	// A concept listing by reads (memory_list): the four inputs it was asked by — q the sort, o the
+	// descending way, u unopened and h unshown — and where it stopped at the row's own figure: v for
+	// the three counts and t for the stamp. None of them is the listing by the path, ascending and
+	// unfiltered, so a cursor made before them is its own still.
+	Sort     string `json:"q,omitempty"`
+	Desc     bool   `json:"o,omitempty"`
+	Unopened bool   `json:"u,omitempty"`
+	Unshown  bool   `json:"h,omitempty"`
+	N        int64  `json:"v,omitempty"`
+	At       string `json:"t,omitempty"`
 }
 
 // whereOf digests a listing's where — the keys sorted, as JSON writes a map —

@@ -261,10 +261,10 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:        {26868, 3737, 10391, 10136, 1189}, // 26 859 B, ~6 380 tokens at 4.21 B/t, 2026-12-11: reads on memory_get's answer, 316 bytes a listing with it; descriptions 3 728, input 10 382, output 10 127, annotations 1 180
-	GroupMemory:      {14351, 1978, 6663, 4273, 604},    // 14 342 B, ~3 407 tokens at 4.21 B/t, 2026-12-11: reads on memory_get's answer; descriptions 1 969, input 6 654, output 4 264, annotations 595
-	groupsMemoryLint: {18979, 2496, 7403, 7320, 760},    // 18 970 B, ~4 506 tokens at 4.21 B/t, 2026-12-11: reads on memory_get's answer; descriptions 2 487, input 7 394, output 7 311, annotations 751
-	"memory+tasks":   {22240, 3219, 9651, 7089, 1033},   // 22 231 B, ~5 281 tokens at 4.21 B/t, 2026-12-11: reads on memory_get's answer; descriptions 3 210, input 9 642, output 7 080, annotations 1 024
+	groupsAll:        {28780, 3890, 11440, 10760, 1189}, // 27 941 B, ~6 637 tokens at 4.21 B/t, 2026-12-11: memory_list's four inputs of the reads; descriptions 3 772, input 11 104, output 10 443, annotations 1 189
+	GroupMemory:      {15890, 2080, 7600, 4720, 595},    // 15 424 B, ~3 664 tokens at 4.21 B/t, 2026-12-11: memory_list's four inputs of the reads; descriptions 2 013, input 7 376, output 4 580, annotations 595
+	groupsMemoryLint: {20660, 2610, 8360, 7860, 751},    // 20 052 B, ~4 763 tokens at 4.21 B/t, 2026-12-11: memory_list's four inputs of the reads; descriptions 2 531, input 8 116, output 7 627, annotations 751
+	"memory+tasks":   {24020, 3360, 10680, 7620, 1024},  // 23 313 B, ~5 538 tokens at 4.21 B/t, 2026-12-11: memory_list's four inputs of the reads; descriptions 3 254, input 10 364, output 7 396, annotations 1 024
 	GroupCore:        {10125, 1251, 4623, 3293, 385},    // 10 116 B, ~2 403 tokens at 4.21 B/t, 2026-12-11: reads on memory_get's answer; descriptions 1 242, input 4 614, output 3 284, annotations 376
 }
 

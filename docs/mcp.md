@@ -84,18 +84,18 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 8 | 16 607 | 16 607 |
-| `all` | `write` | 15 | 26 839 | 26 839 |
-| `all` | `all` | 15 | 26 839 | 26 839 |
-| `memory` | `read` | 5 | 10 390 | 10 390 |
-| `memory` | `write` | 8 | 14 332 | 14 332 |
-| `memory` | `all` | 8 | 14 332 | 14 332 |
-| `memory+lint` | `read` | 7 | 15 018 | 15 018 |
-| `memory+lint` | `write` | 10 | 18 960 | 18 960 |
-| `memory+lint` | `all` | 10 | 18 960 | 18 960 |
-| `memory+tasks` | `read` | 6 | 11 979 | 11 979 |
-| `memory+tasks` | `write` | 13 | 22 211 | 22 211 |
-| `memory+tasks` | `all` | 13 | 22 211 | 22 211 |
+| `all` | `read` | 8 | 17 689 | 17 689 |
+| `all` | `write` | 15 | 27 921 | 27 921 |
+| `all` | `all` | 15 | 27 921 | 27 921 |
+| `memory` | `read` | 5 | 11 472 | 11 472 |
+| `memory` | `write` | 8 | 15 414 | 15 414 |
+| `memory` | `all` | 8 | 15 414 | 15 414 |
+| `memory+lint` | `read` | 7 | 16 100 | 16 100 |
+| `memory+lint` | `write` | 10 | 20 042 | 20 042 |
+| `memory+lint` | `all` | 10 | 20 042 | 20 042 |
+| `memory+tasks` | `read` | 6 | 13 061 | 13 061 |
+| `memory+tasks` | `write` | 13 | 23 293 | 23 293 |
+| `memory+tasks` | `all` | 13 | 23 293 | 23 293 |
 | `core` | `read` | 3 | 7 012 | 7 012 |
 | `core` | `write` | 5 | 10 106 | 10 106 |
 | `core` | `all` | 5 | 10 106 | 10 106 |
