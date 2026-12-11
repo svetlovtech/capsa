@@ -1,0 +1,150 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
+)
+
+// journalMarked is the text no row of the journal may hold: a query, a path, a content, a tool's name a client
+// made up, and a header carry it in the tests.
+const journalMarked = "JRN1-MARK-7f3a9c-e5b2"
+
+// TestJournalHoldsIdentifiersAlone is the promise of the journal over MCP: every call is a row with the token,
+// the tool's name, the slug, the outcome and a wall time — and nothing a call carried. The marked text goes
+// into a write's path and content, a read's query and path, a made-up tool's name and a header; no row keeps it.
+func TestJournalHoldsIdentifiersAlone(t *testing.T) {
+	f := newFixture(t)
+	writer := f.endpoint(t, f.plain[tokenWriter])
+	reader := f.endpoint(t, f.plain[tokenReader])
+	writer.must(toolMemoryPut, fmt.Sprintf(`{"bundle":"notes","path":%q,"content":%q}`, journalMarked+".md", journalMarked))
+	writer.must(toolMemorySearch, fmt.Sprintf(`{"bundle":"notes","query":%q}`, journalMarked))
+	reader.must(toolMemoryGet, fmt.Sprintf(`{"bundle":"notes","path":%q}`, journalMarked))
+	reader.fails(toolMemoryGet, `{"bundle":"notes","path":"gone"}`)
+	reader.fails(toolMemoryPut, `{"bundle":"notes","path":"other","content":"x"}`)
+	unknown, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": journalMarked, "arguments": map[string]any{"query": journalMarked}}})
+	require.NoError(t, err)
+	status, _ := reader.post("tools/call", unknown, map[string]string{"X-Journal-Mark": journalMarked})
+	require.Equal(t, http.StatusOK, status)
+	reader.must(toolMemoryWhoami, `{}`)
+
+	zero := int64(0)
+	page, err := f.svc.JournalPage(t.Context(), &zero, "", "", "", 1000)
+	require.NoError(t, err)
+	require.Len(t, page.Journal, 7, "every call is a row, memory_whoami among them")
+	rows := page.Journal
+	writerID, readerID := f.token(t, tokenWriter).ID, f.token(t, tokenReader).ID
+	want := []struct {
+		name, bundle, status, token string
+	}{
+		{toolMemoryPut, "notes", store.JournalAnswered, writerID},
+		{toolMemorySearch, "notes", store.JournalAnswered, writerID},
+		{toolMemoryGet, "notes", store.JournalAnswered, readerID},
+		{toolMemoryGet, "notes", store.JournalIsError, readerID},
+		{toolMemoryPut, "notes", store.JournalRefused, readerID},
+		{unknownTool, "", store.JournalRefused, readerID},
+		{toolMemoryWhoami, "", store.JournalAnswered, readerID},
+	}
+	for i, w := range want {
+		row := rows[i]
+		assert.Equal(t, w.name, row.Name, "row %d", i)
+		assert.Equal(t, w.bundle, row.Bundle, "row %d: the bundle argument alone", i)
+		assert.Equal(t, w.status, row.Status, "row %d", i)
+		assert.Equal(t, w.token, row.TokenID, "row %d: the token of the call", i)
+		assert.Equal(t, store.JournalTool, row.Kind, "row %d", i)
+		assert.Equal(t, f.token(t, tokenReader).Name, row.Actor, "row %d: the token's name", i)
+		assert.GreaterOrEqual(t, row.Ms, 0, "row %d: a wall time", i)
+		assert.False(t, row.At.IsZero(), "row %d: a time", i)
+		assert.Positive(t, row.Seq, "row %d: the page's cursor", i)
+	}
+	assert.Equal(t, rows[6].Seq, page.Next, "the page ends at its last row")
+	assert.False(t, page.HasMore)
+
+	raw, err := json.Marshal(page)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), journalMarked, "no column holds a query, a path, a content, a made-up name or a header")
+}
+
+// touchCounter counts the writes of a token's last use the store is asked for.
+type touchCounter struct {
+	store.Store
+	touches atomic.Int64
+}
+
+func (c *touchCounter) TouchToken(ctx context.Context, id string) error {
+	c.touches.Add(1)
+	return c.Store.TouchToken(ctx, id)
+}
+
+// TestJournalNotesTheTokensLastUseOnceAMinute: three calls of one token inside a minute are one write of
+// last_used_at — never a write a call.
+func TestJournalNotesTheTokensLastUseOnceAMinute(t *testing.T) {
+	counting := &touchCounter{Store: teststore.Store(t)}
+	svc := service.New(counting, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	plain, _, err := svc.CreateToken(t.Context(), testCompany, "journal-agent", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+	srv := New(svc, Options{Version: testVersion})
+	f := &fixture{srv: srv, svc: svc}
+	e := f.endpoint(t, plain)
+	for range 3 {
+		e.must(toolMemoryWhoami, `{}`)
+	}
+	require.Eventually(t, func() bool { return counting.touches.Load() == 1 }, 5*time.Second, 10*time.Millisecond,
+		"the first call writes the last use, the next two inside the minute write nothing")
+	assert.Equal(t, int64(1), counting.touches.Load())
+}
+
+// TestJournalUnitReadsTheCall: the accessor reads the `bundle` argument alone, and the outcome follows what the
+// protocol, the gates and the handler answered.
+func TestJournalUnitReadsTheCall(t *testing.T) {
+	args := map[string]string{
+		`{"bundle":"notes","path":"x"}`:    "notes",
+		`{"bundles":["a"],"path":"notes"}`: "",
+		`{"bundle":5}`:                     "",
+		`[]`:                               "",
+		`{"bundle":""}`:                    "",
+		`{}`:                               "",
+		`{"bundle":"` + strings.Repeat("b", maxBundleArg+1) + `"}`: "",
+	}
+	for raw, want := range args {
+		assert.Equal(t, want, bundleArg([]byte(raw)), "%s", raw)
+	}
+	skipped := map[string]string{toolMemoryPut: store.ScopeWrite}
+	bounds := argumentBounds{toolMemorySearch: {"query": 2}}
+	call := func(name, rawArgs string) *gomcp.CallToolRequest {
+		return &gomcp.CallToolRequest{Params: &gomcp.CallToolParams{Name: name, Arguments: []byte(rawArgs)}}
+	}
+	answered, failed := &gomcp.CallToolResult{}, (&gomcp.CallToolResult{})
+	failed.SetError(assert.AnError)
+	cases := []struct {
+		name    string
+		outcome string
+		call    *gomcp.CallToolRequest
+		res     gomcp.Result
+		err     error
+	}{
+		{"a tool that answered", store.JournalAnswered, call(toolMemoryGet, `{}`), answered, nil},
+		{"a tool's own error", store.JournalIsError, call(toolMemoryGet, `{}`), failed, nil},
+		{"the protocol failed the call", store.JournalRefused, call(toolMemoryGet, `{}`), nil, assert.AnError},
+		{"an argument over its bound", store.JournalRefused, call(toolMemorySearch, `{"query":"long"}`), failed, nil},
+		{"a tool the scopes leave out", store.JournalRefused, call(toolMemoryPut, `{}`), failed, nil},
+	}
+	for _, c := range cases {
+		assert.Equal(t, c.outcome, journalOutcome(c.call, c.res, c.err, skipped, bounds), c.name)
+	}
+}
