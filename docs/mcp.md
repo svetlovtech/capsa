@@ -384,7 +384,7 @@ The commands that open the database (`capsa serve`, `doctor`, `token`,
 | Requests | Carried as they come, not one behind another; stdout has one writer. |
 | Cancellation | `notifications/cancelled` for a call in flight closes that call's HTTP stream, and a response that comes for the cancelled id is not written. |
 | The start | Before the first byte of stdin is read, one `ping` asks the server whether it is there and the token is active. A server not reached: a line on stderr naming `CAPSA_SERVER_URL`, exit 1. A token refused: a line naming `CAPSA_TOKEN` as inactive, exit 1 — never its value. |
-| The address | `https` is verified and no flag skips it; a plain `http` is allowed (a loopback address, or behind the operator's proxy). The token is sent to the address named — the two belong together ([SECURITY.md](SECURITY.md)). |
+| The address | `https` is verified and no flag skips it; a plain `http` is allowed (a loopback address, or behind the operator's proxy). The token is sent to the address named — the two belong together ([SECURITY.md](../SECURITY.md)). |
 | The end | The end of stdin ends the bridge (exit 0): what is in flight is dropped. The bridge sets no timeout of its own — a search is long, and the client cancels. |
 
 ## 8. Settings
