@@ -16,9 +16,9 @@ import (
 // seedWhere stores the litter the where suite reads: two concepts in kb whose
 // titles differ and one in ops whose title is the first's, each with one chunk
 // made by "m", so both searches have a ranking to keep.
-func seedWhere(t *testing.T, r store.Store) (kb, ops *store.Bundle) {
+func seedWhere(t *testing.T, r store.Store) (ops *store.Bundle) {
 	t.Helper()
-	kb = seedBundle(t, r, "kb")
+	kb := seedBundle(t, r, "kb")
 	ops = seedBundle(t, r, slugOps)
 	for _, w := range []struct {
 		b     *store.Bundle
@@ -31,7 +31,7 @@ func seedWhere(t *testing.T, r store.Store) (kb, ops *store.Bundle) {
 		res := seedConcept(t, r, w.b, c)
 		seedVectors(t, r, res, "m", unitAt(0))
 	}
-	return kb, ops
+	return ops
 }
 
 // WhereSuite is the suite of the frontmatter filter (store.Filter.Where): what it keeps in both
@@ -47,8 +47,8 @@ func WhereSuite(t *testing.T, open Factory) {
 			hits, err := m.run(&store.Filter{Where: map[string]string{"title": "Runbook"}}, 50)
 			require.NoError(t, err, m.name)
 			require.Len(t, hits, 2, "%s: the two runbooks, one a bundle", m.name)
-			for _, h := range hits {
-				assert.Equal(t, "Runbook", h.Title, "%s: the where's text alone", m.name)
+			for i := range hits {
+				assert.Equal(t, "Runbook", hits[i].Title, "%s: the where's text alone", m.name)
 			}
 			none, err := m.run(&store.Filter{Where: map[string]string{"title": "runbook", "path": "notes"}}, 50)
 			require.NoError(t, err, m.name)
@@ -83,7 +83,7 @@ func WhereSuite(t *testing.T, open Factory) {
 
 	t.Run("the token's bundle restriction holds inside a where", func(t *testing.T) {
 		r := open(t)
-		_, ops := seedWhere(t, r)
+		ops := seedWhere(t, r)
 		restricted := &store.Filter{BundleIDs: []string{ops.ID}, Where: map[string]string{"title": "Runbook"}}
 		for _, m := range datedModes(t, r) {
 			hits, err := m.run(restricted, 50)

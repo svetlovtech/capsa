@@ -99,7 +99,10 @@ func TestTheVectorSearchWalksItsIndexUnderItsSettings(t *testing.T) {
 // explainJSON is the plan the database gives the statement, as one JSON text.
 func explainJSON(ctx context.Context, q querier, statement *stmt) (string, error) {
 	var plan string
-	return plan, q.QueryRowContext(ctx, `EXPLAIN (FORMAT JSON) `+statement.sql, statement.args...).Scan(&plan)
+	if err := q.QueryRowContext(ctx, `EXPLAIN (FORMAT JSON) `+statement.sql, statement.args...).Scan(&plan); err != nil {
+		return "", err
+	}
+	return plan, nil
 }
 
 // With a sequential scan refused, the plans of the two searches carry the prefilter's newer conditions

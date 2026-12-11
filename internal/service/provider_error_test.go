@@ -54,7 +54,7 @@ func TestAProvidersFailureCarriesItsClassOnEveryPath(t *testing.T) {
 	// The embeddings endpoint: the words answer, and the reason names the class.
 	res, err := plain.Search(t.Context(), writer, &Query{Text: "canary", Bundle: "kb"})
 	require.NoError(t, err)
-	assert.Equal(t, "embedding provider failed: embedding the query: embed 0..1 of 1 with m: embeddings API status 400", res.Fallback)
+	assert.Equal(t, "embedding provider failed: embed 0..1 of 1 with m: embeddings API status 400", res.Fallback)
 	assert.Len(t, res.Hits, 2, "the word search answers")
 
 	// The reranker: the order stands, and the reason names the class.

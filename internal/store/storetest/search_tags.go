@@ -79,12 +79,9 @@ func TagsSuite(t *testing.T, open Factory) {
 		for _, m := range datedModes(t, r) {
 			for _, way := range []struct {
 				name string
-				f    store.Filter
-			}{
-				{"any", store.Filter{Tags: []string{"gamma"}}},
-				{"all", store.Filter{Tags: []string{"gamma"}, TagsAll: true}},
-			} {
-				hits, err := m.run(&way.f, 50)
+				all  bool
+			}{{"any", false}, {"all", true}} {
+				hits, err := m.run(&store.Filter{Tags: []string{"gamma"}, TagsAll: way.all}, 50)
 				require.NoError(t, err, m.name)
 				assert.Empty(t, hits, "%s, %s: no concept carries it", m.name, way.name)
 			}
@@ -99,9 +96,9 @@ func TagsSuite(t *testing.T, open Factory) {
 			require.NoError(t, err, m.name)
 			assert.ElementsMatch(t, []string{"other/both"}, hitPaths(all),
 				m.name+": the restricted bundle's carrier of both alone")
-			any, err := m.run(&store.Filter{BundleIDs: []string{ops.ID}, Tags: []string{"alpha"}}, 50)
+			one, err := m.run(&store.Filter{BundleIDs: []string{ops.ID}, Tags: []string{"alpha"}}, 50)
 			require.NoError(t, err, m.name)
-			assert.ElementsMatch(t, []string{"other/both"}, hitPaths(any),
+			assert.ElementsMatch(t, []string{"other/both"}, hitPaths(one),
 				m.name+": the restricted bundle's carriers of the one tag alone")
 		}
 	})

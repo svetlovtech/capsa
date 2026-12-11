@@ -49,6 +49,7 @@ func keyAfterPrefix(prefix string) string {
 func listingQuery(columns, keyCond string, keys []any, typ string, statuses []string, where map[string]string) (query string, args []any) {
 	query = `SELECT ` + columns + `, c.key FROM concepts c WHERE ` + keyCond
 	args = keys
+	wheres := make([]string, 0, len(where))
 	if typ != "" {
 		args = append(args, typ)
 		query += fmt.Sprintf(` AND c.type = $%d`, len(args))
@@ -59,9 +60,9 @@ func listingQuery(columns, keyCond string, keys []any, typ string, statuses []st
 	}
 	for _, k := range slices.Sorted(maps.Keys(where)) {
 		args = append(args, k, where[k])
-		query += fmt.Sprintf(` AND c.data->>$%d = $%d`, len(args)-1, len(args))
+		wheres = append(wheres, fmt.Sprintf(` AND c.data->>$%d = $%d`, len(args)-1, len(args)))
 	}
-	return query + ` ORDER BY c.key`, args
+	return query + strings.Join(wheres, "") + ` ORDER BY c.key`, args
 }
 
 // listBundle lists, in path order, the concepts of the bundle slug whose path is under prefix and after the cursor
