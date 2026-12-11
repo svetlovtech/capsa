@@ -104,6 +104,26 @@ func TestUpdateCheckConfig(t *testing.T) {
 	assert.Contains(t, refusal(t, map[string]string{"CAPSA_UPDATE_CHECK": "false"}), `CAPSA_UPDATE_CHECK must be on or off, got "false"`)
 }
 
+// The word search's normalisation is on until CAPSA_FTS_NORM turns it off; on and off are booleans, and nothing else.
+func TestSearchConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.True(t, cfg.FTSNorm, "unset is on")
+
+	t.Setenv("CAPSA_FTS_NORM", "0")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.False(t, cfg.FTSNorm)
+
+	t.Setenv("CAPSA_FTS_NORM", "1")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.True(t, cfg.FTSNorm)
+
+	assert.Contains(t, refusal(t, map[string]string{"CAPSA_FTS_NORM": "maybe"}), `CAPSA_FTS_NORM must be a boolean, got "maybe"`)
+}
+
 // clearEnv unsets every setting (for the query instruction, empty means set to empty) and points ENV_FILE at nothing.
 func clearEnv(t *testing.T) {
 	t.Helper()

@@ -537,8 +537,8 @@ func TestEvalCompareByAGateFile(t *testing.T) {
 // README writes it, and how the document does.
 var quoted = []struct{ readme, says string }{
 	// The word search through the product: its two rows, as the benchmark writes them.
-	{"| 25.7 % | 42.9 % | 52.9 % | 62.9 % | 0.375 |", "| The word search, the default under `simple` | 25.7 % | 42.9 % | **52.9 %** | 62.9 % | 0.375 |"},
-	{"| 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 |", "| The same with `CAPSA_FTS_NORM=1` (opt-in) | 27.1 % | 52.9 % | **58.6 %** | 65.7 % | 0.410 |"},
+	{"| 25.7 % | 42.9 % | 52.9 % | 62.9 % | 0.375 |", "| `CAPSA_FTS_NORM=0`: the word search over a chunk's text under `simple` | 25.7 % | 42.9 % | **52.9 %** | 62.9 % | 0.375 |"},
+	{"| 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 |", "| The word search, the default: the normalised words | 27.1 % | 52.9 % | **58.6 %** | 65.7 % | 0.410 |"},
 	// The call the rows were measured with, and its day.
 	{"one `memory_search` a question with `limit: 50`, no embeddings endpoint, no reranker", "**The words through the product** — on PostgreSQL, one `memory_search` a question with `limit: 50`, no embeddings endpoint, no reranker,"},
 	{"2026-12-11", "no embeddings endpoint, no reranker, 2026-12-11:"},

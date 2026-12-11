@@ -4,17 +4,20 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The word search's opt-in normalisation (CAPSA_FTS_NORM=1). The word search indexes without stemming and names
-// no language, so a Russian question in another case than the document finds it by the luck of an exact form. With
-// the setting on, a chunk's normalised heading and text stand in text_norm, under a BM25 index of its own, and the
-// word search asks of that column, the query made by the same normaliser. Nothing here calls a model, and with the
-// setting off nothing of this is on any path.
+// The word search's normalisation (CAPSA_FTS_NORM, on by default). The word search indexes without stemming and
+// names no language, so a Russian question in another case than the document finds it by the luck of an exact form.
+// With the setting on, a chunk's normalised heading and text stand in text_norm, under a BM25 index of its own, and
+// the word search asks of that column, the query made by the same normaliser — once no chunk of the database
+// waits for its column: a chunk written while the setting was off is found through its text until the pass has
+// reached it, so no search finds less than it did before the setting came on. Nothing here calls a model, and with
+// the setting off nothing of this is on any path.
 
 // normChunkText is the text_norm of a chunk: its heading and its text, normalised. The heading is in it, although
 // the index over text never held it: the index over text_norm is this column's own.
@@ -249,17 +252,65 @@ const fillBatch = 200
 // an installation may never read.
 const normWordsIndex = "chunks_by_norm_words"
 
-// SetNormalisedWords turns the word search's opt-in normalisation (CAPSA_FTS_NORM=1) on or off. On, a write carries
-// each new chunk's text_norm and the word search reads that column; off, the column is left alone and the search
-// reads a chunk's text. The index over the column is built here, at the door every process passes and before the
-// first request, as the vector index is. The method answers nothing, so a build the server refused is kept and is
+// normRefreshEvery is how long a "no chunk waits" answer stands before a search asks again. A process that runs
+// no pass would keep the answer for good: a chunk written meanwhile by a process with the setting off would not be
+// found until a restart. Under it, such a chunk is not seen for as long as this and one statement.
+const normRefreshEvery = 30 * time.Second
+
+// aChunkWaits is the one statement the store knows a waiting chunk by: it stops at the first.
+const aChunkWaits = `SELECT EXISTS (SELECT 1 FROM chunks WHERE text_norm IS NULL)`
+
+// SetNormalisedWords turns the word search's normalisation (CAPSA_FTS_NORM) on or off. On, a write carries each new
+// chunk's text_norm and the word search reads that column; off, the column is left alone and the search reads a
+// chunk's text. The index over the column is built here, at the door every process passes and before the first
+// request, as the vector index is. The method answers nothing, so a build the server refused is kept and is
 // answered by the first search that needs the index. It is called before the first request: the two fields are not
-// guarded against a goroutine.
+// guarded against a goroutine. Turned on, one statement says whether a chunk of the database waits for its column;
+// turned off, none is sent.
 func (s *Store) SetNormalisedWords(on bool) {
 	s.norm, s.normErr = on, error(nil)
 	if on {
 		s.normErr = s.ensureNormIndex(context.Background())
+		s.refreshNormWaiting(context.Background())
+		return
 	}
+	s.normWaiting.Store(true)
+}
+
+// wordsReadText reports whether the word search, the normalisation on, answers from a chunk's text: while a chunk
+// waits for its normalised words — and until normRefresh has passed since the last one was said to. The answer is
+// refreshed here, where it is read, and never on a write of this process: under the setting a write carries the
+// column, and a chunk that waits is another process's, written with the setting off.
+func (s *Store) wordsReadText(ctx context.Context) bool {
+	if fresh := time.Since(time.Unix(0, s.normChecked.Load())) < s.normRefresh; s.normWaiting.Load() || fresh {
+		return s.normWaiting.Load()
+	}
+	s.refreshNormWaiting(ctx)
+	return s.normWaiting.Load()
+}
+
+// refreshNormWaiting asks whether a chunk of the database waits for its normalised words and keeps the answer. A
+// statement that fails keeps the search on the text — the column that never finds less — and is asked again after
+// normRefresh, not at every search.
+func (s *Store) refreshNormWaiting(ctx context.Context) {
+	s.normChecked.Store(time.Now().UnixNano())
+	var waiting bool
+	if err := s.db.QueryRowContext(ctx, aChunkWaits).Scan(&waiting); err != nil {
+		waiting = true
+	}
+	s.normWaiting.Store(waiting)
+}
+
+// CountChunksWithoutNorm is how many chunks of the whole database have no text_norm: those a write left while the
+// normalisation was off and the pass has not reached. The store keeps the same answer for its searches.
+func (s *Store) CountChunksWithoutNorm(ctx context.Context) (int, error) {
+	var n int64
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM chunks WHERE text_norm IS NULL`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count the chunks without normalised words: %w", mapErr(err))
+	}
+	s.normChecked.Store(time.Now().UnixNano())
+	s.normWaiting.Store(n > 0)
+	return int(n), nil
 }
 
 // textNormOf is the text_norm a new chunk is written with: its heading and its text, normalised, when the word
@@ -304,7 +355,8 @@ const setTextNorm = `UPDATE chunks k SET text_norm = v.norm
 // cursor of the next call — and whether the page was full. What a page made stands if a later statement fails:
 // the cursor stays where the page began, and the chunks done are skipped next time. A page of nothing (limit zero
 // or less) is nothing. The options are the interface's: nothing is sent unawaited here, a call that returns has
-// committed.
+// committed. The end of a pass — a page that was not full — is where the store asks again whether a chunk waits:
+// two processes may each run a pass, and each then answers for what both made.
 func (s *Store) FillTextNorm(ctx context.Context, after string, limit int, _ ...store.SendOption) (made int, last string, more bool, err error) {
 	if limit <= 0 {
 		return 0, after, false, nil
@@ -314,6 +366,7 @@ func (s *Store) FillTextNorm(ctx context.Context, after string, limit int, _ ...
 		return 0, after, false, err
 	}
 	if len(page) == 0 {
+		s.refreshNormWaiting(ctx)
 		return 0, after, false, nil
 	}
 	rows, err := s.chunksWithoutNorm(ctx, page)
@@ -327,7 +380,10 @@ func (s *Store) FillTextNorm(ctx context.Context, after string, limit int, _ ...
 			return made, after, false, err
 		}
 	}
-	return made, last, len(page) == limit, nil
+	if more = len(page) == limit; !more {
+		s.refreshNormWaiting(ctx)
+	}
+	return made, last, more, nil
 }
 
 // fillPage is the concepts of one page of a fill: their ids in the page's order, and the key of the last.

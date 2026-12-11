@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"sync/atomic"
+	"time"
 
 	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -16,11 +18,20 @@ type Store struct {
 	dim int
 	// wake is the change feed's signal. A write pings it once it has committed. nil is nobody's.
 	wake *feedsignal.Signal
-	// norm is the word search's opt-in normalisation (CAPSA_FTS_NORM), turned on by SetNormalisedWords: a write then
-	// carries a chunk's text_norm and the word search reads that column. normErr is the build of its index the server
-	// refused: answered by the first search that needs it, since the setter answers nothing.
+	// norm is the word search's normalisation (CAPSA_FTS_NORM), turned on by SetNormalisedWords: a write then
+	// carries a chunk's text_norm and the word search reads that column — once no chunk of the database waits for
+	// it (fts_norm.go). normErr is the build of its index the server refused: answered by the first search that needs
+	// it, since the setter answers nothing.
 	norm    bool
 	normErr error
+	// normWaiting says whether a chunk may still wait for its text_norm: while one does, the word search reads a
+	// chunk's text, as with the setting off, and a chunk the pass has not reached is found as it was. True until a
+	// statement says none does. normChecked is when that statement last answered; a search asks again once
+	// normRefresh has passed, so a chunk written meanwhile by a process with the setting off is found again. The three
+	// are read and written while requests run.
+	normWaiting atomic.Bool
+	normChecked atomic.Int64
+	normRefresh time.Duration
 }
 
 // A *Store is a store.Store. A method added to the interface is given its port or its stub with it.
@@ -43,7 +54,7 @@ func NewDim(ctx context.Context, db *sql.DB, dim uint) (*Store, error) {
 	if err := Apply(ctx, db, fsys); err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, dim: int(dim)}
+	s := &Store{db: db, dim: int(dim), normRefresh: normRefreshEvery}
 	// The index of the vector search is built at the width of the model in use: every process that opens the store
 	// passes here, and a second start changes nothing.
 	if err := s.ensureVectorIndex(ctx); err != nil {
