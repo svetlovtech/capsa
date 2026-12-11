@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,13 +22,18 @@ import (
 // cliUser is the audit actor: the command line holds no token of its own.
 const cliUser = "cli:user"
 
+// groupsNamed is what a grant's groups look like as a command gives them: `slug`, `slug:level` or
+// `slug:level:groups`, the groups apart by commas.
+const groupsNamed = 2 // the third field of a grant, after the slug and the level
+
 // maxPasswordRead bounds --password-stdin: a long line is refused by length, not by memory.
 const maxPasswordRead = 4096
 
 const loginKey = "login"
 
 // userView is a printed user: a hash has no field here, whatever the service answers. A user's role is
-// printed, and the bases they are given, each as `slug:level` — empty under an admin that holds none.
+// printed, and the bases they are given, each as `slug:level`, or `slug:level:groups` where the grant names
+// some — empty under an admin that holds none.
 type userView struct {
 	Login      string     `json:"login"`
 	Role       string     `json:"role"`
@@ -39,7 +45,7 @@ type userView struct {
 func viewOf(u *store.User) userView {
 	v := userView{Login: u.Login, Role: u.Role, Bundles: []string{}, CreatedAt: u.CreatedAt, DisabledAt: u.DisabledAt}
 	for _, g := range u.Bundles {
-		v.Bundles = append(v.Bundles, service.Grant{Slug: g.Slug, Level: g.Level}.String())
+		v.Bundles = append(v.Bundles, service.Grant{Slug: g.Slug, Level: g.Level, Groups: g.Groups}.String())
 	}
 	return v
 }
@@ -85,6 +91,9 @@ func newUserAddCmd(c *cli) *cobra.Command {
 			if !service.ValidRole(role) {
 				return usagef("user add takes --role admin or user, not %q", role)
 			}
+			if name, bad := refusedGroup(bundles); bad {
+				return usagef("user add --bundles takes a tool group memory, tasks, lint, core or literal, not %q", name)
+			}
 			return c.load(cmd.Name())
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -121,7 +130,7 @@ func newUserAddCmd(c *cli) *cobra.Command {
 	}
 	cmd.Flags().StringVarP(&login, "login", "l", "", "the login: 1 to 64 bytes of letters, digits, '.', '_', '@' and '-' (stored in lowercase)")
 	cmd.Flags().StringVarP(&role, "role", "r", service.RoleAdmin, "admin: the whole installation (the default); user: the bundles they are given, and no route of the whole installation")
-	cmd.Flags().StringVarP(&bundles, "bundles", "b", "", "the bases a user is given, apart by commas: a slug, or slug:level (read, write or owner — a bare slug is at write); a user needs at least one, an admin may hold them for later")
+	cmd.Flags().StringVarP(&bundles, "bundles", "b", "", "the bases a user is given, apart by commas: a slug, or slug:level (read, write or owner — a bare slug is at write), and slug:level:groups where the groups — memory, tasks, lint, core, literal, apart by commas — are the tools they may use there (a bare slug or slug:level: every group); a user needs at least one, an admin may hold them for later")
 	cmd.Flags().BoolVarP(&fromStdin, "password-stdin", "p", false, "read the password from the first line of the standard input, not from a terminal")
 	return cmd
 }
@@ -210,14 +219,15 @@ func roleArg(_ *cobra.Command, args []string) error {
 	return nil
 }
 
-// newUserBundlesCmd is `capsa user bundles LOGIN [a:level,b]`: with a list, it replaces the bases a user is
-// given — each a slug, or `slug:level`; a bare slug is at write — and a live session of theirs sees it at its
-// next request. The same list with the same levels writes no row; a user keeps at least one base, and an
-// empty list clears an admin's. Without a list, the bases are listed, each as `slug:level`.
+// newUserBundlesCmd is `capsa user bundles LOGIN [a:level:groups,b]`: with a list, it replaces the bases a
+// user is given — each a slug, `slug:level` or `slug:level:groups`; a bare slug is at write — and a live
+// session of theirs sees it at its next request. The same list with the same levels and groups writes no row;
+// a user keeps at least one base, and an empty list clears an admin's. Without a list, the bases are listed,
+// each as a command writes it.
 func newUserBundlesCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
-		Use:   "bundles LOGIN [a:level,b]",
-		Short: "Set the bases a user is given, each at a level — read, write (a bare slug) or owner —; without a list, list them",
+		Use:   "bundles LOGIN [a:level:groups,b]",
+		Short: "Set the bases a user is given, each at a level — read, write (a bare slug) or owner — and with the tool groups they may use there; without a list, list them",
 		Args:  cobra.MatchAll(cobra.RangeArgs(1, 2), grantsArg),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			svc, err := c.service()
@@ -239,8 +249,8 @@ func newUserBundlesCmd(c *cli) *cobra.Command {
 	}
 }
 
-// grantsArg refuses a second positional whose level is outside the three, as a usage error, before any
-// configuration is read — as roleArg does for a role.
+// grantsArg refuses a second positional whose level is outside the three or whose tool group is outside the
+// five, as a usage error, before any configuration is read — as roleArg does for a role.
 func grantsArg(_ *cobra.Command, args []string) error {
 	if len(args) < 2 {
 		return nil // the list is absent: nothing to judge
@@ -250,10 +260,30 @@ func grantsArg(_ *cobra.Command, args []string) error {
 			return usagef("user bundles takes a level read, write or owner, not %q", slug+":"+level)
 		}
 	}
+	if name, bad := refusedGroup(args[1]); bad {
+		return usagef("user bundles takes a tool group memory, tasks, lint, core or literal, not %q", name)
+	}
 	return nil
 }
 
-// grantNames is a list of grants as a command prints it: each `slug:level`, never null.
+// refusedGroup is the first tool group of a list of grants that is no group's name, and whether there is one:
+// the groups are the third field of a grant, apart by commas.
+func refusedGroup(list string) (string, bool) {
+	for _, item := range slugList(list) {
+		parts := strings.Split(item, ":")
+		if len(parts) <= groupsNamed {
+			continue
+		}
+		for _, name := range strings.Split(parts[groupsNamed], ",") {
+			if name = strings.TrimSpace(name); name != "" && !slices.Contains(service.TokenGroups, name) {
+				return name, true
+			}
+		}
+	}
+	return "", false
+}
+
+// grantNames is a list of grants as a command prints it: each `slug:level` or `slug:level:groups`, never null.
 func grantNames(grants []service.Grant) []string {
 	out := make([]string, 0, len(grants))
 	for _, g := range grants {

@@ -219,6 +219,8 @@ func TestUserRolesAndBundles(t *testing.T) {
 		{[]string{cmdUser, "bundles"}, "accepts between 1 and 2 arg(s)"},
 		{[]string{cmdUser, "bundles", "alice", "ops", "beta"}, "accepts between 1 and 2 arg(s)"},
 		{[]string{cmdUser, "bundles", "alice", "ops:root"}, `takes a level read, write or owner, not "ops:root"`},
+		{[]string{cmdUser, "bundles", "alice", "ops:write:skills"}, `takes a tool group memory, tasks, lint, core or literal, not "skills"`},
+		{[]string{cmdUser, cmdUserAdd, flagLogin, "bob", "--role", "user", "--bundles", "ops:write:skills", flagPasswordStdin}, `takes a tool group memory, tasks, lint, core or literal, not "skills"`},
 	} {
 		code, out = runArgs(t, c.args...)
 		assert.Equal(t, exitUsage, code, "%v: %s", c.args, out.stderr)
@@ -309,6 +311,17 @@ func TestUserRolesAndBundles(t *testing.T) {
 	code, out = runArgs(t, cmdUser, "bundles", "carol", "ops:owner,beta:read")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Equal(t, before, rows(), "the same list at the same levels writes no row")
+	// A grant names the tool groups a member may use: the third field, apart by commas; listed in the catalog's
+	// order, and the same list again writes no row.
+	before = rows()
+	code, out = runArgs(t, cmdUser, "bundles", "carol", bundleBeta+":read:lint,tasks,"+bundleOps+":owner:tasks")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.JSONEq(t, `{"login":"carol","bundles":["beta:read:tasks,lint","ops:owner:tasks"]}`, strings.TrimSpace(out.stdout))
+	code, out = runArgs(t, cmdUser, "bundles", "carol", bundleBeta+":read:tasks,lint,"+bundleOps+":owner:tasks")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, before+1, rows(), "the same list with the same groups again writes no row")
+	code, out = runArgs(t, cmdUser, "bundles", "carol")
+	assert.JSONEq(t, `{"login":"carol","bundles":["beta:read:tasks,lint","ops:owner:tasks"]}`, strings.TrimSpace(out.stdout))
 	code, out = add("dan", "-r", roleUser, "-b", bundleOps+":root")
 	assert.Equal(t, exitFail, code, out.stderr)
 	assert.Empty(t, out.stdout)
