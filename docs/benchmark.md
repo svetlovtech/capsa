@@ -210,9 +210,9 @@ The order of HNSW against the exact one, the top-20 of each question: the same f
 |---|---|---|---|---|---|
 | The store before 0.5.0, its BM25 | 30.0 % | 57.1 % | 0.416 | 77.6 / 102.3 ms | 67.3 / 83.1 ms |
 | PostgreSQL 17, `pg_search` 0.28.0 | 28.6 % | 57.1 % | 0.395 | 6.9 / 9.7 ms | 6.8 / 10.3 ms |
-| PostgreSQL 17, pg_textsearch 1.6.1, `text_config = 'simple'` | 37.1 % | 61.4 % | 0.476 | 4.8 / 8.4 ms | 4.3 / 5.7 ms |
-| The same, `text_config = 'russian'` | 37.1 % | 62.9 % | 0.481 | 6.1 / 10.4 ms | 5.5 / 8.3 ms |
 | PostgreSQL 17, `pgx-bm25` 1.0.1, its default `english` index | 31.4 % | 60.0 % | 0.427 | 5.5 / 8.9 ms | 5.1 / 9.6 ms |
+
+The pg_textsearch rows of this read are not trusted: two BM25 indexes stood on one column, and each statement was answered in the other index's order. They are replaced by the rows through the product.
 
 R@5 by category:
 
@@ -221,11 +221,9 @@ R@5 by category:
 | pgvector, `hnsw.ef_search` 40 | 80.0 % | 46.7 % | 93.3 % | 90.0 % | 80.0 % | 80.0 % |
 | pgvector, `hnsw.ef_search` 100 | 80.0 % | 60.0 % | 93.3 % | 90.0 % | 80.0 % | 80.0 % |
 | pgvector, the exact scan | 80.0 % | 66.7 % | 93.3 % | 90.0 % | 80.0 % | 80.0 % |
-| pg_textsearch, `simple` | 46.7 % | 66.7 % | 66.7 % | 40.0 % | 80.0 % | 80.0 % |
-| pg_textsearch, `russian` | 53.3 % | 66.7 % | 66.7 % | 40.0 % | 80.0 % | 80.0 % |
 | `pg_search` and the old store's BM25 | 40.0 % | 60.0 % | 80.0 % | 20.0 % | 80.0 % | 60.0 % |
 
-`pgx-bm25` was measured under `english` alone: with two of its indexes on one column the planner served both arms from that one, so a `russian` index of its own was not measured.
+`pgx-bm25` was measured under `english` alone: with two of its indexes on one column the planner served both arms from that one, so a `russian` index of its own was not measured. The pg_textsearch arms stood the same two indexes on one column, and their rows above are not trusted.
 
 **Cost at 5,758 chunks.** The store before 0.5.0: 88 MiB at rest and 470 MiB after the searches, 199–395 MB on disk. PostgreSQL, the image with `pg_search` and pgvector: 392 MB at rest and 290 MB after, 216 MB on disk. pg_textsearch's index under `simple` is 4.69 MB, built in 0.81 s; with `russian`, 3.35 MB in 1.00 s. A cluster holding the two indexes is 78 MB, of which an empty cluster is 47; its RSS is 116 MB at rest.
 
