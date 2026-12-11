@@ -9,9 +9,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/usage"
 )
 
-// Store is every method of *Repo that a package outside the store calls: what the service and the other
-// packages need of a store. A method that only the store itself calls, the graph's own plumbing among
-// them, stays out of it.
+// Store is what the service and the other packages need of a store: every method of the store on PostgreSQL
+// that a package outside it calls. A method that only the store itself calls stays out of it.
 type Store interface {
 	Audit(ctx context.Context, tokenID, actor, action, bundleID, path string, detail json.RawMessage) error
 	RecentAudit(ctx context.Context, limit int) ([]AuditEntry, error)

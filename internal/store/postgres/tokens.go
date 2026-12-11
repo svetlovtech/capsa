@@ -10,8 +10,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// A token is one row. Its two unique indexes are named as the graph's were, because a refused create answers the
-// index by its name and the store tells a taken name from a taken hash by it.
+// A token is one row. Its two unique indexes are named apart, because a refused create answers the index by its
+// name and the store tells a taken name from a taken hash by it.
 
 const (
 	idxTokenName = "token.name"
@@ -286,7 +286,7 @@ func (s *Store) ReleaseTokenName(ctx context.Context, id string) (bool, error) {
 }
 
 // TouchToken records a use of the token: last_used_at is the server's clock. A missing id is not an error. The
-// send options are the graph's own: a statement is always awaited.
+// send options change nothing: a statement is always awaited.
 func (s *Store) TouchToken(ctx context.Context, id string) error {
 	if _, err := s.db.ExecContext(ctx, `UPDATE tokens SET last_used_at = clock_timestamp() WHERE id = $1`, id); err != nil {
 		return fmt.Errorf("touch token: %w", mapErr(err))

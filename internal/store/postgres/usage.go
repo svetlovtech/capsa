@@ -36,9 +36,8 @@ func (s *Store) Grow(ctx context.Context, deltas []usage.Delta) error {
 }
 
 // GrowUsage adds each delta to the row of its key, every row in one statement. A statement may not touch one row
-// twice, so the deltas of one key are summed before it is sent. The send options are the graph's own: a
-// statement is always awaited here. The row grows no counter and writes no audit row, so the change feed never
-// shows it.
+// twice, so the deltas of one key are summed before it is sent. The send options change nothing: a statement
+// is always awaited. The row grows no counter and writes no audit row, so the change feed never shows it.
 func (s *Store) GrowUsage(ctx context.Context, deltas []usage.Delta, _ ...store.SendOption) error {
 	if len(deltas) == 0 {
 		return nil

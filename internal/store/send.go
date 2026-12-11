@@ -8,9 +8,8 @@ package store
 // SendOption changes how one write is sent.
 type SendOption func(*sendOptions)
 
-// sendOptions is what an option may change. Nothing yet: the engine's two
-// questions, to wait for its write-ahead log and to send again under a
-// budget of time, were the graph's.
+// sendOptions is what an option may change. Nothing today: on PostgreSQL
+// every statement is awaited.
 type sendOptions struct{}
 
 // Unawaited marks a write of a sequence before its last. On PostgreSQL the
@@ -21,8 +20,8 @@ func Unawaited() SendOption {
 }
 
 // ResendStats is what the write sender saw since the repository was built: a
-// counter of the PROCESS, never a property of a request or of the graph. A
-// resend is invisible in the graph, so this is the only place it is counted.
+// counter of the PROCESS, never a property of a request. A resend is invisible
+// to the caller, so this is the only place it is counted.
 type ResendStats struct {
 	// Writes is the requests Repo.Send took, whatever became of them; a request
 	// that could not be built is not here.

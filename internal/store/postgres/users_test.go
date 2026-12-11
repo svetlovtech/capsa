@@ -28,7 +28,7 @@ const (
 // sessionHashOf stands for a session's hash: sixty-four hex characters, another one per n.
 func sessionHashOf(n int) string { return fmt.Sprintf("%064x", n) }
 
-// TestSuiteUsers is the suite of the users, lifted from the graph's store: what it asserts is the same there.
+// TestSuiteUsers is the suite of the users, as storetest writes it.
 func TestSuiteUsers(t *testing.T) {
 	storetest.Users(t, newEmptyStore)
 }

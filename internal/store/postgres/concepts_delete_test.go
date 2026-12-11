@@ -15,8 +15,8 @@ import (
 )
 
 // What the suite cannot seed through the interface: a lease on a task, whose methods are another family's, and a
-// concept with no version on record. They are made by statements, as the graph's test makes them by requests, and
-// what the delete wrote is counted by statements too.
+// concept with no version on record. They are made by statements, and what the delete wrote is counted by
+// statements too.
 func TestPruneKeepsWhatALiveLeaseHoldsAndWhatNoImportGave(t *testing.T) {
 	s, db := storeWithItsDatabase(t)
 	ctx := t.Context()

@@ -60,7 +60,7 @@ func scanBundle(scan func(dest ...any) error) (*store.Bundle, error) {
 
 // UpsertBundle creates the bundle or refreshes its metadata; the settings are replaced as a whole. One statement:
 // two first writers of one slug are decided by the unique index, and the loser's refresh writes over the winner's
-// metadata, as the graph's second request did. The send options are the graph's own: a transaction is always awaited.
+// metadata. The send options change nothing: a transaction is always awaited.
 func (s *Store) UpsertBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage, _ ...store.SendOption) (*store.Bundle, error) {
 	b := store.DraftBundle(slug, title, description, version, settings)
 	raw, err := dataOf(b).raw()
@@ -128,7 +128,7 @@ func (s *Store) GetBundle(ctx context.Context, slug string) (*store.Bundle, erro
 }
 
 // maxListing is how many bundles a listing answers; listingLimit is what it asks the database for, so a row past
-// the bound is seen and refused — the bound of every listing on the graph.
+// the bound is seen and refused.
 const (
 	maxListing   = 10000
 	listingLimit = maxListing + 1

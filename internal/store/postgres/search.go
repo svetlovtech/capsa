@@ -19,7 +19,7 @@ import (
 
 // The two searches. Each is one statement over the chunks of the concepts the filter keeps, and the ranking is the
 // index's: the vector search asks the index of the configured width, the word search the BM25 index. Neither calls
-// a model. The order among equal scores is Go's, as on the graph: the engine's tie is not an answer.
+// a model. The order among equal scores is Go's: the engine's tie is not an answer.
 
 // wordsIndex is the word search's index, over a chunk's text: the migration 0002 builds it with the schema.
 const wordsIndex = "chunks_by_words"
