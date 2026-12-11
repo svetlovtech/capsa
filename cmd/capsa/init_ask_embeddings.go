@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"os"
 	"slices"
@@ -68,19 +69,23 @@ var (
 func tryEmbed(ctx context.Context, cfg *embed.OpenAIConfig) error {
 	p, err := embed.NewOpenAI(cfg)
 	if err != nil {
-		return err
+		return fmt.Errorf("the embeddings provider: %w", err)
 	}
-	_, err = p.Embed(ctx, []string{"a text of one line"}, embed.Document)
-	return err
+	if _, err := p.Embed(ctx, []string{"a text of one line"}, embed.Document); err != nil {
+		return fmt.Errorf("the embeddings provider: %w", err)
+	}
+	return nil
 }
 
 func tryRerank(ctx context.Context, cfg *rerank.Config) error {
 	p, err := rerank.New(cfg)
 	if err != nil {
-		return err
+		return fmt.Errorf("the reranker: %w", err)
 	}
-	_, err = p.Rerank(ctx, "a query", []string{"the first text", "the second text"})
-	return err
+	if _, err := p.Rerank(ctx, "a query", []string{"the first text", "the second text"}); err != nil {
+		return fmt.Errorf("the reranker: %w", err)
+	}
+	return nil
 }
 
 // askProviders asks the embeddings and then the reranker, after the database's answer. A flag or the

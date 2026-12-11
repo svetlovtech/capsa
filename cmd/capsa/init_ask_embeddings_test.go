@@ -36,13 +36,13 @@ func useTries(t *testing.T, answers bool) *initTries {
 	prevEmbed, prevRerank := initTryEmbed, initTryRerank
 	t.Cleanup(func() { initTryEmbed, initTryRerank = prevEmbed, prevRerank })
 	seen := &initTries{}
-	initTryEmbed = func(_ context.Context, cfg *embed.OpenAIConfig) error {
+	initTryEmbed = func(ctx context.Context, cfg *embed.OpenAIConfig) error {
 		seen.calls++
 		seen.embed = cfg
 		if !answers {
 			return errors.New("no answer")
 		}
-		_, err := embed.NewFake(cfg.Dim).Embed(t.Context(), []string{"a text"}, embed.Document)
+		_, err := embed.NewFake(cfg.Dim).Embed(ctx, []string{"a text"}, embed.Document)
 		return err
 	}
 	initTryRerank = func(_ context.Context, cfg *rerank.Config) error {
