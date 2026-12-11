@@ -123,7 +123,6 @@ func TestNormWordsByCutsAnIdentifier(t *testing.T) {
 		{"", "", "", ""},
 	} {
 		assert.Equal(t, c.whole, normWordsBy(c.text, NormRuleWhole), "whole: %q", c.text)
-		assert.Equal(t, c.whole, normWordsBy(c.text, NormRuleWhole), "the whole rule: %q", c.text)
 		assert.Equal(t, c.caseCut, normWordsBy(c.text, NormRuleCase), "case: %q", c.text)
 		assert.Equal(t, c.digit, normWordsBy(c.text, NormRuleDigit), "digit: %q", c.text)
 	}
