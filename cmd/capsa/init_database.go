@@ -403,7 +403,7 @@ func initRolePassword(keptPassword string) (password string, shown bool, err err
 // makeRole makes the role. It may log in, and may do nothing a superuser, a maker of roles or a maker of databases
 // does. The mark says it is capsa init's.
 func (p *initPreparer) makeRole(ctx context.Context, password string) error {
-	stored, err := initStoredPassword(password, p.opt.Role)
+	stored, err := initStoredPassword(password)
 	if err != nil {
 		return err
 	}
@@ -533,7 +533,7 @@ func (p *initPreparer) apply(ctx context.Context, address string) error {
 
 // setPassword sets the role's password again.
 func (p *initPreparer) setPassword(ctx context.Context, password string) error {
-	stored, err := initStoredPassword(password, p.opt.Role)
+	stored, err := initStoredPassword(password)
 	if err != nil {
 		return err
 	}
@@ -675,7 +675,7 @@ func initRoleWord(role string, err error) error {
 // already in that form as it is, whatever its password_encryption, and a role holding one authenticates by SCRAM
 // under an md5 line of pg_hba.conf too (measured on the database's image, 2026-12-11): no md5 verifier is made.
 // The statement carries no plaintext: the log and the statistics of a server keep the text of a statement.
-func initStoredPassword(password, role string) (string, error) {
+func initStoredPassword(password string) (string, error) {
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("make the role's password: %w", err)

@@ -22,7 +22,7 @@ const (
 // The verifier is SCRAM-SHA-256's always: the server keeps it as it is under either password_encryption
 // (the server's tests log in as the role the form made), and no md5 verifier is made.
 func TestInitStoredPasswordIsTheFormTheServerKeeps(t *testing.T) {
-	stored, err := initStoredPassword(initTestWord, "capsa")
+	stored, err := initStoredPassword(initTestWord)
 	require.NoError(t, err)
 	parts := strings.Split(stored, "$")
 	require.Len(t, parts, 3)
