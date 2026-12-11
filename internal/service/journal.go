@@ -103,8 +103,7 @@ func (s *Service) PruneJournal(ctx context.Context, before time.Time) (int, erro
 
 // TokenUsed notes an authenticated use of a token, on /mcp and on either door of the API: the token's
 // last_used_at is written at most once a minute, by a clock the process keeps, so a call costs no write of
-// its own. A write that fails is one line at debug and is tried again at the token's next call after the
-// minute.
+// its own. A write that fails is one line at debug, and the token's next call tries it again.
 func (s *Service) TokenUsed(ctx context.Context, tok *store.Token) {
 	if tok == nil || tok.ID == "" || tok.Prefix == "session" {
 		return // a session is no row of the tokens: its use is the audit log's

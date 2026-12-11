@@ -95,8 +95,8 @@ type Service struct {
 	// providerFailure is the class of the last indexing pass's first failure ("" when the pass refused
 	// nothing): read by the status from under any request, written by the worker.
 	providerFailure atomic.Value
-	// journalLost counts the rows of the journal this process could not write (journal.go): read by a status,
-	// grown by the writes the calls make.
+	// journalLost counts the rows of the journal this process could not write (journal.go); JournalLost
+	// answers the count.
 	journalLost atomic.Int64
 	// tokenUse is when each token's last use was last written (journal.go).
 	tokenUse tokenUse

@@ -92,7 +92,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 			mux.Handle(rt.method+" "+V1Prefix+rt.pattern, bearer.Wrap(h.svc, rt.scope, throughV1(h.recorder(V1Prefix, rt))))
 		}
 	}
-	mux.Handle("GET "+V1Prefix, bearer.Wrap(h.svc, "", throughV1(journaled(h.svc, "GET "+V1Prefix, http.HandlerFunc(h.v1Index)))))
+	index := journaled(h.svc, "GET "+V1Prefix, http.HandlerFunc(h.v1Index))
+	mux.Handle("GET "+V1Prefix, bearer.Wrap(h.svc, "", throughV1(index)))
 	h.registerLogin(mux) // the login's three routes, outside the bearer
 }
 
