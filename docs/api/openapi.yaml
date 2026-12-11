@@ -123,7 +123,7 @@ paths:
               type: string
               format: binary
               description: >-
-                A tar archive in gzip of the bundle directory, as capsa export writes it: regular files alone, each under its name relative to the root with / — no empty part, no . or .., no leading slash, at most 1,024 bytes; a directory entry may be listed and is ignored, an entry of any other type is 400 and nothing is stored. At most 256 MiB as it came and 256 MiB unpacked, at most 100,000 files; over a bound is 413 and nothing is stored. Unpacked under the server's temporary directory for the length of the request and removed at its end.
+                A tar archive in gzip of the bundle directory, as capsa export writes it: regular files alone, each under its name relative to the root with / — no empty part, no . or .., no leading slash, at most 1,024 bytes — a leading ./ is taken off; a directory entry may be listed and is ignored, an entry of any other type is 400 and nothing is stored. At most 256 MiB as it came and 256 MiB unpacked, at most 100,000 files; over a bound is 413 and nothing is stored. Unpacked under the server's temporary directory for the length of the request and removed at its end.
       responses:
         "200":
           description: >-
@@ -178,7 +178,7 @@ paths:
               type: string
               format: binary
               description: >-
-                A tar archive in gzip of the bundle directory, as capsa export writes it: regular files alone, each under its name relative to the root with / — no empty part, no . or .., no leading slash, at most 1,024 bytes; a directory entry may be listed and is ignored, an entry of any other type is 400 and nothing is stored. At most 256 MiB as it came and 256 MiB unpacked, at most 100,000 files; over a bound is 413 and nothing is stored. Unpacked under the server's temporary directory for the length of the request and removed at its end.
+                A tar archive in gzip of the bundle directory, as capsa export writes it: regular files alone, each under its name relative to the root with / — no empty part, no . or .., no leading slash, at most 1,024 bytes — a leading ./ is taken off; a directory entry may be listed and is ignored, an entry of any other type is 400 and nothing is stored. At most 256 MiB as it came and 256 MiB unpacked, at most 100,000 files; over a bound is 413 and nothing is stored. Unpacked under the server's temporary directory for the length of the request and removed at its end.
       responses:
         "200":
           description: >-

@@ -3,6 +3,7 @@ package api
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +44,8 @@ const (
 	mimeGzip = "application/gzip"
 	// exportMeta is the archive's first entry: the export's cursors and what it removed.
 	exportMeta = ".capsa/export.json"
+	// dotSlash is what tar -C dir . writes before every entry's name.
+	dotSlash = "./"
 	// exportMode is every entry's mode; its time is zero.
 	exportMode = 0o644
 )
@@ -59,7 +62,7 @@ const (
 
 // importBodyDoc is what the document says of an import's body: the archive and its bounds.
 const importBodyDoc = "A tar archive in gzip of the bundle directory, as capsa export writes it: regular files alone, each under its name " +
-	"relative to the root with / — no empty part, no . or .., no leading slash, at most 1,024 bytes; a directory entry may be listed and " +
+	"relative to the root with / — no empty part, no . or .., no leading slash, at most 1,024 bytes — a leading ./ is taken off; a directory entry may be listed and " +
 	"is ignored, an entry of any other type is 400 and nothing is stored. At most 256 MiB as it came and 256 MiB unpacked, at most " +
 	"100,000 files; over a bound is 413 and nothing is stored. Unpacked under the server's temporary directory for the length of the " +
 	"request and removed at its end."
@@ -81,17 +84,13 @@ func (h *Handler) importBundle(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	opts, err := importOptions(r.URL.Query())
-	if err != nil {
-		respond(w, nil, err)
-		return
-	}
+	opts := importOptions(r.URL.Query())
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != mimeGzip {
 		httpx.WriteError(w, http.StatusUnsupportedMediaType, "the body must be "+mimeGzip+": a tar archive of the bundle directory")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportBytes)
-	stats, err := withImportDir(os.TempDir(), func(dir string) (*service.ImportStats, error) {
+	stats, err := withImportDir(r.Context(), os.TempDir(), func(ctx context.Context, dir string) (*service.ImportStats, error) {
 		// The scan reads the exclude patterns before it opens the root: one it cannot read is refused here,
 		// before the body is unpacked.
 		if _, err := okf.ScanBundleWith(dir, okf.ScanBundleOptions{Exclude: opts.Exclude}); err != nil {
@@ -100,7 +99,7 @@ func (h *Handler) importBundle(w http.ResponseWriter, r *http.Request) {
 		if err := unpackArchive(r.Body, dir); err != nil {
 			return nil, err
 		}
-		return h.svc.ImportBundleWith(r.Context(), adminActor(r), dir, slug, opts)
+		return h.svc.ImportBundleWith(ctx, adminActor(r), dir, slug, opts)
 	})
 	if err != nil && !errors.Is(err, service.ErrPruneNeedsYes) {
 		respond(w, nil, err)
@@ -111,11 +110,11 @@ func (h *Handler) importBundle(w http.ResponseWriter, r *http.Request) {
 
 // importOptions reads an import's query: the command's flags. A boolean is true as true or 1, false
 // otherwise, as the door's routes read one; exclude repeats.
-func importOptions(q url.Values) (service.ImportOptions, error) {
+func importOptions(q url.Values) service.ImportOptions {
 	return service.ImportOptions{
 		Prune: queryFlag(q, keyPrune), Wrap: queryFlag(q, keyWrap), Yes: queryFlag(q, keyYes),
 		AllowSecrets: queryFlag(q, keyAllowSecrets), Exclude: q[keyExclude], HideDir: true,
-	}, nil
+	}
 }
 
 // querySince reads since — the cursor of an earlier export — absent for a whole one. Anything but a whole
@@ -140,31 +139,31 @@ func queryFlag(q url.Values, key string) bool {
 // withImportDir runs an import in a private temporary directory under tmp — made by the server's own user,
 // mode 0700 — and takes the directory away on every end: a refusal, an error, a panic. An error of the run
 // answers with the directory's name out of its text.
-func withImportDir(tmp string, run func(dir string) (*service.ImportStats, error)) (*service.ImportStats, error) {
+func withImportDir(ctx context.Context, tmp string, run func(ctx context.Context, dir string) (*service.ImportStats, error)) (*service.ImportStats, error) {
 	dir, err := os.MkdirTemp(tmp, "capsa-import-")
 	if err != nil {
 		return nil, fmt.Errorf("import bundle: make the temporary directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	stats, err := run(dir)
+	stats, err := run(ctx, dir)
 	if err != nil {
-		return stats, &unnamedDir{dir: dir, err: err}
+		return stats, &unnamedDirError{dir: dir, err: err}
 	}
 	return stats, nil
 }
 
-// unnamedDir is an error of an import over HTTP with the temporary directory's name out of its text: the
+// unnamedDirError is an error of an import over HTTP with the temporary directory's name out of its text: the
 // directory is the server's own and is gone when the request ends. The error it stands for is kept whole.
-type unnamedDir struct {
+type unnamedDirError struct {
 	dir string
 	err error
 }
 
-func (e *unnamedDir) Error() string {
+func (e *unnamedDirError) Error() string {
 	return strings.ReplaceAll(e.err.Error(), e.dir, "<temporary directory>")
 }
 
-func (e *unnamedDir) Unwrap() error { return e.err }
+func (e *unnamedDirError) Unwrap() error { return e.err }
 
 // errArchive is an archive the import refuses: 400, and nothing is stored. what is the standard library's
 // own text or this package's — never an entry's name.
@@ -178,7 +177,7 @@ func errImportBound(what string) error {
 }
 
 // unpackArchive unpacks the tar archive in gzip into dir: regular files alone, each written through the root
-// of dir under its archive name, 0600. A directory entry is skipped. Any other entry, a name that is not a
+// of dir under its name — plainName's — 0600. A directory entry is skipped. Any other entry, a name that is not a
 // plain relative path, an archive that is not one and a bound gone over end the unpack with its error: the
 // directory goes with what was unpacked into it, and nothing is stored.
 func unpackArchive(body io.Reader, dir string) error {
@@ -210,7 +209,8 @@ func unpackArchive(body io.Reader, dir string) error {
 		if err := checkEntry(hdr, files, total); err != nil {
 			return err
 		}
-		if err := writeArchived(root, hdr.Name, tr); err != nil {
+		name, _ := plainName(hdr.Name)
+		if err := writeArchived(root, name, tr); err != nil {
 			return err
 		}
 		files++
@@ -221,12 +221,13 @@ func unpackArchive(body io.Reader, dir string) error {
 // checkEntry says whether an entry may be written: a regular file under a plain name, within the bounds.
 // A name over its bound is a bound gone over — 413 — as the count of files and the size are.
 func checkEntry(hdr *tar.Header, files int, total int64) error {
+	_, plain := plainName(hdr.Name)
 	switch {
-	case hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA:
+	case hdr.Typeflag != tar.TypeReg:
 		return errArchive("an entry that is not a regular file or a directory")
 	case len(hdr.Name) > maxImportName:
 		return errImportBound("a name over " + strconv.Itoa(maxImportName) + " bytes")
-	case !plainName(hdr.Name):
+	case !plain:
 		return errArchive("a name that is not a plain relative path")
 	case files == maxImportFiles:
 		return errImportBound(strconv.Itoa(maxImportFiles) + " files")
@@ -236,11 +237,17 @@ func checkEntry(hdr *tar.Header, files int, total int64) error {
 	return nil
 }
 
-// plainName says whether name is a plain relative path under the archive's root: / between its parts,
-// no empty part, no . or .., and no leading slash. Its length is a bound of its own (checkEntry).
-func plainName(name string) bool {
-	return name != "" && name != "." && name != ".." && !strings.HasPrefix(name, "/") &&
-		!strings.HasPrefix(name, "../") && path.Clean(name) == name
+// plainName is the name an entry is written under when it is a plain relative path under the archive's
+// root — / between its parts, no empty part, no . or .., and no leading slash — and false otherwise. A
+// leading ./ is not part of the name: tar -C dir . writes it before every entry. The name as it came is
+// what checkEntry measures against its bound.
+func plainName(name string) (string, bool) {
+	name = strings.TrimPrefix(name, dotSlash)
+	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, "/") ||
+		strings.HasPrefix(name, "../") || path.Clean(name) != name {
+		return "", false
+	}
+	return name, true
 }
 
 // readerError is what a reader of the archive answered: the body over its bound is 413; the rest — a body
@@ -338,16 +345,26 @@ func (a *archiveSink) Begin(h service.ExportHead) error {
 
 func (a *archiveSink) Put(name string, data []byte) error {
 	if err := a.tw.WriteHeader(&tar.Header{Name: name, Mode: exportMode, Size: int64(len(data))}); err != nil {
-		return err
+		return archiveWrite(err)
 	}
-	_, err := a.tw.Write(data)
-	return err
+	if _, err := a.tw.Write(data); err != nil {
+		return archiveWrite(err)
+	}
+	return nil
 }
 
 // close ends the archive — its last blocks and the checksum of its gzip — and flushes what it held.
 func (a *archiveSink) close() error {
 	if err := a.tw.Close(); err != nil {
-		return err
+		return archiveWrite(err)
 	}
-	return a.zw.Close()
+	if err := a.zw.Close(); err != nil {
+		return archiveWrite(err)
+	}
+	return nil
+}
+
+// archiveWrite is an error of the archive's writers: the standard library's text under the export's name.
+func archiveWrite(err error) error {
+	return fmt.Errorf("export bundle: write the archive: %w", err)
 }

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,7 +49,8 @@ func archiveOf(t *testing.T, entries ...zEntry) []byte {
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(zw)
-	for _, e := range entries {
+	for i := range entries {
+		e := &entries[i]
 		hdr := e.hdr
 		hdr.Size = int64(len(e.data))
 		require.NoError(t, tw.WriteHeader(&hdr), "the entry's header")
@@ -80,8 +82,8 @@ func headerBlock(t *testing.T, name string, typeflag byte, size int64) []byte {
 	copy(b[257:263], "ustar\x00")
 	copy(b[263:265], "00")
 	var sum int
-	for _, c := range b {
-		sum += int(c)
+	for i := range b {
+		sum += int(b[i])
 	}
 	octal(b[148:155], int64(sum))
 	return b[:]
@@ -133,8 +135,8 @@ func readArchive(t *testing.T, body []byte) []zEntry {
 // archiveNames is the order of an archive's entries, by name.
 func archiveNames(entries []zEntry) []string {
 	out := make([]string, 0, len(entries))
-	for _, e := range entries {
-		out = append(out, e.hdr.Name)
+	for i := range entries {
+		out = append(out, entries[i].hdr.Name)
 	}
 	return out
 }
@@ -185,7 +187,9 @@ func dirFiles(t *testing.T, dir string) map[string]string {
 // it holds, by name.
 func archiveAsDir(t *testing.T, body []byte, dir string) map[string]string {
 	t.Helper()
-	for _, e := range readArchive(t, body) {
+	entries := readArchive(t, body)
+	for i := range entries {
+		e := &entries[i]
 		require.Equal(t, byte(tar.TypeReg), e.hdr.Typeflag, "%s: a regular file", e.hdr.Name)
 		p := filepath.Join(dir, filepath.FromSlash(e.hdr.Name))
 		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
@@ -233,7 +237,7 @@ func callReader(t *testing.T, h http.Handler, method, path, jwt, contentType str
 }
 
 // feedHead is the head of the change feed: the cursor an export names.
-func feedHead(t *testing.T, f v1Fix) int64 {
+func feedHead(t *testing.T, f *v1Fix) int64 {
 	t.Helper()
 	head, err := f.svc.FeedHead(t.Context())
 	require.NoError(t, err)
@@ -248,7 +252,7 @@ func importRowCount(t *testing.T, f *v1Fix) int {
 }
 
 // importRow is the bundle's import row in the change feed: a change of the whole bundle, naming no path.
-func importRow(t *testing.T, f v1Fix, slug string) store.Change {
+func importRow(t *testing.T, f *v1Fix, slug string) store.Change {
 	t.Helper()
 	tok, err := f.svc.Authenticate(t.Context(), f.full)
 	require.NoError(t, err)
@@ -270,7 +274,7 @@ func importRow(t *testing.T, f v1Fix, slug string) store.Change {
 }
 
 // concepts lists a bundle's concepts through the door.
-func concepts(t *testing.T, f v1Fix, slug string) []any {
+func concepts(t *testing.T, f *v1Fix, slug string) []any {
 	t.Helper()
 	r := call(t, f.h, http.MethodGet, V1Prefix+"/bundles/"+slug+"/concepts", f.full, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
@@ -303,10 +307,10 @@ const (
 
 // ownFiles is a directory of this test: a task, a nested folder, and a name with a space and a
 // non-ASCII letter — written under a directory of the test's, and named by path.
-func ownFiles(t *testing.T) (string, map[string]string) {
+func ownFiles(t *testing.T) (dir string, files map[string]string) {
 	t.Helper()
-	files := map[string]string{"index.md": ownIndex, "tasks/ship.md": ownTask, "guides/deploy/harbor.md": ownHowTo, ownNotePath + ".md": ownNote}
-	dir := t.TempDir()
+	files = map[string]string{"index.md": ownIndex, "tasks/ship.md": ownTask, "guides/deploy/harbor.md": ownHowTo, ownNotePath + ".md": ownNote}
+	dir = t.TempDir()
 	for name, data := range files {
 		p := filepath.Join(dir, filepath.FromSlash(name))
 		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
@@ -334,20 +338,20 @@ func without(files map[string]string, name string) map[string]string {
 }
 
 // newBundle creates a bundle through the admin API.
-func newBundle(t *testing.T, f v1Fix, slug string) {
+func newBundle(t *testing.T, f *v1Fix, slug string) {
 	t.Helper()
 	r := call(t, f.h, http.MethodPost, "/api/admin/bundles", f.admin, `{"slug":"`+slug+`"}`)
 	require.Equal(t, http.StatusCreated, r.status, r.raw)
 }
 
 // importOverHTTP is an import through /api/v1: the entries as an archive, under the query asked.
-func importOverHTTP(t *testing.T, f v1Fix, slug, query string, entries ...zEntry) rawResp {
+func importOverHTTP(t *testing.T, f *v1Fix, slug, query string, entries ...zEntry) rawResp {
 	t.Helper()
 	return callBytes(t, f.h, http.MethodPost, V1Prefix+"/bundles/"+slug+"/import"+query, f.full, mimeGzip, archiveOf(t, entries...))
 }
 
 // exportOverHTTP is an export through /api/v1, whole, or with since when it is not negative.
-func exportOverHTTP(t *testing.T, f v1Fix, slug string, since int64) rawResp {
+func exportOverHTTP(t *testing.T, f *v1Fix, slug string, since int64) rawResp {
 	t.Helper()
 	path := V1Prefix + "/bundles/" + slug + "/export"
 	if since >= 0 {
@@ -371,8 +375,8 @@ func TestV1TransferIsTheLocalOne(t *testing.T) {
 		{"a task, a nested folder, a space and a non-ASCII letter", own, "own-local", "own-remote"},
 	} {
 		t.Run(b.name, func(t *testing.T) {
-			newBundle(t, f, b.local)
-			newBundle(t, f, b.remote)
+			newBundle(t, &f, b.local)
+			newBundle(t, &f, b.remote)
 			_, err := f.svc.ImportBundleWith(t.Context(), "test:local", b.dir, b.local, service.ImportOptions{})
 			require.NoError(t, err)
 			local := filepath.Join(t.TempDir(), "out")
@@ -381,7 +385,7 @@ func TestV1TransferIsTheLocalOne(t *testing.T) {
 
 			in := callBytes(t, f.h, http.MethodPost, V1Prefix+"/bundles/"+b.remote+"/import", f.full, mimeGzip, archiveOf(t, filesOf(dirFiles(t, b.dir))...))
 			require.Equal(t, http.StatusOK, in.status, string(in.body))
-			out := exportOverHTTP(t, f, b.remote, -1)
+			out := exportOverHTTP(t, &f, b.remote, -1)
 
 			remote := filepath.Join(t.TempDir(), "out")
 			got := archiveAsDir(t, out.body, remote)
@@ -400,10 +404,10 @@ func TestV1TransferIsTheLocalOne(t *testing.T) {
 			assert.Zero(t, head.Since)
 			assert.False(t, head.Whole)
 			assert.Empty(t, head.Removed)
-			assert.Equal(t, feedHead(t, f), head.Cursor)
-			assert.Equal(t, "api:full", importRow(t, f, b.remote).Actor, "the audit names the token under the API's name")
+			assert.Equal(t, feedHead(t, &f), head.Cursor)
+			assert.Equal(t, "api:full", importRow(t, &f, b.remote).Actor, "the audit names the token under the API's name")
 			// The same bytes at every export until the bundle changes.
-			assert.Equal(t, out.body, exportOverHTTP(t, f, b.remote, -1).body)
+			assert.Equal(t, out.body, exportOverHTTP(t, &f, b.remote, -1).body)
 		})
 	}
 }
@@ -412,10 +416,10 @@ func TestV1TransferIsTheLocalOne(t *testing.T) {
 // into a directory writes it.
 func TestV1OwnTaskCarriesItsRank(t *testing.T) {
 	f := newV1Fix(t)
-	newBundle(t, f, "rank")
+	newBundle(t, &f, "rank")
 	_, files := ownFiles(t)
-	require.Equal(t, http.StatusOK, importOverHTTP(t, f, "rank", "", filesOf(files)...).status)
-	_, entries := exportHead(t, exportOverHTTP(t, f, "rank", -1).body)
+	require.Equal(t, http.StatusOK, importOverHTTP(t, &f, "rank", "", filesOf(files)...).status)
+	_, entries := exportHead(t, exportOverHTTP(t, &f, "rank", -1).body)
 	for _, e := range entries {
 		if e.hdr.Name == "tasks/ship.md" {
 			assert.Contains(t, e.data, okf.RankKey+":", "the task's rank is in its file")
@@ -430,31 +434,31 @@ func TestV1OwnTaskCarriesItsRank(t *testing.T) {
 // prune every concept, and the entry names what the prune took away. The cursor is the feed's head.
 func TestV1ExportSince(t *testing.T) {
 	f := newV1Fix(t)
-	newBundle(t, f, "step")
-	newBundle(t, f, "step-local")
+	newBundle(t, &f, "step")
+	newBundle(t, &f, "step-local")
 	own, files := ownFiles(t)
 	_, err := f.svc.ImportBundleWith(t.Context(), "test:local", own, "step-local", service.ImportOptions{})
 	require.NoError(t, err)
 	local := filepath.Join(t.TempDir(), "out")
 	_, err = f.svc.ExportBundle(t.Context(), "step-local", local, false)
 	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, importOverHTTP(t, f, "step", "", filesOf(files)...).status)
+	require.Equal(t, http.StatusOK, importOverHTTP(t, &f, "step", "", filesOf(files)...).status)
 
 	// After a change: the changed file alone, and index.md.
-	since := exportCursor(t, exportOverHTTP(t, f, "step", -1))
-	before := feedHead(t, f)
+	since := exportCursor(t, exportOverHTTP(t, &f, "step", -1))
+	before := feedHead(t, &f)
 	changed := "---\ntype: How-to\ntitle: Deploy Harbor\ndescription: The steps, once more.\n---\n\n# Deploy Harbor\n\n1. Start it again.\n"
 	for _, slug := range []string{"step", "step-local"} {
 		r := call(t, f.h, http.MethodPut, V1Prefix+"/bundles/"+slug+"/concepts/guides/deploy/harbor", f.full, `{"content":`+strconv.Quote(changed)+`}`)
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 	}
-	out := exportOverHTTP(t, f, "step", since)
+	out := exportOverHTTP(t, &f, "step", since)
 	head, entries := exportHead(t, out.body)
 	assert.Equal(t, []string{"guides/deploy/harbor.md", "index.md"}, archiveNames(entries), "the changed file and index.md")
 	assert.Equal(t, since, head.Since)
 	assert.False(t, head.Whole)
 	assert.Empty(t, head.Removed)
-	assert.Equal(t, feedHead(t, f), head.Cursor)
+	assert.Equal(t, feedHead(t, &f), head.Cursor)
 	_, err = f.svc.ExportBundleSince(t.Context(), "step-local", local, before, true) // the directory rule is the export's
 	require.NoError(t, err)
 	stored := dirFiles(t, local)
@@ -463,11 +467,11 @@ func TestV1ExportSince(t *testing.T) {
 
 	// After a prune: the entry names what the prune took away, and every concept is in the archive —
 	// the feed shows an import, a change of the whole bundle.
-	since = exportCursor(t, exportOverHTTP(t, f, "step", -1))
-	before = feedHead(t, f)
-	r := importOverHTTP(t, f, "step", "?prune=true&yes=true", filesOf(without(files, ownNotePath+".md"))...)
+	since = exportCursor(t, exportOverHTTP(t, &f, "step", -1))
+	before = feedHead(t, &f)
+	r := importOverHTTP(t, &f, "step", "?prune=true&yes=true", filesOf(without(files, ownNotePath+".md"))...)
 	require.Equal(t, http.StatusOK, r.status, string(r.body))
-	out = exportOverHTTP(t, f, "step", since)
+	out = exportOverHTTP(t, &f, "step", since)
 	head, entries = exportHead(t, out.body)
 	assert.Equal(t, []string{ownNotePath}, head.Removed)
 	assert.True(t, head.Whole)
@@ -489,7 +493,7 @@ func TestV1ExportSince(t *testing.T) {
 func TestV1ImportRefused(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	f := newV1Fix(t)
-	newBundle(t, f, "gate")
+	newBundle(t, &f, "gate")
 	path := V1Prefix + "/bundles/gate/import"
 	clean := file("notes/clean.md", "---\ntype: Note\ntitle: Clean\ndescription: A kept note.\n---\n\n# Clean\n\nText.\n")
 	line := "ghp_" +
@@ -506,19 +510,19 @@ func TestV1ImportRefused(t *testing.T) {
 	// allow-secrets stores the archive as written.
 	r = callBytes(t, f.h, http.MethodPost, path+"?allow-secrets=true", f.full, mimeGzip, archiveOf(t, clean, leaky))
 	require.Equal(t, http.StatusOK, r.status, string(r.body))
-	assert.Len(t, concepts(t, f, "gate"), 2)
+	assert.Len(t, concepts(t, &f, "gate"), 2)
 	assert.Greater(t, importRowCount(t, &f), before)
 
 	// A body of another content type is 415.
 	assert.Equal(t, http.StatusUnsupportedMediaType, callBytes(t, f.h, http.MethodPost, path, f.full, mimeJSON, []byte(`{"content":"x"}`)).status)
 
-	kept := len(concepts(t, f, "gate"))
+	kept := len(concepts(t, &f, "gate"))
 	for _, c := range badArchives(t) {
 		before := importRowCount(t, &f)
 		r := callReader(t, f.h, http.MethodPost, path, f.full, c.contentType, bytes.NewReader(c.body))
 		assert.Equal(t, c.status, r.status, "%s: %s", c.name, r.body)
 		assert.Equal(t, before, importRowCount(t, &f), "%s: no row", c.name)
-		assert.Len(t, concepts(t, f, "gate"), kept, "%s: nothing stored", c.name)
+		assert.Len(t, concepts(t, &f, "gate"), kept, "%s: nothing stored", c.name)
 		assert.Empty(t, importDirs(t), "%s: the directory is gone", c.name)
 	}
 }
@@ -587,30 +591,33 @@ func TestV1TransferRestriction(t *testing.T) {
 // above the line — 200 with what would go: the files are stored and nothing was deleted.
 func TestV1ImportPruneNeedsYes(t *testing.T) {
 	f := newV1Fix(t)
-	newBundle(t, f, "prune")
+	newBundle(t, &f, "prune")
 	_, files := ownFiles(t)
-	require.Equal(t, http.StatusOK, importOverHTTP(t, f, "prune", "", filesOf(files)...).status)
-	r := importOverHTTP(t, f, "prune", "?prune=true", file("tasks/ship.md", ownTask))
+	require.Equal(t, http.StatusOK, importOverHTTP(t, &f, "prune", "", filesOf(files)...).status)
+	r := importOverHTTP(t, &f, "prune", "?prune=true", file("tasks/ship.md", ownTask))
 	require.Equal(t, http.StatusOK, r.status, string(r.body))
 	var st service.ImportStats
 	require.NoError(t, json.Unmarshal(r.body, &st))
 	assert.Equal(t, 2, st.Prune.WouldDelete, "two of the three concepts: above the tenth")
 	assert.True(t, st.Prune.NeedsYes)
-	assert.Len(t, concepts(t, f, "prune"), 2, "nothing was deleted (the listing shows no task)")
-	r = importOverHTTP(t, f, "prune", "?prune=true&yes=true", file("tasks/ship.md", ownTask))
+	assert.Len(t, concepts(t, &f, "prune"), 2, "nothing was deleted (the listing shows no task)")
+	r = importOverHTTP(t, &f, "prune", "?prune=true&yes=true", file("tasks/ship.md", ownTask))
 	require.Equal(t, http.StatusOK, r.status, string(r.body))
 	require.NoError(t, json.Unmarshal(r.body, &st))
 	assert.Equal(t, 2, st.Removed)
-	assert.Empty(t, concepts(t, f, "prune"), "the two are gone; the task stays")
+	assert.Empty(t, concepts(t, &f, "prune"), "the two are gone; the task stays")
 }
 
 // TestPlainName: the names an archive may carry under its root, and the rest; and the bounds of an entry.
 func TestPlainName(t *testing.T) {
-	for name, plain := range map[string]bool{
-		"a.md": true, "a/b/c.md": true, "a b/Планы.md": true, strings.Repeat("a", maxImportName): true,
-		"": false, ".": false, "..": false, "../a.md": false, "a/../b.md": false, "/a.md": false, "a//b.md": false, "a/./b.md": false, "a/": false,
+	for name, want := range map[string]string{
+		"a.md": "a.md", "./a.md": "a.md", "./a/b/Планы.md": "a/b/Планы.md", "a b/Планы.md": "a b/Планы.md",
+		strings.Repeat("a", maxImportName): strings.Repeat("a", maxImportName),
+		"":                                 "", ".": "", "..": "", "../a.md": "", "./": "", ".//a.md": "", "a/../b.md": "", "/a.md": "", "a//b.md": "", "a/./b.md": "", "a/": "",
 	} {
-		assert.Equal(t, plain, plainName(name), "%q", name)
+		got, plain := plainName(name)
+		assert.Equal(t, want != "", plain, "%q", name)
+		assert.Equal(t, want, got, "%q", name)
 	}
 	hdr := &tar.Header{Name: strings.Repeat("a", maxImportName+1), Typeflag: tar.TypeReg}
 	// A plain name over its bound is a bound gone over, not a malformed one.
@@ -625,6 +632,29 @@ func TestPlainName(t *testing.T) {
 	assert.Equal(t, http.StatusRequestEntityTooLarge, statusOf(checkEntry(hdr, 0, 1)), "the size over its bound")
 }
 
+// TestV1ImportNamesUnderDot: an archive made as tar -C dir . names every entry ./… — the prefix is
+// taken off, a directory entry is ignored, and the bundle is the one the plain names give.
+func TestV1ImportNamesUnderDot(t *testing.T) {
+	f := newV1Fix(t)
+	for _, slug := range []string{"plain", "dotted"} {
+		newBundle(t, &f, slug)
+	}
+	plain := filesOf(map[string]string{"index.md": ownIndex, "notes/Заметка.md": ownNote})
+	dotted := make([]zEntry, 0, 2+len(plain))
+	dotted = append(dotted, zEntry{hdr: tar.Header{Name: "./", Typeflag: tar.TypeDir}}, zEntry{hdr: tar.Header{Name: "./notes/", Typeflag: tar.TypeDir}})
+	for i := range plain {
+		dotted = append(dotted, file(dotSlash+plain[i].hdr.Name, plain[i].data))
+	}
+	for slug, entries := range map[string][]zEntry{"plain": plain, "dotted": dotted} {
+		r := importOverHTTP(t, &f, slug, "", entries...)
+		require.Equal(t, http.StatusOK, r.status, string(r.body))
+	}
+	// The two exports differ in the first entry alone: the cursor, which moved between them.
+	a := readArchive(t, exportOverHTTP(t, &f, "plain", -1).body)[1:]
+	b := readArchive(t, exportOverHTTP(t, &f, "dotted", -1).body)[1:]
+	assert.Equal(t, a, b, "the same bundle from the plain names and from ./…")
+}
+
 // statusOf is the status an error of the handler answers; 0 for one the door does not know.
 func statusOf(err error) int {
 	code, _ := httpx.StatusCodeOf(err)
@@ -636,11 +666,11 @@ func statusOf(err error) int {
 func TestWithImportDir(t *testing.T) {
 	tmp := t.TempDir()
 	sentinel := errors.New("refused")
-	named := func(dir string) (*service.ImportStats, error) {
+	named := func(_ context.Context, dir string) (*service.ImportStats, error) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "a.md"), []byte("x"), 0o600))
 		return nil, fmt.Errorf("read %s: %w", filepath.Join(dir, "a.md"), sentinel)
 	}
-	_, err := withImportDir(tmp, named)
+	_, err := withImportDir(t.Context(), tmp, named)
 	require.ErrorIs(t, err, sentinel)
 	assert.Contains(t, err.Error(), "<temporary directory>/a.md")
 	assert.NotContains(t, err.Error(), "capsa-import-")
@@ -650,13 +680,15 @@ func TestWithImportDir(t *testing.T) {
 
 	func() {
 		defer func() { _ = recover() }()
-		_, _ = withImportDir(tmp, func(string) (*service.ImportStats, error) { panic("cut in the middle") })
+		_, _ = withImportDir(t.Context(), tmp, func(context.Context, string) (*service.ImportStats, error) { panic("cut in the middle") })
 	}()
 	left, err = os.ReadDir(tmp)
 	require.NoError(t, err)
 	assert.Empty(t, left, "the directory is gone after a panic")
 
-	st, err := withImportDir(tmp, func(string) (*service.ImportStats, error) { return &service.ImportStats{Concepts: 1}, nil })
+	st, err := withImportDir(t.Context(), tmp, func(context.Context, string) (*service.ImportStats, error) {
+		return &service.ImportStats{Concepts: 1}, nil
+	})
 	require.NoError(t, err)
 	assert.Equal(t, 1, st.Concepts)
 }

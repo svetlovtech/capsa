@@ -81,13 +81,19 @@ func (e *streamExport) file(c store.ConceptContent) error {
 	if err != nil {
 		return fmt.Errorf("export %s: %w", c.Path, err)
 	}
-	return e.sink.Put(c.Path+".md", []byte(content))
+	if err := e.sink.Put(c.Path+".md", []byte(content)); err != nil {
+		return fmt.Errorf("export %s: %w", c.Path, err)
+	}
+	return nil
 }
 
 func (e *streamExport) remove(string) error { return nil }
 
 func (e *streamExport) index(b *store.Bundle, entries []indexEntry) error {
-	return e.sink.Put("index.md", bundleIndex(b, entries))
+	if err := e.sink.Put("index.md", bundleIndex(b, entries)); err != nil {
+		return fmt.Errorf("export index.md: %w", err)
+	}
+	return nil
 }
 
 // walkBundle feeds a whole bundle to an export's sink: each concept's file in the store's order, then
@@ -142,9 +148,12 @@ func (s *Service) ExportBundleTo(ctx context.Context, slug string, since *int64,
 	if err != nil {
 		return err
 	}
-	removed := slices.Sorted(maps.Keys(gone))
-	if err := sink.Begin(ExportHead{Since: *since, Cursor: cursor, Whole: whole, Removed: removed}); err != nil {
-		return err
+	// Removed is never null in the entry: an archive that removed nothing says so with an empty list.
+	head := ExportHead{Since: *since, Cursor: cursor, Whole: whole, Removed: []string{}}
+	head.Removed = append(head.Removed, slices.Collect(maps.Keys(gone))...)
+	slices.Sort(head.Removed)
+	if err := sink.Begin(head); err != nil {
+		return fmt.Errorf("export bundle: %w", err)
 	}
 	if err := s.writeDelta(ctx, b, &streamExport{sink: sink}, paths, whole, gone); err != nil {
 		return fmt.Errorf("export bundle: %w", err)
@@ -164,7 +173,7 @@ func (s *Service) exportWholeTo(ctx context.Context, b *store.Bundle, sink Expor
 		return fmt.Errorf("export bundle: %w", err)
 	}
 	if err := sink.Begin(ExportHead{Cursor: cursor, Removed: []string{}}); err != nil {
-		return err
+		return fmt.Errorf("export bundle: %w", err)
 	}
 	if err := walkBundle(b, rows, &streamExport{sink: sink}); err != nil {
 		return fmt.Errorf("export bundle: %w", err)

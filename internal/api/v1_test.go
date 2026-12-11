@@ -117,7 +117,7 @@ func TestV1Routes(t *testing.T) {
 		}
 		r := call(t, f.h, rt.method, path, f.full, v1Body(rt))
 		if rt.doc.archive {
-			r = archiveCall(t, f, rt, path)
+			r = archiveCall(t, &f, rt, path)
 		}
 		require.Equal(t, status, r.status, "%s %s: %s", rt.method, rt.pattern, r.raw)
 		if rt.doc.archive && rt.method == http.MethodGet {
@@ -161,7 +161,7 @@ func TestV1Routes(t *testing.T) {
 // archiveCall is the call of a line that carries an archive, for TestV1Routes: an import takes one in
 // its body under application/gzip — the seeded concept's file, stored over itself: nothing changes — and
 // answers its stats, which the walk checks as any JSON; an export answers an archive, read as one.
-func archiveCall(t *testing.T, f v1Fix, rt route, path string) resp {
+func archiveCall(t *testing.T, f *v1Fix, rt route, path string) resp {
 	t.Helper()
 	if rt.method == http.MethodGet {
 		out := callBytes(t, f.h, rt.method, path, f.full, "", nil)
