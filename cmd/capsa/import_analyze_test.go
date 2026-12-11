@@ -20,16 +20,15 @@ import (
 // their names as the searches' plans read them.
 var analyzeTables = []string{"chunks", "concepts", "bundles", "tags", "concept_tags"}
 
-// analyzeStat reads what pg_stat_user_tables holds for a table: when it was analyzed last and how
-// much changed since. The answer is read the moment the command answered, so autovacuum's timing is
-// not what is pinned.
-func analyzeStat(t *testing.T, db *sql.DB, table string) (last sql.NullTime, modified int) {
+// analyzeStat reads what pg_stat_user_tables holds for a table: when it was analyzed last. The answer
+// is read the moment the command answered, so autovacuum's timing is not what is pinned.
+func analyzeStat(t *testing.T, db *sql.DB, table string) sql.NullTime {
 	t.Helper()
+	var last sql.NullTime
 	err := db.QueryRowContext(t.Context(),
-		`SELECT last_analyze, n_mod_since_analyze FROM pg_stat_user_tables WHERE relname = $1`, table).
-		Scan(&last, &modified)
+		`SELECT last_analyze FROM pg_stat_user_tables WHERE relname = $1`, table).Scan(&last)
 	require.NoError(t, err, table)
-	return last, modified
+	return last
 }
 
 // `capsa import` that created a concept ends with the statistics the searches' plans read made
@@ -51,7 +50,7 @@ func TestImportMakesTheSearchStatisticsFresh(t *testing.T) {
 	// counters of a process's other backends reach the collector in no order of the command's,
 	// and a lagging delta is the collector's timing, not the import's.
 	for _, table := range analyzeTables {
-		last, _ := analyzeStat(t, db, table)
+		last := analyzeStat(t, db, table)
 		assert.True(t, last.Valid, "last_analyze is set for %s", table)
 	}
 
@@ -70,7 +69,7 @@ func TestImportMakesTheSearchStatisticsFresh(t *testing.T) {
 	// The same files again: nothing changed, no ANALYZE runs, and last_analyze stays where it was.
 	before := make([]sql.NullTime, len(analyzeTables))
 	for i, table := range analyzeTables {
-		before[i], _ = analyzeStat(t, db, table)
+		before[i] = analyzeStat(t, db, table)
 	}
 	code, out = runArgs(t, cmdImport, flagDir, smoke, flagSlug, slugSmoke, "--index=false")
 	require.Equal(t, exitOK, code, out.stderr)
@@ -78,7 +77,7 @@ func TestImportMakesTheSearchStatisticsFresh(t *testing.T) {
 	assert.EqualValues(t, 3, got["unchanged"])
 	assert.Equal(t, false, got["analyzed"], "nothing changed: no statistics were made")
 	for i, table := range analyzeTables {
-		after, _ := analyzeStat(t, db, table)
+		after := analyzeStat(t, db, table)
 		assert.Equal(t, before[i], after, "last_analyze of %s is where it was", table)
 	}
 }

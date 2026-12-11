@@ -720,5 +720,5 @@ func wrap(op string, err error) error {
 // change content — `capsa import` and `capsa index` — end with it, and nothing on the server calls it
 // (autovacuum is the database's own there). A role that may not run it is store.ErrAnalyzeDenied.
 func (s *Service) RefreshSearchStatistics(ctx context.Context) error {
-	return s.repo.RefreshSearchStatistics(ctx)
+	return wrap("refresh the search statistics", s.repo.RefreshSearchStatistics(ctx))
 }
