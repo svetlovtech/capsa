@@ -29,22 +29,30 @@ it and it holds no key.
   `.pgvector` and `.pg-textsearch`.
 - pg_textsearch must be preloaded before a server can create it, and the line
   is not in the image. It goes on the server's command line — with two more
-  of PostgreSQL's own in the image's package, and the guard beside them:
+  of PostgreSQL's own in the image's package, and two settings beside them:
   `postgres -c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain
   -c pg_stat_statements.track_utility=off -c auto_explain.log_parameter_max_length=0
-  -c auto_explain.log_min_duration=1s`;
+  -c auto_explain.log_min_duration=-1`;
   an administrator of an existing instance sets the same where the server
   reads it — on a self-managed one `ALTER SYSTEM SET`, the way `capsa init`
   wrote `pg_textsearch`'s line, and a value it wrote stands over
   `postgresql.conf` — and restarts the server: the list is read at a start
-  alone. The guard is never left out: by default
-  (`auto_explain.log_parameter_max_length = -1`) auto_explain writes every
-  parameter of a slow statement into the server's log — PostgreSQL 17's
+  alone. The list goes to `ALTER SYSTEM SET` unquoted:
+  `shared_preload_libraries = pg_textsearch, pg_stat_statements, auto_explain`
+  — a quoted list is kept as one name, and the server then refuses to start
+  (measured on the image on 2026-12-11: `FATAL: could not access file
+  "pg_textsearch,pg_stat_statements,auto_explain"`). `pg_stat_statements` is on. `auto_explain` is loaded and off:
+  `auto_explain.log_min_duration = -1` is PostgreSQL's own default, written
+  out so a reader sees it is a choice. Its guard
+  (`auto_explain.log_parameter_max_length = 0`) stays beside the preload, for
+  the day the module is turned on: by default (`-1`) auto_explain writes
+  every parameter of a statement into the server's log — PostgreSQL 17's
   documentation, read on 2026-12-11: «A value of -1 (the default) logs the
   parameter values in full. 0 disables logging of parameter values» — and a
   parameter of capsa's statements is content: a concept's body, a search's
-  text. The second is a choice, not a measure: a statement over a second
-  gets its estimated plan in the log (`log_analyze` stays off).
+  text. Under the shipped settings no parameter of capsa's statements reaches
+  the server's log; a plan that auto_explain logs is another matter
+  ([Where the time goes](#where-the-time-goes)).
 - Neither extension is a trusted one: `CREATE EXTENSION` is a superuser's.
   `pg_stat_statements` is not either: `CREATE EXTENSION pg_stat_statements;`
   is a superuser's, once in capsa's database. The compose file's first start
@@ -62,7 +70,7 @@ docker build -f Dockerfile.db -t capsa-db:local .
 docker run --rm -e POSTGRES_HOST_AUTH_METHOD=trust capsa-db:local \
   postgres -c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain \
   -c pg_stat_statements.track_utility=off -c auto_explain.log_parameter_max_length=0 \
-  -c auto_explain.log_min_duration=1s
+  -c auto_explain.log_min_duration=-1
 ```
 
 `.github/workflows/db-image.yml` builds the image and pushes it to GHCR with
@@ -74,8 +82,8 @@ architecture through emulation.
 ### Where the time goes
 
 Two of PostgreSQL's own, in the image's package and on the command line
-above, show where the time goes without a load test: `pg_stat_statements`
-and `auto_explain`. Nothing here is measured, and no figure of an
+show where the time goes without a load test: `pg_stat_statements`, which is on,
+and `auto_explain`, which is loaded and off. Nothing here is measured, and no figure of an
 installation is claimed.
 
 `pg_stat_statements` counts the store's statements the server ran — `SELECT`,
@@ -101,17 +109,42 @@ database alone:
 SELECT pg_stat_statements_reset(0, (SELECT oid FROM pg_database WHERE datname = current_database()), 0);
 ```
 
-`auto_explain` writes the plan of a statement that ran over a second into the
-server's log. The line to look for is `LOG:  duration: … ms  plan:`; under
-it come the query's text and its estimated plan. The text carries no value —
-a parameter shows as `$1` — and `Query Parameters` prints nothing while
-`auto_explain.log_parameter_max_length` is `0`, as every start of the image's
-server in this repository has it and as it stays on any other. What is
-checked is the command line — a test reads it wherever the repository starts
-the server — and no test reads the log or the view for a value. A plan is
-not that line: a custom plan (a statement's first runs on a connection)
-prints a constant where the statement's text has a parameter — measured on
-the image on 2026-12-11, `Filter: (txt >= '…'::text)`.
+`auto_explain` is loaded and off: under the shipped settings
+(`auto_explain.log_min_duration = -1`) it writes no plan, and no parameter of
+capsa's statements reaches the server's log — a test reads the log and the
+view for a value on the server of the image. An administrator turns the module
+on for a time and off again ([troubleshooting.md](troubleshooting.md)); with
+it on, the line to look for is `LOG:  duration: … ms  plan:`: under it come
+the query's text and its estimated plan. The text carries no value — a
+parameter shows as `$1` — and `Query Parameters` prints nothing while
+`auto_explain.log_parameter_max_length` is `0`, which is why the guard stays
+beside the preload. A plan is not that line: a custom plan — a statement's
+first runs on a connection — holds a parameter's value as a constant, and
+`to_bm25query($1, $2)` folds into one, so the word search's text is in its
+plan (measured on the image on 2026-12-11, PostgreSQL 17.12; on another
+statement, `Filter: (txt >= '…'::text)`).
+
+To read a plan without its values, two settings stand before the module is
+turned on, in capsa's database: `auto_explain.log_parameter_max_length = 0`
+and `plan_cache_mode = force_generic_plan`. A generic plan prints a parameter
+as written — the word search's, `to_bm25query($1, $2)` — and no value is
+under it: measured on 2026-12-11 on the image's PostgreSQL 17.12, through the
+store's write and its search, with every statement's plan asked for. Any
+other statement and any other server are not measured. `force_generic_plan`
+takes the planner's choice from every statement of the database, so it stands
+for the time of the reading; a session reads the settings when it starts:
+
+```sql
+ALTER DATABASE capsa SET plan_cache_mode = force_generic_plan;
+ALTER DATABASE capsa SET auto_explain.log_min_duration = '1s';
+-- and back, with the reading done:
+ALTER DATABASE capsa SET plan_cache_mode = auto;
+ALTER DATABASE capsa SET auto_explain.log_min_duration = -1;
+```
+
+What is checked: a test reads the command line wherever the repository starts
+the server, and `internal/service` reads the log and the view for a value —
+under the shipped settings, and with the module on under either plan.
 
 ## 2. The tests' server
 

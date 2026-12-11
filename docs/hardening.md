@@ -163,11 +163,13 @@ The superuser's address is kept nowhere: no file, no log, no error and no summar
 The env file takes the role's connection string.
 
 The image's server preloads two more of PostgreSQL's own, `pg_stat_statements` and
-`auto_explain`, which show where the time goes; `capsa init` writes neither. An
-administrator who adds `auto_explain` to a server of their own adds
-`auto_explain.log_parameter_max_length = 0` with it, always: the module's default writes
-every parameter of a statement over a second into the server's log, and a parameter of
-capsa's statements is content ([docs/postgresql.md](postgresql.md) §1).
+`auto_explain`, which show where the time goes; `capsa init` writes neither.
+`pg_stat_statements` is on; `auto_explain` is loaded and off. An administrator who adds
+`auto_explain` to a server of their own adds `auto_explain.log_parameter_max_length = 0`
+with it, always: the module's default writes every parameter of a statement into the
+server's log, and a parameter of capsa's statements is content. A plan that auto_explain
+logs carries the values of a custom plan, so it is turned on for a time, by an
+administrator, and off again ([docs/postgresql.md](postgresql.md) §1).
 
 ## The checklist at the install
 

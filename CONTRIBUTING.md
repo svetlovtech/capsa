@@ -18,8 +18,8 @@ From a clone to a passing pull request. How the pieces fit and why:
   extensions and the modules `pg_stat_statements` and `auto_explain` installed
   where the server finds them), and `PG_IMAGE` runs a container —
   `ghcr.io/svetlovtech/capsa-db:17`, the repository's database image, when none
-  is named. A server the harness starts carries the three libraries and
-  auto_explain's guard, as the compose file does. The ways and what each
+  is named. A server the harness starts carries the three libraries, auto_explain
+  loaded and off, and its guard, as the compose file does. The ways and what each
   needs: [docs/postgresql.md](docs/postgresql.md) §2. How the
   data is protected: [docs/hardening.md](docs/hardening.md).
 
