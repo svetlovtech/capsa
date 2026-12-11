@@ -419,8 +419,13 @@ ORDER BY k.text <@> to_bm25query($1, $2) LIMIT $3
 operator is a score and not a condition: the ordered scan of the index answers
 the matches alone. A plan that scores every row — the planner may prefer it on
 a small table — answers the rest at a score of zero, and the store drops them.
-The statistics are the whole index's: another bundle carrying the same words
-weighs a bundle's hits down. The order among
+The statistics are the whole index's: a bundle's hits are
+ranked beside the chunks of every bundle stored with it. Measured on
+2026-12-11, no bundle lost by it — beside a second copy of the corpus the
+restricted search moved by one question at most, and beside a corpus of
+another text its figures rose; the same words in another distribution were
+not measured ([the benchmark](benchmark.md), "The words beside another
+bundle"). The order among
 equal scores is set in Go: the path, the concept, the chunk's place.
 
 The column is `text` under `CAPSA_FTS_NORM=0`, and under the default while a

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -221,6 +222,53 @@ func TestRunImportsTheCorpusThenReadsIt(t *testing.T) {
 	assert.Equal(t, 2, rep.Import.Failed)
 	assert.True(t, rep.Import.Ran)
 	assert.GreaterOrEqual(t, rep.Import.WallSeconds, 0.0)
+}
+
+// An ftsRecorder is the harness's store with the word search's filter kept:
+// the bundles each search was limited to, as the service asked it.
+type ftsRecorder struct {
+	store.Store
+	bundles [][]string
+}
+
+func (r *ftsRecorder) SearchFTS(ctx context.Context, text string, f *store.Filter, limit int) ([]store.Hit, error) {
+	r.bundles = append(r.bundles, f.BundleIDs)
+	return r.Store.SearchFTS(ctx, text, f, limit)
+}
+
+// A run asks as the process itself does — every bundle — and, with Restrict,
+// as a token made for the bundle alone: the word search is asked with that
+// bundle's restriction, as it is over `/mcp` to such a token.
+func TestRunRestrictsItsSearchToTheBundle(t *testing.T) {
+	rec := &ftsRecorder{Store: teststore.Store(t)}
+	svc := service.New(rec, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	dir := corpusDir(t)
+	// The same files under another slug, beside the corpus: the same words.
+	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	for path, body := range filesOfTheCorpus {
+		_, _, err := svc.PutConcept(t.Context(), writer, "foreign", path, body)
+		require.NoError(t, err)
+	}
+	every, err := Run(t.Context(), svc, &Options{Corpus: dir, Questions: set, Slug: slugEvaltest, Mode: ModeFTS, Wrap: true, Actor: nameTest})
+	require.NoError(t, err)
+	assert.False(t, every.Arm.Restricted)
+	for _, bundles := range rec.bundles {
+		assert.Empty(t, bundles, "the process asks over every bundle")
+	}
+	bundles, err := svc.ListBundles(t.Context())
+	require.NoError(t, err)
+	i := slices.IndexFunc(bundles, func(b service.BundleInfo) bool { return b.Slug == slugEvaltest })
+	require.GreaterOrEqual(t, i, 0)
+
+	rec.bundles = nil
+	own, err := Run(t.Context(), svc, &Options{Corpus: dir, Questions: set, Slug: slugEvaltest, Mode: ModeFTS, NoImport: true, Restrict: true, Actor: nameTest})
+	require.NoError(t, err)
+	assert.True(t, own.Arm.Restricted)
+	assert.Equal(t, every.Metrics, own.Metrics, "the gold is the bundle's own: its restriction changes no figure here")
+	require.NotEmpty(t, rec.bundles)
+	for _, limited := range rec.bundles {
+		assert.Equal(t, []string{bundles[i].ID}, limited, "the bundle's id is the search's restriction")
+	}
 }
 
 // A search that fails ends the run, and the error names the question by its

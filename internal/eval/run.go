@@ -53,6 +53,8 @@ type Arm struct {
 	Limit    int    `json:"limit"`
 	// Prior, with `--prior`, is the prior as it names itself (`use-05`): each hit's score was re-ranked by it (arms_priors.go).
 	Prior string `json:"prior,omitempty"`
+	// Restricted is true when the run asked as a token of the bundle alone (`--restrict`).
+	Restricted bool `json:"restricted,omitempty"`
 	// Modes counts, over the questions, the mode each answer came in as the tool reports it.
 	Modes map[string]int `json:"modes"`
 	// Configuration is every setting the run was configured by, as `capsa
@@ -152,6 +154,9 @@ type Report struct {
 
 	// raw is every answer — paths, private — for WriteRaw alone.
 	raw map[string]Hits
+	// bundleID is the id of Slug's bundle as it is stored: what Restrict makes
+	// the asking token's restriction.
+	bundleID string
 }
 
 // IndexStep is what an import's indexing step did.
@@ -174,6 +179,10 @@ type Options struct {
 	Limit int
 	// NoImport reads the bundle as it is stored.
 	NoImport bool
+	// Restrict asks every search as a token made for the bundle alone is asked
+	// over /mcp: the search's filter keeps Slug's bundle and no other — what
+	// that bundle's agent sees while other bundles are stored beside it.
+	Restrict bool
 	// Wrap turns the directory's plain markdown into concepts, as `capsa import --wrap`.
 	Wrap bool
 	// AllowSecrets stores the corpus although a line of it looks like a
@@ -270,7 +279,7 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 func newReport(opts *Options) *Report {
 	rep := &Report{
 		Schema: Schema, At: time.Now().UTC(),
-		Arm:    Arm{Mode: opts.Mode, Limit: max(opts.Limit, 1), Modes: map[string]int{}, Configuration: opts.Configuration},
+		Arm:    Arm{Mode: opts.Mode, Limit: max(opts.Limit, 1), Modes: map[string]int{}, Configuration: opts.Configuration, Restricted: opts.Restrict},
 		Binary: Binary{Version: opts.Version, Commit: opts.Commit},
 		Rank:   map[string]int{},
 	}
@@ -337,6 +346,7 @@ func importCorpus(ctx context.Context, svc *service.Service, opts *Options, rep 
 		return fmt.Errorf("%w: %s (import it: the same command without --no-import)", ErrNoBundle, opts.Slug)
 	}
 	rep.Corpus.Concepts, rep.Corpus.PendingChunks = bundles[i].Concepts, bundles[i].Pending
+	rep.bundleID = bundles[i].ID
 	return nil
 }
 
@@ -374,6 +384,11 @@ func importAndIndex(ctx context.Context, svc *service.Service, opts *Options, re
 func runArm(ctx context.Context, svc *service.Service, opts *Options, rep *Report) (*Report, error) {
 	// The process itself asks: every bundle, no token of the installation.
 	tok := &store.Token{Name: opts.Actor}
+	// With Restrict the token is the bundle's own: its restriction stands in the
+	// filter of every leg asked, as it does for a token made with --bundles.
+	if opts.Restrict {
+		tok.BundleIDs = []string{rep.bundleID}
+	}
 	// A prior is fed first: the dev half's answers, for its counter or its
 	// clock. Use and age are refused without a split before the import costs.
 	if opts.Prior != nil {
