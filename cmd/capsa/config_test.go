@@ -129,13 +129,13 @@ func TestConfigShow(t *testing.T) {
 	assert.Regexp(t, `(?m)^CAPSA_RERANK_BASE_URL\s+https://api\.voyageai\.com/v1$`, out.stdout)
 	assert.Regexp(t, `(?m)^CAPSA_EMBEDDINGS_QUERY_INSTRUCTION\s+Instruct: "find" \\ \$HOME # à\\nQuery: $`, out.stdout,
 		"a line break inside a value is written, so the row stays a row; the trailing space is part of the value and is written")
-	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(configSettings), "one line per setting")
+	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(configSettings)+1, "one line per setting, and the env file that was read")
 	assertAbsent(t, m, out.stdout, out.stderr)
 
 	code, out = runArgs(t, cmdConfig, "show", "--json")
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
-	require.Len(t, got, len(configSettings))
+	require.Len(t, got, len(configSettings)+1, "the settings, and the env file that was read")
 	assert.NotContains(t, got, "CAPSA_CONTENT_KEY")
 	assert.Equal(t, "set", got[envEmbeddingsAPIKey])
 	assert.Equal(t, "set", got[envRerankAPIKey])
@@ -556,7 +556,7 @@ func TestConfigShowAndExportNamedDatabases(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Regexp(t, `(?m)^CAPSA_DATABASES\s+work=postgres://10\.0\.0\.2:5432/work,notes=postgresql://u:\*\*\*@notes\.internal:5432/notes$`, out.stdout)
 	assert.NotContains(t, out.stdout, "CAPSA_HE"+"LIX_API_KEY_", "a database's key is no setting")
-	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(configSettings), "one line per setting")
+	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(configSettings)+1, "one line per setting, and the env file that was read")
 	for _, secret := range secrets {
 		assert.NotContains(t, out.stdout+out.stderr, secret)
 	}

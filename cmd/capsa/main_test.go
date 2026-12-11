@@ -9,11 +9,24 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 // Without this TestMain nothing stops the binary's server when its tests end: a container is left running after every run.
-func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }
+// The default home is an empty directory of the test binary's own: no test reads the host's home, and a command
+// that names no env file and stands in no .env finds none.
+func TestMain(m *testing.M) {
+	home, err := os.MkdirTemp("", "capsa-test-home-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	capsa.SetHomeLookup(func() (string, error) { return home, nil })
+	code := testdb.Main(m)
+	_ = os.RemoveAll(home)
+	os.Exit(code)
+}
 
 // Command names, the help header, and the `--name` flag of the usage tests.
 const (
