@@ -212,8 +212,8 @@ func TestStoreAnswersNearWithoutProviderWithinItsBoundAndWhenTheSearchFails(t *t
 		assert.Equal(t, strings.TrimSpace(long), row["title"], "a hit is never shortened")
 	}
 
-	// A search whose vector leg fails: the write is stored, the words answer
-	// the near view and say why — never a failed write.
+	// A search whose vector leg fails in the store: the write is stored, the words answer
+	// the near view and say which leg failed — never a failed write, never the provider blamed.
 	i, tr := newFixtureWithRefusedSearch(t)
 	tr.on.Store(true)
 	e = i.endpoint(t, i.plain[tokenWriter])
@@ -221,7 +221,8 @@ func TestStoreAnswersNearWithoutProviderWithinItsBoundAndWhenTheSearchFails(t *t
 	assert.Equal(t, true, r["created"], "the write is not the read's to fail")
 	assert.EqualValues(t, 1, r[keyVersion])
 	n = nearOf(t, r)
-	assert.Contains(t, n["fallback_reason"], "embedding provider failed")
+	assert.Contains(t, n["fallback_reason"], "vector search failed")
+	assert.NotContains(t, n["fallback_reason"], "embedding provider failed", "the store failed, not the provider")
 	assert.Empty(t, contextRows(t, n, "related"))
 	assert.Equal(t, "fts", n["mode"], "the words answered the leg the provider failed")
 	got := e.must(toolMemoryGet, `{"bundle":"kb","path":"`+storeNearPath+`"}`)
