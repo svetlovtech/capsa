@@ -931,12 +931,71 @@ func TestAUsersRoleAndBundlesAreGivenAndRefused(t *testing.T) {
 	// The rows carry identifiers and the grants, never a password.
 	added := rowsOf(auditUserAdd)
 	require.Len(t, added, 3)
-	assert.JSONEq(t, `{"login":"bob","role":"user","bundles":["beta","ops"]}`, string(added[0].Detail))
+	assert.JSONEq(t, `{"login":"bob","role":"user","bundles":["beta:write","ops:write"]}`, string(added[0].Detail))
 	grants := rowsOf("user.bundles")
 	require.NotEmpty(t, grants)
-	assert.JSONEq(t, `{"login":"bob","bundles":["beta"]}`, string(grants[0].Detail))
+	assert.JSONEq(t, `{"login":"bob","bundles":["beta:write"]}`, string(grants[0].Detail))
 	for _, row := range append(added, append(grants, rowsOf("user.role")...)...) {
 		assert.Equal(t, "cli:user", row.Actor)
 	}
 	assertNoPassword(t, recentRows(t, repo, 100), testPassword, token)
+}
+
+// A member's level is given, moved and audited through the service: a bare slug is at write, a level outside the
+// three is ErrBadLevel before the store is asked, the same bases at the same levels write no row, and the row
+// of a change names the user by id with the bases and their levels — identifiers alone, never a text.
+func TestALevelIsGivenMovedAndAudited(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := context.Background()
+	for _, slug := range []string{"ops", "docs"} {
+		_, err := svc.CreateBundle(ctx, "cli:user", slug, "", "")
+		require.NoError(t, err)
+	}
+	bob, err := svc.AddUserAs(ctx, "cli:user", "bob", testPassword, RoleUser, []string{"ops", "docs:read"})
+	require.NoError(t, err)
+	grants, err := svc.UserGrants(ctx, "bob")
+	require.NoError(t, err)
+	assert.Equal(t, []Grant{{Slug: "docs", Level: LevelRead}, {Slug: "ops", Level: LevelWrite}}, grants, "in slug order; a bare slug is at write")
+
+	const auditBundles = "user.bundles"
+	rows := func() int {
+		n := 0
+		for _, row := range recentRows(t, repo, 100) {
+			if row.Action == auditBundles {
+				n++
+			}
+		}
+		return n
+	}
+	// A level outside the three is refused before anything is written — by a change and by a make.
+	require.ErrorIs(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"docs", "ops:root"}), ErrBadLevel)
+	require.ErrorIs(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:READ"}), ErrBadLevel, "a level is lowercase")
+	_, err = svc.AddUserAs(ctx, "cli:user", "carol", testPassword, RoleUser, []string{"ops:root"})
+	require.ErrorIs(t, err, ErrBadLevel)
+	_, err = ParseGrants([]string{"ops:root"})
+	require.ErrorIs(t, err, ErrBadLevel)
+	before := rows()
+
+	// The same bases at the same levels again: nothing moves, no row.
+	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops", "docs:read"}))
+	assert.Equal(t, before, rows(), "the same list again writes no row")
+
+	// A level moved writes one row: the user by id, the bases with their levels, and no text.
+	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:owner", "docs:read"}))
+	assert.Equal(t, before+1, rows(), "one row for the level that moved")
+	all := recentRows(t, repo, 100) // newest first
+	var last *store.AuditEntry
+	for i := range all {
+		if all[i].Action == auditBundles {
+			last = &all[i]
+			break
+		}
+	}
+	require.NotNil(t, last)
+	assert.Equal(t, "cli:user", last.Actor)
+	assert.Equal(t, bob.ID, last.Path, "the row names the user by id")
+	assert.JSONEq(t, `{"login":"bob","bundles":["docs:read","ops:owner"]}`, string(last.Detail))
+	grants, err = svc.UserGrants(ctx, "bob")
+	require.NoError(t, err)
+	assert.Equal(t, []Grant{{Slug: "docs", Level: LevelRead}, {Slug: "ops", Level: LevelOwner}}, grants)
 }

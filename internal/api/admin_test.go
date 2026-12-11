@@ -92,7 +92,7 @@ func TestAdminRoutes(t *testing.T) {
 	r = call(t, h, methodPOST, "/api/admin/tokens", jwt, `{"name":"agent","scopes":["read","write"],"bundles":["ops"]}`)
 	require.Equal(t, http.StatusCreated, r.status, r.raw)
 	plaintext, _ := r.obj()["token"].(string)
-	require.True(t, strings.HasPrefix(plaintext, "mem_"))
+	require.True(t, strings.HasPrefix(plaintext, "sk-capsa-"))
 	r = call(t, h, methodPOST, "/api/admin/tokens", jwt, `{"name":"x","scopes":["root"]}`)
 	assert.Equal(t, http.StatusBadRequest, r.status)
 	r = call(t, h, methodPOST, "/api/admin/tokens", jwt, `{"name":"y","bundles":["ghost"]}`)

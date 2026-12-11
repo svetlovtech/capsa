@@ -170,7 +170,12 @@ func price(p *float64) string {
 	return strconv.FormatFloat(*p, 'g', -1, 64)
 }
 
-// newConfigShowCmd is `capsa config show`: no server is opened.
+// envFileKey is the row of `capsa config show` that names the env file that was read and the rule that
+// chose it. It is no setting of the server's.
+const envFileKey = "ENV_FILE"
+
+// newConfigShowCmd is `capsa config show`: no server is opened. The last row names the env file the
+// settings were read from, and which wins there: the file or the environment.
 func newConfigShowCmd(c *cli) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
@@ -184,6 +189,7 @@ func newConfigShowCmd(c *cli) *cobra.Command {
 				for _, k := range rows {
 					shown[k.name] = shownValue(k, &c.cfg)
 				}
+				shown[envFileKey] = c.envFile.String()
 				printJSON(shown)
 				return nil
 			}
@@ -196,6 +202,7 @@ func newConfigShowCmd(c *cli) *cobra.Command {
 				}
 				p.printf("%s\t%s\n", k.name, value)
 			}
+			p.printf("%s\t%s\n", envFileKey, c.envFile.String())
 			if p.err != nil {
 				return p.err
 			}

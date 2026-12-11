@@ -68,32 +68,51 @@ func (h *Handler) DatabaseFrom(facts DatabaseFacts, readLedger func(ctx context.
 	return h
 }
 
-// Register mounts the table of routes (routes): a line of the admin API under /api/admin behind the
-// admin scope, and a line of /api/v1 under its own scope, behind the bearer gate alone: an automation
-// reads no cookie. GET /api/v1 answers the index. A session's cookie on a line both APIs have is held to
-// that line's own scope (bearer.WrapAdminAs): a console user of role user reaches a bundle's routes and
-// no route of the whole installation.
+// Register mounts the table of routes (routes) through gates: a line of the admin API under /api/admin behind the
+// admin scope, and a line of /api/v1 under its own scope, behind the bearer gate alone: an automation reads no
+// cookie. GET /api/v1 answers the index. A session's cookie on a line both APIs have is held to that line's own
+// scope (bearer.WrapAdminAs): a console user of role user reaches a bundle's routes and no route of the whole
+// installation.
 func (h *Handler) Register(mux *http.ServeMux) {
-	for _, rt := range h.routes() {
-		if rt.planned {
-			continue // in the table and in the document, on no server yet
-		}
-		if rt.admin {
-			// A route both APIs have takes its own scope for a session's cookie — a console user of role user is a
-			// token with read and write over the user's bundles; a route of the whole installation, and a bearer on
-			// any route, take the admin scope.
-			sessionScope := store.ScopeAdmin
-			if rt.v1 {
-				sessionScope = rt.scope
-			}
-			mux.Handle(rt.method+" "+Prefix+rt.pattern, bearer.WrapAdminAs(h.svc, store.ScopeAdmin, sessionScope, rt.h))
-		}
-		if rt.v1 {
-			mux.Handle(rt.method+" "+V1Prefix+rt.pattern, bearer.Wrap(h.svc, rt.scope, throughV1(rt.h)))
-		}
-	}
+	mountTable(mux, h.routes(), h.gates)
 	mux.Handle("GET "+V1Prefix, bearer.Wrap(h.svc, "", http.HandlerFunc(h.v1Index)))
 	h.registerLogin(mux) // the login's three routes, outside the bearer
+}
+
+// mountTable mounts every line of the table that is built, through gates: the two handlers a line is mounted as,
+// on the admin API and on /api/v1, nil where it is not. The matrix test mounts the table again with a stub in
+// place of every handler, so the status it reads is the gate's alone.
+func mountTable(mux *http.ServeMux, routes []route, gates func(*route) (onAdmin, onAPI http.Handler)) {
+	for i := range routes {
+		if routes[i].planned {
+			continue // in the table and in the document, on no server yet
+		}
+		onAdmin, onAPI := gates(&routes[i])
+		if onAdmin != nil {
+			mux.Handle(routes[i].method+" "+Prefix+routes[i].pattern, onAdmin)
+		}
+		if onAPI != nil {
+			mux.Handle(routes[i].method+" "+V1Prefix+routes[i].pattern, onAPI)
+		}
+	}
+}
+
+// gates is a line of the table behind the gate of each door it is mounted on. A line both APIs have takes its
+// own scope for a session's cookie — a member's session is the member's level on the base the route names, or
+// the union of their grants where it names none; a route of the whole installation, and a bearer on any route,
+// take the admin scope.
+func (h *Handler) gates(rt *route) (onAdmin, onAPI http.Handler) {
+	if rt.admin {
+		sessionScope := store.ScopeAdmin
+		if rt.v1 {
+			sessionScope = rt.scope
+		}
+		onAdmin = bearer.WrapAdminAs(h.svc, store.ScopeAdmin, sessionScope, rt.h)
+	}
+	if rt.v1 {
+		onAPI = bearer.Wrap(h.svc, rt.scope, throughV1(rt.h))
+	}
+	return onAdmin, onAPI
 }
 
 // actorToken is the token under the name every write is audited and versioned with: "admin:<name>"
