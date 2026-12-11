@@ -112,12 +112,6 @@ func closedPort(t *testing.T) string {
 	return addr
 }
 
-// refusingURL is a server address on a closed local port; it may carry a password, to be masked.
-func refusingURL(t *testing.T) string {
-	t.Helper()
-	return "http://nobody:nothing@" + closedPort(t)
-}
-
 // closedServer is the store of a database that is closed: every question fails.
 func closedServer(t *testing.T) store.Store {
 	t.Helper()
