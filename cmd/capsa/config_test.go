@@ -36,22 +36,25 @@ const (
 
 // markers names the secrets a test configuration carries; only their absence is asserted.
 type markers struct {
-	urlPassword, embeddingsKey, rerankKey string
+	urlPassword, embeddingsKey, rerankKey, adminPassword string
 }
 
 func (m markers) all() []string {
-	return []string{m.urlPassword, m.embeddingsKey, m.rerankKey}
+	return []string{m.urlPassword, m.embeddingsKey, m.rerankKey, m.adminPassword}
 }
 
 // configured sets every setting the loader reads to a value of its own, the
 // hostile ones included, and names the secrets it set. No reachable server is needed.
 func configured(t *testing.T) markers {
 	t.Helper()
-	m := markers{urlPassword: "MARKER-url-password", embeddingsKey: "MARKER-embed \"key\" $HOME", rerankKey: "MARKER-rerank \\key"}
+	m := markers{urlPassword: "MARKER-url-password", embeddingsKey: "MARKER-embed \"key\" $HOME", rerankKey: "MARKER-rerank \\key",
+		adminPassword: "MARKER-admin password"}
 	instructions := filepath.Join(t.TempDir(), "instructions.md")
 	require.NoError(t, os.WriteFile(instructions, []byte("Pick a tool before you guess.\n"), 0o600))
 	for k, v := range map[string]string{
 		envDatabaseURL:                       "postgres://u:" + m.urlPassword + "@127.0.0.1:5440/db",
+		"CAPSA_ADMIN_LOGIN":                  "ops-root",
+		"CAPSA_ADMIN_PASSWORD":               m.adminPassword,
 		envHTTPAddr:                          "10.9.8.7:9000",
 		envLogLevel:                          "debug",
 		envLogFormat:                         "json",
@@ -120,6 +123,8 @@ func TestConfigShow(t *testing.T) {
 		assert.Regexp(t, `(?m)^`+k.name+`\s+\S`, out.stdout, "%s is shown", k.name)
 	}
 	assert.Regexp(t, `(?m)^CAPSA_EMBEDDINGS_API_KEY\s+set$`, out.stdout)
+	assert.Regexp(t, `(?m)^CAPSA_ADMIN_LOGIN\s+ops-root$`, out.stdout, "the login is shown")
+	assert.Regexp(t, `(?m)^CAPSA_ADMIN_PASSWORD\s+set$`, out.stdout, "the password is masked")
 	assert.NotContains(t, out.stdout, "CAPSA_CONTENT_KEY", "the content key is no setting: it has no row")
 	assert.Regexp(t, `(?m)^CAPSA_DATABASE_URL\s+postgres://u:\*\*\*@127\.0\.0\.1:5440/db$`, out.stdout)
 	assert.Regexp(t, `(?m)^CAPSA_HTTP_ADDR\s+10\.9\.8\.7:9000$`, out.stdout, "a local setting is shown too")
@@ -139,6 +144,8 @@ func TestConfigShow(t *testing.T) {
 	assert.NotContains(t, got, "CAPSA_CONTENT_KEY")
 	assert.Equal(t, "set", got[envEmbeddingsAPIKey])
 	assert.Equal(t, "set", got[envRerankAPIKey])
+	assert.Equal(t, "set", got["CAPSA_ADMIN_PASSWORD"])
+	assert.Equal(t, "ops-root", got["CAPSA_ADMIN_LOGIN"])
 	assert.Equal(t, "postgres://u:***@127.0.0.1:5440/db", got[envDatabaseURL])
 	assert.Equal(t, "memory,tasks", got[envTools])
 	assert.Equal(t, "false", got["CAPSA_EMBEDDINGS_INPUT_TYPE"])
@@ -158,6 +165,8 @@ func TestConfigShow(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, "empty", got[envEmbeddingsAPIKey])
+	assert.Equal(t, "empty", got["CAPSA_ADMIN_PASSWORD"])
+	assert.Equal(t, "admin", got["CAPSA_ADMIN_LOGIN"], "the default login is shown")
 	assert.Equal(t, "postgres://u@127.0.0.1:5440/db", got[envDatabaseURL], "no password: nothing masked")
 
 	// A configuration that does not load is an error, not a partial table.
