@@ -57,10 +57,10 @@ The store before 0.5.0 (image `v0.0.21`), the private corpus, one `memory_search
 |---|---|---|---|---|---|---|
 | Vectors, no reranker | 51 % | 74 % | **80 %** | 86 % | 0.641 | `qwen3-embedding-8b`, 1024 wide, recipe `v1`, through a hosted provider |
 | The same with the cross-encoder `rerank-3-lite` — the best chunk of each of the first 20 concepts (opt-in) | 64 % | 89 % | **90 %** | 90 % | 0.761 | the same vectors, the reranker's call added |
-| The word search: BM25 on the engine's own index, no embeddings endpoint | 30 % | 50 % | **59 %** | 67 % | 0.419 | no model, nothing billed |
-| The fusion of the two, reciprocal-rank fusion in Go — measured and not shipped | — | — | 75.7 % | — | 0.566 | `qwen3-embedding-8b`, 2026-12-05; the vectors of that run: 80.0 % / 0.637 |
+| The word search: BM25 on the store's own index, no embeddings endpoint | 30 % | 50 % | **59 %** | 67 % | 0.419 | no model, nothing billed |
+| The fusion of the two, reciprocal-rank fusion in Go — measured before it shipped | — | — | 75.7 % | — | 0.566 | `qwen3-embedding-8b`, 2026-12-05; the vectors of that run: 80.0 % / 0.637 |
 
-Asked outside the product on the same corpus, the engine's index gave the same figures (30 / 59 / 67 %, 0.419): the product adds nothing to the engine's BM25. The fusion is below the vectors at every cut and is neither the default nor in the tree.
+Asked outside the product on the same corpus, the store's own index gave the same figures (30 / 59 / 67 %, 0.419): the product adds nothing to the store's BM25. The fusion is below the vectors at every cut on this corpus. The hybrid of the two is the search's default since 0.5.0, by the owner's decision of 2026-12-10; its figures on PostgreSQL stand in this document when the benchmark measures them.
 
 R@5 by category (hits, of 15 · 15 · 15 · 10 · 10 · 5): vectors 10 · 11 · 13 · 8 · 10 · 4; with `rerank-3-lite` 11 · 14 · 14 · 10 · 10 · 4; the words 7 · 9 · 12 · 2 · 8 · 3. `xling` is the word search's limit: a question in one language whose answer is written in another is crossed by a shared identifier or not at all.
 

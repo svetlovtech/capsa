@@ -34,7 +34,7 @@ Goals:
   bundles. The database is a projection of the files.
 - One PostgreSQL database (`CAPSA_DATABASE_URL`): no second store, no message
   queue, no object storage.
-- No LLM in capsa. A search is a vector comparison and a sort; what a remembered
+- No LLM in capsa. A search is a comparison and a sort; what a remembered
   note becomes is the agent's decision, which capsa records.
 - Every search and every write is logged: the query log decides what is built
   next.
@@ -88,26 +88,28 @@ What the OKF consumer does with a file (`okf/okf.go`):
 
 ## 3. Retrieval pipeline
 
-`service.Search` answers one `memory_search`. In order:
+`service.Search` answers one `memory_search`. The request's `mode` asks the
+legs: `hybrid` — the default, absent `mode` — runs both at once under the one
+filter and fuses their answers; `vector` and `word` ask one leg. In order:
 
 1. Terms. `Terms(text)` splits the query into lowercase runs of letters and
   digits of at least two characters: unique, at most 32. They feed the key-term
   boost alone.
 2. The shared filter. `store.Filter` holds one bundle when the request names
   one, the token's bundle restriction, the type, the tags and
-  `IncludeNotCurrent`. Both search modes start at the bundles it names, so the
-  restriction holds whether or not a bundle is named
+  `IncludeNotCurrent`. Both legs start at the bundles it names, so the
+  restriction holds whether or not a bundle is named, in every mode
   (`TestTokenBundleRestrictionHoldsInEverySearchMode`). Only `draft` and
   `stable` concepts match by default (§2); a task's status is outside that
   vocabulary. `PathPrefix` keeps the concepts whose path starts with it, in
-  the same request and in both modes. `CreatedAfter` and `CreatedBefore` keep
+  the same request and in every mode. `CreatedAfter` and `CreatedBefore` keep
   the concepts whose first write in the store falls between them, in the same
-  request and in both modes. The time is the store's own: every node carries
+  request and in every mode. The time is the store's own: every node carries
   it, and a first write does not move with a later one. The document's own
   date is not on the node, so it is not a filter. `Stale` is not in the request:
   staleness is under no index, so the service applies it to the candidates a
   search read, before the reranker chooses its documents and the answer is cut.
-3. Vector search, when a provider is configured and answers. The service asks a
+3. The vector leg, when a provider is configured and answers. The service asks a
   pool of `limit × 4` candidates (wider with a reranker) from pgvector's
   index, which orders by distance alone, and sets the order among equal
   distances itself. Only a vector of the configured model is ranked; one with
@@ -115,34 +117,44 @@ What the OKF consumer does with a file (`okf/okf.go`):
   `stale_embeddings`) until `capsa index` makes it again. Measured through the
   product on the store before 0.5.0, 5,758 chunks (2026-12-05): 80.0 % R@5,
   MRR@10 0.641.
-4. Word search, when no provider is configured or the provider fails: `mode` is
-  `fts` and `fallback_reason` says why. It is BM25 by pg_textsearch over a
-  chunk's text column, under the tokeniser `simple`; the tokeniser splits the
-  query. A word is matched whole: no prefix, no stemming, no crossing of a
-  language. Measured through the product on the store before 0.5.0, the same
-  day: 58.6 % R@5, MRR@10 0.419.
-5. Re-scoring. A chunk that contains a query term of four or more characters
-  gains `0.02` a term, capped at `0.06`, so identifiers stay findable. Then a
-  stable sort, and one chunk per concept among the first eight hits. Cut to
-  `limit` (8 by default, 50 at most).
-6. Confidence. `low_confidence` is true for a vector answer with no hits, a best
-  score under `0.3`, or a top-two gap under `0.01`. It is advisory: no model
-  tells an unanswerable question from an answerable one by cosine (§7).
+4. The word leg, which is always read in the hybrid and answers alone when no
+  provider is configured or the provider fails. It is BM25 by pg_textsearch
+  over a chunk's text column, under the tokeniser `simple`; the tokeniser
+  splits the query. A word is matched whole: no prefix, no stemming, no
+  crossing of a language. Measured through the product on the store before
+  0.5.0, the same day: 58.6 % R@5, MRR@10 0.419.
+5. The order. The hybrid's answer is reciprocal-rank fusion at k = 60, one
+  copy in the service: a chunk's score is `1 / (60 + rank)` summed over the
+  legs that found it, each rank one-based in its leg; a tie keeps the vector
+  leg's rank, then the word leg's. The answer's `mode` is `hybrid`, `vector`
+  for the vector leg alone, `fts` for the words — by name or as the fallback,
+  with `fallback_reason` saying why. In the `vector` mode alone, a chunk that
+  contains a query term of four or more characters gains `0.02` a term, capped
+  at `0.06`, so identifiers stay findable; a fused order takes no lexical
+  pass. Then one chunk per concept among the first eight hits. Cut to `limit`
+  (8 by default, 50 at most).
+6. Confidence. `low_confidence` is read where the cosines are: the vector
+  mode's order is their order — a reranked answer carries the reranker's
+  scores and is never low — and the hybrid reads the vector leg's cosines of
+  the hits kept; a word answer has none and is never low. No hits, a best
+  score under `0.3`, or a top-two gap under `0.01` makes it true. It is
+  advisory: no model tells an unanswerable question from an answerable one by
+  cosine (§7).
 7. Log. One row of the query log (tool, query, mode, latency, result count, top
   score, the keys of at most eight concepts answered).
 
 The reranker is opt-in, behind `CAPSA_RERANK_BASE_URL`. Once one is
 configured, the switch of the mode that answered decides whether it runs:
 `CAPSA_RERANK_WORDS` for the word search, on by default, and
-`CAPSA_RERANK_VECTOR` for the vector search, off by default. It runs after
-`stale` is applied and before item 5, and judges the best chunk of each of the
-first twenty concepts. Its order is final — the lexical tweaks of item 5 do not
-touch it — and `mode` carries `+rerank`, with `reranker` naming the model, only
-when it ran. The admin route's `rerank=on` or `rerank=off` chooses over the
-switch for one search; `memory_search` takes the mode's default. One call is
-bounded by `CAPSA_RERANK_TIMEOUT_SECONDS` (30 s). A reranker that fails, or runs
-out of its bound, is a fallback in either mode: the leg's own order stands and
-`fallback_reason` says why.
+`CAPSA_RERANK_VECTOR` for the vector search and the hybrid, off by default. It
+runs after `stale` is applied and before item 5, and judges the best chunk of
+each of the first twenty concepts. Its order is final — the lexical tweaks of
+item 5 do not touch it — and `mode` carries `+rerank`, with `reranker` naming
+the model, only when it ran. The admin route's `rerank=on` or `rerank=off`
+chooses over the switch for one search; `memory_search` takes the mode's
+default. One call is bounded by `CAPSA_RERANK_TIMEOUT_SECONDS` (30 s). A
+reranker that fails, or runs out of its bound, is a fallback in either mode:
+the leg's own order stands and `fallback_reason` says why.
 
 The writes, the optional reranker stage and the indexing worker are in
     [mcp.md](mcp.md) and the README's configuration table. No model is called on
@@ -171,7 +183,7 @@ vector yet, so it cannot wait for the pass. Measured on the store before
 |---|---|---|
 | Which vector asks | The mean of the concept's vectors, one search a concept | It costs what the first chunk's search costs and every chunk counts; every chunk's search is four searches and four times the time |
 | What is not measured | Which key finds the neighbours a reader would pick (§3): the mean's against every chunk's search | To measure it: on a bundle with real vectors and links, the share of a concept's links among its three nearest. The key may change on that figure |
-| What the score is | The cosine the engine answers for that search | The index ranks; capsa compares nothing |
+| What the score is | The cosine the store answers for that search | The index ranks; capsa compares nothing |
 | The candidates | The bundle's `draft` and `stable` concepts; three are kept | The write's answer gives the same three |
 | The edge | `NEAR` from a concept to a concept, with `score` and `embedding_model` | The model that made an edge is read off the edge |
 | How a waiting concept is found | Two properties of the concept: `near_queued`, its key while it waits, and `near_model`, the identity that made its edges | A concept with no neighbour would be searched again at every pass |
@@ -264,12 +276,13 @@ A day is given where the decision has one. The tables behind the comparisons are
 | — | A retried write is a no-op success | The version is compared after the content hash: a client re-issues a request whose answer was lost | A conflict on any mismatch |
 | — | A whole-file put stamps the generation when its text changes | A `verified` badge does not survive a changed text (OKF §5.3) | A badge that outlives its text |
 | — | 1024 dimensions by default | The default model's own width, and the width the benchmark was measured at | 512: 28 % faster on `qwen3-embedding-8b` at an equal R@5 (2026-12-05), not measured for `pplx-embed-v2` |
-| — | Vectors with a key-term boost as the default ranking | Free, and identifiers stay findable | Vectors alone |
+| — | Vectors with a key-term boost as the default ranking — until 2026-12-10, the hybrid's row (the boost stays in the `vector` mode) | Free, and identifiers stay findable | Vectors alone |
 | — | No LLM in retrieval; a cross-encoder reranker only as an opt-in second stage | An LLM rerank of the top 15: R@5 93 % against 91 %, for 5–30 s and tokens a query. `rerank-3-lite` through the product: 80.0 → 90.0 % R@5 (2026-12-05) | An LLM in retrieval; the reranker by default |
 | 2026-12-09 | A configured reranker is on for the words and off for the vectors; a request chooses | `rerank-3-lite` through the product (2026-12-05): the words under `CAPSA_FTS_NORM` 61.4 % R@5 without it and 75.7 % with it; the recipe `v2`'s vectors 88.6 % and 85.7 % ([the benchmark](benchmark.md)) | One switch for both modes; the reranker over the vectors by default |
-| 2026-12-03 | `memory_search` has no `mode` argument | The vectors beat the word search in every category, identifiers included (`exact` 87 % against 47 %) | A word search on demand; a literal search |
+| 2026-12-03 | `memory_search` has no `mode` argument — reversed 2026-12-10, the hybrid's row | The vectors beat the word search in every category, identifiers included (`exact` 87 % against 47 %) | A word search on demand; a literal search |
 | 2026-12-09 | Near edges are made from the vectors a concept already has, by the mean of its chunks' vectors; no model is asked | One search a concept costs what the first chunk's search does and every chunk counts | Every chunk's search (not measured, §3); a reranker |
-| — | No hybrid of vectors and words | Reciprocal rank fusion: 89 % against 91 % R@5 on the repository-docs corpus, 74–79 % against 87 % on `agentops-okf` (2026-12-04) | Reciprocal rank fusion |
+| — | No hybrid of vectors and words — until 2026-12-10, the next row | Reciprocal rank fusion: 89 % against 91 % R@5 on the repository-docs corpus, 74–79 % against 87 % on `agentops-okf` (2026-12-04) | Reciprocal rank fusion |
+| 2026-12-10 | The hybrid of the vectors and the words is `memory_search`'s default — reciprocal-rank fusion at k = 60, one copy in the service; `mode` asks `vector` or `word` alone | The owner's decision for 0.5.0: the corpus will grow, and the hybrid gains with it. Measured on the store before 0.5.0 (2026-12-05): the fusion 75.7 % R@5 and MRR@10 0.566 against the vectors' 80.0 % and 0.641 ([the benchmark](benchmark.md)) | Vectors alone as the default; waiting for a larger corpus to measure the hybrid first |
 | — | No GraphRAG for ranking | Expansion over the links scored MRR 0.61 against 0.68 | Ranking over the links |
 | — | Bearer tokens with scopes | No signing key to leak; revocation is a timestamp | JWT |
 | — | A session cookie for a person, read by the admin API alone | The console and the login answer a loopback peer under a loopback name in `Host`. Defaults taken: twelve hours a session, 429 for a throttled login. Behind a proxy every browser is one peer to the throttle; a trusted-proxy setting is not built | A person's way in through a token |
