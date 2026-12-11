@@ -131,8 +131,9 @@ no tool of a group the installation has off.
 - `GET /api/admin/me` and `GET /api/admin/bundles` answer the groups of each grant, absent where it names
   every group.
 
-A grant is given as `slug:level:groups`, the groups apart by commas; a group outside the five is a usage error
-before anything is written:
+A grant is given as `slug:level:groups`, the groups apart by commas; a list is read as it is printed, so a base
+that follows a grant with its groups is written `slug:level`. A group outside the five is a usage error before
+anything is written:
 
 ```bash
 capsa user bundles NAME ops:write:tasks,lint      # tasks and lint on ops; every other route of it is 403
