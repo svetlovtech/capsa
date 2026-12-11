@@ -36,6 +36,18 @@ const queueAllForNear = `UPDATE concepts SET near_queued = key`
 // of the same model it writes nothing.
 const adoptLock int64 = 5211037702
 
+// lockAdoption takes the adoption's lock for the transaction: it lives to the transaction's end. Every write of a
+// vector takes it as an adoption does, so the two never stand beside one another. An adoption flags the chunks
+// that have a vector when its statement runs: a vector stored beside it would be neither flagged — nothing was
+// there to be seen — nor refused — the marker was not written yet. Under the lock the write stands before the
+// adoption, which flags it, or after it, which the write reads in the marker (adoptedOnly) and stores nothing.
+func lockAdoption(ctx context.Context, tx *sql.Tx, op string) error {
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, adoptLock); err != nil {
+		return fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	return nil
+}
+
 // adoptModel makes every chunk whose stored vector the model did not make pending for model, and writes the
 // marker: the model, and beside it the one this adoption replaced ("" when none was adopted before). The vector
 // is kept — never ranked for the model, made again by the indexer — and every concept waits for the near pass
@@ -54,8 +66,8 @@ func (s *Store) adoptModel(ctx context.Context, model string) error {
 			return nil
 		}
 		// Another adoption may have committed since the read: the marker is read again under the lock.
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, adoptLock); err != nil {
-			return fmt.Errorf("adopt embedding model: %w", mapErr(err))
+		if err := lockAdoption(ctx, tx, "adopt embedding model"); err != nil {
+			return err
 		}
 		adopted, err = adoptedModel(ctx, tx)
 		if err != nil {

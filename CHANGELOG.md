@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- **store** — a late answer of a model that was just replaced stores nothing: a vector's write (`SetChunkEmbeddings`, and the sidecar's `StoreChunkVectors`) takes the adoption's lock in a transaction of its own and stands only while no adoption names another model; the chunk stays in the page of the adopted model, where before it left the page with a vector no search ranked and no pass made again.
+
 ## [0.5.0] - 2026-12-11
 
 ### Added

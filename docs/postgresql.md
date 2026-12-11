@@ -188,7 +188,10 @@ itself.
 vector of another width than the store's is refused before anything is sent. A
 chunk records the model that made its vector. `SetChunkEmbeddings` is the
 indexer's write: it stores a vector on a chunk pending for the model alone, under
-the concept's version, and writes no audit row. A chunk with no vector, or one
+the concept's version, and writes no audit row. The write is one transaction
+under the adoption's lock, and it stores nothing under a model an adoption
+replaced: a late answer of that model leaves the chunk in the page of the
+adopted one. A chunk with no vector, or one
 another or no recorded model made, is pending.
 
 The page of the pending chunks adopts the model before it is read. An adoption
