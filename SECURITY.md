@@ -81,6 +81,7 @@ Structural columns (the filters, the listings and the pages need them):
 | `audit_log` | `action`, `bundle_id`, `path`, `seq`, `at` | the audit trail, and the source of the change feed |
 | `query_log` | `mode`, `latency_ms`, `results`, `top_score`, `at`; `data`: the hit keys (at most eight `slug/path` — the concepts a search answered; identifiers, never a text) | "do the agents use it?" |
 | `usage` | `day`, `role`, `kind`, `model`, `host`, `calls`, `errors`, `texts`, `tokens`, `no_usage` | what the providers were asked, counted a day: a day, names and counts — `host` is hostname and port alone, never the user info of an address |
+| `concept_reads` | `concept_id`, `shown_vector`, `shown_word`, `shown_w`, `opened`, `last_shown_at`, `last_opened_at` | a concept's reads: how many times a search's answer showed it by each leg and at what places, how many times it was opened directly, and when each last happened — counts and stamps, no text; no search reads them |
 | `users` | `login`, `password_hash`, `created_at`, `disabled_at` | the console's accounts; `password_hash` is PBKDF2-HMAC-SHA-256 of the password — a stored verifier, which lets whoever holds the database guess the password offline; `login` is unique by index |
 | `sessions` | `hash`, `created_at`, `expires_at`, `last_seen_at` | a sign-in; `hash` is the SHA-256 of a 32-byte random token its holder alone carries, so nothing stored opens a session |
 | `tags`, `concept_tags`, `meta`, `counters` | a tag's `name`; `meta`'s `embedding-model` (the model the chunks were last indexed with); the query log's counters | the search by tag; the identity of the vectors; the order of the change feed |
@@ -351,7 +352,8 @@ counts. They never carry content, query text, a token's value or a key. The
 query log stores the text of every search: a content property, in the server's
 care like the rest; the audit log stores who did what to which path, with the
 content hash and version as detail. The usage rows are names and counts: a
-text sent to a provider is in none of them, as in no log line.
+text sent to a provider is in none of them, as in no log line. A concept's
+reads are counts and stamps.
 
 ## Scope of this policy
 

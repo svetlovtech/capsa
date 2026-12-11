@@ -2,7 +2,7 @@
 
 ### Added
 
-- **store** — a concept's reads are kept: how many times a search's answer showed it, by the leg that placed the hit and with the place it had, how many times it was opened directly, and the time of the last of each — one row a concept, counts and stamps alone. They rank nothing: no search reads them.
+- **store** — a concept's reads are kept: how many times a search's answer showed it, by the leg that placed the hit and with the place it had, how many times it was opened directly, and the time of the last of each — one row a concept, counts and stamps alone. They rank nothing: no search reads them. `memory_get` answers them, `memory_list` sorts and filters by them (`sort`, `order`, `unopened`, `unshown`), the `GET` of one concept on either HTTP door counts an opening, and the admin API's listing orders by them.
 ### Changed
 
 - **docs** — `llms.txt` at the root says what capsa is by the convention of llmstxt.org: one short page of sections of links — what capsa is, and what it is not by choice. The Pages workflow copies it onto the site, and the README names it beside the install page for agents. The eleven link definitions of releases whose tags are gone (`[0.4.0]` … `[0.2.0]`) are dropped; the next release writes its own.
