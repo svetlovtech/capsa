@@ -23,10 +23,9 @@ const (
 	figure100          = "100.0"
 )
 
-// x1Arms are the three arms of a run kept through the product (2026-12-05):
-// the figures of each as that run printed them — R@k to one decimal, MRR@10 to
-// three — and R@5 by category. Aggregates only: the questions and the answers
-// are private.
+// x1Arms are the three arms of a run kept through the product: the figures of
+// each as that run printed them — R@k to one decimal, MRR@10 to three — and R@5
+// by category. Aggregates only: the questions and the answers are private.
 var x1Arms = []struct {
 	file                 string
 	r1, r3, r5, r10, mrr string
@@ -40,11 +39,13 @@ var x1Arms = []struct {
 		map[string]string{categoryExact: "46.7", categoryMorph: "60.0", categoryParaphrase: figure80, categoryXling: "20.0", categoryMulti: figure80, categoryCurrent: "60.0"}},
 }
 
-// TestX1KeptAnswers is the check `capsa eval run` shipped on: the scorer on
-// the three kept answers gives the three rows above, R@k and MRR to
-// the digit, rank for rank with the runner's own. The files are private
-// and not in the tree: X1_KEPT_DIR names the directory of the kept answers
-// and X1_QUESTIONS the question set. Without them this is a skip — not a pass.
+// TestX1KeptAnswers is a check of the scorer, not a figure any document quotes:
+// on the three kept answers of the private corpus the figures are the scorer's
+// own, to the digit — the three rows above, R@k and MRR — and each rank stands
+// rank for rank with the runner's. They are aggregates alone: the questions and
+// the answers are private, and not in the tree. X1_KEPT_DIR names the directory
+// of the kept answers and X1_QUESTIONS the question set; without them this is a
+// skip — not a pass.
 func TestX1KeptAnswers(t *testing.T) {
 	dir, set := os.Getenv("X1_KEPT_DIR"), os.Getenv("X1_QUESTIONS")
 	if dir == "" || set == "" {
