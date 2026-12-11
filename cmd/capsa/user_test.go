@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
@@ -182,4 +183,133 @@ func TestConsoleAddress(t *testing.T) {
 	} {
 		assert.Equal(t, c.want, consoleAddress(c.addr), c.addr)
 	}
+}
+
+// A console user's role and bundles from the command line: the two flags of `user add`, the two commands
+// that change them later, the list that answers them — and the refusals, each before anything is written:
+// a role outside the two, a slug that is no bundle, a user left with no bundle, the last admin demoted.
+func TestUserRolesAndBundles(t *testing.T) {
+	clearSettings(t)
+	url := scratch(t)
+	t.Setenv(envDatabaseURL, url)
+	t.Setenv(envHTTPAddr, addrLoopback8116)
+	const password = "correct horse battery"
+	const bundleOps, bundleBeta, roleUser, roleAdmin = "ops", "beta", "user", "admin"
+	svc := serviceOn(t, url)
+	add := func(login string, args ...string) (int, captured) {
+		return runArgsStdin(t, password+"\n", append([]string{cmdUser, cmdUserAdd, flagLogin, login, flagPasswordStdin}, args...)...)
+	}
+
+	// The first user, as the call without the flags made it always: an admin that holds no bundle.
+	code, out := add("Alice")
+	require.Equal(t, exitOK, code, out.stderr)
+	got := mustJSON(t, out)
+	assert.Equal(t, roleAdmin, got["role"])
+	assert.Equal(t, []any{}, got["bundles"], "no bundle: an empty list, not null")
+
+	// A wrong invocation is a usage error, before any configuration is read and any password asked.
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{cmdUser, cmdUserAdd, flagLogin, "bob", "--role", "owner", flagPasswordStdin}, "takes --role admin or user"},
+		{[]string{cmdUser, "role", "alice"}, "accepts 2 arg(s)"},
+		{[]string{cmdUser, "role", "alice", "owner"}, `takes admin or user, not "owner"`},
+		{[]string{cmdUser, "role", "nobody", "admin", "user"}, "accepts 2 arg(s)"},
+		{[]string{cmdUser, "bundles", "alice"}, "accepts 2 arg(s)"},
+		{[]string{cmdUser, "bundles", "alice", "ops", "beta"}, "accepts 2 arg(s)"},
+	} {
+		code, out = runArgs(t, c.args...)
+		assert.Equal(t, exitUsage, code, "%v: %s", c.args, out.stderr)
+		assert.Contains(t, out.stderr, c.want, "%v", c.args)
+	}
+
+	// A user of role user is given at least one bundle — with none, and with a slug that is no bundle,
+	// the user is not made.
+	for _, c := range []struct{ args, want []string }{
+		{[]string{"--role", roleUser}, []string{"at least one bundle"}},
+		{[]string{"-r", roleUser, "--bundles", bundleOps}, []string{bundleOps}},
+	} {
+		code, out = add("bob", c.args...)
+		assert.Equal(t, exitFail, code, "%v", c.args)
+		assert.Empty(t, out.stdout)
+		assert.Contains(t, out.stderr, c.want[0], "%v", c.args)
+	}
+	users, err := svc.ListUsers(t.Context())
+	require.NoError(t, err)
+	require.Len(t, users, 1, "nothing was written")
+
+	// Made with the bundles by slug — trimmed, as the flags give them — once the bundles exist.
+	for _, slug := range []string{bundleOps, bundleBeta} {
+		_, err = svc.CreateBundle(t.Context(), "cli:user", slug, "", "")
+		require.NoError(t, err)
+	}
+	code, out = add("Bob", "-r", roleUser, "-b", bundleBeta+" , "+bundleOps+" ,"+bundleBeta)
+	require.Equal(t, exitOK, code, out.stderr)
+	got = mustJSON(t, out)
+	assert.Equal(t, "bob", got["login"])
+	assert.Equal(t, roleUser, got["role"])
+	assert.Equal(t, []any{bundleBeta, bundleOps}, got["bundles"], "as stored: in slug order, a repeat left out")
+
+	// The list answers each user's role and the slugs of their bundles.
+	code, out = runArgs(t, cmdUser, "list")
+	require.Equal(t, exitOK, code, out.stderr)
+	list := usersOf(t, out)
+	require.Len(t, list, 2)
+	assert.Equal(t, roleAdmin, list[0]["role"])
+	assert.Equal(t, []any{}, list[0]["bundles"])
+	assert.Equal(t, roleUser, list[1]["role"])
+	assert.Equal(t, []any{bundleBeta, bundleOps}, list[1]["bundles"])
+
+	// `user role` and `user bundles`: the answers name the login and what was set.
+	code, out = runArgs(t, cmdUser, "role", "Bob", roleAdmin)
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.JSONEq(t, `{"login":"bob","role":"admin"}`, strings.TrimSpace(out.stdout))
+	code, out = runArgs(t, cmdUser, "bundles", "Bob", "")
+	require.Equal(t, exitOK, code, out.stderr, "an admin's list may be emptied")
+	assert.JSONEq(t, `{"login":"bob","bundles":[]}`, strings.TrimSpace(out.stdout))
+	code, out = runArgs(t, cmdUser, "bundles", "bob", " "+bundleOps+" ")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.JSONEq(t, `{"login":"bob","bundles":["ops"]}`, strings.TrimSpace(out.stdout))
+	code, out = runArgs(t, cmdUser, "role", "bob", roleUser)
+	require.Equal(t, exitOK, code, out.stderr, "a user given a bundle is made a user")
+
+	// The refusals: a user left with no bundle; the last admin demoted — a grant held does not make a
+	// second admin; a slug that is no bundle; an unknown login.
+	code, out = runArgs(t, cmdUser, "bundles", "bob", "")
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Contains(t, out.stderr, "at least one bundle")
+	code, out = runArgs(t, cmdUser, "role", "alice", roleUser)
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Contains(t, out.stderr, "at least one bundle", "an admin given no bundle is not made a user")
+	code, out = runArgs(t, cmdUser, "bundles", "alice", bundleBeta)
+	require.Equal(t, exitOK, code, out.stderr)
+	code, out = runArgs(t, cmdUser, "role", "alice", roleUser)
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Contains(t, out.stderr, "the last admin is not demoted")
+	for _, args := range [][]string{
+		{cmdUser, "bundles", "alice", "ghost"},
+		{cmdUser, "bundles", "alice", bundleBeta + ",ghost"},
+		{cmdUser, "role", "nobody", roleUser},
+		{cmdUser, "bundles", "nobody", bundleOps},
+	} {
+		code, out = runArgs(t, args...)
+		assert.Equal(t, exitFail, code, "%v", args)
+		assert.Empty(t, out.stdout)
+	}
+	users, err = svc.ListUsers(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, roleUser, users[1].Role)
+	assert.ElementsMatch(t, []string{bundleOps}, slugsOf(&users[1]))
+	assert.Equal(t, roleAdmin, users[0].Role, "the last admin stands")
+	assert.ElementsMatch(t, []string{bundleBeta}, slugsOf(&users[0]), "a refused command changed nothing")
+}
+
+// slugsOf answers the slugs of the bundles a user holds.
+func slugsOf(u *store.User) []string {
+	out := make([]string, 0, len(u.Bundles))
+	for _, b := range u.Bundles {
+		out = append(out, b.Slug)
+	}
+	return out
 }

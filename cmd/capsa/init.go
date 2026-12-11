@@ -110,7 +110,9 @@ func newInitCmd(c *cli) *cobra.Command {
 			"(a postgres:// address) nothing is started, and a systemd user unit is written for capsa serve.\n" +
 			"It makes the console's login — the password read with --password-stdin, or generated without a\n" +
 			"terminal and shown once — and two tokens, admin and agent, shown once. A home that holds an env\n" +
-			"file is written again with --yes alone. No key reaches a flag or the output.",
+			"file is written again with --yes alone. At a terminal, with neither --docker nor --database, the setup asks\n" +
+			"the way first (on stderr; q ends it) and sets what those flags set; with a flag, or without a terminal, no\n" +
+			"question is asked. No key reaches a flag or the output.",
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
 			// The flags are parsed by now: a wrong invocation is answered before anything
@@ -165,6 +167,8 @@ type initOptions struct {
 	wrap             bool
 	allowSecrets     bool
 	yes              bool
+	// asked says the setup of a terminal ran: the flags' values came from its answers.
+	asked bool
 }
 
 // removedFlag is the flag of a store capsa no longer reads, spelled in pieces so no line of this
@@ -182,19 +186,8 @@ func (in *initOptions) check() error {
 	if in.goneStore != "" {
 		return usagef("%s is removed: capsa runs on PostgreSQL — name an existing server with --database (a postgres:// address)", removedFlag)
 	}
-	if in.docker && in.database != "" {
-		return usagef("--docker and --database name two servers: pass one")
-	}
-	if in.database != "" {
-		if err := postgres.CheckURL(in.database); err != nil {
-			return usagef("--database %v", err)
-		}
-	}
-	if in.localEmbeddings && in.database != "" {
-		return usagef("--local-embeddings starts a container with Compose: it goes with --docker")
-	}
-	if in.dataDir != "" && in.database != "" {
-		return usagef("--data-dir is where the database Compose starts keeps its data: it goes with --docker")
+	if err := in.checkServer(); err != nil {
+		return err
 	}
 	if in.dataDir != "" {
 		dir, err := dataDirOf(in.dataDir)
@@ -216,6 +209,28 @@ func (in *initOptions) check() error {
 		return err
 	}
 	return checkApplyFlag(in.apply, in.client)
+}
+
+// checkServer is the way this home gets its server, read from the flags: --docker and --database
+// name one between them, and the profile and the data directory go with Compose alone. It runs on
+// the flags as they were parsed, and again as the setup of a terminal set them.
+func (in *initOptions) checkServer() error {
+	if in.docker && in.database != "" {
+		return usagef("--docker and --database name two servers: pass one")
+	}
+	if in.database == "" {
+		return nil
+	}
+	if err := postgres.CheckURL(in.database); err != nil {
+		return usagef("--database %v", err)
+	}
+	if in.localEmbeddings {
+		return usagef("--local-embeddings starts a container with Compose: it goes with --docker")
+	}
+	if in.dataDir != "" {
+		return usagef("--data-dir is where the database Compose starts keeps its data: it goes with --docker")
+	}
+	return nil
 }
 
 // checkPorts: one port for both servers would collide on the loopback.
@@ -698,6 +713,19 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 		return err
 	}
 	envPath := filepath.Join(home, initEnvName)
+	if in.asking() {
+		// At a terminal with no flag naming the database: the way is asked first, and a quit leaves
+		// nothing behind — nothing of the home is read and nothing is written before the answers.
+		if err := in.setup(cmd.Context(), initDocker, envPath, cmd.Flags().Changed); err != nil {
+			return err
+		}
+		in.asked = true
+		// The answers name a server no flag did: the profile and the data directory are refused with
+		// an existing server as with its flag — before anything of the home is read or written.
+		if err := in.checkServer(); err != nil {
+			return err
+		}
+	}
 	mode, err := in.serverMode(cmd.Context(), initDocker)
 	if err != nil {
 		return err
@@ -719,6 +747,10 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 			Server: initServerView{Mode: mode}, Database: database,
 			Tokens: []initTokenView{}, Imports: []initImportView{}, Stopped: "database"}
 		printInitDoc(cmd, doc)
+		if in.asked && errors.Is(prepareErr, errInitRestart) {
+			// The setup has no address on a flag to repeat: the same answers are.
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), initAskRestartNote)
+		}
 		return fmt.Errorf("init stopped at database: %w", prepareErr)
 	}
 	lines := initEnv(in, mode, databaseURL, os.Environ(), parsed)

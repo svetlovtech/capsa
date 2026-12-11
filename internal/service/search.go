@@ -20,13 +20,11 @@ import (
 // ErrInvalidQuery marks an empty search.
 var ErrInvalidQuery = errors.New("capsa: query is empty")
 
-// MaxQueryRunes bounds a search's query, in characters as the tool's schema
-// counts them. Over it nothing is embedded: a query is not cut and searched
-// in part, it is refused.
+// MaxQueryRunes bounds a search's query, in characters as the schema counted
+// them when it carried the bound. A query over it is cut to its first
+// MaxQueryRunes characters before anything is embedded: nothing longer
+// reaches a provider.
 const MaxQueryRunes = 8192
-
-// ErrQueryTooLong marks a query over MaxQueryRunes characters.
-var ErrQueryTooLong = fmt.Errorf("capsa: the query must be 1 to %d characters", MaxQueryRunes)
 
 // ErrInvalidMode marks a mode that names no leg of the search.
 var ErrInvalidMode = errors.New("capsa: unknown search mode (hybrid, vector or word)")
@@ -149,6 +147,9 @@ type Result struct {
 	// Filtered is how many candidates the stale filter (Query.Stale) took out of the pool before the
 	// answer was chosen. A short answer after many is the pool's end, not the bundle's.
 	Filtered int `json:"filtered,omitempty"`
+	// QueryRunes is the query's length in characters when it was over MaxQueryRunes and was cut to
+	// its first MaxQueryRunes before both legs were asked; absent when the query was searched whole.
+	QueryRunes int `json:"query_runes,omitempty"`
 }
 
 type searchState struct {
@@ -166,7 +167,7 @@ type searchState struct {
 // call is logged but a search the server made on its own (Query.Unlogged).
 func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Result, error) {
 	start := time.Now()
-	text, err := q.textOf()
+	text, cutFrom, err := q.textOf()
 	if err != nil {
 		return nil, err
 	}
@@ -183,6 +184,7 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	s.rerankStage(ctx, text, &st, q, limit)
 	st.order(text, limit)
 	res := s.hitsView(st, start)
+	res.QueryRunes = cutFrom
 	if !q.Unlogged {
 		s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
 		s.countReads(ctx, shownDeltas(&st, res))
@@ -190,19 +192,39 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	return res, nil
 }
 
-func (q *Query) textOf() (string, error) {
-	text := strings.TrimSpace(q.Text)
-	if text == "" {
-		return "", ErrInvalidQuery
+// textOf reads the query a search is asked with: the spaces at its edges
+// trimmed, and the whole query cut to its first MaxQueryRunes characters when
+// it is longer — the cut is the bound's answer, never a refusal. cutFrom is
+// the query's length in characters when it was cut, 0 when it was searched
+// whole. A query of nothing but space is refused.
+func (q *Query) textOf() (text string, cutFrom int, err error) {
+	// Counted and cut before trimming, as the schema counted the argument it is given.
+	n := utf8.RuneCountInString(q.Text)
+	body := q.Text
+	if n > MaxQueryRunes {
+		body = cutToRunes(q.Text, MaxQueryRunes)
+		cutFrom = n
 	}
-	// Counted before trimming, as the schema counts the argument it is given.
-	if n := utf8.RuneCountInString(q.Text); n > MaxQueryRunes {
-		return "", fmt.Errorf("%w, not %d", ErrQueryTooLong, n)
+	text = strings.TrimSpace(body)
+	if text == "" {
+		return "", 0, ErrInvalidQuery
 	}
 	if q.Mode != "" && q.Mode != ModeHybrid && q.Mode != ModeVector && q.Mode != ModeWord {
-		return "", ErrInvalidMode
+		return "", 0, ErrInvalidMode
 	}
-	return text, nil
+	return text, cutFrom, nil
+}
+
+// cutToRunes is s's first n characters, never inside one.
+func cutToRunes(s string, n int) string {
+	count := 0
+	for i := range s {
+		if count == n {
+			return s[:i]
+		}
+		count++
+	}
+	return s
 }
 
 // searchFilter is the one filter both legs of a search read through. A token restricted to some

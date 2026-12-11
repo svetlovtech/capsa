@@ -24,6 +24,14 @@ const SessionCookie = "capsa_session"
 // that ran out or belongs to a disabled user is 401 with the cookie cleared, and a store that fails is 503. A request
 // with neither is Wrap's own 401.
 func WrapAdmin(svc *service.Service, scope string, next http.Handler) http.Handler {
+	return WrapAdminAs(svc, scope, scope, next)
+}
+
+// WrapAdminAs is WrapAdmin with a scope of the session's own. A bearer is held to scope, as on every route of the
+// admin API: a token's routes do not change. A session's cookie is held to sessionScope — the least a token needs
+// for that route today, and none at all for the console's own routes — except that a session of an admin answers the
+// admin scope, as it always did: nothing changes for it. The refusals are WrapAdmin's.
+func WrapAdminAs(svc *service.Service, scope, sessionScope string, next http.Handler) http.Handler {
 	asBearer := Wrap(svc, scope, next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" {
@@ -55,8 +63,17 @@ func WrapAdmin(svc *service.Service, scope string, next http.Handler) http.Handl
 			writeError(w, http.StatusServiceUnavailable, "Session storage is unavailable, try again later")
 			return
 		}
-		serve(w, r, tok, scope, next)
+		serve(w, r, tok, scopeOfSession(tok, sessionScope), next)
 	})
+}
+
+// scopeOfSession is the scope a session's cookie is held to on a route: an admin's is the admin scope alone, as
+// on every route; any other session takes the route's own.
+func scopeOfSession(tok *store.Token, own string) string {
+	if tok.HasScope(store.ScopeAdmin) {
+		return store.ScopeAdmin
+	}
+	return own
 }
 
 // SameOrigin tells whether r comes from the console's own origin: `Sec-Fetch-Site` is `same-origin` or `none`, or

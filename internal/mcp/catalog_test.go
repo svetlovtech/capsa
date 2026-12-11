@@ -261,11 +261,11 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:        {28780, 3890, 11440, 10760, 1189}, // 27 941 B, ~6 637 tokens at 4.21 B/t, 2026-12-11: memory_list's four inputs of the reads; descriptions 3 772, input 11 104, output 10 443, annotations 1 189
-	GroupMemory:      {15890, 2080, 7600, 4720, 595},    // 15 424 B, ~3 664 tokens at 4.21 B/t, 2026-12-11: memory_list's four inputs of the reads; descriptions 2 013, input 7 376, output 4 580, annotations 595
-	groupsMemoryLint: {20660, 2610, 8360, 7860, 751},    // 20 052 B, ~4 763 tokens at 4.21 B/t, 2026-12-11: memory_list's four inputs of the reads; descriptions 2 531, input 8 116, output 7 627, annotations 751
-	"memory+tasks":   {24020, 3360, 10680, 7620, 1024},  // 23 313 B, ~5 538 tokens at 4.21 B/t, 2026-12-11: memory_list's four inputs of the reads; descriptions 3 254, input 10 364, output 7 396, annotations 1 024
-	GroupCore:        {10125, 1251, 4623, 3293, 385},    // 10 116 B, ~2 403 tokens at 4.21 B/t, 2026-12-11: reads on memory_get's answer; descriptions 1 242, input 4 614, output 3 284, annotations 376
+	groupsAll:        {28780, 3840, 11440, 10760, 1180}, // 28 172 B, ~6 692 tokens at 4.21 B/t, 2026-12-11: the query's cut named in the schema and query_runes in the output (search), memory_list's four inputs of the reads and reads on memory_get's answer; descriptions 3 772, input 11 146, output 10 632, annotations 1 180
+	GroupMemory:      {15890, 2080, 7600, 4920, 595},    // 15 655 B, ~3 719 tokens at 4.21 B/t, 2026-12-11: the query's cut and query_runes (search), memory_list's four inputs and reads on memory_get's answer; descriptions 2 013, input 7 418, output 4 769, annotations 595
+	groupsMemoryLint: {20660, 2610, 8360, 7860, 751},    // 20 283 B, ~4 818 tokens at 4.21 B/t, 2026-12-11: the query's cut and query_runes (search), memory_list's four inputs and reads on memory_get's answer; descriptions 2 531, input 8 158, output 7 816, annotations 751
+	"memory+tasks":   {24020, 3360, 10680, 7620, 1024},  // 23 544 B, ~5 592 tokens at 4.21 B/t, 2026-12-11: the query's cut and query_runes (search), memory_list's four inputs and reads on memory_get's answer; descriptions 3 254, input 10 406, output 7 585, annotations 1 024
+	GroupCore:        {10660, 1250, 4800, 3580, 376},    // 10 347 B, ~2 458 tokens at 4.21 B/t, 2026-12-11: search and get are the core's — the query's cut and query_runes beside reads on memory_get's answer; descriptions 1 242, input 4 656, output 3 473, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
