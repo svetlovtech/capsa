@@ -286,6 +286,7 @@ A day is given where the decision has one. The tables behind the comparisons are
 | — | The linter is permissive | An error is non-conformance or a file that cannot be read; a fix is a line edit checked by re-parsing ([`lint.md`](lint.md)) | A strict linter |
 | — | Changes are pulled; push is a stream the client subscribes to | The official Go SDK cannot send a server's own notification over a session, so a subscription's stream carries each change as a row of the feed ([mcp.md](mcp.md) §6a) | A notification outside a subscription; a private protocol |
 | 2026-12-03 | No latent memory tokens | Useful only to the model whose embedding space they were trained for; capsa hands text to any model ([arXiv:2610.21375v3](https://arxiv.org/abs/2610.21375)) | Soft tokens in a decoder's embedding space |
+| 2026-12-11 | An `llms.txt` at the root is the first page a web chat reads: what capsa is, its documents by section, and what capsa is not (the convention of llmstxt.org, v2.1, read 2026-12-11) | A web chat's first answer should be capsa's own words; a store's facts drift when everything else is read before them | Leaving the repository without one: a web chat answers from whatever a crawler cached last |
 
 2026-12-09: a bundle's manifest is the frontmatter of its root `index.md`, under capsa's prefix
 (`x-capsa-links`, `x-capsa-write`). It stands there because that file is the bundle's reserved entry
