@@ -1,10 +1,15 @@
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-11
+
+The search narrows further — by a concept's last change in the store, by its frontmatter and by every tag of a list — and three defects of the store are fixed: a vector stored late by a model that was replaced, and two ways a write could stand in a cycle of locks.
+
 ### Added
 
 - **search** — `memory_search` takes `tags_match` (`any`, the default, or `all`): `all` keeps only the concepts that carry every tag of `tags`, `any` one that carries any of them.
 - **search** — `memory_search` and the HTTP API's search take `updated_after` and `updated_before` (the two shapes of time `created_after` takes): only the concepts last changed in the store between the two times — a first write is `created_*`, a last change is `updated_*`, and a later write moves it alone.
 - **search** — `memory_search` and `memory_list` take `where`, an object of strings: only the concepts whose frontmatter carries every key with the value as its scalar text; a key whose stored value is not a scalar never matches, and an empty object is no filter.
+
 ### Changed
 
 - **ci** — the coverage gate of CI and `make coverage-gate` reads 65 % (it was 70 %): the statements of the store's suite (`internal/store/storetest`) run from another package's tests, where the profile does not count them as covered, and the tree read 70.0 % by a hair.
@@ -384,8 +389,10 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.4.0...HEAD
-[0.4.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.4.0]
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.1
+[0.5.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.0
+[0.4.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.4.0
 [0.3.8]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.8]
 [0.3.7]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.7
 [0.3.6]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.6
