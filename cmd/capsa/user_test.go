@@ -216,8 +216,9 @@ func TestUserRolesAndBundles(t *testing.T) {
 		{[]string{cmdUser, "role", "alice"}, "accepts 2 arg(s)"},
 		{[]string{cmdUser, "role", "alice", "owner"}, `takes admin or user, not "owner"`},
 		{[]string{cmdUser, "role", "nobody", "admin", "user"}, "accepts 2 arg(s)"},
-		{[]string{cmdUser, "bundles", "alice"}, "accepts 2 arg(s)"},
-		{[]string{cmdUser, "bundles", "alice", "ops", "beta"}, "accepts 2 arg(s)"},
+		{[]string{cmdUser, "bundles"}, "accepts between 1 and 2 arg(s)"},
+		{[]string{cmdUser, "bundles", "alice", "ops", "beta"}, "accepts between 1 and 2 arg(s)"},
+		{[]string{cmdUser, "bundles", "alice", "ops:root"}, `takes a level read, write or owner, not "ops:root"`},
 	} {
 		code, out = runArgs(t, c.args...)
 		assert.Equal(t, exitUsage, code, "%v: %s", c.args, out.stderr)
@@ -249,7 +250,7 @@ func TestUserRolesAndBundles(t *testing.T) {
 	got = mustJSON(t, out)
 	assert.Equal(t, "bob", got["login"])
 	assert.Equal(t, roleUser, got["role"])
-	assert.Equal(t, []any{bundleBeta, bundleOps}, got["bundles"], "as stored: in slug order, a repeat left out")
+	assert.Equal(t, []any{bundleBeta + ":write", bundleOps + ":write"}, got["bundles"], "as stored: in slug order, a repeat left out, each with its level")
 
 	// The list answers each user's role and the slugs of their bundles.
 	code, out = runArgs(t, cmdUser, "list")
@@ -259,7 +260,7 @@ func TestUserRolesAndBundles(t *testing.T) {
 	assert.Equal(t, roleAdmin, list[0]["role"])
 	assert.Equal(t, []any{}, list[0]["bundles"])
 	assert.Equal(t, roleUser, list[1]["role"])
-	assert.Equal(t, []any{bundleBeta, bundleOps}, list[1]["bundles"])
+	assert.Equal(t, []any{bundleBeta + ":write", bundleOps + ":write"}, list[1]["bundles"])
 
 	// `user role` and `user bundles`: the answers name the login and what was set.
 	code, out = runArgs(t, cmdUser, "role", "Bob", roleAdmin)
@@ -270,7 +271,7 @@ func TestUserRolesAndBundles(t *testing.T) {
 	assert.JSONEq(t, `{"login":"bob","bundles":[]}`, strings.TrimSpace(out.stdout))
 	code, out = runArgs(t, cmdUser, "bundles", "bob", " "+bundleOps+" ")
 	require.Equal(t, exitOK, code, out.stderr)
-	assert.JSONEq(t, `{"login":"bob","bundles":["ops"]}`, strings.TrimSpace(out.stdout))
+	assert.JSONEq(t, `{"login":"bob","bundles":["ops:write"]}`, strings.TrimSpace(out.stdout), "a bare slug is at write, and is printed with it")
 	code, out = runArgs(t, cmdUser, "role", "bob", roleUser)
 	require.Equal(t, exitOK, code, out.stderr, "a user given a bundle is made a user")
 
@@ -287,6 +288,31 @@ func TestUserRolesAndBundles(t *testing.T) {
 	code, out = runArgs(t, cmdUser, "role", "alice", roleUser)
 	assert.Equal(t, exitFail, code, out.stderr)
 	assert.Contains(t, out.stderr, "the last admin is not demoted")
+	// A level is given with the base — at a make, and by `user bundles`, which lists them without a list. The
+	// same list at the same levels again writes no row; a level outside the three is refused by the service at
+	// a make, before the store is asked.
+	rows := func() int {
+		all, err := svc.RecentAudit(t.Context(), 100)
+		require.NoError(t, err)
+		return len(all)
+	}
+	code, out = add("Carol", "-r", roleUser, "-b", bundleOps+":read,"+bundleBeta)
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, []any{bundleBeta + ":write", bundleOps + ":read"}, mustJSON(t, out)["bundles"])
+	code, out = runArgs(t, cmdUser, "bundles", "carol", bundleBeta+":read, "+bundleOps+":owner")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.JSONEq(t, `{"login":"carol","bundles":["beta:read","ops:owner"]}`, strings.TrimSpace(out.stdout))
+	code, out = runArgs(t, cmdUser, "bundles", "carol")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.JSONEq(t, `{"login":"carol","bundles":["beta:read","ops:owner"]}`, strings.TrimSpace(out.stdout))
+	before := rows()
+	code, out = runArgs(t, cmdUser, "bundles", "carol", "ops:owner,beta:read")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, before, rows(), "the same list at the same levels writes no row")
+	code, out = add("dan", "-r", roleUser, "-b", bundleOps+":root")
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Empty(t, out.stdout)
+	assert.Contains(t, out.stderr, "a level is read, write or owner")
 	for _, args := range [][]string{
 		{cmdUser, "bundles", "alice", "ghost"},
 		{cmdUser, "bundles", "alice", bundleBeta + ",ghost"},

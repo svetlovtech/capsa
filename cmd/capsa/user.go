@@ -27,7 +27,7 @@ const maxPasswordRead = 4096
 const loginKey = "login"
 
 // userView is a printed user: a hash has no field here, whatever the service answers. A user's role is
-// printed, and the slugs of the bundles they are given — empty under an admin that holds none.
+// printed, and the bases they are given, each as `slug:level` — empty under an admin that holds none.
 type userView struct {
 	Login      string     `json:"login"`
 	Role       string     `json:"role"`
@@ -38,8 +38,8 @@ type userView struct {
 
 func viewOf(u *store.User) userView {
 	v := userView{Login: u.Login, Role: u.Role, Bundles: []string{}, CreatedAt: u.CreatedAt, DisabledAt: u.DisabledAt}
-	for _, b := range u.Bundles {
-		v.Bundles = append(v.Bundles, b.Slug)
+	for _, g := range u.Bundles {
+		v.Bundles = append(v.Bundles, service.Grant{Slug: g.Slug, Level: g.Level}.String())
 	}
 	return v
 }
@@ -58,7 +58,7 @@ func slugList(list string) []string {
 // newUserCmd is `capsa user`: the console's logins. The first user is made
 // here, no route does it, and a password never rides a flag: it is typed twice
 // at a terminal or read from the standard input. A user has a role — admin of
-// the whole installation, or user of the bundles they are given.
+// the whole installation, or user of the bases they are given, each at a level.
 func newUserCmd(c *cli) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "user",
@@ -121,7 +121,7 @@ func newUserAddCmd(c *cli) *cobra.Command {
 	}
 	cmd.Flags().StringVarP(&login, "login", "l", "", "the login: 1 to 64 bytes of letters, digits, '.', '_', '@' and '-' (stored in lowercase)")
 	cmd.Flags().StringVarP(&role, "role", "r", service.RoleAdmin, "admin: the whole installation (the default); user: the bundles they are given, and no route of the whole installation")
-	cmd.Flags().StringVarP(&bundles, "bundles", "b", "", "the bundles a user is given, by slug, apart by commas; a user needs at least one, an admin may hold them for later")
+	cmd.Flags().StringVarP(&bundles, "bundles", "b", "", "the bases a user is given, apart by commas: a slug, or slug:level (read, write or owner — a bare slug is at write); a user needs at least one, an admin may hold them for later")
 	cmd.Flags().BoolVarP(&fromStdin, "password-stdin", "p", false, "read the password from the first line of the standard input, not from a terminal")
 	return cmd
 }
@@ -210,27 +210,56 @@ func roleArg(_ *cobra.Command, args []string) error {
 	return nil
 }
 
-// newUserBundlesCmd is `capsa user bundles LOGIN a,b`: the list replaces the bundles a user is given, by
-// slug; a live session of theirs sees it at its next request. A user keeps at least one; an empty list
-// clears an admin's.
+// newUserBundlesCmd is `capsa user bundles LOGIN [a:level,b]`: with a list, it replaces the bases a user is
+// given — each a slug, or `slug:level`; a bare slug is at write — and a live session of theirs sees it at its
+// next request. The same list with the same levels writes no row; a user keeps at least one base, and an
+// empty list clears an admin's. Without a list, the bases are listed, each as `slug:level`.
 func newUserBundlesCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
-		Use:   "bundles LOGIN a,b",
-		Short: "Replace the bundles a user is given, by slug; a live session sees it at its next request",
-		Args:  cobra.ExactArgs(2),
+		Use:   "bundles LOGIN [a:level,b]",
+		Short: "Set the bases a user is given, each at a level — read, write (a bare slug) or owner —; without a list, list them",
+		Args:  cobra.MatchAll(cobra.RangeArgs(1, 2), grantsArg),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			svc, err := c.service()
 			if err != nil {
 				return err
 			}
-			slugs := slugList(args[1])
-			if err := svc.SetUserBundles(cmd.Context(), cliUser, args[0], slugs); err != nil {
+			if len(args) == 2 {
+				if err := svc.SetUserBundles(cmd.Context(), cliUser, args[0], slugList(args[1])); err != nil {
+					return fmt.Errorf("user bundles: %w", err)
+				}
+			}
+			grants, err := svc.UserGrants(cmd.Context(), args[0])
+			if err != nil {
 				return fmt.Errorf("user bundles: %w", err)
 			}
-			printJSON(map[string]any{loginKey: typedLogin(args[0]), "bundles": slugs})
+			printJSON(map[string]any{loginKey: typedLogin(args[0]), "bundles": grantNames(grants)})
 			return nil
 		},
 	}
+}
+
+// grantsArg refuses a second positional whose level is outside the three, as a usage error, before any
+// configuration is read — as roleArg does for a role.
+func grantsArg(_ *cobra.Command, args []string) error {
+	if len(args) < 2 {
+		return nil // the list is absent: nothing to judge
+	}
+	for _, item := range slugList(args[1]) {
+		if slug, level, _ := strings.Cut(item, ":"); level != "" && !service.ValidLevel(level) {
+			return usagef("user bundles takes a level read, write or owner, not %q", slug+":"+level)
+		}
+	}
+	return nil
+}
+
+// grantNames is a list of grants as a command prints it: each `slug:level`, never null.
+func grantNames(grants []service.Grant) []string {
+	out := []string{}
+	for _, g := range grants {
+		out = append(out, g.String())
+	}
+	return out
 }
 
 // newUserDisableCmd is `capsa user disable`.
