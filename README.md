@@ -290,7 +290,7 @@ The public sets come first: anyone can rerun them from a clone, and [the benchma
 | SciFact (BEIR) | nDCG@10 0.755, the same model (2026-12-06) | the same two commands with `scifact` |
 | RuBQ 2.0 | R@5 57.3 % by vectors, `intfloat/multilingual-e5-small` (2026-12-05) | the workflow «Eval RuBQ», `gh workflow run eval-rubq.yml`: a local model in a container |
 
-One private corpus, measured through `memory_search` on the store before 0.5.0 on 2026-12-05: 75 questions over an OKF bundle of 898 concepts and 5,758 chunks. There are 70 answerable questions, each with one gold file, and 5 unanswerable. The corpus and the question set are not published: they reference private documents. The figures are the authors' own, and nobody outside has reproduced them. The method and every figure: [the benchmark](docs/benchmark.md). R@k: the gold file among the first k hits; MRR@10: the mean of the reciprocal ranks, to ten. The same questions measured on PostgreSQL stand in the benchmark's «The two stores on one corpus» (2026-12-10); the figures through the product on PostgreSQL are being made, and the table here keeps the store's own.
+One private corpus, measured through `memory_search` on the previous store on 2026-12-05: 75 questions over an OKF bundle of 898 concepts and 5,758 chunks. There are 70 answerable questions, each with one gold file, and 5 unanswerable. The corpus and the question set are not published: they reference private documents. The figures are the authors' own, and nobody outside has reproduced them. The method and every figure: [the benchmark](docs/benchmark.md). R@k: the gold file among the first k hits; MRR@10: the mean of the reciprocal ranks, to ten. The same questions measured on PostgreSQL stand in the benchmark's «The two stores on one corpus» (2026-12-10); the figures through the product on PostgreSQL are being made, and the table here keeps the store's own.
 
 | Search | R@1 | R@3 | R@5 | R@10 | MRR@10 | A call at the store, p50 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -300,9 +300,9 @@ One private corpus, measured through `memory_search` on the store before 0.5.0 o
 
 Also at the store, with its data held in memory ([the benchmark](docs/benchmark.md#the-cost-of-one-call-at-the-store)). There a page of 20 concepts takes 3.0 ms at p50; a write takes 101 ms awaited and 1.1 ms unawaited. Through the product, with the providers' calls, a search by vectors answers in 829 ms at p50. The slowest call of that day took 46 s. Reranked, it is 1 434 ms; by words, 116 ms.
 
-The presets are a named choice of a recipe, a model and its width, and a reranker or none. On the same 75 questions, on the store before 0.5.0 ([the benchmark](docs/benchmark.md), 2026-12-05):
+The presets are a named choice of a recipe, a model and its width, and a reranker or none. On the same 75 questions, on the previous store ([the benchmark](docs/benchmark.md), 2026-12-05):
 
-| Preset | What it is | R@5 / MRR@10 on the store before 0.5.0 | USD per 1,000 searches | p50 / p95 |
+| Preset | What it is | R@5 / MRR@10 on the previous store | USD per 1,000 searches | p50 / p95 |
 | --- | --- | --- | --- | --- |
 | `local` | a local model; nothing leaves the host, nothing is billed | not measured through the product | 0 | not measured |
 | `cheap` | recipe `v2`, the default model (`pplx-embed-v2`) at 1024 wide — the default — no reranker | 84.3 % / 0.701 | 0.04 | 0.68 s / 0.91 s |
@@ -314,7 +314,7 @@ The default model's vector is 1024 wide. At 512 the first place is lost on seven
 
 The word search also ran two public test sets of BEIR, through the product on 2026-12-05 ([the benchmark](docs/benchmark.md)). On NFCorpus it reaches nDCG@10 0.297 against the published BM25's 0.325, and on SciFact 0.642 against 0.665; `all-minilm:22m`, a small local model 384 wide, reaches 0.325 and 0.671. By R@5: 61.6 % and 72.7 % by words, 64.4 % and 75.3 % by vectors. They are English retrieval sets, not memory: they say where the search stands among retrieval systems, not how well it answers an agent.
 
-The memory, CPU, disk and the latency of every tool under 1, 8 and 32 concurrent clients are in [the benchmark](docs/benchmark.md). The measurement took one runner and bundles of 1,000 and 10,000 concepts (2026-12-05). From idle to the 32-client stage: capsa 16 to 37 MiB, the store before 0.5.0 68 to 831 MiB. Under 32 clients, a search by words at p95 takes 1.2 s on 1,000 concepts and 3.8 s on 10,000.
+The memory, CPU, disk and the latency of every tool under 1, 8 and 32 concurrent clients are in [the benchmark](docs/benchmark.md). The measurement took one runner and bundles of 1,000 and 10,000 concepts (2026-12-05). From idle to the 32-client stage: capsa 16 to 37 MiB, the previous store 68 to 831 MiB. Under 32 clients, a search by words at p95 takes 1.2 s on 1,000 concepts and 3.8 s on 10,000.
 
 With a local embeddings endpoint nothing is billed; with a hosted one, the query's embedding is — a repeated query reuses a cached vector.
 
